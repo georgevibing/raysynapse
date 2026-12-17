@@ -12,7 +12,7 @@ This repository is an early developer preview. Security fixes are handled on a b
 
 Do not open a public issue, pull request or discussion for a suspected security vulnerability.
 
-Use **GitHub Private Vulnerability Reporting** on this repository's **Security** tab when it is enabled. No separate email address or external reporting service is configured for this preview. If Private Vulnerability Reporting is not enabled yet, open a brief public issue without technical exploit details asking a maintainer to enable private reporting.
+[Report a vulnerability privately](https://github.com/georgevibing/raysynapse-renderer/security/advisories/new) through GitHub.
 
 Include these details in a private report.
 

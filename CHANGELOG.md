@@ -4,7 +4,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ## 0.1.0-alpha.1 (Developer Preview)
 
-Initial developer preview kit. No release date is assigned prior to publication.
+[Released 17 December 2026](https://github.com/georgevibing/raysynapse-renderer/releases/tag/v0.1.0-alpha.1).
 
 ### Added
 

@@ -1,20 +1,24 @@
 # RaySynapse
 
-Developer preview `0.1.0-alpha.1` of a general-purpose C++23 renderer for Direct3D 12 on Windows and WebGPU via Emscripten in desktop Chromium. The portable CPU render core (`engine::render`) needs only GLM, while device backends, scene packs, animation, materials and development editing are default-off CMake modules.
+[**Download the WebGPU viewer**](https://github.com/georgevibing/raysynapse-renderer/releases/download/v0.1.0-alpha.1/raysynapse-0.1.0-alpha.1-web.zip) · [Alpha release and checksums](https://github.com/georgevibing/raysynapse-renderer/releases/tag/v0.1.0-alpha.1) · [Viewer controls](examples/model-viewer/README.md#controls) · [MIT license](LICENSE)
 
-## Get a running result
+RaySynapse is a modular C++23 renderer for Windows Direct3D 12 and browser WebGPU. Both players share Slang shaders and scene data. Use the CPU render core with GLM alone, then add the device, materials and animation modules as needed.
 
-### Run the prebuilt WebGPU viewer
+![The WebGPU model viewer showing the procedural rangefinder camera, orbit controls and quality presets](docs/rangefinder.png)
 
-Download and extract `raysynapse-0.1.0-alpha.1-web.zip`. The archive contains `serve.mjs`, the player files and a `licenses/` directory flat at its root. From the extracted folder, start the loopback server with Node 24 and open `http://127.0.0.1:8080` in desktop Chromium with hardware WebGPU enabled.
+## Try the viewer
+
+Extract the [viewer ZIP](https://github.com/georgevibing/raysynapse-renderer/releases/download/v0.1.0-alpha.1/raysynapse-0.1.0-alpha.1-web.zip). In that folder, run this command with Node.js 24.
 
 ```sh
 node serve.mjs . 8080
 ```
 
-### Build from source
+Open [the viewer](http://127.0.0.1:8080/) in desktop Chromium with hardware WebGPU enabled. Drag to orbit, scroll to zoom, press **Space** to sweep the light and **R** to reset. Drop a self-contained GLB up to 32 MiB to inspect your own model. Files stay on your machine. Stop the server with **Ctrl+C**.
 
-`raysynapse-0.1.0-alpha.1-source.zip` contains source files only. Building the model viewer or running the portable CPU checks does not require `pnpm` (`pnpm install --frozen-lockfile` is needed only for the optional offline glTF compiler).
+## Build from source
+
+The [alpha source ZIP](https://github.com/georgevibing/raysynapse-renderer/releases/download/v0.1.0-alpha.1/raysynapse-0.1.0-alpha.1-source.zip) contains the tagged source and examples. Building the model viewer or running the portable CPU checks does not require `pnpm` (`pnpm install --frozen-lockfile` is needed only for the optional offline glTF compiler).
 
 The standalone viewer renders a generated MIT scene (`example.pack`) with orbit, zoom, light rotation and `low`, `standard` and `high` profiles. The browser build also packs local self-contained `.glb` files up to 32 MiB on the client with no server upload. On Windows, native `--capture` also accepts `--benchmark` and `--no-shadows`. See [examples/model-viewer/README.md](examples/model-viewer/README.md) for prerequisites, controls and full CLI details.
 
@@ -32,7 +36,7 @@ out/viewer/player/model-viewer.exe
 
 With GNU Make, run `make viewer-web` then `make serve` (`PORT=8081` changes the port), or `make viewer` on Windows.
 
-### Run the portable no-GPU check
+## Run the portable no-GPU check
 
 On Windows, Linux or macOS with a C++23 compiler, CMake 3.28+ and Node 24, run `make check` (or pass `GENERATOR="Unix Makefiles"` without Ninja) to test the render core, build [examples/first-frame](examples/first-frame/main.cpp) and run the viewer Node tests.
 
