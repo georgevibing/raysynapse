@@ -1,0 +1,115 @@
+# Scene compilation and loading
+
+Use `engine::assets` to load a validated [render scene](../render/scene.hpp). The library depends on `engine::render` and the C++ standard library. The compiler runs offline. A scene can have no textures, one shared material, many instances or supplemental images such as a custom lighting atlas.
+
+## Try it without an exporter
+
+In a developer shell, from the directory containing `engine`, run the following with CMake, Ninja, a C++23 compiler and Node 24. This fixture uses only built-in Node modules. The build reuses an existing `glm::glm` target or downloads the pinned version.
+
+```sh
+node engine/assets/studio.mjs out/studio.pack
+cmake -S engine -B out/standalone-assets -G Ninja -DENGINE_BUILD_ASSETS=ON -DBUILD_TESTING=ON
+cmake --build out/standalone-assets
+ctest --test-dir out/standalone-assets --output-on-failure
+```
+
+The [card generator](studio.mjs) writes two coloured cards sharing one mesh and one sRGB image. [The test](tests.cpp) checks the source data, reserves, transforms and visible draw count, then rejects invalid files. CMake also generates the fixture itself in the build tree. Retrieve its absolute path with `get_target_property(path engine-studio-pack PACK_PATH)` and add a dependency on `engine-studio-pack` from a test or sample target. Keep it out of release content.
+
+## Use it in another application
+
+```cmake
+set(ENGINE_BUILD_ASSETS ON)
+add_subdirectory(engine)
+target_link_libraries(my_player PRIVATE engine::assets)
+```
+
+```cpp
+#include <engine/assets/pack.hpp>
+#include <engine/render/renderer.hpp>
+
+void readExample(const std::filesystem::path& path) {
+    auto scene = engine::assets::loadScene(path);
+    engine::render::Renderer<> renderer(scene);
+    // Keep scene alive and its topology fixed while preparing frames.
+}
+```
+
+Follow [the frame example](../render/README.md#first-frame) to record commands. A browser host places the pack in the Wasm filesystem before loading. Native and Wasm read identical bytes.
+
+[ReadOptions](pack.hpp) lets a host select its eight-byte signature, configure an exclusive bound on the magnitude of positions and transform components, require a minimum texture count, match a known vertex count and reserve extra vertex and index capacity. The signature view must remain valid through the call. For a container with a custom prefix, open an `engine::assets::Reader`, consume the prefix and call `readScene(reader, options)`. The payload must end at EOF.
+
+Use `auto scene = engine::assets::loadScene(path, {.validateSurface = true})` for standard metallic-roughness assets. It rejects bad map transfer functions, non-finite UVs, invalid vertex colours and factors, mirrored draw transforms, invalid tangent frames and vertices outside a draw's bounds. These extra checks run during loading. Leave the option off for custom shaders that repurpose channels. Both modes check that the payload can hold at least the declared records before allocating scene arrays.
+
+## Compile a static glTF scene
+
+The optional [glTF compiler](gltf.mjs) uses these build-time dependencies. Run these commands at the renderer repository root. Node resolves the compiler dependencies from this checkout even if the files being compiled belong to another project.
+
+```sh
+pnpm install --frozen-lockfile
+node engine/assets/compile.mjs models/display.glb out/display.pack
+```
+
+Use `-DENGINE_TEST_GLTF=ON` alongside the build options above to [round-trip procedural GLBs](gltf-tests.mjs) through the compiler and reader. These tests cover PNG mip generation, missing names, the default material, generated normals, untextured triangles, large coordinates and recovery after an image conversion failure.
+
+- Export a rigid triangle scene. Bake mirrored transforms into the mesh and keep world transforms nonsingular with positive determinant. The importer chooses the default scene or the first available scene, retains the hierarchy, decodes Meshopt, dequantizes attributes and generates flat normals if missing. Supply UV0 for mapped meshes. The importer generates missing UV tangents using MikkTSpace, then welds vertices while preserving seams.
+- Use PNG or KTX2 maps. Supply the directory containing the Basis Universal `basis_transcoder.js` and its Wasm file as the optional third CLI argument for KTX2. Only give the loader trusted transcoder code. BC7 requires block-aligned base extents and device support. Base colour PNG mips use alpha-weighted area filtering in linear light with sRGB decoding. Normal and metallic-roughness PNGs filter each linear channel independently so a zero data value in alpha preserves RGB. Split images used in both colour spaces.
+- Supported material data includes linear base colour, emissive colour and strength, roughness, metallic, normal scale, alpha mode and cutoff, and two-sided rendering. Bake texture transforms and any extra material effects before exporting. Use the [animation compiler](../animation/README.md) for skins, morph targets and animation tracks.
+- To author a [material library alongside the pack](../materials/README.md#gltf-sidecars), pass a collector to `compileScene`. The optional `describeMaterial(source, record, textures)` callback observes each original glTF material, its adjusted pack record and the shared image list. Read them without mutation. The collector keeps scalar clear coat, anisotropy, unlit mode and stable map names in a separate JSON file.
+- For custom processing use `await compileScene(input, output, options)`. The optional `adjustMaterial(values)` mutates the named factors in [geometry.mjs](geometry.mjs). `transformUV(nodeName)` returns `[scaleU, scaleV, offsetU, offsetV]` or `undefined`. `prepareTextures(textures)` can replace embedded images before encoding. `extraTextures` appends image records or lazy suppliers after material maps. `basisDirectory` and `magic` correspond to the transcoder directory and signature.
+- Write generated packs under your build output. The writer renames the temporary file after all images succeed. On a conversion failure the previous file survives. Fix the source and build again. Keep the pack and its runtime reader on the same format version.
+
+## Filter tiled material maps
+
+The experimental `surfaceFiltering` option defaults to false. It converts repeated, linearly sampled PNG or JPEG maps into the existing three SCENE001 slots with full RGBA8 mip chains. No extra shader code is required. Run the following to generate six diagnostic materials and a machined control with two alternative surface finishes.
+
+```sh
+node engine/assets/fidelity-tests.mjs out/control
+node engine/assets/fidelity-controls.mjs out/control --turned
+node engine/assets/compile.mjs out/control/turned.glb out/control/turned-filtered.pack --surface-filtering
+node engine/assets/fidelity-reference.mjs out/control/panels-filtered.pack
+```
+
+Inspect `panels-control.pack` alongside `panels-filtered.pack`. The filtered opaque checker retains red and blue in the distance. The mask retains the openings through the first three reductions. The two glossy surfaces share a normal map and get different roughness chains. Inspect `dial-filtered.pack` and `turned-filtered.pack` from (0, 0, 3) m looking down −Z with +Y up, 40° vertical field of view and 16:9 aspect. The first deliberately exposes uncorrelated slope noise. The second has a spiral tool feed. Keep test content out of release. CTest runs the panel and dial controls with `ENGINE_TEST_GLTF=ON`.
+
+For authoring, create one collector per source. Compile and serialize in a fresh output directory. Apply the sidecar through the material policy before uploading textures. Switch both files together after validation.
+
+```js
+import { writeFileSync } from 'node:fs';
+import { compileScene } from './engine/assets/gltf.mjs';
+import { collectMaterials } from './engine/materials/from-gltf.mjs';
+
+const library = collectMaterials({ project: 'instrument', scene: 'test' });
+await compileScene('out/control/turned.glb', 'out/control/instrument.pack', {
+  ...library, surfaceFiltering: true,
+});
+writeFileSync('out/control/instrument.json', library.serialize());
+```
+
+The standalone sidecar command also accepts a trailing `--surface-filtering`. Use the same options for the pack and sidecar. A standalone sidecar export reads metadata and cannot validate encoded pixels. Pack replacement is atomic per file. Keep the prior pair until the new pair loads. Remove the flag and recompile both outputs to return to the ordinary importer.
+
+- After resolving resources, the [filtered preflight](surface-bounds.mjs) checks buffer, accessor, sparse and meshopt ranges before expansion. Give each stream a valid stride and enough bytes in its own view. Omitted sparse offsets start at zero even with an offset base. Each accessor can hold up to 96 million elements. Decoded accessors and expanded meshopt views each have a separate 1,408,000,000-byte total limit, derived from the maximum packed vertex and index bytes together. Shared instances reuse their mesh. Split larger sources. File loading, peak process memory and image decoding still need their own budgets.
+- For sparse overlays, leave `target` and `byteStride` off both buffer views. Sparse values inherit the base accessor type and component type. Supply strictly increasing unsigned indices below the base count. Declare `EXT_meshopt_compression` in `extensionsUsed` if present. The filtered reader checks the actual decoded index slice of each accessor before applying any overlay. A valid optional fallback cannot repair an invalid selected stream. For a reported sparse index error, regenerate the paired index and value arrays together and recompile. Keep the prior pack until the new one passes. Standalone metadata export does not run this geometry check.
+- Supply either an affine matrix or translation, rotation and scale on each node. Use finite float values and unit quaternions within 0.0005. Supply complete URI or embedded PNG or JPEG payloads with matching MIME types. With a texture replacement hook the payload checks apply to its resulting images.
+- Use one effective UV set and one transform for all texture slots on each material. Different materials can share textures and use different mappings. Supply consecutive `TEXCOORD_n` attributes from zero, one `VEC2` per position. Use floats or normalised unsigned bytes or shorts. Signed or unnormalised integers need `KHR_mesh_quantization` in both extension lists.
+- `KHR_texture_transform.texCoord` overrides the slot's `texCoord` (default zero). Supply the fallback set too unless the transform extension is required. Declare the extension in `extensionsUsed`. After dequantisation the compiler applies scale, rotation in radians and offset, in that order, then writes UV0. Omit unused properties to request identity defaults. Supply exactly two finite numbers for scale and offset. The compiler preserves authored tangent frames with normals and generates missing ones on the transformed UVs.
+- Reference each image by its numeric index. Alternate image source extensions are unsupported. Omit the sampler or use repeat wrapping, linear magnification and trilinear minification. Invalid sampler references and explicit null or zero modes fail before packing.
+- Bake different mappings, unsupported wrap and filter modes, instancing extensions, material variants or emissive maps in the authoring application. Use the collector for scalar coat, anisotropy and unlit settings. Independent coat roughness and texture effects outside the three bindings are unsupported.
+- Albedo is sRGB with linear alpha. Opaque imports ignore unused alpha. Blend and mask mips use alpha-weighted colour. Mask coverage approximates the periodic bilinear area above the effective cutoff including the base factor. Bake non-unit vertex alpha into masked base textures. Coarse mips and oblique footprints cannot guarantee exact coverage, especially at one texel. Keep normal maps linear with positive Z. Author atlas gutters before filtering.
+- ORM stores red occlusion with strength applied, green perceptual roughness and blue metallic. A missing occlusion source gives white even when the metallic-roughness texture has data in red. A separate occlusion-only source gets white green and blue. Inputs of different sizes use periodic bilinear sampling at the largest width and height. Limit each source and combined surface to 16,777,216 texels and 16,384 per axis. Use the ordinary path for prefiltered KTX2.
+- For an active normal map, the compiler bakes the roughness factor into green, adds unresolved variance from scaled normals during reduction and sets the packed factor to one. This may add an ORM image. A single scalar lobe approximates directional or multimodal scratches. Recompile after changing normal scale, roughness or mask threshold to recalibrate the mips. Runtime material edits multiply the already compiled response.
+- In this mode `prepareTextures` receives source images before semantic splitting. The optional fourth callback argument to `describeMaterial` reports `{ surfaceFiltering }`. On filtered imports the image list exposes final names through `getName()`. One source image may produce several bindings with different colour spaces, cutoffs or normal scales. Name collisions receive deterministic suffixes such as `~2`. Bind by the resulting sidecar IDs. Reserve extra texture slots after the returned material maps.
+
+## Write a scene in code
+
+Call [writePack(output, scene, options)](pack.mjs) directly from a Node script. Use [studio.mjs](studio.mjs) as a working example. The little-endian `SCENE001` format starts with the eight-byte signature and six unsigned 32-bit counts for nodes, draws, materials, textures, vertices and indices. Integers and floats occupy four bytes. Names are a 32-bit byte count followed by 1–4096 UTF-8 bytes. Records are contiguous and use the following order.
+
+| Input | Record |
+|---|---|
+| `nodes` | Name, signed parent index (−1 for roots), 16 column-major local matrix floats. Parents precede children. |
+| `draws` | Node, material, first index, index count, local minimum and maximum XYZ. Indices are global. |
+| `materials` | Name, 11 factors (RGBA, emission RGB, roughness, metallic, normal scale, cutoff), three map indices (base, normal, metallic-roughness, −1 if missing), blend and two-sided flags. |
+| `vertices` | Array of `Float32Array` chunks. Each vertex is position XYZ, normal XYZ, UV, tangent XYZW with handedness, colour RGBA. |
+| `indices` | Array of `Uint32Array` triangle chunks. Draws may reuse ranges. |
+| `textures` | Optional array of records or zero-argument functions returning them. Each record supplies name, width, height, format and `mips` as typed arrays in descending size. Format IDs 0–4 are linear RGBA8, sRGB RGBA8, RGBA16F, linear BC7 and sRGB BC7. |
+
+The reader rejects malformed signatures, counts, hierarchy, transforms, positions, draw and material references, index ranges, image sizes, truncated input and trailing data with `std::runtime_error`. It loads resident buffers and assumes trusted offline assets. The author must supply accurate local bounds, useful normals and tangents, and valid texels. There is no streaming, checksum or automatic conversion between versions.

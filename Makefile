@@ -1,0 +1,56 @@
+# GNU Make targets for the RaySynapse developer preview.
+# Run C++ targets from a C++23 developer shell with CMake and your chosen generator.
+.DEFAULT_GOAL := help
+.PHONY: help build core portable example test check viewer viewer-capture viewer-web serve clean
+
+BUILD ?= out
+GENERATOR ?= Ninja
+PORT ?= 8080
+QUALITY ?= standard
+CONFIG ?= core
+
+generator := $(if $(GENERATOR),-G "$(GENERATOR)")
+release := $(generator) -DCMAKE_BUILD_TYPE=Release
+
+help: ## List commands and common options
+	@node -e "require('node:fs').readFileSync(process.argv[1],'utf8').split(/\r?\n/).map((l) => l.match(/^([\w-]+):.*?## (.+)/)).filter(Boolean).forEach((m) => console.log('  make ' + m[1].padEnd(16) + m[2]))" "$(firstword $(MAKEFILE_LIST))"
+
+build: core ## Alias for make core
+
+core: ## Build and test the C++23 CPU render core without a GPU
+	cmake -S . -B "$(BUILD)/core" $(release) -DBUILD_TESTING=ON
+	cmake --build "$(BUILD)/core" --config Release
+	ctest --test-dir "$(BUILD)/core" -C Release --output-on-failure --no-tests=error
+
+portable: ## Build and test CPU core, assets, animation and materials without a GPU
+	cmake -S . -B "$(BUILD)/portable" $(release) -DBUILD_TESTING=ON -DENGINE_BUILD_ASSETS=ON -DENGINE_BUILD_ANIMATION=ON -DENGINE_BUILD_MATERIALS=ON
+	cmake --build "$(BUILD)/portable" --config Release
+	ctest --test-dir "$(BUILD)/portable" -C Release --output-on-failure --no-tests=error
+
+example: ## Build and run the CPU-only first-frame example
+	cmake -S examples/first-frame -B "$(BUILD)/first-frame" $(release)
+	cmake --build "$(BUILD)/first-frame" --config Release
+	node -e "const fs = require('node:fs'), cp = require('node:child_process'), p = require('node:path'), d = process.argv[1], exe = ['first-frame', 'first-frame.exe', p.join('Release', 'first-frame.exe')].map((n) => p.join(d, n)).find((f) => fs.existsSync(f)); if (!exe) process.exit(1); cp.execFileSync(exe, { stdio: 'inherit' })" "$(BUILD)/first-frame"
+
+test: ## Run the model viewer Node tests without a GPU
+	node --test "examples/model-viewer/*.test.mjs"
+
+check: core example test ## Run the portable no-GPU C++ core, first-frame and Node checks
+
+viewer: ## Build the Windows D3D12 model viewer into out/viewer/player
+	cmake -S examples/model-viewer -B "$(BUILD)/viewer" $(release)
+	cmake --build "$(BUILD)/viewer" --config Release
+
+viewer-capture: OUTPUT ?= $(BUILD)/viewer-capture.png
+viewer-capture: ## Save a PNG from the built Windows viewer with OUTPUT and QUALITY
+	node -e "const fs = require('node:fs'), cp = require('node:child_process'), p = require('node:path'), out = p.resolve(process.argv[2]); fs.mkdirSync(p.dirname(out), { recursive: true }); cp.execFileSync(p.resolve(process.argv[1]), ['--capture', out, '--quality', process.argv[3]], { stdio: 'inherit' })" "$(BUILD)/viewer/player/model-viewer.exe" "$(OUTPUT)" "$(QUALITY)"
+
+viewer-web: ## Build the Emscripten WebGPU model viewer into out/viewer-web/player
+	emcmake cmake -S examples/model-viewer -B "$(BUILD)/viewer-web" $(release)
+	cmake --build "$(BUILD)/viewer-web" --config Release
+
+serve: ## Serve the built WebGPU model viewer on loopback with PORT=8080
+	node examples/model-viewer/serve.mjs "$(BUILD)/viewer-web/player" "$(PORT)"
+
+clean: ## Clean one configured CMake build with CONFIG=core, portable, first-frame, viewer or viewer-web
+	cmake --build "$(BUILD)/$(CONFIG)" --target clean

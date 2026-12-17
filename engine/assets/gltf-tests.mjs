@@ -1,0 +1,104 @@
+// No checked-in artwork. Construct a plain glTF and verify the same card layout
+// as studio.mjs after geometry processing, mip generation and binary loading.
+import assert from 'node:assert/strict';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { Document, NodeIO } from '@gltf-transform/core';
+import { PNG } from 'pngjs';
+import { compileScene } from './gltf.mjs';
+import { texture } from './textures.mjs';
+
+// A zero data label must retain the normal and roughness in RGB. On a
+// colour cutout the same zero means transparent and contributes no colour.
+const pixels = Buffer.from([118, 148, 128, 0, 138, 108, 128, 0, 0, 60, 120, 255, 0, 60, 120, 255]);
+const packed = {
+  getMimeType: () => 'image/png',
+  getImage: () => PNG.sync.write({ width: 4, height: 1, data: pixels }),
+};
+const dataMips = texture(null, packed, false).mips;
+assert.deepEqual([...dataMips[1]], [128, 128, 128, 0, 0, 60, 120, 255]);
+assert.deepEqual([...dataMips[2]], [64, 94, 124, 128]);
+assert.deepEqual([...texture(null, packed, true).mips[2]], [0, 60, 120, 128]);
+
+const dir = process.argv[2];
+mkdirSync(dir, { recursive: true });
+const io = new NodeIO();
+const d = new Document();
+const scene = d.createScene();
+const buffer = d.createBuffer();
+const field = (type, data) =>
+  d.createAccessor().setBuffer(buffer).setType(type).setArray(new Float32Array(data));
+const positions = field(
+  'VEC3',
+  [-0.5, -0.6, 0, 0.5, -0.6, 0, 0.5, 0.6, 0, -0.5, -0.6, 0, 0.5, 0.6, 0, -0.5, 0.6, 0],
+);
+const normals = field('VEC3', Array(6).fill([0, 0, 1]).flat());
+const uv = field('VEC2', [0, 1, 1, 1, 1, 0, 0, 1, 1, 0, 0, 0]);
+const data = Buffer.alloc(64, 255);
+for (let row = 0; row < 4; ++row) data.fill(128, row * 16, row * 16 + 3);
+const image = d
+  .createTexture()
+  .setMimeType('image/png')
+  .setImage(PNG.sync.write({ width: 4, height: 4, data }));
+for (const x of [-0.65, 0.65]) {
+  const pigment = d
+    .createMaterial()
+    .setDoubleSided(true)
+    .setBaseColorTexture(image)
+    .setBaseColorFactor(x < 0 ? [1, 0.025, 0.01, 1] : [0.01, 0.025, 1, 1]);
+  const prim = d
+    .createPrimitive()
+    .setMaterial(pigment)
+    .setAttribute('POSITION', positions)
+    .setAttribute('NORMAL', normals)
+    .setAttribute('TEXCOORD_0', uv);
+  scene.addChild(
+    d.createNode().setMesh(d.createMesh().addPrimitive(prim)).setTranslation([x, 0, 0]),
+  );
+}
+const file = join(dir, 'cards.glb');
+const target = join(dir, 'studio.pack');
+await io.write(file, d);
+const stats = await compileScene(file, target);
+assert.equal(stats.nodes, 2);
+assert.equal(stats.maps, 1);
+assert.equal(stats.extraTextures, 0);
+const previous = readFileSync(target);
+// A failed texture conversion must leave the last usable pack intact.
+await assert.rejects(
+  compileScene(file, target, {
+    extraTextures: [
+      () => {
+        throw new Error('test failure');
+      },
+    ],
+  }),
+  /test failure/,
+);
+assert.deepEqual(readFileSync(target), previous);
+
+// The untextured path accepts bare triangles and generates flat normals.
+for (const p of d
+  .getRoot()
+  .listMeshes()
+  .flatMap((mesh) => mesh.listPrimitives())) {
+  p.setMaterial(null);
+  p.setAttribute('TEXCOORD_0', null);
+  p.setAttribute('NORMAL', null);
+}
+for (const mat of d.getRoot().listMaterials()) mat.dispose();
+image.dispose();
+scene.listChildren()[0].setTranslation([250, 0, 0]);
+const plain = join(dir, 'plain.glb');
+await io.write(plain, d);
+const untextured = await compileScene(plain, join(dir, 'plain.pack'));
+assert.equal(untextured.maps, 0);
+assert.equal(untextured.materials, 1);
+
+// A negative scale inherited from a parent reverses the winding of the mesh.
+const child = scene.listChildren()[0];
+scene.removeChild(child);
+scene.addChild(d.createNode().setScale([-1, 1, 1]).addChild(child));
+await io.write(plain, d);
+await assert.rejects(compileScene(plain, target), /Bake mirrored/);
+assert.deepEqual(readFileSync(target), previous);

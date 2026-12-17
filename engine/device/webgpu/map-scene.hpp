@@ -1,0 +1,197 @@
+#pragma once
+
+#include "../map-set.hpp"
+#include "map-copy.hpp"
+#include "scene-pass.hpp"
+#include <emscripten/emscripten.h>
+#include <optional>
+
+namespace engine::webgpu {
+
+#ifdef ENGINE_MATERIAL_MAPS
+// One browser device can be shared by multiple renderers and Wasm modules.
+// The JS reservation outlives C++ if the queue still owns submitted data.
+class MapScene : public ScenePass {
+    struct Pending {
+        std::vector<render::Texture> images;
+        std::vector<unsigned> table;
+    };
+    std::optional<Pending> pending;
+    std::vector<std::array<wgpu::TextureView, 3>> originals;
+    std::vector<SurfaceMaterial> groups;
+    int owner = 0;
+    bool hidden = false;
+
+    static int cost(const gpu::detail::MapSet& plan) {
+        // Reserve three padded copies, plus one table and an allowance per
+        // new texture/view and changed material group. Never count handles
+        // as if they were measurements of driver memory.
+        uint64_t changed = 0;
+        for (size_t i = 0; i < plan.table.size(); i += 3)
+            changed += plan.table[i] != UINT32_MAX || plan.table[i + 1] != UINT32_MAX ||
+                       plan.table[i + 2] != UINT32_MAX;
+        const uint64_t metadata = 64ull * (plan.table.size() / 3) + 1024ull * (changed + plan.images.size());
+        const uint64_t charge = 3 * plan.bytes + ((metadata + 65535) / 65536) * 65536;
+        if (charge > INT32_MAX)
+            throw std::length_error("Live map budget exceeded");
+        return static_cast<int>(charge);
+    }
+
+    void publish() {
+        auto next = hidden ? materials : groups;
+        if (!pending->images.empty()) {
+            std::vector<wgpu::TextureView> uploads;
+            uploads.reserve(pending->images.size());
+            for (const auto& source : pending->images)
+                uploads.push_back(uploadMap(source));
+            for (size_t i = 0; i < next.size(); ++i) {
+                const auto* ids = pending->table.data() + 3 * i;
+                if (ids[0] == UINT32_MAX && ids[1] == UINT32_MAX && ids[2] == UINT32_MAX)
+                    continue;
+                const auto map = [&](unsigned j) -> const wgpu::TextureView& {
+                    return ids[j] == UINT32_MAX ? originals[i][j] : uploads[ids[j]];
+                };
+                next[i].maps = group(materialLayout, {bind(0, map(0)), bind(1, map(1)), bind(2, map(2))});
+            }
+        }
+        if (hidden) {
+            materials.swap(groups);
+            hidden = false;
+        }
+        materials.swap(next);
+        pending.reset();
+    }
+
+    static const render::Scene& checked(const render::Scene& scene, bool enabled) {
+        if (enabled && !EM_ASM_INT({ return Module.mapRetirement.available(); }))
+            throw std::runtime_error("WebGPU map queue failed");
+        return scene;
+    }
+
+  protected:
+    MapScene(const render::Scene& scene, std::string_view canvas, size_t frameBytes, bool enabled)
+        : ScenePass(checked(scene, enabled), canvas, frameBytes) {
+        if (enabled) {
+            owner = EM_ASM_INT({ return Module.mapRetirement.init(); });
+            if (!owner)
+                throw std::runtime_error("WebGPU map queue failed");
+        }
+    }
+    ~MapScene() {
+        if (owner)
+            EM_ASM({ Module.mapRetirement.close($0); }, owner);
+    }
+    void enableMaps(std::span<const MaterialMaps> maps, std::span<const wgpu::TextureView> views) {
+        originals.reserve(maps.size());
+        for (const auto& map : maps)
+            originals.push_back({views[map[0]], views[map[1]], views[map[2]]});
+        groups = materials;
+    }
+    void checkMaps() const {
+        if (owner && !EM_ASM_INT({ return Module.mapRetirement.valid($0); }, owner))
+            throw std::runtime_error("WebGPU map queue failed");
+    }
+
+    bool selectResident(bool enabled) {
+        checkMaps();
+        if (pending)
+            return false;
+        // Keep the submitted ticket and validation scopes attached to this set.
+        // Only a new submission or close may retire it after its final use.
+        if (hidden == enabled) {
+            materials.swap(groups);
+            hidden = !enabled;
+        }
+        return true;
+    }
+
+    void replace(std::span<const gpu::MaterialMap> maps) {
+        if (!owner)
+            throw std::runtime_error("WebGPU map queue failed");
+        checkMaps();
+        std::optional<gpu::detail::MapSet> plan;
+        if (!maps.empty()) {
+            plan.emplace(originals.size(), maps);
+            for (const auto* source : plan->images)
+                validateMap(*source);
+        }
+        const int bytes = plan ? cost(*plan) : 0;
+        const int result = EM_ASM_INT({ return Module.mapRetirement.reserve($0, $1); }, owner, bytes);
+        if (!result)
+            throw std::length_error("Live map budget exceeded");
+        if (result < 0)
+            throw std::runtime_error("WebGPU map queue failed");
+        try {
+            Pending next;
+            if (plan) {
+                next.images.reserve(plan->images.size());
+                for (const auto* source : plan->images) {
+                    next.images.push_back(
+                        {{}, source->width, source->height, source->levels, source->format, {}});
+                    auto& bytes = next.images.back().bytes;
+                    bytes.resize(source->bytes.size());
+                    copyMapBytes(bytes.data(), source->bytes.data(), bytes.size());
+                }
+                next.table = std::move(plan->table);
+            }
+            pending = std::move(next);
+        } catch (...) {
+            EM_ASM({ Module.mapRetirement.commit($0, false); }, owner);
+            throw;
+        }
+        EM_ASM({ Module.mapRetirement.commit($0, true); }, owner);
+    }
+
+    // Only the first draw of a newly published generation owns scopes.
+    // Stable draws are covered by the retirement marker at the last use.
+    class Submission {
+        int id = 0;
+
+      public:
+        explicit Submission(MapScene& scene) {
+            if (!scene.pending)
+                return;
+            id = scene.owner;
+            if (!EM_ASM_INT({ return Module.mapRetirement.begin($0); }, id))
+                throw std::runtime_error("WebGPU map queue failed");
+            try {
+                scene.publish();
+            } catch (...) {
+                EM_ASM({ Module.mapRetirement.finish($0, false); }, id);
+                throw;
+            }
+        }
+        Submission(const Submission&) = delete;
+        Submission& operator=(const Submission&) = delete;
+        ~Submission() {
+            if (id)
+                EM_ASM({ Module.mapRetirement.finish($0, false); }, id);
+        }
+        void submitted() {
+            if (id) {
+                EM_ASM({ Module.mapRetirement.finish($0, true); }, id);
+                id = 0;
+            }
+        }
+    };
+};
+#else
+// A default build does not link the JavaScript reservation registry.
+class MapScene : public ScenePass {
+  protected:
+    MapScene(const render::Scene& scene, std::string_view canvas, size_t frameBytes, bool enabled)
+        : ScenePass(scene, canvas, frameBytes) {
+        if (enabled)
+            throw std::invalid_argument("Build with ENGINE_MATERIAL_MAPS to enable map replacement");
+    }
+    void checkMaps() const {}
+    void enableMaps(std::span<const MaterialMaps>, std::span<const wgpu::TextureView>) {}
+    void replace(std::span<const gpu::MaterialMap>) { throw std::logic_error("Material maps disabled"); }
+    bool selectResident(bool) { return false; }
+    struct Submission {
+        explicit Submission(MapScene&) {}
+        void submitted() {}
+    };
+};
+#endif
+} // namespace engine::webgpu

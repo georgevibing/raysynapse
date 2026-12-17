@@ -1,0 +1,97 @@
+#include "import.hpp"
+
+#include <iostream>
+#include <stdexcept>
+#include <utility>
+
+namespace {
+using namespace engine::animation;
+using engine::render::Scene;
+
+void check(bool ok, const char* message) {
+    if (!ok)
+        throw std::runtime_error(message);
+}
+bool close(glm::vec3 a, glm::vec3 b) {
+    return glm::length(a - b) < 1e-4f;
+}
+bool rejected(Scene& scene, const std::filesystem::path& path, ReadOptions options = {}) {
+    try {
+        (void)appendActor(scene, path, options);
+        return false;
+    } catch (const std::runtime_error&) {
+        return true;
+    }
+}
+
+void exercise(const std::filesystem::path& path) {
+    Scene scene;
+    scene.nodes.push_back({"fixed"});
+    scene.vertices.resize(3);
+    scene.vertices[0].position = {42, 0, 0};
+    scene.materials.emplace_back();
+    scene.indices = {0, 1, 2};
+    scene.draws.push_back({0, 0, 0, 3, {0, 0, 0}, {42, 0, 0}});
+    auto a = appendActor(scene, path);
+    auto b = appendActor(scene, path);
+    check(a.firstVertex == 3 && b.firstVertex == 9 && a.firstDraw == 1 && b.firstDraw == 2 &&
+              scene.deform.firstDraw == 1 && scene.deform.firstVertex == 3,
+          "multiple deformation ranges");
+    check(scene.draws[2].material == 2 && scene.draws[2].node == b.node && scene.draws[2].firstIndex == 15 &&
+              scene.indices[15] >= 9,
+          "rebased mesh ranges");
+    check(a.rig.bone("tip") >= 0 && a.rig.bindings.size() == 2 && a.rig.morphs.size() == 1 &&
+              a.rig.morphs[0].name == "stretch" && a.rig.morphs[0].deltas.size() == 2,
+          "rig data");
+    Player first, second;
+    check(first.bind(a.rig) && first.play(a.rig.clip("bend"), false) && first.seek(1) && second.bind(b.rig) &&
+              second.play(b.rig.clip("bend")),
+          "independent poses");
+    check(!a.skin(scene, second) && scene.deform.revision == 0, "wrong player");
+    check(a.skin(scene, first) && b.skin(scene, second) && scene.deform.revision == 2, "publish poses");
+    check(close(scene.vertices[0].position, {42, 0, 0}) &&
+              close(scene.draws[1].minimum, {-.27f, -.65f, .3f}) &&
+              close(scene.draws[1].maximum, {1.11f, .77f, .3f}) &&
+              close(scene.draws[2].maximum, {.27f, .65f, .3f}),
+          "per-actor bounds");
+    for (size_t i = 0; i < a.rig.vertices.size(); i++) {
+        const auto& rest = a.rig.vertices[i];
+        const auto& live = scene.vertices[a.firstVertex + i];
+        const auto shift = rest.position.y > 0 ? glm::vec3(.84f, .12f, 0) : glm::vec3(0);
+        check(close(live.position, rest.position + shift) && live.color == rest.color &&
+                  close(live.normal, {0, 0, 1}) &&
+                  close(scene.vertices[b.firstVertex + i].position, rest.position),
+              "per-vertex skinning");
+    }
+    check(first.seek(.5) && a.skin(scene, first) && close(scene.draws[1].maximum, {.69f, .71f, .3f}),
+          "midpoint sample");
+    check(first.advance(1.5) && first.finished() && a.skin(scene, first) &&
+              close(scene.draws[1].maximum, {.27f, .65f, .3f}),
+          "return to rest");
+    check(rejected(scene, path, {.signature = "BAD00001"}) && rejected(scene, path, {.coordinateLimit = .5f}),
+          "signature and mesh limits");
+    const auto partial = std::filesystem::path(path).concat(".partial");
+    std::filesystem::copy_file(path, partial, std::filesystem::copy_options::overwrite_existing);
+    std::filesystem::resize_file(partial, std::filesystem::file_size(path) - 1);
+    check(rejected(scene, partial), "truncated pack");
+    std::filesystem::remove(partial);
+    check(scene.deform.revision == 4 && scene.vertices.size() == 15 && scene.indices.size() == 27 &&
+              scene.nodes.size() == 3 && scene.materials.size() == 3 && scene.draws.size() == 3 &&
+              b.skin(scene, second),
+          "failed append preserves scene");
+    auto moved = std::move(scene);
+    check(first.seek(1) && a.skin(moved, first) && close(moved.draws[1].maximum, {1.11f, .77f, .3f}),
+          "ranges survive scene moves");
+    moved.draws[1].node = 0;
+    check(!a.skin(moved, first) && moved.deform.revision == 6, "reject a broken range");
+}
+} // namespace
+
+int main(int argc, char** argv) try {
+    check(argc == 2, "expected a rig pack");
+    exercise(argv[1]);
+    return 0;
+} catch (const std::exception& error) {
+    std::cerr << error.what() << '\n';
+    return 1;
+}

@@ -1,0 +1,400 @@
+# Render a frame on hardware
+
+Link `engine::device` for [Direct3D 12](d3d12/README.md) on Windows or [WebGPU](webgpu/README.md) with Emscripten. Choose the API that fits your frame loop.
+
+| API | Supply each frame | Rendering |
+|---|---|---|
+| [Device](device.hpp) | A prepared `FramePacket<>` and optional lighting | Forward pass with depth, material maps, direct light and blending |
+| [Pipeline](pipeline.hpp) | A `ViewInput`, optional lighting, effects and a draw policy | Owns frame preparation, shadowing, indirect light, HDR and temporal resolve. Optional Windows ray tracing |
+
+Both use the same [scene and camera](../render/README.md). Load a [compiled asset](../assets/README.md) or supply your own validated scene. [Materials](../materials/README.md) and [skeletal animation](../animation/README.md) are optional libraries.
+
+## Build the studio
+
+From the directory containing `engine`, use a Visual Studio developer shell with a recent Windows SDK, CMake 3.28 or newer, Ninja, Node 24 and `slangc` on PATH. The [studio build](../sample/CMakeLists.txt) generates two coloured cards and a skinned ribbon with built-in Node modules. The first build can fetch GLM and the optional editor's JSON dependency.
+
+```sh
+cmake -S engine -B out/studio -G Ninja -DCMAKE_BUILD_TYPE=Release -DENGINE_BUILD_SAMPLE=ON -DBUILD_TESTING=ON
+cmake --build out/studio
+ctest --test-dir out/studio --output-on-failure
+out/studio/sample/player/engine-studio.exe out/proofs
+```
+
+CTest covers CPU contracts, including [binding, uniform and input checks](tests.cpp). Run the player separately for GPU verification. The [Windows sample](../sample/main.cpp) exercises a hidden swap chain, writes seven offscreen `frame-*.png` images, then runs the [32 lighting shots](../sample/lighting.hpp) under `light-*.png`. DXR hardware adds 32 `ray-*.png` files. Each backend also writes nine paired `bend-control-*` and `bend-compute-*` views using its own surface. Use a fresh output directory to avoid stale results. To require hardware tracing and enable the Windows Graphics Tools debug layer for the lighting runs, use the following command.
+
+```sh
+out/studio/sample/player/engine-studio.exe out/checked --require-rays --debug
+```
+
+For the browser activate Emscripten, keep `slangc` on PATH and serve the generated directory on loopback. The editor flag enables the optional material panel.
+
+```sh
+emcmake cmake -S engine -B out/studio-web -G Ninja -DCMAKE_BUILD_TYPE=Release -DENGINE_BUILD_SAMPLE=ON -DENGINE_BUILD_EDITOR=ON -DBUILD_TESTING=ON
+cmake --build out/studio-web
+ctest --test-dir out/studio-web --output-on-failure
+python -m http.server 8080 --bind 127.0.0.1 --directory out/studio-web/sample/player
+```
+
+Open the [sample page](../sample/index.html) in desktop Chromium with hardware WebGPU.
+
+- At `http://127.0.0.1:8080/?materials` choose **Pigment0** and reduce **Red** to darken the left card. **Undo** restores it. Use [Export JSON and Import](../materials/README.md#try-a-finish) to keep edits across reloads. Lighting opens its own scene in a separate tab.
+- At `http://127.0.0.1:8080/?advanced&studio` compare **Cast shadow** with **Bent ribbon and shadow**, then **Indirect light** with **Emitter off**. The shadow should move with the ribbon and switching off emission should reduce the red bounce. Compare **Temporal filtering** and **Jitter only** over the same five samples. Reload to restart.
+- Use `/?bend` for the device deformation pass and `/?bend&cpu` for the reference. Call `await window.draw(1)` to load the ribbon. Shot 2 disables its shadow. Shot 3 bends the opposite way and 4 returns to rest. Draw 5–8 in order to exercise temporal movement, rest and a camera cut. Compare 5 and 8 to check history reset. Reload the page to clear the sequence.
+- For repeatable individual shots use the bare page for forward or `/?advanced` for lighting. In the console call `await window.ready` to check the adapter and `await window.draw(4)` to draw a shot. Check `window.errors` after submission. Run sequences in order to populate history.
+
+| Shots | What to check |
+|---|---|
+| Forward 0–6 | Directional, ambient and point lighting, opaque and blended overlap, resize and return to the original view |
+| Lighting 0–5 | Shadow enable, bend and return, bounce with emission on and off |
+| 6–14 and 22–27 | Temporal accumulation and ribbon motion, cut at 12 and resize at 13. Compare 6–11 to the same jitter sequence with feedback disabled at 22–27 |
+| 15–21 and 31 | On DXR compare reflection off, on and emitter hidden at 15, 16 and 31. Compare the two brush orientations, unlit paint and masked emitter on both paths |
+| 28–30 | Move the translucent card right. Compare 29 with the cut at 30 for a trail at the old position |
+
+In the interactive lighting view press **Play** to loop the bend. **Pause** freezes the pose and the time slider seeks within the two-second clip. Choosing an example stops playback and restores that example's pose. Both panels are temporary. Export material changes before closing the page.
+
+## Integrate a player
+
+In the CMake file defining `my_player`, enable the libraries before adding the directory. Stage the shaders for each API you use.
+
+```cmake
+set(ENGINE_BUILD_DEVICE ON)
+set(ENGINE_BUILD_ASSETS ON)
+add_subdirectory(engine)
+target_link_libraries(my_player PRIVATE engine::device engine::assets)
+engine_stage_pipeline(my_player)
+# Also call engine_stage_forward(my_player) if using Device.
+```
+
+The helpers place DXIL files under `shaders` beside the Windows executable or preload WGSL files at `/shaders` in Wasm. Stage your scene pack separately. For production leave `ENGINE_BUILD_SAMPLE`, `ENGINE_BUILD_EDITOR` and `BUILD_TESTING` off.
+
+```cpp
+#include <engine/assets/pack.hpp>
+#include <engine/device/pipeline.hpp>
+
+struct PlayerView {
+    engine::render::Scene scene;
+    engine::gpu::Pipeline pipeline;
+
+    PlayerView(const std::filesystem::path& directory, void* window = nullptr)
+        : scene(engine::assets::loadScene(directory / "studio.pack")),
+          pipeline(scene, {.width = 360, .height = 240,
+                           .shaderDirectory = directory / "shaders",
+                           .window = window, .canvas = "#proof"},
+                   {.tracing = engine::gpu::Tracing::automatic}) {}
+
+    void draw(float seconds) {
+        engine::gpu::Lighting light;
+        light.direction = {0, 0, 1};
+        scene.updateWorld();
+        pipeline.draw({
+            .camera = {{0, 0, 3}, {0, 0, -1}, glm::radians(60.f), 1.5f, .1f, 30},
+            .width = 360, .height = 240, .time = seconds,
+            .sampling = engine::render::Sampling::temporal
+        }, light);
+    }
+};
+```
+
+On Windows pass the executable directory and an HWND. Leave the window null for offscreen rendering and call `pipeline.capture(path)` after a draw. For a custom forward `Device` background, set `config.offscreenClear = lighting.clear` before construction. This [D3D12 allocation hint](d3d12/README.md#render-and-resize) has no effect on the colour specified at render time. In Wasm pass `"/"`, create the named canvas and set `Module.preinitializedWebGPUDevice` before loading the module. Request BC compression for BC7 textures. The host owns the event loop, device-loss recovery and surface lifetime.
+
+For the forward path stage `engine_stage_forward(my_player)` and keep a `render::Renderer<>` and `gpu::Device` on the same scene. Use `device.render(renderer.prepare(input), light)` with `Sampling::single`. To apply a material policy, call `renderer.prepare(input, {}, policy)` or `pipeline.draw(input, light, effects, policy)`.
+
+## Replace material textures between frames
+
+The experimental `ENGINE_MATERIAL_MAPS` option defaults to off. Set it before adding the engine, link `engine::device`, then enable either `Config::materialMaps` on a forward Device or `Quality::materialMaps` on a photometric Pipeline. Rebuild all targets with the same options. Ordinary players can keep their initial textures throughout. No editor, filesystem or scene-specific names are required.
+
+```cpp
+// Scene and slot are valid for the lifetime of the pipeline.
+engine::gpu::Quality quality{.photometric = true, .materialMaps = true};
+engine::gpu::Pipeline pipeline(scene, config, quality);
+engine::render::Texture colour{"Ink", 1, 1, 1, engine::render::Format::srgb8, {34, 101, 218, 255}};
+const std::array maps{engine::gpu::MaterialMap{slot, engine::gpu::Channel::albedo, &colour}};
+pipeline.setMaterialMaps(maps);
+pipeline.draw(view);
+pipeline.setMaterialMaps({});
+pipeline.draw(view);
+```
+
+- Call from the render thread between frames, outside policy callbacks. Supply **all** changed slots on each request. Omitted entries restore original bindings. The last accepted request before drawing wins. Identical source pointers within that request share storage. The host can release source data on return. No scene texture, material factor, draw or persistent asset is rewritten. The host owns history of edits and file storage.
+- Supply exact tightly packed mip bytes. Use sRGB8 or sRGB BC7 for albedo, linear RGBA8, RGBA16F or linear BC7 for tangent normals and packed occlusion, roughness and metallic. Request BC support when creating a browser device. Give a material an initial normal texture before replacing that channel. Check the original factor, UVs and tangent frame. Protect cutout alpha and inspect cached shadows after a change. Pipeline resets temporal history on acceptance and invalidates affected albedo caster revisions at draw time.
+- Each request allows 96 MiB of charged image data including alignment. The outstanding replacement allowance is 512 MiB per native renderer or shared WebGPU device. Allow for the original scene separately. Windows keeps resources through the last referencing frame fence. Browser builds link `retirement.js` automatically. Set `Module.preinitializedWebGPUDevice` before loading the module. Return to the event loop so submitted work and error scopes can settle. Measure driver usage separately from these reservation limits.
+- WebGPU copies each accepted image into private storage before the call returns. Reuse the caller's buffer after acceptance. The snapshot uses descending, fixed-size copies to bound the cost observed with some Wasm allocation layouts. Copies and queue writes still consume time. Measure the first edit and repeated multi-channel batches separately from unchanged frames. Restore the original maps with an empty span.
+- Invalid input or a synchronous budget refusal leaves the last accepted set intact. Correct the data, reduce the batch or retry after old frames retire. Treat submission failures and asynchronous GPU errors as fatal to that renderer. Recreate the failed device and renderer from known good inputs. A successful call cannot predict later asynchronous failure.
+- Run the [studio](../sample/main.cpp) with the option enabled. On Windows compare `frame-0.png`, `frame-7.png` and `frame-8.png`. On the plain browser studio page run `await window.draw(7)` then `await window.draw(8)`. Only the first print should change, then both should match the originals. A different host should also test full-size replacements, repeated edits, pressure, resize and teardown. No background streaming or atomic disk save is implied.
+
+### Reuse one submitted version
+
+On a photometric Pipeline with the same opt-ins, use a version when the application knows it wants exactly the last set again. For example, an author can compare a new finish with the original while moving the light. The forward Device keeps its usual replacement API.
+
+```cpp
+auto version = pipeline.cacheMaterialMaps(maps);
+pipeline.draw(view);
+if (!pipeline.selectMaterialMaps(version, false))
+    pipeline.setMaterialMaps({});
+pipeline.draw(view);
+if (!pipeline.selectMaterialMaps(version, true))
+    version = pipeline.cacheMaterialMaps(maps);
+pipeline.draw(view);
+pipeline.setMaterialMaps({});  // Invalidate the version and restore the initial set.
+pipeline.draw(view);
+```
+
+- Cache a **nonempty complete set**. Every cache call takes a fresh snapshot, even at the same address. Change a mip, channel or binding by supplying a new set. The caller can discard its pixels after acceptance. Keep a way to reconstruct them for a cache miss. Never infer identity from a file name or address.
+- Keep the opaque `MaterialMapVersion` with that edit. It does not own pixels or retain GPU memory. Only the creating pipeline can select it, after the first successful submission. Pass `false` for originals and `true` for the submitted version. Either success resets temporal history and updates affected alpha caster revisions on the next draw. An empty, foreign, superseded or unsubmitted handle returns false with no change. Draw a pending version before attempting reuse.
+- While hidden, the last set still counts against the outstanding allowance. Dropping the handle does not evict it. Any successful `setMaterialMaps`, including an empty one, or a new cache call invalidates the handle. A rejected request leaves the previous state intact. Allow for overlapping storage on replacement. Previously submitted work must still finish before retirement. If space is tight, restore with an empty set, draw and wait for retirement before retrying. Recreate a failed device and upload anew.
+- Configure both studios with `-DENGINE_MATERIAL_MAPS=ON`. Run `engine-studio.exe OUTPUT --map-versions` or open the web build with `?versions` and call `await window.draw(i)` for i from 1 through 4 in order. The first and last views show the original. Steps 1 and 3 show blue ink on the receiver, with the original between them. The [studio example](../sample/lighting.hpp) uses a local texture that dies before its first draw.
+
+## Lighting and quality
+
+Both paths use vertex colour, base colour, tangent normals, packed occlusion, roughness and metallic maps, emission, alpha cutoff and sorted straight-alpha blending. The [surface functions](shaders/surface.slang) support coat and brushed finishes. Use finite nonnegative linear RGB, a nonzero direction **toward** the source, ambient light, directional radiance, a world-space inverse-square point light and nonnegative exposure. Set radiance or point intensity to zero to disable that source. Supply clear channels in [0, 1]. Forward clears in display space. Pipeline uses the clear RGB as a linear background and presents opaque output. [Display mapping](shaders/display.slang) applies `x / (1 + x)` to exposed colour and encodes sRGB into a UNORM target.
+
+Choose `Quality` at construction. `Tracing::raster` is the default. `automatic` selects DXR 1.1 on supporting Windows hardware and raster elsewhere. `required` throws when unavailable, including on WebGPU. Read `adapter()` and `tracing()` to confirm selection. Shader, device and allocation errors propagate to the host. `shadowResolution` defaults to 1024 and accepts 32–8192 subject to device limits and available memory.
+
+Set [Effects](pipeline.hpp) per frame. Use finite nonnegative strengths and distances.
+
+| Options | Effect and limits |
+|---|---|
+| `center`, `extent` | Center and half-width of the directional light volume in world units. Extent defaults to 6 and must be at least 0.001. Keep relevant receivers and casters within the raster volume |
+| `shadows`, `bias`, `penumbra` | Direct visibility, world-space offset and filter radius. Defaults are enabled, 0.002 and 1.5 texels. DXR uses penumbra divided by resolution as the directional spread |
+| `indirect`, `bounceRadius`, `samples` | Diffuse return strength, radius in world units and sample count. Defaults are 1, 1.5 and 16. Zero strength or radius disables the return. Choose 1–64 samples |
+| `reflections` | DXR reflection strength, default 1. Set 0 to skip the reflected ray |
+| `feedback` | Upper bound on temporal history weight, default 0.9. Use 0 to disable reuse. Values must be below 1 |
+| `packedMotion` | Off by default. Enable when all deformed draws carry previous local positions and packed RGB8 |
+
+**Raster.** The [light pass](shaders/transport.slang) renders directional-light depth, normals and outgoing light. [Filtering](shaders/bounce.slang) uses nine shadow taps and samples a rotating disk on this reflective shadow map to approximate one diffuse bounce. Only the nearest surface seen by the light contributes at each texel. Thin geometry can leak light. The point light is unshadowed. The light pass still runs with direct shadows off.
+
+**DXR.** [Inline queries](shaders/queries.slang) test cutout coverage, trace directional and point visibility, sample a diffuse hemisphere and trace a rough reflected direction. The outgoing light estimate at a hit includes direct lighting and emission. This is a bounded one-bounce estimate. Misses return black. Directional visibility and reflection rays travel up to twice the extent. Blended surfaces are excluded from secondary shading.
+
+**Temporal.** Select `Sampling::temporal` to accumulate linear HDR history. The [resolve](shaders/resolve.slang) removes projection jitter from motion, rejects depth mismatches and clamps history against a 3 × 3 neighbourhood in YCoCg. Motion and partial coverage reduce reuse. Blended fragments invalidate history at covered pixels. `Sampling::single` disables history. Both paths require filled, direct draws. Pipeline rejects progressive accumulation.
+
+## Meter light in a player
+
+This experimental profile works with any validated scene. Rebuild both the library and the player. Add `engine_stage_photometric(my_player)` after `engine_stage_pipeline(my_player)`. The ordinary profile still uses the original programs. D3D12 photometric players also need `physical-scene-vs.dxil` from that staging call. It limits arithmetic contraction in the current and previous camera transforms. Native page projections and receiver depths use matching arithmetic. WGSL has no corresponding contraction control. Check silhouette and shadow differences on each supported device. If a shader is missing, rebuild the executable with both staging calls and check its shader directory.
+
+```cpp
+#include <engine/device/pipeline.hpp>
+#include <engine/render/photometry.hpp>
+
+void illuminate(engine::render::Scene& scene, const engine::gpu::Config& config,
+                engine::render::ViewInput view) {
+    using namespace engine;
+    using namespace render::photometry;
+    gpu::Pipeline pipeline(scene, config, {.sceneSamples = 4, .photometric = true,
+                                          .reversedDepth = true, .shadowPages = 48});
+    gpu::Lighting sun;
+    sun.radiance = tint(650, {1, .95f, .85f});
+    sun.exposure = Camera{.aperture = 4, .seconds = 1. / 60, .iso = 200}.exposure();
+    const render::lights::Light lamp{.position = {0, 1, 2}, .range = 6,
+                                      .intensity = tint(pointCandela(800))};
+    pipeline.setLights(std::span(&lamp, 1));
+    pipeline.setShadowPages({.lights = {0}, .directional = true});
+    pipeline.draw(view, sun);
+}
+```
+
+For continuous playback keep the pipeline alive across frames. The host chooses the camera, light set and shadow region. This example assumes a receiver close to the origin and uses metres. A 100 cd white point one metre in front of a facing surface gives 100 lux when the range cutoff is disabled. For spot half-angles up to 0.125 radians the photometric shader normally reconstructs the receiver at the pixel centre from the eye, current view-projection and interpolated clip W. This reduces beam-edge error on perspective views. Use a matching eye and matrix with a nearby origin. The narrow cone uses the difference between the lamp and eye before subtracting the receiver offset. The D3D12 shader marks both subtractions precise. Verify precision on each WebGPU implementation. Rebase before constructing float positions if their original separation cannot be represented. Parallel projection falls back to the interpolated position. Occlusion tests still start at the surface. See the [meter](../sample/meter.cpp) for executable controls.
+
+- **Units and exposure.** The incoming directional value is illuminance at normal incidence. Punctual RGB intensities use candela. `Camera::exposure()` computes an ideal manual gain with a 1.2 saturation constant. Compensation +1 doubles it. Supply a finite positive gain. The pipeline applies it before writing scene and reflective-map colour to half floats. Use linear HDR inputs. Exposed values above 65,000 can still clip.
+- **Environment.** Pass a validated [baked environment](../materials/README.md#bake-an-environment-light) in `Quality::environment`. Construction copies it to device memory and replaces constant ambient. Change `Effects::environmentScale` to adjust the strength. To replace the atlas, construct a new pipeline before releasing the old one. A global map cannot account for local occlusion or parallax. DXR secondary hits use the simpler direct-light model.
+- **Coverage.** Set `sceneSamples` to 1 or 4. Four samples cover scene colour, depth and motion. The resolve integrates coverage before display mapping and rejects mixed motion. In photometric mode, rounding on a shared edge can differ by up to 1/128 pixel of motion and 1/1024 of the smaller depth. Larger differences or an empty sample invalidate the motion. The photometric temporal resolve checks depth at all contributing history samples before reconstructing colour. At silhouettes this can leave fewer accumulated samples. Compare edges in motion against a fresh frame at the same jitter phase. The reflective map is single sample. `reversedDepth` also works independently of photometry. It reverses only scene D32 testing. CPU picking, culling, stored motion distances, reflective-map and page coordinates retain their original conventions.
+- **Alpha cutouts.** For thin alpha-tested edges, try `gpu::Quality quality{.sceneSamples = 4, .photometric = true, .sampleCutouts = true};` at pipeline construction. The scene uses the standard four sample offsets. Each sample tests the original mip-zero opacity, vertex colour and material factor against its cutoff. A surviving sample keeps its own colour and depth through intersections and occlusion. Opaque cutouts interpolate colour after multiplying each source texel by alpha. The two additional pipeline states apply only to opaque instances with a positive resolved cutoff. Alternating masked and unmasked instances can increase binding work. When normal filtering is active, each covered sample takes its share of a 4 × 4 grid for the directional light. The four normals per grid cell estimate the spread of the base and coat highlights. Check narrow glints, degenerate tangent frames and normal or roughness textures that cross mask boundaries. This filter remains experimental. Blended draws keep their continuous alpha. Use the same setting when rebuilding after a resize. Other sample counts are rejected. Set `sampleCutouts = false` and recreate the pipeline to restore the single alpha test. Add `engine_stage_photometric_cutouts(my_player)` after the usual staging calls if the player needs masked photometric shading. For the atmosphere variant also add `engine_stage_atmosphere_cutouts(my_player)`. Omit both extra calls for players that never enable the option. Test the GPU’s sample pattern and very small details in motion. The shader differentiates the perspective numerator and reciprocal clip W before dividing at each sample. On these draws a narrow spotlight uses the eye ray at that same sample. For an oblique triangle the ray meets the local geometric plane estimated from position derivatives. A nearly parallel or degenerate plane, or an intersection behind the eye, keeps the sample’s interpolated clip W. Keep float positions near the camera and check grazing faces. This updates local illumination on the receiving surface. If a sample and the centre are in different depth bins, the clustered list merges the two masks before shading, counting each light once. For a spotlight with outer half-angle at most .125 radians, page lookup and slope now follow the same covered sample. Projection uses the receiver relative to the lamp. The native local shadow ray starts at the reconstructed site with the existing normal offset. Shading normals, view direction and wider lights retain their previous inputs. This leaves caster rendering and reflective maps unchanged. A page may partially light a sample near an edge where a hard ray is fully blocked. Check oblique contacts, tiny moving casters and large coordinates separately.
+- **Fine detail.** Use `Effects::filterNormals` with the [surface compiler](../assets/README.md). It integrates directional radiance at up to 25 subpixel positions on normal-mapped surfaces. The directional path retains the full grid on rough materials. A reduced sample count failed moving scan comparisons. Local and environment light use a cheaper normal approximation. Leave it off when validating legacy appearance. Check performance with real screen coverage and verify the roughness mip chain at distance.
+- **Joint filtering (experimental).** To inspect opaque textured surfaces under a directional source and a studio environment, add `engine_stage_joint_filtering(my_player)` alongside `engine_stage_pipeline` and `engine_stage_photometric`. On either raster API, create with `gpu::Quality quality{.sceneSamples = 4, .photometric = true, .jointFiltering = true};` and pass `gpu::Effects effects{.filterNormals = true, .jointFiltering = true};` to `draw`. The [standalone meter](../sample/meter.cpp) demonstrates both flags. The extra pixel program evaluates colour, tangent normal and packed surface channels together at 16 positions per pixel. Each position uses reduced gradients for mip selection. The shader averages the directional, ambient and environment response. It retains the original shadow lookup and local lights. The camera sample count remains one or four.
+  - Set `effects.jointFiltering = false` to return immediately to the existing normal filter. Turning off `filterNormals` also requires clearing `jointFiltering`. A change resets history. Leave both joint flags false and omit the extra staging call to keep the original programs and package.
+  - Blended and alpha-tested draws stay on their original programs, including pixel-frequency masks. Unlit surfaces and zero normal strength keep their original response. Requesting the variant together with an atmosphere, shadow pages or a tracing mode other than `raster` fails at construction. An illuminance measurement must disable the effect. The exposed-colour readback remains available.
+  - This is a fixed integration grid. Compare grazing highlights, surface detail, moving shadows, anisotropy and changes of mip level on real content. It does not integrate a new shadow or geometric normal for each stratum. Glossy subpixel features or almost edge-on surfaces can still alias. Check CPU submission, scene GPU time and actual texture coverage before enabling it in a host.
+- **History.** A new set of lights invalidates history by default. For continuous source motion opt into `Effects::continuousLighting` and set `ViewInput::cut` on abrupt edits, lighting jumps and view cuts. Changes of exposure and effect settings always restart accumulation. Use `reset()` for a new take.
+- **Linear readback.** For analytical checks use `Sampling::single`, even with four coverage samples. Set `Effects::measurement` to `illuminance` for direct, unoccluded lux or `exposed` for linear colour. Select `channel` from 0 to 2. Append a zero byte to the captured RGB bytes and read a big-endian IEEE float. For illuminance the shader stores the chosen channel in two linear half-float lanes. Below one lux it multiplies by 32,768. At or above one lux it divides by 256. The resolve combines both after blending and sample averaging. The upper limit remains 16,640,000 lux. The readback omits the low eight bits of the final float. Restore `Measurement::none` for display.
+
+## Draw a physical sky
+
+Add `engine_stage_atmosphere(my_player)` after `engine_stage_pipeline(my_player)` and `engine_stage_photometric(my_player)`. Bake a [profile](../render/README.md#atmospheric-scattering) offline. Upload the immutable data once during construction. This example assumes a Y-up scene, a camera above sea level, an existing scene, configuration, view and directional light.
+
+```cpp
+auto sky = engine::render::atmosphere::bake();
+engine::gpu::Quality quality{.sceneSamples = 4, .photometric = true,
+                             .reversedDepth = true, .atmosphere = &sky};
+engine::gpu::Pipeline player(scene, config, quality);
+engine::gpu::Effects effects{};
+effects.seaLevel = 0;
+effects.atmosphereSteps = 24;
+player.draw(view, sun, effects);
+```
+
+Include `<engine/render/atmosphere.hpp>` and `<engine/device/pipeline.hpp>`. Set `sun.direction` toward the sun, and `sun.radiance` to illuminance above the atmosphere on a perpendicular surface. Avoid attenuating it twice. Exposure is a positive linear gain. Empty samples see the sky and spherical ground in place of the clear colour. Surface colour receives aerial perspective. Keep the camera inside the atmospheric shell. Choose 1–128 steps. The tested starting range is 16–32. A path under 500 m uses one midpoint segment. Changing altitude with a floating origin requires updating `seaLevel` too.
+
+An invalid atlas throws during construction. Rebuild for a different composition and swap only after the new pipeline succeeds. To restore ordinary lighting, omit the atlas, reset both atmospheric settings and supply a clear colour. A static environment probe remains static. Neither reflected sky misses nor local terrain occlusion of in-scattering, clouds or fog are included. Qualify DXR separately from D3D12 raster and WebGPU.
+
+### Bounded directional casters
+
+Photometric raster supports two independent experimental switches. Rebuild and stage the light and receiver shaders together. The device uses the existing two half-float attachments.
+
+```cpp
+engine::gpu::Quality quality{.shadowResolution = 2048, .photometric = true};
+engine::gpu::Effects effects{.center = {0, 0, 0}, .extent = 8};
+effects.preciseShadowDepth = true;
+effects.extendSunReceivers = true;
+```
+
+- **Depth.** Split 24-bit orthographic depth over two exactly representable channels. Store the third normal component in flux alpha. Direct lighting still reads once per tap. Bounce uses both surfaces. A fully clear texel remains lit. Constrain native photometric texel coordinate arithmetic to limit disagreements at tap boundaries. This last arithmetic rule also applies to the conventional photometric format.
+- **Reach.** A parallel beam can reach a receiver beyond the far plane through an occupied texel. Fit the full moving caster set with a filter guard. Uncaptured objects cannot block light. Keep the near and lateral limits. Use [draw style](../render/README.md) to exclude partially captured backgrounds from this pass. If a silhouette crosses the footprint, use a larger map or a directional page set instead. The option rejects directional pages. Local pages remain available.
+- **Recovery.** Both flags default to false. Restore false to use depth plus one and to stop at the far plane. A switch invalidates history. Neither flag is accepted on legacy or active ray pipelines. The [meter](../sample/meter.cpp) uses shot 87 for a travelling blocker and shot 88 for a tilted emitter. Method bits 1 and 2 independently select split depth and extended reach.
+
+## Local lights and shadow pages
+
+Spotlights with an outer half-angle of 0.125 radians or less use the squared distance between unit directions for falloff. This preserves precision near the axis. Rebuild the shader and light producer together. The original validation still rejects inner and outer angles indistinguishable as single-precision cosines.
+
+`setLights` copies up to 4,096 [point and spot sources](../render/lights.hpp). Empty input removes them. All three methods use the same source order. Compare `Method::clustered` with `tiled` for shallow scenes and `exhaustive` as a reference. A full tile or a grid exceeding the 4 MiB budget falls back to exhaustive evaluation. Inspect `lightStats()` after the draw. Keep the lamp order consistent with the indices selected for shadows.
+
+Spot, cube and cascade lookups share a single filter call in [the receiver](shaders/shadow-pages.slang). A second loop evaluates a resident child first and reads the root only when needed. Preserve the face order at cube corners, the cascade blend, the page guard and the light-relative spot projection. Duplicating the filter can increase pipeline setup time even if only one branch is taken. Rebuild both receiver profiles for your host after a shader change. No new switch or pack migration is required.
+
+To assign more detail to near directional shadows without multiplying every local projection, set `options.divisions = 1`, `options.cascades = 3` and `options.directionalDivisions = {4, 4, 1}`. This takes up to 35 directional layers and one layer per local face. Zero entries retain the global setting. Compile the matching [page shader](shaders/shadow-pages.slang) together with the host. A face now carries its own subdivision count in word 19. Bindings and the header layout are unchanged.
+
+To increase resolution on selected local lights, set `options.localDivisions` in the same order as `options.lights`. This works on both raster APIs. A narrow spot at 2 × 2 can take four additional layers. For a cube the same setting adds up to 24. Leave the vector empty to use `divisions` throughout or specify zero per entry for inheritance. The other valid entries are 1, 2, 4 and 8. Invalid lengths or values raise `std::invalid_argument`. Clear the vector when clearing the selection. The legacy point light uses the global value.
+
+```cpp
+engine::render::shadows::Options options;
+options.divisions = 1;
+options.lights = {7, 3}; // Indices into a host array containing at least eight lights.
+options.localDivisions = {2, 0}; // Refine light 7 only.
+```
+
+On raster pipelines reserve a page pool when constructing the device. Page sides of 128, 256 and 512 allow up to 256, 224 and 56 layers respectively. Every light needs complete coarse coverage. Reserve six layers per point or spot wider than 60° half-angle, one per narrower spot and one per directional cascade. Insufficient root space is an error. Reduce the selection or increase the pool. Missing fine detail uses an existing root. For a refreshed reference set `cache = false` and `allPages = true` and allow space for every fine page. For production diagnostics compare `shadowStats()` updates, hits, evictions and fallbacks with the full redraw.
+
+To test a constrained sun grid, choose the program **before constructing the pipeline**. An ordinary page pipeline stages only the centre receiver. This is the default even if the package also contains the extra programs. To let the host compare both modes, pass `DIRECTIONAL_REFINEMENT` to `engine_stage_photometric` and to each atmosphere or cutout staging helper in use. Keep the regular pipeline staging call unchanged.
+
+```cmake
+engine_stage_pipeline(player)
+engine_stage_photometric(player DIRECTIONAL_REFINEMENT)
+```
+
+```cpp
+engine::gpu::Quality quality{.sceneSamples = 4, .photometric = true,
+                             .shadowPages = 56, .pageSize = 512,
+                             .directionalRefinement = true};
+engine::gpu::Pipeline player(scene, config, quality);
+engine::render::shadows::Options pages;
+pages.directional = true;
+pages.refineDirectional = true;
+player.setShadowPages(pages);
+```
+
+For code using the original trial in `4262c22`, add both the staging argument and the quality flag. Rebuild the program and shaders together in a fresh directory. A missing page pool or requesting refinement on an ordinary pipeline raises `std::invalid_argument`. An unsupported toggle leaves the previous selection intact. Rebuild the package if a shader is missing or the stages disagree. Custom page readers use the fourth word of the sun source to select centroid interpolation. Zero keeps the pixel centre.
+
+The switch keeps the shadow receiver on the covered primitive at partially covered edges. The page vertex program emits a second world position. Only the sun lookup reads it. Plane derivatives, material coordinates and motion still use centre interpolation. The chosen point can differ between devices. It represents the primitive once per pixel and cannot resolve a shadow that varies between covered samples. It also cannot correct missing alpha coverage in the caster. Compare a complete grid and a constrained pool with the switch enabled on both. Clear the switch to restore centre interpolation and ordinary world bounds. The legacy directional map, local lights and DXR keep their previous sampling. The capable program still occupies memory when the per-frame switch is off. In the first RTX 4090 station test the difference was 18 MiB of DXGI process local usage. To restore the smaller program, recreate the pipeline with the quality flag off. Omit the optional staging argument to remove the unused shaders from a clean package.
+
+`setShadowPages({})` restores the default directional map and unshadowed raster local lights. The shadow pool requires `Tracing::raster`. For DXR leave the pool empty and enable `Effects::traceLocalShadows` only after confirming `tracing()`. Local shadowing is direct illumination only. For a hard emitter use `penumbra = 0`. Keep CPU bounds conservative for animated casters, including those outside the view. Recreate the pipeline after changing immutable topology, textures or sidedness. For an untouched stock host leave photometry, reversed depth and the extra programs disabled.
+
+## Cull repeated meshes on the GPU
+
+The optional [visibility plan](visibility.hpp) works with a custom draw pass. Supply indexed meshes, a fixed-capacity array of 32-byte instance records and a camera. Each record is two float4s, `a` and `b`. Use the same coordinates for `a.xyz` and the eye. One material can use one to six meshes ordered finest to coarsest. The GPU classifies each instance once, assigns stable prefix ranks and emits one compacted vertex stream plus one 20-byte indexed indirect command per level. Retain the direct draw for devices without the needed features. The base Device and Pipeline leave this pass disabled.
+
+This example prepares 129 instances across two contiguous source ranges. At 1,000 pixels of focal length and unit bias the second mesh starts at 12 metres. The final physical transition guarantees the coarse mesh by 30 metres even with a longer lens.
+
+```cpp
+#include <engine/device/visibility.hpp>
+
+int main() {
+    namespace v = engine::gpu::visibility;
+    v::Plan plan;
+    plan.add({.sphere = {.5f, .8f, 0, 0}, .cutoffs = {.012f}, .options = {0, 1, 24, 30}},
+             {{120, 0}, {24, 120}});
+    const std::array ranges{v::Block{0, 128, 0, 0}, v::Block{128, 1, 0, 0}};
+    plan.assign(ranges, 129, 2);
+    return plan.meshes.size() == 2 ? 0 : 1;
+}
+```
+
+- A block stores first slot, population from 1 to 128, prototype index and a one-based suppression mask index. Use 0 for no mask. Sort by prototype and within each prototype by the required draw order. Do not list the same slot twice unless a duplicate is intended. An empty span clears all command counts at the next dispatch. Validate the actual GPU source buffer against the capacity given to `assign`. Keep the mesh catalogue fixed and flag every change to profiles or blocks. Maximums are 32,768 blocks and 4,096 commands.
+- To hide deleted or superseded instances without moving slots, pass a fourth argument to `assign`, a span of `Block` masks. Each mask contains four 32-bit words. Setting bit `lane % 32` in word `lane / 32` suppresses that lane. Several blocks can share a mask. The backends append masks to the uploaded table and remap references. Keep the CPU block indices one-based. Signal updates when masks change. A missing referenced mask is an error.
+- Place the sphere at `a.xyz + (0, sphere.x * a.w, 0)`. Its radius is `options.x + abs(a.w) * hypot(sphere.y, sphere.w * abs(b.z) * length(b.xy)) + sphere.z * length(b.xy)`. Include all deformation and every level. Zero radius keeps the instance in the frustum pass. A perspective camera conservatively tests the eye and side planes. Hidden-surface occlusion and exact near/far clipping remain separate.
+- Cutoffs increase in world units per pixel. Put thresholds one to four in `cutoffs` and the fifth in `tuning.x`. The selection uses distance to the sphere centre divided by vertical focal length in pixels. Set `options.y` to 1 for normal detail, less than 1 for finer detail or 0 to keep level zero until the optional physical transition. Use `options.zw` as a start and end distance for matching a permanent coarse representation before eviction. Equal endpoints disable that transition.
+- To fade instead of switching in one frame, optionally list the same blocks and meshes under a pair of profiles. Set `transition = {0, 0, halfWidth, 0}` and `{0, 0, halfWidth, 1}`. The band runs from cutoff × (1 − halfWidth) to cutoff × (1 + halfWidth). Adjacent bands must be disjoint. Both profiles need their own output capacity. Outside a band, and in a shadow pass, only the primary emits. Inside, the finer primary and coarser companion emit complementary coverage. The detailed-to-permanent transition reaches the end of the last band before eviction.
+- This encoding requires a **positive finite normal float** in `b.w` with nine dispensable low bits, such as a tint. No negative values or negative zero. In both profiles an output with sign set carries coverage in bits 0–7 (units of 1/255), companion flag in bit 8. Use `asfloat(asuint(b.w) & 0x7ffffe00u)` to decode a marked value. Leave unmarked values intact. Use the same per-pixel threshold pattern for both draws. With threshold sample s in [0,1), keep primary pixels where s is below their coverage and companion pixels where s is at least one minus theirs. This trades more draws and a small scalar quantisation for a smoother transition. For exact data or different shaders leave all four fields zero.
+- Optional `tuning.yz` reduces density smoothly across a world-distance interval. Use it only where other geometry maintains coverage or small details can disappear. `tuning.w` staggers transitions by a fraction below 1. Both use a stable hash of `b.xy`. Choose varied, persistent values for that pair.
+- The [shared compute shader](shaders/visibility.slang) reads nine float4s at the start of the uniform buffer. Supply four column-major matrix columns, eye/time, right, up, forward and viewport dimensions with reciprocal dimensions. Scale the right/up vectors by the respective half-frustum tangents, use unit forward and set `right.w = 0` for the camera. For a directional light set `right.w = 1` and supply the orthographic light matrix, with depth in [0, 1]. Keep all eye vectors and viewport values for consistent detail. Leave `up.w = 0` to match camera detail. A positive `up.w` sets a minimum shadow sample pitch in world units per texel and can reduce far caster detail. Check for detached shadows when increasing it. Keep `forward.w` zero for a shared light atlas. For a directional map consumed solely by the supplied eye, a positive value enables receiver culling. Set it in world units to bound the maximum normal displacement, filter footprint, comparison bias and any eye projection jitter. The shader conservatively clips the swept caster sphere against the expanded eye planes along increasing orthographic depth.
+
+Compile `classifyMain`, `prefixMain` and `scatterMain` separately. The example build stages `visibility-{classify,prefix,scatter}.dxil` or `.wgsl` with column-major layout. Budget 4,672 bytes per reserved block for the dispatch table, mask capacity, ranks and full output, plus 96 bytes per prototype and 36 bytes per command. Account separately for the source, upload buffers and optional readback.
+
+1. On [D3D12](d3d12/visibility.hpp), call `VisibilityPass::create` once, then `encode` before drawing. For several sequential views call `upload` once and `dispatch` per view. Pass `reuse = true` after the first view in the same submission. Draw each view before overwriting its output. Use one direct queue and wait for each frame slot's fence before writing its staging memory again.
+2. On [WebGPU](webgpu/visibility.mjs), require `indirect-first-instance`, a storage source and a uniform buffer per simultaneous camera. Pass the validated tables to `update(blocks, profiles, catalogue, masks)` before `dispatch`. The fourth argument is an optional `Uint32Array`. After the first update the catalogue may be null. Use the optional third dispatch argument to select another camera buffer. Submit the previous frame before writing its buffers again.
+3. Bind your geometry and pipeline, then call `bind` for a per-instance vertex slot with stride 32. D3D12 `draw` takes the first command and command count. WebGPU `draw` takes one command index. A measured run can copy the final counters for inspection after GPU completion. Ordinary frames need no readback. Recreate all affected buffers and bindings on a capacity change or device replacement.
+
+## Bend a flexible mesh
+
+Reserve a contiguous tail of vertices and draws with `scene.deform.firstVertex` and `firstDraw`. Set conservative local draw bounds for the whole motion. Supply fixed bind vertices with ordinary RGB, valid normals and tangents. Use separate ranges for rigid draws. Add `engine_stage_bend(my_player)` beside `engine_stage_pipeline(my_player)`. The extra shader and buffers are optional. [LightingStudio::drawBend](../sample/lighting.hpp) uses a generated ribbon on both platforms.
+
+```cpp
+// Construct once. The declared tail stays immutable over this pipeline's life.
+engine::gpu::Pipeline pipe(scene, config, {.computeBend = true});
+auto initial = scene.nodes[node].local;
+engine::render::Bend field{.reach = {2, -3, .4f, .2f}, .collar = .01f};
+engine::gpu::Effects effects{.packedMotion = true};
+
+// Per frame, drive the positive and negative ends in local coordinates.
+field.top = {.08f, -.06f, .002f, 0};
+field.bottom = {-.02f, .01f, 0, 0};
+scene.nodes[node].local = initial * field.carrier();
+scene.updateWorld();
+pipe.draw(input, light, effects, engine::render::ScenePolicy{}, &field);
+```
+
+The [field](../render/README.md#local-bend-field) is borrowed for this call. The pipeline remembers the prior parameters for motion vectors, computes the current vertices before lighting, and refits the moving ray geometry on DXR. Camera cuts and changes to the pivot, scale, reach, vertical gains or collar discard prior positions. A single pipeline uses one field for the whole tail. Keep its revision fixed and disable CPU skinning there. For mixed or independent streams, use the lower-level device passes and provide a separate field per range. Keep the CPU skinning path for poses driven by a skeleton.
+
+## Lifetime and inputs
+
+1. Finalize scene topology, animation ranges and bindings before constructing a view. [Map binding](../render/bindings.hpp) may append shared white and flat-normal defaults. Keep the scene in place and the window or canvas valid through destruction. Rebuild on changes to topology, texture contents, map selection or sidedness.
+2. Update transforms, visibility, factors and lighting between frames. Keep world transforms nonsingular and orientation preserving. Bake mirrored geometry before import. Call `scene.updateWorld()` after local edits. Use one view per surface on one thread. Consume borrowed packets before preparing another frame.
+3. [Animation](../animation/README.md) uses a contiguous tail of vertices and draws. Publish the pose before drawing. Each device uploads the tail when its revision changes. Use ordinary vertex colour with Device. With Pipeline and `packedMotion` set, use `actor.skin(scene, player, true)` and seed the new pose twice on a seek. This encoding sacrifices vertex alpha.
+4. Skip zero extents. Update the canvas drawing buffer and call `resize(w, h)` with physical pixels, then update camera aspect and input dimensions. Pipeline resets history on resize, camera cuts, changes to lights or effects and skipped surface submissions. Call `reset()` or set `input.cut` on teleports, material edits and other discontinuities.
+5. Handle exceptions at the host boundary. Correct invalid data before retrying. On graphics device loss stop rendering and recreate the device and resources. Follow the [WebGPU startup and recovery rules](webgpu/README.md#browser-startup-and-lifetime) for browser sessions.
+
+## Extend the pipeline
+
+Keep the [instance layout](shaders/types.slang), [forward uniforms](lighting.cpp) and [pipeline constants](transport.hpp) synchronized with their shaders. For custom passes use the [Windows](d3d12/README.md#extending-the-native-pipeline) or [browser](webgpu/README.md#custom-passes) primitives. [engine_shader](compile.cmake) accepts an output variable, output directory, stem, source path, entry point, stage and optional flags. It uses column-major matrices, SM 6.5 DXIL on Windows and `WEB=1` WGSL on Wasm. Track additional include directories in build dependencies.
+
+## Test conservative depth rejection
+
+The optional [packed depth pyramid](occlusion.hpp) and [compute passes](shaders/occlusion.slang) take current-camera **reversed** depth samples. The caller supplies one linear array of 32-bit floats in pixel order, then sample order. Read every 1× or 4× sample from opaque geometry. Clear, invalid samples and incomplete tiles keep boxes visible. Only a strictly nearer surface across the entire padded projection can reject a box.
+
+```cpp
+#include <engine/device/occlusion.hpp>
+
+bool hidden(std::span<const float> depth) {
+    using namespace engine::gpu::visibility;
+    OcclusionParams params{{128, 96, 4, 0}, {1, 21, 21, 0},
+                           {64.f, 48.f, .01f, 12000.f}, {64.f, 48.f, 0, 0}};
+    OcclusionPyramid pyramid;
+    pyramid.build(params, depth);
+    return pyramid.occluded(params, {{-1, -1, 8, 0}, {1, 1, 10, 0}});
+}
+```
+
+Pass a positive-forward view-space box enclosing all deformations and detail levels. Set the current camera and depth tokens to the same nonzero value only for the exact same frame, jitter, viewport and lens. Set the caster field for shadow work. Skip rejection on missing inputs, invalid history, camera cuts without a fresh depth seed, or an unsupported sample count. Check dimensions and buffer sizes on the CPU before issuing any work. The CPU builder throws on malformed layouts.
+
+Dispatch `reduceMain` over each output level in 8 × 8 groups with a separate immutable parameter block per dispatch. Use `occlusionLevel` for packed offsets. The first level reduces 4 × 4 pixels including every sample. Later levels halve each axis with upward rounding. Order writes before dependent reads, including a UAV barrier between levels on D3D12. Dispatch `queryMain` over 64 boxes per group. Only flag 1 means hidden. Bindings 0–4 are the uniform block, source depths, boxes, writable levels and writable flags. These controls have no effect on existing draw lists until a host supplies depth and consumes the flags. Start with counts only and compare to an unculled raster oracle. See the independent hardware checks.
+
+## Experimental differential motion
+
+When narrow triangles on one smooth moving object appear to lose history, compare the two motion paths. This option interpolates the difference between previous and current clip coordinates. It preserves the previous depth separately and rejects reprojection at or behind the previous eye plane. The history weights, jitter convention, depth and velocity checks stay the same.
+
+Rebuild the library and application together after updating the `Quality` header. Stage the matching shader pair on the host target. Never substitute either stage individually. Their internal varying has a different meaning from the ordinary pair.
+
+```cmake
+engine_stage_pipeline(my_player)
+engine_stage_photometric(my_player)
+engine_stage_differential_motion(my_player)
+```
+
+```cpp
+engine::gpu::Quality quality{};
+quality.photometric = true;
+quality.sceneSamples = 4;
+quality.differentialMotion = true;
+```
+
+Use that quality at pipeline construction. Request temporal sampling on the view and keep consecutive frames in the same pipeline. Compare with a fresh pipeline setting `differentialMotion` to false. Restore the original path by omitting the option and its staging call. The [meter](../sample/README.md#compare-differential-motion) exercises this without a consumer.
+
+Keep `Effects::continuousLighting` false for moving lights. Retaining history across a fast change of illumination produced visible lag at a moving boundary, even when both devices agreed.
+
+This pilot covers ordinary photometric raster on both APIs and the Windows ray-query path. The default stays off. Missing programs are setup errors. The profile rejects atmosphere, shadow pages, directional refinement, sample-frequency cutouts and the joint filtering pipeline. Changing a depth calculation cannot distinguish separate objects with indistinguishable depth and velocity. Evaluate disocclusions, deformation and transparency on your own content before using it.

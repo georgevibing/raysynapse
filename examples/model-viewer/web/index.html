@@ -1,0 +1,471 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0c0d10">
+  <title>Model Viewer · RaySynapse</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36' fill='%23ff8047'%3E%3Cpath d='M1 22 13 3h7L1 32zM8 32 26 3h8L16 32zm14 0 6-10 7 10z'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <main class="stage" id="stage">
+    <canvas
+      id="canvas"
+      tabindex="0"
+      aria-label="Interactive 3D model viewport. Drag or use arrow keys to orbit. Scroll, pinch, or press plus and minus to zoom. Press Space to toggle key light sweep, backtick for free flight, R to reset, or drop a local GLB file."
+    ></canvas>
+
+    <div class="reticle" aria-hidden="true">
+      <span>+</span>
+      <span>+</span>
+      <span>+</span>
+      <span>+</span>
+    </div>
+
+    <header class="topbar">
+      <div class="identity">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 36 36" width="20" height="20" fill="currentColor">
+            <path d="M1 22 13 3h7L1 32zM8 32 26 3h8L16 32zm14 0 6-10 7 10z"/>
+          </svg>
+        </div>
+        <div class="identity-copy">
+          <div class="eyebrow">
+            <span class="eyebrow-rule" aria-hidden="true"></span>
+            <span>RaySynapse</span>
+            <span class="sep" aria-hidden="true">/</span>
+            <span>Model Viewer</span>
+          </div>
+          <div class="title-row">
+            <h1 id="scene-title">Rangefinder</h1>
+            <button
+              type="button"
+              id="btn-example-top"
+              class="chip-btn"
+              hidden
+              title="Return to built-in Rangefinder"
+            >
+              <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 7.5A5 5 0 1 1 4.4 11"/>
+                <path d="M3 3.5v4h4"/>
+              </svg>
+              <span>Example</span>
+            </button>
+          </div>
+          <p class="scene-meta" id="scene-meta">Built-in example · WebGPU</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div
+          class="segmented segmented--top"
+          id="quality-top"
+          role="radiogroup"
+          aria-label="Render quality profile"
+        >
+          <button
+            type="button"
+            role="radio"
+            aria-checked="false"
+            data-quality="0"
+            title="Low · 960 px max edge · 512 shadow"
+          >Low</button>
+          <button
+            type="button"
+            role="radio"
+            aria-checked="true"
+            data-quality="1"
+            title="Standard · 1440 px max edge · 1024 shadow"
+          >Standard</button>
+          <button
+            type="button"
+            role="radio"
+            aria-checked="false"
+            data-quality="2"
+            title="High · 2048 px max edge · 2048 shadow"
+          >High</button>
+        </div>
+
+        <button
+          type="button"
+          id="btn-help"
+          class="icon-btn"
+          aria-expanded="false"
+          aria-controls="shortcuts-dialog"
+          aria-label="Controls and keyboard shortcuts"
+          title="Shortcuts (?)"
+        >
+          <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="9" cy="9" r="7.25"/>
+            <path d="M6.9 7.1a2.2 2.2 0 1 1 3.2 1.95c-.75.4-1.1.8-1.1 1.6"/>
+            <circle cx="9" cy="13.1" r=".6" fill="currentColor" stroke="none"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="flight-banner" id="flight-banner" hidden role="status" aria-live="polite">
+      <span class="flight-dot" aria-hidden="true"></span>
+      <span class="flight-label">Flight</span>
+      <span class="flight-hint" id="flight-hint">
+        Mouse looks · <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move · <kbd>Q</kbd>/<kbd>E</kbd> height · <kbd>Shift</kbd> fast · Click to lock
+      </span>
+      <span class="flight-speed" id="flight-speed">0.85×</span>
+      <button type="button" id="btn-exit-flight" class="chip-btn chip-btn--accent">
+        <span>Exit</span>
+        <kbd>`</kbd>
+      </button>
+    </div>
+
+    <div class="toast" id="toast" hidden role="status" aria-live="polite">
+      <span class="toast-icon" id="toast-icon" aria-hidden="true"></span>
+      <p class="toast-message" id="toast-message"></p>
+      <button type="button" id="toast-close" class="toast-close" aria-label="Dismiss message">
+        <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+          <path d="M4 4l8 8M12 4l-8 8"/>
+        </svg>
+      </button>
+    </div>
+
+    <aside class="inspector" id="inspector" aria-label="Viewer controls">
+      <div class="inspector-head">
+        <div class="inspector-title">
+          <h2>Controls</h2>
+          <output id="render-res" class="res-badge" title="Active render buffer dimensions">-- × --</output>
+        </div>
+        <button
+          type="button"
+          id="btn-inspector-close"
+          class="icon-btn icon-btn--sm"
+          aria-label="Hide controls panel"
+          title="Hide controls"
+        >
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+            <path d="M4 4l8 8M12 4l-8 8"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="inspector-body">
+        <section class="panel-group" aria-labelledby="group-scene">
+          <div class="group-head">
+            <h3 id="group-scene">Asset</h3>
+            <span class="group-note">Local only · ≤ 32 MiB</span>
+          </div>
+          <div class="btn-pair">
+            <button type="button" id="btn-open-panel" class="action-btn action-btn--primary">
+              <svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M9 11.5V3.5"/>
+                <path d="M5.75 6.75 9 3.5l3.25 3.25"/>
+                <path d="M3.25 11.75v2a1 1 0 0 0 1 1h9.5a1 1 0 0 0 1-1v-2"/>
+              </svg>
+              <span>Open .glb</span>
+            </button>
+            <button type="button" id="btn-example-panel" class="action-btn" disabled>
+              <svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3.5 8.5a5.5 5.5 0 1 1 1.6 3.9"/>
+                <path d="M3.5 4v4.5H8"/>
+              </svg>
+              <span>Example</span>
+            </button>
+          </div>
+          <p class="asset-stats" id="asset-stats">Drop a self-contained .glb anywhere on the viewport.</p>
+        </section>
+
+        <section class="panel-group" aria-labelledby="group-camera">
+          <div class="group-head">
+            <h3 id="group-camera">Camera</h3>
+            <span class="group-note" id="camera-mode-label">Orbit</span>
+          </div>
+
+          <div class="control-row">
+            <div class="control-label-row">
+              <label for="range-yaw">Rotate yaw</label>
+              <output for="range-yaw" id="out-yaw">+17°</output>
+            </div>
+            <div class="slider-wrap">
+              <button type="button" class="step-btn" id="btn-yaw-dec" aria-label="Rotate left 15 degrees" title="Rotate left 15°">
+                <svg viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M8.75 3.25 5 7l3.75 3.75"/>
+                </svg>
+              </button>
+              <input type="range" id="range-yaw" min="-180" max="180" step="1" value="17">
+              <button type="button" class="step-btn" id="btn-yaw-inc" aria-label="Rotate right 15 degrees" title="Rotate right 15°">
+                <svg viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M5.25 3.25 9 7l-3.75 3.75"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="control-row">
+            <div class="control-label-row">
+              <label for="range-pitch">Elevation pitch</label>
+              <output for="range-pitch" id="out-pitch">+10°</output>
+            </div>
+            <div class="slider-wrap">
+              <button type="button" class="step-btn" id="btn-pitch-dec" aria-label="Lower camera pitch 10 degrees" title="Lower pitch 10°">
+                <svg viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M3.25 5.25 7 9l3.75-3.75"/>
+                </svg>
+              </button>
+              <input type="range" id="range-pitch" min="-85" max="85" step="1" value="10">
+              <button type="button" class="step-btn" id="btn-pitch-inc" aria-label="Raise camera pitch 10 degrees" title="Raise pitch 10°">
+                <svg viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M3.25 8.75 7 5l3.75 3.75"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="control-row">
+            <div class="control-label-row">
+              <label for="range-zoom">Zoom</label>
+              <output for="range-zoom" id="out-zoom">1.00×</output>
+            </div>
+            <div class="slider-wrap">
+              <button type="button" class="step-btn" id="btn-zoom-dec" aria-label="Zoom out" title="Zoom out (−)">
+                <svg viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+                  <path d="M3.5 7h7"/>
+                </svg>
+              </button>
+              <input type="range" id="range-zoom" min="0.35" max="8" step="0.05" value="1">
+              <button type="button" class="step-btn" id="btn-zoom-inc" aria-label="Zoom in" title="Zoom in (+)">
+                <svg viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+                  <path d="M3.5 7h7M7 3.5v7"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel-group" aria-labelledby="group-light">
+          <div class="group-head">
+            <h3 id="group-light">Key Light</h3>
+            <button type="button" id="btn-light-panel" class="inline-toggle" aria-pressed="false">
+              <span class="inline-toggle-label">Sweep</span>
+              <kbd>Space</kbd>
+            </button>
+          </div>
+          <div class="control-row">
+            <div class="control-label-row">
+              <label for="range-light">Azimuth</label>
+              <output for="range-light" id="out-light">39°</output>
+            </div>
+            <div class="slider-wrap">
+              <button type="button" class="step-btn" id="btn-light-dec" aria-label="Turn key light counter-clockwise 20 degrees" title="Light −20°">
+                <svg viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M8.75 3.25 5 7l3.75 3.75"/>
+                </svg>
+              </button>
+              <input type="range" id="range-light" min="0" max="360" step="1" value="39">
+              <button type="button" class="step-btn" id="btn-light-inc" aria-label="Turn key light clockwise 20 degrees" title="Light +20°">
+                <svg viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M5.25 3.25 9 7l-3.75 3.75"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel-group" aria-labelledby="group-quality">
+          <div class="group-head">
+            <h3 id="group-quality">Quality Profile</h3>
+            <span class="group-note">Direct · No history</span>
+          </div>
+          <div
+            class="segmented segmented--panel"
+            id="quality-panel"
+            role="radiogroup"
+            aria-label="Render quality profile"
+          >
+            <button type="button" role="radio" aria-checked="false" data-quality="0">Low</button>
+            <button type="button" role="radio" aria-checked="true" data-quality="1">Standard</button>
+            <button type="button" role="radio" aria-checked="false" data-quality="2">High</button>
+          </div>
+          <p class="quality-spec" id="quality-spec">1440 px max edge · 1024 shadow</p>
+        </section>
+
+        <section class="panel-group panel-group--legend" aria-label="Control reference">
+          <dl class="mini-legend">
+            <div><dt>Drag</dt><dd>Orbit</dd></div>
+            <div><dt>Wheel / Pinch</dt><dd>Zoom</dd></div>
+            <div><dt><kbd>Space</kbd></dt><dd>Light sweep</dd></div>
+            <div><dt><kbd>`</kbd></dt><dd>Free flight</dd></div>
+            <div><dt><kbd>R</kbd></dt><dd>Reset view</dd></div>
+            <div><dt><kbd>?</kbd></dt><dd>All keys</dd></div>
+          </dl>
+        </section>
+      </div>
+    </aside>
+
+    <nav class="dock" aria-label="Quick viewer actions">
+      <button type="button" id="btn-open-dock" class="dock-btn" title="Open local .glb file (≤ 32 MiB)">
+        <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M9 11.5V3.5"/>
+          <path d="M5.75 6.75 9 3.5l3.25 3.25"/>
+          <path d="M3.25 11.75v2a1 1 0 0 0 1 1h9.5a1 1 0 0 0 1-1v-2"/>
+        </svg>
+        <span class="dock-label">Open .glb</span>
+      </button>
+
+      <span class="dock-sep" aria-hidden="true"></span>
+
+      <div class="dock-group" role="group" aria-label="Zoom">
+        <button type="button" id="btn-zoom-out" class="dock-btn dock-btn--icon" aria-label="Zoom out" title="Zoom out (−)">
+          <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+            <path d="M3.5 8h9"/>
+          </svg>
+        </button>
+        <output id="dock-zoom" class="dock-readout" aria-label="Zoom level">1.00×</output>
+        <button type="button" id="btn-zoom-in" class="dock-btn dock-btn--icon" aria-label="Zoom in" title="Zoom in (+)">
+          <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+            <path d="M3.5 8h9M8 3.5v9"/>
+          </svg>
+        </button>
+      </div>
+
+      <span class="dock-sep" aria-hidden="true"></span>
+
+      <button
+        type="button"
+        id="btn-light-dock"
+        class="dock-btn"
+        aria-pressed="false"
+        title="Toggle key light sweep (Space)"
+      >
+        <svg class="icon-play" viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="9" cy="9" r="3.2"/>
+          <path d="M9 2.2v1.6M9 14.2v1.6M2.2 9h1.6M14.2 9h1.6M4.2 4.2l1.1 1.1M12.7 12.7l1.1 1.1M13.8 4.2l-1.1 1.1M5.3 12.7l-1.1 1.1"/>
+        </svg>
+        <span class="dock-label" id="dock-light-label">Light</span>
+      </button>
+
+      <button
+        type="button"
+        id="btn-fly-dock"
+        class="dock-btn"
+        aria-pressed="false"
+        title="Toggle free flight mode (`)"
+      >
+        <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 10.2 15 3.5 11.2 15l-2.3-3.7z"/>
+          <path d="M8.9 11.3 15 3.5"/>
+        </svg>
+        <span class="dock-label">Fly</span>
+      </button>
+
+      <button type="button" id="btn-reset-dock" class="dock-btn" title="Reset camera and lighting (R)">
+        <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3.5 8.5a5.5 5.5 0 1 1 1.6 3.9"/>
+          <path d="M3.5 4v4.5H8"/>
+        </svg>
+        <span class="dock-label">Reset</span>
+      </button>
+
+      <span class="dock-sep" aria-hidden="true"></span>
+
+      <button
+        type="button"
+        id="btn-inspector-toggle"
+        class="dock-btn"
+        aria-expanded="false"
+        aria-controls="inspector"
+        title="Toggle controls panel"
+      >
+        <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+          <path d="M3 5.5h12M3 12.5h12"/>
+          <circle cx="6.5" cy="5.5" r="1.75" fill="var(--surface-solid)"/>
+          <circle cx="11.5" cy="12.5" r="1.75" fill="var(--surface-solid)"/>
+        </svg>
+        <span class="dock-label">Controls</span>
+      </button>
+    </nav>
+
+    <section
+      class="shortcuts"
+      id="shortcuts-dialog"
+      hidden
+      role="dialog"
+      aria-labelledby="shortcuts-heading"
+    >
+      <div class="shortcuts-head">
+        <h2 id="shortcuts-heading">Controls &amp; Shortcuts</h2>
+        <button type="button" id="btn-help-close" class="icon-btn icon-btn--sm" aria-label="Close shortcuts">
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+            <path d="M4 4l8 8M12 4l-8 8"/>
+          </svg>
+        </button>
+      </div>
+      <div class="shortcuts-grid">
+        <div class="shortcut-section">
+          <h3>Orbit &amp; Inspection</h3>
+          <dl>
+            <div><dt>Drag / 1 finger</dt><dd>Orbit camera around model</dd></div>
+            <div><dt>Wheel / 2-finger pinch</dt><dd>Zoom in or out</dd></div>
+            <div><dt><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Orbit when viewport is focused</dd></div>
+            <div><dt><kbd>+</kbd> / <kbd>−</kbd></dt><dd>Zoom in or out when focused</dd></div>
+            <div><dt><kbd>Space</kbd></dt><dd>Play or pause key light sweep</dd></div>
+            <div><dt><kbd>R</kbd></dt><dd>Reset camera, light and flight</dd></div>
+          </dl>
+        </div>
+        <div class="shortcut-section">
+          <h3>Free Flight</h3>
+          <dl>
+            <div><dt><kbd>`</kbd> (Backtick)</dt><dd>Toggle flight; restores prior orbit</dd></div>
+            <div><dt>Move mouse</dt><dd>Look freely without holding a button</dd></div>
+            <div><dt>Click viewport</dt><dd>Optional pointer lock; <kbd>Esc</kbd> releases</dd></div>
+            <div><dt><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></dt><dd>Move forward, left, back, right</dd></div>
+            <div><dt><kbd>Q</kbd> / <kbd>E</kbd></dt><dd>Move down or up locally</dd></div>
+            <div><dt><kbd>Shift</kbd> / <kbd>C</kbd> / Wheel</dt><dd>Faster, slower, or tune flight speed</dd></div>
+          </dl>
+        </div>
+        <div class="shortcut-section">
+          <h3>Local GLB Import</h3>
+          <dl>
+            <div><dt>Drop or Open .glb</dt><dd>Packs locally in browser; nothing uploaded</dd></div>
+            <div><dt>Limit</dt><dd>Single self-contained .glb up to 32 MiB</dd></div>
+            <div><dt>Recovery</dt><dd>Invalid files keep the last working scene</dd></div>
+          </dl>
+        </div>
+      </div>
+    </section>
+
+    <div class="dropzone" id="dropzone" hidden aria-hidden="true">
+      <div class="dropzone-card">
+        <svg viewBox="0 0 36 36" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M18 4 30 10.5v15L18 32 6 25.5v-15z"/>
+          <path d="M6 10.5 18 17l12-6.5"/>
+          <path d="M18 17v15"/>
+        </svg>
+        <p class="dropzone-title">Drop GLB to inspect locally</p>
+        <p class="dropzone-sub">Single self-contained .glb up to 32 MiB · Processed in your browser</p>
+      </div>
+    </div>
+
+    <section class="curtain" id="curtain" aria-live="polite">
+      <div class="curtain-card">
+        <div class="curtain-brand">
+          <svg viewBox="0 0 36 36" width="24" height="24" fill="currentColor" aria-hidden="true">
+            <path d="M1 22 13 3h7L1 32zM8 32 26 3h8L16 32zm14 0 6-10 7 10z"/>
+          </svg>
+          <span>RaySynapse</span>
+        </div>
+        <h2 id="curtain-title">Preparing WebGPU Viewer</h2>
+        <p id="curtain-detail">Checking hardware WebGPU support…</p>
+        <ul class="curtain-steps" id="curtain-steps" hidden></ul>
+        <div class="curtain-actions" id="curtain-actions" hidden>
+          <button type="button" id="btn-reload" class="action-btn action-btn--primary">Reload viewer</button>
+        </div>
+      </div>
+    </section>
+
+    <input type="file" id="glb-input" accept=".glb,model/gltf-binary" hidden>
+    <div class="sr-only" id="sr-status" role="status" aria-live="polite" aria-atomic="true"></div>
+  </main>
+
+  <script type="module" src="./viewer-ui.mjs"></script>
+</body>
+</html>

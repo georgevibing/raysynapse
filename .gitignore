@@ -1,0 +1,15 @@
+/out/
+/build/
+/cmake-build-*/
+node_modules/
+.vs/
+.env
+.env.*
+CMakeUserPresets.json
+__pycache__/
+*.dll
+*.pdb
+*.exe
+*.wasm
+*.pack
+*.rig

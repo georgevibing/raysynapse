@@ -1,0 +1,81 @@
+#pragma once
+#include "pipeline.hpp"
+#include <optional>
+
+namespace engine::gpu::detail {
+struct alignas(16) Constants {
+    glm::mat4 vp, previous, sun, inverseSun;
+    glm::vec4 eyeTime, ambientExposure, direction, radiance, pointPosition, pointIntensity;
+    glm::vec4 screen, filter, bounce, temporal, clear, jitter;
+    glm::vec4 reserved[4];
+};
+static_assert(sizeof(Constants) == 512 && offsetof(Constants, screen) == 352);
+Constants constants(const render::FramePacket<1>& packet, const Lighting& lighting, const Effects& effects,
+                    unsigned resolution, unsigned firstDraw);
+void validateQuality(const Quality& quality);
+void validatePages(unsigned count, unsigned size, bool directionalRefinement,
+                   const render::shadows::Options& options);
+inline const char* pageProgram(bool directionalRefinement) {
+    return directionalRefinement ? "pages" : "center-pages";
+}
+void reverseDepth(Constants& frame, glm::vec2 planes);
+void configureAtmosphere(Constants& frame, const Effects& effects);
+void configurePhotometry(Constants& frame, const Effects& effects, bool environment, bool local);
+
+// Choose from the resolved instances each frame. Preserve sorted draw IDs and
+// split before the backend can batch consecutive draws by material alone.
+template <class States, class Emit>
+void drawOpaque(std::span<const unsigned> ids, std::span<const render::Instance> instances,
+                const States& ordinary, const std::optional<States>& cutouts, Emit&& emit,
+                const States* integrated = nullptr) {
+    if (ids.empty())
+        return;
+    if (!cutouts && !integrated) {
+        emit(ids, ordinary);
+        return;
+    }
+    // Alpha testing always retains its own pipeline, including legacy pixel-frequency masks.
+    const auto& solid = integrated ? *integrated : ordinary;
+    const auto& coverage = cutouts ? *cutouts : ordinary;
+    const auto masked = [&](unsigned id) {
+        if (id >= instances.size())
+            throw std::out_of_range("Invalid opaque draw ID");
+        return instances[id].surface.w > 0;
+    };
+    size_t first = 0;
+    bool active = masked(ids.front());
+    for (size_t i = 1; i < ids.size(); ++i) {
+        const bool next = masked(ids[i]);
+        if (next != active) {
+            emit(ids.subspan(first, i - first), active ? coverage : solid);
+            first = i;
+            active = next;
+        }
+    }
+    emit(ids.subspan(first), active ? coverage : solid);
+}
+
+// One offset-aligned uniform per resident depth layer in the current submission.
+struct alignas(16) PageFrame {
+    glm::mat4 matrix;
+    glm::vec4 motion;
+    std::byte padding[176]{};
+};
+static_assert(sizeof(PageFrame) == 256 && offsetof(PageFrame, motion) == 64);
+
+// The topology stays fixed. Each backend uploads only changed vertices in the declared tail.
+class SkinUpload {
+    const render::Scene& scene;
+    size_t count;
+    unsigned first, draw;
+    uint64_t revision;
+
+  public:
+    explicit SkinUpload(const render::Scene& source);
+    std::span<const std::byte> changed() const;
+    std::span<const render::Vertex> bindPose() const;
+    unsigned firstDraw() const { return draw; }
+    size_t offset() const { return size_t(first) * sizeof(render::Vertex); }
+    void committed() { revision = scene.deform.revision; }
+};
+} // namespace engine::gpu::detail

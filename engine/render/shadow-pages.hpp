@@ -1,0 +1,566 @@
+#pragma once
+#include "lights.hpp"
+#include "visibility.hpp"
+#include <cstring>
+
+namespace engine::render::shadows {
+// Depth32Float array including the page filter guard. Honour the portable
+// array count and leave room for the table and constant buffer ring.
+constexpr uint32_t MAX_BYTES = 262144, GUARD = 4;
+constexpr uint32_t capacity(uint32_t size) {
+    return size == 128 ? 256 : size == 256 ? 224 : size == 512 ? 56 : 0;
+}
+
+// One array, one live table, a staging table per frame and one 256-byte
+// draw constant per layer per frame. Excludes SDK allocator alignment.
+constexpr uint64_t residentBytes(uint32_t count, uint32_t size, uint32_t inFlight = 3) {
+    return uint64_t(count) * size * size * 4 + uint64_t(MAX_BYTES) * (1ull + inFlight) +
+           256ull * count * inFlight;
+}
+static_assert(residentBytes(capacity(128), 128) < (64ull << 20) &&
+              residentBytes(capacity(256), 256) < (64ull << 20) &&
+              residentBytes(capacity(512), 512) < (64ull << 20));
+
+struct Options {
+    std::vector<uint32_t> lights;            // Indices into the current local light set.
+    bool directional = false, point = false; // Existing directional and legacy point light.
+    uint32_t divisions = 2, cascades = 2;
+    bool cache = true, allPages = false;
+    float bias = .0005f;      // Minimum receiver offset in metres.
+    float pointRadius = .01f; // Legacy point emitter radius for soft shadows only.
+    // Finest to coarsest. Zero inherits divisions. This leaves local
+    // projections independent of the directional screen-space footprint.
+    std::array<uint32_t, 5> directionalDivisions{};
+    // Optional, parallel to lights. Zero inherits divisions. A local
+    // override applies to the spotlight projection or all six cube faces.
+    std::vector<uint32_t> localDivisions{};
+    // Experimental pressure relief. Receiver bounds must enclose shading
+    // positions, including any extrapolation beyond triangle edges.
+    bool refineDirectional = false;
+    bool operator==(const Options&) const = default;
+};
+
+struct State {
+    // All enabled draws, including off-screen casters. Padding bounds movement.
+    bool visible = false, castsShadow = false;
+    float padding = 0;
+    bool dynamic = false;
+    uint64_t revision{}; // Bump when replacing geometry or alpha texels in place.
+};
+
+struct Stats {
+    uint32_t pages{}, requests{}, hits{}, updates{}, evictions{}, invalidations{}, fallbacks{}, draws{},
+        bytes{};
+};
+
+struct Update {
+    uint32_t slot{};
+    glm::mat4 matrix{1};
+    std::vector<unsigned> draws; // Always clear depth to zero, even when empty.
+};
+
+inline void validate(uint32_t slots, uint32_t size, const Options& options) {
+    if (!slots || slots > capacity(size) || !std::has_single_bit(options.divisions) ||
+        options.divisions > 8 || !options.cascades || options.cascades > 5 ||
+        !(options.bias >= 0 && std::isfinite(options.bias)) ||
+        !(options.pointRadius >= 0 && options.pointRadius <= 1.e15f) || options.lights.size() > slots)
+        throw std::invalid_argument("Invalid shadow page capacity, resolution or options");
+    if (!options.localDivisions.empty() && options.localDivisions.size() != options.lights.size())
+        throw std::invalid_argument("Expected one subdivision per selected local shadow source");
+    const auto invalid = [](uint32_t n) { return n && (!std::has_single_bit(n) || n > 8); };
+    if (std::ranges::any_of(options.directionalDivisions, invalid))
+        throw std::invalid_argument("Invalid directional shadow subdivision");
+    if (std::ranges::any_of(options.localDivisions, invalid))
+        throw std::invalid_argument("Invalid local shadow subdivision");
+    std::array<bool, lights::MAX_LIGHTS> seen{};
+    for (auto index : options.lights) {
+        if (index >= seen.size() || seen[index])
+            throw std::invalid_argument("Duplicate or invalid shadow source");
+        seen[index] = true;
+    }
+}
+
+namespace detail {
+constexpr uint32_t HEADER = 8, SOURCE = 4, FACE = 20, SUN = lights::MAX_LIGHTS, POINT = SUN + 1;
+constexpr uint32_t SPOT = 1, CUBE = 2, DIRECTIONAL = 3;
+
+struct Projection {
+    glm::mat4 matrix;
+    float width; // Width at unit clip w.
+};
+
+struct Stamp {
+    glm::mat4 world;
+    float alpha, cutoff;
+    uint32_t material, firstIndex, indexCount;
+    int albedo;
+    bool doubleSided;
+    uint64_t revision;
+    bool operator==(const Stamp&) const = default;
+};
+struct Object {
+    Stamp stamp;
+    Bounds bounds;
+    bool receiver, caster, dynamic;
+};
+// Old and new bounds are separate. A moved or removed caster cannot be
+// lost by testing only its latest position against a persistent shadow.
+struct Change {
+    Bounds bounds;
+    bool dynamic, receiver, caster, added;
+    bool touches(const Frustum& page) const { return dynamic || page.intersects(bounds); }
+};
+struct Demand {
+    glm::mat4 matrix{0};
+    uint32_t divisions{};
+    std::array<uint32_t, 64> overlaps{};
+};
+struct Slot {
+    uint64_t key{};
+    glm::mat4 matrix{1};
+};
+struct Page {
+    uint64_t key;
+    uint32_t address;
+    glm::mat4 matrix;
+    uint32_t priority, old;
+};
+} // namespace detail
+
+class Set {
+    std::vector<uint32_t> table;
+    std::vector<Update> changes;
+    std::vector<detail::Slot> slots;
+    std::vector<detail::Object> objects;
+    std::vector<detail::Page> pending;
+    std::vector<detail::Change> edits;
+    std::vector<detail::Demand> demand;
+    unsigned nextFace{};
+    Stats info{};
+    uint32_t size{};
+    const Scene* owner{};
+
+    void gather(const Scene& scene, std::span<const Instance> instances, std::span<const State> states,
+                const FrameView& view);
+    void source(uint32_t id, uint32_t kind, std::span<const detail::Projection> faces, bool all, float radius,
+                const Options& options, uint32_t localDivisions = 0);
+    void refineSun(uint32_t cascades, std::span<const State> states);
+    void schedule(bool cache, bool all);
+
+  public:
+    [[nodiscard]] std::span<const uint32_t> words() const { return table; }
+    [[nodiscard]] std::span<const Update> updates() const { return changes; }
+    [[nodiscard]] const Stats& stats() const { return info; }
+    void reset() {
+        slots.clear();
+        objects.clear();
+        demand.clear();
+        edits.clear();
+        changes.clear();
+        table.clear();
+        pending.clear();
+        info = {};
+        owner = nullptr;
+    }
+
+    // Consume every update on one ordered queue. Call reset() after a failed
+    // submission, device loss, texture replacement or external atlas write.
+    void build(uint32_t count, uint32_t pageSize, const Options& options, const Scene& scene,
+               std::span<const Instance> instances, std::span<const State> states,
+               std::span<const lights::Light> sources, glm::vec3 toSun, glm::vec3 point, glm::vec3 focus,
+               float extent, const FrameView& view);
+};
+namespace detail {
+inline bool finite(glm::vec3 v) {
+    return std::isfinite(glm::dot(v, v));
+}
+
+inline bool finite(const glm::mat4& m) {
+    for (int col = 0; col < 4; ++col)
+        if (!std::isfinite(glm::dot(m[col], m[col])))
+            return false;
+    return true;
+}
+
+inline glm::vec3 right(glm::vec3 forward) {
+    const auto up = std::abs(forward.y) < .999f ? glm::vec3(0, 1, 0) : glm::vec3(0, 0, 1);
+    return glm::normalize(glm::cross(forward, up));
+}
+
+inline Projection local(glm::vec3 center, glm::vec3 axis, float tangent) {
+    // Infinite far, reversed depth. Clip w is distance along the face axis,
+    // with an exclusion of one micrometre at the source.
+    const auto side = right(axis);
+    const auto row = [&](glm::vec3 v) { return glm::vec4(v, -glm::dot(v, center)); };
+    const auto x = row(side / tangent), y = row(glm::cross(side, axis) / tangent);
+    return {glm::transpose(glm::mat4(x, y, glm::vec4(0, 0, 0, 1.e-6f), row(axis))), 2 * tangent};
+}
+
+inline std::array<Projection, 6> cube(glm::vec3 center) {
+    return {local(center, {1, 0, 0}, 1),  local(center, {-1, 0, 0}, 1), local(center, {0, 1, 0}, 1),
+            local(center, {0, -1, 0}, 1), local(center, {0, 0, 1}, 1),  local(center, {0, 0, -1}, 1)};
+}
+
+inline Projection sun(glm::vec3 center, glm::vec3 toSun, float radius, float depth, uint32_t interior) {
+    const auto x = right(-toSun);
+    const auto y = glm::cross(x, -toSun);
+    const float step = 2 * radius / float(interior);
+    const auto snapped = [&](glm::vec3 axis) {
+        const float middle = std::round(glm::dot(axis, center) / step) * step;
+        return glm::vec4(axis, -middle) / radius;
+    };
+    const auto z = toSun / (2 * depth);
+    const auto vz = glm::vec4(z, .5f - glm::dot(z, center));
+    return {glm::transpose(glm::mat4(snapped(x), snapped(y), vz, glm::vec4(0, 0, 0, 1))), 2 * radius};
+}
+
+inline glm::mat4 crop(const glm::mat4& projection, uint32_t size, uint32_t n, uint32_t x, uint32_t y) {
+    // Expand the projection at every page edge, including the cube perimeter.
+    const float scale = float(size - 2 * GUARD) / size;
+    auto m = glm::mat4(1);
+    m[0][0] = m[1][1] = scale * n;
+    m[3][0] = scale * (float(n - 1) - float(2 * x));
+    m[3][1] = scale * (float(2 * y) - float(n - 1));
+    return m * projection;
+}
+} // namespace detail
+
+inline void Set::gather(const Scene& scene, std::span<const Instance> instances,
+                        std::span<const State> states, const FrameView& view) {
+    const auto count = scene.draws.size();
+    if (count > UINT32_MAX || instances.size() < count || states.size() != count ||
+        !detail::finite(view.viewProjection))
+        throw std::invalid_argument("Invalid shadow draw count or view");
+    if (owner != &scene || objects.size() != count) {
+        slots.clear();
+        objects.clear();
+        demand.clear();
+        owner = &scene;
+    }
+    const Frustum camera(view.viewProjection);
+    const bool fresh = objects.empty();
+    edits.clear();
+    objects.resize(count);
+    for (size_t i = 0; i < count; ++i) {
+        const auto& d = scene.draws[i];
+        const auto& inst = instances[i];
+        const auto& state = states[i];
+        if (d.material >= scene.materials.size() || !(state.padding >= 0 && std::isfinite(state.padding)) ||
+            !std::isfinite(inst.base.a) || !std::isfinite(inst.surface.w) || !detail::finite(inst.world) ||
+            !glm::all(glm::lessThanEqual(d.minimum, d.maximum)))
+            throw std::invalid_argument("Invalid shadow geometry or material");
+        const auto& m = scene.materials[d.material];
+        auto box = worldBounds(d.minimum, d.maximum, inst.world);
+        box.half += state.padding;
+        if (!detail::finite(box.center) || !detail::finite(box.half))
+            throw std::invalid_argument("Non-finite shadow bounds");
+        box.half += 32 * std::numeric_limits<float>::epsilon() * (glm::abs(box.center) + box.half + 1.f);
+        const bool dynamic = state.dynamic || i >= scene.deform.firstDraw;
+        const detail::Stamp stamp{inst.world,   inst.base.a, inst.surface.w, d.material,    d.firstIndex,
+                                  d.indexCount, m.albedo,    m.doubleSided,  state.revision};
+        auto& object = objects[i];
+        const bool receiver = state.visible && (dynamic || camera.intersects(box));
+        const bool caster = state.visible && state.castsShadow;
+        if (!fresh) {
+            const bool resized = box.center != object.bounds.center || box.half != object.bounds.half ||
+                                 dynamic != object.dynamic;
+            const bool updateReceiver = resized || object.receiver != receiver;
+            const bool updateCaster = resized || dynamic || object.caster != caster || stamp != object.stamp;
+            if ((updateReceiver && object.receiver) || (updateCaster && object.caster))
+                edits.push_back({object.bounds, object.dynamic, updateReceiver && object.receiver,
+                                 updateCaster && object.caster, false});
+            if ((updateReceiver && receiver) || (updateCaster && caster))
+                edits.push_back({box, dynamic, updateReceiver && receiver, updateCaster && caster, true});
+        }
+        object = {stamp, box, receiver, caster, dynamic};
+    }
+}
+
+inline void Set::source(uint32_t id, uint32_t kind, std::span<const detail::Projection> faces, bool all,
+                        float radius, const Options& options, uint32_t localDivisions) {
+    using namespace detail;
+    const auto entry = id == SUN ? 4u : id == POINT ? 5u : HEADER + id;
+    const uint32_t base = uint32_t(table.size());
+    const uint32_t stride = table[7];
+    table[entry] = base;
+    table.resize(base + SOURCE + faces.size() * stride, 0);
+    table[base] = kind;
+    table[base + 1] = uint32_t(faces.size());
+    for (uint32_t i = 0; i < faces.size(); ++i) {
+        const auto face = base + SOURCE + i * stride;
+        const auto& proj = faces[i];
+        const auto overrideN = kind == DIRECTIONAL ? options.directionalDivisions[i] : localDivisions;
+        const auto divisions = overrideN ? overrideN : options.divisions;
+        table[face + 19] = divisions;
+        if (!finite(proj.matrix) || !(proj.width > 0 && std::isfinite(proj.width)))
+            throw std::invalid_argument("Invalid shadow projection");
+        std::memcpy(table.data() + face, &proj.matrix, 64);
+        table[face + 17] = std::bit_cast<uint32_t>(proj.width);
+        table[face + 18] = std::bit_cast<uint32_t>(radius);
+        const auto key = (uint64_t(id + 1) << 32) | (i << 24);
+        pending.push_back({key, face + 16, crop(proj.matrix, size, 1, 0, 0), UINT32_MAX, UINT32_MAX});
+        auto& current = demand[nextFace++];
+        if (divisions == 1) {
+            // Invalidate the previous fine overlap counts even if the
+            // projection stays unchanged while this face is root-only.
+            current.divisions = 1;
+            continue;
+        }
+        const bool update =
+            current.divisions == divisions && current.matrix == proj.matrix && edits.size() < objects.size();
+        current.matrix = proj.matrix;
+        current.divisions = divisions;
+        for (uint32_t y = 0; y < divisions; ++y)
+            for (uint32_t x = 0; x < divisions; ++x) {
+                const auto matrix = crop(proj.matrix, size, divisions, x, y);
+                const Frustum page(matrix);
+                const auto cell = y * divisions + x;
+                auto& priority = current.overlaps[cell];
+                if (all)
+                    priority = 0;
+                else if (update) {
+                    for (const auto& edit : edits)
+                        if (edit.receiver && edit.touches(page))
+                            priority = edit.added ? priority + 1 : priority - 1;
+                } else {
+                    priority = 0;
+                    for (const auto& object : objects)
+                        if (object.receiver && (object.dynamic || page.intersects(object.bounds)))
+                            ++priority;
+                }
+                if (!priority && !all)
+                    continue;
+                const auto address = face + FACE + cell;
+                // Allocate smaller directional footprints first when pressure is high.
+                const auto rank = kind == DIRECTIONAL ? (uint32_t(faces.size()) - i) << 24 : 0u;
+                pending.push_back({key | (divisions << 16) | cell, address, matrix,
+                                   rank + std::min(priority, 0x00ffffffu), UINT32_MAX});
+            }
+    }
+}
+
+// The directional projection is affine. Project the original box into
+// light space once, without reboxing the rotated instance in world space.
+// This never affects caster selection or the persistent overlap counts.
+inline void Set::refineSun(uint32_t cascades, std::span<const State> states) {
+    for (uint32_t i = 0; i < cascades && pending.size() > slots.size(); ++i) {
+        const auto& face = demand[i];
+        const uint32_t n = face.divisions;
+        if (n == 1)
+            continue;
+        const auto& projection = face.matrix;
+        // Stop once all coarse requests have a supporting receiver.
+        uint64_t unconfirmed = 0;
+        for (uint32_t j = 0; j < n * n; ++j)
+            if (face.overlaps[j])
+                unconfirmed |= 1ull << j;
+        for (size_t j = 0; j < objects.size() && unconfirmed; ++j) {
+            const auto& obj = objects[j];
+            if (!obj.receiver)
+                continue;
+            const auto& world = obj.stamp.world;
+            if (obj.dynamic || world[0].w != 0 || world[1].w != 0 || world[2].w != 0 || world[3].w != 1)
+                return;
+            const auto& d = owner->draws[j];
+            const auto box = worldBounds(d.minimum, d.maximum, projection * world);
+            // Bound cancellation before either transform, including translations.
+            const auto magnitude = glm::max(glm::abs(d.minimum), glm::abs(d.maximum));
+            auto reach = glm::abs(glm::vec3(world[3]));
+            for (int k = 0; k < 3; ++k)
+                reach += glm::abs(glm::vec3(world[k])) * magnitude[k];
+            constexpr float eps = 32 * std::numeric_limits<float>::epsilon();
+            const auto extra = states[j].padding + eps * (reach + 1.f);
+            auto radius = glm::vec2(box.half) + eps * (glm::abs(glm::vec2(projection[3])) + 1.f);
+            for (int k = 0; k < 3; ++k)
+                radius += glm::abs(glm::vec2(projection[k])) * extra[k];
+            const auto center = (glm::vec2(box.center) * glm::vec2(.5f, -.5f) + .5f) * float(n);
+            const auto half = radius * (.5f * n) + float(GUARD) / float(size - 2 * GUARD);
+            if (!std::isfinite(glm::dot(half, half) + glm::dot(center, center)))
+                return;
+            const auto lo = glm::uvec2(glm::clamp(center - half, 0.f, float(n - 1)));
+            const auto hi = glm::uvec2(glm::clamp(center + half, 0.f, float(n - 1)));
+            const auto row = (2ull << hi.x) - (1ull << lo.x);
+            for (auto y = lo.y; y <= hi.y; ++y)
+                unconfirmed &= ~(row << (y * n));
+        }
+        if (unconfirmed) {
+            const auto start = table[4] + detail::SOURCE + i * table[7] + detail::FACE;
+            std::erase_if(pending, [&](const detail::Page& p) {
+                const auto cell = p.address - start;
+                return cell < n * n && (unconfirmed & (1ull << cell));
+            });
+        }
+    }
+}
+
+inline void Set::schedule(bool cache, bool all) {
+    info.requests = uint32_t(pending.size());
+    if (all && pending.size() > slots.size())
+        throw std::invalid_argument("Full shadow reference exceeds page capacity");
+    for (auto& page : pending)
+        for (uint32_t slot = 0; slot < slots.size(); ++slot)
+            if (page.key == slots[slot].key) {
+                page.old = slot;
+                break;
+            }
+    if (pending.size() > slots.size()) {
+        // Prefer visible receiver overlap, then a resident page. Keep all roots.
+        const auto better = [](const detail::Page& a, const detail::Page& b) {
+            if (a.priority != b.priority)
+                return a.priority > b.priority;
+            if ((a.old == UINT32_MAX) != (b.old == UINT32_MAX))
+                return a.old != UINT32_MAX;
+            return a.key < b.key;
+        };
+        std::nth_element(pending.begin(), pending.begin() + slots.size(), pending.end(), better);
+        pending.resize(slots.size());
+        info.fallbacks = info.requests - uint32_t(slots.size());
+    }
+    info.pages = uint32_t(pending.size());
+    std::array<bool, 256> retained{};
+    for (const auto& page : pending)
+        if (page.old != UINT32_MAX)
+            retained[page.old] = true;
+    for (size_t slot = 0; slot < slots.size(); ++slot)
+        if (!retained[slot] && slots[slot].key) {
+            slots[slot].key = 0;
+            ++info.evictions;
+        }
+    uint32_t cursor = 0;
+    for (const auto& page : pending) {
+        uint32_t index = page.old;
+        if (index == UINT32_MAX) {
+            while (retained[cursor])
+                ++cursor;
+            index = cursor++;
+        }
+        auto& slot = slots[index];
+        table[page.address] = index + 1;
+        const Frustum volume(page.matrix);
+        if (cache && slot.key && slot.matrix == page.matrix &&
+            std::none_of(edits.begin(), edits.end(),
+                         [&](const detail::Change& edit) { return edit.caster && edit.touches(volume); })) {
+            ++info.hits;
+            continue;
+        }
+        if (slot.key)
+            ++info.invalidations;
+        slot.key = page.key;
+        slot.matrix = page.matrix;
+        auto& draws = changes.emplace_back(Update{index, page.matrix, {}}).draws;
+        for (unsigned id = 0; id < objects.size(); ++id) {
+            const auto& obj = objects[id];
+            if (obj.caster && (obj.dynamic || volume.intersects(obj.bounds)))
+                draws.push_back(id);
+        }
+        info.draws += uint32_t(draws.size());
+    }
+    info.updates = uint32_t(changes.size());
+    info.bytes = uint32_t(table.size() * 4);
+}
+
+inline void Set::build(uint32_t count, uint32_t pageSize, const Options& options, const Scene& scene,
+                       std::span<const Instance> instances, std::span<const State> states,
+                       std::span<const lights::Light> sources, glm::vec3 toSun, glm::vec3 point,
+                       glm::vec3 focus, float extent, const FrameView& view) try {
+    using namespace detail;
+    validate(count, pageSize, options);
+    lights::validate(sources);
+    const auto cubeRequired = [](const lights::Light& light) {
+        return !light.outer || light.outer > std::numbers::pi_v<float> / 3;
+    };
+    uint32_t roots = (options.directional ? options.cascades : 0u) + (options.point ? 6u : 0u);
+    for (auto id : options.lights) {
+        if (id >= sources.size())
+            throw std::invalid_argument("Shadow index exceeds light count");
+        roots += cubeRequired(sources[id]) ? 6u : 1u;
+    }
+    if (roots > count)
+        throw std::invalid_argument("Missing capacity for complete shadow coverage");
+    if (size != pageSize || count != slots.size())
+        reset();
+    size = pageSize;
+    uint32_t divisions = options.divisions;
+    if (options.directional)
+        for (uint32_t i = 0; i < options.cascades; ++i)
+            divisions = std::max(divisions, options.directionalDivisions[i]);
+    for (const auto n : options.localDivisions)
+        divisions = std::max(divisions, n);
+    gather(scene, instances, states, view);
+    slots.resize(count);
+    if (!options.cache || divisions == 1)
+        demand.clear();
+    demand.resize(roots);
+    nextFace = 0;
+    info = {};
+    pending.clear();
+    changes.clear();
+    table.assign(HEADER + sources.size(), 0);
+    table[0] = size;
+    table[1] = divisions;
+    table[2] = std::bit_cast<uint32_t>(options.bias);
+    table[3] = size - 2 * GUARD;
+    table[6] = uint32_t(sources.size());
+    table[7] = FACE + (divisions == 1 ? 0 : divisions * divisions);
+    if (options.directional) {
+        if (!finite(toSun) || !(glm::length(toSun) > 1.e-6f) || !finite(focus) ||
+            !(extent >= .001f && std::isfinite(extent)))
+            throw std::invalid_argument("Invalid directional shadow region");
+        toSun = glm::normalize(toSun);
+        float radius = extent;
+        for (const auto& obj : objects)
+            if (obj.caster || obj.receiver)
+                radius = std::max(radius, glm::length(glm::abs(obj.bounds.center - focus) + obj.bounds.half));
+        // A covering root also sees off-screen casters. Grow by a power of
+        // two so small bound changes do not continually rescale the map.
+        if (radius > extent)
+            radius = extent * std::exp2(std::ceil(std::log2(radius / extent)));
+        std::array<Projection, 5> projections{};
+        for (uint32_t i = 0; i < options.cascades; ++i) {
+            const auto half = std::ldexp(radius, -int(options.cascades - 1 - i));
+            projections[i] = sun(focus, toSun, half * 1.02f, radius * 1.02f, table[3]);
+        }
+        source(SUN, DIRECTIONAL, {projections.data(), options.cascades}, options.allPages, -1.f, options);
+        // Keep the receiver interpolation identical for fine controls,
+        // under pressure and when the requested pages all fit.
+        table[table[4] + 3] = options.refineDirectional ? 1u : 0u;
+    }
+    if (options.point) {
+        if (!finite(point))
+            throw std::invalid_argument("Invalid point shadow source");
+        source(POINT, CUBE, cube(point), options.allPages, options.pointRadius, options);
+    }
+    for (size_t i = 0; i < options.lights.size(); ++i) {
+        const auto id = options.lights[i];
+        const auto n = options.localDivisions.empty() ? 0u : options.localDivisions[i];
+        const auto& light = sources[id];
+        if (cubeRequired(light))
+            source(id, CUBE, cube(light.position), options.allPages, light.radius, options, n);
+        else {
+            const auto proj = local(light.position, glm::normalize(light.direction), std::tan(light.outer));
+            source(id, SPOT, {&proj, 1}, options.allPages, light.radius, options, n);
+        }
+    }
+    if (table.size() > MAX_BYTES / 4)
+        throw std::length_error("Shadow table budget exhausted");
+    if (options.allPages)
+        demand.clear();
+    else if (options.refineDirectional && options.directional && pending.size() > count)
+        refineSun(options.cascades, states);
+    schedule(options.cache, options.allPages);
+    // A fully demoted cube has the same face transition as a root-only
+    // request. Any resident detail requires the narrower, guard-safe band.
+    for (uint32_t base = HEADER + uint32_t(sources.size()); base < table.size();) {
+        table[base + 2] = 1;
+        const auto end = base + SOURCE + table[base + 1] * table[7];
+        for (auto face = base + SOURCE; face < end; face += table[7])
+            for (auto cell = face + FACE; cell < face + table[7]; ++cell)
+                if (table[cell])
+                    table[base + 2] = std::max(table[base + 2], table[face + 19]);
+        base = end;
+    }
+} catch (...) {
+    reset();
+    throw;
+}
+} // namespace engine::render::shadows

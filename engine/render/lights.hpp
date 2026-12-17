@@ -1,0 +1,307 @@
+#pragma once
+#include "frame.hpp"
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+#include <numbers>
+#include <span>
+#include <stdexcept>
+#include <vector>
+
+namespace engine::render::lights {
+// Same world-space metres and origin as the view. Linear RGB on-axis candela.
+// radius limits near-source irradiance. A zero range means no distance cut.
+// outer == 0 selects a point. Spot half-angles are radians from the emission axis.
+struct Light {
+    glm::vec3 position{};
+    float range{};
+    glm::vec3 intensity{};
+    float radius = .01f;
+    glm::vec3 direction{0, 0, -1};
+    float outer{}, inner{};
+    bool operator==(const Light&) const = default;
+};
+
+enum class Method { exhaustive, tiled, clustered };
+constexpr uint32_t MAX_LIGHTS = 4096, MAX_BYTES = 4 * 1024 * 1024;
+struct Options {
+    Method method = Method::clustered;
+    uint32_t tileSize = 32, maxPerTile = MAX_LIGHTS;
+    bool operator==(const Options&) const = default;
+};
+struct Stats {
+    // references and maxOverlap count conservative XY assignments before depth filtering.
+    uint32_t lights{}, tiles{}, overflow{}, maxOverlap{}, references{}, bytes = 16;
+    bool gridFallback{};
+};
+
+namespace detail {
+constexpr uint32_t HEADER = 8, LIGHT = 16, SLICES = 256, MAX_DIMENSION = 16384;
+
+// Three mantissa bits plus the exponent give eight bins per octave. Identical
+// integer addressing on CPU, WGSL and DXIL. End bins extend to zero/infinity.
+inline uint32_t slice(float depth) {
+    constexpr uint32_t first = (127 - 10) * 8;
+    const auto index = std::bit_cast<uint32_t>(std::max(0.f, depth)) >> 20;
+    return std::clamp(index, first, first + SLICES - 1) - first;
+}
+
+inline void validate(const Light& light) {
+    if (!std::isfinite(glm::dot(light.position, light.position)) ||
+        !glm::all(glm::greaterThanEqual(light.intensity, glm::vec3(0))) ||
+        !glm::all(glm::lessThanEqual(light.intensity, glm::vec3(1.e12f))) ||
+        !(light.range >= 0 && light.range <= 1.e15f && (light.range == 0 || light.range >= 1.e-4f)) ||
+        !(light.radius >= 1.e-4f && light.radius <= 1.e15f) ||
+        !std::isfinite(glm::dot(light.direction, light.direction)))
+        throw std::invalid_argument("Invalid light, radius, range or intensity");
+    if (light.inner == 0 && light.outer == 0)
+        return;
+    if (!(glm::dot(light.direction, light.direction) > 1.e-12f && light.inner >= 0 &&
+          light.inner < light.outer && light.outer <= std::numbers::pi_v<float> / 2 &&
+          std::cos(light.inner) > std::cos(light.outer)))
+        throw std::invalid_argument("Invalid spotlight axis or unresolved cone angle");
+}
+
+inline void pack(uint32_t* dest, const Light& l) {
+    const auto range2 = l.range * l.range;
+    const auto spot = l.outer > 0;
+    const auto cosOuter = spot ? std::cos(l.outer) : -1.f;
+    const auto scale = spot ? 1.f / (std::cos(l.inner) - cosOuter) : 0.f;
+    const auto axis = spot ? glm::normalize(l.direction) : glm::vec3(0);
+    // In a narrow cone, subtracting two float cosines near one can
+    // erase the entire falloff. Encode the squared chord in spare words.
+    // Keep the original cosine fields for the other spots and older readers.
+    float limit = 0, inverse = 0;
+    if (spot && l.outer <= .125f) {
+        const auto chord2 = [](double angle) {
+            const double half = 2 * std::sin(.5 * angle);
+            return half * half;
+        };
+        const double edge = chord2(l.outer);
+        limit = float(edge);
+        inverse = float(1 / (edge - chord2(l.inner)));
+    }
+    const std::array<glm::vec4, 4> light{glm::vec4(l.position, range2),
+                                         glm::vec4(l.intensity, l.radius * l.radius),
+                                         glm::vec4(axis, cosOuter), glm::vec4(scale, limit, inverse, 0)};
+    const auto words = std::bit_cast<std::array<uint32_t, LIGHT>>(light);
+    std::copy(words.begin(), words.end(), dest);
+}
+
+struct Span {
+    uint32_t begin, end;
+};
+
+// For edge e, clip.x - e * clip.w is linear in world space. A sphere's
+// support on this plane is its radius times the length of the spatial row.
+// Test homogeneous half-spaces directly, even when the eye is inside the
+// sphere. Positive-w fragments imply monotone left and right exclusions.
+struct Axis {
+    struct Plane {
+        double slope, norm;
+    };
+    Plane* planes;
+    uint32_t count;
+    double pixel;
+    Axis(glm::dvec3 row, glm::dvec3 w, unsigned size, unsigned tile, Plane* storage)
+        : planes(storage), count((size + tile - 1) / tile), pixel(2. / size) {
+        for (uint32_t i = 0; i <= count; ++i) {
+            const double slope = std::min(size, i * tile) * pixel - 1;
+            planes[i] = {slope, glm::length(row - slope * w)};
+        }
+    }
+
+    Span span(double center, double depth, double radius, double extent, double error) const {
+        // Include raster sample/interpolation near the tile boundary and
+        // roundoff from projection and camera-relative position arithmetic.
+        const auto guard = error + pixel * (std::abs(depth) + extent);
+        auto boundary = [&](bool right) {
+            uint32_t lo = 0, hi = count;
+            while (lo < hi) {
+                const auto mid = (lo + hi) / 2;
+                const Plane& p = planes[mid + unsigned(right)];
+                const double limit = p.norm * radius + guard;
+                if (center - p.slope * depth > (right ? limit : -limit))
+                    lo = mid + 1;
+                else
+                    hi = mid;
+            }
+            return lo;
+        };
+        return {boundary(true), boundary(false)};
+    }
+};
+
+// Encode an interval by toggling its bit on entering and leaving it. A
+// prefix XOR reconstructs all 32 lights in a word in parallel. Intersect
+// the two axis masks to fill rectangles without scanning one per light.
+inline void toggle(uint32_t* axis, Span interval, uint32_t bit) {
+    axis[interval.begin] ^= bit;
+    axis[interval.end] ^= bit;
+}
+
+// The header packs the first active word, exclusive upper bound and
+// population in 8, 8 and 16 bits respectively. Source IDs remain ordered.
+inline void append(uint32_t* bucket, uint32_t word, uint32_t bits) {
+    if (!bits)
+        return;
+    const auto header = *bucket;
+    const auto first = header ? header & 255 : word;
+    const auto count = (header >> 16) + std::popcount(bits);
+    *bucket = (count << 16) | ((word + 1) << 8) | first;
+    bucket[1 + word] = bits;
+}
+
+struct Scratch {
+    std::vector<Axis::Plane> planes;
+    std::vector<uint32_t> edges;
+};
+
+inline void assign(const FrameView& view, std::span<const Light> lights, uint32_t tile, uint32_t* grid,
+                   uint32_t stride, uint32_t slices, Scratch& scratch) {
+    const glm::dmat4 rows = glm::transpose(glm::dmat4(view.viewProjection));
+    const auto x = rows[0], y = -rows[1], w = rows[3];
+    const Axis horizontal(x, w, uint32_t(view.screen.x), tile, scratch.planes.data());
+    const Axis vertical(y, w, uint32_t(view.screen.y), tile, scratch.planes.data() + horizontal.count + 1);
+    const double wNorm = glm::length(glm::dvec3(w));
+    const auto scale = glm::max(glm::abs(x), glm::abs(y)) + glm::abs(w);
+    auto* depthMasks = grid + horizontal.count * vertical.count * stride;
+    auto* xEdges = scratch.edges.data();
+    auto* yEdges = xEdges + horizontal.count + 1;
+    auto* zEdges = yEdges + vertical.count + 1;
+    for (uint32_t word = 0; word + 1 < stride; ++word) {
+        std::ranges::fill(scratch.edges, 0u);
+        const auto end = std::min(uint32_t(lights.size()), (word + 1) * 32);
+        for (uint32_t i = word * 32; i < end; ++i) {
+            const auto& light = lights[i];
+            Span u{0, horizontal.count}, v{0, vertical.count}, z{0, slices};
+            if (light.range > 0) {
+                const glm::dvec4 p(light.position, 1.);
+                const double radius = light.range;
+                const double depth = glm::dot(w, p);
+                const double extent = wNorm * radius;
+                const auto magnitudes = glm::abs(p) + glm::dvec4(radius, radius, radius, 0.);
+                const auto error = 32 * std::numeric_limits<float>::epsilon() * glm::dot(scale, magnitudes);
+                if (depth + extent + error <= 0)
+                    continue;
+                u = horizontal.span(glm::dot(x, p), depth, radius, extent, error);
+                v = vertical.span(glm::dot(y, p), depth, radius, extent, error);
+                if (u.begin >= u.end || v.begin >= v.end)
+                    continue;
+                if (slices)
+                    z = {slice(float(depth - extent - error)), 1 + slice(float(depth + extent + error))};
+            }
+            const auto bit = 1u << (i % 32);
+            toggle(xEdges, u, bit);
+            toggle(yEdges, v, bit);
+            if (slices)
+                toggle(zEdges, z, bit);
+        }
+        uint32_t mask = 0;
+        for (uint32_t k = 0; k < slices; ++k) {
+            mask ^= zEdges[k];
+            append(depthMasks + k * stride, word, mask);
+        }
+        for (uint32_t k = 1; k < horizontal.count; ++k)
+            xEdges[k] ^= xEdges[k - 1];
+        mask = 0;
+        for (uint32_t j = 0; j < vertical.count; ++j) {
+            mask ^= yEdges[j];
+            if (!mask)
+                continue;
+            auto* row = grid + j * horizontal.count * stride;
+            for (uint32_t k = 0; k < horizontal.count; ++k)
+                append(row + k * stride, word, mask & xEdges[k]);
+        }
+    }
+}
+} // namespace detail
+
+inline void validate(std::span<const Light> lights, Options options = {}) {
+    const auto method = options.method;
+    const auto tile = options.tileSize;
+    if ((method != Method::exhaustive && method != Method::tiled && method != Method::clustered) ||
+        !std::has_single_bit(tile) || tile < 16 || tile > 256 || !options.maxPerTile ||
+        options.maxPerTile > MAX_LIGHTS || lights.size() > MAX_LIGHTS)
+        throw std::invalid_argument("Invalid light set or grid options");
+    for (const auto& light : lights)
+        detail::validate(light);
+}
+
+// Upload words() into a read-only StructuredBuffer<uint> for this view.
+// Bitwise intersection of screen and depth masks also covers transparency.
+// Rebuild on every camera, jitter, viewport or light change. No borrowed data.
+class Set {
+    std::vector<uint32_t> packed = std::vector<uint32_t>(4);
+    Stats info{};
+    detail::Scratch scratch;
+
+  public:
+    [[nodiscard]] std::span<const uint32_t> words() const { return packed; }
+    [[nodiscard]] const Stats& stats() const { return info; }
+
+    void build(const FrameView& view, std::span<const Light> lights, Options options = {}) {
+        using namespace detail;
+        const auto method = options.method;
+        const auto tile = options.tileSize;
+        lights::validate(lights, options);
+        if (lights.empty()) {
+            packed.assign(4, 0);
+            info = {};
+            return;
+        }
+        auto dimension = [](float size) {
+            if (!(size >= 1 && size <= MAX_DIMENSION && std::floor(size) == size))
+                throw std::invalid_argument("Invalid light viewport");
+            return uint32_t(size);
+        };
+        const uint32_t width = dimension(view.screen.x), height = dimension(view.screen.y);
+        for (int c = 0; c < 4; ++c)
+            for (int r = 0; r < 4; ++r)
+                if (!std::isfinite(view.viewProjection[c][r]))
+                    throw std::invalid_argument("Non-finite light projection");
+        const auto count = uint32_t(lights.size());
+        const auto nx = (width + tile - 1) / tile, ny = (height + tile - 1) / tile;
+        const auto base = HEADER + count * LIGHT;
+        const auto stride = 1 + (count + 31) / 32;
+        const auto slices = method == Method::clustered ? SLICES : 0;
+        const auto size = base + (nx * ny + slices) * stride;
+        const bool fallback = method != Method::exhaustive && size > MAX_BYTES / 4;
+        const bool useGrid = method != Method::exhaustive && !fallback;
+        if (useGrid) {
+            scratch.planes.resize(nx + ny + 2);
+            scratch.edges.resize(nx + ny + slices + 3);
+        }
+        packed.assign(useGrid ? size : base, 0);
+        info = {.lights = count, .bytes = uint32_t(packed.size() * 4), .gridFallback = fallback};
+        packed[0] = count;
+        for (uint32_t i = 0; i < count; ++i)
+            pack(packed.data() + HEADER + i * LIGHT, lights[i]);
+        if (!useGrid)
+            return;
+
+        info.tiles = nx * ny;
+        packed[1] = stride;
+        packed[2] = nx;
+        packed[3] = ny;
+        packed[4] = std::countr_zero(tile);
+        packed[5] = slices ? base + info.tiles * stride : 0;
+        packed[6] = base;
+        auto* grid = packed.data() + base;
+        assign(view, lights, tile, grid, stride, slices, scratch);
+        for (uint32_t i = 0; i < info.tiles; ++i) {
+            auto& header = grid[i * stride];
+            const uint32_t overlap = header >> 16;
+            info.references += overlap;
+            info.maxOverlap = std::max(info.maxOverlap, overlap);
+            if (overlap > options.maxPerTile) {
+                ++info.overflow;
+                header = UINT32_MAX;
+            }
+        }
+    }
+};
+} // namespace engine::render::lights

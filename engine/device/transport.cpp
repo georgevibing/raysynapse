@@ -1,0 +1,331 @@
+#include "transport.hpp"
+#include "../materials/environment.hpp"
+#include "../render/atmosphere.hpp"
+#include <glm/ext/matrix_clip_space.hpp>
+#include <glm/ext/matrix_transform.hpp>
+
+namespace engine::gpu {
+void Device::initMaps([[maybe_unused]] const render::Scene& scene, bool enabled) {
+    if (!enabled)
+        return;
+#ifndef ENGINE_MATERIAL_MAPS
+    throw std::invalid_argument("Build with ENGINE_MATERIAL_MAPS to enable map replacement");
+#else
+    mapNormals.reserve(scene.materials.size());
+    for (const auto& material : scene.materials)
+        mapNormals.push_back(material.normal >= 0);
+#endif
+}
+
+namespace {
+template <class Normal>
+void checkOverrides(std::span<const MaterialMap> maps, size_t count, Normal hasNormal) {
+    if (!count)
+        throw std::logic_error("Enable material maps at construction");
+    if (maps.size() > count * 3)
+        throw std::invalid_argument("Too many material maps");
+    for (const auto& map : maps) {
+        if (map.material >= count)
+            throw std::invalid_argument("Invalid material slot");
+        if (map.channel == Channel::normal && !hasNormal(map.material))
+            throw std::invalid_argument("Assign an initial normal before overriding it");
+    }
+}
+} // namespace
+
+void Device::prepareMaps(std::span<const MaterialMap> maps) const {
+    checkOverrides(maps, mapNormals.size(), [&](unsigned i) { return mapNormals[i]; });
+}
+
+void Pipeline::initShadows(const render::Scene& scene, const Quality& quality) {
+    if (quality.materialMaps) {
+        mapState.resize(scene.materials.size());
+        for (size_t i = 0; i < mapState.size(); ++i)
+            mapState[i].normal = scene.materials[i].normal >= 0;
+    }
+    if (quality.atmosphere)
+        atmosphereHeight = float(render::atmosphere::profile(*quality.atmosphere).height);
+    if (!quality.shadowPages)
+        return;
+    shadowScene = &scene;
+    shadowSet = std::make_unique<render::shadows::Set>();
+    directionalRefinement = quality.directionalRefinement;
+    pageCount = quality.shadowPages;
+    pageSize = quality.pageSize;
+    renderer.output().casters.resize(scene.draws.size());
+    renderer.output().firstDynamic = scene.deform.firstDraw;
+}
+
+void Pipeline::prepareMaps(std::span<const MaterialMap> maps) const {
+    checkOverrides(maps, mapState.size(), [&](unsigned i) { return mapState[i].normal; });
+}
+
+void Pipeline::commitMaps(std::span<const MaterialMap> maps) noexcept {
+    cachedAlbedo.reset();
+    // Keep only the final request. Superseded, never-drawn masks cannot
+    // change visibility. Omission of an active mask restores the original.
+    if (shadowSet) {
+        for (auto& state : mapState)
+            state.pendingAlpha = false;
+        for (const auto& map : maps)
+            if (map.channel == Channel::albedo)
+                mapState[map.material].pendingAlpha = true;
+        pendingMasks = true;
+    }
+    reset();
+}
+
+MaterialMapVersion Pipeline::cacheMaterialMaps(std::span<const MaterialMap> maps) {
+    if (maps.empty())
+        throw std::invalid_argument("A material map version requires a nonempty replacement");
+    prepareMaps(maps);
+    // Allocate the identity and shadow metadata before committing anything.
+    // The device already owns the snapshot. No CPU texels or caller pointers survive here.
+    auto albedo = std::make_shared<std::vector<unsigned>>();
+    if (shadowSet)
+        for (const auto& map : maps)
+            if (map.channel == Channel::albedo)
+                albedo->push_back(map.material);
+    setMaterialMaps(maps);
+    cachedAlbedo = std::move(albedo);
+    MaterialMapVersion version;
+    version.generation = cachedAlbedo;
+    return version;
+}
+
+bool Pipeline::selectMaterialMaps(const MaterialMapVersion& version, bool enabled) {
+    if (!cachedAlbedo || version.generation.lock() != cachedAlbedo || !selectResidentMaps(enabled))
+        return false;
+    if (shadowSet) {
+        for (auto& state : mapState)
+            state.pendingAlpha = false;
+        if (enabled)
+            for (auto slot : *cachedAlbedo)
+                mapState[slot].pendingAlpha = true;
+        pendingMasks = true;
+    }
+    reset();
+    return true;
+}
+
+void Pipeline::setShadowPages(const render::shadows::Options& options) {
+    if (!shadowSet)
+        throw std::logic_error("Reserve a shadow page pool on the photometric raster pipeline");
+    detail::validatePages(pageCount, pageSize, directionalRefinement, options);
+    if (options != shadowOptions) {
+        shadowOptions = options;
+        reset();
+    }
+}
+
+void Pipeline::prepareShadows(const Lighting& light, const Effects& effects) {
+    auto& packet = renderer.output();
+    if (pendingMasks) {
+        for (auto& state : mapState) {
+            state.revision += state.overrideAlpha || state.pendingAlpha;
+            state.overrideAlpha = state.pendingAlpha;
+        }
+        pendingMasks = false;
+    }
+    if (!mapState.empty()) {
+        for (size_t i = 0; i < packet.casters.size(); ++i)
+            packet.casters[i].revision = mapState[shadowScene->draws[i].material].revision;
+    }
+    const bool active = effects.shadows && effects.measurement != Measurement::illuminance;
+    shadowSet->build(pageCount, pageSize, active ? shadowOptions : render::shadows::Options{}, *shadowScene,
+                     packet.instances, packet.casters, sources, light.direction, light.pointPosition,
+                     effects.center, effects.extent, packet.view);
+    packet.shadowWords = shadowSet->words();
+    packet.changes = shadowSet->updates();
+}
+
+void Pipeline::setLights(std::span<const render::lights::Light> lights, render::lights::Options options) {
+    if (!photometric)
+        throw std::logic_error("Local light lists require the photometric pipeline");
+    render::lights::validate(lights, options);
+    if (options == selection && std::ranges::equal(sources, lights))
+        return;
+    sources.assign(lights.begin(), lights.end());
+    selection = options;
+    changedLights = true;
+}
+
+void Pipeline::checkProfile(const render::ViewInput& input, const Lighting& lighting,
+                            const Effects& effects) const {
+    if (effects.jointFiltering &&
+        (!jointFiltering || !effects.filterNormals || effects.measurement == Measurement::illuminance))
+        throw std::invalid_argument(
+            "Joint filtering requires its pipeline, normal filtering and colour output");
+    if (!photometric &&
+        (effects.measurement != Measurement::none || effects.traceLocalShadows || effects.filterNormals ||
+         effects.continuousLighting || effects.environmentScale != 1))
+        throw std::invalid_argument("Enable the photometric pipeline for this effect");
+    if ((effects.preciseShadowDepth || effects.extendSunReceivers) && (!photometric || tracing()))
+        throw std::invalid_argument("Reflective shadow options require photometric raster lighting");
+    if (effects.extendSunReceivers && shadowOptions.directional)
+        throw std::invalid_argument("Extended receivers require the directional reflective map");
+    if (atmosphereHeight > 0) {
+        const float altitude = input.camera.eye.y - effects.seaLevel;
+        if (!(altitude >= 0 && altitude <= atmosphereHeight) || !effects.atmosphereSteps ||
+            effects.atmosphereSteps > 128)
+            throw std::invalid_argument(
+                "Atmosphere requires an in-shell camera and 1 to 128 integration steps");
+    } else if (effects.seaLevel != 0 || effects.atmosphereSteps != 24)
+        throw std::invalid_argument("Supply a baked atmosphere to change sky integration");
+    if (photometric && !(lighting.exposure >= std::numeric_limits<float>::min()))
+        throw std::invalid_argument("Physical pre-exposure requires positive gain");
+    if (!(effects.environmentScale >= 0 && std::isfinite(effects.environmentScale)) || effects.channel > 2 ||
+        effects.measurement < Measurement::none || effects.measurement > Measurement::exposed)
+        throw std::invalid_argument("Invalid environment scale or meter");
+    if (effects.traceLocalShadows && !tracing())
+        throw std::invalid_argument("Local ray shadows require active DXR");
+    if (effects.measurement != Measurement::none && input.sampling != render::Sampling::single)
+        throw std::invalid_argument("Use a single sample for linear measurements");
+}
+
+render::ShadowView lightView(const Lighting& light, const Effects& effects) {
+    validateLighting(light);
+    const auto valid = [](float f) { return f >= 0 && std::isfinite(f); };
+    if (!std::isfinite(effects.center.x) || !std::isfinite(effects.center.y) ||
+        !std::isfinite(effects.center.z) || !valid(effects.extent) || effects.extent < .001f ||
+        !valid(effects.bias) || !valid(effects.penumbra) || !valid(effects.indirect) ||
+        !valid(effects.bounceRadius) || !valid(effects.feedback) || effects.feedback >= 1 ||
+        !valid(effects.reflections) || !effects.samples || effects.samples > 64)
+        throw std::invalid_argument("Invalid bounds, shadow, indirect or temporal parameters");
+    const auto dir = glm::normalize(light.direction);
+    const auto up = std::abs(dir.y) < .98f ? glm::vec3(0, 1, 0) : glm::vec3(0, 0, 1);
+    const auto d = effects.extent;
+    const auto view = glm::lookAtRH(effects.center + dir * d, effects.center, up);
+    return {glm::orthoRH_ZO(-d, d, -d, d, 0.f, 2 * d) * view, true};
+}
+
+namespace detail {
+void reverseDepth(Constants& frame, glm::vec2 planes) {
+    // At clip w=d, z=n*(f-d)/(f-n). Form z directly from w. Subtracting
+    // the already rounded forward projection from 1 loses the precision.
+    const auto nearZ = double(planes.x), farZ = double(planes.y);
+    const auto scale = nearZ / (farZ - nearZ);
+    for (int i = 0; i < 4; ++i)
+        frame.vp[i].z = float(((i == 3 ? farZ : 0.) - frame.vp[i].w) * scale);
+}
+void validatePages(unsigned count, unsigned size, bool directionalRefinement,
+                   const render::shadows::Options& options) {
+    if (options.refineDirectional && !directionalRefinement)
+        throw std::invalid_argument("Enable Quality::directionalRefinement when creating the pipeline");
+    render::shadows::validate(count, size, options);
+}
+void validateQuality(const Quality& quality) {
+    if (quality.differentialMotion) {
+        if (!quality.photometric)
+            throw std::invalid_argument("Differential motion requires photometric rendering");
+        if (quality.shadowPages || quality.directionalRefinement)
+            throw std::invalid_argument("Differential motion does not support shadow pages");
+        if (quality.atmosphere)
+            throw std::invalid_argument("Differential motion does not support atmosphere");
+        if (quality.sampleCutouts)
+            throw std::invalid_argument("Differential motion does not support per-sample cutouts");
+        if (quality.jointFiltering)
+            throw std::invalid_argument("Differential motion does not support joint filtering");
+    }
+    if (quality.jointFiltering && (!quality.photometric || quality.tracing != Tracing::raster ||
+                                   quality.shadowPages || quality.atmosphere))
+        throw std::invalid_argument(
+            "Joint filtering requires photometric raster without pages or atmosphere");
+#ifndef ENGINE_MATERIAL_MAPS
+    if (quality.materialMaps)
+        throw std::invalid_argument("Build with ENGINE_MATERIAL_MAPS to enable map replacement");
+#endif
+    if (quality.materialMaps && !quality.photometric)
+        throw std::invalid_argument("Live material maps require photometry");
+    if (quality.directionalRefinement && !quality.shadowPages)
+        throw std::invalid_argument("Directional refinement requires shadow pages");
+    if (quality.sampleCutouts && (!quality.photometric || quality.sceneSamples != 4))
+        throw std::invalid_argument("Cutout coverage requires four photometric scene samples");
+    if (quality.sceneSamples != 1 && !(quality.photometric && quality.sceneSamples == 4))
+        throw std::invalid_argument("Use one sample or four with photometric resolve");
+    if (quality.shadowPages) {
+        if (!quality.photometric || quality.tracing != Tracing::raster)
+            throw std::invalid_argument("Shadow pages require the photometric raster pipeline");
+        render::shadows::validate(quality.shadowPages, quality.pageSize, {});
+    }
+    if (quality.atmosphere) {
+        if (!quality.photometric)
+            throw std::invalid_argument("Atmospheric scattering requires the photometric pipeline");
+        render::atmosphere::validate(*quality.atmosphere);
+    }
+    if (quality.environment) {
+        if (!quality.photometric)
+            throw std::invalid_argument("Environment lighting requires the photometric pipeline");
+        materials::validateEnvironment(*quality.environment);
+    }
+    if (quality.shadowResolution < 32 || quality.shadowResolution > 8192)
+        throw std::invalid_argument("Light map resolution must be 32 to 8192");
+}
+void configureAtmosphere(Constants& frame, const Effects& effects) {
+    auto& p = frame.reserved[2];
+    p.y = 1;
+    p.z = frame.eyeTime.y - effects.seaLevel;
+    p.w = float(effects.atmosphereSteps);
+}
+void configurePhotometry(Constants& frame, const Effects& effects, bool environment, bool local) {
+    const float gain = frame.ambientExposure.w;
+    // The light pass and scene pass both store exposed radiance. The
+    // resolved history and background must use exactly the same scale.
+    frame.reserved[0] = {local ? 1.f : 0.f, float(effects.measurement), effects.traceLocalShadows ? 1.f : 0.f,
+                         environment ? effects.environmentScale : 0.f};
+    frame.reserved[1] = {gain, float(effects.channel), effects.filterNormals ? 1.f : 0.f, 0.f};
+    frame.reserved[3] = {effects.preciseShadowDepth ? 1.f : 0.f, effects.extendSunReceivers ? 1.f : 0.f, 0,
+                         0};
+    if (environment)
+        frame.ambientExposure = {0, 0, 0, 1};
+    else
+        frame.ambientExposure.w = 1;
+    frame.clear = effects.measurement != Measurement::illuminance
+                      ? glm::vec4(glm::vec3(frame.clear) * gain, frame.clear.w)
+                      : glm::vec4(0);
+}
+Constants constants(const render::FramePacket<1>& packet, const Lighting& lighting, const Effects& effects,
+                    unsigned resolution, unsigned firstDraw) {
+    const auto& view = packet.view;
+    const auto& sun = packet.shadowVP[0];
+    const bool temporal = view.sampling == render::Sampling::temporal;
+    return {view.viewProjection,
+            view.previousVP,
+            sun,
+            glm::inverse(sun),
+            view.eyeTime,
+            glm::vec4(lighting.ambient, lighting.exposure),
+            glm::vec4(glm::normalize(lighting.direction), 0),
+            glm::vec4(lighting.radiance, 0),
+            glm::vec4(lighting.pointPosition, 1),
+            glm::vec4(lighting.pointIntensity, 0),
+            view.screen,
+            {float(resolution), effects.extent, effects.bias, effects.shadows ? effects.penumbra : -1.f},
+            {effects.indirect, effects.bounceRadius, effects.reflections, float(effects.samples)},
+            {temporal && !view.reset ? effects.feedback : 0, temporal ? float(view.sample % 1024) : 0,
+             effects.packedMotion && firstDraw != UINT32_MAX ? float(firstDraw) : -1.f, 0},
+            lighting.clear,
+            view.jitter,
+            {}};
+}
+SkinUpload::SkinUpload(const render::Scene& source)
+    : scene(source), count(scene.vertices.size()), first(scene.deform.firstVertex),
+      draw(scene.deform.firstDraw), revision(scene.deform.revision) {
+    if ((first == UINT32_MAX) != (draw == UINT32_MAX) ||
+        (first != UINT32_MAX && (first >= count || draw >= scene.draws.size())))
+        throw std::invalid_argument("Deformation must describe an existing vertex and draw range");
+}
+std::span<const std::byte> SkinUpload::changed() const {
+    if (count != scene.vertices.size() || first != scene.deform.firstVertex || draw != scene.deform.firstDraw)
+        throw std::invalid_argument("Rebuild the device when the vertex range changes");
+    if (first == UINT32_MAX || revision == scene.deform.revision)
+        return {};
+    return std::as_bytes(std::span(scene.vertices).subspan(first));
+}
+std::span<const render::Vertex> SkinUpload::bindPose() const {
+    if (!changed().empty() || first == UINT32_MAX || count - first > 65535u * 128u)
+        throw std::invalid_argument("GPU bends require an immutable deformation range");
+    return std::span<const render::Vertex>(scene.vertices).subspan(first);
+}
+} // namespace detail
+} // namespace engine::gpu

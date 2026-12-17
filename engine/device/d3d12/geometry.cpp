@@ -1,0 +1,266 @@
+#include "geometry.hpp"
+#include <algorithm>
+#include <bit>
+#include <cstring>
+#include <format>
+#include <stdexcept>
+
+namespace engine::gpu::d3d12 {
+using render::Format;
+using render::Texture;
+using render::Vertex;
+namespace {
+
+// Stage packed CPU containers one resource at a time. A bounded group of upload heaps
+// survives each submission. It can only be released after its fence has completed.
+class Upload {
+  public:
+    explicit Upload(Context& ctx, bool defer = false)
+        : context(ctx), allocator(ctx.allocator()), list(ctx.commandList(*allocator.Get())), deferred(defer) {
+    }
+
+    Upload(Context& ctx, std::unique_ptr<UploadBatch> completed)
+        : context(ctx), allocator(std::move(completed->allocator)), list(std::move(completed->list)),
+          reusable(std::move(completed->staging)), deferred(true) {
+        check(allocator->Reset(), "Reset retired allocator");
+        check(list->Reset(allocator.Get(), nullptr), "Reset retired map commands");
+    }
+
+#ifdef ENGINE_STUDIO_BENCHMARK
+    void startFrame(ID3D12QueryHeap& queries) { list->EndQuery(&queries, D3D12_QUERY_TYPE_TIMESTAMP, 0); }
+#endif
+
+    std::unique_ptr<UploadBatch> detach() {
+        return std::make_unique<UploadBatch>(
+            UploadBatch{std::move(allocator), std::move(list), std::move(staging)});
+    }
+
+    void flush() {
+        if (staging.empty())
+            return;
+        context.wait(context.submit(*list.Get()));
+        staging.clear();
+        stagedBytes = 0;
+        check(allocator->Reset(), "Reset upload allocator");
+        check(list->Reset(allocator.Get(), nullptr), "Reset upload command list");
+    }
+
+    Resource geometry(std::span<const std::byte> bytes, D3D12_RESOURCE_STATES state,
+                      std::wstring_view label) {
+        if (bytes.empty() || bytes.size() > UINT32_MAX)
+            throw std::invalid_argument("Bad geometry size");
+        auto target =
+            context.buffer(bytes.size(), D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, label);
+        auto& host = stage(bytes.size());
+        const Mapping mapped(host);
+        std::memcpy(mapped.data(), bytes.data(), bytes.size());
+        list->CopyBufferRegion(target.Get(), 0, &host, 0, bytes.size());
+        transition(*list.Get(), *target.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+                   state | D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
+        return target;
+    }
+
+    Resource image(const Texture& source, size_t index, std::span<const Volume> volumes,
+                   std::span<const std::byte> external = {}, Resource reuse = {}) {
+        const bool block = source.format == Format::bc7 || source.format == Format::bc7srgb;
+        if (source.width == 0 || source.height == 0 || source.levels == 0 ||
+            (block && (source.width % 4 != 0 || source.height % 4 != 0)) ||
+            source.width > D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION ||
+            source.height > D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION ||
+            source.levels > static_cast<unsigned>(std::bit_width(std::max(source.width, source.height))))
+            throw std::runtime_error("Bad texture: " + source.name);
+        auto desc = imageDesc(source.width, source.height, mapFormat(source.format), D3D12_RESOURCE_FLAG_NONE,
+                              static_cast<UINT16>(source.levels));
+        auto pixels = external.empty() ? std::as_bytes(std::span(source.bytes)) : external;
+        for (const auto& volume : volumes) {
+            if (volume.index != index)
+                continue;
+            constexpr auto limit = D3D12_REQ_TEXTURE3D_U_V_OR_W_DIMENSION;
+            if (block || !volume.height || !volume.depth || source.width > limit || volume.height > limit ||
+                volume.depth > limit || source.levels != 1)
+                throw std::invalid_argument("Invalid 3D texture extent");
+            pixels = volume.bytes;
+            desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE3D;
+            desc.Height = volume.height;
+            desc.DepthOrArraySize = volume.depth;
+            break;
+        }
+        std::array<D3D12_PLACED_SUBRESOURCE_FOOTPRINT, D3D12_REQ_MIP_LEVELS> layouts{};
+        std::array<UINT, D3D12_REQ_MIP_LEVELS> rows{};
+        std::array<UINT64, D3D12_REQ_MIP_LEVELS> rowSizes{};
+        UINT64 bytes{};
+        context.gpu->GetCopyableFootprints(&desc, 0, source.levels, 0, layouts.data(), rows.data(),
+                                           rowSizes.data(), &bytes);
+        Resource target;
+        if (reuse) {
+            const auto prior = reuse->GetDesc();
+            if (prior.Width == desc.Width && prior.Height == desc.Height &&
+                prior.MipLevels == desc.MipLevels && prior.Format == desc.Format) {
+                target = std::move(reuse);
+                transition(*list.Get(), *target.Get(), D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE,
+                           D3D12_RESOURCE_STATE_COPY_DEST);
+            }
+        }
+        if (!target)
+            target = context.create(desc, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_HEAP_TYPE_DEFAULT,
+                                    std::format(L"Scene texture {}", index));
+        auto& host = stage(bytes);
+        const Mapping mapped(host);
+        size_t used = 0;
+        for (UINT mip = 0; mip < source.levels; ++mip) {
+            const auto& layout = layouts[mip];
+            const UINT rowCount = rows[mip] * layout.Footprint.Depth;
+            if (rowSizes[mip] * rowCount > pixels.size() - used)
+                throw std::runtime_error("Truncated mip chain: " + source.name);
+            auto* dst = mapped.data() + layout.Offset;
+            for (UINT row = 0; row < rowCount; ++row) {
+                std::memcpy(dst + size_t(row) * layout.Footprint.RowPitch, pixels.data() + used,
+                            rowSizes[mip]);
+                used += rowSizes[mip];
+            }
+            D3D12_TEXTURE_COPY_LOCATION output{};
+            output.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+            output.pResource = target.Get();
+            output.SubresourceIndex = mip;
+            D3D12_TEXTURE_COPY_LOCATION input{};
+            input.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+            input.pResource = &host;
+            input.PlacedFootprint = layout;
+            list->CopyTextureRegion(&output, 0, 0, 0, &input, nullptr);
+        }
+        if (used != pixels.size())
+            throw std::runtime_error("Trailing mip data: " + source.name);
+        transition(*list.Get(), *target.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+                   D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
+        return target;
+    }
+
+  private:
+    ID3D12Resource& stage(UINT64 bytes) {
+        if (stagedBytes + bytes > detail::MapSet::limit) {
+            if (deferred)
+                throw std::invalid_argument("Replacement staging overflow");
+            flush();
+        }
+        stagedBytes += bytes;
+        if (staging.size() < reusable.size() && reusable[staging.size()]->GetDesc().Width == bytes)
+            return *staging.emplace_back(std::move(reusable[staging.size()])).Get();
+        return *staging
+                    .emplace_back(context.buffer(bytes, D3D12_RESOURCE_STATE_GENERIC_READ,
+                                                 D3D12_HEAP_TYPE_UPLOAD, L"Staging"))
+                    .Get();
+    }
+
+    Context& context;
+    ComPtr<ID3D12CommandAllocator> allocator;
+    ComPtr<List> list;
+    std::vector<Resource> staging, reusable;
+    UINT64 stagedBytes = 0;
+    bool deferred;
+};
+} // namespace
+
+std::shared_ptr<Bindings> Geometry::replacePlanned(Context& context,
+                                                   std::span<const render::MaterialMaps> originals,
+                                                   const detail::MapSet& plan, UINT prefix,
+                                                   std::shared_ptr<Bindings> next,
+                                                   [[maybe_unused]] ID3D12QueryHeap* start) const {
+    if (originals.size() != materialOffset.size() || materialOffset.empty() ||
+        materialOffset.front() != prefix || plan.table.size() != originals.size() * 3 ||
+        plan.table.size() > UINT32_MAX - prefix)
+        throw std::logic_error("Unexpected replacement descriptor layout");
+    if (!next)
+        next = std::make_shared<Bindings>();
+    Upload upload = next->batch ? Upload(context, std::move(next->batch)) : Upload(context, true);
+#ifdef ENGINE_STUDIO_BENCHMARK
+    if (start)
+        upload.startFrame(*start);
+#endif
+    next->textures.resize(plan.images.size());
+    for (size_t i = 0; i < plan.images.size(); ++i)
+        next->textures[i] = upload.image(*plan.images[i], i, {}, {}, std::move(next->textures[i]));
+    next->batch = upload.detach();
+    if (!next->heap.get()) {
+        next->heap.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+                          prefix + static_cast<UINT>(plan.table.size()));
+        // A retired table needs writes only for new maps and restored originals.
+        if (prefix)
+            next->overridden.resize(plan.table.size(), 1);
+    }
+    for (UINT i = 0; i < plan.table.size(); ++i) {
+        const auto id = plan.table[i];
+        if (prefix) {
+            if (id == UINT32_MAX && !next->overridden[i])
+                continue;
+            next->overridden[i] = id != UINT32_MAX;
+        }
+        auto* texture =
+            id == UINT32_MAX ? textures.at(originals[i / 3][i % 3]).Get() : next->textures[id].Get();
+        context.gpu->CreateShaderResourceView(texture, nullptr, next->heap.cpu(prefix + i));
+    }
+    context.diagnostics();
+    return next;
+}
+
+Resource uploadAtlas(Context& context, unsigned width, unsigned height, std::span<const uint16_t> rgba) {
+    Upload upload(context);
+    const Texture description{"Environment", width, height, 1, Format::rgba16f, {}};
+    auto image = upload.image(description, 0, {}, std::as_bytes(rgba));
+    upload.flush();
+    return image;
+}
+
+void Geometry::upload(Context& context, Descriptors& heap, const render::Scene& scene,
+                      std::span<const std::array<unsigned, 3>> materials, Layout layout) {
+    if (vertices || indices || !textures.empty() || !materialOffset.empty())
+        throw std::logic_error("Create fresh geometry for each scene upload");
+    constexpr UINT limit = D3D12_MAX_SHADER_VISIBLE_DESCRIPTOR_HEAP_SIZE_TIER_1;
+    if (layout.reserved > limit || layout.images.size() > limit - layout.reserved)
+        throw std::invalid_argument("Descriptor layout too large");
+    const auto first = layout.reserved + static_cast<UINT>(layout.images.size());
+    if (materials.empty() || materials.size() != scene.materials.size() ||
+        materials.size() > (limit - first) / 3)
+        throw std::invalid_argument("Invalid material bindings");
+    heap.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+                first + static_cast<UINT>(materials.size()) * 3);
+    Upload uploader(context);
+    const auto vertexBytes = std::as_bytes(std::span(scene.vertices));
+    const auto indexBytes = std::as_bytes(std::span(scene.indices));
+    vertices =
+        uploader.geometry(vertexBytes, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER, L"Scene vertices");
+    indices = uploader.geometry(indexBytes, D3D12_RESOURCE_STATE_INDEX_BUFFER, L"Scene indices");
+    vbv = {vertices->GetGPUVirtualAddress(), static_cast<UINT>(vertexBytes.size()), sizeof(Vertex)};
+    ibv = {indices->GetGPUVirtualAddress(), static_cast<UINT>(indexBytes.size()), DXGI_FORMAT_R32_UINT};
+    draws = scene.draws;
+    if (layout.hitRecords) {
+        // InstanceID is the stable draw index. Each triangle indexes the original global vertex buffer.
+        std::vector<std::array<UINT, 2>> records;
+        records.reserve(draws.size());
+        for (const auto& draw : draws)
+            records.push_back({draw.firstIndex, draw.material * 3u});
+        hitDraws =
+            uploader.geometry(std::as_bytes(std::span(records)), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                              L"DXR triangle and texture offsets");
+    }
+    textures.reserve(scene.textures.size());
+    for (const auto& image : scene.textures)
+        textures.push_back(uploader.image(image, textures.size(), layout.volumes));
+    uploader.flush();
+    const auto bind = [&](UINT slot, UINT image) {
+        context.gpu->CreateShaderResourceView(textures.at(image).Get(), nullptr, heap.cpu(slot));
+    };
+    for (UINT i = 0; i < layout.images.size(); ++i)
+        bind(layout.reserved + i, layout.images[i]);
+    UINT next = first;
+    materialOffset.reserve(materials.size());
+    twoSided.reserve(materials.size());
+    for (size_t i = 0; i < materials.size(); ++i) {
+        materialOffset.push_back(next);
+        twoSided.push_back(scene.materials[i].doubleSided);
+        for (const auto texture : materials[i])
+            bind(next++, texture);
+    }
+    context.diagnostics();
+}
+
+} // namespace engine::gpu::d3d12

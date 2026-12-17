@@ -1,0 +1,62 @@
+#pragma once
+
+#include "camera.hpp"
+#include "scene.hpp"
+#include <array>
+#include <cstddef>
+#include <type_traits>
+
+namespace engine::render {
+// Buffer layout shared by consuming backends. Shader-specific detail is opaque.
+struct alignas(16) Instance {
+    glm::mat4 world, inverseTranspose, previous;
+    glm::vec4 base, emissive, surface, detail;
+};
+static_assert(std::is_standard_layout_v<Instance> && alignof(Instance) == 16 && sizeof(Instance) == 256);
+static_assert(offsetof(Instance, world) == 0 && offsetof(Instance, inverseTranspose) == 64 &&
+              offsetof(Instance, previous) == 128 && offsetof(Instance, base) == 192 &&
+              offsetof(Instance, emissive) == 208 && offsetof(Instance, surface) == 224 &&
+              offsetof(Instance, detail) == 240);
+
+enum class Sampling { single, temporal, progressive };
+
+struct ViewInput {
+    Perspective camera;
+    unsigned width, height;
+    float time = 0;
+    Sampling sampling = Sampling::single;
+    bool gpuDriven = false;
+    bool jitter = true;
+    bool cut = false; // Discontinuity in host state, e.g. a lighting change.
+    unsigned period = 32;
+};
+
+struct CutPolicy {
+    float translation = .25f, directionCosine = .94f, verticalFov = .02f;
+};
+
+struct FrameView {
+    glm::mat4 viewProjection{1}, inverseVP{1}, previousVP{1};
+    glm::vec4 screen{}, eyeTime{}, jitter{}; // jitter.xy in UV, zw change since last frame
+    float previousTime = 0;
+    unsigned sample = 0;
+    Sampling sampling = Sampling::single;
+    bool reset = true;
+};
+
+struct ShadowView {
+    glm::mat4 viewProjection{1};
+    bool refresh = true;
+};
+
+template <size_t Layers = 0> struct FramePacket {
+    FrameView view;
+    bool gpuDriven = false;
+    std::vector<bool> wireframe;
+    std::vector<Instance> instances;
+    std::array<glm::mat4, Layers> shadowVP{};
+    std::array<bool, Layers> refreshShadows{};
+    std::array<std::vector<unsigned>, Layers> shadows;
+    std::vector<unsigned> opaque, transparent;
+};
+} // namespace engine::render

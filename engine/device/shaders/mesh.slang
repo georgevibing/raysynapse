@@ -1,0 +1,170 @@
+#include "types.slang"
+#ifdef TRANSPORT
+#include "constants.slang"
+bool motionPacked(uint id) {return frame.temporal.z>=0&&id>=uint(max(0,frame.temporal.z));}
+float4 vertexColor(float4 packed) {
+    uint p=uint(packed.w);
+    return float4(float3(p&255u,(p>>8)&255u,p>>16)/255,1);
+}
+#endif
+#include "surface.slang"
+#include "../../materials/surface.slang"
+
+[[vk::binding(1,0)]] StructuredBuffer<Instance> instances : register(t0);
+[[vk::binding(2,0)]] SamplerState wrap : register(s0);
+[[vk::binding(0,1)]] Texture2D<float4> albedo : register(t1);
+[[vk::binding(1,1)]] Texture2D<float4> normalMap : register(t2);
+[[vk::binding(2,1)]] Texture2D<float4> orm : register(t3);
+
+#ifndef WEB
+struct Draw { uint id; };
+ConstantBuffer<Draw> command : register(b1);
+#endif
+
+struct Varying {
+    float4 clip : SV_Position;
+    float3 position : TEXCOORD0;
+    float3 normal : TEXCOORD1;
+    float2 uv : TEXCOORD2;
+    float4 tangent : TEXCOORD3;
+    float4 color : TEXCOORD4;
+    nointerpolation uint id : TEXCOORD5;
+#ifdef TRANSPORT
+    float4 previous : TEXCOORD6;
+    float viewDepth : TEXCOORD7;
+#if defined(SHADOW_PAGES) && !defined(CENTER_PAGES)
+    // Keep pixel-centre derivatives and motion independent of coverage.
+    centroid float3 sunReceiver : TEXCOORD8;
+#endif
+#endif
+};
+
+Varying vertex(Input v,uint instanceID,Transform vp) {
+    Varying o;
+#ifdef WEB
+    o.id=instanceID;
+#else
+    o.id=command.id;
+#endif
+    Instance a=instances[o.id];
+    o.position=a.world.apply(float4(v.position,1)).xyz;
+#if !defined(WEB) && (defined(PRECISE_CAMERA) || defined(PAGE_CAST))
+    // A one-ULP shift can change the winning face at a hard edge.
+    // Constrain the world and camera operations that feed rasterisation.
+    precise float4 clip=vp.apply(float4(o.position,1));
+    o.clip=clip;
+#else
+    o.clip=vp.apply(float4(o.position,1));
+#endif
+    o.normal=a.normal.apply(float4(v.normal,0)).xyz;
+    o.tangent=float4(a.world.apply(float4(v.tangent.xyz,0)).xyz,v.tangent.w);
+    o.uv=v.uv;
+    o.color=v.color;
+#ifdef TRANSPORT
+    // SV_Position.w varies by target. Interpolate the original clip w explicitly.
+    o.viewDepth=o.clip.w;
+#if defined(SHADOW_PAGES) && !defined(CENTER_PAGES)
+    o.sunReceiver=o.position;
+#endif
+    bool packed=motionPacked(o.id);
+    o.previous=a.previous.apply(float4(packed?v.color.xyz:v.position,1));
+    if(packed) o.color=vertexColor(v.color);
+#endif
+    return o;
+}
+
+struct Surface {
+    float4 base;
+    float3 n;
+    float4 brush;
+    float rough,metal,ao;
+};
+
+// Keep the entry point's interpolation attributes out of helper structures in WGSL.
+Surface readSurface(float2 uv,float4 color,float3 normal,float4 tangent,bool front,Instance a
+#ifdef SAMPLE_CUTOUTS
+                    ,float2 du=float2(0),float2 dv=float2(0)
+#endif
+) {
+    Surface s;
+#ifdef SAMPLE_CUTOUTS
+    s.base=color;
+    float3 maps=orm.SampleGrad(wrap,uv,du,dv).rgb;
+    float3 m=normalMap.SampleGrad(wrap,uv,du,dv).xyz*2-1;
+#else
+    s.base=albedo.Sample(wrap,uv)*color*a.base;
+    float3 maps=orm.Sample(wrap,uv).rgb;
+    float3 m=normalMap.Sample(wrap,uv).xyz*2-1;
+#ifdef PHOTOMETRIC
+    // Resolve near-Nyquist normal detail before selecting the GGX lobe.
+    // Take derivatives in uniform flow. The far mips already carry variance.
+    float2 du=ddx(uv), dv=ddy(uv);
+#endif
+#endif
+#ifdef PHOTOMETRIC
+    float variation=0;
+    [branch] if(frame.reserved[1].z>0 && a.surface.z>0) {
+        uint w,h;
+        normalMap.GetDimensions(w,h);
+        float2 pixels=float2(w,h);
+        float footprint=max(dot(du*pixels,du*pixels),dot(dv*pixels,dv*pixels));
+        [branch] if(footprint<6.25) {
+            float3 mean=0;
+            [unroll] for (int j=0;j<4;++j) {
+                float2 sampleUV=uv+((j&1)!=0?.25:-.25)*du+((j&2)!=0?.25:-.25)*dv;
+                mean+=unit(normalMap.SampleLevel(wrap,sampleUV,0).xyz*2-1);
+            }
+            mean*=.25;
+            float weight=1-smoothstep(1.45,6.25,footprint);
+            m=lerp(m,mean,weight);
+            variation=weight*saturate(1-dot(mean,mean))*square(a.surface.z);
+        }
+    }
+#endif
+#ifndef SAMPLE_CUTOUTS
+    if(s.base.a<a.surface.w) discard;
+#endif
+    float3 n=unit(normal);
+    float3 t=unit(tangent.xyz-n*dot(n,tangent.xyz));
+    float3 b=cross(n,t)*tangent.w;
+    s.n=unit(n*m.z+(m.x*t+m.y*b)*a.surface.z)*(front?1:-1);
+    s.rough=saturate(a.surface.x*maps.g);
+#ifdef PHOTOMETRIC
+    // Split the residual over two slope axes. Preserve flat maps exactly.
+    if(variation>1e-6)
+        s.rough=sqrt(sqrt(saturate(square(square(s.rough))+min(.04,.5*variation))));
+#endif
+    s.metal=saturate(a.surface.y*maps.b);
+    s.ao=maps.r;
+    s.brush=materialBrush(a.detail,s.n,t,tangent.w*(front?1:-1));
+    return s;
+}
+float3 litSurface(Surface s,Instance a,float3 view,float3 source) {
+    return brdf(s.base.rgb,s.rough,s.metal,s.n,view,source,a.detail.z,s.brush);
+}
+
+#ifdef PHOTOMETRIC
+// Integrate radiance across the pixel instead of broadening the directional
+// specular tail twice. Each stratum selects the mip of its own footprint.
+float3 keyFootprint(Surface s,Instance a,float3 normal,float4 tangent,float2 st,float2 du,float2 dv,bool front,float3 view,float3 source) {
+    float3 n=unit(normal);
+    float3 t=unit(tangent.xyz-n*dot(n,tangent.xyz));
+    float3 b=cross(n,t)*tangent.w;
+    float3 sum=0;
+    const int dim=5;
+    du/=dim; dv/=dim;
+    [loop] for (int j=0;j<dim*dim;++j) {
+        float2 uv=st+du*(float(j%dim)-.5*(dim-1))+dv*(float(j/dim)-.5*(dim-1));
+        float3 m=normalMap.SampleGrad(wrap,uv,du,dv).xyz*2-1;
+        s.n=unit(n*m.z+(m.x*t+m.y*b)*a.surface.z)*(front?1:-1);
+        s.rough=saturate(a.surface.x*orm.SampleGrad(wrap,uv,du,dv).g);
+        s.brush=materialBrush(a.detail,s.n,t,tangent.w*(front?1:-1));
+        sum+=litSurface(s,a,view,source);
+    }
+    return sum/(dim*dim);
+}
+#endif
+
+#ifdef SAMPLE_CUTOUTS
+#include "strata.slang"
+#endif

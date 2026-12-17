@@ -1,0 +1,263 @@
+import assert from 'node:assert/strict';
+import { NodeIO, Primitive } from '@gltf-transform/core';
+import { ALL_EXTENSIONS, EXTMeshoptCompression } from '@gltf-transform/extensions';
+import {
+  compressTexture,
+  dequantize,
+  normals,
+  tangents,
+  unweld,
+  weld,
+} from '@gltf-transform/functions';
+import { MeshoptDecoder } from 'meshoptimizer';
+import { generateTangents } from 'mikktspace';
+import { checkSurfaceBounds, checkSurfaceImage, SurfaceMeshopt } from './surface-bounds.mjs';
+import { bakeSurfaceUVs, checkSurfaceSource, surfaceImages } from './surface-maps.mjs';
+
+const surfaceExtensions = ALL_EXTENSIONS.map((e) =>
+  e === EXTMeshoptCompression ? SurfaceMeshopt : e,
+);
+
+// Render factors are linear. The caller can tune material values while
+// leaving decoding and the wire layout shared between games.
+function surface(material, textures, index, adjust, surfaceFiltering) {
+  const name = material.getName() || `Material${index}`;
+  const base = [...material.getBaseColorFactor()];
+  const emissiveGain =
+    material.getExtension('KHR_materials_emissive_strength')?.getEmissiveStrength() ?? 1;
+  const emissive = material.getEmissiveFactor().map((x) => x * emissiveGain);
+  for (const info of [
+    material.getBaseColorTextureInfo(),
+    material.getNormalTextureInfo(),
+    material.getMetallicRoughnessTextureInfo(),
+  ]) {
+    assert(
+      surfaceFiltering ||
+        !info ||
+        (info.getTexCoord() === 0 && !info.getExtension('KHR_texture_transform')),
+      'Bake texture transforms and maps to UV0',
+    );
+  }
+  const maps = [
+    material.getBaseColorTexture(),
+    material.getNormalTexture(),
+    material.getMetallicRoughnessTexture(),
+  ].map((image) => textures.indexOf(image));
+  const rough = material.getRoughnessFactor();
+  const metal = material.getMetallicFactor();
+  const scale = material.getNormalScale();
+  const cutoff = material.getAlphaMode() === 'MASK' ? material.getAlphaCutoff() : 0;
+  const blend = material.getAlphaMode() === 'BLEND';
+  const both = material.getDoubleSided();
+
+  const values = { name, base, emissive, rough, metal, scale, cutoff, maps, blend, both };
+  adjust?.(values);
+  return {
+    name,
+    factors: [
+      ...values.base,
+      ...values.emissive,
+      values.rough,
+      values.metal,
+      values.scale,
+      values.cutoff,
+    ],
+    maps: values.maps,
+    blend: values.blend,
+    both: values.both,
+  };
+}
+
+// Quantized normals can be slightly non-unit. Restore an orthonormal frame,
+// including for degenerate UV triangles and materials with no normal map.
+function frame(vertices, offset, normal, tangent, i) {
+  const length = Math.hypot(normal[i * 3], normal[i * 3 + 1], normal[i * 3 + 2]);
+  assert(length > 0);
+  const x = normal[i * 3] / length,
+    y = normal[i * 3 + 1] / length,
+    z = normal[i * 3 + 2] / length;
+  vertices[offset + 3] = x;
+  vertices[offset + 4] = y;
+  vertices[offset + 5] = z;
+  let a = tangent?.[i * 4] ?? 0,
+    b = tangent?.[i * 4 + 1] ?? 0,
+    c = tangent?.[i * 4 + 2] ?? 0;
+  const dot = x * a + y * b + z * c;
+  a -= x * dot;
+  b -= y * dot;
+  c -= z * dot;
+  if (a * a + b * b + c * c < 1e-10) {
+    // Cross the normal with an axis that isn't parallel to it.
+    if (Math.abs(x) < 0.8) {
+      a = 0;
+      b = z;
+      c = -y;
+    } else {
+      a = -z;
+      b = 0;
+      c = x;
+    }
+  }
+  const inv = 1 / Math.hypot(a, b, c);
+  vertices[offset + 8] = a * inv;
+  vertices[offset + 9] = b * inv;
+  vertices[offset + 10] = c * inv;
+  vertices[offset + 11] = tangent?.[i * 4 + 3] < 0 ? -1 : 1;
+}
+
+export function interleave(primitive, uvTransform) {
+  const p = primitive.getAttribute('POSITION').getArray();
+  const n = primitive.getAttribute('NORMAL').getArray();
+  const uv = primitive.getAttribute('TEXCOORD_0')?.getArray();
+  const t = primitive.getAttribute('TANGENT')?.getArray();
+  const color = primitive.getAttribute('COLOR_0');
+  const rgba = color?.getArray();
+  const stride = color?.getElementSize();
+  assert(!uvTransform || uv, 'Missing UV0 for UV transform');
+  const [sx, sy, dx, dy] = uvTransform ?? [1, 1, 0, 0];
+  const v = new Float32Array((p.length / 3) * 16);
+  for (let i = 0, j = 0; j < v.length; ++i, j += 16) {
+    v[j] = p[i * 3];
+    v[j + 1] = p[i * 3 + 1];
+    v[j + 2] = p[i * 3 + 2];
+    frame(v, j, n, t, i);
+    if (uv) {
+      v[j + 6] = uvTransform ? dx + uv[i * 2] * sx : uv[i * 2];
+      v[j + 7] = uvTransform ? dy + uv[i * 2 + 1] * sy : uv[i * 2 + 1];
+    }
+    for (let k = 0; k < 4; k++) v[j + 12 + k] = rgba && k < stride ? rgba[i * stride + k] : 1;
+  }
+  return v;
+}
+
+export function textureName(source, index) {
+  return source.getName() || `Texture${index}`;
+}
+
+export async function readGeometry(
+  file,
+  { adjustMaterial, transformUV, describeMaterial, surfaceFiltering = false, prepareTextures } = {},
+) {
+  assert.equal(typeof surfaceFiltering, 'boolean', 'Expected a surfaceFiltering boolean');
+  await MeshoptDecoder.ready;
+  const io = new NodeIO()
+    .registerExtensions(surfaceFiltering ? surfaceExtensions : ALL_EXTENSIONS)
+    .registerDependencies({ 'meshopt.decoder': MeshoptDecoder });
+  let doc;
+  if (surfaceFiltering) {
+    const input = await io.readAsJSON(file);
+    checkSurfaceSource(input.json);
+    checkSurfaceBounds(input, !!prepareTextures);
+    doc = await io.readJSON(input);
+  } else doc = await io.read(file);
+  const root = doc.getRoot();
+  assert(
+    root.listSkins().length === 0 && root.listAnimations().length === 0,
+    'Export a static scene',
+  );
+  const primitives = root.listMeshes().flatMap((mesh) => mesh.listPrimitives());
+  if (surfaceFiltering) {
+    await doc.transform(dequantize());
+    bakeSurfaceUVs(doc, primitives, !!describeMaterial);
+  }
+  for (const primitive of primitives) {
+    assert.equal(primitive.getMode(), Primitive.Mode.TRIANGLES);
+    assert(!primitive.listTargets().length, 'Bake morph targets first');
+    const m = primitive.getMaterial();
+    if (m?.getBaseColorTexture() || m?.getNormalTexture() || m?.getMetallicRoughnessTexture())
+      assert(primitive.getAttribute('TEXCOORD_0'), 'Missing UV0 for textured mesh');
+  }
+  // Both normals() and unweld() produce one vertex per triangle corner for
+  // MikkTSpace. Reweld only after preserving tangent and colour discontinuities.
+  const corners = primitives.some((p) => !p.getAttribute('NORMAL')) ? normals() : unweld();
+  const frames = primitives.some((p) => p.getAttribute('TEXCOORD_0') && !p.getAttribute('TANGENT'))
+    ? [tangents({ generateTangents })]
+    : [];
+  await doc.transform(...(surfaceFiltering ? [] : [dequantize()]), corners, ...frames, weld());
+  const materials = root.listMaterials();
+  const textures = root.listTextures();
+  const nodes = [],
+    draws = [],
+    vertices = [],
+    indices = [];
+  let vertexCount = 0,
+    indexCount = 0;
+  const cache = new Map();
+  let defaultMaterial;
+
+  function append(primitive, uvTransform) {
+    if (!uvTransform && cache.has(primitive)) return cache.get(primitive);
+    const position = primitive.getAttribute('POSITION');
+    if (!primitive.getMaterial() && !defaultMaterial) {
+      defaultMaterial = doc.createMaterial('Default');
+      materials.push(defaultMaterial);
+    }
+    const material = materials.indexOf(primitive.getMaterial() ?? defaultMaterial);
+    const vertex = interleave(primitive, uvTransform);
+    const index = Uint32Array.from(primitive.getIndices().getArray(), (i) => {
+      assert(i < position.getCount(), 'Vertex index outside primitive');
+      return vertexCount + i;
+    });
+    const draw = {
+      material,
+      first: indexCount,
+      count: index.length,
+      min: position.getMin([]),
+      max: position.getMax([]),
+    };
+    vertices.push(vertex);
+    indices.push(index);
+    vertexCount += vertex.length / 16;
+    indexCount += index.length;
+    if (!uvTransform) cache.set(primitive, draw);
+    return draw;
+  }
+  function visit(node, parent, orientation) {
+    const id = nodes.length;
+    const name = node.getName() || `Node${id}`;
+    nodes.push({ name, parent, matrix: node.getMatrix() });
+    // The forward pipelines use CCW winding and the authored tangent sign.
+    const parity = node.getScale().reduce((s, v) => s * Math.sign(v), orientation);
+    if (node.getMesh()) assert(parity > 0, `Bake mirrored or singular transforms on ${name}`);
+    const uvTransform = transformUV?.(name);
+    for (const primitive of node.getMesh()?.listPrimitives() ?? []) {
+      draws.push({ node: id, ...append(primitive, uvTransform) });
+    }
+    return [id, parity];
+  }
+  const scene = root.getDefaultScene() ?? root.listScenes()[0];
+  assert(scene, 'Missing glTF scene');
+  const pending = scene
+    .listChildren()
+    .toReversed()
+    .map((node) => [node, -1, 1]);
+  while (pending.length) {
+    const [node, parent, orientation] = pending.pop();
+    const [id, parity] = visit(node, parent, orientation);
+    for (const child of node.listChildren().toReversed()) pending.push([child, id, parity]);
+  }
+  const records = materials.map((m, i) =>
+    surface(m, textures, i, adjustMaterial, surfaceFiltering),
+  );
+  if (surfaceFiltering) {
+    prepareTextures?.(textures);
+    for (const image of textures) {
+      if (prepareTextures) checkSurfaceImage(image.getImage(), image.getMimeType());
+      if (image.getMimeType() === 'image/jpeg')
+        await compressTexture(image, { targetFormat: 'png' });
+    }
+  }
+  const images = surfaceFiltering ? surfaceImages(textures, materials, records) : textures;
+  for (const [i, record] of records.entries())
+    describeMaterial?.(materials[i], record, images, { surfaceFiltering });
+  return {
+    nodes,
+    draws,
+    vertices,
+    indices,
+    vertexCount,
+    indexCount,
+    textures: images,
+    materials: records,
+  };
+}

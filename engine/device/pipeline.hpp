@@ -1,0 +1,236 @@
+#pragma once
+#include "device.hpp"
+#include "../render/bend.hpp"
+#include "../render/shadow-pages.hpp"
+#include "../render/renderer.hpp"
+
+namespace engine::render::atmosphere {
+struct Atlas;
+}
+namespace engine::materials {
+struct Environment;
+}
+namespace engine::gpu {
+// Automatic chooses hardware queries if available. Required fails explicitly.
+enum class Tracing { raster, automatic, required };
+struct Quality {
+    unsigned shadowResolution = 1024;
+    Tracing tracing = Tracing::raster;
+    bool computeBend = false;   // Own the declared deformation tail on this device.
+    unsigned sceneSamples = 1;  // 1 or 4. Four requires the photometric resolve.
+    bool photometric = false;   // Requires engine_stage_photometric in addition to the stock shaders.
+    bool reversedDepth = false; // Reverse the D32 scene pass only, preserving CPU view and shadow space.
+    unsigned shadowPages = 0, pageSize = 256;            // Optional raster depth array. See setShadowPages().
+    const materials::Environment* environment = nullptr; // Borrowed only during construction.
+    const render::atmosphere::Atlas* atmosphere = nullptr; // Immutable upload, also borrowed only at setup.
+#ifdef ENGINE_STUDIO_BENCHMARK
+    bool benchmark = false; // Opt in to per-pass timestamp queries in the test build.
+#endif
+    bool sampleCutouts = false; // Four explicit alpha tests per pixel in the 4x photometric scene pass.
+    // Reserve the centroid-capable program at creation. setShadowPages
+    // can then toggle Options::refineDirectional without rebuilding a pipeline.
+    bool directionalRefinement = false;
+    // Stage physical-joint-ps to make the alternate opaque pass available.
+    bool jointFiltering = false;
+    bool materialMaps = false; // Opt into render-thread overlays on photometric pipelines.
+    // Stage the matched photometric vertex and pixel pair with engine_stage_differential_motion.
+    bool differentialMotion = false;
+};
+
+#ifdef ENGINE_STUDIO_BENCHMARK
+struct BenchmarkSample {
+    double lightMs, sceneMs, resolveMs, gpuMs;
+    uint64_t videoBytes;
+};
+#endif
+
+// Diagnostic readouts bypass display encoding. The selected linear channel is
+// the upper three bytes of its IEEE-754 value, most significant byte in red.
+enum class Measurement { none, illuminance, exposed };
+
+// World-space bounds of the directional light. One texel covers 2*extent/resolution.
+struct Effects {
+    glm::vec3 center{0};
+    float extent = 6;
+    float bias = .002f;
+    float penumbra = 1.5f;
+    float indirect = 1;
+    float bounceRadius = 1.5f;
+    float feedback = .9f;
+    float reflections = 1;
+    bool shadows = true;
+    unsigned samples = 16;
+    bool packedMotion = false; // All deformed draws carry previous position and RGB8.
+    float environmentScale = 1;
+    Measurement measurement = Measurement::none;
+    unsigned channel = 0;
+    bool traceLocalShadows = false;
+    bool filterNormals = false;
+    // The host guarantees continuous lighting within this take. Explicit cuts
+    // and exposure changes still reset the pre-exposed colour history.
+    bool continuousLighting = false;
+    float seaLevel = 0; // World-space Y in metres, relative to the current origin.
+    unsigned atmosphereSteps = 24;
+    // Photometric raster only. Split orthographic depth across two exact half channels.
+    bool preciseShadowDepth = false;
+    // Keep shadowing receivers downstream of the map. The host must bound all relevant
+    // casters. Does not extend the footprint or affect directional shadow pages.
+    bool extendSunReceivers = false;
+    // Experimental. Integrate opaque textures, key and environment together.
+    // Requires Quality::jointFiltering and filterNormals.
+    bool jointFiltering = false;
+    bool operator==(const Effects&) const = default;
+};
+
+render::ShadowView lightView(const Lighting& light, const Effects& effects);
+
+// Opaque, non-owning identity. Copies cannot keep device storage alive.
+class MaterialMapVersion {
+    friend class Pipeline;
+    std::weak_ptr<const std::vector<unsigned>> generation;
+};
+
+class Pipeline final {
+  public:
+    Pipeline(render::Scene& scene, const Config& config, Quality quality = {});
+    ~Pipeline();
+    Pipeline(const Pipeline&) = delete;
+    Pipeline& operator=(const Pipeline&) = delete;
+
+    [[nodiscard]] std::string adapter() const;
+    [[nodiscard]] bool tracing() const;
+    void resize(unsigned width, unsigned height);
+    void reset() { renderer.reset(); }
+
+    // Between frames only, outside policy callbacks, on the render thread.
+    // Supply all overlays. Omitted maps return to their initial bindings.
+    // The host can release source data after the call.
+    void setMaterialMaps(std::span<const MaterialMap> maps);
+
+    // A fresh nonempty replacement. Only the last accepted version is retained.
+    // After submission, switch between that exact set and the initial bindings.
+    // A stale, foreign or unsubmitted version returns false without changing state.
+    [[nodiscard]] MaterialMapVersion cacheMaterialMaps(std::span<const MaterialMap> maps);
+    [[nodiscard]] bool selectMaterialMaps(const MaterialMapVersion& version, bool enabled);
+
+    // Copies the sources. The view determines clustering at draw time.
+    void setLights(std::span<const render::lights::Light> lights, render::lights::Options options = {});
+    [[nodiscard]] render::lights::Stats lightStats() const { return localSet.stats(); }
+
+    // Only the selected sources use the page pool. The sun retains the
+    // reflective-map fallback when it is not selected. See shadows::Options.
+    void setShadowPages(const render::shadows::Options& options);
+    [[nodiscard]] render::shadows::Stats shadowStats() const {
+        return shadowSet ? shadowSet->stats() : render::shadows::Stats{};
+    }
+
+    // Lighting changes invalidate history unless continuous motion is declared.
+    template <class Policy = render::ScenePolicy>
+    void draw(render::ViewInput input, const Lighting& lighting = {}, const Effects& effects = {},
+              Policy&& policy = Policy{}, const render::Bend* bend = nullptr) {
+        if (input.width != width || input.height != height || input.gpuDriven ||
+            input.sampling == render::Sampling::progressive)
+            throw std::invalid_argument("Pipeline requires a matching direct single or temporal view");
+        if ((bend != nullptr) != (bendSize != 0) || (bend && !effects.packedMotion))
+            throw std::invalid_argument("Bend pipeline requires its field and packed motion");
+        if (bend) {
+            bend->validate();
+            input.cut |= !bend->compatible(lastBend);
+        }
+        checkProfile(input, lighting, effects);
+        const auto sun = lightView(lighting, effects);
+        input.cut |= effects != lastEffects || lighting.exposure != lastLight.exposure ||
+                     (!effects.continuousLighting && (lighting != lastLight || changedLights));
+        const auto& packet = renderer.prepare(input, {sun}, std::forward<Policy>(policy));
+        if (bend)
+            renderer.output().bend = render::BendProfile::pose(*bend, lastBend, bendSize, packet.view.reset);
+        try {
+            if (std::ranges::any_of(packet.wireframe, [](bool value) { return value; }))
+                throw std::invalid_argument("Pipeline requires filled geometry");
+            renderer.output().clipPlanes = {input.camera.nearClip, input.camera.farClip};
+            if (photometric) {
+                localSet.build(packet.view, sources, selection);
+                renderer.output().lightWords = localSet.words();
+            }
+            if (shadowSet)
+                prepareShadows(lighting, effects);
+            if (!submit(packet, lighting, effects)) {
+                if (shadowSet)
+                    shadowSet->reset();
+                renderer.reset();
+            }
+        } catch (...) {
+            if (shadowSet)
+                shadowSet->reset();
+            renderer.reset();
+            throw;
+        }
+        if (bend)
+            lastBend = *bend;
+        changedLights = false;
+        lastEffects = effects;
+        lastLight = lighting;
+    }
+
+#ifndef __EMSCRIPTEN__
+    void capture(const std::filesystem::path& path) const;
+#ifdef ENGINE_STUDIO_BENCHMARK
+    // Serialized studio measurements only. Both wait for the latest submitted frame.
+    void benchmarkWait() const;
+    [[nodiscard]] BenchmarkSample benchmarkSample() const;
+#endif
+#endif
+  private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+    struct Packet : render::FramePacket<1> {
+        glm::vec2 clipPlanes{};
+        std::span<const uint32_t> lightWords;
+        std::vector<uint8_t> masks;
+        std::vector<render::shadows::State> casters;
+        std::span<const uint32_t> shadowWords;
+        std::span<const render::shadows::Update> changes;
+        unsigned firstDynamic = UINT32_MAX;
+        render::BendProfile bend{};
+        void classify(unsigned id, bool visible, const render::Material& material,
+                      const render::DrawStyle& style) {
+            if (!casters.empty())
+                casters[id] = {visible, style.castsShadow, style.padding, id >= firstDynamic};
+            if (masks.empty())
+                return;
+            // Keep occlusion and shading independent, even outside both view frusta.
+            masks[id] = visible ? (style.castsShadow ? 1 : 0) | (material.blend ? 0 : 2) : 0;
+        }
+    };
+    render::Renderer<1, Packet> renderer;
+    unsigned width, height;
+    size_t bendSize{};
+    bool photometric = false, changedLights = false, directionalRefinement = false;
+    bool jointFiltering = false;
+    float atmosphereHeight = 0;
+    std::vector<render::lights::Light> sources;
+    render::lights::Options selection;
+    render::lights::Set localSet;
+    const render::Scene* shadowScene = nullptr;
+    std::unique_ptr<render::shadows::Set> shadowSet;
+    render::shadows::Options shadowOptions;
+    unsigned pageCount = 0, pageSize = 0;
+    struct MapState {
+        uint64_t revision{};
+        bool normal{}, overrideAlpha{}, pendingAlpha{};
+    };
+    std::vector<MapState> mapState;
+    bool pendingMasks{};
+    std::shared_ptr<const std::vector<unsigned>> cachedAlbedo;
+    bool selectResidentMaps(bool enabled);
+    void prepareMaps(std::span<const MaterialMap> maps) const;
+    void commitMaps(std::span<const MaterialMap> maps) noexcept;
+    void initShadows(const render::Scene&, const Quality&);
+    void prepareShadows(const Lighting&, const Effects&);
+    void checkProfile(const render::ViewInput&, const Lighting&, const Effects&) const;
+    render::Bend lastBend{};
+    Effects lastEffects;
+    Lighting lastLight;
+    bool submit(const Packet& packet, const Lighting& light, const Effects& effects);
+};
+} // namespace engine::gpu

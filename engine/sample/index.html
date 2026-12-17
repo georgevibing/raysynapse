@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Material and lighting studio</title>
+<style>
+body{margin:0;background:#101721;color:#eff4fa;font:15px/1.5 system-ui}
+canvas{display:block;max-width:100%;height:auto}
+body:has(main:not([hidden])){display:flex;align-items:flex-start;justify-content:center;gap:32px;padding:24px;flex-wrap:wrap}
+main{width:min(100%,480px)} main canvas{width:100%;border-radius:8px;margin:16px 0}
+nav{display:flex;gap:12px} a,button,select{background:#202e40;color:inherit;font:inherit;border:1px solid #46556b;border-radius:8px;text-decoration:none;padding:8px 14px}
+#clip:not([hidden]){display:flex;align-items:center;gap:12px;margin:12px 0}
+#clip input{min-width:0;flex:1;accent-color:#76e3ca}
+output{color:#ccd6e5;font-variant-numeric:tabular-nums}
+button,select{cursor:pointer}
+button{min-width:82px}
+a[aria-current]{background:#76e3ca;color:#101721;border-color:transparent}
+select{display:block;width:100%;margin-top:8px}
+h1{font-size:26px;margin:22px 0 6px} p{color:#c3d0de;margin:0 0 16px}
+@media(min-width:1000px){main{position:sticky;top:24px}}
+</style>
+<main hidden>
+  <nav aria-label="Studio"><a href="?materials" target="_blank" rel="noopener">Materials</a><a href="?advanced&studio" target="_blank" rel="noopener">Lighting</a></nav>
+  <h1>Material studio</h1>
+  <p id="guide">Edit either card in the panel. Export JSON to keep your changes. Lighting opens in a separate tab.</p>
+  <div id="preview"></div>
+  <div id="clip" hidden>
+    <button type="button">Play</button>
+    <input id="pose" type="range" min="0" max="2" step="0.01" value="0" aria-label="Bend time in seconds">
+    <output for="pose">0.00 s</output>
+  </div>
+  <label hidden>Lighting example
+    <select id="example">
+      <option value="0">Direct light</option>
+      <option value="1">Cast shadow</option>
+      <option value="2">Bent ribbon and shadow</option>
+      <option value="4">Indirect light</option>
+      <option value="5">Emitter off</option>
+      <option value="10">Temporal filtering · five frames</option>
+      <option value="26">Jitter only · five frames</option>
+      <option value="17">Brushed metal · horizontal</option>
+      <option value="18">Brushed metal · vertical</option>
+      <option value="19">Unlit paint</option>
+      <option value="20">Masked emitter</option>
+      <option value="28">Tinted glass · left</option>
+      <option value="29">Tinted glass · right</option>
+    </select>
+  </label>
+</main>
+<canvas id="proof" width="360" height="240" aria-label="Two printed colour samples"></canvas>
+<script>
+  var Module = {};
+  window.errors = [];
+  window.ready = (async () => {
+    const options = new URLSearchParams(location.search);
+    const benchmark = options.has('benchmark');
+    const mode = options.get('mode');
+    const bend = options.has('bend');
+    const advanced = options.has('advanced');
+    const versions = options.has('versions');
+    if (versions && (benchmark || bend || advanced || options.has('materials') || options.has('studio')))
+      throw new Error('Use ?versions on its own');
+    if (benchmark) {
+      if ('@studio_benchmark_enabled@' !== 'ON') throw new Error('Reconfigure with -DENGINE_STUDIO_BENCHMARK=ON and rebuild the studio');
+      if (!advanced || bend || options.has('studio') || options.has('materials')) throw new Error('Use ?advanced&benchmark&mode=capture, timing or control');
+    }
+    const adapter = await navigator.gpu.requestAdapter({powerPreference:'high-performance'});
+    if (!adapter || adapter.info.isFallbackAdapter !== false) throw new Error('Hardware WebGPU required');
+    const timing = benchmark && mode === 'timing';
+    if (timing && !adapter.features.has('timestamp-query')) throw new Error('WebGPU timing requires timestamp-query support');
+    const gpu = await adapter.requestDevice(timing ? {requiredFeatures:['timestamp-query']} : {});
+    gpu.addEventListener('uncapturederror', e => window.errors.push(e.error.message));
+    gpu.lost.then(info => window.errors.push('Device lost: ' + info.message));
+    Module.preinitializedWebGPUDevice = gpu;
+    await new Promise((resolve,reject) => {
+      Module.onRuntimeInitialized = resolve;
+      Module.onAbort = reject;
+      const script = document.createElement('script');
+      script.src = 'engine-studio.js';
+      script.onerror = reject;
+      document.head.appendChild(script);
+    });
+    const canvas = document.getElementById('proof');
+    if (benchmark) {
+      const { createBenchmark } = await import('./benchmark.js');
+      window.benchmarkFrame = createBenchmark(gpu, canvas, Module, mode, window.errors);
+      return [adapter.info.vendor, adapter.info.architecture];
+    }
+    if (versions && !Module._drawVersion) throw new Error('Rebuild with ENGINE_MATERIAL_MAPS=ON');
+    window.draw = async (shot, seconds=-1) => {
+      const large = !bend && (advanced ? shot === 13 : shot === 5);
+      const w = large ? 480 : 360;
+      const h = large ? 270 : 240;
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+      if (!(versions ? Module._drawVersion(shot) : bend ? Module._drawBend(shot,options.has('cpu')?0:1) : advanced ? Module._drawAdvanced(shot,seconds) : Module._drawStudio(shot))) throw new Error('Scene submission failed');
+      await gpu.queue.onSubmittedWorkDone();
+      await new Promise(requestAnimationFrame);
+    };
+    if (options.has('studio') || options.has('materials')) {
+      const main=document.querySelector('main');
+      main.hidden=false;
+      document.querySelector('#preview').append(canvas);
+      const current=main.querySelectorAll('a')[advanced ? 1 : 0];
+      current.setAttribute('aria-current','page');
+      current.removeAttribute('href');
+      if(advanced){
+        canvas.setAttribute('aria-label','A green ribbon casting a shadow on a painted card');
+        main.querySelector('h1').textContent='Lighting studio';
+        main.querySelector('#guide').textContent='Play or scrub the bend to watch the shadow move. Compare indirect light with the emitter switched off.';
+        const menu=main.querySelector('select');
+        menu.parentElement.hidden=false;
+        const controls=main.querySelector('#clip');
+        controls.hidden=false;
+        const play=controls.querySelector('button');
+        const pose=controls.querySelector('input');
+        const readout=controls.querySelector('output');
+        let sequence=0;
+        function stop(){
+          ++sequence;
+          play.textContent='Play';
+        }
+        function seek(seconds) {
+          pose.value=seconds;
+          readout.value=Number(pose.value).toFixed(2)+' s';
+        }
+        pose.oninput=()=>{
+          stop();
+          seek(pose.value);
+          window.draw(Number(menu.value),Number(pose.value));
+        };
+        play.onclick=async()=>{
+          if(play.textContent==='Pause') return stop();
+          play.textContent='Pause';
+          const id=++sequence;
+          const start=performance.now()-Number(pose.value)*1000;
+          try {
+            while(id===sequence){
+              seek(((performance.now()-start)/1000)%2);
+              await window.draw(Number(menu.value),Number(pose.value));
+            }
+          } finally { if(id===sequence)stop(); }
+        };
+        menu.onchange=async()=>{
+          stop();
+          menu.disabled=pose.disabled=play.disabled=true;
+          try {
+            const shot=Number(menu.value);
+            seek(shot===2?1:0);
+            if(shot===10||shot===26) {
+              await window.draw(0);
+              for(let i=shot-4;i<shot;++i) await window.draw(i);
+            }
+            await window.draw(shot);
+          } finally { menu.disabled=pose.disabled=play.disabled=false; }
+        };
+        menu.value='1';
+      }
+    }
+    await window.draw(advanced && options.has('studio') ? 1 : 0);
+    if (window.MaterialPanel && !advanced && options.has('materials'))
+      window.surfacePanel = window.MaterialPanel.mount(document.body, Module, () => window.draw(0));
+    return [adapter.info.vendor, adapter.info.architecture];
+  })();
+  window.ready.catch(error => {
+    const message=document.createElement('p');
+    message.setAttribute('role','alert');
+    message.textContent='Cannot start the studio. Use hardware WebGPU in desktop Chromium. ' + error.message;
+    document.body.prepend(message);
+  });
+</script>
+</html>

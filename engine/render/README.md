@@ -1,0 +1,199 @@
+# Render a scene from C++
+
+Link [engine::render](../README.md#use-it-in-another-cmake-project). This header-only C++23 library takes a scene and a camera, prepares a frame and emits ordered indexed draws through your command encoder. It requires GLM. Pair it with [the optional hardware device](../device/README.md) for a complete forward pass, or supply your own command sink as shown below. [The asset reader](../assets/README.md) can populate a scene from a pack.
+
+## Physical lighting inputs
+
+Use [photometry](photometry.hpp) for manual gain, point and spot flux conversions and tints, [light selection](lights.hpp) for CPU lists and [shadow pages](shadow-pages.hpp) for bounded cache updates. These headers need only GLM and the standard library. The [hardware example](../device/README.md#meter-light-in-a-player) consumes all three. If you own submission, keep the borrowed arrays until the updates have been recorded, clear every dirty layer including empty ones, and reset the page set after a failed submission. Submit all updates before sampling the table.
+
+### Shadow resolution
+
+The optional `shadows::Options::directionalDivisions` sets the number of fine pages on each axis for successive sun cascades, nearest first. Use zero to inherit `divisions`, one for a single coarse map, or 2, 4 or 8 for finer detail. For selected local lights, leave `localDivisions` empty to inherit `divisions` or supply one entry per element of `lights` using the same values. For example, `lights = {7, 3}` with `localDivisions = {2, 0}` refines light 7 while light 3 inherits the global setting. Reorder the two arrays together. Every cube face of a selected source uses its setting. The separate legacy point light always uses `divisions`. Length mismatches and invalid grids throw `std::invalid_argument`. A subdivided face needs a root plus up to the square of its grid size in fine pages. A shadow set may change subdivision between frames without reusing stale demand counts. The [device instructions](../device/README.md#local-lights-and-shadow-pages) explain how to reserve capacity.
+
+For a constrained pool try `options.refineDirectional = true`. The built-in raster device requires `Quality::directionalRefinement` at creation and optional shader staging. The default is false. With directional shadows enabled, the experimental switch selects a covered position for the sun lookup on both raster APIs, including the `allPages` control. Only when demand exceeds capacity does the CPU project local draw bounds directly into the sun grid. This can rule out empty cells created by rotating a world-space box. The scheduler retains the original conservative counts, caster set, guard and roots. Dynamic, projective or non-finite projections can stop refinement. Requests and fallbacks count pages after refinement. Include deformation in `State::padding` or declare the draw dynamic. Custom consumers must use the same receiver rule as the [page pipeline](../device/README.md#local-lights-and-shadow-pages).
+
+## First frame
+
+This example takes a validated [Scene](scene.hpp) and a command sink. Construct the renderer once and call `draw` for each frame. The sink uploads the view and instances, starts a pass, binds materials and records indexed draws using the original instance ID.
+
+```cpp
+#include <engine/render/renderer.hpp>
+#include <engine/render/encode.hpp>
+
+namespace render = engine::render;
+
+struct Viewport {
+    const render::Scene& scene;
+    render::Renderer<> renderer;
+
+    explicit Viewport(const render::Scene& source) : scene(source), renderer(scene) {}
+
+    void draw(float seconds, auto& commands) {
+        const auto& frame = renderer.prepare({
+            .camera = {{0, 0, 0}, {0, 0, -1}, 1.f, 16.f / 9, .1f, 100.f},
+            .width = 1280, .height = 720, .time = seconds
+        });
+        commands.upload(frame.view, frame.instances);
+        auto pass = [&](const auto& ids, bool blend) {
+            commands.begin(blend);
+            render::encodeIndexed(scene.draws, ids,
+                [&](unsigned, unsigned material) { commands.bind(material); },
+                [&](unsigned id, unsigned first, unsigned count) {
+                    commands.indexed(id, first, count);
+                });
+            commands.end();
+        };
+        pass(frame.opaque, false);
+        pass(frame.transparent, true);
+    }
+};
+```
+
+In `configure`, set `style.castsShadowMap = false` on backgrounds that would be clipped by a bounded direct projection. This restricts the direct `ShadowView` queues only. Geometry stays visible to the camera. The device still honours `style.castsShadow` for the local page table and ray masks. Leave the new flag true for ordinary casters. Test all camera and light angles against [the frame tests](frame-tests.cpp).
+
+The sink names above belong to the example. There is no device base class. For a runnable, windowless host see the [print studio test](frame-tests.cpp). It also uses two shadow views, animation, live material edits and independent cameras.
+
+### Assemble static scenes
+
+Use [appendStatic](append.hpp) at load time to mount independently authored scenes. Supply a host node index to attach every incoming root to that node. Omitting the parent keeps the incoming roots independent. The [studio](../sample/main.cpp) mounts both prints before constructing the material policy and device.
+
+```cpp
+#include <engine/render/append.hpp>
+#include <utility>
+
+namespace render = engine::render;
+
+render::Scene makeStand(render::Scene prints) {
+    render::Scene scene;
+    scene.nodes.push_back({"Stand"});
+    scene.nodes[0].local[3].z = -3.f;
+    const auto cards = render::appendStatic(scene, std::move(prints), 0);
+    for (unsigned i = 0; i < cards.materialCount; ++i)
+        scene.materials[cards.firstMaterial + i].roughness = .6f;
+    return scene;
+}
+```
+
+The operation consumes the attachment, keeps the host's existing IDs and returns a [StaticRange](append.hpp). Each collection has a first index and count, such as `firstVertex` and `vertexCount`. Shared draw ranges stay shared. All worlds are recomputed from local transforms. Local visibility survives reparenting, and the next `updateVisibility` or `prepare` evaluates inherited visibility.
+
+Complete assembly before adding a deformation range or binding a renderer, device or editor. Appending can relocate scene storage. Reserve geometry space in advance when loading a large host. Each call checks both scenes' topology, texture references, transforms and triangle ranges. Aliasing, invalid bindings or parents, and existing deformation state throw `std::invalid_argument` before consuming either scene. Validate vertex attributes and texture payloads in your loader.
+
+### Facing the camera
+
+The [billboard basis](billboard.hpp) keeps particles independent of the renderer's camera ownership. Supply a vector from the centre toward the eye for spherical alignment, or the reverse view direction for parallel sprites. The matrix takes a unit quad spanning −1 to +1 in local XY, with its normal along +Z.
+
+```cpp
+#include <engine/render/billboard.hpp>
+using engine::render::Billboard;
+const auto quad = Billboard::facing(eye - centre).transform(centre, {.03f, .05f});
+// Depth is positive along the camera forward vector. The field of view is in radians.
+const float pixelRadius = depth * std::tan(verticalFov * .5f) / height;
+const auto print = Billboard::footprint({.0002f, .0003f}, pixelRadius);
+submit(Billboard::facing(-forward).transform(centre, print.extent), alpha * print.coverage);
+if (auto streak = Billboard::axial(b - a, eye - a)) {
+    const auto offset = .001f * streak->right;
+    emit(a - offset, a + offset, b - offset, b + offset);
+}
+```
+
+`footprint` widens each half-extent to at least the supplied radius. It returns an opacity multiplier equal to the original area divided by the filtered area. For additive light, apply the multiplier to radiance instead. Use a soft shape in local UVs to smooth motion at the pixel edge. Invalid extents, negative radii and non-finite inputs throw. Use positive forward depth for perspective sprites parallel to the image plane.
+
+`facing` rejects zero and non-finite directions and chooses a stable alternate up axis near the poles. `axial` returns an empty optional if the segment collapses in projection. The returned vectors and transform are values. The host chooses how to submit and shade them. See [shot 4](../sample/main.cpp) for the independent translucent print.
+
+## Ownership and validation
+
+- Keep one [Renderer](renderer.hpp) per view and prepare it serially. The scene must outlive it. Keep node, draw, vertex, index and material topology stable. Replace the renderer on topology changes, even when counts match. Call `scene.updateWorld()` after updating local transforms. Values such as visibility and roughness can change between frames.
+- Validate loaded data before use. Parents precede children, roots use `-1`, indices address the global vertex array, local bounds enclose the mesh and world transforms must be finite and invertible. Check texture references, vertex indices and buffer limits in the loader. Construction checks parent order, draw references and index ranges. Invalid views and detected topology changes throw `std::invalid_argument`.
+- `prepare` returns a borrowed [frame packet](frame.hpp) valid until the next call or destruction. Copy uploads into storage protected by your GPU fences. Never retain references for asynchronous work. Output and scratch vectors reuse capacity. Sorting can use temporary storage.
+
+## Camera and history
+
+Supply a finite unit forward direction, nonparallel up axis, vertical FOV in radians, positive aspect ratio, ordered positive near and far distances, render dimensions in pixels and time in seconds. Use right-handed coordinates and depth from 0 to 1. `Perspective::ray` accepts top-left normalized coordinates and ignores jitter.
+
+`Sampling::single` is the default. Temporal mode cycles through a nonzero `period` of Halton offsets, unless jitter is disabled. Progressive mode uses consecutive samples while pose, lens and time are frozen. The host implements accumulation and resolve. `view.jitter` holds the current UV offset in xy and the change in zw.
+
+On `view.reset` discard history. Previous matrices and time then equal current values. Resize, projection or sampling changes and large jumps reset automatically. [CutPolicy](frame.hpp) sets translation in world units, direction as a cosine and FOV delta in radians. Set `input.cut` or call `reset()` on teleports, changed lighting, scene edits and other discontinuities. Invalidate affected shadow maps separately.
+
+## Passes and extensions
+
+A derived packet may define `void classify(unsigned id, bool enabled, const Material&, const DrawStyle&)`. The renderer calls it once per draw after the policy has configured the draw, before camera and light culling. The enabled flag combines node hierarchy and policy visibility. Clear any per-draw participation for disabled entries. The [lighting pipeline](../device/pipeline.hpp) uses this callback to keep ray occluders and shaded hits independent. Ordinary packets pay no callback cost.
+
+- For `Renderer<N>` supply an array of `N` [ShadowView](frame.hpp) values. Each supplies a world-to-clip matrix and a refresh bit. Skip a cached layer when false. Clear a refreshed layer even with no casters. Off-camera draws can still shadow a light.
+- Direct opaque draws sort front to back. Blends sort stably back to front. Request `gpuDriven` only with a matching GPU culler. Eligible opaque IDs can then include off-camera draws and remain in submission order. Handle any host exclusions in the backend too. Wireframe forces a direct frame. Read the resulting `frame.gpuDriven`.
+- [encodeIndexed](encode.hpp) binds once per consecutive material run and emits every draw, preserving ID and order. Within a pass all draws sharing a material must share pipeline and resources. Put per-instance work in the emit callback. Split passes if a binding depends on another key.
+- Derive a policy from `ScenePolicy` and pass it as the third argument of `prepare`. Override only the hooks you need. `begin` sees the view and frustum once. `world` returns a transform per draw. `configure` adjusts [DrawStyle](renderer.hpp) per draw, including visibility, caster and indirect eligibility, linear colour and nonnegative world-space bounds padding. Hidden parents suppress descendants. Hidden instances retain motion history. Unchanged world matrices reuse their inverse transpose until a cut or transform change.
+- To carry custom uniforms, derive a packet from `FramePacket<N>` and use `Renderer<N, MyPacket>`. Only modify your extension fields and optional trailing instances through `output()`. Reserve those slots with the second constructor argument. Their uploads and passes are host-owned. Keep engine buffers, history and IDs intact.
+
+## Shader contract
+
+Only [Instance](frame.hpp) has a fixed 256-byte upload layout with 16-byte alignment. Matrix offsets are 0, 64 and 128 for world, inverse transpose and previous world. At 192, 208, 224 and 240 are linear base RGBA, emissive RGB with reflection factor, [surface factors](material.hpp) and detail. Surface channels are roughness, metallic, mapped normal scale and alpha cutoff. Detail defaults to zero with coat in z. Match the layout assertions in consuming shaders. Pack `FrameView` into your own uniforms. Never upload the C++ packet as bytes.
+
+## Local bend field
+
+[`Bend`](bend.hpp) models small departures from a straight local Y axis. Supply `pivotScale` as a local anchor and metres per local unit under uniform scaling. `reach.xy` are reciprocal lengths in inverse metres, positive above and negative below the collar. `reach.zw` scale the vertical offset of each side between 0 and 1. `collar` is the fixed distance in metres on either side of the anchor.
+
+Each end supplies X and Z turns in radians and two phase offsets. The bend weight varies smoothly from zero at the collar edge to one at the end of its reach. The phase contribution peaks at the midpoint and vanishes at both ends. Use finite, modest angles and a slender shape. Keep the deformation gradient nonsingular over the mesh. This linearized model does not handle folds or self-collision.
+
+For contact at local bind point `p`, use `baseWorld * field.carrier() * glm::vec4(field.point(p), 1)`. The carrier accounts for the upper turn, so collar points stay fixed after composition. For a CPU reference, copy the bind vertices once to a separate destination, set `color.w` to `Bend::pack(glm::vec3(color))` there and call `field.apply(source, destination)` each frame. It keeps UVs and tangent sign, updates the normal by the inverse transpose and stores the previous position in `color.xyz`. This sacrifices vertex alpha. The [optional device pass](../device/README.md#bend-a-flexible-mesh) accepts the same field.
+
+## Atmospheric scattering
+
+The optional [atmosphere module](atmosphere.hpp) takes height in metres, scattering and extinction per metre, angles in radians and RGB energy in linear light. Bake the profile off the rendering thread with `auto data = engine::render::atmosphere::bake();`. The current 512 × 256 RGBA16F layout occupies 1 MiB. `validate(data)` checks the version, physical ranges, dimensions, data and unused texels. `profile(data)` recovers the quantised parameters from a validated atlas. Treat the values as immutable after baking. Rebuild if the physical composition changes. Time of day, view and light energy can change without another bake.
+
+See the [device example](../device/README.md#draw-a-physical-sky) for staging, atmospheric height and failure recovery. The lookup is terrestrial and uses a spherical ground surface. Preserve the eye's altitude when rebasing the local origin. Keep terrain shadowing, ground geometry and local weather under separate control.
+
+## Fog and scattering controls
+
+Use [volumes.hpp](volumes.hpp) for a homogeneous layer or a bounded density lattice. Work in metres and linear radiance. A segment stores added radiance and transmission. Compose near to far, then apply the remaining background once.
+
+```cpp
+#include "volumes-scatter.hpp"
+
+glm::vec3 fog(glm::vec3 source, glm::vec3 background) {
+    using namespace engine::render::volumes;
+    auto nearLayer = homogeneous(.42f, .5f, source);
+    auto farLayer = homogeneous(.42f, 3.f, source);
+    return compose(nearLayer, farLayer).over(background);
+}
+
+auto indirect() {
+    using namespace engine::render::volumes;
+    std::vector<float> density(27);
+    density[13] = 1.f;
+    auto field = build({2, 2, 2}, glm::vec3(-1), glm::vec3(1), density);
+    Medium medium{.extinction = .45f, .albedo = {.55f, .85f, .9f}, .asymmetry = .25f};
+    return scatter(field, medium, {0, 1, 0});
+}
+```
+
+Supply one density per grid node in X-fastest order and leave one empty node at every boundary for [offline scattering](volumes-scatter.hpp). Use a unit vector toward the illuminant. Rebuild the field when density changes. The per-cell maximum only bounds trilinear interpolation of the original samples. The 32 MiB logical payload bound covers density, cell maxima and the optional output moments. Budget temporary CPU storage separately. Lower the 16 MiB coefficient cache limit or set it to zero to recompute paths.
+
+The [Slang functions](../device/shaders/volumes.slang) require a host to supply visibility, lighting and storage. These are experimental numerical controls. No cloud renderer or weather simulation runs by default.
+
+## Outdoor lighting
+
+[Outdoor utilities](outdoor.hpp) use GLM and the same distance units as the scene. The host chooses the colour space, solar or lunar intensity, shadow count, caster set, motion and weather. For example, take one light direction in a frame local to the camera.
+
+```cpp
+#include <engine/render/outdoor.hpp>
+
+auto keyLight(glm::vec3 centre, glm::vec3 toSun) {
+    auto L = glm::normalize(toSun);
+    auto throughAir = engine::render::solarTransmittance(L.y);
+    auto nearMap = engine::render::directionalCascade(centre, L, 24.f, 2048, 2048.f);
+    auto farMap = engine::render::directionalCascade(centre, L, 320.f, 2048, 2048.f);
+    // Keep source attenuation separate from the colour supplied by the host.
+    struct Light {
+        glm::vec3 transmission;
+        engine::render::DirectionalCascade nearField, farField;
+    };
+    return Light{throughAir, nearMap, farMap};
+}
+```
+
+- Supply a finite, nonzero direction **toward** the source. Solar transmission expects the sine of the apparent elevation between −1 and 1 and nonnegative RGB vertical optical depths. It returns zero below the horizon. Use an independent model for moonlight. Invalid arguments throw.
+- The projection covers a square of twice the radius. Translation is snapped along two light-plane axes. Use a fixed roll vector away from the pole of a moving source. Near parallel input falls back to another axis and can change roll suddenly. Keep receivers and casters in the same [local frame](../world/README.md). Extend the depth radius to include all intended blockers.
+- Render to each layer of a conventional sampled depth array, clear to 1 and test less equal, independent of reverse camera depth. Use the same animated surfaces and cutouts as the colour pass. Cull in light space. Barrier the array before sampling. The [Slang receiver](../device/shaders/cascade.slang) takes the world texel size, reciprocal resolution and reciprocal **full** depth interval. Blend its coverage against the next layer or unshadowed result. The normal offset and four filtered comparisons are starting values. Verify contact on thin and grazing surfaces in the consuming renderer.
+- [Column length](../device/shaders/air.slang) integrates a vertical exponential density along a segment. Give it a positive scale height, then use measured extinction coefficients per distance. [Local obscurance](../device/shaders/obscurance.slang) expects normalised radial distance in alpha and a scaled pinhole basis. Apply only where the depth representation is meaningful. It cannot see surfaces behind the first layer or outside the view.
+
+To audit the contract, run the outdoor core tests. A device consumer can disable the passes entirely. When changing depth format, clip conventions, bias or layer resolution, compare to an unshadowed draw and a known occluder, then inspect silhouettes and contact in motion.

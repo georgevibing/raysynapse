@@ -1,0 +1,135 @@
+#pragma once
+
+#include "../../render/bindings.hpp"
+#include "../../render/frame.hpp"
+#include <webgpu/webgpu_cpp.h>
+#include <array>
+#include <filesystem>
+#include <initializer_list>
+#include <span>
+#include <string>
+#include <string_view>
+
+namespace engine::webgpu {
+constexpr auto HDR = wgpu::TextureFormat::RGBA16Float;
+constexpr auto VELOCITY = wgpu::TextureFormat::RG16Float;
+constexpr auto DEPTH = wgpu::TextureFormat::Depth32Float;
+constexpr auto OUTPUT = wgpu::TextureFormat::BGRA8Unorm;
+constexpr auto ATTACH = wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::TextureBinding;
+constexpr auto FRAGMENT = wgpu::ShaderStage::Fragment;
+constexpr auto BOTH = FRAGMENT | wgpu::ShaderStage::Vertex;
+
+struct Image {
+    wgpu::Texture texture;
+    wgpu::TextureView view;
+};
+struct SurfaceMaterial {
+    wgpu::BindGroup maps;
+    bool doubleSided;
+};
+using Sides = std::array<wgpu::RenderPipeline, 2>;
+using render::MaterialMaps;
+
+struct DepthBias {
+    int32_t constant = 0;
+    float slopeScale = 0, clamp = 0;
+};
+
+// Empty color formats select a depth-only pass. A blended pass composites
+// into the first attachment and preserves all secondary attachments.
+struct Program {
+    const wgpu::PipelineLayout& layout;
+    const wgpu::ShaderModule& vertex;
+    const wgpu::ShaderModule& fragment;
+    std::span<const wgpu::TextureFormat> colors;
+    const char* vs = "vsMain";
+    const char* ps = "psMain";
+    bool fullscreen = false;
+    DepthBias bias{};
+    bool invalidateMotion = false;
+    unsigned samples = 1;
+    bool reversed = false;
+};
+
+wgpu::BindGroupLayoutEntry uniform(unsigned id, wgpu::ShaderStage stage);
+wgpu::BindGroupLayoutEntry storage(unsigned id, wgpu::ShaderStage stage);
+wgpu::BindGroupLayoutEntry sampler(unsigned id, bool comparison = false);
+wgpu::BindGroupLayoutEntry sampled(unsigned id, bool depth = false, bool array = false);
+wgpu::BindGroupEntry bind(unsigned id, const wgpu::TextureView& view);
+wgpu::BindGroupEntry bind(unsigned id, const wgpu::Buffer& buffer);
+wgpu::BindGroupEntry bind(unsigned id, const wgpu::Sampler& sample);
+wgpu::RenderPassColorAttachment attachment(const wgpu::TextureView& view, bool load = false);
+
+// The public forward renderer and hosts with custom passes use the same
+// surface, scene resources and draw encoder. Scene topology is borrowed.
+class ScenePass {
+  public:
+    std::string adapterName() const {
+        wgpu::AdapterInfo info;
+        if (gpu.GetAdapterInfo(&info) != wgpu::Status::Success)
+            return "WebGPU";
+        const std::string_view vendor = info.vendor, architecture = info.architecture;
+        std::string label = "WebGPU";
+        if (!vendor.empty())
+            label.append(" ").append(vendor);
+        if (!architecture.empty())
+            label.append(" ").append(architecture);
+        return label;
+    }
+
+  protected:
+    ScenePass(const render::Scene& scene, std::string_view canvas, size_t frameBytes,
+              size_t extraInstances = 0);
+    ScenePass(const ScenePass&) = delete;
+    ScenePass& operator=(const ScenePass&) = delete;
+
+    wgpu::Device gpu;
+    wgpu::Queue queue;
+    wgpu::Instance instance;
+    wgpu::Surface surface;
+    wgpu::Extent3D size{};
+    Image depth;
+    wgpu::Buffer vertices, indices, frame, instances;
+    wgpu::Sampler wrap;
+    wgpu::BindGroupLayout materialLayout;
+    std::span<const render::Draw> draws;
+    std::vector<SurfaceMaterial> materials;
+
+    bool configure(unsigned width, unsigned height, unsigned samples = 1);
+    wgpu::Texture acquire() const;
+    void submit(const wgpu::CommandEncoder& encoder) const;
+    wgpu::Buffer buffer(wgpu::BufferUsage type, size_t bytes, const void* data = nullptr) const;
+    Image image(wgpu::Extent3D extent, wgpu::TextureFormat fmt, wgpu::TextureUsage usage, unsigned mips = 1,
+                unsigned samples = 1) const;
+    wgpu::BindGroupLayout layout(std::initializer_list<wgpu::BindGroupLayoutEntry> entries) const;
+    wgpu::PipelineLayout pipelineLayout(std::initializer_list<wgpu::BindGroupLayout> layouts) const;
+    wgpu::BindGroup group(const wgpu::BindGroupLayout& schema,
+                          std::initializer_list<wgpu::BindGroupEntry> entries) const;
+
+    wgpu::ShaderModule shader(const std::filesystem::path& directory, const char* name) const;
+    wgpu::RenderPipeline pipeline(const Program& program, bool blend = false, bool bothSides = false,
+                                  bool lines = false) const;
+    Sides pipelines(const Program& program, bool blend = false) const;
+
+    // An array is a list of compatible source texture IDs. The first ID
+    // receives the array view. Other IDs in that list have no standalone view.
+    std::vector<wgpu::TextureView> uploadScene(const render::Scene& scene, std::span<const MaterialMaps> maps,
+                                               std::span<const std::span<const unsigned>> arrays = {});
+    void validateMap(const render::Texture& source) const;
+    wgpu::TextureView uploadMap(const render::Texture& source) const;
+    void writeFrame(std::span<const std::byte> uniforms, std::span<const render::Instance> items);
+    void updateWires(const std::vector<bool>& selected);
+    void draw(const wgpu::RenderPassEncoder& pass, std::span<const unsigned> ids, const Sides& pipelineSet,
+              const wgpu::RenderPipeline* wire = nullptr) const;
+
+  private:
+    wgpu::Limits limits;
+    std::span<const uint32_t> triangles;
+    size_t uniformSize, instanceCapacity;
+    std::vector<bool> wireframe;
+    std::vector<uint32_t> wireOffsets;
+    wgpu::Buffer wireIndices;
+
+    void upload(const wgpu::Texture& dest, const render::Texture& src, unsigned layer) const;
+};
+} // namespace engine::webgpu

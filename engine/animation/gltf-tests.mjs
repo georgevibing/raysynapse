@@ -1,0 +1,113 @@
+import assert from 'node:assert/strict';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { Document, NodeIO } from '@gltf-transform/core';
+import { PNG } from 'pngjs';
+import { compileRig } from './gltf.mjs';
+
+// Exercise the exporter path separately from the dependency-free studio fixture.
+const output = process.argv[2];
+mkdirSync(output, { recursive: true });
+const doc = new Document();
+const buffer = doc.createBuffer();
+const accessor = (type, array) =>
+  doc.createAccessor().setBuffer(buffer).setType(type).setArray(array);
+const corners = [-0.65, 0, 0.65].flatMap((y) => [-0.27, 0.27].map((x) => [x, y, 0.3]));
+const attribute = (type, get) =>
+  accessor(type, Float32Array.from(corners.flatMap((_, i) => get(i))));
+const joints = Uint8Array.from(corners.flatMap((_, i) => [Number(i >= 4), 0, 0, 0]));
+const target = doc.createPrimitiveTarget('stretch').setAttribute(
+  'POSITION',
+  attribute('VEC3', (i) => [0, i >= 4 ? 0.12 : 0, 0]),
+);
+const white = doc
+  .createTexture()
+  .setMimeType('image/png')
+  .setImage(PNG.sync.write({ width: 2, height: 2, data: Buffer.alloc(16, 255) }));
+const material = doc
+  .createMaterial('Green')
+  .setBaseColorTexture(white)
+  .setBaseColorFactor([0.015, 1, 0.025, 1])
+  .setRoughnessFactor(0.72)
+  .setMetallicFactor(0)
+  .setDoubleSided(true);
+const surface = doc
+  .createPrimitive()
+  .setMaterial(material)
+  .setIndices(accessor('SCALAR', new Uint16Array([0, 1, 2, 2, 1, 3, 2, 3, 4, 4, 3, 5])))
+  .setAttribute(
+    'POSITION',
+    attribute('VEC3', (i) => corners[i]),
+  )
+  .setAttribute(
+    'NORMAL',
+    attribute('VEC3', () => [0, 0, 1]),
+  )
+  .setAttribute(
+    'TANGENT',
+    attribute('VEC4', () => [1, 0, 0, 1]),
+  )
+  .setAttribute(
+    'TEXCOORD_0',
+    attribute('VEC2', (i) => [i % 2, Math.floor(i / 2) / 2]),
+  )
+  .setAttribute('JOINTS_0', accessor('VEC4', joints))
+  .setAttribute(
+    'WEIGHTS_0',
+    attribute('VEC4', () => [1, 0, 0, 0]),
+  )
+  .addTarget(target);
+const tip = doc.createNode('tip');
+const base = doc.createNode('base').addChild(tip);
+const skin = doc.createSkin().setSkeleton(base).addJoint(base).addJoint(tip);
+const ribbon = doc
+  .createNode('Ribbon')
+  .setSkin(skin)
+  .setMesh(doc.createMesh().addPrimitive(surface).setWeights([0]));
+doc.getRoot().setDefaultScene(doc.createScene().addChild(base).addChild(ribbon));
+const animation = doc.createAnimation('bend');
+const times = accessor('SCALAR', new Float32Array([0, 1, 2]));
+function channel(node, path, interpolation, type, values) {
+  const sampler = doc
+    .createAnimationSampler()
+    .setInterpolation(interpolation)
+    .setInput(times)
+    .setOutput(accessor(type, Float32Array.from(values)));
+  animation
+    .addSampler(sampler)
+    .addChannel(
+      doc.createAnimationChannel().setTargetNode(node).setTargetPath(path).setSampler(sampler),
+    );
+}
+channel(tip, 'translation', 'LINEAR', 'VEC3', [0, 0, 0, 0.84, 0, 0, 0, 0, 0]);
+channel(ribbon, 'weights', 'CUBICSPLINE', 'SCALAR', [0, 0, 0, 0, 1, 0, 0, 0, 0]);
+
+const io = new NodeIO();
+const glb = join(output, 'ribbon.glb');
+const packed = join(output, 'compiled.rig');
+await io.write(glb, doc);
+const result = await compileRig(glb, packed);
+assert.equal(result.vertexCount, 6);
+assert.equal(result.bindings, 2);
+assert.equal(result.morphs, 1);
+assert.equal(result.clips, 1);
+assert.equal(result.maps, 1);
+const binary = readFileSync(packed);
+assert.equal(binary.toString('ascii', 0, 8), 'SKIN0001');
+const seen = [];
+await compileRig(glb, packed, {
+  describeMaterial(source, record, textures) {
+    assert.equal(source.getName(), 'Green');
+    assert.equal(record.name, 'Green');
+    assert.deepEqual(record.maps, [0, -1, -1]);
+    assert.equal(record.both, true);
+    assert.equal(record.blend, false);
+    seen.push(textures[0].getName());
+  },
+});
+assert.deepEqual(seen, ['map0']);
+assert.deepEqual(readFileSync(packed), binary);
+await assert.rejects(compileRig(glb, packed, { meshSignature: 'bad' }));
+joints[0] = 4;
+await assert.rejects(compileRig(await io.writeBinary(doc), packed), /Invalid skin weight or joint/);
+assert.deepEqual(readFileSync(packed), binary);

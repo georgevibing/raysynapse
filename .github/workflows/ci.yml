@@ -1,0 +1,93 @@
+# Portable no-GPU continuous integration for the public developer preview.
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  cpp-core:
+    name: C++23 CPU core and first frame (${{ matrix.os }})
+    if: github.event.repository.private == false
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Configure, build and test C++23 CPU core
+        shell: bash
+        run: |
+          cmake -S . -B out/core -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build out/core --config Release --parallel
+          ctest --test-dir out/core -C Release --output-on-failure --no-tests=error
+
+      - name: Build and run first-frame example
+        shell: bash
+        run: |
+          cmake -S examples/first-frame -B out/first-frame -DCMAKE_BUILD_TYPE=Release
+          cmake --build out/first-frame --config Release --parallel
+          if [ -x out/first-frame/Release/first-frame.exe ]; then
+            exe="out/first-frame/Release/first-frame.exe"
+          elif [ -x out/first-frame/first-frame.exe ]; then
+            exe="out/first-frame/first-frame.exe"
+          else
+            exe="out/first-frame/first-frame"
+          fi
+          output="$("$exe" | tr -d '\r')"
+          printf '%s\n' "$output"
+          test "$output" = "Opaque draws: 1"
+
+  node-tests:
+    name: Model viewer Node tests
+    if: github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node 24
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+
+      - name: Run model viewer Node tests
+        shell: bash
+        run: |
+          shopt -s nullglob
+          tests=(examples/model-viewer/*.test.mjs)
+          if [ ${#tests[@]} -eq 0 ]; then
+            echo "No test files matched examples/model-viewer/*.test.mjs" >&2
+            exit 1
+          fi
+          node --test "${tests[@]}"
+
+      - name: Verify generated model pack CLI
+        shell: bash
+        run: |
+          mkdir -p out
+          node examples/model-viewer/model.mjs out/ci-example.pack
+          test -s out/ci-example.pack

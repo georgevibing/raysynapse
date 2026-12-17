@@ -1,0 +1,346 @@
+#include "../transport.hpp"
+#include "map-scene.hpp"
+#include "../../materials/environment.hpp"
+#include "../../render/atmosphere.hpp"
+#include "bend.hpp"
+
+namespace engine::gpu {
+using namespace engine::webgpu;
+
+struct Pipeline::Impl final : MapScene {
+    using MapScene::replace;
+    using MapScene::selectResident;
+    detail::SkinUpload skin;
+    webgpu::BendPass bends;
+    unsigned resolution;
+    Image sunDepth, normals, flux, hdr, motion, environment, atmosphere;
+    wgpu::Buffer localData, pageTable, pageMatrices;
+    std::vector<wgpu::TextureView> pageLayers;
+    std::vector<wgpu::BindGroup> pageGroups;
+    std::vector<detail::PageFrame> transforms;
+    Sides casters;
+    bool hasEnvironment = false, reverse = false;
+    unsigned samples = 1;
+    std::array<Image, 2> history;
+    wgpu::BindGroup light, shading;
+    std::array<wgpu::BindGroup, 2> resolve;
+    wgpu::BindGroupLayout postLayout;
+    wgpu::Sampler clamp;
+    Sides lightStates, solids, blends;
+    std::optional<Sides> masked, integrated;
+    wgpu::RenderPipeline post;
+    unsigned write = 0;
+
+    // The textures outlive the caller's CPU bake. Environment and sky
+    // share the same single-level RGBA16F upload convention.
+    template <class Atlas> Image uploadAtlas(const Atlas* data) {
+        const wgpu::Extent3D extent{data ? data->width : 1u, data ? data->height : 1u, 1};
+        auto texture = image(extent, HDR, wgpu::TextureUsage::TextureBinding | wgpu::TextureUsage::CopyDst);
+        if (data) {
+            const wgpu::TexelCopyTextureInfo out{.texture = texture.texture};
+            const wgpu::TexelCopyBufferLayout rows{.bytesPerRow = extent.width * 8,
+                                                   .rowsPerImage = extent.height};
+            queue.WriteTexture(&out, data->rgba16f.data(), data->rgba16f.size() * sizeof(uint16_t), &rows,
+                               &extent);
+        }
+        return texture;
+    }
+
+    // Only the sky profiles declare the extra binding. Keep the existing
+    // layouts and resource counts for every other shader family.
+    template <class... E> wgpu::BindGroupLayout skyLayout(unsigned slot, const E&... entries) const {
+        return atmosphere.view ? layout({entries..., sampled(slot)}) : layout({entries...});
+    }
+    template <class... E>
+    wgpu::BindGroup skyGroup(const wgpu::BindGroupLayout& schema, unsigned slot, const E&... entries) const {
+        return atmosphere.view ? group(schema, {entries..., bind(slot, atmosphere.view)})
+                               : group(schema, {entries...});
+    }
+
+    Impl(render::Scene& scene, const Config& cfg, Quality quality)
+        : MapScene(scene, cfg.canvas, sizeof(detail::Constants), quality.materialMaps), skin(scene),
+          resolution(quality.shadowResolution) {
+        detail::validateQuality(quality);
+        if (quality.tracing == Tracing::required)
+            throw std::invalid_argument("Inline ray queries are unavailable on WebGPU");
+        const auto maps = render::bindMaterials(scene);
+        const auto views = uploadScene(scene, maps);
+        if (quality.materialMaps)
+            enableMaps(maps, views);
+        if (quality.computeBend) {
+            const auto pose = skin.bindPose();
+            bends.create(gpu, queue, shader(cfg.shaderDirectory, "bend"), pose, pose.size(), 1);
+        }
+        const wgpu::Extent3D sunSize{resolution, resolution, 1};
+        sunDepth = image(sunSize, DEPTH, ATTACH);
+        normals = image(sunSize, HDR, ATTACH);
+        flux = image(sunSize, HDR, ATTACH);
+        if (quality.atmosphere)
+            atmosphere = uploadAtlas(quality.atmosphere);
+        const auto lightLayout = skyLayout(11, uniform(0, BOTH), storage(1, BOTH), sampler(2));
+        light = skyGroup(lightLayout, 11, bind(0, frame), bind(1, instances), bind(2, wrap));
+        wgpu::BindGroupLayout sceneLayout;
+        if (quality.photometric) {
+            localData = buffer(wgpu::BufferUsage::Storage, render::lights::MAX_BYTES);
+            hasEnvironment = quality.environment != nullptr;
+            environment = uploadAtlas(quality.environment);
+            if (quality.shadowPages) {
+                makePages(cfg, quality);
+                const wgpu::SamplerDescriptor depthFilter{.magFilter = wgpu::FilterMode::Linear,
+                                                          .minFilter = wgpu::FilterMode::Linear,
+                                                          .compare = wgpu::CompareFunction::GreaterEqual};
+                const auto compare = gpu.CreateSampler(&depthFilter);
+                const wgpu::SamplerDescriptor point{};
+                const auto nearest = gpu.CreateSampler(&point);
+                auto gather = sampler(10);
+                gather.sampler.type = wgpu::SamplerBindingType::NonFiltering;
+                const wgpu::TextureViewDescriptor array{.dimension = wgpu::TextureViewDimension::e2DArray};
+                sceneLayout = skyLayout(11, uniform(0, BOTH), storage(1, BOTH), sampler(2), sampled(3),
+                                        sampled(4), storage(5, FRAGMENT), sampled(6), storage(7, FRAGMENT),
+                                        sampled(8, true, true), sampler(9, true), gather);
+                shading = skyGroup(
+                    sceneLayout, 11, bind(0, frame), bind(1, instances), bind(2, wrap), bind(3, normals.view),
+                    bind(4, flux.view), bind(5, localData), bind(6, environment.view), bind(7, pageTable),
+                    bind(8, pageDepth.texture.CreateView(&array)), bind(9, compare), bind(10, nearest));
+            } else {
+                sceneLayout = skyLayout(11, uniform(0, BOTH), storage(1, BOTH), sampler(2), sampled(3),
+                                        sampled(4), storage(5, FRAGMENT), sampled(6));
+                shading = skyGroup(sceneLayout, 11, bind(0, frame), bind(1, instances), bind(2, wrap),
+                                   bind(3, normals.view), bind(4, flux.view), bind(5, localData),
+                                   bind(6, environment.view));
+            }
+        } else {
+            sceneLayout = layout({uniform(0, BOTH), storage(1, BOTH), sampler(2), sampled(3), sampled(4)});
+            shading = group(sceneLayout, {bind(0, frame), bind(1, instances), bind(2, wrap),
+                                          bind(3, normals.view), bind(4, flux.view)});
+        }
+        samples = quality.sceneSamples;
+        auto colorInput = [this](unsigned binding) {
+            auto entry = sampled(binding);
+            if (samples > 1) {
+                entry.texture.multisampled = true;
+                entry.texture.sampleType = wgpu::TextureSampleType::UnfilterableFloat;
+            }
+            return entry;
+        };
+        postLayout = skyLayout(5, uniform(0, FRAGMENT), colorInput(1), colorInput(2), sampled(3), sampler(4));
+        const wgpu::SamplerDescriptor sampling{.magFilter = wgpu::FilterMode::Linear,
+                                               .minFilter = wgpu::FilterMode::Linear};
+        clamp = gpu.CreateSampler(&sampling);
+        const auto load = [&](std::string name) {
+            if (quality.photometric && name.ends_with("-ps"))
+                name.insert(0, quality.atmosphere ? "atmosphere-" : "physical-");
+            return shader(cfg.shaderDirectory, name.c_str());
+        };
+        constexpr std::array outputs{HDR, HDR};
+        lightStates = pipelines({pipelineLayout({lightLayout, materialLayout}), load("light-vs"),
+                                 load("light-ps"), outputs, "vsLight", "psLight"});
+        const auto shaders = pipelineLayout({sceneLayout, materialLayout});
+        const std::string scenePass =
+            quality.shadowPages ? std::string(detail::pageProgram(quality.directionalRefinement)) + "-ps"
+                                : "scene-ps";
+        // load adds the physical prefix only for fragment programs.
+        const auto vertex = quality.differentialMotion      ? "physical-motion-scene-vs"
+                            : quality.directionalRefinement ? "pages-scene-vs"
+                                                            : "scene-vs";
+        const auto vs = load(vertex), ps = load(quality.differentialMotion ? "motion-scene-ps" : scenePass);
+        Program program{shaders, vs, ps, outputs, "vsScene", "psScene"};
+        program.samples = samples;
+        reverse = quality.reversedDepth;
+        program.reversed = reverse;
+        solids = pipelines(program);
+        if (quality.jointFiltering) {
+            const auto shaderModule = load("joint-ps");
+            Program joint{shaders, vs, shaderModule, outputs, "vsScene", "psScene"};
+            joint.samples = samples;
+            joint.reversed = reverse;
+            integrated = pipelines(joint);
+        }
+        if (quality.sampleCutouts) {
+            const auto coverage = load("coverage-" + scenePass);
+            Program cutouts{shaders, vs, coverage, outputs, "vsScene", "psScene"};
+            cutouts.samples = samples;
+            cutouts.reversed = reverse;
+            masked = pipelines(cutouts);
+        }
+        program.invalidateMotion = true;
+        blends = pipelines(program, true);
+        constexpr std::array targets{OUTPUT, HDR};
+        post = pipeline({pipelineLayout({postLayout}), load("resolve-vs"),
+                         load(samples == 4 ? "resolve4-ps" : "resolve-ps"), targets, "vsResolve", "psResolve",
+                         true});
+        resize(cfg.width, cfg.height);
+    }
+
+    Image pageDepth;
+    void makePages(const Config& cfg, const Quality& quality) {
+        const auto count = quality.shadowPages;
+        const auto side = quality.pageSize;
+        pageDepth = image({side, side, count}, DEPTH, ATTACH);
+        pageTable = buffer(wgpu::BufferUsage::Storage, render::shadows::MAX_BYTES);
+        pageMatrices = buffer(wgpu::BufferUsage::Uniform, sizeof(detail::PageFrame) * count);
+        transforms.resize(count);
+        const auto bindings = layout({uniform(0, BOTH), storage(1, BOTH), sampler(2)});
+        for (unsigned i = 0; i < count; ++i) {
+            const wgpu::TextureViewDescriptor layer{
+                .dimension = wgpu::TextureViewDimension::e2D, .baseArrayLayer = i, .arrayLayerCount = 1};
+            pageLayers.push_back(pageDepth.texture.CreateView(&layer));
+            auto range = bind(0, pageMatrices);
+            range.offset = sizeof(detail::PageFrame) * i;
+            range.size = sizeof(detail::PageFrame);
+            pageGroups.push_back(group(bindings, {range, bind(1, instances), bind(2, wrap)}));
+        }
+        const auto pipelineGroups = pipelineLayout({bindings, materialLayout});
+        const auto vs = shader(cfg.shaderDirectory, "page-vs"), ps = shader(cfg.shaderDirectory, "page-ps");
+        Program program{pipelineGroups, vs, ps, {}, "vsPage", "psPage"};
+        program.reversed = true;
+        casters = pipelines(program);
+    }
+
+    void updatePages(const wgpu::CommandEncoder& encoder, const Packet& packet, float packed) {
+        queue.WriteBuffer(pageTable, 0, packet.shadowWords.data(), packet.shadowWords.size_bytes());
+        if (packet.changes.empty())
+            return;
+        // Submit all page constants together. Only the changed slices are cleared.
+        unsigned index = 0;
+        for (const auto& page : packet.changes) {
+            transforms[index].matrix = page.matrix;
+            transforms[index++].motion = {packed, 0, 0, 0};
+        }
+        queue.WriteBuffer(pageMatrices, 0, transforms.data(), index * sizeof(detail::PageFrame));
+        index = 0;
+        for (const auto& page : packet.changes) {
+            const wgpu::RenderPassDepthStencilAttachment z{.view = pageLayers.at(page.slot),
+                                                           .depthLoadOp = wgpu::LoadOp::Clear,
+                                                           .depthStoreOp = wgpu::StoreOp::Store,
+                                                           .depthClearValue = 0};
+            const wgpu::RenderPassDescriptor desc{.label = "Shadow page", .depthStencilAttachment = &z};
+            auto pass = encoder.BeginRenderPass(&desc);
+            pass.SetBindGroup(0, pageGroups[index++]);
+            draw(pass, page.draws, casters);
+            pass.End();
+        }
+    }
+
+    void resize(unsigned w, unsigned h) {
+        checkMaps();
+        if (!w || !h)
+            throw std::invalid_argument("Invalid pipeline extent");
+        if (!configure(w, h, samples))
+            return;
+        hdr = image(size, HDR, ATTACH, 1, samples);
+        motion = image(size, HDR, ATTACH, 1, samples);
+        for (auto& buffer : history)
+            buffer = image(size, HDR, ATTACH);
+        for (unsigned i = 0; i < 2; ++i)
+            resolve[i] = skyGroup(postLayout, 5, bind(0, frame), bind(1, hdr.view), bind(2, motion.view),
+                                  bind(3, history[1 - i].view), bind(4, clamp));
+        write = 0;
+    }
+
+    bool record(const Packet& packet, const Lighting& lights, const Effects& effects) {
+        auto uniforms = detail::constants(packet, lights, effects, resolution, skin.firstDraw());
+        checkMaps();
+        const auto output = acquire();
+        if (!output)
+            return false;
+        Submission submission(*this);
+        if (localData) {
+            detail::configurePhotometry(uniforms, effects, hasEnvironment, packet.lightWords.size() > 4);
+            if (atmosphere.view)
+                detail::configureAtmosphere(uniforms, effects);
+            queue.WriteBuffer(localData, 0, packet.lightWords.data(), packet.lightWords.size_bytes());
+        }
+        if (packet.bend.count)
+            (void)skin.bindPose();
+        const auto bytes = skin.changed();
+        if (!bytes.empty())
+            queue.WriteBuffer(vertices, skin.offset(), bytes.data(), bytes.size());
+        if (reverse)
+            detail::reverseDepth(uniforms, packet.clipPlanes);
+        if (pageTable)
+            uniforms.reserved[2].x = 1;
+        writeFrame(std::as_bytes(std::span(&uniforms, 1)), packet.instances);
+        auto encoder = gpu.CreateCommandEncoder();
+        if (packet.bend.count)
+            bends.encode(queue, encoder, vertices, 0, skin.offset(), packet.bend);
+        if (pageTable)
+            updatePages(encoder, packet, uniforms.temporal.z);
+        const auto pass = [&](const char* label, const wgpu::BindGroup& bindings, const wgpu::TextureView& a,
+                              const wgpu::TextureView& b, const wgpu::TextureView& z, auto emit,
+                              wgpu::Color clear) {
+            std::array colors{attachment(a), attachment(b)};
+            colors[0].clearValue = clear;
+            colors[1].clearValue = {0, 0, 0, 0};
+            const wgpu::RenderPassDepthStencilAttachment depthTarget{
+                .view = z,
+                .depthLoadOp = wgpu::LoadOp::Clear,
+                .depthStoreOp = wgpu::StoreOp::Discard,
+                .depthClearValue = reverse && z.Get() == depth.view.Get() ? 0.f : 1.f};
+            const wgpu::RenderPassDescriptor desc{.label = label,
+                                                  .colorAttachmentCount = colors.size(),
+                                                  .colorAttachments = colors.data(),
+                                                  .depthStencilAttachment = z ? &depthTarget : nullptr};
+            auto commands = encoder.BeginRenderPass(&desc);
+            commands.SetBindGroup(0, bindings);
+            emit(commands);
+            commands.End();
+        };
+        pass("Reflective shadow map", light, normals.view, flux.view, sunDepth.view,
+             [&](auto& cmds) { draw(cmds, packet.shadows[0], lightStates); }, {0, 0, 0, 0});
+        pass("Opaque and transparent", shading, hdr.view, motion.view, depth.view,
+             [&](auto& cmds) {
+                 detail::drawOpaque(
+                     packet.opaque, packet.instances, solids, masked,
+                     [&](auto ids, const Sides& states) { draw(cmds, ids, states); },
+                     effects.jointFiltering ? &integrated.value() : nullptr);
+                 if (!packet.transparent.empty())
+                     draw(cmds, packet.transparent, blends);
+             },
+             {0, 0, 0, 0});
+        pass("Temporal resolve", resolve[write], output.CreateView(), history[write].view, {},
+             [&](auto& cmds) {
+                 cmds.SetPipeline(post);
+                 cmds.Draw(3);
+             },
+             {0, 0, 0, 0});
+        ScenePass::submit(encoder);
+        submission.submitted();
+        skin.committed();
+        write = 1 - write;
+        return true;
+    }
+};
+
+Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
+    : impl_(std::make_unique<Impl>(scene, config, quality)), renderer(scene), width(config.width),
+      height(config.height), bendSize(quality.computeBend ? impl_->skin.bindPose().size() : 0),
+      photometric(quality.photometric), jointFiltering(quality.jointFiltering) {
+    initShadows(scene, quality);
+}
+Pipeline::~Pipeline() = default;
+std::string Pipeline::adapter() const {
+    return impl_->adapterName();
+}
+bool Pipeline::tracing() const {
+    return false;
+}
+void Pipeline::setMaterialMaps(std::span<const MaterialMap> maps) {
+    prepareMaps(maps);
+    impl_->replace(maps);
+    commitMaps(maps);
+}
+bool Pipeline::selectResidentMaps(bool enabled) {
+    return impl_->selectResident(enabled);
+}
+void Pipeline::resize(unsigned w, unsigned h) {
+    impl_->resize(w, h);
+    if (w != width || h != height)
+        reset();
+    width = w;
+    height = h;
+}
+bool Pipeline::submit(const Packet& packet, const Lighting& light, const Effects& effects) {
+    return impl_->record(packet, light, effects);
+}
+} // namespace engine::gpu

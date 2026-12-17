@@ -1,0 +1,129 @@
+// Include after mesh.slang and, for ray queries, queries.slang.
+// Matches engine/render/lights.hpp. Keep clear of the DXR texture table.
+[[vk::binding(5,0)]] StructuredBuffer<uint> lightSet : register(t0, space1);
+
+float4 localRecord(uint offset) {
+    return asfloat(uint4(lightSet[offset],lightSet[offset+1],lightSet[offset+2],lightSet[offset+3]));
+}
+
+float3 localContribution(uint id,Surface s,Instance a,float3 view,float3 position,
+                         float3 narrowOffset,float3 eye,float3 geometricNormal) {
+    uint offset=8u+16u*id;
+    float4 point=localRecord(offset);
+    // Only squared-chord spots use a reconstructed receiver.
+    // Subtract the eye before the pixel offset. Preserve both operations:
+    // rounding the receiver in world space loses subpixel precision.
+#ifndef WEB
+    precise
+#endif
+    float3 relative=(point.xyz-eye)-narrowOffset;
+    float3 delta=lightSet[offset+14]!=0u ? relative : point.xyz-position;
+    float dist2=dot(delta,delta);
+    if(dist2<=0 || (point.w>0 && dist2>=point.w)) return 0;
+    float3 direction=delta*rsqrt(dist2);
+    float cosine=dot(s.n,direction);
+    if(cosine<=0) return 0;
+    float4 power=localRecord(offset+4);
+    float weight=1/max(power.w,dist2);
+    // Finite sources end with a smooth quartic window. Unbounded lights
+    // retain physical falloff and are included in every depth slice.
+    if(point.w>0) weight*=square(saturate(1-square(dist2/point.w)));
+    float4 cone=localRecord(offset+8);
+    if(cone.w>-1) {
+        float3 ramp=localRecord(offset+12).xyz;
+        // |axis - ray|^2 = 4 sin^2(theta/2). The ray points away from
+        // the light, so negate the receiver-to-light direction here.
+        float3 chord=direction+cone.xyz;
+        float falloff=ramp.z>0 ? (ramp.y-dot(chord,chord))*ramp.z :
+                                 (dot(-direction,cone.xyz)-cone.w)*ramp.x;
+        weight*=square(saturate(falloff));
+        if(weight<=0) return 0;
+    }
+    if(frame.reserved[0].y==1) return power.xyz*(weight*cosine);
+#ifdef SHADOW_PAGES
+#ifdef SAMPLE_CUTOUTS
+    // Opacity, cone and shadow must refer to the same covered site.
+    bool sampled=lightSet[offset+14]!=0u;
+    weight*=pageVisibility(id,position,geometricNormal,direction,true,sampled,-delta);
+#else
+    weight*=pageVisibility(id,position,geometricNormal,direction);
+#endif
+#elif defined(RAY)
+    if(frame.reserved[0].z==1 && frame.filterData.w>=0) {
+        float3 hit=position;
+#ifdef SAMPLE_CUTOUTS
+        if(lightSet[offset+14]!=0u) hit=eye+narrowOffset;
+#endif
+        float3 origin=hit+geometricNormal*max(frame.filterData.z,.0001);
+        float3 ray=point.xyz-origin;
+        weight*=visibility(origin,unit(ray),length(ray));
+    }
+#endif
+    return power.xyz*weight*litSurface(s,a,view,direction);
+}
+
+float3 localLights(Surface s,Instance a,float3 view,float3 position,float3 narrowOffset,float3 eye,
+                   float2 pixel,float viewDepth,float3 geometricNormal=float3(0)) {
+    uint count=lightSet[0];
+    if(count==0u) return 0;
+    uint stride=lightSet[1];
+    uint first=0u, end=(count+31u)>>5u;
+    uint tile=0u, depth=0u, sampleSlice=0u;
+    if(stride!=0u) {
+        uint2 size=uint2(lightSet[2],lightSet[3]);
+        uint shift=lightSet[4];
+        uint2 coord=min(uint2(pixel)>>uint2(shift),size-1u);
+        tile=lightSet[6]+stride*(coord.x+coord.y*size.x);
+        uint span=lightSet[tile];
+        // An over-limit tile evaluates every light in source order.
+        if(span==0xffffffffu) {
+            tile=0u;
+        } else {
+            first=span&255u;
+            end=(span>>8u)&255u;
+            if(lightSet[5]!=0u) {
+                uint bin=clamp(asuint(max(0.,viewDepth))>>20u,936u,1191u)-936u;
+                depth=lightSet[5]+bin*stride;
+                uint z=lightSet[depth];
+                uint lo=z&255u, hi=(z>>8u)&255u;
+#ifdef SAMPLE_CUTOUTS
+                // The narrow receiver can straddle a bin edge. Retain the
+                // centre bin for all ordinary lights and merge by source ID.
+                float3 w=float3(frame.vp.x.w,frame.vp.y.w,frame.vp.z.w);
+                float sampleDepth=dot(w,narrowOffset);
+                uint other=clamp(asuint(max(0.,sampleDepth))>>20u,936u,1191u)-936u;
+                if(other!=bin) {
+                    sampleSlice=lightSet[5]+other*stride;
+                    uint h=lightSet[sampleSlice];
+                    lo=min(lo,h&255u);
+                    hi=max(hi,(h>>8u)&255u);
+                }
+#endif
+                first=max(first,lo);
+                end=min(end,hi);
+            }
+        }
+    }
+    float3 sum=0;
+    [loop] for(uint word=first;word<end;++word) {
+        uint bits=0xffffffffu;
+        if(tile!=0u) {
+            bits=lightSet[tile+1u+word];
+            if(depth!=0u) {
+                uint mask=lightSet[depth+1u+word];
+#ifdef SAMPLE_CUTOUTS
+                if(sampleSlice!=0u) mask|=lightSet[sampleSlice+1u+word];
+#endif
+                bits&=mask;
+            }
+        } else if(word+1u==end) {
+            bits>>=31u-((count-1u)&31u);
+        }
+        [loop] while(bits!=0u) {
+            uint id=32u*word+uint(firstbitlow(bits));
+            bits&=bits-1u;
+            sum+=localContribution(id,s,a,view,position,narrowOffset,eye,geometricNormal);
+        }
+    }
+    return sum;
+}

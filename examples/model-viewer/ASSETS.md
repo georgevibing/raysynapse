@@ -1,0 +1,53 @@
+# Model Viewer Hero Asset Provenance
+
+The rangefinder is generated locally from its model script.
+
+## Hero asset
+
+- **ID:** `model-viewer-camera`
+- **Kind:** Original procedural 3D asset (no external downloads, no third-party files, no copyrighted marks or logos)
+- **Date:** 2026-12-17
+- **Author:** RaySynapse contributors
+- **Licence:** MIT (matching the repository [LICENSE](../../LICENSE))
+- **Source:** [model.mjs](model.mjs)
+- **Verification test:** [model.test.mjs](model.test.mjs)
+- **Generated output:** `example.pack` (written into the CMake build output directory at build time; not committed as a binary)
+- **Dependencies:** Node.js built-in modules (`node:path`, `node:url`) and stock [engine/assets/pack.mjs](../../engine/assets/pack.mjs) (`writePack`), resolved via the relative checkout path by default or `RAYSYNAPSE_ROOT` when copied outside the repository root.
+
+## Design brief summary
+
+An original, standalone machined retro 35mm SLR / rangefinder camera hero for 360-degree product inspection (no backdrop plane or scene environment), oriented facing `+Z` with `+Y` up and centered near the origin:
+
+- Textured charcoal pebble-grain leatherette body wrap with sculpted front grip contour and recessed shadow seams.
+- Satin silver bevelled top housing, sculpted central prism crown with accessory hot shoe, matching bevelled bottom baseplate and machined side strap eyelets.
+- Layered front lens assembly with bayonet mount flange, knurled 3D aperture and focus rings, warm orange anodized accent band and alignment markers, engraved ivory/orange index ticks, stepped internal matte baffle, 7-blade mechanical iris diaphragm, coated sapphire inner meniscus optic and outer curved blended glass dome with cool reflections.
+- Top and front controls: knurled shutter speed dial with radial lathe-turned cap and engraved ticks, concave warm orange soft-release shutter button with knurled silver collar, swept film advance lever, frame counter, folding rewind crank, secondary exposure dial, front self-timer lever, front sub-command wheel, optical viewfinder window with brightline frame and auxiliary rangefinder window.
+- Rear and underside detailing: rubber-cupped optical rear eyepiece, sculpted thumb rest, rear command dial, recessed rear display frame with protective glass, tactile D-pad and buttons, film door hinge knuckles, central 1/4"-20 tripod socket with concentric thread rings, coin-slot battery cap, baseplate twist latch and four rubber contact feet.
+
+## Generator and procedural textures
+
+`model.mjs` uses deterministic parametric 3D geometry builders (turned/knurled lathes with automatic crease splitting, lofted stadium and chamfered prisms, bevelled aperture frames, spherical optical domes, tori and oriented boxes) and deterministic integer-hash procedural 128×128 RGBA8 textures with complete 8-level mip chains:
+
+- `LeatherAlbedo` (sRGB8, format `1`), `LeatherNormal` (linear RGBA8, format `0`) and `LeatherORM` (linear RGBA8, format `0`): periodic 16×16 Worley pebble-grain leatherette (`seeds 101, 203, 307, 409`).
+- `BrushedNormal` and `BrushedORM` (linear RGBA8, format `0`): periodic horizontal machined brushed metal (`seeds 613, 719, 821`).
+- `TurnedNormal` and `TurnedORM` (linear RGBA8, format `0`): concentric radial lathe-turned dial cap micro-grooves.
+
+All vertex normals, orthonormal tangent frames, Float32 draw bounds, positive-determinant affine transforms, colour-space bindings and CCW outward triangle windings conform to `engine::assets::loadScene(..., {.validateSurface = true})`.
+
+## Regenerate and verify
+
+Run from any working directory with Node 24+ inside a RaySynapse checkout or extracted source archive:
+
+```sh
+node examples/model-viewer/model.mjs out/example.pack
+node --test examples/model-viewer/model.test.mjs
+```
+
+When `examples/model-viewer` is copied outside the repository root (such as a standalone build configured with `-DRAYSYNAPSE_ROOT=...`), set `RAYSYNAPSE_ROOT` to the RaySynapse root directory so `model.mjs` can locate `engine/assets/pack.mjs`:
+
+```sh
+RAYSYNAPSE_ROOT=/path/to/raysynapse node model.mjs out/example.pack
+RAYSYNAPSE_ROOT=/path/to/raysynapse node --test model.test.mjs
+```
+
+Exact vertex, index, draw, texture and `SCENE001` pack byte counts are computed deterministically and verified against the emitted binary by [model.test.mjs](model.test.mjs).

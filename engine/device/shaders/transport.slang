@@ -1,0 +1,294 @@
+#define TRANSPORT 1
+#include "mesh.slang"
+#ifdef ATMOSPHERE
+#include "atmosphere.slang"
+[[vk::binding(11,0)]] Texture2D<float4> atmosphereAtlas : register(t4,space1);
+#endif
+
+Varying vsLight(Input v,uint id:SV_InstanceID) {
+    return vertex(v,id,frame.sun);
+}
+
+struct LightSample {
+    float4 normalDepth : SV_Target0;
+    float4 outgoing : SV_Target1;
+};
+
+LightSample psLight(Varying i,bool front:SV_IsFrontFace) {
+    Instance a=instances[i.id];
+    Surface s=readSurface(i.uv,i.color,i.normal,i.tangent,front,a);
+    float cosine=saturate(dot(s.n,frame.direction.xyz));
+    float3 reflected=frame.radiance.rgb*s.base.rgb*(1-s.metal)*cosine/PI;
+#ifdef ATMOSPHERE
+    reflected*=atmosphereSun(atmosphereAtlas,wrap,i.position);
+#endif
+    // Compensate for projected area and cap grazing transport to avoid singularities.
+    float3 outgoing=a.emissive.rgb+(a.detail.w>0?s.base.rgb:reflected);
+    LightSample o;
+    o.normalDepth=float4(s.n,i.clip.z+1);
+#ifdef PHOTOMETRIC
+    outgoing*=frame.reserved[1].x;
+    outgoing=min(outgoing/max(cosine,.15),65000);
+    o.outgoing=float4(outgoing,1);
+    if(frame.reserved[3].x>0) {
+        // Base 4096 digits fit exactly in half when shifted into [-2048,2048].
+        // Skip high zero (clear), and include z=1 by allowing low=+2048.
+        float value=round(saturate(i.clip.z)*16777216.);
+        float high=min(floor(value/4096.),4095.);
+        o.normalDepth.zw=float2((value-high*4096.)-2048.,high-(high<2048.?2048.:2047.));
+        o.outgoing.w=s.n.z;
+    }
+#else
+    o.outgoing=float4(outgoing/max(cosine,.15),1);
+#endif
+    return o;
+}
+
+#ifdef RAY
+#include "queries.slang"
+#else
+#include "bounce.slang"
+#endif
+
+#ifdef PHOTOMETRIC
+#ifdef SHADOW_PAGES
+#include "shadow-pages.slang"
+#endif
+#include "lights.slang"
+#include "environment.slang"
+[[vk::binding(6,0)]] Texture2D<float4> irradianceAtlas : register(t1,space1);
+#endif
+
+#ifdef JOINT_FILTER
+#include "joint.slang"
+#endif
+
+Varying vsScene(Input v,uint id:SV_InstanceID) {
+    Varying o=vertex(v,id,frame.vp);
+#ifdef PRECISE_CAMERA
+    // Use the same arithmetic on the history path as on the current clip.
+    precise float4 previous=frame.previous.apply(o.previous);
+    o.previous=previous;
+#else
+    o.previous=frame.previous.apply(o.previous);
+#endif
+#ifdef DIFFERENTIAL_MOTION
+    // Interpolate the change before dividing by depth. This cancels the
+    // shared rasterisation error on adjacent subpixel triangles. Keep
+    // previous w independently for reprojection and the history test.
+    float3 deltaClip=o.previous.xyw-o.clip.xyw;
+    o.previous=float4(deltaClip,o.previous.w);
+#endif
+    return o;
+}
+
+#ifdef SAMPLE_CUTOUTS
+#include "cutouts.slang"
+#endif
+
+struct Result {
+    float4 hdr:SV_Target0;
+    float4 motion:SV_Target1;
+};
+Result psScene(Varying i,bool front:SV_IsFrontFace
+#ifdef SAMPLE_CUTOUTS
+               ,uint sampleID:SV_SampleIndex
+#endif
+) {
+#ifdef SHADOW_PAGES
+    // Interpolated shading normals generally differ from the receiver plane.
+    float3 face=unit(cross(ddx(i.position),ddy(i.position)));
+    float3 plane=face*(dot(face,i.normal)<0?-1:1)*(front?1:-1);
+#endif
+#ifdef PHOTOMETRIC
+    float2 du=ddx(i.uv), dv=ddy(i.uv);
+#endif
+    Instance a=instances[i.id];
+#ifdef SAMPLE_CUTOUTS
+    // Estimate the triangle plane while derivatives are still uniform.
+    float3 facePlane=cross(ddx(i.position),ddy(i.position));
+    float2 offset=sampleOffset(sampleID);
+    float4 position=atSample(float4(i.uv,0,1)/i.viewDepth,offset);
+    float4 tint=atSample(i.color/i.viewDepth,offset);
+    if(position.w<=0) discard;
+    float2 uv=position.xy/position.w;
+    float4 base=cutoutColor(a,uv,tint/position.w);
+    Surface s=readSurface(uv,base,i.normal,i.tangent,front,a,du,dv);
+#else
+    Surface s=readSurface(i.uv,i.color,i.normal,i.tangent,front,a);
+#endif
+    float3 v=unit(frame.eyeTime.xyz-i.position);
+    float3 d=frame.pointPosition.xyz-i.position;
+    float3 direct=frame.radiance.rgb*litSurface(s,a,v,frame.direction.xyz);
+#ifdef PHOTOMETRIC
+#ifdef JOINT_FILTER
+    float3 fill=0;
+    bool useGrid=frame.reserved[1].z>0 && a.surface.z>0 && a.detail.w==0;
+    [branch] if(useGrid)
+        integrateMapped(a,s,i.color,i.normal,i.tangent,i.uv,du,dv,front,v,direct,fill);
+#else
+    // A broad specular lobe does not guarantee a smooth diffuse response
+    // at the terminator. Integrate both over the same normal footprint.
+    [branch] if(frame.reserved[1].z>0 && a.surface.z>0 && any(frame.radiance.rgb>0))
+#ifdef SAMPLE_CUTOUTS
+        direct=frame.radiance.rgb*sampleFootprint(sampleID,s,a,i.normal,i.tangent,i.uv,du,dv,front,v,frame.direction.xyz);
+#else
+        direct=frame.radiance.rgb*keyFootprint(s,a,i.normal,i.tangent,i.uv,du,dv,front,v,frame.direction.xyz);
+#endif
+#endif
+#endif
+#ifdef ATMOSPHERE
+    float3 beam=atmosphereSun(atmosphereAtlas,wrap,i.position);
+    direct*=beam;
+#endif
+#if defined(PHOTOMETRIC) && !defined(WEB)
+    // Keep native point radiance identical with and without a shadow
+    // table. Receiver arithmetic must not change its rounding.
+    precise float3 local=frame.pointIntensity.rgb*litSurface(s,a,v,unit(d))/max(.001,dot(d,d));
+#else
+    float3 local=frame.pointIntensity.rgb*litSurface(s,a,v,unit(d))/max(.001,dot(d,d));
+#endif
+    float3 diffuse=frame.ambientExposure.rgb*s.ao;
+#ifdef JOINT_FILTER
+    if(useGrid) diffuse=0;
+#endif
+    float3 glossy=0;
+#ifdef PHOTOMETRIC
+    bool meter=frame.reserved[0].y==1;
+    float3 extra=0;
+    [branch] if(frame.reserved[0].x>0) {
+        // Interpolating world XYZ can move a sub-milliradian beam across
+        // the pixel. Intersect the two pixel planes through the eye and
+        // scale that ray by interpolated clip W (including camera jitter).
+        // A parallel projection has no such ray through the eye.
+        float2 pixel=i.clip.xy;
+        float z=i.viewDepth;
+#ifdef SAMPLE_CUTOUTS
+        // At a cutout the directional falloff of a narrow spotlight can
+        // change within one pixel. Use the same covered sample that passed
+        // opacity, with reciprocal clip W already interpolated at its UV.
+        pixel+=offset;
+        z=1./position.w;
+#endif
+        float2 ndc=(pixel-.5*frame.screen.xy)*(float2(2,-2)*frame.screen.zw);
+        float3 w=float3(frame.vp.x.w,frame.vp.y.w,frame.vp.z.w);
+        float3 r=cross(float3(frame.vp.x.x,frame.vp.y.x,frame.vp.z.x)-ndc.x*w,
+                       float3(frame.vp.x.y,frame.vp.y.y,frame.vp.z.y)-ndc.y*w);
+        float den=dot(r,w);
+        float3 eye=abs(den)>1.e-12 ? frame.eyeTime.xyz : float3(0);
+        float3 receiver=abs(den)>1.e-12 ? r*(z/den) : i.position;
+#ifdef SAMPLE_CUTOUTS
+        // The rasterized depth can be biased by snapped edge positions.
+        // Anchor an eye ray in the original triangle plane instead. Near
+        // parallel, degenerate or behind-eye hits retain interpolated W.
+        float incidence=dot(facePlane,r);
+        if(abs(den)>1.e-12 && incidence*incidence>1.e-8*dot(facePlane,facePlane)*dot(r,r)) {
+            float t=dot(facePlane,i.position-eye)/incidence;
+            if(t*den>0.) receiver=r*t;
+        }
+#endif
+#ifdef SHADOW_PAGES
+        extra=localLights(s,a,v,i.position,receiver,eye,i.clip.xy,i.viewDepth,plane);
+#else
+        extra=localLights(s,a,v,i.position,receiver,eye,i.clip.xy,i.viewDepth,unit(i.normal)*(front?1:-1));
+#endif
+    }
+    float3 exposedBounce=0;
+    if(a.detail.w==0&&!meter) {
+#else
+    if(a.detail.w==0) {
+#endif
+#ifdef RAY
+        float3 plane=unit(i.normal)*(front?1:-1);
+        float3 p=i.position+plane*max(frame.filterData.z,.0001);
+        float2 seed=sequence(i.clip.xy);
+        float3 sun=sampleDirection(frame.direction.xyz,seed,frame.filterData.w/frame.filterData.x);
+        direct*=visibility(p,sun,2*frame.filterData.y);
+        if(any(local>0)) local*=visibility(p,unit(d),length(d));
+        if(frame.bounce.x>0&&frame.bounce.y>0)
+            diffuse+=frame.bounce.x*indirectRay(p,s.n,seed);
+        if(frame.bounce.z>0)
+            glossy=frame.bounce.z*reflectedRay(p,s,v,seed);
+#else
+#ifdef SHADOW_PAGES
+#ifdef CENTER_PAGES
+        if(shadowTable[4]!=0u)
+            direct*=pageVisibility(PAGE_SUN,i.position,plane,frame.direction.xyz);
+        else
+#else
+        uint sun=shadowTable[4];
+        if(sun!=0u) {
+            // At a partially covered pixel, centre interpolation can land
+            // outside the receiver and across an unrequested page boundary.
+            float3 hit=shadowTable[sun+3u]!=0u?i.sunReceiver:i.position;
+            direct*=pageVisibility(PAGE_SUN,hit,plane,frame.direction.xyz);
+        } else
+#endif
+            direct*=sunVisibility(i.position,s.n);
+        if(any(local>0)) local*=pageVisibility(PAGE_POINT,i.position,plane,unit(d));
+#else
+        direct*=sunVisibility(i.position,s.n);
+#endif
+#ifdef PHOTOMETRIC
+        // Flux already carries this frame's exposure from the light pass.
+        exposedBounce=frame.bounce.x*indirectLight(i.position,s.n)*s.base.rgb*(1-s.metal);
+#else
+        diffuse+=frame.bounce.x*indirectLight(i.position,s.n);
+#endif
+#endif
+    }
+    float3 light=a.emissive.rgb+direct+local+glossy+diffuse*s.base.rgb*(1-s.metal);
+#ifdef PHOTOMETRIC
+#ifdef JOINT_FILTER
+    if(useGrid) light+=fill;
+    else
+#endif
+    [branch] if(frame.reserved[0].w>0 && a.detail.w==0 && !meter)
+        light+=frame.reserved[0].w*environmentLight(irradianceAtlas,wrap,s,a,v);
+    light+=extra;
+#endif
+    if(a.detail.w>0) light=s.base.rgb+a.emissive.rgb;
+#ifdef PHOTOMETRIC
+#ifdef ATMOSPHERE
+    // The bounce texture is pre-exposed. Apply path extinction to it
+    // without dividing by the gain, which can be close to zero.
+    float3 delta=i.position-frame.eyeTime.xyz;
+    float distance=length(delta);
+    light=light*frame.reserved[1].x+exposedBounce;
+    if(distance>.000001) {
+        AirResponse air=airTrace(atmosphereAtlas,wrap,airModel(atmosphereAtlas),
+                                 delta/distance,distance*.001,0.,false);
+        light=air.transmittance*light+air.radiance*frame.reserved[1].x;
+    }
+#else
+    light=light*frame.reserved[1].x+exposedBounce;
+#endif
+    if(meter) {
+        // Encode the requested lux channel in two linear half lanes. Dim
+        // values retain their mantissa and sunlight keeps its old range.
+        // Alpha blending and MSAA can mix both scales before the resolve.
+        float3 sunLux=frame.radiance.rgb*saturate(dot(s.n,frame.direction.xyz));
+#ifdef ATMOSPHERE
+        sunLux*=beam;
+#endif
+        float3 pointLux=frame.pointIntensity.rgb*saturate(dot(s.n,unit(d)))/max(.001,dot(d,d));
+        float lux=(sunLux+pointLux+extra)[uint(frame.reserved[1].y)];
+        light=lux<1 ? float3(lux*32768.,0,0) : float3(0,lux*(1./256.),0);
+    }
+#endif
+    Result o;
+    o.hdr=float4(min(light,65000),s.base.a);
+    // The resolved history lives at pixel centers, independent of the sampling jitter.
+#ifdef DIFFERENTIAL_MOTION
+    // For current NDC q, previous NDC minus q is (deltaXY - q*deltaW)/previousW.
+    // Avoid reusing a surface at or behind the previous eye plane.
+    float2 centreNdc=(i.clip.xy-.5*frame.screen.xy)*float2(2.,-2.)*frame.screen.zw;
+    float2 displacement=(i.previous.xy-centreNdc*i.previous.z)/max(1e-6,i.previous.w);
+    float2 motion=displacement*float2(.5,-.5)+frame.jitter.zw;
+    o.motion=i.previous.w>=1e-6 ? float4(motion,i.previous.w,i.viewDepth) : float4(0,0,0,i.viewDepth);
+#else
+    float2 motion=projectUV(i.previous)-i.clip.xy*frame.screen.zw+frame.jitter.zw;
+    o.motion=float4(motion,i.previous.w,i.viewDepth);
+#endif
+    return o;
+}

@@ -1,0 +1,262 @@
+#ifdef PAGE_CAST
+#include "mesh.slang"
+
+struct PageDraw {
+    Transform matrix;
+    float4 motion;
+};
+[[vk::binding(0,0)]] ConstantBuffer<PageDraw> pageVP : register(b0);
+
+Varying vsPage(Input v,uint id:SV_InstanceID) {
+    Varying o=vertex(v,id,pageVP.matrix);
+    // Deformation stores previous position in the vertex colour.
+    if(pageVP.motion.x>=0 && o.id>=uint(max(0.,pageVP.motion.x))) o.color.a=1.;
+    return o;
+}
+
+void psPage(Varying i) {
+    Instance a=instances[i.id];
+    float alpha=albedo.Sample(wrap,i.uv).a*i.color.a*a.base.a;
+    if(alpha<a.surface.w) discard;
+}
+
+#else
+// Match engine/render/shadow-pages.hpp. All roots remain resident.
+// An unused table entry is distinct from a missing fine page.
+// The depth comparison amplifies small projection differences. Match
+// native caster arithmetic through the receiver and its per-tap depths.
+// WGSL has no equivalent contraction control.
+#if defined(WEB) || defined(PAGE_TEST)
+#define PAGE_PRECISE
+#else
+#define PAGE_PRECISE precise
+#endif
+static const uint PAGE_SUN=0xffffffffu;
+static const uint PAGE_POINT=0xfffffffeu;
+[[vk::binding(7,0)]] StructuredBuffer<uint> shadowTable : register(t2,space1);
+#ifndef PAGE_TEST
+[[vk::binding(8,0)]] DepthTexture2DArray shadowAtlas : register(t3,space1);
+[[vk::binding(9,0)]] SamplerComparisonState shadowCompare : register(s1);
+[[vk::binding(10,0)]] SamplerState shadowNearest : register(s2);
+
+float pageCompare(float2 uv,uint layer,float refDepth) {
+    return shadowAtlas.SampleCmpLevelZero(shadowCompare,float3(uv,layer),refDepth);
+}
+float4 pageGather(uint2 base,uint layer) {
+    float2 uv=(float2(base)+1.)/float(shadowTable[0]);
+    return shadowAtlas.Gather(shadowNearest,float3(uv,layer));
+}
+float pageDepth(uint2 texel,uint layer) {
+    return shadowAtlas.Load(int4(texel,layer,0));
+}
+#endif
+
+float4 pageColumn(uint p) {
+    return asfloat(uint4(shadowTable[p],shadowTable[p+1],shadowTable[p+2],shadowTable[p+3]));
+}
+
+Transform pageMatrix(uint face) {
+    Transform m;
+    m.x=pageColumn(face);
+    m.y=pageColumn(face+4);
+    m.z=pageColumn(face+8);
+    m.w=pageColumn(face+12);
+    return m;
+}
+
+// Contact-hardening filter. Nine gathers provide the blocker search and
+// filter samples together. Bilinear weights reproduce the hard path at
+// contact. A continuous disk footprint is bounded by the four-texel guard.
+float pageSoft(float2 at,uint layer,float refDepth,float2 slope,float spread) {
+    float2 pixel=at-.5;
+    float2 f=frac(pixel);
+    uint2 base=uint2(floor(pixel))-2u;
+    // A gather is ordered bottom-left, bottom-right, top-right, top-left.
+    // Taper the search to zero where the integer anchor advances.
+    float4 gaps[9];
+    float sum=0.,blocked=0.;
+    float4 anyLit=0.;
+    [unroll] for(uint j=0;j<3;++j) [unroll] for(uint i=0;i<3;++i) {
+        uint2 ij=uint2(i,j)*2u;
+        float4 texels=pageGather(base+ij,layer);
+        float4 x=float4(0,1,1,0)+float(ij.x)-2.-f.x;
+        float4 y=float4(1,1,0,0)+float(ij.y)-2.-f.y;
+        float4 wx=(3.-abs(x))*(3.-abs(y));
+        // Each soft tap uses the same receiver plane as the hard filter.
+        PAGE_PRECISE float4 reference=refDepth+x*slope.x+y*slope.y;
+        float4 gap=max(0.,texels-saturate(reference));
+        gaps[j*3+i]=gap;
+        anyLit=max(anyLit,step(gap,0.));
+        sum+=dot(wx,gap);
+        blocked+=dot(wx,1.-step(gap,0.));
+    }
+    if(blocked<=0.) return 1.;
+    if(!any(anyLit>0.)) return 0.;
+    float4 centre=step(gaps[4],0.);
+    float hard=lerp(lerp(centre.w,centre.z,f.x),lerp(centre.x,centre.y,f.x),f.y);
+    float radius=min(2.5,spread*sum/blocked);
+    if(radius<=.25) return hard;
+    float lit=0.,area=0.;
+    [unroll] for(uint j=0;j<3;++j) [unroll] for(uint i=0;i<3;++i) {
+        float4 x=float4(0,1,1,0)+float(i*2u)-2.-f.x;
+        float4 y=float4(1,1,0,0)+float(j*2u)-2.-f.y;
+        float4 w=saturate(radius+.5-sqrt(x*x+y*y));
+        lit+=dot(w,step(gaps[j*3+i],0.));
+        area+=dot(w,float4(1));
+    }
+    return lerp(hard,lit/max(area,1.e-6),smoothstep(.25,.95,radius));
+}
+// The page index is one-based. Neighbouring projections render a common
+// four-texel guard band so the hardware comparison never clamps at a seam.
+float pageRead(uint slot,float2 coord,float refDepth,float2 slope,float tolerance,float spread) {
+    float2 at=coord*float(shadowTable[3])+4.;
+    uint layer=slot-1u;
+    if(spread>0.) return pageSoft(at,layer,refDepth,slope,spread);
+    if(abs(slope.x)+abs(slope.y)<=tolerance)
+        return pageCompare(at/float(shadowTable[0]),layer,refDepth);
+    // Compare each depth against its own receiver-plane intersection.
+    // Moving the whole footprint toward the source would detach contacts.
+    float2 pixel=at-.5;
+    float2 f=frac(pixel);
+    uint2 base=uint2(floor(pixel));
+    float4 depth=float4(pageDepth(base,layer),pageDepth(base+uint2(1,0),layer),
+                        pageDepth(base+uint2(0,1),layer),pageDepth(base+uint2(1,1),layer));
+    float z=refDepth-dot(slope,f);
+    PAGE_PRECISE float4 refs=z+float4(0,slope.x,slope.y,slope.x+slope.y);
+    float4 lit=step(depth,saturate(refs));
+    float2 rows=lerp(lit.xz,lit.yw,f.x);
+    return lerp(rows.x,rows.y,f.y);
+}
+
+// Blend toward the root *only* beside a missing neighbour. Handle the
+// missing diagonal too, otherwise a coarse corner can leave a bright pin.
+float pageEdge(uint face,uint n,int2 cell,float2 coord) {
+    float2 dist=min(coord,1.-coord)*float(shadowTable[3]);
+    if(min(dist.x,dist.y)>=2.) return 1.;
+    int2 stepCell=int2(coord.x<.5?-1:1,coord.y<.5?-1:1);
+    int2 next=cell+stepCell;
+    bool vx=next.x>=0&&next.x<int(n),vy=next.y>=0&&next.y<int(n);
+    next=clamp(next,int2(0),int2(int(n)-1));
+    float d=2.;
+    if(vx&&dist.x<2.&&shadowTable[face+20u+uint(cell.y)*n+uint(next.x)]==0u) d=dist.x;
+    if(vy&&dist.y<2.&&shadowTable[face+20u+uint(next.y)*n+uint(cell.x)]==0u) d=min(d,dist.y);
+    if(vx&&vy&&shadowTable[face+20u+uint(next.y)*n+uint(next.x)]==0u)
+        d=min(d,max(dist.x,dist.y));
+    return smoothstep(0.,2.,d);
+}
+
+float pageFilter(uint face,Transform transform,float4 clip,float3 geometricNormal,float3 toLight) {
+    if(clip.w<=0 || clip.z<0 || clip.z>clip.w) return 0.;
+    PAGE_PRECISE float2 uv=clip.xy/clip.w*float2(.5,-.5)+.5;
+    // Projected depth is affine across a planar receiver, even on a
+    // perspective face. Differentiate along the ray through the hit then
+    // solve for the displacement to each tap on the original plane.
+    float width=asfloat(shadowTable[face+17]);
+    float3 right=float3(transform.x.x,transform.y.x,transform.z.x)*(.5*width);
+    float3 up=float3(transform.x.y,transform.y.y,transform.z.y)*(.5*width);
+    float4 ray=transform.apply(float4(toLight,0));
+    PAGE_PRECISE float depth=clip.z/clip.w;
+    float derivative=(ray.z-depth*ray.w)/clip.w;
+    float cosine=dot(geometricNormal,toLight);
+    float divisor=abs(cosine)<1.e-6?(cosine<0?-1.e-6:1.e-6):cosine;
+    PAGE_PRECISE float2 slope=float2(-dot(geometricNormal,right),dot(geometricNormal,up))*
+                 (derivative*clip.w*width/(float(shadowTable[3])*divisor));
+    float tolerance=max(derivative*asfloat(shadowTable[2]),depth*2.e-6);
+    PAGE_PRECISE float refDepth=min(1.,depth+tolerance);
+    // For perspective depth the reversed-depth delta divided by receiver
+    // depth equals (z_receiver - z_blocker) / z_blocker. For an orthographic
+    // source convert depth back to metres and apply its angular radius.
+    float spread=0.;
+    if(frame.filterData.w>0.) {
+        float emitter=asfloat(shadowTable[face+18]);
+        float world=emitter<0.?frame.filterData.w/(frame.filterData.x*derivative):emitter/depth;
+        spread=world*float(shadowTable[3])/(clip.w*width);
+    }
+    uint n=shadowTable[face+19];
+    float weight=0.,fine=0.;
+    // Keep a single filter body after driver inlining. A resident child
+    // is tried first. Only the guard blend also needs the root.
+    float2 at=uv*float(n);
+    uint2 cell=min(uint2(max(float2(0),at)),n-1u);
+    uint child=0u;
+    if(n>1u) child=shadowTable[face+20u+cell.y*n+cell.x];
+    [loop] for(uint level=child==0u?1u:0u;level<2u;++level) {
+        bool detail=level==0u;
+        uint slot=detail?child:shadowTable[face+16];
+        float2 coord=detail?at-float2(cell):uv;
+        float value=pageRead(slot,coord,refDepth,detail?slope/float(n):slope,
+                             tolerance*.25,detail?spread*float(n):spread);
+        if(!detail) return lerp(value,fine,weight);
+        weight=pageEdge(face,n,int2(cell),coord);
+        if(weight>=1.) return value;
+        fine=value;
+    }
+    return fine;
+}
+
+float pageVisibility(uint id,float3 p,float3 geometricNormal,float3 toLight,
+                     bool localOnly=false,bool relativeSpot=false,float3 relativePoint=float3(0)) {
+    if(frame.reserved[2].x<=0 || frame.filterData.w<0) return 1.;
+    uint entry=id==PAGE_SUN?4u:(id==PAGE_POINT?5u:8u+id);
+    uint source=shadowTable[entry];
+    if(source==0u) return 1.;
+#ifdef SAMPLE_CUTOUTS
+    // Set::build always assigns cascades to the sun and a cube to the
+    // built-in point. Avoid compiling all three filters for each call.
+    uint kind=id==PAGE_SUN ? 3u : (id==PAGE_POINT ? 2u : shadowTable[source]);
+#else
+    uint kind=shadowTable[source];
+#endif
+    uint first=source+4u, stride=shadowTable[7];
+    // A spot has one projection. A point evaluates the contributing cube
+    // faces in axis order and a directional light walks its cascades.
+    // A shared loop keeps the page filter at one call site for all three.
+    float3 ray=-toLight;
+    float3 w=0.;
+    if(kind==2u) {
+        float3 axis=abs(ray);
+        float peak=max(axis.x,max(axis.y,axis.z));
+        if(peak<=0) return 0.;
+        // The narrow overlap band fits inside the page guard.
+        float overlap=2./(float(shadowTable[3])*float(shadowTable[source+2]));
+        w=smoothstep(1.-overlap,1.,axis/peak);
+    } else if(kind==3u) {
+        if(localOnly) return 1.;
+    }
+    uint count=kind==1u?1u:(kind==2u?3u:shadowTable[source+1]);
+    float previous=0.,blend=0.,total=0.;
+    [loop] for(uint i=0u;i<count;++i) {
+        uint index=i;
+        if(kind==2u) {
+            if(w[i]<=0.) continue;
+            index=2u*i+(ray[i]<0?1u:0u);
+        }
+        uint face=first+stride*index;
+        Transform m=pageMatrix(face);
+#ifdef SAMPLE_CUTOUTS
+        // Do not subtract the light twice for a narrow spotlight.
+        // Preserve the near plane in the reversed projection.
+        if(kind==1u&&relativeSpot) {
+            m.w=float4(0.,0.,m.w.z,0.);
+            p=relativePoint;
+        }
+#endif
+        PAGE_PRECISE float4 clip=m.apply(float4(p,1));
+        float edge=max(abs(clip.x),abs(clip.y));
+        if(kind==3u&&edge>1.&&blend==0.) continue;
+        float value=pageFilter(face,m,clip,geometricNormal,toLight);
+        if(kind==1u) return value;
+        if(kind==2u) total+=w[i]*value;
+        else {
+            if(blend>0.) return lerp(previous,value,blend);
+            if(edge<=.85 || i+1u==count) return value;
+            previous=value;
+            blend=smoothstep(.85,1.,edge);
+        }
+    }
+    if(kind==2u) return total/(w.x+w.y+w.z);
+    // A receiver beyond the conservative root violates the host's bounds.
+    return 0.;
+}
+#undef PAGE_PRECISE
+#endif

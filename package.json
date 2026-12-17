@@ -1,0 +1,25 @@
+{
+  "name": "raysynapse",
+  "private": true,
+  "version": "0.1.0-alpha.1",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": "^24.0.0 || >=26.0.0"
+  },
+  "scripts": {
+    "compile:scene": "node engine/assets/compile.mjs",
+    "compile:rig": "node engine/animation/compile.mjs",
+    "compile:materials": "node engine/materials/from-gltf.mjs",
+    "pack:studio": "node engine/assets/studio.mjs out/studio.pack"
+  },
+  "devDependencies": {
+    "@gltf-transform/core": "4.5.1",
+    "@gltf-transform/extensions": "4.5.1",
+    "@gltf-transform/functions": "4.5.1",
+    "meshoptimizer": "1.0.1",
+    "mikktspace": "1.1.1",
+    "pngjs": "7.0.0"
+  },
+  "packageManager": "pnpm@12.29.0"
+}

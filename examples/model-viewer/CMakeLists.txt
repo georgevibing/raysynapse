@@ -1,0 +1,122 @@
+cmake_minimum_required(VERSION 3.28)
+project(ModelViewer LANGUAGES CXX)
+
+include(CTest)
+
+set(RAYSYNAPSE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." CACHE PATH "RaySynapse checkout")
+set(engine_root "${RAYSYNAPSE_ROOT}/engine")
+set(ENGINE_BUILD_ASSETS ON)
+set(ENGINE_BUILD_DEVICE ON)
+set(_model_viewer_build_testing "${BUILD_TESTING}")
+set(BUILD_TESTING OFF)
+add_subdirectory("${engine_root}" renderer)
+set(BUILD_TESTING "${_model_viewer_build_testing}")
+unset(_model_viewer_build_testing)
+
+find_program(MODEL_VIEWER_NODE node REQUIRED NO_CMAKE_FIND_ROOT_PATH)
+
+set(player_dir "${CMAKE_CURRENT_BINARY_DIR}/player")
+set(example_pack "${CMAKE_CURRENT_BINARY_DIR}/example.pack")
+
+add_custom_command(
+    OUTPUT "${example_pack}"
+    COMMAND "${CMAKE_COMMAND}" -E env "RAYSYNAPSE_ROOT=${RAYSYNAPSE_ROOT}"
+        "${MODEL_VIEWER_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/model.mjs" "${example_pack}"
+    DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/model.mjs"
+        "${engine_root}/assets/pack.mjs"
+    COMMENT "Generating model-viewer example.pack"
+    VERBATIM)
+add_custom_target(model-viewer-example-pack DEPENDS "${example_pack}")
+
+add_executable(model-viewer main.cpp)
+set_target_properties(model-viewer PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${player_dir}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${player_dir}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${player_dir}"
+    RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO "${player_dir}"
+    RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL "${player_dir}")
+target_link_libraries(model-viewer PRIVATE engine::device engine::assets)
+add_dependencies(model-viewer model-viewer-example-pack)
+set_property(TARGET model-viewer APPEND PROPERTY LINK_DEPENDS "${example_pack}")
+engine_stage_pipeline(model-viewer)
+
+if(EMSCRIPTEN)
+    set_target_properties(model-viewer PROPERTIES
+        OUTPUT_NAME "viewer"
+        SUFFIX ".js"
+        CXX_SCAN_FOR_MODULES OFF)
+    target_compile_options(model-viewer PRIVATE -Wall -Wextra)
+    target_link_options(model-viewer PRIVATE
+        -sMODULARIZE=1
+        -sEXPORT_ES6=1
+        -sEXPORT_NAME=createViewer
+        -sALLOW_MEMORY_GROWTH=1
+        -sENVIRONMENT=web
+        -sEXPORTED_RUNTIME_METHODS=FS,UTF8ToString
+        -sNO_EXIT_RUNTIME=1
+        --no-entry
+        "SHELL:--preload-file \"${example_pack}@/example.pack\"")
+
+    set(web_dir "${CMAKE_CURRENT_SOURCE_DIR}/web")
+    file(GLOB_RECURSE web_sources CONFIGURE_DEPENDS "${web_dir}/*")
+    set(staged_web)
+    foreach(src IN LISTS web_sources)
+        if(IS_DIRECTORY "${src}")
+            continue()
+        endif()
+        file(RELATIVE_PATH rel "${web_dir}" "${src}")
+        set(dst "${player_dir}/${rel}")
+        get_filename_component(dst_dir "${dst}" DIRECTORY)
+        add_custom_command(
+            OUTPUT "${dst}"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${dst_dir}"
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${src}" "${dst}"
+            DEPENDS "${src}"
+            VERBATIM)
+        list(APPEND staged_web "${dst}")
+    endforeach()
+    if(staged_web)
+        add_custom_target(model-viewer-web-assets DEPENDS ${staged_web})
+        add_dependencies(model-viewer model-viewer-web-assets)
+    endif()
+elseif(WIN32)
+    target_compile_definitions(model-viewer PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
+    target_link_libraries(model-viewer PRIVATE user32)
+    if(MSVC)
+        target_compile_options(model-viewer PRIVATE /W4 /WX /permissive- /Zc:__cplusplus /utf-8 /EHsc)
+    else()
+        target_compile_options(model-viewer PRIVATE -Wall -Wextra)
+    endif()
+    add_custom_command(TARGET model-viewer POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "${example_pack}" "$<TARGET_FILE_DIR:model-viewer>/example.pack"
+        VERBATIM)
+endif()
+
+if(BUILD_TESTING)
+    set(test_dir "${CMAKE_CURRENT_BINARY_DIR}/tests")
+    add_executable(model-viewer-tests main.cpp)
+    set_target_properties(model-viewer-tests PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${test_dir}"
+        RUNTIME_OUTPUT_DIRECTORY_DEBUG "${test_dir}"
+        RUNTIME_OUTPUT_DIRECTORY_RELEASE "${test_dir}"
+        RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO "${test_dir}"
+        RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL "${test_dir}")
+    target_compile_definitions(model-viewer-tests PRIVATE MODEL_VIEWER_RUN_TESTS=1)
+    target_link_libraries(model-viewer-tests PRIVATE engine::assets engine::render)
+    if(EMSCRIPTEN)
+        file(MAKE_DIRECTORY "${test_dir}")
+        if(NOT EXISTS "${test_dir}/package.json")
+            file(WRITE "${test_dir}/package.json" [=[{"type":"commonjs"}]=])
+        endif()
+        set_property(TARGET model-viewer-tests PROPERTY CXX_SCAN_FOR_MODULES OFF)
+        target_compile_options(model-viewer-tests PRIVATE -Wall -Wextra)
+        target_link_options(model-viewer-tests PRIVATE -sENVIRONMENT=node -sALLOW_MEMORY_GROWTH=1)
+    elseif(MSVC)
+        target_compile_options(model-viewer-tests PRIVATE /W4 /WX /permissive- /Zc:__cplusplus /utf-8 /EHsc)
+    else()
+        target_compile_options(model-viewer-tests PRIVATE -Wall -Wextra)
+    endif()
+    add_test(NAME model-viewer-tests COMMAND model-viewer-tests)
+endif()

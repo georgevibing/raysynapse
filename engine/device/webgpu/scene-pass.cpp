@@ -1,0 +1,407 @@
+#include "scene-pass.hpp"
+#include "../../render/encode.hpp"
+#include <algorithm>
+#include <bit>
+#include <fstream>
+#include <limits>
+#include <stdexcept>
+#include <string>
+#include <utility>
+
+namespace engine::webgpu {
+using namespace wgpu;
+using render::Format;
+using render::Vertex;
+namespace {
+TextureFormat format(Format f) {
+    switch (f) {
+    case Format::rgba8:
+        return TextureFormat::RGBA8Unorm;
+    case Format::srgb8:
+        return TextureFormat::RGBA8UnormSrgb;
+    case Format::rgba16f:
+        return HDR;
+    case Format::bc7:
+        return TextureFormat::BC7RGBAUnorm;
+    case Format::bc7srgb:
+        return TextureFormat::BC7RGBAUnormSrgb;
+    }
+    throw std::invalid_argument("Unsupported texture format");
+}
+
+} // namespace
+
+ScenePass::ScenePass(const render::Scene& scene, std::string_view selector, size_t frameBytes,
+                     size_t extraInstances)
+    : gpu(Device::Acquire(emscripten_webgpu_get_device())), instance(CreateInstance()), draws(scene.draws),
+      triangles(scene.indices), uniformSize(frameBytes), instanceCapacity(draws.size() + extraInstances) {
+    if (!gpu || !instance || selector.empty())
+        throw std::invalid_argument("Provide a WebGPU device and canvas selector");
+    if (gpu.GetLimits(&limits) != Status::Success)
+        throw std::runtime_error("WebGPU device limits unavailable");
+    if (draws.empty() || instanceCapacity < draws.size() ||
+        instanceCapacity > std::numeric_limits<size_t>::max() / sizeof(render::Instance))
+        throw std::invalid_argument("Invalid instance buffer extent");
+
+    queue = gpu.GetQueue();
+    // Emdawn passes this selector to a C-string lookup even for a substring view.
+    const std::string canvasName(selector);
+    EmscriptenSurfaceSourceCanvasHTMLSelector canvas;
+    canvas.selector = canvasName.c_str();
+    SurfaceDescriptor desc{.nextInChain = &canvas};
+    surface = instance.CreateSurface(&desc);
+    if (!surface)
+        throw std::runtime_error("Missing WebGPU canvas " + canvasName);
+
+    materialLayout = layout({sampled(0), sampled(1), sampled(2)});
+    frame = buffer(BufferUsage::Uniform, uniformSize);
+    instances = buffer(BufferUsage::Storage, sizeof(render::Instance) * instanceCapacity);
+    SamplerDescriptor s{.addressModeU = AddressMode::Repeat,
+                        .addressModeV = AddressMode::Repeat,
+                        .addressModeW = AddressMode::Repeat,
+                        .magFilter = FilterMode::Linear,
+                        .minFilter = FilterMode::Linear,
+                        .mipmapFilter = MipmapFilterMode::Linear,
+                        .maxAnisotropy = 8};
+    wrap = gpu.CreateSampler(&s);
+}
+
+bool ScenePass::configure(unsigned width, unsigned height, unsigned samples) {
+    if (!width || !height ||
+        (size.width == width && size.height == height && depth.texture.GetSampleCount() == samples))
+        return false;
+    if (width > limits.maxTextureDimension2D || height > limits.maxTextureDimension2D)
+        throw std::invalid_argument("Canvas exceeds WebGPU texture limits");
+    size = {width, height, 1};
+    const SurfaceConfiguration config{.device = gpu,
+                                      .format = OUTPUT,
+                                      .usage = TextureUsage::RenderAttachment | TextureUsage::CopySrc,
+                                      .width = width,
+                                      .height = height,
+                                      .alphaMode = CompositeAlphaMode::Opaque,
+                                      .presentMode = PresentMode::Fifo};
+    surface.Configure(&config);
+    depth = image(size, DEPTH, ATTACH, 1, samples);
+    return true;
+}
+
+wgpu::Texture ScenePass::acquire() const {
+    SurfaceTexture output;
+    surface.GetCurrentTexture(&output);
+    if (output.status == SurfaceGetCurrentTextureStatus::Timeout)
+        return {};
+    if (!output.texture)
+        throw std::runtime_error("WebGPU canvas unavailable");
+    return std::move(output.texture);
+}
+
+void ScenePass::submit(const CommandEncoder& encoder) const {
+    const auto commands = encoder.Finish();
+    queue.Submit(1, &commands);
+    // Browser presentation is implicit at the end of requestAnimationFrame.
+}
+
+ShaderModule ScenePass::shader(const std::filesystem::path& directory, const char* name) const {
+    const auto path = directory / (std::string(name) + ".wgsl");
+    std::ifstream file(path, std::ios::binary);
+    if (!file)
+        throw std::runtime_error("Missing shader " + path.string());
+    const std::string source(std::istreambuf_iterator<char>{file}, {});
+    ShaderSourceWGSL wgsl;
+    wgsl.code = std::string_view(source);
+    ShaderModuleDescriptor desc{.nextInChain = &wgsl, .label = name};
+    return gpu.CreateShaderModule(&desc);
+}
+
+RenderPipeline ScenePass::pipeline(const Program& program, bool transparent, bool bothSides,
+                                   bool lines) const {
+    const VertexAttribute attributes[] = {
+        {.format = VertexFormat::Float32x3, .offset = offsetof(Vertex, position), .shaderLocation = 0},
+        {.format = VertexFormat::Float32x3, .offset = offsetof(Vertex, normal), .shaderLocation = 1},
+        {.format = VertexFormat::Float32x2, .offset = offsetof(Vertex, uv), .shaderLocation = 2},
+        {.format = VertexFormat::Float32x4, .offset = offsetof(Vertex, tangent), .shaderLocation = 3},
+        {.format = VertexFormat::Float32x4, .offset = offsetof(Vertex, color), .shaderLocation = 4}};
+    VertexBufferLayout vertices{.stepMode = VertexStepMode::Vertex,
+                                .arrayStride = sizeof(Vertex),
+                                .attributeCount = std::size(attributes),
+                                .attributes = attributes};
+
+    const bool post = program.fullscreen;
+    DepthStencilState depth{.format = DEPTH,
+                            .depthWriteEnabled = !transparent,
+                            .depthCompare = program.reversed ? CompareFunction::GreaterEqual
+                                                             : CompareFunction::LessEqual};
+    depth.depthBias = program.bias.constant;
+    depth.depthBiasSlopeScale = program.bias.slopeScale;
+    depth.depthBiasClamp = program.bias.clamp;
+    const BlendState blend{
+        .color = {BlendOperation::Add, BlendFactor::SrcAlpha, BlendFactor::OneMinusSrcAlpha},
+        .alpha = {BlendOperation::Add, BlendFactor::One, BlendFactor::OneMinusSrcAlpha}};
+
+    const BlendState invalidate{.color = {BlendOperation::Add, BlendFactor::Zero, BlendFactor::Zero},
+                                .alpha = {BlendOperation::Add, BlendFactor::Zero, BlendFactor::One}};
+    std::array<ColorTargetState, 8> colors{};
+    if (program.colors.size() > colors.size() || program.colors.size() > limits.maxColorAttachments)
+        throw std::invalid_argument("Too many color attachments");
+    for (size_t i = 0; i < program.colors.size(); ++i) {
+        colors[i].format = program.colors[i];
+        if (transparent && i == 0)
+            colors[i].blend = &blend;
+        if (transparent && i == 1 && program.invalidateMotion)
+            colors[i].blend = &invalidate;
+        else if (transparent && i != 0)
+            colors[i].writeMask = ColorWriteMask::None;
+    }
+    const FragmentState fragment{.module = program.fragment,
+                                 .entryPoint = program.ps,
+                                 .targetCount = program.colors.size(),
+                                 .targets = program.colors.empty() ? nullptr : colors.data()};
+    RenderPipelineDescriptor desc{
+        .layout = program.layout,
+        .vertex = {.module = program.vertex,
+                   .entryPoint = program.vs,
+                   .bufferCount = post ? 0u : 1u,
+                   .buffers = post ? nullptr : &vertices},
+        .primitive = {.topology = lines ? PrimitiveTopology::LineList : PrimitiveTopology::TriangleList,
+                      .frontFace = FrontFace::CCW,
+                      .cullMode = post || bothSides ? CullMode::None : CullMode::Back},
+        .depthStencil = post ? nullptr : &depth,
+        .multisample = {.count = program.samples},
+        .fragment = &fragment};
+    return gpu.CreateRenderPipeline(&desc);
+}
+
+Sides ScenePass::pipelines(const Program& program, bool blend) const {
+    return {pipeline(program, blend), pipeline(program, blend, true)};
+}
+
+BindGroupLayoutEntry uniform(unsigned id, ShaderStage stage) {
+    return {.binding = id, .visibility = stage, .buffer = {.type = BufferBindingType::Uniform}};
+}
+BindGroupLayoutEntry storage(unsigned id, ShaderStage stage) {
+    return {.binding = id, .visibility = stage, .buffer = {.type = BufferBindingType::ReadOnlyStorage}};
+}
+BindGroupLayoutEntry sampler(unsigned id, bool comparison) {
+    const auto type = comparison ? SamplerBindingType::Comparison : SamplerBindingType::Filtering;
+    return {.binding = id, .visibility = FRAGMENT, .sampler = {.type = type}};
+}
+BindGroupLayoutEntry sampled(unsigned id, bool depth, bool array) {
+    return {.binding = id,
+            .visibility = FRAGMENT,
+            .texture = {.sampleType = depth ? TextureSampleType::Depth : TextureSampleType::Float,
+                        .viewDimension = array ? TextureViewDimension::e2DArray : TextureViewDimension::e2D}};
+}
+BindGroupEntry bind(unsigned id, const TextureView& view) {
+    return {.binding = id, .textureView = view};
+}
+BindGroupEntry bind(unsigned id, const Buffer& buf) {
+    return {.binding = id, .buffer = buf};
+}
+BindGroupEntry bind(unsigned id, const Sampler& sample) {
+    return {.binding = id, .sampler = sample};
+}
+
+RenderPassColorAttachment attachment(const TextureView& view, bool load) {
+    return {.view = view, .loadOp = load ? LoadOp::Load : LoadOp::Clear, .storeOp = StoreOp::Store};
+}
+
+Buffer ScenePass::buffer(BufferUsage type, size_t bytes, const void* data) const {
+    if (!bytes || bytes % 4 != 0 || bytes > limits.maxBufferSize ||
+        (type == BufferUsage::Uniform && bytes > limits.maxUniformBufferBindingSize) ||
+        (type == BufferUsage::Storage && bytes > limits.maxStorageBufferBindingSize))
+        throw std::invalid_argument("Invalid WebGPU buffer size");
+    BufferDescriptor desc{.usage = type | BufferUsage::CopyDst, .size = bytes};
+    auto buf = gpu.CreateBuffer(&desc);
+    if (data)
+        queue.WriteBuffer(buf, 0, data, bytes);
+    return buf;
+}
+
+Image ScenePass::image(Extent3D extent, TextureFormat fmt, TextureUsage usage, unsigned mips,
+                       unsigned samples) const {
+    if (!extent.width || !extent.height || !extent.depthOrArrayLayers ||
+        extent.width > limits.maxTextureDimension2D || extent.height > limits.maxTextureDimension2D ||
+        extent.depthOrArrayLayers > limits.maxTextureArrayLayers || !mips ||
+        mips > static_cast<unsigned>(std::bit_width(std::max(extent.width, extent.height))))
+        throw std::invalid_argument("Invalid WebGPU texture extent or mip count");
+    TextureDescriptor desc{.usage = usage,
+                           .dimension = TextureDimension::e2D,
+                           .size = extent,
+                           .format = fmt,
+                           .mipLevelCount = mips,
+                           .sampleCount = samples};
+    auto tex = gpu.CreateTexture(&desc);
+    return {tex, tex.CreateView()};
+}
+
+void ScenePass::validateMap(const render::Texture& src) const {
+    if (src.width > limits.maxTextureDimension2D || src.height > limits.maxTextureDimension2D)
+        throw std::invalid_argument("Replacement exceeds WebGPU texture limits");
+    if ((src.format == Format::bc7 || src.format == Format::bc7srgb) &&
+        !gpu.HasFeature(FeatureName::TextureCompressionBC))
+        throw std::invalid_argument("BC7 unsupported");
+}
+
+TextureView ScenePass::uploadMap(const render::Texture& src) const {
+    auto target = image({src.width, src.height, 1}, format(src.format),
+                        TextureUsage::TextureBinding | TextureUsage::CopyDst, src.levels);
+    upload(target.texture, src, 0);
+    return target.view;
+}
+
+void ScenePass::upload(const wgpu::Texture& dest, const render::Texture& src, unsigned layer) const {
+    const bool bc = src.format == Format::bc7 || src.format == Format::bc7srgb;
+    const auto block = bc ? 4u : 1u;
+    const auto bytes = bc ? 16u : src.format == Format::rgba16f ? 8u : 4u;
+    size_t used = 0;
+    for (unsigned mip = 0; mip < src.levels; ++mip) {
+        // Queue writes take physical block extents, even on the final 1x1 mip.
+        const auto columns = (std::max(1u, src.width >> mip) + block - 1) / block;
+        const auto rows = (std::max(1u, src.height >> mip) + block - 1) / block;
+        const uint64_t length = uint64_t(columns) * bytes * rows;
+        if (length > src.bytes.size() - used)
+            throw std::runtime_error("Truncated mip in " + src.name);
+        TexelCopyTextureInfo out{.texture = dest, .mipLevel = mip, .origin = {0, 0, layer}};
+        TexelCopyBufferLayout layout{.bytesPerRow = columns * bytes, .rowsPerImage = rows};
+        Extent3D extent{columns * block, rows * block, 1};
+        queue.WriteTexture(&out, src.bytes.data() + used, length, &layout, &extent);
+        used += length;
+    }
+    if (used != src.bytes.size())
+        throw std::runtime_error("Unexpected mip data in " + src.name);
+}
+
+BindGroupLayout ScenePass::layout(std::initializer_list<BindGroupLayoutEntry> entries) const {
+    BindGroupLayoutDescriptor d{.entryCount = entries.size(), .entries = entries.begin()};
+    return gpu.CreateBindGroupLayout(&d);
+}
+PipelineLayout ScenePass::pipelineLayout(std::initializer_list<BindGroupLayout> layouts) const {
+    PipelineLayoutDescriptor d{.bindGroupLayoutCount = layouts.size(), .bindGroupLayouts = layouts.begin()};
+    return gpu.CreatePipelineLayout(&d);
+}
+BindGroup ScenePass::group(const BindGroupLayout& schema,
+                           std::initializer_list<BindGroupEntry> entries) const {
+    BindGroupDescriptor d{.layout = schema, .entryCount = entries.size(), .entries = entries.begin()};
+    return gpu.CreateBindGroup(&d);
+}
+
+std::vector<TextureView> ScenePass::uploadScene(const render::Scene& scene,
+                                                std::span<const MaterialMaps> maps,
+                                                std::span<const std::span<const unsigned>> arrays) {
+    if (maps.empty() || maps.size() != scene.materials.size() || !materials.empty())
+        throw std::invalid_argument("Invalid material bindings");
+    for (const auto& d : draws)
+        if (d.material >= maps.size() || d.indexCount % 3 || d.firstIndex > triangles.size() ||
+            d.indexCount > triangles.size() - d.firstIndex)
+            throw std::invalid_argument("Invalid indexed triangle range or material");
+    vertices = buffer(BufferUsage::Vertex, scene.vertices.size() * sizeof(Vertex), scene.vertices.data());
+    indices = buffer(BufferUsage::Index, triangles.size_bytes(), triangles.data());
+    std::vector<TextureView> views(scene.textures.size());
+
+    // Grouping is a host decision. Validate ownership before allocating GPU arrays.
+    std::vector<bool> grouped(views.size());
+    for (const auto& layers : arrays) {
+        if (layers.size() < 2)
+            throw std::invalid_argument("Texture array requires at least two source layers");
+        for (auto id : layers) {
+            if (id >= grouped.size() || grouped[id])
+                throw std::invalid_argument("Missing or repeated texture array source");
+            grouped[id] = true;
+        }
+    }
+
+    auto load = [&](std::span<const unsigned> layers) {
+        const auto first = layers.front();
+        const auto& src = scene.textures[first];
+        if ((src.format == Format::bc7 || src.format == Format::bc7srgb) &&
+            (!gpu.HasFeature(FeatureName::TextureCompressionBC) || src.width % 4 || src.height % 4))
+            throw std::invalid_argument("BC7 requires support and block-aligned dimensions");
+        auto target = image({src.width, src.height, static_cast<unsigned>(layers.size())}, format(src.format),
+                            TextureUsage::TextureBinding | TextureUsage::CopyDst, src.levels);
+        for (unsigned layer = 0; layer < layers.size(); ++layer) {
+            const auto& item = scene.textures[layers[layer]];
+            if (item.width != src.width || item.height != src.height || item.levels != src.levels ||
+                item.format != src.format)
+                throw std::runtime_error("Mismatched texture array layer " + item.name);
+            upload(target.texture, item, layer);
+        }
+        views[first] = target.view;
+    };
+    for (const auto& layers : arrays)
+        load(layers);
+    for (unsigned i = 0; i < views.size(); ++i)
+        if (!grouped[i])
+            load({&i, 1});
+
+    materials.reserve(maps.size());
+    for (size_t i = 0; i < maps.size(); ++i) {
+        const auto& ids = maps[i];
+        for (auto id : ids)
+            if (id >= views.size() || grouped[id])
+                throw std::invalid_argument("Material binding requires a 2D texture");
+        auto material =
+            group(materialLayout, {bind(0, views[ids[0]]), bind(1, views[ids[1]]), bind(2, views[ids[2]])});
+        materials.push_back({material, scene.materials[i].doubleSided});
+    }
+    return views;
+}
+
+void ScenePass::writeFrame(std::span<const std::byte> uniforms, std::span<const render::Instance> items) {
+    if (uniforms.size() != uniformSize || items.size() < draws.size() || items.size() > instanceCapacity)
+        throw std::invalid_argument("Unexpected frame buffer size");
+    queue.WriteBuffer(frame, 0, uniforms.data(), uniforms.size_bytes());
+    queue.WriteBuffer(instances, 0, items.data(), items.size_bytes());
+}
+
+// WebGPU has no polygon-mode toggle. Rebuild only selected materials' edge
+// ranges on inspection changes. Shadow and interaction meshes stay solid.
+void ScenePass::updateWires(const std::vector<bool>& selected) {
+    if (selected == wireframe)
+        return;
+    if (!selected.empty() && selected.size() != materials.size())
+        throw std::invalid_argument("Invalid wireframe selection");
+    wireframe = selected;
+    wireOffsets.resize(draws.size());
+    std::vector<uint32_t> lines;
+    for (size_t id = 0; id < draws.size() && !selected.empty(); ++id) {
+        const auto& d = draws[id];
+        if (!selected[d.material])
+            continue;
+        wireOffsets[id] = static_cast<uint32_t>(lines.size());
+        for (unsigned j = d.firstIndex; j < d.firstIndex + d.indexCount; j += 3) {
+            const auto a = triangles[j], b = triangles[j + 1], c = triangles[j + 2];
+            lines.insert(lines.end(), {a, b, b, c, c, a});
+        }
+    }
+    wireIndices =
+        lines.empty() ? Buffer{} : buffer(BufferUsage::Index, lines.size() * sizeof(uint32_t), lines.data());
+}
+
+void ScenePass::draw(const RenderPassEncoder& pass, std::span<const unsigned> ids, const Sides& pipelineSet,
+                     const RenderPipeline* wire) const {
+    pass.SetVertexBuffer(0, vertices);
+    pass.SetIndexBuffer(indices, IndexFormat::Uint32);
+    unsigned active = UINT32_MAX;
+    engine::render::encodeIndexed(
+        draws, ids,
+        [&](unsigned, unsigned material) {
+            const auto& m = materials.at(material);
+            const bool lines = wire && !wireframe.empty() && wireframe[material];
+            const unsigned side = lines ? 2u : m.doubleSided ? 1u : 0u;
+            if (active != side) {
+                if (lines || active == 2)
+                    pass.SetIndexBuffer(lines ? wireIndices : indices, IndexFormat::Uint32);
+                pass.SetPipeline(lines ? *wire : pipelineSet[side]);
+                active = side;
+            }
+            pass.SetBindGroup(1, m.maps);
+        },
+        [&](unsigned id, unsigned firstIndex, unsigned indexCount) {
+            if (active == 2)
+                pass.DrawIndexed(2 * indexCount, 1, wireOffsets[id], 0, id);
+            else
+                pass.DrawIndexed(indexCount, 1, firstIndex, 0, id);
+        });
+}
+
+} // namespace engine::webgpu

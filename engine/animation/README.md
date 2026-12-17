@@ -1,0 +1,97 @@
+# Skeletal animation
+
+Enable `ENGINE_BUILD_ANIMATION` to link `engine::animation`. A [Player](animation.hpp) samples a borrowed [Rig](animation.hpp) with C++23, GLM and the renderer's vertex type. The CPU path uses SIMD on x64 and Wasm with a scalar fallback. It needs no device, editor, importer or Node installation. Enable `ENGINE_BUILD_ASSETS` too for the [scene adapter](import.hpp). Both targets are optional.
+
+## Try a moving mesh
+
+In a developer shell from the directory containing `engine`, use a C++23 compiler, Ninja, CMake and Node 24. This fixture uses built-in Node modules.
+
+```sh
+node engine/animation/ribbon.mjs out/ribbon.rig
+cmake -S engine -B out/pose -G Ninja -DENGINE_BUILD_ANIMATION=ON -DENGINE_BUILD_ASSETS=ON -DBUILD_TESTING=ON
+cmake --build out/pose
+ctest --test-dir out/pose -R "engine-(animation|rig)" --output-on-failure
+```
+
+The [ribbon](ribbon.mjs) is a double-sided green strip at Z = 0.30. Look down −Z. At time zero it spans X = ±0.27 and Y = ±0.65. At one second the top edge has moved 0.84 to the right and a morph has raised it 0.12. The middle and bottom rows stay still. It returns to rest at two seconds. CMake also generates this fixture for tests and the independent sample. Depend on `engine-animation-pack` and read its `PACK_PATH` property for the generated path. Keep fixtures and build tools out of release content.
+
+## Use it in another application
+
+```cmake
+set(ENGINE_BUILD_ANIMATION ON)
+set(ENGINE_BUILD_ASSETS ON)
+add_subdirectory(engine)
+target_link_libraries(my_player PRIVATE engine::animation)
+```
+
+```cpp
+#include <engine/animation/import.hpp>
+#include <stdexcept>
+
+void sampleRibbon(const std::filesystem::path& path) {
+    namespace anim = engine::animation;
+    engine::render::Scene scene;
+    auto ribbon = anim::appendActor(scene, path);
+    anim::Player player;
+    if (!player.bind(ribbon.rig) || !player.play(ribbon.rig.clip("bend"), false))
+        throw std::runtime_error("Missing ribbon clip");
+
+    scene.updateWorld();
+    for (int tick = 0; tick <= 120; ++tick) {
+        if (!player.seek(tick / 60.0) || !ribbon.skin(scene, player))
+            throw std::runtime_error("Failed to publish pose");
+        // Prepare the renderer frame and upload changes here.
+    }
+}
+```
+
+- Load static geometry first. Append as many actors as needed before constructing a renderer or retaining scene storage. A failed parse throws `std::runtime_error` and leaves the scene contents intact. Browser hosts mount the same bytes in the Wasm filesystem before loading.
+- `Actor` owns the immutable rest rig and indices into the scene. The scene may move before renderer creation. Use the original scene or a copy with identical topology and ranges. Each appended rig has an independent root, materials, texture records and vertex slice. Set the root's `scene.nodes[actor.node].local` transform to place the actor and call `scene.updateWorld()` after transform changes.
+- `bind` validates the rig and allocates per-instance working buffers. Keep the rig alive at a stable address while bound. Finish growing actor vectors before binding or use stable storage. Rebind after replacing a rig. Separate players can share immutable rig data. Publish each to distinct vertex storage. Serialize changes to one scene.
+- `actor.skin(scene, player)` writes only that actor's vertices, updates all its draw bounds from the current pose and increments `scene.deform.revision`. Keep animated draws and vertices in the contiguous tail beginning at `firstDraw` and `firstVertex`. Upload after all actors have been sampled and before rendering. Devices track uploaded revisions independently. Refresh acceleration structures after deformation when ray tracing. Avoid publishing unchanged poses.
+- Default skinning retains vertex colour. Only opt into `actor.skin(scene, player, true)` with a matching motion shader. Vertex `COLOR.xyz` then holds the previous local position and `COLOR.w` holds the numeric RGB8 integer `r | (g << 8) | (b << 16)`. Original vertex alpha is unavailable. Use the previous rendered pose as input. On a seek or camera cut publish the new pose twice to seed zero local motion and reset the host's temporal history.
+
+## Control playback
+
+| Operation | Contract |
+| --- | --- |
+| `play(id, loop, fadeSeconds)` | Starts at zero. The outgoing clip advances during a smoothstep crossfade. Interrupting a fade captures the visible blend. Use `rig.clip(name)` or `rig.bone(name)` for a first match. A miss returns −1. |
+| `advance(dt)` and `seek(seconds)` | Supply finite nonnegative seconds. Advance from a host-owned clock. Seek discards fades. One-shots hold the final pose and report `finished()`. Loops wrap at the exact end. Pausing means skipping the update. |
+| `layer(id, seconds, weight, additive, rootBone, loop)` | Apply only keyed channels after sampling. Use a subtree root to mask bones or −1 for the whole skeleton. Keyed morphs still apply. Additive layers apply local differences from rest. Earlier layers feed later ones. Layers and manual adjustments expire on the next sample. |
+| `rotate`, `aim` and `reach` | Apply a local quaternion, limit a forward axis swing in radians or solve a two-link chain with an explicit pole. Supply targets and poles in actor space. Unreachable goals clamp without stretching. For exact two-link contact, use rigid links with uniform scale and check the resulting end position. |
+| `morph(name, value, weight)` and `retimeMorph(name, seconds)` | Drive all matching shapes or resample matching curves of the current clip, preserving independent weights across mesh instances. Blend weights are in [0,1]. |
+| `sampleCues` | Host-owned ordered markers fire in `(from,to]` on an unwrapped timeline. Use a negative initial time to include a cue at zero. Pass loop duration zero for one-shots. Names are borrowed views. Requests above 4,096 hits fail. |
+
+For a code-authored rig construct parent-first bones, bindings, rest vertices and corresponding normalized influences. Add optional sparse morphs and clips. [The arm test](tests.cpp) demonstrates construction, interpolation, layering, IK, mirrored scales, motion, cues and failure handling. Call `rig.validate(error)` for diagnostics. Check all boolean results. Do not render a failed sample.
+
+`locals()`, `joints()` and `weights()` expose views of the current pose. `player.skin(output)` takes exactly one distinct output vertex per rest vertex. `minimum()` and `maximum()` refer to the last successful skin. For a custom GPU path, `player.writePalette(matrices)` takes one `glm::mat4` per **binding**, in binding order. Each matrix is the actor-space joint transform multiplied by its inverse bind. Apply morphs before skinning. The host owns palette upload, shaders, bounds and GPU synchronization on that path.
+
+## Compile glTF
+
+Install the [offline compiler dependencies](../assets/README.md#compile-a-static-gltf-scene) where Node can resolve them from `engine`. Use the same Node command on Windows and for browser assets.
+
+```sh
+node engine/animation/compile.mjs models/arm.glb out/arm.rig
+```
+
+For KTX2 append a trusted Basis transcoder directory as the third argument. The compiler atomically replaces the output on success. A conversion failure leaves the prior file in place. Rebuild from source to revert an edit. Add `-DENGINE_TEST_GLTF=ON` to the CMake invocation to generate a [GLB with joints and a cubic morph](gltf-tests.mjs) and run it through the same [reader checks](import-tests.cpp) as the procedural ribbon.
+
+- Use the default glTF 2.0 scene or the first available scene. Keep mesh instances and joint ancestors in that tree. Use unique names for addressed bones and clips. Bake constraints and shear into local translation, quaternion rotation and scale. The host owns world placement, root motion policy, semantic joint aliases and event mappings.
+- Export triangles with positions and authored normals. Include UV0 for mapped surfaces. The compiler decodes Meshopt, dequantizes attributes and generates missing UV tangents using MikkTSpace. Supply paired `JOINTS_0` and `WEIGHTS_0` and optionally set 1. Up to eight nonzero influences are sorted and normalized. Each skin has independent inverse binds. Unskinned attachments receive one rigid binding.
+- Export shape labels in `extras.targetNames`. Sparse position, normal and tangent deltas apply in bind space. Bake TRS and weight tracks with increasing times in seconds and STEP, LINEAR or CUBICSPLINE interpolation. Rotation keys use XYZW order. Linear rotation uses spherical interpolation. Cubic tangents are derivatives per second.
+- Use PNG or KTX2 maps with baked UV0 transforms. Supply base colour, tangent normal and packed metallic-roughness textures. Pack optional occlusion in the red channel of the same data map. Bake emission to a constant factor. The compiler retains alpha mode, cutoff, sidedness and the PBR factors. Bake other effects before export.
+- `compileRig(pathOrGlbBytes, output, options)` in [gltf.mjs](gltf.mjs) accepts a path or binary GLB. Optional `preserveMaterial(name, material)` and synchronous `encodeImage(entry)` hooks let hosts choose compression. `encodeImage` returns a glTF image. Set `texturePrefix` for a host namespace.
+- Pass a [material collector](../materials/README.md) to `compileRig` to export a matching sidecar. The optional `describeMaterial(source, record, textures)` callback receives a glTF material, its pack record and one shared descriptor array. `textures[i].getName()` gives the exact output name, including any prefix. Use unique names for material and map records.
+- [writeRig](pack.mjs) is the low-level procedural writer.
+
+## Binary contract
+
+The default little-endian prefix starts with `SKIN0001` and counts for bones, bindings, vertices, morphs and clips. Each scalar is 32 bits. Names are length-prefixed UTF-8 bytes. Records are contiguous and unpadded.
+
+1. Bones store name, signed parent index (−1 for roots), translation, XYZW rotation and scale.
+2. Bindings store a bone index and a column-major inverse bind matrix. Each vertex then has eight binding indices followed by eight weights.
+3. Morphs store name, rest weight, delta count and sparse entries of vertex index plus float3 position, normal and tangent deltas.
+4. Clips store name, duration and track count. Tracks store channel, target, interpolation and key count, followed by scalar times and float4 samples. Channels 0–3 select translation, rotation, scale and weight. Interpolation 0–2 selects step, linear and cubic. Cubic samples store incoming derivative, value and outgoing derivative per key. A weight uses X and addresses a morph.
+5. The ordinary [scene pack](../assets/README.md) follows with signature `SCENE001`, a single identity root and the same vertex count. Hosts can supply their own eight-byte `signature` and `meshSignature` to the writer and [ReadOptions](import.hpp). Keep signatures in sync and version any incompatible layout change.
+
+The reader limits a pack to 16,384 nodes, 65,536 bindings, 2,000,000 vertices, 8,192 morphs, 8,000,000 sparse deltas, 4,096 clips, 250,000 tracks and 8,000,000 stored samples. Budget for rest and deformed vertices, pose buffers, textures and upload bandwidth separately.

@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.28)
+project(RaySynapse LANGUAGES CXX)
+if(PROJECT_IS_TOP_LEVEL)
+    include(CTest)
+endif()
+add_subdirectory(engine)

@@ -1,0 +1,713 @@
+#include "../transport.hpp"
+#include "../../materials/environment.hpp"
+#include "../../render/atmosphere.hpp"
+#include <cstring>
+#include "bend.hpp"
+#include "pipeline.hpp"
+#include "rays.hpp"
+#include "slot.hpp"
+#include <bit>
+#include <cstdio>
+#include <optional>
+#ifdef ENGINE_STUDIO_BENCHMARK
+#include <algorithm>
+#endif
+
+namespace engine::gpu {
+namespace d3d12 {
+namespace {
+constexpr auto READ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+constexpr auto DRAWING = D3D12_RESOURCE_STATE_RENDER_TARGET;
+constexpr auto PRESENTING = D3D12_RESOURCE_STATE_PRESENT;
+enum Root : UINT {
+    FRAME,
+    DRAW,
+    INSTANCES,
+    MATERIAL,
+    SUN,
+    HIERARCHY,
+    VERTICES,
+    INDICES,
+    OFFSETS,
+    MAPS,
+    LOCALS,
+    ATLAS,
+    PAGE_TABLE,
+    DEPTH_PAGES,
+    ATMOSPHERE
+};
+enum Target : UINT { NORMALS, FLUX, HDR, MOTION, HISTORY0, HISTORY1, COUNT };
+constexpr UINT POST_INPUTS = COUNT;
+constexpr UINT RESERVED = POST_INPUTS + 6;
+
+#ifdef ENGINE_STUDIO_BENCHMARK
+// One query set per command slot. Slot::begin waits on the previous use before
+// recording again, even if the host skipped reading one or more warmup frames.
+struct StudioTimestamps {
+    enum Stamp : UINT { FRAME_START, LIGHT_START, SCENE_START, RESOLVE_START, FRAME_END, STAMP_COUNT };
+    using Ticks = std::array<UINT64, STAMP_COUNT>;
+    ComPtr<ID3D12QueryHeap> queries;
+    Resource readback;
+
+    void create(Context& context) {
+        const D3D12_QUERY_HEAP_DESC desc{D3D12_QUERY_HEAP_TYPE_TIMESTAMP, STAMP_COUNT, 0};
+        check(context.gpu->CreateQueryHeap(&desc, IID_PPV_ARGS(&queries)), "Create studio timestamps");
+        readback = context.buffer(sizeof(Ticks), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_HEAP_TYPE_READBACK,
+                                  L"Studio timestamp readback");
+    }
+
+    void mark(List& list, Stamp stamp) const {
+        if (!queries)
+            return;
+        list.EndQuery(queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, stamp);
+        if (stamp == FRAME_END)
+            list.ResolveQueryData(queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0, STAMP_COUNT, readback.Get(),
+                                  0);
+    }
+
+    BenchmarkSample read(Context& context, UINT64 serial) const {
+        if (!queries || !serial)
+            throw std::logic_error("Enable benchmarking and render a frame before reading timestamps");
+        context.wait(serial);
+        context.diagnostics();
+        Ticks ticks{};
+        const Mapping mapped(*readback.Get(), {0, sizeof(ticks)});
+        std::memcpy(ticks.data(), mapped.data(), sizeof(ticks));
+        if (!context.frequency || !std::ranges::is_sorted(ticks) || ticks.front() == ticks.back())
+            throw std::runtime_error("Invalid studio graphics queue timestamps");
+        const auto ms = [&](Stamp from, Stamp to) {
+            return static_cast<double>(ticks[to] - ticks[from]) * 1000.0 /
+                   static_cast<double>(context.frequency);
+        };
+        return {.lightMs = ms(LIGHT_START, SCENE_START),
+                .sceneMs = ms(SCENE_START, RESOLVE_START),
+                .resolveMs = ms(RESOLVE_START, FRAME_END),
+                .gpuMs = ms(FRAME_START, FRAME_END),
+                .videoBytes = context.allocated()};
+    }
+};
+#endif
+
+ComPtr<ID3D12RootSignature> transportSignature(ID3D12Device& gpu, bool physical, bool pages, bool sky) {
+    const D3D12_DESCRIPTOR_RANGE material{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 1, 0, 0};
+    const D3D12_DESCRIPTOR_RANGE fields{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 4, 0, 0};
+    const D3D12_DESCRIPTOR_RANGE maps{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, UINT_MAX, 10, 0, 0};
+    D3D12_ROOT_PARAMETER draw{};
+    draw.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+    draw.Constants = {1, 0, 1};
+    const auto srv = [](UINT binding) { return descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, binding); };
+    const D3D12_DESCRIPTOR_RANGE atlas{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 1, 1, 0};
+    auto locals = srv(0);
+    locals.Descriptor.RegisterSpace = 1;
+    auto pageTable = srv(2);
+    pageTable.Descriptor.RegisterSpace = 1;
+    const D3D12_DESCRIPTOR_RANGE pageAtlas{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 3, 1, 0};
+    const D3D12_DESCRIPTOR_RANGE air{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 4, 1, 0};
+    const std::array params{descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 0),
+                            draw,
+                            srv(0),
+                            table(material),
+                            table(fields),
+                            srv(6),
+                            srv(7),
+                            srv(8),
+                            srv(9),
+                            table(maps),
+                            locals,
+                            table(atlas),
+                            pageTable,
+                            table(pageAtlas),
+                            table(air)};
+    auto compare =
+        sampler(1, D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT, D3D12_TEXTURE_ADDRESS_MODE_CLAMP);
+    compare.ComparisonFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
+    const std::array samplers{
+        sampler(0, physical ? D3D12_FILTER_ANISOTROPIC : D3D12_FILTER_MIN_MAG_MIP_LINEAR,
+                D3D12_TEXTURE_ADDRESS_MODE_WRAP),
+        compare, sampler(2, D3D12_FILTER_MIN_MAG_MIP_POINT, D3D12_TEXTURE_ADDRESS_MODE_CLAMP)};
+    const size_t count = sky ? params.size() : size_t(pages ? ATMOSPHERE : physical ? PAGE_TABLE : LOCALS);
+    return signature(gpu, std::span(params).first(count), std::span(samplers).first(pages ? 3 : 1));
+}
+
+struct TransportStates {
+    using Sides = std::array<Pipeline, 2>;
+    ComPtr<ID3D12RootSignature> mesh, screen;
+    Sides light, opaque, blended, caster;
+    std::optional<Sides> masked, integrated;
+    Pipeline resolve;
+    void create(Context& ctx, const std::filesystem::path& dir, bool trace, const Quality& quality) {
+        const bool physical = quality.photometric, pages = quality.shadowPages != 0,
+                   sky = quality.atmosphere != nullptr;
+        const UINT samples = quality.sceneSamples;
+        mesh = transportSignature(*ctx.gpu.Get(), physical, pages, sky);
+        const auto pixel = [&](std::string name) {
+            return dir / ((sky ? "atmosphere-" : physical ? "physical-" : "") + name + "-ps.dxil");
+        };
+        const std::string scene = trace   ? "ray"
+                                  : pages ? detail::pageProgram(quality.directionalRefinement)
+                                          : "scene";
+        const auto vertex = quality.differentialMotion      ? "physical-motion-scene-vs.dxil"
+                            : quality.directionalRefinement ? "pages-scene-vs.dxil"
+                            : physical                      ? "physical-scene-vs.dxil"
+                                                            : "scene-vs.dxil";
+        const Shader vs(dir / vertex), ps(pixel(quality.differentialMotion ? "motion-" + scene : scene));
+        std::optional<Shader> coverage, filter;
+        if (quality.jointFiltering) {
+            filter.emplace(pixel("joint"));
+            integrated.emplace();
+        }
+        if (quality.sampleCutouts) {
+            coverage.emplace(pixel("coverage-" + scene));
+            masked.emplace();
+        }
+        for (size_t side = 0; side < 2; ++side) {
+            auto desc = graphics(mesh.Get(), vs, ps.code(), side != 0);
+            desc.NumRenderTargets = 2;
+            desc.RTVFormats[0] = desc.RTVFormats[1] = HDR_FORMAT;
+            desc.SampleDesc.Count = samples;
+            if (quality.reversedDepth)
+                desc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
+            desc.RasterizerState.MultisampleEnable = samples > 1;
+            opaque[side] = build(ctx, desc);
+            if (filter) {
+                desc.PS = filter->code();
+                (*integrated)[side] = build(ctx, desc);
+                desc.PS = ps.code();
+            }
+            if (coverage) {
+                desc.PS = coverage->code();
+                (*masked)[side] = build(ctx, desc);
+                desc.PS = ps.code(); // Blends retain their continuous material alpha.
+            }
+            desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+            desc.BlendState.IndependentBlendEnable = TRUE;
+            auto& target = desc.BlendState.RenderTarget[0];
+            target.BlendEnable = TRUE;
+            target.SrcBlend = D3D12_BLEND_SRC_ALPHA;
+            target.DestBlend = target.DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
+            // Invalidate motion on transparent pixels. Retain the underlying depth for clear composition.
+            auto& motion = desc.BlendState.RenderTarget[1];
+            motion.BlendEnable = TRUE;
+            motion.SrcBlend = motion.DestBlend = motion.SrcBlendAlpha = D3D12_BLEND_ZERO;
+            motion.DestBlendAlpha = D3D12_BLEND_ONE;
+            blended[side] = build(ctx, desc);
+        }
+        if (pages) {
+            const Shader pageVs(dir / "page-vs.dxil"), pagePs(dir / "page-ps.dxil");
+            for (size_t side = 0; side < 2; ++side) {
+                auto depth = graphics(mesh.Get(), pageVs, pagePs.code(), side != 0);
+                depth.NumRenderTargets = 0;
+                depth.RTVFormats[0] = DXGI_FORMAT_UNKNOWN;
+                depth.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
+                caster[side] = build(ctx, depth);
+            }
+        }
+        if (!trace) {
+            const Shader lightVs(dir / "light-vs.dxil"), lightPs(pixel("light"));
+            for (size_t side = 0; side < 2; ++side) {
+                auto desc = graphics(mesh.Get(), lightVs, lightPs.code(), side != 0);
+                desc.NumRenderTargets = 2;
+                desc.RTVFormats[0] = desc.RTVFormats[1] = HDR_FORMAT;
+                light[side] = build(ctx, desc);
+            }
+        }
+        const D3D12_DESCRIPTOR_RANGE inputs{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 0, 0, 0};
+        const D3D12_DESCRIPTOR_RANGE air{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 3, 0, 0};
+        const std::array params{descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 0), table(inputs), table(air)};
+        const std::array samplers{
+            sampler(0, D3D12_FILTER_MIN_MAG_MIP_LINEAR, D3D12_TEXTURE_ADDRESS_MODE_CLAMP)};
+        screen = signature(*ctx.gpu.Get(), std::span(params).first(sky ? 3 : 2), samplers);
+        const Shader screenVs(dir / "resolve-vs.dxil"),
+            screenPs(pixel(samples == 4 ? "resolve4" : "resolve"));
+        auto desc = graphics(screen.Get(), screenVs, screenPs.code(), true, true);
+        desc.NumRenderTargets = 2;
+        desc.RTVFormats[0] = OUTPUT_FORMAT;
+        desc.RTVFormats[1] = HDR_FORMAT;
+        resolve = build(ctx, desc);
+    }
+};
+} // namespace
+} // namespace d3d12
+
+struct Pipeline::Impl {
+    d3d12::Context context;
+    d3d12::Display display;
+    d3d12::Descriptors rtvs, dsv, heap;
+    d3d12::Geometry geometry;
+    struct MapSets {
+        std::vector<render::MaterialMaps> originals;
+        bool hidden = false;
+        detail::MapBudget<d3d12::Bindings, d3d12::FRAME_COUNT> budget;
+    };
+    std::unique_ptr<MapSets> sets;
+    d3d12::TransportStates states;
+    std::array<d3d12::Slot, d3d12::FRAME_COUNT> slots;
+#ifdef ENGINE_STUDIO_BENCHMARK
+    std::array<d3d12::StudioTimestamps, d3d12::FRAME_COUNT> timestamps;
+#endif
+    std::array<d3d12::Resource, d3d12::COUNT> images;
+    d3d12::Resource depth, lightDepth, environment, localData, atmosphere;
+    std::array<d3d12::Resource, d3d12::FRAME_COUNT> localUpload;
+    d3d12::Resource shadowDepth;
+    std::array<d3d12::Resource, d3d12::FRAME_COUNT> shadowUpload;
+    UINT shadowSize = 0;
+    bool reverse = false;
+    bool hasEnvironment = false;
+    UINT samples = 1;
+    UINT firstMaterial = d3d12::RESERVED;
+    detail::SkinUpload skin;
+    d3d12::BendPass bends;
+    std::unique_ptr<d3d12::Rays> rays;
+    unsigned width = 0, height = 0, write = 0, resolution;
+    size_t cursor = 0;
+    bool rendered = false;
+
+#ifdef ENGINE_STUDIO_BENCHMARK
+    [[nodiscard]] size_t latestSlot() const {
+        if (!rendered)
+            throw std::logic_error("Render a frame before waiting for a benchmark result");
+        return (cursor + slots.size() - 1) % slots.size();
+    }
+#endif
+
+    Impl(render::Scene& scene, const Config& config, Quality quality)
+        : context(config.debug), skin(scene), resolution(quality.shadowResolution) {
+        using namespace d3d12;
+        detail::validateQuality(quality);
+        checkExtent(config.width, config.height);
+        const bool trace = quality.tracing != Tracing::raster && context.raytracing;
+        if (!trace && quality.tracing == Tracing::required)
+            throw std::runtime_error("Required DXR 1.1 unavailable");
+#ifdef ENGINE_STUDIO_BENCHMARK
+        if (quality.benchmark)
+            for (auto& timer : timestamps)
+                timer.create(context);
+#endif
+        samples = quality.sceneSamples;
+        reverse = quality.reversedDepth;
+        states.create(context, config.shaderDirectory, trace, quality);
+        if (quality.photometric)
+            ++firstMaterial;
+        if (quality.shadowPages)
+            ++firstMaterial;
+        if (quality.atmosphere)
+            ++firstMaterial;
+        auto bindings = render::bindMaterials(scene);
+        geometry.upload(context, heap, scene, bindings, {.reserved = firstMaterial, .hitRecords = trace});
+        if (quality.materialMaps) {
+            sets = std::make_unique<MapSets>();
+            sets->originals = std::move(bindings);
+        }
+        if (const auto* sky = quality.atmosphere) {
+            atmosphere = uploadAtlas(context, sky->width, sky->height, sky->rgba16f);
+            context.gpu->CreateShaderResourceView(atmosphere.Get(), nullptr, heap.cpu(firstMaterial - 1));
+        }
+        if (quality.photometric) {
+            hasEnvironment = quality.environment != nullptr;
+            const auto* env = quality.environment;
+            const std::array<uint16_t, 4> black{};
+            environment = env ? uploadAtlas(context, env->width, env->height, env->rgba16f)
+                              : uploadAtlas(context, 1, 1, black);
+            context.gpu->CreateShaderResourceView(environment.Get(), nullptr, heap.cpu(RESERVED));
+            localData = context.buffer(render::lights::MAX_BYTES +
+                                           (quality.shadowPages ? render::shadows::MAX_BYTES : 0),
+                                       D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, L"Local lights");
+        }
+        if (quality.computeBend) {
+            const auto pose = skin.bindPose();
+            bends.create(context, config.shaderDirectory, pose, pose.size());
+        }
+        rtvs.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, FRAME_COUNT + COUNT);
+        dsv.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 2 + quality.shadowPages);
+        if (quality.shadowPages)
+            allocatePages(quality.shadowPages, quality.pageSize);
+        if (trace) {
+            rays = std::make_unique<Rays>();
+            std::vector<RayPolicy> rules;
+            // A live policy can turn any slot into a cutout. Keep candidate tests available.
+            for (size_t i = 0; i < scene.draws.size(); ++i)
+                rules.push_back({.mask = 3, .opaque = false, .refittable = i >= scene.deform.firstDraw});
+            rays->create(context, geometry, rules);
+            for (auto& slot : slots)
+                slot.acceleration = context.buffer(rays->stagingBytes(), D3D12_RESOURCE_STATE_GENERIC_READ,
+                                                   D3D12_HEAP_TYPE_UPLOAD, L"TLAS updates");
+        } else {
+            lightDepth = makeDepth(resolution, resolution, 1);
+            color(NORMALS, resolution, resolution);
+            color(FLUX, resolution, resolution);
+        }
+        display.create(context, static_cast<HWND>(config.window), config.width, config.height);
+        resize(config.width, config.height);
+    }
+    void pageView(const d3d12::Descriptors& table, UINT layers) {
+        using namespace d3d12;
+        D3D12_SHADER_RESOURCE_VIEW_DESC view{};
+        view.Format = DXGI_FORMAT_R32_FLOAT;
+        view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
+        view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        view.Texture2DArray.MipLevels = 1;
+        view.Texture2DArray.ArraySize = layers;
+        context.gpu->CreateShaderResourceView(shadowDepth.Get(), &view, table.cpu(RESERVED + 1));
+    }
+    void allocatePages(UINT layers, UINT size) {
+        using namespace d3d12;
+        shadowSize = size;
+        auto desc = imageDesc(size, size, DXGI_FORMAT_R32_TYPELESS, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
+        desc.DepthOrArraySize = static_cast<UINT16>(layers);
+        D3D12_CLEAR_VALUE clear{};
+        clear.Format = DEPTH_FORMAT;
+        shadowDepth = context.create(desc, READ, D3D12_HEAP_TYPE_DEFAULT, L"Shadow pages", &clear);
+        pageView(heap, layers);
+        D3D12_DEPTH_STENCIL_VIEW_DESC slice{};
+        slice.Format = DEPTH_FORMAT;
+        slice.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2DARRAY;
+        slice.Texture2DArray.ArraySize = 1;
+        for (UINT i = 0; i < layers; ++i) {
+            slice.Texture2DArray.FirstArraySlice = i;
+            context.gpu->CreateDepthStencilView(shadowDepth.Get(), &slice, dsv.cpu(i + 2));
+        }
+        for (auto& upload : shadowUpload)
+            upload =
+                context.buffer(render::shadows::MAX_BYTES + layers * sizeof(detail::PageFrame),
+                               D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD, L"Shadow updates");
+    }
+    ~Impl() {
+        try {
+            context.drain();
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "%s\n", e.what());
+        }
+    }
+    d3d12::Resource makeDepth(unsigned w, unsigned h, UINT slot) {
+        using namespace d3d12;
+        D3D12_CLEAR_VALUE clear{};
+        clear.Format = DEPTH_FORMAT;
+        clear.DepthStencil = {slot == 0 && reverse ? 0.f : 1.f, 0};
+        auto desc = imageDesc(w, h, DEPTH_FORMAT, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
+        if (slot == 0)
+            desc.SampleDesc.Count = samples;
+        auto image =
+            context.create(desc, D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_HEAP_TYPE_DEFAULT, L"Depth", &clear);
+        context.gpu->CreateDepthStencilView(image.Get(), nullptr, dsv.cpu(slot));
+        return image;
+    }
+    void color(UINT index, unsigned w, unsigned h) {
+        using namespace d3d12;
+        D3D12_CLEAR_VALUE clear{};
+        clear.Format = HDR_FORMAT;
+        auto desc = imageDesc(w, h, HDR_FORMAT, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
+        if (index == HDR || index == MOTION)
+            desc.SampleDesc.Count = samples;
+        images[index] = context.create(desc, READ, D3D12_HEAP_TYPE_DEFAULT, L"Lighting and history", &clear);
+        context.gpu->CreateRenderTargetView(images[index].Get(), nullptr, rtvs.cpu(FRAME_COUNT + index));
+        context.gpu->CreateShaderResourceView(images[index].Get(), nullptr, heap.cpu(index));
+    }
+    void postViews(const d3d12::Descriptors& table) {
+        using namespace d3d12;
+        for (UINT i = 0; i < 2; ++i) {
+            const UINT fields[] = {HDR, MOTION, HISTORY0 + 1 - i};
+            for (UINT slot = 0; slot < 3; ++slot)
+                context.gpu->CreateShaderResourceView(images[fields[slot]].Get(), nullptr,
+                                                      table.cpu(POST_INPUTS + 3 * i + slot));
+        }
+    }
+    // Recreate SRVs from resources. Shader-visible heaps cannot be copy sources.
+    void reservedViews(const d3d12::Descriptors& table) {
+        using namespace d3d12;
+        for (UINT i = 0; i < COUNT; ++i)
+            if (images[i])
+                context.gpu->CreateShaderResourceView(images[i].Get(), nullptr, table.cpu(i));
+        postViews(table);
+        if (environment)
+            context.gpu->CreateShaderResourceView(environment.Get(), nullptr, table.cpu(RESERVED));
+        if (shadowDepth)
+            pageView(table, shadowDepth->GetDesc().DepthOrArraySize);
+        if (atmosphere)
+            context.gpu->CreateShaderResourceView(atmosphere.Get(), nullptr, table.cpu(firstMaterial - 1));
+    }
+    void replaceMaps(std::span<const MaterialMap> maps) {
+        if (!sets || sets->budget.failed())
+            throw std::logic_error("Material map edits unavailable");
+        if (maps.empty()) {
+            sets->budget.reset();
+            return;
+        }
+        const detail::MapSet plan(sets->originals.size(), maps);
+        ID3D12QueryHeap* start = nullptr;
+#ifdef ENGINE_STUDIO_BENCHMARK
+        static_assert(d3d12::StudioTimestamps::FRAME_START == 0);
+        start = timestamps[cursor].queries.Get();
+#endif
+        const auto charge = d3d12::measureMaps(*context.gpu.Get(), plan, firstMaterial);
+        sets->budget.replace(charge, [&](auto spare) {
+            auto next = geometry.replacePlanned(context, sets->originals, plan, firstMaterial,
+                                                std::move(spare), start);
+            reservedViews(next->heap);
+            context.diagnostics();
+            return next;
+        });
+    }
+    void resize(unsigned w, unsigned h) {
+        using namespace d3d12;
+        if (w == width && h == height)
+            return;
+        display.resize(context, rtvs, w, h);
+        rendered = false;
+        depth = makeDepth(w, h, 0);
+        for (UINT index = HDR; index < COUNT; ++index)
+            color(index, w, h);
+        postViews(heap);
+        // Display::resize drained the queue before releasing the old targets.
+        // Spare tables get a fresh prefix on the next edit.
+        if (sets && sets->budget.active())
+            reservedViews(sets->budget.active()->heap);
+        width = w;
+        height = h;
+        write = 0;
+        context.diagnostics();
+    }
+
+    bool record(const Packet& packet, const Lighting& lights, const Effects& effects) {
+        using namespace d3d12;
+        if (sets && sets->budget.failed())
+            throw std::logic_error("Recreate the pipeline after a failed submission");
+        auto& slot = slots[cursor];
+        auto frame = detail::constants(packet, lights, effects, resolution, skin.firstDraw());
+        if (localData)
+            detail::configurePhotometry(frame, effects, hasEnvironment, packet.lightWords.size() > 4);
+        if (atmosphere)
+            detail::configureAtmosphere(frame, effects);
+        if (reverse)
+            detail::reverseDepth(frame, packet.clipPlanes);
+        if (shadowDepth)
+            frame.reserved[2].x = 1;
+        auto& list = slot.begin(context, frame, packet.instances);
+        // Hidden bindings stay charged as live. Resize refreshes their descriptor
+        // prefix too. Only a submitted set can be hidden, so it has no transfer.
+        const auto* current = sets && !sets->hidden ? sets->budget.active() : nullptr;
+        const auto& active = current ? current->heap : heap;
+        auto* transfer = sets && sets->budget.pending() ? current->batch->list.Get() : nullptr;
+#ifdef ENGINE_STUDIO_BENCHMARK
+        const auto& timer = timestamps[cursor];
+        if (!transfer)
+            timer.mark(list, StudioTimestamps::FRAME_START);
+#endif
+        if (localData) {
+            auto& stage = localUpload[cursor];
+            const auto bytes = packet.lightWords.size_bytes();
+            if (!stage || stage->GetDesc().Width < bytes)
+                stage = context.buffer(std::bit_ceil(bytes), D3D12_RESOURCE_STATE_GENERIC_READ,
+                                       D3D12_HEAP_TYPE_UPLOAD, L"Light changes");
+            const Mapping mapped(*stage.Get());
+            std::memcpy(mapped.data(), packet.lightWords.data(), bytes);
+            // Each list has a separate ExecuteCommandLists. This buffer decays
+            // to COMMON between executions. The first copy promotes it to COPY_DEST.
+            list.CopyBufferRegion(localData.Get(), 0, stage.Get(), 0, bytes);
+            if (shadowDepth) {
+                auto& upload = *shadowUpload[cursor].Get();
+                const Mapping data(upload);
+                std::memcpy(data.data(), packet.shadowWords.data(), packet.shadowWords.size_bytes());
+                auto* transforms = static_cast<std::byte*>(data.data()) + render::shadows::MAX_BYTES;
+                for (const auto& change : packet.changes) {
+                    const detail::PageFrame constant{change.matrix, {frame.temporal.z, 0, 0, 0}};
+                    std::memcpy(transforms + change.slot * sizeof(constant), &constant, sizeof(constant));
+                }
+                list.CopyBufferRegion(localData.Get(), render::lights::MAX_BYTES, &upload, 0,
+                                      packet.shadowWords.size_bytes());
+            }
+            transition(list, *localData.Get(), D3D12_RESOURCE_STATE_COPY_DEST, READ);
+        }
+        bool deformed = packet.bend.count != 0;
+        if (deformed) {
+            (void)skin.bindPose();
+            bends.encode(list, *geometry.vertices.Get(), skin.offset(), packet.bend, false);
+            transition(list, *geometry.vertices.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+                       D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER |
+                           D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
+        } else {
+            deformed = slot.updateVertices(context, list, geometry, skin);
+        }
+#ifdef ENGINE_STUDIO_BENCHMARK
+        // The light phase builds the shadow map or updates the DXR hierarchy.
+        timer.mark(list, StudioTimestamps::LIGHT_START);
+#endif
+        if (rays) {
+            rays->setMasks(packet.masks);
+            rays->update(list, packet.instances, *slot.acceleration.Get(), deformed);
+        }
+        const auto base = slot.upload->GetGPUVirtualAddress();
+        ID3D12DescriptorHeap* heaps[] = {active.get()};
+        list.SetDescriptorHeaps(1, heaps);
+        list.SetGraphicsRootSignature(states.mesh.Get());
+        list.SetGraphicsRootConstantBufferView(FRAME, base);
+        list.SetGraphicsRootShaderResourceView(INSTANCES, base + sizeof(frame));
+        if (localData) {
+            list.SetGraphicsRootShaderResourceView(LOCALS, localData->GetGPUVirtualAddress());
+            list.SetGraphicsRootDescriptorTable(ATLAS, active.gpu(RESERVED));
+        }
+        if (atmosphere)
+            list.SetGraphicsRootDescriptorTable(ATMOSPHERE, active.gpu(firstMaterial - 1));
+        geometry.bind(list);
+        const auto draw = [&](const auto& ids, const auto& pipelines) {
+            geometry.draw(list, active, ids, DRAW, MATERIAL,
+                          [&](unsigned, unsigned, unsigned side) { return Binding{pipelines[side].Get()}; });
+        };
+        if (shadowDepth) {
+            if (!packet.changes.empty()) {
+                const auto matrices =
+                    shadowUpload[cursor]->GetGPUVirtualAddress() + render::shadows::MAX_BYTES;
+                viewport(list, shadowSize, shadowSize);
+                transition(list, *shadowDepth.Get(), READ, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+                for (const auto& update : packet.changes) {
+                    const auto layer = dsv.cpu(2 + update.slot);
+                    list.OMSetRenderTargets(0, nullptr, FALSE, &layer);
+                    list.ClearDepthStencilView(layer, D3D12_CLEAR_FLAG_DEPTH, 0, 0, 0, nullptr);
+                    list.SetGraphicsRootConstantBufferView(FRAME, matrices + update.slot *
+                                                                                 sizeof(detail::PageFrame));
+                    draw(update.draws, states.caster);
+                }
+                transition(list, *shadowDepth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, READ);
+                list.SetGraphicsRootConstantBufferView(FRAME, base);
+            }
+            list.SetGraphicsRootShaderResourceView(PAGE_TABLE, localData->GetGPUVirtualAddress() +
+                                                                   render::lights::MAX_BYTES);
+            list.SetGraphicsRootDescriptorTable(DEPTH_PAGES, active.gpu(RESERVED + 1));
+        }
+        const auto rtv = [&](UINT i) { return rtvs.cpu(FRAME_COUNT + i); };
+        const auto start = [&](UINT id, UINT zslot, const glm::vec4& clear) {
+            for (UINT i = id; i <= id + 1; ++i)
+                transition(list, *images[i].Get(), READ, DRAWING);
+            const auto first = rtv(id), z = dsv.cpu(zslot);
+            list.OMSetRenderTargets(2, &first, TRUE, &z);
+            constexpr float black[4]{};
+            list.ClearRenderTargetView(first, &clear.x, 0, nullptr);
+            list.ClearRenderTargetView(rtv(id + 1), black, 0, nullptr);
+            list.ClearDepthStencilView(z, D3D12_CLEAR_FLAG_DEPTH, zslot == 0 && reverse ? 0.f : 1.f, 0, 0,
+                                       nullptr);
+        };
+        const auto finish = [&](UINT id) {
+            for (UINT i = id; i <= id + 1; ++i)
+                transition(list, *images[i].Get(), DRAWING, READ);
+        };
+        if (rays) {
+            list.SetGraphicsRootShaderResourceView(HIERARCHY, rays->address());
+            list.SetGraphicsRootShaderResourceView(VERTICES, geometry.vertices->GetGPUVirtualAddress());
+            list.SetGraphicsRootShaderResourceView(INDICES, geometry.indices->GetGPUVirtualAddress());
+            list.SetGraphicsRootShaderResourceView(OFFSETS, geometry.hitDraws->GetGPUVirtualAddress());
+            list.SetGraphicsRootDescriptorTable(MAPS, active.gpu(firstMaterial));
+        } else {
+            viewport(list, resolution, resolution);
+            start(NORMALS, 1, glm::vec4(0));
+            draw(packet.shadows[0], states.light);
+            finish(NORMALS);
+            list.SetGraphicsRootDescriptorTable(SUN, active.gpu(NORMALS));
+        }
+#ifdef ENGINE_STUDIO_BENCHMARK
+        timer.mark(list, StudioTimestamps::SCENE_START);
+#endif
+        viewport(list, width, height);
+        start(HDR, 0, glm::vec4(0));
+        detail::drawOpaque(packet.opaque, packet.instances, states.opaque, states.masked, draw,
+                           effects.jointFiltering ? &states.integrated.value() : nullptr);
+        draw(packet.transparent, states.blended);
+        finish(HDR);
+#ifdef ENGINE_STUDIO_BENCHMARK
+        timer.mark(list, StudioTimestamps::RESOLVE_START);
+#endif
+        const auto index = display.acquire();
+        auto& target = display.surface(index);
+        auto& feedback = *images[HISTORY0 + write].Get();
+        transition(list, target, PRESENTING, DRAWING);
+        transition(list, feedback, READ, DRAWING);
+        const D3D12_CPU_DESCRIPTOR_HANDLE outputs[]{rtvs.cpu(index), rtv(HISTORY0 + write)};
+        list.OMSetRenderTargets(2, outputs, FALSE, nullptr);
+        list.SetGraphicsRootSignature(states.screen.Get());
+        list.SetPipelineState(states.resolve.Get());
+        list.SetGraphicsRootConstantBufferView(0, base);
+        list.SetGraphicsRootDescriptorTable(1, active.gpu(POST_INPUTS + 3 * write));
+        if (atmosphere)
+            list.SetGraphicsRootDescriptorTable(2, active.gpu(firstMaterial - 1));
+        list.DrawInstanced(3, 1, 0, 0);
+        transition(list, feedback, DRAWING, READ);
+        transition(list, target, DRAWING, PRESENTING);
+#ifdef ENGINE_STUDIO_BENCHMARK
+        timer.mark(list, StudioTimestamps::FRAME_END);
+#endif
+        try {
+            if (transfer) {
+                slot.serial = context.submit(*transfer);
+            }
+            slot.serial = context.submit(list);
+            if (sets)
+                sets->budget.submitted(cursor);
+        } catch (...) {
+            // A failed Signal may follow ExecuteCommandLists. Never recycle
+            // this generation through an older fence after that point.
+            if (sets)
+                sets->budget.fail();
+            throw;
+        }
+        skin.committed();
+        cursor = (cursor + 1) % slots.size();
+        write = 1 - write;
+        display.present(context, true);
+        context.diagnostics();
+        rendered = true;
+        return true;
+    }
+};
+
+Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
+    : impl_(std::make_unique<Impl>(scene, config, quality)), renderer(scene), width(config.width),
+      height(config.height), bendSize(quality.computeBend ? impl_->skin.bindPose().size() : 0),
+      photometric(quality.photometric), jointFiltering(quality.jointFiltering) {
+    initShadows(scene, quality);
+    if (tracing())
+        renderer.output().masks.resize(scene.draws.size());
+}
+Pipeline::~Pipeline() = default;
+std::string Pipeline::adapter() const {
+    return impl_->context.name;
+}
+bool Pipeline::tracing() const {
+    return bool(impl_->rays);
+}
+void Pipeline::setMaterialMaps(std::span<const MaterialMap> maps) {
+    prepareMaps(maps);
+    impl_->replaceMaps(maps);
+    impl_->sets->hidden = false;
+    commitMaps(maps);
+}
+bool Pipeline::selectResidentMaps(bool enabled) {
+    auto& sets = *impl_->sets;
+    if (sets.budget.failed())
+        throw std::logic_error("Recreate the pipeline after a failed submission");
+    if (sets.budget.pending())
+        return false;
+    sets.hidden = !enabled;
+    return true;
+}
+void Pipeline::resize(unsigned w, unsigned h) {
+    impl_->resize(w, h);
+    if (w != width || h != height)
+        reset();
+    width = w;
+    height = h;
+}
+bool Pipeline::submit(const Packet& packet, const Lighting& light, const Effects& effects) {
+    return impl_->record(packet, light, effects);
+}
+void Pipeline::capture(const std::filesystem::path& path) const {
+    d3d12::capture(impl_->context, impl_->display, impl_->rendered, path);
+}
+#ifdef ENGINE_STUDIO_BENCHMARK
+void Pipeline::benchmarkWait() const {
+    impl_->context.wait(impl_->slots[impl_->latestSlot()].serial);
+    impl_->context.diagnostics();
+}
+BenchmarkSample Pipeline::benchmarkSample() const {
+    const auto latest = impl_->latestSlot();
+    return impl_->timestamps[latest].read(impl_->context, impl_->slots[latest].serial);
+}
+#endif
+} // namespace engine::gpu
