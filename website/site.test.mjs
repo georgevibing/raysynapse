@@ -1,9 +1,9 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {existsSync, readFileSync, readdirSync, statSync} from "node:fs";
-import {worlds} from "./layout.mjs";
+import {site, worlds} from "./layout.mjs";
 
-const base = "https://example.test/project/";
+const base = site;
 const output = "out/site/";
 test("generated pages and headings work at a project subpath", () => {
   const links = [];
@@ -14,6 +14,7 @@ test("generated pages and headings work at a project subpath", () => {
   for (const file of pages) {
     const html = readFileSync(output+file,"utf8");
     assert.match(html,/<h1[ >]/,file);
+    assert.ok(html.includes(`content="${site}media/share.jpg"`),file);
     for (const [,url] of html.matchAll(/(?:href|src)="([^"]+)"/g)) links.push([file,url]);
   }
   for(const [,,url] of JSON.parse(readFileSync(output+"search.json","utf8"))) links.push(["index.html",url]);

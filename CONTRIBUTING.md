@@ -1,12 +1,12 @@
 # Contributing to RaySynapse
 
-You can help without a GPU. Try a [first build](docs/build.md#run-the-portable-no-gpu-check), fix a confusing step in a guide or narrow down a bug in the [issue tracker](https://github.com/georgevibing/raysynapse-renderer/issues). Please follow our [code of conduct](CODE_OF_CONDUCT.md).
+You can help without a GPU. Try a [first build](docs/build.md#run-the-portable-no-gpu-check), fix a confusing step in a guide or narrow down a bug in the [issue tracker](https://github.com/georgevibing/raysynapse/issues). Please follow our [code of conduct](CODE_OF_CONDUCT.md).
 
 ## Get help or share an idea
 
-- **Need help?** [Search the guides](https://georgevibing.github.io/raysynapse-renderer/docs/) or [ask a question](https://github.com/georgevibing/raysynapse-renderer/issues/new). Tell us what you tried and where you got stuck.
-- **Found a bug?** [Send a bug report](https://github.com/georgevibing/raysynapse-renderer/issues/new?template=bug.yml). For a rendering issue, the built-in [viewer model](examples/model-viewer/README.md) or a [flight](examples/worlds/README.md) with a timeline position makes a useful test case.
-- **Have a feature in mind?** [Describe your use case](https://github.com/georgevibing/raysynapse-renderer/issues/new?template=feature.yml) before starting a large change, especially one affecting public APIs, shader bindings or pack formats.
+- **Need help?** [Search the guides](https://georgevibing.github.io/raysynapse/docs/) or [ask a question](https://github.com/georgevibing/raysynapse/issues/new). Tell us what you tried and where you got stuck.
+- **Found a bug?** [Send a bug report](https://github.com/georgevibing/raysynapse/issues/new?template=bug.yml). For a rendering issue, the built-in [viewer model](examples/model-viewer/README.md) or a [flight](examples/worlds/README.md) with a timeline position makes a useful test case.
+- **Have a feature in mind?** [Describe your use case](https://github.com/georgevibing/raysynapse/issues/new?template=feature.yml) before starting a large change, especially one affecting public APIs, shader bindings or pack formats.
 - **Suspect a vulnerability?** [Report it privately](SECURITY.md). Keep sensitive details out of public issues and pull requests.
 
 ## Open a pull request
@@ -21,6 +21,8 @@ Fork the repository, create a branch from `main` and keep the change focused. A 
 ## Check your change
 
 Run commands from the repository root. See the [build guide](docs/build.md#run-the-portable-no-gpu-check) for prerequisites and commands without GNU Make.
+
+For a quick check with Node 24, run `pnpm lint` or `node tools/lint.mjs`. No package install is required. The command checks JavaScript syntax, local Markdown file links and release metadata, including the version on tag builds. It checks tracked files in a checkout and scans the sources directly in an extracted ZIP. Expect file and link counts followed by passing release tests. Fix any reported path or syntax error and rerun the command.
 
 | Change | What to check |
 | --- | --- |

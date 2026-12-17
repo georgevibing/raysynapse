@@ -1,8 +1,8 @@
-export const repo = 'https://github.com/georgevibing/raysynapse-renderer';
 import metadata from '../package.json' with {type: 'json'};
+export const repo = metadata.repository.replace(/^github:/, 'https://github.com/');
 export const version = metadata.version;
 export const release = repo + '/releases/tag/v' + version;
-export const site = 'https://georgevibing.github.io/raysynapse-renderer/';
+export const site = metadata.homepage;
 export const worlds = [
   ['heliopause', 'Heliopause', 'A solar gate rising from windblown dunes', 'Dunes, metal and dust'],
   ['choir', 'The Drowned Choir', 'A flooded cathedral lit by a rose window', 'Stone, water and light'],

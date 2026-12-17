@@ -82,8 +82,8 @@ jobs:
         with:
           node-version: '24'
 
-      - name: Verify release links, version and tag
-        run: node --test website/release.test.mjs
+      - name: Check JavaScript syntax, local links, release version and tag
+        run: node tools/lint.mjs
 
       - name: Run model viewer Node tests
         shell: bash

@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        [Check for similar ideas](https://github.com/georgevibing/raysynapse-renderer/issues?q=is%3Aissue+label%3Aenhancement) and add your use case if there's a match.
+        [Check for similar ideas](https://github.com/georgevibing/raysynapse/issues?q=is%3Aissue+label%3Aenhancement) and add your use case if there's a match.
         A small example is enough. You don't need an implementation plan.
   - type: textarea
     id: goal

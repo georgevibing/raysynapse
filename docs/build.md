@@ -1,12 +1,12 @@
 # Build and install
 
-[Open the hosted viewer](https://georgevibing.github.io/raysynapse-renderer/viewer/) for a quick look. Download the [release and checksums](https://github.com/georgevibing/raysynapse-renderer/releases/tag/v0.1.0-alpha.2) to work locally.
+[Open the hosted viewer](https://georgevibing.github.io/raysynapse/viewer/) for a quick look. Download the [release and checksums](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.2) to work locally.
 
 ## Try the viewer
 
 ![The WebGPU model viewer showing the procedural rangefinder camera, orbit controls and quality presets](rangefinder.png)
 
-Extract the [viewer ZIP](https://github.com/georgevibing/raysynapse-renderer/releases/download/v0.1.0-alpha.2/raysynapse-0.1.0-alpha.2-web.zip). In that folder, run this command with Node.js 24.
+Extract the [viewer ZIP](https://github.com/georgevibing/raysynapse/releases/download/v0.1.0-alpha.2/raysynapse-0.1.0-alpha.2-web.zip). In that folder, run this command with Node.js 24.
 
 ```sh
 node serve.mjs . 8080
@@ -16,7 +16,7 @@ Open [the viewer](http://127.0.0.1:8080/) in desktop Chromium with hardware WebG
 
 ## Build from source
 
-The [alpha source ZIP](https://github.com/georgevibing/raysynapse-renderer/releases/download/v0.1.0-alpha.2/raysynapse-0.1.0-alpha.2-source.zip) contains the tagged source and examples. Building the model viewer or running the portable CPU checks does not require `pnpm` (`pnpm install --frozen-lockfile` installs the tools for the offline glTF compiler and [documentation site](../website/README.md)).
+The [alpha source ZIP](https://github.com/georgevibing/raysynapse/releases/download/v0.1.0-alpha.2/raysynapse-0.1.0-alpha.2-source.zip) contains the tagged source and examples. Building the model viewer or running the portable CPU checks does not require `pnpm` (`pnpm install --frozen-lockfile` installs the tools for the offline glTF compiler and [documentation site](../website/README.md)).
 
 The standalone viewer renders a generated MIT scene (`example.pack`) with orbit, zoom, light rotation and `low`, `standard` and `high` profiles. The browser build also packs local self-contained `.glb` files up to 32 MiB on the client with no server upload. On Windows, native `--capture` also accepts `--benchmark` and `--no-shadows`. See [examples/model-viewer/README.md](../examples/model-viewer/README.md) for prerequisites, controls and full CLI details.
 
@@ -65,7 +65,7 @@ Expect `Opaque draws: 1` from `first-frame`. Run `make help` to list all targets
 Add `engine/` to your application and enable only the modules you need. CMake reuses an existing `glm::glm` target or fetches hash-pinned GLM `1.0.3`.
 
 ```cmake
-set(RAYSYNAPSE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../raysynapse-renderer" CACHE PATH "RaySynapse directory")
+set(RAYSYNAPSE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../raysynapse" CACHE PATH "RaySynapse directory")
 set(ENGINE_BUILD_DEVICE ON)
 set(ENGINE_BUILD_ASSETS ON)
 add_subdirectory("${RAYSYNAPSE_ROOT}/engine" renderer)

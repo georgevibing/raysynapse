@@ -1,6 +1,6 @@
 # World flights
 
-Open [Heliopause](https://georgevibing.github.io/raysynapse-renderer/?world=heliopause), [The Drowned Choir](https://georgevibing.github.io/raysynapse-renderer/?world=choir) or [Blue Meridian](https://georgevibing.github.io/raysynapse-renderer/?world=meridian) in a browser with WebGPU. The default route loops every 18 seconds. The reel works without WebGPU.
+Open [Heliopause](https://georgevibing.github.io/raysynapse/?world=heliopause), [The Drowned Choir](https://georgevibing.github.io/raysynapse/?world=choir) or [Blue Meridian](https://georgevibing.github.io/raysynapse/?world=meridian) in a browser with WebGPU. The default route loops every 18 seconds. The reel works without WebGPU.
 
 ## Take control
 

@@ -2,11 +2,24 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {existsSync, readFileSync} from "node:fs";
 import {resolve, dirname} from "node:path";
-import {version, release, site} from "./layout.mjs";
+import {repo, version, release, site} from "./layout.mjs";
+import metadata from "../package.json" with {type:"json"};
 import viewer from "./viewer.json" with {type:"json"};
 import {home} from "./home.mjs";
 
-const read = file => readFileSync(file, "utf8");
+const read = file => readFileSync(file, "utf8").replaceAll("\r\n","\n");
+test("package, clone instructions and hosted pages point to the public project", () => {
+  assert.equal(repo, "https://github.com/georgevibing/raysynapse");
+  assert.equal(site, "https://georgevibing.github.io/raysynapse/");
+  assert.equal(metadata.bugs, repo+"/issues");
+  assert.ok(home().includes(`content="${site}media/share.jpg"`));
+  for (const file of ["README.md","website/guides/start.md"]) {
+    assert.ok(read(file).includes(`git clone ${repo}.git\ncd ${metadata.name}\n`),file);
+  }
+  assert.ok(read("CONTRIBUTING.md").includes(site+"docs/"));
+  assert.ok(read("SECURITY.md").includes(repo+"/security/advisories/new"));
+});
+
 test("alpha versions, release badge, downloads and viewer agree", () => {
   assert.match(version, /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)-alpha\.[1-9]\d*$/);
   if (process.env.GITHUB_REF_TYPE === "tag") assert.equal(process.env.GITHUB_REF_NAME,"v"+version);
@@ -18,10 +31,10 @@ test("alpha versions, release badge, downloads and viewer agree", () => {
   }
   assert.ok(read("README.md").includes("v"+version.replaceAll("-","--")+"-preview-"));
   for (const platform of ["web","source"]) {
-    assert.ok(read("docs/build.md").includes(`/v${version}/raysynapse-${version}-${platform}.zip`));
+    assert.ok(read("docs/build.md").includes(`${repo}/releases/download/v${version}/raysynapse-${version}-${platform}.zip`));
   }
   assert.ok(read("CHANGELOG.md").includes(`## [${version}](${release})`));
-  assert.ok(read("CHANGELOG.md").includes(`/compare/v${version}...HEAD`));
+  assert.ok(read("CHANGELOG.md").includes(`${repo}/compare/v${version}...HEAD`));
   assert.ok(read("README.md").includes(site+"viewer/"));
 });
 

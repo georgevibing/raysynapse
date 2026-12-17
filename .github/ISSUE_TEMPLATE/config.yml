@@ -1,11 +1,11 @@
 blank_issues_enabled: true
 contact_links:
   - name: Get started or find a guide
-    url: https://georgevibing.github.io/raysynapse-renderer/docs/
+    url: https://georgevibing.github.io/raysynapse/docs/
     about: Search build instructions, viewer controls, flight guides and renderer APIs.
   - name: Contribute a change
-    url: https://georgevibing.github.io/raysynapse-renderer/docs/contributing/
+    url: https://georgevibing.github.io/raysynapse/docs/contributing/
     about: Find a first contribution and see which checks to run.
   - name: Report a vulnerability privately
-    url: https://github.com/georgevibing/raysynapse-renderer/security/advisories/new
+    url: https://github.com/georgevibing/raysynapse/security/advisories/new
     about: Share sensitive details with the maintainers through GitHub.

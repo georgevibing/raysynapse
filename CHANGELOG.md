@@ -2,9 +2,13 @@
 
 Notable changes to the RaySynapse developer preview are recorded here.
 
-## [Unreleased](https://github.com/georgevibing/raysynapse-renderer/compare/v0.1.0-alpha.2...HEAD)
+## [Unreleased](https://github.com/georgevibing/raysynapse/compare/v0.1.0-alpha.2...HEAD)
 
-## [0.1.0-alpha.2](https://github.com/georgevibing/raysynapse-renderer/releases/tag/v0.1.0-alpha.2) · 2026-12-17
+### Changed
+
+- The [repository](https://github.com/georgevibing/raysynapse) and [hosted demos and guides](https://georgevibing.github.io/raysynapse/) have new addresses. Existing alpha tags, downloads and checksums are unchanged. For an HTTPS checkout with the project as `origin`, run `git remote set-url origin https://github.com/georgevibing/raysynapse.git`.
+
+## [0.1.0-alpha.2](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.2) · 2026-12-17
 
 ### Added
 
@@ -19,9 +23,9 @@ Notable changes to the RaySynapse developer preview are recorded here.
 - Rebuild the C++ light producer, shaders and applications together. The packed light data changed. The new options default to off.
 - Full tiles check all sources in order. The 512-light fallback still exceeds 16.67 ms on both tested GPU paths. Very dim contributions can round to zero.
 
-[Compare with alpha 1](https://github.com/georgevibing/raysynapse-renderer/compare/v0.1.0-alpha.1...v0.1.0-alpha.2)
+[Compare with alpha 1](https://github.com/georgevibing/raysynapse/compare/v0.1.0-alpha.1...v0.1.0-alpha.2)
 
-## [0.1.0-alpha.1](https://github.com/georgevibing/raysynapse-renderer/releases/tag/v0.1.0-alpha.1) · 2026-12-17
+## [0.1.0-alpha.1](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.1) · 2026-12-17
 
 ### Added
 

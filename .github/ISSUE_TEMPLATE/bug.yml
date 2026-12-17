@@ -5,8 +5,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        [Search existing reports](https://github.com/georgevibing/raysynapse-renderer/issues?q=is%3Aissue) or start a new one below.
-        This issue is public. [Report suspected vulnerabilities privately](https://github.com/georgevibing/raysynapse-renderer/security/advisories/new).
+        [Search existing reports](https://github.com/georgevibing/raysynapse/issues?q=is%3Aissue) or start a new one below.
+        This issue is public. [Report suspected vulnerabilities privately](https://github.com/georgevibing/raysynapse/security/advisories/new).
   - type: textarea
     id: result
     attributes:
@@ -26,7 +26,7 @@ body:
     attributes:
       label: RaySynapse version or page
       description: A release tag, commit hash or link to the page you used is enough.
-      placeholder: https://georgevibing.github.io/raysynapse-renderer/?world=heliopause
+      placeholder: https://georgevibing.github.io/raysynapse/?world=heliopause
     validations:
       required: true
   - type: textarea

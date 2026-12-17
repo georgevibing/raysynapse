@@ -1,6 +1,6 @@
 # Security policy
 
-[Report a vulnerability privately through GitHub](https://github.com/georgevibing/raysynapse-renderer/security/advisories/new). Keep suspected vulnerabilities, proof-of-concept files and sensitive logs out of public issues, discussions and pull requests.
+[Report a vulnerability privately through GitHub](https://github.com/georgevibing/raysynapse/security/advisories/new). Keep suspected vulnerabilities, proof-of-concept files and sensitive logs out of public issues, discussions and pull requests.
 
 ## What to include
 
@@ -12,7 +12,7 @@ Remove credentials, personal information and proprietary assets. If the form is 
 
 ## Supported versions
 
-RaySynapse is in alpha. Reports about [published releases](https://github.com/georgevibing/raysynapse-renderer/releases) and `main` are welcome. Fixes are best effort, with no guaranteed response time or backports.
+RaySynapse is in alpha. Reports about [published releases](https://github.com/georgevibing/raysynapse/releases) and `main` are welcome. Fixes are best effort, with no guaranteed response time or backports.
 
 ## Trust boundaries
 

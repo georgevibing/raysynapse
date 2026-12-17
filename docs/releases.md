@@ -1,6 +1,6 @@
 # Versions and checksums
 
-[Download v0.1.0-alpha.2](https://github.com/georgevibing/raysynapse-renderer/releases/tag/v0.1.0-alpha.2) · [Changelog](../CHANGELOG.md) · [All releases](https://github.com/georgevibing/raysynapse-renderer/releases)
+[Download v0.1.0-alpha.2](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.2) · [Changelog](../CHANGELOG.md) · [All releases](https://github.com/georgevibing/raysynapse/releases)
 
 ## Pick a version
 
@@ -9,7 +9,7 @@ The project uses [Semantic Versioning](https://semver.org/). A tag such as `v0.1
 For this release, check the [many-light changes](many-lights.md). The standard viewer keeps the same controls. Existing consumers can leave all new lighting options disabled.
 
 ```sh
-git clone --branch v0.1.0-alpha.2 --depth 1 https://github.com/georgevibing/raysynapse-renderer.git
+git clone --branch v0.1.0-alpha.2 --depth 1 https://github.com/georgevibing/raysynapse.git
 ```
 
 ## Check a download
