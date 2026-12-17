@@ -1,0 +1,33 @@
+@font-face{font-family:Manrope;src:url(manrope.woff2) format('woff2');font-style:normal;font-weight:200 800;font-display:swap}
+@font-face{font-family:Plex;src:url(plex.woff2) format('woff2');font-weight:500;font-display:swap}
+:root{color-scheme:dark;--paper:#f7f6f1;--bg:#0b0c0e;--accent:#ff854e;--line:#ffffff24;--dim:#b3b4ba;--gutter:clamp(22px,5.25vw,120px);--mono:Plex,Consolas,monospace;font:16px/1.6 Manrope,Arial,sans-serif;background:var(--bg);color:var(--paper);scroll-behavior:smooth;scroll-padding-top:95px}
+*{box-sizing:border-box}
+body,h1,h2,h3,p,figure,ul{margin:0}
+::selection{background:#ff985e;color:#171009}
+a,button,input,select{font:inherit;color:inherit}
+a{text-decoration:none}
+button{border:none;background:none;padding:0;cursor:pointer}
+svg{display:block;width:1.25em;height:1.25em;flex:none}
+button,a{touch-action:manipulation}
+button:disabled{opacity:.5;cursor:progress}
+:focus-visible{outline:2px solid #ffab7b;outline-offset:5px}
+img,video{display:block;max-width:100%}
+[hidden]{display:none!important}
+.skip{position:fixed;top:-8rem;left:1.5rem;background:var(--paper);padding:10px;color:#101010;z-index:101}
+.skip:focus{top:12px}
+.brand{font-size:21px;font-weight:800;letter-spacing:-.055em;display:inline-flex;align-items:center;gap:10px;line-height:1}
+.brand img{width:32px;height:32px}
+.micro{font:500 11px/1.4 var(--mono);letter-spacing:.13em;text-transform:uppercase}
+.btn,.circle{display:inline-flex;align-items:center;justify-content:center;flex:none;font-weight:700;gap:12px;font-size:14px;min-height:48px;padding:0 23px;border:1px solid #ffffff50;border-radius:100px;transition:background .22s,color .22s,transform .22s,border-color .22s}
+.circle{width:44px;height:44px;min-height:0;padding:0}
+.btn:hover,.circle:hover{background:#ffffff18;border-color:#fff9;transform:translateY(-2px)}
+.btn:active,.circle:active{transform:translateY(1px)}
+.orange{background:var(--accent);border-color:transparent;color:#180e09}
+.orange:hover{background:#ffa071;border-color:transparent}
+.btn svg{width:18px;height:18px}
+kbd{font:500 .8em var(--mono);border:1px solid var(--line);border-radius:5px;display:inline-block;padding:2px 6px}
+dialog{background:#111316;color:var(--paper);border:1px solid var(--line);border-radius:18px;padding:0}
+dialog::backdrop{background:#020305d9;backdrop-filter:blur(12px)}
+body:has(dialog[open]){overflow:hidden}
+dialog:focus{outline:none}
+@media(prefers-reduced-motion:reduce){*,:before,:after{scroll-behavior:auto!important;animation-duration:0s!important;transition:none!important}}

@@ -1,0 +1,46 @@
+# Get started
+
+RaySynapse is a modular C++23 renderer for Windows and the web. Start with a browser demo or build the core on your machine.
+
+## Open a model
+
+1. Open the [model viewer](https://georgevibing.github.io/raysynapse-renderer/viewer/) in desktop Chromium with WebGPU enabled. You should see a rangefinder camera.
+2. Drag to orbit. Scroll to zoom. Press **Space** to sweep the light across the body and lens.
+3. Drop a self-contained `.glb` onto the canvas. The viewer processes the file locally. Reload to restore the camera model.
+
+Check [viewer controls and import limits](../../examples/model-viewer/README.md#controls) if a file fails to load.
+
+## Fly through a world
+
+Open [Heliopause](https://georgevibing.github.io/raysynapse-renderer/?world=heliopause) and select **Fly freely**. Move the mouse to look around. Use **W A S D** to move and **Q E** for height. Press **R** to return to the start.
+
+The [flights](../../examples/worlds/README.md) use the C++ render core with custom WebGPU passes. The viewer uses the mesh and material pipeline in [engine::device](../../engine/device/README.md).
+
+## Build your first frame
+
+Install Git, CMake 3.28 or newer, Ninja and a C++23 compiler. On Windows, use a Visual Studio developer shell. The first build fetches GLM.
+
+```sh
+git clone https://github.com/georgevibing/raysynapse-renderer.git
+cd raysynapse-renderer
+cmake -S examples/first-frame -B out/first-frame -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build out/first-frame
+out/first-frame/first-frame
+```
+
+Expect `Opaque draws: 1`. The [example](../../examples/first-frame/main.cpp) creates one triangle, updates world transforms and prepares a frame on the CPU. No window opens. To see pixels, [build the viewer](../../examples/model-viewer/README.md).
+
+## Add it to your project
+
+Keep RaySynapse next to your CMake project. After declaring your executable, link just the render core.
+
+```cmake
+add_subdirectory("../raysynapse-renderer/engine" renderer)
+target_link_libraries(my_player PRIVATE engine::render)
+```
+
+Replace `my_player` with your target name. Follow [Render a scene](../../engine/render/README.md) to submit draws, or add [device and asset modules](../../engine/README.md#use-it-in-another-cmake-project).
+
+## What the alpha covers
+
+The [alpha release](https://github.com/georgevibing/raysynapse-renderer/releases/tag/v0.1.0-alpha.1) includes the web viewer and source. These guides track main. Expect changes to APIs, shaders and asset formats. Check [tested platforms and limits](../../README.md#qualification-and-limitations) before choosing a target.

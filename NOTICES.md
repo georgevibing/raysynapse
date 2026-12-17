@@ -6,6 +6,16 @@ This inventory is a technical reference only. It is not legal advice and does no
 
 ## First-party code and generated assets
 
+The three [world flights](examples/worlds/README.md), recordings in `website/media/`, procedural score and model viewer capture are original project material under the repository license. Generated concept studies guided the composition. The live flights use code-generated geometry and colours.
+
+## Website components
+
+- [Marked 18.4.2](https://github.com/markedjs/marked) (MIT) converts repository Markdown during the build.
+- [Manrope](https://github.com/googlefonts/manrope) by the Manrope Project Authors and [IBM Plex Mono](https://github.com/IBM/plex) by IBM are served locally under the SIL Open Font License 1.1. Fontsource packages and checksums are pinned in the lockfile. The site includes both licenses alongside the font files.
+- The hosted alpha ZIP includes its own license and notices. The flight WebAssembly build uses the same Emscripten 7.0.5 and GLM toolchain. See the [deployed license files](https://georgevibing.github.io/raysynapse-renderer/viewer/NOTICES.md).
+
+## Source and fixtures
+
 - RaySynapse source code, shaders and examples (`engine/`, `examples/first-frame/`, `examples/model-viewer/`) are licensed under [`LICENSE`](LICENSE) (`Copyright (c) 2026 georgevibing and contributors`).
 - Generated scene and rig fixtures (`examples/model-viewer/model.mjs`, `engine/assets/studio.mjs` and `engine/animation/ribbon.mjs`) are original procedural scripts authored under [`LICENSE`](LICENSE).
 - No external third-party textures, scans or pre-authored models ship in this preview. Local `.glb` or `.pack` files opened by a user retain their original author's license.

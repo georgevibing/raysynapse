@@ -53,5 +53,6 @@ If your change affects `engine/device/`, shaders or `examples/model-viewer/`, al
 - Keep `engine/` buildable on its own with `engine::render` GLM-only and optional modules off by default.
 - Keep `examples/` on stock public `engine::*` targets without modifying engine internals for one example.
 - Update the nearest `engine/**/README.md` or root guide and add a focused test alongside behavior changes.
+- Keep [the published documentation](website/README.md) and its examples in sync with each feature. Run `make site` to validate the guides, camera paths and media budgets.
 - Keep dependencies minimal and hash-pinned, and never commit build artifacts (`.exe`, `.dll`, `.wasm`, `.pack`, `.rig`) or assets with unclear rights.
 - Contributions are accepted under the [MIT License](LICENSE). Note any new third-party dependency in [`NOTICES.md`](NOTICES.md).

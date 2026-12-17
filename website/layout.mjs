@@ -1,0 +1,43 @@
+export const repo = 'https://github.com/georgevibing/raysynapse-renderer';
+export const release = repo + '/releases/tag/v0.1.0-alpha.1';
+export const site = 'https://georgevibing.github.io/raysynapse-renderer/';
+export const worlds = [
+  ['heliopause', 'Heliopause', 'A solar gate rising from windblown dunes', 'Dunes, metal and dust'],
+  ['choir', 'The Drowned Choir', 'A flooded cathedral lit by a rose window', 'Stone, water and light'],
+  ['meridian', 'Blue Meridian', 'Northern lights and a ringed planet above a glacial fjord', 'Ice, aurora and stars']
+];
+
+const strokes = {
+  arrow: 'M4 12h16m-7-7 7 7-7 7',
+  external: 'M5 19 19 5M6 5h13v13',
+  play: 'M6 4v16l13-8Z',
+  pause: 'M8 5v14m8-14v14',
+  next: 'm9 5 7 7-7 7',
+  prev: 'm15 5-7 7 7 7',
+  close: 'M5 5l14 14M5 19 19 5',
+  menu: 'M3 8h18M3 16h18',
+  book: 'M2 5q5-2 10 1 5-3 10-1v15q-5-2-10 1-5-3-10-1ZM12 6v15',
+  down: 'M12 3v17m-7-7 7 7 7-7',
+  cube: 'm12 2 9 5v10l-9 5-9-5V7Zm9 5-9 5-9-5m9 5v10',
+  cross: 'M12 1v5m0 12v5M1 12h5m12 0h5M4 12a8 8 0 1 0 16 0 8 8 0 1 0-16 0Z',
+  expand: 'M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6',
+  search: 'm16 16 5 5M3 10.5a7.5 7.5 0 1 0 15 0 7.5 7.5 0 1 0-15 0Z',
+  copy: 'M9 9h12v12H9zM5 15H3V3h12v2',
+  reset: 'M3 11a9 9 0 1 1 2 7M3 4v7h7',
+  git: 'M9 21v-3c0-1 .4-1.6 1-2-4-.4-7-2-7-7a6 6 0 0 1 2-4q-.6-2 0-3 2 0 4 1a13 13 0 0 1 6 0q2-1 4-1 .6 1 0 3a6 6 0 0 1 2 4c0 5-3 6.6-7 7 .6.4 1 1 1 2v3M9 19q-4 1-5-2l-2-1'
+};
+export const icon = key => `<svg aria-hidden="true" viewBox="0 0 24 24" fill="${key === 'play' ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="${key === 'pause' ? '3' : '1.8'}" stroke-linecap="round" stroke-linejoin="round"><path d="${strokes[key]}"/></svg>`;
+export const brand = root => `<a class="brand" href="${root}" aria-label="RaySynapse home"><img width="32" height="32" src="${root}mark.svg" alt="">RaySynapse</a>`;
+export function head(title, root, css, desc) {
+ return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>${title}</title><meta name="description" content="${desc}">
+<meta name="theme-color" content="#0b0c0e"><meta property="og:type" content="website">
+<meta property="og:title" content="${title}"><meta property="og:description" content="${desc}">
+<meta property="og:image" content="${site}media/share.jpg"><meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="${root}mark.svg" type="image/svg+xml">
+<link rel="preload" href="${root}manrope.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="${root}base.css"><link rel="stylesheet" href="${root}${css}.css">
+</head><body><a class="skip" href="#main">Skip to content</a>`;
+}

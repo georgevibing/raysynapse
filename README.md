@@ -1,12 +1,20 @@
 # RaySynapse
 
+[**Explore the worlds**](https://georgevibing.github.io/raysynapse-renderer/) · [Documentation](https://georgevibing.github.io/raysynapse-renderer/docs/) · [Live model viewer](https://georgevibing.github.io/raysynapse-renderer/viewer/)
+
 [**Download the WebGPU viewer**](https://github.com/georgevibing/raysynapse-renderer/releases/download/v0.1.0-alpha.1/raysynapse-0.1.0-alpha.1-web.zip) · [Alpha release and checksums](https://github.com/georgevibing/raysynapse-renderer/releases/tag/v0.1.0-alpha.1) · [Viewer controls](examples/model-viewer/README.md#controls) · [MIT license](LICENSE)
 
 RaySynapse is a modular C++23 renderer for Windows Direct3D 12 and browser WebGPU. Both players share Slang shaders and scene data. Use the CPU render core with GLM alone, then add the device, materials and animation modules as needed.
 
-![The WebGPU model viewer showing the procedural rangefinder camera, orbit controls and quality presets](docs/rangefinder.png)
+[![Heliopause, a live WebGPU flight through a desert solar gate](website/media/share.jpg)](https://georgevibing.github.io/raysynapse-renderer/)
+
+## Explore a world
+
+Fly through [Heliopause](https://georgevibing.github.io/raysynapse-renderer/?world=heliopause), [The Drowned Choir](https://georgevibing.github.io/raysynapse-renderer/?world=choir) and [Blue Meridian](https://georgevibing.github.io/raysynapse-renderer/?world=meridian). These [examples](examples/worlds/README.md) pair the C++ render core with custom WebGPU shaders. They are on main and postdate the alpha archive. See [site development](website/README.md) to run the demos and docs with `make docs`.
 
 ## Try the viewer
+
+![The WebGPU model viewer showing the procedural rangefinder camera, orbit controls and quality presets](docs/rangefinder.png)
 
 Extract the [viewer ZIP](https://github.com/georgevibing/raysynapse-renderer/releases/download/v0.1.0-alpha.1/raysynapse-0.1.0-alpha.1-web.zip). In that folder, run this command with Node.js 24.
 

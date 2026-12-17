@@ -1,0 +1,75 @@
+import {head, icon, brand, repo, release, worlds} from './layout.mjs';
+
+export function home() {
+ return head('RaySynapse — Open-source C++23 renderer', './', 'home', 'Fly through three WebGPU worlds. Build your own scene with a modular, MIT-licensed renderer for Direct3D 12 and the web.') + `
+<header class="top">${brand('./')}
+<nav id="links"><a href="#worlds">Worlds</a><a href="#engine">Renderer</a><a href="docs/">Docs</a><a href="${repo}">GitHub ${icon('external')}</a></nav>
+<a class="btn get" href="${release}">Get the alpha ${icon('external')}</a>
+<button class="menu" aria-label="Menu" aria-expanded="false" aria-controls="links">${icon('menu')}</button>
+</header>
+<main id="main">
+<section id="worlds" aria-label="World showcase" class="hero">
+<div class="landscape">
+${worlds.map(([id,,alt],i) => `<img data-id="${id}" class="back ${i?'':'shown'}" src="media/${id}${i?'-thumb':''}.webp" ${i?'data-':''}srcset="media/${id}-small.webp 960w, media/${id}.webp 1920w" sizes="(max-width: 580px) 100vw, (max-aspect-ratio: 1/1) 160vw, 100vw" fetchpriority="${i?'low':'high'}" alt="${alt}" aria-hidden="${!!i}">`).join('')}
+</div>
+<div class="intro">
+<a href="${release}" class="micro eyebrow"><span class="dot"></span>Open source <span>/</span> v0.1.0-alpha.1</a>
+<h1>RaySynapse</h1>
+<p>A modular C++23 renderer for Windows and the web. <br>Build for Direct3D 12 and WebGPU.</p>
+<div class="actions">
+<a href="docs/" class="btn orange">Get started ${icon('arrow')}</a>
+<button id="watch">${icon('play')} Watch reel <small>00:24</small></button>
+</div></div>
+<div class="rail">
+<div class="selection" aria-label="Choose a world">
+${worlds.map(([id,name],i)=>`<button aria-label="Show ${name}" aria-pressed="${!i}" class="thumb"><img src="media/${id}-thumb.webp" width="108" height="62" alt=""><span>0${i+1}</span></button>`).join('')}
+</div>
+<div class="scene" aria-live="polite">
+<span class="micro"><i></i>WebGPU demo &nbsp; / &nbsp; <span id="counter">01</span> — 03</span>
+<h2 id="name">Heliopause</h2></div>
+<div class="controls"><button id="enter" class="btn">${icon('cube')} Enter world</button>
+<button class="circle" aria-label="Previous world" id="prev">${icon('prev')}</button><button class="circle" aria-label="Next world" id="next">${icon('next')}</button></div>
+</div>
+</section>
+<section class="inside" id="engine">
+<div class="split">
+<div><div class="micro section-label">The renderer</div>
+<h2>From a single frame<br>to a living world<span>.</span></h2></div>
+<p>Start with the C++ render core. Add a device, load a scene and give it motion. Your application controls when to update the scene and submit each frame.</p>
+</div>
+<div class="feature">
+<a href="viewer/" class="viewer">
+<img src="media/viewer.webp" loading="lazy" alt="The rangefinder camera in the WebGPU model viewer">
+<span class="btn">${icon('cube')} Open model viewer ${icon('arrow')}</span></a>
+<div class="details"><div class="micro">Live example &nbsp; / &nbsp; WebGPU</div>
+<h3>Bring your own model</h3>
+<p>Orbit the camera, sweep the light across the lens or drop in your own GLB. The viewer reads your file locally.</p>
+<a class="text-link" href="docs/viewer/">Viewer guide ${icon('arrow')}</a>
+</div></div>
+<div class="modules">
+${[['render','Frame preparation','Turn a scene and camera into ordered draws.'],['device','Two graphics backends','Share scene data and Slang shaders across players.'],['world','Large worlds','Stream cells and place objects in local coordinates.']].map(([id,title,body])=>`<a href="docs/${id}/"><span class="micro">engine::${id} ${icon('arrow')}</span><h3>${title}</h3><p>${body}</p></a>`).join('')}
+</div></section>
+<section class="start">
+<div class="micro section-label">MIT licensed</div><h2>Make your first frame<span>.</span></h2>
+<div class="actions"><a class="btn orange" href="docs/#build-your-first-frame">Build the example ${icon('arrow')}</a>
+<a class="btn" href="${repo}">${icon('git')} View source</a></div>
+</section>
+</main>
+<footer>${brand('./')}<a href="docs/flights/">How the worlds work</a><a href="docs/contributing/">Contribute</a><a href="docs/notices/">Credits</a><a href="${repo}/blob/main/LICENSE">MIT License</a></footer>
+<dialog id="film" aria-label="RaySynapse showcase reel"><button class="circle close" aria-label="Close reel">${icon('close')}</button><video controls playsinline preload="none" aria-label="A solar gate at sunset, a candlelit flooded cathedral and an aurora over an icy fjord. Instrumental music."></video></dialog>
+<dialog id="flight" aria-label="Explore a world">
+<canvas tabindex="0" aria-label="World flight"></canvas>
+<div class="flight-head"><div class="flight-id"><img src="mark.svg" width="26" alt=""><strong></strong><span class="micro">Live WebGPU</span></div>
+<button class="circle close" aria-label="Leave world">${icon('close')}</button></div>
+<div id="status" role="status"></div>
+<div class="hud" hidden>
+<div class="hints"><span id="hint"></span> <a href="docs/flights/" target="_blank" rel="noopener">Controls ↗</a></div>
+<div class="bar"><button aria-label="Pause animation" class="circle" id="pause">${icon('pause')}${icon('play')}</button>
+<input type="range" min="0" max="18" step=".01" value="0" aria-label="Flight position in seconds">
+<button class="circle" id="reset" aria-label="Restart flight" title="Restart (R)">${icon('reset')}</button>
+<button class="btn orange" id="fly">Fly freely</button>
+<button class="circle" id="full" aria-label="Toggle fullscreen">${icon('expand')}</button>
+</div></div>
+<div class="touch" hidden><button data-key="KeyW" aria-label="Forward">↑</button><button data-key="KeyS" aria-label="Backward">↓</button></div>
+</dialog><script type="module" src="home.mjs"></script></body></html>`;
+}

@@ -54,3 +54,13 @@ serve: ## Serve the built WebGPU model viewer on loopback with PORT=8080
 
 clean: ## Clean one configured CMake build with CONFIG=core, portable, first-frame, viewer or viewer-web
 	cmake --build "$(BUILD)/$(CONFIG)" --target clean
+
+.PHONY: site docs
+site: ## Build the landing page, WebGPU flights and searchable documentation
+	emcmake cmake -S examples/worlds -B out/flight -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel
+	cmake --build out/flight
+	node website/build.mjs
+	node --test website/site.test.mjs
+
+docs: site ## Serve the site at http://127.0.0.1:8080/ (override PORT)
+	node website/serve.mjs $(PORT)

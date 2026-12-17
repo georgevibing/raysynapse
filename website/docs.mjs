@@ -1,0 +1,87 @@
+import {readFileSync, mkdirSync, writeFileSync} from "node:fs";
+import {posix as path} from "node:path";
+import {Marked, Renderer} from "marked";
+import {brand, head, icon, site, repo} from "./layout.mjs";
+
+const pages = [
+  ["Start here", "", "Get started", "website/guides/start.md"],
+  ["Start here", "viewer", "Model viewer", "examples/model-viewer/README.md"],
+  ["Start here", "overview", "Build and install", "README.md"],
+  ["Start here", "integration", "CMake integration", "engine/README.md"],
+  ["World flights", "flights", "Flight controls", "examples/worlds/README.md"],
+  ...["heliopause","choir","meridian"].map((id, i) => ["World flights", id,
+    ["Heliopause","The Drowned Choir","Blue Meridian"][i], "examples/worlds/"+id+".md"]),
+  ["Core concepts", "render", "Frame and scene", "engine/render/README.md"],
+  ["Core concepts", "assets", "Assets", "engine/assets/README.md"],
+  ["Core concepts", "materials", "Materials", "engine/materials/README.md"],
+  ["Core concepts", "animation", "Animation", "engine/animation/README.md"],
+  ["Core concepts", "world", "Large worlds", "engine/world/README.md"],
+  ["Graphics", "device", "Rendering on hardware", "engine/device/README.md"],
+  ["Graphics", "d3d12", "Direct3D 12", "engine/device/d3d12/README.md"],
+  ["Graphics", "webgpu", "WebGPU", "engine/device/webgpu/README.md"],
+  ["Graphics", "upscale", "Reconstruction", "engine/device/d3d12/upscale/README.md"],
+  ["Graphics", "meter", "Light meter", "engine/sample/README.md"],
+  ["Project", "contributing", "Contributing", "CONTRIBUTING.md"],
+  ["Project", "changes", "Release notes", "CHANGELOG.md"],
+  ["Project", "security", "Report a vulnerability", "SECURITY.md"],
+  ["Project", "notices", "Credits and licenses", "NOTICES.md"]
+];
+const clean = value => value.replace(/<[^>]+>/g,"").replaceAll("&amp;", "&").replaceAll("&gt;", ">").replaceAll("&lt;", "<").replaceAll("&quot;", '"').replaceAll("&#39;", "'");
+const esc = value => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+const route = id => id ? "docs/"+id+"/" : "docs/";
+
+export function docs(output) {
+ const index = [];
+ for (const [i,[group,id,name,source]] of pages.entries()) {
+  const root = id ? "../../" : "../";
+  const relative = slug => root + route(slug);
+  const local = href => {
+    if (href.startsWith(site)) return root + href.slice(site.length);
+    if (!href || /^(#|https?:|mailto:)/.test(href)) return href;
+    const [file, hash] = href.split("#");
+    const location = path.normalize(path.join(path.dirname(source),file));
+    const page = pages.find(p => p[3] === location || p[3] === location + "/README.md");
+    if (location === "docs/rangefinder.png") return root + "media/viewer.webp";
+    return (page ? relative(page[1]) : repo + "/blob/main/" + location) + (hash ? "#" + hash : "");
+  };
+  const parser = new Marked();
+  const toc = [], seen = new Set();
+  parser.use({renderer: {
+    link(token) { return Renderer.prototype.link.call(this,{...token,href:local(token.href)}); },
+    image(token) { return Renderer.prototype.image.call(this,{...token,href:local(token.href)}); },
+    heading({tokens,depth}) {
+      const title = this.parser.parseInline(tokens);
+      const label = clean(title);
+      const slug = label.toLowerCase().replace(/[^a-z0-9 _-]/g,"").replaceAll(" ","-");
+      let anchor = slug;
+      for(let n=1;seen.has(anchor);n++) anchor=slug+"-"+n;
+      seen.add(anchor);
+      if (depth===2) toc.push([anchor,esc(label)]);
+      if (depth<=3) index.push([name,label,route(id)+"#"+anchor]);
+      return `<h${depth} id="${anchor}">${title}<a class="hash" aria-label="Link to section" href="#${anchor}">#</a></h${depth}>`;
+    },
+    table(token) {return '<div class="table">'+Renderer.prototype.table.call(this,token)+'</div>';},
+    code(token) {return `<div class="snippet"><button aria-label="Copy code">${icon("copy")}</button>${Renderer.prototype.code.call(this,token)}</div>`;}
+  }});
+  const body = parser.parse(readFileSync(source,"utf8"));
+  const jump = (other,dir) => other ? `<a href="${relative(other[1])}"><small>${dir}</small>${other[2]}</a>` : '<span></span>';
+  const html = head(name+" — RaySynapse Docs",root,"docs","Learn how to build and use RaySynapse. "+name+".") + `
+<header><button id="nav" aria-expanded="false" aria-label="Documentation menu">${icon("menu")}</button>
+${brand(root)}<a class="docs" href="${root}docs/">Docs</a>
+<button id="search">${icon("search")}<span>Search docs</span><kbd>/</kbd></button>
+<a class="github" href="${repo}">${icon("git")}<span>GitHub</span></a></header>
+<div class="layout"><nav id="chapters" aria-label="Documentation">
+${pages.map(([section,slug,label],j)=> (section!==pages[j-1]?.[0]?`<p class="micro">${section}</p>`:"")+`<a href="${relative(slug)}" ${slug===id?'aria-current="page"':''}>${label}</a>`).join("")}</nav>
+<main id="main"><div class="trail micro">${group} &nbsp; / &nbsp; ${name}</div>
+<article>${body}</article>
+<div class="jumps">${jump(pages[i-1],"← Previous")}${jump(pages[i+1],"Next →")}</div></main>
+<aside>${toc.length?'<p class="micro">On this page</p>':''}${toc.map(([a,t])=>`<a href="#${a}">${t}</a>`).join("")}
+<a class="source" href="${repo}/blob/main/${source}">View source ${icon("external")}</a></aside></div>
+<dialog id="finder" aria-label="Search documentation"><div>${icon("search")}<input type="search" aria-label="Search sections" placeholder="Search pages and sections" autofocus><button aria-label="Close search">${icon("close")}</button></div><ul></ul></dialog>
+<script type="module" src="${root}docs.mjs"></script></body></html>`;
+  mkdirSync(output+"/"+route(id),{recursive:true});
+  writeFileSync(output+"/"+route(id)+"index.html",html);
+ }
+ writeFileSync(output+"/search.json", JSON.stringify(index));
+ console.log("Generated",pages.length,"guides and",index.length,"search results");
+}

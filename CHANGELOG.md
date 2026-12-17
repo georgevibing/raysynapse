@@ -2,6 +2,11 @@
 
 Notable changes to the RaySynapse developer preview are recorded here.
 
+## On main since the alpha
+
+- Added three [WebGPU flights](examples/worlds/README.md) with a C++ camera, custom world shaders, guided routes and free flight.
+- Added the [site and generated documentation](website/README.md), search, a captured reel and the hosted alpha model viewer. The original release files are unchanged.
+
 ## 0.1.0-alpha.1 (Developer Preview)
 
 [Released 17 December 2026](https://github.com/georgevibing/raysynapse-renderer/releases/tag/v0.1.0-alpha.1).
