@@ -12,7 +12,7 @@ Check [viewer controls and import limits](../../examples/model-viewer/README.md#
 
 ## Fly through a world
 
-Open [Heliopause](https://georgevibing.github.io/raysynapse/?world=heliopause) and select **Fly freely**. Move the mouse to look around. Use **W A S D** to move and **Q E** for height. Press **R** to return to the start.
+Open [Heliopause](https://georgevibing.github.io/raysynapse/?world=heliopause) and click the diamond under the timeline. The gate freezes at the eclipse. Select **Fly freely**. Move the mouse to look around. Use **W A S D** to move and **Q E** for height. Press **R** to return to the start.
 
 The [flights](../../examples/worlds/README.md) use the C++ render core with custom WebGPU passes. The viewer uses the mesh and material pipeline in [engine::device](../../engine/device/README.md).
 

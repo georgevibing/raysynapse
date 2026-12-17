@@ -21,7 +21,7 @@ for (const [module,file,short] of [
 }
 copyFileSync("LICENSE",output+"/license.txt");
 for (const file of ["flight.mjs","flight.wasm"]) copyFileSync("out/flight/"+file,output+"/worlds/"+file);
-for (const file of ["render.mjs","pass.wgsl",...worlds.flatMap(([id])=>[id+".mjs",id+".wgsl"])]) {
+for (const file of ["render.mjs","pass.wgsl","drift.wgsl","lens.wgsl","foundry.mjs",...worlds.flatMap(([id])=>[id+".mjs",id+".wgsl"])]) {
   copyFileSync("examples/worlds/"+file,output+"/worlds/"+file);
 }
 if (viewer.version !== version) throw new Error("The viewer pin must match package.json");

@@ -33,4 +33,12 @@ The output directory is `out/site`. With the local server running, rebuild with 
 
 The [Pages workflow](../.github/workflows/pages.yml) builds public pull requests and publishes successful main builds. The example uses relative resource URLs for both a project subpath and a domain root. The site reads its repository and homepage from [package.json](../package.json). If you configure a custom domain, set `homepage` to the new URL with a trailing slash and update site links in the guides, README, issue templates and [release checks](release.test.mjs).
 
-Keep the [viewer pin](viewer.json) in sync with [the release](../docs/releases.md). The landing page loads WebP stills, the MP4 only loads on play, and the WebGPU code and Wasm only load on entry. The three previews were captured at 2560 × 1440 at route time zero and resized. The 30 fps reel uses the same scene code with titles and an original score. Recheck the visuals and refresh the media when the worlds change.
+Keep the [viewer pin](viewer.json) in sync with [the release](../docs/releases.md). The landing page starts with WebP stills. On a desktop, moving the pointer across the scenery starts a short, muted flight preview. The round play button starts or pauses it on any device. Reduced motion and supported data-saving settings keep the preview manual. Scrolling away or opening the reel or a flight pauses background playback. The full film only loads on play. WebGPU and Wasm only load on entry.
+
+## Refresh the media
+
+Use the same revision of the [world shaders, cameras and mesh generator](../examples/worlds/README.md) for all captures. Capture at 16:9. Use the guided camera at time zero for the three landscape stills. Each silent preview runs the 18-second route in nine seconds at 30 fps. Sample frames 0 through 269 at `frame / 15` seconds. Frame the action to the right of the page title. Start with the guided camera. Over the loop, ease the horizontal offset from zero to 18.1% of the frame for the gate, 19% for the cathedral or 7.3% for the fjord, then back to zero. Widen the vertical field of view by up to 9%, 5% or 15.4% respectively. Export H.264 with a front-loaded index and no audio. Test the final frame against frame zero.
+
+Check seeking on the local server. Drag the reel to the last few seconds. The source address should appear without a restart or full reload.
+
+The 30-second reel uses the same scene code, alternate lenses and time changes. Check the gate up close, the orrery-to-planet cut, water contact and the end title. Include the score and effects in the reel only. Inspect the decoded uploads and test the static fallback, responsive crops and keyboard controls before publishing.

@@ -6,7 +6,7 @@ This inventory is a technical reference only. It is not legal advice and does no
 
 ## First-party code and generated assets
 
-The three [world flights](examples/worlds/README.md), recordings in `website/media/`, procedural score and model viewer capture are original project material under the repository license. Generated concept studies guided the composition. The live flights use code-generated geometry and colours.
+The three [world flights](examples/worlds/README.md), recordings in `website/media/`, synthesized score and sound effects, and model viewer capture are original project material under the repository license. Generated concept studies guided the composition. The live flights use code-generated geometry and colours. No external textures, models, audio samples or generated images are embedded in the three flights or their recordings.
 
 ## Website components
 

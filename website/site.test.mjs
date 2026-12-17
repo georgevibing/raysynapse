@@ -1,6 +1,8 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {existsSync, readFileSync, readdirSync, statSync} from "node:fs";
+import {spawn} from "node:child_process";
+import {once} from "node:events";
 import {site, worlds} from "./layout.mjs";
 
 const base = site;
@@ -59,4 +61,74 @@ test("first visit keeps video and GPU work optional", () => {
     assert.ok(statSync(output+"media/"+id+".webp").size < 650*1024);
   }
   assert.ok(statSync(output+"media/raysynapse.mp4").size < 18*1024*1024);
+});
+
+test("solar hardware uses finite, closed sectors with nondegenerate faces", async () => {
+  const {foundry} = await import("../examples/worlds/foundry.mjs");
+  const {vertices,batches} = foundry();
+  assert.ok(vertices.every(Number.isFinite));
+  let cursor = 0;
+  for (const {start,count,sectors,rotation} of batches) {
+    assert.equal(start,cursor);
+    assert.ok(count > 0 && count % 3 === 0);
+    assert.ok(Number.isInteger(sectors) && sectors > 0);
+    // One loop advances five equally spaced sectors on the rotor.
+    assert.ok(Number.isInteger(5 * rotation));
+    cursor += count;
+  }
+  assert.equal(cursor * 7,vertices.length);
+  for (let i=0;i<vertices.length;i+=21) {
+    const [x,y,z,nx,ny,nz,material] = vertices.subarray(i,i+7);
+    const [a,b,c] = vertices.subarray(i+7,i+10);
+    const [u,v,w] = vertices.subarray(i+14,i+17);
+    const area = Math.hypot((b-y)*(w-z)-(c-z)*(v-y),
+      (c-z)*(u-x)-(a-x)*(w-z),(a-x)*(v-y)-(b-y)*(u-x));
+    assert.ok(area>1e-9 && Math.abs(Math.hypot(nx,ny,nz)-1)<1e-5, "invalid face "+i/21);
+    assert.ok(Number.isInteger(material) && material>=0 && material<=6);
+  }
+});
+
+test("the alternate reel cameras are usable during their shots", async () => {
+  for (const [id,variant,start,end] of [
+    ["heliopause","clutch",2.8,5.4],["heliopause","dune",0,2.6],
+    ["choir",1,7,11],["choir",2,4.7,7.9],["meridian",1,6.84,8.05],["meridian",2,7.9,8.35]
+  ]) {
+    const {shot} = await import("../examples/worlds/"+id+".mjs");
+    for (let sample=0;sample<=120;sample++) {
+      const t=start+sample*(end-start)/120;
+      const {eye,target,fov,speed}=shot(t,16/9,variant);
+      assert.ok([...eye,...target].every(Number.isFinite) && fov>0 && fov<179 && speed>0);
+      assert.ok(Math.hypot(eye[0]-target[0], eye[2]-target[2])>1e-5);
+    }
+  }
+});
+
+test("each motion preview is optional and fits its transfer budget", () => {
+  const html = readFileSync(output+"index.html","utf8");
+  assert.doesNotMatch(html,/-flight\.mp4/);
+  assert.match(html,/id="motion"/);
+  assert.match(html,/id="moment"/);
+  for(const name of ["drift.wgsl","lens.wgsl","foundry.mjs"]) {
+    assert.ok(statSync(output+"worlds/"+name).size>0);
+  }
+  for(const [id] of worlds) {
+    const size = statSync(output+"media/"+id+"-flight.mp4").size;
+    assert.ok(size>0 && size<3*1024*1024,id);
+  }
+});
+
+test("the local player can seek to the end of the reel", {timeout: 10000}, async t => {
+  const server = spawn(process.execPath, ["website/serve.mjs","0"]);
+  t.after(() => server.kill());
+  const [message] = await once(server.stdout,"data");
+  const path = "media/raysynapse.mp4";
+  const url = new URL(path,message.toString().trim());
+  const size = statSync(output+path).size;
+  const tail = await fetch(url,{headers:{Range:"bytes=-512"}});
+  assert.equal(tail.status,206);
+  assert.equal(tail.headers.get("content-range"),"bytes "+(size-512)+"-"+(size-1)+"/"+size);
+  assert.deepEqual(Buffer.from(await tail.arrayBuffer()),readFileSync(output+path).subarray(-512));
+  const beyond = await fetch(url,{headers:{Range:"bytes="+size+"-"}});
+  assert.equal(beyond.status,416);
+  assert.equal(beyond.headers.get("content-range"),"bytes */"+size);
 });

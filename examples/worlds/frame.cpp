@@ -9,7 +9,7 @@ static_assert(offsetof(render::FrameView, eyeTime) == 208);
 
 extern "C" const render::FrameView* prepare(float x, float y, float z, float tx, float ty, float tz,
                                              float fov, unsigned w, unsigned h, float seconds) {
-    // All geometry is implicit in this host's pass. There are no mesh draws.
+    // The host owns the procedural surfaces and mesh draws. Only the view crosses this boundary.
     static const render::Scene scene;
     static render::Renderer<> renderer(scene);
     const glm::vec3 eye{x, y, z};

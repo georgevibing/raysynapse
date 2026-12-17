@@ -10,7 +10,7 @@
 
 [![Heliopause — an enormous solar gate rising from red dunes in a live RaySynapse WebGPU scene](website/media/share.jpg)](https://georgevibing.github.io/raysynapse/?world=heliopause)
 
-**Take the controls.** Press backtick to leave the guided flight. Fly with WASD and look around with the mouse. The worlds use custom WGSL passes. [Watch the 24-second reel](https://georgevibing.github.io/raysynapse/media/raysynapse.mp4) without WebGPU.
+**Take the controls.** Click the diamond on the timeline to freeze an eclipse, a rising orrery or a whale mid-leap. Press backtick to leave the guided flight. Fly with WASD and look around with the mouse. The worlds use custom WGSL passes. [Watch the 30-second reel](https://georgevibing.github.io/raysynapse/media/raysynapse.mp4) without WebGPU.
 
 **Bring a model.** Drop a GLB into the viewer and press Space to sweep light across it. Your model stays on your device.
 

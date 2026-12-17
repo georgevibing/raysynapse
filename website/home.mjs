@@ -18,15 +18,19 @@ ${worlds.map(([id,,alt],i) => `<img data-id="${id}" class="back ${i?'':'shown'}"
 <p>A modular C++23 renderer for Windows and the web. <br>Build for Direct3D 12 and WebGPU.</p>
 <div class="actions">
 <a href="docs/" class="btn orange">Get started ${icon('arrow')}</a>
-<button id="watch">${icon('play')} Watch reel <small>00:24</small></button>
+<button id="watch">${icon('play')} Watch reel <small>00:30</small></button>
 </div></div>
 <div class="rail">
 <div class="selection" aria-label="Choose a world">
 ${worlds.map(([id,name],i)=>`<button aria-label="Show ${name}" aria-pressed="${!i}" class="thumb"><img src="media/${id}-thumb.webp" width="108" height="62" alt=""><span>0${i+1}</span></button>`).join('')}
 </div>
-<div class="scene" aria-live="polite">
-<span class="micro"><i></i>WebGPU demo &nbsp; / &nbsp; <span id="counter">01</span> — 03</span>
-<h2 id="name">Heliopause</h2></div>
+<div class="scene">
+<button id="motion" class="circle" aria-label="Play scene preview" title="Play scene preview">
+<svg class="clock" viewBox="0 0 42 42" aria-hidden="true"><circle cx="21" cy="21" r="20" pathLength="1"></circle></svg>
+${icon('play')}${icon('pause')}</button>
+<div aria-live="polite">
+<span class="micro"><i></i><span id="preview-label">Preview</span> &nbsp; / &nbsp; <span id="counter">01</span> — 03</span>
+<h2 id="name">Heliopause</h2></div></div>
 <div class="controls"><button id="enter" class="btn">${icon('cube')} Enter world</button>
 <button class="circle" aria-label="Previous world" id="prev">${icon('prev')}</button><button class="circle" aria-label="Next world" id="next">${icon('next')}</button></div>
 </div>
@@ -56,7 +60,7 @@ ${[['render','Frame preparation','Turn a scene and camera into ordered draws.'],
 </section>
 </main>
 <footer>${brand('./')}<a href="docs/flights/">How the worlds work</a><a href="docs/contributing/">Contribute</a><a href="docs/notices/">Credits</a><a href="${repo}/blob/main/LICENSE">MIT License</a></footer>
-<dialog id="film" aria-label="RaySynapse showcase reel"><button class="circle close" aria-label="Close reel">${icon('close')}</button><video controls playsinline preload="none" aria-label="A solar gate at sunset, a candlelit flooded cathedral and an aurora over an icy fjord. Instrumental music."></video></dialog>
+<dialog id="film" aria-label="RaySynapse showcase reel"><button class="circle close" aria-label="Close reel">${icon('close')}</button><video controls playsinline preload="none" aria-label="An eclipse sweeps over a desert gate. A golden orrery rises from a flooded cathedral. A luminous whale leaps beneath an aurora. Instrumental music and sound effects."></video></dialog>
 <dialog id="flight" aria-label="Explore a world">
 <canvas tabindex="0" aria-label="World flight"></canvas>
 <div class="flight-head"><div class="flight-id"><img src="mark.svg" width="26" alt=""><strong></strong><span class="micro">Live WebGPU</span></div>
@@ -65,7 +69,8 @@ ${[['render','Frame preparation','Turn a scene and camera into ordered draws.'],
 <div class="hud" hidden>
 <div class="hints"><span id="hint"></span> <a href="docs/flights/" target="_blank" rel="noopener">Controls ↗</a></div>
 <div class="bar"><button aria-label="Pause animation" class="circle" id="pause">${icon('pause')}${icon('play')}</button>
-<input type="range" min="0" max="18" step=".01" value="0" aria-label="Flight position in seconds">
+<div class="track"><input type="range" min="0" max="18" step=".01" value="0" aria-label="Flight position in seconds">
+<button id="moment" aria-label="Jump to the main event"><span></span></button></div>
 <button class="circle" id="reset" aria-label="Restart flight" title="Restart (R)">${icon('reset')}</button>
 <button class="btn orange" id="fly">Fly freely</button>
 <button class="circle" id="full" aria-label="Toggle fullscreen">${icon('expand')}</button>

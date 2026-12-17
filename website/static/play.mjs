@@ -8,14 +8,25 @@ export async function play(id, signal, failed) {
   if (signal.aborted) { scene.close(); return; }
   const listen = (element, event, callback) => element.addEventListener(event, callback, {signal});
   const keys = new Set();
-  const touch = matchMedia("(pointer:coarse)").matches;
-  let free = false, paused = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+  let touch = matchMedia("(pointer:coarse)").matches;
+  let free = false, paused = reduced.matches;
+  listen(reduced, "change", () => {
+    if (reduced.matches) { paused = true; sync(); }
+  });
   let pose, yaw, pitch, drag, t = 0, last = 0, handle, dirty = true, released = false;
   const resize = () => {
-    const scale = Math.min(devicePixelRatio, 1920 / c.clientWidth, 1080 / c.clientHeight,
-      Math.sqrt(1440000 / (c.clientHeight * c.clientWidth)));
-    c.width = Math.max(1, Math.round(c.clientWidth * scale));
-    c.height = Math.max(1, Math.round(c.clientHeight * scale));
+    // Spend more pixels on a still inspection. The fjord's coast trace is
+    // the most expensive pass while moving, so cap it separately.
+    const still = paused && !free;
+    const pixels = still ? 2560 * 1440 : id === "meridian" ? 1280 * 720 : 1440000;
+    const scale = Math.min(devicePixelRatio, (still ? 2560 : 1920) / c.clientWidth,
+      (still ? 1440 : 1080) / c.clientHeight, Math.sqrt(pixels / (c.clientHeight * c.clientWidth)));
+    const width = Math.max(1, Math.round(c.clientWidth * scale));
+    const height = Math.max(1, Math.round(c.clientHeight * scale));
+    if (width === c.width && height === c.height) return;
+    c.width = width;
+    c.height = height;
     dirty = true;
   };
   resize();
@@ -26,13 +37,52 @@ export async function play(id, signal, failed) {
     observer.disconnect();
     scene.close();
   }, {once: true});
+  // Jump from the rail to a beat without waiting for the whole loop.
+  const [stamp, eventName] = {
+    heliopause: [8.6, "Eclipse"],
+    choir: [9.7, "Orrery"],
+    meridian: [8.35, "Breach"]
+  }[id];
+  const cue = $("#moment");
+  cue.style.setProperty("--cue", 100*stamp/18+"%");
+  cue.querySelector("span").textContent = eventName + " · " + stamp + " s";
+  cue.setAttribute("aria-label","Pause at " + eventName + ", " + stamp + " seconds");
+  listen(cue, "click", () => {
+    paused = true;
+    t = stamp;
+    if (free) toggle();
+    c.focus();
+    sync();
+  });
+
+  // Let the image fill the screen. A pointer move or key always restores
+  // the controls. Keep the HUD for scrubbing, keyboard focus and touch.
+  let timer;
+  function reveal() {
+    clearTimeout(timer);
+    modal.classList.remove("idle");
+    if (!touch && !paused && !free && !modal.classList.contains("immersive")) {
+      timer = setTimeout(() => {
+        if (document.activeElement === c && !$(".hud").matches(":hover")) modal.classList.add("idle");
+      }, 3250);
+    }
+  }
+  signal.addEventListener("abort", () => {
+    clearTimeout(timer);
+    modal.classList.remove("idle", "immersive");
+  }, {once:true});
+  listen(modal, "pointermove", reveal);
+  listen(modal, "focusin", reveal);
+  listen(c, "click", () => { modal.classList.remove("immersive"); reveal(); });
   function sync() {
+    resize();
+    reveal();
     fly.textContent = free ? "Guided flight" : "Fly freely";
     pause.classList.toggle("paused", paused);
     pause.setAttribute("aria-label", paused ? "Play animation" : "Pause animation");
     $("#hint").textContent = free
       ? (touch ? "Drag to look · Arrows to move" : "Mouse to look · WASD to move · Q / E for height")
-      : (touch ? "Guided flight" : "Space to pause · Backtick to fly · R to reset");
+      : (touch ? "Guided flight" : "Space to pause · Backtick to fly · H to hide controls");
     $(".touch").hidden = !touch || !free;
     dirty = true;
   }
@@ -56,6 +106,7 @@ export async function play(id, signal, failed) {
     sync();
   }
   function togglePause() { paused = !paused; sync(); }
+  listen(fly, "pointerdown", e => { touch = e.pointerType === "touch"; });
   listen(fly, "click", toggle);
   listen(pause, "click", () => { togglePause(); c.focus(); });
   listen($("#reset"), "click", () => { reset(); c.focus(); });
@@ -69,7 +120,12 @@ export async function play(id, signal, failed) {
   });
   listen(document, "keydown", e => {
     if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
-    if (e.code === "Backquote") toggle();
+    if (e.code === "KeyH") {
+      modal.classList.toggle("immersive");
+      c.focus();
+    } else if (e.code === "Tab") modal.classList.remove("immersive");
+    reveal();
+    if (e.code === "Backquote") { touch = false; toggle(); }
     else if (e.code === "KeyR") reset();
     else if (e.code === "Space" && e.target.tagName !== "BUTTON") { e.preventDefault(); togglePause(); }
     else keys.add(e.code);
@@ -88,8 +144,12 @@ export async function play(id, signal, failed) {
   listen(c, "pointerdown", e => {
     if (!free) return;
     if (e.pointerType === "touch") {
+      touch = true;
+      released = false;
+      sync();
       drag = [e.clientX, e.clientY]; c.setPointerCapture(e.pointerId);
     } else if (!document.pointerLockElement) {
+      touch = false;
       released = false;
       sync();
       c.requestPointerLock?.()?.catch(() => {});
