@@ -1,0 +1,41 @@
+name: Report a bug
+description: Tell us what went wrong in a build, guide, viewer or rendered frame.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        [Search existing reports](https://github.com/georgevibing/raysynapse-renderer/issues?q=is%3Aissue) or start a new one below.
+        This issue is public. [Report suspected vulnerabilities privately](https://github.com/georgevibing/raysynapse-renderer/security/advisories/new).
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened?
+      description: Describe what you saw and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we reproduce it?
+      description: Include the shortest steps or commands you have. For a flight, name the world and timeline position. For a viewer issue, try the built-in camera model.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: RaySynapse version or page
+      description: A release tag, commit hash or link to the page you used is enough.
+      placeholder: https://georgevibing.github.io/raysynapse-renderer/?world=heliopause
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Include what you know about the OS, compiler or browser. For graphics issues, add the backend (Direct3D 12 or WebGPU), GPU and driver.
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Logs, screenshots or a small example
+      description: Remove secrets and personal details. Only share files you have permission to publish.

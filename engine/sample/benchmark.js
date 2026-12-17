@@ -14,15 +14,19 @@ function trackPayload(gpu) {
   };
   gpu.createTexture = (desc) => {
     const result = texture(desc);
-    const stride = { rgba8unorm: 4, 'rgba8unorm-srgb': 4, rgba16float: 8, depth32float: 4 }[
-      result.format
-    ];
+    const bc7 = result.format === 'bc7-rgba-unorm' || result.format === 'bc7-rgba-unorm-srgb';
+    const stride = bc7
+      ? 16
+      : { rgba8unorm: 4, 'rgba8unorm-srgb': 4, rgba16float: 8, depth32float: 4 }[result.format];
     if (!stride || result.dimension !== '2d')
       throw new Error(`Unhandled studio texture ${result.format}`);
     const layers = result.depthOrArrayLayers * result.sampleCount;
     for (let mip = 0; mip < result.mipLevelCount; ++mip) {
-      bytes +=
-        Math.max(1, result.width >> mip) * Math.max(1, result.height >> mip) * layers * stride;
+      const width = Math.max(1, result.width >> mip);
+      const height = Math.max(1, result.height >> mip);
+      // The final 2x2 and 1x1 levels still occupy one complete BC7 block each.
+      const units = bc7 ? Math.ceil(width / 4) * Math.ceil(height / 4) : width * height;
+      bytes += units * layers * stride;
     }
     return result;
   };

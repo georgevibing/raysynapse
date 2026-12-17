@@ -1,4 +1,4 @@
-import {head, icon, brand, repo, release, worlds} from './layout.mjs';
+import {head, icon, brand, repo, release, version, worlds} from './layout.mjs';
 
 export function home() {
  return head('RaySynapse — Open-source C++23 renderer', './', 'home', 'Fly through three WebGPU worlds. Build your own scene with a modular, MIT-licensed renderer for Direct3D 12 and the web.') + `
@@ -13,7 +13,7 @@ export function home() {
 ${worlds.map(([id,,alt],i) => `<img data-id="${id}" class="back ${i?'':'shown'}" src="media/${id}${i?'-thumb':''}.webp" ${i?'data-':''}srcset="media/${id}-small.webp 960w, media/${id}.webp 1920w" sizes="(max-width: 580px) 100vw, (max-aspect-ratio: 1/1) 160vw, 100vw" fetchpriority="${i?'low':'high'}" alt="${alt}" aria-hidden="${!!i}">`).join('')}
 </div>
 <div class="intro">
-<a href="${release}" class="micro eyebrow"><span class="dot"></span>Open source <span>/</span> v0.1.0-alpha.1</a>
+<a href="${release}" class="micro eyebrow"><span class="dot"></span>Open source <span>/</span> v${version}</a>
 <h1>RaySynapse</h1>
 <p>A modular C++23 renderer for Windows and the web. <br>Build for Direct3D 12 and WebGPU.</p>
 <div class="actions">

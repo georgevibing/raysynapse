@@ -1,7 +1,11 @@
 {
   "name": "raysynapse",
   "private": true,
-  "version": "0.1.0-alpha.1",
+  "version": "0.1.0-alpha.2",
+  "description": "A modular C++23 renderer for Direct3D 12 and WebGPU",
+  "homepage": "https://georgevibing.github.io/raysynapse-renderer/",
+  "repository": "github:georgevibing/raysynapse-renderer",
+  "bugs": "https://github.com/georgevibing/raysynapse-renderer/issues",
   "license": "MIT",
   "type": "module",
   "engines": {

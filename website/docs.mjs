@@ -6,12 +6,14 @@ import {brand, head, icon, site, repo} from "./layout.mjs";
 const pages = [
   ["Start here", "", "Get started", "website/guides/start.md"],
   ["Start here", "viewer", "Model viewer", "examples/model-viewer/README.md"],
-  ["Start here", "overview", "Build and install", "README.md"],
+  ["Start here", "overview", "Build and install", "docs/build.md"],
   ["Start here", "integration", "CMake integration", "engine/README.md"],
   ["World flights", "flights", "Flight controls", "examples/worlds/README.md"],
   ...["heliopause","choir","meridian"].map((id, i) => ["World flights", id,
     ["Heliopause","The Drowned Choir","Blue Meridian"][i], "examples/worlds/"+id+".md"]),
   ["Core concepts", "render", "Frame and scene", "engine/render/README.md"],
+  ["Core concepts", "selection", "Light selection example", "examples/light-selection/README.md"],
+  ["Core concepts", "many-lights", "Many-light experiment", "docs/many-lights.md"],
   ["Core concepts", "assets", "Assets", "engine/assets/README.md"],
   ["Core concepts", "materials", "Materials", "engine/materials/README.md"],
   ["Core concepts", "animation", "Animation", "engine/animation/README.md"],
@@ -22,7 +24,9 @@ const pages = [
   ["Graphics", "upscale", "Reconstruction", "engine/device/d3d12/upscale/README.md"],
   ["Graphics", "meter", "Light meter", "engine/sample/README.md"],
   ["Project", "contributing", "Contributing", "CONTRIBUTING.md"],
+  ["Project", "conduct", "Code of conduct", "CODE_OF_CONDUCT.md"],
   ["Project", "changes", "Release notes", "CHANGELOG.md"],
+  ["Project", "releases", "Versions and checksums", "docs/releases.md"],
   ["Project", "security", "Report a vulnerability", "SECURITY.md"],
   ["Project", "notices", "Credits and licenses", "NOTICES.md"]
 ];

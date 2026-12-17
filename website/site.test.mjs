@@ -10,7 +10,7 @@ test("generated pages and headings work at a project subpath", () => {
   const problems = [];
   const pages = readdirSync(output, {recursive:true}).map(s => s.replaceAll("\\","/"))
     .filter(p=>p.endsWith("index.html") && p !== "viewer/index.html");
-  assert.ok(pages.length >= 23);
+  assert.ok(pages.length >= 27);
   for (const file of pages) {
     const html = readFileSync(output+file,"utf8");
     assert.match(html,/<h1[ >]/,file);

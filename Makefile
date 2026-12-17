@@ -1,7 +1,7 @@
 # GNU Make targets for the RaySynapse developer preview.
 # Run C++ targets from a C++23 developer shell with CMake and your chosen generator.
 .DEFAULT_GOAL := help
-.PHONY: help build core portable example test check viewer viewer-capture viewer-web serve clean
+.PHONY: help build core portable example lights test check viewer viewer-capture viewer-web serve clean
 
 BUILD ?= out
 GENERATOR ?= Ninja
@@ -32,10 +32,16 @@ example: ## Build and run the CPU-only first-frame example
 	cmake --build "$(BUILD)/first-frame" --config Release
 	node -e "const fs = require('node:fs'), cp = require('node:child_process'), p = require('node:path'), d = process.argv[1], exe = ['first-frame', 'first-frame.exe', p.join('Release', 'first-frame.exe')].map((n) => p.join(d, n)).find((f) => fs.existsSync(f)); if (!exe) process.exit(1); cp.execFileSync(exe, { stdio: 'inherit' })" "$(BUILD)/first-frame"
 
+lights: ## Compare tiled, clustered and overflow light IDs without a GPU
+	cmake -S examples/light-selection -B "$(BUILD)/light-selection" $(release)
+	cmake --build "$(BUILD)/light-selection" --config Release
+	ctest --test-dir "$(BUILD)/light-selection" -C Release -V --no-tests=error
+
 test: ## Run the model viewer Node tests without a GPU
 	node --test "examples/model-viewer/*.test.mjs"
+	node --test website/release.test.mjs
 
-check: core example test ## Run the portable no-GPU C++ core, first-frame and Node checks
+check: core example lights test ## Check the CPU core, both examples, viewer and release metadata
 
 viewer: ## Build the Windows D3D12 model viewer into out/viewer/player
 	cmake -S examples/model-viewer -B "$(BUILD)/viewer" $(release)

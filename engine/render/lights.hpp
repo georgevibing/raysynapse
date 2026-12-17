@@ -30,6 +30,10 @@ constexpr uint32_t MAX_LIGHTS = 4096, MAX_BYTES = 4 * 1024 * 1024;
 struct Options {
     Method method = Method::clustered;
     uint32_t tileSize = 32, maxPerTile = MAX_LIGHTS;
+    // Use the reconstructed eye ray and squared chord for broad spots too.
+    bool reconstructSpots = false;
+    bool spotBounds = false; // Ignore only tiles outside the finite cone.
+    bool farBounds = false;  // Append a second XY grid past a shared depth.
     bool operator==(const Options&) const = default;
 };
 struct Stats {
@@ -65,7 +69,7 @@ inline void validate(const Light& light) {
         throw std::invalid_argument("Invalid spotlight axis or unresolved cone angle");
 }
 
-inline void pack(uint32_t* dest, const Light& l) {
+inline void pack(uint32_t* dest, const Light& l, bool reconstruct = false) {
     const auto range2 = l.range * l.range;
     const auto spot = l.outer > 0;
     const auto cosOuter = spot ? std::cos(l.outer) : -1.f;
@@ -75,7 +79,7 @@ inline void pack(uint32_t* dest, const Light& l) {
     // erase the entire falloff. Encode the squared chord in spare words.
     // Keep the original cosine fields for the other spots and older readers.
     float limit = 0, inverse = 0;
-    if (spot && l.outer <= .125f) {
+    if (spot && (reconstruct || l.outer <= .125f)) {
         const auto chord2 = [](double angle) {
             const double half = 2 * std::sin(.5 * angle);
             return half * half;
@@ -93,6 +97,30 @@ inline void pack(uint32_t* dest, const Light& l) {
 
 struct Span {
     uint32_t begin, end;
+};
+
+// A spot occupies a spherical sector about the light apex. Its furthest
+// offset along a plane normal is either the radius in that direction or
+// a point on the sloping cone boundary. Keep the apex as a third case.
+// Widen angular support to cover the packed float axis, normalization,
+// angle encoding and both shader ramps. Keep the range and raster guards.
+struct Sector {
+    glm::dvec3 axis{};
+    double cosine = -1, sine = 0;
+    explicit Sector(const Light& light, bool enabled) {
+        if (enabled && light.outer > 0) {
+            axis = glm::normalize(glm::dvec3(light.direction));
+            cosine = std::cos(double(light.outer)) - 128 * std::numeric_limits<float>::epsilon();
+            sine = std::sqrt(1 - cosine * cosine);
+        }
+    }
+    double support(double along, double norm, double floor = 0) const {
+        if (along >= cosine * norm)
+            return norm;
+        const double across = std::sqrt(std::max(0., norm * norm - along * along));
+        const double limit = cosine * along + sine * across;
+        return limit >= 0 ? limit : floor * limit;
+    }
 };
 
 // For edge e, clip.x - e * clip.w is linear in world space. A sphere's
@@ -114,7 +142,8 @@ struct Axis {
         }
     }
 
-    Span span(double center, double depth, double radius, double extent, double error) const {
+    Span span(double center, double depth, double radius, double extent, double error, const Sector& shape,
+              double projected, double axialDepth, double floor) const {
         // Include raster sample/interpolation near the tile boundary and
         // roundoff from projection and camera-relative position arithmetic.
         const auto guard = error + pixel * (std::abs(depth) + extent);
@@ -123,7 +152,8 @@ struct Axis {
             while (lo < hi) {
                 const auto mid = (lo + hi) / 2;
                 const Plane& p = planes[mid + unsigned(right)];
-                const double limit = p.norm * radius + guard;
+                const double axis = projected - p.slope * axialDepth;
+                const double limit = shape.support(right ? -axis : axis, p.norm, floor) * radius + guard;
                 if (center - p.slope * depth > (right ? limit : -limit))
                     lo = mid + 1;
                 else
@@ -161,7 +191,7 @@ struct Scratch {
 };
 
 inline void assign(const FrameView& view, std::span<const Light> lights, uint32_t tile, uint32_t* grid,
-                   uint32_t stride, uint32_t slices, Scratch& scratch) {
+                   uint32_t stride, uint32_t slices, Scratch& scratch, bool spotBounds, double clipW = 0) {
     const glm::dmat4 rows = glm::transpose(glm::dmat4(view.viewProjection));
     const auto x = rows[0], y = -rows[1], w = rows[3];
     const Axis horizontal(x, w, uint32_t(view.screen.x), tile, scratch.planes.data());
@@ -185,14 +215,26 @@ inline void assign(const FrameView& view, std::span<const Light> lights, uint32_
                 const double extent = wNorm * radius;
                 const auto magnitudes = glm::abs(p) + glm::dvec4(radius, radius, radius, 0.);
                 const auto error = 32 * std::numeric_limits<float>::epsilon() * glm::dot(scale, magnitudes);
-                if (depth + extent + error <= 0)
+                const Sector shape(light, spotBounds);
+                const auto axialDepth = glm::dot(glm::dvec3(w), shape.axis);
+                const auto hi = depth + radius * shape.support(axialDepth, wNorm) + error;
+                if (hi < clipW || hi <= 0)
                     continue;
-                u = horizontal.span(glm::dot(x, p), depth, radius, extent, error);
-                v = vertical.span(glm::dot(y, p), depth, radius, extent, error);
+                // Beyond clipW every receiver lies at least this fraction of
+                // the radius from the apex. Negative support shrinks to that
+                // inner radius. No division by the projected depth of the tip.
+                const auto floor =
+                    clipW > 0 && extent > 0 ? std::clamp((clipW - depth - error) / extent, 0., 1.) : 0.;
+                u = horizontal.span(glm::dot(x, p), depth, radius, extent, error, shape,
+                                    glm::dot(glm::dvec3(x), shape.axis), axialDepth, floor);
+                v = vertical.span(glm::dot(y, p), depth, radius, extent, error, shape,
+                                  glm::dot(glm::dvec3(y), shape.axis), axialDepth, floor);
                 if (u.begin >= u.end || v.begin >= v.end)
                     continue;
-                if (slices)
-                    z = {slice(float(depth - extent - error)), 1 + slice(float(depth + extent + error))};
+                if (slices) {
+                    const auto lo = depth - radius * shape.support(-axialDepth, wNorm) - error;
+                    z = {slice(float(lo)), 1 + slice(float(hi))};
+                }
             }
             const auto bit = 1u << (i % 32);
             toggle(xEdges, u, bit);
@@ -275,11 +317,25 @@ class Set {
             scratch.planes.resize(nx + ny + 2);
             scratch.edges.resize(nx + ny + slices + 3);
         }
-        packed.assign(useGrid ? size : base, 0);
+        float clipW = 0;
+        const auto extra = nx * ny * stride;
+        if (useGrid && options.spotBounds && options.farBounds && size + extra <= MAX_BYTES / 4) {
+            const auto w = glm::dvec4(glm::transpose(view.viewProjection)[3]);
+            const auto norm = glm::length(glm::dvec3(w));
+            for (const auto& light : lights) {
+                if (light.outer <= 0 || !light.range)
+                    continue;
+                const auto depth = glm::dot(w, glm::dvec4(light.position, 1));
+                const auto extent = light.range * norm;
+                if (std::abs(depth) < extent * .25 && extent < std::numeric_limits<float>::max())
+                    clipW = std::max(clipW, float(.25 * extent));
+            }
+        }
+        packed.assign(useGrid ? size + (clipW > 0 ? extra : 0) : base, 0);
         info = {.lights = count, .bytes = uint32_t(packed.size() * 4), .gridFallback = fallback};
         packed[0] = count;
         for (uint32_t i = 0; i < count; ++i)
-            pack(packed.data() + HEADER + i * LIGHT, lights[i]);
+            pack(packed.data() + HEADER + i * LIGHT, lights[i], options.reconstructSpots);
         if (!useGrid)
             return;
 
@@ -291,7 +347,11 @@ class Set {
         packed[5] = slices ? base + info.tiles * stride : 0;
         packed[6] = base;
         auto* grid = packed.data() + base;
-        assign(view, lights, tile, grid, stride, slices, scratch);
+        assign(view, lights, tile, grid, stride, slices, scratch, options.spotBounds);
+        if (clipW > 0) {
+            packed[7] = std::bit_cast<uint32_t>(clipW);
+            assign(view, lights, tile, packed.data() + size, stride, 0, scratch, true, clipW);
+        }
         for (uint32_t i = 0; i < info.tiles; ++i) {
             auto& header = grid[i * stride];
             const uint32_t overlap = header >> 16;

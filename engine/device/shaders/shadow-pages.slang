@@ -233,14 +233,12 @@ float pageVisibility(uint id,float3 p,float3 geometricNormal,float3 toLight,
         }
         uint face=first+stride*index;
         Transform m=pageMatrix(face);
-#ifdef SAMPLE_CUTOUTS
-        // Do not subtract the light twice for a narrow spotlight.
+        // Preserve the eye-relative hit on reconstructed spots.
         // Preserve the near plane in the reversed projection.
         if(kind==1u&&relativeSpot) {
             m.w=float4(0.,0.,m.w.z,0.);
             p=relativePoint;
         }
-#endif
         PAGE_PRECISE float4 clip=m.apply(float4(p,1));
         float edge=max(abs(clip.x),abs(clip.y));
         if(kind==3u&&edge>1.&&blend==0.) continue;

@@ -24,7 +24,7 @@ There is no collision detection. If you fly through a wall or out of the lit are
 3. [render.mjs](render.mjs) copies the matrix and vector prefix of `FrameView` into a WebGPU uniform. [pass.wgsl](pass.wgsl) reconstructs the world ray for each pixel.
 4. Each example supplies its own `world` function for geometry, lighting, atmosphere and display colour. Read the notes for [Heliopause](heliopause.md), [The Drowned Choir](choir.md) and [Blue Meridian](meridian.md).
 
-These custom passes illustrate a host using the render core. They bypass the mesh draw list and use scene-specific WGSL. For the shared Slang materials, model import and Direct3D 12 path, try the [model viewer](../model-viewer/README.md). The flights were added after the first alpha tag.
+These custom passes illustrate a host using the render core. They bypass the mesh draw list and use scene-specific WGSL. For the shared Slang materials, model import and Direct3D 12 path, try the [model viewer](../model-viewer/README.md). The flights first shipped in the second alpha.
 
 ## Run locally
 

@@ -3,7 +3,8 @@ import {cpSync, copyFileSync, mkdirSync, existsSync, readFileSync, writeFileSync
 import {execFileSync} from "node:child_process";
 import {home} from "./home.mjs";
 import {docs} from "./docs.mjs";
-import {repo, worlds} from "./layout.mjs";
+import {repo, version, worlds} from "./layout.mjs";
+import viewer from "./viewer.json" with {type: "json"};
 
 const output = "out/site";
 mkdirSync(output+"/worlds", {recursive:true});
@@ -23,11 +24,19 @@ for (const file of ["flight.mjs","flight.wasm"]) copyFileSync("out/flight/"+file
 for (const file of ["render.mjs","pass.wgsl",...worlds.flatMap(([id])=>[id+".mjs",id+".wgsl"])]) {
   copyFileSync("examples/worlds/"+file,output+"/worlds/"+file);
 }
-const archive = "out/raysynapse-0.1.0-alpha.1-web.zip";
-const digest = "dba3776af449d8dabfae2f38653880cdf09f0e3042be3f90b3414f0b9d82a9ed";
-const data = existsSync(archive) ? readFileSync(archive) :
-    Buffer.from(await (await fetch(repo+"/releases/download/v0.1.0-alpha.1/raysynapse-0.1.0-alpha.1-web.zip")).arrayBuffer());
-if (createHash("sha256").update(data).digest("hex") !== digest) throw new Error("Unverified alpha archive");
+if (viewer.version !== version) throw new Error("The viewer pin must match package.json");
+const filename = `raysynapse-${version}-web.zip`;
+const archive = "out/"+filename;
+async function download() {
+  const url = `${repo}/releases/download/v${version}/${filename}`;
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`Could not fetch ${url} (HTTP ${response.status})`);
+  return Buffer.from(await response.arrayBuffer());
+}
+const data = existsSync(archive) ? readFileSync(archive) : await download();
+if (createHash("sha256").update(data).digest("hex") !== viewer.sha256) {
+  throw new Error(`Checksum mismatch for ${archive}. Verify the archive against the official release.`);
+}
 if (!existsSync(archive)) writeFileSync(archive,data);
 if (process.platform === "win32") execFileSync("tar",["-xf",archive,"-C",output+"/viewer"]);
 else execFileSync("unzip",["-qo",archive,"-d",output+"/viewer"]);

@@ -1,58 +1,32 @@
 # Contributing to RaySynapse
 
-Bug reports with minimal reproductions, portability fixes and focused pull requests for `engine/` and `examples/` are welcome during the `0.1.0-alpha.1` preview. Open an issue before starting large changes, as public APIs, shader bindings and pack formats can still evolve.
+You can help without a GPU. Try a [first build](docs/build.md#run-the-portable-no-gpu-check), fix a confusing step in a guide or narrow down a bug in the [issue tracker](https://github.com/georgevibing/raysynapse-renderer/issues). Please follow our [code of conduct](CODE_OF_CONDUCT.md).
 
-Do not report suspected security vulnerabilities in public issues. Follow [`SECURITY.md`](SECURITY.md) instead.
+## Get help or share an idea
 
-## Reporting a bug
+- **Need help?** [Search the guides](https://georgevibing.github.io/raysynapse-renderer/docs/) or [ask a question](https://github.com/georgevibing/raysynapse-renderer/issues/new). Tell us what you tried and where you got stuck.
+- **Found a bug?** [Send a bug report](https://github.com/georgevibing/raysynapse-renderer/issues/new?template=bug.yml). For a rendering issue, the built-in [viewer model](examples/model-viewer/README.md) or a [flight](examples/worlds/README.md) with a timeline position makes a useful test case.
+- **Have a feature in mind?** [Describe your use case](https://github.com/georgevibing/raysynapse-renderer/issues/new?template=feature.yml) before starting a large change, especially one affecting public APIs, shader bindings or pack formats.
+- **Suspect a vulnerability?** [Report it privately](SECURITY.md). Keep sensitive details out of public issues and pull requests.
 
-Copy the template below into your issue and fill in each applicable section.
+## Open a pull request
 
-````markdown
-### Summary
-One sentence describing the failure.
+Fork the repository, create a branch from `main` and keep the change focused. A small documentation fix can go straight to a pull request.
 
-### Version and environment
-- Release tag or commit hash (`0.1.0-alpha.1` or commit)
-- OS, CPU architecture and compiler version
-- CMake, Ninja, Node and `slangc` versions
+1. For a behavior change, update the affected guide, runnable example and test together. Explain how to try it, what to expect, limits and how to undo it.
+2. Keep `engine/` usable on its own with GLM as the only dependency of `engine::render`. Keep optional modules off by default. Put application logic in the host or example.
+3. Keep builds under `out/`. Remove credentials and private data from logs and captures. Share only material you can publish. Pin new dependencies by hash and record third-party dependencies and assets in [NOTICES.md](NOTICES.md).
+4. Open the pull request against `main`. Link any related issue, describe the result and list checks you ran or could not run. Contributions use the [MIT license](LICENSE).
 
-### Backend and GPU (if applicable)
-- Backend (`CPU only`, `Direct3D 12` or `WebGPU`)
-- Reported GPU adapter name and whether it is hardware or software fallback
-- GPU driver version and browser version (for WebGPU)
+## Check your change
 
-### Reproduction commands
-```sh
-# paste exact configure, build and run commands here
-```
+Run commands from the repository root. See the [build guide](docs/build.md#run-the-portable-no-gpu-check) for prerequisites and commands without GNU Make.
 
-### Input asset
-- Reproduces on `examples/first-frame` or generated `example.pack` (Yes or No)
-- Details of any custom `.glb` or `.pack` (only share assets you have rights to distribute)
+| Change | What to check |
+| --- | --- |
+| Code or examples | Run `make check` for the CPU core, first frame and viewer tests. Look for `Opaque draws: 1`. |
+| Assets, animation or materials | Also run `make portable` for the optional CPU modules. |
+| Guides or site | Follow [site setup](website/README.md), run `make site` and preview the page with `make docs`. |
+| Rendering | Build the [viewer](examples/model-viewer/README.md) with `make viewer` on Windows or `make viewer-web` and `make serve` for WebGPU. For a custom flight shader, use `make docs`. |
 
-### Observed and expected result
-- Full stderr output or unedited screenshot
-- Expected behavior
-````
-
-## Local verification
-
-Run the portable no-GPU suite before opening a pull request.
-
-```sh
-make check
-```
-
-Without GNU Make, run the CMake core tests, build and run `examples/first-frame`, and run `node --test "examples/model-viewer/*.test.mjs"`.
-
-If your change affects `engine/device/`, shaders or `examples/model-viewer/`, also test `make viewer` on Windows Direct3D 12 or `make viewer-web` with `make serve` in desktop Chromium WebGPU when you have the toolchain and hardware. Record the exact commands, reported GPU adapter and any untested paths in the pull request.
-
-## Guidelines
-
-- Keep `engine/` buildable on its own with `engine::render` GLM-only and optional modules off by default.
-- Keep `examples/` on stock public `engine::*` targets without modifying engine internals for one example.
-- Update the nearest `engine/**/README.md` or root guide and add a focused test alongside behavior changes.
-- Keep [the published documentation](website/README.md) and its examples in sync with each feature. Run `make site` to validate the guides, camera paths and media budgets.
-- Keep dependencies minimal and hash-pinned, and never commit build artifacts (`.exe`, `.dll`, `.wasm`, `.pack`, `.rig`) or assets with unclear rights.
-- Contributions are accepted under the [MIT License](LICENSE). Note any new third-party dependency in [`NOTICES.md`](NOTICES.md).
+For visual changes, compare the same view in motion before and after the change. Include the backend, GPU, quality setting and any experimental options. Identify custom shaders and use actual renderer captures. If you lack the hardware, describe the check another contributor can run.

@@ -35,6 +35,8 @@ struct Quality {
     bool materialMaps = false; // Opt into render-thread overlays on photometric pipelines.
     // Stage the matched photometric vertex and pixel pair with engine_stage_differential_motion.
     bool differentialMotion = false;
+    // Replay the ordered transparent draws with disjoint sample masks in 4x MSAA.
+    bool separateCoverage = false;
 };
 
 #ifdef ENGINE_STUDIO_BENCHMARK
@@ -79,6 +81,9 @@ struct Effects {
     // Experimental. Integrate opaque textures, key and environment together.
     // Requires Quality::jointFiltering and filterNormals.
     bool jointFiltering = false;
+    // Positive values guarantee an upper bound on every exposed fragment RGB
+    // component before blending. Zero keeps the full normal HDR storage range.
+    float exposedPeak = 0;
     bool operator==(const Effects&) const = default;
 };
 
@@ -140,6 +145,7 @@ class Pipeline final {
         checkProfile(input, lighting, effects);
         const auto sun = lightView(lighting, effects);
         input.cut |= effects != lastEffects || lighting.exposure != lastLight.exposure ||
+                     selection.reconstructSpots != lastReconstruction ||
                      (!effects.continuousLighting && (lighting != lastLight || changedLights));
         const auto& packet = renderer.prepare(input, {sun}, std::forward<Policy>(policy));
         if (bend)
@@ -151,6 +157,8 @@ class Pipeline final {
             if (photometric) {
                 localSet.build(packet.view, sources, selection);
                 renderer.output().lightWords = localSet.words();
+                renderer.output().reconstructSpots = selection.reconstructSpots;
+                renderer.output().plainSpots = reconstructedList && shadowOptions.lights.empty();
             }
             if (shadowSet)
                 prepareShadows(lighting, effects);
@@ -168,6 +176,7 @@ class Pipeline final {
         if (bend)
             lastBend = *bend;
         changedLights = false;
+        lastReconstruction = selection.reconstructSpots;
         lastEffects = effects;
         lastLight = lighting;
     }
@@ -186,6 +195,8 @@ class Pipeline final {
     struct Packet : render::FramePacket<1> {
         glm::vec2 clipPlanes{};
         std::span<const uint32_t> lightWords;
+        bool reconstructSpots = false;
+        bool plainSpots = false;
         std::vector<uint8_t> masks;
         std::vector<render::shadows::State> casters;
         std::span<const uint32_t> shadowWords;
@@ -210,6 +221,7 @@ class Pipeline final {
     float atmosphereHeight = 0;
     std::vector<render::lights::Light> sources;
     render::lights::Options selection;
+    bool reconstructedList = false, lastReconstruction = false;
     render::lights::Set localSet;
     const render::Scene* shadowScene = nullptr;
     std::unique_ptr<render::shadows::Set> shadowSet;

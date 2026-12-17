@@ -11,7 +11,7 @@ pnpm install --frozen-lockfile
 make docs PORT=8080
 ```
 
-Open [localhost](http://127.0.0.1:8080/). Stop with Ctrl+C. The first build fetches GLM and the public alpha viewer. It verifies the ZIP by SHA-256 before extraction. A local copy at `out/raysynapse-0.1.0-alpha.1-web.zip` is verified the same way.
+Open [localhost](http://127.0.0.1:8080/). Stop with Ctrl+C. The first build fetches GLM and the public alpha viewer. It verifies the ZIP by SHA-256 before extraction. A local copy at `out/raysynapse-0.1.0-alpha.2-web.zip` is verified the same way.
 
 Without Make, run the underlying commands.
 
@@ -33,4 +33,4 @@ The output directory is `out/site`. With the local server running, rebuild with 
 
 The [Pages workflow](../.github/workflows/pages.yml) builds public pull requests and publishes successful main builds. The example uses relative resource URLs for both a project subpath and a domain root. Once a custom domain is configured in Pages, update the public share URL in [layout.mjs](layout.mjs) and links to the site in the guides and README.
 
-Keep the viewer release tag and checksum in sync. The landing page loads WebP stills, the MP4 only loads on play, and the WebGPU code and Wasm only load on entry. The three previews were captured at 2560 × 1440 at route time zero and resized. The 30 fps reel uses the same scene code with titles and an original score. Recheck the visuals and refresh the media when the worlds change.
+Keep the [viewer pin](viewer.json) in sync with [the release](../docs/releases.md). The landing page loads WebP stills, the MP4 only loads on play, and the WebGPU code and Wasm only load on entry. The three previews were captured at 2560 × 1440 at route time zero and resized. The 30 fps reel uses the same scene code with titles and an original score. Recheck the visuals and refresh the media when the worlds change.

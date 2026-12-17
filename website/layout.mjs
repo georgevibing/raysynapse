@@ -1,5 +1,7 @@
 export const repo = 'https://github.com/georgevibing/raysynapse-renderer';
-export const release = repo + '/releases/tag/v0.1.0-alpha.1';
+import metadata from '../package.json' with {type: 'json'};
+export const version = metadata.version;
+export const release = repo + '/releases/tag/v' + version;
 export const site = 'https://georgevibing.github.io/raysynapse-renderer/';
 export const worlds = [
   ['heliopause', 'Heliopause', 'A solar gate rising from windblown dunes', 'Dunes, metal and dust'],

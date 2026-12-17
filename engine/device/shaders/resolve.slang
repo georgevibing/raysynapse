@@ -6,6 +6,13 @@
 [[vk::binding(5,0)]] Texture2D<float4> atmosphereAtlas : register(t3);
 #endif
 
+float3 sceneUnits(float3 stored) {
+#ifdef PHOTOMETRIC
+    return stored/frame.reserved[1].w;
+#else
+    return stored;
+#endif
+}
 #ifdef FOUR_SAMPLES
 [[vk::binding(1,0)]] Texture2DMS<float4,4> sceneColor : register(t0);
 [[vk::binding(2,0)]] Texture2DMS<float4,4> motion : register(t1);
@@ -17,6 +24,7 @@ float4 readScene(int2 p) {
     float4 result=0;
     [unroll] for(int k=0;k<4;++k) {
         float4 c=sceneColor.Load(p,k);
+        c.rgb=sceneUnits(c.rgb);
 #ifdef ATMOSPHERE
         // Opaque coverage remains complete even for alpha-tested foliage.
         if(motion.Load(p,k).w!=0) c.a=1;
@@ -73,6 +81,7 @@ Resolved psResolve(float4 position:SV_Position) {
     float4 mv=readMotion(pixel);
 #else
     float4 current=sceneColor.Load(int3(pixel,0));
+    current.rgb=sceneUnits(current.rgb);
     float4 mv=motion.Load(int3(pixel,0));
 #endif
     float2 uv=position.xy*frame.screen.zw+mv.xy;
@@ -119,7 +128,7 @@ Resolved psResolve(float4 position:SV_Position) {
 #ifdef FOUR_SAMPLES
                 float3 xyz=yCoCg(readScene(q).rgb);
 #else
-                float3 xyz=yCoCg(sceneColor.Load(int3(q,0)).rgb);
+                float3 xyz=yCoCg(sceneUnits(sceneColor.Load(int3(q,0)).rgb));
 #endif
                 mean+=xyz; second+=xyz*xyz;
                 lo=min(lo,xyz); hi=max(hi,xyz);

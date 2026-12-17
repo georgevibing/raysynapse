@@ -1,5 +1,6 @@
 #include "transport.hpp"
 #include "../render/atmosphere.hpp"
+#include <bit>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
@@ -79,6 +80,8 @@ void transport() {
     packet.view.sampling = render::Sampling::single;
     require(pack().temporal.x == 0, "Single sample excludes history");
     rejects([] { gpu::detail::validateQuality({.shadowResolution = 0}); });
+    rejects([] { gpu::detail::validateQuality({.photometric = true, .separateCoverage = true}); });
+    gpu::detail::validateQuality({.sceneSamples = 4, .photometric = true, .separateCoverage = true});
     rejects([&] { gpu::lightView(light, {.samples = 0}); });
     rejects([&] { gpu::lightView(light, {.samples = 65}); });
     rejects([&] { gpu::lightView(light, {.feedback = 1}); });
@@ -93,6 +96,22 @@ void transport() {
                 glm::vec3(values.clear) == glm::vec3(light.clear) * light.exposure,
             "Environment substitutes ambient and gain is applied only once");
     require(values.reserved[3] == glm::vec4(0), "Stock depth and finite receiver volume");
+    require(values.reserved[1].w == 1, "Default scene range");
+    for (float peak : {1.e-6f, 500.f, 507.8125f, 508.f, 65000.f}) {
+        auto bounded = effects;
+        bounded.exposedPeak = peak;
+        auto settings = pack();
+        gpu::detail::configurePhotometry(settings, bounded, true, true);
+        const float scale = settings.reserved[1].w;
+        require(scale >= 1 && scale <= 65536 && std::has_single_bit(unsigned(scale)) &&
+                    peak * scale <= 65000 && (scale == 65536 || peak * scale * 2 > 65000) &&
+                    settings.clear == values.clear && bounded != effects,
+                "Bounded scale must fit, preserve clear and invalidate history");
+        bounded.measurement = gpu::Measurement::illuminance;
+        settings = pack();
+        gpu::detail::configurePhotometry(settings, bounded, false, false);
+        require(settings.reserved[1].w == 1, "Lux uses the two-channel encoding");
+    }
     for (unsigned flags = 0; flags < 4; ++flags) {
         auto mode = effects;
         mode.preciseShadowDepth = (flags & 1u) != 0;

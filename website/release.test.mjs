@@ -1,0 +1,37 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {existsSync, readFileSync} from "node:fs";
+import {resolve, dirname} from "node:path";
+import {version, release, site} from "./layout.mjs";
+import viewer from "./viewer.json" with {type:"json"};
+import {home} from "./home.mjs";
+
+const read = file => readFileSync(file, "utf8");
+test("alpha versions, release badge, downloads and viewer agree", () => {
+  assert.match(version, /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)-alpha\.[1-9]\d*$/);
+  if (process.env.GITHUB_REF_TYPE === "tag") assert.equal(process.env.GITHUB_REF_NAME,"v"+version);
+  assert.equal(viewer.version,version);
+  assert.match(viewer.sha256,/^[a-f0-9]{64}$/);
+  assert.ok(home().includes(release) && home().includes("v"+version));
+  for (const file of ["README.md","docs/build.md","website/guides/start.md","docs/releases.md"]) {
+    assert.ok(read(file).includes(release),file+" should link the active release");
+  }
+  assert.ok(read("README.md").includes("v"+version.replaceAll("-","--")+"-preview-"));
+  for (const platform of ["web","source"]) {
+    assert.ok(read("docs/build.md").includes(`/v${version}/raysynapse-${version}-${platform}.zip`));
+  }
+  assert.ok(read("CHANGELOG.md").includes(`## [${version}](${release})`));
+  assert.ok(read("CHANGELOG.md").includes(`/compare/v${version}...HEAD`));
+  assert.ok(read("README.md").includes(site+"viewer/"));
+});
+
+test("front door and contribution links point to real files", () => {
+  for (const file of ["README.md","CONTRIBUTING.md","CODE_OF_CONDUCT.md","SECURITY.md",
+                      "docs/build.md","docs/releases.md","docs/many-lights.md"]) {
+    for (const [,url] of read(file).matchAll(/\]\(([^)]+)\)/g)) {
+      if (/^(https?:|mailto:|#)/.test(url)) continue;
+      const path=resolve(dirname(file),url.split("#")[0]);
+      assert.ok(existsSync(path),file+" links to missing "+url);
+    }
+  }
+});

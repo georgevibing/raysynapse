@@ -32,6 +32,9 @@ struct Varying {
 #ifdef TRANSPORT
     float4 previous : TEXCOORD6;
     float viewDepth : TEXCOORD7;
+    // Keep the original value for material derivatives and explicit sample
+    // interpolation. The extra attribute stays on the covered primitive.
+    centroid float4 coveredTint : TEXCOORD9;
 #if defined(SHADOW_PAGES) && !defined(CENTER_PAGES)
     // Keep pixel-centre derivatives and motion independent of coverage.
     centroid float3 sunReceiver : TEXCOORD8;
@@ -69,6 +72,7 @@ Varying vertex(Input v,uint instanceID,Transform vp) {
     bool packed=motionPacked(o.id);
     o.previous=a.previous.apply(float4(packed?v.color.xyz:v.position,1));
     if(packed) o.color=vertexColor(v.color);
+    o.coveredTint=o.color;
 #endif
     return o;
 }

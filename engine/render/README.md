@@ -4,6 +4,8 @@ Link [engine::render](../README.md#use-it-in-another-cmake-project). This header
 
 ## Physical lighting inputs
 
+The [optional spot controls](../device/README.md#experimental-coverage-and-selection) extend the light upload. For an empty list keep the four zero words. Otherwise word 7 is the second grid's positive clip-W threshold as float bits, or zero. Its XY masks follow the ordinary grid and optional 256 depth slices. Check primary overflow first. Choose the tighter mask only if *both* the centre and reconstructed receiver are beyond the split. Union the two depth masks before intersecting XY. Read source IDs in ascending order. The `references` and `maxOverlap` statistics describe the primary grid. `bytes` charges both grids. See the [independent readers](lights-tests.cpp).
+
 Use [photometry](photometry.hpp) for manual gain, point and spot flux conversions and tints, [light selection](lights.hpp) for CPU lists and [shadow pages](shadow-pages.hpp) for bounded cache updates. These headers need only GLM and the standard library. The [hardware example](../device/README.md#meter-light-in-a-player) consumes all three. If you own submission, keep the borrowed arrays until the updates have been recorded, clear every dirty layer including empty ones, and reset the page set after a failed submission. Submit all updates before sampling the table.
 
 ### Shadow resolution

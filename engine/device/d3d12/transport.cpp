@@ -133,7 +133,7 @@ struct TransportStates {
     using Sides = std::array<Pipeline, 2>;
     ComPtr<ID3D12RootSignature> mesh, screen;
     Sides light, opaque, blended, caster;
-    std::optional<Sides> masked, integrated;
+    std::optional<Sides> masked, integrated, alternate;
     Pipeline resolve;
     void create(Context& ctx, const std::filesystem::path& dir, bool trace, const Quality& quality) {
         const bool physical = quality.photometric, pages = quality.shadowPages != 0,
@@ -156,6 +156,8 @@ struct TransportStates {
             filter.emplace(pixel("joint"));
             integrated.emplace();
         }
+        if (quality.separateCoverage)
+            alternate.emplace();
         if (quality.sampleCutouts) {
             coverage.emplace(pixel("coverage-" + scene));
             masked.emplace();
@@ -190,6 +192,13 @@ struct TransportStates {
             motion.BlendEnable = TRUE;
             motion.SrcBlend = motion.DestBlend = motion.SrcBlendAlpha = D3D12_BLEND_ZERO;
             motion.DestBlendAlpha = D3D12_BLEND_ONE;
+            // Preserve source-over order on each sample. Neither mask touches
+            // the other's destinations and the opaque depth is read-only.
+            if (alternate) {
+                desc.SampleMask = 0xau;
+                (*alternate)[side] = build(ctx, desc);
+                desc.SampleMask = 0x5u;
+            }
             blended[side] = build(ctx, desc);
         }
         if (pages) {
@@ -474,7 +483,12 @@ struct Pipeline::Impl {
         auto& slot = slots[cursor];
         auto frame = detail::constants(packet, lights, effects, resolution, skin.firstDraw());
         if (localData)
-            detail::configurePhotometry(frame, effects, hasEnvironment, packet.lightWords.size() > 4);
+            detail::configurePhotometry(frame, effects, hasEnvironment, packet.lightWords.size() > 4,
+                                        packet.reconstructSpots);
+        if (packet.plainSpots)
+            frame.reserved[0].x = 2;
+        if (states.alternate)
+            frame.reserved[3].w = 1;
         if (atmosphere)
             detail::configureAtmosphere(frame, effects);
         if (reverse)
@@ -610,6 +624,8 @@ struct Pipeline::Impl {
         detail::drawOpaque(packet.opaque, packet.instances, states.opaque, states.masked, draw,
                            effects.jointFiltering ? &states.integrated.value() : nullptr);
         draw(packet.transparent, states.blended);
+        if (states.alternate)
+            draw(packet.transparent, *states.alternate);
         finish(HDR);
 #ifdef ENGINE_STUDIO_BENCHMARK
         timer.mark(list, StudioTimestamps::RESOLVE_START);

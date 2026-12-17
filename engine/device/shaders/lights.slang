@@ -7,7 +7,7 @@ float4 localRecord(uint offset) {
 }
 
 float3 localContribution(uint id,Surface s,Instance a,float3 view,float3 position,
-                         float3 narrowOffset,float3 eye,float3 geometricNormal) {
+                         float3 narrowOffset,float3 eye,float3 geometricNormal,bool simple=false) {
     uint offset=8u+16u*id;
     float4 point=localRecord(offset);
     // Only squared-chord spots use a reconstructed receiver.
@@ -17,7 +17,7 @@ float3 localContribution(uint id,Surface s,Instance a,float3 view,float3 positio
     precise
 #endif
     float3 relative=(point.xyz-eye)-narrowOffset;
-    float3 delta=lightSet[offset+14]!=0u ? relative : point.xyz-position;
+    float3 delta=(simple || lightSet[offset+14]!=0u) ? relative : point.xyz-position;
     float dist2=dot(delta,delta);
     if(dist2<=0 || (point.w>0 && dist2>=point.w)) return 0;
     float3 direction=delta*rsqrt(dist2);
@@ -29,12 +29,12 @@ float3 localContribution(uint id,Surface s,Instance a,float3 view,float3 positio
     // retain physical falloff and are included in every depth slice.
     if(point.w>0) weight*=square(saturate(1-square(dist2/point.w)));
     float4 cone=localRecord(offset+8);
-    if(cone.w>-1) {
+    if(simple || cone.w>-1) {
         float3 ramp=localRecord(offset+12).xyz;
         // |axis - ray|^2 = 4 sin^2(theta/2). The ray points away from
         // the light, so negate the receiver-to-light direction here.
         float3 chord=direction+cone.xyz;
-        float falloff=ramp.z>0 ? (ramp.y-dot(chord,chord))*ramp.z :
+        float falloff=(simple || ramp.z>0) ? (ramp.y-dot(chord,chord))*ramp.z :
                                  (dot(-direction,cone.xyz)-cone.w)*ramp.x;
         weight*=square(saturate(falloff));
         if(weight<=0) return 0;
@@ -46,13 +46,18 @@ float3 localContribution(uint id,Surface s,Instance a,float3 view,float3 positio
     bool sampled=lightSet[offset+14]!=0u;
     weight*=pageVisibility(id,position,geometricNormal,direction,true,sampled,-delta);
 #else
-    weight*=pageVisibility(id,position,geometricNormal,direction);
+    if(!simple) {
+        bool corrected=frame.reserved[3].z>0 && lightSet[offset+14]!=0u;
+        weight*=pageVisibility(id,position,geometricNormal,direction,true,corrected,-delta);
+    }
 #endif
 #elif defined(RAY)
     if(frame.reserved[0].z==1 && frame.filterData.w>=0) {
         float3 hit=position;
 #ifdef SAMPLE_CUTOUTS
         if(lightSet[offset+14]!=0u) hit=eye+narrowOffset;
+#else
+        if(frame.reserved[3].z>0 && lightSet[offset+14]!=0u) hit=eye+narrowOffset;
 #endif
         float3 origin=hit+geometricNormal*max(frame.filterData.z,.0001);
         float3 ray=point.xyz-origin;
@@ -63,7 +68,8 @@ float3 localContribution(uint id,Surface s,Instance a,float3 view,float3 positio
 }
 
 float3 localLights(Surface s,Instance a,float3 view,float3 position,float3 narrowOffset,float3 eye,
-                   float2 pixel,float viewDepth,float3 geometricNormal=float3(0)) {
+                   float2 pixel,float viewDepth,float sampleDepth,float3 geometricNormal=float3(0),
+                   bool simple=false) {
     uint count=lightSet[0];
     if(count==0u) return 0;
     uint stride=lightSet[1];
@@ -79,6 +85,15 @@ float3 localLights(Surface s,Instance a,float3 view,float3 position,float3 narro
         if(span==0xffffffffu) {
             tile=0u;
         } else {
+            // Check overflow on the primary tile first. Only use the tighter
+            // tile when both receivers are beyond the split.
+            float split=asfloat(lightSet[7]);
+            bool farTile=split>0. && viewDepth>=split;
+            farTile=farTile && sampleDepth>=split;
+            if(farTile) {
+                tile+=stride*(size.x*size.y+(lightSet[5]!=0u?256u:0u));
+                span=lightSet[tile];
+            }
             first=span&255u;
             end=(span>>8u)&255u;
             if(lightSet[5]!=0u) {
@@ -86,11 +101,8 @@ float3 localLights(Surface s,Instance a,float3 view,float3 position,float3 narro
                 depth=lightSet[5]+bin*stride;
                 uint z=lightSet[depth];
                 uint lo=z&255u, hi=(z>>8u)&255u;
-#ifdef SAMPLE_CUTOUTS
-                // The narrow receiver can straddle a bin edge. Retain the
-                // centre bin for all ordinary lights and merge by source ID.
-                float3 w=float3(frame.vp.x.w,frame.vp.y.w,frame.vp.z.w);
-                float sampleDepth=dot(w,narrowOffset);
+                // A reconstructed receiver may be in a different bin.
+                // Keep both bins in ascending ID order without duplicates.
                 uint other=clamp(asuint(max(0.,sampleDepth))>>20u,936u,1191u)-936u;
                 if(other!=bin) {
                     sampleSlice=lightSet[5]+other*stride;
@@ -98,12 +110,17 @@ float3 localLights(Surface s,Instance a,float3 view,float3 position,float3 narro
                     lo=min(lo,h&255u);
                     hi=max(hi,(h>>8u)&255u);
                 }
-#endif
                 first=max(first,lo);
                 end=min(end,hi);
             }
         }
     }
+    // Bound the sphere of either receiver. The primary distance d and
+    // participating distance r satisfy d^2 <= 33/32*r^2 + 33*L^2.
+    // Include coordinate cancellation and arithmetic margins before culling.
+    float3 envelope=abs((eye+narrowOffset)-position)
+                   +3.814697265625e-6*(abs(eye)+abs(narrowOffset)+abs(position));
+    float pad=34.*dot(envelope,envelope);
     float3 sum=0;
     [loop] for(uint word=first;word<end;++word) {
         uint bits=0xffffffffu;
@@ -111,18 +128,30 @@ float3 localLights(Surface s,Instance a,float3 view,float3 position,float3 narro
             bits=lightSet[tile+1u+word];
             if(depth!=0u) {
                 uint mask=lightSet[depth+1u+word];
-#ifdef SAMPLE_CUTOUTS
                 if(sampleSlice!=0u) mask|=lightSet[sampleSlice+1u+word];
-#endif
                 bits&=mask;
             }
-        } else if(word+1u==end) {
-            bits>>=31u-((count-1u)&31u);
+        } else if(stride==0u || (word+1u==end && (count&31u)!=0u)) {
+            // The reference and grid-size fallback remain fully scalar.
+            if(word+1u==end) bits>>=31u-((count-1u)&31u);
+        } else {
+            // Full word of an overflowing tile. Visit all 32 IDs.
+            bits=0u;
+            [loop] for(uint j=0u;j<32u;j+=8u) {
+                uint keep=0u;
+                [ForceUnroll] for(uint k=0u;k<8u;++k) {
+                    float4 p=localRecord(8u+16u*(32u*word+j+k));
+                    float3 v=p.xyz-position;
+                    uint reject=uint(p.w>0)&uint(dot(v,v)>1.032*p.w+pad);
+                    keep|=(reject^1u)<<k;
+                }
+                bits|=keep<<j;
+            }
         }
         [loop] while(bits!=0u) {
             uint id=32u*word+uint(firstbitlow(bits));
             bits&=bits-1u;
-            sum+=localContribution(id,s,a,view,position,narrowOffset,eye,geometricNormal);
+            sum+=localContribution(id,s,a,view,position,narrowOffset,eye,geometricNormal,simple);
         }
     }
     return sum;

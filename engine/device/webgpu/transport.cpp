@@ -27,7 +27,7 @@ struct Pipeline::Impl final : MapScene {
     wgpu::BindGroupLayout postLayout;
     wgpu::Sampler clamp;
     Sides lightStates, solids, blends;
-    std::optional<Sides> masked, integrated;
+    std::optional<Sides> masked, integrated, alternate;
     wgpu::RenderPipeline post;
     unsigned write = 0;
 
@@ -164,6 +164,11 @@ struct Pipeline::Impl final : MapScene {
             masked = pipelines(cutouts);
         }
         program.invalidateMotion = true;
+        if (quality.separateCoverage) {
+            program.mask = 0xau;
+            alternate = pipelines(program, true);
+            program.mask = 0x5u;
+        }
         blends = pipelines(program, true);
         constexpr std::array targets{OUTPUT, HDR};
         post = pipeline({pipelineLayout({postLayout}), load("resolve-vs"),
@@ -246,7 +251,12 @@ struct Pipeline::Impl final : MapScene {
             return false;
         Submission submission(*this);
         if (localData) {
-            detail::configurePhotometry(uniforms, effects, hasEnvironment, packet.lightWords.size() > 4);
+            detail::configurePhotometry(uniforms, effects, hasEnvironment, packet.lightWords.size() > 4,
+                                        packet.reconstructSpots);
+            if (packet.plainSpots)
+                uniforms.reserved[0].x = 2;
+            if (alternate)
+                uniforms.reserved[3].w = 1;
             if (atmosphere.view)
                 detail::configureAtmosphere(uniforms, effects);
             queue.WriteBuffer(localData, 0, packet.lightWords.data(), packet.lightWords.size_bytes());
@@ -294,8 +304,11 @@ struct Pipeline::Impl final : MapScene {
                      packet.opaque, packet.instances, solids, masked,
                      [&](auto ids, const Sides& states) { draw(cmds, ids, states); },
                      effects.jointFiltering ? &integrated.value() : nullptr);
-                 if (!packet.transparent.empty())
+                 if (!packet.transparent.empty()) {
                      draw(cmds, packet.transparent, blends);
+                     if (alternate)
+                         draw(cmds, packet.transparent, *alternate);
+                 }
              },
              {0, 0, 0, 0});
         pass("Temporal resolve", resolve[write], output.CreateView(), history[write].view, {},

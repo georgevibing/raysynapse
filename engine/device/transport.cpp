@@ -1,6 +1,7 @@
 #include "transport.hpp"
 #include "../materials/environment.hpp"
 #include "../render/atmosphere.hpp"
+#include <cmath>
 #include <glm/ext/matrix_clip_space.hpp>
 #include <glm/ext/matrix_transform.hpp>
 
@@ -147,11 +148,16 @@ void Pipeline::setLights(std::span<const render::lights::Light> lights, render::
         return;
     sources.assign(lights.begin(), lights.end());
     selection = options;
+    reconstructedList = options.reconstructSpots && !lights.empty() &&
+                        std::ranges::all_of(lights, [](const auto& source) { return source.outer > 0; });
     changedLights = true;
 }
 
 void Pipeline::checkProfile(const render::ViewInput& input, const Lighting& lighting,
                             const Effects& effects) const {
+    if (effects.exposedPeak != 0 &&
+        (!photometric || !(effects.exposedPeak > 0 && effects.exposedPeak <= 65000)))
+        throw std::invalid_argument("Exposed peak must be in (0, 65000] on a photometric pipeline");
     if (effects.jointFiltering &&
         (!jointFiltering || !effects.filterNormals || effects.measurement == Measurement::illuminance))
         throw std::invalid_argument(
@@ -239,6 +245,8 @@ void validateQuality(const Quality& quality) {
         throw std::invalid_argument("Live material maps require photometry");
     if (quality.directionalRefinement && !quality.shadowPages)
         throw std::invalid_argument("Directional refinement requires shadow pages");
+    if (quality.separateCoverage && (!quality.photometric || quality.sceneSamples != 4))
+        throw std::invalid_argument("Separate transparent coverage requires four photometric scene samples");
     if (quality.sampleCutouts && (!quality.photometric || quality.sceneSamples != 4))
         throw std::invalid_argument("Cutout coverage requires four photometric scene samples");
     if (quality.sceneSamples != 1 && !(quality.photometric && quality.sceneSamples == 4))
@@ -267,15 +275,21 @@ void configureAtmosphere(Constants& frame, const Effects& effects) {
     p.z = frame.eyeTime.y - effects.seaLevel;
     p.w = float(effects.atmosphereSteps);
 }
-void configurePhotometry(Constants& frame, const Effects& effects, bool environment, bool local) {
+void configurePhotometry(Constants& frame, const Effects& effects, bool environment, bool local,
+                         bool reconstruct) {
     const float gain = frame.ambientExposure.w;
     // The light pass and scene pass both store exposed radiance. The
     // resolved history and background must use exactly the same scale.
     frame.reserved[0] = {local ? 1.f : 0.f, float(effects.measurement), effects.traceLocalShadows ? 1.f : 0.f,
                          environment ? effects.environmentScale : 0.f};
-    frame.reserved[1] = {gain, float(effects.channel), effects.filterNormals ? 1.f : 0.f, 0.f};
-    frame.reserved[3] = {effects.preciseShadowDepth ? 1.f : 0.f, effects.extendSunReceivers ? 1.f : 0.f, 0,
-                         0};
+    // A power of two preserves linear source-over and the significand.
+    // Undo this attachment scale before clear, sky, display and temporal reuse.
+    float scale = 1;
+    if (effects.exposedPeak > 0 && effects.measurement != Measurement::illuminance)
+        scale = std::ldexp(1.f, std::min(16, std::ilogb(65000. / double(effects.exposedPeak))));
+    frame.reserved[1] = {gain, float(effects.channel), effects.filterNormals ? 1.f : 0.f, scale};
+    frame.reserved[3] = {effects.preciseShadowDepth ? 1.f : 0.f, effects.extendSunReceivers ? 1.f : 0.f,
+                         local && reconstruct ? 1.f : 0.f, 0};
     if (environment)
         frame.ambientExposure = {0, 0, 0, 1};
     else

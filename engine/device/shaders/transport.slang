@@ -104,9 +104,9 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     float2 du=ddx(i.uv), dv=ddy(i.uv);
 #endif
     Instance a=instances[i.id];
-#ifdef SAMPLE_CUTOUTS
     // Estimate the triangle plane while derivatives are still uniform.
     float3 facePlane=cross(ddx(i.position),ddy(i.position));
+#ifdef SAMPLE_CUTOUTS
     float2 offset=sampleOffset(sampleID);
     float4 position=atSample(float4(i.uv,0,1)/i.viewDepth,offset);
     float4 tint=atSample(i.color/i.viewDepth,offset);
@@ -115,7 +115,11 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     float4 base=cutoutColor(a,uv,tint/position.w);
     Surface s=readSurface(uv,base,i.normal,i.tangent,front,a,du,dv);
 #else
-    Surface s=readSurface(i.uv,i.color,i.normal,i.tangent,front,a);
+    float4 tint=i.color;
+#ifdef PHOTOMETRIC
+    if(frame.reserved[3].w>0) tint=i.coveredTint;
+#endif
+    Surface s=readSurface(i.uv,tint,i.normal,i.tangent,front,a);
 #endif
     float3 v=unit(frame.eyeTime.xyz-i.position);
     float3 d=frame.pointPosition.xyz-i.position;
@@ -125,7 +129,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     float3 fill=0;
     bool useGrid=frame.reserved[1].z>0 && a.surface.z>0 && a.detail.w==0;
     [branch] if(useGrid)
-        integrateMapped(a,s,i.color,i.normal,i.tangent,i.uv,du,dv,front,v,direct,fill);
+        integrateMapped(a,s,tint,i.normal,i.tangent,i.uv,du,dv,front,v,direct,fill);
 #else
     // A broad specular lobe does not guarantee a smooth diffuse response
     // at the terminator. Integrate both over the same normal footprint.
@@ -178,19 +182,29 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         float3 eye=abs(den)>1.e-12 ? frame.eyeTime.xyz : float3(0);
         float3 receiver=abs(den)>1.e-12 ? r*(z/den) : i.position;
 #ifdef SAMPLE_CUTOUTS
+        bool usePlane=true;
+#else
+        bool usePlane=frame.reserved[3].z>0.;
+#endif
         // The rasterized depth can be biased by snapped edge positions.
         // Anchor an eye ray in the original triangle plane instead. Near
         // parallel, degenerate or behind-eye hits retain interpolated W.
         float incidence=dot(facePlane,r);
-        if(abs(den)>1.e-12 && incidence*incidence>1.e-8*dot(facePlane,facePlane)*dot(r,r)) {
+        if(usePlane && abs(den)>1.e-12 && incidence*incidence>1.e-8*dot(facePlane,facePlane)*dot(r,r)) {
             float t=dot(facePlane,i.position-eye)/incidence;
             if(t*den>0.) receiver=r*t;
         }
-#endif
 #ifdef SHADOW_PAGES
-        extra=localLights(s,a,v,i.position,receiver,eye,i.clip.xy,i.viewDepth,plane);
+#ifndef SAMPLE_CUTOUTS
+        // Uniform for the whole draw. Keep the unshadowed spot loop free
+        // of per-light page lookups, retaining sun and built-in point pages.
+        [branch] if(frame.reserved[0].x>1.)
+            extra=localLights(s,a,v,i.position,receiver,eye,i.clip.xy,i.viewDepth,dot(w,receiver),plane,true);
+        else
+#endif
+            extra=localLights(s,a,v,i.position,receiver,eye,i.clip.xy,i.viewDepth,dot(w,receiver),plane);
 #else
-        extra=localLights(s,a,v,i.position,receiver,eye,i.clip.xy,i.viewDepth,unit(i.normal)*(front?1:-1));
+        extra=localLights(s,a,v,i.position,receiver,eye,i.clip.xy,i.viewDepth,dot(w,receiver),unit(i.normal)*(front?1:-1));
 #endif
     }
     float3 exposedBounce=0;
@@ -275,6 +289,9 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         float lux=(sunLux+pointLux+extra)[uint(frame.reserved[1].y)];
         light=lux<1 ? float3(lux*32768.,0,0) : float3(0,lux*(1./256.),0);
     }
+#endif
+#ifdef PHOTOMETRIC
+    light*=frame.reserved[1].w;
 #endif
     Result o;
     o.hdr=float4(min(light,65000),s.base.a);

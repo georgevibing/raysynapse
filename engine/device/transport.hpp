@@ -20,7 +20,8 @@ inline const char* pageProgram(bool directionalRefinement) {
 }
 void reverseDepth(Constants& frame, glm::vec2 planes);
 void configureAtmosphere(Constants& frame, const Effects& effects);
-void configurePhotometry(Constants& frame, const Effects& effects, bool environment, bool local);
+void configurePhotometry(Constants& frame, const Effects& effects, bool environment, bool local,
+                         bool reconstruct = false);
 
 // Choose from the resolved instances each frame. Preserve sorted draw IDs and
 // split before the backend can batch consecutive draws by material alone.

@@ -2,14 +2,26 @@
 
 Notable changes to the RaySynapse developer preview are recorded here.
 
-## On main since the alpha
+## [Unreleased](https://github.com/georgevibing/raysynapse-renderer/compare/v0.1.0-alpha.2...HEAD)
+
+## [0.1.0-alpha.2](https://github.com/georgevibing/raysynapse-renderer/releases/tag/v0.1.0-alpha.2) · 2026-12-17
+
+### Added
+
+- [Many-light selection (L03)](docs/many-lights.md) for moving spotlights and layered transparency. Opt into separate coverage, tighter spotlight bounds and a second grid for lights near the camera plane.
+- [CPU example](examples/light-selection/README.md) with a forced overflow check. Run `make lights`.
 
 - Added three [WebGPU flights](examples/worlds/README.md) with a C++ camera, custom world shaders, guided routes and free flight.
 - Added the [site and generated documentation](website/README.md), search, a captured reel and the hosted alpha model viewer. The original release files are unchanged.
 
-## 0.1.0-alpha.1 (Developer Preview)
+### Changed
 
-[Released 17 December 2026](https://github.com/georgevibing/raysynapse-renderer/releases/tag/v0.1.0-alpha.1).
+- Rebuild the C++ light producer, shaders and applications together. The packed light data changed. The new options default to off.
+- Full tiles check all sources in order. The 512-light fallback still exceeds 16.67 ms on both tested GPU paths. Very dim contributions can round to zero.
+
+[Compare with alpha 1](https://github.com/georgevibing/raysynapse-renderer/compare/v0.1.0-alpha.1...v0.1.0-alpha.2)
+
+## [0.1.0-alpha.1](https://github.com/georgevibing/raysynapse-renderer/releases/tag/v0.1.0-alpha.1) · 2026-12-17
 
 ### Added
 

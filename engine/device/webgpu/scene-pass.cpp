@@ -166,7 +166,7 @@ RenderPipeline ScenePass::pipeline(const Program& program, bool transparent, boo
                       .frontFace = FrontFace::CCW,
                       .cullMode = post || bothSides ? CullMode::None : CullMode::Back},
         .depthStencil = post ? nullptr : &depth,
-        .multisample = {.count = program.samples},
+        .multisample = {.count = program.samples, .mask = program.mask},
         .fragment = &fragment};
     return gpu.CreateRenderPipeline(&desc);
 }

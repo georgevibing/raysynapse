@@ -50,14 +50,21 @@ constexpr Perspective camera{{0, 0, 0}, {0, 0, -1}, 1.f, 1672.f / 941, .01f, 500
 
 // Independent consumer of the upload. A lane outside the header interval
 // is never evaluated by the fragment shader, even if its mask bit is set.
-bool contains(std::span<const uint32_t> words, uint32_t id, unsigned x, unsigned y, float w) {
+bool contains(std::span<const uint32_t> words, uint32_t id, unsigned x, unsigned y, float w,
+              float reconstructed = -1.f) {
     const auto stride = words[1];
     if (!stride)
         return true;
-    const auto tile = words[6] + ((x >> words[4]) + (y >> words[4]) * words[2]) * stride;
+    auto tile = words[6] + ((x >> words[4]) + (y >> words[4]) * words[2]) * stride;
     if (words[tile] == UINT32_MAX)
         return true;
+    if (reconstructed < 0)
+        reconstructed = w;
+    const auto split = std::bit_cast<float>(words[7]);
+    if (split > 0 && std::min(w, reconstructed) >= split)
+        tile += stride * (words[2] * words[3] + (words[5] ? 256u : 0u));
     auto includes = [&](uint32_t start) {
+        require(start + stride <= words.size(), "Light grid exceeds packet");
         const auto lane = id / 32;
         return lane >= (words[start] & 255) && lane < ((words[start] >> 8) & 255) &&
                (words[start + 1 + lane] & (1u << (id % 32)));
@@ -66,10 +73,13 @@ bool contains(std::span<const uint32_t> words, uint32_t id, unsigned x, unsigned
         return false;
     if (!words[5])
         return true;
-    int exponent;
-    const float mantissa = std::frexp(w, &exponent);
-    const int bin = std::clamp((exponent + 9) * 8 + int((mantissa - .5f) * 16), 0, 255);
-    return includes(words[5] + uint32_t(bin) * stride);
+    auto depth = [&](float value) {
+        int exponent;
+        const float mantissa = std::frexp(value, &exponent);
+        const int bin = value <= 0 ? 0 : std::clamp((exponent + 9) * 8 + int((mantissa - .5f) * 16), 0, 255);
+        return includes(words[5] + uint32_t(bin) * stride);
+    };
+    return depth(w) || depth(reconstructed);
 }
 
 void negatives() {
@@ -207,6 +217,199 @@ void coverage() {
     std::cout << checks << " near, edge and depth boundary checks\n";
 }
 
+// An oblique plane can put the interpolated and ray-plane receivers on
+// opposite sides of the split. Test both a pixel centre and a covered sample.
+// A spot aimed at the shallow point misses the distant tile. An ordinary
+// point source requires the deep slice in that same pixel.
+void grazing() {
+    const auto view = frame(camera, 0);
+    const auto& m = view.viewProjection;
+    const auto ray = [&](float offset) {
+        const float u = (832.5f + offset) * (2.f / 1672.f) - 1.f;
+        return vec3{(u + m[2][0]) / m[0][0], m[2][1] / m[1][1], -1};
+    };
+    for (float offset : {0.f, .375f}) {
+        // Half of one 8-bit raster subpixel at the centre, or a full MSAA
+        // sample offset. Both rays intersect in front of the camera.
+        const bool centre = offset == 0;
+        const auto deepRay = ray(centre ? -1.f / 512 : 0), shallowRay = ray(offset);
+        const float interpolated = centre ? 6.275f : 8.f, expected = centre ? 6.225f : 5.f;
+        const auto slope = (interpolated / expected - 1) / (shallowRay.x - deepRay.x);
+        const auto normal = glm::normalize(vec3{slope, 0, slope * deepRay.x - 1});
+        const auto deep = deepRay * interpolated;
+        const auto w = glm::dot(normal, deep) / glm::dot(normal, shallowRay);
+        require(std::abs(w - expected) < .001f && glm::dot(normal, shallowRay) > 1.e-4f,
+                "Invalid grazing plane control");
+        const auto nearPoint = shallowRay * w;
+        const vec3 tip = centre ? nearPoint + vec3(0, 0, .4f) : vec3(1, 0, 0);
+        const std::array<Light, 3> lights{{
+            {tip, centre ? .41f : 25.f, vec3(1), .01f, nearPoint - tip, centre ? .45f : .001f},
+            {deep, .02f, vec3(1)},
+            {{0, 0, 0}, 25, vec3(1), .01f, {0, 0, -1}, .15f},
+        }};
+        Set set;
+        for (auto method : {Method::tiled, Method::clustered}) {
+            set.build(view, lights,
+                      {.method = method, .reconstructSpots = centre, .spotBounds = true, .farBounds = true});
+            auto has = [&](unsigned id, float a, float b) {
+                return contains(set.words(), id, 832, 470, a, b);
+            };
+            const auto split = std::bit_cast<float>(set.words()[7]);
+            const auto below = std::nextafter(split, 0.f);
+            require(split == 6.25f && has(0, below, below) && !has(0, split, split),
+                    "Far tile must activate exactly at the split");
+            require(!has(0, interpolated, interpolated) && has(0, interpolated, w) && has(0, w, interpolated),
+                    "Far tile discarded a shallow intersection");
+            if (!centre && method == Method::clustered)
+                require(!has(1, w, w) && has(1, 8, w) && has(1, w, 8),
+                        "Merged receiver lost the ordinary depth bin");
+        }
+    }
+}
+
+void spotPressure() {
+    const Light spot{.range = 25, .intensity = vec3(1), .outer = .15f};
+    std::vector<Light> lights(MAX_LIGHTS, spot);
+    const auto view = frame(camera, 1);
+    const Options bounded{.spotBounds = true, .farBounds = true};
+    Set set, baseline;
+    baseline.build(view, lights);
+    set.build(view, lights, {.farBounds = true});
+    require(std::ranges::equal(set.words(), baseline.words()), "Far grid needs a cone opt-in");
+    // All tips coincide with the eye. A distant corner sees no cone, but
+    // ordinary overflow must still select every ID before the far lookup.
+    set.build(view, lights, bounded);
+    require(!contains(set.words(), 4095, 0, 0, 8), "Insensitive cone test");
+    set.build(view, lights, {.maxPerTile = 4, .spotBounds = true, .farBounds = true});
+    require(set.stats().overflow && contains(set.words(), 4095, 0, 0, 8), "Lost overflow ID");
+    set.build(frame(camera, 1, 4096, 1500), lights, bounded);
+    require(!set.words()[7] && set.words()[1] && !set.stats().gridFallback &&
+                set.words().size_bytes() <= MAX_BYTES,
+            "Extra grid displaced the primary grid");
+    set.build(frame(camera, 1, 8192, 4096), lights, bounded);
+    require(!set.words()[7] && !set.words()[1] && set.stats().gridFallback, "Missing full grid fallback");
+    for (auto& light : lights)
+        light.position.z = -12;
+    set.build(view, lights, bounded);
+    require(!set.words()[7], "Distant lights allocated a second grid");
+}
+
+// Require every positive incident term under the mathematical cone and
+// either float ramp. This oracle uses no builder projection or sector code.
+bool illuminated(const Light& light, vec3 point, vec3 eye) {
+    const auto ray = glm::dvec3(point) - glm::dvec3(light.position);
+    const auto distance = glm::length(ray);
+    if ((!light.range || distance < light.range) &&
+        (!light.outer || glm::dot(ray, glm::normalize(glm::dvec3(light.direction))) >
+                             distance * std::cos(double(light.outer))))
+        return true;
+    const auto axis = glm::normalize(light.direction);
+    for (bool reconstructed : {false, true}) {
+        const auto d = reconstructed ? (point - eye) - (light.position - eye) : point - light.position;
+        const float d2 = glm::dot(d, d);
+        if (!(d2 > 0) || (light.range && d2 >= light.range * light.range))
+            continue;
+        const auto direction = d * (1.f / std::sqrt(d2));
+        if (!light.outer || (!reconstructed && glm::dot(direction, axis) > std::cos(light.outer)))
+            return true;
+        const double chord = 2 * std::sin(.5 * light.outer);
+        const auto diff = direction - axis;
+        if (reconstructed && glm::dot(diff, diff) < float(chord * chord))
+            return true;
+    }
+    return false;
+}
+
+void spotCoverage(unsigned frames) {
+    Random random;
+    auto vector = [&] {
+        return glm::normalize(vec3{random.signedUnit(), random.signedUnit(), random.signedUnit()});
+    };
+    constexpr float angles[]{.001f, .05f, .125f, .125001f, .22f, .45f, .8f, 1.57f};
+    std::array<Set, 4> sets;
+    unsigned required = 0, nearHits = 0, edgeHits = 0;
+    for (unsigned tick = 0; tick < frames; ++tick) {
+        const auto tile = 16u << (tick % 5);
+        const unsigned width = tick % 3 ? 1672 : 1901, height = tick % 3 ? 941 : 1301;
+        const auto eye = vector() * (tick % 4 ? 25.f : 10000.f), axis = vector();
+        const auto right = glm::normalize(glm::cross(axis, vec3(0, 1, 0)));
+        const auto up = glm::cross(right, axis);
+        const float fov = .25f + random.next() * 2.2f;
+        const Perspective lens{eye, axis, fov, float(width) / height, .001f, 2500.f};
+        const auto view = frame(lens, tick, width, height);
+        const auto split = 6.25f * glm::length(vec3(glm::transpose(view.viewProjection)[3]));
+        std::vector<Light> lights;
+        std::vector<glm::vec4> receivers;
+        for (unsigned j = 0; j < 511; ++j) {
+            auto uv = [&](unsigned dim) {
+                const auto edge = unsigned(random.next() * dim) / tile * tile;
+                return j % 2 ? random.next() : (edge + .5f * random.signedUnit()) / dim;
+            };
+            const float u = uv(width), v = uv(height);
+            float z = std::exp2(10 * random.next() - 5);
+            if (j % 4 == 0)
+                z = split * (1 + 1.e-6f * random.signedUnit());
+            if (j % 4 == 1)
+                z = .03f * (1 + 1.e-6f * random.signedUnit());
+            const auto p = eye + z * (axis + std::tan(fov * .5f) *
+                                                 (right * ((2 * u - 1) * lens.aspect) + up * (1 - 2 * v)));
+            const auto clip = view.viewProjection * glm::vec4(p, 1);
+            const auto x = (.5f + .5f * clip.x / clip.w) * width;
+            const auto y = (.5f - .5f * clip.y / clip.w) * height;
+            if (!(clip.w > 0 && x >= 0 && y >= 0 && x < width && y < height))
+                continue;
+            auto at = eye + .03f * axis;
+            if (j % 7) {
+                const auto distance = std::min(18.f, z * (.01f + 1.6f * random.next()));
+                at = p + vector() * distance;
+            }
+            if (glm::length(at - p) < 1.e-6f)
+                continue;
+            const auto n = glm::normalize(p - at), a = glm::normalize(glm::cross(n, vector()));
+            const float outer = angles[(j + tick) % 8];
+            const float theta = outer * (j % 5 ? 1 + 1.e-5f * random.signedUnit() : random.next());
+            const auto dir = n * std::cos(theta) + a * std::sin(theta);
+            const auto range = std::clamp(glm::length(at - p) * (j % 3 ? 1.5f : 1.00001f), .0001f, 24.99f);
+            lights.push_back({at, j % 31 == 0 ? 0.f : range, vec3(1), .01f, dir, j % 29 ? outer : 0.f});
+            receivers.emplace_back(std::floor(x), std::floor(y), clip.w,
+                                   float(illuminated(lights.back(), p, eye)));
+        }
+        // Force a reproducible 6.25 m split. The other finite ranges are smaller.
+        lights.push_back({eye, 25, vec3(1), .01f, axis, .45f});
+        for (unsigned i = 0; i < sets.size(); ++i) {
+            const bool slab = i >= 2;
+            sets[i].build(view, lights,
+                          {.method = i % 2 ? Method::clustered : Method::tiled,
+                           .tileSize = tile,
+                           .reconstructSpots = bool(tick % 2),
+                           .spotBounds = true,
+                           .farBounds = slab});
+            const auto w = sets[i].words();
+            require(w[1] && (slab ? std::abs(std::bit_cast<float>(w[7]) - split) < .00001f : !w[7]),
+                    "Unexpected far grid depth");
+            require(sets[i].stats().bytes == w.size_bytes() && w.size_bytes() <= MAX_BYTES,
+                    "Bad spot packet accounting");
+        }
+        for (unsigned i = 0; i < receivers.size(); ++i) {
+            const auto p = receivers[i];
+            if (!p.w)
+                continue;
+            ++required;
+            if (std::abs(p.z - split) < .00001f)
+                ++edgeHits;
+            if (std::abs(p.z - .03f) < .00001f)
+                ++nearHits;
+            for (const auto& set : sets)
+                require(contains(set.words(), i, unsigned(p.x), unsigned(p.y), p.z),
+                        "Missed contributing spot");
+        }
+    }
+    require(required > 250 * frames && edgeHits > 30 * frames && nearHits > 30 * frames,
+            "Insufficient spotlight coverage");
+    std::cout << required << " incident terms including " << edgeHits << " depth split and " << nearHits
+              << " near-plane checks\n";
+}
+
 std::vector<Light> workload(unsigned count, bool overlap) {
     Random random;
     std::vector<Light> lights;
@@ -221,24 +424,44 @@ std::vector<Light> workload(unsigned count, bool overlap) {
     return lights;
 }
 
-void profile() {
+void profile(bool spots) {
     using namespace std::chrono;
-    std::cout << "count overlap method trial mean_us p95_us p99_us peak_us bytes refs maxXY overflow\n";
+    std::cout << (spots ? "count layout bounds" : "count overlap method")
+              << " trial mean_us p95_us p99_us peak_us bytes refs maxXY overflow"
+              << (spots ? " farRefs\n" : "\n");
     Set set;
     std::array<double, 180> us{};
     for (unsigned n : {1, 16, 128, 512})
-        for (bool overlap : {false, true}) {
-            auto lights = workload(n, overlap);
+        for (unsigned layout = 0; layout < (spots ? 3u : 2u); ++layout) {
+            auto lights = workload(n, layout == 1);
+            if (spots) {
+                for (unsigned j = 0; j < n; ++j) {
+                    auto& l = lights[j];
+                    l.outer = j % 2 ? .125f : .45f;
+                    if (layout == 2) {
+                        // The eye moves through a fixed bank of overlapping spots.
+                        const float angle = float(j) * 2.399963f;
+                        l.position = {.12f * std::cos(angle), .12f * std::sin(angle), .03f};
+                        l.range = 25;
+                    }
+                }
+            }
             for (unsigned trial = 0; trial < 3; ++trial)
                 for (unsigned i = 0; i < 3; ++i) {
-                    const auto method = Method((i + trial) % 3);
+                    const auto variant = (i + trial) % 3;
+                    const Options options{.method = spots ? Method::clustered : Method(variant),
+                                          .reconstructSpots = spots,
+                                          .spotBounds = spots && variant > 0,
+                                          .farBounds = spots && variant == 2};
                     double sum = 0;
                     for (unsigned tick = 0; tick < us.size() + 30; ++tick) {
                         auto pose = camera;
                         pose.eye.x = .2f * std::sin(tick * .025f);
+                        if (layout == 2)
+                            pose.eye.z = .52f * std::sin(float(tick) * .035f);
                         const auto view = frame(pose, tick);
                         const auto start = steady_clock::now();
-                        set.build(view, lights, {.method = method});
+                        set.build(view, lights, options);
                         const auto t = duration<double, std::micro>(steady_clock::now() - start).count();
                         if (tick >= 30) {
                             us[tick - 30] = t;
@@ -247,21 +470,47 @@ void profile() {
                     }
                     std::ranges::sort(us);
                     const auto& s = set.stats();
-                    std::cout << n << ' ' << overlap << ' ' << int(method) << ' ' << trial << ' '
-                              << std::fixed << std::setprecision(3) << sum / us.size() << ' ' << us[170]
-                              << ' ' << us[178] << ' ' << us.back() << ' ' << s.bytes << ' ' << s.references
-                              << ' ' << s.maxOverlap << ' ' << s.overflow << '\n';
+                    std::cout << n << ' ' << layout << ' ' << variant << ' ' << trial << ' ' << std::fixed
+                              << std::setprecision(3) << sum / us.size() << ' ' << us[170] << ' ' << us[178]
+                              << ' ' << us.back() << ' ' << s.bytes << ' ' << s.references << ' '
+                              << s.maxOverlap << ' ' << s.overflow;
+                    if (spots) {
+                        const auto w = set.words();
+                        unsigned refs = 0;
+                        if (w[7])
+                            for (unsigned p = w[5] + 256 * w[1]; p < w.size(); p += w[1])
+                                refs += w[p] >> 16;
+                        std::cout << ' ' << refs;
+                    }
+                    std::cout << '\n';
                 }
         }
 }
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc == 2 && std::string_view(argv[1]) == "--profile") {
-        profile();
+    const std::string_view mode = argc == 2 ? argv[1] : "";
+    if (mode == "--profile" || mode == "--profile-spots") {
+        profile(mode == "--profile-spots");
         return 0;
+    }
+    {
+        const Light spot{.range = 4, .outer = .45f, .inner = .2f};
+        Set set;
+        const auto one = std::span(&spot, 1);
+        set.build(frame(camera, 0), one);
+        require(set.words()[8 + 14] == 0, "Default broad spot changed");
+        set.build(frame(camera, 0), one, {.reconstructSpots = true});
+        const float edge = std::bit_cast<float>(set.words()[8 + 13]);
+        const float inverse = std::bit_cast<float>(set.words()[8 + 14]);
+        require(std::abs(edge - (2 - 2 * std::cos(double(spot.outer)))) < 1.e-7 &&
+                    std::abs(inverse * (edge - (2 - 2 * std::cos(double(spot.inner)))) - 1) < 1.e-6,
+                "Reconstructed broad spot must preserve the photometric cone");
     }
     negatives();
     pressure();
     coverage();
+    spotPressure();
+    grazing();
+    spotCoverage(mode == "--spot-stress" ? 2000 : 128);
 }

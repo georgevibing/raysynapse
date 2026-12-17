@@ -5,6 +5,8 @@ on:
   push:
     branches:
       - main
+    tags:
+      - 'v*'
   pull_request:
     branches:
       - main
@@ -19,7 +21,7 @@ concurrency:
 
 jobs:
   cpp-core:
-    name: C++23 CPU core and first frame (${{ matrix.os }})
+    name: C++23 CPU core and examples (${{ matrix.os }})
     if: github.event.repository.private == false
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
@@ -58,8 +60,14 @@ jobs:
           printf '%s\n' "$output"
           test "$output" = "Opaque draws: 1"
 
+      - name: Check clustered light selection and overflow
+        run: |
+          cmake -S examples/light-selection -B out/light-selection -DCMAKE_BUILD_TYPE=Release
+          cmake --build out/light-selection --config Release --parallel
+          ctest --test-dir out/light-selection -C Release -V --no-tests=error
+
   node-tests:
-    name: Model viewer Node tests
+    name: Model viewer and release metadata
     if: github.event.repository.private == false
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -73,6 +81,9 @@ jobs:
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '24'
+
+      - name: Verify release links, version and tag
+        run: node --test website/release.test.mjs
 
       - name: Run model viewer Node tests
         shell: bash

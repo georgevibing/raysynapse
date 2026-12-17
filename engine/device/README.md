@@ -246,6 +246,25 @@ Spotlights with an outer half-angle of 0.125 radians or less use the squared dis
 
 `setLights` copies up to 4,096 [point and spot sources](../render/lights.hpp). Empty input removes them. All three methods use the same source order. Compare `Method::clustered` with `tiled` for shallow scenes and `exhaustive` as a reference. A full tile or a grid exceeding the 4 MiB budget falls back to exhaustive evaluation. Inspect `lightStats()` after the draw. Keep the lamp order consistent with the indices selected for shadows.
 
+### Experimental coverage and selection
+
+For a high count of moving emitters, start with the example above and build the renderer and shaders together. The same calls work on the four-sample photometric D3D12 raster and WebGPU paths.
+
+```cpp
+engine::gpu::Quality quality{.sceneSamples = 4, .photometric = true,
+                             .separateCoverage = true};
+engine::gpu::Pipeline player(scene, config, quality);
+engine::render::lights::Options options{.reconstructSpots = true,
+                                       .spotBounds = true, .farBounds = true};
+player.setLights(lamps, options);
+player.draw(view, sun);
+```
+
+- `separateCoverage` keeps four samples and the existing transparency order. It reads interpolated tint at a covered location in ordinary surface shading and issues the transparent draws twice with disjoint sample masks. Cutouts with explicit sample interpolation retain the centre tint gradients. This costs a second pass over transparent geometry. Recreate with the flag off for the ordinary path.
+- `reconstructSpots` extends the squared chord to all spotlights and intersects the camera ray with the triangle plane where stable. Grazing and degenerate cases keep the interpolated depth. This can change lighting at cone boundaries. Keep the same setting on the exhaustive reference. Switching reconstruction resets history even for continuous lights. The local spot page and ray origin use the corresponding receiver. Treat these opt-ins with shadowed local lights as unqualified until the boundary sweep passes.
+- `spotBounds` uses angular support to exclude finite spots. With this enabled, `farBounds` can add a second, tighter grid when a spot spans the eye plane. If the additional grid would exceed the packet budget, the first grid still works. Overflow of the primary tile examines every source, including finite range tests in groups of eight. Source accumulation stays in index order. Restore `options = {}` and call `setLights` again to compare.
+- For scenes with **a known upper bound**, `Effects::exposedPeak` is a host promise that every exposed fragment RGB component, before blending, is at most that value. Supply a finite positive value up to 65,000. The renderer chooses the largest power of two up to 65,536 fitting that bound in 65,000, then undoes the scale at resolve. This reduces rounding near black without changing exposure, lux readout or history units. An understated bound can clip highlights. There is no automatic peak analysis. Use zero, the default, whenever the bound is uncertain. Check the brightest individual foreground and background fragments, including hidden layers, independently.
+
 Spot, cube and cascade lookups share a single filter call in [the receiver](shaders/shadow-pages.slang). A second loop evaluates a resident child first and reads the root only when needed. Preserve the face order at cube corners, the cascade blend, the page guard and the light-relative spot projection. Duplicating the filter can increase pipeline setup time even if only one branch is taken. Rebuild both receiver profiles for your host after a shader change. No new switch or pack migration is required.
 
 To assign more detail to near directional shadows without multiplying every local projection, set `options.divisions = 1`, `options.cascades = 3` and `options.directionalDivisions = {4, 4, 1}`. This takes up to 35 directional layers and one layer per local face. Zero entries retain the global setting. Compile the matching [page shader](shaders/shadow-pages.slang) together with the host. A face now carries its own subdivision count in word 19. Bindings and the header layout are unchanged.

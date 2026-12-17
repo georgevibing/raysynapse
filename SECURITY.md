@@ -1,29 +1,22 @@
-# Security Policy
+# Security policy
+
+[Report a vulnerability privately through GitHub](https://github.com/georgevibing/raysynapse-renderer/security/advisories/new). Keep suspected vulnerabilities, proof-of-concept files and sensitive logs out of public issues, discussions and pull requests.
+
+## What to include
+
+- The affected component and release tag, commit hash or page URL.
+- The smallest steps needed to reproduce the problem, with a synthetic input if practical.
+- The impact you observed and any conditions needed to trigger it.
+
+Remove credentials, personal information and proprietary assets. If the form is unavailable, see [GitHub's private reporting guide](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/report-privately). You can ask for a private contact in a public issue without describing the vulnerability.
 
 ## Supported versions
 
-This repository is an early developer preview. Security fixes are handled on a best-effort basis with no formal support SLA during alpha.
-
-| Version | Status |
-|---|---|
-| `0.1.0-alpha.1` | Developer preview (best-effort fixes only) |
-
-## Reporting a vulnerability
-
-Do not open a public issue, pull request or discussion for a suspected security vulnerability.
-
-[Report a vulnerability privately](https://github.com/georgevibing/raysynapse-renderer/security/advisories/new) through GitHub.
-
-Include these details in a private report.
-
-- Affected file path or component (for example `engine/assets/pack.cpp`, `examples/model-viewer/web/pack-glb.mjs` or `examples/model-viewer/serve.mjs`)
-- Release tag or commit hash tested
-- Minimal reproduction steps and a small proof-of-concept input where practical
-- Expected security impact (such as out-of-bounds access, integer overflow, path traversal or unintended code execution)
+RaySynapse is in alpha. Reports about [published releases](https://github.com/georgevibing/raysynapse-renderer/releases) and `main` are welcome. Fixes are best effort, with no guaranteed response time or backports.
 
 ## Trust boundaries
 
-- Binary pack and rig readers (`engine::assets`, `engine::animation`) validate headers, counts, hierarchy, transforms and buffer bounds before use and throw on malformed inputs, though they target offline-compiled assets rather than untrusted files.
-- The browser model viewer (`examples/model-viewer`) unpacks local `.glb` files up to 32 MiB on the client with no server upload.
-- The development server (`examples/model-viewer/serve.mjs`) is intended strictly for loopback (`127.0.0.1`) use and not for untrusted networks.
-- Passing a Basis Universal transcoder directory to `engine/assets/textures.mjs` executes `basis_transcoder.js` from that directory, so supply only trusted local files. Enabling `ENGINE_ENABLE_STREAMLINE=ON` on Windows is opt-in and off by default, excludes proprietary DLLs and requires trusted local binaries with signature checks enabled.
+- Use trusted inputs for the [pack](engine/assets/README.md) and [rig](engine/animation/README.md) readers. Treat offline compilation and validation as part of your asset pipeline.
+- The [browser viewer](examples/model-viewer/README.md#local-glb-import-and-limits) processes self-contained `.glb` files up to 32 MiB locally without uploading them. Keep private models out of issue attachments.
+- Keep the [development server](examples/model-viewer/serve.mjs) on loopback (`127.0.0.1`) and serve only the viewer directory.
+- The [texture compiler](engine/assets/textures.mjs) runs `basis_transcoder.js` from the directory you supply. Choose a trusted installation. For [optional Streamline reconstruction](engine/device/d3d12/upscale/README.md), use trusted local binaries and keep signature checks enabled.

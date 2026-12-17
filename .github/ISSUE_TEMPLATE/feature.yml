@@ -1,0 +1,28 @@
+name: Suggest a feature
+description: Describe a workflow that RaySynapse could make easier.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        [Check for similar ideas](https://github.com/georgevibing/raysynapse-renderer/issues?q=is%3Aissue+label%3Aenhancement) and add your use case if there's a match.
+        A small example is enough. You don't need an implementation plan.
+  - type: textarea
+    id: goal
+    attributes:
+      label: What are you trying to do?
+      description: Describe where you get stuck today. Mention the example, module or platform if relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What would success look like?
+      description: Give an example of what you would do and what you would expect to see.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Workarounds or alternatives
+      description: What have you tried? Are there performance, compatibility or accessibility constraints?

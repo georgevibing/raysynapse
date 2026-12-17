@@ -46,7 +46,7 @@ Use the [coordinate and residency guide](world/README.md) for a moving local fra
 # Define MY_DEV in the host. Leave it off for distribution.
 option(MY_DEV "Enable local tools" OFF)
 set(ENGINE_BUILD_EDITOR ${MY_DEV})
-add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../raysynapse/engine" renderer)
+add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../raysynapse-renderer/engine" renderer)
 target_link_libraries(my_player PRIVATE engine::render)
 if(MY_DEV)
     target_sources(my_player PRIVATE my_inspector.cpp)

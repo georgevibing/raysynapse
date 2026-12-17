@@ -22,7 +22,7 @@ The three [world flights](examples/worlds/README.md), recordings in `website/med
 
 ## Stock engine CMake and runtime components
 
-The prebuilt browser archive (`raysynapse-0.1.0-alpha.1-web.zip`) includes a `licenses/` folder at its root containing runtime notices for GLM, Emscripten, Emdawnwebgpu and linked library runtimes.
+The prebuilt browser archive (`raysynapse-0.1.0-alpha.2-web.zip`) includes a `licenses/` folder at its root containing runtime notices for GLM, Emscripten, Emdawnwebgpu and linked library runtimes.
 
 | Component | Local reference | Pinned version or build flag | Attribution pointer |
 |---|---|---|---|

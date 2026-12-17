@@ -43,4 +43,4 @@ Replace `my_player` with your target name. Follow [Render a scene](../../engine/
 
 ## What the alpha covers
 
-The [alpha release](https://github.com/georgevibing/raysynapse-renderer/releases/tag/v0.1.0-alpha.1) includes the web viewer and source. These guides track main. Expect changes to APIs, shaders and asset formats. Check [tested platforms and limits](../../README.md#qualification-and-limitations) before choosing a target.
+The [alpha release](https://github.com/georgevibing/raysynapse-renderer/releases/tag/v0.1.0-alpha.2) includes the web viewer and source. These guides track main. Expect changes to APIs, shaders and asset formats. Check [tested platforms and limits](../../docs/build.md#qualification-and-limitations) before choosing a target.
