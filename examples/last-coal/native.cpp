@@ -61,7 +61,7 @@ struct Player {
     Descriptors rtvs, dsv, srv;
     ComPtr<ID3D12RootSignature> root;
     std::array<State, 4> simulation;
-    State mesh, composite, drawMotes, light;
+    State mesh, composite, compositeDefault, drawMotes, light;
     std::array<State, 6> particlePipelines;
     ComPtr<ID3D12CommandSignature> indirect;
     unsigned capacity;
@@ -159,6 +159,7 @@ struct Player {
         }
         drawMotes = pipeline(Program(path / "moteVS.dxil"), Program(path / "motePS.dxil"), false, true);
         mesh = pipeline(Program(path / "meshVS.dxil"), Program(path / "meshPS.dxil"), true);
+        compositeDefault = pipeline(Program(path / "screenVS.dxil"), Program(path / "compositeDefault.dxil"), false);
         composite = pipeline(Program(path / "screenVS.dxil"), Program(path / "compositePS.dxil"), false);
         std::cout << ctx.name << " | " << indexSize / 12 << " triangles | " << width << "x" << height
                   << " 4x MSAA\n";
@@ -429,7 +430,7 @@ struct Player {
             target = rtvs.cpu(back);
             list.OMSetRenderTargets(1, &target, FALSE, nullptr);
             list.SetGraphicsRootDescriptorTable(7, srv.gpu(0));
-            list.SetPipelineState(composite.Get());
+            list.SetPipelineState((frame.right.w > 0 || frame.up.w > 0) ? composite.Get() : compositeDefault.Get());
             list.DrawInstanced(3, 1, 0, 0);
             if (simulateFX) {
                 list.SetPipelineState(drawMotes.Get());
@@ -568,6 +569,10 @@ LRESULT CALLBACK events(HWND window, UINT message, WPARAM key, LPARAM data) {
             c.toggle();
         if (key == 'F')
             c.shot.fuel = !c.shot.fuel;
+        if (key == 'L')
+            c.shot.scatter = !c.shot.scatter;
+        if (key == 'T')
+            c.shot.refraction = !c.shot.refraction;
         if (key == 'M' && c.allowAudio)
             c.audio.cycle();
         if (key == 'R') {
@@ -595,7 +600,7 @@ LRESULT CALLBACK events(HWND window, UINT message, WPARAM key, LPARAM data) {
     return DefWindowProcW(window, message, key, data);
 }
 
-constexpr auto title = L"The Last Coal   |   G gust   F fuel   R restart   Space pause   ` fly";
+constexpr auto title = L"The Last Coal   |   L scatter   T refraction   G gust   F fuel   R restart   Space pause   ` fly";
 
 HWND create(Controls& controls) {
     WNDCLASSW cls{};
@@ -619,7 +624,7 @@ int main(int argc, char** argv) try {
     auto& shot = controls.shot;
     fs::path capture, benchmark, sequence;
     unsigned ticks = 100, gust = 0, stop = 0;
-    bool debug = false, ordered = true, take = false;
+    bool debug = false, ordered = true, take = false, recoverOptics = false;
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
         auto next = [&]() -> std::string {
@@ -641,6 +646,12 @@ int main(int argc, char** argv) try {
             stop = unsigned(std::stoul(next()));
         else if (arg == "--mode")
             shot.mode = unsigned(std::stoul(next()));
+        else if (arg == "--scatter")
+            shot.scatter = true;
+        else if (arg == "--refraction")
+            shot.refraction = true;
+        else if (arg == "--recover-optics")
+            recoverOptics = true;
         else if (arg == "--wind")
             shot.wind = std::stof(next());
         else if (arg == "--orbit")
@@ -671,6 +682,9 @@ int main(int argc, char** argv) try {
         throw std::invalid_argument("Capture, sequence and benchmark runs must be separate");
     if (take && (capture.empty() || ticks > 720 || !benchmark.empty()))
         throw std::invalid_argument("Use --take with --capture and --ticks 1..720");
+    if (recoverOptics && (capture.empty() || !benchmark.empty() || shot.mode != 0 ||
+                          !shot.scatter || !shot.refraction))
+        throw std::invalid_argument("Use --recover-optics with --capture, --scatter and --refraction in mode 0");
     const bool interactive = capture.empty() && benchmark.empty() && sequence.empty();
     controls.allowAudio = interactive && !debug;
     HWND window = interactive ? create(controls) : nullptr;
@@ -748,14 +762,22 @@ int main(int argc, char** argv) try {
                 shot.wind =
                     initial + (i - gust < 48 ? 1.55f * std::sin(3.14159265f * float(i - gust) / 48.f) : 0.f);
             shot.update(width, height, true);
-            player.draw(shot.frame, true, i == ticks || !benchmark.empty(), i == ticks ? capture : fs::path{},
+            player.draw(shot.frame, true, i == ticks || !benchmark.empty(),
+                        i == ticks && !recoverOptics ? capture : fs::path{},
                         !benchmark.empty() && i > 60);
+        }
+        if (recoverOptics) {
+            shot.scatter = shot.refraction = false;
+            shot.update(width, height, false);
+            player.draw(shot.frame, false, true, capture);
         }
     }
     player.finish(benchmark);
     if (!interactive && sequence.empty()) {
         std::cout << std::boolalpha << "Review {\"tick\":" << ticks << ",\"mode\":" << shot.mode
                   << ",\"samples\":4,\"highOrder\":" << shot.highOrder
+                  << ",\"scatter\":" << (shot.frame.right.w > 0) << ",\"refraction\":" << (shot.frame.up.w > 0)
+                  << ",\"recovered\":" << recoverOptics
                   << ",\"camera\":{\"orbit\":" << shot.orbit << ",\"elevation\":" << shot.elevation
                   << ",\"radius\":" << shot.radius << "},\"exposure\":" << shot.exposure
                   << ",\"capacity\":" << shot.capacity << ",\"ordered\":" << ordered

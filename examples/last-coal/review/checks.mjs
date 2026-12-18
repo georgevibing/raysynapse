@@ -47,7 +47,10 @@ export function nativeArgs(input) {
         "--ticks", tick, "--mode", mode, "--exposure", exposure, "--wind", wind,
         "--cut", cut, "--gust", gust, "--orbit", camera.orbit,
         "--elevation", camera.elevation, "--radius", camera.radius,
-        ...(highOrder ? [] : ["--linear"])
+        ...(highOrder ? [] : ["--linear"]),
+        ...(input.scatter ? ["--scatter"] : []),
+        ...(input.refraction ? ["--refraction"] : []),
+        ...(input.recoverOptics ? ["--recover-optics"] : [])
     ].map(String);
 }
 
@@ -72,6 +75,11 @@ export function verifyState(info, expected) {
         assert.equal(info[key], expected[key], "Unexpected " + key);
     }
     assert.equal(info.fuel, !expected.cut || expected.tick < expected.cut, "Unexpected fuel state");
+    for (const key of ["scatter", "refraction"]) {
+        if (key in expected) assert.equal(info[key], expected[key] && expected.mode === 0 && !expected.recoverOptics,
+            "Unexpected " + key + " state");
+    }
+    if (expected.recoverOptics) assert.equal(info.recovered, true, "Missing paused recovery draw");
     for (const [k,v] of Object.entries(expected.camera)) {
         assert(Number.isFinite(info.camera?.[k]) && Math.abs(info.camera[k] - v) < 1e-5,
             "Unexpected camera " + k);

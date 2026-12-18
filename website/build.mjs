@@ -27,6 +27,15 @@ for (const file of ["index.html","player.mjs","sound.mjs",
       "meshVS","meshPS","screenVS","compositePS","moteVS","motePS"].map(name=>name+".wgsl")]) {
   copyFileSync("out/coal-web/player/"+file,output+"/last-coal/"+file);
 }
+mkdirSync(output+"/particle-lab",{recursive:true});
+for (const file of ["index.html","editor.mjs","preset.mjs","gpu.mjs","lab.css","lab.js","lab.wasm","particles.mjs",
+  ...["Step","Keys","Histogram","Prefix","Scatter","Indirect"].map(name=>"particle"+name+".wgsl")]) {
+  const src="out/particle-lab/player/"+file;
+  const dest=output+"/particle-lab/"+file;
+  if (file==="index.html") {
+    writeFileSync(dest,readFileSync(src,"utf8").replaceAll('href="https://georgevibing.github.io/raysynapse/','href="../'));
+  } else copyFileSync(src,dest);
+}
 for (const file of ["flight.mjs","flight.wasm"]) copyFileSync("out/flight/"+file,output+"/worlds/"+file);
 for (const file of ["render.mjs","pass.wgsl","drift.wgsl","lens.wgsl","foundry.mjs",...worlds.flatMap(([id])=>[id+".mjs",id+".wgsl"])]) {
   copyFileSync("examples/worlds/"+file,output+"/worlds/"+file);

@@ -116,7 +116,7 @@ float3 puddle(float3 p,float3 d,float heat,bool lit,bool standing) {
     // The thin film retains the broad flame highlight from the light
     // regions. Reserve the volume trace for the level water surface.
     if(!standing) return lerp(metal,environment,visible);
-    float4 flame=integrateFire(camera.sim,plume,flow,regions,p,d,3.,.5,heat);
+    float4 flame=integrateFire(camera.sim,plume,flow,regions,p,d,3.,.5,heat,camera.right.w>0.);
     return lerp(metal,environment*flame.w+flame.rgb,visible);
 }
 
@@ -367,6 +367,55 @@ float3 display(float3 x) {
     return pow(saturate(film),1./2.2);
 }
 
+// The transported heat lowers the local index. Central differences in
+// the two perspective projection directions give a coherent displacement
+// even at grazing angles. Fixed midpoints avoid a noisy per-pixel phase.
+float2 refractGas(float3 d,float2 xy,float dz,float2 hit,float surface) {
+    float h=camera.sim.grid.w;
+    int3 dim=int3(camera.sim.grid.xyz);
+    float3 dx=camera.right.xyz-xy.x*camera.forward.xyz;
+    float3 dy=xy.y*camera.forward.xyz-camera.up.xyz;
+    float ds=(hit.y-hit.x)/16.;
+    float2 angle=0.;
+    [loop] for(int i=0;i<16;++i) {
+        float t=hit.x+(float(i)+.5)*ds;
+        float3 q=(camera.eye.xyz+d*t-camera.sim.origin.xyz)/h-.5;
+        float3 edge=min(q,camera.sim.grid.xyz-1.-q);
+        float taper=smoothstep(0.,4.,min(edge.x,min(edge.y,edge.z)));
+        float2 heatDiff=float2(sampleField(plume,q+dx,dim).y-sampleField(plume,q-dx,dim).y,
+                               sampleField(plume,q+dy,dim).y-sampleField(plume,q-dy,dim).y);
+        // Artistic log-index contrast. Gas temperature is normalized.
+        float2 gradient=heatDiff*(-.0016*taper/(2.*h*dz));
+        angle+=refractiveStep(gradient,t,surface,ds);
+    }
+    float2 pixels=angle*(.5*camera.outputSize.y/camera.outputSize.w);
+    // A continuous one-pixel limit keeps the bilinear footprint adjacent
+    // to the source. It cannot jump over a thin foreground occluder.
+    return pixels*rsqrt(1.+dot(pixels,pixels));
+}
+
+float3 guardedRefraction(int2 pixel,float2 shift,float z,float3 base) {
+    int2 origin=pixel+int2(floor(shift));
+    float2 f=frac(shift);
+    float3 result=base;
+    [unroll] for(int j=0;j<4;++j) {
+        int2 ij=int2(j%2,j/2);
+        int2 tap=origin+ij;
+        if(all(tap>=0) && all(tap<int2(camera.outputSize.xy)) && any(tap!=pixel)) {
+            float2 weight=lerp(1.-f,f,float2(ij));
+            float3 color=0.;
+            float confidence=1.;
+            [unroll] for(int k=0;k<4;++k) {
+                float4 sample=surfaces.Load(tap,k);
+                confidence=min(confidence,refractionWeight(z,sample.w,.022));
+                color+=sample.xyz*.25;
+            }
+            result+=(color-base)*(weight.x*weight.y*confidence);
+        }
+    }
+    return result;
+}
+
 float4 compositePS(float4 pos:SV_Position):SV_Target0 {
     int2 pixel=int2(pos.xy);
     float2 xy=(pos.xy/camera.outputSize.xy*2.-1.)*float2(camera.outputSize.z,-1.)*camera.outputSize.w;
@@ -414,11 +463,22 @@ float4 compositePS(float4 pos:SV_Position):SV_Target0 {
         rgb=lerp(rgb,blur/max(weight,1.),coc*saturate(weight*.25));
     }
     if(camera.settings.y!=1. && camera.settings.y!=4.) {
-        float4 medium=integrateFire(camera.sim,plume,flow,regions,camera.eye.xyz,d,nearT,phase,camera.settings.z);
+#ifdef COAL_BASELINE
+        const bool scatter=false, bend=false;
+#else
+        bool scatter=camera.right.w>0., bend=camera.up.w>0.;
+#endif
+        float4 medium=integrateFire(camera.sim,plume,flow,regions,camera.eye.xyz,d,nearT,phase,camera.settings.z,scatter);
         // Refract the scene behind rising gas. Sample a coarse thermal
         // gradient, and never pull foreground detail over an opaque edge.
         float2 hit=fieldInterval(camera.eye.xyz,d,camera.sim,nearT);
-        if(hit.y>hit.x && camera.settings.y==0. && farT-nearT<.012) {
+        if(bend) {
+            if(hit.y>hit.x && nearT<50. && farT-nearT<.01) {
+                float2 shift=refractGas(d,xy,dz,hit,nearT);
+                float confidence=1.-smoothstep(.004,.01,farT-nearT);
+                rgb=guardedRefraction(pixel,shift*confidence,nearT*dz,rgb);
+            }
+        } else if(hit.y>hit.x && camera.settings.y==0. && farT-nearT<.012) {
             float3 q=(camera.eye.xyz+d*lerp(hit.x,hit.y,.49)-camera.sim.origin.xyz)/camera.sim.grid.w-.5;
             int3 dim=int3(camera.sim.grid.xyz);
             float center=sampleField(plume,q,dim).y;
@@ -438,7 +498,7 @@ float4 compositePS(float4 pos:SV_Position):SV_Target0 {
                 float4 c=surfaces.Load(pixel,k);
                 float t=c.w>0.?c.w/dz:50.;
                 float4 layer=medium;
-                if(t>nearT+.01) layer=integrateFire(camera.sim,plume,flow,regions,camera.eye.xyz,d,t,phase,camera.settings.z);
+                if(t>nearT+.01) layer=integrateFire(camera.sim,plume,flow,regions,camera.eye.xyz,d,t,phase,camera.settings.z,scatter);
                 rgb+=.25*(layer.rgb+layer.w*(c.w>0.?c.rgb:sky(d)));
             }
         }

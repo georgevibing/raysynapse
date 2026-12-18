@@ -47,6 +47,10 @@ EMSCRIPTEN_KEEPALIVE void capacity(unsigned n) {
 EMSCRIPTEN_KEEPALIVE void restart() {
     shot.restart();
 }
+EMSCRIPTEN_KEEPALIVE void optics(int scatter, int refraction) {
+    shot.scatter = scatter != 0;
+    shot.refraction = refraction != 0;
+}
 EMSCRIPTEN_KEEPALIVE const void* take(unsigned width, unsigned height, unsigned tick) {
     shot.take(tick);
     shot.update(width, height, true);

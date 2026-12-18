@@ -4,6 +4,8 @@
 
 A wood fire in a cast iron bowl. One simulation moves the hot gas, smoke, sparks and ash. The Windows and browser players share C++ scene code and Slang shaders. This experimental example builds from main. The alpha 2 download predates it.
 
+[Try scattering and heat distortion together](https://georgevibing.github.io/raysynapse/last-coal/?scatter&refraction). Compare the smoke above the left log and watch the background through the hot air. These are experimental options. On Windows rebuild and copy the whole player folder, including `compositeDefault.dxil` for the original view.
+
 ## Try a gust
 
 1. Open the [live example](https://georgevibing.github.io/raysynapse/last-coal/) in desktop Chromium with hardware WebGPU. Drag to orbit and scroll closer. With reduced motion enabled, press **Play**.
@@ -20,6 +22,8 @@ No settings are saved. If WebGPU is unavailable, the poster replaces the live co
 | Orbit and zoom | Drag and scroll | Drag and scroll |
 | Push the flame sideways | Gust | G |
 | Stop or restore the source | Cut fuel or Relight | F |
+| Switch smoke scattering | Controls or L | L |
+| Switch heat refraction | Controls or T | T |
 | Fire with music, fire only, sound off | Sound button or M | M |
 | Pause or resume | Space | Space |
 | Step one tick | Period | Period |
@@ -69,6 +73,18 @@ out/coal-native/player/last-coal.exe --capture smoke.png --ticks 155 --cut 130
 ~~~
 
 Each command starts from tick zero at 60 simulation ticks per second. Choose a new file name to preserve earlier captures. Use `--take` with ticks 1–720 to follow the recording, including the foreground reflection at tick 310. Use `--linear` for trilinear scalar sampling. `--mode 1` hides the fire and keeps the compute workload active. `--mode 4` also skips the compute work. [Compare both players](review/README.md) with the same inputs.
+
+## Compare the optics
+
+Pause after the smoke rises. Press **L** and orbit around the plume. Light from the sky and fuel now scatters towards you according to the view angle and smoke density. Press **T** and look down through the hot air at the paving. The shimmer follows the heat along each ray. Try one switch at a time, then both. Press the same keys to restore the usual smoke and shimmer without resetting the burn.
+
+Both experiments start off. Open the [live comparison](https://georgevibing.github.io/raysynapse/last-coal/?scatter&refraction) or add `--scatter` and `--refraction` to a Windows command. The switches only affect the normal view, mode 0.
+
+~~~sh
+out/coal-native/player/last-coal.exe --capture optics.png --ticks 150 --elevation .54 --scatter --refraction
+~~~
+
+Use the [lighting and refraction primitives](../../docs/medium.md) with your own field or [compare the two players](review/README.md#compare-optics).
 
 ## Compare particle costs
 

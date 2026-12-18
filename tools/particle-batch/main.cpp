@@ -1,0 +1,258 @@
+#include <engine/device/d3d12/particles.hpp>
+#include <fstream>
+#include <iostream>
+#include <vector>
+
+using namespace engine::gpu::d3d12;
+using Particle = particle::Particle;
+
+void require(bool ok, const char* message) {
+    if (!ok)
+        throw std::runtime_error(message);
+}
+
+template <class Call> void rejects(Call call) {
+    try {
+        call();
+    } catch (const std::invalid_argument&) {
+        return;
+    }
+    throw std::runtime_error("Invalid input accepted");
+}
+
+std::vector<std::byte> readShader(const std::filesystem::path& directory, std::string_view name) {
+    auto path = directory / (std::string(name) + ".dxil");
+    std::ifstream input(path, std::ios::binary | std::ios::ate);
+    if (!input || input.tellg() <= 0)
+        throw std::runtime_error("Missing " + path.string());
+    std::vector<std::byte> bytes(static_cast<std::size_t>(input.tellg()));
+    input.seekg(0);
+    if (!input.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size())))
+        throw std::runtime_error("Cannot read " + path.string());
+    return bytes;
+}
+
+template <class T> std::vector<T> read(Context& device, ID3D12Resource& source, std::size_t count) {
+    const auto bytes = count * sizeof(T);
+    auto staging =
+        device.buffer(bytes, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_HEAP_TYPE_READBACK, L"Particle readback");
+    auto owner = device.allocator();
+    auto command = device.commandList(*owner.Get());
+    command->CopyBufferRegion(staging.Get(), 0, &source, 0, bytes);
+    device.wait(device.submit(*command.Get()));
+    Mapping mapping(*staging.Get(), {0, bytes});
+    std::vector<T> data(count);
+    std::memcpy(data.data(), mapping.data(), bytes);
+    return data;
+}
+
+void checkDraw(Context& device, ParticleBatch& batch, const std::filesystem::path& directory) {
+    D3D12_ROOT_PARAMETER params[2]{};
+    for (unsigned i = 0; i < 2; ++i) {
+        params[i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
+        params[i].Descriptor.ShaderRegister = i;
+        params[i].ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
+    }
+    D3D12_ROOT_SIGNATURE_DESC layout{2, params, 0, nullptr, D3D12_ROOT_SIGNATURE_FLAG_NONE};
+    ComPtr<ID3DBlob> blob, errors;
+    check(D3D12SerializeRootSignature(&layout, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &errors), "Probe layout");
+    ComPtr<ID3D12RootSignature> root;
+    check(device.gpu->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(),
+                                          IID_PPV_ARGS(&root)),
+          "Probe root");
+    const auto vs = readShader(directory, "probeVS"), ps = readShader(directory, "probePS");
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC desc{};
+    desc.pRootSignature = root.Get();
+    desc.VS = {vs.data(), vs.size()};
+    desc.PS = {ps.data(), ps.size()};
+    desc.SampleMask = UINT_MAX;
+    desc.SampleDesc.Count = 1;
+    desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+    desc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+    desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+    desc.RasterizerState.DepthClipEnable = TRUE;
+    desc.NumRenderTargets = 1;
+    desc.RTVFormats[0] = OUTPUT_FORMAT;
+    auto& blend = desc.BlendState.RenderTarget[0];
+    blend.SrcBlend = blend.SrcBlendAlpha = D3D12_BLEND_ONE;
+    blend.DestBlend = blend.DestBlendAlpha = D3D12_BLEND_ZERO;
+    blend.BlendOp = blend.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+    blend.LogicOp = D3D12_LOGIC_OP_NOOP;
+    blend.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+    ComPtr<ID3D12PipelineState> pipeline;
+    check(device.gpu->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&pipeline)), "Draw pipeline");
+    auto image = device.create(imageDesc(1, 1, OUTPUT_FORMAT, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET),
+                               D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_HEAP_TYPE_DEFAULT, L"Probe pixel");
+    auto staging =
+        device.buffer(256, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_HEAP_TYPE_READBACK, L"Pixel readback");
+    Descriptors targets;
+    targets.create(*device.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1);
+    auto target = targets.cpu(0);
+    device.gpu->CreateRenderTargetView(image.Get(), nullptr, target);
+    std::array<Particle, 3> source{};
+    source[0].positionAge[2] = 2;
+    source[0].style = {0, 1, 0, 1};
+    source[1].positionAge[2] = 7;
+    source[1].style = {1, 0, 0, 1};
+    source[2].positionAge[2] = -1;
+    source[2].style = {0, 0, 1, 1};
+    for (auto& p : source)
+        p.velocityLife[3] = p.priorSize[3] = 1;
+    batch.load(source);
+    batch.run({.steps = 0, .vertices = 3});
+
+    auto owner = device.allocator();
+    auto list = device.commandList(*owner.Get());
+    list->SetGraphicsRootSignature(root.Get());
+    list->SetPipelineState(pipeline.Get());
+    list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    const D3D12_VIEWPORT viewport{0, 0, 1, 1, 0, 1};
+    const D3D12_RECT rect{0, 0, 1, 1};
+    list->RSSetViewports(1, &viewport);
+    list->RSSetScissorRects(1, &rect);
+    list->OMSetRenderTargets(1, &target, FALSE, nullptr);
+    batch.bind(*list.Get(), 0, 1);
+    batch.draw(*list.Get());
+    transition(*list.Get(), *image.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET,
+               D3D12_RESOURCE_STATE_COPY_SOURCE);
+    D3D12_TEXTURE_COPY_LOCATION from{}, to{};
+    from.pResource = image.Get();
+    from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    to.pResource = staging.Get();
+    to.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    to.PlacedFootprint.Footprint = {OUTPUT_FORMAT, 1, 1, 1, 256};
+    list->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
+    device.wait(device.submit(*list.Get()));
+    const Mapping pixel(*staging.Get(), {0, 4});
+    const unsigned char expected[]{0, 255, 0, 255};
+    require(std::memcmp(pixel.data(), expected, 4) == 0, "Indirect draw failed");
+}
+
+void checkMotion(Context& device, const ParticleBatch::Shaders& shaders) {
+    ParticleBatch batch(device, shaders, 3, .125f);
+    auto velocity =
+        device.buffer(128, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD, L"Velocity");
+    {
+        Mapping mapping(*velocity.Get());
+        const particle::Vec4 cell{4, 0, 0, 0};
+        for (unsigned i = 0; i < 8; ++i)
+            std::memcpy(mapping.data() + i * sizeof(cell), &cell, sizeof(cell));
+    }
+    ParticleInput input{.steps = 2,
+                        .active = 1,
+                        .rate = 8,
+                        .floorContact = true,
+                        .flow = ParticleFlow{velocity, {2, 2, 2}, {}, 1}};
+    input.source.centreRadius = {1, 1, 1, .5f};
+    input.source.launchDrag = {0, -2, 0, 1};
+    input.motion.floorHeight = .5f;
+    input.motion.restitution = .5f;
+    auto invalid = input;
+    invalid.flow->grid[0] = 3;
+    rejects([&] { batch.run(invalid); });
+    invalid.flow->buffer = &batch.pool();
+    rejects([&] { batch.run(invalid); });
+    batch.run(input);
+    const auto records = read<Particle>(device, batch.pool(), 3);
+    const auto& p = records[0];
+    const auto decay = std::exp(-.125f);
+    require(std::abs(p.velocityLife[0] - 4 * (1 - decay)) < .00001f &&
+                std::abs(p.velocityLife[1] - decay) < .00001f && p.positionAge[1] == 1 &&
+                records[1].positionAge[3] < 0 && records[2].positionAge[3] < 0,
+            "Flow or floor");
+    batch.run({.active = 0});
+    require(!read<D3D12_DRAW_ARGUMENTS>(device, batch.arguments(), 1)[0].InstanceCount, "Active cutoff");
+    device.diagnostics();
+}
+
+std::size_t test(Context& device, const ParticleBatch::Shaders& shaders, unsigned count, unsigned hz,
+                 const std::filesystem::path& directory) {
+    ParticleBatch batch(device, shaders, count, 1.f / hz);
+    rejects([&] { batch.run({.active = count + 1}); });
+    rejects([&] { batch.run({.steps = 9}); });
+    rejects([&] { batch.run({.forward = {0, 0, 0}}); });
+    rejects([&] { batch.run({.flow = ParticleFlow{}}); });
+    rejects([&] { batch.run({.nearDepth = 3, .farDepth = 2}); });
+    require(!batch.run({.steps = 0}) && !batch.tick() && !batch.ready(), "Invalid state change");
+    if (!count) {
+        require(!batch.run() && !batch.ready(), "Empty dispatch");
+        return 0;
+    }
+    if (count == 129 && hz == 60)
+        checkDraw(device, batch, directory);
+    std::vector<Particle> loaded(count);
+    for (unsigned i = 0; i < count; ++i) {
+        loaded[i].positionAge = {0, 0, float(i * 19 % 17) - 8, i % 13 == 12 ? -1.f : 0.f};
+        loaded[i].velocityLife[3] = .25f;
+        loaded[i].priorSize[3] = .5f;
+    }
+    batch.load(loaded);
+    std::size_t compared = 0;
+    for (float sign : {1.f, -1.f}) {
+        batch.run({.steps = 0, .forward = {0, 0, sign}, .nearDepth = 1, .farDepth = 7, .vertices = 3});
+        auto args = read<D3D12_DRAW_ARGUMENTS>(device, batch.arguments(), 1)[0];
+        auto order = read<std::array<unsigned, 2>>(device, batch.order(), count);
+        std::vector<unsigned> reference;
+        auto depth = [&](unsigned i) { return sign * loaded[i].positionAge[2]; };
+        for (unsigned i = 0; i < count; ++i)
+            if (loaded[i].positionAge[3] >= 0 && depth(i) > 1 && depth(i) <= 7)
+                reference.push_back(i);
+        std::stable_sort(reference.begin(), reference.end(),
+                         [&](unsigned i, unsigned j) { return depth(i) > depth(j); });
+        require(args.VertexCountPerInstance == 3 && !args.StartInstanceLocation &&
+                    !args.StartVertexLocation && args.InstanceCount == reference.size(),
+                "Indirect arguments");
+        for (unsigned i = 0; i < reference.size(); ++i)
+            require(order[i][1] == reference[i], "Unstable order");
+        compared += reference.size();
+    }
+    auto paused = read<Particle>(device, batch.pool(), count);
+    require(!std::memcmp(paused.data(), loaded.data(), count * sizeof(Particle)) && batch.tick() == 1,
+            "Paused mutation");
+
+    ParticleInput input{.steps = 8, .seed = 17, .rate = float(hz)};
+    input.source.centreRadius = {0, 0, 1, 1};
+    input.source.spreadLifetime[3] = .5f;
+    input.source.launchDrag = {0, 1, 0, 0};
+    input.source.style = {2, 1, .25f, 1};
+    input.source.velocityVariation[0] = .5f;
+    batch.reset();
+    batch.run(input);
+    auto first = read<Particle>(device, batch.pool(), count);
+    require(std::abs(first[0].positionAge[1] - 7.f / hz) < .00001f && first[0].style == input.source.style,
+            "Source or time step");
+    batch.reset();
+    input.steps = 1;
+    for (unsigned i = 0; i < 8; i++)
+        batch.run(input);
+    auto second = read<Particle>(device, batch.pool(), count);
+    require(!std::memcmp(first.data(), second.data(), count * sizeof(Particle)), "Replay mismatch");
+    for (unsigned i = 0; i < 8; i++)
+        batch.run({.steps = 8});
+    require(!read<D3D12_DRAW_ARGUMENTS>(device, batch.arguments(), 1)[0].InstanceCount, "Drain");
+    device.diagnostics();
+    return compared;
+}
+
+int main(int argc, char** argv) try {
+    require(argc == 2, "Usage: particle-batch SHADER_DIRECTORY");
+    ParticleBatch::Shaders shaders{};
+    std::array<std::vector<std::byte>, shaders.size()> blobs;
+    for (unsigned i = 0; i < blobs.size(); ++i) {
+        blobs[i] = readShader(argv[1], ParticleBatch::entries[i]);
+        shaders[i] = blobs[i];
+    }
+    Context device(true);
+    std::cout << device.name << std::endl;
+    checkMotion(device, shaders);
+    std::size_t compared = 0;
+    for (unsigned hz : {30u, 60u, 120u})
+        for (unsigned count : {0u, 1u, 129u, 1024u, 65536u})
+            compared += test(device, shaders, count, hz, argv[1]);
+    device.drain();
+    require(compared == 130383, "Missing slots");
+    std::cout << compared << " slot comparisons, indirect pixel, flow, floor, replay and drain passed\n";
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 1;
+}

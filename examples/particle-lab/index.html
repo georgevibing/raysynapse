@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#101215">
+<meta property="og:image" content="https://georgevibing.github.io/raysynapse/media/share.jpg">
+<title>Particle Lab · RaySynapse</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 34 16'%3E%3Cpath fill='%23ffa26c' d='M0 16 16 0v16zm18 0L34 0v16z'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="lab.css">
+</head>
+<body>
+<header>
+  <a class="brand" href="https://georgevibing.github.io/raysynapse/"><svg aria-hidden="true" viewBox="0 0 34 16"><path d="M0 16 16 0v16zm18 0L34 0v16z"/></svg>RaySynapse</a>
+  <h1>Particle Lab</h1>
+  <nav><a href="https://georgevibing.github.io/raysynapse/docs/particle-lab/">Guide ↗</a>
+  <button id="load">Import</button><input id="file" type="file" accept=".json,application/json" hidden>
+  <button class="primary" id="save">Save JSON ↓</button></nav>
+</header>
+<main>
+<section>
+  <div id="view" tabindex="0" aria-label="Particle preview. Drag to orbit, wheel to zoom, backtick for free flight.">
+    <canvas id="grid"></canvas><canvas id="cpu"></canvas><canvas id="gpu" hidden></canvas>
+    <div class="readout"><span id="status">Loading</span><span id="stats"></span></div>
+    <div class="hint" id="hint">Drag to orbit · Scroll to zoom · ` Fly</div>
+    <div class="zoom"><button id="closer" aria-label="Zoom in">+</button><button id="farther" aria-label="Zoom out">−</button></div>
+    <button id="home" title="Reset camera" aria-label="Reset camera">⌖</button>
+  </div>
+  <div id="transport">
+    <button id="play" title="Play or pause (space)">Play</button>
+    <button id="step" title="Pause and advance one tick">Step</button>
+    <button id="restart" title="Restart at tick zero">Restart</button>
+    <output id="time">0.00 s</output>
+    <select id="backend" aria-label="Simulation backend"><option value="cpu">CPU · Wasm</option><option value="gpu">WebGPU</option></select>
+  </div>
+</section>
+<aside aria-label="Particle properties">
+  <div class="row"><h2>Emitter</h2><button id="reset">Reset all</button></div>
+  <label class="row">Recipe<select id="recipe"><option value="point">Sparks</option><option value="rain">Rain</option></select></label>
+  <label class="row">Seed<input id="seed" type="number" min="1" max="999999" step="1"></label>
+  <div id="emission"></div>
+  <div class="row"><h2>Size over life</h2><label>Color <input type="color" id="color"></label></div>
+  <div id="curve"><svg viewBox="0 0 260 65" preserveAspectRatio="none" aria-hidden="true"><path id="area"/><path id="line"/><g id="nodes"><circle r="3.7"/><circle r="3.7"/><circle r="3.7"/></g></svg></div>
+  <div id="life"></div>
+  <div class="row"><h2>Interaction</h2><label id="contactLabel"><span>Mesh</span><input id="contact" type="checkbox"></label></div>
+  <div id="interaction"></div>
+  <p id="mode"></p>
+</aside>
+</main>
+<p role="alert" id="message" hidden></p>
+<script type="module" src="editor.mjs"></script>
+</body></html>

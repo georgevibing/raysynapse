@@ -2,6 +2,50 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Particle Lab
+
+**P2.2 · 18 December 2026 · Experimental.** Start with [the editor](../examples/particle-lab/README.md) or use the primitives directly. Controls for the four optics variants are in the [fire review](../examples/last-coal/review/README.md). The [shared gate](qualification.md) remains in force. The disabled reference is the public renderer at `d7d0a77`.
+
+| User task | Checked here | Still open for production |
+|---|---|---|
+| Hit arbitrary static triangles | [Swept spheres](fx-events.md) pass 1,600 comparisons, face, edge, corner and high-speed misses | Moving and skinned receivers, dense contacts and depth against the active player |
+| Trigger another emitter | Seeded impact and death rules, eight generations, minimum speed, drop counters and replay | GPU child queues and broad event graphs |
+| Vary size and colour | Up to 16 linear keys, live edits, empty and invalid curves | General key evaluation in GPU simulation |
+| Draw a path | [Indexed strips](trails.md) pass expiry, breaks, wrapping, stationary drift and end-on checks | Textured depth-tested strips through crossings, tight bends and reversal in a second host |
+| Edit an effect | [Sparks and rain](../examples/particle-lab/README.md), pause, step, touch controls, JSON round-trip and CPU fallback | Other devices, user-defined materials and general graph editing |
+| Run a GPU pool | [Batch controls](particle-batch.md) for two backends | Matched workload timing and second live host |
+| Light a volume | [Single scattering](medium.md) checked against phase normalization, a slab and shader translation | Moving opaque occlusion, multiple scattering and independent motion review |
+| Bend the background | [Weak refraction](medium.md) checked against a linear gradient and foreground depth guard | Strong gradients, silhouettes and production motion checks |
+
+**How to repeat.** Run `make check portable coal site` and the [editor checks](../examples/particle-lab/README.md#run-locally). Run the [batch probes](particle-batch.md#check-both-paths) separately. The Windows CPU test also passed with AddressSanitizer and the same emitter tests ran in Node through Emscripten. An isolated 1,024-particle diagnostic over 128 triangles measured 0.0273–0.0275 ms p95 with contacts and 0.0031–0.0032 ms without them over three pairs of 120 steps. These CPU-only samples had concurrent work. They exclude upload and drawing.
+
+**Controls that caught problems.** Sub-threshold path edits could collapse the previous segment to zero and produce a nonfinite frame. The regression uses X positions 0, 1.1, 0.5 and 0 in units of 100 nm. Preserve the last anchor when refreshing an almost stationary sample. Raw resting contacts can spawn unwanted bursts. Keep counting contacts but apply the caller's speed threshold before child emission. The example uses 0.35 m/s. The translated [medium oracle](medium.md) checked 50,652 inputs. Maximum normalized source error was 2.43×10⁻⁶, absolute bend error 3.27×10⁻¹² and tap-weight error 2.05×10⁻⁶.
+
+**Editor design.** [Reeves](https://graphics.cs.cmu.edu/courses/15-869-F07/Papers/Reeves-1983-PSA.pdf) separates particle birth and evolution. [Particle rules](https://people.cs.uchicago.edu/~jhr/papers/2011/padl-particles.pdf) motivate explicit, repeatable changes. [Unity simulation](https://docs.unity3d.com/ja/6000.0/ScriptReference/ParticleSystem.Simulate.html) exposes restart and fixed steps. [Niagara](https://dev.epicgames.com/documentation/en-us/unreal-engine/editor-ui-reference-for-niagara-effects-in-unreal-engine) keeps a curve tool close to the timeline and preview. The lab uses an editable size graph with keyboard equivalents. Replay the first 120 fixed steps on motion edits, and reuse live state for appearance edits. CPU and GPU birth distributions differ. Keep both modes selectable and do not compare their pictures as identical simulations.
+
+### Hardware checks for Particle Lab and the fire
+
+The tested engine tree is `c33b076fa902197fce88304c934bd669ca40da07`. The trial host was built on `d7d0a77` with the changes in this entry. On an RTX 4090, driver 616.92, both D3D12 and Chromium 160.0.8195.19 on hardware WebGPU passed 130,383 sorted slot comparisons each across 0, 1, 129, 1,024 and 65,536 slots at 30, 60 and 120 Hz. Both probes checked a rendered indirect pixel, velocity-field sampling, a floor collision, loaded records, active cutoff, a reversed camera, restart and drain. These are isolated pool tests. The editor uses a separate draw pipeline. Its GPU preview handles floor contacts. The CPU preview handles swept triangles, ribbons and secondary emission.
+
+The editor recovered the initial CPU frame after switching between rain and sparks, saving and reloading JSON, and switching to the GPU and back. The initial resize callback had cleared a paused preview between drawing and capture on hardware. Keeping an unchanged canvas size fixed that race. The review now rejects an empty frame and checks raw RGBA before and after the first resize. Try a reduced-motion desktop window, then a 390 × 844 phone viewport. The latter is a layout check in desktop Chromium.
+
+From a fresh build of both fire players, run the [optics review](../examples/last-coal/review/README.md) with `--mode all --held-orbit 3.742`. Add `--reference DIR` for the older paired captures. The 1672 × 941 four-sample example used 338,539 triangles and a capacity of 256 motes. Separate endpoint probes at tick 420 confirmed each switch altered the rendered image on each API. Three alternating trials per variant used 60 warm and 360 measured frames each. Recorded ranges below are GPU milliseconds. Timed trials exclude capture. Use the independent native repeat (`--api native --mode timing`) because CPU work overlapped the first native pair of the full run.
+
+| Variant | D3D12 p95 | D3D12 p99 | WebGPU p95 | WebGPU p99 |
+|---|---:|---:|---:|---:|
+| Original | 3.360–3.387 | 3.517–3.531 | 4.056–4.213 | 4.210–4.360 |
+| Scattering | 3.432–3.447 | 3.566–3.672 | 4.105–4.305 | 4.365–4.484 |
+| Refraction | 3.430–3.446 | 3.558–3.589 | 4.199–4.328 | 4.368–4.595 |
+| Both | 3.489–3.503 | 3.620–3.744 | 4.316–4.322 | 4.396–4.549 |
+
+All 24 selected trials met the frame and CPU submission thresholds. Worst GPU time was 3.916 ms native and 4.790 ms web. CPU submission p95 stayed at or below 0.203 and 0.125 ms respectively. CPU p99 stayed at or below 0.271 and 0.160 ms. No recorded GPU or submission interval exceeded 33 ms. The two comparison batches are `glass02` and `glass03`. Keep the initial `glass01` sweep and the failed fuel-cut comparison separate. There is no new full-resolution texture. Pipeline memory, clock alignment, total peak residency, display pacing and sustained load remain open.
+
+**Regression checks.** Recovery at tick 100 and hidden-mode controls matched exactly on each device. The initial dynamic DXIL branch changed red by one 8-bit code at (754, 231) on the disabled fuel cut. Keeping a dedicated disabled composite restored every native reference in the 13-frame standard replay. The browser also matched all 13. For a cross-API comparison, the largest difference in the tick 100 combined image is 60 codes at (861, 498) against 61 in the original. The combined mean absolute difference is 0.02337 codes. The worst endpoint probe remains 162 codes at (756, 512), against 161 in the original. Investigate the existing edge mismatch before qualifying.
+
+**Independent review.** In both players the upper curls of smoke are easier to distinguish and the part near the wood takes on more warmth. Heat displacement alone is subtle. A pale horizontal streak behind the left branch near (720, 455) in the gust warrants inspection. Thin flame bands, a broad yellow centre and a hard puddle edge on the left remain visible. Reviewers checked gust ticks 123–125 and the raised and held views. Keep both switches opt-in. The next comparison needs an independently rendered background line pattern through hot gas and an opaque foreground edge. Reject any displacement outside the gas or across that edge, then check sustained motion, the second host and full memory costs.
+
+**Raised refraction sweep.** Run the same review with `--plume --out out/plume`. At each tick from 116 to 139 compare the original shimmer to refraction alone at elevation 0.54. The 48 paired comparisons across both APIs changed 44,640–55,982 pixels by more than one code per frame. The worst native difference is 154 red codes at (797, 583) on tick 124, inside a bright detail of the charred wood. The peak web difference is 153 codes. The largest change in the signed difference between consecutive frames is 138 codes at (731, 489) on tick 138 on both APIs. The paving streak occurs in the baseline. The new displacement makes it more conspicuous near (701, 354) on tick 129. Confirm the medium is in front of the affected wood with the depth control above. The sequence covers 0.4 seconds of simulated motion. Capture time is excluded from all performance results.
+
 ## P2.2 · Local fire and mixed motion
 
 [The Last Coal](../examples/last-coal/README.md) is a standalone experiment built from source. [Track the study](last-coal-plan.md#6-order-of-work) independently of the [production gate](qualification.md). The reference device is an RTX 4090, Windows D3D12 raster and Chromium hardware WebGPU, 1672 × 941, four samples on opaque geometry.

@@ -22,6 +22,24 @@ The first command needs no GPU. Each player run requires a fresh output director
 
 Inspect `summary.json` and the lossless images in each backend directory. A missing player, unsupported timestamp query, changed build, failed image control or missed timing limit yields a nonzero exit. Earlier evidence stays in place. Correct the problem, rebuild when necessary and use a new destination. The tool changes no player preferences.
 
+## Compare optics
+
+Build both players and use the same Playwright setup as above. Pick a fresh output directory.
+
+```sh
+node --test examples/last-coal/review/optics.test.mjs
+node examples/last-coal/review/optics.mjs --mode capture --out out/coal-optics
+node examples/last-coal/review/optics.mjs --mode timing --out out/coal-optics-timing
+```
+
+The [runner](optics.mjs) compares the original lighting and shimmer, scattering alone, refraction alone and both at tick 100. It then disables both on a paused redraw. Recovery and the hidden mode 1 pair must match exactly. Inspect the elevated view and the gust at ticks 123–125 for foreground bleed, flicker and lost detail. These are consecutive simulation ticks replayed from the start. Review longer live motion separately.
+
+Use `--reference out/coal-check` with capture or all mode to require exact RGB agreement with the previous runner's `high.png` on each API. Use the same camera and build assets. The comparison reads `high.json` and records the image hash. Use `--held-orbit RADIANS` to add a fresh angle.
+
+Timing mode first captures tick 420 through the actual timed path for all four settings. Each switch must produce a change above one code both alone and with the other switch active. Three trials per setting then alternate forward and reverse order, using the limits below. Inspect `summary.json` for paired differences against the baseline. Use `--mode preflight` for just the timing controls or `--mode all` for the full check.
+
+For manual browser captures add `?manual`, call `window.coal.set({scatter:true,refraction:true})`, then `window.coal.draw(false)` on a populated frame. For native recovery use `--capture recovered.png --ticks 100 --scatter --refraction --recover-optics`.
+
 ## Restart in place
 
 Run `node examples/last-coal/review/restart.mjs` after building the web player. It compares tick 100 on first entry and after a wind, fuel and camera change followed by Restart. It requires exact RGB agreement with 0, 1, 1,024 and 65,536 ordered slots and 256 dense slots. Where timing queries are available it also checks that pre-restart rows are gone.
@@ -56,6 +74,8 @@ The [native helper](mesh-dump.cpp) generates the brazier from the same header as
 For a held-out view, add `--held-orbit RADIANS` to a capture or all run only after tuning. This records a further gust frame from the specified azimuth. The operator supplies the angle so the unseen view need not appear in the source. It is a single frame. Review continuous motion independently.
 
 For each active comparison the runner rejects a control that changes no pixel by more than one code. This is a sensitivity check. Inspect the magnitude and location of changes manually. Cross-API comparisons use decoded RGB, reporting mean absolute error, RMS error, p99 and peak channel error, the first worst pixel, and changed pixel counts. Investigate every visible mismatch. Build file hashes in `inputs.json` identify the programs and shaders used.
+
+For a closer look at heat distortion use `node examples/last-coal/review/optics.mjs --plume --out out/plume`. This captures 24 adjacent ticks per variant on each backend. Compare `baseline-116.png` against `refraction-116.png`, then follow each pair through tick 139. The raised camera looks across the log edge and cobbles. Keep scattering off. Check for foreground colour pulled across the edge, a sharp shift at a cell boundary and flashes on the paving. This sequence tests sensitivity and does not establish physical accuracy.
 
 ## Timing scope
 

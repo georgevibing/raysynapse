@@ -38,10 +38,10 @@ lights: ## Compare tiled, clustered and overflow light IDs without a GPU
 	ctest --test-dir "$(BUILD)/light-selection" -C Release -V --no-tests=error
 
 test: ## Run the model viewer Node tests without a GPU
-	node --test "tools/boundary.test.mjs" "examples/model-viewer/*.test.mjs" "examples/night-line/*.test.mjs" "examples/last-coal/review/*.test.mjs" "examples/last-coal/surfaces/*.test.mjs" "examples/model-viewer/metrics/*.test.mjs" "examples/model-viewer/finish-probe/*.test.mjs"
+	node --test "tools/boundary.test.mjs" "tools/particle-batch.test.mjs" "examples/particle-lab/*.test.mjs" "examples/model-viewer/*.test.mjs" "examples/night-line/*.test.mjs" "examples/last-coal/review/*.test.mjs" "examples/last-coal/surfaces/*.test.mjs" "examples/model-viewer/metrics/*.test.mjs" "examples/model-viewer/finish-probe/*.test.mjs"
 	node --test website/release.test.mjs
 
-check: core example lights test ## Check the CPU core, both examples, viewer and release metadata
+check: core example lights lab-test test ## Check the CPU core, both examples, viewer and release metadata
 
 viewer: ## Build the Windows D3D12 model viewer into out/viewer/player
 	cmake -S examples/model-viewer -B "$(BUILD)/viewer" $(release)
@@ -82,7 +82,20 @@ coal-web: ## Build the WebGPU fire example with Emscripten and Slang
 coal-serve: coal-web ## Try the live fire on localhost (override PORT)
 	node website/serve.mjs $(PORT) "$(BUILD)/coal-web/player"
 
-site: coal-web ## Build the landing page, WebGPU flights and searchable documentation
+.PHONY: particle-lab particle-lab-web lab-test
+lab-test: ## Run the native particle replay without a GPU
+	cmake -S examples/particle-lab -B "$(BUILD)/lab-test" $(release)
+	cmake --build "$(BUILD)/lab-test" --config Release
+	ctest --test-dir "$(BUILD)/lab-test" -C Release --output-on-failure --no-tests=error
+
+particle-lab-web: ## Build the particle editor with Emscripten and Slang
+	emcmake cmake -S examples/particle-lab -B "$(BUILD)/particle-lab" -G Ninja -DCMAKE_BUILD_TYPE=Release
+	cmake --build "$(BUILD)/particle-lab"
+
+particle-lab: particle-lab-web ## Open the printed localhost link to edit particles
+	node website/serve.mjs $(PORT) "$(BUILD)/particle-lab/player"
+
+site: coal-web particle-lab-web ## Build the landing page, WebGPU flights and searchable documentation
 	emcmake cmake -S examples/worlds -B out/flight -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel
 	cmake --build out/flight
 	node website/build.mjs

@@ -2,6 +2,8 @@
 
 **Experimental.** The [host interface](../engine/device/particles.hpp) describes buffers and dispatches. The [Slang kernels](../engine/device/shaders/particles.slang) manage a bounded pool, simulation and optional depth sorting. Supply your own geometry, material and draw pass. The pool starts idle.
 
+For a shorter setup, use the [D3D12 and WebGPU batch helpers](particle-batch.md). The [interactive lab](../examples/particle-lab/README.md) shows a WebGPU draw and an explicit CPU fallback.
+
 ## Try a point source
 
 Compile the six entries listed below from `particles.slang`. Create a frame and allocate the three buffers using the returned byte counts. Bind a small valid velocity buffer at binding 1 even when flow is disabled.

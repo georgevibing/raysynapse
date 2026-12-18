@@ -1,4 +1,5 @@
 #include "engine/device/shaders/emission.slang"
+#include "engine/device/shaders/medium.slang"
 
 // Volume layout shared by the solver and all consuming views. Air outside
 // the domain is transparent. Query in units of cell centres.
@@ -40,7 +41,7 @@ float3 sootColor(float heat) {
     return lerp(low,float3(1,.456,.092),smoothstep(.55,1.08,h));
 }
 
-float4 fireAndSmoke(float4 field,float stepMetres,float3 incident) {
+float4 fireAndSmoke(float4 field,float stepMetres,float3 incident,bool sourceReady) {
     const float h=field.y, burn=field.w;
     float hot = smoothstep(.18,.72,h);
     float density = max(0.,field.z);
@@ -51,7 +52,7 @@ float4 fireAndSmoke(float4 field,float stepMetres,float3 incident) {
     float reaction=hot*(burn+.22*h*h)*(.31+1.15*shell*lean);
     float3 emission=sootColor(h)*(reaction*(10.+90.*h*h));
     float sigma = density*10.5 + 1.5*burn;
-    float3 scatter = incident*density*5.7;
+    float3 scatter = sourceReady ? incident : incident*density*5.7;
     return emittingSegment(emission+scatter, sigma, stepMetres);
 }
 
@@ -80,7 +81,7 @@ float3 foldFlame(float3 p, float t, float4 flow, float h, float loft) {
 
 float4 integrateFire(FlameGrid g,StructuredBuffer<float4> field,StructuredBuffer<float4> flow,
                      StructuredBuffer<float4> lighting,
-                     float3 eye,float3 direction,float limit,float phase,float radiantHeat) {
+                     float3 eye,float3 direction,float limit,float phase,float radiantHeat,bool scatter) {
     float2 hit=fieldInterval(eye,direction,g,limit);
     float4 transfer=float4(0,0,0,1);
     if (hit.y<=hit.x) return transfer;
@@ -124,12 +125,30 @@ float4 integrateFire(FlameGrid g,StructuredBuffer<float4> field,StructuredBuffer
             // Shadow fields vary more slowly than the reaction front.
             // Reconstruct optical depth before applying Beer attenuation.
             float2 depth=0.;
-            if(v.z>.006) depth=sampleField(lighting,donor*.5-.5,shadows,6).xy;
+            if(v.z>.006 || (scatter && v.z>0.)) depth=sampleField(lighting,donor*.5-.5,shadows,6).xy;
             float alignment=dot(-direction,-sunRay);
-            float forwardScatter=.36/pow(max(.18,1.25-alignment),1.5);
-            float3 light=skylight*exp(-depth.x*.74)*(.42+forwardScatter)
-                +float3(1.,.28,.074)*exp(-depth.y*.8)*(.009*radiantHeat/(.011+dot(delta,delta)));
-            transfer=accumulateSegment(transfer,fireAndSmoke(v,ds,light));
+            float3 light;
+            if(scatter) {
+                // The shadow cache sums three density samples four cells
+                // apart. Convert them to optical thickness before transport.
+                float2 tau=depth*(4.*g.grid.w*10.5);
+                float sigma=max(0.,v.z)*10.5;
+                float albedo=5.7/10.5;
+                float3 toBed=-delta*rsqrt(max(1.e-10,dot(delta,delta)));
+                float3 bed=float3(1.,.28,.074)*(.009*radiantHeat/(.011+dot(delta,delta)));
+                // Split the sky into a diffuse dome and a directional lobe.
+                // The bed radiates over a wider angle as the eye approaches.
+                float sphere=12.5663706;
+                float gBed=.46*smoothstep(0.,.04,dot(delta,delta));
+                light=skylight*(.38*sigma*albedo*exp(-tau.x))
+                    +singleScatter(skylight*(.62*sphere),tau.x,sigma,albedo,alignment,.55)
+                    +singleScatter(bed*sphere,tau.y,sigma,albedo,dot(direction,toBed),gBed);
+            } else {
+                float forwardScatter=.36/pow(max(.18,1.25-alignment),1.5);
+                light=skylight*exp(-depth.x*.74)*(.42+forwardScatter)
+                    +float3(1.,.28,.074)*exp(-depth.y*.8)*(.009*radiantHeat/(.011+dot(delta,delta)));
+            }
+            transfer=accumulateSegment(transfer,fireAndSmoke(v,ds,light,scatter));
             if (transfer.w<.002) break;
         }
         pos+=step;

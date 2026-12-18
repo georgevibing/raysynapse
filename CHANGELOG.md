@@ -4,6 +4,10 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ## [Unreleased](https://github.com/georgevibing/raysynapse/compare/v0.1.0-alpha.2...HEAD)
 
+### Added
+
+- Experimental [mesh contacts, event chains and lifetime curves](docs/fx-events.md), [ribbons](docs/trails.md), [managed GPU particle batches](docs/particle-batch.md) and [sampling helpers for scattering and refraction](docs/medium.md). Use [Particle Lab](examples/particle-lab/README.md) to edit and replay an emitter. The fire example has separate optics controls. Rebuild consumers of the extended particle structures.
+
 ### Changed
 
 - **Breaking change on main for experimental effects.** [Emitter runtime v2](docs/fx-runtime.md) takes point or segment sources and a particle description. The previous fire preset and its cooling controls have left the SDK. [GPU particle configuration](docs/gpu-particles.md) accepts custom simulation and appearance. [Grid transport](docs/flow.md) replaces the old combustion-specific layout. Rebuild custom bindings and shaders together. [The Last Coal](examples/last-coal/README.md) owns the complete fire recipe. Released alpha archives are unchanged.

@@ -2,6 +2,8 @@
 
 Use [fx::World](../engine/render/fx-runtime.hpp) to spawn particles, change their motion and replay a fixed sequence. This experimental CPU API needs C++23 and GLM. Your application chooses the shapes, materials and draw calls. For stateless geometry at an absolute time, see [decals and billboards](fx.md). For compute dispatches, see [GPU particles](gpu-particles.md).
 
+Try the [interactive editor](../examples/particle-lab/README.md). Add [mesh collisions, child particles and curves](fx-events.md) to a world. Use [ribbons](trails.md) to draw paths or [managed GPU batches](particle-batch.md) to simulate on the device.
+
 ## Emit from a point and a line
 
 Save this as `main.cpp`. One emitter alternates between two sources. Each particle lives for one second. Drag lets the wind carry both streams to the right.
@@ -67,7 +69,7 @@ On Windows use a Visual Studio developer shell and run `./build/particles.exe`. 
 ## Choose a source and motion
 
 - Pass 1–16 sources in world metres. The world copies them and cycles through them in order. `fx::Source::point(p)` emits exactly at `p`. `fx::Source::segment(a, b)` samples the line between the endpoints. Add a positive third argument to sample the side of a cylinder of that radius.
-- Set `emitter.particle` before calling `play`. Velocity limits are per axis in m/s. Set `acceleration` in m/s² and `drag` in 1/s. With zero drag, wind has no effect. Set `minLifetime` and `maxLifetime` in seconds. The CPU integrates motion without collisions.
+- Set `emitter.particle` before calling `play`. Velocity limits are per axis in m/s. Set `acceleration` in m/s² and `drag` in 1/s. With zero drag, wind has no effect. Set `minLifetime` and `maxLifetime` in seconds. The CPU integrates motion without collisions by default.
 - For a one-time burst use `world.emit(emitter.particle, {.position = {2, 0, 0}, .count = 8})`. Pass a span of `fx::Burst` for several bursts. Each burst supplies its own wind and seed. The return value counts accepted particles. Bursts have no emitter owner.
 
 ## Restart or remove an emitter

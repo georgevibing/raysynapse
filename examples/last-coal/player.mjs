@@ -209,6 +209,15 @@ async function setup() {
     audio=soundPlayer(host,$("#sound"),playerAsset)
     let camera=entrance(), saved=null, paused=options.has("manual")||reduced, fuel=true
     let gust=0, tick=0, wind=0, mode=Number(options.get("mode")||0), exposure=1, highOrder=true
+    let scatter=options.has("scatter"), refraction=options.has("refraction")
+    function syncOptics(){
+        host._optics(scatter,refraction)
+        $("#scatter").setAttribute("aria-pressed",String(scatter&&mode===0))
+        $("#refraction").setAttribute("aria-pressed",String(refraction&&mode===0))
+    }
+    $("#scatter").onclick=()=>{scatter=!scatter;syncOptics()}
+    $("#refraction").onclick=()=>{refraction=!refraction;syncOptics()}
+    syncOptics()
     const held=new Set()
     const queries = timers ? device.createQuerySet({type:"timestamp",count:4}) : null
     const timings = timers ? buffer(256*512,GPUBufferUsage.QUERY_RESOLVE|GPUBufferUsage.COPY_SRC) : null
@@ -357,6 +366,8 @@ async function setup() {
             }
         }
         if(e.code==="KeyH")document.body.classList.toggle("clean")
+        if(e.code==="KeyL")$("#scatter").click()
+        if(e.code==="KeyT")$("#refraction").click()
         if(e.code==="Space"){e.preventDefault();$("#pause").click()}
         if(e.code==="Period"){paused=true;draw();update()}
         if(e.code==="KeyR")reset()
@@ -377,7 +388,8 @@ async function setup() {
             draw, readTimings, reset,
             info:()=>({tick,width,height,vertices:vertices.size/48,triangles:count/3,
                 adapter:adapter.info?.description, vendor:adapter.info?.vendor, architecture:adapter.info?.architecture,
-                fallback:adapter.info?.isFallbackAdapter, capacity, ordered, mode, samples:4, highOrder,camera:{...camera},exposure,fuel, timers, active}),
+                fallback:adapter.info?.isFallbackAdapter, capacity, ordered, mode, samples:4, highOrder,
+                scatter:scatter&&mode===0,refraction:refraction&&mode===0,camera:{...camera},exposure,fuel, timers, active}),
             set:values=>{
                 camera={...camera,...values.camera}
                 fuel=values.fuel??fuel
@@ -385,6 +397,11 @@ async function setup() {
                 mode=values.mode??mode
                 exposure=values.exposure??exposure
                 highOrder=values.highOrder??highOrder
+                if("scatter" in values||"refraction" in values||"mode" in values){
+                    scatter=values.scatter??scatter
+                    refraction=values.refraction??refraction
+                    syncOptics()
+                }
             },
             wait:()=>device.queue.onSubmittedWorkDone()
         }

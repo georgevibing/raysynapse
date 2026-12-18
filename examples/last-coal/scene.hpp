@@ -47,6 +47,7 @@ struct Shot {
     unsigned mode = 0;
     unsigned capacity = 256, active = 42;
     bool fuel = true, highOrder = true;
+    bool scatter = false, refraction = false;
     Frame frame{};
 
     // The automatic camera only supplies ordinary controls. The interactive
@@ -97,8 +98,9 @@ struct Shot {
         const vec3 up = glm::cross(right, -axis);
         frame.eye =
             vec4(target + axis * radius, radius > 0.f ? radius : glm::length(target - vec3(0, .41f, 0)));
-        frame.right = vec4(right, 0);
-        frame.up = vec4(up, 0);
+        // Keep the diagnostic modes unchanged. Camera axes use xyz only.
+        frame.right = vec4(right, mode == 0 && scatter ? 1.f : 0.f);
+        frame.up = vec4(up, mode == 0 && refraction ? 1.f : 0.f);
         frame.forward = vec4(-axis, 0);
         frame.outputSize = {float(width), float(height), float(width) / float(height), .39f};
         frame.settings = {exposure, float(mode), float(heat) / heatTicks, float(smoke) / smokeTicks};

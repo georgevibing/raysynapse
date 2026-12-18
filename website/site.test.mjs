@@ -35,6 +35,19 @@ test("generated pages and headings work at a project subpath", () => {
   }
   assert.deepEqual(problems,[]);
 });
+test("particle editor has a local simulation, GPU kernels and searchable guides", () => {
+  const html=readFileSync(output+"index.html","utf8");
+  assert.match(html,/href="particle-lab\/"/);
+  assert.doesNotMatch(html,/lab\.wasm|particleStep\.wgsl|editor\.mjs/);
+  const dir=output+"particle-lab/";
+  assert.match(readFileSync(dir+"index.html","utf8"),/href="\.\.\/docs\/particle-lab\/"/);
+  for(const name of ["lab.wasm","lab.js","lab.css","editor.mjs","preset.mjs","particles.mjs","gpu.mjs",
+    ...["Step","Keys","Histogram","Prefix","Scatter","Indirect"].map(n=>"particle"+n+".wgsl")]) {
+    assert.ok(statSync(dir+name).size>0,name);
+  }
+  for(const guide of ["particle-lab","particle-batch","medium","trails","fx-events"])
+    assert.ok(readFileSync(output+"search.json","utf8").includes("docs/"+guide+"/"),guide);
+});
 test("fire uses local shaders, a lightweight poster and an optional recording", () => {
   const html = readFileSync(output+"index.html","utf8");
   assert.match(html,/href="last-coal\/"/);

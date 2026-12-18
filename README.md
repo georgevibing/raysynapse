@@ -14,6 +14,8 @@
 
 **[Play with fire.](https://georgevibing.github.io/raysynapse/last-coal/)** Press **M** for sound. Push a gust through the flames, cut the fuel and listen to the coals. [Build the example](examples/last-coal/README.md) from main.
 
+**[Open Particle Lab.](https://georgevibing.github.io/raysynapse/particle-lab/)** Shape a ribbon, change the wind and spawn particles on impact. [Save and replay](examples/particle-lab/README.md) your settings.
+
 **Bring a model.** Drop a GLB into the viewer and press Space to sweep light across it. Your model stays on your device.
 
 Try the [Night Line tutorial](examples/night-line/README.md) to build a Blender scene, light it and compare Studio with the standard viewer. Requires a source build.

@@ -36,7 +36,7 @@ export function options(args) {
     };
 }
 
-function pixels(dir, name) {
+export function pixels(dir, name) {
     return PNG.sync.read(readFileSync(join(dir, name + ".png")));
 }
 
@@ -75,16 +75,16 @@ async function batch(config, api, dir, player, output) {
         if (input.name === "slab") output.slab = slab(pixels(dir, input.name));
     }
     if (config.shots.length) {
-        output.comparisons = comparisons(dir);
+        output.comparisons = (config.compare ?? comparisons)(dir);
         json(join(dir, "captures.json"), {slab: output.slab, stack: output.stack, comparisons: output.comparisons});
         output.captureFailures = output.comparisons.filter(c => !c.pass).map(c => [c.a,c.b]);
-        if (output.stack.failedPixels) output.captureFailures.push(["stack"]);
-        if (output.slab.failedPixels) output.captureFailures.push(["slab"]);
+        if (output.stack?.failedPixels) output.captureFailures.push(["stack"]);
+        if (output.slab?.failedPixels) output.captureFailures.push(["slab"]);
         if (output.captureFailures.length) console.error(api, "Capture control failed. See captures.json");
     }
     for (const input of config.probes) await take(input, "probe-" + input.name, "probe");
     if (config.probes.length) {
-        output.preflight = comparisons(dir, true);
+        output.preflight = (config.compare ?? comparisons)(dir, true);
         json(join(dir, "preflight.json"), output.preflight);
         assert(output.preflight.every(c => c.pass), "Inactive timing control. See preflight.json");
     }
@@ -97,7 +97,7 @@ async function batch(config, api, dir, player, output) {
         console.log("GPU p95/p99", stats.gpu.p95, stats.gpu.p99, "CPU submission p95/p99",
                     stats.submit.p95, stats.submit.p99, "stalls", stats.stalls.length);
     }
-    if (output.trials.length) output.pairs = pairedTrials(output.trials);
+    if (output.trials.length) output.pairs = (config.pair ?? pairedTrials)(output.trials);
 }
 
 function query(command, args) {

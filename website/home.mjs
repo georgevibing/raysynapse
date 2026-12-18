@@ -59,6 +59,7 @@ ${icon('play')}${icon('pause')}</button>
 <p>Send a gust through the flames, orbit the coals and cut the fuel. Watch the smoke keep moving as the last embers fade.</p>
 <a class="text-link" href="docs/last-coal/">Fire and smoke tutorial ${icon('arrow')}</a>
 </div></div>
+<div class="actions"><a class="btn" href="particle-lab/">Open Particle Lab ${icon('arrow')}</a><a class="text-link" href="docs/particle-lab/">Edit an emitter ${icon('arrow')}</a></div>
 <div class="modules">
 ${[['render','Frame preparation','Turn a scene and camera into ordered draws.'],['device','Two graphics backends','Share scene data and Slang shaders across players.'],['world','Large worlds','Stream cells and place objects in local coordinates.']].map(([id,title,body])=>`<a href="docs/${id}/"><span class="micro">engine::${id} ${icon('arrow')}</span><h3>${title}</h3><p>${body}</p></a>`).join('')}
 </div></section>

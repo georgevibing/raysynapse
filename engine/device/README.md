@@ -1,6 +1,6 @@
 # Render a frame on hardware
 
-For custom compute passes, start with [GPU particle buffers and sorting](../../docs/gpu-particles.md) or [grid transport and pressure projection](../../docs/flow.md). Both operate on host-supplied data. The forward pipeline never adds a particle draw or volume on its own.
+Use [managed particle batches](../../docs/particle-batch.md) for D3D12 and WebGPU or [scattering and refraction](../../docs/medium.md) in a custom pass. For lower-level compute, start with [GPU particle buffers and sorting](../../docs/gpu-particles.md) or [grid transport and pressure projection](../../docs/flow.md). Both operate on host-supplied data. The forward pipeline never adds a particle draw or volume on its own.
 
 Link `engine::device` for [Direct3D 12](d3d12/README.md) on Windows or [WebGPU](webgpu/README.md) with Emscripten. Choose the API that fits your frame loop.
 

@@ -51,6 +51,12 @@ select{font:inherit;background:#1f242a;border:1px solid #fff3;border-radius:6px;
 details{border-radius:22px;max-width:min(320px,74vw)}
 summary{list-style:none;text-align:center}
 details[open] summary{color:var(--ember)}
+details[open]{max-height:76dvh;overflow-y:auto}
+.optics{display:grid;gap:6px;padding:4px 0}
+.optics button{display:flex;justify-content:space-between;align-items:center;font-size:13px}
+.optics button::after{content:"Off";opacity:.7}
+.optics button[aria-pressed="true"]{color:#ffc49c;background:#ff945e1a}
+.optics button[aria-pressed="true"]::after{content:"On";opacity:1}
 details div{padding:0 21px 12px}details p{margin:6px 0 14px}
 #status{position:absolute;max-width:min(420px,90%);text-align:center;border-radius:20px}
 #status:has(#error:empty){display:none}
@@ -95,6 +101,10 @@ main{background:linear-gradient(180deg,#101821 0%,#080c10 28%,#080c10 100%)}}
 <p>M cycles through fire with music, fire alone and silence. Press Play to hear sound while the scene runs.</p>
 <p>Use the crosswind slider to bend the smoke. Press Gust for a short push.</p>
 <label>Flow <select id="quality"><option value="high">Detailed</option><option value="linear">Linear</option></select></label>
+<section class="optics" aria-label="Experimental optics">
+<button id="scatter" type="button" aria-pressed="false" aria-keyshortcuts="L">Smoke scattering · L</button>
+<button id="refraction" type="button" aria-pressed="false" aria-keyshortcuts="T">Heat refraction · T</button>
+</section>
 <p id="rate">1672 × 941 · 4× MSAA</p>
 <button id="watch">Watch recording</button>
 </div></details>

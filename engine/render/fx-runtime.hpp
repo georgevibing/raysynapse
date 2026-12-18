@@ -1,6 +1,8 @@
 #pragma once
 
 #include "fx.hpp"
+#include "fx-contact.hpp"
+#include "fx-curves.hpp"
 
 #include <algorithm>
 #include <array>
@@ -65,6 +67,28 @@ struct Handle {
 
 enum class Stop { Drain, Kill };
 
+enum class Trigger { impact, death };
+inline constexpr std::uint32_t maxChildDepth = 8;
+
+struct Child {
+    Trigger trigger = Trigger::death;
+    ParticleSpec particle{};
+    std::uint32_t count = 1;
+    std::uint32_t seed = 1;
+    float minImpactSpeed = 0.f; // Inward normal speed in m/s. Ignored for death.
+};
+
+struct ParticleEvent {
+    Trigger trigger;
+    std::uint64_t id;
+    Handle owner;
+    std::uint32_t depth;
+    glm::vec3 position, normal, velocity;
+    std::uint32_t triangle; // Mesh input order. UINT32_MAX for a death.
+    std::uint32_t seed;
+    bool operator==(const ParticleEvent&) const = default;
+};
+
 struct EmitterView {
     std::span<const Source> source;
     std::uint32_t seed;
@@ -82,6 +106,7 @@ struct Particle {
     std::uint64_t id = 0;
     std::uint64_t event = 0;
     Handle owner{};
+    std::uint32_t depth = 0;
 
     [[nodiscard]] glm::vec3 interpolate(float alpha) const {
         if (!(alpha >= 0.f && alpha <= 1.f))
@@ -95,12 +120,15 @@ struct Particle {
 struct Limits {
     std::uint32_t particles = 4096;
     std::uint32_t emitters = 16;
+    std::uint32_t events = 0; // Per tick. Zero disables event storage and child spawning.
+    std::uint32_t triangles = 0;
 };
 
 struct Statistics {
     Limits limits;
     std::uint32_t live, active;
     std::uint64_t events, emitted, dropped, reservedBytes;
+    std::uint64_t impacts, deaths, droppedEvents, contactClamps;
 };
 
 class World {
@@ -114,6 +142,11 @@ class World {
         Motion motion;
         glm::vec3 wind;
         std::uint32_t ticks = 0;
+        std::uint64_t lineage = 0;
+    };
+    struct Rule {
+        Child child;
+        Motion motion;
     };
     struct Instance {
         std::array<Source, maxSources> sources{};
@@ -126,6 +159,9 @@ class World {
         bool initialEnabled = false, enabled = false, draining = false, paused = false;
         std::uint64_t tick = 0, ordinal = 0;
         std::uint32_t remainder = 0, live = 0;
+        LifetimeCurve curve;
+        std::array<Rule, maxChildDepth> chain{};
+        std::uint32_t ruleCount = 0;
     };
 
   public:
@@ -134,7 +170,12 @@ class World {
             throw std::invalid_argument("fx.limits.particles must be in [0,1048576]");
         if (limits.emitters > 1024)
             throw std::invalid_argument("fx.limits.emitters must be in [0,1024]");
-        return limits.emitters * sizeof(Instance) + limits.particles * (sizeof(Particle) + sizeof(Flight));
+        if (limits.events > (1u << 20))
+            throw std::invalid_argument("fx.limits.events must be in [0,1048576]");
+        if (limits.triangles > 65536)
+            throw std::invalid_argument("fx.limits.triangles must be in [0,65536]");
+        return limits.emitters * sizeof(Instance) + limits.particles * (sizeof(Particle) + sizeof(Flight)) +
+               limits.events * sizeof(ParticleEvent) + limits.triangles * detail::Collider::bytesPerTriangle;
     }
 
     World() : World(Limits{}) {}
@@ -143,6 +184,8 @@ class World {
         emitters_.resize(limits.emitters);
         particles_.reserve(limits.particles);
         flights_.reserve(limits.particles);
+        signals_.reserve(limits.events);
+        collider_.reserve(limits.triangles);
     }
     World(const World&) = delete;
     World& operator=(const World&) = delete;
@@ -189,6 +232,45 @@ class World {
     void setWind(Handle h, glm::vec3 value) {
         validateWind(value);
         lookup(h).wind = value;
+    }
+
+    // Replace CPU collision geometry for every particle, including unowned bursts.
+    void setCollider(std::span<const Triangle> mesh, Response response = {}) {
+        if (mesh.size() > limits_.triangles)
+            throw std::invalid_argument("fx.limits.triangles exhausted, increase the world limit");
+        collider_.set(mesh, response);
+    }
+
+    void setCurve(Handle h, std::span<const LifetimeKey> keys) { lookup(h).curve.set(keys); }
+    [[nodiscard]] Appearance appearance(const Particle& p) const {
+        if (!p.owner.generation)
+            return {p.radius, glm::vec4(1)};
+        if (!(p.lifetime > 0.f && p.lifetime <= 3600.f))
+            throw std::invalid_argument("fx.appearance requires a live particle");
+        return lookup(p.owner).curve.sample(p.age / p.lifetime, p.radius);
+    }
+
+    // Rule d acts only on particles at depth d and produces depth d+1. No links
+    // to other emitters or back edges, including when a chain changes in flight.
+    void setChain(Handle h, std::span<const Child> rules) {
+        auto& emitter = lookup(h);
+        if (!rules.empty() && !limits_.events)
+            throw std::invalid_argument("fx.setChain requires nonzero fx.limits.events");
+        if (rules.size() > maxChildDepth)
+            throw std::invalid_argument("fx.chain exceeds the depth limit of 8");
+        std::array<Rule, maxChildDepth> next{};
+        for (std::size_t i = 0; i < rules.size(); ++i) {
+            const auto& rule = rules[i];
+            if (rule.trigger != Trigger::impact && rule.trigger != Trigger::death)
+                throw std::invalid_argument("fx.chain.trigger must be impact or death");
+            if (!rule.count || rule.count > 65536)
+                throw std::invalid_argument("fx.chain.count must be in [1,65536]");
+            if (!std::isfinite(rule.minImpactSpeed) || rule.minImpactSpeed < 0.f)
+                throw std::invalid_argument("fx.chain.minImpactSpeed must be finite and nonnegative");
+            next[i] = {rule, compile(rule.particle)};
+        }
+        emitter.chain = next;
+        emitter.ruleCount = static_cast<std::uint32_t>(rules.size());
     }
     // Disable spawning only. Existing particles keep moving.
     void setEnabled(Handle h, bool value) {
@@ -237,16 +319,39 @@ class World {
         return emit(recipe, std::span{&burst, 1});
     }
 
+    // Use this emitter's sources and seed sequence, including for a zero-rate emitter.
+    // An explicit burst can be prepared while paused. Disabled emitters reject births.
+    std::uint32_t burst(Handle h, std::uint32_t count) {
+        auto& emitter = lookup(h);
+        if (!emitter.enabled)
+            throw std::invalid_argument("fx.burst requires an enabled emitter");
+        const auto before = particles_.size();
+        spawn(emitter.recipe.particle, emitter.motion, {{}, count, emitter.seed, emitter.wind}, &emitter);
+        return static_cast<std::uint32_t>(particles_.size() - before);
+    }
+
     void pause(bool paused) noexcept { paused_ = paused; }
     void pause(Handle h, bool paused) { lookup(h).paused = paused; }
     [[nodiscard]] bool paused() const noexcept { return paused_; }
     [[nodiscard]] std::uint64_t tick() const noexcept { return tick_; }
     // Read before the next change to the pool. Particle IDs survive compaction.
     [[nodiscard]] std::span<const Particle> particles() const noexcept { return particles_; }
+    // Borrowed snapshot from the last completed tick. IDs may have retired.
+    [[nodiscard]] std::span<const ParticleEvent> events() const noexcept { return signals_; }
     [[nodiscard]] Statistics stats() const noexcept {
-        return {limits_, static_cast<std::uint32_t>(particles_.size()), active_, events_, emitted_,
-                dropped_, emitters_.capacity() * sizeof(Instance) + particles_.capacity() * sizeof(Particle) +
-                              flights_.capacity() * sizeof(Flight)};
+        return {limits_,
+                static_cast<std::uint32_t>(particles_.size()),
+                active_,
+                events_,
+                emitted_,
+                dropped_,
+                emitters_.capacity() * sizeof(Instance) + particles_.capacity() * sizeof(Particle) +
+                    flights_.capacity() * sizeof(Flight) + signals_.capacity() * sizeof(ParticleEvent) +
+                    collider_.bytes(),
+                impacts_,
+                deaths_,
+                droppedEvents_,
+                contactClamps_};
     }
 
     void advance() {
@@ -279,12 +384,15 @@ class World {
 
     void step() {
         ++tick_;
+        signals_.clear();
         compact([&](Particle& p, Flight& flight) {
             auto* emitter = p.owner.generation ? &emitters_[p.owner.slot] : nullptr;
             if (emitter && emitter->paused)
                 return true;
             p.age = float(++flight.ticks) / ticksPerSecond;
             if (p.age >= p.lifetime) {
+                ++deaths_;
+                record(p, flight, Trigger::death, p.position);
                 if (emitter)
                     --emitter->live;
                 return false;
@@ -295,8 +403,14 @@ class World {
             const auto acceleration = m.acceleration + (wind - p.velocity) * m.drag;
             p.position += p.velocity * dt + acceleration * m.positionScale;
             p.velocity += acceleration * m.velocityScale;
+            if (!collider_.empty())
+                collide(p, flight);
             return true;
         });
+        // All dead slots are available. Children start at age zero and can
+        // first generate an event on the next tick.
+        for (const auto& event : signals_)
+            children(event);
         for (auto& emitter : emitters_)
             if (emitter.handle.generation && !emitter.paused)
                 update(emitter);
@@ -308,6 +422,9 @@ class World {
     std::vector<Instance> emitters_;
     std::vector<Particle> particles_;
     std::vector<Flight> flights_;
+    std::vector<ParticleEvent> signals_;
+    detail::Collider collider_;
+    std::uint64_t impacts_ = 0, deaths_ = 0, droppedEvents_ = 0, contactClamps_ = 0;
     std::uint64_t generation_ = 0, tick_ = 0, events_ = 0, emitted_ = 0, dropped_ = 0;
     std::uint32_t active_ = 0;
     bool paused_ = false;
@@ -393,6 +510,63 @@ class World {
         if (emitter.draining && !emitter.live)
             retire(emitter);
     }
+    void record(const Particle& p, const Flight& flight, Trigger trigger, glm::vec3 position,
+                glm::vec3 normal = {}, std::uint32_t triangle = UINT32_MAX, std::uint32_t hit = 0) {
+        if (!limits_.events)
+            return;
+        if (signals_.size() == limits_.events) {
+            ++droppedEvents_;
+            return;
+        }
+        const auto key = (std::uint64_t(flight.ticks) << 32) | hit;
+        const auto seed =
+            static_cast<std::uint32_t>(detail::splitmix64(flight.lineage ^ detail::splitmix64(key)));
+        signals_.push_back({trigger, p.id, p.owner, p.depth, position, normal, p.velocity, triangle, seed});
+    }
+
+    // Sweep the analytic tick chord. Apply the same reflection to the unused
+    // displacement and the integrated velocity, so contact consumes travel time.
+    void collide(Particle& p, const Flight& flight) {
+        using V = glm::dvec3;
+        V start(p.previous), move = V(p.position) - start;
+        for (std::uint32_t i = 0;; ++i) {
+            const auto hit = collider_.sweep(start, move, p.radius);
+            if (hit.time > 1.) {
+                if (i)
+                    p.position = glm::vec3(start + move);
+                return;
+            }
+            if (i == 4) {
+                ++contactClamps_;
+                p.position = glm::vec3(start);
+                p.velocity = {};
+                return;
+            }
+            ++impacts_;
+            record(p, flight, Trigger::impact, glm::vec3(hit.point), glm::vec3(hit.normal), hit.triangle, i);
+            start = hit.point + hit.normal * (double(p.radius) * (1. + 1e-6));
+            move = collider_.respond(move * (1. - hit.time), hit.normal);
+            p.velocity = glm::vec3(collider_.respond(V(p.velocity), hit.normal));
+        }
+    }
+
+    void children(const ParticleEvent& event) {
+        if (!event.owner.generation)
+            return;
+        auto& emitter = emitters_[event.owner.slot];
+        if (!emitter.enabled || event.depth >= emitter.ruleCount)
+            return;
+        const auto& rule = emitter.chain[event.depth];
+        const auto& child = rule.child;
+        if (child.trigger != event.trigger)
+            return;
+        if (event.trigger == Trigger::impact && -glm::dot(event.velocity, event.normal) < child.minImpactSpeed)
+            return;
+        const auto start = event.position + event.normal * (child.particle.radius * (1.f + 1e-6f));
+        spawn(child.particle, rule.motion, {start, child.count, event.seed ^ child.seed, emitter.wind},
+              &emitter, event.depth + 1);
+    }
+
     // Rotate through sources in caller order. Dropped particles still consume ordinals.
     static glm::vec3 sample(const Instance& emitter, std::uint64_t ordinal) {
         const auto& shape = emitter.sources[ordinal % emitter.count];
@@ -408,31 +582,36 @@ class World {
         const auto radial = side * std::cos(angle) + glm::cross(axis, side) * std::sin(angle);
         return centre + radial * shape.radius;
     }
-    void spawn(const ParticleSpec& recipe, Motion motion, const Burst& burst, Instance* emitter) {
+    void spawn(const ParticleSpec& recipe, Motion motion, const Burst& burst, Instance* emitter,
+               std::uint32_t depth = 0) {
         if (!burst.count)
             return;
         ++events_;
         const auto available = limits_.particles - static_cast<std::uint32_t>(particles_.size());
         const auto count = std::min(burst.count, available);
         for (std::uint32_t i = 0; i < count; ++i) {
-            const auto ordinal = emitter ? emitter->ordinal + i : i;
+            const auto ordinal = emitter && !depth ? emitter->ordinal + i : i;
             Particle p;
             p.id = emitted_ + dropped_ + i + 1;
             p.event = events_;
             p.owner = emitter ? emitter->handle : Handle{};
-            p.position = p.previous = emitter ? sample(*emitter, ordinal) : burst.position;
+            p.depth = depth;
+            p.position = p.previous = emitter && !depth ? sample(*emitter, ordinal) : burst.position;
             for (int j = 0; j < 3; ++j)
                 p.velocity[j] = detail::hashRange(burst.seed, ordinal, static_cast<std::uint32_t>(j),
                                                  recipe.velocityMin[j], recipe.velocityMax[j]);
             p.lifetime = detail::hashRange(burst.seed, ordinal, 3, recipe.minLifetime, recipe.maxLifetime);
             p.radius = recipe.radius;
             particles_.push_back(p);
-            flights_.push_back({motion, burst.wind});
+            const auto lineage =
+                limits_.events ? detail::splitmix64(burst.seed ^ detail::splitmix64(ordinal)) : 0;
+            flights_.push_back({motion, burst.wind, 0, lineage});
         }
         emitted_ += count;
         dropped_ += burst.count - count;
         if (emitter) {
-            emitter->ordinal += burst.count;
+            if (!depth)
+                emitter->ordinal += burst.count;
             emitter->live += count;
         }
     }

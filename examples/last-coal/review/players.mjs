@@ -85,9 +85,17 @@ export async function replay({input, sequence, kind}, api = window.coal,
         if (i % 6 === 5) await api.wait();
     }
     await api.wait();
+    if (input.recoverOptics) {
+        const before = api.info();
+        if (kind !== "capture" || !before.scatter || !before.refraction)
+            throw Error("Recovery needs both optics in an untimed capture");
+        api.set({scatter: false, refraction: false});
+        api.draw(false, true);
+        await api.wait();
+    }
     const rows = kind === "trial" ? await api.readTimings() : undefined;
     if (error() || !api.info().active) throw Error(error() || "Device lost");
-    return {info: api.info(), rows};
+    return {info: {...api.info(), recovered: !!input.recoverOptics}, rows};
 }
 
 async function webRun(browser, url, destination, input, name, kind) {

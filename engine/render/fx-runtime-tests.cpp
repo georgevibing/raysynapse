@@ -301,6 +301,294 @@ void replayChecks() {
     }
 }
 
+void sweptContacts() {
+    fx::World w({.particles = 4, .events = 8, .triangles = 1});
+    const std::array faces{fx::Triangle{{0, 0, 0}, {2, 0, 0}, {0, 0, 2}}};
+    w.setCollider(faces, {.restitution = .5f, .friction = .25f});
+    auto drop = [&](glm::vec3 start) {
+        const glm::vec3 velocity{6, -960, 0};
+        w.emit({.velocityMin = velocity, .velocityMax = velocity, .radius = .125f}, {.position = start});
+    };
+    drop({.5f, 8, 1});
+    drop({1, 8, -.075f});
+    drop({-.125f, 8, -.05f});
+    drop({-.5f, 8, -.5f});
+    w.step();
+    check(w.events().size() == 3 && w.stats().impacts == 3, "Missed face, edge or corner");
+    const auto& p = w.particles()[0];
+    check(p.velocity == glm::vec3(4.5f, 480, 0) && std::abs(p.position.y - 4.1875f) < 1e-5f,
+          "Reflect remainder");
+    check(w.events()[0].id == p.id && w.events()[0].position.y == 0.f &&
+              w.events()[0].normal == glm::vec3(0, 1, 0),
+          "Face event");
+    check(w.events()[1].normal.z < -.5f && w.events()[1].position.z == 0.f, "Cylinder contact");
+    check(w.events()[2].position == glm::vec3(0), "Vertex contact");
+    check(w.particles()[3].position.y < 0.f, "False hit outside finite triangle");
+}
+
+void contactsAgainstReference() {
+    // At closest approach to the plane, a vertical segment hits exactly when
+    // the horizontal point is within one radius of the 2D triangle.
+    constexpr int side = 40;
+    fx::World w({.particles = side * side, .emitters = 0, .events = side * side, .triangles = 64});
+    std::array<fx::Triangle, 64> mesh{};
+    for (unsigned i = 0; i < mesh.size(); ++i) {
+        const float y = -float(i) * .1f;
+        mesh[i] = {{0, y, 0}, {0, y, 2}, {2, y, 0}};
+    }
+    mesh.back() = mesh.front();
+    w.setCollider(mesh);
+    mesh.front().a = {0, 0, 2};
+    reject([&] { w.setCollider(mesh); }, "degenerate");
+    mesh.back().a.x = std::numeric_limits<float>::quiet_NaN();
+    reject([&] { w.setCollider(std::span(mesh).last(1)); }, "components");
+    std::array<fx::Triangle, 65> tooMany{};
+    reject([&] { w.setCollider(tooMany); }, "limits.triangles");
+    reject([&] { w.setCollider({}, {.friction = -.1f}); }, "friction");
+    reject([&] { w.setCollider({}, {.restitution = 1.1f}); }, "restitution");
+    std::vector<std::uint64_t> expected;
+    constexpr float r = .153f;
+    const auto dist = [](glm::dvec2 p, glm::dvec2 a, glm::dvec2 b) {
+        const auto d = b - a;
+        const double t = std::clamp(glm::dot(p - a, d) / glm::dot(d, d), 0., 1.);
+        return glm::length(p - a - d * t);
+    };
+    for (int i = 0; i < side * side; ++i) {
+        const auto x = .07f * (i % side) - .312f, z = .07f * (i / side) - .233f;
+        const glm::dvec2 pt{x, z};
+        const bool inside = x >= 0 && z >= 0 && x + z <= 2;
+        if (inside ||
+            std::min({dist(pt, {0, 0}, {0, 2}), dist(pt, {0, 2}, {2, 0}), dist(pt, {2, 0}, {0, 0})}) < r)
+            expected.push_back(i + 1);
+        w.emit({.velocityMin = {0, -960, 0}, .velocityMax = {0, -960, 0}, .radius = r},
+               {.position = {x, 8, z}});
+    }
+    w.step();
+    check(w.events().size() == expected.size(), "Sweep disagrees with planar distances");
+    for (std::size_t i = 0; i < expected.size(); ++i)
+        check(w.events()[i].id == expected[i] && w.events()[i].triangle == 0,
+              "Triangle tie or reference mismatch");
+    w.setCollider({});
+    w.step();
+    check(w.events().empty(), "Cleared mesh still active");
+}
+
+void repeatedContacts() {
+    fx::World w({.particles = 1, .events = 2, .triangles = 2});
+    const std::array walls{fx::Triangle{{-1, 0, -1}, {1, 0, -1}, {0, 0, 1}},
+                           fx::Triangle{{-1, 1, -1}, {1, 1, -1}, {0, 1, 1}}};
+    w.setCollider(walls, {.restitution = 1});
+    w.emit({.velocityMin = {0, 600, 0}, .velocityMax = {0, 600, 0}, .radius = .1f},
+           {.position = {0, .5f, 0}});
+    w.step();
+    check(w.stats().contactClamps == 1 && w.stats().impacts == 4 && w.stats().droppedEvents == 2 &&
+              w.events().size() == 2,
+          "Unbounded contacts or event queue");
+    check(w.events()[0].triangle == 1 && w.events()[0].normal.y == -1 && w.events()[1].triangle == 0 &&
+              w.events()[1].normal.y == 1,
+          "Back face or hit order");
+    const auto& p = w.particles()[0];
+    check(p.position.y >= .1f && p.position.y <= .9f && p.velocity == glm::vec3(0),
+          "Unresolved travel tunneled");
+    w.step();
+    check(w.events().empty() && w.stats().contactClamps == 1, "Spurious resting contact");
+
+    fx::World hidden({.particles = 1, .triangles = 2});
+    hidden.setCollider(walls);
+    hidden.emit({.velocityMin = {0, -6, 0}, .velocityMax = {0, -6, 0}, .radius = .1f},
+                {.position = {0, .05f, 0}});
+    hidden.step();
+    check(hidden.particles()[0].position.y >= .1f && hidden.stats().impacts == 1 && hidden.events().empty() &&
+              !hidden.stats().droppedEvents,
+          "Initial overlap with event output off");
+
+    fx::World parallel({.particles = 1, .triangles = 2});
+    parallel.setCollider(walls);
+    parallel.emit({.velocityMin = {0, 0, 120}, .velocityMax = {0, 0, 120}, .radius = .1f},
+                  {.position = {0, .05f, -2}});
+    parallel.step();
+    check(parallel.stats().impacts == 1 && parallel.particles()[0].velocity.y > 0,
+          "Parallel motion into the finite edge");
+}
+
+void lifetimeKeys() {
+    const auto nan = std::numeric_limits<float>::quiet_NaN();
+    std::array keys{fx::LifetimeKey{.25f, 2, {2, 0, 0, 0}}, fx::LifetimeKey{.75f, 0, {0, 1, 0, 1}}};
+    fx::LifetimeCurve curve;
+    curve.set(keys);
+    const auto mid = curve.sample(.5f, .5f);
+    check(mid.radius == .5f && mid.color == glm::vec4(1, .5f, 0, .5f), "Interpolate keys");
+    check(curve.sample(0).radius == 2 && curve.sample(1).radius == 0, "Hold outside end keys");
+    std::array<fx::LifetimeKey, 17> tooMany{};
+    reject([&] { curve.set(tooMany); }, "16 keys");
+    reject([&] { (void)curve.sample(nan); }, "age fraction");
+    fx::World w;
+    const auto h = w.play({.particlesPerSecond = 0}, {.source = sources});
+    w.setCurve(h, keys);
+    w.burst(h, 1);
+    const auto& p = w.particles().front();
+    auto invalid = keys;
+    invalid[1].time = invalid[0].time;
+    reject([&] { w.setCurve(h, invalid); }, "time");
+    invalid[1].time = nan;
+    reject([&] { w.setCurve(h, invalid); }, "time");
+    invalid = keys;
+    invalid[1].scale = -1;
+    reject([&] { w.setCurve(h, invalid); }, "scale");
+    invalid = keys;
+    invalid[1].color.a = nan;
+    reject([&] { w.setCurve(h, invalid); }, "color");
+    check(w.appearance(p).radius == 1.f, "Rejected edit changed appearance");
+    for (unsigned i = 0; i < 30; ++i)
+        w.step();
+    check(w.appearance(p).color == mid.color, "Wrong normalized age");
+    keys[0].scale = 4.f;
+    w.setCurve(h, std::span(keys).first(1));
+    check(w.appearance(p).radius == 2.f && p.radius == .5f, "Live edit changed physical radius");
+    w.setCurve(h, {});
+    check(w.appearance(p).radius == .5f && w.appearance(p).color == glm::vec4(1), "Clear keys");
+    w.stop(h, fx::Stop::Kill);
+    reject([&] { w.setCurve(h, keys); }, "stale");
+}
+
+void eventChains() {
+    constexpr fx::Limits limits{.particles = 16, .emitters = 1, .events = 8, .triangles = 1};
+    const std::array faces{fx::Triangle{{-1, 0, -1}, {1, 0, -1}, {0, 0, 1}}};
+    const std::array src{fx::Source::point({0, 1, 0})};
+    const fx::Emitter root{
+        .particle = {.velocityMin = {0, -120, 0}, .velocityMax = {0, -120, 0}, .radius = .1f},
+        .particlesPerSecond = 0};
+    const std::array rules{
+        fx::Child{.trigger = fx::Trigger::impact,
+                  .particle = {.velocityMin = {-1, 2, -1},
+                               .velocityMax = {1, 3, 1},
+                               .minLifetime = .01f,
+                               .maxLifetime = .01f,
+                               .radius = .02f},
+                  .count = 2,
+                  .seed = 33},
+        fx::Child{.trigger = fx::Trigger::death,
+                  .particle = {.velocityMin = {-1, 2, -1}, .velocityMax = {1, 3, 1}, .radius = .01f},
+                  .count = 1,
+                  .seed = 99}};
+    const auto setup = [&](fx::World& w) {
+        const auto h = w.play(root, {.source = src, .seed = 42});
+        w.setCollider(faces, {.restitution = .5f});
+        w.setChain(h, rules);
+        check(w.burst(h, 1) == 1, "Owned burst");
+        return h;
+    };
+    fx::World w(limits);
+    const auto bytes = w.stats().reservedBytes;
+    const auto h = setup(w);
+    auto invalid = rules;
+    invalid[1].particle.radius = 0;
+    reject([&] { w.setChain(h, invalid); }, "radius");
+    invalid[1].trigger = static_cast<fx::Trigger>(42);
+    reject([&] { w.setChain(h, invalid); }, "trigger");
+    invalid[1].trigger = fx::Trigger::death;
+    invalid[1].count = UINT32_MAX;
+    reject([&] { w.setChain(h, invalid); }, "count");
+    invalid = rules;
+    invalid[0].minImpactSpeed = -1;
+    reject([&] { w.setChain(h, invalid); }, "minImpactSpeed");
+    std::array<fx::Child, fx::maxChildDepth + 1> deep{};
+    reject([&] { w.setChain(h, deep); }, "depth");
+    w.step();
+    check(w.stats().live == 3 && w.events().size() == 1 && w.events()[0].trigger == fx::Trigger::impact &&
+              w.events()[0].owner == h && w.events()[0].depth == 0 && w.events()[0].velocity.y == -120,
+          "Missing root impact");
+    const auto first = w.particles()[1];
+    check(first.depth == 1 && first.owner == h && first.age == 0 &&
+              std::abs(first.position.y - .02f) < 1e-6f && first.velocity != w.particles()[2].velocity,
+          "Child placement, seed or same-tick recursion");
+    w.step();
+    check(w.events().size() == 2 && w.events()[0].trigger == fx::Trigger::death &&
+              w.events()[0].id == first.id && w.events()[0].depth == 1 &&
+              w.events()[0].position == first.position && w.events()[0].triangle == UINT32_MAX,
+          "Death snapshot");
+    check(w.stats().live == 3 && w.stats().deaths == 2 && w.particles()[1].depth == 2 &&
+              w.particles()[1].velocity != w.particles()[2].velocity && w.stats().reservedBytes == bytes &&
+              bytes >= fx::World::requiredBytes(limits),
+          "Grandchildren");
+    fx::World replay(limits);
+    setup(replay);
+    replay.replayTo(2, std::array<Cue, 0>{}, [](auto&, auto&) {});
+    check(std::ranges::equal(w.events(), replay.events()) &&
+              std::ranges::equal(w.particles(), replay.particles()),
+          "Chain replay");
+    w.restart(h);
+    w.burst(h, 1);
+    w.step();
+    check(w.particles()[1].velocity == first.velocity && w.particles()[1].id != first.id,
+          "Restart changed child seed or reused IDs");
+    w.pause(h, true);
+    w.step();
+    check(w.events().empty() && w.particles()[1].age == 0, "Paused child");
+    w.pause(h, false);
+    w.setChain(h, {});
+    w.step();
+    check(w.events().size() == 2 && w.stats().live == 1,
+          "Rule replacement lost events or spawned old children");
+    w.restart(h);
+    auto filtered = rules;
+    filtered[0].minImpactSpeed = 121;
+    w.setChain(h, filtered);
+    w.burst(h, 1);
+    w.step();
+    check(w.events().size() == 1 && w.stats().live == 1, "Slow contact spawned children or lost its event");
+    w.restart(h);
+    w.setChain(h, rules);
+    w.burst(h, 1);
+    w.setEnabled(h, false);
+    w.step();
+    check(w.events().size() == 1 && w.stats().live == 1, "Disabled emitter spawned children");
+    reject([&] { w.burst(h, 1); }, "enabled");
+    w.stop(h, fx::Stop::Kill);
+    check(w.particles().empty(), "Owned particles survived a kill");
+    reject([&] { w.setChain(h, {}); }, "stale");
+    reject([&] { w.burst(h, 0); }, "stale");
+    const auto fresh = w.play(root, {.source = src});
+    w.burst(fresh, 1);
+    w.step();
+    check(w.stats().live == 1 && w.events().size() == 1, "Recycled handle inherited a chain");
+}
+
+void chainPressure() {
+    reject([] { (void)fx::World::requiredBytes({.events = UINT32_MAX}); }, "limits.events");
+    reject([] { (void)fx::World::requiredBytes({.triangles = UINT32_MAX}); }, "limits.triangles");
+    fx::World disabled;
+    const auto off = disabled.play({}, {.source = sources});
+    const fx::ParticleSpec brief{.minLifetime = .01f, .maxLifetime = .01f};
+    std::array<fx::Child, fx::maxChildDepth> chain{};
+    for (auto& child : chain)
+        child = {.trigger = fx::Trigger::death, .particle = brief, .count = 4};
+    reject([&] { disabled.setChain(off, chain); }, "limits.events");
+    fx::World w({.particles = 2, .emitters = 1, .events = 1});
+    const auto h = w.play({.particle = brief, .particlesPerSecond = 0}, {.source = sources});
+    const auto bytes = w.stats().reservedBytes;
+    w.setChain(h, chain);
+    w.burst(h, 2);
+    for (unsigned i = 1; i <= chain.size(); ++i) {
+        w.step();
+        check(w.stats().live == 2 && w.particles()[0].depth == i && w.events().size() == 1 &&
+                  w.events()[0].depth == i - 1 && w.stats().dropped == 2 * i &&
+                  w.stats().droppedEvents == i && w.stats().reservedBytes == bytes,
+              "Chain overflow was not bounded");
+    }
+    w.step();
+    check(w.stats().live == 0 && w.stats().deaths == 18, "Chain failed to terminate");
+    w.burst(h, 1);
+    w.stop(h, fx::Stop::Drain);
+    w.step();
+    check(!w.alive(h) && w.events().size() == 1 && w.events()[0].owner == h && w.particles().empty(),
+          "Draining spawned a child or hid the death");
+    w.emit(brief, {.position = {0, 0, 0}});
+    w.step();
+    check(w.events().size() == 1 && w.events()[0].owner == fx::Handle{} && w.particles().empty(),
+          "Unowned death");
+}
+
 void stress() {
     for (const auto count : {0u, 1u, 1024u, 65536u}) {
         fx::World w({.particles = count, .emitters = 0});
@@ -354,6 +642,12 @@ int main(int argc, char** argv) {
         overflow();
         ballistics();
         replayChecks();
+        sweptContacts();
+        contactsAgainstReference();
+        repeatedContacts();
+        lifetimeKeys();
+        eventChains();
+        chainPressure();
         stress();
         std::cout << "FX CPU controls, bounded batches, motion and exact replay passed\n";
     } catch (const std::exception& e) {
