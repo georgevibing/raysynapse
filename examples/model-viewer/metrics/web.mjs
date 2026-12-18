@@ -1,7 +1,8 @@
 import createPerf from './perf.js';
+import { traceQueue } from './queue-trace.mjs';
 import { captureProbe, timingProbe, trackPayload } from './probes.mjs';
 
-export async function prepare({ samples, mode, look, hasStage = false, hasRig = false }) {
+export async function prepare({ samples, mode, look, hasStage = false, hasRig = false, trace = false }) {
   const canvas = document.querySelector('#view');
   if (canvas.width !== 1672 || canvas.height !== 941) throw Error('Wrong instrument size');
   if (!['capture', 'control', 'timing'].includes(mode)) throw Error('Unknown mode');
@@ -51,6 +52,14 @@ export async function prepare({ samples, mode, look, hasStage = false, hasRig = 
   await gpu.queue.onSubmittedWorkDone();
   const setupMs = performance.now() - start;
   check();
+  let observer = trace && timing ? traceQueue(gpu.queue) : null;
+  function teardownObserver() {
+    if (!observer) return;
+    const activeObserver = observer;
+    observer = null;
+    try { activeObserver.restore(); } catch {}
+  }
+  if (observer) gpu.lost.then(teardownObserver);
   let busy = false;
   window.render = async ({ tick, yaw, pitch, zoom, light, cut = false, take = false, capture: wantCapture = false }) => {
     if (busy) throw Error('Issue one frame at a time');
@@ -58,9 +67,15 @@ export async function prepare({ samples, mode, look, hasStage = false, hasRig = 
     try {
       check();
       submissions = 0;
-      const t0 = performance.now();
-      const reason = module._renderPerf(tick, yaw, pitch, zoom, light, +cut, +take);
-      const cpuMs = performance.now() - t0;
+      let t0, cpuMs, reason, counters;
+      observer?.begin();
+      try {
+        t0 = performance.now();
+        reason = module._renderPerf(tick, yaw, pitch, zoom, light, +cut, +take);
+        cpuMs = performance.now() - t0;
+      } finally {
+        counters = observer?.end();
+      }
       if (reason) throw Error(module.UTF8ToString(reason));
       if (timing && submissions !== 1) throw Error('Invalid WebGPU submission count ' + submissions);
       // The canvas must be copied before the browser recycles its current texture.
@@ -72,7 +87,10 @@ export async function prepare({ samples, mode, look, hasStage = false, hasRig = 
       const pixels = copy ? await copy : {};
       const view = JSON.parse(module.UTF8ToString(module._inspectPerf()));
       check();
-      return { cpuMs, wallMs, ...times, view, ...pixels };
+      return { cpuMs, wallMs, ...times, view, ...pixels, ...(counters && { queue: { ...counters, issued: performance.timeOrigin + t0 } }) };
+    } catch (err) {
+      teardownObserver();
+      throw err;
     } finally { busy = false; }
   };
   return { setupMs, adapter: { vendor, architecture, description, device, fallback: false }, requiredFeatures };

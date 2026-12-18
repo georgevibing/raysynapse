@@ -39,6 +39,19 @@ For a timed camera take, add `--route take` to both runner commands. The ordinar
 
 Choose a fresh output directory for each run. **default** disables history and finishing. **studio** enables temporal sampling alone as a control. **viewer** matches the ordinary Studio toggle. **cinema** is an additional warm grade test, separate from a qualified preset. Run `--mode capture --frames 120 --route light` in a fresh directory for a moving key. Avoid timing during captures or builds. Keep both failed and passing controls. The hardware driver checks for an RTX 4090, required counters, active lighting and time, and expected frame dimensions. A numerical pass leaves the [rest of qualification](qualification.md) open.
 
+### Locate a browser submission spike
+
+Use the same inputs as [the moving actor test](#check-a-moving-actor). First time without instrumentation, then repeat with the queue trace.
+
+```powershell
+node "$tool/runner.mjs" @players @counter --api web --mode timing --variants viewer --out "$run/normal"
+node "$tool/runner.mjs" @players @counter --api web --mode timing --variants viewer --trace --out "$run/traced"
+```
+
+Open `web-viewer-trial-0/frames.json` in each output. Match the slow tick and camera. Each traced row includes `queue.issued` in milliseconds since the Unix epoch, `writeBytes`, `writeCalls`, `writeMs`, `submitCalls` and `submitMs`. The two times measure synchronous JavaScript calls. The rest of `cpuMs` includes scene updates and command encoding. Requested bytes exclude textures. A bad source range or missing submission fails the run. Check the browser console and rebuild the measurement players if their manifest is stale.
+
+Keep traced runs separate from acceptance results. Repeat with the order reversed and line up available GPU clocks, GPU passes and completion times before attributing an outlier. Remove `--trace` to disable these hooks. They never run in the interactive player.
+
 ### Find a one-frame flash
 
 Capture both players on the same route. Allow about 2.5 GiB for the two lossless sequences. The [comparison tool](../examples/model-viewer/metrics/compare.mjs) uses the existing `pngjs` development dependency.

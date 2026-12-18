@@ -13,6 +13,7 @@ const { PNG } = require('pngjs');
 const { values: options } = parseArgs({ options: {
   ...Object.fromEntries(['native', 'web', 'pack', 'stage', 'rig', 'out', 'mode', 'variants', 'api', 'samples', 'frames',
     'warm', 'trials', 'route', 'poses', 'adapter', 'looks', 'capture-at'].map(k => [k, { type: 'string' }])),
+  trace: { type: 'boolean' },
   headed: { type: 'boolean' },
 } });
 if (!options.pack || !options.out)
@@ -20,6 +21,8 @@ if (!options.pack || !options.out)
 const destination = resolve(options.out);
 const mode = options.mode ?? 'preflight';
 const backend = options.api ?? 'both';
+if (options.trace) assert(backend !== 'native' && ['preflight','timing'].includes(mode),
+  '--trace requires --api web|both and --mode preflight|timing');
 const native = resolve(options.native ?? 'win/player');
 const web = resolve(options.web ?? 'web/player');
 const pack = resolve(options.pack);
@@ -65,7 +68,7 @@ assert(compareGPU.length >= 3 && !existsSync(destination), 'Supply a new output 
 const programs = {};
 const sources = {};
 for (const api of apis) {
-  const files = api === 'web' ? ['perf.js', 'perf.data', 'perf.wasm', 'web.mjs', 'index.html', 'probes.mjs']
+  const files = api === 'web' ? ['perf.js', 'perf.data', 'perf.wasm', 'web.mjs', 'queue-trace.mjs', 'index.html', 'probes.mjs']
     : ['viewer-metrics.exe', ...readdirSync(join(native, 'shaders')).map(f => 'shaders/' + f)];
   const dir = api === 'web' ? web : native;
   const sourceFile = join(dir, 'sources.sha256');
@@ -93,7 +96,7 @@ const routeSteps = path(warm + frames, route, custom, stage);
 const resolvePng = (dir, i) => join(dir, i + '.png');
 const hashRoute = sha(JSON.stringify(routeSteps));
 mkdirSync(destination);
-writeJson(join(destination, 'inputs.json'), { mode, samples, warm, frames, trials, route, width, height,
+writeJson(join(destination, 'inputs.json'), { mode, trace: !!options.trace, samples, warm, frames, trials, route, width, height,
   requested, looks, apis, packHash, hashRoute, programs, sources, routeSteps,
   stage, stagePath: stagePath ? relative(destination, stagePath) : null, stageHash,
   rigPath: rigPath ? relative(destination, rigPath) : null, rigHash,
@@ -149,7 +152,7 @@ async function browserRun(dir, steps, look, profile) {
     page.on('pageerror', err => errors.push(err.message));
     await page.goto('http://127.0.0.1:' + server.address().port + '/index.html');
     const data = await page.evaluate(params => window.prepare(params),
-      { samples, mode: profile, look, hasStage: !!stage, hasRig: !!rigPath });
+      { samples, mode: profile, look, hasStage: !!stage, hasRig: !!rigPath, trace: !!options.trace });
     const cdp = await browser.newBrowserCDPSession();
     const { gpu } = await cdp.send('SystemInfo.getInfo');
     const adapter = data.adapter;
@@ -204,6 +207,12 @@ async function run(api, name, profile, steps, label, warmup) {
   const captures = [];
   for (let i = 0; i < rows.length; i++) {
     checkFrame(rows[i], steps[i], look, samples, profile === 'timing', stage);
+    if (options.trace && api === 'web' && profile === 'timing') {
+      const q = rows[i].queue;
+      assert(q?.submitCalls === 1 && q.writeInvalidCalls === 0 && q.writeBytes > 0 && q.writeCalls > 0,
+        'Invalid queue accounting at frame ' + i + ': ' + JSON.stringify(q));
+      assert(q.writeMs + q.submitMs <= rows[i].cpuMs + .05);
+    }
     if (rigPath) {
       const { rigVertices, firstPackedDraw, moteLive, moteDraw } = rows[i].view;
       assert(rigVertices > 0, 'Missing actor');

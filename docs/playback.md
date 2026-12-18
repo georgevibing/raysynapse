@@ -8,6 +8,22 @@ Run `node engine/animation/ribbon.mjs out/ribbon.rig` and launch `out/viewer/pla
 
 Press **P** to pause or resume, **J** or **L** to pause and step ten percent in either direction and **K** to rewind. For multiple clips, **N** cuts and **M** blends for 250 ms of playback. Hold **Shift** with either to go backward. A second blend starts from the current pose. A seek cancels a blend.
 
+## Check a rig before opening the player
+
+After `make viewer` with the default Ninja generator and tests enabled, run these from the repository root.
+
+```powershell
+node engine/animation/ribbon.mjs out/ribbon.rig
+out/viewer/pose-oracle.exe out/ribbon.rig
+out/viewer/pose-oracle.exe out/counter/counter.rig
+```
+
+The last command uses the optional [counter build](../examples/night-line/README.md#flip-the-counter-sign). With `make viewer-web`, use `node out/viewer-web/tests/pose-oracle.js out/ribbon.rig`. Both versions run offline. The ribbon should report 121 poses and zero failures. Substitute your own trusted, metre-scale rig. No input is changed.
+
+The [checker](../examples/model-viewer/pose-oracle.cpp) samples each clip at 60 Hz including its exact end, then blends into the next clip for a quarter second, wrapping from last to first. It uses the player's local transforms and morph weights. It independently computes joint matrices, normalized weighted skinning and inverse-transpose normals in double precision. This leaves track interpolation and the importer's interpretation of the source for a separate authoring-tool comparison.
+
+A mismatch lists the first clip, tick, vertex and channel. Check positions within 0.1 mm, normals within 0.5°, exact packed previous positions, and containment by live and clip bounds. For a rejection, check degenerate normals or singular transforms, then re-export and retry. The checker rejects clips over 60 s, over 200,000 poses or over 200 million estimated vertex or palette and morph visits. Split long or complex studies. These are review limits. Run `--self-test` to exercise the tool without an asset.
+
 ## Play a clip with a stage
 
 Try the [folding sign](../examples/night-line/README.md#flip-the-counter-sign). On Windows pass a static pack, `--stage scene.stage` and `--rig actor.rig` together. In the browser use `?stage&rig` with all three demo files. A standalone `.rig` still works. Dropping a GLB loads the static pose.

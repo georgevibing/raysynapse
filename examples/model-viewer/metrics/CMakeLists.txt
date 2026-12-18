@@ -46,6 +46,7 @@ if(EMSCRIPTEN)
         -sEXPORTED_RUNTIME_METHODS=FS,UTF8ToString
         -sNO_EXIT_RUNTIME=1 --no-entry)
     file(READ "${engine}/sample/benchmark.js" js)
+    configure_file(queue-trace.mjs "${stage}/queue-trace.mjs" COPYONLY)
     file(CONFIGURE OUTPUT "${stage}/probes.mjs" CONTENT "${js}
 export { timingProbe, trackPayload };" @ONLY)
     configure_file(web.mjs "${stage}/web.mjs" COPYONLY)

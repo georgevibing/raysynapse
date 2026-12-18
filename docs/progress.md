@@ -98,12 +98,12 @@ The [stage tutorial](../examples/night-line/README.md) runs on the stock pipelin
 | P1.1 | Neutral and optional filmic transforms, balance, contrast, saturation. Grey ramp and history tests. | 35 diagnostic colours passed on each API. Check calibrated assets in the complete pipeline and compare a second highlight transform. |
 | P1.2 | Optional pre-display 5 by 5 filter. An earlier sparse kernel missed neighbours. | Both GPU probes reproduce the [energy failure](finish-oracle.md). Compare prefiltered highlights, pyramid and scaling controls. |
 | P1.3 | [Four live presets](quality-plan.md) in both players. | Reference convergence, forced allocation failure and quality under motion. |
-| P1.4 | Studio selects temporal sampling. Stage selects four-sample photometric rendering. | Resolve the remaining [coverage and history errors](#c13-coverage-and-frame-comparison) against a converged motion control. |
-| P1.5 | Five inspector layers, [paired frame comparison](viewer-review.md#find-a-one-frame-flash) and timing review. | Surface, shadow, complexity, overdraw and mip layers, counters and full profiling UI. |
+| P1.4 | Studio selects temporal sampling. Stage selects four-sample photometric rendering. | Resolve the [stationary flash](#isolate-a-stationary-flash) and [coverage and history errors](#c13-coverage-and-frame-comparison) against a converged motion control. |
+| P1.5 | Five inspector layers, [paired frame comparison](viewer-review.md#find-a-one-frame-flash) and [queue trace](viewer-review.md#locate-a-browser-submission-spike). | Surface, shadow, complexity, overdraw and mip layers, counters and full profiling UI. |
 | P2.1 | Clipped, mipmapped 07 plate with receiver coverage checks. | Layered normals, roughness, animated receivers and a projection oracle. |
 | P2.2 | Seeded CPU motes with a 64 KiB dynamic vertex tail. | GPU alternative, depth fades, wind, trails and density sweep. |
 | P2.3 | Focal length, sensor height, EV, [camera moves, cuts and stills](optics.md#stage-camera-takes). | Compare blur and focus moves against the [lens reference](lens-reference.md). Check shutter integration and unseen motion. |
-| P2.4 | [Mixed stage and clip playback](playback.md), cuts, 250 ms crossfades and [clip bounds](#c18-counter-motion). | Compare blended skinned and morphed vertices, normal and velocity references, contact shadows and independent motion. |
+| P2.4 | [Mixed stage and clip playback](playback.md), cuts, 250 ms crossfades [clip bounds](#c18-counter-motion) and [offline skinning checks](#c20-counter-lighting-and-motion). | Compare a real mixed rig with independent sampling, contact shadows, velocities and unseen motion. |
 | P2.5 | Blender export, local pack compilation, browser GLB report and failure handling. | Full extension matrix and round trips. Unsupported formats remain listed in the [viewer](../examples/model-viewer/README.md). |
 
 ### First performance checkpoint
@@ -414,3 +414,45 @@ Reject both variants. On both players (228,851) jumped from 222 to 29 red codes 
 **Visual hold.** Independent review found improved bearing seats and lettering through the turn. At (555,590) the stationary collar jumped 195 codes from tick 120 to 121. Check it alongside (928,454) on tick 40. Compare coverage with a current-time reference, then inspect temporal history. The [qualification checks](qualification.md) still require independent unseen motion, a second application exercising these controls and a same-revision retest. No phase promotion.
 
 Source base `428989f` plus this change. Measurement source manifest `77ec7296d54c4ce431b384e1df866fa15171ea61196d5434842b3be37befee37`, rig SHA-256 `4944bd8dd192766004acbe009bddc2aeefcad9fafad7f9d053133ecf6e5e13c5`, pack `985a05579f25cb1edf78786ea326991f849b5146e7320a6846f79f2be826d742`. Local records under `out/phase12/metrics/` use `c18-baseline`, `c18-live`, `c18-revised`, `c18-joined`, `c18-hud`, `c18-replay`, `c18-final` and `c18-edge`.
+
+## C20 counter lighting and motion
+
+18 December 2026 · P1.4, P1.5 and P2.4 remain Experimental. Reproduce with [the viewer review](viewer-review.md#check-a-moving-actor). The [counter take](../examples/night-line/README.md#flip-the-counter-sign) changes one local light. The engine, ordinary railway hall and default viewer settings are unchanged.
+
+**Contact.** In the optional take the central light now casts from under the trim at Z = 0.49 m. Compare the original `point 0 2.46 0.64`, the same point with shadows, the relocated point without shadows and the final shadow at identical candela, range and emitter radius. Compare with and without the rig. At tick 120, project pixel centres onto the counter at Y = 1.108 m. Use two strips 53 to 56.75 mm forward of the rig origin, within 9 mm of X = ±159 mm in local space. With bloom off, the left and right mean red reductions against the bare surface were 3.74 and 7.38 codes on Windows, 3.72 and 7.38 on WebGPU. With the relocated light unshadowed they were 0.82 and 0.85 on Windows, 0.84 and 0.87 on WebGPU. The original Windows reductions were 0.82 and 0.83. This is subtle. An independent reviewer saw better contact during the turn and less light reaching the desk lamp behind the grille. An exposed pendant alone had little effect. Keep the original hall as a control.
+
+**Skinning.** Run the [offline rig check](playback.md#check-a-rig-before-opening-the-player) on the ribbon and sign. Both the native and Wasm checkers evaluated 121 ribbon poses and 588 sign poses, including 45 transition poses on the sign. Across the sign's 22,009 vertices, maximum displacement error was below 0.00000005 m and normal error below 0.000026°. No previous-position or bounds misses. A separate mutated ribbon at tick 23 vertex 2 caught 0.11 mm displacement, a normal perturbation and a one-float-step previous position error. The synthetic controls combine signed morphs, several bindings, reflected scale and crossfades. A real blended character, independent curve sampling and displayed motion vectors remain open.
+
+### Isolate a stationary flash
+
+Use the **original** [six-shadow stage](https://github.com/georgevibing/raysynapse/blob/97c2197d48c69ca231777781f410439f610b5614/examples/night-line/counter.stage), Studio at 31.26 mm and zero bloom. Capture 39–41, 119–121 and 269–271. Take a 6×6 patch about (928,454), (555,590) and (646,509) respectively, starting three pixels above and left. The following experiments used separate instrumented builds of `97c2197`.
+
+- For each time, magnify the unjittered [projection](https://pbr-book.org/4ed/Cameras_and_Film/Projective_Camera_Models) about the pixel corner by 8, 16, 32 and 64 along each axis. Keep the viewport, clock and physical lights fixed. Read each linear RGB channel immediately after the four-sample resolve, retaining the high 24 bits of each float. Average the magnified pixels in linear space before the filmic shoulder. This changes derivatives and uses the same shading code. It gives a spatial control independent of temporal reconstruction, with four coverage samples per grid point. It cannot certify independent light transport.
+- Across those patches, 32→64 changed RMS by 0.130 code on Windows and 0.128 in Chromium. Maximum changes were 1.01 and 1.13 codes. Hold close decisions. At (555,590) both dense controls put red near 103 on both ticks 120 and 121. The live result was 47 then 242. Linear red at the current pixel was 0.039 then 0.043. At (555,591) a local highlight drove three samples to 7.19, 14.60 and 11.28 on tick 121. The fourth local term was 0.031. The bright neighbour enters the reconstruction support before history. At tick 40 the dense estimate was 199 versus 232 and 176. At 270 it was 99 versus 53 and 229. Keep the latter two cross-device disagreements open.
+
+| Nine frames, three patches | D3D12 spatial / frame-step RMS | WebGPU spatial / frame-step RMS | Mean patch range relative to dense, D3D12 / web |
+| --- | --- | --- | --- |
+| Current | 26.905 / 36.764 | 26.273 / 33.675 | 1.020 / 1.022 |
+| Isotropic variance | 22.227 / 30.021 | 21.512 / 26.435 | 0.896 / 0.897 |
+| Principal axes | 23.855 / 33.224 | 23.039 / 29.840 | 0.901 / 0.901 |
+
+**Reject both filters.** Compare a [Filament-style geometric filter](https://github.com/google/filament/blob/3cd45c525741b83078ae0559b2ec213b70f60462/shaders/src/surface_shading_lit.fs#L211-L226) with [projected roughness axes](https://www.jcgt.org/published/0010/02/02/). Use unit-box variance, cap added slope variance at 0.04 and preserve authored geometry. The first lost contrast. The second still jumped 139 codes on the stationary collar. Patch range is a diagnostic proxy. Neither test substitutes for the locked single-sample comparison, edge contrast, pan or withheld motion.
+
+Next separate the winning surface and previous-depth support at ticks 40 and 270. Test [adaptive spatial sampling](https://research.nvidia.com/publication/2018-08_adaptive-temporal-antialiasing) on uncertain raster tiles against a [separate history validation control](https://github.com/GPUOpen-Effects/FidelityFX-FSR2/blob/1680d1edd5c034f88ebbbb793d8b88f8842cf804/src/ffx-fsr2-api/shaders/ffx_fsr2_accumulate.h). Keep the browser path portable and account for classification, extra shading and fallback. No further filter-weight sweep.
+
+### Counter timing and upload trace
+
+On RTX 4090, capture 461 consecutive ticks and 44 stills per API. The new take reports 210 shadow pages, no fallback, 359,864 triangles and packed motion starting at draw 94. Compare the **default** and **viewer** variants using the [timing commands](viewer-review.md#check-a-moving-actor). Both include the seventh light. Each clean/check preflight matched exactly. The worst results across three alternating trials of 60 warmup and 360 measured ticks at 1672 × 941, 4× MSAA were as follows.
+
+| Player | Variant | GPU p95 / p99 ms | CPU submit p95 / p99 ms | Max synchronized wall ms | Explicit bytes |
+| --- | --- | --- | --- | --- | --- |
+| D3D12 | Default | 7.342 / 7.635 | 1.832 / 2.140 | 9.783 | 415,621,120 |
+| D3D12 | Studio | 7.793 / 8.048 | 1.922 / 2.101 | 10.210 | 415,621,120 |
+| WebGPU | Default | 8.323 / 8.585 | 3.595 / 3.895 | 23.110 | 371,246,700 |
+| WebGPU | Studio | 8.651 / 9.110 | 3.620 / 4.005 | 28.135 | 371,246,700 |
+
+All 12 warmed trials passed. WebGPU setup and untimed preflight were slower, including CPU p95 of 8.255 ms in the Studio preflight. This synchronized test cannot measure interactive pacing or isolate the incremental cost of the seventh shadow against an older build.
+
+A separate [browser trace](viewer-review.md#locate-a-browser-submission-spike) measured six writes totalling 1,577,000 requested bytes and one submit in each of 420 frames. Write calls took 0.535 ms p95, queue submission 0.015 ms and remaining synchronous work 3.050 ms. These are separate percentiles. The earlier [8.595 ms CPU p99](#c18-counter-motion) did not recur. Keep the failed trial and compare both tracing orders with clock data on a recurrence. The trace cannot assign a cause to the earlier spike.
+
+**Next.** Check the skinning and upload costs when only dust moves. Verify a real joint and morph blend against independent sampled positions. Keep the new counter light in the example and test unseen motion before drawing any production conclusion.
