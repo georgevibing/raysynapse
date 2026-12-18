@@ -4,6 +4,27 @@ The browser model viewer packs local `.glb` files on the client via [pack-glb.mj
 
 In the source viewer, drop a self-contained GLB and expand **Import report** below the asset name. Check warnings before deciding to use the result. Save the JSON to keep the file summary and any load error together. Fix the export and try the same file again. Choosing the built-in example clears the report. The report is a metadata estimate. Packing and device upload can still fail.
 
+## Check several exports
+
+Before packing, check the exact files you intend to use. From a source checkout with Node 24, pass local GLBs one at a time on the same command line.
+
+```sh
+node examples/model-viewer/batch-report.mjs --strict models/door.glb models/key.glb
+```
+
+For a known example, [export the Night Line ticket](../examples/night-line/README.md#bend-the-ticket) and try `out/ticket/arc/ticket.glb` alone. Look under `files[0].report.features.approximated`. The static viewer warns about animation, skinning and morphs. For motion, use the rig compiler in the ticket walkthrough. For a static preview, export a baked copy and check it again.
+
+The [batch tool](../examples/model-viewer/batch-report.mjs) writes JSON to standard output. Use the ordinal and SHA-256 to distinguish identical basenames. Read the exit status before accepting an export.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | All inputs passed metadata checks. Without `--strict`, warnings are allowed. |
+| 1 | Check the arguments with `--help`. |
+| 2 | Strict mode found warnings and no rejections. |
+| 3 | At least one rejection. Inspect that file's error or fix. |
+
+Use stable local files. URLs, network paths, links, parent traversal and directory walks are unsupported. Limits are 128 files, 32 MiB each and 128 MiB of inspected input. A 2 MiB response limit can shorten reports. Rerun a file alone if `reportTruncated` is set. The tool uses basenames, but metadata inside the file can contain sensitive text. Review it before sharing. Check decoded textures and the packed model separately.
+
 ## Check a Blender camera
 
 1. Select the meshes and a perspective or orthographic camera in Blender. Export a self-contained glTF Binary with cameras enabled. Keep the file below 32 MiB.

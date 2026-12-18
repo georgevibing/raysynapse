@@ -2,6 +2,37 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## C25 capture and import checks
+
+**18 December 2026 · Experimental.** Three offline tools are available from source. These changes leave the renderer and interactive viewer defaults unchanged. The two trials below used separate local instrumented builds based on `f4a3caa`. They are research results, outside the released controls. All ten Phase 1 and 2 rows remain open.
+
+### Tools to try
+
+- **P1.5** [Inspect slow frames](viewer-review.md#find-the-slowest-frames). The reader checked 330 trials across 24 complete runs and 118,800 measured frames. It refused a legacy trace missing the invalid-write counter. It recovered a WebGPU submission of 13.63 ms and completion of 31.20 ms at index 292 of the third viewer trial. No cause assigned. The full set of debug views, resource reconciliation and known-fault tests remains open.
+- **P2.5** [Check a batch](import-report.md#check-several-exports). The 3,684,476-byte ticket flagged animations, skins and morphs. Strict mode returned 2. A batch of 128 inputs with long extension names retained all rejections under the 2 MiB limit. This checks metadata. Decoding, extension fixtures and a validated round trip through two hosts remain open.
+- **P2.3** [Export a camera sequence](lens-reference.md#export-a-lens-sequence). MSVC and Emscripten passed the lens and manifest checks including axial projection, jitter signs, pinhole, shutter time and invalid arguments. A capture tool must render and accumulate each supplied sample.
+
+### What changes with focus
+
+The [thin-lens model](https://pbr-book.org/4ed/Cameras_and_Film/Projective_Camera_Models) predicts a change in visibility across the pupil. Use displaced cameras aimed through a common focus plane as the control for a future [screen-space comparison](https://gpuopen.com/manuals/fidelityfx_sdk/techniques/depth-of-field/). Keep focus-dependent magnification in the pinhole control.
+
+On RTX 4090, D3D12 and Chromium WebGPU at 1672×941, 4× MSAA, sample [the ticket](../examples/night-line/README.md#bend-the-ticket) at frame 38. Use 31.26 mm, a 24 mm sensor height, focus 0.26 m, unity gain and no temporal history or jitter. The local test shifted each frustum independently of temporal jitter, resampled the pose and rig under the same lighting, checked matching RGB sample metadata, then averaged the exposed linear channels before the filmic display transform. The complete 180° shutter spans 1/60 s. Each sample needs three measurement draws. These are offline images.
+
+| f/4 trial | Whole-image RMS change in 8-bit codes | p99 | Worst channel |
+| --- | ---: | ---: | ---: |
+| Fixed time, 32 to 96 samples | 0.677 | 2 | 58 |
+| Full shutter, 32 to 64 samples | 0.930 | 3 | 95 |
+
+Both APIs gave the same rounded changes. The maximum difference **between APIs** at 96 fixed samples was 0.165 codes before rounding. Independent review found readable destination and date, soft foreground and visible speckling on the brass. The largest shutter discrepancy lands at (536,302) on that highlight. Compare independent full shutter sequences and inspect foreground leakage before using these as ground truth. Never compare a partial shutter prefix with a complete interval. Point-source, moving fence, focus reversal, motion stability and live cost still need proof.
+
+### Rejecting mixed samples
+
+A [sampling analysis](https://pbr-book.org/4ed/Sampling_and_Reconstruction/Sampling_Theory) separates a current-frame miss from a history error. Following [adaptive temporal sampling](https://research.nvidia.com/publication/2018-08_adaptive-temporal-antialiasing) and the [TSR history review](https://dev.epicgames.com/documentation/en-us/unreal-engine/temporal-super-resolution-in-unreal-engine), test the cost of discarding history at mixed coverage before adding more samples.
+
+The isolated counter trial rejected history reads and stores when any of four HDR samples differed. Compare nine 6×6 patches at ticks 39–41, 119–121 and 269–271 around (928,454), (555,590) and (646,509) against each API's 64×64 spatial integration. The stock patches replayed exactly. Signed frame-difference error dropped from 36.764 to 32.190 codes on D3D12 and 33.675 to 31.635 on WebGPU. Cross-API image RMS dropped from 12.155 to 1.549, yet both still jumped from 47 to 242 red at 120–121 against 103 at both ticks. **Reject** the change. These patches cannot qualify the full motion route. Next isolate current coverage on that moving highlight and compare against selected extra samples before further reprojection work.
+
+The separate side-shadow trial reassigned 210 pages without increasing the total. Tick 40 improved, but a 23-code step remained at (1160,379) on tick 41 and the ledge hardened. The [receiver-plane approximation](https://learn.microsoft.com/en-us/windows/win32/dxtecharts/cascaded-shadow-maps) on curved paper is suspect. Check the winning blocker per hardware tap against the area control. No speed claims for rejected variants or instrumented captures.
+
 ## C23 ticket bend and motion rejection
 
 **P2.4 and P1.4 · 18 December 2026 · Experimental.** [Bend the ticket](../examples/night-line/README.md#bend-the-ticket) in Night Line. Use [the comparison](viewer-review.md#compare-a-surface-correction) for the deliberately difficult five-joint rig. Both use a morph and a skin. Studio and surface correction are opt-in. The viewer stage selects an independent draw. The library takes caller geometry.

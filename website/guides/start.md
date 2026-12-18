@@ -18,6 +18,8 @@ Try the [Night Line tutorial](../../examples/night-line/README.md) to build a Bl
 
 Check [viewer controls and import limits](../../examples/model-viewer/README.md#controls) if a file fails to load.
 
+Working from source? [Check several Blender exports](../../docs/import-report.md#check-several-exports) before packing, [export a lens sequence](../../docs/lens-reference.md#export-a-lens-sequence) for a capture tool or [find the slowest frames](../../docs/viewer-review.md#find-the-slowest-frames) in a completed benchmark.
+
 ## Fly through a world
 
 Open [Heliopause](https://georgevibing.github.io/raysynapse/?world=heliopause) and click the diamond under the timeline. The gate freezes at the eclipse. Select **Fly freely**. Move the mouse to look around. Use **W A S D** to move and **Q E** for height. Press **R** to return to the start.

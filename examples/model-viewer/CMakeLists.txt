@@ -139,6 +139,19 @@ if(BUILD_TESTING)
         VERBATIM)
     add_custom_target(model-viewer-ribbon DEPENDS "${ribbon}")
     # Offline checker, never copied into the viewer's player directory.
+    add_executable(lens-sequence lens-sequence.cpp)
+    target_link_libraries(lens-sequence PRIVATE engine::render)
+    set_target_properties(lens-sequence PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "$<1:${test_dir}>" CXX_SCAN_FOR_MODULES OFF)
+    if(EMSCRIPTEN)
+        target_compile_options(lens-sequence PRIVATE -fexceptions)
+        target_link_options(lens-sequence PRIVATE -fexceptions -sENVIRONMENT=node -sALLOW_MEMORY_GROWTH=1)
+    elseif(MSVC)
+        target_compile_options(lens-sequence PRIVATE /W4 /WX /permissive- /Zc:__cplusplus /utf-8 /EHsc)
+    endif()
+    add_test(NAME lens-manifest COMMAND "${MODEL_VIEWER_NODE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/check-lens.mjs" "$<TARGET_FILE:lens-sequence>")
+
     add_executable(pose-oracle pose-oracle.cpp)
     target_link_libraries(pose-oracle PRIVATE engine::animation)
     add_dependencies(pose-oracle model-viewer-ribbon)

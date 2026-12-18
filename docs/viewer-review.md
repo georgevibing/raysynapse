@@ -52,6 +52,20 @@ Open `web-viewer-trial-0/frames.json` in each output. Match the slow tick and ca
 
 Keep traced runs separate from acceptance results. Repeat with the order reversed and line up available GPU clocks, GPU passes and completion times before attributing an outlier. Remove `--trace` to disable these hooks. They never run in the interactive player.
 
+### Find the slowest frames
+
+After a completed timing or control run, inspect its directory without rerunning the player.
+
+```powershell
+$report = node "$tool/spikes.mjs" "$run/traced" --compact | ConvertFrom-Json
+$report.trials[0].spikes.cpuMs.neighbors | Format-Table
+$report.trials[0].clocks.queue
+```
+
+The [reader](../examples/model-viewer/metrics/spikes.mjs) checks the camera route, timestamps, trial order, summaries and frame counts. It reports CPU submission, completion and available GPU peaks separately. `frameIndex` counts from the start of the file, `measuredIndex` from the end of warmup. Both start at zero. Inspect the two frames either side, all tied indices and the list above 33 ms. Check pass times and bytes before attributing a spike to a queue call.
+
+If a run is incomplete, keep its evidence and rerun into a fresh directory. An absent measurement has no inferred value. Queue counters flagged as unalignable need a new trace. GPU timestamps give durations. Hardware clock frequency and a common wall-clock origin require separate evidence.
+
 ### Find a one-frame flash
 
 Capture both players on the same route. Allow about 2.5 GiB for the two lossless sequences. The [comparison tool](../examples/model-viewer/metrics/compare.mjs) uses the existing `pngjs` development dependency.
