@@ -35,6 +35,17 @@ test("generated pages and headings work at a project subpath", () => {
   }
   assert.deepEqual(problems,[]);
 });
+test("Night Shift guides show local player captures and link to the motion recipe", () => {
+  for (const id of ["game", "night-shift"]) {
+    const html = readFileSync(output+"docs/"+id+"/index.html","utf8");
+    for (const frame of ["salute", "counter"]) {
+      const file = "media/night-shift-"+frame+".png";
+      assert.ok(html.includes('src="../../'+file+'"'),id+" "+frame);
+      assert.ok(readFileSync(output+file).equals(readFileSync("examples/game/"+frame+".png")));
+    }
+  }
+  assert.ok(readFileSync(output+"search.json","utf8").includes("docs/clerk-motion/"));
+});
 test("drawing guides are searchable and the viewer ships all its modules", () => {
   const index = readFileSync(output+"search.json","utf8");
   for (const id of ["drawing","meshes","primitives","paths"])

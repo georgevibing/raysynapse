@@ -4,7 +4,12 @@
 #pragma once
 
 #include "air.hpp"
+#include "cutaway.hpp"
 #include "props.hpp"
+#include "concourse.hpp"
+#include "contacts.hpp"
+#include "express.hpp"
+#include "skyline.hpp"
 
 #include <engine/assets/pack.hpp>
 #include <engine/render/append.hpp>
@@ -39,16 +44,10 @@ inline constexpr float keyYaw = .5f, leverYaw = -.25f, robotYaw = .4f, monitorYa
 inline constexpr glm::vec2 walkMin{-5.6f, 1.1f}, walkMax{5.6f, 5.f};
 inline constexpr glm::vec3 flyMin{-6.8f, .15f, -.35f}, flyMax{6.8f, 5.05f, 5.6f};
 
-struct Circle {
-    glm::vec2 centre;
-    float radius;
-};
 struct Rect {
     glm::vec2 minimum, maximum;
 };
-// Columns, then benches and luggage, in floor coordinates (x, z).
-inline constexpr std::array columns{Circle{{-3.7f, 4.47f}, .33f}, Circle{{3.7f, 4.47f}, .33f},
-                                    Circle{{-5.96f, 4.47f}, .33f}, Circle{{5.96f, 4.47f}, .33f}};
+// Benches and luggage in floor coordinates (x, z).
 inline constexpr std::array furniture{
     Rect{{-5.26f, .58f}, {-3.05f, 1.24f}}, Rect{{3.05f, .58f}, {5.26f, 1.24f}},
     Rect{{-3.29f, 1.27f}, {-2.54f, 1.6f}}, Rect{{-3.f, 1.77f}, {-2.34f, 2.02f}}};
@@ -59,7 +58,9 @@ inline constexpr std::size_t parcelSlots = 8, sparkSlots = 24;
 // Node, material and texture indices in the assembled scene.
 struct Props {
     std::uint32_t key{}, lever{}, leverArm{}, signalArm{}, signalLamp{}, monitor{}, camera{}, lantern{},
-        avatar{}, emblem{}, dust{};
+        train{}, emblem{}, dust{};
+    contacts::Set contact{};
+    std::array<std::uint32_t, props::clerk::count> uniform{};
     std::array<std::uint32_t, props::robot::count> robot{};
     std::array<std::uint32_t, parcelSlots> parcels{};
     std::array<std::uint32_t, sparkSlots> sparks{};
@@ -69,6 +70,7 @@ struct Props {
 struct Station {
     render::Scene scene;
     Props props;
+    Cutaway cutaway;
     air::Dust dust;                          // Not ready when attaching failed. The reason is in notes.
     std::optional<std::uint32_t> secondHand; // The clock hand baked into the hall pack.
     glm::mat4 secondHandRest{1};
@@ -139,7 +141,7 @@ inline bool projectEmblem(render::Scene& scene, std::uint32_t node, std::uint32_
 [[nodiscard]] inline Station assemble(render::Scene hall) {
     Station station;
     if (hall.nodes.empty())
-        station.notes.push_back("Empty hall. Only the Night Shift props are drawn");
+        station.notes.push_back("Empty hall. The booking counter is missing");
     for (std::size_t i = 0; i < hall.nodes.size(); ++i)
         if (hall.nodes[i].name == "Seconds") {
             station.secondHand = static_cast<std::uint32_t>(i);
@@ -162,7 +164,13 @@ inline bool projectEmblem(render::Scene& scene, std::uint32_t node, std::uint32_
     p.monitor = place(props::monitor(finishes), "Night Shift monitor");
     p.camera = place(props::securityCamera(finishes), "Night Shift camera");
     p.lantern = place(props::lantern(finishes), "Tally lantern");
-    p.avatar = place(props::avatar(finishes), "Night Shift clerk");
+    auto uniform = props::uniform(finishes);
+    for (std::size_t i = 0; i < uniform.size(); ++i)
+        p.uniform[i] = place(std::move(uniform[i]), std::string("Clerk ") + props::clerk::names[i]);
+    concourse::build(b);
+    skyline::build(b);
+    p.train = express::build(b);
+    p.contact = contacts::build(b);
     auto parts = props::robotParts(finishes);
     for (std::size_t i = 0; i < parts.size(); ++i)
         p.robot[i] = place(std::move(parts[i]), std::string("Tally ") + props::robot::names[i]);
@@ -177,10 +185,13 @@ inline bool projectEmblem(render::Scene& scene, std::uint32_t node, std::uint32_
     p.dust = b.group(glm::mat4(1), {}, "Night Shift dust").index();
 
     const auto range = render::appendStatic(hall, b.finish());
+    station.cutaway.prepare(hall, range.firstDraw);
     const auto rebase = [&](std::uint32_t& node) { node += range.firstNode; };
     for (auto* node : {&p.key, &p.lever, &p.leverArm, &p.signalArm, &p.signalLamp, &p.monitor, &p.camera,
-                       &p.lantern, &p.avatar, &p.emblem, &p.dust})
+                       &p.lantern, &p.train, &p.contact.left, &p.contact.right, &p.contact.body,
+                       &p.contact.scenery, &p.emblem, &p.dust})
         rebase(*node);
+    std::ranges::for_each(p.uniform, rebase);
     std::ranges::for_each(p.robot, rebase);
     std::ranges::for_each(p.parcels, rebase);
     std::ranges::for_each(p.sparks, rebase);

@@ -1,17 +1,17 @@
 // Night Shift keyboard and mouse mapping. DOM free so Node can test it.
 // Codes are KeyboardEvent.code values, i.e. physical key positions.
 
-// Bit layout shared with stepGame in main.cpp. Bits 1..2048 are edge presses; zoom is held.
+// Bit layout shared with stepGame in main.cpp. Zoom is held. All other bits are edges.
 export const BUTTONS = Object.freeze({
     interact: 1, flashlight: 2, spawn: 4, remove: 8, fly: 16, reset: 32, split: 64, weather: 128,
-    scaleLow: 256, scaleNative: 512, scaleHigh: 1024, scaleReset: 2048, zoom: 4096
+    scaleLow: 256, scaleNative: 512, scaleHigh: 1024, scaleReset: 2048, zoom: 4096, portrait: 8192
 })
 
 const SCALE_MASK = BUTTONS.scaleLow | BUTTONS.scaleNative | BUTTONS.scaleHigh | BUTTONS.scaleReset
 
 export const EDGE_KEYS = Object.freeze({
     KeyE: "interact", KeyF: "flashlight", KeyN: "spawn", KeyX: "remove",
-    Backquote: "fly", KeyR: "reset", KeyV: "split", KeyT: "weather",
+    Backquote: "fly", KeyR: "reset", KeyV: "split", KeyC: "portrait", KeyT: "weather",
     Digit1: "scaleLow", Digit2: "scaleNative", Digit3: "scaleHigh", Digit0: "scaleReset"
 })
 

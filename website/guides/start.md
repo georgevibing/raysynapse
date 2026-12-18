@@ -16,7 +16,7 @@ Try the [Night Line tutorial](../../examples/night-line/README.md) to build a Bl
 
 ## Play Night Shift
 
-[Night Shift](../../docs/night-shift.md) is a small game in the Night Line station. Take the brass key and unlock the route lever. Use **W A S D** to move, **E** to interact, **F** for the flashlight and **backtick** to fly freely. It builds from source on `main` only. Run `./dev list` (`dev.cmd list` on Windows) to see the tasks, then follow [from clone to fire and game](../../docs/build.md#from-clone-to-fire-and-game).
+[Night Shift](../../docs/night-shift.md) is a small game in the Night Line station. Press **C** to meet the clerk and **C** again to return. Take the brass key, unlock the route lever and turn to watch the train leave. Use **W A S D** to move, **E** to interact, **F** for the flashlight and **backtick** to fly freely. It builds from source on `main` only. Run `./dev list` (`dev.cmd list` on Windows) to see the tasks, then follow [from clone to fire and game](../../docs/build.md#from-clone-to-fire-and-game).
 
 ## Open a model
 

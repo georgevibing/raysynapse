@@ -60,6 +60,7 @@ enum Press : unsigned {
     pressHigh = 1u << 10,
     pressStartup = 1u << 11,
     holdZoom = 1u << 12,
+    pressPortrait = 1u << 13,
 };
 constexpr unsigned scaleMask = pressLow | pressNative | pressHigh | pressStartup;
 
@@ -84,6 +85,7 @@ shift::Input makeInput(float forward, float right, float up, float yaw, float pi
     input.split = (buttons & pressSplit) != 0;
     input.weather = (buttons & pressWeather) != 0;
     input.zoom = (buttons & holdZoom) != 0;
+    input.portrait = (buttons & pressPortrait) != 0;
     if (buttons & pressLow)
         input.resolution = shift::Resolution::low;
     else if (buttons & pressNative)
@@ -113,6 +115,13 @@ shift::Input scripted(const shift::Game& game, unsigned frame) {
     input.flashlight = frame == 8 || frame == 24;
     input.split = frame == 36 || frame == 72;
     input.weather = frame == 76 || frame == 100;
+    // Longer takes visit the clerk, then turn to see the last sleeper depart.
+    input.portrait = frame == 180 || frame == 282;
+    if (frame >= 283 && frame < 343) {
+        const auto lever = shift::layout::lever - shift::layout::start;
+        input.yaw = (pi - std::atan2(lever.x, -lever.z)) / 60;
+        input.pitch = .005f;
+    }
     return input;
 }
 
@@ -345,6 +354,7 @@ enum Scan : unsigned {
     scanBacktick = 0x29,
     scanZ = 0x2C,
     scanX = 0x2D,
+    scanC = 0x2E,
     scanV = 0x2F,
     scanN = 0x31,
     scanSpace = 0x39,
@@ -376,6 +386,8 @@ unsigned edgeFor(unsigned code) {
         return pressFly;
     case scanR:
         return pressReset;
+    case scanC:
+        return pressPortrait;
     case scanV:
         return pressSplit;
     case scanT:
@@ -454,7 +466,7 @@ Options
 
 Controls
   WASD move, mouse or arrow keys look, Space up, Q down
-  E interact, F flashlight, N spawn, X remove, backtick fly
+  E interact, F flashlight, N spawn, X remove, backtick fly, C face the clerk or return
   R reset, V overhead counter camera, T evening dust
   Hold Z for 2x zoom. Keys 1/2/3 select 0.75x/1x/1.5x render scale
   0 restores the startup scale without restarting the shift

@@ -2,6 +2,8 @@
 
 A short first-person game at the Night Line ticket counter. The same [gameplay header](game.hpp) runs in a native Direct3D 12 window on Windows and in a WebGPU page. The [host](main.cpp) owns the window or canvas, input, frame pacing, smoke runs and captures. The station comes from the [Night Line pack](../night-line/README.md).
 
+![The clerk greets you on Platform 7](salute.png)
+
 ## Build and play
 
 Use a Windows x64 developer prompt with GNU Make, CMake 3.28 or newer, Ninja, Node 24, `slangc` on PATH and the [Night Line prerequisites](../night-line/README.md#open-the-hall). The first build exports the station with Blender. Later builds reuse a matching pack. From the repository root run
@@ -52,14 +54,23 @@ cmake --build out/game
 | 1, 2, 3 | Set render scale to 0.75×, 1× or 1.5× |
 | 0 | Restore the scale chosen at launch |
 | N and X | Spawn and remove |
+| C | Enter free flight facing the clerk, or return to your walking view |
 | Backtick | Enter free flight and return to the previous camera |
-| V | Show or hide the overhead counter camera beside your view |
+| V | Follow the clerk in an overhead split view, or close the split |
 | T | Evening dust on and off |
 | R | Reset the shift |
 | H | Show or hide Controls in the browser |
 | Escape | Release the mouse. On Windows a second Escape quits |
 
 Keys follow physical positions, so WASD works on other layouts too. Click the view to lock the pointer. Drag looks around without a lock, using the right button on Windows and any button in the browser. The Windows title bar shows the adapter, frame rate and CPU time per frame including present. In the browser press H to find them in **Controls**.
+
+## Meet the clerk
+
+Press **C**. The clerk will put his right glove to the brim of his cap. Back away with **S** for a full-length view or circle him with **A** or **D** and the mouse. He notices a sustained look in free flight. Look away and come back after a few seconds for another salute. Press **C** or **backtick** to resume where you were walking.
+
+Press **V** and walk to either end of the hall. The split camera tracks the clerk and cuts away a column when it blocks him. The little monitor on the counter stays fixed. Look at Tally on the desk for a wave, then take the key and unlock the red lever with **E**. Turn around as soon as the signal turns green. The Night Meridian leaves through the lit arches behind you.
+
+![Split view of the counter and the clerk](counter.png)
 
 ## Test without a player
 
@@ -80,7 +91,9 @@ Frames count from 0 and follow the same schedule for every N, so choose N to sto
 | 8 and 24 | F on and off |
 | 36 and 72 | V opens and closes the overhead camera. `--smoke 60` ends with it open |
 | 76 and 100 | T turns evening dust on and off. The game shows a message if dust is unavailable |
-| About 110 | Shift cleared. Later frames add no input |
+| About 110 | Shift cleared. The clerk salutes and the express starts to move after a short pause |
+| 180 and 282 | C frames the clerk and returns. Use `--smoke 196 --scale 1.5` for the portrait above |
+| 283–342 | Turn to the platform. Try `--smoke 360` for the dining car or `--smoke 600` for the end of the train |
 
 `--capture FILE` renders offscreen and saves the last frame as PNG. Without `--smoke` it runs 120 frames, while the win panel is still fading in. Use `--smoke 180` for the finished panel.
 
@@ -130,6 +143,32 @@ The player sleeps between frames and wakes for input, so a cap also lowers CPU a
 - While you drag or resize the window, Windows drives drawing at about 60 Hz or less and the cap can pace unevenly.
 - The browser has no cap. It draws once per animation frame.
 
+## Edit the clerk in Blender
+
+The game uses the [baked pose samples](clerk-clips.hpp). To edit them, start in a Windows x64 developer PowerShell at the repo root after `make game`. Put Blender 5.1 on PATH. The following commands export the actual unposed C++ mesh and bind each rigid shell to its joint. They work from the checked-in clips without downloading a model.
+
+```powershell
+cl.exe /nologo /EHsc /O2 /DNDEBUG /std:c++latest /MD /permissive- /Zc:__cplusplus /utf-8 /I. /external:Iout/game/_deps/glm-src /external:W0 examples/game/author/uniform.cpp /Foout/uniform.obj /Feout/uniform.exe
+./out/uniform.exe out/uniform.txt
+blender -b --factory-startup --python-exit-code 1 --python examples/game/author/rig.py -- out/uniform.txt examples/game/clerk-clips.hpp out/clerk.blend
+```
+
+Open `out/clerk.blend`. Select **Clerk** in the Outliner and pick **Idle**, **Walk** or **Salute** in the Action Editor. Try adjusting the head nod during Salute at frame 41. Key the bone's quaternion rotation and save. The exporter reads local quaternion keys and pelvis location at 30 Hz scene time, with fewer samples for slowly changing poses. Keep the names, pivots, object transform, FPS and action lengths intact. The game replaces the mesh from C++ on each build. Edit [uniform](props.hpp) to change its shape.
+
+```powershell
+blender -b --factory-startup --python-exit-code 1 --python examples/game/author/rig.py -- out/uniform.txt out/edited.hpp out/clerk.blend --rebake
+```
+
+Review `out/edited.hpp` before copying it over `examples/game/clerk-clips.hpp`. Rebuild both players and check a walk, a stop and the glove against the visor. If Blender cannot find an action, check its spelling and first slot, or regenerate the file from the original header. A round trip through Blender can change the last bit of a normalized quaternion.
+
+For a new performance, [generate Kimodo takes](author/kimodo/README.md) first. From the repository root with the three selected JSON files in `out/clerk-takes`, run
+
+```powershell
+blender -b --factory-startup --python-exit-code 1 --python examples/game/author/rig.py -- out/uniform.txt out/new-clips.hpp out/new-clerk.blend --takes out/clerk-takes --contact 88
+```
+
+[rig.py](author/rig.py) maps world-space landmarks onto the shorter limbs, uses a two-link solve to hold the planted foot and guides the glove to the brim. [clerk.hpp](clerk.hpp) blends the 15 local rotations, advances a full walk cycle per 1.13 m of travel and seats the lower boot on the floor. [game.hpp](game.hpp) applies one pose to all cameras. No inference runs in the game.
+
 ## Troubleshooting
 
 - **Configure stops at STATION_PACK.** Build the pack with `node examples/night-line/build.mjs --out out/night-line` and pass its absolute path.
@@ -145,6 +184,7 @@ The player sleeps between frames and wakes for input, so a cap also lowers CPU a
 
 ## Limits
 
+- The hall, train, walking bounds, boot shadows and column cutaway are authored for this station. Free flight allows passage through props. The contact patches are painted, and the express moves as one rigid object.
 - Windows needs a Direct3D 12 adapter with Shader Model 6.5. Build with MSVC or clang-cl because the entry point is `wmain`.
 - `--capture` uses an offscreen device, so it cannot record a visible window. The browser has no capture option. Use the browser's screenshot tools.
 - A smoke run checks that frames render and that the shift can be won. It does not compare images or check that F, V and T look right.

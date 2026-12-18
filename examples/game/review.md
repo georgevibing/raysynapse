@@ -29,7 +29,7 @@ The exit status is 0 when every check passed, 1 for a failed check or setup and 
 ## What it checks
 
 1. **Scripted.** Opens `?smoke=N`, waits for every frame and checks the count and canvas size. With 180 frames or more both `window.nightShift.smoke.won` and `window.nightShift.won` must be true. Shorter runs record the win state without requiring it.
-2. **Interactive.** Presses **Start shift**, samples 120 frames for timing, then takes the key and turns on the flashlight. It holds Z, tries 1 and 3, opens V, releases Z, and uses 2, V, 1 and 0 to return. Check the edges of the bars and the key in `interactive-low.png` and `interactive-high.png`. It then uses T twice, backtick, W with Space and the right arrow, backtick, N, X and R. It saves `interactive-split.png` with the split view open and `interactive-weather.png` after T switches the weather on. It then narrows the view to 390x844 and restores it.
+2. **Interactive.** Presses **Start shift**, samples 120 frames for timing, then takes the key and turns on the flashlight. It holds Z, tries 1 and 3, opens V, releases Z, and uses 2, V, 1 and 0 to return. Check the edges of the bars and the key in `interactive-low.png` and `interactive-high.png`. It then uses T twice, backtick, W with Space and the right arrow, backtick, C twice, N, X and R. Look for the clerk against the platform in `interactive-clerk.png`. It saves `interactive-split.png` with the split view open and `interactive-weather.png` after T switches the weather on. It then narrows the view to 390x844 and restores it.
 
 Both stages also require an empty `window.nightShift.notes`. The player lists missing station content there, including the reason when T has no dust to show. This check comes last, so the screenshots are saved first.
 

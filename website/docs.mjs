@@ -1,4 +1,4 @@
-import {existsSync, readFileSync, mkdirSync, writeFileSync} from "node:fs";
+import {copyFileSync, existsSync, readFileSync, mkdirSync, writeFileSync} from "node:fs";
 import {posix as path} from "node:path";
 import {Marked, Renderer} from "marked";
 import {brand, head, icon, site, repo} from "./layout.mjs";
@@ -14,6 +14,7 @@ const pages = [
   ["Start here", "integration", "CMake integration", "engine/README.md"],
   ["Build a game", "night-shift", "Play Night Shift", "docs/night-shift.md"],
   ["Build a game", "game", "Night Shift source", "examples/game/README.md"],
+  ["Build a game", "clerk-motion", "Animate the clerk", "examples/game/author/kimodo/README.md"],
   ["Build a game", "game-review", "Check the WebGPU player", "examples/game/review.md"],
   ["Build a game", "gameplay", "Pooling, picking and attachments", "docs/gameplay.md"],
   ["Build a game", "cameras", "Orthographic cameras and projection", "docs/cameras.md"],
@@ -104,6 +105,11 @@ function checkPages() {
 
 export function docs(output) {
  checkPages();
+ const gameFrames = new Map([
+  ["examples/game/counter.png", "media/night-shift-counter.png"],
+  ["examples/game/salute.png", "media/night-shift-salute.png"]
+ ]);
+ for (const [source, target] of gameFrames) copyFileSync(source, output + "/" + target);
  const index = [];
  for (const [i,[group,id,name,source]] of pages.entries()) {
   const root = id ? "../../" : "../";
@@ -114,6 +120,7 @@ export function docs(output) {
     const [file, hash] = href.split("#");
     const location = path.normalize(path.join(path.dirname(source),file));
     const page = pages.find(p => p[3] === location || p[3] === location + "/README.md");
+    if (gameFrames.has(location)) return root + gameFrames.get(location);
     if (location === "docs/rangefinder.png") return root + "media/viewer.webp";
     return (page ? relative(page[1]) : repo + "/blob/main/" + location) + (hash ? "#" + hash : "");
   };

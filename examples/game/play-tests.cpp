@@ -75,18 +75,121 @@ Run finish(shift::Game& game, unsigned limit = 900) {
     return run;
 }
 
+glm::mat4 world(shift::Game& game, std::string_view name) {
+    for (const auto& node : game.scene().nodes)
+        if (node.name == name)
+            return node.world;
+    throw std::runtime_error("Missing scene node " + std::string(name));
+}
+
+void cutaway() {
+    render::MeshBuilder builder;
+    const auto steel = builder.material({.name = "Blued steel"});
+    auto geometry = render::box(.2f, 2.f, .2f);
+    shift::props::transform(geometry, shift::props::at({3.7f, 1, 4.47f}));
+    shift::props::append(geometry, render::box(.2f, .2f, .2f));
+    builder.mesh(std::move(geometry), steel);
+    auto scene = builder.finish();
+    const auto size = scene.indices.size();
+    shift::Cutaway cut;
+    cut.prepare(scene, scene.draws.size());
+    check(scene.draws.size() == 2 && scene.indices.size() == size &&
+              scene.draws[0].indexCount + scene.draws[1].indexCount == size,
+          "The cutaway must keep all triangles and separate the pillar from other steel");
+    render::game::World world(scene, shift::layer::world);
+    const auto base = world.policy(shift::layer::outside);
+    const glm::vec3 aisle{3.065f, 0, 3.47f};
+    const auto view = cut.policy(base, aisle);
+    check(cut.columns[0] == 0 && cut.columns[1] == 2 && view.hidden == 2 &&
+              cut.policy(base, aisle, false).hidden == 0 && cut.policy(base, {0, 0, 2.3f}).hidden == 0,
+          "Only an obstructing pillar in the split view should disappear");
+}
+
+void clerkAndCamera(shift::Game& game) {
+    namespace clerk = shift::props::clerk;
+    const auto camera = press(&shift::Input::portrait);
+    const auto reset = press(&shift::Input::reset);
+    game.step(reset, tick);
+    const auto home = game.eye();
+    const auto hip = [&] {
+        return glm::vec3(world(game, "Clerk Pelvis") * glm::vec4(clerk::pivots[clerk::pelvis], 1));
+    };
+    const auto hand = [&] {
+        return glm::vec3(world(game, "Clerk Glove.R") * glm::vec4(clerk::pivots[clerk::gloveR], 1));
+    };
+    const auto start = hip();
+    for (int i = 0; i < 60; ++i)
+        game.step({}, tick);
+    check(glm::length(hip() - start) > .001f, "Idle must move the clerk");
+    check(hand().y < 1.f, "The clerk must start with gloves down");
+    game.step(camera, tick);
+    check(game.status().fly && game.eye().z < home.z - .5f, "C frames the clerk from the counter");
+    for (int i = 0; i < 83; ++i)
+        game.step({}, tick);
+    check(hand().y > 1.32f, "The salute should bring the right glove to the cap");
+    const auto onTiles = world(game, "Night Shift body shadow")[3];
+    for (int i = 0; i < 125; ++i)
+        game.step({.up = 1}, tick);
+    check(game.eye().y > 3 && hip().y < .85f && hand().y < 1.f &&
+              world(game, "Night Shift body shadow")[3] == onTiles,
+          "Flight must leave a grounded, resting clerk");
+    game.step(camera, tick);
+    check(!game.status().fly && game.eye() == home && game.status().target == shift::Target::key,
+          "C must restore the walking camera and aim");
+    game.step(press(&shift::Input::split), tick);
+    bool liftedL = false, liftedR = false;
+    for (int i = 0; i < 72; ++i) {
+        game.step({.right = 1}, tick);
+        const auto height = [&](std::string_view name, float x) {
+            const auto m = world(game, name);
+            const auto centre = m * glm::vec4(x, 0, .035f, 1);
+            return centre.y - std::hypot(m[0].y * .05f, m[2].y * .10f);
+        };
+        const float left = height("Clerk Boot.L", .088f), right = height("Clerk Boot.R", -.088f);
+        check(std::abs(std::min(left, right)) < .0001f, "One boot must meet the floor in every stride");
+        liftedL |= left > .05f;
+        liftedR |= right > .05f;
+    }
+    check(liftedL && liftedR && hip().x > 1.f, "Both feet must take steps across the hall");
+    game.step(press(&shift::Input::split), tick);
+    game.step(reset, tick);
+
+    // Gaze also works from ordinary flight without the portrait shortcut.
+    clerk::Motion motion;
+    const auto gaze = [&](float frameTime) {
+        motion.advance({0, 0, 0}, 0, frameTime, {0, 1.31f, 1}, {0, 0, -1}, true, false);
+    };
+    gaze(.1f);
+    gaze(.1f);
+    check(motion.greet > 3.f, "A passing glance must not restart a gesture");
+    gaze(.05f);
+    check(motion.greet == 0.f, "Looking back at the clerk should trigger a greeting");
+    for (int i = 0; i < 12; ++i)
+        gaze(.1f);
+    motion.advance({0, 0, 0}, 0, tick, {0, 1.31f, 1}, {0, 0, -1}, true, true);
+    check(motion.greet > 1.f, "A second cue must not interrupt a salute");
+    for (int i = 0; i < 28; ++i)
+        gaze(.1f);
+    check(motion.greet > 3.f, "Watching the clerk must not loop the salute");
+}
+
 void shiftAndRestart(shift::Game& game) {
     check(!game.won() && game.status().step == shift::Step::findKey, "A new shift starts at the key");
     check(game.status().target == shift::Target::key, "The key starts under the crosshair");
+    const auto parked = world(game, "Night Meridian express");
     const auto first = finish(game);
+    check(world(game, "Night Meridian express") == parked, "Wait for the route before departing");
     check(game.status().sparks == shift::sparkSlots, "The lever should throw its sparks");
     for (int i = 0; i < 150; ++i)
         game.step({}, tick);
+    check(world(game, "Night Meridian express")[3].x > parked[3].x + .5f,
+          "The train must leave platform seven");
     check(game.won() && game.status().sparks == 0, "Sparks must expire and the win must hold");
 
     game.step(press(&shift::Input::reset), tick);
     check(!game.won() && game.status().step == shift::Step::findKey && game.status().ticks == 0,
           "Reset returns to the start");
+    check(world(game, "Night Meridian express") == parked, "Reset should return the sleeper");
     const auto second = finish(game);
     check(first.steps == second.steps && first.ticks == second.ticks && first.eye == second.eye,
           "The same input must replay the same shift");
@@ -213,7 +316,8 @@ void zoom(shift::Game& game) {
     game.step(held, .1f);
     const auto during = status.target;
     game.step(held, 0);
-    check(during == status.target && during != shift::Target::key, "Zoom and the interaction prompt disagree");
+    check(during == status.target && during != shift::Target::key,
+          "Zoom and the interaction prompt disagree");
     for (const int rate : {30, 60, 120}) {
         const float dt = 1.f / float(rate);
         game.step(reset, dt);
@@ -323,6 +427,7 @@ void play(const char* name, render::Scene hall, bool projected) {
     shift::Game game(std::move(hall));
     check(mentions(game, "No floor tiles") != projected, "Unexpected emblem path");
     check(game.scene().draws.size() > 40 && game.scene().textures.size() >= 2, "Props are missing");
+    clerkAndCamera(game);
     shiftAndRestart(game);
     layersAndPools(game);
     inspectAndFly(game);
@@ -333,6 +438,7 @@ void play(const char* name, render::Scene hall, bool projected) {
 
 int main(int argc, char** argv) {
     try {
+        cutaway();
         play("Stub hall with terrazzo", stubHall("Terrazzo 0"), true);
         play("Stub hall with plain floor", stubHall("Concrete"), false);
         play("Empty hall", {}, false);
@@ -343,6 +449,7 @@ int main(int argc, char** argv) {
             for (const auto& note : game.notes())
                 std::cout << "  note " << note << '\n';
             check(!mentions(game, "No floor tiles"), "The emblem should project onto the hall floor");
+            clerkAndCamera(game);
             shiftAndRestart(game);
             layersAndPools(game);
             inspectAndFly(game);

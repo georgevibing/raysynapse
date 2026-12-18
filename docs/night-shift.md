@@ -16,14 +16,25 @@ In PowerShell use `./dev.cmd game`. Add `--web` for the browser player.
 2. Press **E** to take the key.
 3. Follow the gold arrow to the red and brass lever, then press **E** again.
 
-The key turns, the lever drops and sparks fly from its pivot. Tally, the small robot, cheers while the signal lamp turns green. The shift is complete when **LINE CLEAR** appears and a gold route emblem shows on the floor. Press **R** to start again.
+The key turns, the lever drops and sparks fly from its pivot. Tally, the small robot, cheers while the signal lamp turns green. The shift is complete when **LINE CLEAR** appears and a gold route emblem shows on the floor. Turn around to see the lit dining car and the last sleeper pull out of **Platform 7**. Press **R** to bring the train back and start another shift.
 
 Then try the rest.
 
 - Press **E** while holding the key and looking at nothing usable. Looking around now turns the key. Press **E** to stow it. Backtick also stows it as you take off or land, and you keep the key. If both keys arrive in the same step, backtick wins and **E** is ignored, so press **E** again.
 - Press **N** to drop a parcel and **X** to remove the one under the crosshair, or the newest one.
-- Press **V** for an overhead view of the counter. The monitor on the counter shows the security camera.
+- Press **V** to follow the clerk from overhead. The monitor on the counter keeps its own fixed camera.
 - Press **F** for the flashlight, **T** for evening dust and backtick to fly.
+
+### Meet the crew
+
+![The clockwork clerk saluting in front of the Night Meridian](../examples/game/salute.png)
+
+1. Press **C** from the walking camera and wait a second. The clerk salutes. Back up with **S** to see his boots stay on the floor, then fly up with **Space**. Press **C** or **backtick** to return.
+2. Open **V** and walk sideways. The clerk takes a step for each stretch of ground he covers. Stop at a bench and he settles into a gentle weight shift. The overhead view cuts away columns between you and the clerk.
+3. Look at Tally, the little robot on the desk. He waves back. Watch his lantern change when you unlock the route.
+4. To change the walk, [open the uniform in Blender](../examples/game/README.md#edit-the-clerk-in-blender). You can change the actions without installing the motion generator.
+
+![The overhead camera beside a first-person view of the ticket counter](../examples/game/counter.png)
 
 ### Try a different resolution
 
@@ -103,6 +114,7 @@ It should print `Line clear` and write the picture. To accept a person instead, 
 | `forward`, `right`, `up` | -1 to 1. `up` applies only while flying |
 | `yaw`, `pitch` | Radians to turn in this step, positive right and up |
 | `zoom` | True each step while the key is held. Clear it on focus loss |
+| `portrait` | One press enters free flight facing the clerk. Either flight key returns to the walking position |
 | `resolution` | Host command. `Session` handles it. If you call `Game` directly, pass the desired scale as the fourth argument of `draw` |
 | Other buttons | True for one step per press |
 
@@ -130,6 +142,8 @@ The hook replaces the dust. Call `game.onWeather({})` to restore it. Either call
 | **E** ignores parcels and **X** sees only parcels | `layer` and `aim` in `game.hpp` | [Picking](gameplay.md#pick-actors) |
 | Lantern in Tally's hand | `place` in `game.hpp` | [Attachments](gameplay.md#attach-an-item-to-a-joint) |
 | Monitor, split view and HUD | `draw` and `overlay` in `game.hpp` | [Display](display.md) |
+| Clerk, gait and greeting | [Pose blending](../examples/game/clerk.hpp) and [uniform](../examples/game/props.hpp) | [Blender actions](../examples/game/README.md#edit-the-clerk-in-blender) |
+| Platform and train | [Concourse](../examples/game/concourse.hpp), [skyline](../examples/game/skyline.hpp) and [express](../examples/game/express.hpp) | [Drawing](drawing.md) |
 | Flashlight and haze | `lighting` in `game.hpp` | [Forward lighting](forward.md) |
 | Emblem clipped to the floor tiles | `projectEmblem` in `scene.hpp` | [Effects](fx.md) |
 | Bitmap letters and icons | [`font.hpp`](../examples/game/font.hpp) | [HUD text](display.md#hud-coordinates-and-colour) |
@@ -138,7 +152,7 @@ Each step handles input, picks against the last committed frame, simulates, then
 
 ## Run the play tests
 
-The [tests](../examples/game/play-tests.cpp) need no GPU device. They finish the shift with `autopilot()`, reset it and require the same step count and final position. They also check parcel limits, picking layers, flight, key inspection across takeoff and landing, the counter, nonfinite input and dust. Each check runs in three small generated halls and in the Night Line pack.
+The [tests](../examples/game/play-tests.cpp) need no GPU device. They finish the shift with `autopilot()`, reset it and require the same step count and final position. They check the clerk’s idle, salute, boot contact, camera return, train departure and reset, plus parcel limits, picking layers, flight, key inspection across takeoff and landing, the counter, nonfinite input and dust. Each check runs in three small generated halls and in the Night Line pack.
 
 `make game` runs them. To repeat them after an edit, use an x64 developer shell.
 
@@ -166,7 +180,7 @@ The first four appear in `game.notes()` or as an exception when the game loads. 
 
 ## Know the limits
 
-- The forward Device has one local light. The flashlight replaces the counter light while it is on. Nothing casts shadows.
+- The forward Device has one local light. The flashlight replaces the counter light while it is on. [Soft contact patches](../examples/game/contacts.hpp) anchor the boots and furnishings. They do not respond to light direction.
 - Normal and roughness maps are off because several views need `materialMaps = false`.
 - Dust quads face the player, so they can look thin on the monitor and in Tally's view.
 - Parcels fall and stack without rotating. They do not block walking.

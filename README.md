@@ -44,9 +44,11 @@ Drop a self-contained `.glb` up to 32 MiB into the viewer to inspect your own mo
 
 ## Play Night Shift
 
-[![Night Shift in Direct3D 12. The ticket counter, route lever and overhead camera.](examples/game/counter.png)](docs/night-shift.md)
+[![Night Shift in Direct3D 12. The clockwork clerk salutes as the 23:07 leaves Platform 7.](examples/game/salute.png)](docs/night-shift.md)
 
-The 23:07 is waiting. Pick up the brass key at the ticket counter and unlock the route lever. Watch the robot react and the signal change in the station monitor. Move with **W A S D**, press **E** to interact, **F** for the flashlight and **V** for a second camera. **Backtick** toggles free flight.
+The 23:07 is waiting. Press **C** to meet the clockwork clerk, then **C** again to step into his shoes. Take the brass key with **E**, unlock the route lever and turn around. The sleeper rolls past the arched windows on its way to North End.
+
+Walk with **W A S D**. Press **V** to watch the clerk walk in split view, **F** for the flashlight or **backtick** to fly around the hall.
 
 ```sh
 ./dev list

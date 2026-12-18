@@ -10,9 +10,16 @@ The three [world flights](examples/worlds/README.md), recordings in `website/med
 
 ### Night Shift and renderer examples
 
-[Night Shift](examples/game/README.md) reuses the Night Line station below. Its props, animation and [bitmap font](examples/game/font.hpp) are generated from original C++ data under the project license. The [weather](examples/weather/), [detail](examples/lod/) and [skin comparison](examples/skin-probe/) examples use code or project fixtures. These examples add no downloaded textures, typefaces, models or sounds.
+[Night Shift](examples/game/README.md) uses the station pack credited below. The clerk and Tally, express, concourse, platform, city, [bitmap lettering](examples/game/font.hpp) and surface patterns are original project art built from C++ under the project license. The [weather](examples/weather/), [detail](examples/lod/) and [skin comparison](examples/skin-probe/) examples use code or project fixtures.
 
-[Counter](examples/game/counter.png) is an unedited 1280 × 720 Direct3D 12 frame from this project, captured 18 December 2026 under the same license. Reproduce with `./dev game -- --smoke 60 --capture out/counter.png`. Station pack SHA-256 `985a05579f25cb1edf78786ea326991f849b5146e7320a6846f79f2be826d742`. Capture SHA-256 `ff066799ed014eca91175295c368feb3903c1419f833ff1fd2ba2886b2b6ed21`.
+The [clerk clips](examples/game/clerk-clips.hpp) were created on 18 December 2026 with original joint constraints, [NVIDIA Kimodo](https://github.com/nv-tlabs/kimodo) and [Kimodo-SOMA-RP-v1.2](https://huggingface.co/nvidia/Kimodo-SOMA-RP-v1.2), then fitted and baked in Blender 5.1. See the [recipe, versions, seeds and source hashes](examples/game/author/kimodo/README.md). Kimodo code is licensed under Apache-2.0 and the model under the [NVIDIA Open Model License](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/). The example distributes our animation output and authoring scripts only. No weights, model code, motion library or third-party character assets are included.
+
+These unedited Direct3D 12 captures from 18 December 2026 are project images under the same MIT license. Both use the Night Line pack with SHA-256 `985a05579f25cb1edf78786ea326991f849b5146e7320a6846f79f2be826d742`. Run `./dev game -- --smoke 196 --scale 1.5 --capture out/salute.png` at the default 1280 × 720 or change the frame count and filename below.
+
+| Frame count | Image | SHA-256 |
+|---|---|---|
+| 196 | [Salute](examples/game/salute.png) | `e6365f081d503e1de853534e1b2f06ed5e57e0090750e8534cfd959d81030947` |
+| 60 | [Counter](examples/game/counter.png) | `807b0380ce2be6b7ed2a740b1267ae5d4d47abb4d39e2cd99d355d8b7538c3b9` |
 
 ### Pocket Cosmos
 
