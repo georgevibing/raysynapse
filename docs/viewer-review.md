@@ -35,6 +35,18 @@ python examples/night-line/centroid.py "$run/marquee/web-viewer-capture"
 
 The [diagnostic](../examples/night-line/centroid.py) compares 15 bulbs to their unjittered positions on the slow opening move. Inspect residual span, drift and the individual frames. Use the [motion comparison](motion-review.md) to localize differences and check return poses. This route is now a regression test. Reserve new motion for sign-off.
 
+### Check the sign joint and return path
+
+Repeat the capture with the [fanlight route](../examples/night-line/fanlight.json). Keep the same pose file for both steps. The centroid script is calibrated for the marquee route only.
+
+```powershell
+$poses = "examples/night-line/fanlight.json"
+node "$tool/runner.mjs" @players @stage --out "$run/fanlight" --mode capture --frames 120 --variants viewer --poses $poses
+python examples/night-line/motion_review.py "$run/fanlight/native-viewer-capture" "$run/fanlight/web-viewer-capture" --poses $poses --thresholds 1,2,4,8,16,32,65 --compact --out "$run/fanlight/motion-review.json"
+```
+
+The threshold counts include equality. Read the 65 bucket for RGB differences greater than 64 codes. Check the cut at tick 67, the trim above the enamel through tick 74 and the bevel near (1259,545) on ticks 84–86. The camera returns to 59 earlier poses. The clock, motes and history can differ. This is a known regression case. Keep a separate unseen route for acceptance.
+
 ## Usage
 
 Run from the repository root (no GPU required):

@@ -21,7 +21,7 @@ Both targets share the generated pack in `out/night-line/`. A fresh build create
 out/viewer/player/model-viewer.exe out/night-line/night-line.pack --stage examples/night-line/night-line.stage --studio --quality high --capture out/night.png
 ```
 
-Press **P** to pause or resume the staged clock and motes. For matching motion captures and a way to measure sign wobble, see the [review guide](../../docs/viewer-review.md).
+Press **P** to pause or resume the staged clock and motes. The [review guide](../../docs/viewer-review.md) includes two repeatable camera moves. Use [marquee](marquee.json) to check bulb wobble. Use [fanlight](fanlight.json) to inspect the recessed joint above the sign after the cut and to compare the brass above the right grille on the way back.
 
 ## Adapt the shot
 

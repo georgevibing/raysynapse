@@ -85,3 +85,22 @@ An offline alternative estimated a compact source from a pixel plus absolute hor
 | Hardware WebGPU | 6.357 / 6.488 | 0.570 / 0.650 | 354081740 | 850–897 |
 
 The ordinary and warm grades added at most 0.249 and 0.237 ms GPU p95 on D3D12 and 0.263 ms each on WebGPU relative to temporal only. The longest measured interval was 11.38 ms. Short instrumented readback checks reached 5.38 ms CPU p95 on WebGPU. Keep those separate. These are serialized 1672 × 941 draws on a single workload. They do not measure display pacing, certify each resolution preset, or establish a speedup over C7. A real-time preset and a grade in the timing matrix are independent choices.
+
+### C10 · Recessed sign joint
+
+**Independent motion review.** On 97194f5 the new [fanlight route](../examples/night-line/fanlight.json) completed 120 frames on each player with 59 exact return poses. History reset at ticks 0 and 67. The reviewer found blue sky through the joint above the enamel at ticks 67–74. Across the sequence, 2,052 pixels differed by more than 64 RGB codes in at least one channel between APIs. At tick 85, (1259,545) above the right grille read (48,34,26) on D3D12 versus (243,186,146) on WebGPU. The two players agreed at that point on both adjacent frames. The history diagnostic changed from red to green across APIs while displayed depth and motion looked the same. Those views quantize the underlying values. They cannot establish the cause.
+
+**Geometry correction.** The top of the enamel at 3.1395 m left a 6 mm opening below the cap. Added a recessed packing strip and a second 1 mm strip between the stacked mouldings in the [Blender source](../examples/night-line/station.py). No shader or camera changes. An independent rebuild reproduced pack SHA-256 `25678c6d172295934c48bb0545846b432113d779cbd6470d001b8ba7af5a86f3`. On both APIs the three probes at y = 326, x = 541, 632 and 950 on tick 72 changed from blue values of 173, 174 and 172 to 10, 9 and 9 respectively. Use the [capture commands](viewer-review.md) to repeat this test. Preserve the 97194f5 pack separately when rebuilding.
+
+**C10 timing.** The new pack used the same C9 source manifest, stage, GPU, drivers, resolution and trial protocol. All 24 warmed orbit trials passed their numerical limits. Each of the eight timing reports passed validation. Worst trial percentiles for the ordinary Studio look and setup ranges over all looks follow.
+
+| Backend | GPU p95 / p99 ms | Submit p95 / p99 ms | Explicit bytes | Setup ms |
+|---|---|---|---|---|
+| D3D12 | 5.109 / 5.196 | 0.360 / 0.434 | 398385152 | 315–399 |
+| Hardware WebGPU | 6.423 / 6.423 | 0.550 / 0.650 | 354098668 | 834–894 |
+
+Relative to temporal only, the ordinary and warmer finishes added at most 0.231 and 0.249 ms GPU p95 on D3D12 and 0.262 and 0.328 ms on WebGPU. The longest interval was 13.56 ms. Preflight with readbacks reached 5.065 ms CPU p95. These serialized tests leave interactive pacing and other workloads open.
+
+**Retest.** The independent reviewer found the joint closed on approach (67–74) and return (112–119) on both players. All four sampled rays at (541,326) on tick 72 hit the new steel strip. Both players repeated the same 120 poses and reset history only at 0 and 67. The seven rangefinder control PNGs from the native preset sweep and Chromium start, resize and Cinematic checks matched C9 byte for byte. Offline Reference remains unavailable.
+
+**Motion still fails.** The corrected pair has 2,059 observations over 64 codes, up from 2,052. Ten crossed above the threshold and three fell below or onto it. An independent count using the inclusive 64 bucket gives 2,138 versus 2,130. The strict comparison uses the inclusive 65 bucket. The worst pixel at tick 85 is unchanged. The left lamp at tick 58, (504,190) also still differs by 181 red codes. Before changing history rejection, capture the pre-history radiance, projected coordinates, four previous depths, depth margins and bilinear weights at these points and unblocked neighbours, including the two adjacent ticks. Identify the first differing input or comparison. Keep this route for regression and withhold a fresh route for independent review.

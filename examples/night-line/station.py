@@ -322,6 +322,11 @@ for z,h,w,d,m in [(.977,.083,4.23,.7,amber),(1.05,.085,4.27,.85,marble),
 
 # Enamel fascia and winged station clock.
 panel(0,4.3,-.481,2.882,.515,deep)
+# Recess the packing strip between the enamel and the underside of the bronze cap.
+# The fascia ends at 3.1395 m and the moulding starts at 3.1455 m.
+box(black,0,-.481,3.1425,4.282,.115,.006,.0008)
+# The stacked cap mouldings have a one-millimetre bedding strip.
+box(black,0,-.33,3.195,4.281,.60,.001,0)
 text(light,'N I G H T    L I N E',0,-.577,2.892,.368,3.02,1.055)
 for side in [-1,1]:
     for k in range(3):
