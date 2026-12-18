@@ -36,6 +36,7 @@ const pages = [
   ["Studio", "review", "Review captures", "docs/viewer-review.md"],
   ["Studio", "motion-review", "Compare movement", "docs/motion-review.md"],
   ["Project", "roadmap", "Production roadmap", "docs/roadmap.md"],
+  ["Project", "phase-review", "Phase 1 and 2 review", "docs/phase-review.md"],
   ["Project", "qualification", "Acceptance tests", "docs/qualification.md"],
   ["Project", "progress", "Test log", "docs/progress.md"],
   ["Project", "contributing", "Contributing", "CONTRIBUTING.md"],

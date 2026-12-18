@@ -17,9 +17,9 @@ The [stage tutorial](../examples/night-line/README.md) runs on the stock pipelin
 | P1.1 | Neutral and optional filmic transforms, balance, contrast, saturation. Grey ramp and history tests. | 35 diagnostic colours passed on each API. Check calibrated assets in the complete pipeline and compare a second highlight transform. |
 | P1.2 | Optional pre-display 5 by 5 filter. An earlier sparse kernel missed neighbours. | Both GPU probes reproduce the [energy failure](finish-oracle.md). Compare prefiltered highlights, pyramid and scaling controls. |
 | P1.3 | [Four live presets](quality-plan.md) in both players. | Reference convergence, forced allocation failure and quality under motion. |
-| P1.4 | Studio selects temporal sampling. Stage selects four-sample photometric rendering. | Grille stability, disocclusion, fresh route and supersampled comparison. |
-| P1.5 | Five inspector layers and [review CLI](viewer-review.md). | Surface, shadow, complexity, overdraw and mip layers, counters and full profiling UI. |
-| P2.1 | Clipped, mipmapped 07 plate below the case seam. | Layered normals, roughness, animated receivers and a projection oracle. |
+| P1.4 | Studio selects temporal sampling. Stage selects four-sample photometric rendering. | Resolve the remaining [coverage and history errors](#c13-coverage-and-frame-comparison) against a converged motion control. |
+| P1.5 | Five inspector layers, [paired frame comparison](viewer-review.md#find-a-one-frame-flash) and timing review. | Surface, shadow, complexity, overdraw and mip layers, counters and full profiling UI. |
+| P2.1 | Clipped, mipmapped 07 plate with receiver coverage checks. | Layered normals, roughness, animated receivers and a projection oracle. |
 | P2.2 | Seeded CPU motes with a 64 KiB dynamic vertex tail. | GPU alternative, depth fades, wind, trails and density sweep. |
 | P2.3 | Focal length, sensor height, EV, [camera moves, cuts and stills](optics.md#stage-camera-takes). | Compare blur and focus moves against the [lens reference](lens-reference.md). Check shutter integration and unseen motion. |
 | P2.4 | Rigid clock hand and separate [rig playback](playback.md) on both players. | Crossfades, morph and skin reference motion, shadows and bounds. |
@@ -172,3 +172,49 @@ Seven CPU suites passed per player. Thirteen invalid stage and command cases fai
 **Motion failure.** Across both API outputs the RGB RMS difference is 0.177 codes. There are 2325 pixel positions over 64 codes counted across the frames, including a 209-code difference at tick 403, (1292,50). Small aggregate error hides isolated flashes. In the 7 × 7 patch at that point the maximum differences on ticks 402–404 are 0, 209, 1. Holding the 31.26 mm focal length, temporal sampling and exposure fixed, removing bloom gives 0, 209, 1 and disabling filmic too gives 0, 199, 1. The error survives both controls. Other sensitive positions are 64 (599,488), 169 (1278,512), 382 (231,850) and 384 (860,199). The standard temporal-only timing control uses the nominal 42° lens. It is not a matched per-pixel control here.
 
 Reproduce with `--route take --mode capture --frames 601 --variants viewer`. For the two extra variants copy the `looks` object from the run's `inputs.json`, keeping `default` unchanged. Add `neutral` from `studio` with `focal` set to 31.26 and `filmic` from `viewer` with `bloom` set to zero. Save as `looks.json` and add `--looks looks.json --variants neutral,filmic --capture-at 63,64,65,168,169,170,381,382,383,384,385,402,403,404` in a fresh run. Next inspect individual coverage samples and history selection at those points against a converged current-time reference. This known take cannot serve as held-out review.
+
+## C13 coverage and frame comparison
+
+**Try it.** Rebuild [Night Line](../examples/night-line/README.md) in a fresh directory, press **T** and look at the right pendant after the second cut. The brass shells are closed and back faces culled. The stage also refuses to put the 07 plate on a partial or stepped receiver. Both are example changes. The [capture comparison](viewer-review.md#find-a-one-frame-flash) works on other paired metrics captures. The stock renderer and its defaults are unchanged. See [the ten-row review](phase-review.md) for what each trial rules out.
+
+### What changed the decision
+
+Retain [C12](https://github.com/georgevibing/raysynapse/tree/a510d67f2e2a4826af8792f587e7facd86384a49) as the original stress input. Night Line, 1672 × 941, four samples, 31.26 mm, GPU and browser as in C12. Use `--route take --mode capture --frames 405 --variants viewer --capture-at 62,63,64,65,167,168,169,170,311,312,313,314,380,381,382,383,384,385,401,402,403,404`. Two independent diagnostic builds wrote raw values to a 1152 × 6 strip. Both reproduced all other pixels on both APIs throughout those 22 frames. Diagnostics are excluded from release builds.
+
+* **Current frame.** At tick 403 (1292,50), D3D12 sample 0 had linear red 159.375 and the other seven samples across the two players had 0.0392. At 382 (231,850), sample 1 had 10.77 vs 0.048. Both players rejected history in each case. Zeroing only the RGB of the point at (1.64,3.91,1.08) reduced the first peak from 209 to 2 codes. The point at (−1.3,2.46,0.64) independently reduced the other from 200 to 3. Both original lights remain enabled.
+* **Geometry.** CPU projection placed those samples within 0.002 px of a brass rim silhouette and a bevel joint. Depth and light response implicate an inside rim face at 403 and two front faces at 382. Direct primitive IDs and the exact cause of the rasterization difference are still unverified. Removing native precision constraints increased the count above 64 codes from 142 to 180. Closing the open arcs and enabling culling on solid brass reduced it to 138. All eight exported brass groups had opposing edge pairs across 37,972 triangles. Increasing all brass bevels to five segments and smoothing them fixed both selected pixels while increasing the count to 312. Rejected.
+* **History.** At 64 and 313 the preceding frame rejected one velocity on WebGPU. At 169 the current sample velocity spread was 0.747 and 1.760 times the existing bound on D3D12 and WebGPU. At 384 a change in vertical motion produced bilinear support 1 vs 0.999878. A homogeneous reprojection trial formed the clip-space difference from matrix and world differences before interpolation. It made all four selected pixels agree but increased the count to 146 and RGB RMS from 0.210 to 0.234. Rejected.
+
+### Compare each player to fixed time
+
+On the original pack render the same frozen pose, light and simulation time with no feedback or reconstruction. Integrate linear RGB at pixel-centred regular 8×8, 16×16 and 32×32 offsets using separate single-sample hardware renders. Use single-pixel stratification with sample centres (i+0.5)/N in each axis, one full draw per offset. Map the average with the neutral display transform. The diagnostic stored samples as half floats in separate texels. Verify each sample ID, reset and pose before averaging. A first readout failed because the ordinary shader’s sample counter wraps at 1,024. The measurement build passes the full count. Discard that first readout. Jitter changed the number of grid references at 64 and 403. Light counts, shadow allocation, draw counts, triangles and fallback state were constant. Still check exhaustive light lists independently.
+
+The table reports the largest channel error **at the selected pixel** against that API’s own 32×32 reference with bloom and filmic finish disabled. The last column is the worst 16→32 change across that 6×6 patch on either backend. Windows / browser. These are isolated spatial comparisons, separate from the signed temporal RMS requirement.
+
+| Tick | Pixel | C12 | Reprojection trial | Reference change |
+|---|---|---|---|---|
+| 64 | 599,488 | 85.5 / 1.3 | 85.5 / 85.5 | 0.46 |
+| 169 | 1278,512 | 57.3 / 28.1 | 57.3 / 57.3 | 6.46 |
+| 313 | 888,214 | 201.1 / 5.9 | 201.1 / 201.1 | 2.43 |
+| 382 | 231,850 | 36.0 / 155.9 | 36.0 / 155.9 | 8.82 |
+| 384 | 860,199 | 104.9 / 164.4 | 164.4 / 164.4 | 8.88 |
+| 403 | 1292,50 | 199.8 / 1.1 | 199.8 / 1.1 | 0.03 |
+
+The closed brass candidate at 403 gives 1.1 / 1.1 against its own reference. At 382 a further 64×64 grid changes the patch by up to 1.39 codes from 32×32. The trim still flashes. The grids share the raster material shader. They are independent of temporal feedback and still subject to shading or geometry errors. Do not extrapolate reference convergence to the entire sequence.
+
+### Integration checks
+
+The old area sum accepted duplicated half-panels. The new check compares facing, depth, area and pairwise overlaps in the plate’s UV plane before creating any scene resources. A valid split panel with a T-junction passes. Missing pieces, duplicated coverage, overlaps hiding a matching gap, reversed faces, a 2 mm step and a plate fragmented beyond the example limit fail cleanly. The same instance can retry. Both players passed seven CPU suites each. The new streaming comparator reproduced the original independent 601-frame assessment exactly, including the 209-code maximum, 2,325 locations over 64 and RMS 0.176731.
+
+**Extra coverage trial.** On C12, independently redraw the fixed scene at four offsets (±⅛ pixel on each axis) with four MSAA samples per draw. Average in linear space before the neutral transform. Compare 6×6 patch RMS against a single unjittered four-sample draw and the 32×32 reference. Both APIs gave the same decisions. At 313 RMS fell from about 20.23 to 5.54 and at 382 from 36.58 to 27.93. At 64 it rose from 3.94 to 6.90. Reject a blanket four-redraw solution. This is a fixed-time spatial study. It establishes neither temporal stability nor live speed. Next instrument the winning faces, try selective extra samples on the failing edges and check unchanged fine detail on untouched surfaces. Retain all six points, C11 controls and the independent motion requirement.
+
+**Full take.** Source inputs SHA-256 manifest prefix `bac4f68fb564` on both players, 174 fresh inputs each, stage `729674de10c9`, pack `985a05579f25`, route `05f3d73cff5d`. All 601 pairs at 60 Hz now have RMS 0.176408 codes, 206,444 pixel-frame positions above two codes and 2,321 above 64. Peak 203 at 384 (860,199). The lamp no longer flashes. At 403 (1292,50), red over 401–405 changed on Windows from 43/43/252/42/39 to 43/43/43/42/39, matching WebGPU. Independent review of adjacent frames and picks 76, 269 and 532 reported no new holes. A small glint also disappeared at (392,460). Keep the known trim, clock and N edge at (1124,359) over 402–405 as regressions. These frames cannot stand in for unseen motion.
+
+**Cost.** RTX 4090, Chromium 160.0.8195.19 on hardware, 1672 × 941, 4× MSAA. Use `--route take --mode timing --variants default,studio,viewer,cinema`. All 24 warmed trials passed the numerical budgets and eight manifests validated. Worst trial percentiles for `viewer`, with setup and memory across all variants follow.
+
+| API | GPU p95 / p99 ms | Submit p95 / p99 ms | Setup ms | Explicit bytes |
+|---|---|---|---|---|
+| D3D12 | 4.665 / 4.975 | 0.450 / 0.529 | 333–464 | 403234816 |
+| WebGPU | 5.505 / 5.964 | 0.635 / 0.765 | 939–1202 | 358866924 |
+
+Largest paired increase over temporal alone for either grade with bloom was 0.456 ms native and 0.263 ms web. Maximum measured interval was 10.935 ms. Readback preflight reached 6.42 ms CPU p95 and 13.304 ms GPU p95 in Chromium. These short probes include extra work and precede the warmed trials. Clock logging started partway through and cannot explain the preflight or prove a speedup. Display pacing, independent projects, continuous held-out motion and the combined release check stay open. No qualification status changes.

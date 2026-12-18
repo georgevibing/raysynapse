@@ -25,6 +25,19 @@ For a timed camera take, add `--route take` to both runner commands. The ordinar
 
 Choose a fresh output directory for each run. **default** disables history and finishing. **studio** enables temporal sampling alone as a control. **viewer** matches the ordinary Studio toggle. **cinema** is an additional warm grade test, separate from a qualified preset. Run `--mode capture --frames 120 --route light` in a fresh directory for a moving key. Avoid timing during captures or builds. Keep both failed and passing controls. The hardware driver checks for an RTX 4090, required counters, active lighting and time, and expected frame dimensions. A numerical pass leaves the [rest of qualification](qualification.md) open.
 
+### Find a one-frame flash
+
+Capture both players on the same route. Allow about 2.5 GiB for the two lossless sequences. The [comparison tool](../examples/model-viewer/metrics/compare.mjs) uses the existing `pngjs` development dependency.
+
+```powershell
+node "$tool/runner.mjs" @players @stage --out "$run/flight" --route take --mode capture --frames 601 --variants viewer
+node "$tool/compare.mjs" "$run/flight" viewer
+```
+
+Open the same `fileIndex.png` under `native-viewer-capture` and `web-viewer-capture` and step one frame either side. The report lists up to eight worst frames. At the first peak in reading order, `a` gives Windows RGB and `b` gives browser RGB. Coordinates start at the top left. The simulation `tick` can differ from the file number on custom schedules. `over2` and `over64` count a pixel once per frame when any RGB channel exceeds that absolute difference. Alpha is excluded. A small global RMS can hide a flash. A match can hide a shared error. Compare each player to a separate reference before choosing a fix.
+
+Only a complete paired capture works. The tool checks the recorded route, submitted settings, frame order, size and decoded RGBA digests. If a frame is missing or changed, keep the old run and capture again into a fresh folder without `--capture-at`. Nothing changes in the player. A timing report still needs its own review.
+
 ### Measure the illuminated sign
 
 Use the same PowerShell variables and the [fixed route](../examples/night-line/marquee.json). Install NumPy and Pillow in a test environment for the offline measurement.

@@ -3,7 +3,9 @@
 #include <engine/render/fx.hpp>
 #include <engine/render/visibility.hpp>
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <stdexcept>
 #include <vector>
@@ -19,6 +21,106 @@ struct SceneEffects {
     engine::render::fx::EmitterSpec dust{};
     std::uint32_t firstVertex = UINT32_MAX;
     static constexpr unsigned count = 256;
+    // This example expects a flat panel. Bound the pairwise overlap check
+    // on the clipped mesh at load time. projectDecal itself has no such limit.
+    static constexpr std::size_t maxPlateTriangles = 256;
+
+    struct PlateTri {
+        std::array<glm::dvec2, 3> p;
+        glm::dvec2 min, max;
+    };
+
+    static double cross2(glm::dvec2 a, glm::dvec2 b) noexcept { return a.x * b.y - a.y * b.x; }
+
+    static double overlapArea(const PlateTri& a, const PlateTri& b) noexcept {
+        if (a.max.x <= b.min.x || b.max.x <= a.min.x || a.max.y <= b.min.y || b.max.y <= a.min.y)
+            return 0.0;
+        // Intersect two CCW triangles in plate space. Each half-plane cut
+        // adds at most one vertex. An edge in common contributes no area.
+        std::array<glm::dvec2, 6> poly{}, next{};
+        for (std::size_t i = 0; i < 3; ++i)
+            poly[i] = a.p[i];
+        std::size_t polyCount = 3;
+        for (std::size_t e = 0; e < 3; ++e) {
+            const glm::dvec2 b0 = b.p[e], edge = b.p[(e + 1) % 3] - b0;
+            std::size_t out = 0;
+            glm::dvec2 prev = poly[polyCount - 1];
+            double prevD = cross2(edge, prev - b0);
+            for (std::size_t i = 0; i < polyCount; ++i) {
+                const glm::dvec2 curr = poly[i];
+                const double currD = cross2(edge, curr - b0);
+                if ((prevD > 0.0 && currD < 0.0) || (prevD < 0.0 && currD > 0.0)) {
+                    const double t = std::clamp(prevD / (prevD - currD), 0.0, 1.0);
+                    if (out == next.size()) return 1.0; // Reject a degenerate clip.
+                    next[out++] = prev + (curr - prev) * t;
+                }
+                if (currD >= 0.0) {
+                    if (out == next.size()) return 1.0;
+                    next[out++] = curr;
+                }
+                prev = curr;
+                prevD = currD;
+            }
+            if (out < 3)
+                return 0.0;
+            poly = next;
+            polyCount = out;
+        }
+        double area2 = 0.0;
+        for (std::size_t i = 1; i + 1 < polyCount; ++i)
+            area2 += cross2(poly[i] - poly[0], poly[i + 1] - poly[0]);
+        return area2 > 0.0 ? 0.5 * area2 : 0.0;
+    }
+
+    static bool validPlate(const Geometry& mesh) {
+        if (mesh.indices.size() < 3 || mesh.indices.size() % 3 != 0)
+            return false;
+        const std::size_t triCount = mesh.indices.size() / 3;
+        if (triCount > maxPlateTriangles)
+            return false;
+        // The UV mapping alone cannot distinguish adjacent panels at different depths.
+        const float plane = mesh.vertices[mesh.indices.front()].position.z;
+        for (auto index : mesh.indices)
+            if (!(std::abs(mesh.vertices[index].position.z - plane) <= .00001f))
+                return false;
+        constexpr double targetArea = 0.17 * 0.09, worldAreaTol = 0.00015;
+        constexpr double coverageTol = 1e-4, overlapTol = 1e-5, uvBoundTol = 1e-5;
+        std::vector<PlateTri> tris;
+        tris.reserve(triCount);
+        double worldArea = 0.0, uvArea = 0.0;
+        for (std::size_t k = 0; k < mesh.indices.size(); k += 3) {
+            const auto& v0 = mesh.vertices[mesh.indices[k]];
+            const auto& v1 = mesh.vertices[mesh.indices[k + 1]];
+            const auto& v2 = mesh.vertices[mesh.indices[k + 2]];
+            const glm::dvec2 p0{v0.position.x, v0.position.y};
+            const double w2 = cross2(glm::dvec2{v1.position.x, v1.position.y} - p0,
+                                     glm::dvec2{v2.position.x, v2.position.y} - p0);
+            const std::array<glm::dvec2, 3> p{glm::dvec2{v0.uv.x, 1.0 - v0.uv.y},
+                                              glm::dvec2{v1.uv.x, 1.0 - v1.uv.y},
+                                              glm::dvec2{v2.uv.x, 1.0 - v2.uv.y}};
+            const double u2 = cross2(p[1] - p[0], p[2] - p[0]);
+            if (!(w2 > 0.0) || !(u2 > 0.0))
+                return false;
+            const glm::dvec2 lo = (glm::min)(p[0], (glm::min)(p[1], p[2]));
+            const glm::dvec2 hi = (glm::max)(p[0], (glm::max)(p[1], p[2]));
+            if (lo.x < -uvBoundTol || lo.y < -uvBoundTol || hi.x > 1.0 + uvBoundTol || hi.y > 1.0 + uvBoundTol)
+                return false;
+            worldArea += 0.5 * w2;
+            uvArea += 0.5 * u2;
+            tris.push_back({p, lo, hi});
+        }
+        // A missing piece and a duplicated piece can cancel in the area sum.
+        if (std::abs(worldArea - targetArea) >= worldAreaTol || std::abs(uvArea - 1.0) > coverageTol)
+            return false;
+        double totalOverlap = 0.0;
+        for (std::size_t i = 0; i < tris.size(); ++i)
+            for (std::size_t j = i + 1; j < tris.size(); ++j) {
+                totalOverlap += overlapArea(tris[i], tris[j]);
+                if (totalOverlap > overlapTol)
+                    return false;
+            }
+        return true;
+    }
 
     // Linear RGB artwork. Reduce the linear pixels in place before encoding
     // each mip. Both original textures have power-of-two dimensions.
@@ -92,13 +194,8 @@ struct SceneEffects {
                     glm::greaterThan(glm::abs(bounds.center - center), bounds.half + spec.box.halfExtent)))
                 continue;
             auto mesh = fx::projectDecal(scene, i, spec);
-            // Reject narrow trim pieces and back layers in the same draw.
-            float area = 0;
-            for (std::size_t k = 0; k < mesh.indices.size(); k += 3) {
-                const auto point = [&](unsigned j) { return mesh.vertices[mesh.indices[k + j]].position; };
-                area += .5f * glm::cross(point(1) - point(0), point(2) - point(0)).z;
-            }
-            if (std::abs(area - .17f * .09f) < .00015f)
+            // Reject partial, overlapped, back-facing, or overly fragmented receivers.
+            if (validPlate(mesh))
                 return mesh;
         }
         throw std::invalid_argument("No flat receiver at the luggage plate position");

@@ -4,6 +4,7 @@
 #include <glm/ext/matrix_transform.hpp>
 #include <cstring>
 #include <iostream>
+#include <limits>
 
 namespace {
 void check(bool condition, const char* message) {
@@ -91,11 +92,102 @@ void run() {
     reject([&] { fx.update(scene, eye, forward, -1); });
     check(restored() && scene.deform.revision == revision + 481, "Reversal did not restore exact geometry");
 }
+
+void addTri(engine::render::Scene& s, glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 n = {0, 0, 1}) {
+    const auto base = static_cast<std::uint32_t>(s.vertices.size());
+    for (glm::vec3 p : {a, b, c})
+        s.vertices.push_back({p, n, {0, 0}, {1, 0, 0, 1}, glm::vec4{1}});
+    s.indices.insert(s.indices.end(), {base, base + 1, base + 2});
+}
+
+void addQuad(engine::render::Scene& s, glm::vec2 lo, glm::vec2 hi, float z = 0.f, bool flip = false) {
+    const glm::vec3 a{lo.x, lo.y, z}, b{hi.x, lo.y, z}, c{hi.x, hi.y, z}, d{lo.x, hi.y, z}, n{0, 0, flip ? -1.f : 1.f};
+    addTri(s, a, flip ? c : b, flip ? b : c, n);
+    addTri(s, a, flip ? d : c, flip ? c : d, n);
+}
+
+void addDraw(engine::render::Scene& s, std::uint32_t first) {
+    glm::vec3 lo{std::numeric_limits<float>::max()}, hi{std::numeric_limits<float>::lowest()};
+    for (std::size_t k = first; k < s.indices.size(); ++k) {
+        lo = (glm::min)(lo, s.vertices[s.indices[k]].position);
+        hi = (glm::max)(hi, s.vertices[s.indices[k]].position);
+    }
+    s.draws.push_back({0, 0, first, static_cast<std::uint32_t>(s.indices.size() - first), lo, hi});
+    s.updateWorld();
+}
+
+void testPlateValidation() {
+    const glm::vec3 center{-2.914f, .234f, 1.5885f}, volume = center + glm::vec3{0, .5f, 1.f};
+    const auto makeScene = [&](auto build) {
+        engine::render::Scene s;
+        s.nodes.push_back({"Case", -1, glm::translate(glm::mat4{1}, center)});
+        s.materials.push_back({"Leather"});
+        build(s);
+        addDraw(s, 0);
+        return s;
+    };
+    const auto rejectSame = [&](engine::render::Scene& s, model_viewer::SceneEffects& fx, const char* msg) {
+        const auto nv = s.vertices.size(), ni = s.indices.size(), nd = s.draws.size();
+        reject([&] { fx.prepare(s, center, volume); });
+        check(s.vertices.size() == nv && s.indices.size() == ni && s.draws.size() == nd &&
+                  s.nodes.size() == 1 && s.materials.size() == 1 && s.textures.empty() && !s.deform.revision,
+              msg);
+    };
+    const auto expectBad = [&](auto build, const char* msg) {
+        auto s = makeScene(build);
+        model_viewer::SceneEffects fx;
+        rejectSame(s, fx, msg);
+    };
+    // Duplicate halves sum to full area while leaving half missing; retry on the same effects after adding a valid plate.
+    auto dup = makeScene([](auto& sc) {
+        addQuad(sc, {-.085f, -.045f}, {0.f, .045f}, 0.f);
+        addQuad(sc, {-.085f, -.045f}, {0.f, .045f}, .0005f);
+    });
+    model_viewer::SceneEffects dupFx;
+    rejectSame(dup, dupFx, "Duplicate halves mutated scene");
+    const auto retryFirst = static_cast<std::uint32_t>(dup.indices.size());
+    addQuad(dup, {-.085f, -.045f}, {.085f, .045f});
+    addDraw(dup, retryFirst);
+    dupFx.prepare(dup, center, volume);
+    check(dup.draws.size() == 4 && dup.deform.firstDraw == 3 &&
+              glm::length(dup.draws[2].maximum - dup.draws[2].minimum - glm::vec3{.17f, .09f, 0}) < 1e-5f,
+          "Retry after rejection failed");
+
+    // Coplanar split seam with diagonal edge and T-junction.
+    auto split = makeScene([](auto& sc) {
+        const glm::vec3 p[]{{-.085f, -.045f, 0}, {-.02f, -.045f, 0}, {.02f, .045f, 0}, {-.085f, .045f, 0},
+                            {.085f, -.045f, 0},  {.085f, 0.f, 0},    {.085f, .045f, 0}, {0.f, 0.f, 0}};
+        const int tris[][3]{{0, 1, 2}, {0, 2, 3}, {1, 4, 5}, {1, 5, 7}, {7, 5, 6}, {7, 6, 2}};
+        for (const auto& t : tris)
+            addTri(sc, p[t[0]], p[t[1]], p[t[2]]);
+    });
+    model_viewer::SceneEffects{}.prepare(split, center, volume);
+    check(split.draws.size() == 3 && split.deform.firstDraw == 2 &&
+              glm::length(split.draws[1].maximum - split.draws[1].minimum - glm::vec3{.17f, .09f, 0}) < 1e-5f,
+          "Coplanar split seam rejected");
+
+    expectBad([](auto& sc) { addQuad(sc, {-.085f, -.045f}, {.084f, .045f}); }, "Missing piece mutated scene");
+    expectBad([](auto& sc) { addQuad(sc, {-.085f, -.045f}, {.085f, .045f}, 0.f, true); }, "Wrong winding mutated scene");
+    expectBad([](auto& sc) { // Positive overlap sliver exactly masking an equal missing gap.
+        addQuad(sc, {-.085f, -.045f}, {.001f, .045f});
+        addQuad(sc, {-.001f, -.045f}, {.083f, .045f});
+    }, "Overlap masking gap mutated scene");
+    expectBad([](auto& sc) { // Excessive fragmentation beyond the 256-triangle plate limit.
+        for (unsigned x = 0; x < 129; ++x)
+            addQuad(sc, {-.085f + .17f * float(x) / 129.f, -.045f}, {-.085f + .17f * float(x + 1) / 129.f, .045f});
+    }, "Oversized plate mutated scene");
+
+    expectBad([](auto& sc) { // Adjacent in UV, separated by a 2 mm step.
+        addQuad(sc, {-.085f, -.045f}, {0.f, .045f});
+        addQuad(sc, {0.f, -.045f}, {.085f, .045f}, .002f);
+    }, "Stepped receiver mutated scene");
+}
 } // namespace
 
 int main() {
     try {
         run();
+        testPlateValidation();
         std::cout << "Model viewer scene effects passed\n";
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

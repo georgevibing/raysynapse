@@ -41,6 +41,9 @@ def mat(name, rgb, rough=.42, metal=0, emission=None):
 
 
 gold = mat('Brushed brass', (.72,.39,.115), .31,.77)
+# Solid castings. A back-facing rim can otherwise win a coverage sample
+# at grazing angles and reflect light through the outside wall.
+materials[gold].use_backface_culling=True
 amber = mat('Bronze fillet', (.4,.19,.059), .35,.66)
 black = mat('Blued steel', (.03,.043,.05), .3,.62)
 ink = mat('Black lacquer', (.013,.018,.022), .28,.2)
@@ -122,6 +125,9 @@ def ring(m,x,y,z,r,t,start=0,end=tau,n=96):
             vs.append((x+(r+cos(b)*t)*cos(a), y+sin(b)*t,z+(r+cos(b)*t)*sin(a)))
     fs=[(i*k+j,i*k+(j+1)%k,((i+1)*k+(j+1)%k)%len(vs),((i+1)*k+j)%len(vs))
         for i in range(n) for j in range(k)]
+    if not closed:
+        # The end faces point away from the sweep and stay flat.
+        fs.extend([tuple(reversed(range(k))),tuple(range(n*k,(n+1)*k))])
     geo(m,vs,fs,0,True)
 
 
