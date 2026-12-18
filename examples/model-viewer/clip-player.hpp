@@ -323,11 +323,11 @@ class ClipPlayer {
 
     // Advance the playback clock by dt seconds (scaled by speed) when playing.
     // Does not write to Scene; call publish(scene) or submit(...) to deform vertices.
-    [[nodiscard]] bool advance(double dt) {
+    [[nodiscard]] bool advance(double dt, bool drivenByTake = false) {
         if (!active() || !std::isfinite(dt) || dt < 0.0)
             return false;
         // A short one-shot may reach the end before its incoming blend is complete.
-        if (!playing_ || dt == 0.0 || finished() || (duration() == 0.0 && fadeRemaining_ == 0.0)) {
+        if ((!playing_ && !drivenByTake) || dt == 0.0 || finished() || (duration() == 0.0 && fadeRemaining_ == 0.0)) {
             if (motionLive_)
                 dirty_ = motionReset_ = true;
             return true;

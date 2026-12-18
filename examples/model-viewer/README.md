@@ -41,7 +41,7 @@ Or run `emcmake cmake -S examples/model-viewer -B out/viewer-web -G Ninja -DCMAK
 
 ## Animation
 
-Pass a compiled `.rig` instead of a static pack on Windows. The browser uses a locally installed `demo.rig` with `?rig`. See [play a skeletal animation](../../docs/playback.md) for the two-second test, shortcuts and limitations. Dropped GLBs still use the static importer.
+Pass a compiled `.rig` alone or add `--rig actor.rig` to a staged pack. Try the [animated counter](../night-line/README.md#flip-the-counter-sign) for **M** to blend and **N** to cut. Use `?stage&rig` in the browser for the mixed scene. The browser uses a locally installed `demo.rig` with `?rig`. See [play a skeletal animation](../../docs/playback.md) for the two-second test, shortcuts and limitations. Dropped GLBs still use the static importer.
 
 ## Controls
 

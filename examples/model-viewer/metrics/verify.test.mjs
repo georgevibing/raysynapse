@@ -114,3 +114,48 @@ test('Take follows a fixed 30 fps clock and resets history at authored cuts', ()
   for (const patch of [{ historyReset: false }, { take: false }, { eye: [4, 1, 5] }, { forward: [0, 0, 1] }])
     assert.throws(() => checkFrame({ ...row, view: { ...row.view, ...patch } }, steps[8], look, 4, true, stage));
 });
+
+test('Validate rig containment metadata when present without rejecting legacy reports or out-of-bounds controls', () => {
+  const { row, request, look } = example();
+  // Legacy saved rig capture without P2.4 containment fields stays readable.
+  checkFrame({ ...row, view: { ...row.view, rigVertices: 256, rigTime: 0.25, firstPackedDraw: 2 } }, request, look, 1, true);
+
+  // Fresh rig capture with containment fields, including a legitimate out-of-bounds pose at capture time.
+  const rigView = {
+    ...row.view,
+    rigVertices: 256,
+    rigTime: 0.25,
+    rigClip: 0,
+    rigMinimum: [-2, -2, -2],
+    rigMaximum: [2, 2, 2],
+    modelMinimum: [-1, -1, -1],
+    modelMaximum: [1, 1, 1],
+    shadowCenter: [0, 0, 0],
+    shadowExtent: 2.0,
+    firstPackedDraw: 2,
+  };
+  checkFrame({ ...row, view: rigView }, request, look, 1, true);
+
+  // Incomplete containment fields are rejected.
+  for (const key of ['rigClip', 'rigMinimum', 'rigMaximum', 'modelMinimum', 'modelMaximum', 'shadowCenter', 'shadowExtent']) {
+    const partial = { ...rigView };
+    delete partial[key];
+    assert.throws(() => checkFrame({ ...row, view: partial }, request, look, 1, true), key);
+  }
+
+  // Malformed, non-finite or inverted containment fields are rejected.
+  for (const patch of [
+    { rigVertices: 0 },
+    { rigTime: -0.1 },
+    { rigClip: -2 },
+    { rigClip: 0.5 },
+    { rigMinimum: [0, NaN, 0] },
+    { rigMinimum: [2, 0, 0], rigMaximum: [1, 1, 1] },
+    { modelMinimum: [2, 0, 0], modelMaximum: [1, 1, 1] },
+    { shadowCenter: [0, 0] },
+    { shadowExtent: 0 },
+    { shadowExtent: Infinity },
+  ]) {
+    assert.throws(() => checkFrame({ ...row, view: { ...rigView, ...patch } }, request, look, 1, true), JSON.stringify(patch));
+  }
+});

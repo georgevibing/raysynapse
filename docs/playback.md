@@ -6,7 +6,15 @@ Use a compiled `.rig` to play joint and morph tracks. A `.pack` stores static ge
 
 Run `node engine/animation/ribbon.mjs out/ribbon.rig` and launch `out/viewer/player/model-viewer.exe out/ribbon.rig --clip-time 1`. Omit `--clip-time 1` for normal playback. For WebGPU, generate the same fixture with `node engine/animation/ribbon.mjs out/viewer-web/player/demo.rig`, then `make serve` and open [the animated viewer](http://127.0.0.1:8080/?rig). Add `&still` to hold the start pose. The ribbon is a diagnostic fixture.
 
-Press **P** to pause or resume, **J** or **L** to step ten percent in either direction and **K** to rewind. **N** and **Shift+N** cycle clips. A rig replaces the scene and cannot be combined with a stage. The viewer samples up to eight clips at five instants to frame playback. Zoom out if a pose exceeds that estimate. Vertex alpha can require a single-frame fallback in Studio. Remove the query string or open the example again to return to the static camera.
+Press **P** to pause or resume, **J** or **L** to pause and step ten percent in either direction and **K** to rewind. For multiple clips, **N** cuts and **M** blends for 250 ms of playback. Hold **Shift** with either to go backward. A second blend starts from the current pose. A seek cancels a blend.
+
+## Play a clip with a stage
+
+Try the [folding sign](../examples/night-line/README.md#flip-the-counter-sign). On Windows pass a static pack, `--stage scene.stage` and `--rig actor.rig` together. In the browser use `?stage&rig` with all three demo files. A standalone `.rig` still works. Dropping a GLB loads the static pose.
+
+- In orbit, stepping the actor pauses the stage clock. Press **P** once to resume both.
+- During a camera take, **P** pauses the take, **J/L** step whole camera frames and **K** restarts it. The take drives animation even if orbit was paused. **M/N** still change clips. Reversing time or switching clocks resamples the selected clip at the destination time and ends any blend. **T** returns to the orbit clock.
+- The [viewer bounds](../examples/model-viewer/motion-bounds.hpp) include the stage and every clip. Large rotations can leave extra space around a model. Actor draw bounds still follow each pose. Vertex alpha can require a single-frame fallback in Studio. Remove the query string or open the example again to return to the static camera.
 
 ## Try a two-second clip
 
@@ -43,4 +51,4 @@ At one second, the strip's top edge moves 0.84 units right and 0.12 up. The hing
 - Call `setLooping(false)` to hold the last pose. At `scrubNormalized(1.0)`, a looping clip wraps to the start and a one-shot holds the end. Seek to zero to replay a finished clip.
 - For a model change, prepare a new [ClipPlayer](../examples/model-viewer/clip-player.hpp) and scene together. Swap both in only after upload succeeds. Use an inactive player for static scenes.
 
-Default skinning preserves vertex RGBA. Opt into `ClipOptions::packedMotion` only with a matching motion shader, a single animated range and opaque vertex colours. It stores the previous position with RGB8. Pass camera cuts through `view.cut` so submission resets motion and history. Use the [engine animation API](../engine/animation/README.md#use-it-in-another-application) for independent actors sharing a stage.
+Default skinning preserves vertex RGBA. Opt into `ClipOptions::packedMotion` only with a matching motion shader, an opaque actor at the end of the dynamic range and opaque vertex colours. It stores the previous position with RGB8. Pass camera cuts through `view.cut` so submission resets motion and history. Use the [engine animation API](../engine/animation/README.md#use-it-in-another-application) for independent actors sharing a stage.

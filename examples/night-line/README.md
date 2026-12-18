@@ -45,6 +45,22 @@ out/viewer/player/model-viewer.exe out/night-line/night-line.pack --stage exampl
 
 Press **P** to pause or resume the staged clock and motes. The [review guide](../../docs/viewer-review.md) includes two repeatable camera moves. Use [marquee](marquee.json) to check bulb wobble. Use [fanlight](fanlight.json) to inspect the recessed joint above the sign after the cut and to compare the brass above the right grille on the way back.
 
+## Flip the counter sign
+
+Build the hall first. The optional [Blender script](counter.py) creates three actions on a brass hinge and a [new take](counter.stage) keeps the sign in view. Run Blender 5.1 from the repository root with a fresh output directory. Replace `blender` with its executable path if needed.
+
+```sh
+blender -b --factory-startup --python-exit-code 1 --python examples/night-line/counter.py -- out/counter
+node engine/animation/compile.mjs out/counter/counter.glb out/counter/counter.rig
+out/viewer/player/model-viewer.exe out/night-line/night-line.pack --stage examples/night-line/counter.stage --rig out/counter/counter.rig --studio --shot-frame 1
+```
+
+For WebGPU copy the built `out/viewer-web/player` to a new directory, e.g. `out/counter/web`. Place the hall pack, `counter.stage` and `counter.rig` there as `demo.pack`, `demo.stage` and `demo.rig`. Serve that directory with `node examples/model-viewer/serve.mjs out/counter/web 8081`. Open [the paused take](http://127.0.0.1:8081/?stage&rig&still&shot=1) and enable Studio with **Y** if needed.
+
+The sign starts green. Press **P** to watch it turn red, settle and return. Press **M** while playing to blend into the next action over a quarter second. The third action only tilts the sign. Try **Shift+M** to go back and **N** for an immediate cut. A paused blend waits for playback. **Backtick** leaves the shot for inspection and returns to it. **T** returns to orbit. See the [clock and seek rules](../../docs/playback.md) for precise stepping.
+
+The stage positions this model with `rig-origin` in metres. Only the example knows the counter height. Keep the rig separate from the hall pack when replacing either asset. Reopen the ordinary hall to restore the previous scene. The script refuses to overwrite an existing Blender file or GLB.
+
 ## Adapt the shot
 
 Edit a copy of [night-line.stage](night-line.stage). The file uses metres in the pack's Y-up frame. Record one `view yaw pitch zoom azimuth` in radians with a zoom factor. Set directional RGB with `key`. Each `point` lists position, RGB candela, range and emitter radius. Use `shadow` for up to seven points with paged shadows. Each reserves six faces at five 256 px pages per face. `spin` takes a node name without spaces and a signed rate in degrees per second about its local Z axis. `fx` takes the projected plate centre followed by the emitter centre. Remove the line for unrelated geometry. These options belong to the example.

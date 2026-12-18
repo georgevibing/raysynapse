@@ -1,4 +1,5 @@
 #include "clip-player.hpp"
+#include "motion-bounds.hpp"
 #include "scene-fx.hpp"
 #include <engine/render/bindings.hpp>
 #include <engine/render/renderer.hpp>
@@ -307,6 +308,30 @@ void testClipSwitchesAndScrub(const std::filesystem::path& ribbon) {
     require(player.selectClip("bend", 1.0f) && player.step(scene, 0.25) && player.setLooping(false) &&
                 player.pendingCut(),
             "Cancelling a fade with a loop change must reset history");
+
+    // Blend bend at 0.5 s into lift. The outgoing joint and morph keep advancing.
+    require(player.setPackedMotion(true) && player.selectClip(0) && player.step(scene, 0.5) &&
+                player.consumeCut(), "Fast switch setup failed");
+    const auto& tip = scene.vertices.at(player.actor()->firstVertex + 5);
+    require(player.selectClip(1, 0.25f) && player.step(scene, 0.0625), "Fast switch failed");
+    requireNearVec3(tip.position, {0.668671875f, 0.7118359375f, 0.3f}, 1e-4f, "Wrong quarter fade");
+    const auto previous = tip.position;
+    require(player.step(scene, 0.0625) && !player.pendingCut(), "Fast switch reset history");
+    const glm::vec3 halfway{0.5325f, 0.71875f, 0.3f};
+    requireNearVec3(tip.position, halfway, 1e-4f, "Wrong live midpoint at 125 ms");
+    requireNearVec3(glm::vec3(tip.color), previous, 1e-4f, "Lost previous tip during fade");
+
+    // Interrupt at the midpoint. The second fade starts from the visible blend.
+    require(player.selectClip(0, 0.25f) && player.step(scene, 0), "Reverse switch failed");
+    requireNearVec3(tip.position, halfway, 1e-4f, "Interrupted fade jumped");
+    require(player.setPlaying(false) && player.step(scene, 0.5) && player.time() == 0,
+            "Paused fade consumed playback time");
+    requireNearVec3(tip.position, halfway, 1e-4f, "Paused blend moved");
+    require(player.setPlaying(true) && player.step(scene, 0.125), "Resume interrupted fade failed");
+    requireNearVec3(tip.position, {0.45375f, 0.691875f, 0.3f}, 1e-4f, "Wrong interrupted midpoint");
+    requireNearVec3(glm::vec3(tip.color), halfway, 1e-4f, "Resume lost previous tip");
+    require(player.step(scene, 0.125) && !player.pendingCut(), "Interrupted fade reset history");
+    requireNearVec3(tip.position, {0.48f, 0.68f, 0.3f}, 1e-4f, "Failed to reach bend at 250 ms");
 }
 
 void testCutAndSeekMotionResetThroughPipeline(const std::filesystem::path& ribbon) {
@@ -595,6 +620,188 @@ void testDiskRigFile(const std::filesystem::path& rigPath) {
     }
 }
 
+void testMotionBoundsContainmentAndNoSideEffects(const std::filesystem::path& ribbon) {
+    using namespace engine::animation;
+    engine::render::Scene scene;
+    scene.nodes.push_back({"Panel"});
+    scene.materials.push_back({"Leather"});
+    scene.draws.push_back({0, 0, 0, 6, {-.31f, -.2f, 0}, {.31f, .2f, 0}});
+    for (glm::vec2 p : {glm::vec2{-.31f, -.2f}, {.31f, -.2f}, {.31f, .2f}, {-.31f, .2f}})
+        scene.vertices.push_back({{p, 0}, {0, 0, 1}, {0, 0}, {1, 0, 0, 1}, glm::vec4{1}});
+    scene.indices = {0, 1, 2, 0, 2, 3};
+    scene.updateWorld();
+    model_viewer::SceneEffects dust;
+    dust.prepare(scene, {0, 0, 0}, {0, .5f, 1});
+    const size_t dustEnd = scene.vertices.size();
+
+    auto actor = appendActor(scene, ribbon);
+    require(!actor.rig.bones.empty() && !actor.rig.morphs.empty(), "Ribbon fixture missing bones or morphs");
+    const uint32_t tip = static_cast<uint32_t>(actor.rig.bones.size() - 1u);
+    const glm::vec3 restT = actor.rig.bones[tip].rest.translation, peakDelta{2.4f, 0.6f, 0.0f};
+    actor.rig.clips = {{.name = "pulse", .duration = 1.0f, .tracks = {{
+        .channel = Channel::translation, .target = tip, .interpolation = Interpolation::linear,
+        .times = {0.0f, 0.125f, 0.25f},
+        .values = {glm::vec4(restT, 0.0f), glm::vec4(restT + peakDelta, 0.0f), glm::vec4(restT, 0.0f)},
+    }}}};
+    for (int i = 1; i < 8; ++i)
+        actor.rig.clips.push_back({.name = "idle" + std::to_string(i), .duration = 1.0f});
+    const glm::quat tipRot = glm::angleAxis(2.2f, glm::normalize(glm::vec3(1.0f, 0.0f, 0.5f)));
+    actor.rig.clips.push_back({.name = "extreme", .duration = 1.0f, .tracks = {
+        {.channel = Channel::translation, .target = tip, .interpolation = Interpolation::linear,
+         .times = {0.0f, 0.5f, 1.0f},
+         .values = {glm::vec4(restT, 0.0f), glm::vec4(restT + glm::vec3(-1.8f, -0.4f, -1.5f), 0.0f),
+                    glm::vec4(restT, 0.0f)}},
+        {.channel = Channel::weight, .target = 0u, .interpolation = Interpolation::cubic, .times = {0.0f, 1.0f},
+         .values = {glm::vec4(0.0f), glm::vec4(0.0f), glm::vec4(40.0f, 0.0f, 0.0f, 0.0f),
+                    glm::vec4(0.0f), glm::vec4(0.0f), glm::vec4(0.0f)}},
+        {.channel = Channel::rotation, .target = tip, .interpolation = Interpolation::linear,
+         .times = {0.0f, 1.0f}, .values = {{0.0f, 0.0f, 0.0f, 1.0f}, {tipRot.x, tipRot.y, tipRot.z, tipRot.w}}},
+    }});
+    scene.nodes[actor.node].local =
+        glm::rotate(glm::translate(glm::mat4(1.0f), {3.0f, -1.5f, 2.0f}), 0.6f, glm::vec3(0.0f, 1.0f, 0.0f));
+
+    ClipPlayer player;
+    player.attachActor(scene, std::move(actor), {.loop = true, .autoplay = false, .prefix = dust.range()});
+    const auto beforeVerts = scene.vertices;
+    const auto beforeIndices = scene.indices;
+    const uint64_t beforeRev = scene.deform.revision;
+    const bool wasCut = player.pendingCut();
+    const auto bounds = model_viewer::motionBounds(std::as_const(player), std::as_const(scene));
+    require(model_viewer::isFiniteVec3(bounds.minimum) && model_viewer::isFiniteVec3(bounds.maximum) &&
+                model_viewer::isFiniteVec3(bounds.center) && std::isfinite(bounds.radius) &&
+                bounds.radius >= model_viewer::kMinRadius && bounds.minimum.x <= bounds.maximum.x &&
+                bounds.minimum.y <= bounds.maximum.y && bounds.minimum.z <= bounds.maximum.z,
+            "motionBounds returned invalid bounds");
+    require(player.active() && !player.playing() && player.looping() && player.clipIndex() == 0 &&
+                player.time() == 0.0 && player.pendingCut() == wasCut && scene.deform.revision == beforeRev &&
+                scene.indices == beforeIndices &&
+                !std::memcmp(scene.vertices.data(), beforeVerts.data(),
+                             beforeVerts.size() * sizeof(engine::render::Vertex)),
+            "motionBounds had side effects on player, scene, dust or revision");
+
+    const auto& attached = *player.actor();
+    const glm::mat4& world = scene.nodes[attached.node].world;
+    auto requireContained = [&](const char* message) {
+        for (size_t i = 0; i < attached.rig.vertices.size(); ++i) {
+            const glm::vec3 p =
+                glm::vec3(world * glm::vec4(scene.vertices[attached.firstVertex + i].position, 1.0f));
+            require(model_viewer::isFiniteVec3(p) &&
+                        p.x >= bounds.minimum.x - 1e-5f && p.x <= bounds.maximum.x + 1e-5f &&
+                        p.y >= bounds.minimum.y - 1e-5f && p.y <= bounds.maximum.y + 1e-5f &&
+                        p.z >= bounds.minimum.z - 1e-5f && p.z <= bounds.maximum.z + 1e-5f,
+                    message);
+        }
+    };
+    requireContained("Rest pose escaped motionBounds");
+
+    // Pulse peak: preserve 0.1 mm / 0.5 deg peak gate and verify containment in fixed motionBounds.
+    require(player.scrubNormalized(0.125) && player.publish(scene), "Peak scrub/publish failed");
+    const glm::mat3 worldBasis(world);
+    const float cosGate = std::cos(glm::radians(0.5f));
+    glm::vec3 expLo(std::numeric_limits<float>::infinity()), expHi(-std::numeric_limits<float>::infinity());
+    for (size_t i = 0; i < attached.rig.vertices.size(); ++i) {
+        const auto& rest = attached.rig.vertices[i];
+        const auto& live = scene.vertices[attached.firstVertex + i];
+        const glm::vec3 expPos = rest.position + (rest.position.y > 0.0f ? peakDelta : glm::vec3(0.0f));
+        const glm::vec3 expNorm = glm::normalize(rest.normal);
+        expLo = glm::min(expLo, expPos);
+        expHi = glm::max(expHi, expPos);
+        requireNearVec3(live.position, expPos, 1e-4f, "Peak local position exceeded 0.1 mm gate");
+        requireNearVec3(glm::vec3(world * glm::vec4(live.position, 1.0f)),
+                        glm::vec3(world * glm::vec4(expPos, 1.0f)), 1e-4f, "Peak world position exceeded 0.1 mm gate");
+        require(std::abs(glm::length(live.normal) - 1.0f) < 1e-4f && glm::dot(live.normal, expNorm) >= cosGate &&
+                    glm::dot(glm::normalize(worldBasis * live.normal), glm::normalize(worldBasis * expNorm)) >= cosGate,
+                "Peak normal exceeded 0.5 deg gate");
+    }
+    requireNearVec3(player.actorLocalMinimum(), expLo, 1e-4f, "Peak actor local min mismatch");
+    requireNearVec3(player.actorLocalMaximum(), expHi, 1e-4f, "Peak actor local max mismatch");
+    requireContained("Pulse peak escaped motionBounds");
+
+    // Ninth clip: different extreme, cubic Hermite morph overshoot between keys, and linear tip rotation.
+    require(player.selectClip(8), "Ninth clip select failed");
+    for (const double t : {0.0, 0.2, 1.0 / 3.0, 0.5, 0.75, 0.9999}) {
+        require(player.scrubNormalized(t) && player.publish(scene), "Ninth clip scrub failed");
+        if (std::abs(t - 1.0 / 3.0) < 1e-9)
+            require(player.player().weights()[0] > 5.0f, "Expected cubic Hermite morph interior overshoot");
+        requireContained("Ninth clip pose escaped motionBounds");
+    }
+
+    // Crossfade pulse -> ninth clip and verify dust prefix stays intact.
+    require(player.selectClip(0, 0.0f) && player.scrubNormalized(0.125) && player.publish(scene) &&
+                player.setPlaying(true) && player.selectClip(8, 0.5f),
+            "Crossfade setup failed");
+    for (int s = 0; s < 10; ++s) {
+        require(player.step(scene, 0.05), "Crossfade step failed");
+        requireContained("Crossfade pose escaped motionBounds");
+    }
+    require(!std::memcmp(scene.vertices.data(), beforeVerts.data(), dustEnd * sizeof(engine::render::Vertex)),
+            "Dust vertices corrupted during motionBounds test");
+    dust.update(scene, {0, 0, 3}, {0, 0, -1}, 0.5f);
+}
+
+void testClipBoundsArithmetic() {
+    using namespace engine::animation;
+    auto check = [](const Rig& rig, const char* message) {
+        const auto bounds = clipBounds(rig);
+        Player player;
+        auto vertices = rig.vertices;
+        require(bounds && player.bind(rig) && player.play(0, false) && player.seek(1) &&
+                    player.skin(vertices),
+                "Failed to evaluate the final one-shot key");
+        const auto p = vertices.front().position;
+        require(glm::all(glm::greaterThanEqual(p, bounds->minimum)) &&
+                    glm::all(glm::lessThanEqual(p, bounds->maximum)), message);
+    };
+
+    Rig rig;
+    rig.bones.resize(1);
+    rig.bindings.resize(1);
+    rig.vertices.push_back({{1000, 0, 0}, {0, 0, 1}, {0, 0}, {1, 0, 0, 1}, glm::vec4(1)});
+    rig.influences.push_back({{0, UINT32_MAX}, {1.0f}});
+    rig.clips.push_back({.name = "end", .duration = 1.0f});
+    auto& tracks = rig.clips.front().tracks;
+    tracks.push_back({Channel::translation, 0, Interpolation::step, {0, 1}, {{0, 0, 0, 0}, {100, 0, 0, 0}}});
+    rig.bindings[0].inverseBind[0].w = 5e-6f;
+    check(rig, "Joint translation lost the inverse bind's homogeneous component");
+
+    rig.vertices[0].position.x = 1e8f;
+    rig.bindings[0].inverseBind = glm::translate(glm::mat4(1), {-1e8f, 0, 0});
+    tracks[0].values[1].x = 5;
+    check(rig, "Bounds missed cancellation in the float skin palette");
+
+    tracks.clear();
+    rig.vertices[0].position.x = 1;
+    rig.bindings[0].inverseBind = glm::mat4(1);
+    for (uint32_t i = 0; i < 96; ++i) {
+        rig.morphs.push_back({.name = "lift", .deltas = {{0, {.001f, 0, 0}}}});
+        tracks.push_back({Channel::weight, i, Interpolation::step, {0, 1}, {{0, 0, 0, 0}, {1, 0, 0, 0}}});
+    }
+    check(rig, "Sequential float morph additions escaped the clip bounds");
+
+    tracks.clear();
+    rig.morphs.clear();
+    rig.vertices[0].position = {0, 0, 1};
+    rig.bones.resize(16);
+    rig.bindings[0].bone = 15;
+    for (uint32_t i = 0; i < 16; ++i) {
+        rig.bones[i].parent = static_cast<int>(i) - 1;
+        tracks.push_back({Channel::rotation, i, Interpolation::step, {0, 1},
+                          {{0, 0, 0, 1}, {.70710677f, .70710677f, 0, 0}}});
+    }
+    check(rig, "Accumulated joint rotation rounding escaped the clip bounds");
+}
+
+void testMotionBoundsRejectsNoActor(const std::filesystem::path& ribbon) {
+    auto scene = makeStaticTriangleScene();
+    ClipPlayer inactive, detached;
+    requireThrows([&] { (void)model_viewer::motionBounds(std::as_const(inactive), std::as_const(scene)); },
+                  "Inactive ClipPlayer without actor was accepted by motionBounds");
+    detached.attachRig(scene, ribbon);
+    require(detached.detach(scene), "Detach before motionBounds rejection test failed");
+    requireThrows([&] { (void)model_viewer::motionBounds(std::as_const(detached), std::as_const(scene)); },
+                  "Detached ClipPlayer without actor was accepted by motionBounds");
+}
+
 } // namespace
 
 int main(int argc, char** argv) try {
@@ -607,6 +814,9 @@ int main(int argc, char** argv) try {
     testValidationAndErrorRecovery(argv[1]);
     testRestOnlyAndPackedLimits(argv[1]);
     testMixedRanges(argv[1]);
+    testMotionBoundsContainmentAndNoSideEffects(argv[1]);
+    testClipBoundsArithmetic();
+    testMotionBoundsRejectsNoActor(argv[1]);
     for (int i = 1; i < argc; ++i)
         testDiskRigFile(argv[i]);
     std::cout << "model-viewer-clip-tests passed\n";

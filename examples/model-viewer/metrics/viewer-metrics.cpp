@@ -112,8 +112,17 @@ std::string inspect() {
           << "," << stage.emitter.x << "," << stage.emitter.y << "," << stage.emitter.z << "]";
     }
     if (viewer->playback().active()) {
+        // Posed local box transformed to world space. Corners need not be actual vertices.
+        const auto rigBounds = viewer->playback().actorWorldBounds(viewer->metricsScene());
         s << ",\"rigVertices\":" << viewer->playback().actor()->rig.vertices.size()
           << ",\"rigTime\":" << viewer->playback().time()
+          << ",\"rigClip\":" << viewer->playback().clipIndex()
+          << ",\"rigMinimum\":" << vec3(rigBounds.minimum)
+          << ",\"rigMaximum\":" << vec3(rigBounds.maximum)
+          << ",\"modelMinimum\":" << vec3(bounds.minimum)
+          << ",\"modelMaximum\":" << vec3(bounds.maximum)
+          << ",\"shadowCenter\":" << vec3(e.center)
+          << ",\"shadowExtent\":" << e.extent
           << ",\"firstPackedDraw\":" << (e.packedMotion ? std::to_string(e.firstPackedDraw) : "null");
     }
     if (!stage.rotor.empty()) {

@@ -85,7 +85,7 @@ The [stage tutorial](../examples/night-line/README.md) runs on the stock pipelin
 | P2.1 | Clipped, mipmapped 07 plate with receiver coverage checks. | Layered normals, roughness, animated receivers and a projection oracle. |
 | P2.2 | Seeded CPU motes with a 64 KiB dynamic vertex tail. | GPU alternative, depth fades, wind, trails and density sweep. |
 | P2.3 | Focal length, sensor height, EV, [camera moves, cuts and stills](optics.md#stage-camera-takes). | Compare blur and focus moves against the [lens reference](lens-reference.md). Check shutter integration and unseen motion. |
-| P2.4 | Rigid clock hand and separate [rig playback](playback.md) on both players. | Crossfades, morph and skin reference motion, shadows and bounds. |
+| P2.4 | [Mixed stage and clip playback](playback.md), cuts, 250 ms crossfades and [clip bounds](#c18-counter-motion). | Compare blended skinned and morphed vertices, normal and velocity references, contact shadows and independent motion. |
 | P2.5 | Blender export, local pack compilation, browser GLB report and failure handling. | Full extension matrix and round trips. Unsupported formats remain listed in the [viewer](../examples/model-viewer/README.md). |
 
 ### First performance checkpoint
@@ -371,3 +371,28 @@ Reject this clamp. Over 35 captures in 405 ticks at 1672 × 941, 4× MSAA, cross
 At (231,851) on tick 383, alpha was 0.99951171875 on Windows and 1 on web. The exact opacity predicate alone explained 15,214 of 15,270 different clamp decisions across ticks 377–385. The second trial relied on motion validity for blended samples and removed both exact alpha comparisons. Neutral differences over 64 codes fell to 189 on the six-segment control and 181 on the original. At tick 382 both players recovered 28 red codes at (231,851), close to 28.22. Across the patch spatial RMS improved to 32.57 and 32.54, yet frame-difference RMS rose to 39.13 and 39.08.
 
 Reject both variants. On both players (228,851) jumped from 222 to 29 red codes at tick 380 while the reference stayed near 29. At (228,852) on tick 374, the second trial produced 29 against 199 in the reference and the original. Trace why the footprint excluded a bright contribution on that sample before changing reconstruction. Keep the two failed controls and the stock shader.
+
+## C18 counter motion
+
+18 December 2026 · P2.4 remains Experimental. The [ticket counter](../examples/night-line/README.md#flip-the-counter-sign) uses the regular viewer, a compiled actor, the hall pack, six shadowed lights and 256 motes. **M** blends clips, **N** cuts and **Shift** reverses selection. Neither the sign nor the take is in the engine. [Repeat the measurement](viewer-review.md#check-a-moving-actor).
+
+**What failed.** The old camera fit missed the fast tip and skipped the ninth clip. A constant roundoff margin failed after 96 morph adds or 16 successive half-turns. The [tests](../examples/model-viewer/clip-tests.cpp) now include these, binding cancellation, cubic overshoot, a 250 ms interrupted blend and packed previous positions. [The revised fit](phase-review.md) accumulates morph intervals in skinning order and allows for chain depth. Bounds remain loose for ill-conditioned inputs. A take could also inherit a paused rig. After the clock fix the browser displayed stale clip time on return to a paused orbit. The label now reads the submitted state.
+
+**What ran.** The 22,009-vertex, 24,908-triangle sign uses 16 draws. An independent Blender 5.1 evaluation of the hinge matched the C++ player across three clips at 60 Hz including endpoints, 543 poses in all. Worst difference below 0.000016° and 0.000001 m. This checks the pivot, leaving skin and morph normals and blended geometry open. Tested stepping, pause, blend, cut and free flight in both players. On the first clip both APIs held the scene box and shadow fit for 461 ticks with no escaped actor box. History reset at ticks 0, 122 and 192. In 56 matched pairs the worst RGB mean absolute difference was 0.0087 SDR codes. A single channel differed by 163 codes at (646,509) on tick 270. Check it against current-time coverage before attributing the difference to a backend. Contact under the feet is weak. Changing a fill to a seventh shadowed source did not establish satisfactory contact.
+
+**Cost.** The first 50,441-vertex asset missed WebGPU CPU p95 on all three runs at 4.605–4.745 ms. Reshaping the bearings and adjusting normals and bevel tessellation reduced it to 20,030 vertices with four maps but required 73 draws. CPU p95 reached 3.965 ms. Grouping by rigid parent and material kept the triangle count while reducing submissions. The unrigged dust control reached GPU p95 of 3.270 / 4.129 ms and CPU p95 of 0.415 / 0.630 ms on Windows / Chromium. The actor is still expensive. These exploratory batches ran separately.
+
+**Matched timing.** RTX 4090, D3D12 and hardware Chromium WebGPU, 1672 × 941, 4× MSAA. Three alternating default and Studio trials per player with 60 warmup and 360 measured ticks per trial. Each API started with an untimed check of pixels, camera, clock and activation through both paths. Worst p95 / p99 across trials, in ms. The default control has the same actor with Studio off. This harness waits for completion and excludes presentation.
+
+| Player | Look | GPU | CPU submission | Wall | Max payload in bytes |
+|---|---|---|---|---|---|
+| Windows | Default | 6.641 / 6.838 | 1.823 / 1.987 | 8.403 / 8.601 | 407756800 |
+| Windows | Studio | 7.037 / 7.240 | 1.772 / 2.044 | 8.823 / 9.326 | 407756800 |
+| Chromium | Default | 8.126 / 8.520 | 3.705 / 4.000 | 21.390 / 21.925 | 363374700 |
+| Chromium | Studio | 8.389 / 8.847 | 3.795 / **8.595 fail** | 22.360 / 24.350 | 363374700 |
+
+**Keep the miss.** The first grouped build reached WebGPU Studio CPU p95 / p99 of 3.400 / 3.795 ms. After the paused label correction the same render binaries missed the 8 ms CPU p99 limit in the last Chromium trial. Ticks 251, 266, 277 and 292 took 10.34, 8.59, 9.08 and 13.63 ms on CPU while GPU totals stayed between 7.14 and 7.93 ms. No warmed wall sample exceeded 33 ms. The browser UI is absent from the test harness. The cause needs a trace of CPU scheduling, vertex transfer and queue submission. Three fresh WebGPU Studio replays reached 3.445–3.650 ms CPU p99. The same four ticks took 2.045–3.050 ms. This rules out a deterministic spike on those poses alone. It leaves the original failure open.
+
+**Visual hold.** Independent review found improved bearing seats and lettering through the turn. At (555,590) the stationary collar jumped 195 codes from tick 120 to 121. Check it alongside (928,454) on tick 40. Compare coverage with a current-time reference, then inspect temporal history. The [qualification checks](qualification.md) still require independent unseen motion, a second application exercising these controls and a same-revision retest. No phase promotion.
+
+Source base `428989f` plus this change. Measurement source manifest `77ec7296d54c4ce431b384e1df866fa15171ea61196d5434842b3be37befee37`, rig SHA-256 `4944bd8dd192766004acbe009bddc2aeefcad9fafad7f9d053133ecf6e5e13c5`, pack `985a05579f25cb1edf78786ea326991f849b5146e7320a6846f79f2be826d742`. Local records under `out/phase12/metrics/` use `c18-baseline`, `c18-live`, `c18-revised`, `c18-joined`, `c18-hud`, `c18-replay`, `c18-final` and `c18-edge`.

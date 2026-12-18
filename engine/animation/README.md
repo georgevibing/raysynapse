@@ -15,6 +15,14 @@ ctest --test-dir out/pose -R "engine-(animation|rig)" --output-on-failure
 
 The [ribbon](ribbon.mjs) is a double-sided green strip at Z = 0.30. Look down −Z. At time zero it spans X = ±0.27 and Y = ±0.65. At one second the top edge has moved 0.84 to the right and a morph has raised it 0.12. The middle and bottom rows stay still. It returns to rest at two seconds. CMake also generates this fixture for tests and the independent sample. Depend on `engine-animation-pack` and read its `PACK_PATH` property for the generated path. Keep fixtures and build tools out of release content.
 
+## Frame a moving actor
+
+Include [motion-bounds.hpp](motion-bounds.hpp) and call `auto box = engine::animation::clipBounds(actor.rig);` once after loading. Check the optional before using its actor-local `minimum` and `maximum`. Transform the eight corners into the host frame and union with the scene for a stable camera or shadow fit. Use the player's live bounds after skinning for a tighter current-pose test.
+
+This calculation includes rest, every clip, crossfades, signed morph deltas and cubic tangents. It visits active vertex influences and then the hierarchy. It allocates a pair of three-component double vectors per vertex when morphs are present. It never advances a player. Invalid rigs or unrepresentable ranges return an empty optional.
+
+Rotating joints allow all directions. The fit can be loose for articulated chains or ill-conditioned bind matrices. Check extreme scales and cancellations against the live pose. Host edits, layers, IK and procedural changes outside clip playback need separate bounds.
+
 ## Use it in another application
 
 ```cmake

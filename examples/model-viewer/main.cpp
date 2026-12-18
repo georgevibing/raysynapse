@@ -537,6 +537,7 @@ void printUsage() {
         "  T               Play staged camera / return to orbit. J/L step, K replay\n"
         "  P               Pause or resume the stage or rig\n"
         "  N / Shift+N     Next or previous clip\n"
+        "  M / Shift+M     Crossfade to next or previous clip (250 ms)\n"
         "  J / L           Pause and step back or forward by 10% of the clip\n"
         "  K               Rewind the clip\n"
         "  R               Reset camera and light\n"
@@ -597,6 +598,8 @@ class NativeWindow {
     void run(model_viewer::Viewer& targetViewer, StudioControlState initialStudio = {}) {
         viewer = &targetViewer;
         studioState = initialStudio;
+        stagePaused = viewer->presentation().enabled && viewer->playback().clipCount() &&
+                      !viewer->playback().playing();
         updateTitle();
         ShowWindow(handle, SW_SHOW);
         UpdateWindow(handle);
@@ -722,9 +725,14 @@ class NativeWindow {
         }
         const auto& clips = viewer->playback();
         if (clips.clipCount()) {
-            status += std::format(L"  |  Clip {}/{} {}  P pause/play, N next, Shift+N previous, J/L step, K rewind",
-                                  clips.clipIndex() + 1, clips.clipCount(), clips.playing() ? L"playing" : L"paused");
-        } else if (viewer->take().active()) {
+            status += std::format(L"  |  Clip {}/{}", clips.clipIndex() + 1, clips.clipCount());
+            if (clips.clipCount() > 1) status += L"  N cut, M blend, Shift previous";
+            if (!viewer->take().active()) {
+                status += clips.playing() ? L"  P pause" : L"  P play";
+                status += L", J/L step, K rewind";
+            }
+        }
+        if (viewer->take().active()) {
             if (viewer->camera.isFlying())
                 status += L"  |  Take held";
             else if (viewer->take().playing())
@@ -734,7 +742,7 @@ class NativeWindow {
                                       std::floor(viewer->take().frame()));
         } else if (viewer->presentation().enabled) {
             if (!viewer->presentation().shots.empty()) status += L"  |  T camera take";
-            status += stagePaused ? L"  |  P resume stage" : L"  |  P pause stage";
+            if (!clips.clipCount()) status += stagePaused ? L"  |  P resume stage" : L"  |  P pause stage";
         }
         if (studioState.studio) {
             status += std::format(L"  |  Studio {} {:.1f}mm {:+.1f}EV{}",
@@ -878,10 +886,16 @@ class NativeWindow {
             return;
         }
         if (viewer->playback().clipCount() &&
-            (key == 'P' || key == 'N' || key == 'J' || key == 'L' || key == 'K')) {
-            if ((!repeated || key == 'J' || key == 'L') &&
-                viewer->clipKey(static_cast<int>(key), (GetKeyState(VK_SHIFT) & 0x8000) != 0))
+            (key == 'P' || key == 'N' || key == 'M' || key == 'J' || key == 'L' || key == 'K')) {
+            const bool blockedModifier =
+                (key == 'N' || key == 'M') &&
+                ((GetKeyState(VK_CONTROL) & 0x8000) != 0 || (GetKeyState(VK_MENU) & 0x8000) != 0 ||
+                 (GetKeyState(VK_LWIN) & 0x8000) != 0 || (GetKeyState(VK_RWIN) & 0x8000) != 0);
+            if (!blockedModifier && (!repeated || key == 'J' || key == 'L') &&
+                viewer->clipKey(static_cast<int>(key), (GetKeyState(VK_SHIFT) & 0x8000) != 0)) {
+                if (viewer->presentation().enabled && (key == 'J' || key == 'L')) stagePaused = true;
                 updateTitle();
+            }
             return;
         }
         if (key == 'R') {

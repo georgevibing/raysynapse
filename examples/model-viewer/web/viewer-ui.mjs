@@ -385,7 +385,10 @@ function syncSceneUI() {
     const detail = [];
     if (scene.take) detail.push('T orbit', 'P pause/play', 'J/L step', 'K replay');
     if (!scene.take && scene.rig && state.module._rs_clip_count()) {
-      detail.push('P pause/play', 'N next', 'Shift+N previous', 'J/L step', 'K rewind');
+      detail.push('P pause/play', 'J/L step', 'K rewind');
+    }
+    if (scene.rig && state.module._rs_clip_count() > 1) {
+      detail.push('N cut', 'M blend (250 ms)', 'Shift for previous');
     }
     if (scene.stats) {
       if (Number.isFinite(scene.stats.vertices)) {
@@ -629,6 +632,12 @@ function stepFrame(now) {
   }
 
   const drew = drawNow();
+  // Returning from a camera take resamples the clip inside the draw. Read the
+  // paused orbit time after that submission, not from the last take frame.
+  if (drew && state.scene.refreshClipTime) {
+    state.scene.refreshClipTime = false;
+    syncSceneUI();
+  }
   const settling = drew && !state.fatal && taaSettler.consumeFrame(state.studio.enabled);
   if (drew && (keepRunning || settling) && !state.fatal) {
     lastFrameTime = keepRunning ? now : 0;
@@ -760,6 +769,7 @@ function handleResetView() {
   if (state.scene.take) {
     state.module._rs_take_key('T'.charCodeAt(0));
     state.scene.take = false;
+    state.scene.refreshClipTime = state.scene.rig && state.scene.paused;
     syncSceneUI();
   }
   syncCameraUI();
@@ -1252,12 +1262,15 @@ function wireKeyboardControls() {
       return;
     }
 
-    if (state.scene.rig && !state.scene.take && !(state.scene.stagePose && e.code === 'KeyP') &&
-        ['KeyP', 'KeyN', 'KeyJ', 'KeyL', 'KeyK'].includes(e.code) &&
+    const clipSwitch = e.code === 'KeyN' || e.code === 'KeyM';
+    const clipTransport = !state.scene.take &&
+      ((!state.scene.stagePose && e.code === 'KeyP') || ['KeyJ', 'KeyL', 'KeyK'].includes(e.code));
+    if (state.scene.rig && (clipSwitch || clipTransport) &&
         !isTextOrSelectTarget(e.target)) {
       e.preventDefault();
       if (e.repeat && e.code !== 'KeyJ' && e.code !== 'KeyL') return;
       if (state.module._rs_clip_key(e.code.charCodeAt(3), e.shiftKey ? 1 : 0)) {
+        if (state.scene.stagePose && (e.code === 'KeyJ' || e.code === 'KeyL')) state.scene.paused = true;
         syncSceneUI();
         announce(`${el.sceneTitle.textContent} · ${el.sceneMeta.textContent}`);
         requestDraw();
@@ -1272,6 +1285,7 @@ function wireKeyboardControls() {
         if (e.code === 'KeyT') {
           clearTransientInput();
           state.scene.take = !state.scene.take;
+          state.scene.refreshClipTime = !state.scene.take && state.scene.rig && state.scene.paused;
         }
         lastFrameTime = 0;
         syncSceneUI();

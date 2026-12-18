@@ -15,6 +15,10 @@ export const variants = {
 };
 export const sha = data => createHash('sha256').update(data).digest('hex');
 const close = (x, y) => Number.isFinite(x) && Math.abs(x - y) < 0.00004;
+const isVec3 = v => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
+const rigContainmentKeys = [
+  'rigClip', 'rigMinimum', 'rigMaximum', 'modelMinimum', 'modelMaximum', 'shadowCenter', 'shadowExtent',
+];
 
 export function parseStage(text) {
   const spec = { lights: 0, speed: null, key: [1, 1, 1] };
@@ -154,6 +158,24 @@ export function checkFrame(row, request, look, samples, timing, stage = null) {
       assert([Math.cos(angle), Math.sin(angle), 0].every((v,i) =>
         Math.abs(v - view.rotorX?.[i]) < 0.00004 + Math.abs(angle) * 2e-7), 'Animated transform off schedule');
     }
+  }
+  // Validate per-frame rig containment metadata when present (P2.4).
+  // Legacy saved rig reports without these fields remain readable, and legitimate
+  // out-of-bounds controls are allowed at capture time (audited by rig-bounds.mjs).
+  if ('rigVertices' in view)
+    assert(Number.isSafeInteger(view.rigVertices) && view.rigVertices > 0, 'Invalid rigVertices');
+  if ('rigTime' in view)
+    assert(Number.isFinite(view.rigTime) && view.rigTime >= 0, 'Invalid rigTime');
+  if (rigContainmentKeys.some(k => k in view)) {
+    for (const k of rigContainmentKeys)
+      assert(k in view, 'Incomplete rig containment metadata: missing ' + k);
+    assert(Number.isInteger(view.rigClip) && view.rigClip >= -1, 'Invalid rigClip');
+    assert(isVec3(view.rigMinimum) && isVec3(view.rigMaximum), 'Invalid rig bounds');
+    assert(view.rigMinimum.every((v, i) => v <= view.rigMaximum[i]), 'Inverted rig bounds');
+    assert(isVec3(view.modelMinimum) && isVec3(view.modelMaximum), 'Invalid model bounds');
+    assert(view.modelMinimum.every((v, i) => v <= view.modelMaximum[i]), 'Inverted model bounds');
+    assert(isVec3(view.shadowCenter), 'Invalid shadowCenter');
+    assert(Number.isFinite(view.shadowExtent) && view.shadowExtent > 0, 'Invalid shadowExtent');
   }
   assert(Number.isFinite(row.cpuMs) && row.cpuMs >= 0 && row.wallMs >= row.cpuMs && Number.isFinite(row.wallMs));
   if (timing) {

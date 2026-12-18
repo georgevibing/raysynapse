@@ -1,6 +1,6 @@
 #pragma once
 
-#include "clip-player.hpp"
+#include "motion-bounds.hpp"
 #include "optics.hpp"
 #include "quality-plan.hpp"
 #include "stage.hpp"
@@ -216,6 +216,7 @@ class Viewer {
         if (!count) return false;
         switch (key) {
         case 'P': return clips.togglePlaying();
+        case 'M': return count > 1 && clips.selectClip((clips.clipIndex() + (reverse ? count - 1 : 1)) % count, .25f);
         case 'N': return clips.selectClip((clips.clipIndex() + (reverse ? count - 1 : 1)) % count);
         case 'K': return clips.seek(0.0);
         case 'J':
@@ -296,6 +297,7 @@ class Viewer {
                 failedViewport.reset();
                 clips = std::move(nextClips);
                 previousTime = webTime = 0.0f;
+                previousTake = false;
                 stage = std::move(nextStage);
                 sceneEffects = std::move(nextEffects);
                 scene = std::move(nextScene);
@@ -540,32 +542,6 @@ class Viewer {
     }
 
     // Estimate a fixed orbit and shadow volume without following the moving subject every frame.
-    // Bound the load-time work for large rigs and libraries of many clips.
-    static ModelBounds motionBounds(ClipPlayer& player, engine::render::Scene& target) {
-        auto result = player.restBounds();
-        if (!player.clipCount()) return result;
-        const auto vertexCount = std::max<size_t>(1, target.vertices.size());
-        const int samples = std::clamp(static_cast<int>(500000 / vertexCount), 1, 8);
-        for (int i = 0; i < std::min(player.clipCount(), samples); ++i) {
-            if (!player.selectClip(i))
-                throw std::invalid_argument("Invalid animation clip");
-            for (const double t : {0.0, 0.25, 0.5, 0.75, 0.999999}) {
-                if (!player.scrubNormalized(t) || !player.publish(target))
-                    throw std::invalid_argument("Failed to sample clip bounds");
-                auto pose = player.actorWorldBounds(target);
-                result.minimum = glm::min(result.minimum, pose.minimum);
-                result.maximum = glm::max(result.maximum, pose.maximum);
-            }
-        }
-        if (!player.selectClip(0) || !player.publish(target))
-            throw std::invalid_argument("Failed to restore first frame");
-        result.center = 0.5f * (result.minimum + result.maximum);
-        result.radius = std::max(kMinRadius, glm::length(result.maximum - result.center));
-        if (!isFiniteVec3(result.center) || !std::isfinite(result.radius))
-            throw std::invalid_argument("Invalid motion bounds");
-        return result;
-    }
-
     struct StatsPolicy : engine::render::ScenePolicy {
         unsigned temporalSample = 0;
         bool historyReset = true;
@@ -602,9 +578,15 @@ class Viewer {
             if (!clips.setPackedMotion(studioEnabled))
                 temporal = false;
             const double dt = std::max(0.0, double(timeSeconds) - previousTime);
-            const bool rewind = stage.enabled && clips.playing() && timeSeconds < previousTime;
-            if (!(rewind ? clips.seek(timeSeconds) : clips.advance(dt)))
+            // The take owns its clock even when orbit playback was paused. A rewind
+            // or clock change resamples the selected clip and cancels any live fade.
+            const bool takeActive = shotPlayer.active();
+            const bool resample = clips.clipCount() && stage.enabled &&
+                                  (takeActive != previousTake ||
+                                   ((takeActive || clips.playing()) && timeSeconds < previousTime));
+            if (!(resample ? clips.seek(timeSeconds) : clips.advance(dt, takeActive)))
                 throw std::runtime_error("Invalid animation interval");
+            previousTake = takeActive;
             previousTime = timeSeconds;
         }
         const auto lightSetup = computeLightSetup(bounds, lightAzimuthRad);
@@ -725,6 +707,7 @@ class Viewer {
     SceneEffects sceneEffects;
     ClipPlayer clips;
     float previousTime = 0;
+    bool previousTake = false;
     float webTime = 0;
     TemporalCutDetector historyTracker;
     uint64_t frameCounter = 0;

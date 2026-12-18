@@ -21,6 +21,20 @@ node "$tool/convert.mjs" "$run/take"
 node examples/model-viewer/review.mjs "$run/take/web-viewer.review.json" --compact
 ```
 
+### Check a moving actor
+
+Build the [counter sign](../examples/night-line/README.md#flip-the-counter-sign) and use the same measurement players. In PowerShell keep the output folders fresh.
+
+```powershell
+$counter = @("--pack", "out/night-line/night-line.pack", "--stage", "examples/night-line/counter.stage", "--rig", "out/counter/counter.rig", "--route", "take")
+node "$tool/runner.mjs" @players @counter --mode capture --frames 461 --capture-at 0,36,38,40,121,122,191,192,270,460 --variants viewer --out "$run/flip"
+node "$tool/rig-bounds.mjs" "$run/flip/native-viewer-capture/frames.json"
+node "$tool/rig-bounds.mjs" "$run/flip/web-viewer-capture/frames.json"
+node "$tool/runner.mjs" @players @counter --mode timing --variants default,viewer --out "$run/flip-time"
+```
+
+The [checker](../examples/model-viewer/metrics/rig-bounds.mjs) tests every row, including ticks without pictures. A negative overflow is space inside the scene bounds. It reports the first excessive excursion or change to the model box or shadow fit. Exit 1 means a failed control and 2 means invalid input. Rebuild and capture again if the rig fields are missing. Check contact and moving shadow quality separately. The camera take plays the first clip. Use the actual viewer for interactive clip changes.
+
 For a timed camera take, add `--route take` to both runner commands. The ordinary 60 warmup and 360 measured ticks include both cuts. Use `--route take --mode capture --frames 601 --variants viewer --capture-at 0,96,193,194,195,385,386,387,600` for selected stills. The driver advances both players at 60 Hz. Tick 194 is authored frame 97. It independently checks the shader inputs, submitted eye and direction, stage time and cut resets without forcing manual cuts. A take cannot use `--poses`. The two independent preflight pairs still use orbit views to change the light or clock separately from the camera.
 
 Choose a fresh output directory for each run. **default** disables history and finishing. **studio** enables temporal sampling alone as a control. **viewer** matches the ordinary Studio toggle. **cinema** is an additional warm grade test, separate from a qualified preset. Run `--mode capture --frames 120 --route light` in a fresh directory for a moving key. Avoid timing during captures or builds. Keep both failed and passing controls. The hardware driver checks for an RTX 4090, required counters, active lighting and time, and expected frame dimensions. A numerical pass leaves the [rest of qualification](qualification.md) open.
