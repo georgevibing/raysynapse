@@ -2,6 +2,21 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Equivalent preset switches and texture checks
+
+**18 December 2026. P1.3, P1.4 and P2.5 remain Experimental.** The source web viewer used to discard history on every preset choice. The [C++ planner](../examples/model-viewer/quality-plan.hpp) keeps it when the stage, render size, sample count and shadow size stay the same. In the browser, update the label alone in that case. Redrawing a paused take would advance its samples. An actual output change still draws and resets. This is a player change. Existing renderer binaries and defaults are unchanged.
+
+**Reproduction.** [Switch quality in the counter take](viewer-review.md#switch-quality-in-motion) on an RTX 4090, Chromium WebGPU, Studio, 1672 × 941, 4× MSAA, 2048 shadow. Use the same counter pack, rig and WebAssembly player for both runs. At frame 35, compare holding High with selecting Cinematic after 16 samples. Resume with P and switch after eight 60 Hz callbacks. Compare again at callbacks 1, 5 and 9 after the first switch. UI hidden, count pixels with a difference greater than two in any 8-bit RGB channel.
+
+| Source web controls | Paused | Moving 1 | Moving 5 | Moving 9 |
+|---|---|---|---|---|
+| Before, `d96aadd` | 121,524 | 227,038 | 145,955 | 142,810 |
+| Preserve equivalent output | 0 | 0 | 0 | 0 |
+
+All six fixed screenshots including the two pre-switch controls matched byte for byte with uninterrupted playback after the fix. A settled paused switch scheduled zero new viewer frames instead of 16. The UI showed the selected preset. The driver advances callbacks and waits for screenshots, so it cannot establish interactive frame rates. This check is specific to the browser. The existing native selection path already uses the planner. Next force a recoverable resize failure during a moving take and check that motion continues at the last good size. Keep the stationary flash and reprojection issues separate.
+
+**Import check.** The metadata inspector previously accepted an active texture referring to sampler 99 when only one sampler existed. The [live packer](../examples/model-viewer/web/pack-glb.mjs) refused the same file. Share its accepted [sampler fields](https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/schema/sampler.schema.json) with [preflight](import-report.md#check-several-exports). Run `node --test examples/model-viewer/import-report.test.mjs examples/model-viewer/pack-glb.test.mjs examples/model-viewer/batch-report.test.mjs`. All 48 tests passed. Eight invalid bindings are rejected, unused textures remain harmless and valid non-default samplers still warn. The viewer continues to approximate custom filters.
+
 ## Relay and held poses
 
 **18 December 2026. P2.4, P2.5 and P1.3 remain Experimental.** [Run Relay](../examples/relay/README.md) with its own Win32 and browser hosts. It exercises two Blender instruments, a lamp driven by authored contact sockets, 180 ms blends, seek, replacement, free flight and two raster quality settings. [Source viewer](#live-asset-replacement) evidence covers different content. Neither player changes existing game defaults.

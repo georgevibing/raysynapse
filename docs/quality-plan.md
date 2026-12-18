@@ -10,7 +10,7 @@ Build the [viewer](../examples/model-viewer/README.md) from source. Start with t
 | 4 | Cinematic | `cinematic` | 2048 | 2048 | 4× photometric MSAA if available |
 | 5 | Reference | Unavailable | — | — | Reports the limitation and keeps the selected preset |
 
-For a still, run `out/viewer/player/model-viewer.exe --quality cinematic --capture out/cinematic.png`. Repeat with `high` and another filename. **Y** toggles the [Studio finish and temporal sampling](optics.md) independently. [Night Line](../examples/night-line/README.md) requires four photometric samples in every preset. Its High and Cinematic images are equivalent. Use keys 1 and 3 there to compare resolution and shadow budgets. Reference requires offline scene-linear integration and a convergence check. The command line rejects it.
+For a still, run `out/viewer/player/model-viewer.exe --quality cinematic --capture out/cinematic.png`. Repeat with `high` and another filename. **Y** toggles the [Studio finish and temporal sampling](optics.md) independently. [Night Line](../examples/night-line/README.md) requires four photometric samples in every preset. Its High and Cinematic images are equivalent. In the source viewer, switching between them updates the label and preserves a settled frame and the ongoing take. [Check both in motion](viewer-review.md#switch-quality-in-motion). Use keys 1 and 3 there to compare resolution and shadow budgets. Reference requires offline scene-linear integration and a convergence check. The command line rejects it.
 
 ## What happens on a limited device
 

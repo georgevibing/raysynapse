@@ -21,6 +21,16 @@ node "$tool/convert.mjs" "$run/take"
 node examples/model-viewer/review.mjs "$run/take/web-viewer.review.json" --compact
 ```
 
+### Switch quality in motion
+
+Build the [counter](../examples/night-line/README.md#flip-the-counter-sign) web player with the hall, counter stage and sign rig. Use the Chromium setup above on RTX 4090 and a new output directory.
+
+```powershell
+node examples/model-viewer/review/quality-switch.mjs out/counter/web out/review-switch
+```
+
+The [driver](../examples/model-viewer/review/quality-switch.mjs) opens the paused take at frame 35. It compares holding High with switching between High and Cinematic at the same camera times. Expect six matching images in each set and no new draw after a settled switch. Check the first differing pair under `high/` and `switch/` on failure. The check controls the source player's frame callback and requires an unminified build. Use the timing driver for performance.
+
 ### Check a live replacement
 
 Build the [counter](../examples/night-line/README.md#flip-the-counter-sign) and [curled ticket](../examples/night-line/README.md#bend-the-ticket). Start with a web player copy containing the hall, counter stage and counter rig. Use the same Playwright setup as above and a fresh output directory.

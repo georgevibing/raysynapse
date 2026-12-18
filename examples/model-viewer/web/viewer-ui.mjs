@@ -25,6 +25,7 @@ import {
 } from './camera.mjs';
 import {
   readQualityPlan,
+  sameQualityOutput,
   selectQuality,
   formatQualitySummary,
   getQualityPresetInfo,
@@ -711,6 +712,7 @@ function setQuality(index) {
   if (presetInfo.index === state.qualityIndex) return;
 
   if (!state.module) return;
+  const previous = state.activePlan;
   const { ok, plan } = selectQuality(state.module, presetInfo.index);
   state.activePlan = plan;
   state.qualityIndex = plan.requested;
@@ -722,7 +724,9 @@ function setQuality(index) {
   } else {
     announce(formatQualitySummary(plan));
   }
-  requestDraw({ resetHistory: true });
+  // An equivalent preset needs only the new label. Leave a paused frame
+  // untouched and let an active take keep its existing animation callback.
+  if (!ok || !sameQualityOutput(previous, plan)) requestDraw({ resetHistory: true });
 }
 
 function handleToggleLight() {

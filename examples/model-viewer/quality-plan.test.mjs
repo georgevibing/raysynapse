@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  formatQualitySummary, getQualityPresetInfo, readQualityPlan, selectQuality,
+  formatQualitySummary, getQualityPresetInfo, readQualityPlan, sameQualityOutput, selectQuality,
 } from './web/quality.mjs';
 
 function fixture() {
@@ -46,4 +46,19 @@ test('Display restored selection after a failed allocation and reject invalid te
   assert.deepEqual(selectQuality(mod, 2), { ok: false, plan: readQualityPlan(mod) });
   values[1] = 4;
   assert.throws(() => readQualityPlan(mod), /Invalid/);
+});
+
+test('Keep frame history for equivalent stage presets and device fallbacks only', () => {
+  const { mod, values } = fixture();
+  values.splice(0, 9, 2, 2, 0, 1672, 941, 2048, 4, 1, 1);
+  const high = readQualityPlan(mod);
+  const cinema = { ...high, requested: 3, effective: 3 };
+  assert(sameQualityOutput(high, cinema));
+  assert(sameQualityOutput(cinema, high));
+  assert(sameQualityOutput(high, { ...high, requested: 3, reasonText: 'Device limit' }));
+  assert(!sameQualityOutput(null, high));
+  for (const change of [
+    { effective: null }, { stage: false }, { sceneSamples: 1 }, { shadowResolution: 1024 },
+    { extent: { width: 1440, height: 941 } }, { extent: { width: 1672, height: 810 } },
+  ]) assert(!sameQualityOutput(high, { ...cinema, ...change }));
 });

@@ -116,6 +116,7 @@ To export a `.glb` that loads cleanly in the RaySynapse browser viewer:
 | Active camera | Approximated | Viewer supplies framing | Export geometry alone or set up a stage take |
 | Different UV sets or transforms across Base Color / Normal / Metallic-Roughness | Rejected | Import blocked | Bake all material maps onto one UV set with matching transforms |
 | `occlusionTexture` on different UV set or missing UV | Approximated | Optional AO skipped or UVs defaulted | Bake AO onto the primary UV set (or ORM red channel) |
+| Invalid sampler on an active texture | Rejected | `texture.invalid_sampler` | Check the sampler index, record, wrap and filter values. Omit the sampler for defaults. |
 | Non-default sampler wrap/filter (`CLAMP_TO_EDGE`, `NEAREST`) | Approximated | Rendered with `REPEAT` + trilinear mipmaps | Add UV padding or keep UVs in `[0, 1]` |
 | Animations, skins (`JOINTS_0`/`WEIGHTS_0`), morph targets / shape keys | Approximated | Imports rest/bind pose (base mesh) | Apply Armature/Shape Keys (**Convert → Mesh**) for a posed static view |
 | `EXT_mesh_gpu_instancing` | Approximated (rejected if required) | Instances ignored | Run **Ctrl+A → Make Instances Real** before export |

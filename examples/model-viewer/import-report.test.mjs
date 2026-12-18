@@ -975,6 +975,61 @@ describe('import-report: parity with the real packer', () => {
       assert.equal((await packGlb(file)).report.status, 'compatible_with_warnings');
     });
   });
+
+  test('rejects active textures with invalid sampler index, record, or wrap/filter while preserving unused and valid non-default samplers', async () => {
+    const pngUri = 'data:image/png;base64,' + Buffer.from(makePng(1, 1, new Uint8Array([255, 255, 255, 255]))).toString('base64');
+    const makeTexGlb = (samplers, textures, matTex = 0) =>
+      makeSimpleTriangleGlb({
+        ...(samplers !== undefined ? { samplers } : {}),
+        images: [{ uri: pngUri }],
+        textures,
+        materials: [matTex === null ? {} : { pbrMetallicRoughness: { baseColorTexture: { index: matTex } } }],
+      });
+
+    const invalidCases = [
+      makeTexGlb([{}], [{ source: 0, sampler: 99 }]),
+      makeTexGlb(undefined, [{ source: 0, sampler: 0 }]),
+      makeTexGlb([null], [{ source: 0, sampler: 0 }]),
+      makeTexGlb([[]], [{ source: 0, sampler: 0 }]),
+      makeTexGlb([{ wrapS: 12345 }], [{ source: 0, sampler: 0 }]),
+      makeTexGlb([{ wrapT: 0 }], [{ source: 0, sampler: 0 }]),
+      makeTexGlb([{ magFilter: 9987 }], [{ source: 0, sampler: 0 }]),
+      makeTexGlb([{ minFilter: 12345 }], [{ source: 0, sampler: 0 }]),
+    ];
+    for (const glb of invalidCases) {
+      const rep = inspectGlb(glb);
+      assert.equal(rep.ok, false);
+      assert.equal(rep.status, 'rejected');
+      assert(rep.features.rejected.some((i) => i.code === 'texture.invalid_sampler'));
+      assert(!rep.features.approximated.some((i) => i.code === 'texture.sampler_mode'));
+      assert(rep.fixes.some((f) => f.id === 'fix-texture-sampler' && f.severity === 'rejected'));
+      await assert.rejects(packGlb(glb), (err) =>
+        err.report?.ok === false &&
+        err.report.features.rejected.length === 1 &&
+        err.report.features.rejected[0].code === 'texture.invalid_sampler' &&
+        err.report.fixes.some((f) => f.id === 'fix-texture-sampler'),
+      );
+    }
+
+    // Unused textures with invalid samplers stay compatible
+    const unusedBad = makeTexGlb(
+      [null, { wrapS: 12345 }],
+      [{ source: 0, sampler: 99 }, { source: 0, sampler: 0 }, { source: 0, sampler: 1 }],
+      null,
+    );
+    assert.equal(inspectGlb(unusedBad).status, 'compatible');
+    assert.equal((await packGlb(unusedBad)).report.status, 'compatible');
+
+    // Valid non-default sampler still warns as approximated
+    const nonDefault = makeTexGlb([{ wrapS: 33071, magFilter: 9728 }], [{ source: 0, sampler: 0 }]);
+    const nonDefaultRep = inspectGlb(nonDefault);
+    assert.equal(nonDefaultRep.status, 'compatible_with_warnings');
+    assert(nonDefaultRep.features.approximated.some((i) => i.code === 'texture.sampler_mode'));
+    assert(nonDefaultRep.fixes.some((f) => f.id === 'adjust-sampler-uvs'));
+    await withMockBrowserImageEnv(async () => {
+      assert.equal((await packGlb(nonDefault)).report.status, 'compatible_with_warnings');
+    });
+  });
 });
 
 const makeCameraGlb = (cameras, camNodes = [{ name: 'Cam', camera: 0 }]) =>

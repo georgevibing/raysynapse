@@ -51,6 +51,35 @@ const MODE_TRIANGLE_FAN = 6;
 const FILTER_LINEAR = 9729;
 const FILTER_LINEAR_MIPMAP_LINEAR = 9987;
 const WRAP_REPEAT = 10497;
+const VALID_MAG_FILTERS = new Set([9728, 9729]);
+const VALID_MIN_FILTERS = new Set([9728, 9729, 9984, 9985, 9986, 9987]);
+const VALID_WRAPS = new Set([33071, 33648, 10497]);
+
+// Keep the metadata-only batch check and live packing in agreement. Only
+// inspect samplers reached by a texture. Never stringify arbitrary input.
+const SAMPLER_FIELDS = [
+  ['magFilter', VALID_MAG_FILTERS, FILTER_LINEAR],
+  ['minFilter', VALID_MIN_FILTERS, FILTER_LINEAR_MIPMAP_LINEAR],
+  ['wrapS', VALID_WRAPS, WRAP_REPEAT],
+  ['wrapT', VALID_WRAPS, WRAP_REPEAT],
+];
+
+export function checkTextureSampler(samplers, index) {
+  if (index === undefined) return { approximated: false };
+  if (!Array.isArray(samplers) || !isNonNegInt(index) || index >= samplers.length) {
+    return { error: 'invalid sampler index' + (isNonNegInt(index) ? ' ' + index : '') };
+  }
+  const record = samplers[index];
+  if (!isPlainObject(record)) return { error: `invalid sampler record ${index}` };
+  let approximated = false;
+  for (const [field, allowed, supported] of SAMPLER_FIELDS) {
+    const value = record[field];
+    if (value === undefined) continue;
+    if (!allowed.has(value)) return { error: `invalid sampler ${field} at samplers[${index}]` };
+    if (value !== supported) approximated = true;
+  }
+  return { approximated };
+}
 
 const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
 
@@ -172,6 +201,13 @@ const FIX_CATALOG = Object.freeze({
     title: 'Keep UVs inside [0, 1] when relying on clamped samplers',
     action:
       'Non-default sampler wrap/filter modes are approximated with REPEAT + trilinear mipmap filtering. Add UV padding or keep UVs within [0, 1] to avoid edge bleed.',
+  }),
+  'fix-texture-sampler': Object.freeze({
+    severity: 'rejected',
+    category: 'texture',
+    title: 'Fix invalid texture sampler definitions',
+    action:
+      'Check the sampler index. Use 33071, 33648 or 10497 for wrap, 9728 or 9729 for magnification and 9728, 9729 or 9984-9987 for minification. For default sampling, omit the sampler index and re-export the GLB.',
   }),
   'convert-to-triangles': Object.freeze({
     severity: 'approximated',
@@ -712,6 +748,16 @@ function classifyPackError(errorMessage, builder, errorCode = null) {
       title: 'Texture dimension or memory budget exceeded',
       detail: msg,
       fixId: 'resize-textures',
+    });
+    return;
+  }
+  if (/: invalid sampler (?:index|record|magFilter|minFilter|wrapS|wrapT)\b/i.test(msg)) {
+    rejectOnce({
+      code: 'texture.invalid_sampler',
+      category: 'texture',
+      title: 'Invalid texture sampler',
+      detail: msg,
+      fixId: 'fix-texture-sampler',
     });
     return;
   }
@@ -1742,25 +1788,19 @@ function analyzeGltfJson(json, binChunk, builder, fileInfo, packStats) {
         }
       }
     }
-    if (isNonNegInt(tex.sampler) && tex.sampler < rawSamplers.length) {
-      const s = rawSamplers[tex.sampler];
-      if (
-        isPlainObject(s) &&
-        ((s.wrapS !== undefined && s.wrapS !== WRAP_REPEAT) ||
-          (s.wrapT !== undefined && s.wrapT !== WRAP_REPEAT) ||
-          (s.magFilter !== undefined && s.magFilter !== FILTER_LINEAR) ||
-          (s.minFilter !== undefined && s.minFilter !== FILTER_LINEAR_MIPMAP_LINEAR))
-      ) {
-        builder.addItem('approximated', {
-          code: 'texture.sampler_mode',
-          category: 'texture',
-          title: 'Non-default sampler wrap/filter modes',
-          detail:
-            'Custom sampler wrap/filter settings are approximated with REPEAT and trilinear mipmap filtering in SCENE001.',
-          example: `sampler[${tex.sampler}]`,
-          fixId: 'adjust-sampler-uvs',
-        });
-      }
+    const check = checkTextureSampler(rawSamplers, tex.sampler);
+    if (check.error) {
+      classifyPackError(`Texture ${i}: ${check.error}`, builder);
+    } else if (check.approximated) {
+      builder.addItem('approximated', {
+        code: 'texture.sampler_mode',
+        category: 'texture',
+        title: 'Non-default sampler wrap/filter modes',
+        detail:
+          'Custom sampler wrap/filter settings are approximated with REPEAT and trilinear mipmap filtering in SCENE001.',
+        example: `sampler[${tex.sampler}]`,
+        fixId: 'adjust-sampler-uvs',
+      });
     }
   }
 

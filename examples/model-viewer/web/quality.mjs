@@ -27,6 +27,15 @@ export function readQualityPlan(mod) {
   };
 }
 
+// Match the actual pipeline settings in QualitySession::apply. The requested
+// label can change even when a stage or a device cap keeps every draw identical.
+export function sameQualityOutput(before, after) {
+  return Boolean(before && after && before.effective !== null && after.effective !== null &&
+    before.stage === after.stage && before.sceneSamples === after.sceneSamples &&
+    before.shadowResolution === after.shadowResolution &&
+    before.extent.width === after.extent.width && before.extent.height === after.extent.height);
+}
+
 export function selectQuality(mod, index) {
   const info = getQualityPresetInfo(index);
   if (!info || info.offlineOnly) return { ok: false, plan: readQualityPlan(mod) };

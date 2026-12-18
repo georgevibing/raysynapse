@@ -4,6 +4,7 @@
 
 import {
   buildImportReportFromError,
+  checkTextureSampler,
   createCameraError,
   formatCameraOmittedMessage,
   formatImportReportText,
@@ -62,13 +63,6 @@ const SUPPORTED_EXTENSIONS = new Set(extensionNames);
 const MODE_TRIANGLES = 4;
 const MODE_TRIANGLE_STRIP = 5;
 const MODE_TRIANGLE_FAN = 6;
-
-const FILTER_LINEAR = 9729;
-const FILTER_LINEAR_MIPMAP_LINEAR = 9987;
-const WRAP_REPEAT = 10497;
-const VALID_MAG_FILTERS = new Set([9728, 9729]);
-const VALID_MIN_FILTERS = new Set([9728, 9729, 9984, 9985, 9986, 9987]);
-const VALID_WRAPS = new Set([33071, 33648, 10497]);
 
 const IS_LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
 const textEncoder = new TextEncoder();
@@ -1246,40 +1240,10 @@ function parseTextureBinding(json, slot, label, warn) {
     throw new Error(`${label}: texture ${slot.index} has no valid image source`);
   }
 
-  if (tex.sampler !== undefined) {
-    if (
-      !Array.isArray(json.samplers) ||
-      !isNonNegInt(tex.sampler) ||
-      tex.sampler >= json.samplers.length
-    ) {
-      throw new Error(`${label}: invalid sampler index ${tex.sampler}`);
-    }
-    const sampler = json.samplers[tex.sampler];
-    if (!isPlainObject(sampler)) {
-      throw new Error(`${label}: invalid sampler record ${tex.sampler}`);
-    }
-    if (sampler.magFilter !== undefined && !VALID_MAG_FILTERS.has(sampler.magFilter)) {
-      throw new Error(`${label}: invalid sampler magFilter ${sampler.magFilter}`);
-    }
-    if (sampler.minFilter !== undefined && !VALID_MIN_FILTERS.has(sampler.minFilter)) {
-      throw new Error(`${label}: invalid sampler minFilter ${sampler.minFilter}`);
-    }
-    if (sampler.wrapS !== undefined && !VALID_WRAPS.has(sampler.wrapS)) {
-      throw new Error(`${label}: invalid sampler wrapS ${sampler.wrapS}`);
-    }
-    if (sampler.wrapT !== undefined && !VALID_WRAPS.has(sampler.wrapT)) {
-      throw new Error(`${label}: invalid sampler wrapT ${sampler.wrapT}`);
-    }
-    if (
-      (sampler.wrapS !== undefined && sampler.wrapS !== WRAP_REPEAT) ||
-      (sampler.wrapT !== undefined && sampler.wrapT !== WRAP_REPEAT) ||
-      (sampler.magFilter !== undefined && sampler.magFilter !== FILTER_LINEAR) ||
-      (sampler.minFilter !== undefined && sampler.minFilter !== FILTER_LINEAR_MIPMAP_LINEAR)
-    ) {
-      warn(
-        'Non-default sampler wrap/filter modes are approximated with repeat + trilinear filtering in SCENE001',
-      );
-    }
+  const check = checkTextureSampler(json.samplers, tex.sampler);
+  if (check.error) throw new Error(`${label}: ${check.error}`);
+  if (check.approximated) {
+    warn('Non-default sampler wrap/filter modes are approximated with repeat + trilinear filtering in SCENE001');
   }
 
   let texCoord = slot.texCoord ?? 0;
