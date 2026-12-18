@@ -19,6 +19,43 @@ using std::pow;
 #include "shaders/display.slang"
 } // namespace finishMath
 
+// CPU mirror of parallelView, parallelAxis, spotFalloff and the fog blend in
+// shaders/forward.slang. Change both together.
+namespace forwardMath {
+glm::vec3 unit(glm::vec3 v) {
+    return v / std::sqrt(std::max(glm::dot(v, v), 1e-14f));
+}
+glm::vec3 row(const glm::mat4& m, int r) {
+    return {m[0][r], m[1][r], m[2][r]};
+}
+bool parallelView(const glm::mat4& m) {
+    return row(m, 3) == glm::vec3(0);
+}
+glm::vec3 parallelRow(glm::vec3 r) {
+    return unit(r / std::max({std::abs(r.x), std::abs(r.y), std::abs(r.z), 1e-30f}));
+}
+glm::vec3 parallelAxis(const glm::mat4& m, glm::vec3 toEye) {
+    auto axis = glm::cross(parallelRow(row(m, 0)), parallelRow(row(m, 1)));
+    if (!(glm::dot(axis, axis) > 1e-12f))
+        return unit(toEye);
+    axis = unit(axis);
+    return glm::dot(axis, toEye) < 0 ? -axis : axis;
+}
+glm::vec3 view(const glm::mat4& m, glm::vec3 eye, glm::vec3 position) {
+    const auto toEye = eye - position;
+    return parallelView(m) ? parallelAxis(m, toEye) : unit(toEye);
+}
+float spot(const engine::gpu::Uniforms& u, glm::vec3 toLight) {
+    const float c = glm::dot(-toLight, glm::vec3(u.reserved[0]));
+    const float t = std::clamp((c - u.reserved[1].y) * u.reserved[1].z, 0.f, 1.f);
+    return t * t * (3 - 2 * t);
+}
+glm::vec3 fog(const engine::gpu::Uniforms& u, glm::vec3 light, float path) {
+    const glm::vec3 haze(u.reserved[2]); // HLSL lerp(a, b, t) is a + t * (b - a).
+    return haze + std::exp(-u.reserved[2].w * path) * (light - haze);
+}
+} // namespace forwardMath
+
 void require(bool ok, const char* message) {
     if (!ok)
         throw std::runtime_error(message);
@@ -177,6 +214,123 @@ void transport() {
     scene.deform.firstDraw = 1;
     scene.vertices.resize(5);
     rejects([&] { upload.changed(); });
+}
+
+// Recorded actor ranges become bounded queued copies; anything unprovable uploads the tail.
+void skinRanges() {
+    using namespace engine;
+    using Vertex = render::Vertex;
+    render::Scene scene;
+    scene.vertices.resize(40);
+    scene.draws.resize(3);
+    using History = render::Scene::Deformation;
+    constexpr auto HISTORY = static_cast<std::uint32_t>(History::HISTORY);
+    // Base fields (16 bytes) plus at most 136 bytes of history on every scene.
+    static_assert(sizeof(History::Change) == 8 && sizeof(History) <= 16 + 136, "Compact range history");
+    scene.deform = {1, 4, 0}; // Aggregate initialization keeps the empty history.
+    require(!scene.deform.record(4, 1) && scene.deform.recorded == 0 &&
+                scene.deform.history == History{}.history,
+            "Record nothing before a publication");
+    gpu::detail::SkinUpload upload(scene), lag(scene);
+    const auto publish = [&](std::uint32_t first, std::uint32_t count) {
+        ++scene.deform.revision;
+        return scene.deform.record(first, count);
+    };
+    const auto at = [&](const gpu::detail::SkinUpload::Ranges& r, size_t i, size_t first, size_t count) {
+        return i < r.size() && r.items[i].offset == first * sizeof(Vertex) &&
+               r.items[i].bytes.size() == count * sizeof(Vertex) &&
+               r.items[i].bytes.data() == reinterpret_cast<const std::byte*>(scene.vertices.data() + first);
+    };
+    const auto whole = [&](const gpu::detail::SkinUpload::Ranges& r) {
+        return r.size() == 1 && at(r, 0, 4, 36) && r.bytes == 36 * sizeof(Vertex);
+    };
+    require(upload.ranges().empty(), "No copies before a publication");
+
+    require(publish(4, 4) && publish(14, 3), "Publish two actors");
+    auto r = upload.ranges();
+    require(r.size() == 2 && at(r, 0, 4, 4) && at(r, 1, 14, 3) && r.bytes == 7 * sizeof(Vertex) &&
+                upload.changed().size() == 36 * sizeof(Vertex) && upload.offset() == 4 * sizeof(Vertex),
+            "Separate actor copies preserve the whole-tail view");
+    upload.committed();
+    require(upload.ranges().empty(), "Committed ranges are not copied again");
+
+    require(publish(8, 2) && publish(4, 4), "Publish adjacent actors in reverse order");
+    r = upload.ranges();
+    require(r.size() == 1 && at(r, 0, 4, 6), "Adjacent ranges join");
+    r = lag.ranges();
+    require(r.size() == 2 && at(r, 0, 4, 6) && at(r, 1, 14, 3), "A lagging device unions its own history");
+    upload.committed();
+
+    require(publish(4, 1) && scene.deform.record(10, 1), "Record twice under one revision");
+    require(scene.deform.recorded == scene.deform.revision &&
+                scene.deform.history[History::index(scene.deform.revision)] == History::Change{4, 7},
+            "One revision keeps a conservative hull");
+    r = upload.ranges();
+    require(r.size() == 1 && at(r, 0, 4, 7), "A hull is one copy");
+    // A failed submission skips committed(); the retry still contains the earlier range.
+    require(publish(20, 1), "Publish after a failed submission");
+    r = upload.ranges();
+    require(r.size() == 2 && at(r, 0, 4, 7) && at(r, 1, 20, 1), "Retry keeps uncommitted ranges");
+    upload.committed();
+
+    // Malformed records poison their revision in either order, so nothing narrower is copied.
+    require(publish(4, 1) && !scene.deform.record(3, 1) && !scene.deform.record(4, 0) &&
+                !scene.deform.record(UINT32_MAX, 2),
+            "Reject empty, foreign and overflowing ranges");
+    require(scene.deform.history[History::index(scene.deform.revision)] == History::POISONED &&
+                whole(upload.ranges()),
+            "Valid then invalid records upload the tail");
+    upload.committed();
+    ++scene.deform.revision;
+    require(!scene.deform.record(3, 1) && !scene.deform.record(4, 1) && whole(upload.ranges()),
+            "Invalid then valid records upload the tail");
+    upload.committed();
+    require(publish(6, 1) && (r = upload.ranges()).size() == 1 && at(r, 0, 6, 1),
+            "The next revision after a poisoned one is incremental");
+    upload.committed();
+
+    ++scene.deform.revision; // Legacy producer.
+    require(whole(upload.ranges()) && whole(lag.ranges()), "Unrecorded revisions upload the tail");
+    upload.committed();
+    require(publish(39, 5) && whole(upload.ranges()), "Ranges beyond the vertices upload the tail");
+    upload.committed();
+
+    for (std::uint32_t v : {4u, 7u, 10u, 13u, 16u, 19u, 22u, 25u, 28u, 30u})
+        require(publish(v, 1), "Publish fragmented vertices");
+    r = upload.ranges();
+    require(r.size() == gpu::detail::SkinUpload::MAX_RANGES && at(r, 0, 4, 4) && at(r, 1, 10, 1) &&
+                at(r, 7, 28, 3) && r.bytes == 13 * sizeof(Vertex),
+            "Fragmented ranges merge across the smallest gaps");
+    upload.committed();
+    require(publish(4, 30) && whole(upload.ranges()), "Nearly whole updates use one copy");
+    upload.committed();
+
+    for (std::uint32_t i = 0; i < HISTORY + 1; ++i)
+        require(publish(5, 1), "Publish beyond the history");
+    require(whole(upload.ranges()), "Overwritten history uploads the tail");
+    upload.committed();
+    for (std::uint32_t i = 0; i < HISTORY; ++i)
+        require(publish(5, 1), "Publish a full history");
+    r = upload.ranges();
+    require(r.size() == 1 && at(r, 0, 5, 1), "A full history stays incremental");
+    upload.committed();
+    --scene.deform.revision;
+    require(whole(upload.ranges()), "A revision moving backwards uploads the tail");
+    ++scene.deform.revision;
+    require(upload.ranges().empty(), "Restored revision is resident");
+    // Rolling back and recording again clears every older entry.
+    scene.deform.revision -= 2;
+    require(scene.deform.record(5, 1) && whole(lag.ranges()) &&
+                scene.deform.history[History::index(scene.deform.revision - 1)] == History::Change{},
+            "A rollback forgets stale ranges");
+    ++scene.deform.revision;
+    require(whole(upload.ranges()), "An unrecorded revision after a rollback uploads the tail");
+    upload.committed();
+
+    scene.vertices.emplace_back();
+    rejects([&] { (void)upload.ranges(); });
+    scene.vertices.pop_back();
+    require(upload.ranges().empty(), "Topology guard has no side effects");
 }
 
 void opaqueRuns() {
@@ -499,15 +653,176 @@ void bloomKernel() {
         }
     }
 }
+
+// Forward spot cone, homogeneous fog and the parallel view vector.
+void forwardLighting() {
+    using namespace engine;
+    namespace fm = forwardMath;
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    render::FramePacket<> frame;
+    frame.view.screen = {64, 32, 1.f / 64, 1.f / 32};
+    frame.opaque = {0};
+    frame.instances.resize(1);
+    const auto pack = [&](const gpu::Lighting& l) { return gpu::makeUniforms(frame, l, 64, 32, 1); };
+    const auto plain = pack({});
+    for (const auto& slot : plain.reserved)
+        require(slot == glm::vec4(0), "Default lighting leaves every reserved slot zero");
+
+    // Spot packing. A nearly unit axis is accepted and normalized.
+    const float inner = std::cos(glm::radians(18.f)), outer = std::cos(glm::radians(26.f));
+    const gpu::Lighting torch{.pointPosition = {0, 2, 0},
+                              .pointIntensity = {40, 36, 30},
+                              .spotDirection = {0, -1.0004f, 0},
+                              .spotInnerCos = inner,
+                              .spotOuterCos = outer};
+    const auto cone = pack(torch);
+    require(cone.reserved[0] == glm::vec4(glm::normalize(torch.spotDirection), 1) &&
+                std::abs(glm::length(glm::vec3(cone.reserved[0])) - 1) < 1e-6f &&
+                cone.reserved[1] == glm::vec4(inner, outer, 1 / (inner - outer), 0) &&
+                cone.reserved[2] == glm::vec4(0) && !(torch == gpu::Lighting{}),
+            "Spot packing");
+    (void)gpu::lightView(torch, {}); // Shared validation accepts it. Pipeline::draw still refuses it.
+
+    // Spot falloff against the cone angle on a floor two units below the source.
+    const glm::vec3 source = torch.pointPosition;
+    const auto weight = [&](float degrees) {
+        const glm::vec3 receiver{2 * std::tan(glm::radians(degrees)), 0, 0};
+        return fm::spot(cone, fm::unit(source - receiver));
+    };
+    for (float degrees : {0.f, 10.f, 17.5f})
+        require(weight(degrees) == 1, "Full intensity inside the inner cone");
+    for (float degrees : {26.5f, 45.f, 80.f})
+        require(weight(degrees) == 0, "No light outside the outer cone");
+    float last = 1;
+    for (float degrees = 0; degrees <= 35; degrees += .25f) {
+        const float w = weight(degrees);
+        require(w >= 0 && w <= 1 && w <= last, "Cone falloff is bounded and monotonic");
+        last = w;
+    }
+    const float middle = .5f * (inner + outer);
+    const glm::vec3 toMiddle{-std::sqrt(1 - middle * middle), middle, 0}; // Cosine to -Y is middle.
+    require(std::abs(fm::spot(cone, toMiddle) - .5f) < 1e-3f, "Half weight halfway between the cosines");
+    require(fm::spot(cone, {0, -1, 0}) == 0, "No light behind the source");
+    auto wide = torch;
+    wide.spotInnerCos = .999f;
+    wide.spotOuterCos = -.999f;
+    require(pack(wide).reserved[0].w == 1, "A cone wider than a hemisphere is valid");
+
+    // Fog packing and Beer-Lambert blending.
+    const gpu::Lighting misty{.fogColor = {.3f, .35f, .4f}, .fogDensity = .08f};
+    const auto fogged = pack(misty);
+    require(fogged.reserved[2] == glm::vec4(.3f, .35f, .4f, .08f) && fogged.reserved[0] == glm::vec4(0) &&
+                fogged.reserved[1] == glm::vec4(0),
+            "Fog packing");
+    require(pack({.fogColor = {1, 1, 1}}).reserved[2] == glm::vec4(0), "Zero density disables fog");
+    const glm::vec3 surface{2, .5f, .1f}, haze{.3f, .35f, .4f};
+    require(glm::length(fm::fog(fogged, surface, 0) - surface) < 1e-6f, "No fog at the eye");
+    require(glm::length(fm::fog(fogged, surface, 1000) - haze) < 1e-6f,
+            "Distant surfaces reach the fog colour");
+    require(glm::length(fm::fog(fogged, surface, std::log(2.f) / .08f) - .5f * (surface + haze)) < 1e-5f,
+            "Half transmittance at ln 2 over density");
+    for (float a : {.5f, 3.f, 12.25f})
+        for (float b : {.25f, 7.f}) {
+            const auto twice = fm::fog(fogged, fm::fog(fogged, surface, a), b);
+            require(glm::length(twice - fm::fog(fogged, surface, a + b)) < 1e-5f,
+                    "Consecutive fog segments compose like one homogeneous segment");
+        }
+
+    // Invalid input is refused by both entry points.
+    const auto refuse = [&](const gpu::Lighting& bad) {
+        rejects([&] { (void)pack(bad); });
+        rejects([&] { (void)gpu::lightView(bad, {}); });
+    };
+    const auto spotWith = [&](auto edit) {
+        auto bad = torch;
+        edit(bad);
+        refuse(bad);
+    };
+    spotWith([&](gpu::Lighting& l) { l.spotOuterCos = inner; });
+    spotWith([&](gpu::Lighting& l) { l.spotOuterCos = inner + .01f; });
+    spotWith([](gpu::Lighting& l) { l.spotInnerCos = 1.0001f; });
+    spotWith([](gpu::Lighting& l) { l.spotOuterCos = -1.0001f; });
+    spotWith([&](gpu::Lighting& l) { l.spotInnerCos = nan; });
+    spotWith([&](gpu::Lighting& l) { l.spotOuterCos = inf; });
+    spotWith([](gpu::Lighting& l) { l.spotDirection = {0, 0, 0}; });
+    spotWith([](gpu::Lighting& l) { l.spotDirection = {0, -2, 0}; });
+    spotWith([&](gpu::Lighting& l) {
+        l.spotDirection = {nan, -1, 0};
+        l.spotOuterCos = -1;
+    });
+    spotWith([](gpu::Lighting& l) {
+        l.spotInnerCos = std::numeric_limits<float>::denorm_min();
+        l.spotOuterCos = 0;
+    });
+    // A disabled cone still needs cosines in [-1, 1].
+    for (float bad : {-1.0001f, -2.f, -inf, nan})
+        refuse({.spotInnerCos = bad});
+    refuse({.spotInnerCos = 1.5f});
+    require(pack({.spotInnerCos = -1, .spotOuterCos = -1}).reserved[0] == glm::vec4(0),
+            "Both cosines at -1 are a valid disabled cone");
+    for (float density : {-.01f, nan, inf})
+        refuse({.fogColor = {1, 1, 1}, .fogDensity = density});
+    for (glm::vec3 colour : {glm::vec3(-.1f, 0, 0), glm::vec3(inf, 0, 0), glm::vec3(0, nan, 0)})
+        refuse({.fogColor = colour, .fogDensity = .1f});
+    require(pack({.spotDirection = {0, -2, 0}}).reserved[0] == glm::vec4(0),
+            "An inactive cone keeps a stored direction without validation of its length");
+
+    // Parallel view in the forward Device. Perspective keeps the exact per-pixel eye vector.
+    const glm::vec3 eye{1.5f, 4, -2};
+    const glm::vec3 forward = glm::normalize(glm::vec3(.3f, -.8f, .52f));
+    const render::Perspective lens{eye, forward, .9f, 1.6f, .1f, 80.f, glm::normalize(glm::vec3(.2f, 1, 0))};
+    const auto right = glm::normalize(glm::cross(forward, lens.up));
+    const auto vertical = glm::cross(right, forward);
+    const auto at = [&](float depth, float x, float y) {
+        return eye + forward * depth + right * x + vertical * y;
+    };
+    const auto perspective = lens.projection() * lens.view();
+    const auto lateral = at(9, 2.5f, -1);
+    require(!fm::parallelView(perspective) && fm::view(perspective, eye, lateral) == fm::unit(eye - lateral),
+            "Perspective lighting is unchanged");
+    require(glm::dot(fm::unit(eye - lateral), -forward) < .97f, "Eye vectors fan out away from the axis");
+
+    std::vector<glm::mat4> parallels;
+    for (float height : {12.f, 1e-19f, 1e30f}) {
+        auto ortho = lens;
+        ortho.orthoHeight = height;
+        require(ortho.valid(), "Valid parallel lens");
+        parallels.push_back(ortho.projection() * ortho.view());
+        auto shifted = ortho.projection();
+        shifted[3][0] += .37f;
+        shifted[3][1] -= .21f;
+        parallels.push_back(shifted * ortho.view());
+    }
+    for (const auto& matrix : parallels) {
+        require(fm::parallelView(matrix), "Detect a constant clip W with and without a lens shift");
+        const auto axis = fm::view(matrix, eye, at(.1f, 0, 0));
+        require(glm::length(axis + forward) < 1e-5f, "Parallel view vector points back along forward");
+        for (const auto& p : {at(.1f, 0, 0), at(9, 2.5f, -1), at(80, -7, 5)}) {
+            const auto toEye = eye - p;
+            const float path = glm::dot(fm::view(matrix, eye, p), toEye);
+            require(fm::view(matrix, eye, p) == axis &&
+                        std::abs(path - glm::dot(p - eye, forward)) <= 2e-5f * glm::length(toEye) + 1e-6f,
+                    "One view vector for every pixel and fog path measured from the eye plane");
+        }
+    }
+    glm::mat4 degenerate(1);
+    degenerate[0][1] = 1;
+    degenerate[1][1] = 0;
+    require(fm::parallelView(degenerate) && fm::view(degenerate, eye, lateral) == fm::unit(eye - lateral),
+            "A singular parallel matrix falls back to the eye vector");
+}
 } // namespace
 
 int main() try {
     bindings();
     bends();
     transport();
+    skinRanges();
     opaqueRuns();
     options();
     submission();
+    forwardLighting();
     finish();
     displayCurves();
     bloomKernel();

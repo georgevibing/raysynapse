@@ -17,10 +17,27 @@ struct DrawStyle {
     // Restrict only the direct ShadowView queues. A clipped background can
     // receive projected shadows while remaining a caster in local pages and rays.
     bool castsShadowMap = true;
+    // Effective blend. Starts as Material::blend. Setting it routes an opaque
+    // material through the transparent queue. A derived packet's classify
+    // receives the original material plus this style, so it must read
+    // style.blend, not Material::blend. Clear castsShadow as well when fading a caster.
+    bool blend = false;
+    // Multiplies the material alpha cutoff for this instance only, written to
+    // Instance::surface.w. Scale it by the same factor as base.a so a faded
+    // cutout keeps its authored mask. [0, 1]. The material is never changed.
+    float cutoffScale = 1;
 };
 
 // Derive from this policy to override only what the host needs. These calls
 // are resolved at compile time. The default renders the scene as authored.
+// A policy may also define
+//   std::uint64_t history(const Scene&, unsigned id) const;
+// Each renderer remembers the last value per draw. A changed value restarts
+// that draw's motion history (Instance::previous = world) for one frame,
+// leaving other draws untouched. Return 0 for no event and a value never
+// reused for a new one, also across policy sources sharing a renderer.
+// Policies without it skip the per-draw comparison. Every renderer still
+// stores 8 bytes per draw for these values.
 struct ScenePolicy {
     void begin(const FrameView&, const Frustum&) const {}
     const glm::mat4& world(const Scene& scene, unsigned id) const {
@@ -31,16 +48,7 @@ struct ScenePolicy {
 
 namespace detail {
 inline void validate(const ViewInput& input) {
-    const auto& c = input.camera;
-    const auto finite = [](glm::vec3 v) {
-        return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
-    };
-    const auto side = glm::cross(c.forward, c.up);
-    if (!input.width || !input.height || !input.period || !std::isfinite(input.time) || !finite(c.eye) ||
-        !finite(c.forward) || !finite(c.up) || !finite(side) || !(glm::dot(side, side) > 0) ||
-        std::abs(glm::dot(c.forward, c.forward) - 1.f) > .001f ||
-        !(c.fovY > 0 && c.fovY < std::numbers::pi_v<float> && c.aspect > 0 && std::isfinite(c.aspect) &&
-          c.nearClip > 0 && c.farClip > c.nearClip && std::isfinite(c.farClip)))
+    if (!input.width || !input.height || !input.period || !std::isfinite(input.time) || !input.camera.valid())
         throw std::invalid_argument("Invalid render view");
 }
 
@@ -49,14 +57,21 @@ inline void advance(FrameView& out, const ViewInput& in, const ViewInput& last, 
     const auto& c = in.camera;
     const auto& prev = last.camera;
     const bool progressive = in.sampling == Sampling::progressive;
-    const bool reset = fresh || in.cut || last.width != in.width || last.height != in.height ||
-                       last.sampling != in.sampling || last.jitter != in.jitter || last.period != in.period ||
-                       prev.up != c.up || prev.aspect != c.aspect || prev.nearClip != c.nearClip ||
-                       prev.farClip != c.farClip || glm::length(c.eye - prev.eye) > cuts.translation ||
-                       glm::dot(prev.forward, c.forward) < cuts.directionCosine ||
-                       std::abs(prev.fovY - c.fovY) > cuts.verticalFov ||
-                       (progressive && (out.eyeTime != glm::vec4(c.eye, in.time) ||
-                                        prev.forward != c.forward || prev.fovY != c.fovY));
+    // A parallel lens ignores fovY. Its zoom tolerance is a fraction of the
+    // previous height, compared only when both frames are parallel.
+    const bool parallel = c.orthographic();
+    const bool lensCut =
+        prev.orthographic() != parallel ||
+        (parallel ? !(std::abs(prev.orthoHeight - c.orthoHeight) <= cuts.verticalFov * prev.orthoHeight)
+                  : std::abs(prev.fovY - c.fovY) > cuts.verticalFov);
+    const bool lensMoved = parallel ? prev.orthoHeight != c.orthoHeight : prev.fovY != c.fovY;
+    const bool reset =
+        fresh || in.cut || last.width != in.width || last.height != in.height ||
+        last.sampling != in.sampling || last.jitter != in.jitter || last.period != in.period ||
+        prev.up != c.up || prev.aspect != c.aspect || prev.nearClip != c.nearClip ||
+        prev.farClip != c.farClip || glm::length(c.eye - prev.eye) > cuts.translation ||
+        glm::dot(prev.forward, c.forward) < cuts.directionCosine || lensCut ||
+        (progressive && (out.eyeTime != glm::vec4(c.eye, in.time) || prev.forward != c.forward || lensMoved));
     out.sampling = in.sampling;
     out.reset = reset;
     if (reset)
@@ -67,10 +82,17 @@ inline void advance(FrameView& out, const ViewInput& in, const ViewInput& last, 
     auto proj = c.projection();
     if (progressive || (in.sampling == Sampling::temporal && in.jitter)) {
         const auto offset = haltonJitter(progressive ? out.sample : (out.sample - 1) % in.period + 1);
-        proj[2][0] += 2 * offset.x / w;
-        proj[2][1] += 2 * offset.y / h;
+        if (parallel) {
+            // Translation shifts every depth equally, matching the perspective image shift.
+            proj[3][0] -= 2 * offset.x / w;
+            proj[3][1] -= 2 * offset.y / h;
+        } else {
+            proj[2][0] += 2 * offset.x / w;
+            proj[2][1] += 2 * offset.y / h;
+        }
     }
-    const auto jitter = glm::vec2(-.5f * proj[2][0], .5f * proj[2][1]);
+    const auto jitter = parallel ? glm::vec2(.5f * proj[3][0], -.5f * proj[3][1])
+                                 : glm::vec2(-.5f * proj[2][0], .5f * proj[2][1]);
     out.jitter = glm::vec4(jitter, reset ? glm::vec2(0) : jitter - glm::vec2(out.jitter));
     out.previousVP = out.viewProjection;
     out.viewProjection = proj * c.view();
@@ -91,6 +113,7 @@ class Renderer {
     const Scene& scene;
     std::vector<float> depths;
     std::vector<bool> visible;
+    std::vector<std::uint64_t> stamps; // Last policy history value per draw.
     Packet packet{};
     ViewInput previous{};
     CutPolicy cuts;
@@ -103,7 +126,8 @@ class Renderer {
 
   public:
     explicit Renderer(const Scene& source, size_t extraInstances = 0, CutPolicy policy = {})
-        : scene(source), depths(source.draws.size()), visible(source.nodes.size()), cuts(policy) {
+        : scene(source), depths(source.draws.size()), visible(source.nodes.size()),
+          stamps(source.draws.size()), cuts(policy) {
         const auto count = scene.draws.size();
         if (count > UINT32_MAX || extraInstances > UINT32_MAX - count)
             throw std::invalid_argument("Too many render instances");
@@ -159,7 +183,19 @@ class Renderer {
             const auto& m = scene.materials[d.material];
             const auto& world = policy.world(scene, id);
             auto& inst = packet.instances[id];
-            inst.previous = packet.view.reset ? world : inst.world;
+            bool restart = packet.view.reset;
+            if constexpr (requires {
+                              { policy.history(scene, id) } -> std::convertible_to<std::uint64_t>;
+                          }) {
+                // Compare with this renderer's last value, so a view that
+                // skipped frames still restarts a respawned draw once.
+                const std::uint64_t stamp = policy.history(scene, id);
+                if (stamp != stamps[id]) {
+                    restart = true;
+                    stamps[id] = stamp;
+                }
+            }
+            inst.previous = restart ? world : inst.world;
             // Static draws keep their normal matrix. The first frame, a cut or
             // any bit change (including a signed zero) rebuilds the transform.
             if (packet.view.reset || std::memcmp(&inst.world, &world, sizeof(world)) != 0) {
@@ -170,10 +206,12 @@ class Renderer {
             style.detail.z = std::max(0.f, m.coat);
             style.castsShadow = !m.blend;
             style.detail.w = m.unlit ? 1.f : 0.f;
+            style.blend = m.blend;
             policy.configure(id, m, style);
             inst.base = style.base;
             inst.emissive = glm::vec4(style.emissive, m.reflection);
             inst.surface = m.surfaceFactors();
+            inst.surface.w *= style.cutoffScale;
             inst.detail = style.detail;
             // Keep instance history and ray-visible data current even offscreen.
             const bool enabled = visible[d.node] && style.visible;
@@ -181,7 +219,7 @@ class Renderer {
                 packet.classify(id, enabled, m, style);
             if (!enabled)
                 continue;
-            const auto mode = m.blend                              ? DrawMode::transparent
+            const auto mode = style.blend                          ? DrawMode::transparent
                               : packet.gpuDriven && style.indirect ? DrawMode::indirect
                                                                    : DrawMode::opaque;
             queue.submit(id, d, world, mode, style.castsShadow && style.castsShadowMap, style.padding);

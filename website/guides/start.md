@@ -14,6 +14,10 @@ Build [Relay](../../examples/relay/README.md) for a small application that owns 
 
 Try the [Night Line tutorial](../../examples/night-line/README.md) to build a Blender scene, play a ten-second camera take with **T** and compare Studio with the standard viewer. Try [blending actions on the ticket counter](../../examples/night-line/README.md#flip-the-counter-sign) with **M**. Requires a source build.
 
+## Play Night Shift
+
+[Night Shift](../../docs/night-shift.md) is a small game in the Night Line station. Take the brass key and unlock the route lever. Use **W A S D** to move, **E** to interact, **F** for the flashlight and **backtick** to fly freely. It builds from source on `main` only. Run `./dev list` (`dev.cmd list` on Windows) to see the tasks, then follow [from clone to fire and game](../../docs/build.md#from-clone-to-fire-and-game).
+
 ## Open a model
 
 1. Open the [model viewer](https://georgevibing.github.io/raysynapse/viewer/) in desktop Chromium with WebGPU enabled. You should see a rangefinder camera.

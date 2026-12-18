@@ -13,6 +13,8 @@ Link `engine::device` for [Direct3D 12](d3d12/README.md) on Windows or [WebGPU](
 
 Both use the same [scene and camera](../render/README.md). Load a [compiled asset](../assets/README.md) or supply your own validated scene. [Materials](../materials/README.md) and [skeletal animation](../animation/README.md) are optional libraries.
 
+For a game, add [fog and a flashlight](../../docs/forward.md) to the forward pass, draw into [render targets with a HUD and vsync control](../../docs/display.md), skin [on the device](../../docs/skinning.md) and read [CPU frame statistics](../../docs/frame-stats.md) from [FrameStats](frame-stats.hpp). Use [FramePacer and scaledTarget](pacing.hpp) to cap frame rate and choose an internal resolution independently of the HUD. FrameStats counts only the direct forward path and never touches the GPU. [Night Shift](../../examples/game/README.md) uses the forward Device.
+
 ## Build the studio
 
 From the directory containing `engine`, use a Visual Studio developer shell with a recent Windows SDK, CMake 3.28 or newer, Ninja, Node 24 and `slangc` on PATH. The [studio build](../sample/CMakeLists.txt) generates two coloured cards and a skinned ribbon with built-in Node modules. The first build can fetch GLM and the optional editor's JSON dependency.

@@ -11,6 +11,9 @@ CONFIG ?= core
 
 generator := $(if $(GENERATOR),-G "$(GENERATOR)")
 release := $(generator) -DCMAKE_BUILD_TYPE=Release
+# Absolute forward-slash path to the station pack, resolved by Node so native
+# Windows make, MSYS make and Linux make agree. Expanded only by game recipes.
+station_pack = $(shell node -p "require('node:path').resolve(process.argv[1]).split(require('node:path').sep).join('/')" "$(BUILD)/night-line/night-line.pack")
 
 help: ## List commands and common options
 	@node -e "require('node:fs').readFileSync(process.argv[1],'utf8').split(/\r?\n/).map((l) => l.match(/^([\w-]+):.*?## (.+)/)).filter(Boolean).forEach((m) => console.log('  make ' + m[1].padEnd(16) + m[2]))" "$(firstword $(MAKEFILE_LIST))"
@@ -38,8 +41,8 @@ lights: ## Compare tiled, clustered and overflow light IDs without a GPU
 	cmake --build "$(BUILD)/light-selection" --config Release
 	ctest --test-dir "$(BUILD)/light-selection" -C Release -V --no-tests=error
 
-test: ## Run the model viewer Node tests without a GPU
-	node --test "tools/boundary.test.mjs" "tools/particle-batch.test.mjs" "examples/particle-lab/*.test.mjs" "examples/model-viewer/*.test.mjs" "examples/night-line/*.test.mjs" "examples/last-coal/review/*.test.mjs" "examples/last-coal/surfaces/*.test.mjs" "examples/model-viewer/metrics/*.test.mjs" "examples/model-viewer/finish-probe/*.test.mjs"
+test: ## Run the tool, example and release Node tests without a GPU
+	node --test "tools/boundary.test.mjs" "tools/dev.test.mjs" "examples/game/input.test.mjs" "tools/particle-batch.test.mjs" "examples/particle-lab/*.test.mjs" "examples/model-viewer/*.test.mjs" "examples/night-line/*.test.mjs" "examples/last-coal/review/*.test.mjs" "examples/last-coal/surfaces/*.test.mjs" "examples/model-viewer/metrics/*.test.mjs" "examples/model-viewer/finish-probe/*.test.mjs"
 	node --test website/release.test.mjs
 
 check: core example lights lab-test test ## Check the CPU core, both examples, viewer and release metadata
@@ -83,8 +86,33 @@ viewer-web: ## Build the Emscripten WebGPU model viewer into out/viewer-web/play
 serve: ## Serve the built WebGPU model viewer on loopback with PORT=8080
 	node examples/model-viewer/serve.mjs "$(BUILD)/viewer-web/player" "$(PORT)"
 
-clean: ## Clean one configured CMake build with CONFIG=core, portable, first-frame, viewer or viewer-web
+clean: ## Clean one configured CMake build under BUILD with CONFIG=core, portable, lod, weather, viewer or game
 	cmake --build "$(BUILD)/$(CONFIG)" --target clean
+
+.PHONY: lod weather game game-web game-serve
+lod: ## Build the CPU level of detail example and run its test
+	cmake -S examples/lod -B "$(BUILD)/lod" $(release)
+	cmake --build "$(BUILD)/lod" --config Release
+	ctest --test-dir "$(BUILD)/lod" -C Release --output-on-failure --no-tests=error
+
+weather: ## Build the CPU weather example and run its test
+	cmake -S examples/weather -B "$(BUILD)/weather" $(release)
+	cmake --build "$(BUILD)/weather" --config Release
+	ctest --test-dir "$(BUILD)/weather" -C Release --output-on-failure --no-tests=error
+
+game: ## Pack Night Line and build the native game into BUILD/game/player
+	node examples/night-line/build.mjs --out "$(BUILD)/night-line"
+	cmake -S examples/game -B "$(BUILD)/game" $(release) "-DSTATION_PACK:FILEPATH=$(station_pack)"
+	cmake --build "$(BUILD)/game" --config Release
+	ctest --test-dir "$(BUILD)/game" -C Release --output-on-failure --no-tests=error
+
+game-web: ## Pack Night Line and build the WebGPU game into BUILD/game-web/player
+	node examples/night-line/build.mjs --out "$(BUILD)/night-line"
+	emcmake cmake -S examples/game -B "$(BUILD)/game-web" $(release) "-DSTATION_PACK:FILEPATH=$(station_pack)"
+	cmake --build "$(BUILD)/game-web" --config Release
+
+game-serve: ## Serve the built WebGPU game on loopback with PORT=8080
+	node website/serve.mjs $(PORT) "$(BUILD)/game-web/player"
 
 .PHONY: coal coal-web coal-serve site docs
 coal: ## Build the Windows fire example and test its CPU contracts

@@ -35,6 +35,7 @@ using Actor = SkinnedMesh<Rig>;
 
 namespace detail {
 MeshRange append(render::Scene&, const std::filesystem::path&, Rig&, ReadOptions);
+MeshRange append(render::Scene&, std::span<const std::byte>, Rig&, ReadOptions);
 }
 
 // Append any number of rigs after static meshes and before constructing a renderer or
@@ -44,6 +45,16 @@ template <std::derived_from<Rig> Skeleton = Rig>
                                                 ReadOptions options = {}) {
     SkinnedMesh<Skeleton> result;
     static_cast<MeshRange&>(result) = detail::append(scene, path, result.rig, options);
+    return result;
+}
+
+// Same format and validation as the file overload. Reads the caller's bytes in place and keeps
+// no reference. Any failure leaves the scene unchanged.
+template <std::derived_from<Rig> Skeleton = Rig>
+[[nodiscard]] SkinnedMesh<Skeleton> appendActor(render::Scene& scene, std::span<const std::byte> bytes,
+                                                ReadOptions options = {}) {
+    SkinnedMesh<Skeleton> result;
+    static_cast<MeshRange&>(result) = detail::append(scene, bytes, result.rig, options);
     return result;
 }
 } // namespace engine::animation

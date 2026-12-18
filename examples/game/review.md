@@ -1,0 +1,81 @@
+# Check the WebGPU player
+
+`review.mjs` runs a built [Night Shift](README.md) page in headless Chromium on the real GPU. It lets the game's autopilot win a scripted shift, then starts a second shift and presses the controls. Any failed check gives a nonzero exit status.
+
+## Run it
+
+Build the player first. Playwright is not a dependency of this repository, so point `PLAYWRIGHT_PATH` at an installed `playwright` package folder that has its Chromium browser.
+
+```powershell
+make game-web
+$env:PLAYWRIGHT_PATH = "C:\tools\qa\node_modules\playwright"
+node examples/game/review.mjs out/game-web/player --out out/game-review/first
+```
+
+The script serves the folder on a free `127.0.0.1` port and stops the server at the end. No window opens. Without `PLAYWRIGHT_PATH` it looks for `playwright` and then `@playwright/test` in this checkout.
+
+| Option | Effect |
+|---|---|
+| `--out FOLDER` | New folder for the evidence. Defaults to a timestamp under `out/game-review` |
+| `--smoke N` | Scripted frames, 1 to 100000. Defaults to 180. From 180 on the shift must be won |
+| `--size WxH` | Viewport from 640x360 to 3840x2160. Defaults to 1280x720 |
+| `--timeout SECONDS` | Limit for each load and step, 5 to 1800. Defaults to 120. The smoke run gets another 0.1 s per frame |
+| `--channel NAME` | Playwright browser channel such as `chrome` or `msedge`. Defaults to `chromium` |
+| `--json` | Print the report as JSON on stdout and progress on stderr |
+| `--help` | List the options |
+
+The exit status is 0 when every check passed, 1 for a failed check or setup and 2 for invalid arguments.
+
+## What it checks
+
+1. **Scripted.** Opens `?smoke=N`, waits for every frame and checks the count and canvas size. With 180 frames or more both `window.nightShift.smoke.won` and `window.nightShift.won` must be true. Shorter runs record the win state without requiring it.
+2. **Interactive.** Presses **Start shift**, samples 120 frames for timing, then uses E, F, V twice, T twice, backtick, W with Space and the right arrow, backtick, N, X and R. It saves `interactive-split.png` with the split view open and `interactive-weather.png` after T switches the weather on. It then narrows the view to 390x844 and restores it.
+
+Both stages also require an empty `window.nightShift.notes`. The player lists missing station content there, including the reason when T has no dust to show. This check comes last, so the screenshots are saved first.
+
+Each key must reach the game's step function and be followed by 12 more frames. Every saved stage must show an image that is not blank. The canvas is judged with the page overlays hidden.
+
+These end the stage at once and fail the run.
+
+- A WebGPU validation, memory or internal error, including errors caught in an error scope
+- Device loss, a page crash or an uncaught page error
+- The player's own failure screen
+- A fallback or software adapter, or a browser that does not report which one it chose
+- A missing file or a step over its time limit
+
+The interactive stage still runs after a scripted failure, so one report covers both.
+
+## Read the result
+
+The output folder holds `report.json` and the screenshots. A failed stage adds `scripted-failure.png` or `interactive-failure.png` when the page can still be captured. The report contains the win state, load times, CPU step and frame interval timings, failures and up to 40 browser warnings or errors.
+
+The player reports only a GPU vendor and architecture. For the device name and driver version, `gpu.devices` keeps the raw entries from the browser's CDP interface. Each stage's `device` is the entry that matches its WebGPU vendor, or `null` when none or several match.
+
+Chromium on Windows warns that it ignores the `powerPreference` hint. The report keeps that warning with `known` set to true, and the text summary leaves it out.
+
+```powershell
+node examples/game/review.mjs --json > review.json
+if ($LASTEXITCODE) { (Get-Content review.json -Raw | ConvertFrom-Json).failures }
+```
+
+## Recover from a failure
+
+- **The player folder is missing files.** Run `make game-web`, or pass the folder that contains `index.html` and `game.wasm`.
+- **Playwright is not installed or cannot load.** Set `PLAYWRIGHT_PATH` to the absolute package folder, not to `node_modules` or a script inside it.
+- **The browser executable is missing.** Run `npx playwright install chromium` in the folder that holds that Playwright package, or use an installed browser with `--channel chrome`.
+- **The output folder already exists.** Choose another `--out`. Earlier evidence is never overwritten.
+- **Fallback or software adapter.** Update the graphics driver and run in a desktop session with GPU access. Compare the adapter and CDP entries in the report.
+- **The scripted shift was not cleared.** The player replaces the view with its failure screen, so the failure screenshot shows only the message. Run again with `--smoke 179` to save the last view without the win rule, or run `make game` for the native play tests.
+- **No win, with `smoke.won` or `won` shown as false or null.** The built player predates the win rule. Rebuild it with `make game-web`.
+- **The station loaded with fallbacks.** Rebuild the Night Line pack and the player with `make game-web`. The message names the missing content.
+- **Timeout.** Open the failure screenshot and the `page` entry for that stage. Raise `--timeout` only if loading was still making progress.
+- **`Module._stepGame` is missing.** The built player does not match this checkout. Rebuild it.
+
+## Limits
+
+- Image checks only reject blank output. They do not compare against a reference, so a wrong but detailed image passes. Review the screenshots.
+- A control passes when its key reaches the game and frames continue. The visible effect is not verified, so look for the dust in `interactive-weather.png`.
+- CPU step time includes command submission and is not GPU time. Headless frame intervals can differ from a visible window.
+- The required win comes from the autopilot inside the game at a fixed time step. The interactive stage does not play to a win with browser keys.
+- Pointer lock, mouse look, touch, audio, device loss recovery and other browser engines are not covered.
+- Browser console errors unrelated to WebGPU are listed in the report without failing the run.

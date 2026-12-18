@@ -1,0 +1,153 @@
+#pragma once
+
+// HUD composition shared by the forward Device and the HDR Pipeline. Header
+// only. Bind groups are cached per source and created on first use.
+
+#include "scene-pass.hpp"
+#include "../hud.hpp"
+#include <array>
+#include <bit>
+#include <stdexcept>
+#include <vector>
+
+namespace engine::webgpu {
+
+class HudPass {
+  public:
+    [[nodiscard]] bool ready() const { return bool(state); }
+
+    void create(const wgpu::Device& device, const wgpu::Queue& queue, const wgpu::ShaderModule& vs,
+                const wgpu::ShaderModule& ps) {
+        using namespace wgpu;
+        gpu = device;
+        frameLayout =
+            makeLayout({uniform(0, ShaderStage::Vertex), storage(1, ShaderStage::Vertex), sampler(2)});
+        textureLayout = makeLayout({sampled(0)});
+        const std::array layouts{frameLayout, textureLayout};
+        const PipelineLayoutDescriptor shape{.bindGroupLayoutCount = layouts.size(),
+                                             .bindGroupLayouts = layouts.data()};
+        const auto pipelineLayout = gpu.CreatePipelineLayout(&shape);
+        // Straight alpha over the display image. Alpha accumulates coverage.
+        const BlendState blend{
+            .color = {BlendOperation::Add, BlendFactor::SrcAlpha, BlendFactor::OneMinusSrcAlpha},
+            .alpha = {BlendOperation::Add, BlendFactor::One, BlendFactor::OneMinusSrcAlpha}};
+        const ColorTargetState target{.format = OUTPUT, .blend = &blend};
+        const FragmentState fragment{
+            .module = ps, .entryPoint = "psHud", .targetCount = 1, .targets = &target};
+        const RenderPipelineDescriptor desc{
+            .label = "HUD",
+            .layout = pipelineLayout,
+            .vertex = {.module = vs, .entryPoint = "vsHud"},
+            .primitive = {.topology = PrimitiveTopology::TriangleList, .cullMode = CullMode::None},
+            .fragment = &fragment};
+        auto nextState = gpu.CreateRenderPipeline(&desc);
+        const BufferDescriptor constants{.usage = BufferUsage::Uniform | BufferUsage::CopyDst, .size = 16};
+        frame = gpu.CreateBuffer(&constants);
+        const SamplerDescriptor linear{.magFilter = FilterMode::Linear, .minFilter = FilterMode::Linear};
+        clamp = gpu.CreateSampler(&linear);
+        // Untextured batches sample white. The shader ignores it, but the group must be bound.
+        const TextureDescriptor white{.usage = TextureUsage::TextureBinding | TextureUsage::CopyDst,
+                                      .dimension = TextureDimension::e2D,
+                                      .size = {1, 1, 1},
+                                      .format = TextureFormat::RGBA8Unorm};
+        const auto texture = gpu.CreateTexture(&white);
+        const uint8_t pixel[4]{255, 255, 255, 255};
+        const TexelCopyTextureInfo out{.texture = texture};
+        const TexelCopyBufferLayout rows{.bytesPerRow = 4, .rowsPerImage = 1};
+        const Extent3D one{1, 1, 1};
+        queue.WriteTexture(&out, pixel, sizeof(pixel), &rows, &one);
+        blank = textureGroup(texture.CreateView());
+        state = std::move(nextState);
+    }
+
+    // Unorm views of the current render targets, in target order.
+    void setFeeds(std::span<const wgpu::TextureView> views) {
+        feedGroups.clear();
+        for (const auto& view : views)
+            feedGroups.push_back(textureGroup(view));
+    }
+
+    // Validate quads first. A null clear loads the existing output.
+    void encode(const wgpu::Queue& queue, const wgpu::CommandEncoder& encoder,
+                const wgpu::TextureView& output, wgpu::Extent3D size, std::span<const gpu::HudQuad> quads,
+                std::span<const uint8_t> modes, std::span<const wgpu::TextureView> sources,
+                const wgpu::Color* clear) {
+        if (quads.empty() && !clear)
+            return;
+        if (!quads.empty()) {
+            const auto bytes = quads.size_bytes();
+            if (bytes > capacity) {
+                capacity = std::bit_ceil(bytes);
+                const wgpu::BufferDescriptor desc{
+                    .usage = wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopyDst, .size = capacity};
+                records = gpu.CreateBuffer(&desc);
+                frameGroup = makeGroup(frameLayout, {bind(0, frame), bind(1, records), bind(2, clamp)});
+            }
+            scratch.resize(quads.size());
+            gpu::detail::encodeHud(quads, scratch.data(), modes);
+            queue.WriteBuffer(records, 0, scratch.data(), bytes);
+            const Constants constants{{1.f / float(size.width), 1.f / float(size.height)}, 0, 0};
+            queue.WriteBuffer(frame, 0, &constants, sizeof(constants));
+            if (textureGroups.size() != sources.size())
+                textureGroups.assign(sources.size(), {});
+        }
+        auto color = attachment(output, clear == nullptr);
+        if (clear)
+            color.clearValue = *clear;
+        const wgpu::RenderPassDescriptor desc{
+            .label = "HUD", .colorAttachmentCount = 1, .colorAttachments = &color};
+        auto pass = encoder.BeginRenderPass(&desc);
+        if (!quads.empty()) {
+            pass.SetPipeline(state);
+            pass.SetBindGroup(0, frameGroup);
+            // WebGPU instance_index includes firstInstance, so the shader base stays zero.
+            gpu::Hud::forEachBatch(quads, [&](size_t first, size_t count, uint32_t key) {
+                pass.SetBindGroup(1, source(key, sources));
+                pass.Draw(6, static_cast<uint32_t>(count), 0, static_cast<uint32_t>(first));
+            });
+        }
+        pass.End();
+    }
+
+  private:
+    struct Constants {
+        std::array<float, 2> inverseSize;
+        uint32_t base, reserved;
+    };
+    static_assert(sizeof(Constants) == 16);
+
+    wgpu::Device gpu;
+    wgpu::BindGroupLayout frameLayout, textureLayout;
+    wgpu::RenderPipeline state;
+    wgpu::Buffer frame, records;
+    size_t capacity = 0;
+    wgpu::Sampler clamp;
+    wgpu::BindGroup frameGroup, blank;
+    std::vector<wgpu::BindGroup> textureGroups, feedGroups;
+    std::vector<gpu::HudQuad> scratch;
+
+    wgpu::BindGroupLayout makeLayout(std::initializer_list<wgpu::BindGroupLayoutEntry> entries) const {
+        const wgpu::BindGroupLayoutDescriptor d{.entryCount = entries.size(), .entries = entries.begin()};
+        return gpu.CreateBindGroupLayout(&d);
+    }
+    wgpu::BindGroup makeGroup(const wgpu::BindGroupLayout& schema,
+                              std::initializer_list<wgpu::BindGroupEntry> entries) const {
+        const wgpu::BindGroupDescriptor d{
+            .layout = schema, .entryCount = entries.size(), .entries = entries.begin()};
+        return gpu.CreateBindGroup(&d);
+    }
+    wgpu::BindGroup textureGroup(const wgpu::TextureView& view) const {
+        return makeGroup(textureLayout, {bind(0, view)});
+    }
+    const wgpu::BindGroup& source(uint32_t key, std::span<const wgpu::TextureView> sources) {
+        if (key == gpu::HudQuad::none)
+            return blank;
+        if (key & gpu::HudQuad::feed)
+            return feedGroups.at(key & ~gpu::HudQuad::feed);
+        auto& cached = textureGroups.at(key);
+        if (!cached)
+            cached = textureGroup(sources[key]);
+        return cached;
+    }
+};
+} // namespace engine::webgpu

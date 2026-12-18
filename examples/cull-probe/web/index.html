@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Cull probe</title>
+<style>
+  body { margin: 24px; background: #14171b; color: #dde2e8; font: 14px/1.5 system-ui, sans-serif; }
+  canvas { width: 480px; height: 270px; background: #000; display: block; }
+  table { border-collapse: collapse; margin: 16px 0; }
+  td, th { padding: 4px 12px; border-bottom: 1px solid #303740; text-align: left; }
+  .bad { color: #ff8a75; }
+  .pairs { display: flex; flex-wrap: wrap; gap: 12px; }
+  figure { margin: 0; }
+  figcaption { color: #9aa5b1; }
+</style>
+</head>
+<body>
+<h1>Cull probe</h1>
+<p id="status">Starting</p>
+<canvas id="view" width="960" height="540"></canvas>
+<table id="results" hidden>
+  <thead><tr><th>View</th><th>Tested path</th><th>Baseline draws</th><th>Expected to keep</th><th>Pixels changed</th></tr></thead>
+  <tbody></tbody>
+</table>
+<div id="pairs" class="pairs"></div>
+<script type="module" src="./probe.mjs"></script>
+</body>
+</html>

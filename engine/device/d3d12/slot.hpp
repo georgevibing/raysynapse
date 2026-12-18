@@ -36,19 +36,27 @@ struct Slot {
 
     bool updateVertices(Context& context, List& commands, const Geometry& geometry,
                         const detail::SkinUpload& skin) {
-        const auto bytes = skin.changed();
-        if (bytes.empty())
+        // Recorded actor ranges since this device's last commit, or the whole tail.
+        const auto ranges = skin.ranges();
+        if (ranges.empty())
             return false;
-        if (!deformation)
-            deformation = context.buffer(bytes.size(), D3D12_RESOURCE_STATE_GENERIC_READ,
-                                         D3D12_HEAP_TYPE_UPLOAD, L"Skin upload");
+        // Staging holds the whole tail, the largest possible packed upload. begin()
+        // has already waited for this slot's previous submission.
+        const auto capacity = skin.changed().size();
+        if (!deformation || deformation->GetDesc().Width < capacity)
+            deformation = context.buffer(capacity, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD,
+                                         L"Skin upload");
         const Mapping mapped(*deformation.Get());
-        std::memcpy(mapped.data(), bytes.data(), bytes.size());
         const auto read =
             D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER | D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
         auto& vertices = *geometry.vertices.Get();
         transition(commands, vertices, read, D3D12_RESOURCE_STATE_COPY_DEST);
-        commands.CopyBufferRegion(&vertices, skin.offset(), deformation.Get(), 0, bytes.size());
+        UINT64 packed = 0;
+        for (const auto& range : ranges) {
+            std::memcpy(mapped.data() + packed, range.bytes.data(), range.bytes.size());
+            commands.CopyBufferRegion(&vertices, range.offset, deformation.Get(), packed, range.bytes.size());
+            packed += range.bytes.size();
+        }
         transition(commands, vertices, D3D12_RESOURCE_STATE_COPY_DEST, read);
         return true;
     }

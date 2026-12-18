@@ -1,0 +1,36 @@
+cmake_minimum_required(VERSION 3.28)
+project(WeatherExample LANGUAGES CXX)
+
+set(RAYSYNAPSE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." CACHE PATH "RaySynapse checkout")
+option(WEATHER_CAPTURE "Add weather --capture <directory> with the Windows D3D12 device" OFF)
+if(WEATHER_CAPTURE)
+    if(NOT WIN32 OR EMSCRIPTEN)
+        message(FATAL_ERROR "WEATHER_CAPTURE needs a native Windows D3D12 build. "
+            "Configure with -DWEATHER_CAPTURE=OFF for the CPU example.")
+    endif()
+    set(ENGINE_BUILD_DEVICE ON)
+endif()
+set(BUILD_TESTING OFF)
+add_subdirectory("${RAYSYNAPSE_ROOT}/engine" renderer)
+
+add_executable(weather main.cpp)
+target_link_libraries(weather PRIVATE engine::render)
+if(WEATHER_CAPTURE)
+    # One location for single and multiple configuration generators.
+    set(player "${CMAKE_CURRENT_BINARY_DIR}/player")
+    set_target_properties(weather PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${player}" RUNTIME_OUTPUT_DIRECTORY_RELEASE "${player}")
+    target_compile_definitions(weather PRIVATE
+        WEATHER_CAPTURE=1 NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
+    if(MSVC)
+        target_compile_options(weather PRIVATE /W4 /permissive- /Zc:__cplusplus /utf-8 /EHsc)
+    endif()
+    target_link_libraries(weather PRIVATE engine::device)
+    engine_stage_forward(weather)
+endif()
+if(EMSCRIPTEN)
+    target_link_options(weather PRIVATE -sENVIRONMENT=node -sALLOW_MEMORY_GROWTH=1)
+    set_target_properties(weather PROPERTIES SUFFIX ".cjs" CXX_SCAN_FOR_MODULES OFF)
+endif()
+enable_testing()
+add_test(NAME weather COMMAND weather)

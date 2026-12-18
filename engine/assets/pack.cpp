@@ -95,6 +95,11 @@ Scene loadScene(const std::filesystem::path& path, ReadOptions options) {
     return readScene(file, options);
 }
 
+Scene loadScene(std::span<const std::byte> bytes, ReadOptions options) {
+    Reader file(bytes);
+    return readScene(file, options);
+}
+
 Scene readScene(Reader& file, ReadOptions options) {
     const auto header = file.scalar<std::array<char, 8>>();
     require(std::string_view(header.data(), header.size()) == options.magic, "Unsupported scene pack");

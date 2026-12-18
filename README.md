@@ -16,10 +16,11 @@ You keep your game loop, input and physics. Give RaySynapse a scene, update the 
 
 ## What can you build?
 
-- **A level from code or Blender.** Combine [primitives](docs/primitives.md), [extruded paths](docs/paths.md) and [your own triangles](docs/meshes.md), or import [glTF assets](engine/assets/README.md). Fill a grandstand with [instances of one seat](engine/render/README.md#draw-meshes).
-- **Surfaces that respond to light.** Adjust roughness, metalness and normal maps with [physically based materials](engine/materials/README.md). Add [dynamic shadows, indirect light and HDR](engine/device/README.md#lighting-and-quality). Windows also supports optional DXR ray tracing.
-- **Interactive example.** [Relay](examples/relay/README.md) runs its own D3D12 and WebGPU players. Blend a telegraph signal, switch keys and reuse unchanged poses.
-- **Characters and moving props.** Blend [skeletal clips and morph targets](docs/playback.md) from compiled rigs. Try it on the [folding sign in Night Line](examples/night-line/README.md#flip-the-counter-sign).
+- **A level from code or Blender.** Combine [primitives](docs/primitives.md), [extruded paths](docs/paths.md) and [your own triangles](docs/meshes.md), or import [glTF assets](engine/assets/README.md). Fill a grandstand with [instances of one seat](engine/render/README.md#draw-meshes). Swap [levels of detail](docs/lod.md), [cull](docs/culling.md) what the camera cannot see and [load](docs/loading.md) a pack.
+- **Surfaces that respond to light.** Adjust roughness, metalness and normal maps with [physically based materials](engine/materials/README.md). Add [dynamic shadows, indirect light and HDR](engine/device/README.md#lighting-and-quality). Windows also supports optional DXR ray tracing. Add [fog and a flashlight](docs/forward.md) to the forward pass or try the [weather](docs/weather.md) guide.
+- **Animated machinery.** Send a signal with [Relay](examples/relay/README.md), switch telegraph keys mid-animation and reuse unchanged poses.
+- **Game objects.** [Pool, pick and attach](docs/gameplay.md) objects, switch to an [orthographic camera or project a point](docs/cameras.md) and draw a [HUD over your render target](docs/display.md). Count forward draws on the CPU with [frame statistics](docs/frame-stats.md).
+- **Characters and moving props.** Blend [skeletal clips and morph targets](docs/playback.md) from compiled rigs. [Skin meshes on the device](docs/skinning.md) or [upload only the changed vertex ranges](docs/skin-ranges.md). Try it on the [folding sign in Night Line](examples/night-line/README.md#flip-the-counter-sign).
 - **Hit effects and trails.** Spawn [sparks on impact](docs/fx-events.md), leave a [ribbon behind a projectile](docs/trails.md) or project a [decal](docs/fx.md). Experiment with bursts and trails in [Particle Lab](https://georgevibing.github.io/raysynapse/particle-lab/).
 
 ## Take the controls
@@ -40,6 +41,22 @@ Open [Rangefinder](https://georgevibing.github.io/raysynapse/viewer/) or [Pocket
 [<img src="examples/model-viewer/cosmos.png" width="51%" alt="Pocket Cosmos, a blue enamel planet with brass rings, dial and moons">](https://georgevibing.github.io/raysynapse/viewer/?orrery)
 
 Drop a self-contained `.glb` up to 32 MiB into the viewer to inspect your own model in its rest pose. The file stays on your machine.
+
+## Play Night Shift
+
+[![Night Shift in Direct3D 12. The ticket counter, route lever and overhead camera.](examples/game/counter.png)](docs/night-shift.md)
+
+The 23:07 is waiting. Pick up the brass key at the ticket counter and unlock the route lever. Watch the robot react and the signal change in the station monitor. Move with **W A S D**, press **E** to interact, **F** for the flashlight and **V** for a second camera. **Backtick** toggles free flight.
+
+```sh
+./dev list
+./dev fire
+./dev game
+```
+
+Use a checkout of `main`. On Windows, `./dev game` launches Direct3D 12. Add `--web` for WebGPU, or `--dry-run` to check the [build tools](docs/build.md#from-clone-to-fire-and-game). The first station build also needs Blender 5.1 and `pnpm install --frozen-lockfile`.
+
+[Follow the tutorial](docs/night-shift.md) · [Read the game source](examples/game/README.md) · [Browse commands](docs/dev.md)
 
 ## Build a ringed planet in C++
 
@@ -84,7 +101,7 @@ Press **Space**. The highlight spreads across the globe while the brass stays sh
 
 ## Use RaySynapse in your game
 
-[Add `engine/` to your CMake project](docs/build.md#integrate-with-cmake). The header-only [`engine::render`](engine/render/README.md) needs only GLM. Link [`engine::device`](engine/device/README.md) for GPU rendering. Choose a forward pass or the full pipeline, then enable assets, animation and materials as needed.
+[Add `engine/` to your CMake project](docs/build.md#integrate-with-cmake). The header-only [`engine::render`](engine/render/README.md) needs only GLM. Link [`engine::device`](engine/device/README.md) for GPU rendering. Choose a forward pass or the full pipeline, then enable assets, animation and materials as needed. [Night Shift](examples/game/README.md) shows these pieces together in one player.
 
 RaySynapse is in **developer alpha** under the [MIT license](LICENSE). Hardware testing covers Windows x64 and desktop Chromium on the RTX 4090. Linux and macOS support the CPU libraries and tests. See [platform limits](docs/build.md#qualification-and-limitations) and [what works in a game](docs/roadmap.md#building-a-game).
 

@@ -2,6 +2,7 @@
 
 #include "../render/bindings.hpp"
 #include "../render/frame.hpp"
+#include "hud.hpp"
 #include <filesystem>
 #include <memory>
 #include <span>
@@ -16,6 +17,14 @@ struct Lighting {
     glm::vec3 radiance{3.f};
     glm::vec3 pointPosition{0, 0, 1};
     glm::vec3 pointIntensity{0}; // Linear intensity with inverse-square falloff.
+    // Forward Device only. Pipeline rejects an active cone or fog. See docs/forward.md.
+    // spotOuterCos > -1 turns the point light into a cone along this unit world
+    // direction from pointPosition. Full intensity inside spotInnerCos, smooth to zero at spotOuterCos.
+    glm::vec3 spotDirection{0, 0, -1};
+    float spotInnerCos = 1, spotOuterCos = -1;
+    // Homogeneous fog. Linear in-scattered radiance and extinction per world unit. Zero density disables it.
+    glm::vec3 fogColor{0};
+    float fogDensity = 0;
     bool operator==(const Lighting&) const = default;
 };
 
@@ -28,6 +37,11 @@ struct Config {
     // Optimisation hint for an offscreen Device. Lighting::clear still sets the actual colour.
     glm::vec4 offscreenClear = Lighting{}.clear;
     bool materialMaps = false; // Forward Device only. Pipeline uses Quality::materialMaps.
+    // Windows swap chains only. False presents immediately, with tearing where supported.
+    bool vsync = true;
+    // Forward Device::render only. Accept gpuDriven packets and cull their opaque IDs
+    // on the GPU with indexed indirect draws. Stage engine_stage_culling. See docs/culling.md.
+    bool gpuCulling = false;
 };
 
 void validateLighting(const Lighting& lighting);
@@ -39,8 +53,9 @@ struct alignas(16) Uniforms {
 };
 static_assert(sizeof(Uniforms) == 256 && offsetof(Uniforms, eyeTime) == 64 &&
               offsetof(Uniforms, pointIntensity) == 144);
+// gpuDriven accepts packets prepared for a matching GPU culler.
 Uniforms makeUniforms(const render::FramePacket<>& packet, const Lighting& lighting, unsigned width,
-                      unsigned height, size_t drawCount);
+                      unsigned height, size_t drawCount, bool gpuDriven = false);
 
 // Full set of overlays on the original bindings. Texture bytes are borrowed
 // only until setMaterialMaps returns. Omitted maps revert to their originals.
@@ -67,6 +82,21 @@ class Device final {
     // The scene and its material factors stay unchanged.
     void setMaterialMaps(std::span<const MaterialMap> overrides);
     void render(const render::FramePacket<>& packet, const Lighting& lighting = {});
+
+    // Optional multi-view display. See docs/display.md. Requires materialMaps off.
+    // Reallocates (and on D3D12 waits for the GPU) only when the set changes. Empty releases all.
+    // Feeds keep their contents across frames until the set changes.
+    // After renderTo(), call present() before setTargets() or render(). Both throw otherwise.
+    void setTargets(std::span<const RenderTarget> targets);
+    // Record one view into a target. The packet must be prepared at the target size.
+    // Rejects gpuDriven packets even when Config::gpuCulling is enabled.
+    // D3D12 records views into one command list that present() submits. WebGPU submits each view.
+    // Do not change the scene's skin between the first renderTo() and present() of a frame.
+    void renderTo(unsigned target, const render::FramePacket<>& packet, const Lighting& lighting = {});
+    // Clear the window, composite the HUD after tone mapping and present.
+    // A HUD validation error keeps the recorded views. Retry with a corrected or empty Hud.
+    void present(const Hud& hud, glm::vec4 clear = {0, 0, 0, 1});
+    [[nodiscard]] DisplayStats displayStats() const;
 #ifndef __EMSCRIPTEN__
     void capture(const std::filesystem::path& path) const;
 #endif

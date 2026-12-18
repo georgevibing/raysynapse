@@ -3,9 +3,11 @@
 #include "../../render/atmosphere.hpp"
 #include <cstring>
 #include "bend.hpp"
+#include "skinning.hpp"
 #include "pipeline.hpp"
 #include "rays.hpp"
 #include "slot.hpp"
+#include "overlay.hpp"
 #include <bit>
 #include <cstdio>
 #include <optional>
@@ -266,7 +268,17 @@ struct Pipeline::Impl {
     UINT firstMaterial = d3d12::RESERVED;
     detail::SkinUpload skin;
     d3d12::BendPass bends;
+    d3d12::SkinPass skins;
     std::unique_ptr<d3d12::Rays> rays;
+    // Optional post-resolve HUD, created by the first nonempty setHud.
+    struct Overlay {
+        d3d12::HudPass pass;
+        std::array<d3d12::UploadRing, d3d12::FRAME_COUNT> rings;
+        std::vector<HudQuad> quads;
+    };
+    std::unique_ptr<Overlay> overlay;
+    std::filesystem::path shaderDirectory;
+    bool vsync = true;
     unsigned width = 0, height = 0, write = 0, resolution;
     size_t cursor = 0;
     bool rendered = false;
@@ -284,6 +296,8 @@ struct Pipeline::Impl {
         using namespace d3d12;
         detail::validateQuality(quality);
         checkExtent(config.width, config.height);
+        shaderDirectory = config.shaderDirectory;
+        vsync = config.vsync;
         const bool trace = quality.tracing != Tracing::raster && context.raytracing;
         if (!trace && quality.tracing == Tracing::required)
             throw std::runtime_error("Required DXR 1.1 unavailable");
@@ -325,6 +339,12 @@ struct Pipeline::Impl {
         if (quality.computeBend) {
             const auto pose = skin.bindPose();
             bends.create(context, config.shaderDirectory, pose, pose.size());
+        }
+        if (quality.skinning) {
+            if (quality.computeBend)
+                throw std::invalid_argument("GPU skinning and bends cannot share the deformation tail");
+            (void)skin.bindPose();
+            skins.create(context, config.shaderDirectory, *quality.skinning, scene, slots.size());
         }
         rtvs.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, FRAME_COUNT + COUNT);
         dsv.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 2 + quality.shadowPages);
@@ -495,6 +515,10 @@ struct Pipeline::Impl {
             detail::reverseDepth(frame, packet.clipPlanes);
         if (shadowDepth)
             frame.reserved[2].x = 1;
+        // Reject CPU tail revisions and unsupported packing before recording.
+        const auto skinning = skins.profile(effects.packedMotion, effects.firstPackedDraw);
+        if (skinning.count)
+            (void)skin.bindPose();
         auto& list = slot.begin(context, frame, packet.instances);
         // Hidden bindings stay charged as live. Resize refreshes their descriptor
         // prefix too. Only a submitted set can be hidden, so it has no transfer.
@@ -532,12 +556,18 @@ struct Pipeline::Impl {
             transition(list, *localData.Get(), D3D12_RESOURCE_STATE_COPY_DEST, READ);
         }
         bool deformed = packet.bend.count != 0;
-        if (deformed) {
+        if (skinning.count || deformed) {
             (void)skin.bindPose();
-            bends.encode(list, *geometry.vertices.Get(), skin.offset(), packet.bend, false);
-            transition(list, *geometry.vertices.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
-                       D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER |
-                           D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
+            // A skipped still pose keeps the resident tail and the current BLAS.
+            if (skinning.count)
+                deformed = skins.encode(list, cursor, *geometry.vertices.Get(), skin.offset(), skinning,
+                                        packet.view.reset);
+            else
+                bends.encode(list, *geometry.vertices.Get(), skin.offset(), packet.bend, false);
+            if (deformed)
+                transition(list, *geometry.vertices.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+                           D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER |
+                               D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
         } else {
             deformed = slot.updateVertices(context, list, geometry, skin);
         }
@@ -645,6 +675,12 @@ struct Pipeline::Impl {
             list.SetGraphicsRootDescriptorTable(2, active.gpu(firstMaterial - 1));
         list.DrawInstanced(3, 1, 0, 0);
         transition(list, feedback, DRAWING, READ);
+        if (overlay && !overlay->quads.empty()) {
+            // After display mapping, before presentation. Slot::begin retired this ring.
+            auto& ring = overlay->rings[cursor];
+            ring.reset();
+            overlay->pass.draw(context, list, ring, rtvs.cpu(index), width, height, overlay->quads);
+        }
         transition(list, target, DRAWING, PRESENTING);
 #ifdef ENGINE_STUDIO_BENCHMARK
         timer.mark(list, StudioTimestamps::FRAME_END);
@@ -664,9 +700,10 @@ struct Pipeline::Impl {
             throw;
         }
         skin.committed();
+        skins.committed();
         cursor = (cursor + 1) % slots.size();
         write = 1 - write;
-        display.present(context, true);
+        display.present(context, vsync);
         context.diagnostics();
         rendered = true;
         return true;
@@ -702,6 +739,22 @@ bool Pipeline::selectResidentMaps(bool enabled) {
         return false;
     sets.hidden = !enabled;
     return true;
+}
+void Pipeline::setHud(const Hud& hud) {
+    auto& impl = *impl_;
+    if (hud.empty()) {
+        if (impl.overlay)
+            impl.overlay->quads.clear();
+        return;
+    }
+    if (!impl.overlay) {
+        auto next = std::make_unique<Impl::Overlay>();
+        next->pass.create(impl.context, impl.shaderDirectory, impl.geometry.textures);
+        impl.overlay = std::move(next);
+    }
+    // The pipeline has no render targets. Sprites, text and rectangles only.
+    detail::checkHud(hud.quads(), impl.overlay->pass.modes(), {});
+    impl.overlay->quads.assign(hud.quads().begin(), hud.quads().end());
 }
 void Pipeline::resize(unsigned w, unsigned h) {
     impl_->resize(w, h);

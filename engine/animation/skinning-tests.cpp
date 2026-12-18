@@ -1,0 +1,442 @@
+// Portable CPU checks for render::Skinning and the animation adapter. The
+// reference evaluates the GPU data layout on the CPU; it is not a GPU result.
+#include "skinning.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <functional>
+#include <limits>
+#include <stdexcept>
+#include <vector>
+
+namespace {
+using namespace engine;
+using render::Vertex;
+
+void require(bool ok, const char* message) {
+    if (!ok)
+        throw std::runtime_error(message);
+}
+void rejects(const std::function<void()>& call, const char* message) {
+    try {
+        call();
+    } catch (const std::invalid_argument&) {
+        return;
+    }
+    throw std::runtime_error(message);
+}
+bool close(glm::vec3 a, glm::vec3 b, float tolerance = 1e-4f) {
+    return glm::length(a - b) <= tolerance * (1 + glm::length(b));
+}
+glm::mat4 translation(glm::vec3 t) {
+    glm::mat4 m(1);
+    m[3] = glm::vec4(t, 1);
+    return m;
+}
+Vertex vertex(glm::vec3 p, float tag) {
+    const auto n = glm::normalize(glm::vec3(tag - .5f, 1, .3f));
+    const auto t = glm::normalize(glm::cross(n, glm::vec3(0, 0, 1)));
+    return {
+        p, n, {tag, 1 - tag}, glm::vec4(t, tag > .5f ? -1.f : 1.f), {tag, .25f, 1 - tag, .5f + tag * .25f}};
+}
+animation::Track turn(uint32_t bone, glm::vec3 axis, float radians) {
+    const auto q = glm::angleAxis(radians, glm::normalize(axis));
+    return {animation::Channel::rotation,
+            bone,
+            animation::Interpolation::linear,
+            {0, 1},
+            {{0, 0, 0, 1}, {q.x, q.y, q.z, q.w}}};
+}
+
+// Nonuniform scale on the root, a reflected leaf and up to eight sparse slots.
+animation::Rig limb() {
+    animation::Rig rig;
+    rig.bones = {{"root", -1, {{0, 0, 0}, {1, 0, 0, 0}, {1.5f, .5f, 1}}},
+                 {"mid", 0, {{0, 1, 0}, {1, 0, 0, 0}, {1, 1, 1}}},
+                 {"leaf", 1, {{0, 1, 0}, {1, 0, 0, 0}, {-1, 1.2f, 1}}}};
+    rig.bindings = {{0, glm::mat4(1)}, {1, translation({0, -1, 0})}, {2, translation({0, -2, 0})}};
+    for (int i = 0; i < 12; ++i) {
+        const float y = float(i) * .25f;
+        rig.vertices.push_back(vertex({float(i % 3) * .2f - .2f, y, float(i % 2) * .1f}, float(i) / 11));
+        animation::Influence f{};
+        if (i < 3) {
+            f.weights[0] = 1;
+        } else if (i < 6) {
+            f.bindings = {0, 0, 0, 1, 0, 0, 0, 2};
+            f.weights = {.25f, 0, 0, .5f, 0, 0, 0, .25f};
+        } else if (i < 9) {
+            f.bindings = {1, 2};
+            f.weights = {.6f, .4f};
+        } else {
+            f.bindings = {0, 0, 0, 0, 0, 0, 0, 2};
+            f.weights[7] = 1;
+        }
+        rig.influences.push_back(f);
+    }
+    rig.clips.push_back({"bend", 1, {turn(1, {0, 0, 1}, 1.f), turn(2, {1, 0, 0}, -.7f)}});
+    return rig;
+}
+// A different topology with one morph that has deltas and one that has none.
+animation::Rig flag() {
+    animation::Rig rig;
+    rig.bones = {{"pole", -1, {{2, 0, 0}, {1, 0, 0, 0}, {1, 1, 1}}},
+                 {"cloth", 0, {{.5f, 1, 0}, {1, 0, 0, 0}, {1, 1, 1}}}};
+    rig.bindings = {{1, translation({-2.5f, -1, 0})}, {0, translation({-2, 0, 0})}};
+    for (int i = 0; i < 5; ++i) {
+        rig.vertices.push_back(vertex({2.f + float(i) * .2f, 1, 0}, float(i) / 4));
+        animation::Influence f{};
+        f.bindings = {0, 1};
+        f.weights = {float(i) * .25f, 1 - float(i) * .25f};
+        if (i == 0)
+            f = {{1}, {1}};
+        rig.influences.push_back(f);
+    }
+    rig.morphs = {{"wave", 0, {{1, {0, .1f, 0}, {}, {}}}}, {"empty", 0, {}}};
+    rig.clips.push_back({"flap", 1, {turn(1, {0, 1, 0}, .9f)}});
+    return rig;
+}
+
+struct Fixture {
+    animation::Rig a = limb(), b = flag();
+    std::vector<render::SkinWeights> wa = animation::skinWeights(a), wb = animation::skinWeights(b);
+    render::Scene scene;
+    Fixture() {
+        scene.vertices.push_back(vertex({0, 0, 0}, 0)); // static prefix
+        scene.vertices.insert(scene.vertices.end(), a.vertices.begin(), a.vertices.end());
+        scene.vertices.insert(scene.vertices.end(), b.vertices.begin(), b.vertices.end());
+        scene.draws.resize(3);
+        scene.deform = {1, 1, 0};
+    }
+    [[nodiscard]] std::vector<render::SkinActor> actors() const {
+        return {animation::skinActor(a, wa, 1), animation::skinActor(b, wb, uint32_t(1 + a.vertices.size()))};
+    }
+};
+
+void validation() {
+    Fixture f;
+    const auto good = f.actors();
+    rejects([&] { render::Skinning s(f.scene, {}); }, "Empty actor list");
+    {
+        auto scene = f.scene;
+        scene.deform = {};
+        rejects([&] { render::Skinning s(scene, good); }, "Missing deformation tail");
+    }
+    auto broken = [&](auto&& edit, const char* message) {
+        auto list = good;
+        edit(list);
+        rejects([&] { render::Skinning s(f.scene, list); }, message);
+    };
+    broken([](auto& l) { l[0].firstVertex = 0; }, "Actor before the tail");
+    broken([](auto& l) { l[1].firstVertex += 1; }, "Gap between actors");
+    broken([](auto& l) { l.pop_back(); }, "Tail not covered");
+    broken([](auto& l) { std::swap(l[0], l[1]); }, "Unordered actors");
+    broken([](auto& l) { l[0].weights = l[0].weights.first(3); }, "Weight count mismatch");
+    broken([](auto& l) { l[0].joints = 0; }, "Zero joints");
+    broken([](auto& l) { l[0].joints = 2; }, "Joint out of range");
+    broken([](auto& l) { l[1].rest = {}; }, "Empty actor");
+    auto weights = [&](auto&& edit, const char* message) {
+        auto copy = f.wa;
+        edit(copy);
+        auto list = good;
+        list[0].weights = copy;
+        rejects([&] { render::Skinning s(f.scene, list); }, message);
+    };
+    weights([](auto& w) { w[4].weights[3] = -.5f; }, "Negative weight");
+    weights([](auto& w) { w[4].weights[3] = std::numeric_limits<float>::quiet_NaN(); }, "NaN weight");
+    weights([](auto& w) { w[0].weights[0] = .9f; }, "Unnormalized weights");
+    weights([](auto& w) { w[0].weights[0] = std::numeric_limits<float>::infinity(); }, "Infinite weight");
+    {
+        auto rest = f.a.vertices;
+        rest[2].normal.y = std::numeric_limits<float>::infinity();
+        auto list = good;
+        list[0].rest = rest;
+        rejects([&] { render::Skinning s(f.scene, list); }, "Non-finite rest vertex");
+    }
+    render::Skinning skinning(f.scene, good);
+    require(skinning.actors() == 2 && skinning.vertices() == 17 && skinning.joints() == 5 &&
+                skinning.joints(1) == 2 && skinning.vertices(0) == 12 && skinning.firstVertex() == 1,
+            "Setup sizes");
+    skinning.associate(f.scene);
+    {
+        auto copy = f.scene;
+        rejects([&] { skinning.associate(copy); }, "Foreign scene");
+        f.scene.vertices.push_back({});
+        rejects([&] { skinning.associate(f.scene); }, "Changed tail size");
+        f.scene.vertices.pop_back();
+        f.scene.deform.firstDraw = 0;
+        rejects([&] { skinning.associate(f.scene); }, "Changed first deformed draw");
+        f.scene.deform.firstDraw = 1;
+        f.scene.draws.emplace_back();
+        rejects([&] { skinning.associate(f.scene); }, "Changed draw count");
+        f.scene.draws.pop_back();
+        skinning.associate(f.scene);
+    }
+    // Zero-weight slots point at the actor's first joint, active slots are global.
+    const auto& single = skinning.influences()[12]; // flag vertex 0 is {{1}, {1}}
+    require(single.joints[0] == 4 && single.joints[1] == 3 && single.weights[1] == 0, "Single global joint");
+    const auto& inf = skinning.influences()[13];
+    require(inf.joints[0] == 3 && inf.joints[1] == 4 && inf.weights[2] == 0, "Global joint indices");
+
+    const auto revision = skinning.revision();
+    std::vector<glm::mat4> wrong(2, glm::mat4(1));
+    require(!skinning.setPalette(0, wrong), "Palette size mismatch");
+    std::vector<glm::mat4> bad(3, glm::mat4(1));
+    bad[1][3].x = std::numeric_limits<float>::quiet_NaN();
+    require(!skinning.setPalette(0, bad), "Non-finite palette");
+    require(!skinning.setPalette(2, wrong), "Actor out of range");
+    require(skinning.revision() == revision && skinning.palette(0)[1] == glm::mat4(1),
+            "Rejected palettes keep the resident pose");
+    bad[1] = translation({1, 2, 3});
+    require(skinning.setPalette(0, bad) && skinning.revision() == revision + 1, "Accept a finite palette");
+    require(skinning.setPalette(0, bad) && skinning.revision() == revision + 1,
+            "Identical pose keeps revision");
+    bad[2][3].x = -0.f;
+    require(skinning.setPalette(0, bad) && skinning.revision() == revision + 2, "Signed zero is a new pose");
+    bad[2][3].x = 0.f;
+    require(skinning.setPalette(0, bad) && skinning.revision() == revision + 3, "Restore positive zero");
+
+    // Explicit row layout, independent of GLM storage.
+    glm::mat4 m(1);
+    for (int c = 0; c < 4; ++c)
+        for (int r = 0; r < 4; ++r)
+            m[c][r] = float(c * 4 + r + 1);
+    require(skinning.setPalette(1, std::vector{m, glm::mat4(1)}), "Second actor palette");
+    std::vector<float> rows(skinning.joints() * render::Skinning::JOINT_FLOATS);
+    skinning.pack(rows);
+    const float* j = rows.data() + 3 * 12;
+    const float expected[12] = {1, 2, 3, 13, 5, 6, 7, 14, 9, 10, 11, 15};
+    for (int i = 0; i < 12; ++i)
+        require(j[i] == expected[i], "Palette rows are column xyz plus translation component");
+    rejects([&] { skinning.pack(std::span(rows).first(12)); }, "Short palette rows");
+
+    require(skinning.profile(false).count == 17 && skinning.profile(true).motion == 1 &&
+                skinning.profile(false).joints == 5,
+            "Frame profile");
+    rejects([&] { (void)skinning.profile(true, 1); }, "Partial packed motion");
+}
+
+void equivalence() {
+    Fixture f;
+    render::Skinning skinning(f.scene, f.actors());
+    animation::Player pa, pb;
+    require(pa.bind(f.a) && pb.bind(f.b) && pa.play(0) && pb.play(0), "Bind players");
+    std::vector<Vertex> cpuA(f.a.vertices.size()), cpuB(f.b.vertices.size());
+    std::vector<float> rows(skinning.joints() * render::Skinning::JOINT_FLOATS), prior;
+    std::vector<Vertex> gpuLayout(skinning.vertices());
+    bool first = true;
+    for (double t : {0.0, .35, .8}) {
+        require(pa.seek(t) && pb.seek(t), "Sample");
+        require(animation::writePose(f.a, pa, skinning, 0) == animation::GpuPose::posed &&
+                    animation::writePose(f.b, pb, skinning, 1) == animation::GpuPose::posed,
+                "Write poses");
+        const auto previousA = cpuA, previousB = cpuB;
+        require(pa.skin(cpuA, !first) && pb.skin(cpuB, !first), "CPU skin");
+        skinning.pack(rows);
+        skinning.reference(rows, first ? rows : prior, !first, gpuLayout);
+        for (size_t i = 0; i < gpuLayout.size(); ++i) {
+            const bool inA = i < cpuA.size();
+            const auto& cpu = inA ? cpuA[i] : cpuB[i - cpuA.size()];
+            const auto& ref = gpuLayout[i];
+            require(close(ref.position, cpu.position), "Position matches Player::skin");
+            require(close(ref.normal, cpu.normal), "Normal matches on nonuniform scale");
+            require(close(glm::vec3(ref.tangent), glm::vec3(cpu.tangent)) && ref.tangent.w == cpu.tangent.w,
+                    "Tangent and handedness match");
+            require(ref.uv == cpu.uv, "UV preserved");
+            if (first) {
+                require(ref.color == cpu.color, "RGBA preserved without motion");
+            } else {
+                const auto& last = inA ? previousA[i] : previousB[i - cpuA.size()];
+                require(close(glm::vec3(ref.color), last.position) && ref.color.w == cpu.color.w,
+                        "Prior palette reproduces packed motion");
+            }
+        }
+        for (size_t actor = 0; actor < 2; ++actor) {
+            const auto box = skinning.bounds(actor);
+            const size_t begin = actor ? cpuA.size() : 0, end = begin + skinning.vertices(actor);
+            for (size_t i = begin; i < end; ++i)
+                require(glm::all(glm::greaterThanEqual(gpuLayout[i].position, box.minimum)) &&
+                            glm::all(glm::lessThanEqual(gpuLayout[i].position, box.maximum)),
+                        "Conservative pose bounds");
+        }
+        prior = rows;
+        first = false;
+    }
+    // A reflected leaf flips tangent handedness, matching the CPU path.
+    require(cpuA.back().tangent.w == -f.a.vertices.back().tangent.w, "Reflected joint flips handedness");
+}
+
+void morphs() {
+    Fixture f;
+    render::Skinning skinning(f.scene, f.actors());
+    animation::Player pb, pa;
+    require(pb.bind(f.b) && pb.play(0) && pa.bind(f.a), "Bind");
+    require(pb.morph("empty", .7f), "Inactive morph without deltas");
+    require(animation::writePose(f.b, pb, skinning, 1) == animation::GpuPose::posed,
+            "Empty morph stays on GPU");
+    const auto revision = skinning.revision();
+    require(pb.morph("wave", .5f), "Active morph");
+    require(animation::writePose(f.b, pb, skinning, 1) == animation::GpuPose::morphs &&
+                skinning.revision() == revision,
+            "Active morph weights refuse GPU skinning");
+    require(animation::writePose(f.b, pa, skinning, 1) == animation::GpuPose::invalid,
+            "Player bound elsewhere");
+    require(animation::writePose(f.a, pa, skinning, 1) == animation::GpuPose::invalid, "Wrong actor");
+    require(animation::writePose(f.a, pa, skinning, 2) == animation::GpuPose::invalid, "Missing actor");
+    animation::Player unbound;
+    require(animation::writePose(f.a, unbound, skinning, 0) == animation::GpuPose::invalid, "Unbound player");
+}
+
+// Two independent rigs with identical sizes cannot feed each other's actor.
+void identity() {
+    const auto a = limb(), twin = limb();
+    const auto wa = animation::skinWeights(a), wt = animation::skinWeights(twin);
+    render::Scene scene;
+    scene.vertices.assign(a.vertices.begin(), a.vertices.end());
+    scene.vertices.insert(scene.vertices.end(), twin.vertices.begin(), twin.vertices.end());
+    scene.draws.resize(2);
+    scene.deform = {0, 0, 0};
+    std::vector actors{animation::skinActor(a, wa, 0),
+                       animation::skinActor(twin, wt, uint32_t(a.vertices.size()))};
+    animation::Player pa, pt;
+    require(pa.bind(a) && pt.bind(twin) && pa.play(0) && pt.play(0) && pa.seek(.5) && pt.seek(.5),
+            "Bind twins");
+    {
+        render::Skinning skinning(scene, actors);
+        require(skinning.identity(0) == &a && skinning.identity(1) == &twin, "Actors keep their rig tags");
+        require(animation::writePose(twin, pt, skinning, 0) == animation::GpuPose::invalid &&
+                    animation::writePose(a, pa, skinning, 1) == animation::GpuPose::invalid,
+                "Swapped same-size rigs are rejected");
+        require(animation::writePose(a, pa, skinning, 0) == animation::GpuPose::posed &&
+                    animation::writePose(twin, pt, skinning, 1) == animation::GpuPose::posed,
+                "Matching rigs pose");
+    }
+    for (auto& actor : actors)
+        actor.identity = nullptr;
+    render::Skinning untagged(scene, actors);
+    require(untagged.identity(0) == nullptr &&
+                animation::writePose(twin, pt, untagged, 0) == animation::GpuPose::posed,
+            "Untagged low-level actors are checked by size");
+}
+
+bool same(std::span<const float> a, std::span<const float> b) {
+    return std::ranges::equal(a, b);
+}
+
+// Per-device frame history: two consumers, failed submissions, reset and
+// motion toggles, unchanged and changed revisions and malformed frames.
+void history() {
+    Fixture f;
+    render::Skinning skinning(f.scene, f.actors());
+    const auto still = skinning.profile(false), motion = skinning.profile(true);
+    const auto rows = skinning.joints() * render::Skinning::JOINT_FLOATS;
+    render::SkinHistory first, second;
+
+    auto plan = first.plan(skinning, still, false);
+    require(plan.dispatch && plan.current.size() == rows && plan.prior.empty(), "Initial pose dispatches");
+    plan = first.plan(skinning, still, false); // previous submission failed
+    require(plan.dispatch, "Uncommitted pose dispatches again");
+    first.committed();
+    require(!first.plan(skinning, still, false).dispatch, "Unchanged still pose skips");
+    first.committed();
+    require(!first.plan(skinning, still, true).dispatch, "View reset without motion skips");
+    require(second.plan(skinning, still, false).dispatch, "Every consumer dispatches its initial pose");
+    second.committed();
+
+    std::vector<glm::mat4> pose(3, glm::mat4(1));
+    pose[1] = translation({0, .5f, 0});
+    require(skinning.setPalette(0, pose), "Move actor");
+    require(first.plan(skinning, still, false).dispatch, "Changed revision dispatches");
+    first.committed();
+    require(skinning.setPalette(0, pose) && !first.plan(skinning, still, false).dispatch,
+            "Identical pose keeps the resident result");
+    first.committed();
+    require(second.plan(skinning, still, false).dispatch, "Consumers commit independently");
+
+    std::vector<float> resident(rows), moved(rows);
+    skinning.pack(resident);
+    plan = first.plan(skinning, motion, false);
+    require(plan.dispatch && same(plan.current, resident) && same(plan.prior, resident),
+            "Motion dispatches an unchanged pose against the last submission");
+    first.committed();
+    pose[1] = translation({0, 1, 0});
+    require(skinning.setPalette(0, pose), "Move again");
+    skinning.pack(moved);
+    plan = first.plan(skinning, motion, false);
+    require(same(plan.current, moved) && same(plan.prior, resident), "Prior rows are the last submission");
+    plan = first.plan(skinning, motion, false); // previous submission failed
+    require(same(plan.prior, resident), "Failed submissions keep the prior pose");
+    plan = first.plan(skinning, motion, true);
+    require(same(plan.prior, moved), "View reset uses the current pose as prior");
+    first.committed();
+    plan = first.plan(skinning, still, false);
+    require(plan.dispatch && plan.prior.empty(), "Leaving motion restores RGBA");
+    first.committed();
+    require(!first.plan(skinning, still, false).dispatch, "Still again skips");
+    first.committed();
+    (void)first.plan(skinning, motion, false); // dispatched, submission failed
+    require(first.plan(skinning, still, false).dispatch, "An uncommitted motion dispatch voids the skip");
+    first.committed();
+
+    auto broken = still;
+    broken.count += 1;
+    rejects([&] { (void)first.plan(skinning, broken, false); }, "Vertex count mismatch");
+    broken = still;
+    broken.joints -= 1;
+    rejects([&] { (void)first.plan(skinning, broken, false); }, "Joint count mismatch");
+    broken = still;
+    broken.motion = 2;
+    rejects([&] { (void)first.plan(skinning, broken, false); }, "Malformed motion flag");
+    first.committed(); // nothing pending
+    require(!first.plan(skinning, still, false).dispatch, "Rejected frames keep history");
+
+    Fixture g;
+    render::Skinning other(g.scene, g.actors());
+    require(first.plan(other, other.profile(false), false).dispatch, "Another setup starts fresh");
+}
+
+// High dynamic range affine terms whose translation cancels a large rotated term.
+void cancellation() {
+    render::Scene scene;
+    const glm::vec3 distant(1000, 1000, 1000);
+    for (int i = 0; i < 4; ++i)
+        scene.vertices.push_back(vertex(distant + glm::vec3(float(i) * 1e-3f, float(i % 2) * 1e-3f, 0), .5f));
+    scene.draws.resize(1);
+    scene.deform = {0, 0, 0};
+    std::vector<render::SkinWeights> weights(scene.vertices.size());
+    for (auto& w : weights)
+        w.weights[0] = 1;
+    const render::SkinActor actor{scene.vertices, weights, 1, 0};
+    render::Skinning skinning(scene, std::span(&actor, 1));
+    std::vector<float> rows(render::Skinning::JOINT_FLOATS);
+    std::vector<Vertex> out(scene.vertices.size());
+    for (float scale : {1.f, 1e3f, 4e4f}) {
+        glm::mat4 m = glm::mat4_cast(glm::angleAxis(.7f, glm::normalize(glm::vec3(1, 2, 3))));
+        for (int c = 0; c < 3; ++c)
+            m[c] *= scale;
+        m[3] = glm::vec4(-(glm::mat3(m) * distant), 1);
+        require(skinning.setPalette(0, std::vector{m}), "Large affine pose");
+        skinning.pack(rows);
+        skinning.reference(rows, {}, false, out);
+        const auto box = skinning.bounds(0);
+        for (const auto& v : out)
+            require(glm::all(glm::greaterThanEqual(v.position, box.minimum)) &&
+                        glm::all(glm::lessThanEqual(v.position, box.maximum)),
+                    "Bounds pad cancelled affine terms");
+    }
+}
+} // namespace
+
+int main() try {
+    validation();
+    equivalence();
+    morphs();
+    identity();
+    history();
+    cancellation();
+    std::puts("skinning tests passed");
+    return 0;
+} catch (const std::exception& e) {
+    std::fprintf(stderr, "skinning tests failed: %s\n", e.what());
+    return 1;
+}

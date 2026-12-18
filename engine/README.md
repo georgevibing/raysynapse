@@ -42,6 +42,18 @@ Expect two render tests in the first build and three tests in the second. Both r
 
 Use the [coordinate and residency guide](world/README.md) for a moving local frame, bounded scheduling and sparse edits. Optional [compute visibility](device/README.md) and [outdoor lighting](render/README.md#outdoor-lighting) work with application-owned passes.
 
+## Game building blocks
+
+Each guide below takes caller data. [Night Shift](../examples/game/README.md) combines the camera, actor, weather and display APIs. The separate probes exercise the optional GPU paths.
+
+- [Gameplay helpers](../docs/gameplay.md) for pooled objects, picking, attachments and draw styles
+- [Cameras](../docs/cameras.md) for orthographic views and projecting points to the screen with `engine::render`
+- [Fog and flashlight](../docs/forward.md) and [render targets, HUD and vsync](../docs/display.md) with `engine::device`
+- [Frame statistics](../docs/frame-stats.md) for CPU draw counters on the direct forward path
+- [Level of detail](../docs/lod.md), [culling](../docs/culling.md), [weather](../docs/weather.md) and [loading](../docs/loading.md)
+- [Skinning](../docs/skinning.md) with caller-owned weights in `engine::render` and the device skinning pass
+- [Skinned vertex ranges](../docs/skin-ranges.md) for smaller deformation uploads with `engine::animation`
+
 ## Use it in another CMake project
 
 ```cmake

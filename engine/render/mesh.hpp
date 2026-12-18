@@ -380,13 +380,104 @@ struct MeshHit {
     glm::vec2 uv;
 };
 
-// Closest visible CPU triangle. Project into a frame where the ray is
-// (0,0,t), so the same two-dimensional edge test works at any orientation.
-[[nodiscard]] inline std::optional<MeshHit> raycast(const Scene& scene, const Ray& ray) {
-    using mesh_detail::check;
-    check(mesh_detail::finite(ray.origin) && std::abs(glm::dot(ray.direction, ray.direction) - 1) < .001f &&
+namespace mesh_detail {
+// A ray expressed in a frame where it runs along (0,0,t), so the same
+// two-dimensional edge test works at any orientation. Built once per query.
+struct RayFrame {
+    glm::dvec3 origin, direction;
+    int x, y, z;
+    [[nodiscard]] glm::dvec3 project(glm::dvec3 v) const {
+        const auto t = v[z] / direction[z];
+        return {v[x] - t * direction[x], v[y] - t * direction[y], t};
+    }
+};
+
+[[nodiscard]] inline RayFrame rayFrame(const Ray& ray) {
+    check(finite(ray.origin) && std::abs(glm::dot(ray.direction, ray.direction) - 1) < .001f &&
               ray.distance > 0 && std::isfinite(ray.distance),
           "Expected a finite ray with unit direction and positive reach");
+    RayFrame f{glm::dvec3(ray.origin), glm::dvec3(ray.direction), 0, 0, 0};
+    const auto a = glm::abs(f.direction);
+    f.z = a.x > a.y ? 0 : 1;
+    if (a.z > a[f.z])
+        f.z = 2;
+    f.x = (f.z + 1) % 3;
+    f.y = (f.z + 2) % 3;
+    return f;
+}
+
+inline void checkDraw(const Scene& scene, const Draw& d) {
+    check(d.node < scene.nodes.size() && d.material < scene.materials.size() &&
+              d.firstIndex <= scene.indices.size() && d.indexCount <= scene.indices.size() - d.firstIndex &&
+              d.indexCount % 3 == 0,
+          "Invalid picking draw");
+}
+
+// The exact nearest-triangle test for one validated draw. A triangle replaces
+// the current hit when it is closer, or equally close with a lower draw ID.
+// Within a draw the lowest triangle wins a tie. Visiting draws in any order
+// therefore returns the same hit as visiting them in ascending order.
+inline void intersect(const Scene& scene, const RayFrame& f, std::size_t id, double& limit,
+                      std::optional<MeshHit>& hit) {
+    using V = glm::dvec3;
+    const auto& d = scene.draws[id];
+    const auto& world = scene.nodes[d.node].world;
+    const glm::dmat3 axes(world);
+    const glm::dmat3 basis(f.project(axes[0]), f.project(axes[1]), f.project(axes[2]));
+    const auto offset = f.project(V(world[3]) - f.origin);
+    // Reject disjoint projected boxes before visiting their triangles.
+    const V lo(d.minimum), hi(d.maximum), half = (hi - lo) * .5;
+    const auto center = basis * ((lo + hi) * .5) + offset;
+    const auto extent =
+        glm::abs(basis[0]) * half.x + glm::abs(basis[1]) * half.y + glm::abs(basis[2]) * half.z;
+    if (std::abs(center.x) > extent.x || std::abs(center.y) > extent.y || center.z + extent.z < 0 ||
+        center.z - extent.z > limit)
+        return;
+    const auto edge = [](V u, V v) { return u.x * v.y - u.y * v.x; };
+    const auto vertex = [&](std::uint32_t i) -> const Vertex& {
+        const auto v = scene.indices[static_cast<std::size_t>(d.firstIndex) + i];
+        check(v < scene.vertices.size(), "Invalid picking vertex");
+        return scene.vertices[v];
+    };
+    const bool doubleSided = scene.materials[d.material].doubleSided;
+    for (std::uint32_t j = 0; j < d.indexCount; j += 3) {
+        const auto &p = vertex(j), &q = vertex(j + 1), &r = vertex(j + 2);
+        const auto u = basis * V(p.position) + offset, v = basis * V(q.position) + offset,
+                   w = basis * V(r.position) + offset;
+        const V weights(edge(v, w), edge(w, u), edge(u, v));
+        if (glm::any(glm::lessThan(weights, V(0))) && glm::any(glm::greaterThan(weights, V(0))))
+            continue;
+        const double area = weights.x + weights.y + weights.z;
+        if (area == 0 || (!doubleSided && area * f.direction[f.z] > 0))
+            continue;
+        const V bary = weights / area;
+        const auto distance = glm::dot(bary, V(u.z, v.z, w.z));
+        if (!(distance >= 0 && distance <= limit) || (hit && distance == limit && id >= hit->draw))
+            continue;
+        auto normal =
+            glm::cross(axes * (V(q.position) - V(p.position)), axes * (V(r.position) - V(p.position)));
+        if (!(glm::dot(normal, normal) > 0))
+            continue;
+        if (glm::dot(f.direction, normal) > 0)
+            normal = -normal;
+        const auto uv = glm::dvec2(p.uv) * bary.x + glm::dvec2(q.uv) * bary.y + glm::dvec2(r.uv) * bary.z;
+        hit = MeshHit{id,
+                      j / 3,
+                      static_cast<float>(distance),
+                      glm::vec3(f.origin + distance * f.direction),
+                      glm::vec3(glm::normalize(normal)),
+                      glm::vec3(bary),
+                      glm::vec2(uv)};
+        limit = distance;
+    }
+}
+} // namespace mesh_detail
+
+// Closest visible CPU triangle. Ties resolve to the lowest draw ID, then the
+// lowest triangle. game::Picker shares the same per-draw test.
+[[nodiscard]] inline std::optional<MeshHit> raycast(const Scene& scene, const Ray& ray) {
+    using mesh_detail::check;
+    const auto frame = mesh_detail::rayFrame(ray);
     std::vector<bool> visible;
     visible.reserve(scene.nodes.size());
     for (const auto& n : scene.nodes) {
@@ -394,74 +485,12 @@ struct MeshHit {
               "Invalid picking hierarchy");
         visible.push_back(n.visible && (n.parent < 0 || visible[static_cast<std::size_t>(n.parent)]));
     }
-    using V = glm::dvec3;
-    const V direction(ray.direction), origin(ray.origin), a = glm::abs(direction);
-    int z = a.x > a.y ? 0 : 1;
-    if (a.z > a[z])
-        z = 2;
-    const int x = (z + 1) % 3, y = (z + 2) % 3;
-    const auto project = [&](V v) {
-        const auto t = v[z] / direction[z];
-        return V(v[x] - t * direction[x], v[y] - t * direction[y], t);
-    };
-    const auto edge = [](V u, V v) { return u.x * v.y - u.y * v.x; };
     std::optional<MeshHit> hit;
     double limit = ray.distance;
     for (std::size_t id = 0; id < scene.draws.size(); ++id) {
-        const auto& d = scene.draws[id];
-        check(d.node < visible.size() && d.material < scene.materials.size() &&
-                  d.firstIndex <= scene.indices.size() &&
-                  d.indexCount <= scene.indices.size() - d.firstIndex && d.indexCount % 3 == 0,
-              "Invalid picking draw");
-        if (!visible[d.node])
-            continue;
-        const auto& world = scene.nodes[d.node].world;
-        const glm::dmat3 axes(world);
-        const glm::dmat3 basis(project(axes[0]), project(axes[1]), project(axes[2]));
-        const auto offset = project(V(world[3]) - origin);
-        // Reject disjoint projected boxes before visiting their triangles.
-        const V lo(d.minimum), hi(d.maximum), half = (hi - lo) * .5;
-        const auto center = basis * ((lo + hi) * .5) + offset;
-        const auto extent =
-            glm::abs(basis[0]) * half.x + glm::abs(basis[1]) * half.y + glm::abs(basis[2]) * half.z;
-        if (std::abs(center.x) > extent.x || std::abs(center.y) > extent.y || center.z + extent.z < 0 ||
-            center.z - extent.z > limit)
-            continue;
-        const auto vertex = [&](std::uint32_t i) -> const Vertex& {
-            const auto v = scene.indices[static_cast<std::size_t>(d.firstIndex) + i];
-            check(v < scene.vertices.size(), "Invalid picking vertex");
-            return scene.vertices[v];
-        };
-        for (std::uint32_t j = 0; j < d.indexCount; j += 3) {
-            const auto &p = vertex(j), &q = vertex(j + 1), &r = vertex(j + 2);
-            const auto u = basis * V(p.position) + offset, v = basis * V(q.position) + offset,
-                       w = basis * V(r.position) + offset;
-            const V weights(edge(v, w), edge(w, u), edge(u, v));
-            if (glm::any(glm::lessThan(weights, V(0))) && glm::any(glm::greaterThan(weights, V(0))))
-                continue;
-            const double area = weights.x + weights.y + weights.z;
-            if (area == 0 || (!scene.materials[d.material].doubleSided && area * direction[z] > 0))
-                continue;
-            const V bary = weights / area;
-            const auto distance = glm::dot(bary, V(u.z, v.z, w.z));
-            if (!(distance >= 0 && distance <= limit) || (hit && distance == limit))
-                continue;
-            auto normal =
-                glm::cross(axes * (V(q.position) - V(p.position)), axes * (V(r.position) - V(p.position)));
-            if (!(glm::dot(normal, normal) > 0))
-                continue;
-            if (glm::dot(direction, normal) > 0)
-                normal = -normal;
-            const auto uv = glm::dvec2(p.uv) * bary.x + glm::dvec2(q.uv) * bary.y + glm::dvec2(r.uv) * bary.z;
-            hit = MeshHit{id,
-                          j / 3,
-                          static_cast<float>(distance),
-                          glm::vec3(origin + distance * direction),
-                          glm::vec3(glm::normalize(normal)),
-                          glm::vec3(bary),
-                          glm::vec2(uv)};
-            limit = distance;
-        }
+        mesh_detail::checkDraw(scene, scene.draws[id]);
+        if (visible[scene.draws[id].node])
+            mesh_detail::intersect(scene, frame, id, limit, hit);
     }
     return hit;
 }

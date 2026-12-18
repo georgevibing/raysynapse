@@ -15,6 +15,14 @@ void check(bool ok, const char* message) {
 bool close(glm::vec3 a, glm::vec3 b) {
     return glm::length(a - b) < 1e-4f;
 }
+// The latest revision is recorded and its entry covers exactly this actor.
+template <class Skeleton> bool latest(const Scene& scene, const SkinnedMesh<Skeleton>& actor) {
+    using History = Scene::Deformation;
+    const auto& deform = scene.deform;
+    return deform.revision != 0 && deform.recorded == deform.revision &&
+           deform.history[History::index(deform.revision)] ==
+               History::Change{actor.firstVertex, static_cast<std::uint32_t>(actor.rig.vertices.size())};
+}
 bool rejected(Scene& scene, const std::filesystem::path& path, ReadOptions options = {}) {
     try {
         (void)appendActor(scene, path, options);
@@ -33,6 +41,10 @@ void heldPose(const std::filesystem::path& path) {
     auto& count = scene.deform.revision;
     check(!cache.publish() && count == 0, "unbound player");
     check(player.bind(actor.rig) && cache.publish() && cache.publish() && count == 1, "exact repeat");
+    const auto ring = scene.deform.history;
+    check(latest(scene, actor) && cache.publish() && count == 1 && scene.deform.recorded == 1 &&
+              scene.deform.history == ring,
+          "publication records the actor range and repeats leave it");
     check(player.morph("stretch", .25f) && cache.publish() && count == 2, "morph change");
     check(player.morph("stretch", std::nextafter(.25f, 1.f)) && cache.publish() && count == 3,
           "one-ULP morph change");
@@ -53,6 +65,11 @@ void heldPose(const std::filesystem::path& path) {
     SkinCache second(scene, other, neighbour);
     check(neighbour.bind(other.rig) && second.publish() && cache.publish() && second.publish() && count==12,
           "another writer conservatively invalidates the shared revision");
+    check(latest(scene, other) && other.firstVertex == actor.firstVertex + actor.rig.vertices.size() &&
+              scene.deform.history[Scene::Deformation::index(11)] ==
+                  Scene::Deformation::Change{actor.firstVertex,
+                                             static_cast<std::uint32_t>(actor.rig.vertices.size())},
+          "adjacent actors record their own consecutive ranges");
     check(second.publish() && count==12, "single-writer hold resumes");
 }
 

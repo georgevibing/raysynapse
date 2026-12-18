@@ -1,6 +1,8 @@
 #include "transport.hpp"
 #include "../materials/environment.hpp"
 #include "../render/atmosphere.hpp"
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <glm/ext/matrix_clip_space.hpp>
 #include <glm/ext/matrix_transform.hpp>
@@ -156,6 +158,10 @@ void Pipeline::setLights(std::span<const render::lights::Light> lights, render::
 void Pipeline::checkProfile(const render::ViewInput& input, const Lighting& lighting,
                             const Effects& effects) const {
     detail::validateFinish(effects.finish);
+    // Constants has no free slot for these. Refuse rather than drop them silently.
+    if (lighting.spotOuterCos > -1 || lighting.fogDensity > 0)
+        throw std::invalid_argument("Lighting spot cone and fog are forward Device only. Use "
+                                    "Pipeline::setLights spots or Quality::atmosphere");
     if (effects.recenter && (!photometric || tracing() || atmosphereHeight > 0 ||
                              effects.measurement != Measurement::none ||
                              input.sampling != render::Sampling::temporal || !input.jitter))
@@ -358,6 +364,70 @@ std::span<const std::byte> SkinUpload::changed() const {
     if (first == UINT32_MAX || revision == scene.deform.revision)
         return {};
     return std::as_bytes(std::span(scene.vertices).subspan(first));
+}
+SkinUpload::Ranges SkinUpload::ranges() const {
+    Ranges result;
+    const auto tail = changed(); // Also enforces the fixed topology.
+    if (tail.empty())
+        return result;
+    const auto whole = [&] {
+        result.items[0] = {offset(), tail};
+        result.count = 1;
+        result.bytes = tail.size();
+        return result;
+    };
+    using History = render::Scene::Deformation;
+    const auto& deform = scene.deform;
+    // The ring describes the latest revision only when it was the last one recorded.
+    if (deform.revision != deform.recorded || deform.revision < revision ||
+        deform.revision - revision > uint64_t{History::HISTORY})
+        return whole();
+    struct Span {
+        size_t begin, end;
+    };
+    std::array<Span, History::HISTORY> spans{};
+    size_t n = 0;
+    for (uint64_t r = revision + 1, last = deform.revision;; ++r) {
+        const auto& change = deform.history[History::index(r)];
+        if (change.count == 0 || change.firstVertex < first || change.firstVertex >= count ||
+            change.count > count - change.firstVertex)
+            return whole(); // Unrecorded, overwritten or invalid history.
+        const Span next{change.firstVertex, size_t(change.firstVertex) + change.count};
+        size_t at = n++;
+        for (; at > 0 && spans[at - 1].begin > next.begin; --at)
+            spans[at] = spans[at - 1];
+        spans[at] = next;
+        if (r == last)
+            break;
+    }
+    size_t merged = 0; // Union overlapping and adjacent ranges.
+    for (size_t i = 1; i < n; ++i) {
+        if (spans[i].begin <= spans[merged].end)
+            spans[merged].end = std::max(spans[merged].end, spans[i].end);
+        else
+            spans[++merged] = spans[i];
+    }
+    n = merged + 1;
+    while (n > MAX_RANGES) { // Close the smallest gap to bound copy commands.
+        size_t best = 0;
+        for (size_t i = 1; i + 1 < n; ++i)
+            if (spans[i + 1].begin - spans[i].end < spans[best + 1].begin - spans[best].end)
+                best = i;
+        spans[best].end = spans[best + 1].end;
+        std::copy(spans.begin() + best + 2, spans.begin() + n, spans.begin() + best + 1);
+        --n;
+    }
+    for (size_t i = 0; i < n; ++i) {
+        const auto vertices =
+            std::span(scene.vertices).subspan(spans[i].begin, spans[i].end - spans[i].begin);
+        const auto bytes = std::as_bytes(vertices);
+        result.items[i] = {spans[i].begin * sizeof(render::Vertex), bytes};
+        result.bytes += bytes.size();
+    }
+    result.count = n;
+    // Nearly whole-tail updates (>= 3/4) are cheaper as one copy. No multiplication
+    // so 32-bit size_t (wasm) cannot overflow.
+    return result.bytes >= tail.size() - tail.size() / 4 ? whole() : result;
 }
 std::span<const render::Vertex> SkinUpload::bindPose() const {
     if (!changed().empty() || first == UINT32_MAX || count - first > 65535u * 128u)

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-#include "import.hpp"
+#include "skin-range.hpp"
 #include <algorithm>
 
 namespace engine::animation {
@@ -21,7 +21,7 @@ template <class Skeleton> class SkinCache {
 
     // Sample animation and apply layers, IK and morph edits before calling.
     // Success includes an exact repeat. Only a fresh skin advances
-    // scene.deform.revision.
+    // scene.deform.revision and records this actor's vertex range.
     [[nodiscard]] bool publish() {
         const auto joints = player_.joints();
         const auto weights = player_.weights();
@@ -34,7 +34,7 @@ template <class Skeleton> class SkinCache {
             player_.maximum() == upper_ && equal(joints, joints_) && equal(weights, weights_))
             return true;
         reset();
-        if (!actor_.skin(scene_, player_))
+        if (!skinRange(scene_, actor_, player_))
             return false;
         std::ranges::copy(joints, joints_.begin());
         std::ranges::copy(weights, weights_.begin());

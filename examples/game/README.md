@@ -1,0 +1,145 @@
+# Night Shift
+
+A short first-person game at the Night Line ticket counter. The same [gameplay header](game.hpp) runs in a native Direct3D 12 window on Windows and in a WebGPU page. The [host](main.cpp) owns the window or canvas, input, frame pacing, smoke runs and captures. The station comes from the [Night Line pack](../night-line/README.md).
+
+## Build and play
+
+Use a Windows x64 developer prompt with GNU Make, CMake 3.28 or newer, Ninja, Node 24, `slangc` on PATH and the [Night Line prerequisites](../night-line/README.md#open-the-hall). The first build exports the station with Blender. Later builds reuse a matching pack. From the repository root run
+
+```sh
+./dev game
+```
+
+In PowerShell use `./dev.cmd game`. This builds the player, runs its play tests and opens the window. Put player options after `--`, for example `./dev game -- --limit 60 --scale 0.75`. See the [launcher guide](../../docs/dev.md) for previews and reusing a build.
+
+For the browser activate Emscripten first. The command serves the page on 127.0.0.1 until you press Ctrl+C.
+
+```sh
+./dev game --web
+```
+
+Open the printed address in desktop Chrome or Edge and press **Start shift**. Add `?play` to skip the start panel or `?drag` to look by dragging without pointer lock. `?scale=0.75` renders fewer pixels and `?scale=1.5` renders more. Join several with `&`, for example `?play&scale=0.75`.
+
+### Use make directly
+
+| Command | Result |
+|---|---|
+| `make game` | Builds `out/game/player/game.exe` and runs the play tests. It does not open the game |
+| `make game-web` | Builds the WebGPU page into `out/game-web/player` |
+| `make game-serve` | Serves the built page on 127.0.0.1. Set `PORT=8081` to change the default 8080 |
+
+Each build copies the pack and the forward shaders into the player. Rebuild after changing the pack. Pass `--pack PATH` to `game.exe` to try another compiled station without rebuilding.
+
+To configure with CMake yourself, pass the absolute path of a compiled pack.
+
+```powershell
+node examples/night-line/build.mjs --out out/night-line
+$pack = (Resolve-Path out/night-line/night-line.pack).Path
+cmake -S examples/game -B out/game -G Ninja -DCMAKE_BUILD_TYPE=Release "-DSTATION_PACK=$pack"
+cmake --build out/game
+```
+
+## Controls
+
+| Input | Action |
+|---|---|
+| WASD | Move |
+| Mouse or arrow keys | Look |
+| Space and Q | Up and down while flying |
+| E | Interact |
+| F | Flashlight |
+| N and X | Spawn and remove |
+| Backtick | Enter free flight and return to the previous camera |
+| V | Show or hide the overhead counter camera beside your view |
+| T | Evening dust on and off |
+| R | Reset the shift |
+| H | Show or hide Controls in the browser |
+| Escape | Release the mouse. On Windows a second Escape quits |
+
+Keys follow physical positions, so WASD works on other layouts too. Click the view to lock the pointer. Drag looks around without a lock, using the right button on Windows and any button in the browser. The Windows title bar shows the adapter, frame rate and CPU time per frame including present. In the browser press H to find them in **Controls**.
+
+## Test without a player
+
+`--smoke N` plays N frames at a fixed 1/60 s. The game's autopilot turns to the key, presses E, turns to the lever and presses E again through the same input as a person. A run of 180 frames or more must clear the shift.
+
+```powershell
+out/game/player/game.exe --smoke 180
+out/game/player/game.exe --smoke 60 --capture out/game-split.png --size 1600x900
+out/game/player/game.exe --smoke 300 --visible --no-vsync
+```
+
+Frames count from 0 and follow the same schedule for every N, so choose N to stop at the view you want.
+
+| Frame | Script |
+|---|---|
+| 0 | Untouched start view. This is all `--smoke 1` draws |
+| 1 onward | Autopilot looks and presses E until the line is clear |
+| 8 and 24 | F on and off |
+| 36 and 72 | V opens and closes the overhead camera. `--smoke 60` ends with it open |
+| 76 and 100 | T turns evening dust on and off. The game shows a message if dust is unavailable |
+| About 110 | Shift cleared. Later frames add no input |
+
+`--capture FILE` renders offscreen and saves the last frame as PNG. Without `--smoke` it runs 120 frames, while the win panel is still fading in. Use `--smoke 180` for the finished panel.
+
+Each run prints the adapter and one summary line with frames, size, win state and mean CPU time. The exit code is 1 if the window closes early, rendering fails or a run of 180 frames or more ends without a win. A capture is still saved in that last case. Shorter runs only report the win state.
+
+In the browser `?smoke=N` plays the same script at the current canvas size. Run `./dev game --web -- smoke=180` to open with it. Read `window.nightShift` for `state`, `adapter`, `error`, `notes`, `won`, `frames`, `scale` and the `smoke` result. The state ends as `smoke-done`, or `failed` with a message when a run of 180 frames or more does not win.
+
+`make game` also runs the native play tests. Run `node --test examples/game/input.test.mjs` for the browser key and mouse mapping. It needs no GPU.
+
+[Check the browser player](review.md) with a scripted camera, interactive controls and a narrow viewport.
+
+## Options
+
+| Option | Effect |
+|---|---|
+| `--pack PATH` | Station pack. Defaults to `night-line.pack` beside the executable |
+| `--size WxH` | Initial client or smoke size, 16 to 8192 pixels per side. Defaults to 1280x720 |
+| `--scale S` | Render the 3D views at 0.25 to 2 times the window size, in play and smoke runs. Defaults to 1 |
+| `--limit HZ` | Cap interactive play at a whole number from 1 to 1000 frames per second. Defaults to uncapped. Smoke runs print a warning and ignore it |
+| `--no-vsync` | Present without waiting for vertical sync |
+| `--fps` | Print frame rate and CPU time once per second |
+| `--smoke N` | Play 1 to 100000 scripted frames, then exit. From 180 on the shift must be cleared |
+| `--capture FILE` | Save the last offscreen frame as PNG |
+| `--visible` | Show the window during a smoke run |
+| `--debug` | Enable the D3D12 debug layer from Windows Graphics Tools |
+| `--help` | List options and controls |
+
+A value outside its range, text such as `nan` or a missing value stops the player with a message and exit code 1. The browser shows the same kind of message for a bad `?scale`.
+
+### Render scale
+
+`--scale` and `?scale` resize your view and the overhead camera. The window, HUD, captures and lens framing keep their size, and the monitor feed stays at 320 × 240. Try 0.75 when the GPU is the bottleneck and 1.5 or 2 for smoother edges. A scale of 1.5 draws 2.25 times as many pixels.
+
+Each view is limited to 8192 pixels per side. All views together, including the feed, share 33,554,432 pixels, and the overhead camera gets half of what the feed leaves. A view over a limit shrinks to fit and keeps its proportions. The player does not report this. A 3840 × 2160 window fits at scale 2.
+
+### Frame cap
+
+The player sleeps between frames and wakes for input, so a cap also lowers CPU and GPU use. A late frame skips the missed ones without a burst afterwards.
+
+- With vsync on, the display rate is still the upper limit. Caps that divide it evenly, such as 60 at 120 Hz, look smoothest. A cap at or just below the display rate can drop an occasional frame, so leave `--limit` off there.
+- Use `--no-vsync` with a cap above the display rate.
+- Below 10 the shift runs slower than real time, because one frame advances the game by at most 0.1 s.
+- While you drag or resize the window, Windows drives drawing at about 60 Hz or less and the cap can pace unevenly.
+- The browser has no cap. It draws once per animation frame.
+
+## Troubleshooting
+
+- **Configure stops at STATION_PACK.** Build the pack with `node examples/night-line/build.mjs --out out/night-line` and pass its absolute path.
+- **Missing station pack or shader folder at startup.** Rebuild the `game` target. It stages both beside the executable. Running a copied `game.exe` needs the `shaders` folder and pack next to it, or `--pack`.
+- **A Night Shift warning appears at startup.** The station loaded with a fallback, such as a clock hand that stays still. The game remains playable. Rebuild the Night Line pack if the warning is unexpected. The browser also lists these in `window.nightShift.notes`.
+- **The scripted shift was not cleared.** Repeat with `--visible` to watch the run, or add `--capture` to save its last frame. A custom `--pack` can block the view of the key or lever.
+- **Keys do nothing.** Click the view to give it focus. In the browser, focus leaves the game while a menu or button is selected.
+- **The mouse does not turn the camera.** Click once to lock it. If the browser refuses pointer lock, drag instead or open the page with `?drag`. On Windows raw mouse input can be unavailable in remote sessions, where right-drag and arrow keys still work.
+- **The cursor stays hidden on Windows.** Press Escape or switch windows to release it.
+- **The browser reports WebGPU unavailable or a software adapter.** Use a current desktop Chrome or Edge, enable hardware acceleration and update the graphics driver. Serve from `127.0.0.1` or https, since WebGPU requires a secure page.
+- **Graphics device lost or Rendering stopped.** The page stops drawing and shows the message. Reload to rebuild the station. On Windows the player rebuilds the device and restarts the shift up to two times, then exits with the error.
+- **Low frame rate.** The browser caps the drawing buffer at 2× device pixels and 3840 × 2160 pixels in total. Try `?scale=0.75` or `--scale 0.75`, shrink the window, or compare `--no-vsync` on Windows. Check that no `--limit` is set. Report the adapter line with any timing.
+
+## Limits
+
+- Windows needs a Direct3D 12 adapter with Shader Model 6.5. Build with MSVC or clang-cl because the entry point is `wmain`.
+- `--capture` uses an offscreen device, so it cannot record a visible window. The browser has no capture option. Use the browser's screenshot tools.
+- A smoke run checks that frames render and that the shift can be won. It does not compare images or check that F, V and T look right.
+- The Windows player draws during a window drag at about 60 Hz, or less under a lower cap. Minimizing pauses the game.
+- Device loss in the browser needs a reload. Progress in the current shift is lost.

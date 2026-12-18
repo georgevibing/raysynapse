@@ -1,0 +1,18 @@
+#!/bin/sh
+# Build and launch RaySynapse players from the repository root.
+# Usage ./dev <player> [options] [-- player arguments]. See docs/dev.md.
+# Set NODE to use a specific Node.js 24 executable.
+set -eu
+
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+node_bin=${NODE:-node}
+
+if ! command -v "$node_bin" >/dev/null 2>&1; then
+  echo "Node.js 24 is required but $node_bin was not found." >&2
+  echo "Install Node.js 24 LTS from https://nodejs.org/ or set NODE to its path." >&2
+  exit 1
+fi
+
+RAYSYNAPSE_DEV=./dev
+export RAYSYNAPSE_DEV
+exec "$node_bin" "$here/tools/dev.mjs" "$@"

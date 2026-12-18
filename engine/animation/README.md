@@ -2,6 +2,8 @@
 
 Enable `ENGINE_BUILD_ANIMATION` to link `engine::animation`. A [Player](animation.hpp) samples a borrowed [Rig](animation.hpp) with C++23, GLM and the renderer's vertex type. The CPU path uses SIMD on x64 and Wasm with a scalar fallback. It needs no device, editor, importer or Node installation. Enable `ENGINE_BUILD_ASSETS` too for the [scene adapter](import.hpp). Both targets are optional.
 
+Call [skinRange](skin-range.hpp) instead of `actor.skin` to record only the actor's vertex range for the device upload. See [Skinned vertex ranges](../../docs/skin-ranges.md) and [Skinning](../../docs/skinning.md) for the device path.
+
 ## Try a moving mesh
 
 In a developer shell from the directory containing `engine`, use a C++23 compiler, Ninja, CMake and Node 24. This fixture uses built-in Node modules.

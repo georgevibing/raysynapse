@@ -109,8 +109,7 @@ template <typename T> void appendRecords(std::vector<T>& dst, std::vector<T>& sr
 }
 } // namespace
 
-MeshRange detail::append(Scene& scene, const std::filesystem::path& path, Rig& rig, ReadOptions options) {
-    Reader file(path);
+static MeshRange appendFrom(Scene& scene, Reader& file, Rig& rig, ReadOptions options) {
     MeshRange actor;
     rig = readRig(file, options.signature);
     auto mesh = assets::readScene(file, {.magic = options.meshSignature,
@@ -150,6 +149,16 @@ MeshRange detail::append(Scene& scene, const std::filesystem::path& path, Rig& r
     scene.deform.firstDraw = std::min(scene.deform.firstDraw, actor.firstDraw);
     scene.deform.firstVertex = std::min(scene.deform.firstVertex, actor.firstVertex);
     return actor;
+}
+
+MeshRange detail::append(Scene& scene, const std::filesystem::path& path, Rig& rig, ReadOptions options) {
+    Reader file(path);
+    return appendFrom(scene, file, rig, options);
+}
+
+MeshRange detail::append(Scene& scene, std::span<const std::byte> bytes, Rig& rig, ReadOptions options) {
+    Reader file(bytes);
+    return appendFrom(scene, file, rig, options);
 }
 
 bool MeshRange::matches(const Scene& scene, const Rig& rig, const Player& player) const {

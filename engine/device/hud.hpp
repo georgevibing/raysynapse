@@ -1,0 +1,269 @@
+#pragma once
+
+// Portable display composition for the forward Device and the HDR Pipeline.
+// CPU only. Backends consume HudQuad records directly. See docs/display.md.
+
+#include "../render/scene.hpp"
+#include <glm/glm.hpp>
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <stdexcept>
+#include <string_view>
+#include <vector>
+
+namespace engine::gpu {
+
+// An offscreen forward view. Dimensions are independent of the window. An
+// optional scene material ID displays this feed as albedo in later views.
+struct RenderTarget {
+    unsigned width = 0, height = 0;
+    unsigned material = UINT32_MAX;
+    // Optimisation hint for D3D12, like Config::offscreenClear. Match the Lighting::clear passed to
+    // renderTo(), which still sets the actual colour. The default equals Lighting{}.clear.
+    glm::vec4 clearHint{.025f, .035f, .05f, 1};
+    // Ignores the hint. Changing only the hint must not reallocate a feed and lose its image.
+    bool operator==(const RenderTarget& other) const {
+        return width == other.width && height == other.height && material == other.material;
+    }
+};
+
+inline constexpr size_t maxTargets = 16;
+// Colour and depth together use 8 bytes per pixel, 256 MiB at this limit.
+inline constexpr uint64_t maxTargetPixels = uint64_t(1) << 25;
+
+// GPU record. Pixel rectangles are x, y, width, height from the top left.
+// UV is u, v, du, dv. Colour is straight alpha in display (sRGB encoded) units.
+struct HudQuad {
+    glm::vec4 rect, uv, color;
+    uint32_t mode, source, reserved0, reserved1;
+    static constexpr uint32_t textured = 1; // Multiply by the source texel.
+    static constexpr uint32_t encoded = 2;  // Backend flag: re-encode an sRGB-decoded texel.
+    static constexpr uint32_t opaque = 4;   // Ignore source alpha. Used for render targets.
+    static constexpr uint32_t none = UINT32_MAX;
+    static constexpr uint32_t feed = 0x80000000u; // Source bit selecting a render target.
+};
+static_assert(sizeof(HudQuad) == 64 && offsetof(HudQuad, mode) == 48);
+
+struct DisplayStats {
+    unsigned views = 0; // renderTo calls in the last presented frame
+    size_t quads = 0, batches = 0;
+};
+
+// Draw order is call order. Later quads blend over earlier ones. clear()
+// keeps the allocation, so a host can rebuild the same Hud every frame.
+class Hud {
+  public:
+    static constexpr size_t capacity = 65536;
+
+    Hud& target(unsigned id, glm::vec4 box, glm::vec4 uv = {0, 0, 1, 1}, glm::vec4 tint = glm::vec4(1)) {
+        // IDs at or past maxTargets can never name a live target, and feed | 0x7fffffff would
+        // equal HudQuad::none. Smaller IDs without a live target still fail later in checkHud.
+        if (id >= maxTargets)
+            throw std::invalid_argument("Invalid HUD target");
+        push(box, uv, tint, HudQuad::textured | HudQuad::opaque, HudQuad::feed | id);
+        return *this;
+    }
+    Hud& rect(glm::vec4 box, glm::vec4 color) {
+        push(box, {0, 0, 1, 1}, color, 0, HudQuad::none);
+        return *this;
+    }
+    // Index into scene.textures. RGBA8 or sRGB8 sources only.
+    Hud& sprite(unsigned texture, glm::vec4 box, glm::vec4 uv = {0, 0, 1, 1},
+                glm::vec4 color = glm::vec4(1)) {
+        if (texture >= HudQuad::feed)
+            throw std::invalid_argument("Invalid HUD texture");
+        push(box, uv, color, HudQuad::textured, texture);
+        return *this;
+    }
+    // Each byte selects one cell of a 16 x 16 atlas, row-major from the top left.
+    // '\n' starts a new line at origin.x and a space only advances. cell is one glyph in pixels.
+    Hud& text(unsigned texture, std::string_view ascii, glm::vec2 origin, glm::vec2 cell,
+              glm::vec4 color = glm::vec4(1)) {
+        if (texture >= HudQuad::feed || !bounded(glm::vec4(origin, cell)) || cell.x <= 0 || cell.y <= 0 ||
+            !validColor(color))
+            throw std::invalid_argument("Invalid HUD text");
+        const auto before = items.size();
+        try {
+            glm::vec2 pen = origin;
+            for (const char c : ascii) {
+                const auto code = static_cast<unsigned char>(c);
+                if (code == '\n') {
+                    pen = {origin.x, pen.y + cell.y};
+                    continue;
+                }
+                // The pen can run past the coordinate limit on long lines. push() rejects
+                // such glyphs, and the catch below rolls back this call's quads.
+                if (code != ' ')
+                    push(glm::vec4(pen, cell),
+                         glm::vec4(float(code % 16) / 16, float(code / 16) / 16, 1.f / 16, 1.f / 16), color,
+                         HudQuad::textured, texture);
+                pen.x += cell.x;
+            }
+        } catch (...) {
+            items.resize(before);
+            throw;
+        }
+        return *this;
+    }
+    // Restrict later quads to a rectangle. The CPU trims rectangles and UVs.
+    Hud& clip(glm::vec4 box) {
+        if (!finite(box) || box.z < 0 || box.w < 0)
+            throw std::invalid_argument("Invalid HUD clip");
+        bounds = box;
+        clipped = true;
+        return *this;
+    }
+    Hud& unclip() noexcept {
+        clipped = false;
+        return *this;
+    }
+    void clear() noexcept {
+        items.clear();
+        clipped = false;
+    }
+
+    [[nodiscard]] std::span<const HudQuad> quads() const noexcept { return items; }
+    [[nodiscard]] bool empty() const noexcept { return items.empty(); }
+    [[nodiscard]] size_t size() const noexcept { return items.size(); }
+
+    // f(first, count, source). Untextured quads join the surrounding batch.
+    template <class F> static void forEachBatch(std::span<const HudQuad> list, F&& f) {
+        size_t start = 0;
+        uint32_t key = HudQuad::none;
+        for (size_t i = 0; i < list.size(); ++i) {
+            const auto source = list[i].source;
+            if (source == HudQuad::none)
+                continue;
+            if (key != HudQuad::none && source != key) {
+                f(start, i - start, key);
+                start = i;
+            }
+            key = source;
+        }
+        if (start < list.size())
+            f(start, list.size() - start, key);
+    }
+    [[nodiscard]] size_t batches() const noexcept {
+        size_t count = 0;
+        forEachBatch(items, [&](size_t, size_t, uint32_t) { ++count; });
+        return count;
+    }
+
+  private:
+    std::vector<HudQuad> items;
+    glm::vec4 bounds{0};
+    bool clipped = false;
+
+    // Limit for every rect and UV component and for their endpoints (x + w, u + du).
+    // Far beyond any screen or atlas, yet sums and clip results stay finite in float.
+    // Clip bounds need no limit: results lie inside the already bounded quad.
+    static constexpr float coordLimit = 1e8f;
+
+    template <class V> static bool finite(const V& v) {
+        for (int i = 0; i < V::length(); ++i)
+            if (!std::isfinite(v[i]))
+                return false;
+        return true;
+    }
+    static bool bounded(glm::vec4 v) {
+        return finite(v) && glm::all(glm::lessThanEqual(glm::abs(v), glm::vec4(coordLimit))) &&
+               std::abs(v.x + v.z) <= coordLimit && std::abs(v.y + v.w) <= coordLimit;
+    }
+    static bool validColor(glm::vec4 c) {
+        return finite(c) && !glm::any(glm::lessThan(c, glm::vec4(0))) &&
+               !glm::any(glm::greaterThan(c, glm::vec4(1)));
+    }
+
+    void push(glm::vec4 r, glm::vec4 uv, glm::vec4 color, uint32_t mode, uint32_t source) {
+        if (!bounded(r) || r.z < 0 || r.w < 0 || !bounded(uv) || !validColor(color))
+            throw std::invalid_argument(
+                "HUD rectangles need bounded finite nonnegative sizes, bounded UVs and "
+                "colours in [0, 1]");
+        if (r.z == 0 || r.w == 0)
+            return;
+        if (clipped) {
+            const float x0 = std::max(r.x, bounds.x), y0 = std::max(r.y, bounds.y);
+            const float x1 = std::min(r.x + r.z, bounds.x + bounds.z);
+            const float y1 = std::min(r.y + r.w, bounds.y + bounds.w);
+            if (!(x1 > x0) || !(y1 > y0))
+                return;
+            // Fractions of the quad kept. Clamping guards tiny sizes and rounding, so the
+            // trimmed UVs stay within twice the limit and remain finite.
+            const auto frac = [](float d, float extent) { return std::clamp(d / extent, 0.f, 1.f); };
+            uv = {uv.x + frac(x0 - r.x, r.z) * uv.z, uv.y + frac(y0 - r.y, r.w) * uv.w,
+                  uv.z * frac(x1 - x0, r.z), uv.w * frac(y1 - y0, r.w)};
+            r = {x0, y0, x1 - x0, y1 - y0};
+        }
+        if (items.size() >= capacity)
+            throw std::length_error("HUD quad capacity exceeded");
+        items.push_back({r, uv, color, mode, source, 0, 0});
+    }
+};
+
+namespace detail {
+inline constexpr uint8_t hudUnsupported = 0, hudLinear = 1, hudSrgb = 2;
+
+inline uint8_t hudMode(render::Format format) {
+    return format == render::Format::rgba8   ? hudLinear
+           : format == render::Format::srgb8 ? hudSrgb
+                                             : hudUnsupported;
+}
+
+inline void validateTargets(std::span<const RenderTarget> targets, size_t materials, unsigned maxExtent) {
+    if (targets.size() > maxTargets)
+        throw std::length_error("Too many render targets");
+    uint64_t pixels = 0;
+    for (size_t i = 0; i < targets.size(); ++i) {
+        const auto& t = targets[i];
+        if (!t.width || !t.height || t.width > maxExtent || t.height > maxExtent)
+            throw std::invalid_argument("Invalid render target extent");
+        // Comparisons with NaN are false, so this also rejects every non-finite channel.
+        if (!glm::all(glm::greaterThanEqual(t.clearHint, glm::vec4(0))) ||
+            !glm::all(glm::lessThanEqual(t.clearHint, glm::vec4(1))))
+            throw std::invalid_argument("Invalid render target clear hint");
+        pixels += uint64_t(t.width) * t.height;
+        if (pixels > maxTargetPixels)
+            throw std::length_error("Render target memory exceeds the display budget");
+        if (t.material == UINT32_MAX)
+            continue;
+        if (t.material >= materials)
+            throw std::invalid_argument("Render target material out of range");
+        for (size_t j = 0; j < i; ++j)
+            if (targets[j].material == t.material)
+                throw std::invalid_argument("A material can display only one render target");
+    }
+}
+
+// textures: hudMode per scene texture. targets: nonzero once rendered.
+inline void checkHud(std::span<const HudQuad> quads, std::span<const uint8_t> textures,
+                     std::span<const uint8_t> targets) {
+    Hud::forEachBatch(quads, [&](size_t, size_t, uint32_t source) {
+        if (source == HudQuad::none)
+            return;
+        if (source & HudQuad::feed) {
+            const auto id = source & ~HudQuad::feed;
+            if (id >= targets.size())
+                throw std::invalid_argument("HUD references a missing render target");
+            if (!targets[id])
+                throw std::logic_error("HUD references a render target with no rendered content");
+        } else if (source >= textures.size() || textures[source] == hudUnsupported) {
+            throw std::invalid_argument("HUD sprites need an RGBA8 or sRGB8 scene texture");
+        }
+    });
+}
+
+// Copy for upload and mark sRGB sources, which the GPU reads as linear.
+inline void encodeHud(std::span<const HudQuad> quads, HudQuad* out, std::span<const uint8_t> textures) {
+    for (size_t i = 0; i < quads.size(); ++i) {
+        auto q = quads[i];
+        if ((q.mode & HudQuad::textured) && !(q.source & HudQuad::feed) && q.source < textures.size() &&
+            textures[q.source] == hudSrgb)
+            q.mode |= HudQuad::encoded;
+        out[i] = q;
+    }
+}
+} // namespace detail
+} // namespace engine::gpu

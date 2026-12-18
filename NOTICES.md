@@ -8,6 +8,12 @@ This inventory is a technical reference only. It is not legal advice and does no
 
 The three [world flights](examples/worlds/README.md), recordings in `website/media/`, synthesized score and sound effects, and model viewer capture are original project material under the repository license. Generated concept studies guided the composition. The live flights use code-generated geometry and colours. No external textures, models, audio samples or generated images are embedded in the three flights or their recordings.
 
+### Night Shift and renderer examples
+
+[Night Shift](examples/game/README.md) reuses the Night Line station below. Its props, animation and [bitmap font](examples/game/font.hpp) are generated from original C++ data under the project license. The [weather](examples/weather/), [detail](examples/lod/) and [skin comparison](examples/skin-probe/) examples use code or project fixtures. These examples add no downloaded textures, typefaces, models or sounds.
+
+[Counter](examples/game/counter.png) is an unedited 1280 × 720 Direct3D 12 frame from this project, captured 18 December 2026 under the same license. Reproduce with `./dev game -- --smoke 60 --capture out/counter.png`. Station pack SHA-256 `985a05579f25cb1edf78786ea326991f849b5146e7320a6846f79f2be826d742`. Capture SHA-256 `ff066799ed014eca91175295c368feb3903c1419f833ff1fd2ba2886b2b6ed21`.
+
 ### Pocket Cosmos
 
 The [orrery and capture](examples/model-viewer/ASSETS.md#pocket-cosmos) are original RaySynapse Contributors work under the [MIT license](LICENSE). All shapes and colours come from C++ in the example.

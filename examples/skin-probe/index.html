@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Skinning probe</title>
+<style>
+body{margin:0;background:#101721;color:#eff4fa;font:14px/1.5 system-ui}
+canvas{display:block;width:640px;height:360px}
+pre{margin:8px;white-space:pre-wrap}
+</style>
+<canvas id="probe" width="640" height="360" aria-label="Two skinned columns on a ground plane"></canvas>
+<pre id="status" role="status">Starting</pre>
+<script>
+  // Noninteractive diagnostic. Open ?cpu for the CPU reference, no query for GPU skinning.
+  // Add motion (?motion or ?cpu&motion) to show packed screen velocity instead of colour.
+  // Draw frames in order with: for (i of range(skinProbe.frames)) await skinProbe.draw(i)
+  var Module = {};
+  window.errors = [];
+  window.skinProbe = null;
+  const line = document.getElementById('status');
+  const stderr = [];
+  window.addEventListener('error', e => window.errors.push('Error: ' + e.message));
+  window.addEventListener('unhandledrejection', e => window.errors.push('Rejection: ' + (e.reason?.message ?? e.reason)));
+  window.ready = (async () => {
+    const query = new URLSearchParams(location.search);
+    const cpu = query.has('cpu'), motion = query.has('motion');
+    if (!navigator.gpu) throw new Error('WebGPU unavailable');
+    const adapter = await navigator.gpu.requestAdapter({powerPreference:'high-performance'});
+    if (!adapter || adapter.info.isFallbackAdapter !== false) throw new Error('Hardware WebGPU required');
+    const gpu = await adapter.requestDevice();
+    gpu.addEventListener('uncapturederror', e => window.errors.push('WebGPU: ' + e.error.message));
+    gpu.lost.then(info => window.errors.push('Device lost: ' + info.message));
+    const info = {mode: cpu ? 'cpu' : 'gpu', motion, vendor: adapter.info.vendor, architecture: adapter.info.architecture,
+                  device: adapter.info.device, description: adapter.info.description,
+                  isFallbackAdapter: adapter.info.isFallbackAdapter};
+    Module.preinitializedWebGPUDevice = gpu;
+    Module.printErr = text => { stderr.push(text); console.error(text); };
+    await new Promise((resolve, reject) => {
+      Module.onRuntimeInitialized = resolve;
+      Module.onAbort = reject;
+      const script = document.createElement('script');
+      script.src = 'skin-probe.js';
+      script.onerror = () => reject(new Error('Cannot load skin-probe.js'));
+      document.head.appendChild(script);
+    });
+    const frames = Module._probeFrames(), label = motion ? `${info.mode} motion` : info.mode;
+    const drawFrame = motion ? Module._drawMotionProbe : Module._drawProbe;
+    let next = 0, busy = false;
+    window.skinProbe = {
+      mode: info.mode, motion, frames, adapter: info,
+      // Frames are stateful. Draw 0..frames-1 in order, awaiting each one.
+      async draw(index) {
+        if (busy) throw new Error('Await the previous draw');
+        if (index !== next) throw new Error(`Draw frame ${next} next, not ${index}`);
+        busy = true;
+        try {
+          const before = stderr.length;
+          if (!drawFrame(cpu ? 0 : 1, index))
+            throw new Error(`Frame ${index} failed: ${stderr.slice(before).join(' ') || 'unknown error'}`);
+          await gpu.queue.onSubmittedWorkDone();
+          await new Promise(requestAnimationFrame);
+          if (window.errors.length) throw new Error(window.errors.join('; '));
+          ++next;
+          line.textContent = `${label} frame${index + 1}/${frames} · ${info.vendor} ${info.architecture} ${info.description}`;
+        } finally {
+          busy = false;
+        }
+      },
+    };
+    line.textContent = `${label} ready· ${info.vendor} ${info.architecture} ${info.description}`;
+    return info;
+  })();
+  window.ready.catch(error => {
+    window.errors.push(String(error.message ?? error));
+    line.setAttribute('role', 'alert');
+    line.textContent = 'Skinning probe failed: ' + (error.message ?? error);
+  });
+</script>
+</html>

@@ -1,5 +1,6 @@
 #pragma once
 #include "pipeline.hpp"
+#include <array>
 #include <optional>
 
 namespace engine::gpu::detail {
@@ -78,8 +79,27 @@ class SkinUpload {
     uint64_t revision;
 
   public:
+    // One queued copy: destination byte offset in the vertex buffer and source bytes.
+    struct Range {
+        size_t offset;
+        std::span<const std::byte> bytes;
+    };
+    // Sorted, disjoint, non-adjacent copies since this device's last commit. The
+    // closest ranges merge beyond MAX_RANGES; unrecorded, overwritten or invalid
+    // history yields the single whole tail returned by changed().
+    static constexpr size_t MAX_RANGES = 8;
+    struct Ranges {
+        std::array<Range, MAX_RANGES> items{};
+        size_t count = 0, bytes = 0; // copies and total bytes
+        bool empty() const { return count == 0; }
+        size_t size() const { return count; }
+        const Range* begin() const { return items.data(); }
+        const Range* end() const { return items.data() + count; }
+    };
+
     explicit SkinUpload(const render::Scene& source);
     std::span<const std::byte> changed() const;
+    Ranges ranges() const;
     std::span<const render::Vertex> bindPose() const;
     unsigned firstDraw() const { return draw; }
     size_t offset() const { return size_t(first) * sizeof(render::Vertex); }

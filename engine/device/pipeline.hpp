@@ -7,6 +7,9 @@
 namespace engine::render::atmosphere {
 struct Atlas;
 }
+namespace engine::render {
+class Skinning;
+}
 namespace engine::materials {
 struct Environment;
 }
@@ -37,6 +40,10 @@ struct Quality {
     bool differentialMotion = false;
     // Replay the ordered transparent draws with disjoint sample masks in 4x MSAA.
     bool separateCoverage = false;
+    // Opt-in GPU skinning of the whole deformation tail (see docs/skinning.md).
+    // Borrowed for the pipeline lifetime; palettes are read at each draw.
+    // Exclusive with computeBend. Requires engine_stage_skinning.
+    const render::Skinning* skinning = nullptr;
 };
 
 #ifdef ENGINE_STUDIO_BENCHMARK
@@ -139,6 +146,9 @@ class Pipeline final {
     [[nodiscard]] bool tracing() const;
     void resize(unsigned width, unsigned height);
     void reset() { renderer.reset(); }
+    // Copy a HUD composited after the display resolve on every later draw.
+    // Sprites and text only. An empty Hud removes it. Stage engine_stage_hud.
+    void setHud(const Hud& hud);
 
     // Between frames only, outside policy callbacks, on the render thread.
     // Supply all overlays. Omitted maps return to their initial bindings.
@@ -166,6 +176,11 @@ class Pipeline final {
     template <class Policy = render::ScenePolicy>
     void draw(render::ViewInput input, const Lighting& lighting = {}, const Effects& effects = {},
               Policy&& policy = Policy{}, const render::Bend* bend = nullptr) {
+        // Reverse depth, sky, clustered lights, obscurance, shadows and upscaling
+        // assume a perspective eye. The forward Device supports parallel views.
+        if (input.camera.orthographic())
+            throw std::invalid_argument(
+                "Pipeline requires a perspective camera. Render orthographic views with gpu::Device");
         if (input.width != width || input.height != height || input.gpuDriven ||
             input.sampling == render::Sampling::progressive)
             throw std::invalid_argument("Pipeline requires a matching direct single or temporal view");
@@ -238,14 +253,13 @@ class Pipeline final {
         std::span<const render::shadows::Update> changes;
         unsigned firstDynamic = UINT32_MAX;
         render::BendProfile bend{};
-        void classify(unsigned id, bool visible, const render::Material& material,
-                      const render::DrawStyle& style) {
+        void classify(unsigned id, bool visible, const render::Material&, const render::DrawStyle& style) {
             if (!casters.empty())
                 casters[id] = {visible, style.castsShadow, style.padding, id >= firstDynamic};
             if (masks.empty())
                 return;
             // Keep occlusion and shading independent, even outside both view frusta.
-            masks[id] = visible ? (style.castsShadow ? 1 : 0) | (material.blend ? 0 : 2) : 0;
+            masks[id] = visible ? (style.castsShadow ? 1 : 0) | (style.blend ? 0 : 2) : 0;
         }
     };
     render::Renderer<1, Packet> renderer;

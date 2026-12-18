@@ -2,6 +2,8 @@
 
 Use `engine::assets` to load a validated [render scene](../render/scene.hpp). The library depends on `engine::render` and the C++ standard library. The compiler runs offline. A scene can have no textures, one shared material, many instances or supplemental images such as a custom lighting atlas.
 
+For loading packs in a game player, see [Loading](../../docs/loading.md). [Night Shift](../../examples/game/README.md) reads the Night Line station pack.
+
 ## Try it without an exporter
 
 In a developer shell, from the directory containing `engine`, run the following with CMake, Ninja, a C++23 compiler and Node 24. This fixture uses only built-in Node modules. The build reuses an existing `glm::glm` target or downloads the pinned version.

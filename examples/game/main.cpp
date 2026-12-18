@@ -1,0 +1,1000 @@
+// Night Shift host. Owns the window or canvas, input, frame pacing, smoke runs
+// and captures. Gameplay, scene content and rendering live in game.hpp.
+#include "game.hpp"
+
+#include <engine/device/device.hpp>
+#include <engine/device/pacing.hpp>
+
+#include <algorithm>
+#include <array>
+#include <charconv>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cwchar>
+#include <cwctype>
+#include <exception>
+#include <filesystem>
+#include <format>
+#include <iostream>
+#include <memory>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+#ifdef __EMSCRIPTEN__
+#include <emscripten/emscripten.h>
+#else
+#include <windows.h>
+#include <windowsx.h>
+#endif
+
+namespace host {
+namespace fs = std::filesystem;
+using namespace engine;
+
+constexpr float pi = 3.14159265358979f;
+constexpr float maxStep = .1f;        // Longest simulated step in seconds after a stall.
+constexpr float smokeStep = 1.f / 60; // Fixed step for deterministic smoke runs.
+constexpr unsigned maxSmokeFrames = 100000;
+constexpr unsigned smokeWinFrames = 180; // Runs at least this long must clear the shift.
+constexpr unsigned minExtent = 16, maxExtent = 8192;
+constexpr double minScale = .25, maxScale = 2; // Render scale. game.mjs checks the same range.
+
+// Bit layout shared with input.mjs. Each bit is one edge press this frame.
+enum Press : unsigned {
+    pressInteract = 1u << 0,
+    pressFlashlight = 1u << 1,
+    pressSpawn = 1u << 2,
+    pressRemove = 1u << 3,
+    pressFly = 1u << 4,
+    pressReset = 1u << 5,
+    pressSplit = 1u << 6,
+    pressWeather = 1u << 7,
+};
+
+float finite(float value) {
+    return std::isfinite(value) ? value : 0.f;
+}
+
+// Clamp every axis to the game contract. Non-finite values become zero.
+shift::Input makeInput(float forward, float right, float up, float yaw, float pitch, unsigned buttons) {
+    shift::Input input;
+    input.forward = std::clamp(finite(forward), -1.f, 1.f);
+    input.right = std::clamp(finite(right), -1.f, 1.f);
+    input.up = std::clamp(finite(up), -1.f, 1.f);
+    input.yaw = std::clamp(finite(yaw), -pi, pi);
+    input.pitch = std::clamp(finite(pitch), -pi, pi);
+    input.interact = (buttons & pressInteract) != 0;
+    input.flashlight = (buttons & pressFlashlight) != 0;
+    input.spawn = (buttons & pressSpawn) != 0;
+    input.remove = (buttons & pressRemove) != 0;
+    input.fly = (buttons & pressFly) != 0;
+    input.reset = (buttons & pressReset) != 0;
+    input.split = (buttons & pressSplit) != 0;
+    input.weather = (buttons & pressWeather) != 0;
+    return input;
+}
+
+float clampStep(double seconds) {
+    if (!std::isfinite(seconds) || seconds <= 0)
+        return 0.f;
+    return float(std::min(seconds, double(maxStep)));
+}
+
+// Deterministic smoke input, shared by native and browser runs. Frame 0 shows
+// the untouched start view. The autopilot then plays the shift with ordinary
+// look and E input. F, V and T each switch on and back off at fixed frames, so
+// a shorter run is a prefix of a longer one. All three are off again before the
+// win near frame 110, which leaves the last message and final view to the game.
+shift::Input scripted(const shift::Game& game, unsigned frame) {
+    if (frame == 0)
+        return {};
+    auto input = game.autopilot();
+    input.flashlight = frame == 8 || frame == 24;
+    input.split = frame == 36 || frame == 72;
+    input.weather = frame == 76 || frame == 100;
+    return input;
+}
+
+// Empty when the run met its goal. Runs too short to finish have no goal.
+std::string smokeProblem(unsigned total, bool won) {
+    if (won || total < smokeWinFrames)
+        return {};
+    return "The scripted shift was not cleared after " + std::to_string(total) + " frames";
+}
+
+void checkExtent(unsigned width, unsigned height) {
+    if (width < minExtent || height < minExtent || width > maxExtent || height > maxExtent)
+        throw std::invalid_argument("Choose a size from " + std::to_string(minExtent) + " to " +
+                                    std::to_string(maxExtent) + " pixels per side. Received " +
+                                    std::to_string(width) + "x" + std::to_string(height));
+}
+
+float checkScale(double scale) {
+    if (!(scale >= minScale && scale <= maxScale)) // NaN fails
+        throw std::invalid_argument("Use a render scale from 0.25 to 2");
+    return float(scale);
+}
+
+std::string text(const fs::path& path) {
+    const auto bytes = path.u8string();
+    return {bytes.begin(), bytes.end()};
+}
+
+gpu::Config makeConfig(unsigned width, unsigned height, fs::path shaders, void* window, bool vsync,
+                       bool debug) {
+    gpu::Config config{
+        .width = width, .height = height, .shaderDirectory = std::move(shaders), .window = window};
+    config.canvas = "#view";
+    config.debug = debug;
+    config.vsync = vsync;
+    config.offscreenClear = {0, 0, 0, 1};
+    return config;
+}
+
+// Owns one game and its device. The game holds the scene, so it is declared
+// first and destroyed last. Neither object moves after construction.
+class Session {
+  public:
+    Session(const fs::path& pack, const gpu::Config& config, float scale)
+        : game_(pack), device_(game_.scene(), config), width_(config.width), height_(config.height),
+          scale_(scale) {}
+    Session(const Session&) = delete;
+    Session& operator=(const Session&) = delete;
+
+    // Returns true once the shift is complete. Zero extents skip the frame.
+    bool frame(const shift::Input& input, float dt, unsigned width, unsigned height) {
+        if (!width || !height)
+            return game_.won();
+        if (width != width_ || height != height_) {
+            device_.resize(width, height);
+            width_ = width;
+            height_ = height;
+        }
+        game_.step(input, dt);
+        game_.draw(device_, width_, height_, scale_);
+        return game_.won();
+    }
+    // Advance the scripted run by one fixed step.
+    bool smoke(unsigned index, unsigned width, unsigned height) {
+        return frame(scripted(game_, index), smokeStep, width, height);
+    }
+    [[nodiscard]] std::string adapter() const { return device_.adapter(); }
+    // Fallbacks the game took while loading the station.
+    [[nodiscard]] std::span<const std::string> notes() const { return game_.notes(); }
+#ifndef __EMSCRIPTEN__
+    void capture(const fs::path& path) const { device_.capture(path); }
+#endif
+
+  private:
+    shift::Game game_;
+    gpu::Device device_;
+    unsigned width_, height_;
+    float scale_;
+};
+} // namespace host
+
+#ifdef __EMSCRIPTEN__
+// Browser entry points. game.mjs owns the canvas, input and animation frames.
+// Every call returns -1 on failure and leaves the message in gameFailure().
+namespace {
+std::unique_ptr<host::Session> session;
+std::string failure, adapterText, notesText;
+
+template <class Body> int guarded(Body&& body) {
+    try {
+        return body();
+    } catch (const std::exception& e) {
+        failure = e.what();
+    } catch (...) {
+        failure = "Unknown failure";
+    }
+    std::cerr << "Night Shift: " << failure << '\n';
+    session.reset();
+    return -1;
+}
+
+// Draws one frame through body, which returns the win state.
+template <class Body> int drive(unsigned width, unsigned height, Body&& body) {
+    if (!session) {
+        failure = "Start the game before drawing frames";
+        return -1;
+    }
+    return guarded([&] {
+        host::checkExtent(width, height);
+        return body(*session) ? 1 : 0;
+    });
+}
+} // namespace
+
+extern "C" {
+EMSCRIPTEN_KEEPALIVE int startGame(unsigned width, unsigned height, double scale) {
+    session.reset();
+    failure.clear();
+    notesText.clear();
+    return guarded([&] {
+        host::checkExtent(width, height);
+        const float renderScale = host::checkScale(scale);
+        const host::fs::path pack = "/night-line.pack";
+        if (!host::fs::exists(pack))
+            throw std::runtime_error("The page is missing night-line.pack. Rebuild with -DSTATION_PACK");
+        session = std::make_unique<host::Session>(
+            pack, host::makeConfig(width, height, "/shaders", nullptr, true, false), renderScale);
+        adapterText = session->adapter();
+        for (const auto& note : session->notes())
+            notesText += (notesText.empty() ? "" : "\n") + note;
+        return 0;
+    });
+}
+EMSCRIPTEN_KEEPALIVE int stepGame(double dt, unsigned width, unsigned height, float forward, float right,
+                                  float up, float yaw, float pitch, unsigned buttons) {
+    const auto input = host::makeInput(forward, right, up, yaw, pitch, buttons);
+    return drive(width, height,
+                 [&](host::Session& game) { return game.frame(input, host::clampStep(dt), width, height); });
+}
+// Call with frame from 0 to total - 1 on a fresh game. The last frame fails
+// when a run long enough to win has not cleared the shift.
+EMSCRIPTEN_KEEPALIVE int smokeGame(unsigned frame, unsigned total, unsigned width, unsigned height) {
+    if (!total || total > host::maxSmokeFrames || frame >= total) {
+        failure = "Smoke frame outside 1 to 100000 frames";
+        return -1;
+    }
+    const int code =
+        drive(width, height, [&](host::Session& game) { return game.smoke(frame, width, height); });
+    if (code < 0 || frame + 1 < total)
+        return code;
+    const auto problem = host::smokeProblem(total, code == 1);
+    if (problem.empty())
+        return code;
+    failure = problem;
+    return -1;
+}
+EMSCRIPTEN_KEEPALIVE const char* gameFailure() {
+    return failure.c_str();
+}
+EMSCRIPTEN_KEEPALIVE const char* gameAdapter() {
+    return adapterText.c_str();
+}
+// Loading fallbacks, one per line. Empty when the station loaded in full.
+EMSCRIPTEN_KEEPALIVE const char* gameNotes() {
+    return notesText.c_str();
+}
+EMSCRIPTEN_KEEPALIVE void stopGame() {
+    session.reset();
+}
+}
+
+#else
+namespace host {
+using Clock = std::chrono::steady_clock;
+
+constexpr float mouseSensitivity = .0025f; // Radians per mouse count.
+constexpr float turnRate = 1.8f;           // Radians per second for arrow keys.
+
+// Physical key positions as scan codes, extended keys offset by 0x100. Layout
+// independent like KeyboardEvent.code in the browser.
+enum Scan : unsigned {
+    scanEscape = 0x01,
+    scanQ = 0x10,
+    scanW = 0x11,
+    scanE = 0x12,
+    scanR = 0x13,
+    scanT = 0x14,
+    scanA = 0x1E,
+    scanS = 0x1F,
+    scanD = 0x20,
+    scanF = 0x21,
+    scanBacktick = 0x29,
+    scanX = 0x2D,
+    scanV = 0x2F,
+    scanN = 0x31,
+    scanSpace = 0x39,
+    scanUp = 0x148,
+    scanLeft = 0x14B,
+    scanRight = 0x14D,
+    scanDown = 0x150,
+};
+
+unsigned edgeFor(unsigned code) {
+    switch (code) {
+    case scanE:
+        return pressInteract;
+    case scanF:
+        return pressFlashlight;
+    case scanN:
+        return pressSpawn;
+    case scanX:
+        return pressRemove;
+    case scanBacktick:
+        return pressFly;
+    case scanR:
+        return pressReset;
+    case scanV:
+        return pressSplit;
+    case scanT:
+        return pressWeather;
+    default:
+        return 0;
+    }
+}
+
+std::wstring widen(std::string_view value) {
+    if (value.empty())
+        return {};
+    const int count = MultiByteToWideChar(CP_UTF8, 0, value.data(), int(value.size()), nullptr, 0);
+    std::wstring out(size_t(std::max(count, 0)), L'\0');
+    if (count > 0)
+        MultiByteToWideChar(CP_UTF8, 0, value.data(), int(value.size()), out.data(), count);
+    return out;
+}
+
+std::string narrow(std::wstring_view value) {
+    if (value.empty())
+        return {};
+    const int count =
+        WideCharToMultiByte(CP_UTF8, 0, value.data(), int(value.size()), nullptr, 0, nullptr, nullptr);
+    std::string out(size_t(std::max(count, 0)), '\0');
+    if (count > 0)
+        WideCharToMultiByte(CP_UTF8, 0, value.data(), int(value.size()), out.data(), count, nullptr, nullptr);
+    return out;
+}
+
+fs::path executableDirectory() {
+    std::wstring buffer(MAX_PATH, L'\0');
+    for (;;) {
+        const DWORD length = GetModuleFileNameW(nullptr, buffer.data(), DWORD(buffer.size()));
+        if (!length)
+            throw std::runtime_error("Cannot locate the executable");
+        if (length < buffer.size()) {
+            buffer.resize(length);
+            return fs::path(buffer).parent_path();
+        }
+        if (buffer.size() > 32768)
+            throw std::runtime_error("Executable path too long");
+        buffer.resize(buffer.size() * 2);
+    }
+}
+
+struct Options {
+    fs::path pack, capture;
+    unsigned width = 1280, height = 720, smoke = 0;
+    unsigned limit = 0; // Frames per second. 0 is uncapped.
+    float scale = 1;
+    bool vsync = true, fps = false, visible = false, debug = false, help = false;
+};
+
+constexpr std::string_view usage = R"(Night Shift player for Windows D3D12
+
+Usage
+  game.exe [options]
+
+Options
+  --pack PATH      Station pack compiled by examples/night-line/build.mjs
+                   Default <executable folder>/night-line.pack
+  --size WxH       Initial client or smoke size in pixels. Default 1280x720
+  --scale S        Render the 3D views at 0.25 to 2 times the window size
+                   The HUD stays at window resolution. Default 1
+  --limit HZ       Cap interactive play at 1 to 1000 frames per second
+                   Default uncapped. Smoke runs ignore it
+  --no-vsync       Present without waiting for vertical sync
+  --fps            Print frame rate and CPU frame time once per second
+  --smoke N        Play N scripted frames at 1/60 s without a person, then exit
+                   From 180 frames on, exit with 1 unless the shift is cleared
+  --capture FILE   Save the last smoke frame as PNG. Uses --smoke 120 if absent
+  --visible        Show the window during --smoke. Cannot be combined with --capture
+  --debug          Enable the D3D12 debug layer from Windows Graphics Tools
+  --help           Show this text
+
+Controls
+  WASD move, mouse or arrow keys look, Space up, Q down
+  E interact, F flashlight, N spawn, X remove, backtick fly
+  R reset, V overhead counter camera, T evening dust
+  Click locks the mouse. Right-drag looks without locking
+  Escape releases the mouse, a second Escape quits
+)";
+
+unsigned parseCount(std::wstring_view value, std::wstring_view option) {
+    const auto digits = narrow(value);
+    unsigned result = 0;
+    const auto [end, error] = std::from_chars(digits.data(), digits.data() + digits.size(), result);
+    if (digits.empty() || error != std::errc{} || end != digits.data() + digits.size())
+        throw std::invalid_argument("Expected a whole number after " + narrow(option) + ", received " +
+                                    digits);
+    return result;
+}
+
+float parseScale(std::wstring_view value, std::wstring_view option) {
+    const auto digits = narrow(value);
+    double result = 0; // from_chars also reads nan and inf. checkScale rejects both.
+    const auto [end, error] = std::from_chars(digits.data(), digits.data() + digits.size(), result);
+    if (digits.empty() || error != std::errc{} || end != digits.data() + digits.size())
+        throw std::invalid_argument("Expected a number after " + narrow(option) + ", received " + digits);
+    return checkScale(result);
+}
+
+Options parse(const std::vector<std::wstring>& args) {
+    Options options;
+    bool smokeSet = false;
+    for (size_t i = 0; i < args.size(); ++i) {
+        const std::wstring_view arg = args[i];
+        const auto next = [&]() -> std::wstring_view {
+            if (++i >= args.size())
+                throw std::invalid_argument("Missing value after " + narrow(arg));
+            return args[i];
+        };
+        if (arg == L"--help" || arg == L"-h" || arg == L"/?")
+            options.help = true;
+        else if (arg == L"--pack")
+            options.pack = fs::path(next());
+        else if (arg == L"--capture")
+            options.capture = fs::path(next());
+        else if (arg == L"--smoke") {
+            options.smoke = parseCount(next(), arg);
+            smokeSet = true;
+        } else if (arg == L"--size") {
+            const auto value = next();
+            const auto x = value.find_first_of(L"xX");
+            if (x == std::wstring_view::npos)
+                throw std::invalid_argument("Use --size WIDTHxHEIGHT, for example 1280x720");
+            options.width = parseCount(value.substr(0, x), arg);
+            options.height = parseCount(value.substr(x + 1), arg);
+        } else if (arg == L"--limit") {
+            options.limit = parseCount(next(), arg);
+            if (options.limit < 1 || options.limit > 1000)
+                throw std::invalid_argument(
+                    "Use --limit with 1 to 1000 frames per second, or omit it to run uncapped");
+        } else if (arg == L"--scale")
+            options.scale = parseScale(next(), arg);
+        else if (arg == L"--no-vsync")
+            options.vsync = false;
+        else if (arg == L"--fps")
+            options.fps = true;
+        else if (arg == L"--visible")
+            options.visible = true;
+        else if (arg == L"--debug")
+            options.debug = true;
+        else
+            throw std::invalid_argument("Unknown option " + narrow(arg) + ". Run game.exe --help");
+    }
+    if (options.help)
+        return options;
+    checkExtent(options.width, options.height);
+    if (smokeSet && (options.smoke == 0 || options.smoke > maxSmokeFrames))
+        throw std::invalid_argument("Use --smoke with 1 to 100000 frames");
+    if (!options.capture.empty()) {
+        auto extension = options.capture.extension().wstring();
+        for (auto& c : extension)
+            c = wchar_t(std::towlower(c));
+        if (extension != L".png")
+            throw std::invalid_argument("Use a .png file name for --capture");
+        if (options.visible)
+            throw std::invalid_argument("--capture renders offscreen. Remove --visible");
+        if (!smokeSet)
+            options.smoke = 120;
+    }
+    if (options.visible && !smokeSet)
+        throw std::invalid_argument("--visible only applies to --smoke");
+    return options;
+}
+
+// Window state shared with the message procedure. Closing only raises a flag
+// so the device can be destroyed before its borrowed window.
+struct Window {
+    HWND handle = nullptr;
+    std::array<bool, 512> held{};
+    unsigned edges = 0;
+    float lookX = 0, lookY = 0; // Accumulated counts, x right and y down.
+    bool locked = false, dragging = false, rawMouse = false, closing = false;
+    POINT last{};
+    bool ticking = false;
+    void (*tick)(void*) = nullptr; // Draws during the modal size loop.
+    void* tickData = nullptr;
+    std::exception_ptr failure;
+
+    float key(unsigned code) const { return held[code] ? 1.f : 0.f; }
+
+    void clip() const {
+        RECT rect{};
+        GetClientRect(handle, &rect);
+        MapWindowPoints(handle, nullptr, reinterpret_cast<POINT*>(&rect), 2);
+        ClipCursor(&rect);
+    }
+    void lock() {
+        if (locked || !rawMouse)
+            return;
+        locked = true;
+        dragging = false;
+        clip();
+        SetCursor(nullptr);
+    }
+    void unlock() {
+        if (!locked)
+            return;
+        locked = false;
+        ClipCursor(nullptr);
+        SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+    }
+    void release() {
+        held.fill(false);
+        if (dragging)
+            ReleaseCapture();
+        dragging = false;
+        unlock();
+    }
+
+    shift::Input take(float dt) {
+        const float yaw = lookX * mouseSensitivity + (key(scanRight) - key(scanLeft)) * turnRate * dt;
+        const float pitch = -lookY * mouseSensitivity + (key(scanUp) - key(scanDown)) * turnRate * dt;
+        const auto input = makeInput(key(scanW) - key(scanS), key(scanD) - key(scanA),
+                                     key(scanSpace) - key(scanQ), yaw, pitch, edges);
+        lookX = lookY = 0;
+        edges = 0;
+        return input;
+    }
+};
+
+unsigned scanCode(WPARAM key, LPARAM data) {
+    unsigned scan = unsigned(data >> 16) & 0xFF;
+    if (!scan)
+        scan = MapVirtualKeyW(UINT(key), MAPVK_VK_TO_VSC) & 0xFF;
+    return scan | (((data >> 24) & 1) ? 0x100u : 0u);
+}
+
+LRESULT CALLBACK events(HWND handle, UINT message, WPARAM key, LPARAM data) {
+    auto* window = reinterpret_cast<Window*>(GetWindowLongPtrW(handle, GWLP_USERDATA));
+    if (!window)
+        return DefWindowProcW(handle, message, key, data);
+    auto& w = *window;
+    switch (message) {
+    case WM_CLOSE:
+        w.release();
+        w.closing = true;
+        return 0;
+    case WM_DESTROY:
+        PostQuitMessage(0);
+        return 0;
+    case WM_KEYDOWN: {
+        const unsigned code = scanCode(key, data);
+        if (code == scanEscape) {
+            if (w.locked)
+                w.unlock();
+            else
+                PostMessageW(handle, WM_CLOSE, 0, 0);
+            return 0;
+        }
+        const bool repeat = (data & (LPARAM(1) << 30)) != 0;
+        w.held[code] = true;
+        if (!repeat)
+            w.edges |= edgeFor(code);
+        return 0;
+    }
+    case WM_KEYUP:
+        w.held[scanCode(key, data)] = false;
+        return 0;
+    case WM_KILLFOCUS:
+        w.release();
+        return 0;
+    case WM_ACTIVATE:
+        if (LOWORD(key) == WA_INACTIVE)
+            w.release();
+        break; // DefWindowProc assigns keyboard focus on activation.
+    case WM_LBUTTONDOWN:
+        SetFocus(handle);
+        w.lock();
+        return 0;
+    case WM_RBUTTONDOWN:
+        if (!w.locked) {
+            w.dragging = true;
+            w.last = {GET_X_LPARAM(data), GET_Y_LPARAM(data)};
+            SetCapture(handle);
+        }
+        return 0;
+    case WM_RBUTTONUP:
+        if (w.dragging)
+            ReleaseCapture();
+        w.dragging = false;
+        return 0;
+    case WM_CAPTURECHANGED:
+        w.dragging = false;
+        return 0;
+    case WM_MOUSEMOVE:
+        if (w.dragging && !w.locked) {
+            const POINT point{GET_X_LPARAM(data), GET_Y_LPARAM(data)};
+            w.lookX += float(point.x - w.last.x);
+            w.lookY += float(point.y - w.last.y);
+            w.last = point;
+        }
+        return 0;
+    case WM_INPUT:
+        if (w.locked) {
+            RAWINPUT raw{};
+            UINT size = sizeof(raw);
+            if (GetRawInputData(reinterpret_cast<HRAWINPUT>(data), RID_INPUT, &raw, &size,
+                                sizeof(RAWINPUTHEADER)) != UINT(-1) &&
+                raw.header.dwType == RIM_TYPEMOUSE && !(raw.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE)) {
+                w.lookX += float(raw.data.mouse.lLastX);
+                w.lookY += float(raw.data.mouse.lLastY);
+            }
+        }
+        return DefWindowProcW(handle, message, key, data);
+    case WM_SETCURSOR:
+        if (w.locked && LOWORD(data) == HTCLIENT) {
+            SetCursor(nullptr);
+            return TRUE;
+        }
+        break;
+    case WM_SIZE:
+    case WM_MOVE:
+        if (w.locked)
+            w.clip();
+        return 0;
+    case WM_ENTERSIZEMOVE:
+        SetTimer(handle, 1, 15, nullptr);
+        return 0;
+    case WM_EXITSIZEMOVE:
+        KillTimer(handle, 1);
+        return 0;
+    case WM_TIMER:
+        // Keep drawing while Windows runs its modal size loop. Exceptions
+        // must not cross the system callback, so they wait for the main loop.
+        if (key == 1 && w.tick && !w.ticking && !w.failure && !w.closing) {
+            w.ticking = true;
+            try {
+                w.tick(w.tickData);
+            } catch (...) {
+                w.failure = std::current_exception();
+            }
+            w.ticking = false;
+        }
+        return 0;
+    }
+    return DefWindowProcW(handle, message, key, data);
+}
+
+// Creates a hidden window bound to state. The caller destroys it after the
+// device that borrows it.
+HWND createWindow(Window& state, unsigned width, unsigned height) {
+    WNDCLASSW cls{};
+    cls.hInstance = GetModuleHandleW(nullptr);
+    cls.lpfnWndProc = events;
+    cls.lpszClassName = L"RaySynapseNightShift";
+    cls.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    cls.hbrBackground = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
+    if (!RegisterClassW(&cls) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
+        throw std::runtime_error("Cannot register the window class");
+    RECT rect{0, 0, LONG(width), LONG(height)};
+    AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
+    HWND handle = CreateWindowW(cls.lpszClassName, L"Night Shift", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT,
+                                CW_USEDEFAULT, rect.right - rect.left, rect.bottom - rect.top, nullptr,
+                                nullptr, cls.hInstance, nullptr);
+    if (!handle)
+        throw std::runtime_error("Cannot create the game window");
+    state.handle = handle;
+    SetWindowLongPtrW(handle, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&state));
+    const RAWINPUTDEVICE mouse{0x01, 0x02, 0, handle};
+    state.rawMouse = RegisterRawInputDevices(&mouse, 1, sizeof(mouse)) != FALSE;
+    if (!state.rawMouse)
+        std::cerr << "Raw mouse input unavailable. Right-drag or arrow keys still look around\n";
+    return handle;
+}
+
+// Detaches the procedure state before destroying the window.
+void destroyWindow(Window& state) {
+    if (!state.handle)
+        return;
+    state.release();
+    if (IsWindow(state.handle)) {
+        SetWindowLongPtrW(state.handle, GWLP_USERDATA, 0);
+        DestroyWindow(state.handle);
+    }
+    state.handle = nullptr;
+}
+
+// Returns false once the user asked to close the window.
+bool pump(const Window& window) {
+    MSG msg{};
+    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+        if (msg.message == WM_QUIT)
+            return false;
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    return !window.closing;
+}
+
+// Blocks until a frame is due or a message arrives, so a low cap never delays
+// input or closing. An ordinary timer takes over before Windows 10 1803, and a
+// millisecond timeout if neither timer is available.
+class FrameWait {
+  public:
+    FrameWait() {
+        constexpr DWORD highResolution = 2; // CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, absent from older SDKs.
+        timer_ = CreateWaitableTimerExW(nullptr, nullptr, highResolution, TIMER_ALL_ACCESS);
+        if (!timer_)
+            timer_ = CreateWaitableTimerW(nullptr, FALSE, nullptr);
+    }
+    ~FrameWait() {
+        if (timer_)
+            CloseHandle(timer_);
+    }
+    FrameWait(const FrameWait&) = delete;
+    FrameWait& operator=(const FrameWait&) = delete;
+
+    void wait(double seconds) const {
+        if (!(seconds > 0))
+            return;
+        LARGE_INTEGER due{};
+        due.QuadPart = -LONGLONG(std::ceil(seconds * 1e7)); // Relative, in 100 ns units.
+        const bool armed = timer_ && SetWaitableTimer(timer_, &due, 0, nullptr, nullptr, FALSE);
+        const DWORD timeout = armed ? INFINITE : DWORD(std::ceil(seconds * 1000));
+        if (MsgWaitForMultipleObjectsEx(armed ? 1 : 0, armed ? &timer_ : nullptr, timeout, QS_ALLINPUT,
+                                        MWMO_INPUTAVAILABLE) == WAIT_FAILED)
+            Sleep(1);
+    }
+
+  private:
+    HANDLE timer_ = nullptr;
+};
+
+struct Paths {
+    fs::path pack, shaders;
+};
+
+Paths locate(const Options& options) {
+    const auto directory = executableDirectory();
+    Paths paths{options.pack.empty() ? directory / "night-line.pack" : fs::absolute(options.pack),
+                directory / "shaders"};
+    if (!fs::is_regular_file(paths.pack))
+        throw std::runtime_error(
+            "Missing station pack " + text(paths.pack) +
+            ". Build it with node examples/night-line/build.mjs --out out/night-line and "
+            "rebuild the game, or pass --pack PATH");
+    if (!fs::is_directory(paths.shaders))
+        throw std::runtime_error("Missing shader folder " + text(paths.shaders) +
+                                 ". Rebuild the game target");
+    return paths;
+}
+
+void warn(const Session& session) {
+    for (const auto& note : session.notes())
+        std::cerr << "Night Shift warning. " << note << '\n';
+}
+
+// Empty at the default scale, so default output stays the same.
+std::string scaleText(float scale) {
+    return scale == 1 ? std::string{} : std::format(" | scale {}", scale);
+}
+
+int runSmoke(const Options& options) {
+    const auto paths = locate(options);
+    if (options.limit)
+        std::cerr
+            << "Night Shift warning. --limit applies to interactive play only. This smoke run ignores it\n";
+    if (!options.capture.empty() && options.capture.has_parent_path())
+        fs::create_directories(options.capture.parent_path());
+    Window window;
+    struct Guard {
+        Window& window;
+        ~Guard() { destroyWindow(window); }
+    } guard{window};
+    if (options.visible) {
+        createWindow(window, options.width, options.height);
+        ShowWindow(window.handle, SW_SHOW);
+    }
+    unsigned frames = 0;
+    bool won = false;
+    double cpu = 0;
+    {
+        Session session(paths.pack,
+                        makeConfig(options.width, options.height, paths.shaders, window.handle, options.vsync,
+                                   options.debug),
+                        options.scale);
+        std::cout << "Adapter " << session.adapter() << '\n';
+        warn(session);
+        for (; frames < options.smoke; ++frames) {
+            if (window.handle && !pump(window)) {
+                std::cerr << "Window closed before the smoke run finished\n";
+                break;
+            }
+            const auto start = Clock::now();
+            won = session.smoke(frames, options.width, options.height);
+            cpu += std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+        }
+        if (!options.capture.empty())
+            session.capture(options.capture);
+    }
+    std::cout << "Smoke frames " << frames << " of " << options.smoke << " | size " << options.width << "x"
+              << options.height << scaleText(options.scale) << " | won " << (won ? "yes" : "no")
+              << " | mean CPU " << (frames ? cpu / frames : 0.) << " ms";
+    if (!options.capture.empty())
+        std::cout << " | capture " << text(options.capture);
+    std::cout << '\n';
+    if (frames != options.smoke)
+        return 1;
+    const auto problem = smokeProblem(options.smoke, won);
+    if (problem.empty())
+        return 0;
+    std::cerr << "Night Shift: " << problem << '\n';
+    return 1;
+}
+
+class Player {
+  public:
+    Player(const Options& options, Paths paths)
+        : options_(options), paths_(std::move(paths)), pacer_(options.limit) {
+        createWindow(window_, options.width, options.height);
+        window_.tickData = this;
+        window_.tick = [](void* self) {
+            auto& player = *static_cast<Player*>(self);
+            if (player.pace().status != gpu::FramePacer::Status::wait)
+                player.frame();
+        };
+        try {
+            build(options.width, options.height);
+        } catch (...) {
+            destroyWindow(window_);
+            throw;
+        }
+    }
+    ~Player() {
+        session_.reset();
+        destroyWindow(window_);
+    }
+    Player(const Player&) = delete;
+    Player& operator=(const Player&) = delete;
+
+    void run() {
+        ShowWindow(window_.handle, SW_SHOW);
+        SetForegroundWindow(window_.handle);
+        previous_ = rateStart_ = Clock::now();
+        while (pump(window_)) {
+            if (window_.failure)
+                recover(std::exchange(window_.failure, nullptr));
+            if (const auto step = pace(); step.status == gpu::FramePacer::Status::wait) {
+                wait_.wait(step.deadline - seconds());
+                continue; // Handle messages, then ask again.
+            }
+            try {
+                if (!frame())
+                    WaitMessage();
+            } catch (...) {
+                recover(std::current_exception());
+            }
+        }
+    }
+
+  private:
+    Options options_;
+    Paths paths_;
+    gpu::FramePacer pacer_;
+    FrameWait wait_;
+    const Clock::time_point start_ = Clock::now();
+    Window window_;
+    std::unique_ptr<Session> session_;
+    std::wstring adapter_;
+    Clock::time_point previous_, rateStart_;
+    unsigned frames_ = 0, rebuilds_ = 0;
+    double cpu_ = 0;
+    bool won_ = false;
+
+    [[nodiscard]] double seconds() const {
+        return std::chrono::duration<double>(Clock::now() - start_).count();
+    }
+    // Takes the permit when a frame is due. Any status but wait draws.
+    [[nodiscard]] gpu::FramePacer::Step pace() { return pacer_.step(seconds()); }
+
+    void build(unsigned width, unsigned height) {
+        session_.reset();
+        session_ = std::make_unique<Session>(
+            paths_.pack,
+            makeConfig(width, height, paths_.shaders, window_.handle, options_.vsync, options_.debug),
+            options_.scale);
+        const auto name = session_->adapter();
+        adapter_ = widen(name);
+        std::cout << "Adapter " << name << (options_.vsync ? " | vsync" : " | no vsync");
+        if (options_.limit)
+            std::cout << " | limit " << options_.limit << " fps";
+        std::cout << scaleText(options_.scale) << '\n';
+        warn(*session_);
+        won_ = false;
+        title(L"starting");
+    }
+
+    // Rebuild the device and game after a failure such as device removal.
+    // A third failure ends the run with the message.
+    void recover(std::exception_ptr error) {
+        std::string message = "Unknown failure";
+        try {
+            std::rethrow_exception(error);
+        } catch (const std::exception& e) {
+            message = e.what();
+        } catch (...) {
+        }
+        if (++rebuilds_ > 2)
+            throw std::runtime_error("Rendering failed again after two rebuilds. " + message);
+        std::cerr << "Rendering failed. " << message << "\nRebuilding the device. The shift restarts\n";
+        window_.release();
+        RECT rect{};
+        GetClientRect(window_.handle, &rect);
+        const unsigned width =
+            std::clamp(unsigned(std::max(0L, rect.right - rect.left)), minExtent, maxExtent);
+        const unsigned height =
+            std::clamp(unsigned(std::max(0L, rect.bottom - rect.top)), minExtent, maxExtent);
+        build(width, height);
+    }
+
+    void title(std::wstring_view status) {
+        std::wstring line = L"Night Shift  |  " + std::wstring(status) + L"  |  " + adapter_ + L"  |  ";
+        if (won_)
+            line += L"Shift complete. R starts another";
+        else if (window_.locked)
+            line += L"Esc releases the mouse";
+        else
+            line += L"Click to look, right-drag also looks";
+        SetWindowTextW(window_.handle, line.c_str());
+    }
+
+    // Draw one frame. Returns false when the window has no drawable area.
+    bool frame() {
+        const auto now = Clock::now();
+        const float dt = clampStep(std::chrono::duration<double>(now - previous_).count());
+        previous_ = now;
+        RECT rect{};
+        GetClientRect(window_.handle, &rect);
+        const unsigned width = unsigned(std::max(0L, rect.right - rect.left));
+        const unsigned height = unsigned(std::max(0L, rect.bottom - rect.top));
+        if (IsIconic(window_.handle) || width < minExtent || height < minExtent)
+            return false;
+        const auto input = window_.take(dt);
+        const auto start = Clock::now();
+        won_ = session_->frame(input, dt, std::min(width, maxExtent), std::min(height, maxExtent));
+        const auto end = Clock::now();
+        cpu_ += std::chrono::duration<double, std::milli>(end - start).count();
+        ++frames_;
+        const double elapsed = std::chrono::duration<double>(end - rateStart_).count();
+        if (elapsed >= 1) {
+            const double fps = frames_ / elapsed, ms = cpu_ / std::max(frames_, 1u);
+            wchar_t status[96];
+            std::swprintf(status, std::size(status), L"%.0f fps  %.1f ms", fps, ms);
+            title(status);
+            if (options_.fps)
+                std::printf("%.1f fps | %.2f ms CPU incl. present | %ux%u\n", fps, ms, width, height);
+            frames_ = 0;
+            cpu_ = 0;
+            rateStart_ = end;
+        }
+        return true;
+    }
+};
+} // namespace host
+
+int wmain(int argc, wchar_t** argv) {
+    bool dialog = false;
+    try {
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        const auto options = host::parse(std::vector<std::wstring>(argv + std::min(argc, 1), argv + argc));
+        if (options.help) {
+            std::cout << host::usage;
+            return 0;
+        }
+        if (options.smoke)
+            return host::runSmoke(options);
+        dialog = true;
+        host::Player player(options, host::locate(options));
+        player.run();
+        return 0;
+    } catch (const std::exception& e) {
+        std::cerr << "Night Shift: " << e.what() << '\n';
+        if (dialog) {
+            const auto message = host::widen(e.what()) + L"\n\nRun game.exe --help for options.";
+            MessageBoxW(nullptr, message.c_str(), L"Night Shift", MB_OK | MB_ICONERROR);
+        }
+        return 1;
+    }
+}
+#endif

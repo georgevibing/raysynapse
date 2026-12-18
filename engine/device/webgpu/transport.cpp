@@ -3,6 +3,8 @@
 #include "../../materials/environment.hpp"
 #include "../../render/atmosphere.hpp"
 #include "bend.hpp"
+#include "skinning.hpp"
+#include "overlay.hpp"
 
 namespace engine::gpu {
 using namespace engine::webgpu;
@@ -12,6 +14,7 @@ struct Pipeline::Impl final : MapScene {
     using MapScene::selectResident;
     detail::SkinUpload skin;
     webgpu::BendPass bends;
+    webgpu::SkinPass skins;
     unsigned resolution;
     Image sunDepth, normals, flux, hdr, motion, environment, atmosphere;
     wgpu::Buffer localData, pageTable, pageMatrices;
@@ -30,6 +33,16 @@ struct Pipeline::Impl final : MapScene {
     std::optional<Sides> masked, integrated, alternate;
     wgpu::RenderPipeline post;
     unsigned write = 0;
+
+    // Optional post-resolve HUD, created by the first nonempty setHud.
+    struct Overlay {
+        HudPass pass;
+        std::vector<HudQuad> quads;
+    };
+    std::unique_ptr<Overlay> overlay;
+    std::filesystem::path shaderDirectory;
+    std::vector<wgpu::TextureView> sceneViews;
+    std::vector<uint8_t> modes;
 
     // The textures outlive the caller's CPU bake. Environment and sky
     // share the same single-level RGBA16F upload convention.
@@ -67,9 +80,21 @@ struct Pipeline::Impl final : MapScene {
         const auto views = uploadScene(scene, maps);
         if (quality.materialMaps)
             enableMaps(maps, views);
+        // HUD sources are the initial scene textures, unaffected by map overlays.
+        shaderDirectory = cfg.shaderDirectory;
+        sceneViews = views;
+        modes.reserve(scene.textures.size());
+        for (const auto& texture : scene.textures)
+            modes.push_back(detail::hudMode(texture.format));
         if (quality.computeBend) {
             const auto pose = skin.bindPose();
             bends.create(gpu, queue, shader(cfg.shaderDirectory, "bend"), pose, pose.size(), 1);
+        }
+        if (quality.skinning) {
+            if (quality.computeBend)
+                throw std::invalid_argument("GPU skinning and bends cannot share the deformation tail");
+            (void)skin.bindPose();
+            skins.create(gpu, queue, shader(cfg.shaderDirectory, "skin"), *quality.skinning, scene);
         }
         const wgpu::Extent3D sunSize{resolution, resolution, 1};
         sunDepth = image(sunSize, DEPTH, ATTACH);
@@ -177,6 +202,12 @@ struct Pipeline::Impl final : MapScene {
         resize(cfg.width, cfg.height);
     }
 
+    void createOverlay() {
+        auto next = std::make_unique<Overlay>();
+        next->pass.create(gpu, queue, shader(shaderDirectory, "hud-vs"), shader(shaderDirectory, "hud-ps"));
+        overlay = std::move(next);
+    }
+
     Image pageDepth;
     void makePages(const Config& cfg, const Quality& quality) {
         const auto count = quality.shadowPages;
@@ -246,6 +277,10 @@ struct Pipeline::Impl final : MapScene {
     bool record(const Packet& packet, const Lighting& lights, const Effects& effects) {
         auto uniforms = detail::constants(packet, lights, effects, resolution, skin.firstDraw());
         checkMaps();
+        // Reject CPU tail revisions and unsupported packing before acquiring.
+        const auto skinning = skins.profile(effects.packedMotion, effects.firstPackedDraw);
+        if (skinning.count)
+            (void)skin.bindPose();
         const auto output = acquire();
         if (!output)
             return false;
@@ -263,16 +298,17 @@ struct Pipeline::Impl final : MapScene {
         }
         if (packet.bend.count)
             (void)skin.bindPose();
-        const auto bytes = skin.changed();
-        if (!bytes.empty())
-            queue.WriteBuffer(vertices, skin.offset(), bytes.data(), bytes.size());
+        for (const auto& range : skin.ranges())
+            queue.WriteBuffer(vertices, range.offset, range.bytes.data(), range.bytes.size());
         if (reverse)
             detail::reverseDepth(uniforms, packet.clipPlanes);
         if (pageTable)
             uniforms.reserved[2].x = 1;
         writeFrame(std::as_bytes(std::span(&uniforms, 1)), packet.instances);
         auto encoder = gpu.CreateCommandEncoder();
-        if (packet.bend.count)
+        if (skinning.count) // an unchanged still pose records nothing
+            (void)skins.encode(queue, encoder, vertices, skin.offset(), skinning, packet.view.reset);
+        else if (packet.bend.count)
             bends.encode(queue, encoder, vertices, 0, skin.offset(), packet.bend);
         if (pageTable)
             updatePages(encoder, packet, uniforms.temporal.z);
@@ -317,9 +353,13 @@ struct Pipeline::Impl final : MapScene {
                  cmds.Draw(3);
              },
              {0, 0, 0, 0});
+        if (overlay && !overlay->quads.empty())
+            overlay->pass.encode(queue, encoder, output.CreateView(), size, overlay->quads, modes, sceneViews,
+                                 nullptr);
         ScenePass::submit(encoder);
         submission.submitted();
         skin.committed();
+        skins.committed();
         write = 1 - write;
         return true;
     }
@@ -345,6 +385,19 @@ void Pipeline::setMaterialMaps(std::span<const MaterialMap> maps) {
 }
 bool Pipeline::selectResidentMaps(bool enabled) {
     return impl_->selectResident(enabled);
+}
+void Pipeline::setHud(const Hud& hud) {
+    auto& impl = *impl_;
+    if (hud.empty()) {
+        if (impl.overlay)
+            impl.overlay->quads.clear();
+        return;
+    }
+    // The pipeline has no render targets. Sprites, text and rectangles only.
+    detail::checkHud(hud.quads(), impl.modes, {});
+    if (!impl.overlay)
+        impl.createOverlay();
+    impl.overlay->quads.assign(hud.quads().begin(), hud.quads().end());
 }
 void Pipeline::resize(unsigned w, unsigned h) {
     impl_->resize(w, h);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "material.hpp"
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -45,6 +46,59 @@ struct Scene {
     struct Deformation {
         std::uint32_t firstDraw = UINT32_MAX, firstVertex = UINT32_MAX;
         std::uint64_t revision{};
+
+        // Optional bounded history of published vertex ranges. Producers increment
+        // `revision` once per publication, then call record() for every vertex
+        // range written under that revision. history[index(r)] describes revision
+        // r only while r is within HISTORY of `recorded`, the last revision passed
+        // to record(). Readers trust it only when `revision == recorded`. An
+        // unrecorded (legacy `++revision`), skipped or rolled-back revision clears
+        // the ring on the next record(), and an empty entry makes devices upload
+        // the whole tail. Revisions must only increase. A rollback that restores
+        // an unpublished revision number cannot be detected. Fixed storage, no
+        // allocation, and aggregate initialization starts with an empty history.
+        struct Change {
+            std::uint32_t firstVertex{}, count{}; // count == 0: unrecorded or rejected
+            bool operator==(const Change&) const = default;
+        };
+        static constexpr std::size_t HISTORY = 16;
+        static_assert(HISTORY != 0 && HISTORY <= UINT32_MAX, "HISTORY must fit size_t on 32-bit targets");
+        static constexpr Change POISONED{UINT32_MAX, 0};
+        std::array<Change, HISTORY> history{};
+        std::uint64_t recorded{};
+
+        static constexpr std::size_t index(std::uint64_t r) noexcept {
+            return static_cast<std::size_t>(r % std::uint64_t{HISTORY});
+        }
+
+        // Record [first, first + count) as changed by the current revision. Ranges
+        // recorded twice for one revision are joined conservatively. Returns false
+        // for an empty, before-tail or overflowing range and poisons the current
+        // revision so that it, and later valid records under it, upload the
+        // whole tail. Returns false without effect before any publication.
+        bool record(std::uint32_t first, std::uint32_t count) noexcept {
+            if (revision == 0 || firstVertex == UINT32_MAX)
+                return false;
+            const bool fresh = revision != recorded;
+            if (fresh && revision != recorded + 1)
+                history = {}; // A gap or rollback: no older entry may match.
+            recorded = revision;
+            auto& slot = history[index(revision)];
+            if (count == 0 || first < firstVertex || count > UINT32_MAX - first) {
+                slot = POISONED;
+                return false;
+            }
+            if (fresh) {
+                slot = {first, count};
+                return true;
+            }
+            if (slot.count == 0)
+                return false; // Already poisoned.
+            const auto begin = first < slot.firstVertex ? first : slot.firstVertex;
+            const auto a = first + count, b = slot.firstVertex + slot.count;
+            slot = {begin, (a > b ? a : b) - begin};
+            return true;
+        }
     } deform;
 
     // Opt in before constructing a renderer or device. Keep opaque submission

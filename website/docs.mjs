@@ -1,4 +1,4 @@
-import {readFileSync, mkdirSync, writeFileSync} from "node:fs";
+import {existsSync, readFileSync, mkdirSync, writeFileSync} from "node:fs";
 import {posix as path} from "node:path";
 import {Marked, Renderer} from "marked";
 import {brand, head, icon, site, repo} from "./layout.mjs";
@@ -10,7 +10,22 @@ const pages = [
   ["Start here", "relay", "Relay", "examples/relay/README.md"],
   ["Start here", "night-line", "Night Line", "examples/night-line/README.md"],
   ["Start here", "overview", "Build and install", "docs/build.md"],
+  ["Start here", "dev", "Developer commands", "docs/dev.md"],
   ["Start here", "integration", "CMake integration", "engine/README.md"],
+  ["Build a game", "night-shift", "Play Night Shift", "docs/night-shift.md"],
+  ["Build a game", "game", "Night Shift source", "examples/game/README.md"],
+  ["Build a game", "game-review", "Check the WebGPU player", "examples/game/review.md"],
+  ["Build a game", "gameplay", "Pooling, picking and attachments", "docs/gameplay.md"],
+  ["Build a game", "cameras", "Orthographic cameras and projection", "docs/cameras.md"],
+  ["Build a game", "forward", "Fog and flashlight", "docs/forward.md"],
+  ["Build a game", "display", "Render targets, HUD and vsync", "docs/display.md"],
+  ["Build a game", "frame-stats", "Frame statistics", "docs/frame-stats.md"],
+  ["Build a game", "loading", "Loading", "docs/loading.md"],
+  ["Build a game", "lod", "Level of detail", "docs/lod.md"],
+  ["Build a game", "culling", "Culling", "docs/culling.md"],
+  ["Build a game", "weather", "Weather", "docs/weather.md"],
+  ["Build a game", "skinning", "Skinning", "docs/skinning.md"],
+  ["Build a game", "skin-ranges", "Skinned vertex ranges", "docs/skin-ranges.md"],
   ["World flights", "flights", "Flight controls", "examples/worlds/README.md"],
   ...["heliopause","choir","meridian"].map((id, i) => ["World flights", id,
     ["Heliopause","The Drowned Choir","Blue Meridian"][i], "examples/worlds/"+id+".md"]),
@@ -70,7 +85,25 @@ const clean = value => value.replace(/<[^>]+>/g,"").replaceAll("&amp;", "&").rep
 const esc = value => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 const route = id => id ? "docs/"+id+"/" : "docs/";
 
+// Fail before writing any page so a partial site is never published.
+function checkPages() {
+ const problems = [];
+ for (const column of [1, 2]) {
+  const seen = new Set();
+  for (const page of pages) {
+   if (seen.has(page[column])) problems.push(`duplicate ${column === 1 ? "page id" : "title"} "${page[column]}" (${page[3]})`);
+   seen.add(page[column]);
+  }
+ }
+ for (const [, id, , source] of pages)
+  if (!existsSync(source)) problems.push(`missing source ${source} for docs/${id}`);
+ if (problems.length)
+  throw new Error("Documentation navigation in website/docs.mjs is invalid:\n  " + problems.join("\n  ") +
+   "\nAdd the missing files or remove their entries from pages.");
+}
+
 export function docs(output) {
+ checkPages();
  const index = [];
  for (const [i,[group,id,name,source]] of pages.entries()) {
   const root = id ? "../../" : "../";

@@ -36,6 +36,26 @@ out/viewer/player/model-viewer.exe
 
 With GNU Make, run `make viewer-web` then `make serve` (`PORT=8081` changes the port), or `make viewer` on Windows.
 
+## From clone to fire and game
+
+The fire and game players build from source on `main`. They are not in the alpha release.
+
+1. **Install the tools.** On Windows use a Visual Studio x64 developer shell with the Windows SDK. Put Node 24, GNU Make, CMake 3.28+, Ninja and [`slangc`](https://github.com/shader-slang/slang/releases/tag/v2026.24) on `PATH`. For the browser builds add Emscripten (`emcmake` on `PATH`).
+2. **Add the game tools.** Install Blender 5.1. Set `BLENDER` to its executable if it is not on `PATH` or in the standard Windows folder. From the checkout run `pnpm install --frozen-lockfile` once.
+3. **Find the tasks.** Clone and list what you can run.
+
+   ```sh
+   git clone https://github.com/georgevibing/raysynapse.git
+   cd raysynapse
+   ./dev list
+   ```
+
+   On Windows run `dev.cmd` with the same arguments. Add `--dry-run` to any task to print its commands without running them.
+4. **Light the fire.** Run `./dev fire` for [The Last Coal](../examples/last-coal/README.md). The Make targets `make coal` and `make coal-serve` build the same example directly.
+5. **Play the game.** Run `./dev game`. The first run exports the Night Line station from Blender into a pack. Take the brass key, then unlock the route lever. Move with **W A S D**, press **E** to interact, **F** for the flashlight and **backtick** for free flight. `make game` and `make game-web` build the native and WebGPU players directly.
+
+If a step fails, run the same task with `--dry-run` and repeat the printed command that failed. [Developer commands](dev.md) lists each task and its recovery steps. The [Night Shift tutorial](night-shift.md) walks through the game and [the game source](../examples/game/README.md) shows how it uses the renderer.
+
 ## Select lights for a pixel
 
 Run `make lights` to compare which lights reach the same pixel with tiled and clustered selection. [Build without Make](../examples/light-selection/README.md) or [enable the experimental GPU options](../engine/device/README.md#experimental-coverage-and-selection). A full list falls back to checking every light. In a 512-light stress test this fallback exceeded the 16.67 ms frame budget on both backends. See the [experiment and limits](many-lights.md).

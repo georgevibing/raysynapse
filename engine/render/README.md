@@ -4,6 +4,8 @@ Start with an empty [Scene](scene.hpp) and supply your own meshes and materials.
 
 Link [engine::render](../README.md#use-it-in-another-cmake-project). This header-only C++23 library takes a scene and a camera, prepares a frame and emits ordered indexed draws through your command encoder. It requires GLM. Pair it with [the optional hardware device](../device/README.md) for a complete forward pass, or supply your own command sink as shown below. [The asset reader](../assets/README.md) can populate a scene from a pack.
 
+For a game, set a positive `Perspective::orthoHeight` for an [orthographic camera](../../docs/cameras.md) or project points to the screen. [Pool, pick and attach objects](../../docs/gameplay.md), [cull](../../docs/culling.md) and [swap levels of detail](../../docs/lod.md). [Skinning setup](../../docs/skinning.md) copies caller-owned rest vertices and weights. [Night Shift](../../examples/game/README.md) uses the camera, picking and attachment APIs in a player.
+
 ## Draw meshes
 
 [Build a planet](../../docs/drawing.md) with the header-only [MeshBuilder](mesh.hpp). Start with a [shape](../../docs/primitives.md), a [path or outline](../../docs/paths.md), or your own [triangle buffer](../../docs/meshes.md). Register materials and textures once, then call `mesh` for each placement. Call `finish()` before creating a renderer. Keep the returned scene alive and call `updateWorld()` after editing local transforms.

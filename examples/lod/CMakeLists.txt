@@ -1,0 +1,15 @@
+cmake_minimum_required(VERSION 3.28)
+project(LodExample LANGUAGES CXX)
+
+set(RAYSYNAPSE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." CACHE PATH "RaySynapse checkout")
+set(BUILD_TESTING OFF)
+add_subdirectory("${RAYSYNAPSE_ROOT}/engine" renderer)
+
+add_executable(lod main.cpp)
+target_link_libraries(lod PRIVATE engine::render)
+if(EMSCRIPTEN)
+    target_link_options(lod PRIVATE -sENVIRONMENT=node -sALLOW_MEMORY_GROWTH=1)
+    set_target_properties(lod PROPERTIES SUFFIX ".cjs" CXX_SCAN_FOR_MODULES OFF)
+endif()
+enable_testing()
+add_test(NAME lod COMMAND lod)
