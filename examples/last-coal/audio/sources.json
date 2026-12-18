@@ -92,7 +92,7 @@
       "output": "embers.mp3"
     }
   ],
-  "mastering": "master.py with 48 kHz stereo MP3 loops, 18 December 2026. All four layers also feed the 720-tick AAC mix in the recording.",
+  "mastering": "master.py with 48 kHz stereo MP3 loops, 18 December 2026. film.py mixes these four loops for the 18-second recording.",
   "outputs": {
     "fire.mp3": "a8ed02d8ee42639882584ae6c20ea5b100f6991a6e94b43d2051ad47cb3e30b9",
     "embers.mp3": "7cc200de18137c30f06984c40df52f50a19182d5a822b33c3fbad23aa73d35bf",
@@ -101,14 +101,16 @@
   },
   "recording": {
     "path": "website/media/last-coal.mp4",
-    "videoSource": "RaySynapse D3D12, 18 December 2026. Run --sequence with --hearth --scatter --refraction, 720 ticks. Encode 360 frames at 30 Hz, 1600 × 900. Copy the existing stereo AAC from the previous recording identified below.",
-    "sourceSha256": "5c99122a29d5223341f3638260e797838457cfc0e976a73ca7190badbf3ef4e3",
-    "sha256": "58eb6d9480197588c0c2c45d1179db056afa4b45c5fb9b3aa95da99ef6a45f83",
+    "videoSource": "RaySynapse D3D12, 18 December 2026. Run --sequence with --film --uhd. 120 warm ticks followed by 1080 at 60 Hz. The source hash is the SHA-256 of the UTF-8 manifest with LF endings. List the 540 UHD PNGs in frame order, one lowercase SHA-256, two spaces and the coal-N.png name per line. Lanczos downsample to 1600 × 900. Fade to black from 17.4 s for 0.5667 s. H.264 High 4.1 at 30 Hz, BT.709, CRF 17, max 4560 kbit/s, 3800 kbit buffer.",
+    "sourceSha256": "76348daa92e8e2eead431c84cf17c9ec3d5d9267cd6226acd0933456fae19a34",
+    "audio": "film.py mix.m4a, 48 kHz stereo AAC-LC. CC0 sources and credits above. Copy the audio stream into the MP4.",
+    "audioSha256": "10d05426d4dc490b21c1d687d9ecc97ae53641f8db5595c7403d464a57ffb36e",
+    "sha256": "ec29d125d2ea0796a67ffcba489ab9b8c6654e48fd3c4623785470afe76f4e7d",
     "poster": {
       "path": "website/media/last-coal.webp",
-      "source": "Frame 89, tick 178, Lanczos resize to 1600 × 900, WebP quality 91",
-      "sourceSha256": "ef0e0c89f5e15ed01d307fd7b4ef9c6ccc2f67fcc0a5e8170146e49b490aa44d",
-      "sha256": "24007fd81be8053548e83e880df2eec224960bf90446474fd326583480cfe9b2"
+      "source": "Frame 30, film tick 60, Lanczos resize to 1600 × 900, WebP quality 91",
+      "sourceSha256": "a6d571c353ccbde1d1860d9530a7be9f0409ba1c4a0aec46fb5b0c19a308074b",
+      "sha256": "796029abc3561b39631d049228b7187ed89945bc62aa33f11b3ca8072d969ec8"
     }
   }
 }

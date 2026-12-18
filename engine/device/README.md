@@ -343,6 +343,36 @@ Compile `classifyMain`, `prefixMain` and `scatterMain` separately. The example b
 2. On [WebGPU](webgpu/visibility.mjs), require `indirect-first-instance`, a storage source and a uniform buffer per simultaneous camera. Pass the validated tables to `update(blocks, profiles, catalogue, masks)` before `dispatch`. The fourth argument is an optional `Uint32Array`. After the first update the catalogue may be null. Use the optional third dispatch argument to select another camera buffer. Submit the previous frame before writing its buffers again.
 3. Bind your geometry and pipeline, then call `bind` for a per-instance vertex slot with stride 32. D3D12 `draw` takes the first command and command count. WebGPU `draw` takes one command index. A measured run can copy the final counters for inspection after GPU completion. Ordinary frames need no readback. Recreate all affected buffers and bindings on a capacity change or device replacement.
 
+## Style particles over their lifetime
+
+Give your draw shader up to 16 keys for size and linear RGBA. Pack your own `fx::LifetimeKey` values with [packParticleCurve](particle-curve.hpp) in C++ or use [the JavaScript packer](webgpu/particles.mjs). Both produce a 528-byte uniform payload. Upload it on edits and bind it in your material. Reuse an existing uniform block if it has enough space.
+
+Include [particle-curve.slang](shaders/particle-curve.slang) and call `sampleParticleCurve(curve, saturate(age / lifetime), radius)` for a live particle. Draw at the returned radius and use the colour with straight alpha. Linear interpolation holds the first and last values outside their key times. Upload an empty curve to restore the original radius and opaque white. The optional helper leaves particle storage, collision sizes and simulation bindings unchanged.
+
+See the [upload and shader example](../../docs/particle-batch.md#change-size-and-colour-over-life) and [Particle Lab's vertex stage](../../examples/particle-lab/sprite.slang). To check a live edit, select **WebGPU**, pause, change **Midpoint** and watch the sprites resize at the same playback time.
+
+## Bounce particles on a moving mesh
+
+The experimental [particle batch](../../docs/particle-batch.md) takes your particle records and a separate collision mesh. Use the same triangle and corner order at the start and end of a simulation tick. For skinned models, transform both poses into world metres after skinning. The batch advances and sorts particles. Bind your material and issue the indirect draw separately.
+
+On WebGPU, pass flat XYZ triples, nine floats per triangle. This example reserves up to 256 triangles.
+
+```js
+const batch = await createParticleBatch(device, {
+  capacity: 4096, interactions: true, moving: true, maxTriangles: 256
+});
+batch.setInteractions({triangles: before, friction: 0.1});
+batch.load(myFloat32Records);
+batch.setMovingCollider(before, after);
+batch.run({steps: 1, eye, forward, restitution: 0.5});
+```
+
+On D3D12 use [ParticleBatch](d3d12/particles.hpp) with `particleInteract` compiled as a separate DXIL blob. Pass the triangle budget and `true` after that blob to enable motion. Use spans of [Triangle](particle-interactions.hpp) for each pose. See [both implementations](../../docs/particle-batch.md#move-a-receiver) and try **WebGPU → Graph → Mesh → Travel** in [Particle Lab](../../examples/particle-lab/README.md#add-a-second-burst).
+
+Call `setInteractions` once when installing a mesh or replacing child rules. It resets the simulation. During playback repeat only the last two calls above with new poses. Pausing with zero steps preserves a pending pair. The first active step consumes it and later steps hold the end pose. For a teleport submit the destination twice. Omit the motion option for a fixed mesh.
+
+Allow up to 32,768 triangles and three contacts per particle per step. The [motion report](../../docs/gpu-particles.md#pose-pairs) gives the first hit time and surface velocity. A time of −2 means the sweep stopped without resolving the remaining travel. Simplify the collision mesh or shorten the step. Fast rotations can pass between samples. For several poses in one 60 Hz tick use [sampled CPU contacts](../render/README.md#sample-a-moving-collision-mesh).
+
 ## Bend a flexible mesh
 
 Reserve a contiguous tail of vertices and draws with `scene.deform.firstVertex` and `firstDraw`. Set conservative local draw bounds for the whole motion. Supply fixed bind vertices with ordinary RGB, valid normals and tangents. Use separate ranges for rigid draws. Add `engine_stage_bend(my_player)` beside `engine_stage_pipeline(my_player)`. The extra shader and buffers are optional. [LightingStudio::drawBend](../sample/lighting.hpp) uses a generated ribbon on both platforms.
@@ -375,6 +405,12 @@ The [field](../render/README.md#local-bend-field) is borrowed for this call. The
 ## Extend the pipeline
 
 Keep the [instance layout](shaders/types.slang), [forward uniforms](lighting.cpp) and [pipeline constants](transport.hpp) synchronized with their shaders. For custom passes use the [Windows](d3d12/README.md#extending-the-native-pipeline) or [browser](webgpu/README.md#custom-passes) primitives. [engine_shader](compile.cmake) accepts an output variable, output directory, stem, source path, entry point, stage and optional flags. It uses column-major matrices, SM 6.5 DXIL on Windows and `WEB=1` WGSL on Wasm. Track additional include directories in build dependencies.
+
+### Reflect at a dielectric surface
+
+Include [dielectric.slang](shaders/dielectric.slang) in a custom Slang pass. `dielectricReflectance(-dot(ray, normal), nIncident / nTransmitted)` returns the unpolarized reflected fraction at a smooth, lossless boundary. Use finite positive indices, a unit ray toward the surface and a unit normal facing the incident medium. The cosine is clamped to [0, 1]. Equal indices return 0 and total internal reflection returns 1.
+
+`reflectPoint(point, normal, distance)` mirrors a position across `dot(normal, position) = distance`. Supply a unit plane normal and a signed distance in the same coordinate system as the point. Both functions are pure shader math. The host supplies the reflected and transmitted light, clipping, render targets and fallback. See the [example and precision limits](../../docs/medium.md#reflect-at-a-dielectric-surface).
 
 ## Test conservative depth rejection
 

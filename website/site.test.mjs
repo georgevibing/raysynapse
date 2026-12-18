@@ -49,7 +49,7 @@ test("particle editor has a local simulation, GPU kernels and searchable guides"
   assert.doesNotMatch(html,/lab\.wasm|particleStep\.wgsl|editor\.mjs/);
   const dir=output+"particle-lab/";
   assert.match(readFileSync(dir+"index.html","utf8"),/href="\.\.\/docs\/particle-lab\/"/);
-  for(const name of ["lab.wasm","lab.js","lab.css","editor.mjs","preset.mjs","particles.mjs","gpu.mjs","graph.mjs","canvas.mjs","particleInteract.wgsl",
+  for(const name of ["lab.wasm","lab.js","lab.css","editor.mjs","preset.mjs","particles.mjs","gpu.mjs","graph.mjs","canvas.mjs","labVertex.wgsl","particleInteract.wgsl",
     ...["Step","Keys","Histogram","Prefix","Scatter","Indirect"].map(n=>"particle"+n+".wgsl")]) {
     assert.ok(statSync(dir+name).size>0,name);
   }
@@ -58,7 +58,7 @@ test("particle editor has a local simulation, GPU kernels and searchable guides"
 });
 test("fire uses local shaders, a lightweight poster and an optional recording", () => {
   const html = readFileSync(output+"index.html","utf8");
-  assert.match(html,/href="last-coal\/\?hearth&amp;scatter&amp;refraction"/);
+  assert.match(html,/href="last-coal\/\?hearth&amp;scatter&amp;refraction&amp;water&amp;shore"/);
   assert.match(html,/src="media\/last-coal.webp" loading="lazy"/);
   assert.doesNotMatch(html,/last-coal\.(mp4|js|wasm)/);
   assert.ok(statSync(output+"media/last-coal.webp").size < 225*1024);
@@ -82,9 +82,10 @@ test("fire uses local shaders, a lightweight poster and an optional recording", 
   const fallback = readFileSync(player+"index.html","utf8");
   assert.ok(fallback.includes('url("../media/last-coal.webp")'));
   assert.ok(fallback.includes('id="hearth"'));
+  assert.ok(fallback.includes('id="water"'));
   assert.ok(fallback.includes('id="fallback">Watch recording</button>'));
   for (const kernel of ["advectMain","divergenceMain","pressureMain","projectMain","lightMain","particleStep","particleKeys","particleHistogram","particlePrefix","particleScatter","particleIndirect",
-      "meshVS","meshPS","screenVS","compositePS","moteVS","motePS"]) {
+      "meshVS","meshPS","wetVS","mirrorVS","wetPS","screenVS","compositePS","moteVS","motePS"]) {
     assert.ok(readFileSync(player+kernel+".wgsl","utf8").includes("fn "+kernel+"("),kernel);
   }
   assert.equal(statSync(player+"coal.bin").size, 5592400);

@@ -1,7 +1,24 @@
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {test} from 'node:test';
-import {createParticleBatch} from '../engine/device/webgpu/particles.mjs';
+import {createParticleBatch, packParticleCurve} from '../engine/device/webgpu/particles.mjs';
+
+test('particle lifetime curves pack bounded keys without changing caller data', () => {
+  const empty = packParticleCurve();
+  assert.equal(empty.byteLength, 528);
+  assert(empty.every(x => x === 0));
+  const keys = Array.from({length: 16}, (_, i) => ({time: i / 15}));
+  keys[15] = {time: 1, scale: 1024, color: [65504, 0, 3, .25]};
+  const data = packParticleCurve(keys);
+  assert.deepEqual([...data.slice(0, 12)], [16, 0, 0, 0, 0, 1, 0, 0, 1, 1, 1, 1]);
+  assert.deepEqual([...data.slice(-8)], [1, 1024, 0, 0, 65504, 0, 3, .25]);
+  keys[15].color[2] = 0;
+  assert.equal(data.at(-2), 3);
+  for (const input of [[...keys, keys[0]], [{time: .5}, {time: .5 + 1e-10}],
+    [{time: 1}, {time: 0}], [{time: NaN}], [{time: 0, scale: -1}], [{time: 0, scale: 1025}],
+    ...[[0, 0, 1], [0, -1, 0, 1], [65505, 0, 1, 1], [1, 1, 1, 1.01], [0, 0, Infinity, 1]]
+      .map(color => [{time: .5, color}])]) assert.throws(() => packParticleCurve(input), /curve/);
+});
 
 globalThis.GPUBufferUsage = {STORAGE: 1, COPY_DST: 2, COPY_SRC: 4, UNIFORM: 8, INDIRECT: 16};
 globalThis.GPUShaderStage = {COMPUTE: 4};
@@ -248,6 +265,7 @@ test('threaded receiver boxes retain every triangle and escape safely at non-pow
   d.limits.maxBufferSize = 2097839;
   await assert.rejects(create(d, {interactions: true, maxTriangles: 32768}), /limits/);
   d.limits.maxBufferSize = 2097840;
+  await assert.rejects(create(d, {interactions: true, moving: true, maxTriangles: 32768}), /limits/);
   const b = await create(d, {interactions: true, maxTriangles: 32768});
   const records = new Float32Array(d.buffers.find(v => v.label === 'Particle interactions').data);
   assert.equal(records.byteLength, 2097840);
@@ -300,6 +318,63 @@ test('threaded receiver boxes retain every triangle and escape safely at non-pow
   b.dispose();
 });
 
+test('moving poses keep the burst plan, swept tree, queued step and counter layout', async () => {
+  const d = mock();
+  await assert.rejects(create(d, {moving: true}), /interactions/);
+  const fixed = await create(d, {interactions: true});
+  assert.throws(() => fixed.setMovingCollider([], []), /moving/);
+  fixed.dispose();
+  const b = await create(d, {capacity: 6, maxTriangles: 257, interactions: true, moving: true});
+  const table = new Float32Array(d.buffers.find(v => !v.destroys && v.label === 'Particle interactions').data);
+  const before = new Float32Array(257 * 9), after = new Float32Array(before.length);
+  for (let i = 0; i < 257; i++) {
+    const x = 4 * (73 * i % 257);
+    before.set([x, -1, 0, x + 2, -1, 0, x, -1, 2], 9 * i);
+    after.set([x, 1, 0, x + 2, 1, 0, x, 1, 2], 9 * i);
+  }
+  assert.throws(() => b.setMovingCollider(before, after), /moving/);
+  b.setInteractions({triangles: before, chain: [{trigger: 'impact'}], friction: .5});
+  const chain = table.slice(0, 180);
+  b.load(new Float32Array(0));
+  b.setMovingCollider(before, after);
+  const writes = d.writes.length;
+  for (const pose of [[], new Float32Array(before.length), before.with(6, NaN), null, 'invalid']) {
+    assert.throws(() => b.setMovingCollider(before, pose));
+    assert.throws(() => b.setMovingCollider(pose, after));
+  }
+  assert.equal(d.writes.length, writes);
+  assert.equal(b.events.size, 6 * 32);
+  assert.equal(b.tick, 1);
+  assert.equal(b.roots, 3);
+  assert.deepEqual(chain, table.slice(0, 180));
+  b.run({steps: 0});
+  assert.equal(d.commands[0][0][0], 'particleKeys');
+  b.run({steps: 3});
+  const frames = d.commands[1].slice(0, 3).map(x => x[2]);
+  assert.deepEqual(frames.map(f => f[47]), [2, 1, 1]);
+  const nodes = frames[0][46];
+  const base = 180 + 12 * 257, previous = base + 8 * nodes;
+  assert.equal(table[base + 1], -1);
+  assert.equal(table[base + 5], 1);
+  for (let i = 0; i < 257; i++) {
+    const k = 12 * i, original = table[180 + k + 3];
+    for (let j = 0; j < 9; j++) {
+      const field = k + j + Math.floor(j / 3);
+      assert.equal(table[180 + field], after[9 * original + j]);
+      assert.equal(table[previous + field], before[9 * original + j]);
+    }
+  }
+  b.setMovingCollider(after, before);
+  b.reset();
+  b.run();
+  assert.equal(d.commands.at(-1)[0][2][47], 1);
+  b.setInteractions();
+  assert.equal(b.events, null);
+  assert.throws(() => b.setMovingCollider(after, before), /moving/);
+  b.dispose();
+  assert(d.buffers.every(v => v.destroys === 1));
+});
+
 const url = process.env.PARTICLE_LAB_URL;
 test('WebGPU readback, depth ties, reverse, load, replay and drain', {skip: !url}, async () => {
   const {chromium} = createRequire(import.meta.url)(process.env.VIEWER_PLAYWRIGHT || 'playwright');
@@ -316,7 +391,7 @@ test('WebGPU readback, depth ties, reverse, load, replay and drain', {skip: !url
     await page.route(probe, route => route.fulfill({contentType: 'text/html', body: '<title>Probe</title>'}));
     await page.goto(probe);
     const result = await page.evaluate(async () => {
-      const {createParticleBatch} = await import('./particles.mjs');
+      const {createParticleBatch, packParticleCurve} = await import('./particles.mjs');
       const adapter = await navigator.gpu?.requestAdapter({powerPreference: 'high-performance'});
       if (!adapter || adapter.info.isFallbackAdapter) throw Error('Hardware WebGPU is required');
       const device = await adapter.requestDevice();
@@ -378,6 +453,65 @@ test('WebGPU readback, depth ties, reverse, load, replay and drain', {skip: !url
         target.destroy();
       }
 
+      // Exercise the real lab vertex stage. Check coverage independently
+      // from tint with a flat fragment and a one-row image at fixed age.
+      async function curvePixels(b) {
+        const code = await (await fetch('./labVertex.wgsl')).text();
+        const vertex = device.createShaderModule({code});
+        const fragment = device.createShaderModule({code: `
+          @fragment fn flatColour(@location(0) uv:vec2f, @location(1) color:vec4f) -> @location(0) vec4f {
+            return color;
+          }`});
+        const format = 'rgba8unorm';
+        const pipeline = await device.createRenderPipelineAsync({
+          layout: 'auto', vertex: {module: vertex, entryPoint: 'labVertex'},
+          fragment: {module: fragment, entryPoint: 'flatColour', targets: [{format}]},
+        });
+        const view = device.createBuffer({size: 592, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST});
+        device.queue.writeBuffer(view, 0, Float32Array.of(0, 0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 0));
+        const group = device.createBindGroup({layout: pipeline.getBindGroupLayout(0),
+          entries: [b.pool, b.order, view].map((buffer, binding) => ({binding, resource: {buffer}}))});
+        const target = device.createTexture({size: [9, 1], format,
+          usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC});
+        const pixels = device.createBuffer({size: 256, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST});
+        const source = Float32Array.of(0, 0, 2, .5, 0, 0, 0, 1, 0, 0, 2, .25, 4, 3, 2, 1);
+        b.load(source);
+        b.run({steps: 0});
+        async function expect(keys, half, color) {
+          device.queue.writeBuffer(view, 64, packParticleCurve(keys));
+          const encoder = device.createCommandEncoder();
+          const pass = encoder.beginRenderPass({colorAttachments: [
+            {view: target.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0]},
+          ]});
+          pass.setPipeline(pipeline);
+          pass.setBindGroup(0, group);
+          b.draw(pass);
+          pass.end();
+          encoder.copyTextureToBuffer({texture: target}, {buffer: pixels, bytesPerRow: 256}, [9, 1]);
+          device.queue.submit([encoder.finish()]);
+          await pixels.mapAsync(GPUMapMode.READ);
+          const rgba = new Uint8Array(pixels.getMappedRange(), 0, 36);
+          for (let x = 0; x < 9; ++x) {
+            const got = rgba.subarray(4 * x, 4 * (x + 1)).join();
+            check(got === (Math.abs(x - 4) <= half ? color : '0,0,0,0'),
+              'curve pixel ' + x + ' with ' + keys.length + ' keys was ' + got);
+          }
+          pixels.unmap();
+        }
+        await expect([], 3, '255,255,255,255');
+        await expect([{time: .25, scale: .25, color: [0, .25, 1, .25]},
+          {time: .75, scale: .5, color: [.5, 1, 1, 1]}], 1, '64,159,255,159');
+        await expect([{time: .75, scale: 0}], -1, '');
+        await expect(Array.from({length: 16}, (_, i) =>
+          ({time: i / 32, color: [i / 15, 0, 0, 1]})), 3, '255,0,0,255');
+        await expect([], 3, '255,255,255,255');
+        const unchanged = await read(b.pool, Float32Array);
+        check(source.every((v, i) => unchanged[i] === v) && b.tick === 1, 'curve edits changed simulation');
+        pixels.destroy();
+        target.destroy();
+        view.destroy();
+      }
+
       async function motion() {
         const buffer = device.createBuffer({size: 128, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST});
         device.queue.writeBuffer(buffer, 0, Float32Array.from({length: 32}, (_, i) => i % 4 === 0 ? 4 : 0));
@@ -391,6 +525,7 @@ test('WebGPU readback, depth ties, reverse, load, replay and drain', {skip: !url
         b.run({active: 0});
         check((await read(b.args, Uint32Array))[1] === 0, 'active cutoff');
         await drawPixel(b);
+        await curvePixels(b);
         b.dispose();
         buffer.destroy();
       }
@@ -461,6 +596,76 @@ test('WebGPU readback, depth ties, reverse, load, replay and drain', {skip: !url
         b.dispose();
       }
 
+      async function moving() {
+        const b = await createParticleBatch(device, {capacity: 6, dt: .125, interactions: true,
+          maxTriangles: 257, moving: true});
+        const start = [-2, -1, -2, 2, -1, -2, 0, -1, 2];
+        const lift = [-1.75, 1, -2, 2.25, 1, -2, .25, 1, 2];
+        const bend = [-2, 1, -2, 2, 1, -2, 0, 3, 2];
+        const drop = (x, y, z, r = .125, vy = 0) => [x, y, z, 0, 0, vy, 0, 1, x, y, z, r, 0, 0, 0, 0];
+        const input = new Float32Array(drop(0, 0, 0));
+        const report = async () => (await read(b.events, Float32Array)).subarray(24);
+        const run = {restitution: .5};
+        b.setInteractions({triangles: start, chain: [{trigger: 'impact', minImpactSpeed: 15, radius: .0625}],
+          friction: .5});
+        b.load(input);
+        b.setMovingCollider(start, lift);
+        b.run({steps: 0});
+        check(b.tick === 1 && b.roots === 3, 'moving pause');
+        b.run(run);
+        const h = await report(), p = await read(b.pool, Float32Array);
+        check(h[0] === .4375 && h[1] === 2 && h[2] === 16 && h[3] === 0 && h[12] === -1 &&
+          p[0] === .0703125 && p[1] === 1.6875 && p[4] === 1 && p[5] === 24 &&
+          p[48] === .140625 && p[49] === 1.0625, 'moving frame, friction or birth');
+        b.run(run);
+        const after = await read(b.pool, Float32Array);
+        check(after[1] === 4.6875 && (await report())[0] === -1, 'stale motion');
+        b.setMovingCollider(start, lift);
+        b.load(input);
+        b.run({...run, steps: 2});
+        check((await read(b.pool, Float32Array)).every((v, i) => v === after[i]) && (await report())[0] === -1,
+          'moving replay in catch-up call');
+        b.setMovingCollider(start, bend);
+        b.load(new Float32Array(drop(0, 0, 0, .01)));
+        b.run(run);
+        const contact = await report();
+        check(Math.abs(contact[0] - .329955) < 1e-5 && Math.abs(contact[2] - 24.00651) < 1e-4 &&
+          (await read(b.pool, Float32Array))[6] < 0, 'deforming face');
+        b.load(new Float32Array([...drop(1, 0, -.075), ...drop(-.06, 0, -.08), ...drop(1, 0, -.126)]));
+        b.setMovingCollider([0, -5, 0, 2, -5, 0, 0, -5, 2], [0, 5, 0, 2, 5, 0, .4, 5, 2]);
+        b.run(run);
+        const rim = await report();
+        check(Math.abs(rim[0] - .49) < 1e-5 && Math.abs(rim[4] - .4925) < 1e-5 &&
+          rim[8] === -1 && Math.abs(rim[2] - 80) < 1e-4, 'moving edge, corner and miss');
+        const wall = y => [-1, y, -1, 1, y, -1, 0, y, 1];
+        const pair = [...wall(0), ...wall(1)];
+        b.setInteractions({triangles: pair});
+        b.setMovingCollider(pair, [...wall(1), ...wall(2)]);
+        b.load(new Float32Array(drop(0, .5, 0, .1, 20.8)));
+        b.run({restitution: 1});
+        check((await read(b.events, Uint32Array))[1] === 2 && Math.abs((await report())[0] - .25) < 1e-5 &&
+          Math.abs((await read(b.pool, Float32Array))[1] - 1.5) < 1e-5, 'moving corridor');
+        const tree = y => Array.from({length: 257}, (_, i) => {
+          const x = 4 * (73 * i % 257);
+          return [x, y, 0, x + 2, y, 0, x, y, 2];
+        }).flat();
+        b.setInteractions({triangles: tree(-1)});
+        b.setMovingCollider(tree(-1), tree(1));
+        const samples = new Float32Array([.5, 512.5, 1024.5].flatMap(x => drop(x, 0, .5)));
+        b.load(samples);
+        b.run(run);
+        const poses = await report();
+        for (const i of [0, 4, 8])
+          check(poses[i] === .4375 && poses[i + 2] === 16, 'swept hierarchy');
+        b.setMovingCollider(tree(-1), tree(1));
+        b.reset();
+        b.load(samples);
+        b.run(run);
+        check((await report())[0] === -1, 'moving reset');
+        b.setInteractions();
+        check(!b.events && !b.tick, 'moving removal');
+        b.dispose();
+      }
       async function dense() {
         const b = await createParticleBatch(device, {capacity: 257, dt: .125, interactions: true, maxTriangles: 32768});
         const triangles = new Float32Array(32768 * 9);
@@ -507,6 +712,7 @@ test('WebGPU readback, depth ties, reverse, load, replay and drain', {skip: !url
       try {
         await motion();
         await interactions();
+        await moving();
         await dense();
         for (const hz of [30, 60, 120]) {
           for (const capacity of [0, 1, 129, 1024, 65536]) {

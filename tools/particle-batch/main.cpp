@@ -1,4 +1,5 @@
 #include <engine/device/d3d12/particles.hpp>
+#include <engine/device/particle-curve.hpp>
 #include "receiver.hpp"
 #include <fstream>
 #include <iostream>
@@ -47,14 +48,17 @@ template <class T> std::vector<T> read(Context& device, ID3D12Resource& source, 
     return data;
 }
 
-void checkDraw(Context& device, ParticleBatch& batch, const std::filesystem::path& directory) {
-    D3D12_ROOT_PARAMETER params[2]{};
+void checkDraw(Context& device, ParticleBatch& batch, const std::filesystem::path& directory, bool styled) {
+    D3D12_ROOT_PARAMETER params[3]{};
     for (unsigned i = 0; i < 2; ++i) {
         params[i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
         params[i].Descriptor.ShaderRegister = i;
         params[i].ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
     }
-    D3D12_ROOT_SIGNATURE_DESC layout{2, params, 0, nullptr, D3D12_ROOT_SIGNATURE_FLAG_NONE};
+    params[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
+    params[2].Descriptor.ShaderRegister = 2;
+    params[2].ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
+    D3D12_ROOT_SIGNATURE_DESC layout{3, params, 0, nullptr, D3D12_ROOT_SIGNATURE_FLAG_NONE};
     ComPtr<ID3DBlob> blob, errors;
     check(D3D12SerializeRootSignature(&layout, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &errors), "Probe layout");
     ComPtr<ID3D12RootSignature> root;
@@ -97,6 +101,19 @@ void checkDraw(Context& device, ParticleBatch& batch, const std::filesystem::pat
     source[1].style = {1, 0, 0, 1};
     source[2].positionAge[2] = -1;
     source[2].style = {0, 0, 1, 1};
+    using Key = engine::render::fx::LifetimeKey;
+    const std::array keys{Key{.25f, .25f, {0, .25f, 1, .25f}}, Key{.75f, .5f, {.5f, 1, 1, 1}}};
+    if (styled) {
+        source[0].positionAge[3] = .5f;
+        source[0].style = {1, 1, 1, 1};
+    }
+    const auto curve =
+        particle::packParticleCurve(styled ? std::span<const Key>(keys) : std::span<const Key>{});
+    auto material = device.buffer(768, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD, L"Curve");
+    {
+        Mapping bytes(*material.Get());
+        std::memcpy(bytes.data(), &curve, sizeof(curve));
+    }
     for (auto& p : source)
         p.velocityLife[3] = p.priorSize[3] = 1;
     batch.load(source);
@@ -113,6 +130,7 @@ void checkDraw(Context& device, ParticleBatch& batch, const std::filesystem::pat
     list->RSSetScissorRects(1, &rect);
     list->OMSetRenderTargets(1, &target, FALSE, nullptr);
     batch.bind(*list.Get(), 0, 1);
+    list->SetGraphicsRootConstantBufferView(2, material->GetGPUVirtualAddress());
     batch.draw(*list.Get());
     transition(*list.Get(), *image.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET,
                D3D12_RESOURCE_STATE_COPY_SOURCE);
@@ -125,8 +143,9 @@ void checkDraw(Context& device, ParticleBatch& batch, const std::filesystem::pat
     list->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
     device.wait(device.submit(*list.Get()));
     const Mapping pixel(*staging.Get(), {0, 4});
-    const unsigned char expected[]{0, 255, 0, 255};
-    require(std::memcmp(pixel.data(), expected, 4) == 0, "Indirect draw failed");
+    const unsigned char plain[]{0, 255, 0, 255}, tinted[]{64, 159, 96, 159};
+    require(std::memcmp(pixel.data(), styled ? tinted : plain, 4) == 0,
+            "Indirect particle appearance failed");
 }
 
 void checkMotion(Context& device, const ParticleBatch::Shaders& shaders) {
@@ -179,8 +198,11 @@ std::size_t test(Context& device, const ParticleBatch::Shaders& shaders, unsigne
         require(!batch.run() && !batch.ready(), "Empty dispatch");
         return 0;
     }
-    if (count == 129 && hz == 60)
-        checkDraw(device, batch, directory);
+    if (count == 129 && hz == 60) {
+        checkDraw(device, batch, directory, false);
+        checkDraw(device, batch, directory, true);
+        std::cout << "Empty and interpolated curve pixels passed\n";
+    }
     std::vector<Particle> loaded(count);
     for (unsigned i = 0; i < count; ++i) {
         loaded[i].positionAge = {0, 0, float(i * 19 % 17) - 8, i % 13 == 12 ? -1.f : 0.f};
@@ -379,6 +401,85 @@ void checkDense(Context& device, const ParticleBatch::Shaders& shaders,
     std::cout << "32768 triangles, 257 drops and direct replacement passed\n";
 }
 
+// All contacts are read after the draw submission. The first half is the
+// existing uint4 counters. The optional second half holds float4 reports.
+void checkMoving(Context& device, const ParticleBatch::Shaders& shaders,
+                 const std::filesystem::path& directory) {
+    const auto kernel = readShader(directory, "particleInteract");
+    ParticleBatch batch(device, shaders, 6, .125f, kernel, 257, true);
+    ParticleInput input{};
+    input.motion.restitution = .5f;
+    const auto report = [&]() { return read<particle::Vec4>(device, *batch.eventCounters(), 12); };
+    const std::array drop{fixture::drop(0, 0, 0)};
+    rejects([&] { batch.setMovingCollider(fixture::start, fixture::lift); });
+    batch.setInteractions(fixture::start, fixture::burst, .5f);
+    batch.load(drop);
+    batch.setMovingCollider(fixture::start, fixture::lift);
+    batch.run({.steps = 0});
+    require(batch.tick() == 1 && batch.ready() && batch.roots() == 3, "Pause consumed a pose");
+    rejects([&] { batch.setMovingCollider(fixture::start, fixture::rising); });
+    rejects([&] { batch.setMovingCollider(fixture::start, std::array<particle::Triangle, 1>{}); });
+    batch.run(input);
+    auto h = report();
+    auto p = read<Particle>(device, batch.pool(), 6);
+    require(h[6] == particle::Vec4{.4375f, 2, 16, 0} && h[9][0] == -1 && p[0].positionAge[0] == .0703125f &&
+                p[0].positionAge[1] == 1.6875f && p[0].velocityLife[0] == 1 && p[0].velocityLife[1] == 24 &&
+                p[3].positionAge[0] == .140625f && p[3].positionAge[1] == 1.0625f,
+            "Translation and attached burst");
+    batch.run(input);
+    const auto after = read<Particle>(device, batch.pool(), 6);
+    require(report()[6][0] == -1 && after[0].positionAge[1] == 4.6875f, "Stale motion");
+    batch.setMovingCollider(fixture::start, fixture::lift);
+    batch.load(drop);
+    input.steps = 2;
+    batch.run(input);
+    auto replay = read<Particle>(device, batch.pool(), 6);
+    require(!std::memcmp(replay.data(), after.data(), 6 * sizeof(Particle)) && report()[6][0] == -1,
+            "Motion replay in catch-up call");
+    input.steps = 1;
+    batch.setMovingCollider(fixture::start, fixture::bend);
+    batch.load(std::array{fixture::drop(0, 0, 0, .01f)});
+    batch.run(input);
+    h = report();
+    require(std::abs(h[6][0] - .329955f) < 1e-5 && std::abs(h[6][2] - 24.00651f) < 1e-4 &&
+                read<Particle>(device, batch.pool(), 1)[0].velocityLife[2] < 0,
+            "Deforming face");
+    batch.load(fixture::rim);
+    batch.setMovingCollider(fixture::edgeA, fixture::edgeB);
+    batch.run(input);
+    h = report();
+    require(std::abs(h[6][0] - .49f) < 1e-5 && std::abs(h[7][0] - .4925f) < 1e-5 && h[8][0] == -1 &&
+                std::abs(h[6][2] - 80) < 1e-4,
+            "Moving edge, vertex and miss");
+    batch.setInteractions(fixture::walls);
+    batch.setMovingCollider(fixture::walls, fixture::rising);
+    batch.load(std::array{fixture::drop(0, .5f, 0, .1f, 20.8f)});
+    input.motion.restitution = 1;
+    batch.run(input);
+    h = report();
+    require(read<unsigned>(device, *batch.eventCounters(), 2)[1] == 2 && std::abs(h[6][0] - .25f) < 1e-5 &&
+                std::abs(read<Particle>(device, batch.pool(), 1)[0].positionAge[1] - 1.5f) < 1e-5,
+            "Moving corridor");
+    const auto from = fixture::translated(-1), to = fixture::translated(1);
+    batch.setInteractions(from);
+    batch.setMovingCollider(from, to);
+    batch.load(std::array{fixture::drop(.5f, 0, .5f), fixture::drop(512.5f, 0, .5f),
+                          fixture::drop(1024.5f, 0, .5f)});
+    batch.run(input);
+    h = report();
+    for (unsigned i = 6; i < 9; ++i)
+        require(h[i] == particle::Vec4{.4375f, 0, 16, 0}, "Swept tree");
+    batch.setMovingCollider(from, to);
+    batch.reset();
+    batch.load(std::array{fixture::drop(.5f, 0, .5f)});
+    batch.run(input);
+    require(report()[6][0] == -1, "Motion reset");
+    batch.setInteractions();
+    require(!batch.eventCounters() && batch.tick() == 0, "Moving receiver removal");
+    device.diagnostics();
+    std::cout << "Moving faces, edges, receiver bounds, events, replay and reset passed\n";
+}
+
 int main(int argc, char** argv) try {
     require(argc == 2, "Usage: particle-batch SHADER_DIRECTORY");
     ParticleBatch::Shaders shaders{};
@@ -392,6 +493,7 @@ int main(int argc, char** argv) try {
     checkMotion(device, shaders);
     checkInteractions(device, shaders, argv[1]);
     checkDense(device, shaders, argv[1]);
+    checkMoving(device, shaders, argv[1]);
     std::size_t compared = 0;
     for (unsigned hz : {30u, 60u, 120u})
         for (unsigned count : {0u, 1u, 129u, 1024u, 65536u})

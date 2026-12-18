@@ -45,6 +45,8 @@ void inspect(const Mesh& mesh) {
         auto& c = mesh.vertices[mesh.indices[i + 2]];
         check(a.appearance.w == b.appearance.w && a.appearance.w == c.appearance.w,
               "Mixed material IDs on a triangle");
+        check((a.appearance.w == float(Water)) == (i + 6 >= mesh.indices.size()),
+              "The optional water pass replaces exactly the last two triangles");
         auto n = glm::cross(b.position - a.position, c.position - a.position);
         check(glm::length(n) > 1.e-10f, "Degenerate triangle");
         check(glm::dot(n, a.normal) >= 0 && glm::dot(n, b.normal) >= 0 &&

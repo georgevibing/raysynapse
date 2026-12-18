@@ -124,6 +124,7 @@ struct Limits {
     std::uint32_t emitters = 16;
     std::uint32_t events = 0; // Per tick. Zero disables event storage and child spawning.
     std::uint32_t triangles = 0;
+    std::uint32_t motionSegments = 1; // Up to 32 equal collider intervals per particle tick.
 };
 
 struct Statistics {
@@ -176,7 +177,14 @@ class World {
             throw std::invalid_argument("fx.limits.events must be in [0,1048576]");
         if (limits.triangles > 65536)
             throw std::invalid_argument("fx.limits.triangles must be in [0,65536]");
-        return limits.emitters * sizeof(Instance) + limits.particles * (sizeof(Particle) + sizeof(Flight)) +
+        if (!limits.motionSegments || limits.motionSegments > 32)
+            throw std::invalid_argument("fx.limits.motionSegments must be in [1,32]");
+        const auto extra = limits.motionSegments > 1
+                               ? limits.triangles * (limits.motionSegments - 1) * sizeof(Triangle) +
+                                     limits.events * sizeof(glm::vec3)
+                               : 0;
+        return extra + limits.emitters * sizeof(Instance) +
+               limits.particles * (sizeof(Particle) + sizeof(Flight)) +
                limits.events * sizeof(ParticleEvent) + limits.triangles * detail::Collider::bytesPerTriangle;
     }
 
@@ -187,7 +195,9 @@ class World {
         particles_.reserve(limits.particles);
         flights_.reserve(limits.particles);
         signals_.reserve(limits.events);
-        collider_.reserve(limits.triangles);
+        collider_.reserve(limits.triangles, limits.motionSegments);
+        if (limits.motionSegments > 1)
+            anchors_.reserve(limits.events);
     }
     World(const World&) = delete;
     World& operator=(const World&) = delete;
@@ -252,6 +262,25 @@ class World {
         if (current.size() > limits_.triangles)
             throw std::invalid_argument("fx.limits.triangles exhausted, increase the world limit");
         collider_.set(current, response, previous);
+    }
+
+    // Sample a non-linear trajectory at equal intervals, including both endpoints.
+    // Only the collision query subdivides. Emission, forces and lifetimes stay at 60 Hz.
+    void setSampledCollider(std::span<const std::span<const Triangle>> poses, Response response = {}) {
+        if (poses.size() < 2 || poses.size() - 1 > limits_.motionSegments)
+            throw std::invalid_argument("fx.sampledCollider requires 2 to limits.motionSegments + 1 poses");
+        const auto size = poses.front().size();
+        if (size > limits_.triangles)
+            throw std::invalid_argument("fx.limits.triangles exhausted, increase the world limit");
+        for (const auto triangles : poses)
+            if (triangles.size() != size)
+                throw std::invalid_argument("fx.sampledCollider requires matching triangle counts");
+        collider_.set(poses.back(), response, poses.front(), poses.subspan(1, poses.size() - 2));
+    }
+
+    void setSampledCollider(std::span<const Triangle> previous, std::span<const Triangle> middle,
+                            std::span<const Triangle> current, Response response = {}) {
+        setSampledCollider(std::array{previous, middle, current}, response);
     }
 
     void setCurve(Handle h, std::span<const LifetimeKey> keys) { lookup(h).curve.set(keys); }
@@ -360,7 +389,7 @@ class World {
                 dropped_,
                 emitters_.capacity() * sizeof(Instance) + particles_.capacity() * sizeof(Particle) +
                     flights_.capacity() * sizeof(Flight) + signals_.capacity() * sizeof(ParticleEvent) +
-                    collider_.bytes(),
+                    collider_.bytes() + anchors_.capacity() * sizeof(glm::vec3),
                 impacts_,
                 deaths_,
                 droppedEvents_,
@@ -398,6 +427,7 @@ class World {
     void step() {
         ++tick_;
         signals_.clear();
+        anchors_.clear();
         compact([&](Particle& p, Flight& flight) {
             auto* emitter = p.owner.generation ? &emitters_[p.owner.slot] : nullptr;
             if (emitter && emitter->paused)
@@ -423,8 +453,8 @@ class World {
         collider_.finishStep();
         // All dead slots are available. Children start at age zero and can
         // first generate an event on the next tick.
-        for (const auto& event : signals_)
-            children(event);
+        for (std::size_t i = 0; i < signals_.size(); ++i)
+            children(signals_[i], i);
         for (auto& emitter : emitters_)
             if (emitter.handle.generation && !emitter.paused)
                 update(emitter);
@@ -437,6 +467,7 @@ class World {
     std::vector<Particle> particles_;
     std::vector<Flight> flights_;
     std::vector<ParticleEvent> signals_;
+    std::vector<glm::vec3> anchors_; // Parallel to signals_ only on ticks with interior poses.
     detail::Collider collider_;
     std::uint64_t impacts_ = 0, deaths_ = 0, droppedEvents_ = 0, contactClamps_ = 0;
     std::uint64_t generation_ = 0, tick_ = 0, events_ = 0, emitted_ = 0, dropped_ = 0;
@@ -526,7 +557,7 @@ class World {
     }
     void record(const Particle& p, const Flight& flight, Trigger trigger, glm::vec3 position,
                 glm::vec3 normal = {}, std::uint32_t triangle = UINT32_MAX, std::uint32_t hit = 0,
-                glm::vec3 surfaceVelocity = {}, float tickFraction = 1.f) {
+                glm::vec3 surfaceVelocity = {}, float tickFraction = 1.f, glm::vec3 endPosition = {}) {
         if (!limits_.events)
             return;
         if (signals_.size() == limits_.events) {
@@ -538,6 +569,8 @@ class World {
             static_cast<std::uint32_t>(detail::splitmix64(flight.lineage ^ detail::splitmix64(key)));
         signals_.push_back({trigger, p.id, p.owner, p.depth, position, normal, p.velocity, triangle, seed,
                             surfaceVelocity, tickFraction});
+        if (collider_.sampled())
+            anchors_.push_back(trigger == Trigger::impact ? endPosition : position);
     }
 
     // Sweep the analytic tick chord. Apply the same reflection to the unused
@@ -564,7 +597,7 @@ class World {
             const V velocity = hit.surfaceDelta * double(ticksPerSecond);
             elapsed += (1. - elapsed) * hit.time;
             record(p, flight, Trigger::impact, glm::vec3(hit.point), glm::vec3(hit.normal), hit.triangle, i,
-                   glm::vec3(velocity), float(elapsed));
+                   glm::vec3(velocity), float(elapsed), glm::vec3(hit.endPosition));
             start = hit.point + hit.normal * (double(p.radius) * (1. + 1e-6));
             move = collider_.respond((move - displacement) * (1. - hit.time), hit.normal) +
                    displacement * (1. - hit.time);
@@ -572,7 +605,7 @@ class World {
         }
     }
 
-    void children(const ParticleEvent& event) {
+    void children(const ParticleEvent& event, std::size_t index) {
         if (!event.owner.generation)
             return;
         auto& emitter = emitters_[event.owner.slot];
@@ -585,9 +618,11 @@ class World {
         if (event.trigger == Trigger::impact &&
             -glm::dot(event.velocity - event.surfaceVelocity, event.normal) < child.minImpactSpeed)
             return;
-        // Birth happens at tick end. Carry the impacted material point to
-        // that pose so a translating surface does not leave children behind.
-        const auto anchor = event.position + event.surfaceVelocity * ((1.f - event.tickFraction) * dt);
+        // A sampled surface may change speed or bend after impact. Carry the
+        // material point to the last pose instead of extrapolating across the seam.
+        const auto anchor = anchors_.empty()
+                                ? event.position + event.surfaceVelocity * ((1.f - event.tickFraction) * dt)
+                                : anchors_[index];
         const auto start = anchor + event.normal * (child.particle.radius * (1.f + 1e-6f));
         spawn(child.particle, rule.motion, {start, child.count, event.seed ^ child.seed, emitter.wind},
               &emitter, event.depth + 1);

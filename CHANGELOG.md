@@ -6,7 +6,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Added
 
-- [Particle Lab](examples/particle-lab/README.md) now saves connected nodes. The CPU sweep accepts [moving and skinned receivers](docs/fx-events.md#move-a-collision-mesh). The optional [GPU interaction pass](docs/particle-batch.md) accepts static meshes and up to eight generations of child emission. Rebuild the shader and adapter together. [Volume helpers](docs/medium.md) integrate diffuse indirect light and curved rays. [The Last Coal](examples/last-coal/README.md) demonstrates both with grain-driven burning and a new recording.
+- [Particle Lab](examples/particle-lab/README.md) now saves connected nodes. The CPU sweep accepts [moving and skinned receivers](docs/fx-events.md#move-a-collision-mesh). Subdivide a CPU step with [intermediate poses](docs/fx-events.md#catch-a-rotating-tip). The optional [GPU interaction pass](docs/particle-batch.md) accepts static or moving meshes and up to eight generations of child emission. Rebuild the shader and adapter together. [Lifetime curves](docs/particle-batch.md#change-size-and-colour-over-life) give CPU and GPU draws matching size and colour. [Volume helpers](docs/medium.md) integrate diffuse indirect light and curved rays. [The Last Coal](examples/last-coal/README.md) demonstrates both with grain-driven burning, reflected fire and an [18-second film](examples/last-coal/README.md#record-the-film).
 
 ## [0.1.0-alpha.3](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.3) · 2026-12-18
 
@@ -22,7 +22,7 @@ Generated with AI from the [changes since alpha 2](https://github.com/georgevibi
 
 - [Studio](docs/controls.md) adds live presets, display controls, bloom, debug views and camera takes. [Night Line](examples/night-line/README.md) exercises the Blender workflow, lighting, animation and a bending ticket. The viewer can frame animated models, seek and blend actions. Deformed surfaces rebuild normals and tangents.
 - Three [offline tools](docs/progress.md#c25-capture-and-import-checks) check Blender export batches, compare lens samples and identify timing spikes.
-- [The Last Coal](examples/last-coal/README.md) combines fire, smoke, wind and optional sound. [Particle Lab](examples/particle-lab/README.md) exposes contacts, child events, curves, ribbons and GPU batches. [Volume helpers](docs/medium.md) cover scattering and refraction. The world flights have animated previews and a new reel.
+- [The Last Coal](examples/last-coal/README.md) combines fire, smoke, wind and optional sound. [Particle Lab](examples/particle-lab/README.md) exposes contacts, child events, curves, ribbons and GPU batches. [Lifetime curves](docs/particle-batch.md#change-size-and-colour-over-life) give CPU and GPU draws matching size and colour. [Volume helpers](docs/medium.md) cover scattering and refraction. The world flights have animated previews and a new reel.
 
 ### Upgrade and known limits
 

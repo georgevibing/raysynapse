@@ -24,11 +24,11 @@ mkdirSync(output+"/last-coal/audio",{recursive:true});
 for (const file of ["index.html","player.mjs","sound.mjs",
   "audio/fire.mp3","audio/embers.mp3","audio/wind.mp3","audio/score.mp3","last-coal.js","last-coal.wasm","coal.bin",
   ...["advectMain","divergenceMain","pressureMain","projectMain","lightMain","particleStep","particleKeys","particleHistogram","particlePrefix","particleScatter","particleIndirect",
-      "meshVS","meshPS","screenVS","compositePS","moteVS","motePS"].map(name=>name+".wgsl")]) {
+      "meshVS","meshPS","wetVS","mirrorVS","wetPS","screenVS","compositePS","moteVS","motePS"].map(name=>name+".wgsl")]) {
   copyFileSync("out/coal-web/player/"+file,output+"/last-coal/"+file);
 }
 mkdirSync(output+"/particle-lab",{recursive:true});
-for (const file of ["index.html","editor.mjs","preset.mjs","gpu.mjs","graph.mjs","canvas.mjs","particleInteract.wgsl","lab.css","lab.js","lab.wasm","particles.mjs",
+for (const file of ["index.html","editor.mjs","preset.mjs","gpu.mjs","graph.mjs","canvas.mjs","labVertex.wgsl","particleInteract.wgsl","lab.css","lab.js","lab.wasm","particles.mjs",
   ...["Step","Keys","Histogram","Prefix","Scatter","Indirect"].map(name=>"particle"+name+".wgsl")]) {
   const src="out/particle-lab/player/"+file;
   const dest=output+"/particle-lab/"+file;

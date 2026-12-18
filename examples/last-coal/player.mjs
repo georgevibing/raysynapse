@@ -28,7 +28,13 @@ const error = (e) => {
     console.error(e)
 }
 const clamp = (v, min, max) => Math.min(max, Math.max(min, v))
-const entrance = () => ({ orbit: 0.48, elevation: 0.255, radius: 1.47, x: 0, y: 0.415, z: 0 })
+let shore = options.has("shore")
+const live = new URL(location.href)
+live.searchParams.delete("recording")
+$("#live").href = live.href
+const entrance = () => shore
+    ? { orbit: .45, elevation: .12, radius: 2.16, x: 0, y: .025, z: 0 }
+    : ({ orbit: 0.48, elevation: 0.255, radius: 1.47, x: 0, y: 0.415, z: 0 })
 const kernels = ["advectMain", "divergenceMain", "pressureMain", "projectMain"]
 
 // A freshly deployed shader can briefly miss at the edge. Retry once
@@ -96,7 +102,7 @@ async function setup() {
         if(!recording) error(event.error)
     })
     const [host, materials, programs] = await Promise.all([create(), loadMaterials(device), Promise.all(
-        [...kernels, "meshVS", "meshPS", "screenVS", "compositePS", "particleStep", "moteVS", "motePS", "particleKeys", "particleHistogram", "particlePrefix", "particleScatter", "particleIndirect", "lightMain"].map(name => loadProgram(device, name))
+        [...kernels, "meshVS", "meshPS", "screenVS", "compositePS", "particleStep", "moteVS", "motePS", "particleKeys", "particleHistogram", "particlePrefix", "particleScatter", "particleIndirect", "lightMain", "wetVS", "mirrorVS", "wetPS"].map(name => loadProgram(device, name))
     )])
     if (recording) return
     const capacity = Number(options.get("particles")??256)
@@ -170,18 +176,20 @@ async function setup() {
     }).createView()
     const scene = texture("rgba16float", GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING)
     const depth = texture("depth32float", GPUTextureUsage.RENDER_ATTACHMENT)
-    const mesh = await device.createRenderPipelineAsync({
+    const reflected = texture("rgba16float", GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING)
+    const surface = (vertex,fragment) => device.createRenderPipelineAsync({
         label: "Opaque materials", layout: "auto",
-        vertex: { ...programs[4], buffers: [{ arrayStride: 48, attributes: [
+        vertex: { ...programs[vertex], buffers: [{ arrayStride: 48, attributes: [
             {shaderLocation:0, format:"float32x3", offset:0},
             {shaderLocation:1, format:"float32x3", offset:12},
             {shaderLocation:2, format:"float32x2", offset:24},
             {shaderLocation:3, format:"float32x4", offset:32}
         ] }] },
-        fragment: {...programs[5], targets:[{format:"rgba16float"}]},
+        fragment: {...programs[fragment], targets:[{format:"rgba16float"}]},
         multisample: {count:4},
         depthStencil: {format:"depth32float",depthWriteEnabled:true,depthCompare:"less"}
     })
+    const [mesh,wet,mirror] = await Promise.all([surface(4,5),surface(17,19),surface(18,19)])
     const composite = await device.createRenderPipelineAsync({
         label: "Luminous volume", layout:"auto",
         vertex:programs[6], fragment:{...programs[7],targets:[{format}]}
@@ -204,18 +212,24 @@ async function setup() {
     const geometry = device.createBindGroup({layout:mesh.getBindGroupLayout(0),
         entries:[...inputs,{binding:1,resource:{buffer:velocity[0]}},{binding:2,resource:{buffer:field[0]}},
             {binding:11,resource:materials},{binding:12,resource:sampler}]})
+    const wetBindings = pipeline => device.createBindGroup({layout:pipeline.getBindGroupLayout(0),
+        entries:[...inputs,{binding:1,resource:{buffer:velocity[0]}},{binding:2,resource:{buffer:field[0]}},
+            {binding:11,resource:materials},{binding:12,resource:sampler}]})
+    const wetGroup=wetBindings(wet), mirrorGroup=wetBindings(mirror)
     const medium = device.createBindGroup({layout:composite.getBindGroupLayout(0),
-        entries:[...inputs,{binding:2,resource:{buffer:field[0]}},{binding:1,resource:{buffer:velocity[0]}},{binding:7,resource:scene}]})
+        entries:[...inputs,{binding:2,resource:{buffer:field[0]}},{binding:1,resource:{buffer:velocity[0]}},{binding:7,resource:scene},{binding:13,resource:reflected}]})
     audio=soundPlayer(host,$("#sound"),playerAsset)
     let camera=entrance(), saved=null, paused=options.has("manual")||reduced, fuel=true
     let gust=0, tick=0, wind=0, mode=Number(options.get("mode")||0), exposure=1, highOrder=true
-    let hearth=options.has("hearth"), scatter=options.has("scatter"), refraction=options.has("refraction")
+    let water=options.has("water"), hearth=options.has("hearth"), scatter=options.has("scatter"), refraction=options.has("refraction")
     function syncOptics(){
-        host._optics(scatter,refraction,hearth)
+        host._optics(scatter,refraction,hearth,water)
+        $("#water").setAttribute("aria-pressed",String(water&&mode===0))
         $("#hearth").setAttribute("aria-pressed",String(hearth&&mode===0))
         $("#scatter").setAttribute("aria-pressed",String(scatter&&mode===0))
         $("#refraction").setAttribute("aria-pressed",String(refraction&&mode===0))
     }
+    $("#water").onclick=()=>{water=!water;syncOptics()}
     $("#hearth").onclick=()=>{hearth=!hearth;syncOptics()}
     $("#scatter").onclick=()=>{scatter=!scatter;syncOptics()}
     $("#refraction").onclick=()=>{refraction=!refraction;syncOptics()}
@@ -232,7 +246,7 @@ async function setup() {
         const start=performance.now()
         const {orbit,elevation,radius,x,y,z}=camera
         const w=wind+(gust ? 1.55*Math.sin(Math.PI*(48-gust)/48) : 0)
-        const offset=take?host._take(width,height,take):host._tick(width,height,advance,orbit,elevation,radius,x,y,z,w,fuel,mode,exposure,highOrder)
+        const offset=take?host._take(width,height,take,options.has("film")):host._tick(width,height,advance,orbit,elevation,radius,x,y,z,w,fuel,mode,exposure,highOrder)
         if(take) {
             const values=new Float32Array(host.HEAPU8.buffer,offset,80)
             const radius=values[43]
@@ -267,17 +281,23 @@ async function setup() {
             solve.end()
         }
         if (show) {
-            const opaque=encoder.beginRenderPass({
-                colorAttachments:[{view:scene,loadOp:"clear",storeOp:"store",clearValue:[0,0,0,0]}],
-                depthStencilAttachment:{view:depth,depthLoadOp:"clear",depthClearValue:1,depthStoreOp:"discard"},
-                timestampWrites:queries&&timed<512?{querySet:queries,beginningOfPassWriteIndex:2}:undefined
-            })
-            opaque.setPipeline(mesh)
-            opaque.setBindGroup(0,geometry)
-            opaque.setVertexBuffer(0,vertices)
-            opaque.setIndexBuffer(indices,"uint32")
-            opaque.drawIndexed(count)
-            opaque.end()
+            const surfacePass=(target,pipeline,bindings)=>{
+                const opaque=encoder.beginRenderPass({
+                    colorAttachments:[{view:target,loadOp:"clear",storeOp:"store",clearValue:[0,0,0,0]}],
+                    depthStencilAttachment:{view:depth,depthLoadOp:"clear",depthClearValue:1,depthStoreOp:"discard"},
+                    timestampWrites:queries&&timed<512&&pipeline!==wet?{querySet:queries,beginningOfPassWriteIndex:2}:undefined
+                })
+                opaque.setPipeline(pipeline)
+                opaque.setBindGroup(0,bindings)
+                opaque.setVertexBuffer(0,vertices)
+                opaque.setIndexBuffer(indices,"uint32")
+                opaque.drawIndexed(pipeline===mesh?count:count-6)
+                opaque.end()
+            }
+            if(water&&mode===0){
+                surfacePass(reflected,mirror,mirrorGroup)
+                surfacePass(scene,wet,wetGroup)
+            }else surfacePass(scene,mesh,geometry)
             const display=encoder.beginRenderPass({
                 colorAttachments:[{view:context.getCurrentTexture().createView(),loadOp:"clear",storeOp:"store",clearValue:[0,0,0,1]}],
                 timestampWrites:queries&&timed<512?{querySet:queries,endOfPassWriteIndex:3}:undefined
@@ -336,6 +356,16 @@ async function setup() {
     }
     $("#quality").onchange=e=>{highOrder=e.target.value==="high"; reset()}
     $("#reset").onclick=reset
+    const viewLabel=()=>{ $("#view").textContent=shore ? "Frame the fire · C" : "Frame the water · C" }
+    viewLabel()
+    $("#view").onclick=()=>{
+        shore=!shore
+        saved=null
+        camera=entrance()
+        viewLabel()
+        $("details").open=false
+        canvas.focus({preventScroll:true})
+    }
     $("#step").onclick=()=>{paused=true;draw();update()}
     $("#pause").onclick=()=>{paused=!paused; update()}
     $("#fuel").onclick=()=>{fuel=!fuel; update()}
@@ -349,7 +379,12 @@ async function setup() {
     }
     canvas.onwheel=e=>{
         e.preventDefault()
-        if(!saved)camera.radius=clamp(camera.radius*Math.exp(e.deltaY*.001),.12,3.8)
+        if(saved)return
+        camera.radius=clamp(camera.radius*Math.exp(e.deltaY*.001),.12,3.8)
+        if(shore) {
+            const u=clamp((camera.radius-.85)/(2.16-.85),0,1)
+            camera.y=.377-.352*u*u*(3-2*u)
+        }
     }
     window.addEventListener("keydown",e=>{
         if(recording||e.altKey||e.ctrlKey||e.metaKey) return
@@ -369,6 +404,8 @@ async function setup() {
             }
         }
         if(e.code==="KeyH")document.body.classList.toggle("clean")
+        if(e.code==="KeyC")$("#view").click()
+        if(e.code==="KeyP")$("#water").click()
         if(e.code==="KeyB")$("#hearth").click()
         if(e.code==="KeyL")$("#scatter").click()
         if(e.code==="KeyT")$("#refraction").click()
@@ -393,7 +430,7 @@ async function setup() {
             info:()=>({tick,width,height,vertices:vertices.size/48,triangles:count/3,
                 adapter:adapter.info?.description, vendor:adapter.info?.vendor, architecture:adapter.info?.architecture,
                 fallback:adapter.info?.isFallbackAdapter, capacity, ordered, mode, samples:4, highOrder,
-                hearth:hearth&&mode===0,scatter:scatter&&mode===0,refraction:refraction&&mode===0,camera:{...camera},exposure,fuel, timers, active}),
+                water:water&&mode===0,hearth:hearth&&mode===0,scatter:scatter&&mode===0,refraction:refraction&&mode===0,camera:{...camera},exposure,fuel, timers, active}),
             set:values=>{
                 camera={...camera,...values.camera}
                 fuel=values.fuel??fuel
@@ -401,7 +438,8 @@ async function setup() {
                 mode=values.mode??mode
                 exposure=values.exposure??exposure
                 highOrder=values.highOrder??highOrder
-                if("hearth" in values||"scatter" in values||"refraction" in values||"mode" in values){
+                if("water" in values||"hearth" in values||"scatter" in values||"refraction" in values||"mode" in values){
+                    water=values.water??water
                     hearth=values.hearth??hearth
                     scatter=values.scatter??scatter
                     refraction=values.refraction??refraction

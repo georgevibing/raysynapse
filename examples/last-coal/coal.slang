@@ -120,9 +120,14 @@ float3 puddle(float3 p,float3 d,float heat,bool lit,bool standing) {
     return lerp(metal,environment*flame.w+flame.rgb,visible);
 }
 
-float4 meshPS(Pixel s):SV_Target0 {
+#include "water.slang"
+
+float4 shadeMesh(Pixel s,bool coated) {
+    bool mirrored=coated && s.look.w>15.;
+    if(mirrored)s.look.w-=16.;
     float3 p=s.pos;
     float3 eye=camera.eye.xyz-p;
+    if(mirrored)eye=reflectPoint(camera.eye.xyz,float3(0.,1.,0.),level)-p;
     float3 v=normalize(eye);
     float3 n=normalize(s.normal);
     int m=int(s.look.w+.5);
@@ -185,6 +190,7 @@ float4 meshPS(Pixel s):SV_Target0 {
             float silt=grain(p.xz*12.+.31*mid)+.27*(detail.b-.5);
             film*=.40+.60*smoothstep(.22,.74,silt+.39*(.53-surface.b));
         }
+        if(coated)film=0.;
         rough=lerp(rough,.058,film);
         relief=lerp(relief,.000013,film);
         blend*=1.-film;
@@ -289,6 +295,10 @@ float4 meshPS(Pixel s):SV_Target0 {
     float3 f0=lerp(float3(.042),base,metal);
     float3 fresnel=f0+(1.-f0)*pow(1.-ndv,5.);
     if(m==5||m==7) fresnel*=.38;
+    // The stone beneath the dielectric is in water, not in air. Do not
+    // reflect the sky and flame a second time at the submerged interface.
+    float submerged=coated && m>=8 ? 1.-smoothstep(level-.0006,level+.0009,p.y) : 0.;
+    fresnel*=1.-.994*submerged;
     float contact=lerp(.18,1.,smoothstep(.18,.48,r)+saturate(p.y*2.)*(1.-smoothstep(.18,.48,r)));
     if (m>=8) contact*=.14+.86*smoothstep(.022,.069,length(float2(max(abs(p.x),abs(p.z))-.30,min(abs(p.x),abs(p.z)))));
     float3 ambient=base*float3(.10,.146,.235)*(.32+.68*saturate(n.y));
@@ -349,7 +359,7 @@ float4 meshPS(Pixel s):SV_Target0 {
         float feet=length(float2(max(abs(p.x),abs(p.z))-.30,min(abs(p.x),abs(p.z))));
         float occlusion=smoothstep(.207,.47,r)*smoothstep(.017,.07,feet);
         float3 bounce=float3(1.,.25,.04)*fireOn;
-        float finish=lerp(m==10?.045:1.,.12,film);
+        float finish=lerp(m==10?.045:1.,.12,film)*(1.-.96*submerged);
         rgb+=bounce*occlusion*finish*(pool*(.093+.29*mid)+reflectedFlame*(.06+wet*.56));
         if(film>0.) {
             float reflectance=.0204+.9796*pow(1.-ndv,5.);
@@ -367,6 +377,13 @@ float4 meshPS(Pixel s):SV_Target0 {
         }
     }
     if (m<2) {
+        if(coated) {
+            // Grazing light from the cool opening catches the turned edges,
+            // including the underside seen only in the water.
+            float3 softbox=skylobe(reflection);
+            float rim=pow(saturate(1.-ndv),2.);
+            rgb+=softbox*(.026+.52*rim)*(.26+.74*mid)*(.26+.74*saturate(1.+reflection.y));
+        }
         float patina=pow(1.-ndv,2.);
         rgb+=fireOn*camera.settings.z*float3(.048,.012,.0012)*(patina*.5+saturate(n.y)*.19)*(.26+mid)*(.21+.79*smoothstep(.04,.31,p.y));
     }
@@ -387,8 +404,13 @@ float4 meshPS(Pixel s):SV_Target0 {
     }
     float haze=smoothstep(.87,2.9,r);
     rgb=lerp(rgb+glow*fireOn,sky(-v),haze);
+    if(mirrored && p.y<level)discard;
+    if(mirrored)eye.y=-eye.y;
     return float4(rgb,dot(-eye,camera.forward.xyz));
 }
+
+float4 meshPS(Pixel s):SV_Target0 { return shadeMesh(s,false); }
+float4 wetPS(Pixel s):SV_Target0 { return shadeMesh(s,true); }
 
 float4 screenVS(uint id:SV_VertexID):SV_Position {
     return float4(id==1 ? 3. : -1.,id==2 ? 3. : -1.,0.,1.);
@@ -534,6 +556,31 @@ float4 compositePS(float4 pos:SV_Position):SV_Target0 {
         }
         rgb=lerp(rgb,blur/max(weight,1.),coc*saturate(weight*.25));
     }
+    float waterT=51.;
+    float3 wetLayer=rgb;
+#ifndef COAL_BASELINE
+    if(camera.forward.w>0. && d.y<-.0005 && camera.eye.y>level) {
+        waterT=(level-camera.eye.y)/d.y;
+        if(farT>waterT && farT<12.){
+            float covered=0., total=0.;
+            float3 bed=0.;
+            [unroll] for(int k=0;k<4;++k) {
+                float4 sample=surfaces.Load(pixel,k);
+                float t=sample.w/dz;
+                if(t>waterT){
+                    covered+=1.;
+                    bed+=sample.rgb;
+                    total+=t;
+                }
+            }
+            if(covered>0.) {
+                bed/=covered;
+                wetLayer=coat(d,total/covered,bed);
+                rgb+=(wetLayer-bed)*(.25*covered);
+            }
+        }
+    }
+#endif
     if(camera.settings.y!=1. && camera.settings.y!=4.) {
 #ifdef COAL_BASELINE
         const bool scatter=false, bend=false;
@@ -573,7 +620,8 @@ float4 compositePS(float4 pos:SV_Position):SV_Target0 {
                 float t=c.w>0.?c.w/dz:50.;
                 float4 layer=medium;
                 if(t>nearT+.01) layer=integrateFire(camera.sim,plume,flow,regions,camera.eye.xyz,d,t,phase,camera.settings.z,scatter);
-                rgb+=.25*(layer.rgb+layer.w*(c.w>0.?c.rgb:sky(d)));
+                float3 layerColor=t>waterT && farT<12. ? wetLayer : (c.w>0.?c.rgb:sky(d));
+                rgb+=.25*(layer.rgb+layer.w*layerColor);
             }
         }
     }

@@ -63,6 +63,7 @@ details div{padding:0 21px 12px}details p{margin:6px 0 14px}
 #live{display:none}.recording #live{display:block;color:var(--ember);background:var(--glass)}
 .tag a{pointer-events:auto;font:inherit;border:0;padding:0;background:none;color:inherit}
 .tag a:hover{text-decoration:underline}
+#view{color:var(--ember);background:#ff945e12;margin:6px 0}
 #watch{background:#fcece0;color:#17120e}
 body:has(#error:not(:empty)) :is(footer,details,canvas){display:none}
 body:has(#error:not(:empty)) header{display:flex}
@@ -87,7 +88,7 @@ main{background:linear-gradient(180deg,#101821 0%,#080c10 28%,#080c10 100%)}}
 </head>
 <body>
 <main>
-<canvas width="1672" height="941" aria-label="Interactive wood fire. Drag to orbit and scroll to zoom."></canvas>
+<canvas tabindex="-1" width="1672" height="941" aria-label="Interactive wood fire. Drag to orbit and scroll to zoom."></canvas>
 <video hidden controls playsinline preload="none" aria-label="Recorded demonstration of The Last Coal"></video>
 <header>
 <div class="title"><span class="tag"><a href="https://georgevibing.github.io/raysynapse/">RaySynapse</a> &nbsp; / &nbsp; VFX</span>
@@ -101,7 +102,9 @@ main{background:linear-gradient(180deg,#101821 0%,#080c10 28%,#080c10 100%)}}
 <p>M cycles through fire with music, fire alone and silence. Press Play to hear sound while the scene runs.</p>
 <p>Use the crosswind slider to bend the smoke. Press Gust for a short push.</p>
 <label>Flow <select id="quality"><option value="high">Detailed</option><option value="linear">Linear</option></select></label>
+<button id="view" type="button" aria-keyshortcuts="C">Frame the water · C</button>
 <section class="optics" aria-label="Experimental optics">
+<button id="water" type="button" aria-pressed="false" aria-keyshortcuts="P">Puddle reflections · P</button>
 <button id="hearth" type="button" aria-pressed="false" aria-keyshortcuts="B">Burn along grain · B</button>
 <button id="scatter" type="button" aria-pressed="false" aria-keyshortcuts="L">Smoke scattering · L</button>
 <button id="refraction" type="button" aria-pressed="false" aria-keyshortcuts="T">Heat refraction · T</button>

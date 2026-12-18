@@ -23,19 +23,25 @@ struct Study {
     std::vector<History> history;
     unsigned clock = 1;
 
-    Study(unsigned count, std::span<const px::Triangle> mesh, std::span<const px::Child> chain = {})
+    Study(unsigned count, std::span<const px::Triangle> mesh, std::span<const px::Child> chain = {},
+          std::span<const px::Triangle> before = {})
         : plan(px::InteractionPlan::make(count, mesh, chain, .5f)), slots(count), keys(count),
-          history(count) {
+          history(before.empty() ? count : 2 * count) {
+        if (!before.empty())
+            plan.updatePoses(before, mesh);
         for (auto& p : slots)
             p.positionAge_0.w = -1;
     }
-    void run() {
+    px::Vec4 report(unsigned i) const { return std::bit_cast<px::Vec4>(history.at(slots.size() + i)); }
+    void run(float restitution = .5f) {
         auto n = static_cast<unsigned>(slots.size());
         px::Frame f;
         px::configure(f, n, n);
         f.origin[3] = .125f;
         f.control[0] = ++clock * .125f;
-        f.options[3] = .5f;
+        f.options[3] = restitution;
+        if (history.size() > n)
+            f.reserved[1][3] = 2;
         f.reserved[0] = plan.shape;
         f.reserved[1][0] = plan.friction;
         f.reserved[1][2] = float(plan.nodes);
@@ -50,7 +56,7 @@ struct Study {
                            {keys.data(), n},
                            {},
                            {rules.data(), rules.size()},
-                           {history.data(), n}};
+                           {history.data(), history.size()}};
         ComputeVaryingInput groups{{0, 0, 0}, {(n + 127) / 128, 1, 1}};
         particleInteract(&groups, nullptr, &map);
     }
@@ -121,7 +127,105 @@ void dense() {
     std::cout << "257 independent 32768-triangle drops and 4096 linear sweep comparisons passed\n";
 }
 
+// Start from an exact prescribed contact, then construct the incoming
+// trajectory. The triangle's normal and both of its edges change during flight.
+void shear() {
+    const std::array finish{px::Triangle{{-1, 0, -1.5f}, {2.5f, 1, -1}, {.2f, .25f, 3}}};
+    Study study(128, finish, {}, fixture::start);
+    using XYZ = std::array<double, 3>;
+    XYZ drift{};
+    auto a = fixture::start[0], b = finish[0];
+    for (unsigned i = 0; i < 128; ++i) {
+        double t = (i + 1) / 129.;
+        XYZ x{}, y{}, point{}, n{};
+        for (int j = 0; j < 3; j++) {
+            drift[j] = .25 * (b.a[j] - a.a[j]) + .375 * (b.b[j] - a.b[j]) + .375 * (b.c[j] - a.c[j]);
+            auto A = std::lerp(double(a.a[j]), double(b.a[j]), t);
+            auto B = std::lerp(double(a.b[j]), double(b.b[j]), t);
+            auto C = std::lerp(double(a.c[j]), double(b.c[j]), t);
+            x[j] = C - A;
+            y[j] = B - A;
+            point[j] = .25 * A + .375 * B + .375 * C;
+        }
+        for (int j = 0; j < 3; j++)
+            n[j] = x[(j + 1) % 3] * y[(j + 2) % 3] - x[(j + 2) % 3] * y[(j + 1) % 3];
+        double len = std::hypot(n[0], n[1], n[2]);
+        auto p = fixture::drop(0, 0, 0, .001f);
+        for (int j = 0; j < 3; ++j) {
+            double move = drift[j] - 5 * n[j] / len;
+            p.positionAge[j] = float(point[j] + .001 * n[j] / len - t * move);
+            p.velocityLife[j] = float(8 * move);
+        }
+        study.slots[i] = std::bit_cast<Particle_0>(p);
+    }
+    study.run();
+    for (unsigned i = 0; i < 128; ++i) {
+        auto h = study.report(i);
+        require(study.history[i].y == 1 && std::abs(h[0] - (i + 1) / 129.) < 1e-5, "Shearing face time");
+        for (int j = 0; j < 3; ++j)
+            require(std::abs(h[j + 1] - drift[j] * 8) < 1e-4, "Shearing contact velocity");
+    }
+}
+
+void motion() {
+    Study lift(2, fixture::lift, fixture::burst, fixture::start);
+    lift.slots[0] = std::bit_cast<Particle_0>(fixture::drop(0, 0, 0));
+    lift.run();
+    require(lift.report(0) == px::Vec4{.4375f, 2, 16, 0} && lift.history[0].y == 1 &&
+                lift.slots[0].positionAge_0.x == .0703125f && lift.slots[0].positionAge_0.y == 1.6875f &&
+                lift.slots[0].velocityLife_0.x == 1 && lift.slots[0].velocityLife_0.y == 24 &&
+                lift.slots[1].positionAge_0.x == .140625f && lift.slots[1].positionAge_0.y == 1.0625f,
+            "Moving frame, friction or birth at final pose");
+
+    Study bend(1, fixture::bend, {}, fixture::start);
+    bend.slots[0] = std::bit_cast<Particle_0>(fixture::drop(0, 0, 0, .01f));
+    bend.run();
+    auto hit = bend.report(0);
+    require(std::abs(hit[0] - .329955f) < 1e-5 && std::abs(hit[2] - 24.00651f) < 1e-4 &&
+                bend.slots[0].velocityLife_0.z < 0,
+            "Bent face");
+    Study ambiguous(1, fixture::bend, {}, fixture::start);
+    ambiguous.slots[0] = std::bit_cast<Particle_0>(fixture::drop(0, -1, 0));
+    ambiguous.run();
+    require(ambiguous.report(0)[0] == -2 && ambiguous.history[0].y == 0 &&
+                ambiguous.slots[0].positionAge_0.y == -1,
+            "Indeterminate contact invented a bounce");
+    const auto saved = ambiguous.plan.records;
+    auto bad = fixture::bend;
+    bad[0].c = bad[0].b;
+    bool rejected = false;
+    try {
+        ambiguous.plan.updatePoses(fixture::start, bad);
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    require(rejected && saved == ambiguous.plan.records, "Invalid pose replaced active receiver");
+    Study rim(3, fixture::edgeB, {}, fixture::edgeA);
+    for (unsigned i = 0; i < 3; i++)
+        rim.slots[i] = std::bit_cast<Particle_0>(fixture::rim[i]);
+    rim.run();
+    require(std::abs(rim.report(0)[0] - .49f) < 1e-5 && std::abs(rim.report(1)[0] - .4925f) < 1e-5 &&
+                rim.report(2)[0] == -1 && !rim.history[2].y,
+            "Edge, corner, narrow miss");
+    Study corridor(1, fixture::rising, {}, fixture::walls);
+    corridor.slots[0] = std::bit_cast<Particle_0>(fixture::drop(0, .5f, 0, .1f, 20.8f));
+    corridor.run(1);
+    require(corridor.history[0].y == 2 && std::abs(corridor.report(0)[0] - .25f) < 1e-5 &&
+                std::abs(corridor.slots[0].positionAge_0.y - 1.5f) < 1e-5,
+            "Moving corridor");
+    Study tree(257, fixture::translated(1), {}, fixture::translated(-1));
+    for (unsigned i = 0; i < 257; i++)
+        tree.slots[i] = std::bit_cast<Particle_0>(fixture::drop(float(i * 4) + .5f, 0, .5f));
+    tree.run();
+    for (unsigned i = 0; i < 257; i++)
+        require(tree.history[i].y == 1 && tree.report(i) == px::Vec4{.4375f, 0, 16, 0},
+                "Swept node bounds or pose correspondence");
+    shear();
+    std::cout << "Moving frame, births, two bounces, 257 swept leaves and 128 shearing hits passed\n";
+}
+
 int main() try {
+    motion();
     dense();
     std::array<px::Triangle, 2> mesh{px::Triangle{{-2, 0, -1}, {2, 0, -1}, {0, 0, 3}},
                                      px::Triangle{{-2, -.25f, -1}, {2, -.25f, -1}, {0, -.25f, 3}}};

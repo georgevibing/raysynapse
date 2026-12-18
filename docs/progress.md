@@ -2,6 +2,45 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Water and moving surfaces
+
+**18 December 2026 · P2.2 experimental, P2.3 example capture.** Based on `e951dd6` with the README update from `5f16380`, [The Last Coal](../examples/last-coal/README.md) reflects the iron, flame and smoke in a shallow pool. Press **P** to compare surfaces, **C** to change framing and **M** for sound. [Particle Lab](../examples/particle-lab/README.md) now supports moving receivers and lifetime curves on WebGPU. These results extend [Grain and motion](#grain-and-motion). The alpha 3 archives are unchanged.
+
+### Particles
+
+| Try this | Evidence | Limit |
+|---|---|---|
+| [Supply intermediate CPU poses](fx-events.md#catch-a-rotating-tip) | Windows and Wasm caught the 0.35 mm particle missed by the endpoint sweep. Two segments gave 5.86 µs error against the circular path. Native ASan and 36,000 linear comparisons passed with 15,103 contacts and no timing or ID changes. | Use actual intermediate animation. Linear interpolation cannot recover a missed bend. |
+| [Import a rig](fx-events.md#check-an-imported-rig) | The sign's tip moved 0.391 mm off its chord around 2.625 s. Two intervals recovered the hit. At 32 intervals the difference from 64 separate sweeps fell to 1.87 µs. A second rig gave 0.013 µs. | Offline mesh probe. The live mixed viewer still needs this input. |
+| [Move the GPU mesh](particle-batch.md#move-a-receiver) | D3D12 and Chromium WebGPU on the RTX 4090 passed motion, chain, replacement, replay and reset controls with 130,383 slot comparisons each. The 257 moving triangles, two bounces and 128 translated shear checks passed. | One sweep per tick. Bounded advancement can stop an ambiguous particle. Refreshing 32,768 faces uploads 3,669,984 bytes. The local browser-side packing test ran in Node with a mock queue. Median refit was 3.96 ms versus 45.87 ms to sort again. Neither measures transfer or drawing. |
+| [Edit lifetime colour, alpha and size](particle-batch.md#change-size-and-colour-over-life) | The translated shader matched the CPU within 2.39e−7 over 4,369 samples. Both devices passed pixel tests. [Paused edits](../examples/particle-lab/README.md#check-a-live-appearance-edit) preserved the pool. CPU and WebGPU editor runs both reported 540 live particles and 655 hits. | 16 keys and 528 bytes per optional curve. Appearance changes leave collision radius alone. |
+
+Use the [device tests](particle-batch.md#check-both-paths) and [sampling limits](gpu-particles.md#pose-pairs). Particle Lab supplies its own glow and effect graph. Integrated weather, ribbon depth crossings, multiple simultaneous outputs and an independent application with measured costs remain open.
+
+### Reflections and the film
+
+The [water comparison](../examples/last-coal/review/README.md#compare-the-water) uses the grain burn, scattering and heat distortion in both versions. The extra pass belongs to the example. The [dielectric operations](medium.md) take ordinary vectors, a plane and an index ratio. The translated shader passed 42,069 checks, with maximum reflectance error 9.13e−6 and plane error 2.12e−6. Three near-critical float checks reached 0.000809 against double precision. Inverting the ratio and reversing the plane sign each failed the test as intended.
+
+- [x] **Negative controls.** With water off at tick 100 the ordinary camera matched the saved `2ff7767` image exactly on each API. Hidden and repeat pairs were exact. The new water changed 520,437 pixels on Windows at the low angle. The held orbit, gust and cutoff passed on both APIs. The two APIs differed by 0.044 code values on average for the low image, with a maximum of 57.
+- [x] **Visible corrections.** Reject the first double highlight from the submerged bed and the second framing that hid the flame behind a stone. Matching the distant paving haze removed bright slivers visible through smoke. The next camera correction kept the nearest foot inside the orbit. Two independent agent reviews of decoded frames preferred the reflection. The dark underside, soft flame edges and persistent crack pattern remain visible. At 15.27 s the reflected tip briefly reaches the edge. These reviews do not establish human approval.
+- [x] **Capture.** [Record the film](../examples/last-coal/README.md#record-the-film). Both players replayed all 540 frames at 1672 × 941 after a two-second warmup. Peak frame mean absolute difference was 0.137 codes at frame 193. At that frame 99% of channel differences were within two codes but one pixel reached 147. An independent comparison traced the difference to a fine glowing crack on the front log that stays with the grain across frames 190–195. It is visible in enlarged comparisons. The reflected motion agreed at frame 30 and at the return in frames 459–463. On 8 × 8 block averages all 540 browser frames were closer to the same-index Windows frame than to its neighbours. This checks timing only. Across all frames the mean was 0.064. The largest single difference was 189 at (755, 665) on frame 433. At 15 sampled frames a Lanczos reduction of the 4K native render differed from direct interactive rendering by 1.04–1.67 codes on average. In the lower centre (x 415–1229, y 555–904) the difference reached 2.99 at frame 493. This tests spatial sampling of the same volume. It is not a physical reference. The final camera controls reproduced the native 4K poster, the ordinary shore capture and all 15 WebGPU controls exactly.
+- [x] **Distribution.** All 540 native source images at 3840 × 2160 were distinct. Full video and audio decode passed at 4K, 1920 × 1080 and 1600 × 900. Each file contains 18 seconds at 30 Hz with 864,000 samples per channel, −16.0 LUFS, −2.7 dBTP and a 1 LU reduction in mono. The [recording register](../examples/last-coal/audio/sources.json) identifies the source frames, stereo mix and delivered website files. This is a fixed-step export. The 4K capture includes file writes and has no real-time performance claim.
+
+### Timings at interactive resolution
+
+Release build, RTX 4090, driver 616.92, Chromium 160.0.8195.19 on D3D11 and native D3D12. Seed 42, 1672 × 941, 4× MSAA, 256 slots, 60 Hz simulation. Replayed after the camera control change. The tick 420 timing probe changed over 156,000 pixels at the original camera and over 519,000 at the water. Three alternating pairs per API and camera, 60 warm and 360 measured ticks per run with capture off. All times in milliseconds. Ranges give per-run p95. Other percentiles and paired increases show the largest result. Includes simulation and drawing. Excludes compilation, presentation and readback.
+
+| Camera / API | Original GPU p95 | Water GPU mean / p95 / p99 / max | Simulation / display p95 | Submit mean / p95 / p99 / max | Added GPU / submit p95 |
+|---|---|---|---|---|---|
+| Fire · native | 5.681–5.702 | 6.384 / 6.641–6.678 / 6.982 / 7.096 | 0.506 / 6.148 | 0.144 / 0.209 / 0.245 / 0.351 | 0.976 / 0.030 |
+| Fire · web | 7.667–7.916 | 7.948 / 8.582–8.681 / 9.075 / 9.266 | 0.635 / 8.013 | 0.040 / 0.130 / 0.145 / 0.170 | 1.015 / 0.005 |
+| Shore · native | 5.023–5.075 | 6.107 / 6.334–6.351 / 6.522 / 6.676 | 0.525 / 5.825 | 0.147 / 0.218 / 0.267 / 0.287 | 1.325 / 0.057 |
+| Shore · web | 5.910–6.026 | 7.054 / 7.505–7.579 / 7.902 / 8.214 | 0.610 / 6.923 | 0.039 / 0.130 / 0.145 / 0.180 | 1.669 / 0.015 |
+
+No GPU sample exceeded 16.67 ms across 8,640 measured ticks. No submission or GPU time exceeded 33 ms. The added RGBA16F target costs 48.015 MiB at this size and 253.13 MiB for UHD export. Both builds allocate it even with reflection drawing off for immediate toggles. Reuses depth, adds no per-frame mesh upload. Resource arithmetic excludes driver overhead, cold compilation and presentation images. The UHD path exceeds the interactive incremental allocation goal. Peak residency and sustained moving-camera timing are unqualified.
+
+**Next decision.** A second project must drive the new controls through a real moving receiver, including displacement across the camera, with event parity, depth and upload checks. Keep hardware timing, residency, human visual assessment and the other [V4–V6 requirements](last-coal-plan.md#6-order-of-work) open where unproven. The [film](../examples/last-coal/README.md#record-the-film) uses scripted camera positions and cuts. It does not qualify the P2.3 lens or motion blur.
+
 ## Pocket Cosmos
 
 **18 December 2026 · P2.5 and P3.1.** The [in-memory drawing example](drawing.md) uses the stock mesh pipeline. An empty builder and a hand-authored triangle exercise the small cases. The full assembly uses the same headers to make a graduated brass dial and enamel planet. The player default remains the rangefinder. Neither the asset import target nor GPU-driven visibility is qualified by this example.

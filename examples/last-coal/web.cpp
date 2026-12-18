@@ -47,13 +47,17 @@ EMSCRIPTEN_KEEPALIVE void capacity(unsigned n) {
 EMSCRIPTEN_KEEPALIVE void restart() {
     shot.restart();
 }
-EMSCRIPTEN_KEEPALIVE void optics(int scatter, int refraction, int hearth) {
+EMSCRIPTEN_KEEPALIVE void optics(int scatter, int refraction, int hearth, int water) {
+    shot.water = water != 0;
     shot.hearth = hearth != 0;
     shot.scatter = scatter != 0;
     shot.refraction = refraction != 0;
 }
-EMSCRIPTEN_KEEPALIVE const void* take(unsigned width, unsigned height, unsigned tick) {
-    shot.take(tick);
+EMSCRIPTEN_KEEPALIVE const void* take(unsigned width, unsigned height, unsigned tick, int film) {
+    if (film)
+        shot.film(tick > shot.leadIn ? tick - shot.leadIn : 0);
+    else
+        shot.take(tick);
     shot.update(width, height, true);
     return &shot.frame;
 }

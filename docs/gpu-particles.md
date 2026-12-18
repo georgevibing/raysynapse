@@ -2,9 +2,9 @@
 
 **Experimental.** The [host interface](../engine/device/particles.hpp) describes buffers and dispatches. The [Slang kernels](../engine/device/shaders/particles.slang) manage a bounded pool, simulation and optional depth sorting. Supply your own geometry, material and draw pass. The pool starts idle.
 
-For a managed WebGPU or D3D12 batch, start with [Draw GPU particles](particle-batch.md). Both adapters can opt into [static triangle contacts and child emission](particle-batch.md#mesh-contact-and-child-particles).
+For a managed WebGPU or D3D12 batch, start with [Draw GPU particles](particle-batch.md). Both adapters can opt into [triangle contacts and child emission](particle-batch.md#mesh-contact-and-child-particles) and [moving surfaces](particle-batch.md#move-a-receiver).
 
-For a shorter setup, use the [D3D12 and WebGPU batch helpers](particle-batch.md). The [interactive lab](../examples/particle-lab/README.md) shows a WebGPU draw and an explicit CPU fallback.
+Use [lifetime curves](particle-batch.md#change-size-and-colour-over-life) to vary size and colour in your own shader. The [interactive lab](../examples/particle-lab/README.md) shows a WebGPU draw and an explicit CPU fallback.
 
 ## Try a point source
 
@@ -76,19 +76,49 @@ Pack inputs with [InteractionPlan::make](../engine/device/particle-interactions.
 | 2 | t2 | Read-only plan. Reserve `InteractionPlan::recordLimit(maxTriangles)` float4 records. Default 6,864 bytes. Maximum 2,097,840 bytes. |
 | 5 | u5 | One writable uint4 per slot, containing generation, contact count, death count and dropped births |
 
-Set `frame.reserved[0]` to the plan's shape, in order of root count, family width, child generation count and triangle count. Set `reserved[1]` to friction, floor enabled as 0 or 1, node count from `plan.nodes` and zero. Clear the ordinary floor flag for this entry. The sweep resolves floor and mesh together, using `physics.y` for floor height and `options.w` for restitution. Clear counters when loading initial slots. Starting at tick one also resets counters. Do not upload unvalidated rule offsets to a raw buffer.
+Set `frame.reserved[0]` to the plan's shape, in order of root count, family width, child generation count and triangle count. Set `reserved[1]` to friction, floor enabled as 0 or 1, node count from `plan.nodes` and [motion mode](#pose-pairs). Leave motion mode at zero for the static layout. Clear the ordinary floor flag for this entry. The sweep resolves floor and mesh together, using `physics.y` for floor height and `options.w` for restitution. Clear counters when loading initial slots. Starting at tick one also resets counters. Do not upload unvalidated rule offsets to a raw buffer.
 
 One invocation owns every slot in a family. Slot `band × roots + root` can only be written by that root. Visiting leaves first lets a child that expires this tick release its slot before another birth. Newly emitted children enter the same frame's sort at age zero. There is no global append race. A full branch drops the new birth even if another branch is empty.
 
 For 129–32,768 triangles the host appends a preorder bounding volume hierarchy to the plan. Each node uses two float4 records. XYZ bound all descendant vertices. Low W points to the first node beyond this subtree. High W stores zero for an interior node or `8 × first + count` for a leaf of up to four triangles. Test the box swept by the centre expanded by the radius. A disjoint box skips its subtree. Equal contact times prefer the floor and then the original triangle ID stored in the first vertex's W component. The direct path through 128 triangles needs no tree. Both paths allow up to three contacts per tick. Profile large meshes, long chains and wide bursts separately.
 
+### Pose pairs
+
+Use `InteractionPlan::make` once and `plan.updatePoses(before, after)` per moving tick. Keep triangle and vertex order fixed. The CPU writes the end pose in the existing triangle slots and appends the start pose after the tree in the same sorted order. Each pose has three float4 records per triangle. For trees, refit leaf bounds over both poses, then merge internal bounds in reverse order. A fixed tree avoids repeated sorting but large deformations can make the bounds overlap.
+
+Reserve `InteractionPlan::recordLimit(maxTriangles, true)` records at binding 2. That costs 13,008 bytes for a budget of 128 triangles and 3,670,704 bytes for 32,768. Each pose update transfers both endpoints and the refitted boxes, up to 3,669,984 bytes. The managed batch retains a CPU copy. D3D12 also reuses up to three fenced upload buffers. Profile pose generation, refit, upload and GPU traversal together.
+
+For motion use two arrays in the same buffer at binding 5. The first is the existing counter array. The second stores one float4 per slot, bit-cast to uint4. Read it only after a simulation tick. Set `reserved[1].w` as follows.
+
+| Mode | Receiver | Record after a step |
+| --- | --- | --- |
+| 0 | Static | Only counters are allocated |
+| 1 | Hold the installed end pose | First impact fraction and zero surface velocity |
+| 2 | Interpolate from start to end | First impact fraction and XYZ surface velocity in m/s |
+
+A negative fraction means no impact (−1) or an unresolved sweep (−2). Ignore the velocity in either case. For multi-step submissions, use 2 on the first step and 1 thereafter. Use a new pair for each animated tick. See the [complete host calls](particle-batch.md#move-a-receiver).
+
 ### Design checks · 18 December 2026
+
+Translation uses the static sphere test in the receiver's frame. For unequal vertex motion the kernel finds the closest point on the moving triangle. Divide the gap between the sphere and the triangle by the largest closing speed of any vertex relative to the particle, projected onto the separating normal. Every point on the triangle has a weighted average of those velocities. This bounds how far the solver can advance while that separating plane remains clear, following [Tang, Kim and Manocha, §V](https://gamma-web.iacs.umd.edu/papers/documents/articles/2010/tang10.pdf#page=4). The same weights at impact give the local velocity for friction and restitution. The [C-IPC additive method](https://ipc-sim.github.io/C-IPC/file/paper.pdf#page=11) instead uses a displacement norm bound and thickness. It provides a useful comparison when motion is mostly tangential.
+
+[Bullet](https://github.com/bulletphysics/bullet3/blob/master/src/BulletCollision/NarrowPhaseCollision/btContinuousConvexCollision.cpp#L131-L195) bounds projected velocity for rotating rigid bodies and checks for stalled progress. [Box2D 3.1.1](https://github.com/erincatto/box2d/blob/v3.1.1/src/distance.c#L1061-L1155) limits separating-axis iterations and distinguishes initial overlap. Here each deforming triangle gets at most 48 advances per sweep. A missing normal, exhaustion or loss of progress outside the contact tolerance stops this particle for the remaining tick and reports −2. The shader never generates a child for that unresolved event. The contact tolerance in metres is the greater of 5 × 10⁻⁸ and 0.000005 times the radius. At floating-point stagnation it rises to the greater of 2 × 10⁻⁷ and 0.001 times the radius. Treat grazing, nearly collapsed and initially overlapping poses as experimental. No mesh receives forces.
 
 The tree uses [subtree skip connections](https://arxiv.org/pdf/2402.00665#page=2) and the overlap traversal used in [Bullet](https://github.com/bulletphysics/bullet3/blob/master/src/BulletCollision/BroadphaseCollision/btQuantizedBvh.cpp). The CPU median split bounds the depth, with strict leaf sizes as in [three-mesh-bvh](https://github.com/gkjohnson/three-mesh-bvh/blob/master/src/core/build/buildTree.js). Absolute jumps keep the shader free of traversal stacks. [Multi-BVH traversal](https://afra.dev/publications/Afra2013Stackless.pdf) supports alternative child orders with skip codes. A near-first order may reduce work for elongated sweeps. This implementation keeps input-order ties and checks every overlapping leaf.
 
 The face, bounded edge and vertex tests follow [Fauerby's swept sphere](https://www.peroxide.dk/papers/collision/collision.pdf) and [Eberly's moving sphere and triangle](https://www.geometrictools.com/Documentation/IntersectionMovingSphereTriangle.pdf). The incoming quadratic root uses `c / (sqrt(b² − ac) − b)` for the polynomial `at² + 2bt + c` with negative b. This avoids subtracting two close values at the beginning of a sweep. Compare the finite edge checks in [Babylon.js](https://github.com/BabylonJS/Babylon.js/blob/master/packages/dev/core/src/Collisions/collider.ts) and the [Jolt sphere cast](https://github.com/jrouwe/JoltPhysics/blob/master/Jolt/Physics/Collision/CastSphereVsTriangles.cpp). Jolt can use adjacency to suppress internal edges. This bounded triangle list has no adjacency. Inspect sliding across seams and near-tangent paths. Float rounding can still choose the wrong feature.
 
 [Reeves's particle hierarchies](https://graphics.cs.cmu.edu/courses/15-869-F07/Papers/Reeves-1983-PSA.pdf#page=7) motivate a parent tree. [Unity GPU Events](https://docs.unity3d.com/Packages/com.unity.visualeffectgraph@17.0/manual/Events.html#gpu-events) connect triggers to a child's initialization. [Godot's particle shader](https://github.com/godotengine/godot/blob/master/servers/rendering/renderer_rd/shaders/particles.glsl) claims a destination atomically. Fixed bands here give reproducible ownership under pressure. A dynamic alternative is [Blelloch's segmented allocation](https://www.cs.cmu.edu/~guyb/papers/Ble93.pdf#page=20) using a prefix scan of birth requests. Compare that approach when unused family slots and drops dominate. Preserve the same seeded replay and live-child protection controls.
+
+## Lifetime curves
+
+The [Slang sampler](../engine/device/shaders/particle-curve.slang) takes a `ParticleCurve`, a normalized age and a base radius. It returns a radius and linear RGBA. You can call it in a draw or a custom compute shader. The built-in simulation keeps the original radius for contact. The helper adds no global bindings or dispatches.
+
+Pack each curve as 33 aligned float4 values, 528 bytes. Header X holds the key count as a float, followed by up to 16 pairs of float4 values. The first vector holds time and scale in XY. The second holds straight RGBA. Zero unused fields with the [C++ or JavaScript packer](particle-batch.md#change-size-and-colour-over-life). A standalone D3D12 constant buffer occupies 768 bytes after rounding to 256-byte alignment. In a larger uniform block use a 16-byte aligned member. Keep contents valid until the last draw using them completes.
+
+The shader visits at most 16 keys in order. With a vertex shader the search repeats for every vertex. Compare a texture ramp when operating on many vertices or many curves. [Godot](https://github.com/godotengine/godot/blob/master/scene/resources/particle_process_material.cpp#L639-L647) samples colour and alpha textures over lifetime. [Babylon.js](https://github.com/BabylonJS/Babylon.js/blob/master/packages/dev/core/src/Particles/gpuParticleSystem.pure.ts#L753-L799) updates gradient textures in place for compatible edits. Direct keys avoid resampling narrow transitions into a fixed texture grid. Profile both options on your workload.
+
+[Reeves](https://cgvr.cs.uni-bremen.de/teaching/vr_literatur/Reeves%20-%20Particle%20Systems.pdf#page=5) varies size, colour and transparency over time. [Krajcevski and Reppy](https://people.cs.uchicago.edu/~jhr/papers/2011/padl-particles.pdf#page=2) separate particle creation, evolution and rendering. The [Lab vertex stage](../examples/particle-lab/sprite.slang) keeps these appearance changes in the draw. Test the same keys at the same age before comparing full images. The example's blend and display conversion are separate material choices.
 
 ## Supply your own simulation
 

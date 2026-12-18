@@ -69,7 +69,7 @@ function sync(){
     event?"Children spawn on "+event+". ":"";
   $("mode").textContent=!owners.rate?
     "Open Graph and connect Emitter to Simulate, then Simulate to Output.":
-    gpu?"WebGPU approximates rate and lifetime. Use CPU for ribbons or a moving mesh.":
+    gpu?"WebGPU approximates rate and lifetime. Use CPU for ribbons.":
     eventHelp+"Motion edits replay two seconds. Size and color update live.";
   $("cpu").hidden=!!gpu;
   $("gpu").hidden=!gpu;
@@ -241,7 +241,7 @@ function resize(){
 new ResizeObserver(resize).observe(view);
 function floor({project}){
   grid.clearRect(0,0,width,height);
-  const y=x=>settings.contact ? .28-.07*Math.abs(x)+(gpu?0:world._offset()) : 0;
+  const y=x=>settings.contact ? .28-.07*Math.abs(x)+(gpu?gpu.offset:world._offset()) : 0;
   const point=project(0,.34,0);
   if(point&&settings.rate&&!settings.rain){
     const [x0,y0,k]=point,r=Math.min(width,1.9*k);
@@ -321,7 +321,7 @@ function paint(c){
 let single=false;
 $("step").onclick=()=>{playing=false;single=true;sync();};
 $("play").onclick=()=>{playing=!playing;sync();};
-$("restart").onclick=()=>{if(world){restart=false;reset();redraw=true;}};
+$("restart").onclick=()=>{if(world){restart=false;reset();refresh=redraw=true;}};
 function loop(now){
   const dt=last?Math.min(.1,(now-last)/1000):0;
   last=now;
@@ -339,8 +339,6 @@ function loop(now){
   if(steps||redraw){
     const c=camera();
     if(gpu){
-      if(refresh)floor(c);
-      refresh=redraw=false;
       try{
         let remaining=steps;
         do {
@@ -348,6 +346,8 @@ function loop(now){
           gpu.draw(settings,c,n,n===remaining);
           remaining-=n;
         }while(remaining);
+        if(refresh||(steps&&settings.travel&&settings.contact))floor(c);
+        refresh=redraw=false;
       }catch(error){fallback(error.message);}
     }else{
       for(let j=0;j<steps;j++) world._advance();

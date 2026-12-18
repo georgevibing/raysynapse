@@ -190,13 +190,36 @@ try {
     await upload(linked);
     await shot("gpu-chain");
     assert.equal(await page.inputValue("#backend"),"gpu");
+    // Omit the moving guide lines in this assertion. Only the particles
+    // should distinguish the moving surface from the static reference.
+    const particles=()=>page.locator("#gpu").screenshot({
+      style:"#view > :not(#gpu){visibility:hidden!important}"
+    });
+    const still=await particles();
+    await page.click("#step");
+    await has("time","2.02");
+    await settle();
+    const stepped=await particles();
+    await page.focus("#mid");
+    await page.keyboard.press("Home");
+    await shot("gpu-curve");
+    assert(!stepped.equals(await particles()),"A live midpoint change must rescale GPU sprites");
+    assert.match(await page.textContent("#time"),/2\.02/,"Changing style must keep particle time");
+    await upload(linked);
+    await settle();
+    assert(still.equals(await particles()),"Restore curve and exact replay");
     await page.click("#graphToggle");
     await select(3);
     await page.focus("#edit-travel");
     await page.keyboard.press("End");
-    await has("message","Moving mesh contacts require CPU");
-    assert.equal(await page.inputValue("#backend"),"cpu");
     await page.click("#graphToggle");
+    await shot("gpu-moving");
+    assert.equal(await page.inputValue("#backend"),"gpu");
+    assert(!still.equals(await particles()),"Moving receiver must change GPU particle positions");
+    await upload(linked);
+    await settle();
+    assert(still.equals(await particles()),"Static mesh recovery on GPU");
+    await page.selectOption("#backend","cpu");
     await upload(recipe);
     await settle();
     await has("stats","live");

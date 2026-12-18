@@ -1,8 +1,10 @@
 # The Last Coal
 
-[Light the fire](https://georgevibing.github.io/raysynapse/last-coal/?hearth&scatter&refraction) · [Watch the recording](https://georgevibing.github.io/raysynapse/media/last-coal.mp4) · [Read the scene code](scene.hpp)
+[Light the fire](https://georgevibing.github.io/raysynapse/last-coal/?hearth&scatter&refraction&water&shore) · [Watch the recording](https://georgevibing.github.io/raysynapse/media/last-coal.mp4) · [Read the scene code](scene.hpp)
 
 A wood fire in a cast iron bowl. One simulation moves the hot gas, smoke, sparks and ash. The Windows and browser players share C++ scene code and Slang shaders. Build this experimental example from the source archive or main.
+
+**Start at the water.** Pause with Space and tap **P** to compare the original puddles with [the reflected view](water.slang). Watch the slots in the bowl, the stones beneath the surface and the ripples moving across the flame. Scroll closer to follow the flame up to the wood or press **C** to switch views. Resume, press **Gust** and watch both flames bend. **M** starts the sound.
 
 **Look along the grain.** Press **B** to switch between the two burns. In the new one the same pattern places gas vents and bright cracks. **L** adds light scattered from the surrounding smoke. **T** traces curved paths through the heated air. Restart with **R** after changing the burn for a comparison from the same initial conditions. The [original burn](https://georgevibing.github.io/raysynapse/last-coal/) remains available.
 
@@ -10,7 +12,7 @@ A wood fire in a cast iron bowl. One simulation moves the hot gas, smoke, sparks
 
 ## Try a gust
 
-1. Open the [live example](https://georgevibing.github.io/raysynapse/last-coal/?hearth&scatter&refraction) in desktop Chromium with hardware WebGPU. Drag to orbit and scroll closer. With reduced motion enabled, press **Play**.
+1. Open the [live example](https://georgevibing.github.io/raysynapse/last-coal/?hearth&scatter&refraction&water&shore) in desktop Chromium with hardware WebGPU. Drag to orbit and scroll closer. With reduced motion enabled, press **Play**.
 2. Press **M** or click **Sound off** for fire and music. Press again to drop the music, then again for silence. [Hear how the mix works](audio/README.md).
 3. Choose **Gust**. The tips lean before the smoke clears. Move **Wind** left to push them back.
 4. Zoom out and look down at the wet stone. Move around the bowl until you see the reflected flame. Open **Controls** to switch between **Detailed** and **Linear** flow. Changing flow restarts the burn.
@@ -21,11 +23,13 @@ No settings are saved. If WebGPU is unavailable, the poster replaces the live co
 
 | Action | Web | Windows |
 | --- | --- | --- |
+| Frame the wood or the water | Controls or C | C |
 | Orbit and zoom | Drag and scroll | Drag and scroll |
 | Push the flame sideways | Gust | G |
 | Stop or restore the source | Cut fuel or Relight | F |
 | Burn along grain | Controls or B | B |
 | Switch smoke scattering | Controls or L | L |
+| Switch water reflections | Controls or P | P |
 | Switch heat refraction | Controls or T | T |
 | Fire with music, fire only, sound off | Sound button or M | M |
 | Pause or resume | Space | Space |
@@ -35,6 +39,19 @@ No settings are saved. If WebGPU is unavailable, the poster replaces the live co
 | Move in flight | WASD, E up, Q down, mouse to look | Same |
 | Hide browser controls | H | Window has no overlay |
 
+## Record the film
+
+The [18-second recording](https://georgevibing.github.io/raysynapse/media/last-coal.mp4) comes from the same Windows player. Use the build below. Choose a new directory for the frames and another for [the stereo mix](audio/README.md).
+
+~~~sh
+out/coal-native/player/last-coal.exe --sequence out/fire-4k --film --uhd
+python examples/last-coal/audio/film.py out/fire-mix
+ffmpeg -framerate 30 -start_number 1 -i out/fire-4k/coal-%d.png -i out/fire-mix/mix.m4a -vf "scale=1920:1080:flags=lanczos:out_color_matrix=bt709:out_range=tv,format=yuv420p,fade=t=out:st=17.4:d=0.5667" -c:v libx264 -crf 15 -maxrate 18M -bufsize 12M -profile:v high -level:v 4.1 -g 60 -colorspace bt709 -color_trc bt709 -color_primaries bt709 -c:a copy -movflags +faststart out/fire.mp4
+python examples/last-coal/audio/film.py --check out/fire.mp4
+~~~
+
+The player warms up for 120 ticks, then writes 540 images, one every two ticks. Omit `--uhd` for 1672 × 941 review frames. For a single frame use `--capture water.png --film --ticks 60`. Pick an even tick from 2 to 1080. The output shows the simulation at a fixed time. Encoding speed says nothing about live frame rate.
+
 ## Run from source
 
 Use the [build guide](../../docs/build.md) and put [Slang 2026.24](https://github.com/shader-slang/slang/releases/tag/v2026.24) on PATH. The first build fetches GLM. The checkout includes [two scanned surfaces](surfaces/README.md). CMake copies their 5.33 MiB pack beside the player. If loading fails, rebuild and serve that folder with its `coal.bin` intact.
@@ -43,7 +60,7 @@ In a Visual Studio developer shell on Windows, run
 
 ~~~sh
 make coal
-out/coal-native/player/last-coal.exe --hearth --scatter --refraction
+out/coal-native/player/last-coal.exe --hearth --scatter --refraction --water --shore
 ~~~
 
 For WebGPU activate Emscripten 7.0.5 and run
@@ -57,7 +74,7 @@ Open [localhost](http://127.0.0.1:8080/). Use `make coal-serve PORT=8082` if ano
 ## Look closer
 
 - Pause and zoom into the forked crack across the front log. Step through a flare. Only the recessed fibres glow. The changing gas above them lights the surrounding grain.
-- Move the camera low and look across the paving. A film joins the wet stone to the deeper pools. Only the level water traces a ray through the fire.
+- Add `--shore` for the low camera and `--water` for reflected geometry. The browser accepts `?water&shore`. Press **P** again if the extra surface pass is too costly. The original shallow-water approximation remains available without the switch.
 - Cut fuel once the fire is burning. Watch the two joints under the top log. They cool at different rates. A final small flame can survive on one side while the other sends up smoke.
 
 ## Change the source

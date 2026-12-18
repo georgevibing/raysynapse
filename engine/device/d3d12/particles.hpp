@@ -44,10 +44,12 @@ class ParticleBatch {
 
     ParticleBatch(Context& device, const Shaders& shaders, unsigned capacity, float dt = 1.f / 60.f,
                   std::span<const std::byte> interactionShader = {},
-                  unsigned maxTriangles = particle::InteractionPlan::smallTriangles)
-        : context(device), count(capacity), delta(dt), triangleBudget(maxTriangles) {
+                  unsigned maxTriangles = particle::InteractionPlan::smallTriangles, bool moving = false)
+        : context(device), count(capacity), delta(dt), triangleBudget(maxTriangles), motionEnabled(moving) {
+        if (moving && interactionShader.empty())
+            throw std::invalid_argument("Moving contacts require particleInteract.dxil");
         const auto sizes = particle::layout(count, true);
-        const auto recordLimit = particle::InteractionPlan::recordLimit(maxTriangles);
+        const auto recordLimit = particle::InteractionPlan::recordLimit(maxTriangles, moving);
         if (!std::isnormal(delta) || delta <= 0 || delta > 1)
             throw std::invalid_argument("Particle step must be positive and at most one second");
         for (auto bytes : shaders)
@@ -62,7 +64,8 @@ class ParticleBatch {
         keys = writable(std::max<std::size_t>(8, sizes.keyBytes), L"Particle order");
         args = writable(sizeof(D3D12_DRAW_ARGUMENTS), L"Particle arguments");
         if (interact) {
-            events = writable(16ull * std::max<unsigned>(1, count), L"Particle event counters");
+            events =
+                writable((moving ? 32ull : 16ull) * std::max<unsigned>(1, count), L"Particle event counters");
             rules = writable(recordLimit * sizeof(particle::Vec4), L"Particle interaction rules");
         }
         for (auto& frame : frames) {
@@ -116,10 +119,40 @@ class ParticleBatch {
         treeNodes = plan.nodes;
         surfaceFriction = friction;
         interacting = !mesh.empty() || !chain.empty();
+        if (motionEnabled)
+            posePlan = std::move(plan);
         reset();
     }
 
+    // The pair is consumed on the next non-paused step. The final pose
+    // remains installed until the next pair or setInteractions().
+    void setMovingCollider(std::span<const particle::Triangle> before,
+                           std::span<const particle::Triangle> after) {
+        if (!motionEnabled || !interacting || before.empty() || before.size() != after.size() ||
+            after.size() != unsigned(shape[3]))
+            throw std::invalid_argument("Enable motion and match the installed triangle count in both poses");
+        posePlan.updatePoses(before, after);
+        const auto first = particle::InteractionPlan::firstTriangle;
+        const auto bytes = (posePlan.records.size() - first) * sizeof(particle::Vec4);
+        // Wait for this upload ring slot before reusing its mapped bytes.
+        auto& frame = frames[next];
+        context.wait(frame.fence);
+        if (!frame.poses || frame.poses->GetDesc().Width < bytes)
+            frame.poses = context.buffer(bytes, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD,
+                                         L"Particle pose upload");
+        {
+            Mapping mapping(*frame.poses.Get());
+            std::memcpy(mapping.data(), posePlan.records.data() + first, bytes);
+        }
+        begin();
+        frame.list->CopyBufferRegion(rules.Get(), first * sizeof(particle::Vec4), frame.poses.Get(), 0,
+                                     bytes);
+        frame.fence = context.submit(*frame.list.Get());
+        pending = true;
+    }
+
     void reset() {
+        pending = false;
         sorted = false;
         clock = 0;
     }
@@ -141,7 +174,7 @@ class ParticleBatch {
         if (!count)
             return;
         const auto bytes = count * sizeof(particle::Particle);
-        const auto extra = interacting ? count * 16ull : 0ull;
+        const auto extra = interacting ? count * (motionEnabled ? 32ull : 16ull) : 0ull;
         auto staging = context.buffer(bytes + extra, D3D12_RESOURCE_STATE_GENERIC_READ,
                                       D3D12_HEAP_TYPE_UPLOAD, L"Initial particles");
         {
@@ -197,6 +230,7 @@ class ParticleBatch {
                 const auto step = (std::min)(previous + 1, input.steps);
                 const auto offset = ((step ? step - 1 : 0) + op.digit) * stride;
                 params.control[0] = float(clock + step) * delta;
+                params.reserved[1][3] = motionEnabled ? (pending && step == 1 ? 2.f : 1.f) : 0.f;
                 params.stage[0] = float(op.digit);
                 std::memcpy(mapping.data() + offset, &params, sizeof(params));
                 list.SetComputeRootConstantBufferView(0, base + offset);
@@ -212,6 +246,8 @@ class ParticleBatch {
         }
         frame.fence = context.submit(list);
         clock += input.steps;
+        if (input.steps)
+            pending = false;
         sorted = true;
         return frame.fence;
     }
@@ -241,8 +277,9 @@ class ParticleBatch {
     Resource rules, events;
     ComPtr<ID3D12PipelineState> interact;
     particle::Vec4 shape{};
+    particle::InteractionPlan posePlan;
     float surfaceFriction = 0;
-    bool interacting = false;
+    bool interacting = false, motionEnabled = false, pending = false;
     ComPtr<ID3D12RootSignature> root;
     ComPtr<ID3D12CommandSignature> signature;
     std::array<ComPtr<ID3D12PipelineState>, entries.size()> pipelines;
@@ -250,7 +287,7 @@ class ParticleBatch {
         ComPtr<ID3D12CommandAllocator> allocator;
         ComPtr<List> list;
         UINT64 fence = 0;
-        Resource upload, motion;
+        Resource upload, motion, poses;
     };
     std::array<Submission, FRAME_COUNT> frames;
 

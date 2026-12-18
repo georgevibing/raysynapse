@@ -806,6 +806,181 @@ void movingChildThreshold() {
           "Event-free motion mismatch");
 }
 
+fx::Triangle floorAt(float height) {
+    return {{-2, height, -2}, {2, height, -2}, {0, height, 2}};
+}
+
+void sampledContacts() {
+    const std::array from{floorAt(-1)}, middle{floorAt(1)};
+    constexpr fx::Limits limits{.particles = 2, .events = 4, .triangles = 1, .motionSegments = 2};
+    fx::World direct({.particles = 2, .events = 4, .triangles = 1});
+    const auto extra = sizeof(fx::Triangle) + 4 * sizeof(glm::vec3);
+    check(fx::World::requiredBytes(limits) == fx::World::requiredBytes(direct.stats().limits) + extra,
+          "Unexpected midpoint storage");
+    reject([&] { direct.setSampledCollider(from, middle, from); }, "limits.motionSegments");
+    direct.setCollider({});
+    direct.setMovingCollider(from, from);
+    direct.emit({.radius = .125f}, fx::Burst{});
+    direct.step();
+    check(direct.events().empty(), "Endpoint chord acquired midpoint motion");
+
+    const auto drop = [&](fx::World& w) {
+        auto mid = middle;
+        const auto bytes = w.stats().reservedBytes;
+        w.setSampledCollider(from, mid, from, {.restitution = .5f});
+        mid[0].a = mid[0].b;
+        reject([&] { w.setSampledCollider(from, mid, from); }, "degenerate");
+        mid[0].b.z = std::numeric_limits<float>::infinity();
+        reject([&] { w.setSampledCollider(from, mid, from); }, "components");
+        reject([&] { w.setSampledCollider(from, {}, from); }, "matching");
+        reject([&] { w.setSampledCollider({}, middle, from); }, "matching");
+        reject([&] { w.setSampledCollider(from, middle, from, {.restitution = -1}); }, "restitution");
+        const std::array many{from[0], from[0]};
+        reject([&] { w.setSampledCollider(many, many, many); }, "limits.triangles");
+        w.emit({.radius = .125f}, fx::Burst{});
+        w.pause(true);
+        w.advance();
+        check(!w.tick(), "Pause consumed a midpoint pose");
+        w.step();
+        check(w.stats().impacts == 1 && w.stats().reservedBytes == bytes &&
+                  w.particles()[0].velocity.y == 360.f && w.particles()[0].age == 1.f / fx::ticksPerSecond,
+              "Sampled collision changed integration or allocation");
+    };
+    fx::World a(limits), replay(limits);
+    fx::World off({.particles = 2, .events = 0, .triangles = 1, .motionSegments = 2});
+    for (auto* w : {&a, &replay, &off})
+        drop(*w);
+    check(a.events().size() == 1 && a.events()[0].surfaceVelocity.y == 240 &&
+              a.events()[0].tickFraction == .21875f && std::ranges::equal(a.events(), replay.events()) &&
+              std::ranges::equal(a.particles(), replay.particles()) && off.events().empty() &&
+              std::ranges::equal(a.particles(), off.particles()),
+          "Midpoint tick time, speed, replay or event-free response");
+    for (unsigned action = 0; action < 4; ++action) {
+        fx::World w(limits);
+        w.setSampledCollider(from, middle, from);
+        if (action == 0)
+            w.step();
+        if (action == 1)
+            w.setCollider(from);
+        if (action == 2)
+            w.setMovingCollider(from, from);
+        if (action == 3)
+            w.setSampledCollider({}, {}, {});
+        w.emit({.velocityMin = {0, -120, 0}, .velocityMax = {0, -120, 0}, .radius = .125f}, fx::Burst{});
+        w.step();
+        check(action == 3 ? w.events().empty()
+                          : w.events().size() == 1 && w.events()[0].surfaceVelocity.y == 0 &&
+                                w.events()[0].position.y == -1.f,
+              "Replaced or consumed midpoint motion survived");
+    }
+
+    // Both endpoints are at rest and clear. The surface just reaches the sphere
+    // at the seam, then turns back. Resolve the incoming velocity exactly once.
+    fx::World seam(limits);
+    const std::array touch{floorAt(-.125f)};
+    seam.setSampledCollider(from, touch, from);
+    seam.emit({.radius = .125f}, fx::Burst{});
+    seam.step();
+    check(seam.events().size() == 1 && seam.events()[0].tickFraction == .5f &&
+              seam.events()[0].surfaceVelocity.y == 105,
+          "Contact at the midpoint must use incoming motion");
+}
+
+void sampledCorridor() {
+    const std::array start{floorAt(0), floorAt(1)}, middle{floorAt(.5f), floorAt(1.5f)},
+        end{floorAt(.75f), floorAt(1.75f)};
+    fx::World w({.particles = 1, .events = 8, .triangles = 2, .motionSegments = 2});
+    w.setSampledCollider(start, middle, end, {.restitution = 1});
+    w.emit({.velocityMin = {0, 156, 0}, .velocityMax = {0, 156, 0}, .radius = .1f},
+           {.position = {0, .5f, 0}});
+    w.step();
+    // At halfway the particle moves down at 36 m/s. The lower plate
+    // approaches at 30 m/s and the remaining relative gap is 0.4 m.
+    check(w.events().size() == 2 && w.events()[0].triangle == 1 && w.events()[1].triangle == 0 &&
+              w.events()[0].surfaceVelocity.y == 60.f && w.events()[1].surfaceVelocity.y == 30.f &&
+              std::abs(w.events()[0].tickFraction - .25f) < 1e-5f &&
+              std::abs(w.events()[1].tickFraction - (.5f + .4f * 60 / 66)) < 1e-5f &&
+              std::abs(w.particles()[0].position.y - 1.f) < 1e-5f && w.particles()[0].velocity.y == 96.f,
+          "Remaining travel or surface velocity across a change of segment");
+}
+
+void sampledChildren() {
+    // In the first half the contact point has weights (1/4, 1/4, 1/2).
+    // Only the last vertex moves sideways during the return.
+    const std::array from{floorAt(-1)}, middle{floorAt(1)};
+    auto to = from;
+    to[0].c.x += 2.f;
+    fx::World world({.particles = 4, .events = 2, .triangles = 1, .motionSegments = 2});
+    const std::array points{fx::Source::point({0, 0, 0})};
+    const auto h = world.play({.particle = {.radius = .125f}, .particlesPerSecond = 0}, {.source = points});
+    const std::array chain{
+        fx::Child{.trigger = fx::Trigger::impact, .particle = {.radius = .05f}, .minImpactSpeed = 200}};
+    world.setChain(h, chain);
+    world.emit({.minLifetime = .01f, .maxLifetime = .01f}, fx::Burst{});
+    world.burst(h, 2);
+    world.setSampledCollider(from, middle, to);
+    world.step();
+    check(world.events().size() == 2 && world.events()[0].trigger == fx::Trigger::death &&
+              world.events()[1].position.y == -.125f && world.stats().droppedEvents == 1 &&
+              world.particles().size() == 3 && world.particles()[2].depth == 1 &&
+              glm::length(world.particles()[2].position - glm::vec3(1, -.95f, 0)) < 1e-5f,
+          "Sampled child must follow the material point after reversal and deformation");
+}
+
+void sampledSequence() {
+    reject([] { (void)fx::World::requiredBytes({.motionSegments = 0}); }, "limits.motionSegments");
+    reject([] { (void)fx::World::requiredBytes({.motionSegments = 33}); }, "limits.motionSegments");
+    using FaceList = std::span<const fx::Triangle>;
+    constexpr fx::Limits limits{
+        .particles = 32, .emitters = 0, .events = 32, .triangles = 2, .motionSegments = 32};
+    fx::World w(limits);
+    std::array<std::array<fx::Triangle, 2>, 33> mesh;
+    std::array<FaceList, 33> poses;
+    for (unsigned j = 0; j < mesh.size(); ++j) {
+        // Make a duplicate face on each pose. Every impact must keep the
+        // earlier input triangle, even after the median partition.
+        auto t = floorAt(float(j) * .125f - 2.f);
+        t.c.x += float(j) / 32.f;
+        mesh[j] = {t, t};
+        poses[j] = mesh[j];
+    }
+    const auto bytes = w.stats().reservedBytes;
+    w.setSampledCollider(poses, {.restitution = 1});
+    reject([&] { w.setSampledCollider(std::span(poses).first(1)); }, "limits.motionSegments");
+    std::array<FaceList, 34> tooMany{};
+    reject([&] { w.setSampledCollider(tooMany); }, "limits.motionSegments");
+    mesh[31][1].c = mesh[31][1].a;
+    reject([&] { w.setSampledCollider(poses); }, "degenerate");
+    poses[31] = poses[31].first(1);
+    reject([&] { w.setSampledCollider(poses); }, "matching");
+    // Every segment has one known face hit. A lateral stretch changes
+    // material velocity along the plane without changing the impact time.
+    for (unsigned j = 0; j < 32; ++j)
+        w.emit({.radius = .03125f}, {.position = {0, float(j) * .125f - 1.90625f, 0}});
+    w.step();
+    check(w.stats().reservedBytes == bytes && w.events().size() == 32, "Sampled storage or hit count");
+    for (const auto& h : w.events())
+        check(h.triangle == 0 && std::abs(h.tickFraction - (float(h.id) - .5f) / 32.f) < 1.e-6f &&
+                  glm::length(h.surfaceVelocity - glm::vec3(30, 240, 0)) < 1.e-5f,
+              "Per-segment material speed, absolute tick or stable tie");
+
+    // Unevenly changing speed over three equal intervals, followed by a
+    // replacement with fewer samples. Buffer space must be reusable.
+    const std::array a{floorAt(-2)}, b{floorAt(-1)}, c{floorAt(-.5f)}, d{floorAt(.25f)};
+    const std::array<FaceList, 4> curve{a, b, c, d};
+    fx::World three(limits);
+    three.setSampledCollider(curve);
+    three.emit({.radius = .125f}, fx::Burst{});
+    three.step();
+    check(three.events().size() == 1 && std::abs(three.events()[0].tickFraction - 5.f / 6) < 1.e-6f &&
+              three.events()[0].surfaceVelocity.y == 135,
+          "Three segment sweep");
+    three.setSampledCollider(std::span(curve).first(2));
+    three.step();
+    check(three.events().empty() && three.stats().reservedBytes == bytes,
+          "Trajectory replacement reused old samples");
+}
+
 void stress() {
     for (const auto count : {0u, 1u, 1024u, 65536u}) {
         fx::World w({.particles = count, .emitters = 0});
@@ -872,6 +1047,10 @@ int main(int argc, char** argv) {
         shearingSweep();
         movingNarrowEdge();
         movingChildThreshold();
+        sampledContacts();
+        sampledCorridor();
+        sampledChildren();
+        sampledSequence();
         stress();
         std::cout << "FX CPU controls, bounded batches, motion and exact replay passed\n";
     } catch (const std::exception& e) {

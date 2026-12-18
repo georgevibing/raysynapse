@@ -1,6 +1,6 @@
 # Draw GPU particles
 
-**Experimental · P2.2.** The batch owns simulation, depth ordering and indirect draw arguments. You provide particles or a point source, a camera and a render pipeline. It emits nothing by default. Opt into [static mesh contact and child particles](#mesh-contact-and-child-particles) on either GPU backend. For a machine without compute use the [CPU simulation](fx-runtime.md).
+**Experimental · P2.2.** The batch owns simulation, depth ordering and indirect draw arguments. You provide particles or a point source, a camera and a render pipeline. It emits nothing by default. Opt into [mesh contact and child particles](#mesh-contact-and-child-particles) or [a moving surface](#move-a-receiver) on either GPU backend. For a machine without compute use the [CPU simulation](fx-runtime.md).
 
 ## WebGPU
 
@@ -80,6 +80,49 @@ Use a span of `engine::device::particles::Particle` for `myParticles`. The two r
 
 Use a single thread and the context's direct queue. `run` submits simulation and sorting and returns a fence value or zero for no work. Submit the draw before the next update. `ready()` is false after load or reset and `draw` skips until a new sort. The explicit upload waits for completion. Steady playback rotates three command allocators and uniform buffers, waiting for each slot's previous submission before reuse. Destroy the batch before the context. Destruction drains the queue. On device loss recreate both.
 
+## Change size and colour over life
+
+Give your draw shader a curve. Edit the keys to restyle live particles while paused. The collision radius, particle records, sort order and clock stay unchanged.
+
+On WebGPU import `packParticleCurve` from [particles.mjs](../engine/device/webgpu/particles.mjs). Upload its result to a uniform buffer owned by your draw pass.
+
+```js
+import {packParticleCurve} from './particles.mjs';
+
+const curve = packParticleCurve([
+  {time: 0.25, scale: 0.25, color: [0, 0.25, 1, 0.25]},
+  {time: 0.75, scale: 0.5, color: [0.5, 1, 1, 1]}
+]);
+const material = device.createBuffer({
+  size: curve.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
+});
+device.queue.writeBuffer(material, 0, curve);
+```
+
+In C++ use the same [LifetimeKey](../engine/render/fx-curves.hpp) values you supply to the CPU pool. Upload the [packed result](../engine/device/particle-curve.hpp) to your own constant buffer. The [D3D12 test](../tools/particle-batch/main.cpp) shows the upload and root binding.
+
+```cpp
+#include <engine/device/particle-curve.hpp>
+const auto curve = engine::device::particles::packParticleCurve(myLifetimeKeys);
+```
+
+Include [particle-curve.slang](../engine/device/shaders/particle-curve.slang) in your shader. Use a free binding on your draw pipeline. Here the pool and sorted indices use bindings 0 and 1.
+
+```hlsl
+#include "engine/device/shaders/particle-curve.slang"
+[[vk::binding(2,0)]] ConstantBuffer<ParticleCurve> material : register(b2);
+
+ParticleAppearance appearance(float age, float lifetime, float radius) {
+    return sampleParticleCurve(material, saturate(age / lifetime), radius);
+}
+```
+
+Use the returned `radius` for the sprite and `color` for linear RGB with straight alpha. At half life the example gives 0.375 times the original radius and RGBA (0.25, 0.625, 1, 0.625). [Particle Lab](../examples/particle-lab/sprite.slang) puts the curve after its camera constants in the same binding.
+
+Supply up to 16 keys with strictly increasing times from 0 to 1 after float32 conversion. Scale must be in [0, 1024], RGB in [0, 65504] and alpha in [0, 1]. Keep base radius in [0, 100] metres for the same input range as the CPU. Values interpolate linearly and hold beyond the first and last key. Empty keys give white, opaque particles at the original radius. Pass `[]` in JavaScript or `{}` in C++ and upload again to restore that state. If packing throws, keep the previous buffer and fix the reported key before retrying.
+
+See [storage and cost](gpu-particles.md#lifetime-curves). This is an optional shader function. Existing simulation and material bindings stay unchanged unless you opt in.
+
 ## Mesh contact and child particles
 
 Compile the extra `particleInteract` entry in [particle-interactions.slang](../engine/device/shaders/particle-interactions.slang). The [Particle Lab](../examples/particle-lab/gpu.mjs) already includes it. Pass a flat list of three XYZ positions per triangle, in world metres. Use an empty list to remove the mesh.
@@ -135,11 +178,44 @@ ParticleBatch batch(context, shaders, 4096, 1.f / 60.f, interactionDxil, 32768);
 batch.setInteractions(myTriangles);
 ```
 
-Budget for the [receiver storage](gpu-particles.md#add-mesh-contact-and-child-emission). The largest GPU rule buffer takes 2,097,840 bytes. Build the tree once during loading. Large overlapping triangles and very wide sweeps can still visit every leaf. Choose a smaller collision mesh or split the workload if the host misses its frame budget. WebGPU requires six storage bindings at the compute stage when interactions are enabled.
+Budget for the [receiver storage](gpu-particles.md#add-mesh-contact-and-child-emission). The largest static GPU rule buffer takes 2,097,840 bytes. Build the tree once during loading. Large overlapping triangles and very wide sweeps can still visit every leaf. Choose a smaller collision mesh or split the workload if the host misses its frame budget. WebGPU requires six storage bindings at the compute stage when interactions are enabled.
+
+### Move a receiver
+
+In [Particle Lab](../examples/particle-lab/README.md#add-a-second-burst), choose **WebGPU**, open **Graph → Mesh** and raise **Travel**. Watch particles bounce when the surface rises. Return Travel to zero to compare.
+
+In your own player, enable motion when creating the batch. Install the initial triangles once. For each fixed tick, supply the positions at its start and end. Keep every triangle and corner in the same order. For a skinned mesh, evaluate the vertices at both times and transform them into world metres. Use a simple collision mesh when possible. The batch takes positions only. It has no dependency on a particular rig or clip.
+
+```js
+const batch = await createParticleBatch(device, {
+  capacity: 4096, interactions: true, moving: true, maxTriangles: 256
+});
+batch.setInteractions({triangles: before, friction: 0.1});
+batch.load(myFloat32Records);
+batch.setMovingCollider(before, after);
+batch.run({steps: 1, eye, forward, restitution: 0.5});
+```
+
+Use a flat `Float32Array` of nine numbers per triangle in JavaScript. For D3D12 supply spans of `particle::Triangle`. The final constructor argument enables motion.
+
+```cpp
+ParticleBatch batch(context, shaders, 4096, 1.f / 60.f, interactionDxil, 256, true);
+batch.setInteractions(before, {}, .1f);
+batch.load(myParticles);
+batch.setMovingCollider(before, after);
+ParticleInput frame{.eye = eye, .forward = forward};
+frame.motion.restitution = .5f;
+batch.run(frame);
+```
+
+- **Playback.** A new pair replaces any pending pair and preserves live particles, child rules and counters. A paused view keeps the pair pending. The next simulation tick consumes it. Extra ticks in the same call hold the final pose. To animate every catch-up tick, submit one pair and one step at a time. For a teleport, pass the destination twice. Reset discards pending motion and holds the last submitted end pose. Replay the pairs in order after reset.
+- **Response.** Bounce, friction and impact thresholds use speed relative to the surface. The impact child follows the contact point to its end pose, offset by one child radius along the impact normal. The child's launch velocity stays in world space.
+- **Diagnostics.** With motion enabled, the [event buffer](gpu-particles.md#pose-pairs) also stores four floats per slot after the counters. After a step, read byte offset `16 * (capacity + slot)`. The first float is the first impact time as a fraction of the latest tick, −1 for no contact or −2 for an unresolved sweep. The other three give the receiver velocity in m/s for a resolved hit. Only the latest tick survives a multi-step call.
+- **Limits.** Vertices follow straight lines between samples. For large rotations create the batch at a shorter fixed step and submit a fresh pose pair per step. See [the rotating tip](fx-events.md#catch-a-rotating-tip) for a case where sampling only at the two ends of the original tick misses an impact. Start particles outside the mesh. Collapsing faces, grazing paths and a second hit after separating from the same deforming face can give unreliable contacts. On −2 the particle stops advancing for this tick. Shorten the step or use a simpler shape. For a separate CPU implementation see [moving collision meshes](fx-events.md#move-a-collision-mesh).
 
 ### Limits and recovery
 
-- **Static contact.** The swept sphere tests both sides of up to 32,768 triangles, including edges and corners. Supply finite coordinates within ±1,000,000 m and a triangle area of at least 0.0000005 m². Work near the origin. Float precision can lose tiny features or grazing hits far away. The solver handles up to three contacts per tick, then stops at the last contact. Reduce the step if fast particles get stuck in tight corners. Use the CPU path for moving receivers.
+- **Contact.** The swept sphere tests both sides of up to 32,768 triangles, including edges and corners. Supply finite coordinates within ±1,000,000 m and a triangle area of at least 0.0000005 m² in both poses. Work near the origin. Float precision can lose tiny features or grazing hits far away. The solver handles up to three contacts per tick, then stops at the last contact. Reduce the step if fast particles get stuck in tight corners.
 - **Child rules.** Supply up to eight generations, each with a single impact or death rule. `minImpactSpeed` uses incoming speed along the first contact normal in that tick. An impact child starts one child radius from the contact. A death child starts at the parent's last centre. With a floor, the centre of a new or loaded particle starts at least one radius above it. Correcting a low starting position by itself does not trigger an impact. Velocity and variation are world-space. Children share the batch acceleration, drag, wind, flow, floor and contact response. Friction removes a fraction of tangential velocity at each contact. Restitution reverses a fraction of inward velocity.
 - **Storage.** Each root reserves a family. Two children followed by one per child require 1 + 2 + 2 = 5 slots. A 4,096-slot batch then supports 819 roots. Families must fit the batch and use at most 64 slots each. Read `batch.roots` in JavaScript or `batch.roots()` in C++ before loading records or computing a per-root emission rate. Leave `active` at capacity to keep all child slots available. A request for an occupied or disabled slot is dropped. Existing children keep running.
 - **Counters.** After a simulation tick, read `batch.events` or `batch.eventCounters()` as one unsigned four-component vector per slot. The fields give depth, impacts, deaths and dropped child births since restart. Counters stay unchanged when the camera moves during pause. When interactions are disabled, the counter accessor returns null.
@@ -149,7 +225,7 @@ Budget for the [receiver storage](gpu-particles.md#add-mesh-contact-and-child-em
 
 Run `node --test tools/particle-batch.test.mjs` for the CPU command checks. To run the optional WebGPU readback test, start `make particle-lab`, install a Playwright Chromium browser and set `PARTICLE_LAB_URL` to the served directory URL ending in a slash. Run the same command. Set `PARTICLE_REQUIRE_4090=1` for the production adapter checks in Chromium. If Playwright lives outside the checkout set `VIEWER_PLAYWRIGHT` to its module path.
 
-For the native probe use a Visual Studio x64 developer shell with Slang, CMake, Ninja and Windows Graphics Tools installed.
+For the native probe use a Visual Studio x64 developer shell with Slang, CMake, Ninja and Windows Graphics Tools installed. The probe now uses the renderer's pinned GLM for CPU curve keys. For an offline build add `-DFETCHCONTENT_SOURCE_DIR_GLM=path/to/glm` to the configure command.
 
 ```sh
 cmake -S tools/particle-batch -B out/particle-batch -G Ninja -DCMAKE_BUILD_TYPE=Release -DTEST_SLANG_CPU=ON
@@ -158,6 +234,10 @@ ctest --test-dir out/particle-batch -V
 ```
 
 Both hardware probes check an indirect pixel, velocity sampling, floor contact and active cutoff. Expect 130,383 sorted slot comparisons across 0, 1, 129, 1,024 and 65,536 slots at 30, 60 and 120 Hz. The tests include depth ties, camera reversal, paused state, repeat and drain. A separate 11-slot probe checks mesh hits, misses, edge and corner contact at radii down to 0.0001, floor recovery, impact and death generations, bounded drops, paused counters, replay and disabled recovery. Readbacks make these correctness checks unsuitable for timing.
+
+To check the lifetime shader without a GPU, run `ctest --test-dir out/particle-batch -R particle-curve-cpu -V`. It compares 4,369 samples to the CPU curve. The D3D12 pixel test checks an empty curve and an interpolated radius and tint. The WebGPU test uses the real Lab vertex shader to compare coverage and colour at fixed age. It changes keys without advancing the clock, then verifies empty-curve recovery and the original particle record.
+
+The moving tests check a lifting surface against a stationary particle, the child's launch point, a bending face, a fast edge and corner, a close miss and two bounces in a moving corridor. A shuffled 257-triangle mesh catches incorrect pairing or bounds that cover only the end pose. The CPU translation also constructs 128 known impacts on a shearing face and checks time and velocity independently. A particle centred exactly on the deforming face must report −2 without adding a contact.
 
 The [dense receiver](../tools/particle-batch/receiver.hpp) checks 257 drops against 32,768 triangles, replacement with two triangles and the winner of an equal-time corner contact. Both hardware probes use analytical expected heights. For just the CPU translation use `ctest --test-dir out/particle-batch -R particle-cpu -V`. This optional probe depends on Slang 2026.24 generated names. It checks 13,107 families in 65,536 slots, the dense drops against an independent double-precision search and 4,096 oblique sweeps against the linear version of the same kernel. Omit `-DTEST_SLANG_CPU=ON` when building only the native probe in a fresh directory.
 

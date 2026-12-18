@@ -145,6 +145,14 @@ A 128 × 256 × 128 cached sequence with just two 8-bit channels costs 8 MiB per
 
 **Proposed internal targets** for the incremental effect are at most 4 ms added GPU p95, 0.5 ms added CPU submission p95 and 160 MiB of peak additional GPU allocations. Confirm available headroom in the baseline first. The whole-frame limits below always apply. These are engineering targets and arithmetic estimates. See [the test log](progress.md) for measured runs and explicit resource sizes.
 
+### Water and the reflected fire
+
+The old study traced the plume over simplified bowl shapes. A dark mass could occupy a real opening and the feet had no matching reflection. [Jensen, Legakis and Dorsey](https://graphics.stanford.edu/~henrik/papers/egwr99/egwr99.pdf) separate water inside a porous surface from a layer on top. Keep dark, rough damp stone outside the pool. Let one interface above the submerged stone handle the sharp reflection. [Dielectric Fresnel](https://pbr-book.org/4ed/Reflection_Models/Specular_Reflection_and_Transmission) provides the angle dependence. At normal incidence with indices 1 and 1.333 the reflected fraction is about 2%. At a grazing angle it approaches one.
+
+[Vlachos, Isidoro and Oat](https://chrisoat.com/papers/Vlachos-Isidoro-Oat_Rippling_Refractive_And_Reflective_Water.pdf) describe perturbing reflected and transmitted lookups. Compare the virtual camera and plane clipping in [Three.js Water](https://github.com/mrdoob/three.js/blob/dev/examples/jsm/objects/Water.js) and the extra scene cost and off-screen visibility in [Unreal's planar reflection guide](https://dev.epicgames.com/documentation/en-us/unreal-engine/planar-reflections-in-unreal-engine). The example reflects vertices, clips below the interface and reuses depth storage. It integrates current flame radiance along reflected rays up to solid surfaces. Partial samples use a separate clear ray. The bed lookup rejects foreground samples. At an edge it falls back to the original bed. Small ripples approximate parallax. Overlapping mirrors, fully hidden transmitted surfaces, reflected sprite sparks and caustics are outside this model.
+
+[Replay the comparison](../examples/last-coal/review/README.md#compare-the-water). Reject secondary sharp highlights on submerged stones, gaps behind the smoke, floating feet, a solid silhouette across an opening or a lost image at the screen edge. Compare the original with both optics enabled. Allow at most 4 ms added GPU p95 and 0.5 ms added submission p95, in addition to the whole-frame limits. See the [water review](progress.md#water-and-moving-surfaces).
+
 ## 5. What counts as convincing
 
 ### Proposed visual review
@@ -180,6 +188,11 @@ Each row needs reproducible evidence, limitations and a next check. Keep P2.2 an
 - [x] **V1 · Establish truth.** Register references, record the off baseline and freeze review criteria. Prove the clear emitting slab, absorption, mixed media and occlusion on both players. Publish expected and observed values.
 - [x] **V2 · First visible proof.** Run the same small fire between two pieces of wood on both players. Show a continuous orbit, gust and cutoff with fixed exposure and bloom off. Deliver synchronized motion, a pass breakdown and the first visible defect. Keep this ahead of a full editor or broad preset catalogue.
 - [x] **V3 · Develop in parallel.** One worker owns recipes and deterministic GPU particles. A second owns flow and volume transport. A third owns the detailed brazier and matched reference. The integrator owns shared boundaries, player integration, timing and review. Serialize hardware timings.
+
+- [x] **V4 · Shallow water study.** The [reflection pass](#water-and-the-reflected-fire) shares the current simulation. Inspect [the evidence](progress.md#water-and-moving-surfaces) for the controls and costs.
+- [x] **V5 · Replay the camera.** Windows and WebGPU replay all 540 scripted frames, including a gust, fuel cutoff and three cuts. The [stereo film](../examples/last-coal/README.md#record-the-film) uses the Windows 4K capture.
+- [x] **V6 · Particle primitives.** [Moving receivers](particle-batch.md#move-a-receiver), [sampled CPU paths](fx-events.md#catch-a-rotating-tip) and [lifetime curves](particle-batch.md#change-size-and-colour-over-life) have public examples and hardware checks. A second application's measured use remains open.
+
 **V4–V6 checkpoint · 18 December.** [The optics comparison](progress.md#particle-lab) now includes two independent controls for scattered light and heat distortion. [Particle Lab](../examples/particle-lab/README.md) exercises the reusable CPU and GPU primitives on two other inputs. Compare the hot plume with a measured reference and a higher-sample offline render. Keep the two switches off while the motion, peak memory and second application checks remain open.
 
 - [ ] **V4 · Choose the method.** Compare live, authored and hybrid approaches. Record rejected variants and performance. Integrate the winner with shadowed scene light, smoke, embers, ash, reflections and heat distortion.

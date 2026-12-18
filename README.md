@@ -10,9 +10,9 @@ You keep your game loop, input and physics. Give RaySynapse a scene, update the 
 
 [**Try the model viewer**](https://georgevibing.github.io/raysynapse/viewer/) · [Watch the reel](https://georgevibing.github.io/raysynapse/media/raysynapse.mp4) · [Documentation](https://georgevibing.github.io/raysynapse/docs/) · [Add to CMake](docs/build.md#integrate-with-cmake) · [Download](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.3)
 
-[![Flames rising from the glowing grain of split logs in an iron bowl on wet cobblestones. Captured in Chromium with WebGPU.](examples/last-coal/hearth.png)](https://georgevibing.github.io/raysynapse/last-coal/?hearth&scatter&refraction)
+[![Flames rising from the glowing grain of split logs in an iron bowl on wet cobblestones. Captured in Chromium with WebGPU.](examples/last-coal/hearth.png)](https://georgevibing.github.io/raysynapse/last-coal/?hearth&scatter&refraction&water&shore)
 
-**[The Last Coal](https://georgevibing.github.io/raysynapse/last-coal/?hearth&scatter&refraction)** · Hit **Gust**, then **Cut fuel**. Sparks and smoke keep rising as the flames die. In this [experimental WebGPU demo](examples/last-coal/README.md) on `main`, the wood grain determines where cracks glow and flames take root. [See how it works](docs/pyro.md).
+**[The Last Coal](https://georgevibing.github.io/raysynapse/last-coal/?hearth&scatter&refraction&water&shore)** · Press **M** for sound, **P** to compare reflections or **C** for the close-up. Hit **Gust**, then **Cut fuel**. Sparks and smoke keep rising as the flames die. In this [experimental WebGPU demo](examples/last-coal/README.md) on `main`, the wood grain determines where cracks glow and flames take root. [See how it works](docs/pyro.md).
 
 ## What can you build?
 

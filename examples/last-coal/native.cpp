@@ -16,7 +16,7 @@ namespace coal {
 using namespace engine::gpu::d3d12;
 namespace fs = std::filesystem;
 using Clock = std::chrono::steady_clock;
-constexpr UINT width = 1672, height = 941;
+UINT width = 1672, height = 941;
 constexpr auto readAccess = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
 constexpr auto writeAccess = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
 using State = ComPtr<ID3D12PipelineState>;
@@ -61,14 +61,14 @@ struct Player {
     Descriptors rtvs, dsv, srv;
     ComPtr<ID3D12RootSignature> root;
     std::array<State, 4> simulation;
-    State mesh, composite, compositeDefault, drawMotes, light;
+    State mesh, wet, mirror, composite, compositeDefault, drawMotes, light;
     std::array<State, 6> particlePipelines;
     ComPtr<ID3D12CommandSignature> indirect;
     unsigned capacity;
     bool ordered;
     std::array<Slot, FRAME_COUNT> slots;
     Field velocity[2], field[2], pressure[2], motes, keys, args;
-    Resource geometry, indices, color, depth, times, materials;
+    Resource geometry, indices, color, reflected, depth, times, materials;
     UINT vertexSize = 0, indexSize = 0, frameNumber = 0;
     ComPtr<ID3D12QueryHeap> queries;
     std::vector<std::array<double, 4>> timings;
@@ -76,9 +76,9 @@ struct Player {
     Player(HWND window, const fs::path& path, bool validate, unsigned count, bool sorted)
         : ctx(validate), capacity(count), ordered(sorted) {
         display.create(ctx, window, width, height);
-        rtvs.create(*ctx.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, FRAME_COUNT + 1);
+        rtvs.create(*ctx.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, FRAME_COUNT + 2);
         dsv.create(*ctx.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 1);
-        srv.create(*ctx.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 2);
+        srv.create(*ctx.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 3);
         loadMaterials(path / "coal.bin");
         display.resize(ctx, rtvs, width, height);
         auto hdr = imageDesc(width, height, HDR_FORMAT, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
@@ -89,6 +89,10 @@ struct Player {
                            L"Opaque colour and distance", &clear);
         ctx.gpu->CreateRenderTargetView(color.Get(), nullptr, rtvs.cpu(FRAME_COUNT));
         ctx.gpu->CreateShaderResourceView(color.Get(), nullptr, srv.cpu(0));
+        reflected = ctx.create(hdr, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_HEAP_TYPE_DEFAULT,
+                               L"Planar reflection", &clear);
+        ctx.gpu->CreateRenderTargetView(reflected.Get(), nullptr, rtvs.cpu(FRAME_COUNT + 1));
+        ctx.gpu->CreateShaderResourceView(reflected.Get(), nullptr, srv.cpu(2));
         auto z = imageDesc(width, height, DEPTH_FORMAT, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
         z.SampleDesc.Count = 4;
         clear.Format = DEPTH_FORMAT;
@@ -136,10 +140,10 @@ struct Player {
             p.CS = kernel;
             check(ctx.gpu->CreateComputePipelineState(&p, IID_PPV_ARGS(&simulation[i])), "Create gas pass");
         }
-        Program lighting(path / "lightMain.dxil");
+        Program lightingProgram(path / "lightMain.dxil");
         D3D12_COMPUTE_PIPELINE_STATE_DESC integrate{};
         integrate.pRootSignature = root.Get();
-        integrate.CS = lighting;
+        integrate.CS = lightingProgram;
         check(ctx.gpu->CreateComputePipelineState(&integrate, IID_PPV_ARGS(&light)),
               "Create light integration");
         D3D12_INDIRECT_ARGUMENT_DESC command{};
@@ -159,6 +163,8 @@ struct Player {
         }
         drawMotes = pipeline(Program(path / "moteVS.dxil"), Program(path / "motePS.dxil"), false, true);
         mesh = pipeline(Program(path / "meshVS.dxil"), Program(path / "meshPS.dxil"), true);
+        wet = pipeline(Program(path / "wetVS.dxil"), Program(path / "wetPS.dxil"), true);
+        mirror = pipeline(Program(path / "mirrorVS.dxil"), Program(path / "wetPS.dxil"), true);
         compositeDefault = pipeline(Program(path / "screenVS.dxil"), Program(path / "compositeDefault.dxil"), false);
         composite = pipeline(Program(path / "screenVS.dxil"), Program(path / "compositePS.dxil"), false);
         std::cout << ctx.name << " | " << indexSize / 12 << " triangles | " << width << "x" << height
@@ -225,7 +231,7 @@ struct Player {
     }
 
     void signature() {
-        D3D12_ROOT_PARAMETER p[12]{};
+        D3D12_ROOT_PARAMETER p[13]{};
         p[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
         for (UINT i = 1; i <= 6; ++i) {
             p[i].ParameterType =
@@ -253,7 +259,11 @@ struct Player {
         sampler.MaxLOD = D3D12_FLOAT32_MAX;
         sampler.ShaderRegister = 12;
         sampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
-        D3D12_ROOT_SIGNATURE_DESC desc{12, p, 1, &sampler,
+        D3D12_DESCRIPTOR_RANGE pool{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 13, 0, 0};
+        p[12].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+        p[12].DescriptorTable = {1, &pool};
+        p[12].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+        D3D12_ROOT_SIGNATURE_DESC desc{13, p, 1, &sampler,
                                        D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT};
         ComPtr<ID3DBlob> blob, errors;
         check(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &errors),
@@ -408,7 +418,9 @@ struct Player {
             list.SetGraphicsRootConstantBufferView(0, slot.uniform->GetGPUVirtualAddress());
             list.SetGraphicsRootShaderResourceView(1, velocity[0].address());
             list.SetGraphicsRootShaderResourceView(2, field[0].address());
-            list.SetPipelineState(mesh.Get());
+            const bool water = frame.forward.w > 0;
+            const auto count = indexSize / 4 - (water ? 6u : 0u);
+            list.SetPipelineState(water ? wet.Get() : mesh.Get());
             auto target = rtvs.cpu(FRAME_COUNT), z = dsv.cpu(0);
             const float black[4]{};
             list.ClearRenderTargetView(target, black, 0, nullptr);
@@ -420,7 +432,21 @@ struct Player {
             D3D12_INDEX_BUFFER_VIEW ib{indices->GetGPUVirtualAddress(), indexSize, DXGI_FORMAT_R32_UINT};
             list.IASetVertexBuffers(0, 1, &vb);
             list.IASetIndexBuffer(&ib);
-            list.DrawIndexedInstanced(indexSize / 4, 1, 0, 0, 0);
+            if (water) {
+                auto view = rtvs.cpu(FRAME_COUNT + 1);
+                transition(list, *reflected.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                           D3D12_RESOURCE_STATE_RENDER_TARGET);
+                list.ClearRenderTargetView(view, black, 0, nullptr);
+                list.OMSetRenderTargets(1, &view, FALSE, &z);
+                list.SetPipelineState(mirror.Get());
+                list.DrawIndexedInstanced(count, 1, 0, 0, 0);
+                list.OMSetRenderTargets(1, &target, FALSE, &z);
+                transition(list, *reflected.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET,
+                           D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+                list.ClearDepthStencilView(z, D3D12_CLEAR_FLAG_DEPTH, 1., 0, 0, nullptr);
+                list.SetPipelineState(wet.Get());
+            }
+            list.DrawIndexedInstanced(count, 1, 0, 0, 0);
             mark(2);
             transition(list, *color.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET,
                        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
@@ -430,7 +456,8 @@ struct Player {
             target = rtvs.cpu(back);
             list.OMSetRenderTargets(1, &target, FALSE, nullptr);
             list.SetGraphicsRootDescriptorTable(7, srv.gpu(0));
-            list.SetPipelineState((frame.right.w > 0 || frame.up.w > 0 || frame.sim.options.x >= 8) ? composite.Get() : compositeDefault.Get());
+            list.SetGraphicsRootDescriptorTable(12, srv.gpu(2));
+            list.SetPipelineState((water || frame.right.w > 0 || frame.up.w > 0 || frame.sim.options.x >= 8) ? composite.Get() : compositeDefault.Get());
             list.DrawInstanced(3, 1, 0, 0);
             if (simulateFX) {
                 list.SetPipelineState(drawMotes.Get());
@@ -557,8 +584,7 @@ LRESULT CALLBACK events(HWND window, UINT message, WPARAM key, LPARAM data) {
     }
     case WM_MOUSEWHEEL:
         if (!c.fly)
-            c.shot.radius =
-                std::clamp(c.shot.radius * std::exp(-.001f * float(GET_WHEEL_DELTA_WPARAM(key))), .12f, 3.8f);
+            c.shot.zoom(std::exp(-.001f * float(GET_WHEEL_DELTA_WPARAM(key))));
         return 0;
     case WM_KEYDOWN:
         if (data & (1 << 30))
@@ -569,6 +595,13 @@ LRESULT CALLBACK events(HWND window, UINT message, WPARAM key, LPARAM data) {
             c.toggle();
         if (key == 'F')
             c.shot.fuel = !c.shot.fuel;
+        if (key == 'C') {
+            c.fly = false;
+            c.shot.shore = !c.shot.shore;
+            c.shot.entrance();
+        }
+        if (key == 'P')
+            c.shot.water = !c.shot.water;
         if (key == 'B')
             c.shot.hearth = !c.shot.hearth;
         if (key == 'L')
@@ -627,6 +660,8 @@ int main(int argc, char** argv) try {
     fs::path capture, benchmark, sequence;
     unsigned ticks = 100, gust = 0, stop = 0;
     bool debug = false, ordered = true, take = false, recoverOptics = false;
+    bool film = false, uhd = false;
+    unsigned every = 2;
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
         auto next = [&]() -> std::string {
@@ -648,6 +683,8 @@ int main(int argc, char** argv) try {
             stop = unsigned(std::stoul(next()));
         else if (arg == "--mode")
             shot.mode = unsigned(std::stoul(next()));
+        else if (arg == "--water")
+            shot.water = true;
         else if (arg == "--hearth")
             shot.hearth = true;
         else if (arg == "--scatter")
@@ -677,11 +714,36 @@ int main(int argc, char** argv) try {
             shot.highOrder = false;
         else if (arg == "--debug")
             debug = true;
+        else if (arg == "--shore") {
+            shot.shore = true;
+            shot.entrance();
+        } else if (arg == "--target-y")
+            shot.target.y = std::stof(next());
+        else if (arg == "--film")
+            film = true;
+        else if (arg == "--uhd")
+            uhd = true;
+        else if (arg == "--every")
+            every = unsigned(std::stoul(next()));
         else if (arg == "--take")
             take = true;
         else
             throw std::invalid_argument("Unknown option " + arg);
     }
+    if (film && (take || !benchmark.empty() || (sequence.empty() && capture.empty()) ||
+                 (sequence.empty() && (!ticks || ticks > Shot::filmTicks || ticks % 2)) ||
+                 recoverOptics || stop || gust || shot.mode))
+        throw std::invalid_argument("Use --film with --sequence or --capture and even --ticks 2..1080");
+    if (every < 2 || every > Shot::filmTicks || every % 2 || (every != 2 && (!film || sequence.empty())))
+        throw std::invalid_argument("--every requires --sequence and --film and an even interval 2..1080");
+    if (uhd) {
+        if (sequence.empty() && capture.empty())
+            throw std::invalid_argument("Use --uhd for captures or sequences");
+        width = 3840;
+        height = 2160;
+    }
+    if (!std::isfinite(shot.target.y))
+        throw std::invalid_argument("Use a finite camera height");
     if (!sequence.empty() && (!benchmark.empty() || !capture.empty()))
         throw std::invalid_argument("Capture, sequence and benchmark runs must be separate");
     if (take && (capture.empty() || ticks > 720 || !benchmark.empty()))
@@ -740,6 +802,22 @@ int main(int argc, char** argv) try {
                 }
             }
         }
+    } else if (film) {
+        if (!sequence.empty() && !fs::create_directories(sequence))
+            throw std::invalid_argument("Choose a fresh sequence folder");
+        shot.hearth = shot.water = shot.refraction = shot.scatter = true;
+        const unsigned end = sequence.empty() ? ticks : Shot::filmTicks;
+        for (unsigned i = 1; i <= Shot::leadIn + end; ++i) {
+            const unsigned time = i > Shot::leadIn ? i - Shot::leadIn : 0;
+            shot.film(time);
+            shot.update(width, height, true);
+            fs::path file;
+            if (sequence.empty() && time == end)
+                file = capture;
+            if (!sequence.empty() && time && time % every == 0)
+                file = sequence / ("coal-" + std::to_string(time / 2) + ".png");
+            player.draw(shot.frame, true, !file.empty(), file);
+        }
     } else if (!sequence.empty()) {
         if (!fs::create_directories(sequence))
             throw std::runtime_error("Choose a fresh sequence folder");
@@ -780,11 +858,12 @@ int main(int argc, char** argv) try {
     if (!interactive && sequence.empty()) {
         std::cout << std::boolalpha << "Review {\"tick\":" << ticks << ",\"mode\":" << shot.mode
                   << ",\"samples\":4,\"highOrder\":" << shot.highOrder
+                  << ",\"water\":" << (shot.frame.forward.w > 0)
                   << ",\"hearth\":" << (shot.frame.sim.options.x >= 8)
                   << ",\"scatter\":" << (shot.frame.right.w > 0) << ",\"refraction\":" << (shot.frame.up.w > 0)
                   << ",\"recovered\":" << recoverOptics
                   << ",\"camera\":{\"orbit\":" << shot.orbit << ",\"elevation\":" << shot.elevation
-                  << ",\"radius\":" << shot.radius << "},\"exposure\":" << shot.exposure
+                  << ",\"radius\":" << shot.radius << ",\"y\":" << shot.target.y << "},\"exposure\":" << shot.exposure
                   << ",\"capacity\":" << shot.capacity << ",\"ordered\":" << ordered
                   << ",\"fuel\":" << shot.fuel << ",\"vendor\":\"" << player.ctx.name
                   << "\",\"fallback\":false}\n";

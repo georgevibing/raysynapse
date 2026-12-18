@@ -13,7 +13,8 @@ struct Contact {
     double time = 2.; // Fraction of this segment. Values above one mean no hit.
     glm::dvec3 point{}, normal{};
     std::uint32_t triangle = UINT32_MAX;
-    glm::dvec3 surfaceDelta{}; // Barycentrically interpolated displacement over the whole tick.
+    glm::dvec3 surfaceDelta{}; // Local surface velocity in metres per tick after remapping the segment.
+    glm::dvec3 endPosition{};  // End of tick material point for a sampled collider.
 };
 
 // Squared distance to a moving vertex, edge line or face plane minus radius
@@ -82,7 +83,7 @@ struct ContactPolynomial {
 };
 
 // Vertex i starts at a[i] and moves d[i] over the remaining part of a tick.
-// delta is the full tick displacement, needed even after a prior bounce.
+// delta spans the whole pose interval, even after a prior bounce.
 struct DeformingSweep {
     using V = glm::dvec3;
     using Triple = std::array<V, 3>;
@@ -90,6 +91,7 @@ struct DeformingSweep {
     V start, move;
     double radius;
     std::uint32_t index;
+    const Triple* endPose = nullptr;
 
     void consider(Contact& hit, double t) const {
         if (t > hit.time || (t == hit.time && index >= hit.triangle))
@@ -136,8 +138,11 @@ struct DeformingSweep {
             n = diff / length;
         else if (area > 0.)
             n = glm::normalize(normal) * (glm::dot(relative, normal) > 0. ? -1. : 1.);
-        if (glm::dot(relative, n) < 0.)
+        if (glm::dot(relative, n) < 0.) {
             hit = {t, point, n, index, mix(delta)};
+            if (endPose)
+                hit.endPosition = mix(*endPose);
+        }
     }
 
     void test(Contact& hit) const {

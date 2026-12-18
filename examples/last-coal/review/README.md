@@ -22,6 +22,20 @@ The first command needs no GPU. Each player run requires a fresh output director
 
 Inspect `summary.json` and the lossless images in each backend directory. A missing player, unsupported timestamp query, changed build, failed image control or missed timing limit yields a nonzero exit. Earlier evidence stays in place. Correct the problem, rebuild when necessary and use a new destination. The tool changes no player preferences.
 
+## Compare the water
+
+Build both players and set up Playwright as above. Pick a fresh directory per command. Use these commands for the low angle, timing at both distances and a complete motion comparison.
+
+~~~sh
+node examples/last-coal/review/water.mjs --out out/review-water --mode capture --shore --held-orbit=-.927
+node examples/last-coal/review/water.mjs --out out/perf5 --mode timing
+node examples/last-coal/review/water.mjs --out out/perf-shore --mode timing --shore
+out/coal-native/player/last-coal.exe --sequence out/film-native --film
+node examples/last-coal/review/motion.mjs --native out/film-native --out out/film-web --film
+~~~
+
+Both variants use the grain burn, scattering and heat distortion. [The runner](water.mjs) changes only the water setting, including the shallow basin. It checks active pixels at tick 420 on the timing path before collecting three pairs of 360 frames per backend after 60 warm ticks. Inspect the hidden and repeat comparisons, the held orbit and the three consecutive gust frames. The 540-frame comparison uses 120 extra warm ticks and records both camera cuts and continuous motion. Keep the 1672 × 941 sequence separate from the [UHD export](../README.md#record-the-film).
+
 ## Compare the wood and flame
 
 Start from the same directory and browser setup as the matched check above.

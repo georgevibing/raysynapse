@@ -9,7 +9,7 @@ const names={
 const notes={
   emitter:"Launch from one point or turn on Rain to drop particles from four lines.",
   forces:"Wind acts through drag. Disconnect this node for zero gravity and wind.",
-  surface:"Travel moves the mesh vertically. A moving mesh uses CPU simulation.",
+  surface:"Travel moves the mesh vertically. Use zero for a fixed surface.",
   burst:"Auto follows contact on a mesh or death without one. Connect another Burst to Next for a second generation.",
   simulate:"Connect an Emitter to Source to begin. Add a mesh, forces or bursts in any order.",
   appearance:"Size scales from birth to death. Adjust the curve directly in the quick controls.",

@@ -51,12 +51,12 @@ ${icon('play')}${icon('pause')}</button>
 <a class="text-link" href="docs/viewer/">Viewer guide ${icon('arrow')}</a>
 </div></div>
 <div class="feature" id="effects">
-<a href="last-coal/?hearth&amp;scatter&amp;refraction" class="viewer">
-<img src="media/last-coal.webp" loading="lazy" alt="Split logs burning in a riveted iron bowl on wet cobblestones">
+<a href="last-coal/?hearth&amp;scatter&amp;refraction&amp;water&amp;shore" class="viewer">
+<img src="media/last-coal.webp" loading="lazy" alt="Flames and a riveted iron bowl reflected in water between the cobbles">
 <span class="btn">${icon('play')} Light the fire ${icon('arrow')}</span></a>
 <div class="details"><div class="micro">Live example &nbsp; / &nbsp; Experimental</div>
 <h3>The Last Coal</h3>
-<p>Look closely at the cracks in the wood. Send a gust across the bowl, cut the fuel and follow the last thread of smoke.</p>
+<p>Watch the fire in the water. Send a gust across the bowl, cut the fuel and follow the last thread of smoke.</p>
 <a class="text-link" href="docs/last-coal/">Fire and smoke tutorial ${icon('arrow')}</a>
 </div></div>
 <div class="actions"><a class="btn" href="particle-lab/">Open Particle Lab ${icon('arrow')}</a><a class="text-link" href="docs/particle-lab/">Connect particle nodes ${icon('arrow')}</a></div>

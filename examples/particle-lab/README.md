@@ -17,7 +17,7 @@ Switch **Recipe** to **Rain** for a downward shower. On CPU it emits along four 
 
 1. Open **Graph** on **Sparks**. Choose **Add node → Burst**. Set **Trigger** to **death**, **Children** to 2 and **Lifetime** to 0.6 s.
 2. Select the pink socket on the right of the new node, then **Next** on the first Burst. A spark hits the mesh and spawns two particles. Each of those releases two more sparks at death. Select **×** beside **Next** to see the difference.
-3. Choose **Undo** to reconnect. Select **Mesh** and raise **Travel** to 0.8 m. The wireframe moves with the surface. Watch the change in contacts as the surface drops and rises. Use **CPU · Wasm** for this step.
+3. Choose **Undo** to reconnect. Select **Mesh** and raise **Travel** to 0.8 m. The wireframe moves with the surface. Watch the change in contacts as the surface drops and rises. Switch between **CPU · Wasm** and **WebGPU**. Set **Travel** back to zero for a stationary surface.
 4. Save the graph. Close **Graph** to return to the quick controls. **Children** edits the first connected Burst. Leave **Trigger** on **auto** if you want to switch between impact and death with **Mesh**.
 
 Select any node title for its controls. Use **Duplicate** to try another setting. Connect the copy to the same input to replace the original. Only branches connected to **Output** affect the preview. If the preview goes blank, check **Emitter → Source** on **Simulate** and **Simulate → Particles** on **Output**. Check **Rate** too.
@@ -31,15 +31,23 @@ Drag between matching sockets or use Tab and Enter on the output and then its in
 | Control | Renderer call | Units |
 |---|---|---|
 | Seed, rate and motion | [World::play](../../docs/fx-runtime.md) with a source and particle description | Particles/s, m/s, m/s² |
-| Size and colour | [World::setCurve](../../docs/fx-events.md) | Normalized age, radius multiplier and linear RGBA |
+| Size and colour | [World::setCurve](../../docs/fx-events.md) on CPU or [packParticleCurve](../../docs/particle-batch.md#change-size-and-colour-over-life) on GPU | Normalized age, radius multiplier and linear RGBA |
 | Mesh, travel and bounce | [World::setCollider and setMovingCollider](../../docs/fx-events.md) | World-space triangles at both ends of a tick, restitution and friction |
 | Burst | [World::setChain](../../docs/fx-events.md) | Child count, launch speed scale and maximum lifetime per generation |
 | Trail | [Trail::push and build](../../docs/trails.md) | Metres and seconds |
-| WebGPU | [createParticleBatch](../../docs/particle-batch.md) and [the lab shader](gpu.mjs) | One 60 Hz simulation, view-dependent sorting and an indirect draw |
+| WebGPU | [createParticleBatch and setMovingCollider](../../docs/particle-batch.md#move-a-receiver), [host](gpu.mjs) and [vertex shader](sprite.slang) | One 60 Hz simulation, view-dependent sorting and an indirect draw |
 
 Changing motion replays 120 fixed steps. Colour and scale update immediately. The CPU preview holds up to 4,096 live particles. Each parent keeps at most 36 trail points. **Hits** counts contacts, including resting touches. This example suppresses children below 0.35 m/s normal impact speed. If **dropped** appears, lower the rate or child count. The wire grid is a guide. Sprites and ribbons use additive blending without scene depth.
 
-**WebGPU** supports static triangles and burst chains. It reserves slots per family, up to 64 including the primary particle. Rate approximates births per second when all primary slots are vacant. Occupied slots reduce it. The preview draws with the device's sorted indices and omits ribbons. A moving mesh, oversized family or unavailable adapter returns you to CPU mode. Preview backends use different random sequences, lifetime distributions and source sampling.
+**WebGPU** supports moving triangles and burst chains. The lab passes the four surface triangles at both ends of each moving tick. It reserves slots per family, up to 64 including the primary particle. Rate approximates births per second when all primary slots are vacant. Occupied slots reduce it. The preview draws with the device's sorted indices and omits ribbons. An oversized family or unavailable adapter returns you to CPU mode. Preview backends use different random sequences, lifetime distributions and source sampling.
+
+For an animated object, replace the lab surface with your mesh positions in world metres. Keep triangle and vertex order fixed. The lab uses a pair of poses per tick on both backends. If a turning tip misses particles, try the [CPU midpoint example](../../engine/render/README.md#sample-a-moving-collision-mesh) or [a shorter GPU step](../../engine/device/README.md#bounce-particles-on-a-moving-mesh).
+
+## Check a live appearance edit
+
+Choose **WebGPU**, pause, then press **Step** once. Drag **Midpoint** to zero. Particles near half life shrink while the clock stays still. Raise it and change the colour. The particles retain their trajectories and collision sizes.
+
+The lab uses three keys at birth, half life and expiry. Both backends now use the same size, linear colour and alpha keys. The WebGPU preview replaces its previous quadratic fade with alpha values 1, 0.86 and 0.04. Your own shader can use [up to 16 keys](../../docs/particle-batch.md#change-size-and-colour-over-life). When copying a built lab to another server include `labVertex.wgsl` alongside the compute shaders and `gpu.mjs`.
 
 ## Read the graph in code
 
@@ -71,7 +79,7 @@ node examples/particle-lab/review.mjs http://127.0.0.1:8080/ out/lab-review
 node examples/particle-lab/review.mjs http://127.0.0.1:8080/ out/lab-hardware --gpu
 ```
 
-The first run forces CPU fallback and checks mobile layout, playback, rewiring by keyboard and drag, moving contacts, a second burst, invalid graphs and exact recovery. The second requires an RTX 4090 and captures the managed GPU draw before testing the switch back to CPU. See [the qualification log](../../docs/progress.md#particle-lab) for limits.
+The first run forces CPU fallback and checks mobile layout, playback, rewiring by keyboard and drag, moving contacts, a second burst, invalid graphs and exact recovery. The second requires an RTX 4090 and captures the GPU draw. It hides the wireframe to check that Travel changes particle pixels, restores the static image, then switches back to CPU. See [the qualification log](../../docs/progress.md#particle-lab) for limits.
 
 ## Design references
 

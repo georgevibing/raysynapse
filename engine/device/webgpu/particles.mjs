@@ -5,11 +5,11 @@ const zero3 = [0, 0, 0], zero4 = [0, 0, 0, 0];
 const emptyDraw = new Uint32Array(4);
 const firstTriangle = 9 * 5, directTriangles = 128;
 
-function ruleFloats(limit) {
+function ruleFloats(limit, moving = false) {
   let leaves = 1;
   while (4 * leaves < limit) leaves *= 2;
   const nodes = limit > directTriangles ? 2 * leaves - 1 : 0;
-  return (firstTriangle + limit * 3 + nodes * 2) * 4;
+  return (firstTriangle + limit * (moving ? 6 : 3) + nodes * 2) * 4;
 }
 
 // Each pair of vec4s stores a subtree box, its exclusive end node and an
@@ -62,29 +62,64 @@ function buildTree(data, count) {
   return nodes;
 }
 
+function packPose(output, start, positions, sorted) {
+  for (let i = 0; i < positions.length; i += 9) {
+    const a = start + i / 9 * 12;
+    const source = sorted ? output[firstTriangle * 4 + i / 9 * 12 + 3] * 9 : i;
+    for (let j = 0; j < 9; j++)
+      output[a + j + Math.floor(j / 3)] = scalar('triangle', positions[source + j], -1e6, 1e6);
+    let area2 = 0;
+    for (let k = 0; k < 3; k++) {
+      const j = a + (k + 1) % 3, l = a + (k + 2) % 3;
+      const x = Math.fround(output[j + 4] - output[j]), y = Math.fround(output[l + 4] - output[l]);
+      const z = Math.fround(output[j + 8] - output[j]), w = Math.fround(output[l + 8] - output[l]);
+      area2 += (Math.fround(x * w) - Math.fround(y * z)) ** 2;
+    }
+    if (area2 < 1e-12) throw RangeError('Degenerate particle triangle');
+  }
+}
+
+// The leaf order is fixed by the installed mesh. Refit the hierarchy
+// bottom-up in the same scratch buffer. Only upload after full validation.
+function refit(data, count, nodes, before, after) {
+  const offset = firstTriangle * 4, boxes = offset + count * 12, from = boxes + nodes * 8;
+  packPose(data, offset, after, nodes);
+  packPose(data, from, before, nodes);
+  for (let node = from - 8; node >= boxes; node -= 8) {
+    const run = data[node + 7];
+    if (run) {
+      const first = (run >> 3) * 12, end = first + (run & 7) * 12;
+      for (let j = 0; j < 3; j++) {
+        let low = Infinity, high = -Infinity;
+        for (let k = first + j; k < end; k += 4) {
+          low = Math.min(low, data[offset + k], data[from + k]);
+          high = Math.max(high, data[offset + k], data[from + k]);
+        }
+        data[node + j] = low;
+        data[node + j + 4] = high;
+      }
+    } else {
+      const left = node + 8, right = boxes + data[left + 3] * 8;
+      for (let j = 0; j < 3; j++) {
+        data[node + j] = Math.min(data[left + j], data[right + j]);
+        data[node + j + 4] = Math.max(data[left + j + 4], data[right + j + 4]);
+      }
+    }
+  }
+}
+
 // Matches device/particle-interactions.hpp. Every generation owns a band of
 // slots. A family starts at a single root and owns one lane in each band.
-function planInteractions(capacity, maxTriangles, {triangles = [], chain = [], friction = 0}) {
+function planInteractions(capacity, maxTriangles, {triangles = [], chain = [], friction = 0}, moving) {
   if ((!Array.isArray(triangles) && !(triangles instanceof Float32Array)) ||
       triangles.length % 9 || triangles.length > 9 * maxTriangles)
     throw RangeError(`Expected up to ${maxTriangles} triangles as flat XYZ triples. Check maxTriangles`);
   if (!Array.isArray(chain) || chain.length > 8)
     throw RangeError('Expected up to eight generations of child particles');
   const count = triangles.length / 9;
-  const data = new Float32Array(ruleFloats(count));
-  for (let i = 0; i < triangles.length; i += 9) {
-    const a = firstTriangle * 4 + i / 9 * 12;
-    for (let j = 0; j < 9; j++)
-      data[a + j + Math.floor(j / 3)] = scalar('triangle', triangles[i + j], -1e6, 1e6);
-    let area2 = 0;
-    for (let k = 0; k < 3; k++) {
-      const j = a + (k + 1) % 3, l = a + (k + 2) % 3;
-      const x = Math.fround(data[j + 4] - data[j]), y = Math.fround(data[l + 4] - data[l]);
-      const z = Math.fround(data[j + 8] - data[j]), w = Math.fround(data[l + 8] - data[l]);
-      area2 += (Math.fround(x * w) - Math.fround(y * z)) ** 2;
-    }
-    if (area2 < 1e-12) throw RangeError('Degenerate particle triangle');
-  }
+  const data = new Float32Array(ruleFloats(count, moving));
+  packPose(data, firstTriangle * 4, triangles, false);
+
   let first = 0, width = 1;
   for (let i = 0; i < chain.length; i++) {
     const {trigger, count = 1, seed = 0, velocity = zero3, variation = zero3,
@@ -105,7 +140,8 @@ function planInteractions(capacity, maxTriangles, {triangles = [], chain = [], f
   }
   data.set([first, width], chain.length * 20 + 16);
   const nodes = buildTree(data, count);
-  return {data: data.subarray(0, (firstTriangle + count * 3 + 2 * nodes) * 4),
+  const length = (firstTriangle + count * 3 + 2 * nodes) * 4;
+  return {data: data.subarray(0, length), motion: moving ? data.subarray(0, length + 12 * count) : null,
     shape: [Math.floor(capacity / width), width, chain.length, count,
       scalar('friction', friction, 0, 1), 0, nodes]};
 }
@@ -222,14 +258,40 @@ function onLoss(device, release) {
   return () => callbacks.delete(release);
 }
 
+// Match device/particle-curve.hpp. This is a material input, independent
+// from simulation state. Validate the actual float32 times sent to shaders.
+export function packParticleCurve(keys = []) {
+  if (!Array.isArray(keys) || keys.length > 16)
+    throw RangeError('Expected up to 16 particle curve keys');
+  const data = new Float32Array(132);
+  data[0] = keys.length;
+  let previous = -1;
+  for (let i = 0; i < keys.length; ++i) {
+    const {time, scale = 1, color = [1, 1, 1, 1]} = keys[i];
+    const offset = 4 + 8 * i;
+    const t = scalar('curve time', time, 0, 1);
+    if (t <= previous) throw RangeError('Particle curve times must increase strictly in float32');
+    previous = t;
+    data[offset] = t;
+    data[offset + 1] = scalar('curve scale', scale, 0, 1024);
+    if ((!Array.isArray(color) && !(color instanceof Float32Array)) || color.length !== 4)
+      throw RangeError('Particle curve color needs RGBA');
+    for (let j = 0; j < 4; ++j)
+      data[offset + 4 + j] = scalar('curve color', color[j], 0, j === 3 ? 1 : 65504);
+  }
+  return data;
+}
+
 export async function createParticleBatch(device, {
   capacity, dt = 1 / 60, loadShader = fetchShader, flow, interactions = false,
-  maxTriangles = directTriangles,
+  maxTriangles = directTriangles, moving = false,
 }) {
   if (typeof interactions !== 'boolean') throw TypeError('interactions must be boolean');
+  if (typeof moving !== 'boolean' || (moving && !interactions))
+    throw TypeError('moving must be boolean and requires interactions');
   integer('capacity', capacity, 65536);
   integer('maxTriangles', maxTriangles, 32768);
-  const ruleBytes = interactions ? ruleFloats(maxTriangles) * 4 : 0;
+  const ruleBytes = interactions ? ruleFloats(maxTriangles, moving) * 4 : 0;
   const largest = Math.max(Math.max(capacity, 1) * 64, ruleBytes);
   if (largest > device.limits.maxStorageBufferBindingSize || largest > device.limits.maxBufferSize ||
       device.limits.maxStorageBuffersPerShaderStage < (interactions ? 6 : 4))
@@ -265,7 +327,7 @@ export async function createParticleBatch(device, {
     const sources = await Promise.all(names.map(name => loadShader(name)));
     check();
     let pool, order, args, uniforms, bindings, pipelines;
-    let rules, events, shape;
+    let rules, events, shape, poses, pending = false;
     // Pop before awaiting so other tasks on this device cannot enter our scopes.
     device.pushErrorScope('out-of-memory');
     device.pushErrorScope('validation');
@@ -280,7 +342,7 @@ export async function createParticleBatch(device, {
       const motion = field?.binding ?? {buffer: allocate('Idle velocity', 16, U.STORAGE)};
       if (interactions) {
         rules = allocate('Particle interactions', ruleBytes, U.STORAGE | U.COPY_DST);
-        events = allocate('Particle event counters', 16 * Math.max(1, capacity), U.STORAGE | U.COPY_SRC | U.COPY_DST);
+        events = allocate('Particle event counters', (moving ? 32 : 16) * Math.max(1, capacity), U.STORAGE | U.COPY_SRC | U.COPY_DST);
       }
       const bindLayout = device.createBindGroupLayout({
         entries: [
@@ -322,15 +384,28 @@ export async function createParticleBatch(device, {
     function setInteractions(config = {}) {
       check();
       if (!interactions) throw Error('Create a batch with interactions enabled first');
-      const plan = planInteractions(capacity, maxTriangles, config);
+      const plan = planInteractions(capacity, maxTriangles, config, moving);
       const enabled = plan.shape[2] || plan.shape[3];
       if (enabled) device.queue.writeBuffer(rules, 0, plan.data);
       shape = enabled ? plan.shape : null;
+      poses = enabled ? plan.motion : null;
       reset();
+    }
+
+    function setMovingCollider(before, after) {
+      check();
+      if (!moving || !shape?.[3] || (!Array.isArray(before) && !(before instanceof Float32Array)) ||
+          (!Array.isArray(after) && !(after instanceof Float32Array)) ||
+          before.length !== 9 * shape[3] || before.length !== after.length)
+        throw RangeError('Enable moving and match the installed triangle count in both poses');
+      refit(poses, shape[3], shape[6], before, after);
+      device.queue.writeBuffer(rules, firstTriangle * 16, poses.subarray(firstTriangle * 4));
+      pending = true;
     }
 
     function reset() {
       check();
+      pending = false;
       device.queue.writeBuffer(args, 0, emptyDraw);
       tick = 0;
     }
@@ -348,9 +423,10 @@ export async function createParticleBatch(device, {
         if (age >= 0 && (age >= slots[i + 7] || slots[i + 11] < 2 ** -126))
           throw RangeError('Live particles need age below lifetime and positive radius');
       }
-      reset();
+      device.queue.writeBuffer(args, 0, emptyDraw);
+      tick = 0;
       if (slots.length) {
-        if (shape) device.queue.writeBuffer(events, 0, new Uint32Array(4 * capacity));
+        if (shape) device.queue.writeBuffer(events, 0, new Uint32Array((moving ? 8 : 4) * capacity));
         device.queue.writeBuffer(pool, 0, slots);
         tick = 1; // Loaded records replace the initial tick. Tick 1 would clear them.
       }
@@ -376,6 +452,7 @@ export async function createParticleBatch(device, {
         if (i) constants.copyWithin(start, 0, frameBytes / 4);
         constants[start + 8] = (tick + Math.min(i + 1, steps)) * dt;
         constants[start + 76] = Math.max(0, i - count + 1);
+        constants[start + 47] = moving ? (pending && steps && !i ? 2 : 1) : 0;
       }
 
       const encoder = device.createCommandEncoder();
@@ -401,11 +478,12 @@ export async function createParticleBatch(device, {
       device.queue.writeBuffer(uniforms, 0, constants.buffer, 0, (count + digits - 1) * stride);
       device.queue.submit([command]);
       tick += steps;
+      if (steps) pending = false;
     }
 
     return {
       pool, order, args, capacity, dt, run, load, reset, dispose,
-      setInteractions,
+      setInteractions, setMovingCollider,
       get roots() { return shape?.[0] ?? capacity; },
       get events() { return shape ? events : null; },
       bytes: resources.reduce((sum, buffer) => sum + buffer.size, 0),

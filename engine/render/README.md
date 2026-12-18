@@ -146,6 +146,28 @@ Each end supplies X and Z turns in radians and two phase offsets. The bend weigh
 
 For contact at local bind point `p`, use `baseWorld * field.carrier() * glm::vec4(field.point(p), 1)`. The carrier accounts for the upper turn, so collar points stay fixed after composition. For a CPU reference, copy the bind vertices once to a separate destination, set `color.w` to `Bend::pack(glm::vec3(color))` there and call `field.apply(source, destination)` each frame. It keeps UVs and tangent sign, updates the normal by the inverse transpose and stores the previous position in `color.xyz`. This sacrifices vertex alpha. The [optional device pass](../device/README.md#bend-a-flexible-mesh) accepts the same field.
 
+## Sample a moving collision mesh
+
+Use the [CPU particle world](fx-runtime.hpp) to bounce particles against your own triangles. For a stationary mesh call `world.setCollider(mesh)`. For straight motion submit `world.setMovingCollider(before, after)` before each step. If a tip swings in an arc, sample the animation halfway through the tick as well. Averaging the endpoints loses the arc.
+
+Include `<engine/render/fx-runtime.hpp>`. In your host, create the world and emit once. Repeat the last three lines per tick.
+
+```cpp
+namespace fx = engine::render::fx;
+fx::World world({.particles = 256, .events = 512, .triangles = 128, .motionSegments = 2});
+world.emit(myParticleSpec, myBurst);
+
+world.setSampledCollider(before, middle, after, {.restitution = .5f, .friction = .2f});
+world.step();
+auto events = world.events();
+```
+
+Supply three spans of `fx::Triangle` in world metres. Keep triangle and vertex order identical. The world copies the poses. Read events before the next step. For each impact, `tickFraction` measures time across the full tick and `surfaceVelocity` gives the velocity in m/s of the point that was hit. Bounce and friction use relative velocity. Draw the resulting particles with your own geometry or [billboards](../../docs/fx.md).
+
+Only the mesh motion subdivides. Forces and particle lifetimes still advance once at 60 Hz. The default `motionSegments = 1` accepts a pair of poses. Reserve up to 32 intervals and supply equally spaced poses including both endpoints. Reserve the triangle count once, up to 65,536. Extra samples increase storage and collision work. Check `fx::World::requiredBytes` before allocation.
+
+If you skip the next update the mesh stays at its last pose. Use `setCollider(after)` for a cut or `setCollider({})` to remove it. Start outside the mesh and avoid collapsed faces. Check `world.stats().contactClamps` when a particle gets stuck after four contacts. Try a simpler mesh or more samples for a fast turn. Compare the [rotating tip](../../docs/fx-events.md#catch-a-rotating-tip) with [your own rig](../../docs/fx-events.md#check-an-imported-rig). For one pose pair per GPU step see [D3D12 and WebGPU](../device/README.md#bounce-particles-on-a-moving-mesh).
+
 ## Atmospheric scattering
 
 The optional [atmosphere module](atmosphere.hpp) takes height in metres, scattering and extinction per metre, angles in radians and RGB energy in linear light. Bake the profile off the rendering thread with `auto data = engine::render::atmosphere::bake();`. The current 512 × 256 RGBA16F layout occupies 1 MiB. `validate(data)` checks the version, physical ranges, dimensions, data and unused texels. `profile(data)` recovers the quantised parameters from a validated atlas. Treat the values as immutable after baking. Rebuild if the physical composition changes. Time of day, view and light energy can change without another bake.

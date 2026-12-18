@@ -93,6 +93,26 @@ The [fire example](../examples/last-coal/coal.slang) follows 24 steps through a 
 
 The [example shader](../examples/last-coal/coal.slang) projects central differences onto the two perspective axes. It takes 16 midpoints, four trilinear heat reads per midpoint, and up to four neighbouring pixels with four samples each. It smoothly bounds the shift below one pixel. This weak-bending approximation cannot reveal hidden geometry or trace caustics. Closely spaced surfaces within the depth tolerance may still mix. Skip the offset to recover the original background.
 
+## Reflect at a dielectric surface
+
+Include [dielectric.slang](../engine/device/shaders/dielectric.slang) in a custom pass. For a flat pool at height `level`, mirror the eye or the geometry across the water. Use your own reflected view and your own sample of the pool floor.
+
+~~~hlsl
+float3 up = float3(0., 1., 0.);
+float3 mirrorEye = reflectPoint(eye, up, level);
+float eta = 1. / 1.333;
+float F = dielectricReflectance(-dot(viewRay, up), eta);
+float3 colour = lerp(underwater, reflected, F);
+~~~
+
+`viewRay` points from the camera toward the water. Use unit vectors and face the normal toward the camera. Supply the ratio of the incident to transmitted refractive indices. Both indices must be finite and positive. Looking straight down from air, about 2% of the light reflects. At a grazing angle almost all of it reflects. For a view from below, reverse the normal and invert the ratio. If the light cannot cross the boundary, use the reflected view alone. Equal indices give zero reflection.
+
+For a tilted plane, pass a unit normal and `dot(normal, pointOnPlane)` as the last two arguments of `reflectPoint`. Reversing the normal also reverses that signed distance. Mirroring geometry flips winding. Adjust culling and clip geometry on the wrong side of the plane. Keep both colours in linear light and account for absorption along the underwater path before mixing. The [example pass](../examples/last-coal/water.slang) perturbs the shading normal and keeps the mirrored view planar. Ripples can shift a reflection beyond the available image. Supply a fallback such as an environment sample, or skip the pass and draw the original surface.
+
+The [Fresnel equations](https://www.pbr-book.org/4ed/Reflection_Models/Specular_Reflection_and_Transmission) here assume unpolarized light and a smooth, lossless boundary. The [CPU check below](#check-the-shader-math-without-a-gpu) compares 42,069 samples with an independent double-precision angle calculation. It also checks the signed distance, tangent coordinates and round trip of mirrored points. Expect absolute errors up to 0.00003 in reflected fraction and 0.000005 in the plane checks on these inputs.
+
+Three extra samples test the critical angle for total internal reflection. Rounding the cosine to a float can move a ray across the boundary. The check brackets each result with the values at the two adjacent representable cosines. At a ratio of 1.333 the translated shader returned 1 versus 0.999191 in double precision. Avoid using equality to 1 as a precise geometric test near that limit.
+
 ## See it move
 
 In [The Last Coal](../examples/last-coal/README.md), **L** changes how smoke catches the sky and light from the fuel. **T** changes the shimmer over the stones. The direct link in the tutorial opens with **B**, **L** and **T** on. The unparameterized example starts with all three off. With **B** off, the optics use single scattering and a projected gradient. With **B** on, the same switches use the diffuse second bounce and a curved ray. Calibrated gas properties and long shadow paths remain open.

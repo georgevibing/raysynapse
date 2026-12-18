@@ -4,7 +4,9 @@
 
 ## Connect the fuel and the visible grain
 
-Open [the live study](https://georgevibing.github.io/raysynapse/last-coal/?hearth&scatter&refraction). Pause, zoom in and advance one tick at a time with the period key. Press **B** to compare how the roots meet the wood. Restart to compare the whole simulation.
+Open [the live study](https://georgevibing.github.io/raysynapse/last-coal/?hearth&scatter&refraction&water&shore). Pause and press **P**. Look for the gaps between the reflected iron legs. Zoom in and advance one tick at a time with the period key. Press **B** to compare how the roots meet the wood. Restart to compare the whole simulation.
+
+[Water](../examples/last-coal/water.slang) is a separate example pass. The host mirrors the geometry about a level plane, clips submerged fragments and integrates the current flame and smoke up to the nearest reflected surface. The ripple normal steers the lookup. A second ray samples the bed through the water. Where a stone sticks out, its own depth keeps it dry. The [dielectric helpers](../engine/device/shaders/dielectric.slang) only need vectors, distances and an index ratio. Your scene supplies the meshes, targets, materials and lighting.
 
 The host projects each sample onto the nearest log in [billet.slang](../examples/last-coal/billet.slang). A broad field controls where the gas escapes. A finer pattern breaks up the glowing seams on the surface. Both use stationary coordinates, so a moving camera cannot drag the grain through the wood. The volume uses the current gas, heat, soot and reaction fields. [Scattering and refraction](medium.md) take ordinary radiance and index gradients. Another application can provide its own sources, grids and shaders.
 

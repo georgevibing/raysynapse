@@ -86,6 +86,46 @@ ctest --test-dir out/moving-contact --output-on-failure -V
 
 For WebAssembly use an activated Emscripten shell with Node. Prefix the first command with `emcmake` and use `out/moving-contact-web` in all three commands. Both tests run on the CPU without opening a window.
 
+## Catch a rotating tip
+
+A thin part can swing through a particle between two poses. Sample the animation again halfway through the tick. The second test in the [moving contact example](../examples/moving-contact/main.cpp) turns a 10 cm arm through 10 degrees. The endpoint sweep misses a sphere of radius 0.35 mm. With the extra pose, expect a hit around 0.48225 of a tick, within 7 µs of the exact circular path.
+
+~~~cpp
+fx::World world({.particles = 32, .events = 64, .triangles = 1, .motionSegments = 2});
+world.emit({.radius = .00035f}, {.position = {.10015f, 0, 0}});
+world.setSampledCollider(before, middle, after);
+world.step();
+~~~
+
+Use the **actual** halfway pose. Averaging the endpoint positions reproduces the same straight path. Only the receiver motion subdivides. Forces, particle travel, lifetime, birth and the four-contact limit still use one 60 Hz tick. The event reports the fraction of that full tick and the velocity during the segment that hit. At a shared boundary the incoming hit wins. Child particles follow the contacted material point to the last pose, even if the surface changes direction. Their offset uses the normal at impact.
+
+For finer motion reserve up to 32 segments. Pass a span of triangle spans in time order, including both endpoints. The world copies the input during the call. For example, in the same hinge example, replace the world and collider setup with the following code.
+
+~~~cpp
+fx::World world({.particles = 32, .events = 64, .triangles = 1, .motionSegments = 4});
+world.emit({.radius = .00035f}, {.position = {.10015f, 0, 0}});
+const auto q1 = pose(.25 * tick), q3 = pose(.75 * tick);
+const std::array<std::span<const fx::Triangle>, 5> poses{before, q1, middle, q3, after};
+world.setSampledCollider(poses, {.restitution = .5f});
+world.step();
+~~~
+
+The samples must have equal time spacing and identical topology. Submit from two poses up to `motionSegments + 1`. Rejected counts, invalid vertices and degenerate faces leave the last good submission active. To cut or hold the last pose use `setCollider(after)`. To go back to one interval use `setMovingCollider(before, after)`.
+
+The default `motionSegments = 1` reserves no extra buffers. Each extra interval costs one `Triangle` per reserved triangle. Enabling extra intervals also reserves one `glm::vec3` per event, independent of the number of segments. Check `World::requiredBytes` before allocation. Start with two intervals on a small collision proxy and measure skinning, tree construction and queries together. More intervals can still miss a fast turn between samples.
+
+## Check an imported rig
+
+The [optional native probe](../examples/moving-contact/rig.cpp) takes a compiled [animated mesh](../engine/animation/README.md), a zero-based clip index and a zero-based 60 Hz tick. Replace the file and indices below. Pick a tick with strong rotation.
+
+~~~sh
+cmake -S examples/moving-contact -B out/rig-contact -G Ninja -DCMAKE_BUILD_TYPE=Release -DMOVING_CONTACT_IMPORT=ON
+cmake --build out/rig-contact
+out/rig-contact/moving-contact-rig.exe my.rig 0 28
+~~~
+
+The probe places a stationary 0.35 mm radius particle half a radius beyond the vertex that bends farthest from its chord at the midpoint. It excludes triangles collapsed at any of 65 sampled poses. Compare first contact across 1, 2, 4, 8, 16 and 32 intervals. It checks exact event replay and compares 32 joined intervals to 32 separate sweeps. The 64-sweep reference measures convergence on the same solver. Use the circular tip test above for an independent timing check. A miss can be real. Inspect the input, neighboring faces and finer samples before choosing a segment count. Limit input to 65,536 triangles and use a native build for this offline study.
+
 ## Read the events
 
 Read `world.events()` after each completed tick, before the next step replaces the borrowed span. It lists particles in stable pool order and hits in travel order within each particle. An impact records the surface point, outward normal, triangle index in the supplied array and integrated velocity before response. A death records the last live position and velocity, zero normal and `UINT32_MAX` for the triangle. Explicit removal and restart produce no death events. An owner can already have retired, so check `world.alive(event.owner)` before editing it.
@@ -102,13 +142,15 @@ Check `world.stats()` for cumulative counts. `impacts` and `deaths` count simula
 
 This experimental CPU path sweeps a sphere along the straight segment between successive 60 Hz positions. It checks faces, finite edges and vertices. The response redirects unused displacement and velocity. After four contacts, a fifth would freeze that particle at its last resolved point with zero velocity and increment `contactClamps`. Check the speed, particle size and narrow gaps if this happens. Use a collision proxy for dense geometry. The tree prunes separated bounds but a sweep can still visit every triangle.
 
-Moving vertices travel on straight lines between poses. A rapidly rotating joint follows a chord here. A full turn between samples can disappear. Use a simple proxy, avoid collapsed faces and keep coordinates close to the effect. Extremely thin, grazing or nearly degenerate contacts can lose precision. This is a one-way particle response. The mesh does not receive forces. Particle pairs, curved travel within a tick and persistent resting contacts are outside this model. Start particles clear of surfaces. Initial inward overlap can resolve at time zero. Stationary overlaps are left in place. The [GPU pool](gpu-particles.md) has its own integration path.
+Moving vertices travel on straight lines between poses. A rapidly rotating joint follows a chord here. A full turn between samples can disappear. Use a simple proxy, avoid collapsed faces and keep coordinates close to the effect. Extremely thin, grazing or nearly degenerate contacts can lose precision. This is a one-way particle response. The mesh does not receive forces. Particle pairs, curved particle travel within a tick and persistent resting contacts are outside this model. Start particles clear of surfaces. Initial inward overlap can resolve at time zero. Stationary overlaps are left in place. The [GPU pool](gpu-particles.md) has its own integration path.
 
 ## Design and checks
 
 The [CPU tests](../engine/render/fx-runtime-tests.cpp) compare 1,600 high-speed sweeps with independent 2D distances, including duplicate faces, then test parallel motion, repeated hits, capacity, replay and live edits. Run `ctest --test-dir build -R engine-fx-runtime-tests --output-on-failure` after building the engine tests in `build`.
 
 Motion tests include 256 stretching-face crossings at 780 m/s, 128 known contacts on a turning face, 16 narrow translated edge hits, a moving corner, a close miss and two bounces in a moving corridor. Early versions missed a one-micrometre moving face contact and a smaller translated edge contact. The solver now evaluates the distance directly during refinement and uses perpendicular distance for translated edge tests.
+
+The [Unity sweep guide](https://docs.unity3d.com/6000.0/Documentation/Manual/sweep-based-ccd.html) illustrates why a rotating tip can evade a linear test. [Ferguson et al., section 4.3](https://cims.nyu.edu/gcl/papers/2021-RigidIPC.pdf#page=6) bound rigid trajectory error and subdivide adaptively. Our caller can supply arbitrary deformation, so the renderer only knows the sampled positions. One tree encloses every pose. The search walks equal intervals in time order and stops at the first contact. The CPU controls check boundary hits, late invalid inputs, response across a speed change, motion reversal before birth and a known contact inside each of 32 intervals.
 
 Translation uses the surface frame. For [deforming faces](../engine/render/fx-moving.hpp), vertex, edge and face contacts give equations of degree 2, 4 and 6. The solver separates roots at stationary points and bisects each bracket at most 56 times. It checks the nearest finite feature and accepts inward motion. [Wang et al.](https://cims.nyu.edu/gcl/papers/2021-CCD.pdf) describe the higher-order equations and their numerical limits. [Li et al.](https://ipc-sim.github.io/C-IPC/file/paper.pdf) describe a conservative alternative based on distance and displacement bounds. The current solver has no formal guarantee against missed contacts. [Bullet](https://github.com/bulletphysics/bullet3/blob/master/src/BulletCollision/NarrowPhaseCollision/btContinuousConvexCollision.cpp) illustrates relative motion for rigid shapes. [Blender](https://github.com/blender/blender/blob/main/source/blender/blenkernel/intern/collision.cc) interpolates contact velocity over a moving triangle.
 

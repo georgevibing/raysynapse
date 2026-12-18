@@ -47,4 +47,33 @@ inline std::vector<px::Particle> drops() {
     }
     return particles;
 }
+
+// All probes use dt=.125. The rotating face matches the two-joint
+// skinned example. A material point on it has y=-1+t*(3+.5*z).
+inline const std::array start{px::Triangle{{-2, -1, -2}, {2, -1, -2}, {0, -1, 2}}};
+inline const std::array lift{px::Triangle{{-1.75f, 1, -2}, {2.25f, 1, -2}, {.25f, 1, 2}}};
+inline const std::array bend{px::Triangle{{-2, 1, -2}, {2, 1, -2}, {0, 3, 2}}};
+inline const std::array edgeA{px::Triangle{{0, -5, 0}, {2, -5, 0}, {0, -5, 2}}};
+inline const std::array edgeB{px::Triangle{{0, 5, 0}, {2, 5, 0}, {.4f, 5, 2}}};
+inline const std::array walls{px::Triangle{{-1, 0, -1}, {1, 0, -1}, {0, 0, 1}},
+                              px::Triangle{{-1, 1, -1}, {1, 1, -1}, {0, 1, 1}}};
+inline const std::array rising{walls[1], px::Triangle{{-1, 2, -1}, {1, 2, -1}, {0, 2, 1}}};
+inline const std::array burst{
+    px::Child{.trigger = px::Trigger::impact, .radius = .0625f, .minImpactSpeed = 15}};
+inline px::Particle drop(float x, float y, float z, float radius = .125f, float vy = 0) {
+    return {{x, y, z, 0}, {0, vy, 0, 1}, {x, y, z, radius}, {}};
+}
+inline const std::array rim{drop(1, 0, -.075f), drop(-.06f, 0, -.08f), drop(1, 0, -.126f)};
+
+// The mesh is disjoint from the drop at both endpoints. The root box
+// from the *last* pose alone would reject the true hit.
+inline std::vector<px::Triangle> translated(float y) {
+    std::vector<px::Triangle> mesh;
+    for (unsigned i = 0; i < 257; ++i) {
+        float x = float(4 * ((73 * i) % 257));
+        mesh.push_back({{x, y, 0}, {x + 2, y, 0}, {x, y, 2}});
+    }
+    return mesh;
+}
+
 } // namespace fixture
