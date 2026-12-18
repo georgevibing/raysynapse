@@ -1,6 +1,6 @@
 # Model Viewer
 
-Standalone Direct3D 12 and WebGPU model viewer on stock RaySynapse (`engine::device`, `engine::assets`) with no engine edits. It opens on an original MIT procedural rangefinder camera (`example.pack`) facing `+Z` (`+Y` up, yaw `+0.3` rad, pitch `+0.17` rad) and auto-frames imported models from world-space bounds.
+Standalone Direct3D 12 and WebGPU model viewer on stock RaySynapse (`engine::device`, `engine::assets`) with optional Studio finishing and [Night Line](../night-line/README.md) stage playback. It opens on an original MIT procedural rangefinder camera (`example.pack`) facing `+Z` (`+Y` up, yaw `+0.3` rad, pitch `+0.17` rad) and auto-frames imported models from world-space bounds.
 
 ## Windows D3D12
 
@@ -21,7 +21,7 @@ cmake --build out/viewer
 CLI options:
 
 ```sh
-out/viewer/player/model-viewer.exe [optional.pack] [--capture path.png] [--quality low|standard|high] [--benchmark] [--no-shadows]
+out/viewer/player/model-viewer.exe [model.pack|model.rig] [--capture path.png] [--quality low|standard|high] [--benchmark] [--no-shadows] [--studio] [--debug 0..5] [--bloom 0..1] [--stage scene.stage] [--clip-time seconds] [--view yaw pitch zoom light]
 ```
 
 - Positional `.pack` defaults to `example.pack` beside the executable. For offline compilation, install the pinned authoring tools with `pnpm install --frozen-lockfile`. Compile a `.glb` with `node engine/assets/compile.mjs model.glb out/model.pack` ([Scene compilation](../../engine/assets/README.md#compile-a-static-gltf-scene)).
@@ -37,9 +37,16 @@ make viewer-web
 make serve
 ```
 
-Or run `emcmake cmake -S examples/model-viewer -B out/viewer-web -G Ninja -DCMAKE_BUILD_TYPE=Release`, `cmake --build out/viewer-web`, and `node examples/model-viewer/serve.mjs out/viewer-web/player 8080`. Open the printed loopback URL in desktop Chromium with hardware WebGPU. `out/viewer-web/player` is a static directory (`index.html`, `viewer.js`, `viewer.wasm`, `viewer.data`, `viewer-ui.mjs`, `camera.mjs`, `pack-glb.mjs`, `styles.css`).
+Or run `emcmake cmake -S examples/model-viewer -B out/viewer-web -G Ninja -DCMAKE_BUILD_TYPE=Release`, `cmake --build out/viewer-web`, and `node examples/model-viewer/serve.mjs out/viewer-web/player 8080`. Open the printed loopback URL in desktop Chromium with hardware WebGPU. Deploy the whole static `out/viewer-web/player` directory, including `studio.mjs` and `import-report.mjs`. For `?stage` include `demo.pack` and `demo.stage`. For `?rig` include `demo.rig`.
+
+## Animation
+
+Pass a compiled `.rig` instead of a static pack on Windows. The browser uses a locally installed `demo.rig` with `?rig`. See [play a skeletal animation](../../docs/playback.md) for the two-second test, shortcuts and limitations. Dropped GLBs still use the static importer.
 
 ## Controls
+
+Press **Y** to toggle Studio. **B** toggles bloom. **I** cycles luminance, motion, depth, history, HDR headroom and off. Editing a finish activates Studio. On Windows try `--studio --bloom 0.12 --debug 0` or `--view 0.3 0.17 1 0.68` for yaw, pitch, zoom and key azimuth. Angles are in radians. See [controls](../../docs/controls.md) and [lens settings](../../docs/optics.md). These changes require a source build.
+
 
 | Action | Browser | Windows D3D12 |
 |---|---|---|
@@ -53,7 +60,7 @@ On viewports narrower than `1350 px`, the **Controls** panel starts collapsed; o
 
 ## Local GLB import and limits
 
-Drop or pick a single self-contained `.glb` up to **32 MiB** (`web/pack-glb.mjs`). Packing stays local with no server upload. The viewer keeps the previous scene on a file validation error. Reload the page after device loss.
+Drop or pick a single self-contained `.glb` up to **32 MiB** (`web/pack-glb.mjs`). Packing stays local with no server upload. Expand the [import report](../../docs/import-report.md) below the asset name to see limitations or save the JSON. The viewer keeps the previous scene on a file validation error. Reload the page after device loss.
 
 - **Supported:** static triangles, `KHR_materials_emissive_strength`, `KHR_texture_transform`, `KHR_mesh_quantization`, PNG/JPEG images (up to `4096×4096`).
 - **Unsupported / fallbacks:** external `.gltf` and external URIs are rejected; `KHR_draco_mesh_compression` and `EXT_meshopt_compression` are rejected; `SCENE001` keeps **one UV set per primitive** (bake the surface maps onto one UV set with the same transform before export); the viewer warns on `emissiveTexture` and uses the RGB `emissiveFactor`; other optional `KHR_*` extensions warn and fall back to standard PBR; animations, skins, and morphs import rest/bind pose.
@@ -61,7 +68,7 @@ Drop or pick a single self-contained `.glb` up to **32 MiB** (`web/pack-glb.mjs`
 
 ## Quality profiles and CMake
 
-Uses the stock raster `Pipeline` with single-frame rendering (no temporal history feedback or experimental photometric lighting), safe resize, and no per-frame device recreation.
+The default viewer uses a single-frame raster `Pipeline`. Studio adds temporal feedback and the [display finish](../../docs/finish.md). A [stage](../night-line/README.md) selects the experimental photometric path with 4x MSAA. The three profiles below cap dimensions independently. They are separate from the proposed [production presets](../../docs/roadmap.md).
 
 | Profile | Flag / index | Max render edge | Shadow map |
 |---|---|---:|---:|

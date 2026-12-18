@@ -1,0 +1,384 @@
+#pragma once
+
+#include "scene_view.hpp"
+#include <engine/animation/import.hpp>
+#include <engine/render/renderer.hpp>
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <limits>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+
+namespace model_viewer {
+
+struct ClipOptions {
+    engine::animation::ReadOptions readOptions{};
+    int initialClipIndex = 0;       // Ignored when initialClipName is nonempty or rig has no clips.
+    std::string initialClipName{};  // Optional clip name override; throws if nonempty and not found.
+    bool loop = true;
+    bool autoplay = true;
+    double speed = 1.0;
+    bool packedMotion = false;      // Opt-in only; default preserves authored vertex RGBA colour.
+};
+
+// Opt-in rigged-model playback adapter for the model viewer.
+// Default-constructed instances are inactive and leave the static .pack / rest-pose .glb path unaffected.
+class ClipPlayer {
+  public:
+    void clear() noexcept { *this = ClipPlayer{}; }
+
+    // Load a compiled .rig (from offline glTF rig compiler or ribbon.rig) into a fresh Scene.
+    // Strong exception guarantee: on failure, this ClipPlayer remains unchanged.
+    [[nodiscard]] engine::render::Scene loadRig(const std::filesystem::path& rigPath,
+                                                const ClipOptions& options = {}) {
+        engine::render::Scene scene;
+        attachRig(scene, rigPath, options);
+        return scene;
+    }
+
+    // Stage both changes so an unknown clip or invalid rig leaves the old scene and player intact.
+    // Append only before renderer creation. Use attachActor for a stage already under construction.
+    void attachRig(engine::render::Scene& scene, const std::filesystem::path& rigPath,
+                   const ClipOptions& options = {}) {
+        if (rigPath.empty())
+            throw std::invalid_argument("Rig path must not be empty");
+        auto staged = scene;
+        auto actor = engine::animation::appendActor(staged, rigPath, options.readOptions);
+        attachActor(staged, std::move(actor), options);
+        scene = std::move(staged);
+    }
+
+    // Attach an already-appended Actor (whose ranges live in scene) to this player.
+    void attachActor(engine::render::Scene& scene, engine::animation::Actor actor,
+                     const ClipOptions& options = {}) {
+        if (!std::isfinite(options.speed) || options.speed <= 0.0)
+            throw std::invalid_argument("Playback speed must be finite and positive");
+        ClipPlayer next;
+        next.actor_ = std::make_unique<engine::animation::Actor>(std::move(actor));
+        const auto& mesh = *next.actor_;
+        const auto& rig = mesh.rig;
+        if (!next.player_.bind(rig))
+            throw std::invalid_argument("Cannot bind an invalid rig");
+
+        next.looping_ = options.loop;
+        next.speed_ = options.speed;
+        if (!options.initialClipName.empty() || !rig.clips.empty()) {
+            const int index = options.initialClipName.empty() ? options.initialClipIndex
+                                                              : rig.clip(options.initialClipName);
+            if (!next.selectClip(index))
+                throw std::invalid_argument("Unknown initial clip");
+            next.playing_ = options.autoplay;
+        }
+        // The shader decodes every draw in the deformation tail, and RGB8 cannot encode vertex alpha.
+        next.canPack_ = scene.deform.firstDraw == mesh.firstDraw &&
+                        scene.deform.firstVertex == mesh.firstVertex &&
+                        scene.draws.size() == size_t(mesh.firstDraw) + mesh.drawCount &&
+                        scene.vertices.size() == size_t(mesh.firstVertex) + rig.vertices.size() &&
+                        std::ranges::all_of(rig.vertices, [](const auto& v) { return v.color.w == 1.0f; });
+        if (!next.setPackedMotion(options.packedMotion))
+            throw std::invalid_argument("Packed motion needs one deformation range and opaque vertex colours");
+        scene.updateWorld();
+        next.dirty_ = true;
+        next.pendingCut_ = true;
+        if (!next.publish(scene))
+            throw std::invalid_argument("Actor range does not match target scene");
+        next.restBounds_ = computeModelBounds(scene);
+        *this = std::move(next);
+    }
+
+    [[nodiscard]] bool active() const noexcept { return actor_ != nullptr && player_.bound(); }
+    [[nodiscard]] const engine::animation::Actor* actor() const noexcept { return actor_.get(); }
+    [[nodiscard]] const engine::animation::Player& player() const noexcept { return player_; }
+
+    [[nodiscard]] int clipCount() const noexcept {
+        return active() ? static_cast<int>(actor_->rig.clips.size()) : 0;
+    }
+    [[nodiscard]] int clipIndex() const noexcept { return active() ? clipIndex_ : -1; }
+    [[nodiscard]] std::string_view clipName() const noexcept {
+        return (active() && clipIndex_ >= 0 && static_cast<size_t>(clipIndex_) < actor_->rig.clips.size())
+                   ? std::string_view(actor_->rig.clips[static_cast<size_t>(clipIndex_)].name)
+                   : std::string_view{};
+    }
+    [[nodiscard]] std::string_view clipName(int index) const noexcept {
+        if (!active() || index < 0 || static_cast<size_t>(index) >= actor_->rig.clips.size())
+            return {};
+        return actor_->rig.clips[static_cast<size_t>(index)].name;
+    }
+    [[nodiscard]] double clipDuration(int index) const noexcept {
+        if (!active() || index < 0 || static_cast<size_t>(index) >= actor_->rig.clips.size())
+            return 0.0;
+        return static_cast<double>(actor_->rig.clips[static_cast<size_t>(index)].duration);
+    }
+    [[nodiscard]] double duration() const noexcept { return clipDuration(clipIndex_); }
+    [[nodiscard]] double time() const noexcept { return active() ? player_.time() : 0.0; }
+    [[nodiscard]] double normalizedTime() const noexcept {
+        const double dur = duration();
+        return dur > 0.0 ? std::clamp(time() / dur, 0.0, 1.0) : 0.0;
+    }
+
+    [[nodiscard]] bool playing() const noexcept { return active() && playing_; }
+    [[nodiscard]] bool looping() const noexcept { return looping_; }
+    [[nodiscard]] bool finished() const noexcept { return active() && fadeRemaining_ == 0.0 && player_.finished(); }
+    [[nodiscard]] double speed() const noexcept { return speed_; }
+    [[nodiscard]] bool packedMotion() const noexcept { return packedMotion_; }
+    [[nodiscard]] bool dirty() const noexcept { return active() && dirty_; }
+    [[nodiscard]] bool pendingCut() const noexcept { return active() && pendingCut_; }
+    [[nodiscard]] uint64_t publishedRevision() const noexcept { return publishedRevision_; }
+
+    [[nodiscard]] glm::vec3 actorLocalMinimum() const noexcept {
+        return active() ? player_.minimum() : glm::vec3(0.0f);
+    }
+    [[nodiscard]] glm::vec3 actorLocalMaximum() const noexcept {
+        return active() ? player_.maximum() : glm::vec3(0.0f);
+    }
+    [[nodiscard]] const ModelBounds& restBounds() const noexcept { return restBounds_; }
+
+    // World-space bounds of the animated actor from its latest skinned pose.
+    [[nodiscard]] ModelBounds actorWorldBounds(const engine::render::Scene& scene) const {
+        if (!active() || actor_->node >= scene.nodes.size())
+            throw std::logic_error("No active animated actor in scene");
+        const glm::mat4& world = scene.nodes[actor_->node].world;
+        const glm::vec3 localLo = player_.minimum();
+        const glm::vec3 localHi = player_.maximum();
+        glm::vec3 lo(std::numeric_limits<float>::infinity());
+        glm::vec3 hi(-std::numeric_limits<float>::infinity());
+        for (int c = 0; c < 8; ++c) {
+            const glm::vec3 corner{
+                (c & 1) ? localHi.x : localLo.x,
+                (c & 2) ? localHi.y : localLo.y,
+                (c & 4) ? localHi.z : localLo.z,
+            };
+            const glm::vec3 p = glm::vec3(world * glm::vec4(corner, 1.0f));
+            if (!isFiniteVec3(p))
+                throw std::invalid_argument("Actor world bounds are not finite");
+            lo = glm::min(lo, p);
+            hi = glm::max(hi, p);
+        }
+        const glm::vec3 center = 0.5f * (lo + hi);
+        const float radius = std::max(0.5f * glm::length(hi - lo), kMinRadius);
+        return {lo, hi, center, radius};
+    }
+
+    // World-space bounds of the full scene (including deformed actor vertices).
+    [[nodiscard]] static ModelBounds sceneBounds(const engine::render::Scene& scene) {
+        return computeModelBounds(scene);
+    }
+
+    // Switch active clip by index. fadeSeconds == 0 performs an instant cut with motion reset.
+    [[nodiscard]] bool selectClip(int index, float fadeSeconds = 0.0f) {
+        if (!active() || index < 0 || static_cast<size_t>(index) >= actor_->rig.clips.size() ||
+            !std::isfinite(fadeSeconds) || fadeSeconds < 0.0f)
+            return false;
+        if (!player_.play(index, looping_, fadeSeconds))
+            return false;
+        clipIndex_ = index;
+        dirty_ = true;
+        fadeRemaining_ = fadeSeconds;
+        if (fadeSeconds == 0.0f) {
+            motionReset_ = true;
+            pendingCut_ = true;
+        }
+        return true;
+    }
+
+    // Switch active clip by name. Returns false without modifying state if name is not found.
+    [[nodiscard]] bool selectClip(std::string_view name, float fadeSeconds = 0.0f) {
+        if (!active() || name.empty())
+            return false;
+        const int idx = actor_->rig.clip(name);
+        if (idx < 0)
+            return false;
+        return selectClip(idx, fadeSeconds);
+    }
+
+    [[nodiscard]] bool setPlaying(bool play) noexcept {
+        if (!active())
+            return false;
+        if (play && clipIndex_ < 0)
+            return false;
+        if (playing_ == play)
+            return true;
+        playing_ = play;
+        if (!playing_ && packedMotion_) {
+            // Seed zero local motion on pause so temporal resolve does not streak.
+            motionReset_ = true;
+            dirty_ = true;
+        }
+        return true;
+    }
+
+    [[nodiscard]] bool togglePlaying() noexcept { return setPlaying(!playing_); }
+
+    [[nodiscard]] bool setLooping(bool loop) {
+        if (!active())
+            return false;
+        if (looping_ == loop)
+            return true;
+        if (clipIndex_ >= 0) {
+            const double prevTime = player_.time();
+            if (!player_.play(clipIndex_, loop, 0.0f) || !player_.seek(prevTime))
+                return false;
+            looping_ = loop;
+            dirty_ = true;
+            if (player_.time() != prevTime || fadeRemaining_ > 0.0)
+                notifyCut();
+            fadeRemaining_ = 0.0;
+        } else {
+            looping_ = loop;
+        }
+        return true;
+    }
+
+    [[nodiscard]] bool setSpeed(double rate) noexcept {
+        if (!std::isfinite(rate) || rate <= 0.0)
+            return false;
+        speed_ = rate;
+        return true;
+    }
+
+    [[nodiscard]] bool setPackedMotion(bool enabled) noexcept {
+        if (enabled && (!active() || !canPack_))
+            return false;
+        if (packedMotion_ == enabled)
+            return true;
+        packedMotion_ = enabled;
+        if (active()) {
+            motionReset_ = enabled;
+            pendingCut_ = true;
+            dirty_ = true;
+        }
+        return true;
+    }
+
+    // Seek to an absolute time in seconds. Discards any active crossfade and triggers motion reset.
+    [[nodiscard]] bool seek(double seconds) {
+        if (clipIndex() < 0 || !std::isfinite(seconds) || seconds < 0.0)
+            return false;
+        if (!player_.seek(seconds))
+            return false;
+        dirty_ = true;
+        motionReset_ = true;
+        pendingCut_ = true;
+        fadeRemaining_ = 0.0;
+        return true;
+    }
+
+    // Scrub using a normalized timeline fraction in [0, 1].
+    [[nodiscard]] bool scrubNormalized(double fraction) {
+        if (!active() || !std::isfinite(fraction) || fraction < 0.0 || fraction > 1.0)
+            return false;
+        const double dur = duration();
+        if (dur <= 0.0)
+            return seek(0.0);
+        // The end point wraps for a looping clip and holds for a one-shot.
+        return seek(fraction * dur);
+    }
+
+    // Notify the player of an external camera cut or discontinuity.
+    void notifyCut() noexcept {
+        if (!active())
+            return;
+        pendingCut_ = true;
+        if (packedMotion_) {
+            motionReset_ = true;
+            dirty_ = true;
+        }
+    }
+
+    // Read and clear the pending temporal history cut flag.
+    [[nodiscard]] bool consumeCut() noexcept {
+        const bool wasCut = pendingCut_;
+        pendingCut_ = false;
+        return wasCut;
+    }
+
+    // Advance the playback clock by dt seconds (scaled by speed) when playing.
+    // Does not write to Scene; call publish(scene) or submit(...) to deform vertices.
+    [[nodiscard]] bool advance(double dt) {
+        if (!active() || !std::isfinite(dt) || dt < 0.0)
+            return false;
+        // A short one-shot may reach the end before its incoming blend is complete.
+        if (!playing_ || dt == 0.0 || finished() || (duration() == 0.0 && fadeRemaining_ == 0.0)) {
+            if (motionLive_)
+                dirty_ = motionReset_ = true;
+            return true;
+        }
+        const double scaledDt = dt * speed_;
+        if (!std::isfinite(scaledDt) || !player_.advance(scaledDt))
+            return false;
+        fadeRemaining_ = std::max(0.0, fadeRemaining_ - scaledDt);
+        dirty_ = true;
+        return true;
+    }
+
+    // Skin the current pose into Scene vertices, update draw bounds, and bump scene.deform.revision.
+    // Avoids publishing unchanged poses. On seek/cut with packedMotion enabled, publishes twice to
+    // seed zero local motion (previous position == current position).
+    [[nodiscard]] bool publish(engine::render::Scene& scene) {
+        if (!active())
+            return false;
+        if (!dirty_)
+            return true;
+        if (!actor_->skin(scene, player_, packedMotion_))
+            return false;
+        if (packedMotion_ && motionReset_) {
+            if (!actor_->skin(scene, player_, true))
+                return false;
+        }
+        publishedRevision_ = scene.deform.revision;
+        motionLive_ = packedMotion_ && !motionReset_;
+        dirty_ = false;
+        motionReset_ = false;
+        return true;
+    }
+
+    // Convenience: advance playback clock and publish dynamic vertex changes to Scene.
+    [[nodiscard]] bool step(engine::render::Scene& scene, double dt) {
+        if (!advance(dt))
+            return false;
+        return publish(scene);
+    }
+
+    // Submit dynamic vertex changes through engine::gpu::Pipeline (or a compatible test double).
+    // When inactive, forwards pipeline.draw(...) directly with default static behavior untouched.
+    template <class PipelineT, class LightingT, class EffectsT, class PolicyT = engine::render::ScenePolicy>
+    void submit(PipelineT& pipeline, engine::render::Scene& scene, engine::render::ViewInput view,
+                const LightingT& lighting, EffectsT effects, PolicyT&& policy = PolicyT{}) {
+        if (active()) {
+            if (view.cut)
+                notifyCut();
+            if (!publish(scene))
+                throw std::runtime_error("Failed to publish animated pose to scene");
+            view.cut |= pendingCut_;
+            effects.packedMotion = packedMotion_;
+        }
+        pipeline.draw(view, lighting, effects, std::forward<PolicyT>(policy));
+        pendingCut_ = false;
+    }
+
+  private:
+    // Player borrows its rig. Preserve the address when a successful load replaces the viewer state.
+    std::unique_ptr<engine::animation::Actor> actor_;
+    engine::animation::Player player_;
+    int clipIndex_ = -1;
+    bool looping_ = true;
+    bool playing_ = false;
+    double speed_ = 1.0;
+    bool packedMotion_ = false;
+    bool dirty_ = false;
+    bool motionReset_ = false;
+    bool pendingCut_ = false;
+    bool canPack_ = false;
+    bool motionLive_ = false;
+    double fadeRemaining_ = 0.0;
+    uint64_t publishedRevision_ = 0;
+    ModelBounds restBounds_{};
+};
+
+} // namespace model_viewer

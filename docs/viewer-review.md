@@ -1,0 +1,127 @@
+# Model viewer review CLI
+
+Portable Node 24 CLI (`examples/model-viewer/review.mjs`, zero third-party dependencies) for grading [model viewer](../examples/model-viewer/README.md) image captures, motion sequences, and per-frame GPU/CPU timing samples.
+
+## Capture the railway hall
+
+Use the [Night Line](../examples/night-line/README.md) pack. The [measurement target](../examples/model-viewer/metrics/CMakeLists.txt) calls the viewer at a fixed 1672 by 941 with no interactive UI and waits after each draw. Chromium still renders into a canvas. This does not measure display pacing. Asset load and device setup are separate.
+
+Run the following in a Windows x64 PowerShell developer environment with Ninja, Slang and Emscripten on PATH. Use a test installation of Playwright with Chromium installed. Set `VIEWER_PLAYWRIGHT` to the absolute entry point of `@playwright/test` when it is outside this checkout. Only the test driver uses it.
+
+```powershell
+$tool = "examples/model-viewer/metrics"
+$run = Join-Path $PWD "out/measure-01"
+& "$tool/build.ps1" -SourceRoot $PWD.Path -OutputRoot $run
+$players = @("--native", "$run/native/player", "--web", "$run/web/player")
+$stage = @("--pack", "out/night-line/night-line.pack", "--stage", "examples/night-line/night-line.stage")
+$looks = @("--variants", "default,studio,viewer,cinema")
+node "$tool/runner.mjs" @players @stage @looks --out "$run/probe" --mode preflight
+node "$tool/runner.mjs" @players @stage @looks --out "$run/take" --mode timing
+node "$tool/convert.mjs" "$run/take"
+node examples/model-viewer/review.mjs "$run/take/web-viewer.review.json" --compact
+```
+
+Choose a fresh output directory for each run. **default** disables history and finishing. **studio** enables temporal sampling alone as a control. **viewer** matches the ordinary Studio toggle. **cinema** is an additional warm grade test, separate from a qualified preset. Run `--mode capture --frames 120 --route light` in a fresh directory for a moving key. Avoid timing during captures or builds. Keep both failed and passing controls. The hardware driver checks for an RTX 4090, required counters, active lighting and time, and expected frame dimensions. A numerical pass leaves the [rest of qualification](qualification.md) open.
+
+### Measure the illuminated sign
+
+Use the same PowerShell variables and the [fixed route](../examples/night-line/marquee.json). Install NumPy and Pillow in a test environment for the offline measurement.
+
+```powershell
+node "$tool/runner.mjs" @players @stage --out "$run/marquee" --mode capture --frames 120 --variants viewer --poses examples/night-line/marquee.json
+python examples/night-line/centroid.py "$run/marquee/native-viewer-capture"
+python examples/night-line/centroid.py "$run/marquee/web-viewer-capture"
+```
+
+The [diagnostic](../examples/night-line/centroid.py) compares 15 bulbs to their unjittered positions on the slow opening move. Inspect residual span, drift and the individual frames. This route is now a regression test. Reserve new motion for sign-off.
+
+## Usage
+
+Run from the repository root (no GPU required):
+
+```sh
+node examples/model-viewer/review.mjs manifest.json --out out/review-report.json
+node examples/model-viewer/review.mjs compare ref.rgba cand.rgba --width 1280 --height 720
+node examples/model-viewer/review.mjs compare ref.png cand.png --max-err 2 --p95-err 1 --min-psnr 45
+node examples/model-viewer/review.mjs timing timing.json
+node --test examples/model-viewer/review.test.mjs
+```
+
+Paths inside `manifest.json` resolve relative to the manifest directory. The CLI prints a machine-readable JSON report to `stdout` (`--compact` for single-line output).
+
+### Manifest schema
+
+```json
+{
+  "schemaVersion": 1,
+  "preflight": {
+    "entryPoints": [
+      {
+        "name": "model-viewer",
+        "path": "out/viewer/player/model-viewer.exe",
+        "expectedRevision": "a431ea6",
+        "actualRevision": "a431ea6",
+        "sourcePaths": ["examples/model-viewer/main.cpp"]
+      }
+    ],
+    "target": {
+      "adapterType": "hardware",
+      "expected": { "backend": "d3d12", "quality": "standard", "width": 1280, "height": 720 },
+      "actual": { "backend": "d3d12", "quality": "standard", "width": 1280, "height": 720 }
+    },
+    "evidence": {
+      "camera": { "before": "ev/cam-a.png", "after": "ev/cam-b.png" },
+      "tick": { "before": "ev/tick-0.png", "after": "ev/tick-1.png" },
+      "featureOff": { "enabled": "ev/feat-on.png", "disabled": "ev/feat-off.png" }
+    }
+  },
+  "images": [
+    { "id": "hero", "reference": "captures/ref.png", "candidate": "captures/cand.png" }
+  ],
+  "motion": [
+    { "id": "orbit", "reference": ["captures/r0.png", "captures/r1.png"], "candidate": ["captures/c0.png", "captures/c1.png"] }
+  ],
+  "timing": {
+    "gpuBytes": 268435456,
+    "gpuSource": "d3d12-timestamp-query",
+    "trials": [
+      { "id": "trial-1", "order": ["reference", "candidate"], "warmupFrames": 60, "gpuMs": [11.2], "cpuSubmitMs": [1.4] }
+    ]
+  }
+}
+```
+
+Image entries accept a `.png` path, `{ "path": "frame.rgba", "width": W, "height": H }`, or in-memory `{ width, height, data }` when importing [review.mjs](../examples/model-viewer/review.mjs) directly.
+
+## What to expect
+
+1. **Preflight fails early** before accepting any measured results:
+   - **Entry points**: every entry point must reference an existing regular file with a valid 64-hex SHA-256 hash (computed from disk when hydrated, and matched against `expectedSha256` when provided), matching non-empty `expectedRevision`/`actualRevision`, and a positive `mtimeMs` not older than `sourcePaths`/`sourceMaxMtimeMs`.
+   - **Target**: requires explicit `adapterType` (`"hardware"` unless `allowSoftwareAdapter: true`) and non-empty `expected` and `actual` objects containing at least `backend` and `quality`, with every `expected` field matching `actual`.
+   - **Sensitive evidence**: `camera`, `tick`, and `featureOff` pairs must be at least `8x8` (and match `target.actual` dimensions when set), distinct across all three probes (no reused pair, response content hash, or response file path), and differ by at least `minEvidenceAbsRgb` (default `4`).
+2. **Image and motion metrics**: reports per-pixel absolute RGB code error (`meanAbsRgb`, nearest-rank `p95AbsRgb`, `maxAbsRgb`), `worstCoordinate`, IEC sRGB-to-linear `linearPsnrDb`, and signed temporal difference error (`(cand[t+1] - cand[t]) - (ref[t+1] - ref[t])`) across motion steps. Rejects invalid sizes, mismatched dimensions, repeated pairs, and frozen motion frames.
+3. **Timing budgets**: requires a known GPU timestamp query `gpuSource` (`d3d12-timestamp-query`, `vulkan-timestamp-query`, `vk-timestamp-query`, `metal-timestamp-query`, `opengl-timer-query`, `webgpu-timestamp-query`, or `gpu-timestamp-query`), unique non-empty trial `id`s, at least 3 warmed (`>= 60` warmup frames) trials in a fixed cohort strictly alternating forward and reversed order, and `>= 360` per-frame samples per trial with strictly positive (`> 0`) `gpuMs`. Default budgets check all-trial maxima and pooled percentiles: GPU p95 `<= 16.67 ms`, GPU p99 `< 20 ms`, CPU submit p95 `<= 4 ms`, CPU submit p99 `<= 8 ms`, GPU memory `< 1 GiB`. Missing, unknown, or CPU-inferred GPU timings are always rejected.
+
+### Exit codes
+
+| Code | Meaning |
+| ---: | --- |
+| `0` | Pass (`accepted: true`) |
+| `2` | CLI usage error |
+| `3` | Invalid input, bad image size, repeated pair, missing or inferred samples |
+| `4` | Preflight failed (stale entry point, target mismatch, or insensitive evidence) |
+| `5` | Image or temporal comparison threshold failed |
+| `6` | Timing or GPU memory budget failed |
+| `7` | Both image and timing checks failed |
+
+## Limits
+
+- Built-in PNG decoding supports non-interlaced 8-bit RGB (type 2) and RGBA (type 6) PNGs with strict chunk bounds and CRC-32 verification, dimension/pixel caps (`<= 16384` per side, `<= 33,554,432` pixels), and bounded zlib inflation (`maxOutputLength` capped to the expected scanline byte count); use raw RGBA buffers for other bit depths or color types.
+- Nearest-rank percentiles are used for both pixel error histograms and frame timings.
+- This tool grades captured outputs and JSON samples only; it does not launch the viewer or query GPU hardware. Synthetic coverage lives in `examples/model-viewer/review.test.mjs`.
+
+## Recovery
+
+- **Exit 4 (`MISSING_ENTRY_POINT` / `STALE_ENTRY_POINT` / `INVALID_TARGET` / `TARGET_MISMATCH` / `REPEATED_EVIDENCE` / `*_INSENSITIVE`)**: rebuild the viewer binary from the current revision so its file path, SHA-256, and mtime are valid, populate `adapterType`, `expected`, and `actual` target fields, and re-capture distinct `>= 8x8` camera/tick/feature-off probes before re-running.
+- **Exit 3 (`MISSING_GPU_SOURCE` / `INVALID_GPU_SOURCE` / `MISSING_GPU_TIMING` / `GPU_INFERRED_FROM_CPU` / `DUPLICATE_TRIAL_ID` / `NON_ALTERNATING_ORDER` / `INVALID_SAMPLE`)**: label `gpuSource` with a known GPU timestamp query source, collect strictly positive per-frame GPU timestamps (never `0` or CPU submit times), assign unique trial IDs, and strictly alternate the same cohort forward and reversed across `>= 3` warmed trials of `>= 360` frames.
+- **Exit 5 or 6**: inspect `worstCoordinate`, `worstSignedTemporalError`, and per-trial `p95Ms`/`p99Ms` (both `maxTrialP95Ms` and `pooledP95Ms`) in the JSON report to isolate the failing frame or trial spike.

@@ -1,5 +1,9 @@
 #pragma once
 
+#include "clip-player.hpp"
+#include "optics.hpp"
+#include "stage.hpp"
+#include "scene-fx.hpp"
 #include "scene_view.hpp"
 #include <engine/assets/pack.hpp>
 #include <engine/device/pipeline.hpp>
@@ -82,6 +86,18 @@ inline void syncWebCanvasSize(unsigned width, unsigned height) {
 class Viewer {
   public:
     CameraController camera;
+#ifdef MODEL_VIEWER_METRICS
+    // Compiled only by the separate measurement target. Observe the actual
+    // pipeline configuration and submitted inputs before scaling up a run.
+    bool metricsTiming = false, metricsStage = false;
+    const engine::render::Scene& metricsScene() const { return *scene; }
+    unsigned metricsSamples = 1;
+    mutable engine::gpu::Quality metricsQuality{};
+    engine::gpu::Pipeline& metricsPipe() { return *pipeline; }
+    engine::render::ViewInput metricsView{};
+    engine::gpu::Effects metricsEffects{};
+    engine::gpu::Lighting metricsLighting{};
+#endif
 
     Viewer(std::filesystem::path shaders, void* window = nullptr,
            int initialQuality = static_cast<int>(QualityTier::standard), unsigned initialWidth = 640u,
@@ -109,13 +125,96 @@ class Viewer {
     [[nodiscard]] int qualityIndex() const noexcept { return activeQuality; }
     [[nodiscard]] unsigned width() const noexcept { return renderWidth; }
     [[nodiscard]] unsigned height() const noexcept { return renderHeight; }
+    [[nodiscard]] bool studio() const noexcept { return studioEnabled; }
+    [[nodiscard]] const OpticsSettings& optics() const noexcept { return opticsSettings; }
+    [[nodiscard]] const FinishSettings& finish() const noexcept { return finishSettings; }
+    [[nodiscard]] float activeFovY() const noexcept {
+        return studioEnabled ? verticalFovRad(opticsSettings) : kDefaultFovY;
+    }
+    [[nodiscard]] const FrameStats& frameStats() const noexcept { return lastStats; }
 
-    bool load(const std::filesystem::path& packPath) {
+    void setStudio(bool enabled) noexcept {
+        if (enabled == studioEnabled)
+            return;
+        studioEnabled = enabled;
+        resetHistory();
+    }
+
+    void setOptics(float focalMm, float sensorHeightMm, float exposureEV) noexcept {
+        const OpticsSettings next = sanitizeOptics(focalMm, sensorHeightMm, exposureEV);
+        if (next == opticsSettings)
+            return;
+        opticsSettings = next;
+        if (studioEnabled)
+            resetHistory();
+        else
+            historyTracker.invalidate();
+    }
+
+    void setFinish(bool filmic, float temperature, float contrast, float saturation, float bloom,
+                   int debug) noexcept {
+        finishSettings = sanitizeFinish(filmic, temperature, contrast, saturation, bloom, debug);
+    }
+
+    void resetHistory() noexcept {
+        historyTracker.invalidate();
+        if (pipeline)
+            pipeline->reset();
+    }
+
+    const Stage& presentation() const noexcept { return stage; }
+    void setTime(float t) noexcept { if (std::isfinite(t) && t >= 0.0f) webTime = t; }
+    [[nodiscard]] const ClipPlayer& playback() const noexcept { return clips; }
+
+    bool seekClip(double seconds) {
+        return clips.seek(seconds) && clips.setPlaying(false);
+    }
+
+    bool clipKey(int key, bool reverse = false) {
+        const int count = clips.clipCount();
+        if (!count) return false;
+        switch (key) {
+        case 'P': return clips.togglePlaying();
+        case 'N': return clips.selectClip((clips.clipIndex() + (reverse ? count - 1 : 1)) % count);
+        case 'K': return clips.seek(0.0);
+        case 'J':
+        case 'L': {
+            const double fraction = clips.normalizedTime() + (key == 'J' ? -0.1 : 0.1);
+            return clips.scrubNormalized(fraction - std::floor(fraction)) && clips.setPlaying(false);
+        }
+        default: return false;
+        }
+    }
+
+    void resetCamera() noexcept {
+        camera.resetAll();
+        if (stage.enabled) {
+            camera.yaw = stage.yaw;
+            camera.pitch = stage.pitch;
+            camera.zoom = stage.zoom;
+            camera.lightAzimuth = stage.azimuth;
+        }
+        resetHistory();
+    }
+
+    bool load(const std::filesystem::path& packPath, const std::filesystem::path& stagePath = {}) {
         try {
+            ClipPlayer nextClips;
+            auto extension = packPath.extension().string();
+            for (auto& ch : extension)
+                if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+            const bool rig = extension == ".rig";
+            if (rig && !stagePath.empty())
+                throw std::invalid_argument("A stage requires its matching static pack");
             auto nextScene = std::make_unique<engine::render::Scene>(
-                engine::assets::loadScene(packPath, {.validateSurface = true}));
+                rig ? nextClips.loadRig(packPath) : engine::assets::loadScene(packPath, {.validateSurface = true}));
             nextScene->updateWorld();
-            const ModelBounds nextBounds = computeModelBounds(*nextScene);
+            auto nextStage = Stage::read(stagePath, *nextScene);
+            const auto nextBounds = rig ? motionBounds(nextClips, *nextScene) : computeModelBounds(*nextScene);
+            SceneEffects nextEffects;
+            if (nextStage.effects)
+                nextEffects.prepare(*nextScene, nextStage.decal, nextStage.emitter);
+            const SceneDrawCounts nextCounts = computeSceneDrawCounts(*nextScene);
             (void)engine::render::bindMaterials(*nextScene);
 
             unsigned targetW = renderWidth;
@@ -133,13 +232,21 @@ class Viewer {
             pipeline.reset();
 
             try {
-                auto nextPipeline = makePipeline(*nextScene, clamped.width, clamped.height, activeQuality);
+                auto nextPipeline = makePipeline(*nextScene, clamped.width, clamped.height, activeQuality, nextStage);
+                clips = std::move(nextClips);
+                previousTime = webTime = 0.0f;
+                stage = std::move(nextStage);
+                sceneEffects = std::move(nextEffects);
                 scene = std::move(nextScene);
                 pipeline = std::move(nextPipeline);
                 bounds = nextBounds;
+                sceneCounts = nextCounts;
                 renderWidth = clamped.width;
                 renderHeight = clamped.height;
-                camera.resetFlight();
+                frameCounter = 0;
+                lastStats = {};
+                historyTracker.invalidate();
+                resetCamera();
                 lastError.clear();
                 return true;
             } catch (const std::exception& uploadError) {
@@ -172,8 +279,8 @@ class Viewer {
                            true);
             const float aspect = static_cast<float>(renderWidth) / static_cast<float>(renderHeight);
             const auto perspective =
-                camera.resolveWebPerspective(bounds, aspect, yawRad, pitchRad, zoomFactor);
-            submitDraw(perspective, lightAzimuthRad, 0.0f);
+                camera.resolveWebPerspective(bounds, aspect, yawRad, pitchRad, zoomFactor, activeFovY());
+            submitDraw(perspective, lightAzimuthRad, webTime);
             lastError.clear();
             return true;
         } catch (const std::exception& e) {
@@ -190,7 +297,7 @@ class Viewer {
             throw std::logic_error("No scene loaded");
         ensurePipeline(widthPx, heightPx, activeQuality, false);
         const float aspect = static_cast<float>(renderWidth) / static_cast<float>(renderHeight);
-        const auto perspective = camera.currentNativePerspective(bounds, aspect);
+        const auto perspective = camera.currentNativePerspective(bounds, aspect, activeFovY());
         submitDraw(perspective, camera.lightAzimuth, timeSeconds);
     }
 
@@ -205,14 +312,23 @@ class Viewer {
         const auto profile = budgetProfile(next);
         const auto extent = fitExtent(renderWidth, renderHeight, profile.maxRenderEdge);
         pipeline.reset();
-        pipeline = makePipeline(*scene, extent.width, extent.height, next);
+        pipeline = makePipeline(*scene, extent.width, extent.height, next, stage);
         activeQuality = next;
         renderWidth = extent.width;
         renderHeight = extent.height;
+        historyTracker.invalidate();
     }
 
 #ifndef __EMSCRIPTEN__
-    void setShadows(bool enabled) noexcept { shadowsEnabled = enabled; }
+    void setShadows(bool enabled) noexcept {
+        if (enabled == shadowsEnabled)
+            return;
+        shadowsEnabled = enabled;
+        if (studioEnabled)
+            resetHistory();
+        else
+            historyTracker.invalidate();
+    }
     [[nodiscard]] bool shadows() const noexcept { return shadowsEnabled; }
 
     void capture(const std::filesystem::path& outputPath) const {
@@ -224,7 +340,7 @@ class Viewer {
 
   private:
     std::unique_ptr<engine::gpu::Pipeline> makePipeline(engine::render::Scene& targetScene, unsigned w,
-                                                        unsigned h, int qualityIndex) const {
+                                                        unsigned h, int qualityIndex, const Stage& recipe) const {
         const auto profile = budgetProfile(qualityIndex);
         engine::gpu::Config config{
             .width = w,
@@ -236,18 +352,34 @@ class Viewer {
         engine::gpu::Quality quality{
             .shadowResolution = profile.shadowResolution,
             .tracing = engine::gpu::Tracing::raster,
-            .sceneSamples = 1,
-            .photometric = false,
+            .sceneSamples = recipe.enabled ? 4u : 1u,
+            .photometric = recipe.enabled,
             .reversedDepth = false,
-            .shadowPages = 0,
+            // Six point faces. Each face needs a coarse page and four detail pages.
+            .shadowPages = static_cast<unsigned>(recipe.shadowed.size()) * 30u,
         };
-        return std::make_unique<engine::gpu::Pipeline>(targetScene, config, quality);
+#ifdef MODEL_VIEWER_METRICS
+#ifndef __EMSCRIPTEN__
+        quality.benchmark = metricsTiming;
+#endif
+        if (metricsSamples == 4 && !metricsStage) {
+            quality.photometric = true;
+            quality.sceneSamples = 4;
+        }
+        metricsQuality = quality;
+#endif
+        auto result = std::make_unique<engine::gpu::Pipeline>(targetScene, config, quality);
+        if (recipe.enabled) result->setLights(recipe.lights);
+        if (!recipe.shadowed.empty())
+            result->setShadowPages({.lights = recipe.shadowed});
+        return result;
     }
 
     void restorePreviousPipeline(const std::string& failure) {
         if (scene) {
             try {
-                pipeline = makePipeline(*scene, renderWidth, renderHeight, activeQuality);
+                pipeline = makePipeline(*scene, renderWidth, renderHeight, activeQuality, stage);
+                historyTracker.invalidate();
                 lastError = failure;
                 return;
             } catch (const std::exception& recoveryError) {
@@ -275,31 +407,90 @@ class Viewer {
 #endif
         if (!pipeline || clampedQuality != activeQuality) {
             pipeline.reset();
-            pipeline = makePipeline(*scene, extent.width, extent.height, clampedQuality);
+            pipeline = makePipeline(*scene, extent.width, extent.height, clampedQuality, stage);
             activeQuality = clampedQuality;
             renderWidth = extent.width;
             renderHeight = extent.height;
+            historyTracker.invalidate();
         } else if (extent.width != renderWidth || extent.height != renderHeight) {
             pipeline->resize(extent.width, extent.height);
             renderWidth = extent.width;
             renderHeight = extent.height;
+            historyTracker.invalidate();
         }
     }
+
+    // Estimate a fixed orbit and shadow volume without following the moving subject every frame.
+    // Bound the load-time work for large rigs and libraries of many clips.
+    static ModelBounds motionBounds(ClipPlayer& player, engine::render::Scene& target) {
+        auto result = player.restBounds();
+        if (!player.clipCount()) return result;
+        const auto vertexCount = std::max<size_t>(1, target.vertices.size());
+        const int samples = std::clamp(static_cast<int>(500000 / vertexCount), 1, 8);
+        for (int i = 0; i < std::min(player.clipCount(), samples); ++i) {
+            if (!player.selectClip(i))
+                throw std::invalid_argument("Invalid animation clip");
+            for (const double t : {0.0, 0.25, 0.5, 0.75, 0.999999}) {
+                if (!player.scrubNormalized(t) || !player.publish(target))
+                    throw std::invalid_argument("Failed to sample clip bounds");
+                auto pose = player.actorWorldBounds(target);
+                result.minimum = glm::min(result.minimum, pose.minimum);
+                result.maximum = glm::max(result.maximum, pose.maximum);
+            }
+        }
+        if (!player.selectClip(0) || !player.publish(target))
+            throw std::invalid_argument("Failed to restore first frame");
+        result.center = 0.5f * (result.minimum + result.maximum);
+        result.radius = std::max(kMinRadius, glm::length(result.maximum - result.center));
+        if (!isFiniteVec3(result.center) || !std::isfinite(result.radius))
+            throw std::invalid_argument("Invalid motion bounds");
+        return result;
+    }
+
+    struct StatsPolicy : engine::render::ScenePolicy {
+        unsigned temporalSample = 0;
+        bool historyReset = true;
+
+        void begin(const engine::render::FrameView& frameView, const engine::render::Frustum&) noexcept {
+            temporalSample = frameView.sample;
+            historyReset = frameView.reset;
+        }
+    };
 
     void submitDraw(const engine::render::Perspective& perspective, float lightAzimuthRad,
                     float timeSeconds) {
         const auto profile = budgetProfile(activeQuality);
+        // Preserve vertex alpha when a rig cannot pack previous positions. Fall back to
+        // single-frame shading for that rig instead of reusing unrelated temporal history.
+        bool temporal = studioEnabled;
+        if (clips.active()) {
+            if (!clips.setPackedMotion(studioEnabled))
+                temporal = false;
+            const double dt = std::max(0.0, double(timeSeconds) - previousTime);
+            if (!clips.advance(dt))
+                throw std::runtime_error("Invalid animation interval");
+            previousTime = timeSeconds;
+        }
         const auto lightSetup = computeLightSetup(bounds, lightAzimuthRad);
         const auto shadowSetup = computeShadowSetup(bounds, profile.shadowResolution);
 
         engine::gpu::Lighting lighting;
         lighting.clear = lightSetup.clear;
         lighting.ambient = lightSetup.ambient;
-        lighting.exposure = lightSetup.exposure;
+        lighting.exposure = studioEnabled ? exposureGain(lightSetup.exposure, opticsSettings.exposureEV)
+                                          : lightSetup.exposure;
         lighting.direction = lightSetup.direction;
         lighting.radiance = lightSetup.radiance;
         lighting.pointPosition = lightSetup.pointPosition;
         lighting.pointIntensity = lightSetup.pointIntensity;
+        if (stage.enabled) {
+            stage.animate(*scene, timeSeconds);
+            if (stage.effects)
+                sceneEffects.update(*scene, perspective.eye, perspective.forward, timeSeconds);
+            lighting.radiance = stage.key;
+            lighting.pointIntensity = {};
+            lighting.ambient = {.065f, .097f, .135f};
+        }
 
         engine::gpu::Effects effects;
         effects.center = shadowSetup.center;
@@ -309,21 +500,72 @@ class Viewer {
         effects.shadows = shadowsEnabled;
         effects.indirect = 0.0f;
         effects.bounceRadius = 0.0f;
-        effects.feedback = 0.0f;
+        effects.feedback = temporal ? kStudioTemporalFeedback : 0.0f;
         effects.reflections = 0.0f;
         effects.samples = 1;
+        effects.continuousLighting = false;
+        effects.recenter = temporal && stage.enabled;
+        applyStudioFinish(effects, finishSettings, studioEnabled);
+
+        TemporalFrameKey frameKey{};
+        bool cut = false;
+        if (temporal) {
+            frameKey = {
+                .width = renderWidth,
+                .height = renderHeight,
+                .eye = perspective.eye,
+                .forward = perspective.forward,
+                .fovY = perspective.fovY,
+                .lightAzimuth = lightAzimuthRad,
+                .flying = camera.isFlying(),
+                .studio = true,
+            };
+            cut = historyTracker.shouldCut(frameKey, bounds.radius);
+        }
 
         engine::render::ViewInput view{
             .camera = perspective,
             .width = renderWidth,
             .height = renderHeight,
             .time = timeSeconds,
-            .sampling = engine::render::Sampling::single,
+            .sampling = temporal ? engine::render::Sampling::temporal : engine::render::Sampling::single,
             .gpuDriven = false,
-            .jitter = false,
-            .cut = false,
+            .jitter = temporal,
+            .cut = cut,
+            .period = kStudioJitterPeriod,
         };
-        pipeline->draw(view, lighting, effects);
+
+#ifdef MODEL_VIEWER_METRICS
+        metricsView = view;
+        metricsEffects = effects;
+        metricsLighting = lighting;
+#endif
+        StatsPolicy statsPolicy;
+        try {
+            clips.submit(*pipeline, *scene, view, lighting, effects, statsPolicy);
+        } catch (...) {
+            historyTracker.invalidate();
+            throw;
+        }
+
+        if (temporal)
+            historyTracker.commit(frameKey);
+        else
+            historyTracker.invalidate();
+
+        ++frameCounter;
+        lastStats = {
+            .frameIndex = frameCounter,
+            .totalDraws = sceneCounts.totalDraws,
+            .opaqueDraws = sceneCounts.opaqueDraws,
+            .transparentDraws = sceneCounts.transparentDraws,
+            .totalTriangles = sceneCounts.totalTriangles,
+            .width = renderWidth,
+            .height = renderHeight,
+            .temporalSample = statsPolicy.temporalSample,
+            .historyReset = statsPolicy.historyReset,
+            .studio = studioEnabled,
+        };
     }
 
     std::filesystem::path shaderDirectory;
@@ -332,8 +574,20 @@ class Viewer {
     std::unique_ptr<engine::render::Scene> scene;
     std::unique_ptr<engine::gpu::Pipeline> pipeline;
     ModelBounds bounds;
+    SceneDrawCounts sceneCounts;
     int activeQuality = static_cast<int>(QualityTier::standard);
     bool shadowsEnabled = true;
+    bool studioEnabled = false;
+    OpticsSettings opticsSettings;
+    FinishSettings finishSettings;
+    Stage stage;
+    SceneEffects sceneEffects;
+    ClipPlayer clips;
+    float previousTime = 0;
+    float webTime = 0;
+    TemporalCutDetector historyTracker;
+    uint64_t frameCounter = 0;
+    FrameStats lastStats;
     unsigned renderWidth = 640u;
     unsigned renderHeight = 360u;
     std::string lastError;

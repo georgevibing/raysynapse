@@ -16,6 +16,8 @@ Open [the viewer](http://127.0.0.1:8080/) in desktop Chromium with hardware WebG
 
 ## Build from source
 
+For [Studio and animation](../examples/model-viewer/README.md) or [Night Line](../examples/night-line/README.md), build the current [main branch](https://github.com/georgevibing/raysynapse/tree/main). The alpha 2 archives predate these examples.
+
 The [alpha source ZIP](https://github.com/georgevibing/raysynapse/releases/download/v0.1.0-alpha.2/raysynapse-0.1.0-alpha.2-source.zip) contains the tagged source and examples. Building the model viewer or running the portable CPU checks does not require `pnpm` (`pnpm install --frozen-lockfile` installs the tools for the offline glTF compiler and [documentation site](../website/README.md)).
 
 The standalone viewer renders a generated MIT scene (`example.pack`) with orbit, zoom, light rotation and `low`, `standard` and `high` profiles. The browser build also packs local self-contained `.glb` files up to 32 MiB on the client with no server upload. On Windows, native `--capture` also accepts `--benchmark` and `--no-shadows`. See [examples/model-viewer/README.md](../examples/model-viewer/README.md) for prerequisites, controls and full CLI details.

@@ -1,0 +1,32 @@
+# Night Line
+
+Look through the grille at a night ticket office. Follow the clock hand across the fanlight, pass the illuminated 07 sign and look down for the matching plate on the red case. The building, case, enamel letters, timetables, ceiling lamps and desk are modelled in [Blender](station.py). The regular [model viewer](../model-viewer/README.md) adds lighting, motion, a decal and airborne dust.
+
+## Open the hall
+
+Use a source checkout with the [viewer prerequisites](../model-viewer/README.md), Blender (tested with 5.1) and the [asset dependencies](../../engine/assets/README.md). Run `pnpm install --frozen-lockfile` once. Set `BLENDER` to the executable if it isn't on PATH or in the standard Windows installation folder.
+
+- From a Windows x64 developer prompt run `make night-line`.
+- With the Emscripten environment active run `make night-line-web`. Open [the stage](http://127.0.0.1:8080/?stage). The bare URL loads the built-in camera. Add `&still` to pause at time zero.
+
+Both targets share the generated pack in `out/night-line/`. A fresh build creates an editable `.blend`, a self-contained `.glb` and the compiled `.pack`. Preserve any local edits. When source changes, choose a fresh build directory, e.g. `make night-line BUILD=out/night-line-revision`. For custom output use `node examples/night-line/build.mjs --help`. This example is built locally and is separate from the downloadable alpha.
+
+## Try one shot
+
+1. Press **Y** to compare the Studio finish with single-frame rendering. Press **B** for bloom. Watch thin gaps in the grilles, the edges of the glowing numbers and detail inside the lamps. Studio starts enabled in these commands.
+2. Drag to orbit. Press **backtick** to fly, move with **WASD** and **Q/E**, then press **backtick** again to return. **R** restores the stage's camera. **I** cycles debug layers. Return it to Off before a beauty capture.
+3. Save a native PNG from a built player. Keep camera, resolution and time fixed. Repeat with [steady.stage](steady.stage) to remove just the dust and case plate.
+
+```sh
+out/viewer/player/model-viewer.exe out/night-line/night-line.pack --stage examples/night-line/night-line.stage --studio --quality high --capture out/night.png
+```
+
+Press **P** to pause or resume the staged clock and motes. For matching motion captures and a way to measure sign wobble, see the [review guide](../../docs/viewer-review.md).
+
+## Adapt the shot
+
+Edit a copy of [night-line.stage](night-line.stage). The file uses metres in the pack's Y-up frame. Record one `view yaw pitch zoom azimuth` in radians with a zoom factor. Set directional RGB with `key`. Each `point` lists position, RGB candela, range and emitter radius. Use `shadow` for up to seven points with paged shadows. Each reserves six faces at five 256 px pages per face. `spin` takes a node name without spaces and a signed rate in degrees per second about its local Z axis. `fx` takes the projected plate centre followed by the emitter centre. Remove the line for unrelated geometry. These options belong to the example.
+
+For your own asset, use metre scale, apply transforms, supply normals and use one UV set per primitive. Export a binary glTF. Try the static GLB in the browser first and inspect the [import report](../../docs/import-report.md). For the staged player compile the GLB with `node engine/assets/compile.mjs input.glb out/custom.pack`. Pass the pack and a matching stage to the same executable. For web, serve the pair as `demo.pack` and `demo.stage` in a separate viewer build. A failed stage load can be bypassed by removing the query string.
+
+**Limits.** This is a front-facing set with a walkable inspection area, not a complete station. It uses a fixed rigid clock, the [CPU effects example](../../docs/fx.md), six shadowed lights and additional unshadowed fills. The projection needs a stationary flat +Z surface. Glass volume, reflections, indirect transport, lens blur and GPU particle simulation remain outside this shot. Check the [test log](../../docs/progress.md) before drawing quality or performance conclusions. See [asset credits](../../NOTICES.md#night-line).

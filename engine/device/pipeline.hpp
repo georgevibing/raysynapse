@@ -50,6 +50,17 @@ struct BenchmarkSample {
 // the upper three bytes of its IEEE-754 value, most significant byte in red.
 enum class Measurement { none, illuminance, exposed };
 
+// Optional display-stage finishing. Defaults preserve the stock Reinhard sRGB output.
+struct Finish {
+    bool filmic = false;
+    float temperature = 0; // Normalized warm/cool white balance in [-1, 1].
+    float contrast = 1;    // Display-linear contrast about 0.18 in [0.5, 2].
+    float saturation = 1;  // Display-linear chroma scale in [0, 2].
+    float bloom = 0;       // Local HDR bloom in [0, 1].
+    int debug = 0;         // 0=off, 1=luminance, 2=velocity, 3=depth, 4=history, 5=HDR headroom.
+    bool operator==(const Finish&) const = default;
+};
+
 // World-space bounds of the directional light. One texel covers 2*extent/resolution.
 struct Effects {
     glm::vec3 center{0};
@@ -84,7 +95,17 @@ struct Effects {
     // Positive values guarantee an upper bound on every exposed fragment RGB
     // component before blending. Zero keeps the full normal HDR storage range.
     float exposedPeak = 0;
+    Finish finish{};
+    // Reconstruct jittered current colour at fixed display centres before
+    // temporal blending. Opt-in for photometric raster without atmosphere.
+    bool recenter = false;
     bool operator==(const Effects&) const = default;
+
+    // Grading and inspection happen after the linear history write.
+    [[nodiscard]] bool sharesHistory(Effects previous) const {
+        previous.finish = finish;
+        return *this == previous;
+    }
 };
 
 render::ShadowView lightView(const Lighting& light, const Effects& effects);
@@ -144,7 +165,7 @@ class Pipeline final {
         }
         checkProfile(input, lighting, effects);
         const auto sun = lightView(lighting, effects);
-        input.cut |= effects != lastEffects || lighting.exposure != lastLight.exposure ||
+        input.cut |= !effects.sharesHistory(lastEffects) || lighting.exposure != lastLight.exposure ||
                      selection.reconstructSpots != lastReconstruction ||
                      (!effects.continuousLighting && (lighting != lastLight || changedLights));
         const auto& packet = renderer.prepare(input, {sun}, std::forward<Policy>(policy));

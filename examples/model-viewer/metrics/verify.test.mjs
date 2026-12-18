@@ -1,0 +1,91 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { width, height, variants, pixels, path, checkFrame, parseStage, summary, budgets } from './verify.mjs';
+
+function example() {
+  const request = path(8, 'orbit').at(-1);
+  const a = request.light + .8;
+  const x = request.yaw, y = request.pitch;
+  const look = variants.cinema;
+  const view = { ...look, width, height, samples: 1, seconds: request.tick / 60, photometric: false,
+    shadowResolution: 2048, temporal: true, feedback: .9, jitter: true, eye: [3, 5, -2],
+    forward: [-Math.sin(x) * Math.cos(y), -Math.sin(y), -Math.cos(x) * Math.cos(y)],
+    direction: [Math.sin(a) * Math.cos(.56), Math.sin(.56), Math.cos(a) * Math.cos(.56)],
+    fovY: 42 * Math.PI / 180, exposure: 1 };
+  return { request, look, row: { cpuMs: .2, wallMs: 1.5, gpuMs: 1, sceneMs: .4, lightMs: .2,
+    resolveMs: .3, videoBytes: 12345, view } };
+}
+test('Guard the real view, lights, sampling and measured finish', () => {
+  const { row, request, look } = example();
+  checkFrame(row, request, look, 1, true);
+  for (const [k,v] of Object.entries({ width: 20, height: 20, shadowResolution: 1024, seconds: 0,
+    samples: 4, jitter: false, photometric: true, temporal: false, exposure: 2, feedback: 0,
+    eye: [NaN, 0, 0], forward: [0,0,1], direction: [0,0,1], filmic: false, contrast: 1,
+    fovY: .1, bloom: 0, temperature: 0, debug: 3 })) {
+    assert.throws(() => checkFrame({ ...row, view: { ...row.view, [k]:v } }, request, look, 1, true), k);
+  }
+  checkFrame({ ...row, view: { ...row.view, samples: 4, photometric: true } }, request, look, 4, true);
+});
+test('Reject inferred, reversed and inconsistent sample data', () => {
+  const { row, request, look } = example();
+  assert.throws(() => checkFrame(row, request, look, 1, false));
+  for (const [k,v] of Object.entries({ gpuMs: 0, cpuMs: -2, lightMs: undefined, sceneMs: 2, wallMs: .1,
+    videoBytes: Infinity, resolveMs: -1 }))
+    assert.throws(() => checkFrame({ ...row, [k]:v }, request, look, 1, true));
+});
+test('Nearest-rank p95 and strict per-trial limits', () => {
+  const rows = Array.from({length: 360}, (_, i) =>
+    ({ gpuMs: i < 342 ? 16.67 : 19.999, cpuMs: i < 342 ? 4 : 8, videoBytes: 1024 ** 3 - 1 }));
+  const r = summary(rows);
+  assert.deepEqual(budgets(r), []);
+  assert.equal(r.cpuMs.p95, 4);
+  assert.equal(r.gpuMs.p99, 19.999);
+  rows[0] = { gpuMs: 17.1, cpuMs: 4.1, videoBytes: 1024 ** 3 };
+  assert.deepEqual(budgets(summary(rows)), ['gpu p95', 'CPU p95', 'payload']);
+  for (let i = 0; i < 4; ++i) rows[i] = { gpuMs: 20, cpuMs: 8.001, videoBytes: 1024 ** 3 };
+  assert.deepEqual(budgets(summary(rows)), ['gpu p95', 'gpu p99', 'CPU p95', 'CPU p99', 'payload']);
+  assert.equal(budgets(summary([{ cpuMs: .01 }])), null);
+});
+test('Compare RGB and alpha separately across one full frame', () => {
+  const a = Buffer.alloc(width * height * 4);
+  const b = Buffer.from(a);
+  b[0] = 2;
+  b[1] = 9;
+  b[3] = 1;
+  b[b.length - 2] = 17;
+  assert.deepEqual(pixels(a,b), {changed:2, max:17, alpha:1, mean:28/(width*height*3)});
+  assert.throws(() => pixels(a, b.subarray(5)));
+});
+test('Reproducible route and boundary checks', () => {
+  assert.deepEqual(path(10, 'orbit'), path(10, 'orbit'));
+  assert.notDeepEqual(path(10, 'orbit'), path(10, 'light'));
+  assert.throws(() => path(2, 'orbit', []));
+  assert.throws(() => path(1, 'orbit', [{tick:2, zoom:0, yaw:0, pitch:0, light:0}]));
+});
+
+test('Stage route starts at author pose, with bounded orbit and step', () => {
+  const s = parseStage('# test\nview -.13 -.049 4.1 -.58\nkey .21 .33 .52\npoint 0 1 2 3 4 5 6 7\nspin Seconds -6');
+  const route = path(420, 'orbit', null, s);
+  assert.equal(s.lights, 1);
+  assert.deepEqual(route[0], { tick:0, cut:false, ...s.view });
+  for (const [i, p] of route.entries()) {
+    assert.equal(p.tick, i);
+    assert.equal(p.light, s.view.light);
+    assert(Math.abs(p.yaw - s.view.yaw) < .04701);
+    assert(Math.abs(p.pitch - s.view.pitch) < .01301);
+    assert(p.zoom >= s.view.zoom && p.zoom <= s.view.zoom * 1.03401);
+  }
+  assert.throws(() => parseStage('spin Broken 0'));
+  assert.throws(() => parseStage('view 1 2 3 4\nview 1 2 3 4'));
+});
+test('Reject simulated time without actual movement, missing lights and a stale camera orbit', () => {
+  const { row, request, look } = example();
+  const stage = { key:[1, 2, 3], speed:-6, lights:19 };
+  const theta = stage.speed * request.tick / 60 * Math.PI / 180;
+  const eye = row.view.forward.map(k => -k * 1.22 / request.zoom / Math.sin(row.view.fovY * .5));
+  Object.assign(row.view, { stage:true, recenter:look.studio, samples:4, photometric:true, lights:19, key:stage.key,
+    eye, radius:1, center:[0,0,0], rotorX:[Math.cos(theta), Math.sin(theta), 0] });
+  checkFrame(row, request, look, 4, true, stage);
+  for (const [key,x] of Object.entries({ stage:false, lights:18, eye:[10,0,3], rotorX:[1,0,0], key:[2,4,6] }))
+    assert.throws(() => checkFrame({...row,view:{ ...row.view,[key]:x }}, request, look, 4, true, stage));
+});

@@ -1,0 +1,97 @@
+# Local GLB Compatibility Report
+
+The browser model viewer packs local `.glb` files on the client via [pack-glb.mjs](../examples/model-viewer/web/pack-glb.mjs) and builds a bounded compatibility report via [import-report.mjs](../examples/model-viewer/web/import-report.mjs). All inspection stays local in memory with zero network access and zero pixel decoding during preflight.
+
+In the source viewer, drop a self-contained GLB and expand **Import report** below the asset name. Check warnings before deciding to use the result. Save the JSON to keep the file summary and any load error together. Fix the export and try the same file again. Choosing the built-in example clears the report. The report is a metadata estimate. Packing and device upload can still fail.
+
+## UI wiring and API
+
+Import helpers from either [import-report.mjs](../examples/model-viewer/web/import-report.mjs) or [pack-glb.mjs](../examples/model-viewer/web/pack-glb.mjs):
+
+```js
+import {
+  packGlb,
+  inspectGlb,
+  buildImportReportFromError,
+  formatImportSummary,
+  formatImportReportText,
+} from './pack-glb.mjs';
+```
+
+### Signatures
+
+- `inspectGlb(input, options?) -> ImportReport`
+  - Synchronously checks metadata without decoding image pixels. A clean result means the declared features look compatible. Packing still validates binary data, image payloads, memory use and transforms.
+  - `input`: `ArrayBuffer | ArrayBufferView | null | undefined`.
+  - `options`: `{ fileName?: string, fileBytes?: number, packWarnings?: string[], packError?: Error | string | null, packStats?: { vertices, triangles, materials } | null }`.
+- `packGlb(arrayBuffer, options?) -> Promise<{ bytes, stats, warnings, report }>`
+  - Packs a `.glb` to `SCENE001` and reuses the parsed container for the report. Call this directly for import. Running a separate preview first parses the file twice.
+  - The returned triangle count includes each visible instance. A shared mesh normally stores its vertices once. Mirrored copies may need additional vertices. Use packed counts for final budgets.
+  - On rejection, throws the validation `Error` with `err.report` attached. The browser never uploads a local asset or fetches a missing external image.
+- `buildImportReportFromError(input, error, options?) -> ImportReport`
+  - Convenience wrapper for UI `catch` blocks when an error occurs before or during packing.
+- `formatImportSummary(report, options?) -> ImportSummary`
+  - Returns `{ status, ok, badge, toastTone, headline, counts, lines, topFix, text }` bounded to `maxLines` (default `6`, cap `12`) and `2000` chars.
+  - `status`: `'compatible' | 'compatible_with_warnings' | 'rejected'`.
+  - `badge`: `'Ready' | 'Warnings' | 'Rejected'`; `toastTone`: `'info' | 'warn' | 'error'`.
+- `formatImportReportText(report, options?) -> string`
+  - Returns a bounded multi-line plain-text summary (cap `8000` chars) for inspector panels or clipboard copy.
+
+### Minimal UI pattern
+
+```js
+try {
+  const { bytes, stats, warnings, report } = await packGlb(buffer, { fileName: file.name });
+  const summary = formatImportSummary(report);
+  // Display summary.badge / summary.headline / summary.lines and load `bytes`.
+} catch (err) {
+  const report = err?.report ?? buildImportReportFromError(buffer, err, { fileName: file.name });
+  const summary = formatImportSummary(report);
+  // Keep the previous scene; show summary.headline and summary.topFix.
+}
+```
+
+## Short Blender export tutorial
+
+To export a `.glb` that loads cleanly in the RaySynapse browser viewer:
+
+1. **Apply transforms and pose:** Select your meshes and run **Ctrl+A → All Transforms** (avoid zero-scale objects). If the model uses an Armature or Shape Keys and you want a posed preview rather than bind pose, duplicate the mesh and run **Object → Convert → Mesh**.
+2. **Use one UV map per mesh:** Ensure every textured mesh has a UV map (`TEXCOORD_0`). If your material mixes multiple UV maps or different Mapping nodes across Base Color, Normal, and Roughness/Metallic, bake all maps onto one UV map first.
+3. **Stick to Principled BSDF core sockets:** Connect **Base Color**, **Metallic**, **Roughness**, **Normal**, **Alpha**, and optional **Occlusion** (glTF Settings node). Avoid **Emission** image textures if you need exact color—use a uniform **Emission Color** + **Emission Strength** on a dedicated material slot instead.
+4. **Export as uncompressed GLB:** Open **File → Export → glTF 2.0 (.glb/.gltf)** and set:
+   - **Format:** `glTF Binary (.glb)`
+   - **Include:** enable `Visible Objects` (or `Selected Objects`)
+   - **Data → Mesh → Compression:** **unchecked** (Draco is rejected)
+   - **Data → Material → Images:** `Automatic` or `JPEG` (do not export WebP or KTX2; keep each image `≤ 4096×4096`, `2048×2048` recommended)
+5. **Check the file size:** Confirm the exported `.glb` is `≤ 32 MiB`, then drop it onto the viewer viewport.
+
+## Blender & glTF 2.0 support table
+
+| Feature | Status | Viewer behavior | Author fix |
+| --- | --- | --- | --- |
+| Binary `.glb` (`≤ 32 MiB`) | Supported | Packed locally to `SCENE001` | — |
+| External `.gltf` / external URIs | Rejected | Previous scene preserved | Export as single self-contained `.glb` |
+| Static triangle meshes (`TRIANGLES`, `STRIP`, `FAN`) | Supported | Indexed or flat-normal triangles | — |
+| `POINTS` / `LINES` primitives | Approximated | Skipped (rejected if no triangles remain) | Convert curves/wireframes to triangle meshes |
+| `KHR_mesh_quantization` | Supported | Decoded cleanly | — |
+| `KHR_draco_mesh_compression` | Rejected | Import blocked | Uncheck **Mesh → Compression** in Blender |
+| `EXT_meshopt_compression` | Rejected | Import blocked | Disable meshopt compression on export |
+| Metallic-roughness PBR + `OPAQUE` / `MASK` / `BLEND` / `doubleSided` | Supported | Full PBR with mipmaps and ORM packing | — |
+| `KHR_materials_emissive_strength` | Supported | Multiplies `emissiveFactor` | — |
+| `emissiveTexture` | Approximated | Ignored; falls back to `emissiveFactor` | Split glowing parts onto a material with uniform `emissiveFactor` |
+| Clearcoat, transmission, volume, sheen, specular, IOR, unlit (`KHR_materials_*`) | Approximated | Ignored; falls back to standard PBR | Tune Principled BSDF Base Color, Metallic, Roughness, Normal, Alpha |
+| Embedded PNG / JPEG (`≤ 4096×4096`, `≤ 256 MiB` total mipmapped) | Supported | Decoded locally; ORM auto-packed | — |
+| KTX2 (`KHR_texture_basisu`) / WebP (`EXT_texture_webp`) | Optional fallback only | An optional texture needs a valid PNG or JPEG in its core `source`. A required extension or missing fallback blocks import. | Export PNG or JPEG images in Blender |
+| Single UV set + shared `KHR_texture_transform` | Supported | Baked into vertex UVs | — |
+| Different UV sets or transforms across Base Color / Normal / Metallic-Roughness | Rejected | Import blocked | Bake all material maps onto one UV set with matching transforms |
+| `occlusionTexture` on different UV set or missing UV | Approximated | Optional AO skipped or UVs defaulted | Bake AO onto the primary UV set (or ORM red channel) |
+| Non-default sampler wrap/filter (`CLAMP_TO_EDGE`, `NEAREST`) | Approximated | Rendered with `REPEAT` + trilinear mipmaps | Add UV padding or keep UVs in `[0, 1]` |
+| Animations, skins (`JOINTS_0`/`WEIGHTS_0`), morph targets / shape keys | Approximated | Imports rest/bind pose (base mesh) | Apply Armature/Shape Keys (**Convert → Mesh**) for a posed static view |
+| `EXT_mesh_gpu_instancing` | Approximated (rejected if required) | Instances ignored | Run **Ctrl+A → Make Instances Real** before export |
+| `KHR_lights_punctual` | Approximated | Ignored; viewer uses its own key light | Adjust the viewer key light controls |
+
+## Limits and recovery
+
+- **Hard viewer budgets (`REPORT_LIMITS`):** `32 MiB` `.glb`, `16 MiB` JSON chunk, `65,536` nodes/draws, `16,384` materials, `4,096` textures, `2,000,000` vertices, `6,000,000` indices, `8,000,000` drawn triangles, `4096×4096` per image, `256 MiB` decoded mipmapped textures, `384 MiB` packed `SCENE001`, node hierarchy depth `512`.
+- **Bounded inspection:** The viewer checks extension declarations independently of the display limit. It lists at most 64 names per extension category, 64 UV sets, 32 items per issue category and 16 fixes. Scene traversal uses a 16,384-entry scan budget and checks up to 1,024 primitives per mesh. A shortened report sets `report.truncated` and shows a warning. A required unsupported extension always blocks loading.
+- **Recovery:** On any rejection, the viewer keeps the currently loaded scene. Apply the top author fix in `report.fixes` and drop the re-exported `.glb` again. See [examples/model-viewer/README.md](../examples/model-viewer/README.md) and [build.md](build.md) to run `node --test examples/model-viewer/import-report.test.mjs` and `node tools/lint.mjs`.

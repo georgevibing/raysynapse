@@ -1,5 +1,6 @@
 #pragma once
 
+#include "optics.hpp"
 #include <engine/render/camera.hpp>
 #include <engine/render/scene.hpp>
 #include <engine/render/visibility.hpp>
@@ -187,6 +188,32 @@ struct ModelBounds {
     return {lo, hi, center, radius};
 }
 
+struct SceneDrawCounts {
+    uint32_t totalDraws = 0;
+    uint32_t opaqueDraws = 0;
+    uint32_t transparentDraws = 0;
+    uint64_t totalTriangles = 0;
+};
+
+[[nodiscard]] inline SceneDrawCounts computeSceneDrawCounts(const engine::render::Scene& scene) {
+    SceneDrawCounts counts;
+    counts.totalDraws = static_cast<uint32_t>(scene.draws.size());
+    std::vector<bool> visible;
+    scene.updateVisibility(visible);
+    for (const auto& draw : scene.draws) {
+        if (draw.node < visible.size() && !visible[draw.node])
+            continue;
+        const bool blended =
+            draw.material < scene.materials.size() && scene.materials[draw.material].blend;
+        if (blended)
+            ++counts.transparentDraws;
+        else
+            ++counts.opaqueDraws;
+        counts.totalTriangles += static_cast<uint64_t>(draw.indexCount / 3u);
+    }
+    return counts;
+}
+
 struct CameraBasis {
     glm::vec3 right;
     glm::vec3 up;
@@ -196,11 +223,12 @@ struct CameraBasis {
 // Default yaw=0, pitch=0 places eye on +Z looking toward -Z with +Y up.
 // Positive pitch places the eye above the origin looking downward.
 [[nodiscard]] inline glm::vec3 orbitDirection(float yawRad, float pitchRad) noexcept {
-    const float clampedPitch = std::clamp(pitchRad, -kMaxPitch, kMaxPitch);
+    const float safeYaw = std::isfinite(yawRad) ? yawRad : kDefaultYaw;
+    const float clampedPitch = sanitizeScalar(pitchRad, kDefaultPitch, -kMaxPitch, kMaxPitch);
     const float cp = std::cos(clampedPitch);
     const float sp = std::sin(clampedPitch);
-    const float sy = std::sin(yawRad);
-    const float cy = std::cos(yawRad);
+    const float sy = std::sin(safeYaw);
+    const float cy = std::cos(safeYaw);
     return glm::normalize(glm::vec3{sy * cp, sp, cy * cp});
 }
 
@@ -213,14 +241,15 @@ struct CameraBasis {
 }
 
 [[nodiscard]] inline float orbitDistance(float radius, float fovY, float aspect, float zoomFactor) noexcept {
-    const float safeRadius = std::max(radius, kMinRadius);
-    const float safeAspect = std::isfinite(aspect) && aspect > 0.0f ? aspect : 1.0f;
-    const float safeZoom =
-        std::isfinite(zoomFactor) && zoomFactor > 0.0f ? std::clamp(zoomFactor, kMinZoom, kMaxZoom) : 1.0f;
-    const float halfV = 0.5f * fovY;
+    const float safeRadius = (std::isfinite(radius) && radius > kMinRadius) ? radius : kMinRadius;
+    const float safeFovY = sanitizeScalar(fovY, kDefaultFovY, kMinPhysicalFovY, kMaxPhysicalFovY);
+    const float safeAspect = (std::isfinite(aspect) && aspect > 0.0f) ? aspect : 1.0f;
+    const float safeZoom = sanitizeScalar(zoomFactor, kDefaultZoom, kMinZoom, kMaxZoom);
+    const float halfV = 0.5f * safeFovY;
     const float halfH = std::atan(std::tan(halfV) * safeAspect);
     const float limitingHalf = std::min(halfV, halfH);
-    const float baseDistance = (safeRadius / std::max(std::sin(limitingHalf), 0.05f)) * kFramePadding;
+    const float minSin = (safeFovY == kDefaultFovY) ? 0.05f : 0.01f;
+    const float baseDistance = (safeRadius / std::max(std::sin(limitingHalf), minSin)) * kFramePadding;
     return baseDistance / safeZoom;
 }
 
@@ -234,18 +263,24 @@ struct CameraBasis {
                                                                  float aspect, const ModelBounds& bounds,
                                                                  float referenceDistance,
                                                                  float fovY = kDefaultFovY) noexcept {
-    const float safeRadius = std::max(bounds.radius, kMinRadius);
+    const float safeRadius =
+        (std::isfinite(bounds.radius) && bounds.radius > kMinRadius) ? bounds.radius : kMinRadius;
+    const float safeFovY = sanitizeScalar(fovY, kDefaultFovY, kMinPhysicalFovY, kMaxPhysicalFovY);
+    const float safeAspect = (std::isfinite(aspect) && aspect > 0.0f) ? aspect : 1.0f;
+    const float safeRefDist =
+        (std::isfinite(referenceDistance) && referenceDistance > kMinRadius) ? referenceDistance : safeRadius;
     const float eyeDist = glm::length(eye - bounds.center);
-    const float span = std::max(eyeDist, referenceDistance);
+    // Avoid 1-ULP farClip jitter during fixed-zoom orbit (Renderer resets TAA on exact clip-plane changes).
+    const float span = (std::isfinite(eyeDist) && eyeDist > safeRefDist * 1.001f) ? eyeDist : safeRefDist;
     const float farClip = std::max(span + safeRadius * 4.0f, safeRadius * 12.0f);
     const float nearClip =
-        std::max(safeRadius * 0.005f, std::min(referenceDistance * 0.02f, farClip / 4000.0f));
+        std::max(safeRadius * 0.005f, std::min(safeRefDist * 0.02f, farClip / 4000.0f));
     const auto basis = cameraBasis(yawRad, pitchRad);
     return {
         .eye = eye,
         .forward = basis.forward,
-        .fovY = fovY,
-        .aspect = aspect,
+        .fovY = safeFovY,
+        .aspect = safeAspect,
         .nearClip = nearClip,
         .farClip = std::max(farClip, nearClip * 2.0f),
         .up = {0.0f, 1.0f, 0.0f},
@@ -306,13 +341,13 @@ class CameraController {
         }
     }
 
-    void toggleNativeFlight(const ModelBounds& bounds, float aspect) noexcept {
+    void toggleNativeFlight(const ModelBounds& bounds, float aspect, float fovY = kDefaultFovY) noexcept {
         if (flying) {
             flying = false;
             flyEyeInitialized = false;
             return;
         }
-        flyEye = orbitEye(bounds, yaw, pitch, aspect, zoom);
+        flyEye = orbitEye(bounds, yaw, pitch, aspect, zoom, fovY);
         flyYaw = yaw;
         flyPitch = pitch;
         flyEyeInitialized = true;
@@ -346,13 +381,14 @@ class CameraController {
     }
 
     [[nodiscard]] engine::render::Perspective currentNativePerspective(const ModelBounds& bounds,
-                                                                       float aspect) const noexcept {
-        const float refDist = orbitDistance(bounds.radius, kDefaultFovY, aspect, zoom);
+                                                                       float aspect,
+                                                                       float fovY = kDefaultFovY) const noexcept {
+        const float refDist = orbitDistance(bounds.radius, fovY, aspect, zoom);
         if (flying) {
-            return makePerspective(flyEye, flyYaw, flyPitch, aspect, bounds, refDist);
+            return makePerspective(flyEye, flyYaw, flyPitch, aspect, bounds, refDist, fovY);
         }
-        const glm::vec3 eye = orbitEye(bounds, yaw, pitch, aspect, zoom);
-        return makePerspective(eye, yaw, pitch, aspect, bounds, refDist);
+        const glm::vec3 eye = orbitEye(bounds, yaw, pitch, aspect, zoom, fovY);
+        return makePerspective(eye, yaw, pitch, aspect, bounds, refDist, fovY);
     }
 
     // Web contract:
@@ -390,15 +426,16 @@ class CameraController {
 
     [[nodiscard]] engine::render::Perspective resolveWebPerspective(const ModelBounds& bounds, float aspect,
                                                                     float yawRad, float pitchRad,
-                                                                    float zoomFactor) noexcept {
+                                                                    float zoomFactor,
+                                                                    float fovY = kDefaultFovY) noexcept {
         const float clampedPitch = std::clamp(pitchRad, -kMaxPitch, kMaxPitch);
-        const float refDist = orbitDistance(bounds.radius, kDefaultFovY, aspect, zoomFactor);
-        const glm::vec3 orbitPos = orbitEye(bounds, yawRad, clampedPitch, aspect, zoomFactor);
+        const float refDist = orbitDistance(bounds.radius, fovY, aspect, zoomFactor);
+        const glm::vec3 orbitPos = orbitEye(bounds, yawRad, clampedPitch, aspect, zoomFactor, fovY);
         if (!flying) {
             lastOrbitEye = orbitPos;
             hasLastOrbitEye = true;
             pendingWebLocalMove = glm::vec3(0.0f);
-            return makePerspective(orbitPos, yawRad, clampedPitch, aspect, bounds, refDist);
+            return makePerspective(orbitPos, yawRad, clampedPitch, aspect, bounds, refDist, fovY);
         }
         if (!flyEyeInitialized) {
             flyEye = hasLastOrbitEye ? lastOrbitEye : orbitPos;
@@ -412,7 +449,7 @@ class CameraController {
                       scale;
             pendingWebLocalMove = glm::vec3(0.0f);
         }
-        return makePerspective(flyEye, yawRad, clampedPitch, aspect, bounds, refDist);
+        return makePerspective(flyEye, yawRad, clampedPitch, aspect, bounds, refDist, fovY);
     }
 
   private:

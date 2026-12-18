@@ -14,6 +14,8 @@
 
 **Bring a model.** Drop a GLB into the viewer and press Space to sweep light across it. Your model stays on your device.
 
+Try the [Night Line tutorial](examples/night-line/README.md) to build a Blender scene, light it and compare Studio with the standard viewer. Requires a source build.
+
 ## Build your first frame
 
 With a C++23 compiler, CMake 3.28+, Ninja, Node 24 and GNU Make, run
@@ -28,4 +30,4 @@ Expect `Opaque draws: 1`. [Build without Make](docs/build.md#run-the-portable-no
 
 **New in alpha 2** · Run `make lights` to see how 64 lights become two candidates for one pixel. [Many-light rendering](docs/many-lights.md) is experimental. APIs and asset formats may change.
 
-[Changelog](CHANGELOG.md) · [Contribute](CONTRIBUTING.md) · [Report a bug](https://github.com/georgevibing/raysynapse/issues/new/choose) · [Security](SECURITY.md) · [Credits](NOTICES.md)
+[Roadmap](docs/roadmap.md) · [Changelog](CHANGELOG.md) · [Contribute](CONTRIBUTING.md) · [Report a bug](https://github.com/georgevibing/raysynapse/issues/new/choose) · [Security](SECURITY.md) · [Credits](NOTICES.md)

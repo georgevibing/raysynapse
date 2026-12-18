@@ -2,32 +2,38 @@
 // Zero external dependencies, zero network access, matches engine/assets/pack.cpp
 // and engine/assets/pack.mjs wire layout.
 
-const GLB_MAGIC = 0x46546c67; // 'glTF'
-const GLB_VERSION = 2;
-const CHUNK_JSON = 0x4e4f534a; // 'JSON'
-const CHUNK_BIN = 0x004e4942; // 'BIN\0'
+import {
+  buildImportReportFromError,
+  formatImportReportText,
+  formatImportSummary,
+  inspectGlb,
+  readGlbContainer,
+  REPORT_LIMITS,
+  SUPPORTED_EXTENSIONS as extensionNames,
+} from './import-report.mjs';
+
+export { buildImportReportFromError, formatImportReportText, formatImportSummary, inspectGlb };
 
 const SCENE_MAGIC = new Uint8Array([0x53, 0x43, 0x45, 0x4e, 0x45, 0x30, 0x30, 0x31]); // 'SCENE001'
 const FORMAT_RGBA8 = 0;
 const FORMAT_SRGB8 = 1;
 
-const MAX_GLB_BYTES = 32 * 1024 * 1024;
-const MAX_JSON_BYTES = 16 * 1024 * 1024;
-const MAX_NODES = 65536;
-const MAX_DRAWS = 65536;
-const MAX_MATERIALS = 16384;
-const MAX_TEXTURES = 4096;
-const MAX_VERTICES = 2_000_000;
-const MAX_INDICES = 6_000_000;
-const MAX_DRAWN_INDICES = 24_000_000;
+const MAX_GLB_BYTES = REPORT_LIMITS.maxGlbBytes;
+const MAX_NODES = REPORT_LIMITS.maxNodes;
+const MAX_DRAWS = REPORT_LIMITS.maxDraws;
+const MAX_MATERIALS = REPORT_LIMITS.maxMaterials;
+const MAX_TEXTURES = REPORT_LIMITS.maxTextures;
+const MAX_VERTICES = REPORT_LIMITS.maxVertices;
+const MAX_INDICES = REPORT_LIMITS.maxIndices;
+const MAX_DRAWN_INDICES = REPORT_LIMITS.maxDrawnIndices;
 const MAX_ACCESSOR_ELEMENTS = 6_000_000;
 const MAX_DECODED_GEOMETRY_BYTES = 160 * 1024 * 1024;
-const MAX_IMAGE_DIM = 4096;
-const MAX_IMAGE_PIXELS = 4096 * 4096;
-const MAX_TOTAL_TEXTURE_BYTES = 256 * 1024 * 1024;
-const MAX_PACK_BYTES = 384 * 1024 * 1024;
+const MAX_IMAGE_DIM = REPORT_LIMITS.maxImageDim;
+const MAX_IMAGE_PIXELS = REPORT_LIMITS.maxImagePixels;
+const MAX_TOTAL_TEXTURE_BYTES = REPORT_LIMITS.maxTotalTextureBytes;
+const MAX_PACK_BYTES = REPORT_LIMITS.maxPackBytes;
 const MAX_NAME_BYTES = 4096;
-const MAX_NODE_DEPTH = 512;
+const MAX_NODE_DEPTH = REPORT_LIMITS.maxNodeDepth;
 
 const COMPONENT_BYTES = new Map([
   [5120, 1], // BYTE
@@ -48,11 +54,7 @@ const TYPE_COMPONENTS = new Map([
   ['MAT4', 16],
 ]);
 
-const SUPPORTED_EXTENSIONS = new Set([
-  'KHR_materials_emissive_strength',
-  'KHR_texture_transform',
-  'KHR_mesh_quantization',
-]);
+const SUPPORTED_EXTENSIONS = new Set(extensionNames);
 
 const MODE_TRIANGLES = 4;
 const MODE_TRIANGLE_STRIP = 5;
@@ -67,7 +69,6 @@ const VALID_WRAPS = new Set([33071, 33648, 10497]);
 
 const IS_LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
 const textEncoder = new TextEncoder();
-const textDecoder = new TextDecoder('utf-8', { fatal: true });
 
 // Precomputed sRGB <-> linear lookup tables matching engine/assets/textures.mjs.
 const SRGB_TO_LINEAR = Float32Array.from({ length: 256 }, (_, i) => {
@@ -281,103 +282,6 @@ function decodeDataUri(uri, allowedMimes) {
   return { mime, bytes };
 }
 
-function parseGlbContainer(input, warn) {
-  let bytes;
-  if (input instanceof ArrayBuffer) {
-    bytes = new Uint8Array(input);
-  } else if (ArrayBuffer.isView(input)) {
-    bytes = new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
-  } else {
-    throw new Error('Expected an ArrayBuffer containing a GLB file');
-  }
-
-  if (bytes.byteLength < 12) {
-    throw new Error('GLB file is truncated (smaller than 12-byte header)');
-  }
-  if (bytes.byteLength > MAX_GLB_BYTES) {
-    throw new Error(`GLB file exceeds maximum size of ${MAX_GLB_BYTES} bytes (32 MiB)`);
-  }
-
-  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const magic = dv.getUint32(0, true);
-  if (magic !== GLB_MAGIC) {
-    throw new Error('Invalid GLB magic header');
-  }
-  const version = dv.getUint32(4, true);
-  if (version !== GLB_VERSION) {
-    throw new Error(`Unsupported GLB version ${version}; expected version 2`);
-  }
-  const declaredLength = dv.getUint32(8, true);
-  if (declaredLength < 12 || declaredLength !== bytes.byteLength) {
-    throw new Error(
-      `GLB length mismatch: header declares ${declaredLength} bytes, got ${bytes.byteLength}`,
-    );
-  }
-
-  let offset = 12;
-  if (offset + 8 > bytes.byteLength) {
-    throw new Error('GLB is missing the required JSON chunk');
-  }
-  const jsonLength = dv.getUint32(offset, true);
-  const jsonType = dv.getUint32(offset + 4, true);
-  offset += 8;
-
-  if (jsonType !== CHUNK_JSON) {
-    throw new Error('First GLB chunk must be JSON');
-  }
-  if (jsonLength === 0 || jsonLength > MAX_JSON_BYTES || jsonLength % 4 !== 0) {
-    throw new Error('Invalid GLB JSON chunk length');
-  }
-  if (jsonLength > bytes.byteLength - offset) {
-    throw new Error('Truncated GLB JSON chunk');
-  }
-
-  let jsonText;
-  try {
-    jsonText = textDecoder.decode(bytes.subarray(offset, offset + jsonLength));
-  } catch {
-    throw new Error('Invalid UTF-8 in GLB JSON chunk');
-  }
-  offset += jsonLength;
-
-  let json;
-  try {
-    json = JSON.parse(jsonText);
-  } catch {
-    throw new Error('Malformed JSON in GLB JSON chunk');
-  }
-  if (!isPlainObject(json)) {
-    throw new Error('GLB JSON root must be an object');
-  }
-
-  let binChunk = null;
-  while (offset < bytes.byteLength) {
-    if (bytes.byteLength - offset < 8) {
-      throw new Error('Truncated GLB chunk header');
-    }
-    const chunkLen = dv.getUint32(offset, true);
-    const chunkType = dv.getUint32(offset + 4, true);
-    offset += 8;
-    if (chunkLen % 4 !== 0 || chunkLen > bytes.byteLength - offset) {
-      throw new Error('Truncated or unaligned GLB chunk');
-    }
-    if (chunkType === CHUNK_JSON) {
-      throw new Error('Duplicate JSON chunk in GLB');
-    }
-    if (chunkType === CHUNK_BIN) {
-      if (binChunk !== null) {
-        throw new Error('Duplicate BIN chunk in GLB');
-      }
-      binChunk = bytes.subarray(offset, offset + chunkLen);
-    } else {
-      warn(`Ignoring unknown GLB chunk type 0x${chunkType.toString(16)}`);
-    }
-    offset += chunkLen;
-  }
-
-  return { json, binChunk };
-}
-
 function validateAssetAndExtensions(json, warn) {
   if (!isPlainObject(json.asset) || typeof json.asset.version !== 'string') {
     throw new Error('Missing or invalid glTF asset metadata');
@@ -409,7 +313,8 @@ function validateAssetAndExtensions(json, warn) {
       if (typeof name !== 'string' || !name) {
         throw new Error('Invalid entry in glTF extensionsUsed');
       }
-      used.add(name);
+      if (SUPPORTED_EXTENSIONS.has(name)) used.add(name);
+      else warn(`Optional glTF extension "${name}" is not supported and will be ignored`);
     }
   }
 
@@ -426,12 +331,6 @@ function validateAssetAndExtensions(json, warn) {
         throw new Error(`Unsupported required glTF extension: ${name}`);
       }
       required.add(name);
-    }
-  }
-
-  for (const name of used) {
-    if (!SUPPORTED_EXTENSIONS.has(name)) {
-      warn(`Optional glTF extension "${name}" is not supported and will be ignored`);
     }
   }
 
@@ -2560,20 +2459,45 @@ function serializeScene001({
   return out;
 }
 
-export async function packGlb(arrayBuffer) {
+export async function packGlb(arrayBuffer, options = {}) {
   const warnings = [];
   const warningSet = new Set();
   const warn = (message) => {
-    if (!warningSet.has(message)) {
-      warningSet.add(message);
-      warnings.push(message);
+    const limit = REPORT_LIMITS.maxIssuesPerBucket * 2;
+    if (warnings.length >= limit) return;
+    const text = message.length > 240 ? message.slice(0, 237) + '...' : message;
+    if (!warningSet.has(text)) {
+      warningSet.add(text);
+      warnings.push(warnings.length === limit - 1 ? 'Additional import warnings omitted' : text);
     }
   };
 
-  const { json, binChunk } = parseGlbContainer(arrayBuffer, warn);
+  let parsedGlb = null;
+  try {
+    parsedGlb = readGlbContainer(arrayBuffer, warn);
+    const { bytes, stats } = await packParsedGlb(parsedGlb, warn);
+    const report = inspectGlb(arrayBuffer, {
+      fileName: options?.fileName,
+      packWarnings: warnings,
+      packStats: stats,
+      parsedGlb,
+    });
+    return { bytes, stats, warnings, report };
+  } catch (err) {
+    if (err && typeof err === 'object') {
+      err.report = buildImportReportFromError(arrayBuffer, err, {
+        fileName: options?.fileName,
+        packWarnings: warnings,
+        parsedGlb,
+      });
+    }
+    throw err;
+  }
+}
+
+async function packParsedGlb({ json, binChunk }, warn) {
   const { used, required } = validateAssetAndExtensions(json, warn);
-  const hasQuantization =
-    used.has('KHR_mesh_quantization') || required.has('KHR_mesh_quantization');
+  const hasQuantization = used.has('KHR_mesh_quantization') || required.has('KHR_mesh_quantization');
 
   const buffers = resolveBuffers(json, binChunk);
   const views = validateBufferViews(json, buffers);
@@ -2908,13 +2832,10 @@ export async function packGlb(arrayBuffer) {
     textures: outTextures,
   });
 
-  return {
-    bytes,
-    stats: {
-      vertices: vertexCount,
-      triangles: totalDrawnIndices / 3,
-      materials: finalMaterials.length,
-    },
-    warnings,
+  const stats = {
+    vertices: vertexCount,
+    triangles: totalDrawnIndices / 3,
+    materials: finalMaterials.length,
   };
+  return { bytes, stats };
 }

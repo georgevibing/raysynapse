@@ -14,7 +14,7 @@
     <canvas
       id="canvas"
       tabindex="0"
-      aria-label="Interactive 3D model viewport. Drag or use arrow keys to orbit. Scroll, pinch, or press plus and minus to zoom. Press Space to toggle key light sweep, backtick for free flight, R to reset, or drop a local GLB file."
+      aria-label="Interactive 3D model viewport. Drag or use arrow keys to orbit. Scroll, pinch, or press plus and minus to zoom. Press Space to toggle key light sweep, P to pause a stage or rig, Y for Studio look, I to cycle debug inspector, B for bloom, backtick for free flight, R to reset, or drop a local GLB file."
     ></canvas>
 
     <div class="reticle" aria-hidden="true">
@@ -172,6 +172,11 @@
             </button>
           </div>
           <p class="asset-stats" id="asset-stats">Drop a self-contained .glb anywhere on the viewport.</p>
+          <details id="import-report" hidden>
+            <summary>Import report</summary>
+            <pre></pre>
+            <button type="button" class="action-btn">Save report as JSON</button>
+          </details>
         </section>
 
         <section class="panel-group" aria-labelledby="group-camera">
@@ -270,10 +275,136 @@
           </div>
         </section>
 
+        <section class="panel-group" aria-labelledby="group-studio">
+          <div class="group-head">
+            <h3 id="group-studio">Studio</h3>
+            <button type="button" id="btn-studio-panel" class="inline-toggle" aria-pressed="false" title="Toggle Studio look (Y)">
+              <span class="inline-toggle-label">Off</span>
+              <kbd>Y</kbd>
+            </button>
+          </div>
+
+          <div class="studio-toggle-row">
+            <button type="button" id="btn-bloom-panel" class="inline-toggle inline-toggle--block" aria-pressed="true" title="Toggle bloom (B)">
+              <span class="inline-toggle-label">Bloom</span>
+              <kbd>B</kbd>
+            </button>
+            <button type="button" id="btn-filmic-panel" class="inline-toggle inline-toggle--block" aria-pressed="true" title="Toggle filmic tone curve">
+              <span class="inline-toggle-label">Filmic</span>
+            </button>
+          </div>
+
+          <div class="control-row">
+            <div class="control-label-row">
+              <label for="select-debug">Inspector <kbd>I</kbd></label>
+              <output for="select-debug" id="out-debug">Off</output>
+            </div>
+            <select id="select-debug" class="panel-select" aria-label="Inspector debug view">
+              <option value="0">0 · Off</option>
+              <option value="1">1 · Luminance</option>
+              <option value="2">2 · Motion</option>
+              <option value="3">3 · Depth</option>
+              <option value="4">4 · History</option>
+              <option value="5">5 · HDR headroom</option>
+            </select>
+          </div>
+
+          <div class="control-row">
+            <div class="control-label-row">
+              <label for="range-focal">Lens (24 mm)</label>
+              <output for="range-focal" id="out-focal">31.26 mm</output>
+            </div>
+            <div class="slider-wrap">
+              <button type="button" class="step-btn" id="btn-focal-dec" aria-label="Wider lens 5 mm" title="Lens −5 mm">
+                <svg viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+                  <path d="M3.5 7h7"/>
+                </svg>
+              </button>
+              <input type="range" id="range-focal" min="14" max="200" step="0.5" value="31.26">
+              <button type="button" class="step-btn" id="btn-focal-inc" aria-label="Longer lens 5 mm" title="Lens +5 mm">
+                <svg viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+                  <path d="M3.5 7h7M7 3.5v7"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="control-row">
+            <div class="control-label-row">
+              <label for="range-exposure">Exposure</label>
+              <output for="range-exposure" id="out-exposure">0.0 EV</output>
+            </div>
+            <div class="slider-wrap">
+              <button type="button" class="step-btn" id="btn-exposure-dec" aria-label="Decrease exposure 0.5 EV" title="Exposure −0.5 EV">
+                <svg viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+                  <path d="M3.5 7h7"/>
+                </svg>
+              </button>
+              <input type="range" id="range-exposure" min="-4" max="4" step="0.1" value="0">
+              <button type="button" class="step-btn" id="btn-exposure-inc" aria-label="Increase exposure 0.5 EV" title="Exposure +0.5 EV">
+                <svg viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+                  <path d="M3.5 7h7M7 3.5v7"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="control-row">
+            <div class="control-label-row">
+              <label for="range-temperature">White balance</label>
+              <output for="range-temperature" id="out-temperature">0.00</output>
+            </div>
+            <div class="slider-wrap">
+              <button type="button" class="step-btn" id="btn-temperature-dec" aria-label="Cooler white balance" title="Cooler (−0.1)">
+                <svg viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+                  <path d="M3.5 7h7"/>
+                </svg>
+              </button>
+              <input type="range" id="range-temperature" min="-1" max="1" step="0.05" value="0">
+              <button type="button" class="step-btn" id="btn-temperature-inc" aria-label="Warmer white balance" title="Warmer (+0.1)">
+                <svg viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+                  <path d="M3.5 7h7M7 3.5v7"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="control-row">
+            <div class="control-label-row">
+              <label for="range-bloom">Bloom</label>
+              <output for="range-bloom" id="out-bloom">0.12</output>
+            </div>
+            <input type="range" id="range-bloom" min="0" max="1" step="0.02" value="0.12">
+          </div>
+
+          <details class="studio-more">
+            <summary>Tone &amp; reset</summary>
+            <div class="studio-more-body">
+              <div class="control-row">
+                <div class="control-label-row">
+                  <label for="range-contrast">Contrast</label>
+                  <output for="range-contrast" id="out-contrast">1.00</output>
+                </div>
+                <input type="range" id="range-contrast" min="0.5" max="1.8" step="0.05" value="1">
+              </div>
+
+              <div class="control-row">
+                <div class="control-label-row">
+                  <label for="range-saturation">Saturation</label>
+                  <output for="range-saturation" id="out-saturation">1.00</output>
+                </div>
+                <input type="range" id="range-saturation" min="0" max="2" step="0.05" value="1">
+              </div>
+
+              <button type="button" id="btn-studio-reset" class="action-btn action-btn--sm">Reset Studio optics &amp; finish</button>
+            </div>
+          </details>
+        </section>
+
         <section class="panel-group" aria-labelledby="group-quality">
           <div class="group-head">
             <h3 id="group-quality">Quality Profile</h3>
-            <span class="group-note">Direct · No history</span>
+            <span class="group-note" id="quality-mode-note">Direct · No history</span>
           </div>
           <div
             class="segmented segmented--panel"
@@ -294,6 +425,9 @@
             <div><dt>Wheel / Pinch</dt><dd>Zoom</dd></div>
             <div><dt><kbd>Space</kbd></dt><dd>Light sweep</dd></div>
             <div><dt><kbd>`</kbd></dt><dd>Free flight</dd></div>
+            <div><dt><kbd>Y</kbd></dt><dd>Studio</dd></div>
+            <div><dt><kbd>I</kbd></dt><dd>Debug view</dd></div>
+            <div><dt><kbd>B</kbd></dt><dd>Bloom</dd></div>
             <div><dt><kbd>R</kbd></dt><dd>Reset view</dd></div>
             <div><dt><kbd>?</kbd></dt><dd>All keys</dd></div>
           </dl>
@@ -341,6 +475,20 @@
           <path d="M9 2.2v1.6M9 14.2v1.6M2.2 9h1.6M14.2 9h1.6M4.2 4.2l1.1 1.1M12.7 12.7l1.1 1.1M13.8 4.2l-1.1 1.1M5.3 12.7l-1.1 1.1"/>
         </svg>
         <span class="dock-label" id="dock-light-label">Light</span>
+      </button>
+
+      <button
+        type="button"
+        id="btn-studio-dock"
+        class="dock-btn"
+        aria-pressed="false"
+        title="Toggle Studio look (Y)"
+      >
+        <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="9" cy="9" r="6.25"/>
+          <path d="M9 2.75 11.4 9M14.4 5.9 9 9M14.4 12.1 6.6 9M9 15.25 6.6 9M3.6 12.1 9 9M3.6 5.9 11.4 9"/>
+        </svg>
+        <span class="dock-label">Studio</span>
       </button>
 
       <button
@@ -408,6 +556,10 @@
             <div><dt><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Orbit when viewport is focused</dd></div>
             <div><dt><kbd>+</kbd> / <kbd>−</kbd></dt><dd>Zoom in or out when focused</dd></div>
             <div><dt><kbd>Space</kbd></dt><dd>Play or pause key light sweep</dd></div>
+            <div><dt><kbd>P</kbd></dt><dd>Pause or resume a stage or rig</dd></div>
+            <div><dt><kbd>N</kbd> / <kbd>Shift</kbd>+<kbd>N</kbd></dt><dd>Next or previous clip</dd></div>
+            <div><dt><kbd>J</kbd> / <kbd>L</kbd></dt><dd>Pause and step back or forward by 10%</dd></div>
+            <div><dt><kbd>K</kbd></dt><dd>Rewind the clip</dd></div>
             <div><dt><kbd>R</kbd></dt><dd>Reset camera, light and flight</dd></div>
           </dl>
         </div>
@@ -420,6 +572,15 @@
             <div><dt><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></dt><dd>Move forward, left, back, right</dd></div>
             <div><dt><kbd>Q</kbd> / <kbd>E</kbd></dt><dd>Move down or up locally</dd></div>
             <div><dt><kbd>Shift</kbd> / <kbd>C</kbd> / Wheel</dt><dd>Faster, slower, or tune flight speed</dd></div>
+          </dl>
+        </div>
+        <div class="shortcut-section">
+          <h3>Studio &amp; Inspector</h3>
+          <dl>
+            <div><dt><kbd>Y</kbd></dt><dd>Toggle Studio (TAA, filmic, bloom 0.12)</dd></div>
+            <div><dt><kbd>I</kbd></dt><dd>Cycle debug: off, luminance, motion, depth, history, HDR headroom</dd></div>
+            <div><dt><kbd>B</kbd></dt><dd>Toggle bloom strength</dd></div>
+            <div><dt>Controls panel</dt><dd>Lens mm (24 mm sensor), EV, white balance, contrast, saturation</dd></div>
           </dl>
         </div>
         <div class="shortcut-section">

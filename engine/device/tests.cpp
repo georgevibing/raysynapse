@@ -1,11 +1,24 @@
 #include "transport.hpp"
 #include "../render/atmosphere.hpp"
+#include <algorithm>
 #include <bit>
+#include <cmath>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
 
 namespace {
+// Exercise the shader's scalar functions here. The hardware checks cover the
+// vector operations, texture sampling, history buffers and display encoding.
+namespace finishMath {
+using std::abs;
+using std::clamp;
+using std::max;
+using std::min;
+using std::pow;
+#include "shaders/display.slang"
+} // namespace finishMath
+
 void require(bool ok, const char* message) {
     if (!ok)
         throw std::runtime_error(message);
@@ -308,6 +321,168 @@ void submission() {
     frame.instances.clear();
     rejects(submit);
 }
+
+void finish() {
+    using namespace engine;
+    static_assert(sizeof(gpu::detail::Constants) == 768 && sizeof(gpu::detail::Constants) % 256 == 0);
+    static_assert(offsetof(gpu::detail::Constants, reserved) == 448);
+    static_assert(offsetof(gpu::detail::Constants, finishTone) == 512);
+    static_assert(offsetof(gpu::detail::Constants, finishBloom) == 528);
+
+    const gpu::Finish off{};
+    require(!off.filmic && off.temperature == 0.f && off.contrast == 1.f && off.saturation == 1.f &&
+                off.bloom == 0.f && off.debug == 0 && !gpu::detail::finishEnabled(off),
+            "Default finish must be disabled");
+    gpu::detail::validateFinish(off);
+
+    // Boundary acceptance.
+    gpu::detail::validateFinish({.filmic = true,
+                                 .temperature = -1.f,
+                                 .contrast = .5f,
+                                 .saturation = 0.f,
+                                 .bloom = 0.f,
+                                 .debug = 0});
+    gpu::detail::validateFinish({.filmic = true,
+                                 .temperature = 1.f,
+                                 .contrast = 2.f,
+                                 .saturation = 2.f,
+                                 .bloom = 1.f,
+                                 .debug = 5});
+
+    // Domain validation upfront across validateFinish, lightView and constants.
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    const gpu::Lighting light{.direction = {0, 1, 0}};
+    render::FramePacket<1> packet;
+    const auto rejectFinish = [&](const gpu::Finish& bad) {
+        rejects([&] { gpu::detail::validateFinish(bad); });
+        gpu::Effects e;
+        e.finish = bad;
+        rejects([&] { (void)gpu::lightView(light, e); });
+        rejects([&] { (void)gpu::detail::constants(packet, light, e, 256, UINT32_MAX); });
+    };
+    for (float bad : {-1.01f, 1.01f, nan, inf, -inf})
+        rejectFinish({.temperature = bad});
+    for (float bad : {0.49f, 0.f, -1.f, 2.01f, nan, inf, -inf})
+        rejectFinish({.contrast = bad});
+    for (float bad : {-0.01f, 2.01f, nan, inf, -inf})
+        rejectFinish({.saturation = bad});
+    for (float bad : {-0.01f, 1.01f, nan, inf, -inf})
+        rejectFinish({.bloom = bad});
+    for (int bad : {-1, 6, 99})
+        rejectFinish({.debug = bad});
+
+    // Disabled vs active packing, equality, and preservation across photometry/atmosphere.
+    const gpu::Effects base{};
+    const auto baseConstants = gpu::detail::constants(packet, light, base, 512, UINT32_MAX);
+    require(baseConstants.finishTone == glm::vec4(0, 0, 1, 1) &&
+                baseConstants.finishBloom == glm::vec4(0, 0, 0, 0),
+            "Disabled finish must pack inactive identity constants");
+
+    auto stable = base;
+    stable.recenter = true;
+    const auto centred = gpu::detail::constants(packet, light, stable, 512, UINT32_MAX);
+    require(!base.sharesHistory(stable) && centred.finishBloom == glm::vec4(0, 0, 0, 1),
+            "Centre correction is independent of grading and invalidates history");
+
+    const std::array<gpu::Finish, 6> singles{{{.filmic = true},
+                                              {.temperature = .35f},
+                                              {.contrast = 1.25f},
+                                              {.saturation = .75f},
+                                              {.bloom = .4f},
+                                              {.debug = 4}}};
+    for (const auto& setting : singles) {
+        require(gpu::detail::finishEnabled(setting), "Any non-default finish field must activate finish");
+        gpu::Effects active = base;
+        active.finish = setting;
+        require(active != base && active.sharesHistory(base) && base.sharesHistory(active),
+                "A display-only change must preserve linear temporal history");
+        gpu::Effects shifted = active;
+        shifted.indirect = 0.f;
+        require(!shifted.sharesHistory(active) && !shifted.sharesHistory(base),
+                "A simultaneous lighting change still invalidates history");
+        auto packed = gpu::detail::constants(packet, light, active, 512, UINT32_MAX);
+        require(packed.finishTone ==
+                        glm::vec4(setting.filmic ? 1.f : 0.f, setting.temperature, setting.contrast,
+                                  setting.saturation) &&
+                    packed.finishBloom == glm::vec4(setting.bloom, float(setting.debug), 1.f, 0.f),
+                "Active finish uniform packing");
+        gpu::detail::configurePhotometry(packed, active, true, true);
+        gpu::detail::configureAtmosphere(packed, active);
+        require(packed.finishBloom.z == 1.f && packed.finishTone.y == setting.temperature &&
+                    packed.finishBloom.x == setting.bloom && packed.finishBloom.y == float(setting.debug),
+                "Photometry and atmosphere must preserve finish uniforms");
+    }
+}
+
+void displayCurves() {
+    using namespace finishMath;
+    for (float k : {.5f, 1.f, 1.08f, 1.5f, 2.f}) {
+        require(contrastLuma(0.f, k) == 0.f && contrastLuma(1.f, k) == 1.f &&
+                    std::abs(contrastLuma(.18f, k) - .18f) < 1e-6f,
+                "Preserve black, grey pivot and white");
+        float previous = 0;
+        for (int step = -80; step <= 80; ++step) {
+            const double p = .18 * std::exp2(step / 8.);
+            const double r = p * (p + .15) / (p * p + .7 * p + .25);
+            const double expected =
+                r < .18 ? .18 * std::pow(r / .18, k) : 1. - .82 * std::pow((1. - r) / .82, k);
+            const float actual = contrastLuma(float(p) * shoulderGain(float(p)), k);
+            require(std::abs(actual - expected) < 2e-6 && actual > previous && actual < 1.f,
+                    "No reversal or clipped highlights on the twenty-stop grey ramp");
+            previous = actual;
+        }
+    }
+    require(highlightFade(1.f) == 0 && highlightFade(2.f) > 0 && highlightFade(65000.f) < .51f,
+            "Highlight chroma gradually approaches half strength above unity");
+    for (auto rgb : {glm::vec3(.98f, .2f, .05f), glm::vec3(.02f, .9f, .6f), glm::vec3(.8f, .1f, 1.f)}) {
+        const glm::vec3 weights(.2126f, .7152f, .0722f);
+        const float y = glm::dot(rgb, weights);
+        const float low = std::min({rgb.x, rgb.y, rgb.z}), high = std::max({rgb.x, rgb.y, rgb.z});
+        require(chromaGain(y, y, low, high, 0) == 0, "Saturation zero yields grey");
+        for (float contrast : {.5f, 1.f, 2.f}) {
+            const float target = contrastLuma(y, contrast);
+            const float scale = chromaGain(y, target, low, high, 2.f);
+            const glm::vec3 result = target + (rgb - y) * scale;
+            require(scale > 0 && glm::all(glm::greaterThanEqual(result, glm::vec3(-1e-6f))) &&
+                        glm::all(glm::lessThanEqual(result, glm::vec3(1.f + 1e-6f))) &&
+                        std::abs(glm::dot(result, weights) - target) < 1e-6f,
+                    "Chroma scale must preserve the target luminance and stay in gamut");
+        }
+    }
+}
+
+void bloomKernel() {
+    using namespace finishMath;
+    require(bloomGain(0) == 0 && bloomGain(.5f) == 0 && bloomGain(1.f) > 0 &&
+                bloomGain(1e5f) * 1e5f < 8.f,
+            "Bloom extraction knee and smooth upper bound");
+    // The full kernel is the product of two identical 1D convolutions.
+    for (int width : {1, 2, 3, 11}) {
+        for (int impulse = 0; impulse < width; ++impulse) {
+            float energy = 0, moment = 0;
+            for (int x = 0; x < width; ++x) {
+                float value = 0, flat = 0;
+                for (int tap = -2; tap <= 2; ++tap) {
+                    const int sample = bloomIndex(x + tap, width);
+                    require(sample >= 0 && sample < width, "Bloom tap outside target");
+                    if (sample == impulse)
+                        value += bloomWeight(tap);
+                    flat += bloomWeight(tap);
+                }
+                require(flat == 1.f, "Constant field must stay constant at every edge");
+                require((value > 0) == (std::abs(x - impulse) <= 2),
+                        "An isolated source must have a dense two-pixel footprint");
+                energy += value;
+                moment += value * (x - impulse);
+            }
+            require(energy == 1.f && std::abs(moment) <= .5f,
+                    "Conserve impulse energy even at an image boundary");
+            if (impulse >= 2 && impulse + 2 < width)
+                require(moment == 0, "Interior impulse centre must be stationary");
+        }
+    }
+}
 } // namespace
 
 int main() try {
@@ -317,6 +492,9 @@ int main() try {
     opaqueRuns();
     options();
     submission();
+    finish();
+    displayCurves();
+    bloomKernel();
     return 0;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';

@@ -1,0 +1,71 @@
+# A panel label and drifting sparks
+
+Use [fx.hpp](../engine/render/fx.hpp) with `engine::render` to clip a mesh decal to a surface and generate billboards on the CPU. Both return indexed geometry with normals, tangent frames, UVs, linear RGBA tints and bounds. The caller supplies materials and chooses how to submit the draws. No GPU simulation or shader changes are required.
+
+## Try a single frame
+
+Use a panel centred at the origin facing +Z, an identity root node for effects and two materials with `blend = true`. Put the printed label and a soft spark on separate textures with straight alpha. Material emission controls the brightness of a spark. Build the geometry before constructing the renderer or adding a deformation range.
+
+```cpp
+#include <engine/render/fx.hpp>
+
+namespace render = engine::render;
+namespace fx = render::fx;
+
+void attach(render::Scene& scene, const render::Perspective& camera, float seconds,
+            std::uint32_t panelDraw, std::uint32_t root,
+            std::uint32_t labelMaterial, std::uint32_t sparkMaterial) {
+    scene.updateWorld();
+    fx::DecalSpec label;
+    label.box = fx::DecalBox::fromNormal({0, .1f, 0}, {0, 0, 1}, {.4f, .2f, .05f});
+    label.material = labelMaterial;
+    label.node = root;
+    label.uvMin.y = 1; // Image origin at the top left
+    label.uvMax.y = 0;
+    (void)fx::appendToScene(scene, fx::projectDecal(scene, panelDraw, label));
+
+    fx::EmitterSpec sparks;
+    sparks.origin = {0, -.3f, .15f};
+    sparks.spawnExtent = {.35f, .05f, .05f};
+    sparks.velocityMin = {-.25f, .35f, -.05f};
+    sparks.velocityMax = {.25f, .9f, .15f};
+    sparks.gravity = {0, -.4f, 0};
+    sparks.wind = {.35f, .05f, 0};
+    sparks.emitRate = 24;
+    sparks.startColor = {1, .75f, .25f, 1};
+    sparks.endColor = {1, .2f, .05f, 0};
+    sparks.seed = 2026;
+    sparks.material = sparkMaterial;
+    sparks.node = root;
+    const auto view = fx::ParticleView::fromCamera(camera);
+    (void)fx::appendToScene(scene, fx::buildParticles(sparks, seconds, view));
+}
+```
+
+Look for an 80 × 40 cm label raised 2 mm above the panel. The sparks rise and drift right. Change the time, then return to the same timestamp and camera to reproduce the same quads. Remove both attachments and rebuild the scene to disable the effect.
+
+## Keep the projection attached
+
+The scene overload uses the receiver’s cached world transform. For a rigid moving object, project its local vertices and draw index slice with the span overload, omit the world matrix, specify the box in local space and attach the result to the receiver node. Reproject if the surface deforms. Use a shallow box and a positive `minNormalDot` to exclude neighbouring surfaces. An optional `edgeFade` in [0, 0.5] fades toward both depth limits. Corners are clipped against six planes and winding accounts for mirrored source transforms.
+
+The projector creates a separate surface draw. It does not write into the receiver’s normal or roughness textures. Use [regular materials](../engine/render/material.hpp) and inspect oblique views for depth conflicts. Keep `surfaceOffset` within both the budget and the box half-depth.
+
+## Animate safely
+
+`evaluateParticles` samples an absolute time in seconds. Velocities are in m/s, gravity and wind in m/s², optional linear drag in 1/s. Set `emitRate = 0` for burst-only emission. Seeded IDs control spawn position, velocity, lifetime, size and roll. The view determines billboard alignment and back-to-front order within one emitter. There is no global particle sort across emitters, collision, depth fade, trail or curl field.
+
+Never append new draws each frame to a live [renderer](../engine/render/README.md#ownership-and-validation). Keep topology fixed. For animation, use a host-managed dynamic buffer or reserve a fixed vertex tail and enough quads for peak occupancy. Bind the same quad index pattern once, update sorted vertices, set unused alpha to zero, use conservative bounds and advance `scene.deform.revision`. Keep `packedMotion` off when vertex alpha carries the fade.
+
+## Move through the effect
+
+The [model viewer example](../examples/model-viewer/scene-fx.hpp) puts an enamel number plate on a stationary case and drifts 256 soft, emissive motes through a 4 × 2.6 × 1.5 m volume. Both textures and their mip chains come from the example itself. The plate needs one visible opaque draw that covers a flat 17 × 9 cm patch facing +Z within 4 mm of the specified centre.
+
+Keep one `model_viewer::SceneEffects effects` per scene. After `scene.updateWorld()`, call `effects.prepare(scene, plateCenter, dustCenter)` before binding materials or creating device resources. Pass both centres in world metres. Before each frame call `effects.update(scene, camera.eye, camera.forward, seconds)` with nonnegative absolute time. Try moving through the motes, reversing the view, then returning to the same time and pose. The plate should stay on its receiver and the motes should reproduce their earlier positions.
+
+The example needs an unused dynamic vertex range. It cannot share that range with a skinned model. To disable the effect, load a fresh scene and skip preparation. The [example tests](../examples/model-viewer/scene-fx-tests.cpp) check projection, texture bindings, sort order, bounds, unchanged indices and exact replay through the CPU frame builder.
+
+## Test and recover
+
+[CPU tests](../engine/render/fx-tests.cpp) cover the projection, reversal, lifetime, drag, bounds, 65,536 particles, renderer submission and rollback. The printed timings measure one CPU workload. Check actual GPU blending and motion in your player separately.
+
+`appendDecal` and `appendParticles` can share a batch only when node and material match. Give each a separate source and destination, finite inputs and tint channels in [0, 1]. Invalid inputs and budget overflows throw `std::invalid_argument` without replacing the existing batch. Narrow the source list, shorten lifetimes or lower the emission rate before raising the explicit geometry budgets.

@@ -8,8 +8,14 @@ struct alignas(16) Constants {
     glm::vec4 eyeTime, ambientExposure, direction, radiance, pointPosition, pointIntensity;
     glm::vec4 screen, filter, bounce, temporal, clear, jitter;
     glm::vec4 reserved[4];
+    glm::vec4 finishTone, finishBloom;
+    std::byte padding[224]{};
 };
-static_assert(sizeof(Constants) == 512 && offsetof(Constants, screen) == 352);
+static_assert(sizeof(Constants) == 768 && sizeof(Constants) % 256 == 0 &&
+              offsetof(Constants, screen) == 352 && offsetof(Constants, finishTone) == 512 &&
+              offsetof(Constants, finishBloom) == 528);
+void validateFinish(const Finish& finish);
+bool finishEnabled(const Finish& finish) noexcept;
 Constants constants(const render::FramePacket<1>& packet, const Lighting& lighting, const Effects& effects,
                     unsigned resolution, unsigned firstDraw);
 void validateQuality(const Quality& quality);

@@ -25,6 +25,30 @@ import {
   zoomByFactor,
   zoomByWheel,
 } from './camera.mjs';
+import {
+  applyStudioToModule,
+  createStudioState,
+  createTaaSettler,
+  cycleDebugMode,
+  formatBloom,
+  formatExposureEV,
+  formatFactor,
+  formatFocalMm,
+  formatTemperature,
+  getDebugMode,
+  resetModuleHistory,
+  resetStudioSettings,
+  setBloom,
+  setContrast,
+  setDebugMode,
+  setExposureEV,
+  setFilmic,
+  setFocalMm,
+  setSaturation,
+  setTemperature,
+  toggleBloom,
+  toggleStudio,
+} from './studio.mjs';
 
 const DEFAULT_SCENE_TITLE = 'Rangefinder';
 
@@ -56,6 +80,32 @@ const el = {
   qualityTop: document.getElementById('quality-top'),
   qualityPanel: document.getElementById('quality-panel'),
   qualitySpec: document.getElementById('quality-spec'),
+  qualityModeNote: document.getElementById('quality-mode-note'),
+  btnStudioDock: document.getElementById('btn-studio-dock'),
+  btnStudioPanel: document.getElementById('btn-studio-panel'),
+  btnBloomPanel: document.getElementById('btn-bloom-panel'),
+  btnFilmicPanel: document.getElementById('btn-filmic-panel'),
+  selectDebug: document.getElementById('select-debug'),
+  outDebug: document.getElementById('out-debug'),
+  rangeFocal: document.getElementById('range-focal'),
+  outFocal: document.getElementById('out-focal'),
+  btnFocalDec: document.getElementById('btn-focal-dec'),
+  btnFocalInc: document.getElementById('btn-focal-inc'),
+  rangeExposure: document.getElementById('range-exposure'),
+  outExposure: document.getElementById('out-exposure'),
+  btnExposureDec: document.getElementById('btn-exposure-dec'),
+  btnExposureInc: document.getElementById('btn-exposure-inc'),
+  rangeTemperature: document.getElementById('range-temperature'),
+  outTemperature: document.getElementById('out-temperature'),
+  btnTemperatureDec: document.getElementById('btn-temperature-dec'),
+  btnTemperatureInc: document.getElementById('btn-temperature-inc'),
+  rangeBloom: document.getElementById('range-bloom'),
+  outBloom: document.getElementById('out-bloom'),
+  rangeContrast: document.getElementById('range-contrast'),
+  outContrast: document.getElementById('out-contrast'),
+  rangeSaturation: document.getElementById('range-saturation'),
+  outSaturation: document.getElementById('out-saturation'),
+  btnStudioReset: document.getElementById('btn-studio-reset'),
   flightBanner: document.getElementById('flight-banner'),
   flightSpeed: document.getElementById('flight-speed'),
   btnExitFlight: document.getElementById('btn-exit-flight'),
@@ -110,6 +160,8 @@ const el = {
 
 const state = {
   camera: createCameraState(),
+  studio: createStudioState(),
+  studioTouched: false,
   qualityIndex: DEFAULT_QUALITY_INDEX,
   device: null,
   module: null,
@@ -131,6 +183,7 @@ const state = {
 
 const heldKeys = new Set();
 const activePointers = new Map();
+const taaSettler = createTaaSettler();
 let lastPinchDistance = 0;
 let skipHoverLook = true;
 let lastHover = null;
@@ -280,6 +333,18 @@ function syncSceneUI() {
     el.assetStats.textContent = 'Drop a self-contained .glb anywhere on the viewport.';
   } else {
     const parts = [];
+    if (scene.rig) {
+      const mod = state.module;
+      const count = mod._rs_clip_count();
+      if (count) {
+        const name = mod.UTF8ToString(mod._rs_clip_name());
+        el.sceneTitle.textContent = name || scene.name;
+        parts.push(`Clip ${mod._rs_clip_index() + 1}/${count}`);
+        parts.push(mod._rs_clip_playing() ? 'Playing' : `Paused at ${mod._rs_clip_time().toFixed(2)} s`);
+      } else {
+        parts.push('Rest pose');
+      }
+    }
     if (scene.stats) {
       if (Number.isFinite(scene.stats.triangles)) {
         parts.push(`${formatCount(scene.stats.triangles)} tris`);
@@ -296,6 +361,9 @@ function syncSceneUI() {
     el.sceneMeta.textContent = `${summary} · ${state.adapterLabel}`;
 
     const detail = [];
+    if (scene.rig && state.module._rs_clip_count()) {
+      detail.push('P pause/play', 'N next', 'Shift+N previous', 'J/L step', 'K rewind');
+    }
     if (scene.stats) {
       if (Number.isFinite(scene.stats.vertices)) {
         detail.push(`${formatCount(scene.stats.vertices)} vertices`);
@@ -350,6 +418,43 @@ function syncCameraUI() {
   el.cameraModeLabel.textContent = flying ? 'Flight' : 'Orbit';
 }
 
+function syncStudioUI() {
+  const { studio } = state;
+  el.btnStudioDock?.setAttribute('aria-pressed', String(studio.enabled));
+  el.btnStudioPanel?.setAttribute('aria-pressed', String(studio.enabled));
+  const studioPanelLabel = el.btnStudioPanel?.querySelector('.inline-toggle-label');
+  if (studioPanelLabel) studioPanelLabel.textContent = studio.enabled ? 'On' : 'Off';
+
+  el.btnBloomPanel?.setAttribute('aria-pressed', String(studio.bloom > 0));
+  el.btnFilmicPanel?.setAttribute('aria-pressed', String(studio.filmic));
+
+  const debugMode = getDebugMode(studio.debug);
+  if (el.selectDebug) el.selectDebug.value = String(debugMode.index);
+  if (el.outDebug) el.outDebug.value = debugMode.label;
+
+  if (el.rangeFocal) el.rangeFocal.value = String(studio.focalMm);
+  if (el.outFocal) el.outFocal.value = formatFocalMm(studio.focalMm);
+
+  if (el.rangeExposure) el.rangeExposure.value = studio.exposureEV.toFixed(1);
+  if (el.outExposure) el.outExposure.value = formatExposureEV(studio.exposureEV);
+
+  if (el.rangeTemperature) el.rangeTemperature.value = studio.temperature.toFixed(2);
+  if (el.outTemperature) el.outTemperature.value = formatTemperature(studio.temperature);
+
+  if (el.rangeBloom) el.rangeBloom.value = studio.bloom.toFixed(2);
+  if (el.outBloom) el.outBloom.value = formatBloom(studio.bloom);
+
+  if (el.rangeContrast) el.rangeContrast.value = studio.contrast.toFixed(2);
+  if (el.outContrast) el.outContrast.value = formatFactor(studio.contrast);
+
+  if (el.rangeSaturation) el.rangeSaturation.value = studio.saturation.toFixed(2);
+  if (el.outSaturation) el.outSaturation.value = formatFactor(studio.saturation);
+
+  if (el.qualityModeNote) {
+    el.qualityModeNote.textContent = studio.enabled ? 'Studio · TAA' : 'Direct · No history';
+  }
+}
+
 function clearTransientInput() {
   heldKeys.clear();
   for (const pointerId of activePointers.keys()) {
@@ -401,6 +506,8 @@ function drawNow() {
   if (el.canvas.width !== dims.width || el.canvas.height !== dims.height) {
     el.canvas.width = dims.width;
     el.canvas.height = dims.height;
+    resetModuleHistory(state.module);
+    taaSettler.arm(state.studio.enabled);
   }
 
   let ok = 0;
@@ -439,8 +546,12 @@ function drawNow() {
   return true;
 }
 
-function requestDraw() {
+function requestDraw({ resetHistory = false } = {}) {
   if (state.fatal || !state.module) return;
+  if (resetHistory) {
+    resetModuleHistory(state.module);
+  }
+  taaSettler.arm(state.studio.enabled);
   if (!rafId) {
     rafId = requestAnimationFrame(stepFrame);
   }
@@ -452,6 +563,13 @@ function stepFrame(now) {
 
   const dt = lastFrameTime > 0 ? (now - lastFrameTime) / 1000 : 0;
   let keepRunning = false;
+
+  const playing = state.scene.rig ? state.module._rs_clip_playing() : state.scene.stagePose && !state.scene.paused;
+  if (playing) {
+    state.scene.seconds += Math.min(Math.max(dt, 0), 0.1);
+    state.module._rs_time(state.scene.seconds);
+    keepRunning = true;
+  }
 
   if (state.camera.flying) {
     const move = computeFlightDisplacement(heldKeys, dt, state.camera.flightSpeed);
@@ -472,12 +590,54 @@ function stepFrame(now) {
   }
 
   const drew = drawNow();
-  if (drew && keepRunning && !state.fatal) {
-    lastFrameTime = now;
+  const settling = drew && !state.fatal && taaSettler.consumeFrame(state.studio.enabled);
+  if (drew && (keepRunning || settling) && !state.fatal) {
+    lastFrameTime = keepRunning ? now : 0;
     rafId = requestAnimationFrame(stepFrame);
   } else {
+    if (!drew) taaSettler.clear();
     lastFrameTime = 0;
   }
+}
+
+function commitStudioChange({ resetHistory = false, activate = true } = {}) {
+  if (activate && !state.studio.enabled) {
+    state.studio.enabled = true;
+    resetHistory = true;
+  }
+  state.studioTouched = true;
+  syncStudioUI();
+  applyStudioToModule(state.module, state.studio);
+  requestDraw({ resetHistory });
+}
+
+function handleToggleStudio() {
+  if (!state.module || state.fatal) return;
+  const result = toggleStudio(state.studio);
+  commitStudioChange({ resetHistory: result.shouldResetHistory, activate: false });
+  announce(result.enabled ? 'Studio look enabled' : 'Studio look disabled');
+}
+
+function handleCycleDebug() {
+  if (!state.module || state.fatal) return;
+  const mode = cycleDebugMode(state.studio);
+  commitStudioChange();
+  announce(`Debug inspector: ${mode.label}`);
+}
+
+function handleToggleBloom() {
+  if (!state.module || state.fatal) return;
+  if (!state.studio.enabled) state.studio.bloom = 0;
+  const result = toggleBloom(state.studio);
+  commitStudioChange();
+  announce(result.enabled ? `Bloom enabled (${formatBloom(result.bloom)})` : 'Bloom disabled');
+}
+
+function handleResetStudio() {
+  if (!state.module || state.fatal) return;
+  resetStudioSettings(state.studio);
+  commitStudioChange({ resetHistory: true });
+  announce('Studio optics and finish reset');
 }
 
 function setQuality(index) {
@@ -486,7 +646,7 @@ function setQuality(index) {
   state.qualityIndex = profile.index;
   syncQualityUI();
   announce(`Quality set to ${profile.label}, ${profile.summary}`);
-  requestDraw();
+  requestDraw({ resetHistory: true });
 }
 
 function handleToggleLight() {
@@ -510,7 +670,7 @@ function handleToggleFlight() {
       ? 'Free flight enabled. Move mouse to look and use W A S D to move.'
       : 'Returned to orbit camera.',
   );
-  requestDraw();
+  requestDraw({ resetHistory: !result.flying });
 }
 
 function handleExitFlight() {
@@ -521,13 +681,14 @@ function handleExitFlight() {
 function handleResetView() {
   if (!state.module || state.fatal) return;
   const result = resetCamera(state.camera);
+  if (state.scene.stagePose) Object.assign(state.camera, state.scene.stagePose);
   clearTransientInput();
   if (result.shouldToggleFly) {
     toggleNativeFlight();
   }
   syncCameraUI();
   announce('Camera and lighting reset');
-  requestDraw();
+  requestDraw({ resetHistory: true });
 }
 
 async function getPackGlb() {
@@ -537,7 +698,7 @@ async function getPackGlb() {
       if (typeof fn !== 'function') {
         throw new Error('pack-glb.mjs does not export packGlb.');
       }
-      return fn;
+      return { packGlb: fn, format: mod.formatImportReportText };
     });
   }
   try {
@@ -548,10 +709,33 @@ async function getPackGlb() {
   }
 }
 
+// All strings in the report can originate from the dropped file.
+function showImportReport(report, format, failure = '') {
+  const panel = document.getElementById('import-report');
+  panel.hidden = !report && !failure;
+  panel.open = Boolean(failure);
+  panel.querySelector('summary').textContent = failure
+    ? 'Last import failed'
+    : 'Import report' + (report ? ' - ' + report.summary.badge : '');
+  panel.querySelector('pre').textContent = [failure, report && format(report)].filter(Boolean).join('\n');
+  const save = panel.querySelector('button');
+  save.hidden = !report;
+  save.onclick = report ? () => {
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([JSON.stringify({ report, failure }, null, 2)], {
+      type: 'application/json',
+    }));
+    link.download = 'import-report.json';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  } : null;
+}
+
 async function loadGlbFile(file) {
   if (state.loadingScene || state.fatal || !state.module) return;
   const meta = validateGlbFileMeta(file?.name, file?.size);
   if (!meta.ok) {
+    showImportReport(null, null, meta.error);
     showToast(meta.error, 'error');
     return;
   }
@@ -561,6 +745,7 @@ async function loadGlbFile(file) {
   showToast(`Packing "${file.name}" locally…`, 'busy');
 
   let wroteInputPack = false;
+  let inspection, format;
   try {
     const buffer = await file.arrayBuffer();
     if (!hasGlbHeader(buffer)) {
@@ -569,8 +754,10 @@ async function loadGlbFile(file) {
       );
     }
 
-    const packGlb = await getPackGlb();
-    const packed = await packGlb(buffer);
+    const tools = await getPackGlb();
+    format = tools.format;
+    const packed = await tools.packGlb(buffer, { fileName: file.name });
+    inspection = packed.report;
     if (!(packed?.bytes instanceof Uint8Array) || packed.bytes.byteLength === 0) {
       throw new Error('GLB packer produced empty scene data. Previous scene preserved.');
     }
@@ -615,10 +802,13 @@ async function loadGlbFile(file) {
     } else {
       hideToast();
     }
+    showImportReport(inspection, format);
     announce(`Loaded ${state.scene.name}`);
-    requestDraw();
+    if (state.studioTouched) applyStudioToModule(state.module, state.studio);
+    requestDraw({ resetHistory: true });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
+    showImportReport(error?.report ?? inspection, format, message);
     showToast(message, 'error');
     requestDraw();
   } finally {
@@ -636,6 +826,7 @@ async function loadGlbFile(file) {
 
 function loadExampleScene() {
   if (state.loadingScene || state.fatal || !state.module || state.scene.isExample) return;
+  showImportReport();
   const loaded = state.module._rs_load(1);
   if (!loaded) {
     const detail = readModuleError(state.module) || 'Could not reload example.pack.';
@@ -660,7 +851,8 @@ function loadExampleScene() {
   syncCameraUI();
   syncSceneUI();
   announce('Restored built-in Rangefinder');
-  requestDraw();
+  if (state.studioTouched) applyStudioToModule(state.module, state.studio);
+  requestDraw({ resetHistory: true });
 }
 
 async function initWebGPU() {
@@ -935,6 +1127,14 @@ function wireKeyboardControls() {
     return false;
   }
 
+  function isTextOrSelectTarget(target) {
+    if (!(target instanceof HTMLElement)) return false;
+    const tag = target.tagName;
+    if (tag === 'SELECT' || tag === 'TEXTAREA') return true;
+    if (tag === 'INPUT' && target.type !== 'range') return true;
+    return false;
+  }
+
   window.addEventListener('keydown', (e) => {
     if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
 
@@ -970,10 +1170,48 @@ function wireKeyboardControls() {
       return;
     }
 
-    if (e.code === 'KeyR') {
+    if (state.scene.rig && ['KeyP', 'KeyN', 'KeyJ', 'KeyL', 'KeyK'].includes(e.code) &&
+        !isTextOrSelectTarget(e.target)) {
+      e.preventDefault();
+      if (e.repeat && e.code !== 'KeyJ' && e.code !== 'KeyL') return;
+      if (state.module._rs_clip_key(e.code.charCodeAt(3), e.shiftKey ? 1 : 0)) {
+        syncSceneUI();
+        announce(`${el.sceneTitle.textContent} · ${el.sceneMeta.textContent}`);
+        requestDraw();
+      }
+      return;
+    }
+    if (e.code === 'KeyP' && state.scene.stagePose && !isTextOrSelectTarget(e.target)) {
+      e.preventDefault();
+      if (!e.repeat) {
+        state.scene.paused = !state.scene.paused;
+        announce(state.scene.paused ? 'Animation paused' : 'Animation playing');
+        requestDraw();
+      }
+      return;
+    }
+    if (e.code === 'KeyR' && !isTextOrSelectTarget(e.target)) {
       e.preventDefault();
       if (!e.repeat) handleResetView();
       return;
+    }
+
+    if (!isTextOrSelectTarget(e.target)) {
+      if (e.code === 'KeyY') {
+        e.preventDefault();
+        if (!e.repeat) handleToggleStudio();
+        return;
+      }
+      if (e.code === 'KeyI') {
+        e.preventDefault();
+        if (!e.repeat) handleCycleDebug();
+        return;
+      }
+      if (e.code === 'KeyB') {
+        e.preventDefault();
+        if (!e.repeat) handleToggleBloom();
+        return;
+      }
     }
 
     if (e.code === 'Space' && !isNativeSpaceTarget(e.target)) {
@@ -1083,6 +1321,84 @@ function wireToolbarAndInspector() {
 
   el.btnLightDock.addEventListener('click', handleToggleLight);
   el.btnLightPanel.addEventListener('click', handleToggleLight);
+
+  el.btnStudioDock?.addEventListener('click', handleToggleStudio);
+  el.btnStudioPanel?.addEventListener('click', handleToggleStudio);
+  el.btnBloomPanel?.addEventListener('click', handleToggleBloom);
+  el.btnFilmicPanel?.addEventListener('click', () => {
+    setFilmic(state.studio, !state.studio.filmic);
+    commitStudioChange();
+    announce(state.studio.filmic ? 'Filmic tone curve enabled' : 'Filmic tone curve disabled');
+  });
+  el.selectDebug?.addEventListener('change', () => {
+    if (setDebugMode(state.studio, Number(el.selectDebug.value))) {
+      commitStudioChange();
+      announce(`Debug inspector: ${getDebugMode(state.studio.debug).label}`);
+    } else {
+      syncStudioUI();
+    }
+  });
+  el.rangeFocal?.addEventListener('input', () => {
+    if (setFocalMm(state.studio, Number(el.rangeFocal.value))) {
+      commitStudioChange();
+    }
+  });
+  el.btnFocalDec?.addEventListener('click', () => {
+    if (setFocalMm(state.studio, state.studio.focalMm - 5)) {
+      commitStudioChange();
+    }
+  });
+  el.btnFocalInc?.addEventListener('click', () => {
+    if (setFocalMm(state.studio, state.studio.focalMm + 5)) {
+      commitStudioChange();
+    }
+  });
+  el.rangeExposure?.addEventListener('input', () => {
+    if (setExposureEV(state.studio, Number(el.rangeExposure.value))) {
+      commitStudioChange();
+    }
+  });
+  el.btnExposureDec?.addEventListener('click', () => {
+    if (setExposureEV(state.studio, state.studio.exposureEV - 0.5)) {
+      commitStudioChange();
+    }
+  });
+  el.btnExposureInc?.addEventListener('click', () => {
+    if (setExposureEV(state.studio, state.studio.exposureEV + 0.5)) {
+      commitStudioChange();
+    }
+  });
+  el.rangeTemperature?.addEventListener('input', () => {
+    if (setTemperature(state.studio, Number(el.rangeTemperature.value))) {
+      commitStudioChange();
+    }
+  });
+  el.btnTemperatureDec?.addEventListener('click', () => {
+    if (setTemperature(state.studio, state.studio.temperature - 0.1)) {
+      commitStudioChange();
+    }
+  });
+  el.btnTemperatureInc?.addEventListener('click', () => {
+    if (setTemperature(state.studio, state.studio.temperature + 0.1)) {
+      commitStudioChange();
+    }
+  });
+  el.rangeBloom?.addEventListener('input', () => {
+    if (setBloom(state.studio, Number(el.rangeBloom.value))) {
+      commitStudioChange();
+    }
+  });
+  el.rangeContrast?.addEventListener('input', () => {
+    if (setContrast(state.studio, Number(el.rangeContrast.value))) {
+      commitStudioChange();
+    }
+  });
+  el.rangeSaturation?.addEventListener('input', () => {
+    if (setSaturation(state.studio, Number(el.rangeSaturation.value))) {
+      commitStudioChange();
+    }
+  });
+  el.btnStudioReset?.addEventListener('click', handleResetStudio);
 
   el.btnFlyDock.addEventListener('click', handleToggleFlight);
   el.btnExitFlight.addEventListener('click', handleExitFlight);
@@ -1231,10 +1547,76 @@ function wireResizeAndPreferences() {
   });
 }
 
+// Explicit opt-in to fixed adjacent demo files. Query values never become paths.
+async function loadDemo(mod, still, rig) {
+  const local = async (name, limit) => {
+    const response = await fetch('./' + name, { redirect: 'error' });
+    if (!response.ok || Number(response.headers.get('content-length')) > limit)
+      throw new Error('Missing or oversized ' + name);
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (!bytes.length || bytes.length > limit) throw new Error('Invalid size for ' + name);
+    return bytes;
+  };
+  const copied = [];
+  try {
+    let size = 0;
+    const maxBytes = 256 * 1024 * 1024;
+    const files = rig ? [['demo.rig', maxBytes]] : [['demo.stage', 65536], ['demo.pack', maxBytes]];
+    for (const [file, limit] of files) {
+      const bytes = await local(file, limit);
+      mod.FS.writeFile('/' + file, bytes);
+      copied.push('/' + file);
+      size += bytes.length;
+    }
+    if (rig) {
+      if (!mod._rs_load(3)) throw new Error(readModuleError(mod) || 'Invalid rig.');
+      if (still && mod._rs_clip_count() && !mod._rs_clip_seek(0)) throw new Error('Cannot pause clip.');
+      state.scene = {
+        isExample: false, name: 'Animation', fileName: 'demo.rig', fileBytes: size,
+        warnings: [], rig: true, seconds: 0,
+      };
+      return;
+    }
+    if (!mod._rs_load(2)) throw new Error(readModuleError(mod) || 'Invalid staged scene.');
+    const stagePose = {
+      yaw: mod._rs_view(0),
+      pitch: mod._rs_view(1),
+      zoom: mod._rs_view(2),
+      lightAzimuth: mod._rs_view(3),
+    };
+    state.scene = {
+      isExample: false, name: 'Night Line', fileName: 'demo.pack', fileBytes: size,
+      warnings: [], stagePose, seconds: 0, paused: still,
+    };
+    Object.assign(state.camera, stagePose);
+    state.studio = createStudioState({ enabled: true });
+    state.studioTouched = true;
+    applyStudioToModule(mod, state.studio);
+    syncStudioUI();
+    syncCameraUI();
+  } catch (error) {
+    if (rig) {
+      throw new ViewerError('Rig Load Failed', error.message, [
+        'Place a compiled demo.rig beside index.html and reload.',
+        'Remove ?rig from the address to open the built-in example.',
+      ]);
+    }
+    throw new ViewerError('Stage Load Failed', error.message, [
+      'Install demo.pack and demo.stage beside index.html and reload.',
+      'Remove ?stage from the address to open the built-in example.',
+    ]);
+  } finally {
+    for (const path of copied) {
+      try { mod.FS.unlink(path); } catch { /* Preserve the original load result. */ }
+    }
+  }
+}
+
 async function start() {
   setInspectorOpen(state.inspectorOpen);
   syncQualityUI();
   syncCameraUI();
+  syncStudioUI();
   syncSceneUI();
 
   wirePointerControls();
@@ -1293,8 +1675,22 @@ async function start() {
 
   state.module = mod;
 
-  setCurtain('Loading Rangefinder', 'Uploading built-in example scene…');
-  if (!mod._rs_load(1)) {
+  const query = new URLSearchParams(location.search);
+  const staged = query.has('stage');
+  const rig = query.has('rig');
+  if (staged && rig) {
+    throw new ViewerError('Choose One Demo', 'A stage and a rig cannot share a model.', [
+      'Open ?stage or ?rig separately.',
+    ]);
+  }
+  if (staged || rig) {
+    if (rig) setCurtain('Loading Animation', 'Reading demo.rig...');
+    else setCurtain('Loading Night Line', 'Preparing the railway hall...');
+    await loadDemo(mod, query.has('still'), rig);
+  } else {
+    setCurtain('Loading Rangefinder', 'Uploading built-in example scene...');
+  }
+  if (!staged && !rig && !mod._rs_load(1)) {
     const detail = readModuleError(mod) || 'Could not load /example.pack.';
     throw new ViewerError('Scene Load Failed', detail, [
       'Confirm viewer.data (containing example.pack) sits beside index.html from the Emscripten build.',
@@ -1320,6 +1716,7 @@ async function start() {
 
   hideCurtain();
   syncSceneUI();
+  if (staged || rig) requestDraw();
 
   return {
     adapter: state.adapterLabel,

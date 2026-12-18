@@ -155,6 +155,11 @@ void Pipeline::setLights(std::span<const render::lights::Light> lights, render::
 
 void Pipeline::checkProfile(const render::ViewInput& input, const Lighting& lighting,
                             const Effects& effects) const {
+    detail::validateFinish(effects.finish);
+    if (effects.recenter && (!photometric || tracing() || atmosphereHeight > 0 ||
+                             effects.measurement != Measurement::none ||
+                             input.sampling != render::Sampling::temporal || !input.jitter))
+        throw std::invalid_argument("Recentring requires jittered photometric raster colour without atmosphere");
     if (effects.exposedPeak != 0 &&
         (!photometric || !(effects.exposedPeak > 0 && effects.exposedPeak <= 65000)))
         throw std::invalid_argument("Exposed peak must be in (0, 65000] on a photometric pipeline");
@@ -191,6 +196,7 @@ void Pipeline::checkProfile(const render::ViewInput& input, const Lighting& ligh
 
 render::ShadowView lightView(const Lighting& light, const Effects& effects) {
     validateLighting(light);
+    detail::validateFinish(effects.finish);
     const auto valid = [](float f) { return f >= 0 && std::isfinite(f); };
     if (!std::isfinite(effects.center.x) || !std::isfinite(effects.center.y) ||
         !std::isfinite(effects.center.z) || !valid(effects.extent) || effects.extent < .001f ||
@@ -298,11 +304,25 @@ void configurePhotometry(Constants& frame, const Effects& effects, bool environm
                       ? glm::vec4(glm::vec3(frame.clear) * gain, frame.clear.w)
                       : glm::vec4(0);
 }
+void validateFinish(const Finish& finish) {
+    if (!std::isfinite(finish.temperature) || finish.temperature < -1.f || finish.temperature > 1.f ||
+        !std::isfinite(finish.contrast) || finish.contrast < .5f || finish.contrast > 2.f ||
+        !std::isfinite(finish.saturation) || finish.saturation < 0.f || finish.saturation > 2.f ||
+        !std::isfinite(finish.bloom) || finish.bloom < 0.f || finish.bloom > 1.f || finish.debug < 0 ||
+        finish.debug > 5)
+        throw std::invalid_argument("Invalid display finish parameters");
+}
+bool finishEnabled(const Finish& finish) noexcept {
+    return finish.filmic || finish.temperature != 0.f || finish.contrast != 1.f ||
+           finish.saturation != 1.f || finish.bloom != 0.f || finish.debug != 0;
+}
 Constants constants(const render::FramePacket<1>& packet, const Lighting& lighting, const Effects& effects,
                     unsigned resolution, unsigned firstDraw) {
+    validateFinish(effects.finish);
     const auto& view = packet.view;
     const auto& sun = packet.shadowVP[0];
     const bool temporal = view.sampling == render::Sampling::temporal;
+    const auto& f = effects.finish;
     return {view.viewProjection,
             view.previousVP,
             sun,
@@ -320,7 +340,9 @@ Constants constants(const render::FramePacket<1>& packet, const Lighting& lighti
              effects.packedMotion && firstDraw != UINT32_MAX ? float(firstDraw) : -1.f, 0},
             lighting.clear,
             view.jitter,
-            {}};
+            {},
+            {f.filmic ? 1.f : 0.f, f.temperature, f.contrast, f.saturation},
+            {f.bloom, float(f.debug), finishEnabled(f) ? 1.f : 0.f, effects.recenter ? 1.f : 0.f}};
 }
 SkinUpload::SkinUpload(const render::Scene& source)
     : scene(source), count(scene.vertices.size()), first(scene.deform.firstVertex),

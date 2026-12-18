@@ -7,6 +7,7 @@ set(RAYSYNAPSE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." CACHE PATH "RaySynapse c
 set(engine_root "${RAYSYNAPSE_ROOT}/engine")
 set(ENGINE_BUILD_ASSETS ON)
 set(ENGINE_BUILD_DEVICE ON)
+set(ENGINE_BUILD_ANIMATION ON)
 set(_model_viewer_build_testing "${BUILD_TESTING}")
 set(BUILD_TESTING OFF)
 add_subdirectory("${engine_root}" renderer)
@@ -36,10 +37,11 @@ set_target_properties(model-viewer PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${player_dir}"
     RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO "${player_dir}"
     RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL "${player_dir}")
-target_link_libraries(model-viewer PRIVATE engine::device engine::assets)
+target_link_libraries(model-viewer PRIVATE engine::device engine::assets engine::animation)
 add_dependencies(model-viewer model-viewer-example-pack)
 set_property(TARGET model-viewer APPEND PROPERTY LINK_DEPENDS "${example_pack}")
 engine_stage_pipeline(model-viewer)
+engine_stage_photometric(model-viewer)
 
 if(EMSCRIPTEN)
     set_target_properties(model-viewer PROPERTIES
@@ -119,4 +121,33 @@ if(BUILD_TESTING)
         target_compile_options(model-viewer-tests PRIVATE -Wall -Wextra)
     endif()
     add_test(NAME model-viewer-tests COMMAND model-viewer-tests)
+    set(ribbon "${test_dir}/ribbon.rig")
+    add_custom_command(
+        OUTPUT "${ribbon}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${test_dir}"
+        COMMAND "${MODEL_VIEWER_NODE}" "${engine_root}/animation/ribbon.mjs" "${ribbon}"
+        DEPENDS "${engine_root}/animation/ribbon.mjs" "${engine_root}/animation/pack.mjs"
+                "${engine_root}/assets/pack.mjs"
+        VERBATIM)
+    add_custom_target(model-viewer-ribbon DEPENDS "${ribbon}")
+    foreach(suite IN ITEMS optics scene-fx clip lens-reference quality-plan)
+        add_executable(${suite}-tests ${suite}-tests.cpp)
+        target_link_libraries(${suite}-tests PRIVATE engine::render)
+        if(EMSCRIPTEN)
+            set_target_properties(${suite}-tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${test_dir}" CXX_SCAN_FOR_MODULES OFF)
+            target_link_options(${suite}-tests PRIVATE -sENVIRONMENT=node -sALLOW_MEMORY_GROWTH=1)
+        elseif(MSVC)
+            target_compile_options(${suite}-tests PRIVATE /W4 /WX /permissive- /Zc:__cplusplus /utf-8 /EHsc)
+        endif()
+        if(suite STREQUAL "clip")
+            target_link_libraries(clip-tests PRIVATE engine::animation)
+            add_dependencies(clip-tests model-viewer-ribbon)
+            if(EMSCRIPTEN)
+                target_link_options(clip-tests PRIVATE -sNODERAWFS=1)
+            endif()
+            add_test(NAME clip-tests COMMAND clip-tests "${ribbon}")
+        else()
+            add_test(NAME ${suite}-tests COMMAND ${suite}-tests)
+        endif()
+    endforeach()
 endif()

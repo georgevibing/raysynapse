@@ -3,6 +3,7 @@ struct Constants {
     float4 eyeTime, ambientExposure, direction, radiance, pointPosition, pointIntensity;
     float4 screen, filterData, bounce, temporal, clear, jitter;
     float4 reserved[4];
+    float4 finishTone, finishBloom;
 };
 [[vk::binding(0,0)]] ConstantBuffer<Constants> frame : register(b0);
 float2 projectUV(float4 clip) {

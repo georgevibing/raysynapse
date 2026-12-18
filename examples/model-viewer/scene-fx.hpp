@@ -1,0 +1,205 @@
+#pragma once
+
+#include <engine/render/fx.hpp>
+#include <engine/render/visibility.hpp>
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <stdexcept>
+#include <vector>
+
+namespace model_viewer {
+
+// Optional example for a stationary +Z-facing case. Prepare before device setup.
+// The motes own the scene's dynamic vertex tail. Leaving this unprepared is free.
+struct SceneEffects {
+  private:
+    using Scene = engine::render::Scene;
+    using Geometry = engine::render::fx::Geometry;
+    engine::render::fx::EmitterSpec dust{};
+    std::uint32_t firstVertex = UINT32_MAX;
+    static constexpr unsigned count = 256;
+
+    // Linear RGB artwork. Reduce the linear pixels in place before encoding
+    // each mip. Both original textures have power-of-two dimensions.
+    static engine::render::Texture texture(const char* name, unsigned w, unsigned h, auto pixel) {
+        engine::render::Texture t{name, w, h, 0, engine::render::Format::srgb8, {}};
+        std::vector<glm::vec4> pixels(w * h);
+        for (unsigned y = 0; y < h; ++y)
+            for (unsigned x = 0; x < w; ++x)
+                pixels[y * w + x] = pixel(float(x) + .5f, float(y) + .5f);
+        while (true) {
+            ++t.levels;
+            for (unsigned i = 0; i < w * h; ++i) {
+                for (int c = 0; c < 3; ++c) {
+                    const float v = pixels[i][c];
+                    const float s = v <= .0031308f ? 12.92f * v : 1.055f * std::pow(v, 1.f / 2.4f) - .055f;
+                    t.bytes.push_back(static_cast<std::uint8_t>(255.f * s + .5f));
+                }
+                t.bytes.push_back(static_cast<std::uint8_t>(255.f * pixels[i].a + .5f));
+            }
+            if (w == 1 && h == 1)
+                return t;
+            const unsigned nw = (std::max)(1u, w / 2), nh = (std::max)(1u, h / 2);
+            for (unsigned y = 0; y < nh; ++y)
+                for (unsigned x = 0; x < nw; ++x) {
+                    const unsigned i = 2 * (y * w + x), j = i + (h > 1 ? w : 0);
+                    const unsigned dx = w > 1 ? 1 : 0;
+                    pixels[y * nw + x] = .25f * (pixels[i] + pixels[i + dx] + pixels[j] + pixels[j + dx]);
+                }
+            w = nw;
+            h = nh;
+        }
+    }
+
+    // A pinstriped cream luggage plate, a stencilled 07 and brass fasteners.
+    static glm::vec4 plate(float x, float y) {
+        const glm::vec4 navy{.011f, .032f, .046f, 1}, red{.52f, .054f, .016f, 1};
+        const float u = std::abs(x - 128.f), v = std::abs(y - 64.f);
+        const float border = (std::min)(128.f - u, 64.f - v);
+        if ((border > 5 && border < 9) || (border > 12 && border < 13))
+            return navy;
+        if ((x > 45 && x < 60) || (x > 64 && x < 68))
+            return red;
+        const float screw = glm::length(glm::vec2{u - 99.f, v});
+        if (screw < 9)
+            return screw > 7 || (v < 1 && screw < 5) ? navy : glm::vec4{.71f, .4f, .12f, 1};
+        const float zero = glm::length(glm::vec2{x - 109.f, (std::max)(0.f, v - 14.f)});
+        if ((zero >= 12 && zero < 23) || (x >= 143 && x < 192 && y > 27 && y < 38) ||
+            (y >= 38 && y < 101 && std::abs(x - 186.f + (y - 38.f) * .45f) < 6.f))
+            return navy;
+        return {.93f, .77f, .48f, 1};
+    }
+
+    static Geometry label(const Scene& scene, glm::vec3 center) {
+        namespace fx = engine::render::fx;
+        fx::DecalSpec spec;
+        spec.box = fx::DecalBox::fromNormal(center, {0, 0, 1}, {.085f, .045f, .004f});
+        spec.minNormalDot = .99f;
+        spec.surfaceOffset = .0006f;
+        spec.uvMin.y = 1;
+        spec.uvMax.y = 0;
+        spec.node = static_cast<std::uint32_t>(scene.nodes.size());
+        spec.material = static_cast<std::uint32_t>(scene.materials.size());
+        std::vector<bool> visible;
+        scene.updateVisibility(visible);
+        for (std::uint32_t i = 0; i < scene.draws.size(); ++i) {
+            const auto& d = scene.draws[i];
+            if (!visible.at(d.node) || scene.materials.at(d.material).blend)
+                continue;
+            const auto bounds = engine::render::worldBounds(d.minimum, d.maximum, scene.nodes[d.node].world);
+            if (glm::any(
+                    glm::greaterThan(glm::abs(bounds.center - center), bounds.half + spec.box.halfExtent)))
+                continue;
+            auto mesh = fx::projectDecal(scene, i, spec);
+            // Reject narrow trim pieces and back layers in the same draw.
+            float area = 0;
+            for (std::size_t k = 0; k < mesh.indices.size(); k += 3) {
+                const auto point = [&](unsigned j) { return mesh.vertices[mesh.indices[k + j]].position; };
+                area += .5f * glm::cross(point(1) - point(0), point(2) - point(0)).z;
+            }
+            if (std::abs(area - .17f * .09f) < .00015f)
+                return mesh;
+        }
+        throw std::invalid_argument("No flat receiver at the luggage plate position");
+    }
+
+    static Geometry motes(const engine::render::fx::EmitterSpec& emitter, glm::vec3 eye, glm::vec3 forward,
+                          float time) {
+        if (!(time >= 0.f))
+            throw std::invalid_argument("Expected nonnegative scene time");
+        // Prewarm for one lifetime. At 32 births/s with an 8s lifetime there
+        // are always exactly 256 quads, including at a birth/death boundary.
+        auto mesh =
+            engine::render::fx::buildParticles(emitter, time + 8.f, {eye, forward, {0, 1, 0}, false, true});
+        if (mesh.vertices.size() != count * 4)
+            throw std::logic_error("Particle count changed");
+        // The birth and expiry bands remain completely invisible.
+        for (std::size_t k = 0; k < mesh.vertices.size(); k += 4) {
+            const auto p = (mesh.vertices[k].position + mesh.vertices[k + 2].position) * .5f;
+            const float height = p.y - emitter.origin.y - 1.18f;
+            const float fade = glm::smoothstep(0.f, .35f, 1.08f - std::abs(height)) *
+                               glm::smoothstep(.10f, .45f, glm::distance(p, eye));
+            for (unsigned i = 0; i < 4; ++i)
+                mesh.vertices[k + i].color.a *= fade;
+        }
+        return mesh;
+    }
+
+  public:
+    void prepare(Scene& scene, glm::vec3 decalCenter, glm::vec3 emitterCenter) {
+        namespace fx = engine::render::fx;
+        if (scene.deform.firstDraw != UINT32_MAX || scene.deform.firstVertex != UINT32_MAX ||
+            scene.deform.revision)
+            throw std::invalid_argument("Scene effects require an unused deformation range");
+        auto tag = label(scene, decalCenter);
+        fx::EmitterSpec emitter;
+        emitter.node = tag.node;
+        emitter.material = tag.material + 1;
+        emitter.origin = emitterCenter - glm::vec3{0, 1.18f, 0};
+        emitter.spawnExtent = {1.785f, .08f, .625f};
+        emitter.velocityMin = {-.024f, .295f, -.013f};
+        emitter.velocityMax = {.024f, .295f, .013f};
+        emitter.gravity = {};
+        emitter.emitRate = 32.f;
+        emitter.minLifetime = emitter.maxLifetime = 8.f;
+        emitter.startSize = {.016f, .016f};
+        emitter.endSize = {.012f, .012f};
+        emitter.sizeVariation = .64f;
+        emitter.startColor.a = .27f;
+        emitter.endColor.a = .14f;
+        auto cloud = motes(emitter, emitterCenter + glm::vec3{0, 0, 3}, {0, 0, -1}, 0);
+        const glm::vec3 half{2.f, 1.3f, .75f};
+        cloud.minimum = emitterCenter - half;
+        cloud.maximum = emitterCenter + half;
+
+        engine::render::Material brass{"Enamel luggage plate"};
+        brass.metallic = .35f;
+        brass.roughness = .33f;
+        brass.albedo = static_cast<int>(scene.textures.size());
+        engine::render::Material glow{"Dust in light"};
+        glow.emissive = {2.1f, 1.35f, .61f};
+        glow.blend = true;
+        glow.albedo = brass.albedo + 1;
+
+        const auto v = scene.vertices.size(), i = scene.indices.size(), d = scene.draws.size();
+        try {
+            scene.textures.push_back(texture("Luggage 07", 256, 128, plate));
+            scene.textures.push_back(texture("Soft mote", 32, 32, [](float x, float y) {
+                const glm::vec2 q{(x - 16.f) / 15.f, (y - 16.f) / 15.f};
+                const float a = (std::max)(0.f, 1.f - glm::dot(q, q));
+                return glm::vec4{1, 1, 1, a * a * a};
+            }));
+            scene.nodes.push_back({"Luggage plate and dust"});
+            scene.materials.push_back(brass);
+            scene.materials.push_back(glow);
+            (void)fx::appendToScene(scene, tag).value();
+            const auto start = static_cast<std::uint32_t>(scene.vertices.size());
+            const auto draw = fx::appendToScene(scene, cloud).value();
+            scene.deform = {draw, start, 1};
+            dust = emitter;
+            firstVertex = start;
+        } catch (...) {
+            scene.draws.resize(d);
+            scene.vertices.resize(v);
+            scene.indices.resize(i);
+            scene.textures.resize(brass.albedo);
+            scene.nodes.resize(tag.node);
+            scene.materials.resize(tag.material);
+            throw;
+        }
+    }
+
+    void update(Scene& scene, glm::vec3 eye, glm::vec3 forward, float time) const {
+        if (firstVertex == UINT32_MAX)
+            return;
+        if (scene.deform.firstVertex != firstVertex || scene.vertices.size() != firstVertex + count * 4 ||
+            scene.deform.firstDraw + 1u != scene.draws.size() || scene.draws.back().material != dust.material)
+            throw std::logic_error("Scene effects no longer own the dynamic geometry");
+        const auto cloud = motes(dust, eye, forward, time);
+        std::copy(cloud.vertices.begin(), cloud.vertices.end(), scene.vertices.begin() + firstVertex);
+        ++scene.deform.revision;
+    }
+};
+
+} // namespace model_viewer

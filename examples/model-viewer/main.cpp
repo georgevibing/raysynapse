@@ -10,6 +10,8 @@ int main() {
 
 #include "viewer.hpp"
 #include <emscripten/emscripten.h>
+#include <algorithm>
+#include <cmath>
 #include <exception>
 #include <string>
 
@@ -29,6 +31,8 @@ extern "C" {
 EMSCRIPTEN_KEEPALIVE int rs_load(int useExample) {
     try {
         g_fallbackError.clear();
+        if (useExample == 2) return webViewer().load("/demo.pack", "/demo.stage") ? 1 : 0;
+        if (useExample == 3) return webViewer().load("/demo.rig") ? 1 : 0;
         const char* path = useExample != 0 ? "/example.pack" : "/input.pack";
         return webViewer().load(path) ? 1 : 0;
     } catch (const std::exception& e) {
@@ -38,6 +42,31 @@ EMSCRIPTEN_KEEPALIVE int rs_load(int useExample) {
         g_fallbackError = "Unexpected error in rs_load";
         return 0;
     }
+}
+
+EMSCRIPTEN_KEEPALIVE float rs_view(int field) {
+    const auto& camera = webViewer().camera;
+    return field == 0 ? camera.yaw : field == 1 ? camera.pitch : field == 2 ? camera.zoom : camera.lightAzimuth;
+}
+
+EMSCRIPTEN_KEEPALIVE void rs_time(float t) { webViewer().setTime(t); }
+
+EMSCRIPTEN_KEEPALIVE int rs_clip_count() { return webViewer().playback().clipCount(); }
+EMSCRIPTEN_KEEPALIVE int rs_clip_index() { return webViewer().playback().clipIndex(); }
+EMSCRIPTEN_KEEPALIVE int rs_clip_playing() { return webViewer().playback().playing(); }
+EMSCRIPTEN_KEEPALIVE double rs_clip_time() { return webViewer().playback().time(); }
+
+EMSCRIPTEN_KEEPALIVE const char* rs_clip_name() {
+    const auto name = webViewer().playback().clipName();
+    return name.empty() ? "" : name.data();
+}
+
+EMSCRIPTEN_KEEPALIVE int rs_clip_key(int key, int reverse) {
+    return webViewer().clipKey(key, reverse != 0);
+}
+
+EMSCRIPTEN_KEEPALIVE int rs_clip_seek(double seconds) {
+    return webViewer().seekClip(seconds);
 }
 
 EMSCRIPTEN_KEEPALIVE const char* rs_error() {
@@ -74,6 +103,44 @@ EMSCRIPTEN_KEEPALIVE void rs_fly(float dx, float dy, float dz) {
     }
 }
 
+EMSCRIPTEN_KEEPALIVE void rs_set_studio(int enabled) {
+    try {
+        webViewer().setStudio(enabled != 0);
+    } catch (...) {
+    }
+}
+
+EMSCRIPTEN_KEEPALIVE void rs_set_optics(float focalMm, float sensorHeightMm, float exposureEV) {
+    try {
+        const float focal = std::isfinite(focalMm) ? std::clamp(focalMm, 14.0f, 200.0f) : 31.26f;
+        const float sensor =
+            std::isfinite(sensorHeightMm) ? std::clamp(sensorHeightMm, 1.0f, 100.0f) : 24.0f;
+        const float exposure = std::isfinite(exposureEV) ? std::clamp(exposureEV, -4.0f, 4.0f) : 0.0f;
+        webViewer().setOptics(focal, sensor, exposure);
+    } catch (...) {
+    }
+}
+
+EMSCRIPTEN_KEEPALIVE void rs_set_finish(int filmic, float temperature, float contrast, float saturation,
+                                        float bloom, int debug) {
+    try {
+        const float temp = std::isfinite(temperature) ? std::clamp(temperature, -1.0f, 1.0f) : 0.0f;
+        const float c = std::isfinite(contrast) ? std::clamp(contrast, 0.5f, 1.8f) : 1.0f;
+        const float s = std::isfinite(saturation) ? std::clamp(saturation, 0.0f, 2.0f) : 1.0f;
+        const float b = std::isfinite(bloom) ? std::clamp(bloom, 0.0f, 1.0f) : 0.0f;
+        const int d = std::clamp(debug, 0, 5);
+        webViewer().setFinish(filmic != 0, temp, c, s, b, d);
+    } catch (...) {
+    }
+}
+
+EMSCRIPTEN_KEEPALIVE void rs_reset_history() {
+    try {
+        webViewer().resetHistory();
+    } catch (...) {
+    }
+}
+
 } // extern "C"
 
 #else
@@ -83,7 +150,9 @@ EMSCRIPTEN_KEEPALIVE void rs_fly(float dx, float dy, float dz) {
 #include <windowsx.h>
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <format>
@@ -91,11 +160,179 @@ EMSCRIPTEN_KEEPALIVE void rs_fly(float dx, float dy, float dz) {
 #include <numbers>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
 
 using Clock = std::chrono::steady_clock;
+
+inline constexpr float kDefaultFocalMm = 31.26f;
+inline constexpr float kDefaultSensorHeightMm = 24.0f;
+inline constexpr float kDefaultStudioBloom = 0.12f;
+inline constexpr unsigned kStudioCaptureSettleFrames = 16u;
+
+struct StudioControlState {
+    bool studio = false;
+    float focalMm = kDefaultFocalMm;
+    float sensorHeightMm = kDefaultSensorHeightMm;
+    float exposureEV = 0.0f;
+    bool filmic = true;
+    float temperature = 0.0f;
+    float contrast = 1.0f;
+    float saturation = 1.0f;
+    float bloom = 0.0f;
+    float savedBloom = kDefaultStudioBloom;
+    int debug = 0;
+
+    void applyAll(model_viewer::Viewer& viewer) const noexcept {
+        viewer.setStudio(studio);
+        viewer.setOptics(focalMm, sensorHeightMm, exposureEV);
+        viewer.setFinish(filmic, temperature, contrast, saturation, bloom, debug);
+    }
+
+    void applyOptics(model_viewer::Viewer& viewer) const noexcept {
+        viewer.setOptics(focalMm, sensorHeightMm, exposureEV);
+    }
+
+    void applyFinish(model_viewer::Viewer& viewer) const noexcept {
+        viewer.setFinish(filmic, temperature, contrast, saturation, bloom, debug);
+    }
+};
+
+[[nodiscard]] const wchar_t* debugModeLabelW(int debugMode) noexcept {
+    constexpr std::array<const wchar_t*, 6> kLabels{
+        L"Off", L"Luminance", L"Motion", L"Depth", L"History", L"HDR headroom",
+    };
+    return kLabels[static_cast<size_t>(std::clamp(debugMode, 0, 5))];
+}
+
+[[nodiscard]] int parseDebugArg(std::string_view value) {
+    int parsed = 0;
+    const char* begin = value.data();
+    const char* end = begin + value.size();
+    const auto [ptr, ec] = std::from_chars(begin, end, parsed);
+    if (ec != std::errc{} || ptr != end || parsed < 0 || parsed > 5) {
+        throw std::invalid_argument("Invalid --debug '" + std::string(value) +
+                                    "' (expected integer 0..5)");
+    }
+    return parsed;
+}
+
+[[nodiscard]] float parseBloomArg(std::string_view value) {
+    float parsed = 0.0f;
+    const char* begin = value.data();
+    const char* end = begin + value.size();
+    const auto [ptr, ec] = std::from_chars(begin, end, parsed);
+    if (ec != std::errc{} || ptr != end || !std::isfinite(parsed) || parsed < 0.0f || parsed > 1.0f) {
+        throw std::invalid_argument("Invalid --bloom '" + std::string(value) +
+                                    "' (expected number in 0..1)");
+    }
+    return parsed;
+}
+
+struct NativeCliOptions {
+    model_viewer::CliOptions base;
+    StudioControlState studio;
+    bool hasStudioOverrides = false;
+    std::optional<std::array<float, 4>> pose;
+    std::filesystem::path stage;
+    std::optional<double> clipTime;
+
+    void applyPose(model_viewer::Viewer& player) const {
+        if (clipTime && !player.seekClip(*clipTime))
+            throw std::invalid_argument("--clip-time requires a rig with a playable clip");
+        if (!pose) return;
+        auto& camera = player.camera;
+        camera.yaw = (*pose)[0];
+        camera.pitch = (*pose)[1];
+        camera.zoom = (*pose)[2];
+        camera.lightAzimuth = (*pose)[3];
+        player.resetHistory();
+    }
+};
+
+[[nodiscard]] NativeCliOptions parseNativeCli(int argc, char** argv) {
+    NativeCliOptions result;
+    std::vector<const char*> forwarded;
+    forwarded.reserve(static_cast<size_t>(std::max(argc, 1)));
+    forwarded.push_back(argc > 0 && argv[0] != nullptr ? argv[0] : "model-viewer.exe");
+
+    bool bloomExplicit = false;
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view arg(argv[i]);
+        auto requireValue = [&](std::string_view flag) -> std::string_view {
+            if (i + 1 >= argc || argv[i + 1] == nullptr || argv[i + 1][0] == '\0')
+                throw std::invalid_argument("Missing value for " + std::string(flag));
+            return argv[++i];
+        };
+
+        if (arg == "--help" || arg == "-h") {
+            forwarded.push_back(argv[i]);
+            break;
+        }
+        if (arg == "--capture" || arg == "--quality") {
+            forwarded.push_back(argv[i]);
+            if (i + 1 < argc)
+                forwarded.push_back(argv[++i]);
+        } else if (arg == "--stage") {
+            result.stage = std::string(requireValue(arg));
+        } else if (arg == "--clip-time") {
+            if (result.clipTime)
+                throw std::invalid_argument("Duplicate --clip-time option");
+            const auto token = requireValue(arg);
+            const auto end = token.data() + token.size();
+            double seconds = 0;
+            const auto parsed = std::from_chars(token.data(), end, seconds);
+            if (parsed.ec != std::errc{} || parsed.ptr != end || !std::isfinite(seconds) || seconds < 0)
+                throw std::invalid_argument("Expected nonnegative seconds for --clip-time");
+            result.clipTime = seconds;
+        } else if (arg == "--view") {
+            std::array<float, 4> pose{};
+            for (float& n : pose) {
+                const auto token = requireValue(arg);
+                const auto end = token.data() + token.size();
+                const auto parsed = std::from_chars(token.data(), end, n);
+                if (parsed.ec != std::errc{} || parsed.ptr != end || !std::isfinite(n))
+                    throw std::invalid_argument("Expected --view yaw pitch zoom light in radians");
+            }
+            if (std::abs(pose[1]) > model_viewer::kMaxPitch || pose[2] < model_viewer::kMinZoom ||
+                pose[2] > model_viewer::kMaxZoom)
+                throw std::invalid_argument("View exceeds pitch or zoom limits");
+            result.pose = pose;
+        } else if (arg == "--studio") {
+            result.studio.studio = true;
+            result.studio.filmic = true;
+            result.hasStudioOverrides = true;
+        } else if (arg == "--debug") {
+            result.studio.studio = true;
+            result.studio.debug = parseDebugArg(requireValue(arg));
+            result.hasStudioOverrides = true;
+        } else if (arg == "--bloom") {
+            const float value = parseBloomArg(requireValue(arg));
+            result.studio.studio = true;
+            result.studio.bloom = value;
+            if (value > 0.0f)
+                result.studio.savedBloom = value;
+            bloomExplicit = true;
+            result.hasStudioOverrides = true;
+        } else {
+            forwarded.push_back(argv[i]);
+        }
+    }
+
+    if (result.studio.studio && !bloomExplicit) {
+        result.studio.bloom = kDefaultStudioBloom;
+    } else if (!result.studio.studio && !bloomExplicit && result.hasStudioOverrides) {
+        result.studio.filmic = false;
+        result.studio.bloom = 0.0f;
+    }
+
+    result.base = model_viewer::parseCli(static_cast<int>(forwarded.size()), forwarded.data());
+    if (result.clipTime && result.base.packPath.empty())
+        throw std::invalid_argument("--clip-time requires a .rig file");
+    return result;
+}
 
 std::filesystem::path executableDirectory() {
     std::array<wchar_t, 32768> path{};
@@ -107,21 +344,38 @@ std::filesystem::path executableDirectory() {
 
 void printUsage() {
     std::puts(
-        "Usage: model-viewer.exe [optional.pack] [--capture path.png] [--quality low|standard|high]\n"
-        "                        [--no-shadows] [--benchmark]\n"
+        "Usage: model-viewer.exe [model.pack|model.rig] [--capture path.png] [--quality low|standard|high]\n"
+        "                        [--no-shadows] [--benchmark] [--studio] [--debug 0..5] [--bloom 0..1]\n"
         "\n"
         "Options:\n"
         "  --capture path.png          Render offscreen at default pose and save PNG\n"
         "  --quality low|standard|high Select render edge and shadow budget (default: standard)\n"
         "  --no-shadows                Disable directional shadows as a matched-lighting control\n"
         "  --benchmark                 Requires --capture; run 12 warm + 60 timed CPU submission draws\n"
+        "  --clip-time seconds         Seek the first clip and hold its pose (loops at the end)\n"
+        "  --stage scene.stage         Load view, motion and local lights with four photometric samples\n"
+        "  --view yaw pitch zoom light Orbit angles in radians and zoom factor, then light azimuth in radians\n"
+        "  --studio                    Enable Studio look (TAA, filmic, neutral balance, bloom 0.12)\n"
+        "  --debug 0..5                Select debug view (0 off, 1 luminance, 2 motion, 3 depth,\n"
+        "                              4 history, 5 HDR headroom)\n"
+        "  --bloom 0..1                Set bloom strength (default: 0.12 in Studio)\n"
         "\n"
         "Controls:\n"
         "  Left drag       Orbit model\n"
         "  Right drag      Rotate key light\n"
         "  Mouse wheel     Zoom (or adjust speed in free flight)\n"
         "  Space           Toggle key light animation\n"
+        "  P               Pause or resume the stage or rig\n"
+        "  N / Shift+N     Next or previous clip\n"
+        "  J / L           Pause and step back or forward by 10% of the clip\n"
+        "  K               Rewind the clip\n"
         "  R               Reset camera and light\n"
+        "  Y               Toggle Studio look (filmic, neutral balance, bloom 0.12)\n"
+        "  I               Cycle debug view (off, luminance, motion, depth, history, HDR headroom)\n"
+        "  B               Toggle bloom\n"
+        "  - / =           Adjust lens focal length (-/+5 mm at 24 mm sensor)\n"
+        "  [ / ]           Adjust exposure EV (-/+0.25 EV)\n"
+        "  , / .           Adjust white balance (-/+0.10)\n"
         "  Backtick (`)    Toggle free flight (mouse look, WASD, E/Q, Shift fast, C slow, Tab cursor)\n"
         "  Escape          Quit");
 }
@@ -169,14 +423,16 @@ class NativeWindow {
         return {static_cast<unsigned>(r.right), static_cast<unsigned>(r.bottom)};
     }
 
-    void run(model_viewer::Viewer& targetViewer) {
+    void run(model_viewer::Viewer& targetViewer, StudioControlState initialStudio = {}) {
         viewer = &targetViewer;
+        studioState = initialStudio;
         updateTitle();
         ShowWindow(handle, SW_SHOW);
         UpdateWindow(handle);
 
         const auto startTime = Clock::now();
         auto lastFrame = startTime;
+        double animationSeconds = 0.0;
 
         while (!done) {
             MSG msg{};
@@ -223,7 +479,12 @@ class NativeWindow {
             viewer->camera.stepNative(dt, viewer->modelBounds(), rightAxis, upAxis, forwardAxis,
                                       held[VK_SHIFT], held['C'] || held[VK_CONTROL]);
 
-            const float elapsed = std::chrono::duration<float>(now - startTime).count();
+            float elapsed = std::chrono::duration<float>(now - startTime).count();
+            if (viewer->presentation().enabled || viewer->playback().active()) {
+                if (!stagePaused)
+                    animationSeconds += dt;
+                elapsed = static_cast<float>(animationSeconds);
+            }
             viewer->drawNative(ext.width, ext.height, elapsed);
         }
 
@@ -233,6 +494,7 @@ class NativeWindow {
 
   private:
     model_viewer::Viewer* viewer = nullptr;
+    StudioControlState studioState{};
     std::array<bool, 256> held{};
     POINT mousePos{};
     bool draggingOrbit = false;
@@ -241,26 +503,46 @@ class NativeWindow {
     bool clipped = false;
     bool cursorReleased = false;
     bool skipDelta = false;
+    bool stagePaused = false;
 
     void updateTitle() const {
         if (!handle || !viewer)
             return;
+        std::wstring status;
+        const auto& clips = viewer->playback();
+        if (clips.clipCount()) {
+            status += std::format(L"  |  Clip {}/{} {}  P pause/play, N next, Shift+N previous, J/L step, K rewind",
+                                  clips.clipIndex() + 1, clips.clipCount(), clips.playing() ? L"playing" : L"paused");
+        } else if (viewer->presentation().enabled) {
+            status += stagePaused ? L"  |  P resume stage" : L"  |  P pause stage";
+        }
+        if (studioState.studio) {
+            status += std::format(L"  |  Studio {:.1f}mm {:+.1f}EV{}", studioState.focalMm,
+                                  studioState.exposureEV, studioState.bloom > 0.0f ? L" Bloom" : L"");
+        }
+        if (studioState.debug != 0) {
+            status += std::format(L"  |  Debug: {}", debugModeLabelW(studioState.debug));
+        }
         if (viewer->camera.isFlying()) {
             const auto speed = viewer->camera.flightSpeedScale();
             const std::wstring title =
                 cursorReleased
-                    ? L"RaySynapse Model Viewer  |  Free flight (cursor free: click or Tab to look, ` orbit)"
-                    : std::format(L"RaySynapse Model Viewer  |  Free flight ({:.2f}x)  |  "
-                                  L"` orbit, mouse look, WASD/EQ, wheel speed, Tab cursor, R reset, Esc quit",
-                                  speed);
+                    ? std::format(
+                          L"RaySynapse Model Viewer{}  |  Free flight (cursor free: click or Tab to look, ` orbit)",
+                          status)
+                    : std::format(
+                          L"RaySynapse Model Viewer{}  |  Free flight ({:.2f}x)  |  "
+                          L"` orbit, mouse look, WASD/EQ, wheel speed, Tab cursor, Y studio, I debug, B bloom, R reset",
+                          status, speed);
             SetWindowTextW(handle, title.c_str());
             return;
         }
         const std::wstring title =
             viewer->camera.animateKey
-                ? L"RaySynapse Model Viewer  |  Drag orbit, wheel zoom, Space stop light, R reset, ` fly"
-                : L"RaySynapse Model Viewer  |  Drag orbit, wheel zoom, Space light, R reset, ` fly, Esc "
-                  L"quit";
+                ? std::format(L"RaySynapse Model Viewer{}  |  Drag orbit, Space stop light, Y studio, I debug, B bloom, R reset, ` fly",
+                              status)
+                : std::format(L"RaySynapse Model Viewer{}  |  Drag orbit, Space light, Y studio, I debug, B bloom, R reset, ` fly, Esc quit",
+                              status);
         SetWindowTextW(handle, title.c_str());
     }
 
@@ -336,10 +618,12 @@ class NativeWindow {
             viewer->camera.toggleNativeFlight(viewer->modelBounds(), aspect);
             cursorReleased = false;
             clearInput();
-            if (viewer->camera.isFlying())
+            if (viewer->camera.isFlying()) {
                 engageFlightCursor();
-            else
+            } else {
                 releaseFlightCursor();
+                viewer->resetHistory();
+            }
             updateTitle();
             return;
         }
@@ -355,13 +639,91 @@ class NativeWindow {
             updateTitle();
             return;
         }
+        if (key == 'P' && viewer->presentation().enabled) {
+            if (!repeated) {
+                stagePaused = !stagePaused;
+                updateTitle();
+            }
+            return;
+        }
+        if (viewer->playback().clipCount() &&
+            (key == 'P' || key == 'N' || key == 'J' || key == 'L' || key == 'K')) {
+            if ((!repeated || key == 'J' || key == 'L') &&
+                viewer->clipKey(static_cast<int>(key), (GetKeyState(VK_SHIFT) & 0x8000) != 0))
+                updateTitle();
+            return;
+        }
         if (key == 'R') {
             if (repeated)
                 return;
-            viewer->camera.resetAll();
+            viewer->resetCamera();
+            viewer->resetHistory();
             cursorReleased = false;
             clearInput();
             releaseFlightCursor();
+            updateTitle();
+            return;
+        }
+        if (key == 'Y') {
+            if (repeated)
+                return;
+            studioState.studio = !studioState.studio;
+            if (studioState.studio) {
+                studioState.filmic = true;
+                if (studioState.bloom <= 0.0f)
+                    studioState.bloom =
+                        studioState.savedBloom > 0.0f ? studioState.savedBloom : kDefaultStudioBloom;
+            }
+            studioState.applyAll(*viewer);
+            viewer->resetHistory();
+            updateTitle();
+            return;
+        }
+        if (key == 'I') {
+            if (repeated)
+                return;
+            studioState.debug = (studioState.debug + 1) % 6;
+            studioState.studio = true;
+            studioState.applyAll(*viewer);
+            updateTitle();
+            return;
+        }
+        if (key == 'B') {
+            if (repeated)
+                return;
+            if (studioState.bloom > 0.0f) {
+                studioState.savedBloom = studioState.bloom;
+                studioState.bloom = 0.0f;
+            } else {
+                studioState.bloom =
+                    studioState.savedBloom > 0.0f ? studioState.savedBloom : kDefaultStudioBloom;
+            }
+            studioState.studio = true;
+            studioState.applyAll(*viewer);
+            updateTitle();
+            return;
+        }
+        if (key == VK_OEM_4 || key == VK_OEM_6) {
+            const float delta = key == VK_OEM_6 ? 0.25f : -0.25f;
+            studioState.exposureEV = std::clamp(studioState.exposureEV + delta, -4.0f, 4.0f);
+            studioState.studio = true;
+            studioState.applyAll(*viewer);
+            updateTitle();
+            return;
+        }
+        if (key == VK_OEM_MINUS || key == VK_OEM_PLUS) {
+            const float delta = key == VK_OEM_PLUS ? 5.0f : -5.0f;
+            studioState.focalMm = std::clamp(studioState.focalMm + delta, 14.0f, 200.0f);
+            studioState.studio = true;
+            studioState.applyAll(*viewer);
+            updateTitle();
+            return;
+        }
+        if (key == VK_OEM_COMMA || key == VK_OEM_PERIOD) {
+            const float delta = key == VK_OEM_PERIOD ? 0.1f : -0.1f;
+            studioState.temperature = std::clamp(studioState.temperature + delta, -1.0f, 1.0f);
+            studioState.studio = true;
+            studioState.applyAll(*viewer);
             updateTitle();
             return;
         }
@@ -497,7 +859,8 @@ class NativeWindow {
 } // namespace
 
 int main(int argc, char** argv) try {
-    const auto opts = model_viewer::parseCli(argc, argv);
+    const auto cli = parseNativeCli(argc, argv);
+    const auto& opts = cli.base;
     if (opts.showHelp) {
         printUsage();
         return 0;
@@ -513,8 +876,13 @@ int main(int argc, char** argv) try {
         const unsigned captureHeight = (profile.maxRenderEdge * 9u) / 16u;
         model_viewer::Viewer viewer(shaderDir, nullptr, opts.qualityIndex, captureWidth, captureHeight);
         viewer.setShadows(opts.shadows);
-        if (!viewer.load(packPath))
+        if (!viewer.load(packPath, cli.stage))
             throw std::runtime_error(viewer.error());
+        if (cli.hasStudioOverrides) {
+            cli.studio.applyAll(viewer);
+            viewer.resetHistory();
+        }
+        cli.applyPose(viewer);
         if (opts.benchmark) {
             constexpr unsigned kWarmFrames = 12u;
             constexpr unsigned kTimedFrames = 60u;
@@ -536,16 +904,27 @@ int main(int argc, char** argv) try {
             }
             const auto stats = model_viewer::summarizeBenchmarkMs(frameMs);
             std::cout << std::format(
-                "CPU submission elapsed wall time ({} frames, {}x{}, quality={}, shadows={}): "
+                "CPU submission elapsed wall time ({} frames, {}x{}, quality={}, shadows={}, studio={}): "
                 "p50={:.3f} ms p95={:.3f} ms p99={:.3f} ms\n",
                 kTimedFrames, viewer.width(), viewer.height(), profile.name, opts.shadows ? "on" : "off",
-                stats.p50Ms, stats.p95Ms, stats.p99Ms);
+                cli.studio.studio ? "on" : "off", stats.p50Ms, stats.p95Ms, stats.p99Ms);
             viewer.camera.lightAzimuth = originalLight;
-            viewer.drawNative(captureWidth, captureHeight, 0.0f);
+            if (cli.studio.studio) {
+                viewer.resetHistory();
+                for (unsigned i = 0; i < kStudioCaptureSettleFrames; ++i)
+                    viewer.drawNative(captureWidth, captureHeight, 0.0f);
+            } else {
+                viewer.drawNative(captureWidth, captureHeight, 0.0f);
+            }
             viewer.capture(opts.capturePath);
             return 0;
         }
-        viewer.drawNative(captureWidth, captureHeight, 0.0f);
+        if (cli.studio.studio) {
+            for (unsigned i = 0; i < kStudioCaptureSettleFrames; ++i)
+                viewer.drawNative(captureWidth, captureHeight, 0.0f);
+        } else {
+            viewer.drawNative(captureWidth, captureHeight, 0.0f);
+        }
         viewer.capture(opts.capturePath);
         std::cout << "Adapter: " << viewer.adapter() << '\n';
         return 0;
@@ -559,10 +938,15 @@ int main(int argc, char** argv) try {
     // Declare Viewer after NativeWindow so Pipeline (swap chain) is destroyed before HWND.
     model_viewer::Viewer viewer(shaderDir, window.handle, opts.qualityIndex, startW, startH);
     viewer.setShadows(opts.shadows);
-    if (!viewer.load(packPath))
+    if (!viewer.load(packPath, cli.stage))
         throw std::runtime_error(viewer.error());
+    if (cli.hasStudioOverrides) {
+        cli.studio.applyAll(viewer);
+        viewer.resetHistory();
+    }
     std::cout << "Adapter: " << viewer.adapter() << '\n';
-    window.run(viewer);
+    cli.applyPose(viewer);
+    window.run(viewer, cli.studio);
     return 0;
 } catch (const std::exception& e) {
     std::cerr << "model-viewer: " << e.what() << '\n';

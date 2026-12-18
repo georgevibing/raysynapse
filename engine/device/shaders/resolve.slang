@@ -69,11 +69,94 @@ float3 yCoCg(float3 rgb) {
 }
 float3 fromYCoCg(float3 y) {return float3(y.x+y.y-y.z,y.x+y.z,y.x-y.y-y.z);}
 
+// Bloom comes from the current linear scene at every tap. The atmosphere is
+// integrated only once per output pixel, and is excluded even at the centre.
+float3 bloomPixel(int2 p) {
+#ifdef FOUR_SAMPLES
+    float3 c=0;
+    [unroll] for(int k=0;k<4;++k) {
+        float4 texel=sceneColor.Load(p,k);
+        c+=sceneUnits(texel.rgb);
+#ifndef ATMOSPHERE
+        if(texel.a<1. && motion.Load(p,k).w==0.) c+=frame.clear.rgb*(1.-texel.a);
+#endif
+    }
+    return c*.25;
+#else
+    float4 texel=sceneColor.Load(int3(p,0));
+    float3 c=sceneUnits(texel.rgb);
+#ifndef ATMOSPHERE
+    if(texel.a<1. && motion.Load(int3(p,0)).w==0.) c+=frame.clear.rgb*(1.-texel.a);
+#endif
+    return c;
+#endif
+}
+float3 opticalBloom(int2 pixel,float3 center) {
+    // Extract each individual pixel before spatial filtering. Even a single
+    // bright subpixel should contribute to a contiguous halo on both paths.
+    int2 size=int2(frame.screen.xy);
+    float3 sum=0;
+    [unroll] for(int y=-2;y<=2;++y) {
+        [unroll] for(int x=-2;x<=2;++x) {
+            int2 p=int2(bloomIndex(pixel.x+x,size.x),bloomIndex(pixel.y+y,size.y));
+            float3 tap=x==0 && y==0 ? center : bloomPixel(p);
+            float3 c=max(0,tap*frame.ambientExposure.w);
+            float peak=max(c.r,max(c.g,c.b));
+            sum+=c*(bloomGain(peak)*bloomWeight(x)*bloomWeight(y));
+        }
+    }
+    return sum;
+}
+float3 falseColour(float t) {
+    float x=saturate(t)*4.;
+    float3 c0=float3(.04,.07,.24), c1=float3(.08,.45,.82), c2=float3(.14,.76,.42);
+    float3 c3=float3(.96,.84,.16), c4=float3(.94,.20,.14);
+    if(x<1.) return lerp(c0,c1,x);
+    if(x<2.) return lerp(c1,c2,x-1.);
+    if(x<3.) return lerp(c2,c3,x-2.);
+    return lerp(c3,c4,x-3.);
+}
+float3 finishDebug(int mode,float3 exposed,float4 mv,float historyWeight) {
+    if(mode==1) {
+        float y=dot(max(0,exposed),float3(.2126,.7152,.0722));
+        if(y<=0.) return float3(0);
+        if(y>=64.) return float3(1);
+        return falseColour((log2(max(y,1e-6))+6.)/12.);
+    }
+    if(mode==2) {
+        if(mv.w<=0.) return float3(0);
+        float2 px=mv.xy*frame.screen.xy;
+        return float3(.5+.5*clamp(px/16.,-1.,1.),saturate(length(px)/16.));
+    }
+    if(mode==3) {
+        if(mv.w<=0.) return float3(0.,0.,.15);
+        float d=1.-saturate(log2(1.+max(0.,mv.w))/10.);
+        return float3(d);
+    }
+    if(mode==4) {
+        if(mv.w<=0.) return float3(0.,0.,.15);
+        if(historyWeight<=0.) return float3(.85,.10,.15);
+        return lerp(float3(.90,.55,.10),float3(.15,.90,.30),saturate(historyWeight));
+    }
+    float3 c=max(0,exposed);
+    float peak=max(c.r,max(c.g,c.b));
+    if(peak>=16.) return float3(1.,.10,.85);
+    if(peak>=4.) return float3(1.,.35,.05);
+    if(peak>=1.) return float3(1.,.85,.10);
+    float y=dot(c,float3(.2126,.7152,.0722));
+    return linearToSrgb(float3(saturate(y)))*.35;
+}
+
 struct Resolved {
     float4 display:SV_Target0;
     float4 history:SV_Target1;
 };
 
+// Cardinal cubic control. Clamp the result to the four enclosing samples.
+float4 catmullWeights(float f) {
+    float a=f*f,b=a*f;
+    return float4(-.5*f+a-.5*b,1.-2.5*a+1.5*b,.5*f+2.*a-1.5*b,-.5*a+.5*b);
+}
 Resolved psResolve(float4 position:SV_Position) {
     int2 pixel=int2(position.xy);
 #ifdef FOUR_SAMPLES
@@ -96,8 +179,39 @@ Resolved psResolve(float4 position:SV_Position) {
 #elif !defined(FOUR_SAMPLES)
     if(mv.w==0) value+=frame.clear.rgb*(1-current.a);
 #endif
+#ifdef ATMOSPHERE
+    float3 bloomCenter=current.rgb;
+#else
+    float3 bloomCenter=value;
+#endif
+#if defined(PHOTOMETRIC) && !defined(ATMOSPHERE)
+    // Projection moved the current image by jitter.xy. Gather at that offset
+    // to return to the stable pixel grid, including at a cut or a mixed edge
+    // with no reusable history. Motion already cancels the jitter delta.
+    [branch] if(frame.finishBloom.w>0.) {
+        float2 offset=frame.jitter.xy*frame.screen.xy;
+        float2 f=abs(offset);
+        int2 delta=int2(sign(offset));
+        int2 adjacent=clamp(pixel+delta,0,int2(frame.screen.xy)-1);
+        float3 x=bloomPixel(int2(adjacent.x,pixel.y));
+        float3 y=bloomPixel(int2(pixel.x,adjacent.y));
+        float3 xy=bloomPixel(adjacent);
+        float3 lo=min(min(value,x),min(y,xy));
+        float3 hi=max(max(value,x),max(y,xy));
+        float4 wx=catmullWeights(f.x),wy=catmullWeights(f.y);
+        float3 stable=0;
+        [unroll] for(int j=0;j<4;++j) {
+            [unroll] for(int i=0;i<4;++i) {
+                int2 p=clamp(pixel+delta*int2(i-1,j-1),0,int2(frame.screen.xy)-1);
+                stable+=bloomPixel(p)*(wx[i]*wy[j]);
+            }
+        }
+        value=clamp(stable,lo,hi);
+    }
+#endif
     // Do not filter depth across a silhouette. The photometric path
     // validates the support of the colour filter, including at a cutout.
+    float historyWeight=0;
     float weight=frame.temporal.x;
     if(weight>0&&mv.z>0&&all(uv>=0)&&all(uv<1)) {
         int2 size=int2(frame.screen.xy);
@@ -143,11 +257,11 @@ Resolved psResolve(float4 position:SV_Position) {
             float3 history=fromYCoCg(clamp(old,max(lo,mean-span),min(hi,mean+span)));
             // Reduce history for fast motion and partially covered surfaces.
             float speed=length(mv.xy*frame.screen.xy);
-            value=lerp(value,max(0,history),weight*saturate(current.a)/(1+.05*speed));
+            historyWeight=weight*saturate(current.a)/(1+.05*speed);
+            value=lerp(value,max(0,history),historyWeight);
         }
     }
     Resolved o;
-    o.display=float4(toDisplay(value*frame.ambientExposure.w),1);
 #ifdef PHOTOMETRIC
     if(frame.reserved[0].y>0) {
         float linear=value[uint(frame.reserved[1].y)];
@@ -156,8 +270,21 @@ Resolved psResolve(float4 position:SV_Position) {
         // Mixed scales and sample averages can lose low mantissa bits.
         uint word=asuint(linear);
         o.display=float4(float3((word>>24)&255u,(word>>16)&255u,(word>>8)&255u)/255.,1);
-    }
+    } else
 #endif
+    if(frame.finishBloom.z<=0.) {
+        o.display=float4(toDisplay(value*frame.ambientExposure.w),1);
+    } else {
+        float3 exposed=max(0,value*frame.ambientExposure.w);
+        int debugMode=int(frame.finishBloom.y+.5);
+        if(debugMode>0) {
+            o.display=float4(finishDebug(debugMode,exposed,mv,historyWeight),1);
+        } else {
+            [branch] if(frame.finishBloom.x>0.)
+                exposed+=opticalBloom(pixel,bloomCenter)*(frame.finishBloom.x*.25);
+            o.display=float4(toFinishedDisplay(exposed,frame.finishTone),1);
+        }
+    }
 #ifdef ATMOSPHERE
     o.history=float4(mv.z>0?min(value,65000.):float3(0),mv.z>0?mv.w:0);
 #else

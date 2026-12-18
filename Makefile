@@ -1,7 +1,7 @@
 # GNU Make targets for the RaySynapse developer preview.
 # Run C++ targets from a C++23 developer shell with CMake and your chosen generator.
 .DEFAULT_GOAL := help
-.PHONY: help build core portable example lights test check viewer viewer-capture viewer-web serve clean
+.PHONY: help build core portable example lights test check viewer viewer-capture viewer-web serve clean night-line night-line-web
 
 BUILD ?= out
 GENERATOR ?= Ninja
@@ -38,7 +38,7 @@ lights: ## Compare tiled, clustered and overflow light IDs without a GPU
 	ctest --test-dir "$(BUILD)/light-selection" -C Release -V --no-tests=error
 
 test: ## Run the model viewer Node tests without a GPU
-	node --test "examples/model-viewer/*.test.mjs"
+	node --test "examples/model-viewer/*.test.mjs" "examples/night-line/*.test.mjs" "examples/model-viewer/metrics/*.test.mjs"
 	node --test website/release.test.mjs
 
 check: core example lights test ## Check the CPU core, both examples, viewer and release metadata
@@ -46,6 +46,14 @@ check: core example lights test ## Check the CPU core, both examples, viewer and
 viewer: ## Build the Windows D3D12 model viewer into out/viewer/player
 	cmake -S examples/model-viewer -B "$(BUILD)/viewer" $(release)
 	cmake --build "$(BUILD)/viewer" --config Release
+
+night-line: viewer ## Build the Blender railway hall and open it on Windows
+	node examples/night-line/build.mjs --out "$(BUILD)/night-line"
+	"$(BUILD)/viewer/player/model-viewer.exe" "$(BUILD)/night-line/night-line.pack" --stage examples/night-line/night-line.stage --studio
+
+night-line-web: viewer-web ## Build Night Line for WebGPU, then open the printed ?stage link
+	node examples/night-line/build.mjs --out "$(BUILD)/night-line" --player "$(BUILD)/viewer-web/player"
+	$(MAKE) serve BUILD="$(BUILD)" PORT="$(PORT)"
 
 viewer-capture: OUTPUT ?= $(BUILD)/viewer-capture.png
 viewer-capture: ## Save a PNG from the built Windows viewer with OUTPUT and QUALITY

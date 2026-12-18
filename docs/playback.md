@@ -1,0 +1,46 @@
+# Play a skeletal animation
+
+Use a compiled `.rig` to play joint and morph tracks. A `.pack` stores static geometry. The [browser viewer](../examples/model-viewer/README.md) static GLB importer shows the rest pose.
+
+## Open the built player
+
+Run `node engine/animation/ribbon.mjs out/ribbon.rig` and launch `out/viewer/player/model-viewer.exe out/ribbon.rig --clip-time 1`. Omit `--clip-time 1` for normal playback. For WebGPU, generate the same fixture with `node engine/animation/ribbon.mjs out/viewer-web/player/demo.rig`, then `make serve` and open [the animated viewer](http://127.0.0.1:8080/?rig). Add `&still` to hold the start pose. The ribbon is a diagnostic fixture.
+
+Press **P** to pause or resume, **J** or **L** to step ten percent in either direction and **K** to rewind. **N** and **Shift+N** cycle clips. A rig replaces the scene and cannot be combined with a stage. The viewer samples up to eight clips at five instants to frame playback. Zoom out if a pose exceeds that estimate. Vertex alpha can require a single-frame fallback in Studio. Remove the query string or open the example again to return to the static camera.
+
+## Try a two-second clip
+
+From the repository root, generate a small test strip using Node. The second command shows how to compile your own animated glTF file after installing the [compiler dependencies](../engine/animation/README.md#compile-gltf).
+
+```sh
+node engine/animation/ribbon.mjs out/ribbon.rig
+node engine/animation/compile.mjs models/arm.glb out/arm.rig
+```
+
+In a C++23 viewer, enable `ENGINE_BUILD_ASSETS` and `ENGINE_BUILD_ANIMATION` before adding the engine in CMake. Link `engine::animation` alongside `engine::device`. Load the scene before creating the pipeline. For WebAssembly, first mount the same bytes at the path you pass to `loadRig`.
+
+```cpp
+#include "examples/model-viewer/clip-player.hpp"
+
+model_viewer::ClipPlayer clips;
+auto scene = clips.loadRig("out/ribbon.rig", {.initialClipName = "bend"});
+```
+
+In the draw loop, pass elapsed seconds since the previous frame. Use zero on the first frame. Keep the scene in place for the pipeline's lifetime.
+
+```cpp
+if (clips.active() && !clips.advance(dt))
+    throw std::runtime_error("Invalid playback interval");
+clips.submit(pipeline, scene, view, lighting, effects);
+```
+
+At one second, the strip's top edge moves 0.84 units right and 0.12 up. The hinge stays put. At two seconds, the strip returns to its starting pose.
+
+## Inspect and switch clips
+
+- Pause with `clips.setPlaying(false)` and use `clips.seek(1.0)` to inspect the peak on the next draw. Resume with `clips.setPlaying(true)`. Check each return value. Invalid times and unknown clip names return false.
+- Use `clipCount()` and `clipName(i)` to list the available clips. On a multi-clip rig, `selectClip(1, 0.2f)` blends into the second clip over 0.2 seconds of playback. A zero duration switches immediately and resets history.
+- Call `setLooping(false)` to hold the last pose. At `scrubNormalized(1.0)`, a looping clip wraps to the start and a one-shot holds the end. Seek to zero to replay a finished clip.
+- For a model change, prepare a new [ClipPlayer](../examples/model-viewer/clip-player.hpp) and scene together. Swap both in only after upload succeeds. Use an inactive player for static scenes.
+
+Default skinning preserves vertex RGBA. Opt into `ClipOptions::packedMotion` only with a matching motion shader, a single animated range and opaque vertex colours. It stores the previous position with RGB8. Pass camera cuts through `view.cut` so submission resets motion and history. Use the [engine animation API](../engine/animation/README.md#use-it-in-another-application) for independent actors sharing a stage.

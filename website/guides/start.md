@@ -2,6 +2,8 @@
 
 RaySynapse is a modular C++23 renderer for Windows and the web. Start with a browser demo or build the core on your machine.
 
+Try the [Night Line tutorial](../../examples/night-line/README.md) to build a Blender scene, light it and compare Studio with the standard viewer. Requires a source build.
+
 ## Open a model
 
 1. Open the [model viewer](https://georgevibing.github.io/raysynapse/viewer/) in desktop Chromium with WebGPU enabled. You should see a rangefinder camera.
@@ -42,5 +44,7 @@ target_link_libraries(my_player PRIVATE engine::render)
 Replace `my_player` with your target name. Follow [Render a scene](../../engine/render/README.md) to submit draws, or add [device and asset modules](../../engine/README.md#use-it-in-another-cmake-project).
 
 ## What the alpha covers
+
+Use the [roadmap](../../docs/roadmap.md) to distinguish runnable experiments from verified features.
 
 The [alpha release](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.2) includes the web viewer and source. These guides track main. Expect changes to APIs, shaders and asset formats. Check [tested platforms and limits](../../docs/build.md#qualification-and-limitations) before choosing a target.
