@@ -1,0 +1,129 @@
+#pragma once
+
+// Offscreen views for the photometric raster Pipeline. Each target owns its
+// HDR, motion, depth, history, descriptor table and flight slots. The scene
+// geometry, shaders, light map and environment stay shared.
+
+#include "overlay.hpp"
+#include "slot.hpp"
+#include <stdexcept>
+#include <vector>
+
+namespace engine::gpu::d3d12 {
+
+// Allocation size of one complete target set. Replacing a set briefly holds both.
+inline constexpr UINT64 targetMemoryLimit = UINT64(768) << 20;
+
+struct TargetView {
+    // The first five entries are also RTV slots. HDR and MOTION must stay adjacent.
+    enum Image : UINT { HDR, MOTION, HISTORY0, HISTORY1, COLOR, DEPTH, IMAGES };
+    struct Flight {
+        Slot slot;
+        Resource lights;
+    };
+    RenderTarget shape;
+    std::array<Resource, IMAGES> images;
+    Descriptors rtvs, dsv, heap;
+    // Separate from the window path, so several views in one frame do not wait on each other.
+    std::array<Flight, FRAME_COUNT> flights;
+    unsigned write = 0;
+    size_t cursor = 0;
+};
+
+struct TargetSet {
+    HudPass hud;
+    std::array<Slot, FRAME_COUNT> slots; // Window composition only.
+    std::array<UploadRing, FRAME_COUNT> rings;
+    std::vector<TargetView> targets;
+    std::vector<uint8_t> drawn;
+    size_t cursor = 0;
+    // Set while commands are recorded. It stays set if recording or submission throws.
+    bool failed = false;
+};
+
+inline D3D12_RESOURCE_DESC targetDesc(const RenderTarget& shape, UINT image, UINT samples) {
+    const bool z = image == TargetView::DEPTH;
+    const auto format = z                            ? DEPTH_FORMAT
+                        : image == TargetView::COLOR ? DXGI_FORMAT_R8G8B8A8_TYPELESS
+                                                     : HDR_FORMAT;
+    auto desc = imageDesc(shape.width, shape.height, format,
+                          z ? D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL : D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
+    if (z || image == TargetView::HDR || image == TargetView::MOTION)
+        desc.SampleDesc.Count = samples;
+    return desc;
+}
+
+// Uses the adapter's own allocation sizes. Call before creating anything.
+inline void checkTargetMemory(Context& context, std::span<const RenderTarget> list, UINT samples) {
+    UINT64 total = 0;
+    for (const auto& shape : list)
+        for (UINT i = 0; i < TargetView::IMAGES; ++i) {
+            const auto desc = targetDesc(shape, i, samples);
+            const auto info = context.gpu->GetResourceAllocationInfo(0, 1, &desc);
+            if (info.SizeInBytes > targetMemoryLimit - total)
+                throw std::length_error("Pipeline render targets exceed 768 MiB. Use fewer or smaller targets, "
+                                        "or one scene sample");
+            total += info.SizeInBytes;
+        }
+}
+
+// The descriptor table is left empty. Its layout belongs to the pipeline.
+inline TargetView createTarget(Context& context, const RenderTarget& shape, UINT samples, bool reverse,
+                               UINT descriptors) {
+    TargetView result;
+    result.shape = shape;
+    auto& gpu = *context.gpu.Get();
+    result.rtvs.create(gpu, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, TargetView::DEPTH);
+    result.dsv.create(gpu, D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 1);
+    result.heap.create(gpu, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, descriptors);
+    D3D12_RENDER_TARGET_VIEW_DESC encoded{};
+    encoded.Format = OUTPUT_FORMAT;
+    encoded.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
+    for (UINT i = 0; i < TargetView::DEPTH; ++i) {
+        const bool display = i == TargetView::COLOR;
+        // Match clearTarget and the scene pass clears. The resolve covers every display
+        // pixel, so RenderTarget::clearHint has nothing to speed up here.
+        D3D12_CLEAR_VALUE clear{};
+        clear.Format = display ? OUTPUT_FORMAT : HDR_FORMAT;
+        clear.Color[3] = display ? 1.f : 0.f;
+        result.images[i] =
+            context.create(targetDesc(shape, i, samples), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                           D3D12_HEAP_TYPE_DEFAULT, L"Pipeline target", &clear);
+        gpu.CreateRenderTargetView(result.images[i].Get(), display ? &encoded : nullptr, result.rtvs.cpu(i));
+    }
+    D3D12_CLEAR_VALUE farthest{};
+    farthest.Format = DEPTH_FORMAT;
+    farthest.DepthStencil = {reverse ? 0.f : 1.f, 0};
+    auto& z = result.images[TargetView::DEPTH];
+    z = context.create(targetDesc(shape, TargetView::DEPTH, samples), D3D12_RESOURCE_STATE_DEPTH_WRITE,
+                       D3D12_HEAP_TYPE_DEFAULT, L"Pipeline target depth", &farthest);
+    gpu.CreateDepthStencilView(z.Get(), nullptr, result.dsv.cpu(0));
+    return result;
+}
+
+// A monitor shows black until its first view, and empty history can never be reused.
+inline void clearTarget(List& list, const TargetView& view) {
+    for (const UINT i : {TargetView::HISTORY0, TargetView::HISTORY1, TargetView::COLOR}) {
+        auto& image = *view.images[i].Get();
+        const float value[4]{0, 0, 0, i == TargetView::COLOR ? 1.f : 0.f};
+        transition(list, image, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                   D3D12_RESOURCE_STATE_RENDER_TARGET);
+        list.ClearRenderTargetView(view.rtvs.cpu(i), value, 0, nullptr);
+        transition(list, image, D3D12_RESOURCE_STATE_RENDER_TARGET,
+                   D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    }
+}
+
+// Start a list that needs no frame constants. Waits only for this slot's previous use.
+inline List& openCommands(Context& context, Slot& slot) {
+    if (!slot.allocator) {
+        slot.allocator = context.allocator();
+        slot.list = context.commandList(*slot.allocator.Get());
+    } else {
+        context.wait(slot.serial);
+        check(slot.allocator->Reset(), "Reset composition allocator");
+        check(slot.list->Reset(slot.allocator.Get(), nullptr), "Reset composition commands");
+    }
+    return *slot.list.Get();
+}
+} // namespace engine::gpu::d3d12

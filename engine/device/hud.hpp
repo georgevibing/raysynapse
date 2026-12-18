@@ -16,7 +16,7 @@
 
 namespace engine::gpu {
 
-// An offscreen forward view. Dimensions are independent of the window. An
+// An offscreen Device or Pipeline view. Dimensions are independent of the window. An
 // optional scene material ID displays this feed as albedo in later views.
 struct RenderTarget {
     unsigned width = 0, height = 0;

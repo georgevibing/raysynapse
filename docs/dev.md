@@ -36,9 +36,14 @@ Try these next.
 | `night-line` | `make viewer`, then the [Night Line](../examples/night-line/README.md) pack | `make viewer-web` with `?stage` |
 | `particles` | None. `make lab-test` replays on the CPU | `make particle-lab-web`, [Particle Lab](../examples/particle-lab/README.md) |
 | `game` | `make game`, [Night Shift](../examples/game/README.md) at the ticket counter | `make game-web` |
+| `orbit` | `make orbit`, [Tidal Relay](../examples/orbit/README.md) at the reef | `make orbit-web` |
 | `relay` | `make relay`, [Relay](../examples/relay/README.md) telegraph keys | `make relay-web` |
 
 `./dev list` shows each make target and whether it is built. `./dev help fire` explains one player. Aliases include `night-shift`, `coal`, `orrery` and `lab`.
+
+### Try a game
+
+Use `./dev game -- --pipeline` for the lit station or `./dev game --web -- pipeline` for the browser. The plain `game` command keeps the forward path. Try `./dev orbit` or `./dev orbit --web` for a smaller game that builds without Blender. On Windows substitute `./dev.cmd`. To replay the same rescue unattended run `./dev orbit -- --smoke 900` or `./dev orbit --web -- smoke=900`.
 
 ### Prepare the Blender packs
 

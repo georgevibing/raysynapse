@@ -1,0 +1,85 @@
+#pragma once
+
+// Offscreen views for the HDR Pipeline. Header only. The Pipeline creates the
+// images because their layouts depend on its quality settings.
+
+#include "scene-pass.hpp"
+#include "../hud.hpp"
+#include <array>
+#include <cstdint>
+#include <span>
+#include <stdexcept>
+#include <vector>
+
+namespace engine::webgpu {
+
+// Everything one view writes before its display image. The window owns one set
+// and each render target another, so temporal history never crosses views.
+struct ViewImages {
+    Image hdr, motion, depth;
+    std::array<Image, 2> history;
+    std::array<wgpu::BindGroup, 2> resolve; // Indexed by write, reads the other history.
+    unsigned write = 0;
+};
+
+struct DisplayTarget {
+    gpu::RenderTarget shape;
+    wgpu::Texture texture;
+    wgpu::TextureView view, albedo; // unorm for the resolve and HUD, sRGB for scene materials
+    ViewImages scene;
+
+    // Submitted work keeps its storage until it completes. Call only once no
+    // bind group that can still be submitted refers to these images.
+    void destroy() const {
+        for (const auto& item : {texture, scene.hdr.texture, scene.motion.texture, scene.depth.texture,
+                                 scene.history[0].texture, scene.history[1].texture})
+            if (item)
+                item.Destroy();
+    }
+};
+
+struct DisplayTargets {
+    std::vector<DisplayTarget> items;
+    std::vector<uint8_t> rendered;        // Nonzero once drawn, in target order.
+    std::vector<SurfaceMaterial> monitor; // Scene materials showing feeds. Empty without feeds.
+    unsigned recorded = 0;                // Views submitted since the last present.
+};
+
+// Fits three 1920 x 1080 views at four samples. Window images are separate.
+inline constexpr uint64_t maxTargetBytes = uint64_t(768) << 20;
+
+// Two RGBA16F attachments and D32 per sample, two RGBA16F histories and BGRA8.
+constexpr uint64_t targetBytes(const gpu::RenderTarget& target, unsigned samples) {
+    return uint64_t(target.width) * target.height * (uint64_t(samples) * (8 + 8 + 4) + 2 * 8 + 4);
+}
+
+// Call after detail::validateTargets, which bounds every extent.
+inline void validateTargetMemory(std::span<const gpu::RenderTarget> targets, unsigned samples) {
+    uint64_t bytes = 0;
+    for (const auto& target : targets)
+        bytes += targetBytes(target, samples);
+    if (bytes > maxTargetBytes)
+        throw std::length_error("HDR render targets exceed 768 MiB. Reduce their size, count or samples");
+}
+
+// Show feeds on their materials for the lifetime of the scope, including when
+// recording throws. Without feeds it does nothing.
+class FeedScope {
+    std::vector<SurfaceMaterial>*scene = nullptr, *feeds = nullptr;
+
+  public:
+    FeedScope(std::vector<SurfaceMaterial>& materials, std::vector<SurfaceMaterial>& monitor, bool enabled) {
+        if (!enabled || monitor.empty())
+            return;
+        scene = &materials;
+        feeds = &monitor;
+        scene->swap(*feeds);
+    }
+    ~FeedScope() {
+        if (scene)
+            scene->swap(*feeds);
+    }
+    FeedScope(const FeedScope&) = delete;
+    FeedScope& operator=(const FeedScope&) = delete;
+};
+} // namespace engine::webgpu

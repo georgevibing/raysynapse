@@ -244,7 +244,13 @@ void skinRanges() {
     const auto whole = [&](const gpu::detail::SkinUpload::Ranges& r) {
         return r.size() == 1 && at(r, 0, 4, 36) && r.bytes == 36 * sizeof(Vertex);
     };
-    require(upload.ranges().empty(), "No copies before a publication");
+    require(upload.ranges().empty() && !upload.ranges().stagingCapacity(36 * sizeof(Vertex)),
+            "No copies before a publication");
+    gpu::detail::SkinUpload::Ranges one;
+    one.bytes = 3 * sizeof(Vertex);
+    require(one.stagingCapacity(4096 * 65 * 3 * sizeof(Vertex)) == 256 &&
+                one.stagingCapacity(one.bytes) == one.bytes, "One triangle must not reserve a full stream");
+    rejects([&] { (void)one.stagingCapacity(1); });
 
     require(publish(4, 4) && publish(14, 3), "Publish two actors");
     auto r = upload.ranges();
@@ -499,6 +505,10 @@ void finish() {
     static_assert(offsetof(gpu::detail::Constants, finishTone) == 512);
     static_assert(offsetof(gpu::detail::Constants, finishBloom) == 528);
 
+    static_assert(offsetof(gpu::detail::Constants, fog) == 544);
+    static_assert(offsetof(gpu::detail::Constants, optics) == 560);
+    static_assert(offsetof(gpu::detail::Constants, probes) == 576);
+
     const gpu::Finish off{};
     require(!off.filmic && off.temperature == 0.f && off.contrast == 1.f && off.saturation == 1.f &&
                 off.bloom == 0.f && off.debug == 0 && !gpu::detail::finishEnabled(off),
@@ -542,6 +552,16 @@ void finish() {
     for (int bad : {-1, 6, 99})
         rejectFinish({.debug = bad});
 
+    for (float bad : {0.f, -1.f, nan, inf, -inf})
+        rejectFinish({.focusDistance = bad});
+    for (float bad : {-.01f, 1.01f, nan, inf, -inf})
+        rejectFinish({.shutter = bad});
+    for (float bad : {-.01f, 32.01f, nan, inf, -inf}) {
+        rejectFinish({.defocus = bad});
+        rejectFinish({.maxBlurPixels = bad});
+    }
+    rejectFinish({.maxBlurPixels = .99f});
+
     // Disabled vs active packing, equality, and preservation across photometry/atmosphere.
     const gpu::Effects base{};
     const auto baseConstants = gpu::detail::constants(packet, light, base, 512, UINT32_MAX);
@@ -549,18 +569,30 @@ void finish() {
                 baseConstants.finishBloom == glm::vec4(0, 0, 0, 0),
             "Disabled finish must pack inactive identity constants");
 
+    auto room = base;
+    room.finish = {.focusDistance = 1.5f, .defocus = 4, .shutter = .25f, .maxBlurPixels = 16};
+    require(room.sharesHistory(base), "Lens controls must preserve linear temporal history");
+    room.probes = materials::bakeProbes({.lower = {-1,-1,-1}, .upper = {1,1,1}},
+                                        [](glm::vec3, glm::vec3) { return glm::vec3(.5f); }, 128);
+    auto mist = light;
+    mist.fogColor = {.5f, .4f, .1f};
+    mist.fogDensity = .01f;
+    const auto local = gpu::detail::constants(packet, mist, room, 512, UINT32_MAX);
+    require(!room.sharesHistory(base) && local.probes == room.probes &&
+                local.fog == glm::vec4(mist.fogColor, mist.fogDensity) &&
+                local.optics == glm::vec4(1.5f, 4.f, .25f, 16.f), "Room and lens uniform packing");
     auto stable = base;
     stable.recenter = true;
     const auto centred = gpu::detail::constants(packet, light, stable, 512, UINT32_MAX);
     require(!base.sharesHistory(stable) && centred.finishBloom == glm::vec4(0, 0, 0, 1),
             "Centre correction is independent of grading and invalidates history");
 
-    const std::array<gpu::Finish, 6> singles{{{.filmic = true},
+    const std::array<gpu::Finish, 8> singles{{{.filmic = true},
                                               {.temperature = .35f},
                                               {.contrast = 1.25f},
                                               {.saturation = .75f},
                                               {.bloom = .4f},
-                                              {.debug = 4}}};
+                                              {.debug = 4}, {.shutter = .25f}, {.defocus = 4}}};
     for (const auto& setting : singles) {
         require(gpu::detail::finishEnabled(setting), "Any non-default finish field must activate finish");
         gpu::Effects active = base;

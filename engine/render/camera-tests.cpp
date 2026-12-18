@@ -411,6 +411,44 @@ void checkForwardDevice() {
     check(glm::distance(wRow(perspective), lens.forward) < 1e-6f, "A perspective W row is the view axis");
 }
 
+// Compare the photometric shader's row-based receiver and previous depth
+// against independent pick rays and camera-space distances.
+void checkParallelReceivers() {
+    Scene scene;
+    Renderer<> renderer(scene);
+    auto old = rolled(8);
+    old.aspect = 640.f / 360.f;
+    old.forward = glm::normalize(glm::vec3(1, .27f, -.15f));
+    renderer.prepare(input(old));
+    auto lens = old;
+    lens.eye += glm::vec3(.11f, -.03f, .05f);
+    lens.forward = glm::normalize(lens.forward + glm::vec3(0, .04f, .03f));
+    const auto& view = renderer.prepare(input(lens)).view;
+    const auto rows = glm::transpose(view.viewProjection);
+    const glm::vec3 x(rows[0]), y(rows[1]), z(rows[2]);
+    const auto forward = glm::normalize(z);
+    check(!view.reset && glm::distance(forward, lens.forward) < 1e-6f, "Parallel camera axis or cut");
+    for (auto pixel : {glm::vec2{4.125f, 5.625f}, glm::vec2{320.5f, 180.5f}, glm::vec2{636.875f, 358.375f}}) {
+        const auto uv = pixel * glm::vec2(view.screen.z, view.screen.w) - glm::vec2(view.jitter);
+        const auto xy = (uv - .5f) * glm::vec2(2, -2);
+        const auto origin = x * (xy.x / glm::dot(x, x)) + y * (xy.y / glm::dot(y, y));
+        const auto ray = lens.ray(uv.x, uv.y);
+        check(ray && glm::distance(ray->direction, forward) < 2e-6f, "Parallel receiver view vector");
+        for (const auto distance : {.3f, 9.f, 24.f}) {
+            const auto p = ray->origin + ray->direction * (distance - lens.nearClip);
+            const auto prior = p + glm::vec3(.25f, -.07f, .865f);
+            const auto clip = view.viewProjection * glm::vec4(p, 1);
+            const auto previous = view.previousVP * glm::vec4(prior, 1);
+            const float depth = glm::dot(forward, p - lens.eye);
+            const float previousDepth = depth + (previous.z - clip.z) / glm::length(z);
+            check(clip.w == 1 && previous.w == 1 &&
+                      glm::distance(p - lens.eye, origin + forward * depth) < 1e-5f &&
+                      std::abs(previousDepth - glm::dot(prior - old.eye, old.forward)) < 1e-5f,
+                  "Parallel spot receiver or history depth");
+        }
+    }
+}
+
 glm::mat4 at(float x, float depth) {
     return glm::translate(glm::mat4(1), glm::vec3(x, 0, -depth));
 }
@@ -447,6 +485,7 @@ int main() try {
     checkLensTransitions();
     checkHistory();
     checkForwardDevice();
+    checkParallelReceivers();
     checkCulling();
     std::cout << "camera tests passed\n";
     return 0;

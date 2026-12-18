@@ -1,8 +1,11 @@
 #pragma once
 #include "device.hpp"
+#include <optional>
+#include "../materials/probes.hpp"
 #include "../render/bend.hpp"
 #include "../render/shadow-pages.hpp"
 #include "../render/renderer.hpp"
+#include "../render/transparency.hpp"
 
 namespace engine::render::atmosphere {
 struct Atlas;
@@ -65,6 +68,7 @@ struct Finish {
     float saturation = 1;  // Display-linear chroma scale in [0, 2].
     float bloom = 0;       // Local HDR bloom in [0, 1].
     int debug = 0;         // 0=off, 1=luminance, 2=velocity, 3=depth, 4=history, 5=HDR headroom.
+    float focusDistance = 1, defocus = 0, shutter = 0, maxBlurPixels = 12;
     bool operator==(const Finish&) const = default;
 };
 
@@ -109,6 +113,7 @@ struct Effects {
     // Keep earlier dynamic RGBA geometry in the same upload/refit tail. The default
     // preserves whole-tail packing for clients with only a skinned mesh.
     unsigned firstPackedDraw = UINT32_MAX;
+    materials::Probes probes{};
     bool operator==(const Effects&) const = default;
 
     [[nodiscard]] float motionStart(unsigned firstDynamic, std::size_t drawCount) const {
@@ -145,7 +150,11 @@ class Pipeline final {
     [[nodiscard]] std::string adapter() const;
     [[nodiscard]] bool tracing() const;
     void resize(unsigned width, unsigned height);
-    void reset() { renderer.reset(); }
+    void reset();
+    // Declare persistent offscreen views before recording a batch. Each target has
+    // independent camera cuts and linear history. Present consumes the batch.
+    void setTargets(std::span<const RenderTarget> targets);
+    void present(const Hud& hud, glm::vec4 clear = {0, 0, 0, 1});
     // Copy a HUD composited after the display resolve on every later draw.
     // Sprites and text only. An empty Hud removes it. Stage engine_stage_hud.
     void setHud(const Hud& hud);
@@ -172,63 +181,33 @@ class Pipeline final {
         return shadowSet ? shadowSet->stats() : render::shadows::Stats{};
     }
 
+    // Optionally order split glass after culling and before the device sees the packet.
+    // Passing nullopt restores draw-centre ordering. Stats describe the latest view.
+    void setTriangleOrder(std::optional<render::TriangleOrderLimits> limits);
+    [[nodiscard]] render::TriangleOrderStats triangleOrderStats() const { return lastOrder; }
+
     // Lighting changes invalidate history unless continuous motion is declared.
     template <class Policy = render::ScenePolicy>
     void draw(render::ViewInput input, const Lighting& lighting = {}, const Effects& effects = {},
               Policy&& policy = Policy{}, const render::Bend* bend = nullptr) {
-        // Reverse depth, sky, clustered lights, obscurance, shadows and upscaling
-        // assume a perspective eye. The forward Device supports parallel views.
-        if (input.camera.orthographic())
-            throw std::invalid_argument(
-                "Pipeline requires a perspective camera. Render orthographic views with gpu::Device");
-        if (input.width != width || input.height != height || input.gpuDriven ||
-            input.sampling == render::Sampling::progressive)
-            throw std::invalid_argument("Pipeline requires a matching direct single or temporal view");
-        if ((bend != nullptr) != (bendSize != 0) ||
-            (bend && (!effects.packedMotion || effects.firstPackedDraw != UINT32_MAX)))
-            throw std::invalid_argument("Bend pipeline requires its field and packed motion");
-        (void)effects.motionStart(renderer.output().firstDynamic, renderer.output().instances.size());
-        if (bend) {
-            bend->validate();
-            input.cut |= !bend->compatible(lastBend);
-        }
-        checkProfile(input, lighting, effects);
-        const auto sun = lightView(lighting, effects);
-        input.cut |= !effects.sharesHistory(lastEffects) || lighting.exposure != lastLight.exposure ||
-                     selection.reconstructSpots != lastReconstruction ||
-                     (!effects.continuousLighting && (lighting != lastLight || changedLights));
-        const auto& packet = renderer.prepare(input, {sun}, std::forward<Policy>(policy));
-        if (bend)
-            renderer.output().bend = render::BendProfile::pose(*bend, lastBend, bendSize, packet.view.reset);
-        try {
-            if (std::ranges::any_of(packet.wireframe, [](bool value) { return value; }))
-                throw std::invalid_argument("Pipeline requires filled geometry");
-            renderer.output().clipPlanes = {input.camera.nearClip, input.camera.farClip};
-            if (photometric) {
-                localSet.build(packet.view, sources, selection);
-                renderer.output().lightWords = localSet.words();
-                renderer.output().reconstructSpots = selection.reconstructSpots;
-                renderer.output().plainSpots = reconstructedList && shadowOptions.lights.empty();
-            }
-            if (shadowSet)
-                prepareShadows(lighting, effects);
-            if (!submit(packet, lighting, effects)) {
-                if (shadowSet)
-                    shadowSet->reset();
-                renderer.reset();
-            }
-        } catch (...) {
-            if (shadowSet)
-                shadowSet->reset();
-            renderer.reset();
-            throw;
-        }
-        if (bend)
-            lastBend = *bend;
-        changedLights = false;
-        lastReconstruction = selection.reconstructSpots;
-        lastEffects = effects;
-        lastLight = lighting;
+        if (batch)
+            throw std::logic_error("Present offscreen views before drawing to the window");
+        run(renderer, direct, UINT32_MAX, width, height, input, lighting, effects,
+            std::forward<Policy>(policy), bend);
+        for (auto& view : views)
+            view->renderer.reset();
+    }
+
+    template <class Policy = render::ScenePolicy>
+    void renderTo(unsigned target, render::ViewInput input, const Lighting& lighting = {},
+                  const Effects& effects = {}, Policy&& policy = Policy{}) {
+        if (target >= views.size())
+            throw std::invalid_argument("Render target out of range");
+        auto& view = *views[target];
+        run(view.renderer, view.history, target, targets[target].width, targets[target].height,
+            input, lighting, effects, std::forward<Policy>(policy), nullptr);
+        view.used = true;
+        batch = true;
     }
 
 #ifndef __EMSCRIPTEN__
@@ -243,6 +222,7 @@ class Pipeline final {
     struct Impl;
     std::unique_ptr<Impl> impl_;
     struct Packet : render::FramePacket<1> {
+        unsigned target = UINT32_MAX;
         glm::vec2 clipPlanes{};
         std::span<const uint32_t> lightWords;
         bool reconstructSpots = false;
@@ -265,12 +245,12 @@ class Pipeline final {
     render::Renderer<1, Packet> renderer;
     unsigned width, height;
     size_t bendSize{};
-    bool photometric = false, changedLights = false, directionalRefinement = false;
+    bool photometric = false, reversedDepth = false, directionalRefinement = false, hasEnvironment = false;
     bool jointFiltering = false;
     float atmosphereHeight = 0;
     std::vector<render::lights::Light> sources;
     render::lights::Options selection;
-    bool reconstructedList = false, lastReconstruction = false;
+    bool reconstructedList = false;
     render::lights::Set localSet;
     const render::Scene* shadowScene = nullptr;
     std::unique_ptr<render::shadows::Set> shadowSet;
@@ -287,11 +267,91 @@ class Pipeline final {
     void prepareMaps(std::span<const MaterialMap> maps) const;
     void commitMaps(std::span<const MaterialMap> maps) noexcept;
     void initShadows(const render::Scene&, const Quality&);
-    void prepareShadows(const Lighting&, const Effects&);
+    void prepareShadows(Packet&, const Lighting&, const Effects&);
     void checkProfile(const render::ViewInput&, const Lighting&, const Effects&) const;
     render::Bend lastBend{};
-    Effects lastEffects;
-    Lighting lastLight;
+    struct History {
+        Effects effects;
+        Lighting light;
+        bool lightsChanged = false;
+        bool reconstruction = false;
+    } direct;
+    struct View {
+        explicit View(const render::Scene& scene) : renderer(scene) {
+            renderer.output().firstDynamic = scene.deform.firstDraw;
+        }
+        render::Renderer<1, Packet> renderer;
+        History history;
+        bool used = false;
+    };
+    std::unique_ptr<render::TriangleOrder> order;
+    render::TriangleOrderStats lastOrder;
+    bool gpuDeformation = false;
+    bool batch = false;
+    std::vector<RenderTarget> targets;
+    std::vector<std::unique_ptr<View>> views;
+    void configureTargets(std::span<const RenderTarget> list);
+    void presentTargets(const Hud& hud, glm::vec4 clear);
+    template <class Policy>
+    void run(render::Renderer<1, Packet>& active, History& history, unsigned target, unsigned w,
+             unsigned h, render::ViewInput input, const Lighting& lighting, const Effects& effects,
+             Policy&& policy, const render::Bend* bend) {
+        if (input.camera.orthographic() && (!photometric || tracing() || reversedDepth || atmosphereHeight > 0))
+            throw std::invalid_argument("Orthographic Pipeline views require photometric raster without reverse depth or atmosphere");
+        if (input.width != w || input.height != h || input.gpuDriven ||
+            input.sampling == render::Sampling::progressive)
+            throw std::invalid_argument("Pipeline requires a matching single or temporal view");
+        if ((bend != nullptr) != (bendSize != 0) ||
+            (bend && (!effects.packedMotion || effects.firstPackedDraw != UINT32_MAX)))
+            throw std::invalid_argument("Bend pipeline requires its field and packed motion");
+        (void)effects.motionStart(active.output().firstDynamic, active.output().instances.size());
+        if (bend) {
+            bend->validate();
+            input.cut |= !bend->compatible(lastBend);
+        }
+        checkProfile(input, lighting, effects);
+        const auto sun = lightView(lighting, effects);
+        input.cut |= !effects.sharesHistory(history.effects) || lighting.exposure != history.light.exposure ||
+                     selection.reconstructSpots != history.reconstruction ||
+                     (!effects.continuousLighting && (lighting != history.light || history.lightsChanged));
+        const auto& packet = active.prepare(input, {sun}, std::forward<Policy>(policy));
+        if (bend)
+            active.output().bend = render::BendProfile::pose(*bend, lastBend, bendSize, packet.view.reset);
+        try {
+            if (std::ranges::any_of(packet.wireframe, [](bool value) { return value; }))
+                throw std::invalid_argument("Pipeline requires filled geometry");
+            if (order)
+                lastOrder = order->order(active.output().transparent, packet.instances, input.camera);
+            active.output().target = target;
+            active.output().clipPlanes = {input.camera.nearClip, input.camera.farClip};
+            if (photometric) {
+                localSet.build(packet.view, sources, selection);
+                active.output().lightWords = localSet.words();
+                active.output().reconstructSpots = selection.reconstructSpots;
+                active.output().plainSpots = reconstructedList && shadowOptions.lights.empty();
+            }
+            if (shadowSet)
+                prepareShadows(active.output(), lighting, effects);
+            if (!submit(packet, lighting, effects)) {
+                if (shadowSet)
+                    shadowSet->reset();
+                active.reset();
+            }
+        } catch (...) {
+            if (shadowSet)
+                shadowSet->reset();
+            active.reset();
+            throw;
+        }
+        if (bend)
+            lastBend = *bend;
+        history.lightsChanged = false;
+        history.reconstruction = selection.reconstructSpots;
+        history.effects = effects;
+        history.light = lighting;
+    }
+
+
     bool submit(const Packet& packet, const Lighting& light, const Effects& effects);
 };
 } // namespace engine::gpu

@@ -50,6 +50,24 @@ ${icon('play')}${icon('pause')}</button>
 <p>Orbit the camera, sweep the light across the lens or drop in your own GLB. The viewer reads your file locally.</p>
 <a class="text-link" href="docs/viewer/">Viewer guide ${icon('arrow')}</a>
 </div></div>
+<div class="feature" id="games">
+<a href="night-shift/?pipeline" class="viewer">
+<img src="media/night-shift-salute.png" loading="lazy" alt="The clerk salutes in front of a departing train">
+<span class="btn">${icon('play')} Play Night Shift ${icon('arrow')}</span></a>
+<div class="details"><div class="micro">Playable game &nbsp; / &nbsp; WebGPU</div>
+<h3>Catch the 23:07</h3>
+<p>Find the brass key and clear the line. Press V to watch the clerk follow your footsteps from the counter camera.</p>
+<a class="text-link" href="docs/night-shift/">Build a first-person game ${icon('arrow')}</a>
+</div></div>
+<div class="feature">
+<a href="tidal-relay/" class="viewer">
+<img src="media/tidal-relay.webp" loading="lazy" alt="A tug towing two lights through a turquoise reef">
+<span class="btn">${icon('play')} Play Tidal Relay ${icon('arrow')}</span></a>
+<div class="details"><div class="micro">Playable game &nbsp; / &nbsp; WebGPU</div>
+<h3>Race the tide</h3>
+<p>Tow stranded buoys to the lighthouse. A longer line scores more, but one manta can cut the whole thing loose.</p>
+<a class="text-link" href="docs/orbit/">Build a top-down game ${icon('arrow')}</a>
+</div></div>
 <div class="feature" id="effects">
 <a href="last-coal/?hearth&amp;scatter&amp;refraction&amp;water&amp;shore" class="viewer">
 <img src="media/last-coal.webp" loading="lazy" alt="Flames and a riveted iron bowl reflected in water between the cobbles">

@@ -83,13 +83,28 @@ Temporal and progressive frames jitter the image by less than a pixel. The paral
 
 Call `renderer.reset()` or set `ViewInput::cut` for any other discontinuity.
 
+## Light a parallel view
+
+The photometric raster [Pipeline](../engine/device/README.md) draws orthographic views on Direct3D 12 and WebGPU. Stage both `engine_stage_pipeline(my_player)` and `engine_stage_photometric(my_player)`. With a populated scene, the camera above, a window configuration and `<engine/device/pipeline.hpp>`, create the pipeline once and add a warm point lamp over the map.
+
+```cpp
+engine::gpu::Pipeline map(scene, config, {.sceneSamples = 4, .photometric = true});
+const r::lights::Light lamp{.position = {4, 3, -5}, .range = 9, .intensity = {200, 125, 70}};
+map.setLights(std::span(&lamp, 1));
+
+// Each frame. Fit the directional shadow bounds to your casters and receivers.
+map.draw({.camera = camera, .width = width, .height = height, .sampling = r::Sampling::temporal},
+         {}, {.center = {0, 0, 0}, .extent = 24});
+```
+
+Zooming changes the lamp's screen footprint. Its range and falloff still use world metres. Reflections see a constant viewing direction across the image. Clustered lights, fog and temporal history use depth along the camera axis. The shadow map has its own projection. Set `sceneSamples = 1` for a single raster sample, or use `Sampling::single` to skip temporal accumulation independently.
+
 ## Limits and recovery
 
 - `renderer.prepare` throws `std::invalid_argument("Invalid render view")` for an invalid camera and keeps the previous history. `camera.valid()` returns the same answer without throwing. Check a unit `forward`, a non-parallel `up`, positive finite clip planes and a finite non-negative `orthoHeight`, then retry. A camera is also rejected when its extent or matrices overflow or collapse. Examples are a denormal aspect or height, a perspective `nearClip * farClip` beyond the float range and an eye so far out that `eye + forward` rounds back to `eye`. Bring the values into a normal float range.
-- On hardware only the forward `Device` draws parallel views. `Device::render` and `Device::renderTo` use the same frame data and shaders on Direct3D 12 and WebGPU. For `renderTo`, prepare the packet at the [target size](display.md) with a matching aspect.
-- The forward `Device` accepts only single-sample frames, so parallel views on hardware have no temporal accumulation.
-- `Pipeline::draw` rejects a parallel camera before changing any state with "Pipeline requires a perspective camera. Render orthographic views with gpu::Device". Its reverse depth, sky, clustered lights, obscurance, shadows, temporal passes and upscaling still assume a perspective eye. Draw that view with the forward `Device` or set `orthoHeight = 0`.
+- Parallel views require photometric raster in `Pipeline`. Active ray tracing, reverse depth or an atmosphere atlas cause `draw` to throw `std::invalid_argument`. Use the settings above or switch back to perspective with `orthoHeight = 0`.
+- The forward `Device` also draws parallel views with `Sampling::single`. For `renderTo`, prepare the packet at the [target size](display.md) with a matching aspect.
 - `project`, `ray` and the image share one view matrix in single precision. The test requires UV agreement within 1e-4 for an axis-aligned eye at the origin, at fields of view of 0.001 and 3.1 radians, parallel heights of 0.001 and 100,000 and a clip ratio of 10⁸. Tens of thousands of units from the origin, positions and the view direction itself round visibly. Keep coordinates near the camera with [world coordinates](../engine/world/README.md).
 - `ray` returns no value if its length overflows, for example with `farClip` near the largest float.
 
-Run `ctest --test-dir out/core -R engine-camera-tests -V`. The [test](../engine/render/camera-tests.cpp) round-trips rays and projections for rolled off-axis cameras at two aspects and at extreme lenses. It checks inclusive edges, resize, clipping behind the eye and invalid or overflowing inputs. It also covers uniform jitter at near and far depth, bitwise-unchanged perspective jitter, lens switches in both directions, history resets, the forward device matrix contract and parallel culling.
+Run `ctest --test-dir out/core -R "engine-(camera|lights)-tests" -V`. The [camera tests](../engine/render/camera-tests.cpp) check projection, picking, culling, jitter, history and the parallel receiver calculation. The [light tests](../engine/render/lights-tests.cpp) check tile and depth boundaries, including oblique cameras and subpixel offsets.

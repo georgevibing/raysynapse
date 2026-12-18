@@ -11,7 +11,7 @@ import {parseArgs} from "node:util"
 import {BUTTONS, EDGE_KEYS} from "./input.mjs"
 
 const DEFAULT_PLAYER = "out/game-web/player"
-const REQUIRED_FILES = ["index.html", "game.mjs", "input.mjs", "game.js", "game.wasm"]
+const REQUIRED_FILES = ["index.html", "game.mjs", "input.mjs", "station.mjs", "game.js", "game.wasm", "game.data"]
 const NARROW = {width: 390, height: 844}
 const WIN_FRAMES = 180     // Matches smokeWinFrames in main.cpp. Longer runs must win too.
 const SETTLE_FRAMES = 12   // Frames drawn after each input before moving on.
@@ -48,6 +48,7 @@ Options
                      Default out/game-review/<UTC time>
   --smoke N          Scripted frames, 1 to 100000. Default ${WIN_FRAMES}
                      From ${WIN_FRAMES} on the shift must be won
+  --pipeline         Require the photometric Pipeline on both routes
   --smoke-scale S    Scripted render scale, 0.25 to 2. Default 1. Interactive starts at 1
   --size WxH         Browser viewport, 640x360 to 3840x2160. Default 1280x720
   --timeout SECONDS  Limit for each load and each step, 5 to 1800. Default 120
@@ -91,6 +92,7 @@ function readOptions(argv) {
     try {
         parsed = parseArgs({args: argv, allowPositionals: true, options: {
             out: {type: "string"}, smoke: {type: "string", default: String(WIN_FRAMES)},
+            pipeline: {type: "boolean", default: false},
             "smoke-scale": {type: "string", default: "1"},
             size: {type: "string", default: "1280x720"}, timeout: {type: "string", default: "120"},
             channel: {type: "string", default: "chromium"}, json: {type: "boolean", default: false},
@@ -111,6 +113,7 @@ function readOptions(argv) {
         throw new UsageError(`Use --smoke-scale with a number from 0.25 to 2. Received ${values["smoke-scale"] || "nothing"}`)
     if (values.out === "") throw new UsageError("Use --out with a folder name")
     return {
+        pipeline: values.pipeline,
         player: positionals[0] ?? DEFAULT_PLAYER,
         out: values.out ?? join("out", "game-review", new Date().toISOString().replace(/\D/g, "").slice(0, 17)),
         smokeScale,
@@ -418,8 +421,12 @@ async function runStage(env, name, query, body) {
                 report.console.push({stage: name, type, known: KNOWN_NOTICE.test(text), text})
             if (GPU_MESSAGE.test(text)) record("gpu", text)
         })
-        await guard(page.goto(`${origin}/?${query}`, {timeout: 0}), "Page load")
+        const params = new URLSearchParams(query)
+        if (options.pipeline) params.set("pipeline", "1")
+        await guard(page.goto(`${origin}/?${params}`, {timeout: 0}), "Page load")
         await body(tools)
+        stage.renderer = await guard(page.evaluate(() => window.nightShift.renderer), "Active renderer")
+        check(stage.renderer === (options.pipeline ? "pipeline" : "forward"), "Unexpected renderer or fallback")
         await tools.settle()
         check(stage.adapter, "The player never requested a WebGPU device")
     } catch (error) {
@@ -626,6 +633,41 @@ function interactive({viewport}) {
     }
 }
 
+// Run after timing on a separate page. Expected network and player errors
+// here must never weaken the ordinary stages' console and response checks.
+async function checkReload({browser, origin, folder, options, report, log}) {
+    log("Checking recovery after a missing game.data")
+    const result = report.recovery = {ok: false, requests: 0}
+    const page = await bounded(browser.newPage({viewport: options.viewport}), options.limit, "Recovery page")
+    try {
+        page.setDefaultTimeout(options.limit)
+        const errors = []
+        page.on("pageerror", error => errors.push(error.message))
+        page.on("request", request => {
+            if (request.url() === origin + "/game.data") ++result.requests
+        })
+        await page.route(origin + "/game.data", route => route.fulfill({status: 404}), {times: 1})
+        await page.goto(origin + (options.pipeline ? "/?pipeline" : "/"))
+        await page.waitForFunction(() => window.nightShift?.state === "failed")
+        result.error = await page.evaluate(() => window.nightShift.error)
+        check(/game\.data.*404/.test(result.error), "Wrong package error. " + result.error)
+        const reload = page.locator("#failure #reload")
+        check(await reload.isVisible(), "The missing station needs a visible Reload button")
+        result.image = "missing-game-data.png"
+        await page.screenshot({path: join(folder, result.image)})
+        await Promise.all([page.waitForEvent("domcontentloaded"), reload.click()])
+        await page.waitForFunction(() => window.nightShift?.state === "failed" ||
+            (window.nightShift?.state === "ready" && window.nightShift.frames > 0))
+        const player = await page.evaluate(() => window.nightShift)
+        check(player.state === "ready", "Station reload failed. " + player.error)
+        check(result.requests === 2, "Expected exactly one package request per launch, saw " + result.requests)
+        check(!errors.length, "Uncaught errors during reload. " + errors.join(". "))
+        result.ok = true
+    } finally {
+        await bounded(page.close(), CLEANUP_MS, "Recovery page cleanup")
+    }
+}
+
 async function review(chromium, root, folder, options, report, log) {
     const server = await serve(root)
     let browser
@@ -655,6 +697,11 @@ async function review(chromium, root, folder, options, report, log) {
         await runStage(env, "scripted", query.toString(), scripted(options))
         // ?drag keeps pointer lock out of a run that has no visible window.
         await runStage(env, "interactive", "drag", interactive(options))
+        try {
+            await checkReload(env)
+        } catch (error) {
+            report.failures.push({stage: "recovery", kind: "check", detail: clip(error.message)})
+        }
     } finally {
         try {
             if (browser) await bounded(browser.close(), CLEANUP_MS, "Browser cleanup")
@@ -702,6 +749,8 @@ function formatReport(report, shown) {
         if (stage.failureImage) lines.push("  " + stage.failureImage)
         if (stage.failureImageError) lines.push("  No failure screenshot. " + stage.failureImageError)
     }
+    if (report.recovery)
+        lines.push(`${report.recovery.ok ? "pass" : "fail"} game.data 404 and Reload (${report.recovery.requests} requests)`)
     if (report.failures.length)
         lines.push("", "Failures", ...report.failures.map(item => `  ${item.stage} ${item.kind}. ${item.detail}`))
     const unexpected = report.console.filter(item => !item.known)

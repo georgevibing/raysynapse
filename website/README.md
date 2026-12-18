@@ -1,10 +1,10 @@
 # RaySynapse site
 
-The [site](https://georgevibing.github.io/raysynapse/) combines three custom WebGPU flights, a motion reel, the fire player, [Particle Lab](../examples/particle-lab/README.md), the alpha model viewer and documentation generated from the repository. No analytics, account or running server is required on Pages.
+The [site](https://georgevibing.github.io/raysynapse/) includes [Night Shift](../examples/game/README.md), [Tidal Relay](../examples/orbit/README.md), three custom WebGPU flights, a motion reel, the fire player, [Particle Lab](../examples/particle-lab/README.md), the alpha model viewer and documentation generated from the repository. No analytics, account or running server is required on Pages.
 
 ## Develop locally
 
-Use Node 24, pnpm 12.29.0, GNU Make, CMake 3.28+, Ninja, [Slang 2026.24](https://github.com/shader-slang/slang/releases/tag/v2026.24) with `slangc` on PATH and an activated Emscripten 7.0.5 environment. Windows uses the system `tar`. Linux and macOS use `unzip`. Run from the repository root.
+Use Blender 5.1 (set `BLENDER` to the executable if needed), Node 24, pnpm 12.29.0, GNU Make, CMake 3.28+, Ninja, [Slang 2026.24](https://github.com/shader-slang/slang/releases/tag/v2026.24) with `slangc` on PATH and an activated Emscripten 7.0.5 environment. Windows uses the system `tar`. Linux and macOS use `unzip`. Run from the repository root.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -16,6 +16,11 @@ Open [localhost](http://127.0.0.1:8080/). Stop with Ctrl+C. The first build fetc
 Without Make, run the underlying commands.
 
 ```sh
+node examples/night-line/build.mjs --out out/night-line
+emcmake cmake -S examples/game -B out/game-web -G Ninja -DCMAKE_BUILD_TYPE=Release -DSTATION_PACK:FILEPATH="$PWD/out/night-line/night-line.pack"
+cmake --build out/game-web
+emcmake cmake -S examples/orbit -B out/orbit-web -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build out/orbit-web
 emcmake cmake -S examples/particle-lab -B out/particle-lab -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build out/particle-lab
 emcmake cmake -S examples/last-coal -B out/coal-web -G Ninja -DCMAKE_BUILD_TYPE=Release

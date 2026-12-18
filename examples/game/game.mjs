@@ -1,5 +1,6 @@
 // Night Shift browser host. Owns WebGPU startup, the canvas, input and frame
 // pacing. Gameplay and rendering run in game.wasm through stepGame.
+import {decodePackage, maxStationBytes} from "./station.mjs"
 import {createInput} from "./input.mjs"
 
 const $ = selector => document.querySelector(selector)
@@ -52,7 +53,7 @@ async function openDevice() {
         throw new PlayerError("WebGPU needs a secure page", "Open the game from http://127.0.0.1 or an https address.")
     if (!navigator.gpu)
         throw new PlayerError("WebGPU is unavailable", "Use a current desktop Chrome or Edge, or enable WebGPU in the browser settings.")
-    const adapter = await navigator.gpu.requestAdapter({powerPreference: "high-performance"})
+    const adapter = await navigator.gpu.requestAdapter({powerPreference: params.has("low-power") ? "low-power" : "high-performance"})
     if (!adapter)
         throw new PlayerError("No graphics adapter", "Enable hardware acceleration in the browser settings and update the graphics driver.")
     const info = adapter.info ?? {}
@@ -72,13 +73,66 @@ async function openDevice() {
     return {device, limit: device.limits.maxTextureDimension2D}
 }
 
+// Emscripten's asynchronous .data fetch can leave a run dependency pending
+// forever after a network error. Own the request and its failure screen here.
+async function downloadStation() {
+    const controller = new AbortController()
+    let timer
+    const resetTimeout = () => {
+        clearTimeout(timer)
+        timer = setTimeout(() => controller.abort(), 30_000)
+    }
+    try {
+        resetTimeout()
+        progress("Downloading game.data")
+        const response = await fetch(new URL("game.data", import.meta.url), {signal: controller.signal})
+        if (!response.ok) throw new Error("HTTP " + response.status)
+        if (!response.body) throw new Error("Empty response")
+        // Content-Length describes the encoded size for compressed responses.
+        const total = response.headers.has("Content-Encoding") ? 0 : Number(response.headers.get("Content-Length"))
+        let loaded = 0
+        const meter = new TransformStream({
+            transform(chunk, stream) {
+                resetTimeout()
+                loaded += chunk.byteLength
+                if (loaded > maxStationBytes) throw new RangeError("Station exceeds the web player limit")
+                progress(total ? `(${loaded}/${total})` : `Loading station ${(loaded / 1048576).toFixed(1)} MiB`)
+                stream.enqueue(chunk)
+            }
+        })
+        const data = await new Response(response.body.pipeThrough(meter)).arrayBuffer()
+        if (!data.byteLength) throw new Error("Empty response")
+        return data
+    } catch (error) {
+        const reason = controller.signal.aborted ? "No download progress for 30 seconds" : error.message
+        throw new PlayerError("Cannot load game.data", reason + ". Check the connection and reload.")
+    } finally {
+        clearTimeout(timer)
+    }
+}
+
 // Classic script with a global Module, as in the engine studio. The device
 // must be installed before the runtime starts.
-function loadRuntime(device) {
+async function loadRuntime(device) {
+    let station = await downloadStation()
+    progress("Unpacking station")
+    try {
+        station = await decodePackage(station)
+    } catch (error) {
+        throw new PlayerError("Cannot unpack game.data", error.message + ". Reload to download a fresh copy.")
+    }
+    if (stopped) return
     return new Promise((resolve, reject) => {
         const log = []
         window.Module = {
             preinitializedWebGPUDevice: device,
+            getPreloadedPackage(_name, size) {
+                const data = station
+                station = null
+                if (data.byteLength !== size)
+                    reject(new PlayerError("Incomplete game.data", "Reload to download matching player files."))
+                return data
+            },
             print: line => console.log(line),
             printErr: line => {
                 console.error(line)
@@ -95,7 +149,7 @@ function loadRuntime(device) {
         script.onerror = () => reject(new PlayerError("Missing game.js",
             "Rebuild the WebGPU target and serve the whole player folder."))
         document.head.append(script)
-    })
+    }).finally(() => { station = null })
 }
 
 const message = pointer => pointer ? runtime.UTF8ToString(pointer) : ""
@@ -242,18 +296,23 @@ function frame(now) {
 
 // ?smoke=N plays the same scripted frames as game.exe --smoke N at the current
 // canvas size, then publishes the result on window.nightShift. smokeGame fails
-// the last frame when a run of 180 or more has not cleared the shift.
-function smoke(total) {
+// the last frame when a run of 180 or more has not cleared the shift. ?measure
+// restarts on tick 191 and repeats the scripted shift from tick 192.
+function smoke(total, measuring) {
     let index = 0, cpuTotal = 0, won = false
     const width = canvas.width, height = canvas.height
+    // Collect only on request, and publish once to avoid traffic during a run.
+    const samples = measuring ? new Array(total) : undefined
     const tick = () => {
         if (stopped) return
         const start = performance.now()
-        const code = runtime._smokeGame(index, total, width, height)
-        cpuTotal += performance.now() - start
+        const code = runtime._smokeGame(index, total, width, height, Number(measuring))
+        const elapsed = performance.now() - start
+        cpuTotal += elapsed
         if (code < 0) return fail("Smoke run failed", message(runtime._gameFailure()) || "Unknown failure")
         syncView()
         won = code === 1
+        if (samples) samples[index] = [start, elapsed, status.viewWidth, status.viewHeight, Number(won)]
         setWon(won)
         status.frames = ++index
         if (index < total) return requestAnimationFrame(tick)
@@ -261,24 +320,37 @@ function smoke(total) {
         status.state = "smoke-done"
         $("#rate").textContent = "Smoke " + total + " frames · " + (cpuTotal / total).toFixed(1) + " ms"
         console.log("Smoke", JSON.stringify(status.smoke))
+        if (samples) status.smoke.samples = samples
     }
     requestAnimationFrame(tick)
 }
 
 async function boot() {
-    const smokeFrames = params.has("smoke") ? Number(params.get("smoke") || 120) : 0
+    const measuring = params.has("measure")
+    const smokeFrames = params.has("smoke") ? Number(params.get("smoke") || 120) : measuring ? 912 : 0
     if (params.has("smoke") && !(Number.isInteger(smokeFrames) && smokeFrames >= 1 && smokeFrames <= 100000))
         throw new PlayerError("Invalid smoke count", "Use ?smoke=N with N from 1 to 100000.")
+    if (measuring && smokeFrames > 912)
+        throw new PlayerError("Invalid measurement length", "Use up to 912 frames with ?measure.")
     const scale = params.has("scale") ? Number(params.get("scale")) : 1 // Empty reads as 0 and text as NaN.
     if (!(scale >= 0.25 && scale <= 2))
         throw new PlayerError("Invalid render scale", "Use ?scale=S with S from 0.25 to 2, for example ?scale=0.75.")
+    const pipeline = params.has("pipeline"), probes = !params.has("no-probes"), lens = params.has("lens")
+    if (pipeline && params.has("forward"))
+        throw new PlayerError("Conflicting renderers", "Choose ?pipeline or ?forward.")
+    if (!pipeline && (!probes || lens))
+        throw new PlayerError("Pipeline required", "Use ?pipeline&lens or ?pipeline&no-probes.")
+    status.renderer = pipeline ? "pipeline" : "forward"
+    status.probes = pipeline && probes
+    status.lens = lens
+    const flags = Number(pipeline) | Number(!probes) << 1 | Number(lens) << 2 | Number(params.has("lines")) << 3
     status.scale = scale
     const opened = await openDevice()
     limit = Math.min(8192, opened.limit)
     runtime = await loadRuntime(opened.device)
     if (stopped) return
     fitCanvas()
-    if (runtime._startGame(canvas.width, canvas.height, scale) < 0)
+    if (runtime._startGame(canvas.width, canvas.height, scale, flags) < 0)
         throw new PlayerError("The station failed to load", message(runtime._gameFailure()))
     syncView()
     status.adapter = message(runtime._gameAdapter())
@@ -288,7 +360,7 @@ async function boot() {
     updateHint()
     if (smokeFrames) {
         document.body.dataset.state = status.state = "smoke"
-        return smoke(smokeFrames)
+        return smoke(smokeFrames, measuring)
     }
     // ?play skips the start panel. Pointer lock still needs a click.
     document.body.dataset.state = status.state = params.has("play") ? "playing" : "ready"

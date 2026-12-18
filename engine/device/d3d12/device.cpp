@@ -93,7 +93,9 @@ struct Device::Impl {
     };
     std::unique_ptr<Views> views;
 
-    Impl(render::Scene& scene, const Config& config) : context(config.debug), skin(scene) {
+    Impl(render::Scene& scene, const Config& config) : context(config.debug, config.preferLowPower ? DXGI_GPU_PREFERENCE_MINIMUM_POWER
+                                                        : DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE),
+          skin(scene) {
         d3d12::checkExtent(config.width, config.height);
         vsync = config.vsync;
         shaderDirectory = config.shaderDirectory;
@@ -158,10 +160,11 @@ struct Device::Impl {
         if (packet.gpuDriven && !indirect)
             solid = culling.survivors(packet.view.viewProjection, packet.instances, packet.opaque);
         auto& slot = slots[cursor];
+        const auto changes = slot.stageVertices(context, skin);
         auto& list = slot.begin(context, frame, packet.instances);
         const auto* current = maps.active();
         const auto& active = current ? current->heap : heap;
-        slot.updateVertices(context, list, geometry, skin);
+        slot.updateVertices(list, geometry, changes);
         if (indirect)
             culling.record(list, static_cast<UINT>(cursor), packet.view.viewProjection,
                            slot.upload->GetGPUVirtualAddress() + sizeof(frame), packet.instances.size());
@@ -225,9 +228,11 @@ struct Device::Impl {
         auto& slot = v.slots[v.cursor];
         if (v.open)
             return *slot.list.Get();
+        const auto changes = slot.stageVertices(context, skin);
         if (!slot.allocator) {
-            slot.allocator = context.allocator();
-            slot.list = context.commandList(*slot.allocator.Get());
+            auto next = context.allocator();
+            slot.list = context.commandList(*next.Get());
+            slot.allocator = std::move(next);
         } else {
             context.wait(slot.serial);
             d3d12::check(slot.allocator->Reset(), "Reset display allocator");
@@ -238,7 +243,7 @@ struct Device::Impl {
         v.recorded = 0;
         // Commit the revision copied here, not the one current at present(). This list must
         // be submitted before any other rendering. A failed submission requires a new device.
-        if (slot.updateVertices(context, *slot.list.Get(), geometry, skin))
+        if (slot.updateVertices(*slot.list.Get(), geometry, changes))
             skin.committed();
         return *slot.list.Get();
     }

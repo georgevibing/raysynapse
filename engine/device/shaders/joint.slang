@@ -1,7 +1,7 @@
 // Evaluate colour, normal and packed surface channels at the same locations.
 // Average radiance, keeping the shadow lookup, local lights and bounce separate.
 void integrateMapped(Instance a,Surface s,float4 tint,float3 normal,float4 tangent,
-                     float2 st,float2 du,float2 dv,bool front,float3 view,
+                     float2 st,float2 du,float2 dv,bool front,float3 view,float3 position,
                      out float3 key,out float3 fill) {
     float3 n=unit(normal);
     float3 t=unit(tangent.xyz-n*dot(n,tangent.xyz));
@@ -22,7 +22,7 @@ void integrateMapped(Instance a,Surface s,float4 tint,float3 normal,float4 tange
         direct+=litSurface(s,a,view,frame.direction.xyz);
         indirect+=frame.ambientExposure.rgb*s.ao*s.base.rgb*(1-s.metal);
         [branch] if(frame.reserved[0].w>0)
-            indirect+=frame.reserved[0].w*environmentLight(irradianceAtlas,wrap,s,a,view);
+            indirect+=frame.reserved[0].w*environmentLight(irradianceAtlas,wrap,s,a,view,position);
     }
     key=frame.radiance.rgb*direct/(dim*dim);
     fill=indirect/(dim*dim);

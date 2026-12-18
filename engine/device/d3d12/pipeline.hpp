@@ -26,5 +26,15 @@ ComPtr<ID3D12RootSignature> signature(ID3D12Device& device, std::span<const D3D1
 D3D12_GRAPHICS_PIPELINE_STATE_DESC graphics(ID3D12RootSignature* root, const Shader& vs,
                                             D3D12_SHADER_BYTECODE ps, bool doubleSided,
                                             bool screenPass = false, bool wireframe = false);
+
+// Both overloads use the opt-in disk cache when RAYSYNAPSE_PSO_CACHE names an
+// absolute directory. cache::stats() in cache.hpp reports the outcome. A cache
+// problem falls back to normal compilation. Only a failed compilation throws.
 Pipeline build(Context& context, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc);
+Pipeline build(Context& context, const D3D12_COMPUTE_PIPELINE_STATE_DESC& desc,
+               std::string_view action = "Create DXIL compute pipeline");
+
+// Attach the serialized content of a root signature created outside signature(),
+// so pipelines that use it can be cached. Without it build() compiles normally.
+void identify(ID3D12RootSignature& root, std::span<const std::byte> serialized);
 } // namespace engine::gpu::d3d12

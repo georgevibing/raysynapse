@@ -12,16 +12,29 @@ The three [world flights](examples/worlds/README.md), recordings in `website/med
 
 ### Night Shift and renderer examples
 
-[Night Shift](examples/game/README.md) uses the station pack credited below. The clerk and Tally, express, concourse, platform, city, [bitmap lettering](examples/game/font.hpp) and surface patterns are original project art built from C++ under the project license. The [weather](examples/weather/), [detail](examples/lod/) and [skin comparison](examples/skin-probe/) examples use code or project fixtures.
+[Night Shift](examples/game/README.md) uses the station pack credited below. The clerk and Tally, express, concourse, platform, city, [bitmap lettering](examples/game/font.hpp) and the original procedural surface patterns are project art built from C++ under the project license. The [weather](examples/weather/), [detail](examples/lod/) and [skin comparison](examples/skin-probe/) examples use code or project fixtures.
 
 The [clerk clips](examples/game/clerk-clips.hpp) were created on 18 December 2026 with original joint constraints, [NVIDIA Kimodo](https://github.com/nv-tlabs/kimodo) and [Kimodo-SOMA-RP-v1.2](https://huggingface.co/nvidia/Kimodo-SOMA-RP-v1.2), then fitted and baked in Blender 5.1. See the [recipe, versions, seeds and source hashes](examples/game/author/kimodo/README.md). Kimodo code is licensed under Apache-2.0 and the model under the [NVIDIA Open Model License](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/). The example distributes our animation output and authoring scripts only. No weights, model code, motion library or third-party character assets are included.
 
-These unedited Direct3D 12 captures from 18 December 2026 are project images under the same MIT license. Both use the Night Line pack with SHA-256 `985a05579f25cb1edf78786ea326991f849b5146e7320a6846f79f2be826d742`. Run `./dev game -- --smoke 196 --scale 1.5 --capture out/salute.png` at the default 1280 × 720 or change the frame count and filename below.
+Four [Night Shift colour swatches](examples/game/surfaces.md) were generated on 18 December 2026 with OpenAI ImageGen. The project distributes its processed tiles under the MIT license. The input atlas SHA-256 is `5f2ae0abae20684bf154a1f156615a6cad984d0f3cf5d68f0a8f079614fc4787`. Our [baker](examples/game/surfaces.mjs) crops, tiles, grades, mipmaps and indexes the swatches. The resulting [surfaces.bin](examples/game/surfaces.bin) SHA-256 is `baec921ccdbf7c466bf44aef1f53240a5c2c148dbd791498870a2fb5bd11eea4`. No third-party source image or model is bundled.
+
+<details>
+<summary>Generation prompt</summary>
+
+Create a professional production-ready photorealistic square PBR base color texture atlas, a perfect 2x2 grid with four equal square panels touching exactly at the middle. Entire image filled edge to edge, absolutely NO margins or gaps, NO bevels, NO text. Flat orthographic scanned materials under completely even diffuse light with zero shadows or specular. All four are repeating, seamless, tileable individual material surfaces. Top left, luxurious deep emerald green verde alpi marble with finely branching ivory and mint quartz hairline veins and darker subtle mottling, restrained, not busy. Top right, warm pearl cream limestone with fine fossils, tiny speckled aggregate and subtle cream calcite veining. Bottom left, beautiful bookmatched rich brown black walnut wood with fine flowing grain running horizontally across the entire square, no seams or planks, warm chocolate and amber variation. Bottom right, antique brushed brass panel with faint warm golden horizontal microstriations, fine natural pitting, delicate age patina, almost uniform mid gold, no highlights. These are homogeneous raw material swatches for the interior surfaces of an Art Deco train station at night. No frames, no borders, no lighting, no objects, no painted illustrations.
+
+</details>
+
+These unedited Direct3D 12 captures from 19 December 2026 are project images under the same MIT license. Both use the Night Line pack with SHA-256 `985a05579f25cb1edf78786ea326991f849b5146e7320a6846f79f2be826d742`. Run `./dev game -- --pipeline --smoke 225 --capture out/salute.png` at the default 1280 × 720 or change the frame count and filename below.
 
 | Frame count | Image | SHA-256 |
 |---|---|---|
-| 196 | [Salute](examples/game/salute.png) | `e6365f081d503e1de853534e1b2f06ed5e57e0090750e8534cfd959d81030947` |
-| 60 | [Counter](examples/game/counter.png) | `807b0380ce2be6b7ed2a740b1267ae5d4d47abb4d39e2cd99d355d8b7538c3b9` |
+| 225 | [Salute](examples/game/salute.png) | `0f0bad06e4adac3ce1a47ffb835c977f5eecfc0ce594f1aa17b97ab55047940e` |
+| 55 | [Counter](examples/game/counter.png) | `d52e3696b93464091964b738e9832d08fc248c910444624199423b6377cd89f7` |
+
+### Tidal Relay
+
+The tug, reef, creatures, lettering and surface patterns are original procedural game art. See the [game source](examples/orbit/) and the MIT license. The [site thumbnail](website/media/tidal-relay.webp) was encoded as WebP from a 19 December 2026 Direct3D 12 capture. Run `./dev orbit -- --smoke 560 --size 1280x720 --capture out/reef.png` with the default seed. The PNG SHA-256 is `a4fac67f8f503e89e159a1deb4e930a7045c3479dd34564ebdc6e2411acb9f10`. The WebP SHA-256 is `bca1d32a079649c28e1cead5e632d67f689090f79c32efd10137152512b964ed`.
 
 ### Pocket Cosmos
 

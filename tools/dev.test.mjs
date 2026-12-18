@@ -75,6 +75,7 @@ test("parses players, aliases, flags and extra arguments", () => {
   assert.equal(request("coal").target, "fire");
   assert.equal(request("Orrery").target, "cosmos");
   assert.equal(request("lab").target, "particles");
+  assert.equal(request("tidal-relay").target, "orbit");
   assert.equal(request("night-shift").target, "game");
   assert.equal(request("Night-Shift", "--web").target, "game");
   assert.equal(request("--web", "viewer").web, true);
@@ -229,6 +230,8 @@ test("viewer, cosmos, game and relay use their documented executables", () => {
   assert.deepEqual(plan(host, "viewer").run.command, ["C:\\rs\\out\\viewer\\player\\model-viewer.exe"]);
   assert.deepEqual(plan(host, "cosmos").run.command.slice(1), ["--orrery"]);
   assert.deepEqual(plan(host, "cosmos", "--plain").run.command.slice(1), ["--orrery"]);
+  assert.equal(plan(host, "orbit").run.command[0], "C:\\rs\\out\\orbit\\player\\orbit.exe");
+  assert.equal(plan(fakeHost({tools: [...WEB, "emcmake.bat"]}), "orbit", "--web").steps[0].target, "orbit-web");
   assert.equal(plan(host, "game").steps[0].target, "game");
   assert.equal(plan(host, "game").run.command[0], "C:\\rs\\out\\game\\player\\game.exe");
   assert.equal(plan(host, "relay").run.command[0], "C:\\rs\\out\\relay\\player\\relay.exe");

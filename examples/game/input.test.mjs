@@ -2,7 +2,21 @@ import assert from "node:assert/strict"
 import {spawnSync} from "node:child_process"
 import {fileURLToPath} from "node:url"
 import {test} from "node:test"
+import {gzipSync} from "node:zlib"
+import {decodePackage, maxStationBytes} from "./station.mjs"
 import {BUTTONS, EDGE_KEYS, HANDLED_KEYS, HELD_KEYS, createInput} from "./input.mjs"
+
+test("the web station accepts gzip and raw packs, and rejects corrupt or oversized bodies", async () => {
+    const original = Uint8Array.from({length: 73051}, (_, i) => (i * 13) & 255)
+    const packed = Uint8Array.from(gzipSync(original))
+    assert.equal(await decodePackage(original.buffer), original.buffer)
+    assert.deepEqual(new Uint8Array(await decodePackage(packed.buffer)), original)
+    await assert.rejects(decodePackage(packed.slice(0, 10).buffer), RangeError)
+    packed[packed.length - 8] ^= 1
+    await assert.rejects(decodePackage(packed.buffer))
+    new DataView(packed.buffer).setUint32(packed.length - 4, maxStationBytes + 1, true)
+    await assert.rejects(decodePackage(packed.buffer), /expanded/)
+})
 
 test("movement keys map to axes in [-1, 1]", () => {
     const input = createInput()

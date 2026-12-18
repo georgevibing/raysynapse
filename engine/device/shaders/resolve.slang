@@ -107,6 +107,126 @@ float3 opticalBloom(int2 pixel,float3 center) {
     }
     return sum;
 }
+
+// Optional lens and shutter blur for the display only. Both share one gather
+// with fixed counts, whatever the radius.
+static const uint OPTICS_SEARCH=8;
+static const uint OPTICS_TAPS=16;
+static const float OPTICS_BACKGROUND=131008.; // Behind every binary16 depth.
+
+bool opticsActive() {
+    // Inspection views and linear measurements always read the sharp image.
+    return (frame.optics.y>0. || frame.optics.z>0.) &&
+           frame.finishBloom.y<.5 && frame.reserved[0].y<=0.;
+}
+float opticsLimit() {return clamp(frame.optics.w,1.,32.);}
+
+// Half of the shutter streak in pixels, lens radius in pixels, view depth.
+float4 opticsSurface(int2 p) {
+#ifdef FOUR_SAMPLES
+    // The nearest covered sample owns a mixed pixel. Averaging two surfaces
+    // would invent a depth and a velocity that neither of them has.
+    float4 mv=motion.Load(p,0);
+    [unroll] for(int k=1;k<4;++k) {
+        float4 next=motion.Load(p,k);
+        if(next.w>0. && (mv.w<=0. || next.w<mv.w)) mv=next;
+    }
+#else
+    float4 mv=motion.Load(int3(p,0));
+#endif
+    float limit=opticsLimit();
+    bool covered=mv.w>0.;
+    float radius=0.;
+    if(frame.optics.y>0.) {
+        float ratio=covered ? frame.optics.x/mv.w : 0.;
+        radius=min(limit,frame.optics.y*abs(1.-ratio));
+    }
+    float2 streak=0;
+    if(frame.optics.z>0. && covered && mv.z>0.) {
+        // Motion already excludes the jitter delta. Bound it before taking
+        // the length, since a point near the old eye plane can overflow.
+        streak=clamp(mv.xy*frame.screen.xy,-4096.,4096.)*(.5*saturate(frame.optics.z));
+        streak*=min(1.,limit/max(length(streak),1e-6));
+    }
+    return float4(streak,radius,covered ? min(mv.w,65504.) : OPTICS_BACKGROUND);
+}
+// Scene colour over the clear, with the uncovered sky fraction in w.
+float4 opticsColor(int2 p) {
+#ifndef ATMOSPHERE
+    return float4(bloomPixel(p),0);
+#elif defined(FOUR_SAMPLES)
+    float4 c=readScene(p);
+    return float4(c.rgb,saturate(1.-c.a));
+#else
+    float4 c=sceneColor.Load(int3(p,0));
+    bool covered=motion.Load(int3(p,0)).w!=0.;
+    return float4(sceneUnits(c.rgb),covered ? 0. : saturate(1.-c.a));
+#endif
+}
+// Does a surface with this streak and lens radius reach a point d away?
+float opticsReach(float2 d,float4 surface) {
+    float n=dot(surface.xy,surface.xy);
+    float t=n>1e-6 ? clamp(dot(d,surface.xy)/n,-1.,1.) : 0.;
+    return saturate(surface.z-length(d-surface.xy*t)+1.);
+}
+float2 opticsDisk(uint i,uint count,float spin) {
+    float angle=float(i)*2.3999632+spin;
+    return float2(cos(angle),sin(angle))*sqrt((float(i)+.5)/float(count));
+}
+// Returns the filtered colour and the sky weight still to be added.
+float4 opticsGather(float2 at,float3 center) {
+    // The current image is offset by the projection jitter. Gather around the
+    // same stable centre as the resolved colour.
+    float2 origin=at+frame.jitter.xy*frame.screen.xy;
+    int2 last=int2(frame.screen.xy)-1;
+    int2 home=clamp(int2(floor(origin)),0,last);
+    float4 own=opticsSurface(home);
+    // A fixed screen pattern. Changing it per frame would flicker because
+    // this result never enters the temporal history.
+    float noise=frac(52.9829189*frac(dot(floor(at),float2(.06711056,.00583715))));
+    float spin=noise*6.2831853;
+    // Nearer surfaces can spread over this pixel from outside its own blur.
+    float limit=opticsLimit();
+    float2 streak=own.xy;
+    float radius=own.z;
+    for(uint i=0;i<OPTICS_SEARCH;++i) {
+        float2 d=opticsDisk(i,OPTICS_SEARCH,spin)*limit;
+        float4 near=opticsSurface(clamp(int2(floor(origin+d)),0,last));
+        if(near.w<own.w) {
+            radius=max(radius,near.z);
+            if(dot(near.xy,near.xy)>dot(streak,streak)) streak=near.xy;
+        }
+    }
+    if(max(radius,length(streak))<.5) return float4(center,0);
+
+    float3 sum=0;
+    float open=0.;
+    for(uint i=0;i<OPTICS_TAPS;++i) {
+        // Pair each lens position with a different stratum of shutter time.
+        uint order=((i&1u)<<3u)|((i&2u)<<1u)|((i&4u)>>1u)|((i&8u)>>3u);
+        float time=(float(order)+noise)*(2./float(OPTICS_TAPS))-1.;
+        float2 d=opticsDisk(i,OPTICS_TAPS,spin)*radius+streak*time;
+        int2 p=clamp(int2(floor(origin+d)),0,last);
+        if(all(p==home)) {
+            sum+=center;
+            continue;
+        }
+        float4 tap=opticsSurface(p);
+        // Something in front must reach this pixel itself. Something behind
+        // shows only as far as the surface at this pixel is blurred.
+        float behind=saturate((tap.w-own.w)*20./own.w);
+        float weight=lerp(opticsReach(d,tap),opticsReach(d,own),behind);
+        if(weight<=0.) {
+            sum+=center;
+            continue;
+        }
+        // Rejected coverage returns to the centre, so the weights total one.
+        float4 c=opticsColor(p);
+        sum+=lerp(center,c.rgb,weight);
+        open+=c.w*weight;
+    }
+    return float4(sum,open)/float(OPTICS_TAPS);
+}
 float3 falseColour(float t) {
     float x=saturate(t)*4.;
     float3 c0=float3(.04,.07,.24), c1=float3(.08,.45,.82), c2=float3(.14,.76,.42);
@@ -172,8 +292,11 @@ Resolved psResolve(float4 position:SV_Position) {
 #ifdef ATMOSPHERE
     // A single integration covers all empty samples, including those
     // behind transparency. Sky pixels never reproject geometry history.
+    float3 sky=0;
+    bool skyReady=false;
     if(mv.w==0 && current.a<1 && frame.reserved[0].y!=1) {
-        float3 sky=atmosphereSky(atmosphereAtlas,linearClamp,position.xy);
+        sky=atmosphereSky(atmosphereAtlas,linearClamp,position.xy);
+        skyReady=true;
         value+=sky*(frame.reserved[1].x*saturate(1-current.a));
     }
 #elif !defined(FOUR_SAMPLES)
@@ -262,6 +385,23 @@ Resolved psResolve(float4 position:SV_Position) {
         }
     }
     Resolved o;
+    // Store the sharp linear result before any display effect changes it.
+#ifdef ATMOSPHERE
+    o.history=float4(mv.z>0?min(value,65000.):float3(0),mv.z>0?mv.w:0);
+#else
+    o.history=float4(value,mv.z>0?mv.w:0);
+#endif
+    [branch] if(opticsActive()) {
+        float4 blurred=opticsGather(position.xy,value);
+        value=blurred.rgb;
+#ifdef ATMOSPHERE
+        // Sky is smooth at this scale. One integration serves every open tap.
+        if(blurred.w>0.) {
+            if(!skyReady) sky=atmosphereSky(atmosphereAtlas,linearClamp,position.xy);
+            value+=sky*(frame.reserved[1].x*blurred.w);
+        }
+#endif
+    }
 #ifdef PHOTOMETRIC
     if(frame.reserved[0].y>0) {
         float linear=value[uint(frame.reserved[1].y)];
@@ -285,10 +425,5 @@ Resolved psResolve(float4 position:SV_Position) {
             o.display=float4(toFinishedDisplay(exposed,frame.finishTone),1);
         }
     }
-#ifdef ATMOSPHERE
-    o.history=float4(mv.z>0?min(value,65000.):float3(0),mv.z>0?mv.w:0);
-#else
-    o.history=float4(value,mv.z>0?mv.w:0);
-#endif
     return o;
 }

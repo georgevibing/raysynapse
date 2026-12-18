@@ -17,7 +17,7 @@ struct Lighting {
     glm::vec3 radiance{3.f};
     glm::vec3 pointPosition{0, 0, 1};
     glm::vec3 pointIntensity{0}; // Linear intensity with inverse-square falloff.
-    // Forward Device only. Pipeline rejects an active cone or fog. See docs/forward.md.
+    // Forward cone only. Pipeline uses setLights for spots and accepts photometric fog. See docs/forward.md.
     // spotOuterCos > -1 turns the point light into a cone along this unit world
     // direction from pointPosition. Full intensity inside spotInnerCos, smooth to zero at spotOuterCos.
     glm::vec3 spotDirection{0, 0, -1};
@@ -42,6 +42,9 @@ struct Config {
     // Forward Device::render only. Accept gpuDriven packets and cull their opaque IDs
     // on the GPU with indexed indirect draws. Stage engine_stage_culling. See docs/culling.md.
     bool gpuCulling = false;
+    // Windows adapter preference only. Check adapter() for the device actually used.
+    // On the web the host chooses a GPUAdapter before creating this device.
+    bool preferLowPower = false;
 };
 
 void validateLighting(const Lighting& lighting);

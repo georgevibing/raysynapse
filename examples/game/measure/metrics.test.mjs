@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: MIT
+import {strict as assert} from "node:assert"
+import {test} from "node:test"
+import {warmup, duration, prefix, budgetMs, nativeSamples, stats, summarize} from "./metrics.mjs"
+import {confirmAdapter, passTimes} from "./webgpu.mjs"
+
+function route() {
+    return Array.from({length: warmup + duration}, (_, i) => {
+        const tick = i < warmup ? i : i - warmup
+        return [100 + 16 * i, i < warmup ? 10 : 2, tick >= 36 && tick < 72 ? 960 : 1920, 1080,
+            Number(i !== warmup - 1 && tick >= 110)]
+    })
+}
+
+test("nearest ranks, original stall times and exact frame budget", () => {
+    const s = stats(Array.from({length: 100}, (_, i) => 100 - i))
+    assert.deepEqual([s.mean, s.p50, s.p95, s.p99, s.max], [50.5, 50, 95, 99, 100])
+    assert.equal(s.over33.length, 67)
+    assert.equal(stats([16.67, 16.68]).overBudget, 1)
+    assert.equal(budgetMs.setup + budgetMs.light + budgetMs.scene + budgetMs.resolve, budgetMs.gpu)
+})
+
+test("aligned elapsed time includes exactly 720 end-to-end intervals", () => {
+    const rows = route()
+    const {startupSubmitMs, windows: {all, split}, misses} = summarize(rows, "time")
+    assert.equal(startupSubmitMs, 110)
+    assert.equal(all.cpu.frames, 720)
+    assert.equal(all.cpu.mean, 2)
+    assert.equal(split.wall.frames, 36)
+    assert.equal(all.wall.mean * 720, 16 * 720 - 8)
+    assert.deepEqual(misses, [])
+    for (let i = warmup + 50; i < rows.length; i++) rows[i][0] += 60
+    const late = summarize(rows, "time")
+    assert.deepEqual(late.windows.split.wall.over33, [{tick: 50, ms: 76}])
+    assert.equal(late.windows.all.wall.worstTick, 50)
+})
+
+test("the shorter image check excludes timing results", () => {
+    const rows = route().slice(0, prefix)
+    assert.deepEqual(summarize(rows, "check"), {lastFrame: 251, view: [960, 1080]})
+    assert.throws(() => summarize(rows, "time"), /frame count/)
+})
+
+test("invalid inputs, missing restart, missing win and wrong split fail closed", () => {
+    for (const [tick, column, value] of [[0, 0, NaN], [8, 0, 0], [1, 1, -1], [190, 4, 0],
+        [191, 4, 1], [192, 4, 1], [228, 2, 1920], [264, 2, 960], [400, 4, 0]]) {
+        const rows = route()
+        rows[tick][column] = value
+        assert.throws(() => summarize(rows, "time"))
+    }
+})
+
+test("native sample lines, serialized GPU totals and pass misses", () => {
+    const data = route().map(row => "Sample " + row.join(" ") + " 3.1 8 3.5 15 112233").join("\r\n")
+    const rows = nativeSamples("Renderer pipeline\n" + data + "\nSmoke frames 912\n")
+    const s = summarize(rows, "probe")
+    assert.equal(s.peakLocalVideoBytes, 112233)
+    assert.equal(summarize(rows.map(row => row.with(9, 0)), "probe").peakLocalVideoBytes, null)
+    assert.equal(s.windows.all.light.p95, 3.1)
+    assert.deepEqual(s.misses, ["light p95"])
+    assert.equal(s.windows.all.wall, undefined)
+    rows[1][8] = 4
+    assert.throws(() => summarize(rows, "probe"), /subtotal/)
+})
+
+test("count every graphics view, reject a missing target and include the HUD", () => {
+    const view = [["Reflective shadow map", .5], ["Opaque and transparent", 2], ["Temporal resolve", .25]]
+    const passes = [...view, ...view, ["HUD", .5], ["Cull", .25]]
+    assert.deepEqual(passTimes(passes, "pipeline", false), [1, 4, 1, 6.25, null])
+    assert.throws(() => passTimes(passes, "pipeline", true), /passes/)
+    assert.throws(() => passTimes(passes, "forward", false), /passes/)
+    const forward = [["Display target", 1], ["Display target", 3], ["HUD", .25]]
+    assert.deepEqual(passTimes(forward, "forward", false), [0, 4, .25, 4.25, null])
+})
+
+test("match the actual adapter, reject software and ambiguous results", () => {
+    const info = {vendor: "nvidia", isFallbackAdapter: false}
+    const gpu = {devices: [{vendorId: 0x10de, deviceString: "RTX 4090"}], featureStatus: {webgpu: "enabled"}}
+    assert.equal(confirmAdapter(gpu, info, "4090").name, "RTX 4090")
+    assert.throws(() => confirmAdapter(gpu, info, "3060"))
+    assert.throws(() => confirmAdapter(gpu, {...info, isFallbackAdapter: true}, "4090"))
+    gpu.devices.push({vendorId: 0x10de, deviceString: "RTX 3060"})
+    assert.throws(() => confirmAdapter(gpu, info, "4090"))
+})

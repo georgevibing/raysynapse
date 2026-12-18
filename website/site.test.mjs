@@ -24,6 +24,7 @@ test("generated pages and headings work at a project subpath", () => {
   }
   for(const [,,url] of JSON.parse(readFileSync(output+"search.json","utf8"))) links.push(["index.html",url]);
   for (const [file, link] of links) {
+    if (link.startsWith("data:image/") || link === "data:,") continue;
     const url = new URL(link,base+file);
     if(url.origin !== new URL(base).origin) continue;
     const relative = url.href.split(/[?#]/)[0].slice(base.length);
@@ -53,6 +54,19 @@ test("drawing guides are searchable and the viewer ships all its modules", () =>
   for (const name of ["camera","import-report","pack-glb","quality","studio","viewer-ui"])
     assert.ok(statSync(output+"viewer/"+name+".mjs").size>0, name);
   assert.match(readFileSync(output+"docs/drawing/index.html","utf8"), /viewer\/\?orrery/);
+});
+test("both games are playable from their own project paths with local shaders", () => {
+  const home=readFileSync(output+"index.html","utf8");
+  for (const [page,name] of [["night-shift","game"],["tidal-relay","orbit"]]) {
+    const dir=output+page+"/";
+    assert.ok(home.includes('href="'+page+'/'));
+    for (const suffix of [".wasm",".js",".mjs",".data"])
+      assert.ok(statSync(dir+name+suffix).size > 0, name+suffix);
+    assert.ok(readFileSync(dir+"index.html","utf8").includes(name+".mjs"));
+  }
+  assert.ok(existsSync(output+"night-shift/input.mjs"));
+  assert.ok(existsSync(output+"night-shift/station.mjs"));
+  assert.doesNotMatch(home,/game\.data|orbit\.data/);
 });
 test("particle editor has a local simulation, GPU kernels and searchable guides", () => {
   const html=readFileSync(output+"index.html","utf8");

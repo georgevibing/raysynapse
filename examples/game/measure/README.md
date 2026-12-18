@@ -1,0 +1,82 @@
+# How much does a Night Shift frame cost?
+
+Use the same 1920 × 1080 counter, split view and train departure to compare the forward Device and the photometric Pipeline. The target is 60 frames per second on an RTX 3060-class card and an AMD card. Test each adapter separately. Record the exact adapter with every result. An RTX 4090 run cannot establish performance on either target.
+
+## Run a short comparison
+
+Use Node 24 and the [Night Shift build](../README.md#build-and-play). Build both players from one revision. To build the optional native GPU probe, reconfigure the native build **before** the comparison. The timestamps remain off unless the player receives `--gpu-probe`.
+
+```powershell
+make game
+make game-web
+cmake -S examples/game -B out/game -DGAME_GPU_PROBE=ON
+cmake --build out/game --config Release --target game
+$env:PLAYWRIGHT_PATH = "C:\tools\qa\node_modules\playwright"
+node examples/game/measure/run.mjs --adapter 4090 --mode check --out out/game-measure/views
+```
+
+Replace `4090` with part of the actual adapter name. The check rejects an unexpected adapter or a software fallback. Add `--low-power` to request the other adapter, for example `--adapter Radeon --low-power --backend native`. The OS or browser may ignore that preference. A mismatch fails the run. On Windows choose the high-performance device for the two applications in Graphics settings before testing if necessary. See the [Playwright setup](../review.md#run-it). The native-only run has no Playwright dependency.
+
+Check the saved split images at tick 251. Look for the key, monitor, clerk, HUD and counter camera. Verify that lighting and shadows actually change between renderers. The check verifies the renderer, split dimensions and win/reset sequence, records PNG hashes and rejects identical controls. The web check also validates the final render pass labels. Inspect the images before spending GPU time. A difference in hashes alone cannot tell you whether the image improved.
+
+With exclusive use of the GPU, run the two commands sequentially.
+
+```powershell
+node examples/game/measure/run.mjs --adapter 4090 --mode time --out out/game-measure/pace
+node examples/game/measure/run.mjs --adapter 4090 --mode probe --out out/game-measure/passes
+```
+
+- **time** measures ordinary offscreen native submission and headless browser animation callbacks. It requests no timestamp queries, frame captures or per-frame readbacks.
+- **probe** measures native Pipeline and both browser renderers with extra instrumentation. The forward Device has no D3D12 query path. Probe data belongs in its own report. It cannot certify presentation pacing.
+- Add `--runs 3` for repeated comparisons. The order alternates forward then Pipeline, Pipeline then forward, forward then Pipeline. Inspect every run and retain outliers. Keep the display refresh, power mode, drivers, compiler settings and background load fixed and record them beside the report.
+- Use `--backend native` or `--backend web` to isolate one API. Select `--renderer pipeline` or `--renderer forward` for one path. For a nondefault build, point `--native` or `--web` at its **player** directory. Use a fresh `--out` for every command.
+- `--strict` sets exit code 3 when measured thresholds are missed. Otherwise a completed measurement exits with 0 even on a miss. Setup, rendering and validation failures exit with 1. `--json` prints the report on stdout. Run `node examples/game/measure/run.mjs --help` for all options.
+
+## What to read first
+
+Open `report.json`. Check the package hashes, adapter, browser, settings and trial order. Compare each trial's `summary.windows.all` and `misses`, then open the named sections to locate a stall. The raw per-trial JSON preserves samples and browser resource sizes. The runner fingerprints staged content before and after the batch. A dirty checkout's HEAD identifies its base revision only.
+
+The player steps exactly 1/60 s per tick. The first 191 ticks visit the counter, toggle the flashlight and split, stir up dust, clear the shift and visit the clerk. Tick 191 resets the game. The following 720 ticks repeat the [normal smoke route](../README.md#test-without-a-player). Rendering continues through the reset, so one-time creation and repeated target changes remain distinguishable. Sections use measured tick numbers, starting at zero.
+
+| Ticks | What to inspect |
+| --- | --- |
+| 0–35 | Counter and flashlight |
+| 36–71 | Split with a second 960 × 1080 view |
+| 72–109 | Return to one view, dust on and off |
+| 110–179 | Win and first movement of the train |
+| 180–281 | Portrait and salute |
+| 282–342 | Turn toward the platform |
+| 343–719 | Train exit and the revealed skyline |
+
+Use `game.exe --pipeline --measure --size 1920x1080` or `?pipeline&measure` to run a player directly. Use `--forward` or `?forward&measure` for the control. Append `--smoke 252` or `&smoke=252` for the same warm split prefix. A prefix can have 1–912 ticks. The win check restarts with the game. Ordinary smoke commands retain their original route and length limits.
+
+## Budget for this route
+
+The provisional GPU allocations below apply to **all views together** at native scale, including the 320 × 240 monitor. They total 16.67 ms. Report sums per tick, then take percentiles across ticks. Adding the p95 values from different passes would mix frames.
+
+| Group | p95 target | Included work |
+| --- | ---: | --- |
+| Setup | 1.17 ms | Native work before the light interval. WebGPU clear or compute passes outside the other groups |
+| Light | 3.00 ms | Directional light and reflective shadow map passes |
+| Scene | 9.00 ms | Opaque and transparent shading or the forward draws |
+| Resolve | 3.50 ms | Temporal resolve where enabled, display composition and HUD |
+| Whole GPU sample | 16.67 ms | Sum of the observed GPU intervals, with p99 below 20 ms |
+
+The CPU submission goal is p95 ≤ 4 ms and p99 ≤ 8 ms. Wall pacing is flagged above 16.67 ms p95 or at least 20 ms p99. Investigate every stall over 33 ms. The summary uses nearest-rank percentiles and records the worst tick and stalls for each section. The 1080p game route is a development check. The [release gate](../../../docs/qualification.md#the-shared-release-gate) has its own size, sample count, hardware, repeat and explicit allocation requirements. This tool cannot check the 1 GiB explicit payload limit.
+
+### Meaning of the numbers
+
+- **Startup** ends at the return of the first frame submission. Native starts on entry to the smoke host, before locating the pack and creating the session. Web starts at navigation time. These exclude process launch and do not wait for the display to scan out. Each web trial uses a new browser and a no-store loopback server without HTTP compression. The staged `game.data` body already uses gzip. `startupBodyBytes` sums [encoded response body sizes](https://www.w3.org/TR/resource-timing/#dom-performanceresourcetiming-encodedbodysize) completed by first submit, including HTML, scripts, Wasm and the scene data. The raw resources include the browser's separate transfer estimates. Measure real hosting, compression and network latency separately.
+- **CPU** times the smoke call through command submission, including synchronous waits and driver work. **Wall** is the interval between consecutive submission returns. The first interval begins at the end of the reset tick. Native runs without a window or vertical sync. Browser callbacks follow Chromium's scheduler and can miss the wall goal even with fast GPU passes. Neither reports display latency.
+- **Native probe** waits after each target and the final composite. Timestamps on the graphics queue are converted to milliseconds with the queue frequency. Targets use a separate query heap from direct draws. The summary adds their intervals and charges the final clear and HUD to resolve. Inter-submit waits, display pacing and CPU work are outside that GPU sum. `peakLocalVideoBytes` is the maximum sampled DXGI process usage in the local memory segment, including warmup. A zero reading means unavailable.
+- **Web probe** requests the optional [timestamp-query feature](https://www.w3.org/TR/webgpu/#timestamp-query) in the review page. It adds beginning and end timestamps to each displayed render or compute pass, resolves the prior tick before the next tick reuses its slots, then copies and maps the results after playback. Each raw pair holds the pass label and elapsed milliseconds. Chrome can [quantize timestamps](https://developer.chrome.com/blog/new-in-webgpu-120#timestamp_queries_quantization), so a short pass can read zero. The sum excludes work outside passes, such as copies, queue gaps and browser composition. Peak GPU payload is unavailable. The two probe totals have different coverage.
+
+### Failure recovery
+
+Missing or ambiguous hardware, missing timestamp support, incomplete ticks, incorrect sizes or a missing win stop the affected run. Preserve the failed folder. For unavailable GPU queries run `--mode time` and report pass times as unavailable. If a browser fails, run its [ordinary player check](../review.md) first. If a pass exceeds its allocation, compare the affected section to the same section on the other renderer. Keep setup, submission, display pacing and instrumentation costs separate when deciding what to change.
+
+Run the parser and observer tests without a GPU.
+
+```sh
+node --test examples/game/measure/metrics.test.mjs examples/game/measure/probe.test.mjs
+```

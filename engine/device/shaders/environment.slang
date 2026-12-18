@@ -19,19 +19,77 @@ float3 envIntegral(Texture2D<float4> atlas,SamplerState bilinear,float invSize,f
     uv=(.5*invSize+uv*(1-3*invSize))/(1-2*invSize);
     return envTile(atlas,bilinear,invSize,11,uv);
 }
-float3 envGloss(Texture2D<float4> atlas,SamplerState bilinear,float invSize,float3 r,float rough) {
+
+// Receiver inside an optional local box. Zero weight keeps the atlas distant.
+struct EnvReceiver {
+    float3 position;
+    float weight;
+};
+EnvReceiver envDistant() {
+    EnvReceiver q;
+    q.position=float3(0);
+    q.weight=0;
+    return q;
+}
+#ifdef TRANSPORT
+// Uniform ABI and CPU counterparts in materials/probes.hpp.
+EnvReceiver envLocal(float3 position) {
+    EnvReceiver q=envDistant();
+    [branch] if(frame.probeCenter.w>0) {
+        q.position=clamp(position,frame.probeLower.xyz,frame.probeUpper.xyz);
+        float outside=length(position-q.position);
+        q.weight=frame.probeCenter.w*(1-smoothstep(0.,frame.probeLower.w,outside));
+    }
+    return q;
+}
+// Intersect the reflecting box, then look at the hit from the capture position.
+void envParallax(EnvReceiver q,inout float3 r,inout float rough) {
+    float3 d=unit(r);
+    float3 side=float3(d.x<0 ? 0 : 1,d.y<0 ? 0 : 1,d.z<0 ? 0 : 1);
+    float3 wall=lerp(frame.probeLower.xyz,frame.probeUpper.xyz,side);
+    float3 steps=abs(wall-q.position)/max(abs(d),float3(1e-6));
+    float travel=min(steps.x,min(steps.y,steps.z));
+    float3 seen=q.position+d*travel-frame.probeCenter.xyz;
+    float distance=max(1e-6,length(seen));
+    // The same lobe covers less of a nearby wall than at the capture position.
+    float contact=lerp(rough*saturate(travel/distance),rough,rough);
+    r=unit(lerp(d,seen/distance,q.weight));
+    rough=lerp(rough,contact,q.weight);
+}
+// Trilinear spherical mean with one linear band around a shared light direction.
+float3 envVolume(float3 position,float3 n) {
+    float inset=frame.probeUpper.w;
+    float3 lo=frame.probeLower.xyz+inset, hi=frame.probeUpper.xyz-inset;
+    float3 t=saturate((position-lo)/max(hi-lo,float3(1e-6)));
+    float3 sum=0;
+    [unroll] for(int k=0;k<8;++k) {
+        float weight=((k&1)!=0 ? t.x : 1-t.x)*((k&2)!=0 ? t.y : 1-t.y)*((k&4)!=0 ? t.z : 1-t.z);
+        float4 corner=frame.probeIrradiance[k];
+        uint bits=uint(corner.w);
+        float3 axis=float3(float(bits&255u),float((bits>>8)&255u),float((bits>>16)&255u));
+        axis=(axis-256*step(float3(128),axis))/127;
+        sum+=corner.rgb*(weight*max(0.,1+dot(axis,n)));
+    }
+    return sum;
+}
+#endif
+
+float3 envGloss(Texture2D<float4> atlas,SamplerState bilinear,float invSize,float3 r,float rough,EnvReceiver q) {
+#ifdef TRANSPORT
+    [branch] if(q.weight>0) envParallax(q,r,rough);
+#endif
     float2 uv=envOctahedron(r);
     float level=rough*9;
     uint a=min(uint(level),8u);
     return lerp(envTile(atlas,bilinear,invSize,a,uv),envTile(atlas,bilinear,invSize,a+1,uv),level-float(a));
 }
 float3 envReflected(Texture2D<float4> atlas,SamplerState bilinear,float invSize,
-                    float3 n,float3 v,float rough,float bias,float4 brush) {
+                    float3 n,float3 v,float rough,float bias,float4 brush,EnvReceiver q) {
     // Interpolate between the peak and the first moment of the lobe.
     // The full centroid drags sharp glints too far from the mirror at grazing.
     bias*=.24+.38*rough;
     float3 centre=lerp(reflect(-v,n),n,bias);
-    [branch] if(brush.w<=1) return envGloss(atlas,bilinear,invSize,centre,rough);
+    [branch] if(brush.w<=1) return envGloss(atlas,bilinear,invSize,centre,rough,q);
     // Filter the narrow axis with the isotropic atlas. Integrate the remaining
     // spread along the tangent, including the zero-slope centre. Normal bending
     // alone would lose the brush orientation when viewed perpendicularly.
@@ -59,7 +117,7 @@ float3 envReflected(Texture2D<float4> atlas,SamplerState bilinear,float invSize,
         float3 r=lerp(l,n,minorBias);
         // Keep the sparsely sampled tails from resolving as duplicate glints.
         float spread=minorAlpha+.04*slope*offset*offset;
-        sum+=w*envGloss(atlas,bilinear,invSize,r,sqrt(min(1.,spread)));
+        sum+=w*envGloss(atlas,bilinear,invSize,r,sqrt(min(1.,spread)),q);
         total+=w;
     }
     return sum/max(1e-6,total);
@@ -72,7 +130,7 @@ void envWeights(float3 f0,float2 table,out float3 single,out float3 multiple) {
     float3 repeat=(1-table.x)*mean;
     multiple=single*repeat/max(float3(1e-5),1-repeat);
 }
-float3 environmentLight(Texture2D<float4> atlas,SamplerState bilinear,Surface s,Instance a,float3 view) {
+float3 environmentResponse(Texture2D<float4> atlas,SamplerState bilinear,Surface s,Instance a,float3 view,EnvReceiver q) {
     uint width,height;
     atlas.GetDimensions(width,height);
     float invSize=4./float(width);
@@ -81,8 +139,11 @@ float3 environmentLight(Texture2D<float4> atlas,SamplerState bilinear,Surface s,
     float nv=saturate(dot(n,v)), rough=max(.072,s.rough);
     float3 pigment=saturate(s.base.rgb);
     float3 diffuse=envTile(atlas,bilinear,invSize,10,envOctahedron(n));
+#ifdef TRANSPORT
+    [branch] if(q.weight>0) diffuse=lerp(diffuse,envVolume(q.position,n),q.weight);
+#endif
     float3 table=envIntegral(atlas,bilinear,invSize,nv,rough);
-    float3 specular=envReflected(atlas,bilinear,invSize,n,v,rough,table.z,s.brush);
+    float3 specular=envReflected(atlas,bilinear,invSize,n,v,rough,table.z,s.brush,q);
     float3 single,multiple;
     envWeights(lerp(float3(.04),pigment,s.metal),table.xy,single,multiple);
     float3 transmission=saturate(1-single-multiple)*(1-s.metal);
@@ -90,9 +151,19 @@ float3 environmentLight(Texture2D<float4> atlas,SamplerState bilinear,Surface s,
     [branch] if(a.detail.z>0) {
         float coatRough=max(.1432,rough*.76916);
         float3 film=envIntegral(atlas,bilinear,invSize,nv,coatRough);
-        float3 reflected=envReflected(atlas,bilinear,invSize,n,v,coatRough,film.z,float4(0));
+        float3 reflected=envReflected(atlas,bilinear,invSize,n,v,coatRough,film.z,float4(0),q);
         envWeights(float3(.04),film.xy,single,multiple);
         base=lerp(base,base*saturate(1-single-multiple)+single*reflected+multiple*diffuse,saturate(a.detail.z));
     }
     return base*s.ao;
 }
+// A distant source, the same from every position.
+float3 environmentLight(Texture2D<float4> atlas,SamplerState bilinear,Surface s,Instance a,float3 view) {
+    return environmentResponse(atlas,bilinear,s,a,view,envDistant());
+}
+#ifdef TRANSPORT
+// Pass the world-space receiver to apply the local volume in the frame.
+float3 environmentLight(Texture2D<float4> atlas,SamplerState bilinear,Surface s,Instance a,float3 view,float3 position) {
+    return environmentResponse(atlas,bilinear,s,a,view,envLocal(position));
+}
+#endif

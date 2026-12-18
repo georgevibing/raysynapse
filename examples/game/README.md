@@ -4,6 +4,22 @@ A short first-person game at the Night Line ticket counter. The same [gameplay h
 
 ![The clerk greets you on Platform 7](salute.png)
 
+## Light the station
+
+[Play the Pipeline version](https://georgevibing.github.io/raysynapse/night-shift/?pipeline) in desktop Chromium or [open the forward player](https://georgevibing.github.io/raysynapse/night-shift/). The games use the current source on `main`.
+
+| Try this | Native player | Web query |
+|---|---|---|
+| Photometric lights, shadows, temporal AA and a baked room | `--pipeline` | `?pipeline` |
+| Same direct lights with ambient fill | `--pipeline --no-probes` | `?pipeline&no-probes` |
+| Focus on the key during inspection or the clerk with C, with shutter blur on the main camera | `--pipeline --lens` | `?pipeline&lens` |
+| Outline the counter, lever axes and lantern | `--pipeline --lines` | `?pipeline&lines` |
+| Simple renderer, also the local default | `--forward` | `?forward` |
+
+On Windows try `./dev.cmd game -- --pipeline`. For WebGPU use `./dev game --web -- pipeline`. Press **F** and move the beam across the bars. Press **V** to keep an eye on the clerk while the monitor carries a third live view. **T** adds dust and haze. The display stays sharp when **1**, **2**, **3** or **0** changes render scale. The [station finishes](surfaces.md) are shared by both players. The clerk keeps the same [motion clips](author/kimodo/README.md).
+
+The new path is experimental. It requires the Pipeline and photometric shaders in addition to the forward and HUD programs. Rebuild both players after an update. A failed request reports the error. Remove `--pipeline` and the dependent options to recover. Try `--low-power` or `?pipeline&low-power` to prefer another adapter. Check the name printed by Windows or verify the actual device in the [hardware comparison](measure/README.md).
+
 ## Build and play
 
 Use a Windows x64 developer prompt with GNU Make, CMake 3.28 or newer, Ninja, Node 24, `slangc` on PATH and the [Night Line prerequisites](../night-line/README.md#open-the-hall). The first build exports the station with Blender. Later builds reuse a matching pack. From the repository root run
@@ -22,6 +38,8 @@ For the browser activate Emscripten first. The command serves the page on 127.0.
 
 Open the printed address in desktop Chrome or Edge and press **Start shift**. Add `?play` to skip the start panel or `?drag` to look by dragging without pointer lock. `?scale=0.75` renders fewer pixels and `?scale=1.5` renders more. Join several with `&`, for example `?play&scale=0.75`.
 
+The web build [compresses the station and shaders](compress.mjs) after linking. It verifies the complete decoded body against the original before replacing `game.data`. Keep that file beside the scripts and serve it as binary. The [loader](station.mjs) accepts raw or gzip bytes, checks the expanded size and limits either representation to 256 MiB. A failed transfer, 30 seconds with no progress or a mismatched bundle shows an error. Check that the host published all the player files together, then use **Reload**.
+
 ### Use make directly
 
 | Command | Result |
@@ -30,7 +48,7 @@ Open the printed address in desktop Chrome or Edge and press **Start shift**. Ad
 | `make game-web` | Builds the WebGPU page into `out/game-web/player` |
 | `make game-serve` | Serves the built page on 127.0.0.1. Set `PORT=8081` to change the default 8080 |
 
-Each build copies the pack and the forward shaders into the player. Rebuild after changing the pack. Pass `--pack PATH` to `game.exe` to try another compiled station without rebuilding.
+Each build copies the pack and both sets of shaders into the player. Rebuild after changing the pack. Pass `--pack PATH` to `game.exe` to try another compiled station without rebuilding.
 
 To configure with CMake yourself, pass the absolute path of a compiled pack.
 
@@ -92,7 +110,7 @@ Frames count from 0 and follow the same schedule for every N, so choose N to sto
 | 36 and 72 | V opens and closes the overhead camera. `--smoke 60` ends with it open |
 | 76 and 100 | T turns evening dust on and off. The game shows a message if dust is unavailable |
 | About 110 | Shift cleared. The clerk salutes and the express starts to move after a short pause |
-| 180 and 282 | C frames the clerk and returns. Use `--smoke 196 --scale 1.5` for the portrait above |
+| 180 and 282 | C frames the clerk and returns. Use `--pipeline --smoke 225` for the portrait above |
 | 283–342 | Turn to the platform. Try `--smoke 360` for the dining car or `--smoke 600` for the end of the train |
 
 `--capture FILE` renders offscreen and saves the last frame as PNG. Without `--smoke` it runs 120 frames, while the win panel is still fading in. Use `--smoke 180` for the finished panel.
@@ -127,9 +145,11 @@ A value outside its range, text such as `nan` or a missing value stops the playe
 
 Try **1**, **2** and **3** while looking at the ticket grille. Press **0** to restore the `--scale` or `?scale` setting (default 1). The last scale key pressed before a frame wins. **R** restarts the shift and keeps the selected scale.
 
-The scale changes the pixel count for your view and the overhead camera. The window, HUD, captures and lens framing keep their size, and the monitor feed stays at 320 × 240. Try 0.75 when the GPU is the bottleneck and 1.5 or 2 for smoother edges. A scale of 1.5 draws 2.25 times as many pixels.
+The scale changes the pixel count for your view and the overhead camera. The window, HUD, captures and lens framing keep their size, and the monitor feed stays at 320 × 240. Try 0.75 when the GPU is the bottleneck and 1.5 or 2 for smoother edges. A scale of 1.5 draws 2.25 times as many pixels before limits.
 
-Each view is limited to 8192 pixels per side. All views together, including the feed, share 33,554,432 pixels, and the overhead camera gets half of what the feed leaves. A view over a limit shrinks to fit and keeps its proportions. Check the Windows title or press **H** in the browser to see the requested scale and actual main view size after limits and splits. In `window.nightShift`, `viewWidth` and `viewHeight` are zero until the first draw. A 3840 × 2160 window fits at scale 2.
+Each view is limited to 8192 pixels per side. The forward Device allows 33,554,432 pixels across all targets. Night Shift's single-sample HDR Pipeline budgets 18,874,368 pixels at 40 bytes per pixel, leaving 48 MiB of the [768 MiB target limit](../../docs/display.md#memory-and-speed) for allocation padding. Both paths reserve the monitor first, then divide the remaining pixels equally in split view. A view over a limit shrinks to fit and keeps its proportions.
+
+At 3840 × 2160 the forward renderer fits 2×. The Pipeline fits 1.5× and caps a 2× request at about 1.51×. At 1920 × 1080 both fit 2×. Check the Windows title or press **H** in the browser to see the requested scale and actual main view size after limits and splits. In `window.nightShift`, `viewWidth` and `viewHeight` are zero until the first draw.
 
 Holding **Z** changes the player's field of view over 0.18 seconds. It leaves the overhead lens, monitor and interaction reach alone. Inspecting the key eases the lens back to 1×. If you keep holding **Z**, zoom returns when you stow the key.
 

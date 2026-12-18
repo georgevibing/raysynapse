@@ -36,6 +36,56 @@ bool mentions(const shift::Game& game, std::string_view text) {
     return false;
 }
 
+void renderScale() {
+    using shift::Game;
+    using engine::gpu::Device;
+    using engine::gpu::Pipeline;
+    constexpr std::uint64_t feedPixels = 320 * 240;
+    constexpr std::uint64_t safeBytes = std::uint64_t(720) << 20;
+    for (const bool split : {false, true}) {
+        const unsigned views = split ? 2 : 1;
+        const unsigned width = 3840 / views;
+        const auto forward = Game::viewImage<Device>(width, 2160, 2, split);
+        check(forward.width == width * 2 && forward.height == 4320, "Forward 4K should keep 2x scale");
+        const auto high = Game::viewImage<Pipeline>(width, 2160, 1.5f, split);
+        check(high.width == width * 3 / 2 && high.height == 3240, "Pipeline 4K should keep 1.5x scale");
+        const auto capped = Game::viewImage<Pipeline>(width, 2160, 2, split);
+        const auto pixels = feedPixels + std::uint64_t(views) * capped.width * capped.height;
+        check(pixels * 40 <= safeBytes && capped.width >= high.width && capped.height >= high.height,
+              "Pipeline targets including the monitor must fit with allocation headroom");
+        check(std::abs(double(capped.width) - double(capped.height) * width / 2160) < 2,
+              "Pipeline cap must preserve each viewport's aspect");
+        const auto normal = Game::viewImage<Pipeline>(width / 2, 1080, 2, split);
+        check(normal.width == width && normal.height == 2160, "Pipeline 1080p should keep 2x scale");
+    }
+}
+
+#ifdef SHIFT_SURFACES
+void checkFinishes(const render::Scene& scene) {
+    const auto finish = [&](std::string_view name) -> const render::Material& {
+        const auto it = std::ranges::find(scene.materials, name, &render::Material::name);
+        check(it != scene.materials.end() && it->albedo >= 0 && it->normal >= 0, "Missing station finish");
+        const auto& t = scene.textures.at(it->albedo);
+        check(t.width == 256 && t.height == 256 && t.format == render::Format::srgb8 && t.levels == 9 &&
+                  t.bytes.size() == 87381 * 4 && t.bytes.back() == 255,
+              "Incomplete colour mip chain");
+        return *it;
+    };
+    const auto& green = finish("Green marble");
+    const auto& wood = finish("Walnut");
+    const auto& gold = finish("Brushed brass");
+    check(scene.textures[green.albedo].bytes != scene.textures[wood.albedo].bytes &&
+              scene.textures[wood.albedo].bytes != scene.textures[gold.albedo].bytes,
+          "Distinct finishes should have distinct colours");
+    check(finish("Platform verde").albedo == green.albedo, "The platform should reuse the marble");
+    const auto& stone = finish("Platform ash");
+    bool shared = false;
+    for (int i = 0; i < 4; ++i)
+        shared |= finish("Terrazzo " + std::to_string(i)).albedo == stone.albedo;
+    check(shared, "The platform should reuse the limestone");
+}
+#endif
+
 // A caller-built stand-in hall with the floor material the emblem looks for.
 render::Scene stubHall(const char* floorName) {
     render::MeshBuilder b;
@@ -127,9 +177,11 @@ void clerkAndCamera(shift::Game& game) {
     for (int i = 0; i < 83; ++i)
         game.step({}, tick);
     check(hand().y > 1.32f, "The salute should bring the right glove to the cap");
+    check(game.focusDistance() > .70f && game.focusDistance() < .80f, "Portrait should focus on the face");
     const auto onTiles = world(game, "Night Shift body shadow")[3];
     for (int i = 0; i < 125; ++i)
         game.step({.up = 1}, tick);
+    check(game.focusDistance() == 1.85f, "Leaving the portrait should restore the normal focus");
     check(game.eye().y > 3 && hip().y < .85f && hand().y < 1.f &&
               world(game, "Night Shift body shadow")[3] == onTiles,
           "Flight must leave a grounded, resting clerk");
@@ -438,6 +490,7 @@ void play(const char* name, render::Scene hall, bool projected) {
 
 int main(int argc, char** argv) {
     try {
+        renderScale();
         cutaway();
         play("Stub hall with terrazzo", stubHall("Terrazzo 0"), true);
         play("Stub hall with plain floor", stubHall("Concrete"), false);
@@ -449,6 +502,9 @@ int main(int argc, char** argv) {
             for (const auto& note : game.notes())
                 std::cout << "  note " << note << '\n';
             check(!mentions(game, "No floor tiles"), "The emblem should project onto the hall floor");
+#ifdef SHIFT_SURFACES
+            checkFinishes(game.scene());
+#endif
             clerkAndCamera(game);
             shiftAndRestart(game);
             layersAndPools(game);

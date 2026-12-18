@@ -5,6 +5,9 @@
 #include "bend.hpp"
 #include "skinning.hpp"
 #include "overlay.hpp"
+#include "targets.hpp"
+#include <algorithm>
+#include <stdexcept>
 
 namespace engine::gpu {
 using namespace engine::webgpu;
@@ -16,7 +19,7 @@ struct Pipeline::Impl final : MapScene {
     webgpu::BendPass bends;
     webgpu::SkinPass skins;
     unsigned resolution;
-    Image sunDepth, normals, flux, hdr, motion, environment, atmosphere;
+    Image sunDepth, normals, flux, environment, atmosphere;
     wgpu::Buffer localData, pageTable, pageMatrices;
     std::vector<wgpu::TextureView> pageLayers;
     std::vector<wgpu::BindGroup> pageGroups;
@@ -24,17 +27,16 @@ struct Pipeline::Impl final : MapScene {
     Sides casters;
     bool hasEnvironment = false, reverse = false;
     unsigned samples = 1;
-    std::array<Image, 2> history;
+    ViewImages window; // Direct path. Shares its depth with ScenePass.
     wgpu::BindGroup light, shading;
-    std::array<wgpu::BindGroup, 2> resolve;
     wgpu::BindGroupLayout postLayout;
     wgpu::Sampler clamp;
     Sides lightStates, solids, blends;
     std::optional<Sides> masked, integrated, alternate;
     wgpu::RenderPipeline post;
-    unsigned write = 0;
 
-    // Optional post-resolve HUD, created by the first nonempty setHud.
+    // Optional post-resolve HUD, created by the first nonempty setHud,
+    // render target set or present. Only the direct path draws these quads.
     struct Overlay {
         HudPass pass;
         std::vector<HudQuad> quads;
@@ -43,6 +45,9 @@ struct Pipeline::Impl final : MapScene {
     std::filesystem::path shaderDirectory;
     std::vector<wgpu::TextureView> sceneViews;
     std::vector<uint8_t> modes;
+    std::vector<MaterialMaps> bound;
+    DisplayTargets display;
+    bool mapsEnabled = false, deformsOnDevice = false;
 
     // The textures outlive the caller's CPU bake. Environment and sky
     // share the same single-level RGBA16F upload convention.
@@ -83,6 +88,9 @@ struct Pipeline::Impl final : MapScene {
         // HUD sources are the initial scene textures, unaffected by map overlays.
         shaderDirectory = cfg.shaderDirectory;
         sceneViews = views;
+        bound = maps;
+        mapsEnabled = quality.materialMaps;
+        deformsOnDevice = quality.computeBend || quality.skinning;
         modes.reserve(scene.textures.size());
         for (const auto& texture : scene.textures)
             modes.push_back(detail::hudMode(texture.format));
@@ -262,28 +270,159 @@ struct Pipeline::Impl final : MapScene {
         checkMaps();
         if (!w || !h)
             throw std::invalid_argument("Invalid pipeline extent");
+        // Render targets keep their own size, images and history.
         if (!configure(w, h, samples))
             return;
-        hdr = image(size, HDR, ATTACH, 1, samples);
-        motion = image(size, HDR, ATTACH, 1, samples);
-        for (auto& buffer : history)
-            buffer = image(size, HDR, ATTACH);
-        for (unsigned i = 0; i < 2; ++i)
-            resolve[i] = skyGroup(postLayout, 5, bind(0, frame), bind(1, hdr.view), bind(2, motion.view),
-                                  bind(3, history[1 - i].view), bind(4, clamp));
-        write = 0;
+        window = {};
+        window = viewImages(size, depth);
     }
 
+    ViewImages viewImages(wgpu::Extent3D extent, const Image& sceneDepth) const {
+        ViewImages v;
+        v.hdr = image(extent, HDR, ATTACH, 1, samples);
+        v.motion = image(extent, HDR, ATTACH, 1, samples);
+        v.depth = sceneDepth;
+        for (auto& buffer : v.history)
+            buffer = image(extent, HDR, ATTACH);
+        for (unsigned i = 0; i < 2; ++i)
+            v.resolve[i] = skyGroup(postLayout, 5, bind(0, frame), bind(1, v.hdr.view),
+                                    bind(2, v.motion.view), bind(3, v.history[1 - i].view), bind(4, clamp));
+        return v;
+    }
+
+    void requireFixedMaps() const {
+        if (mapsEnabled)
+            throw std::logic_error("Display targets require Quality::materialMaps = false");
+    }
+
+    void configureTargets(std::span<const RenderTarget> list) {
+        requireFixedMaps();
+        wgpu::Limits supported;
+        if (gpu.GetLimits(&supported) != wgpu::Status::Success)
+            throw std::runtime_error("WebGPU device limits unavailable");
+        detail::validateTargets(list, materials.size(), supported.maxTextureDimension2D);
+        validateTargetMemory(list, samples);
+        if (display.recorded > 0)
+            throw std::logic_error("Present the recorded views before changing targets");
+        if (!list.empty() && deformsOnDevice)
+            throw std::logic_error("Display targets require CPU deformation. Disable Quality::computeBend "
+                                   "and Quality::skinning");
+        if (std::ranges::equal(list, display.items, {}, {}, &DisplayTarget::shape))
+            return;
+
+        // Build the replacement first, so a missing shader keeps the current set.
+        DisplayTargets next;
+        std::vector<wgpu::TextureView> feeds;
+        if (!list.empty()) {
+            if (!overlay)
+                createOverlay();
+            const wgpu::TextureFormat decoded = wgpu::TextureFormat::BGRA8UnormSrgb;
+            auto encoder = gpu.CreateCommandEncoder();
+            for (const auto& shape : list) {
+                const wgpu::Extent3D extent{shape.width, shape.height, 1};
+                const wgpu::TextureDescriptor desc{.label = "HDR display target",
+                                                   .usage = ATTACH,
+                                                   .dimension = wgpu::TextureDimension::e2D,
+                                                   .size = extent,
+                                                   .format = OUTPUT,
+                                                   .viewFormatCount = 1,
+                                                   .viewFormats = &decoded};
+                DisplayTarget target;
+                target.shape = shape;
+                target.texture = gpu.CreateTexture(&desc);
+                target.view = target.texture.CreateView();
+                const wgpu::TextureViewDescriptor albedo{.format = decoded};
+                target.albedo = target.texture.CreateView(&albedo);
+                target.scene = viewImages(extent, image(extent, DEPTH, ATTACH, 1, samples));
+                // Opaque black until the first view, so monitors never read undefined alpha.
+                auto color = attachment(target.view);
+                color.clearValue = {0, 0, 0, 1};
+                const wgpu::RenderPassDescriptor clear{.label = "HDR display target clear",
+                                                       .colorAttachmentCount = 1,
+                                                       .colorAttachments = &color};
+                encoder.BeginRenderPass(&clear).End();
+                feeds.push_back(target.view);
+                next.items.push_back(std::move(target));
+            }
+            ScenePass::submit(encoder);
+            next.rendered.assign(list.size(), 0);
+            if (std::ranges::any_of(list, [](const auto& t) { return t.material != UINT32_MAX; })) {
+                next.monitor = materials;
+                for (const auto& target : next.items) {
+                    const auto m = target.shape.material;
+                    if (m != UINT32_MAX)
+                        next.monitor[m].maps = group(
+                            materialLayout, {bind(0, target.albedo), bind(1, sceneViews[bound[m][1]]),
+                                             bind(2, sceneViews[bound[m][2]])});
+                }
+            }
+        }
+        if (overlay)
+            overlay->pass.setFeeds(feeds);
+        std::swap(display, next);
+        // Release large attachments now instead of at the next garbage collection.
+        for (const auto& old : next.items)
+            old.destroy();
+    }
+
+    void presentTargets(const Hud& hud, glm::vec4 clear) {
+        validateLighting({.clear = clear});
+        requireFixedMaps();
+        if (!overlay)
+            createOverlay();
+        // A rejected HUD leaves the recorded views ready for another present.
+        detail::checkHud(hud.quads(), modes, display.rendered);
+        const auto output = acquire();
+        if (!output) {
+            display.recorded = 0;
+            return;
+        }
+        auto encoder = gpu.CreateCommandEncoder();
+        const wgpu::Color background{clear.r, clear.g, clear.b, clear.a};
+        overlay->pass.encode(queue, encoder, output.CreateView(), size, hud.quads(), modes, sceneViews,
+                             &background);
+        ScenePass::submit(encoder);
+        display.recorded = 0;
+    }
+
+    // Null selects the window. Rejects before any queue write.
+    DisplayTarget* select(const Packet& packet) {
+        if (packet.target == UINT32_MAX) {
+            if (display.recorded > 0)
+                throw std::logic_error("Present the recorded views before drawing to the window");
+            return nullptr;
+        }
+        if (packet.target >= display.items.size())
+            throw std::invalid_argument("Render target out of range");
+        auto& target = display.items[packet.target];
+        if (packet.view.screen.x != float(target.shape.width) ||
+            packet.view.screen.y != float(target.shape.height))
+            throw std::invalid_argument("Prepare the view at its render target size");
+        if (display.recorded >= 4 * maxTargets)
+            throw std::logic_error("Present before recording more views");
+        return &target;
+    }
+
+    // Each view is one submission. Queue writes to the shared frame, instance
+    // and light buffers stay ordered with it, so views need no extra copies.
     bool record(const Packet& packet, const Lighting& lights, const Effects& effects) {
+        auto* const target = select(packet);
+        auto& scene = target ? target->scene : window;
         auto uniforms = detail::constants(packet, lights, effects, resolution, skin.firstDraw());
         checkMaps();
         // Reject CPU tail revisions and unsupported packing before acquiring.
         const auto skinning = skins.profile(effects.packedMotion, effects.firstPackedDraw);
         if (skinning.count)
             (void)skin.bindPose();
-        const auto output = acquire();
-        if (!output)
-            return false;
+        wgpu::TextureView output;
+        if (target) {
+            output = target->view;
+        } else {
+            const auto surfaceImage = acquire();
+            if (!surfaceImage)
+                return false;
+            output = surfaceImage.CreateView();
+        }
         Submission submission(*this);
         if (localData) {
             detail::configurePhotometry(uniforms, effects, hasEnvironment, packet.lightWords.size() > 4,
@@ -312,6 +451,9 @@ struct Pipeline::Impl final : MapScene {
             bends.encode(queue, encoder, vertices, 0, skin.offset(), packet.bend);
         if (pageTable)
             updatePages(encoder, packet, uniforms.temporal.z);
+        // Cached shadow pages above always use the original materials. A target
+        // with a material does too and never samples its own attachment.
+        const FeedScope feeds(materials, display.monitor, target && target->shape.material == UINT32_MAX);
         const auto pass = [&](const char* label, const wgpu::BindGroup& bindings, const wgpu::TextureView& a,
                               const wgpu::TextureView& b, const wgpu::TextureView& z, auto emit,
                               wgpu::Color clear) {
@@ -322,7 +464,7 @@ struct Pipeline::Impl final : MapScene {
                 .view = z,
                 .depthLoadOp = wgpu::LoadOp::Clear,
                 .depthStoreOp = wgpu::StoreOp::Discard,
-                .depthClearValue = reverse && z.Get() == depth.view.Get() ? 0.f : 1.f};
+                .depthClearValue = reverse && z.Get() == scene.depth.view.Get() ? 0.f : 1.f};
             const wgpu::RenderPassDescriptor desc{.label = label,
                                                   .colorAttachmentCount = colors.size(),
                                                   .colorAttachments = colors.data(),
@@ -334,7 +476,7 @@ struct Pipeline::Impl final : MapScene {
         };
         pass("Reflective shadow map", light, normals.view, flux.view, sunDepth.view,
              [&](auto& cmds) { draw(cmds, packet.shadows[0], lightStates); }, {0, 0, 0, 0});
-        pass("Opaque and transparent", shading, hdr.view, motion.view, depth.view,
+        pass("Opaque and transparent", shading, scene.hdr.view, scene.motion.view, scene.depth.view,
              [&](auto& cmds) {
                  detail::drawOpaque(
                      packet.opaque, packet.instances, solids, masked,
@@ -347,20 +489,23 @@ struct Pipeline::Impl final : MapScene {
                  }
              },
              {0, 0, 0, 0});
-        pass("Temporal resolve", resolve[write], output.CreateView(), history[write].view, {},
+        pass("Temporal resolve", scene.resolve[scene.write], output, scene.history[scene.write].view, {},
              [&](auto& cmds) {
                  cmds.SetPipeline(post);
                  cmds.Draw(3);
              },
              {0, 0, 0, 0});
-        if (overlay && !overlay->quads.empty())
-            overlay->pass.encode(queue, encoder, output.CreateView(), size, overlay->quads, modes, sceneViews,
-                                 nullptr);
+        if (!target && overlay && !overlay->quads.empty())
+            overlay->pass.encode(queue, encoder, output, size, overlay->quads, modes, sceneViews, nullptr);
         ScenePass::submit(encoder);
         submission.submitted();
         skin.committed();
         skins.committed();
-        write = 1 - write;
+        scene.write = 1 - scene.write;
+        if (target) {
+            display.rendered[packet.target] = 1;
+            ++display.recorded;
+        }
         return true;
     }
 };
@@ -393,11 +538,17 @@ void Pipeline::setHud(const Hud& hud) {
             impl.overlay->quads.clear();
         return;
     }
-    // The pipeline has no render targets. Sprites, text and rectangles only.
+    // The direct path shows no render targets. Sprites, text and rectangles only.
     detail::checkHud(hud.quads(), impl.modes, {});
     if (!impl.overlay)
         impl.createOverlay();
     impl.overlay->quads.assign(hud.quads().begin(), hud.quads().end());
+}
+void Pipeline::configureTargets(std::span<const RenderTarget> list) {
+    impl_->configureTargets(list);
+}
+void Pipeline::presentTargets(const Hud& hud, glm::vec4 clear) {
+    impl_->presentTargets(hud, clear);
 }
 void Pipeline::resize(unsigned w, unsigned h) {
     impl_->resize(w, h);

@@ -190,14 +190,36 @@ struct Scratch {
     std::vector<uint32_t> edges;
 };
 
+// Perspective clip W is already axial distance. In a parallel projection
+// W is one everywhere and the Z row is forward / (far - near). Translate
+// the normalized axis to the eye plane, as in the photometric shader.
+inline glm::dvec4 depthPlane(const FrameView& view) {
+    const auto rows = glm::transpose(glm::dmat4(view.viewProjection));
+    if (rows[3] != glm::dvec4(0, 0, 0, 1))
+        return rows[3];
+    const auto axis = glm::dvec3(rows[2]);
+    const auto length = glm::length(axis);
+    const auto eye = glm::dvec3(view.eyeTime);
+    if (!(length > 0) || !std::isfinite(glm::dot(eye, eye)))
+        throw std::invalid_argument("Invalid orthographic light depth axis or eye");
+    const auto forward = axis / length;
+    return {forward, -glm::dot(forward, eye)};
+}
+
 inline void assign(const FrameView& view, std::span<const Light> lights, uint32_t tile, uint32_t* grid,
-                   uint32_t stride, uint32_t slices, Scratch& scratch, bool spotBounds, double clipW = 0) {
+                   uint32_t stride, uint32_t slices, Scratch& scratch, bool spotBounds,
+                   const glm::dvec4& depthPlane, double split = 0) {
     const glm::dmat4 rows = glm::transpose(glm::dmat4(view.viewProjection));
     const auto x = rows[0], y = -rows[1], w = rows[3];
     const Axis horizontal(x, w, uint32_t(view.screen.x), tile, scratch.planes.data());
     const Axis vertical(y, w, uint32_t(view.screen.y), tile, scratch.planes.data() + horizontal.count + 1);
-    const double wNorm = glm::length(glm::dvec3(w));
+    const auto depthAxis = glm::dvec3(depthPlane);
+    const double depthNorm = glm::length(depthAxis);
+    const bool parallel = w != depthPlane;
     const auto scale = glm::max(glm::abs(x), glm::abs(y)) + glm::abs(w);
+    // Include cancellation in (point - eye) even when the two dot products
+    // are near zero and an off-axis eye is far from the world origin.
+    const auto depthScale = parallel ? glm::dvec4(1, 1, 1, glm::length(glm::dvec3(view.eyeTime)) * 2) : scale;
     auto* depthMasks = grid + horizontal.count * vertical.count * stride;
     auto* xEdges = scratch.edges.data();
     auto* yEdges = xEdges + horizontal.count + 1;
@@ -211,28 +233,36 @@ inline void assign(const FrameView& view, std::span<const Light> lights, uint32_
             if (light.range > 0) {
                 const glm::dvec4 p(light.position, 1.);
                 const double radius = light.range;
-                const double depth = glm::dot(w, p);
-                const double extent = wNorm * radius;
+                const double depth = glm::dot(depthPlane, p);
+                const double extent = depthNorm * radius;
                 const auto magnitudes = glm::abs(p) + glm::dvec4(radius, radius, radius, 0.);
                 const auto error = 32 * std::numeric_limits<float>::epsilon() * glm::dot(scale, magnitudes);
+                const auto depthError = parallel ? 32 * std::numeric_limits<float>::epsilon() *
+                                                       glm::dot(depthScale, magnitudes)
+                                                 : error;
                 const Sector shape(light, spotBounds);
-                const auto axialDepth = glm::dot(glm::dvec3(w), shape.axis);
-                const auto hi = depth + radius * shape.support(axialDepth, wNorm) + error;
-                if (hi < clipW || hi <= 0)
+                const auto axialDepth = glm::dot(depthAxis, shape.axis);
+                const auto hi = depth + radius * shape.support(axialDepth, depthNorm) + depthError;
+                if (hi < split || hi <= 0)
                     continue;
-                // Beyond clipW every receiver lies at least this fraction of
+                // Beyond split every receiver lies at least this fraction of
                 // the radius from the apex. Negative support shrinks to that
                 // inner radius. No division by the projected depth of the tip.
-                const auto floor =
-                    clipW > 0 && extent > 0 ? std::clamp((clipW - depth - error) / extent, 0., 1.) : 0.;
-                u = horizontal.span(glm::dot(x, p), depth, radius, extent, error, shape,
-                                    glm::dot(glm::dvec3(x), shape.axis), axialDepth, floor);
-                v = vertical.span(glm::dot(y, p), depth, radius, extent, error, shape,
-                                  glm::dot(glm::dvec3(y), shape.axis), axialDepth, floor);
+                const auto floor = split > 0 && extent > 0
+                                       ? std::clamp((split - depth - depthError) / extent, 0., 1.)
+                                       : 0.;
+                // Screen edges always use homogeneous W, including W=1.
+                const double clipW = parallel ? 1. : depth;
+                const double wExtent = parallel ? 0. : extent;
+                const double wSlope = parallel ? 0. : axialDepth;
+                u = horizontal.span(glm::dot(x, p), clipW, radius, wExtent, error, shape,
+                                    glm::dot(glm::dvec3(x), shape.axis), wSlope, floor);
+                v = vertical.span(glm::dot(y, p), clipW, radius, wExtent, error, shape,
+                                  glm::dot(glm::dvec3(y), shape.axis), wSlope, floor);
                 if (u.begin >= u.end || v.begin >= v.end)
                     continue;
                 if (slices) {
-                    const auto lo = depth - radius * shape.support(-axialDepth, wNorm) - error;
+                    const auto lo = depth - radius * shape.support(-axialDepth, depthNorm) - depthError;
                     z = {slice(float(lo)), 1 + slice(float(hi))};
                 }
             }
@@ -317,21 +347,21 @@ class Set {
             scratch.planes.resize(nx + ny + 2);
             scratch.edges.resize(nx + ny + slices + 3);
         }
-        float clipW = 0;
+        const auto axis = depthPlane(view);
+        float split = 0;
         const auto extra = nx * ny * stride;
         if (useGrid && options.spotBounds && options.farBounds && size + extra <= MAX_BYTES / 4) {
-            const auto w = glm::dvec4(glm::transpose(view.viewProjection)[3]);
-            const auto norm = glm::length(glm::dvec3(w));
+            const auto norm = glm::length(glm::dvec3(axis));
             for (const auto& light : lights) {
                 if (light.outer <= 0 || !light.range)
                     continue;
-                const auto depth = glm::dot(w, glm::dvec4(light.position, 1));
+                const auto depth = glm::dot(axis, glm::dvec4(light.position, 1));
                 const auto extent = light.range * norm;
                 if (std::abs(depth) < extent * .25 && extent < std::numeric_limits<float>::max())
-                    clipW = std::max(clipW, float(.25 * extent));
+                    split = std::max(split, float(.25 * extent));
             }
         }
-        packed.assign(useGrid ? size + (clipW > 0 ? extra : 0) : base, 0);
+        packed.assign(useGrid ? size + (split > 0 ? extra : 0) : base, 0);
         info = {.lights = count, .bytes = uint32_t(packed.size() * 4), .gridFallback = fallback};
         packed[0] = count;
         for (uint32_t i = 0; i < count; ++i)
@@ -347,10 +377,10 @@ class Set {
         packed[5] = slices ? base + info.tiles * stride : 0;
         packed[6] = base;
         auto* grid = packed.data() + base;
-        assign(view, lights, tile, grid, stride, slices, scratch, options.spotBounds);
-        if (clipW > 0) {
-            packed[7] = std::bit_cast<uint32_t>(clipW);
-            assign(view, lights, tile, packed.data() + size, stride, 0, scratch, true, clipW);
+        assign(view, lights, tile, grid, stride, slices, scratch, options.spotBounds, axis);
+        if (split > 0) {
+            packed[7] = std::bit_cast<uint32_t>(split);
+            assign(view, lights, tile, packed.data() + size, stride, 0, scratch, true, axis, split);
         }
         for (uint32_t i = 0; i < info.tiles; ++i) {
             auto& header = grid[i * stride];

@@ -4,6 +4,8 @@
 
 The single-pass forward `engine::gpu::Device` can turn its one point light into a soft cone and blend every surface toward a fog colour with distance. Both are off by default. The host supplies every value each frame. Nothing here adds a light, a scene object or a preset.
 
+The photometric HDR `Pipeline` accepts the same fog fields and takes its spots from a light list. See [use fog and spots in the Pipeline](#use-fog-and-spots-in-the-pipeline).
+
 ## Try it
 
 Attach the cone to the player camera and draw as usual.
@@ -54,15 +56,60 @@ The cone reuses `pointPosition` and `pointIntensity`. An inactive cone keeps a s
 |---|---|---|
 | `Device::render` on Direct3D 12 and WebGPU | Supported | Supported, with a constant view vector |
 | `Device::renderTo` | Takes the same `Lighting`. Covered when it packs with `makeUniforms` and draws with the stock forward shaders | Same condition |
-| `Pipeline::draw`, every `Quality` | Rejected with `std::invalid_argument` before any state changes | Rejected as an unsupported projection |
+| `Pipeline::draw` and `renderTo` with `Quality::photometric` | Fog supported without an atmosphere. `Lighting` cones are rejected, so use `setLights` | Supported on raster without `reversedDepth` or an atmosphere |
+| `Pipeline::draw` without `Quality::photometric` | Rejected | Rejected |
 
-The `Pipeline` constant block has no free slot for these values, so an active cone or fog throws instead of being dropped. For cones there, use spot lights in `Pipeline::setLights` on the photometric pipeline. For distance haze there, use `Quality::atmosphere`. Use a perspective camera with `Pipeline`.
+An unsupported combination throws `std::invalid_argument` before anything is drawn. It is never ignored.
+
+## Use fog and spots in the Pipeline
+
+Stage `engine_stage_pipeline(my_player)` and `engine_stage_photometric(my_player)`. Create the pipeline once with your scene and configuration.
+
+```cpp
+#include <engine/device/pipeline.hpp>
+
+engine::gpu::Pipeline pipeline(scene, config, {.photometric = true});
+
+// Each frame.
+engine::gpu::Lighting lighting;
+lighting.fogColor = {.05f, .06f, .08f};
+lighting.fogDensity = .06f;
+lighting.clear = glm::vec4(lighting.fogColor, 1); // Linear in the Pipeline. Do not use fogClear.
+
+const engine::render::lights::Light torch{
+    .position = camera.eye, .range = 12, .intensity = {60, 55, 45}, // Metres and candela.
+    .direction = camera.forward, .outer = glm::radians(24.f), .inner = glm::radians(14.f)};
+pipeline.setLights(std::span(&torch, 1));
+
+engine::gpu::Effects effects;
+effects.continuousLighting = true; // Keep history while the torch or fog changes smoothly.
+pipeline.draw({.camera = camera, .width = width, .height = height,
+               .sampling = engine::render::Sampling::temporal}, lighting, effects);
+```
+
+- **Spots.** `outer` and `inner` are half-angles in radians, up to 90°, and `inner` must be smaller. The Device fields are cosines. The Pipeline also shapes the edge differently and fades the light to zero at a nonzero `range`, so adjust the look when you move a torch across. Up to 4,096 [local lights](../engine/device/README.md#local-lights-and-shadow-pages) share the list. Send an empty list to remove them.
+- **Shadows.** The directional shadow map works together with fog, spots and parallel cameras. Spots cast shadows only with [shadow pages](../engine/device/README.md#local-lights-and-shadow-pages) or DXR local shadows. Neither works with [render targets](display.md#draw-several-hdr-views).
+- **Fog.** Surfaces blend with the same exponential formula, before exposure. `clear` must stay in [0, 1], so a brighter fog colour cannot match the background exactly. Fog does not change an illuminance measurement. Objects seen in DXR reflections have no fog of their own.
+- **History.** Set `ViewInput::cut` when lighting jumps. Without `continuousLighting`, any change to `Lighting` or the light list restarts history.
+- **Several cameras.** Pass the same values to `renderTo`. [Night Shift](../examples/game/game.hpp) does this in `Game::draw`, with the flashlight added in `Game::lightRoom`.
+
+For a physical sky with aerial perspective, use [`Quality::atmosphere`](../engine/device/README.md#draw-a-physical-sky) and leave `fogDensity` at 0.
 
 ## Recover from errors
 
-Nonfinite, negative or out-of-range values throw `std::invalid_argument` from `makeUniforms` before anything is recorded. Typical messages are "An active spot needs a unit direction and spotOuterCos < spotInnerCos" and "Fog needs a finite non-negative colour and density". Normalize the direction, keep both cosines in [−1, 1] with the outer below the inner, then draw again. If a `Pipeline` reports that the cone and fog are forward only, set `spotOuterCos = -1` and `fogDensity = 0` in the `Lighting` passed to that pipeline.
+Nonfinite, negative or out-of-range values throw `std::invalid_argument` from `makeUniforms` before anything is recorded. Typical messages are "An active spot needs a unit direction and spotOuterCos < spotInnerCos" and "Fog needs a finite non-negative colour and density". Normalize the direction, keep both cosines in [−1, 1] with the outer below the inner, then draw again.
+
+| `Pipeline` message | Fix |
+|---|---|
+| Use Pipeline::setLights to supply photometric spots | Set `spotOuterCos = -1` and move the cone to `setLights` |
+| Simple fog requires photometric rendering without atmosphere | Set `fogDensity = 0`, or recreate the pipeline with `photometric = true` and no atmosphere |
+| Orthographic Pipeline views require photometric raster without reverse depth or atmosphere | Set `orthoHeight = 0`, or recreate the pipeline with supported settings |
+| Local light lists require the photometric pipeline | Recreate the pipeline with `photometric = true` |
+| Invalid spotlight axis or unresolved cone angle | Use a nonzero direction and keep `inner` below `outer`, with `outer` at most 90° |
 
 ## Math reference
+
+This section describes the forward `Device`. The `Pipeline` uses the same fog formula and its own spot and parallel view code.
 
 Let `l` be the unit vector from the receiver to `pointPosition`, `a` the unit spot axis, `d` the distance to the source and `f(v, l)` the material response used for every light.
 
@@ -80,8 +127,8 @@ The parallel rule lives in [forward.slang](../engine/device/shaders/forward.slan
 
 ## Known limits
 
-- The cone casts no shadow. The forward `Device` has no shadow maps.
-- There is one cone because it reuses the single point light.
-- Fog is homogeneous. It has no height falloff, light shafts or in-scattering from the cone. The clear colour and anything drawn outside the forward shader are not fogged.
-- Orthographic cameras, the cone and fog are forward `Device` features only. `Pipeline` rejects all three.
-- GPU cost has not been measured. The disabled cone and fog cost one uniform branch each per pixel.
+- The `Device` cone casts no shadow. The forward `Device` has no shadow maps.
+- The `Device` has one cone because it reuses the single point light.
+- Fog is homogeneous in both renderers. It has no height falloff, light shafts or in-scattering from the cone. The clear colour and anything drawn outside the scene shader are not fogged.
+- `Pipeline` rejects `Lighting` cones everywhere, and rejects fog and orthographic cameras outside the [supported profiles](#supported-profiles).
+- GPU cost has not been measured here. In the forward `Device`, the disabled cone and fog cost one uniform branch each per pixel.

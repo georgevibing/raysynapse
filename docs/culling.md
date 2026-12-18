@@ -58,7 +58,7 @@ Shears, mirrors, moving nodes and orthographic cameras use the exact box corners
 |---|---|
 | `Only Device::render with Config::gpuCulling accepts gpuDriven frames` | Set `gpuCulling`, or prepare a direct packet. `renderTo` and `Pipeline` always need direct packets |
 | Missing `cull.dxil` or `cull.wgsl` at startup | Call `engine_stage_culling` for the target |
-| `Rebuild the device after scene topology changes` | Recreate the renderer and device after adding or removing draws |
+| `Rebuild the device after scene topology changes` | Reserve [mesh pages](streaming.md) before construction for live changes. Recreate the renderer and device if the actual draw count changes |
 | `GPU culling capacity exceeded` on stderr | The packet repeats draw IDs. That frame is culled on the CPU |
 | A displaced object disappears near the screen edge | Enlarge its `Draw` bounds |
 

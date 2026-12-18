@@ -29,8 +29,27 @@ set(ENGINE_BUILD_ANIMATION ON)
 set(BUILD_TESTING OFF)
 add_subdirectory("${RAYSYNAPSE_ROOT}/engine" renderer)
 
+option(GAME_GPU_PROBE "Allow serialized D3D12 Pipeline timestamp measurements" OFF)
+if(GAME_GPU_PROBE AND NOT EMSCRIPTEN)
+    target_compile_definitions(engine-device PUBLIC ENGINE_STUDIO_BENCHMARK=1)
+endif()
+
 set(player "${CMAKE_CURRENT_BINARY_DIR}/player")
+# Precomputed swatches live in the player, with no external image decoder or
+# change to the Night Line pack. Regenerate the initializer only on changes.
+option(GAME_SURFACES "Use the generated Night Shift surface swatches" ON)
+add_library(game-surfaces INTERFACE)
+if(GAME_SURFACES)
+    set(swatches "${CMAKE_CURRENT_SOURCE_DIR}/surfaces.bin")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${swatches}")
+    file(READ "${swatches}" pixels HEX)
+    string(REGEX REPLACE "(..)(..)(..)(..)" "0x\\1,0x\\2,0x\\3,0x\\4,\n" pixels "${pixels}")
+    file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/swatches/shift-surfaces.inc" CONTENT "${pixels}")
+    target_include_directories(game-surfaces INTERFACE "${CMAKE_CURRENT_BINARY_DIR}/swatches")
+    target_compile_definitions(game-surfaces INTERFACE SHIFT_SURFACES=1)
+endif()
 add_executable(game main.cpp)
+target_link_libraries(game PRIVATE game-surfaces)
 target_link_libraries(game PRIVATE engine::render engine::animation engine::assets engine::device)
 target_compile_features(game PRIVATE cxx_std_23)
 set_target_properties(game PROPERTIES
@@ -40,6 +59,8 @@ set_target_properties(game PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO "${player}"
     RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL "${player}")
 engine_stage_forward(game)
+engine_stage_pipeline(game)
+engine_stage_photometric(game)
 
 if(EMSCRIPTEN)
     # Classic script with a global Module, as in the engine studio, so the page
@@ -50,7 +71,13 @@ if(EMSCRIPTEN)
         -sEXPORTED_RUNTIME_METHODS=UTF8ToString
         "SHELL:--preload-file \"${STATION_PACK}@/night-line.pack\"")
     set_property(TARGET game APPEND PROPERTY LINK_DEPENDS "${STATION_PACK}")
-    foreach(asset index.html game.mjs input.mjs)
+    find_program(GAME_NODE node REQUIRED NO_CMAKE_FIND_ROOT_PATH)
+    set_property(TARGET game APPEND PROPERTY LINK_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/compress.mjs" "${CMAKE_CURRENT_SOURCE_DIR}/station.mjs")
+    add_custom_command(TARGET game POST_BUILD
+        COMMAND "${GAME_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/compress.mjs" "${player}/game.data"
+        VERBATIM)
+    foreach(asset index.html game.mjs input.mjs station.mjs)
         configure_file("${asset}" "${player}/${asset}" COPYONLY)
     endforeach()
 else()
@@ -76,6 +103,7 @@ endif()
 if(WIN32 AND NOT EMSCRIPTEN)
     enable_testing()
     add_executable(game-play-tests play-tests.cpp)
+    target_link_libraries(game-play-tests PRIVATE game-surfaces)
     target_link_libraries(game-play-tests PRIVATE
         engine::render engine::animation engine::assets engine::device user32)
     target_compile_features(game-play-tests PRIVATE cxx_std_23)

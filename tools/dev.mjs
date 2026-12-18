@@ -93,6 +93,14 @@ export const TARGETS = Object.freeze({
     native: {make: "game", exe: "out/game/player/game.exe", prepared: STATION},
     web: {make: "game-web", player: "out/game-web/player", server: "site", prepared: STATION},
   },
+  orbit: {
+    title: "Tidal Relay",
+    summary: "Top-down arcade game with live mesh and material updates",
+    aliases: ["tidal-relay", "tidal"],
+    guide: "examples/orbit/README.md",
+    native: {make: "orbit", exe: "out/orbit/player/orbit.exe", tools: ["ctest"]},
+    web: {make: "orbit-web", player: "out/orbit-web/player", server: "site"},
+  },
   relay: {
     title: "Relay",
     summary: "Brass telegraph keys modelled and animated in Blender, with blended calls and live replacement",

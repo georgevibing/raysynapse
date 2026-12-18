@@ -8,12 +8,11 @@
 #include "rays.hpp"
 #include "slot.hpp"
 #include "overlay.hpp"
+#include "targets.hpp"
+#include <algorithm>
 #include <bit>
 #include <cstdio>
 #include <optional>
-#ifdef ENGINE_STUDIO_BENCHMARK
-#include <algorithm>
-#endif
 
 namespace engine::gpu {
 namespace d3d12 {
@@ -41,6 +40,10 @@ enum Root : UINT {
 enum Target : UINT { NORMALS, FLUX, HDR, MOTION, HISTORY0, HISTORY1, COUNT };
 constexpr UINT POST_INPUTS = COUNT;
 constexpr UINT RESERVED = POST_INPUTS + 6;
+// TargetView stores the view-sized images in the same order, starting at HDR.
+static_assert(UINT(MOTION) - UINT(HDR) == UINT(TargetView::MOTION) &&
+              UINT(HISTORY0) - UINT(HDR) == UINT(TargetView::HISTORY0) &&
+              UINT(HISTORY1) - UINT(HDR) == UINT(TargetView::HISTORY1));
 
 #ifdef ENGINE_STUDIO_BENCHMARK
 // One query set per command slot. Slot::begin waits on the previous use before
@@ -255,6 +258,27 @@ struct Pipeline::Impl {
     std::array<d3d12::Slot, d3d12::FRAME_COUNT> slots;
 #ifdef ENGINE_STUDIO_BENCHMARK
     std::array<d3d12::StudioTimestamps, d3d12::FRAME_COUNT> timestamps;
+    // Targets use independent command slots. A dedicated query heap cannot
+    // overwrite a direct draw's pending readback. In probe mode only, wait on
+    // each view before reusing this heap and collect the whole composition.
+    d3d12::StudioTimestamps targetTimer;
+    BenchmarkSample targetSum{}, lastComposition{};
+    UINT64 lastTargetSerial = 0;
+
+    void measureTarget(UINT64 serial, bool composite) {
+        if (!targetTimer.queries)
+            return;
+        const auto view = targetTimer.read(context, serial);
+        if (composite) {
+            targetSum.resolveMs += view.gpuMs; // Final clear, display quads and HUD.
+        } else {
+            targetSum.lightMs += view.lightMs;
+            targetSum.sceneMs += view.sceneMs;
+            targetSum.resolveMs += view.resolveMs;
+        }
+        targetSum.gpuMs += view.gpuMs;
+        targetSum.videoBytes = std::max(targetSum.videoBytes, view.videoBytes);
+    }
 #endif
     std::array<d3d12::Resource, d3d12::COUNT> images;
     d3d12::Resource depth, lightDepth, environment, localData, atmosphere;
@@ -277,6 +301,10 @@ struct Pipeline::Impl {
         std::vector<HudQuad> quads;
     };
     std::unique_ptr<Overlay> overlay;
+    // Optional offscreen views, created by the first configureTargets or presentTargets.
+    std::unique_ptr<d3d12::TargetSet> views;
+    std::vector<render::MaterialMaps> bound; // Scene textures per material. Empty with live maps.
+    bool gpuDeformation = false;
     std::filesystem::path shaderDirectory;
     bool vsync = true;
     unsigned width = 0, height = 0, write = 0, resolution;
@@ -292,7 +320,9 @@ struct Pipeline::Impl {
 #endif
 
     Impl(render::Scene& scene, const Config& config, Quality quality)
-        : context(config.debug), skin(scene), resolution(quality.shadowResolution) {
+        : context(config.debug, config.preferLowPower ? DXGI_GPU_PREFERENCE_MINIMUM_POWER
+                                                        : DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE),
+          skin(scene), resolution(quality.shadowResolution) {
         using namespace d3d12;
         detail::validateQuality(quality);
         checkExtent(config.width, config.height);
@@ -320,7 +350,10 @@ struct Pipeline::Impl {
         if (quality.materialMaps) {
             sets = std::make_unique<MapSets>();
             sets->originals = std::move(bindings);
+        } else {
+            bound = std::move(bindings);
         }
+        gpuDeformation = quality.computeBend || quality.skinning != nullptr;
         if (const auto* sky = quality.atmosphere) {
             atmosphere = uploadAtlas(context, sky->width, sky->height, sky->rgba16f);
             context.gpu->CreateShaderResourceView(atmosphere.Get(), nullptr, heap.cpu(firstMaterial - 1));
@@ -431,22 +464,26 @@ struct Pipeline::Impl {
         context.gpu->CreateRenderTargetView(images[index].Get(), nullptr, rtvs.cpu(FRAME_COUNT + index));
         context.gpu->CreateShaderResourceView(images[index].Get(), nullptr, heap.cpu(index));
     }
-    void postViews(const d3d12::Descriptors& table) {
+    // A target replaces only the view-sized images. The light map is shared.
+    [[nodiscard]] d3d12::Resource& surface(UINT index, d3d12::TargetView* offscreen) {
+        return offscreen && index >= d3d12::HDR ? offscreen->images[index - d3d12::HDR] : images[index];
+    }
+    void postViews(const d3d12::Descriptors& table, d3d12::TargetView* offscreen = nullptr) {
         using namespace d3d12;
         for (UINT i = 0; i < 2; ++i) {
             const UINT fields[] = {HDR, MOTION, HISTORY0 + 1 - i};
             for (UINT slot = 0; slot < 3; ++slot)
-                context.gpu->CreateShaderResourceView(images[fields[slot]].Get(), nullptr,
+                context.gpu->CreateShaderResourceView(surface(fields[slot], offscreen).Get(), nullptr,
                                                       table.cpu(POST_INPUTS + 3 * i + slot));
         }
     }
     // Recreate SRVs from resources. Shader-visible heaps cannot be copy sources.
-    void reservedViews(const d3d12::Descriptors& table) {
+    void reservedViews(const d3d12::Descriptors& table, d3d12::TargetView* offscreen = nullptr) {
         using namespace d3d12;
         for (UINT i = 0; i < COUNT; ++i)
-            if (images[i])
-                context.gpu->CreateShaderResourceView(images[i].Get(), nullptr, table.cpu(i));
-        postViews(table);
+            if (surface(i, offscreen))
+                context.gpu->CreateShaderResourceView(surface(i, offscreen).Get(), nullptr, table.cpu(i));
+        postViews(table, offscreen);
         if (environment)
             context.gpu->CreateShaderResourceView(environment.Get(), nullptr, table.cpu(RESERVED));
         if (shadowDepth)
@@ -480,7 +517,9 @@ struct Pipeline::Impl {
         using namespace d3d12;
         if (w == width && h == height)
             return;
-        display.resize(context, rtvs, w, h);
+        // Only presentTargets clears the window. The hint matches its usual opaque black.
+        const D3D12_CLEAR_VALUE black{OUTPUT_FORMAT, {{0, 0, 0, 1}}};
+        display.resize(context, rtvs, w, h, &black);
         rendered = false;
         depth = makeDepth(w, h, 0);
         for (UINT index = HDR; index < COUNT; ++index)
@@ -496,11 +535,172 @@ struct Pipeline::Impl {
         context.diagnostics();
     }
 
+    void requireUsable() const {
+        if (views && views->failed)
+            throw std::logic_error("Recreate the pipeline after a failed submission");
+    }
+
+    d3d12::TargetSet& ensureViews() {
+        if (views)
+            return *views;
+        if (!localData)
+            throw std::logic_error("Pipeline render targets require Quality::photometric");
+        if (rays)
+            throw std::logic_error("Pipeline render targets require Tracing::raster");
+        if (sets)
+            throw std::logic_error("Pipeline render targets require Quality::materialMaps = false");
+        if (shadowDepth)
+            throw std::logic_error("Pipeline render targets do not support shadow pages");
+        if (gpuDeformation)
+            throw std::logic_error("Pipeline render targets require CPU deformation");
+        auto next = std::make_unique<d3d12::TargetSet>();
+        next->hud.create(context, shaderDirectory, geometry.textures);
+#ifdef ENGINE_STUDIO_BENCHMARK
+        if (timestamps[0].queries)
+            targetTimer.create(context);
+#endif
+        views = std::move(next);
+        return *views;
+    }
+
+    void configureTargets(std::span<const RenderTarget> list) {
+        using namespace d3d12;
+        requireUsable();
+        detail::validateTargets(list, geometry.materialOffset.size(), D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION);
+        if (list.empty()) {
+            if (views && !views->targets.empty()) {
+                context.drain();
+                for (UINT i = 0; i < maxTargets; ++i)
+                    views->hud.setFeed(context, i, nullptr);
+                views->targets.clear();
+                views->drawn.clear();
+            }
+            return;
+        }
+        auto& v = ensureViews();
+        if (std::ranges::equal(list, v.targets, {}, {}, &TargetView::shape))
+            return;
+        const auto& offsets = geometry.materialOffset;
+        const UINT descriptors = offsets.back() + 3;
+        if (descriptors > D3D12_MAX_SHADER_VISIBLE_DESCRIPTOR_HEAP_SIZE_TIER_1 / list.size())
+            throw std::length_error("Too many materials for this number of pipeline render targets");
+        checkTargetMemory(context, list, samples);
+
+        // Build the whole replacement first. A failure here leaves the current set intact.
+        std::vector<UINT> feeds(offsets.size(), UINT32_MAX);
+        for (UINT i = 0; i < list.size(); ++i)
+            if (list[i].material != UINT32_MAX)
+                feeds[list[i].material] = i;
+        std::vector<TargetView> next;
+        next.reserve(list.size());
+        for (const auto& shape : list)
+            next.push_back(createTarget(context, shape, samples, reverse, descriptors));
+        const auto albedo = feedView(true);
+        for (auto& target : next) {
+            reservedViews(target.heap, &target);
+            // A monitor's own view keeps the scene textures, so it never samples its attachment.
+            const bool monitors = target.shape.material == UINT32_MAX;
+            for (UINT m = 0; m < offsets.size(); ++m)
+                for (UINT j = 0; j < 3; ++j) {
+                    const bool feed = monitors && j == 0 && feeds[m] != UINT32_MAX;
+                    auto* source = feed ? next[feeds[m]].images[TargetView::COLOR].Get()
+                                        : geometry.textures.at(bound[m][j]).Get();
+                    context.gpu->CreateShaderResourceView(source, feed ? &albedo : nullptr,
+                                                          target.heap.cpu(offsets[m] + j));
+                }
+        }
+        std::vector<uint8_t> drawn(next.size(), 0);
+        const auto allocator = context.allocator();
+        const auto commands = context.commandList(*allocator.Get());
+        for (const auto& target : next)
+            clearTarget(*commands.Get(), target);
+
+        // Like resize, retire every frame that can read the old set. This also finishes the clears.
+        v.failed = true;
+        (void)context.submit(*commands.Get());
+        context.drain();
+        v.targets = std::move(next);
+        v.drawn = std::move(drawn);
+        for (UINT i = 0; i < maxTargets; ++i)
+            v.hud.setFeed(context, i,
+                          i < v.targets.size() ? v.targets[i].images[TargetView::COLOR].Get() : nullptr);
+        context.diagnostics();
+        v.failed = false;
+    }
+
+    void presentTargets(const Hud& hud, glm::vec4 clear) {
+        using namespace d3d12;
+        requireUsable();
+        // Validation failures record nothing, so the caller can correct the input and retry.
+        validateLighting({.clear = clear});
+        auto& v = ensureViews();
+        detail::checkHud(hud.quads(), v.hud.modes(), v.drawn);
+        v.failed = true;
+        auto& slot = v.slots[v.cursor];
+        auto& list = openCommands(context, slot);
+        auto& ring = v.rings[v.cursor];
+        ring.reset();
+        const auto index = display.acquire();
+        auto& window = display.surface(index);
+        const auto output = rtvs.cpu(index);
+#ifdef ENGINE_STUDIO_BENCHMARK
+        // The composite has no light or scene draw. Populate all five slots
+        // for the shared readback validator and charge it entirely to resolve.
+        targetTimer.mark(list, StudioTimestamps::FRAME_START);
+        targetTimer.mark(list, StudioTimestamps::LIGHT_START);
+        targetTimer.mark(list, StudioTimestamps::SCENE_START);
+        targetTimer.mark(list, StudioTimestamps::RESOLVE_START);
+#endif
+        transition(list, window, PRESENTING, DRAWING);
+        list.ClearRenderTargetView(output, &clear.x, 0, nullptr);
+        v.hud.draw(context, list, ring, output, width, height, hud.quads());
+        transition(list, window, DRAWING, PRESENTING);
+#ifdef ENGINE_STUDIO_BENCHMARK
+        targetTimer.mark(list, StudioTimestamps::FRAME_END);
+#endif
+        slot.serial = context.submit(list);
+#ifdef ENGINE_STUDIO_BENCHMARK
+        measureTarget(slot.serial, true);
+        lastTargetSerial = slot.serial;
+        lastComposition = targetSum;
+        targetSum = {};
+#endif
+        v.cursor = (v.cursor + 1) % v.slots.size();
+        display.present(context, vsync);
+        context.diagnostics();
+        rendered = true;
+        v.failed = false;
+    }
+
+    // Null selects the window path. Throws before anything is recorded.
+    d3d12::TargetView* selectTarget(const Packet& packet) {
+        if (packet.target == UINT32_MAX)
+            return nullptr;
+        if (!views || packet.target >= views->targets.size())
+            throw std::invalid_argument("Render target out of range");
+        auto& target = views->targets[packet.target];
+        if (packet.view.screen.x != float(target.shape.width) ||
+            packet.view.screen.y != float(target.shape.height))
+            throw std::invalid_argument("Prepare the view at its render target size");
+        const auto lightBytes = packet.lightWords.size_bytes();
+        if (packet.instances.size() != geometry.draws.size() || !lightBytes ||
+            lightBytes > render::lights::MAX_BYTES)
+            throw std::invalid_argument("Invalid render target packet");
+        (void)skin.changed(); // Reject a changed vertex or draw range here.
+        return &target;
+    }
+
     bool record(const Packet& packet, const Lighting& lights, const Effects& effects) {
         using namespace d3d12;
         if (sets && sets->budget.failed())
             throw std::logic_error("Recreate the pipeline after a failed submission");
-        auto& slot = slots[cursor];
+        requireUsable();
+        auto* const offscreen = selectTarget(packet);
+        auto* const flight = offscreen ? &offscreen->flights[offscreen->cursor] : nullptr;
+        auto& slot = flight ? flight->slot : slots[cursor];
+        const UINT viewWidth = offscreen ? offscreen->shape.width : width;
+        const UINT viewHeight = offscreen ? offscreen->shape.height : height;
+        const UINT historyWrite = offscreen ? offscreen->write : write;
         auto frame = detail::constants(packet, lights, effects, resolution, skin.firstDraw());
         if (localData)
             detail::configurePhotometry(frame, effects, hasEnvironment, packet.lightWords.size() > 4,
@@ -519,23 +719,37 @@ struct Pipeline::Impl {
         const auto skinning = skins.profile(effects.packedMotion, effects.firstPackedDraw);
         if (skinning.count)
             (void)skin.bindPose();
+        const auto changes = skinning.count || packet.bend.count
+                                 ? detail::SkinUpload::Ranges{}
+                                 : slot.stageVertices(context, skin);
+        auto& lightStage = flight ? flight->lights : localUpload[cursor];
+        const auto lightBytes = packet.lightWords.size_bytes();
+        if (localData && (!lightStage || lightStage->GetDesc().Width < lightBytes)) {
+            context.wait(slot.serial);
+            lightStage = context.buffer(std::bit_ceil(lightBytes), D3D12_RESOURCE_STATE_GENERIC_READ,
+                                        D3D12_HEAP_TYPE_UPLOAD, L"Light changes");
+        }
+        if (offscreen) {
+            // A fresh target has no history, whatever the caller's renderer remembers.
+            if (!views->drawn[packet.target])
+                frame.temporal.x = 0;
+        }
         auto& list = slot.begin(context, frame, packet.instances);
+        if (offscreen)
+            views->failed = true; // Cleared once this view is submitted.
         // Hidden bindings stay charged as live. Resize refreshes their descriptor
         // prefix too. Only a submitted set can be hidden, so it has no transfer.
         const auto* current = sets && !sets->hidden ? sets->budget.active() : nullptr;
-        const auto& active = current ? current->heap : heap;
+        const auto& active = offscreen ? offscreen->heap : current ? current->heap : heap;
         auto* transfer = sets && sets->budget.pending() ? current->batch->list.Get() : nullptr;
 #ifdef ENGINE_STUDIO_BENCHMARK
-        const auto& timer = timestamps[cursor];
+        const auto& timer = offscreen ? targetTimer : timestamps[cursor];
         if (!transfer)
             timer.mark(list, StudioTimestamps::FRAME_START);
 #endif
         if (localData) {
-            auto& stage = localUpload[cursor];
-            const auto bytes = packet.lightWords.size_bytes();
-            if (!stage || stage->GetDesc().Width < bytes)
-                stage = context.buffer(std::bit_ceil(bytes), D3D12_RESOURCE_STATE_GENERIC_READ,
-                                       D3D12_HEAP_TYPE_UPLOAD, L"Light changes");
+            auto& stage = lightStage;
+            const auto bytes = lightBytes;
             const Mapping mapped(*stage.Get());
             std::memcpy(mapped.data(), packet.lightWords.data(), bytes);
             // Each list has a separate ExecuteCommandLists. This buffer decays
@@ -569,7 +783,7 @@ struct Pipeline::Impl {
                            D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER |
                                D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
         } else {
-            deformed = slot.updateVertices(context, list, geometry, skin);
+            deformed = slot.updateVertices(list, geometry, changes);
         }
 #ifdef ENGINE_STUDIO_BENCHMARK
         // The light phase builds the shadow map or updates the DXR hierarchy.
@@ -617,11 +831,14 @@ struct Pipeline::Impl {
                                                                    render::lights::MAX_BYTES);
             list.SetGraphicsRootDescriptorTable(DEPTH_PAGES, active.gpu(RESERVED + 1));
         }
-        const auto rtv = [&](UINT i) { return rtvs.cpu(FRAME_COUNT + i); };
+        const auto rtv = [&](UINT i) {
+            return offscreen && i >= HDR ? offscreen->rtvs.cpu(i - HDR) : rtvs.cpu(FRAME_COUNT + i);
+        };
         const auto start = [&](UINT id, UINT zslot, const glm::vec4& clear) {
             for (UINT i = id; i <= id + 1; ++i)
-                transition(list, *images[i].Get(), READ, DRAWING);
-            const auto first = rtv(id), z = dsv.cpu(zslot);
+                transition(list, *surface(i, offscreen).Get(), READ, DRAWING);
+            const auto first = rtv(id);
+            const auto z = offscreen && zslot == 0 ? offscreen->dsv.cpu(0) : dsv.cpu(zslot);
             list.OMSetRenderTargets(2, &first, TRUE, &z);
             constexpr float black[4]{};
             list.ClearRenderTargetView(first, &clear.x, 0, nullptr);
@@ -631,7 +848,7 @@ struct Pipeline::Impl {
         };
         const auto finish = [&](UINT id) {
             for (UINT i = id; i <= id + 1; ++i)
-                transition(list, *images[i].Get(), DRAWING, READ);
+                transition(list, *surface(i, offscreen).Get(), DRAWING, READ);
         };
         if (rays) {
             list.SetGraphicsRootShaderResourceView(HIERARCHY, rays->address());
@@ -649,7 +866,7 @@ struct Pipeline::Impl {
 #ifdef ENGINE_STUDIO_BENCHMARK
         timer.mark(list, StudioTimestamps::SCENE_START);
 #endif
-        viewport(list, width, height);
+        viewport(list, viewWidth, viewHeight);
         start(HDR, 0, glm::vec4(0));
         detail::drawOpaque(packet.opaque, packet.instances, states.opaque, states.masked, draw,
                            effects.jointFiltering ? &states.integrated.value() : nullptr);
@@ -660,28 +877,32 @@ struct Pipeline::Impl {
 #ifdef ENGINE_STUDIO_BENCHMARK
         timer.mark(list, StudioTimestamps::RESOLVE_START);
 #endif
-        const auto index = display.acquire();
-        auto& target = display.surface(index);
-        auto& feedback = *images[HISTORY0 + write].Get();
-        transition(list, target, PRESENTING, DRAWING);
+        // Offscreen views never touch the swap chain. presentTargets acquires it once per frame.
+        const UINT index = offscreen ? 0 : display.acquire();
+        auto& target = offscreen ? *offscreen->images[TargetView::COLOR].Get() : display.surface(index);
+        const auto idle = offscreen ? READ : PRESENTING;
+        auto& feedback = *surface(HISTORY0 + historyWrite, offscreen).Get();
+        transition(list, target, idle, DRAWING);
         transition(list, feedback, READ, DRAWING);
-        const D3D12_CPU_DESCRIPTOR_HANDLE outputs[]{rtvs.cpu(index), rtv(HISTORY0 + write)};
+        const D3D12_CPU_DESCRIPTOR_HANDLE outputs[]{
+            offscreen ? offscreen->rtvs.cpu(TargetView::COLOR) : rtvs.cpu(index),
+            rtv(HISTORY0 + historyWrite)};
         list.OMSetRenderTargets(2, outputs, FALSE, nullptr);
         list.SetGraphicsRootSignature(states.screen.Get());
         list.SetPipelineState(states.resolve.Get());
         list.SetGraphicsRootConstantBufferView(0, base);
-        list.SetGraphicsRootDescriptorTable(1, active.gpu(POST_INPUTS + 3 * write));
+        list.SetGraphicsRootDescriptorTable(1, active.gpu(POST_INPUTS + 3 * historyWrite));
         if (atmosphere)
             list.SetGraphicsRootDescriptorTable(2, active.gpu(firstMaterial - 1));
         list.DrawInstanced(3, 1, 0, 0);
         transition(list, feedback, DRAWING, READ);
-        if (overlay && !overlay->quads.empty()) {
+        if (!offscreen && overlay && !overlay->quads.empty()) {
             // After display mapping, before presentation. Slot::begin retired this ring.
             auto& ring = overlay->rings[cursor];
             ring.reset();
             overlay->pass.draw(context, list, ring, rtvs.cpu(index), width, height, overlay->quads);
         }
-        transition(list, target, DRAWING, PRESENTING);
+        transition(list, target, DRAWING, idle);
 #ifdef ENGINE_STUDIO_BENCHMARK
         timer.mark(list, StudioTimestamps::FRAME_END);
 #endif
@@ -701,6 +922,21 @@ struct Pipeline::Impl {
         }
         skin.committed();
         skins.committed();
+        if (offscreen) {
+#ifdef ENGINE_STUDIO_BENCHMARK
+            measureTarget(slot.serial, false);
+#endif
+            offscreen->cursor = (offscreen->cursor + 1) % offscreen->flights.size();
+            offscreen->write = 1 - offscreen->write;
+            context.diagnostics();
+            views->drawn[packet.target] = 1;
+            views->failed = false;
+            return true;
+        }
+#ifdef ENGINE_STUDIO_BENCHMARK
+        lastTargetSerial = 0;
+        targetSum = {};
+#endif
         cursor = (cursor + 1) % slots.size();
         write = 1 - write;
         display.present(context, vsync);
@@ -752,10 +988,17 @@ void Pipeline::setHud(const Hud& hud) {
         next->pass.create(impl.context, impl.shaderDirectory, impl.geometry.textures);
         impl.overlay = std::move(next);
     }
-    // The pipeline has no render targets. Sprites, text and rectangles only.
+    // The direct window path cannot show render targets. Sprites, text and rectangles only.
     detail::checkHud(hud.quads(), impl.overlay->pass.modes(), {});
     impl.overlay->quads.assign(hud.quads().begin(), hud.quads().end());
 }
+void Pipeline::configureTargets(std::span<const RenderTarget> list) {
+    impl_->configureTargets(list);
+}
+void Pipeline::presentTargets(const Hud& hud, glm::vec4 clear) {
+    impl_->presentTargets(hud, clear);
+}
+// Offscreen targets keep their size, contents and history. Only the window changes.
 void Pipeline::resize(unsigned w, unsigned h) {
     impl_->resize(w, h);
     if (w != width || h != height)
@@ -771,10 +1014,20 @@ void Pipeline::capture(const std::filesystem::path& path) const {
 }
 #ifdef ENGINE_STUDIO_BENCHMARK
 void Pipeline::benchmarkWait() const {
-    impl_->context.wait(impl_->slots[impl_->latestSlot()].serial);
+    impl_->requireUsable();
+    const auto serial = impl_->rendered && impl_->lastTargetSerial
+                            ? impl_->lastTargetSerial
+                            : impl_->slots[impl_->latestSlot()].serial;
+    impl_->context.wait(serial);
     impl_->context.diagnostics();
 }
 BenchmarkSample Pipeline::benchmarkSample() const {
+    impl_->requireUsable();
+    if (impl_->rendered && impl_->lastTargetSerial) {
+        if (!impl_->targetTimer.queries)
+            throw std::logic_error("Enable benchmarking before reading composition timestamps");
+        return impl_->lastComposition;
+    }
     const auto latest = impl_->latestSlot();
     return impl_->timestamps[latest].read(impl_->context, impl_->slots[latest].serial);
 }

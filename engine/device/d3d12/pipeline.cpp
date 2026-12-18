@@ -1,9 +1,300 @@
 #include "pipeline.hpp"
 #include "../../render/scene.hpp"
+#include "cache.hpp"
+#include <atomic>
+#include <cstdio>
 #include <fstream>
+#include <optional>
 #include <stdexcept>
 
 namespace engine::gpu::d3d12 {
+namespace {
+struct Counters {
+    std::atomic<std::uint64_t> hits, misses, stores, rejected, evicted, bypassed, failures;
+};
+constinit Counters counters{};
+
+// The first problem is printed once. Later ones only raise the counter.
+void report(const char* reason) noexcept {
+    ++counters.failures;
+    static constinit std::atomic_flag shown;
+    if (!shown.test_and_set())
+        std::fprintf(stderr, "Pipeline cache problem. %s. Compiling normally.\n", reason);
+}
+
+// Private data slot for the content digest of a root signature or an adapter.
+constexpr GUID CONTENT{0x6f0a5c1e, 0x93d4, 0x4b7a, {0xa2, 0x58, 0x1d, 0xc7, 0x3e, 0x90, 0x4b, 0x62}};
+
+std::optional<cache::Digest> attached(ID3D12Object& object) {
+    cache::Digest result{};
+    auto size = static_cast<UINT>(result.size());
+    if (FAILED(object.GetPrivateData(CONTENT, &size, result.data())) || size != result.size())
+        return std::nullopt;
+    return result;
+}
+
+// Hardware identity and user-mode driver version. Kept on the device after the first query.
+std::optional<cache::Digest> environment(Context& context) {
+    if (const auto known = attached(*context.gpu.Get()))
+        return known;
+    DXGI_ADAPTER_DESC1 desc{};
+    LARGE_INTEGER driver{};
+    if (FAILED(context.adapter->GetDesc1(&desc)) ||
+        FAILED(context.adapter->CheckInterfaceSupport(__uuidof(IDXGIDevice), &driver)))
+        return std::nullopt;
+    cache::Hasher hash;
+    hash.add(desc.VendorId).add(desc.DeviceId).add(desc.SubSysId).add(desc.Revision).add(driver.QuadPart);
+    const auto result = hash.finish();
+    // Failure only repeats the query on the next build.
+    (void)context.gpu->SetPrivateData(CONTENT, static_cast<UINT>(result.size()), result.data());
+    return result;
+}
+
+// Each add returns false when a pointer is missing. The normal path then reports it.
+bool add(cache::Hasher& hash, ID3D12RootSignature* root) {
+    hash.add(root != nullptr);
+    if (!root)
+        return true; // Embedded in the shader bytes, which are hashed in full.
+    const auto content = attached(*root);
+    if (content)
+        hash.raw(*content);
+    return content.has_value();
+}
+
+bool add(cache::Hasher& hash, const D3D12_SHADER_BYTECODE& code) {
+    if (code.BytecodeLength && !code.pShaderBytecode)
+        return false;
+    hash.sized(code.pShaderBytecode, code.BytecodeLength);
+    return true;
+}
+
+void add(cache::Hasher& hash, const char* semantic) {
+    hash.add(semantic != nullptr);
+    if (semantic)
+        hash.text(semantic);
+}
+
+bool add(cache::Hasher& hash, const D3D12_STREAM_OUTPUT_DESC& stream) {
+    if ((stream.NumEntries && !stream.pSODeclaration) || (stream.NumStrides && !stream.pBufferStrides))
+        return false;
+    hash.add(stream.NumEntries);
+    for (UINT i = 0; i < stream.NumEntries; ++i) {
+        const auto& entry = stream.pSODeclaration[i];
+        add(hash, entry.SemanticName);
+        hash.add(entry.Stream).add(entry.SemanticIndex).add(entry.StartComponent);
+        hash.add(entry.ComponentCount).add(entry.OutputSlot);
+    }
+    hash.add(stream.NumStrides);
+    for (UINT i = 0; i < stream.NumStrides; ++i)
+        hash.add(stream.pBufferStrides[i]);
+    hash.add(stream.RasterizedStream);
+    return true;
+}
+
+bool add(cache::Hasher& hash, const D3D12_INPUT_LAYOUT_DESC& layout) {
+    if (layout.NumElements && !layout.pInputElementDescs)
+        return false;
+    hash.add(layout.NumElements);
+    for (UINT i = 0; i < layout.NumElements; ++i) {
+        const auto& item = layout.pInputElementDescs[i];
+        add(hash, item.SemanticName);
+        hash.add(item.SemanticIndex).add(item.Format).add(item.InputSlot).add(item.AlignedByteOffset);
+        hash.add(item.InputSlotClass).add(item.InstanceDataStepRate);
+    }
+    return true;
+}
+
+void add(cache::Hasher& hash, const D3D12_DEPTH_STENCILOP_DESC& face) {
+    hash.add(face.StencilFailOp).add(face.StencilDepthFailOp).add(face.StencilPassOp).add(face.StencilFunc);
+}
+
+// Field by field, so structure padding never enters the key.
+bool add(cache::Hasher& hash, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc) {
+    hash.text("graphics");
+    if (!add(hash, desc.pRootSignature))
+        return false;
+    for (const auto* code : {&desc.VS, &desc.PS, &desc.DS, &desc.HS, &desc.GS})
+        if (!add(hash, *code))
+            return false;
+    if (!add(hash, desc.StreamOutput) || !add(hash, desc.InputLayout))
+        return false;
+    hash.add(desc.BlendState.AlphaToCoverageEnable).add(desc.BlendState.IndependentBlendEnable);
+    for (const auto& target : desc.BlendState.RenderTarget) {
+        hash.add(target.BlendEnable).add(target.LogicOpEnable).add(target.SrcBlend).add(target.DestBlend);
+        hash.add(target.BlendOp).add(target.SrcBlendAlpha).add(target.DestBlendAlpha);
+        hash.add(target.BlendOpAlpha).add(target.LogicOp).add(target.RenderTargetWriteMask);
+    }
+    hash.add(desc.SampleMask);
+    const auto& raster = desc.RasterizerState;
+    hash.add(raster.FillMode).add(raster.CullMode).add(raster.FrontCounterClockwise).add(raster.DepthBias);
+    hash.add(raster.DepthBiasClamp).add(raster.SlopeScaledDepthBias).add(raster.DepthClipEnable);
+    hash.add(raster.MultisampleEnable).add(raster.AntialiasedLineEnable).add(raster.ForcedSampleCount);
+    hash.add(raster.ConservativeRaster);
+    const auto& depth = desc.DepthStencilState;
+    hash.add(depth.DepthEnable).add(depth.DepthWriteMask).add(depth.DepthFunc).add(depth.StencilEnable);
+    hash.add(depth.StencilReadMask).add(depth.StencilWriteMask);
+    add(hash, depth.FrontFace);
+    add(hash, depth.BackFace);
+    hash.add(desc.IBStripCutValue).add(desc.PrimitiveTopologyType).add(desc.NumRenderTargets);
+    for (const auto format : desc.RTVFormats)
+        hash.add(format);
+    hash.add(desc.DSVFormat).add(desc.SampleDesc.Count).add(desc.SampleDesc.Quality);
+    hash.add(desc.NodeMask).add(desc.Flags);
+    return true;
+}
+
+bool add(cache::Hasher& hash, const D3D12_COMPUTE_PIPELINE_STATE_DESC& desc) {
+    hash.text("compute");
+    if (!add(hash, desc.pRootSignature) || !add(hash, desc.CS))
+        return false;
+    hash.add(desc.NodeMask).add(desc.Flags);
+    return true;
+}
+
+// Read for every build, so a host can set it any time before creating a renderer.
+std::filesystem::path cacheDirectory() {
+    constexpr auto name = L"RAYSYNAPSE_PSO_CACHE";
+    const auto size = GetEnvironmentVariableW(name, nullptr, 0);
+    if (size <= 1)
+        return {};
+    std::wstring value(size, L'\0');
+    const auto written = GetEnvironmentVariableW(name, value.data(), size);
+    if (!written || written >= size) {
+        report("RAYSYNAPSE_PSO_CACHE changed while it was read");
+        return {};
+    }
+    value.resize(written);
+    std::filesystem::path result(std::move(value));
+    if (!result.is_absolute()) {
+        report("RAYSYNAPSE_PSO_CACHE must be an absolute path");
+        return {};
+    }
+    return result;
+}
+
+struct Entry {
+    std::filesystem::path directory;
+    cache::Digest key{};
+    std::vector<std::byte> blob;
+};
+
+// Empty when the cache is disabled or this state cannot be keyed. Never throws.
+template <class Desc> std::optional<Entry> lookup(Context& context, const Desc& desc) noexcept {
+    try {
+        Entry entry;
+        entry.directory = cacheDirectory();
+        if (entry.directory.empty())
+            return std::nullopt;
+        const auto machine = environment(context);
+        if (!machine) {
+            report("The GPU driver version is unavailable");
+            return std::nullopt;
+        }
+        cache::Hasher hash;
+        hash.text("raysynapse-pso-1").raw(*machine);
+        if (desc.CachedPSO.pCachedBlob || desc.CachedPSO.CachedBlobSizeInBytes || !add(hash, desc)) {
+            ++counters.bypassed;
+            return std::nullopt;
+        }
+        entry.key = hash.finish();
+        auto loaded = cache::load(entry.directory, entry.key);
+        if (loaded.status == cache::Load::hit)
+            entry.blob = std::move(loaded.blob);
+        else if (loaded.status == cache::Load::corrupt) {
+            ++counters.rejected;
+            if (!cache::discard(entry.directory, entry.key))
+                report("A corrupt entry could not be removed");
+        } else if (loaded.status == cache::Load::failed)
+            report("An entry could not be read");
+        return entry;
+    } catch (...) {
+        report("Lookup failed");
+        return std::nullopt;
+    }
+}
+
+// Validation messages from a failed cache operation must not fail a later normal
+// build. Call only when every earlier message has already been reported.
+void clearMessages(Context& context) {
+    ComPtr<ID3D12InfoQueue> messages;
+    if (SUCCEEDED(context.gpu.As(&messages)))
+        messages->ClearStoredMessages();
+}
+
+void save(Context& context, ID3D12PipelineState& pipeline, const Entry& entry) noexcept {
+    try {
+        ComPtr<ID3DBlob> blob;
+        if (FAILED(pipeline.GetCachedBlob(&blob)) || !blob) {
+            clearMessages(context);
+            report("The driver returned no cached blob");
+            return;
+        }
+        const auto stored = cache::store(
+            entry.directory, entry.key,
+            {static_cast<const std::byte*>(blob->GetBufferPointer()), blob->GetBufferSize()});
+        if (stored.status == cache::Store::written)
+            ++counters.stores;
+        else if (stored.status == cache::Store::skipped)
+            report("A driver blob is empty or over the size limit");
+        else if (stored.status == cache::Store::failed)
+            report("An entry could not be written");
+        counters.evicted += stored.trimmed.evicted;
+        if (!stored.trimmed.complete)
+            report("The directory could not be brought within its limits");
+    } catch (...) {
+        report("Saving failed");
+    }
+}
+
+HRESULT make(Context& context, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc, Pipeline& result) {
+    return context.gpu->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&result));
+}
+
+HRESULT make(Context& context, const D3D12_COMPUTE_PIPELINE_STATE_DESC& desc, Pipeline& result) {
+    return context.gpu->CreateComputePipelineState(&desc, IID_PPV_ARGS(&result));
+}
+
+template <class Desc> Pipeline create(Context& context, const Desc& desc, std::string_view action) {
+    Pipeline result;
+    const auto entry = lookup(context, desc);
+    if (entry && !entry->blob.empty()) {
+        context.diagnostics(); // Report earlier messages before a refusal can clear them.
+        auto seeded = desc;
+        seeded.CachedPSO = {entry->blob.data(), entry->blob.size()};
+        if (SUCCEEDED(make(context, seeded, result))) {
+            ++counters.hits;
+            context.diagnostics();
+            return result;
+        }
+        clearMessages(context);
+        ++counters.rejected;
+        if (!cache::discard(entry->directory, entry->key))
+            report("A refused entry could not be removed");
+        result.Reset();
+    }
+    const auto hr = make(context, desc, result);
+    context.diagnostics();
+    check(hr, action);
+    if (entry) {
+        ++counters.misses;
+        save(context, *result.Get(), *entry);
+    }
+    return result;
+}
+} // namespace
+
+cache::Stats cache::stats() noexcept {
+    return {counters.hits,    counters.misses,   counters.stores,  counters.rejected,
+            counters.evicted, counters.bypassed, counters.failures};
+}
+
+void identify(ID3D12RootSignature& root, std::span<const std::byte> serialized) {
+    if (serialized.empty())
+        throw std::invalid_argument("Empty serialized root signature");
+    const auto content = cache::digest(serialized);
+    // Without the digest build() counts a bypass and compiles normally.
+    (void)root.SetPrivateData(CONTENT, static_cast<UINT>(content.size()), content.data());
+}
 
 Shader::Shader(const std::filesystem::path& path) {
     std::ifstream file(path, std::ios::binary | std::ios::ate);
@@ -58,6 +349,7 @@ ComPtr<ID3D12RootSignature> signature(ID3D12Device& device, std::span<const D3D1
     check(
         device.CreateRootSignature(0, bytes->GetBufferPointer(), bytes->GetBufferSize(), IID_PPV_ARGS(&root)),
         "Create root signature");
+    identify(*root.Get(), {static_cast<const std::byte*>(bytes->GetBufferPointer()), bytes->GetBufferSize()});
     return root;
 }
 
@@ -106,11 +398,11 @@ D3D12_GRAPHICS_PIPELINE_STATE_DESC graphics(ID3D12RootSignature* root, const Sha
 }
 
 Pipeline build(Context& context, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc) {
-    Pipeline result;
-    const auto hr = context.gpu->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&result));
-    context.diagnostics();
-    check(hr, "Create DXIL graphics pipeline");
-    return result;
+    return create(context, desc, "Create DXIL graphics pipeline");
+}
+
+Pipeline build(Context& context, const D3D12_COMPUTE_PIPELINE_STATE_DESC& desc, std::string_view action) {
+    return create(context, desc, action);
 }
 
 } // namespace engine::gpu::d3d12

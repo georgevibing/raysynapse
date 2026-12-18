@@ -29,6 +29,7 @@
 #ifdef __EMSCRIPTEN__
 #include <emscripten/emscripten.h>
 #else
+#include "measure/frames.hpp"
 #include <windows.h>
 #include <windowsx.h>
 #endif
@@ -42,6 +43,8 @@ constexpr float maxStep = .1f;        // Longest simulated step in seconds after
 constexpr float smokeStep = 1.f / 60; // Fixed step for deterministic smoke runs.
 constexpr unsigned maxSmokeFrames = 100000;
 constexpr unsigned smokeWinFrames = 180; // Runs at least this long must clear the shift.
+constexpr unsigned warmupFrames = 192;   // Measurement only. Restart after reaching the portrait.
+constexpr unsigned measureFrames = warmupFrames + 720;
 constexpr unsigned minExtent = 16, maxExtent = 8192;
 constexpr double minScale = .25, maxScale = 2; // Render scale. game.mjs checks the same range.
 
@@ -126,7 +129,9 @@ shift::Input scripted(const shift::Game& game, unsigned frame) {
 }
 
 // Empty when the run met its goal. Runs too short to finish have no goal.
-std::string smokeProblem(unsigned total, bool won) {
+std::string smokeProblem(unsigned total, bool won, bool measuring) {
+    if (measuring && total >= warmupFrames)
+        total -= warmupFrames;
     if (won || total < smokeWinFrames)
         return {};
     return "The scripted shift was not cleared after " + std::to_string(total) + " frames";
@@ -151,11 +156,12 @@ std::string text(const fs::path& path) {
 }
 
 gpu::Config makeConfig(unsigned width, unsigned height, fs::path shaders, void* window, bool vsync,
-                       bool debug) {
+                       bool debug, bool lowPower = false) {
     gpu::Config config{
         .width = width, .height = height, .shaderDirectory = std::move(shaders), .window = window};
     config.canvas = "#view";
     config.debug = debug;
+    config.preferLowPower = lowPower;
     config.vsync = vsync;
     config.offscreenClear = {0, 0, 0, 1};
     return config;
@@ -163,11 +169,35 @@ gpu::Config makeConfig(unsigned width, unsigned height, fs::path shaders, void* 
 
 // Owns one game and its device. The game holds the scene, so it is declared
 // first and destroyed last. Neither object moves after construction.
+struct Display {
+    bool pipeline = false, probes = true, lens = false, volumes = false;
+};
 class Session {
   public:
-    Session(const fs::path& pack, const gpu::Config& config, float scale)
-        : game_(pack), device_(game_.scene(), config), width_(config.width), height_(config.height),
-          scale_(scale), startupScale_(scale) {}
+    Session(const fs::path& pack, const gpu::Config& config, float scale, Display display,
+            [[maybe_unused]] bool gpuProbe = false)
+        : game_(pack), width_(config.width), height_(config.height), scale_(scale), startupScale_(scale) {
+        game_.showVolumes(display.volumes);
+        if (!display.pipeline) {
+            device_ = std::make_unique<gpu::Device>(game_.scene(), config);
+            return;
+        }
+        gpu::Quality quality{.shadowResolution = 1024, .photometric = true};
+#if defined(ENGINE_STUDIO_BENCHMARK) && !defined(__EMSCRIPTEN__)
+        quality.benchmark = gpuProbe;
+#endif
+        engine::materials::Environment atlas;
+        if (display.probes) {
+            atlas = night_probe::bake();
+            quality.environment = &atlas;
+        }
+        game_.configureLighting(display.probes, display.lens);
+        pipeline_ = std::make_unique<gpu::Pipeline>(game_.scene(), config, quality);
+    }
+    const char* renderer() const { return pipeline_ ? "pipeline" : "forward"; }
+#if defined(ENGINE_STUDIO_BENCHMARK) && !defined(__EMSCRIPTEN__)
+    gpu::BenchmarkSample benchmarkSample() const { return pipeline_->benchmarkSample(); }
+#endif
     Session(const Session&) = delete;
     Session& operator=(const Session&) = delete;
 
@@ -176,7 +206,10 @@ class Session {
         if (!width || !height)
             return game_.won();
         if (width != width_ || height != height_) {
-            device_.resize(width, height);
+            if (pipeline_)
+                pipeline_->resize(width, height);
+            else
+                device_->resize(width, height);
             width_ = width;
             height_ = height;
         }
@@ -197,14 +230,21 @@ class Session {
             break;
         }
         game_.step(input, dt);
-        game_.draw(device_, width_, height_, scale_);
+        if (pipeline_)
+            game_.draw(*pipeline_, width_, height_, scale_);
+        else
+            game_.draw(*device_, width_, height_, scale_);
         return game_.won();
     }
     // Advance the scripted run by one fixed step.
-    bool smoke(unsigned index, unsigned width, unsigned height) {
+    bool smoke(unsigned index, unsigned width, unsigned height, bool measuring) {
+        if (measuring && index + 1 == warmupFrames)
+            return frame(shift::Input{.reset = true}, smokeStep, width, height);
+        if (measuring && index >= warmupFrames)
+            index -= warmupFrames;
         return frame(scripted(game_, index), smokeStep, width, height);
     }
-    [[nodiscard]] std::string adapter() const { return device_.adapter(); }
+    [[nodiscard]] std::string adapter() const { return pipeline_ ? pipeline_->adapter() : device_->adapter(); }
     [[nodiscard]] float scale() const { return scale_; }
     [[nodiscard]] unsigned viewWidth() const { return game_.viewWidth(); }
     [[nodiscard]] unsigned viewHeight() const { return game_.viewHeight(); }
@@ -212,12 +252,13 @@ class Session {
     // Fallbacks the game took while loading the station.
     [[nodiscard]] std::span<const std::string> notes() const { return game_.notes(); }
 #ifndef __EMSCRIPTEN__
-    void capture(const fs::path& path) const { device_.capture(path); }
+    void capture(const fs::path& path) const { pipeline_ ? pipeline_->capture(path) : device_->capture(path); }
 #endif
 
   private:
     shift::Game game_;
-    gpu::Device device_;
+    std::unique_ptr<gpu::Device> device_;
+    std::unique_ptr<gpu::Pipeline> pipeline_;
     unsigned width_, height_;
     float scale_;
     const float startupScale_;
@@ -258,7 +299,7 @@ template <class Body> int drive(unsigned width, unsigned height, Body&& body) {
 } // namespace
 
 extern "C" {
-EMSCRIPTEN_KEEPALIVE int startGame(unsigned width, unsigned height, double scale) {
+EMSCRIPTEN_KEEPALIVE int startGame(unsigned width, unsigned height, double scale, int flags) {
     session.reset();
     failure.clear();
     notesText.clear();
@@ -269,7 +310,8 @@ EMSCRIPTEN_KEEPALIVE int startGame(unsigned width, unsigned height, double scale
         if (!host::fs::exists(pack))
             throw std::runtime_error("The page is missing night-line.pack. Rebuild with -DSTATION_PACK");
         session = std::make_unique<host::Session>(
-            pack, host::makeConfig(width, height, "/shaders", nullptr, true, false), renderScale);
+            pack, host::makeConfig(width, height, "/shaders", nullptr, true, false), renderScale,
+            host::Display{bool(flags & 1), !(flags & 2), bool(flags & 4), bool(flags & 8)});
         adapterText = session->adapter();
         for (const auto& note : session->notes())
             notesText += (notesText.empty() ? "" : "\n") + note;
@@ -297,16 +339,22 @@ EMSCRIPTEN_KEEPALIVE int stepGame(double dt, unsigned width, unsigned height, fl
 }
 // Call with frame from 0 to total - 1 on a fresh game. The last frame fails
 // when a run long enough to win has not cleared the shift.
-EMSCRIPTEN_KEEPALIVE int smokeGame(unsigned frame, unsigned total, unsigned width, unsigned height) {
+EMSCRIPTEN_KEEPALIVE int smokeGame(unsigned frame, unsigned total, unsigned width, unsigned height,
+                                   int measuring) {
     if (!total || total > host::maxSmokeFrames || frame >= total) {
         failure = "Smoke frame outside 1 to 100000 frames";
         return -1;
     }
-    const int code =
-        drive(width, height, [&](host::Session& game) { return game.smoke(frame, width, height); });
+    if (measuring && total > host::measureFrames) {
+        failure = "Use up to 912 frames with ?measure";
+        return -1;
+    }
+    const int code = drive(width, height, [&](host::Session& game) {
+        return game.smoke(frame, width, height, measuring != 0);
+    });
     if (code < 0 || frame + 1 < total)
         return code;
-    const auto problem = host::smokeProblem(total, code == 1);
+    const auto problem = host::smokeProblem(total, code == 1, measuring != 0);
     if (problem.empty())
         return code;
     failure = problem;
@@ -440,6 +488,8 @@ struct Options {
     unsigned limit = 0; // Frames per second. 0 is uncapped.
     float scale = 1;
     bool vsync = true, fps = false, visible = false, debug = false, help = false;
+    bool measure = false, gpuProbe = false, lowPower = false;
+    Display display;
 };
 
 constexpr std::string_view usage = R"(Night Shift player for Windows D3D12
@@ -448,6 +498,12 @@ Usage
   game.exe [options]
 
 Options
+  --pipeline       Photometric lights, shadows, probes and temporal anti-aliasing
+  --low-power      Prefer a low-power GPU. Check the printed adapter name
+  --forward        Simple forward rendering (default)
+  --no-probes      Disable the room bake with --pipeline
+  --lines          Show debug bounds, axes and Tally’s lantern
+  --lens           Focus falloff and shutter blur with --pipeline
   --pack PATH      Station pack compiled by examples/night-line/build.mjs
                    Default <executable folder>/night-line.pack
   --size WxH       Initial client or smoke size in pixels. Default 1280x720
@@ -459,6 +515,9 @@ Options
   --fps            Print frame rate and CPU frame time once per second
   --smoke N        Play N scripted frames at 1/60 s without a person, then exit
                    From 180 frames on, exit with 1 unless the shift is cleared
+  --measure        Warm up, restart at tick 191 and report per-frame samples
+                   Defaults to 912 frames. Use --smoke N for a shorter prefix
+  --gpu-probe      Serialize Pipeline timestamps with --measure (GAME_GPU_PROBE build)
   --capture FILE   Save the last smoke frame as PNG. Uses --smoke 120 if absent
   --visible        Show the window during --smoke. Cannot be combined with --capture
   --debug          Enable the D3D12 debug layer from Windows Graphics Tools
@@ -495,7 +554,7 @@ float parseScale(std::wstring_view value, std::wstring_view option) {
 
 Options parse(const std::vector<std::wstring>& args) {
     Options options;
-    bool smokeSet = false;
+    bool smokeSet = false, forward = false;
     for (size_t i = 0; i < args.size(); ++i) {
         const std::wstring_view arg = args[i];
         const auto next = [&]() -> std::wstring_view {
@@ -505,6 +564,18 @@ Options parse(const std::vector<std::wstring>& args) {
         };
         if (arg == L"--help" || arg == L"-h" || arg == L"/?")
             options.help = true;
+        else if (arg == L"--pipeline")
+            options.display.pipeline = true;
+        else if (arg == L"--low-power")
+            options.lowPower = true;
+        else if (arg == L"--forward")
+            forward = true;
+        else if (arg == L"--lines")
+            options.display.volumes = true;
+        else if (arg == L"--lens")
+            options.display.lens = true;
+        else if (arg == L"--no-probes")
+            options.display.probes = false;
         else if (arg == L"--pack")
             options.pack = fs::path(next());
         else if (arg == L"--capture")
@@ -530,6 +601,10 @@ Options parse(const std::vector<std::wstring>& args) {
             options.vsync = false;
         else if (arg == L"--fps")
             options.fps = true;
+        else if (arg == L"--measure")
+            options.measure = true;
+        else if (arg == L"--gpu-probe")
+            options.gpuProbe = true;
         else if (arg == L"--visible")
             options.visible = true;
         else if (arg == L"--debug")
@@ -542,6 +617,20 @@ Options parse(const std::vector<std::wstring>& args) {
     checkExtent(options.width, options.height);
     if (smokeSet && (options.smoke == 0 || options.smoke > maxSmokeFrames))
         throw std::invalid_argument("Use --smoke with 1 to 100000 frames");
+    if (options.gpuProbe) {
+        if (!options.measure || !options.capture.empty())
+            throw std::invalid_argument("Use --gpu-probe with --measure and without --capture");
+#ifndef ENGINE_STUDIO_BENCHMARK
+        throw std::invalid_argument("Rebuild with -DGAME_GPU_PROBE=ON to use --gpu-probe");
+#endif
+    }
+    if (options.measure) {
+        if (!smokeSet)
+            options.smoke = measureFrames;
+        smokeSet = true;
+        if (options.smoke > measureFrames)
+            throw std::invalid_argument("Use up to 912 frames with --measure");
+    }
     if (!options.capture.empty()) {
         auto extension = options.capture.extension().wstring();
         for (auto& c : extension)
@@ -555,6 +644,10 @@ Options parse(const std::vector<std::wstring>& args) {
     }
     if (options.visible && !smokeSet)
         throw std::invalid_argument("--visible only applies to --smoke");
+    if (forward && options.display.pipeline)
+        throw std::invalid_argument("Choose either --forward or --pipeline");
+    if (!options.display.pipeline && (!options.display.probes || options.display.lens))
+        throw std::invalid_argument("Add --pipeline to select --lens or --no-probes");
     return options;
 }
 
@@ -852,6 +945,7 @@ std::string scaleText(float scale) {
 }
 
 int runSmoke(const Options& options) {
+    measure::Frames samples(options.measure ? options.smoke : 0);
     const auto paths = locate(options);
     if (options.limit)
         std::cerr
@@ -873,9 +967,12 @@ int runSmoke(const Options& options) {
     {
         Session session(paths.pack,
                         makeConfig(options.width, options.height, paths.shaders, window.handle, options.vsync,
-                                   options.debug),
-                        options.scale);
+                                   options.debug, options.lowPower),
+                        options.scale, options.display, options.gpuProbe);
         std::cout << "Adapter " << session.adapter() << '\n';
+        std::cout << "Renderer " << session.renderer() << '\n';
+        if (options.gpuProbe && std::string_view(session.renderer()) != "pipeline")
+            throw std::invalid_argument("--gpu-probe needs the Pipeline renderer");
         warn(session);
         for (; frames < options.smoke; ++frames) {
             if (window.handle && !pump(window)) {
@@ -883,9 +980,18 @@ int runSmoke(const Options& options) {
                 break;
             }
             const auto start = Clock::now();
-            won = session.smoke(frames, options.width, options.height);
-            cpu += std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+            won = session.smoke(frames, options.width, options.height, options.measure);
+            const auto elapsed = Clock::now() - start;
+            cpu += std::chrono::duration<double, std::milli>(elapsed).count();
+            if (options.measure) {
+                samples.next(start, elapsed, session.viewWidth(), session.viewHeight(), won);
+#ifdef ENGINE_STUDIO_BENCHMARK
+                if (options.gpuProbe)
+                    samples.gpu(session.benchmarkSample());
+#endif
+            }
         }
+        samples.write(std::cout);
         if (!options.capture.empty())
             session.capture(options.capture);
     }
@@ -897,7 +1003,7 @@ int runSmoke(const Options& options) {
     std::cout << '\n';
     if (frames != options.smoke)
         return 1;
-    const auto problem = smokeProblem(options.smoke, won);
+    const auto problem = smokeProblem(options.smoke, won, options.measure);
     if (problem.empty())
         return 0;
     std::cerr << "Night Shift: " << problem << '\n';
@@ -973,10 +1079,10 @@ class Player {
         session_.reset();
         session_ = std::make_unique<Session>(
             paths_.pack,
-            makeConfig(width, height, paths_.shaders, window_.handle, options_.vsync, options_.debug),
-            options_.scale);
+            makeConfig(width, height, paths_.shaders, window_.handle, options_.vsync, options_.debug, options_.lowPower),
+            options_.scale, options_.display);
         const auto name = session_->adapter();
-        adapter_ = widen(name);
+        adapter_ = widen(name + " | " + session_->renderer());
         std::cout << "Adapter " << name << (options_.vsync ? " | vsync" : " | no vsync");
         if (options_.limit)
             std::cout << " | limit " << options_.limit << " fps";

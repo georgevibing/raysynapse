@@ -3,7 +3,7 @@ import {cpSync, copyFileSync, mkdirSync, existsSync, readFileSync, writeFileSync
 import {execFileSync} from "node:child_process";
 import {home} from "./home.mjs";
 import {docs} from "./docs.mjs";
-import {repo, version, worlds} from "./layout.mjs";
+import {repo, version, worlds, site} from "./layout.mjs";
 import viewer from "./viewer.json" with {type: "json"};
 
 const output = "out/site";
@@ -20,6 +20,18 @@ for (const [module,file,short] of [
   copyFileSync(pkg+"/LICENSE",output+"/"+short+"-license.txt");
 }
 copyFileSync("LICENSE",output+"/license.txt");
+// Only ship player files. Never copy a build tree, a review or a local cache.
+for (const [name,route,modules] of [["game","night-shift",["game.mjs","input.mjs","station.mjs"]],
+                                  ["orbit","tidal-relay",["orbit.mjs"]]]) {
+  const src="out/"+name+"-web/player/", dest=output+"/"+route+"/";
+  mkdirSync(dest,{recursive:true});
+  for (const file of [...modules,name+".js",name+".wasm",name+".data"])
+    copyFileSync(src+file,dest+file);
+  const html=readFileSync(src+"index.html","utf8");
+  writeFileSync(dest+"index.html",html.replace("</head>",
+    `<meta property="og:image" content="${site}media/share.jpg">
+</head>`));
+}
 mkdirSync(output+"/last-coal/audio",{recursive:true});
 for (const file of ["index.html","player.mjs","sound.mjs",
   "audio/fire.mp3","audio/embers.mp3","audio/wind.mp3","audio/score.mp3","last-coal.js","last-coal.wasm","coal.bin",

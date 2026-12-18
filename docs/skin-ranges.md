@@ -63,6 +63,8 @@ Incremental uploads depend on complete records and increasing revisions. Each de
 
 Overlapping and adjacent ranges are merged. More than `SkinUpload::MAX_RANGES` (8) ranges are joined across their smallest gaps, so a few unchanged vertices may be copied. Each device tracks its own revision. A lagging device, or one whose submission failed, retries everything since its last commit.
 
+On D3D12 each frame slot waits for its fence, then reserves upload memory before opening its command list. It packs disjoint source ranges together. Capacity grows to a power of two, capped at the complete tail. A small edit can therefore use a small buffer even with a large [mesh stream](streaming.md). Each slot keeps its high-water capacity. Full uploads can still allocate the complete tail per slot.
+
 The compact history is a ring of 16 entries of 8 bytes (first vertex and count) plus one 64-bit `recorded` revision. It takes 136 bytes in every scene and never allocates. Entries hold no revision number, so they count only relative to `recorded`. Recording a new revision replaces one entry. Only a gap or rollback clears the ring. Aggregate initialization such as `scene.deform = {firstDraw, firstVertex, revision}` still compiles and starts with an empty history.
 
 Three.js merges pending update ranges of one attribute in [`WebGLAttributes`](https://github.com/mrdoob/three.js/blob/dev/src/renderers/webgl/WebGLAttributes.js#L81-L109) and keeps the list until upload. RaySynapse instead keys a fixed ring by revision, so several devices can each catch up from their own last commit.

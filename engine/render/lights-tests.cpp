@@ -1,4 +1,5 @@
 #include "lights.hpp"
+#include "renderer.hpp"
 #include <chrono>
 #include <iomanip>
 #include <iostream>
@@ -114,6 +115,12 @@ void negatives() {
     rejects([&] { assign(invalid, l); });
     invalid = view;
     invalid.viewProjection[3][2] = inf;
+    rejects([&] { assign(invalid, l); });
+    invalid.viewProjection = glm::mat4(1);
+    invalid.viewProjection[2][2] = 0;
+    rejects([&] { assign(invalid, l); });
+    invalid.viewProjection[2][2] = 1;
+    invalid.eyeTime.x = nan;
     rejects([&] { assign(invalid, l); });
     rejects([&] { assign(view, l, {.tileSize = 45}); });
     rejects([&] { assign(view, l, {.tileSize = 8}); });
@@ -265,6 +272,68 @@ void grazing() {
                         "Merged receiver lost the ordinary depth bin");
         }
     }
+}
+
+// A constant clip W still needs distinct light slices. Use the actual
+// renderer's jitter and the independent picking ray at each covered site.
+void parallelCoverage() {
+    using namespace engine::render;
+    constexpr unsigned width = 321, height = 183;
+    constexpr float aspect = float(width) / height;
+    Scene scene;
+    Renderer<> renderer(scene);
+    Set set;
+    unsigned checks = 0;
+    for (const Perspective lens : {
+             Perspective{{17, 81, -6}, {0, -1, 0}, 0, aspect, .01f, 130, {0, 0, -1}, 17},
+             Perspective{{-7, 5, 6}, glm::normalize(vec3{.5f, -.3f, -1}), 0, aspect, .01f, 130,
+                         {1, 1, 0}, 5}}) {
+        for (int tick = 0; tick < 8; ++tick) {
+            const auto& view = renderer.prepare({.camera = lens, .width = width, .height = height,
+                                                 .sampling = Sampling::temporal}).view;
+            const auto at = [&](float x, float y, float z) {
+                const auto ray = lens.ray(x / width - view.jitter.x, y / height - view.jitter.y);
+                require(ray.has_value(), "Invalid parallel sample");
+                return ray->origin + ray->direction * (z - lens.nearClip);
+            };
+            const auto receiver = at(160.5f, 92.5f, 8);
+            const std::array<Light, 4> probes{{
+                {receiver, .1f, vec3(1)},
+                {at(160.5f, 92.5f, 2), .1f, vec3(1)},
+                {at(42.5f, 92.5f, 8), .1f, vec3(1)},
+                {lens.eye + 2.f * lens.forward, 1, vec3(1), .01f, -lens.forward, .05f},
+            }};
+            set.build(view, probes, {.spotBounds = true});
+            require(contains(set.words(), 0, 160, 92, 8) && !contains(set.words(), 1, 160, 92, 8) &&
+                        !contains(set.words(), 2, 160, 92, 8) && !contains(set.words(), 3, 160, 92, 2.5f),
+                    "Parallel screen, depth or cone bounds are wrong");
+            require(contains(set.words(), 1, 160, 92, 8, 2), "Parallel sample lost the second depth");
+            // Tile edges and 4x sample offsets. Include a beam crossing the eye plane,
+            // and force some overlapping depth intervals into later mask words.
+            std::vector<Light> lights;
+            std::vector<glm::vec3> targets;
+            for (float z : {.02f, .5f, 1.f, 3.75f, 8.f, 96.f})
+                for (int x : {31, 32, 159, 160, 287, 288})
+                    for (float offset : {0.f, -.375f, .375f}) {
+                        const auto y = (x & 1) ? 95 : 96;
+                        const auto p = at(float(x) + .5f + offset, float(y) + .5f - offset, z);
+                        const auto tip = p - lens.forward * .9f;
+                        lights.push_back({tip, 1, vec3(1), .01f, lens.forward, .015f});
+                        targets.emplace_back(float(x), float(y), z);
+                    }
+            for (const auto method : {Method::clustered, Method::tiled}) {
+                set.build(view, lights, {.method = method, .spotBounds = true, .farBounds = true});
+                require(set.words()[7] != 0, "Parallel far-grid control did not activate");
+                for (unsigned i = 0; i < targets.size(); ++i) {
+                    const auto p = targets[i];
+                    require(contains(set.words(), i, unsigned(p.x), unsigned(p.y), p.z),
+                            "Missing parallel light at a covered sample");
+                    ++checks;
+                }
+            }
+        }
+    }
+    std::cout << checks << " parallel tile, depth and sample checks\n";
 }
 
 void spotPressure() {
@@ -509,6 +578,7 @@ int main(int argc, char** argv) {
     }
     negatives();
     pressure();
+    parallelCoverage();
     coverage();
     spotPressure();
     grazing();

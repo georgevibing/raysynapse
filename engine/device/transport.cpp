@@ -41,6 +41,10 @@ void Device::prepareMaps(std::span<const MaterialMap> maps) const {
 }
 
 void Pipeline::initShadows(const render::Scene& scene, const Quality& quality) {
+    shadowScene = &scene;
+    reversedDepth = quality.reversedDepth;
+    hasEnvironment = quality.environment != nullptr;
+    gpuDeformation = quality.computeBend || quality.skinning != nullptr;
     renderer.output().firstDynamic = scene.deform.firstDraw;
     if (quality.materialMaps) {
         mapState.resize(scene.materials.size());
@@ -51,7 +55,6 @@ void Pipeline::initShadows(const render::Scene& scene, const Quality& quality) {
         atmosphereHeight = float(render::atmosphere::profile(*quality.atmosphere).height);
     if (!quality.shadowPages)
         return;
-    shadowScene = &scene;
     shadowSet = std::make_unique<render::shadows::Set>();
     directionalRefinement = quality.directionalRefinement;
     pageCount = quality.shadowPages;
@@ -121,8 +124,55 @@ void Pipeline::setShadowPages(const render::shadows::Options& options) {
     }
 }
 
-void Pipeline::prepareShadows(const Lighting& light, const Effects& effects) {
-    auto& packet = renderer.output();
+void Pipeline::reset() {
+    renderer.reset();
+    for (auto& view : views)
+        view->renderer.reset();
+}
+
+void Pipeline::setTriangleOrder(std::optional<render::TriangleOrderLimits> limits) {
+    if (batch)
+        throw std::logic_error("Present offscreen views before changing triangle ordering");
+    if (limits && gpuDeformation)
+        throw std::logic_error("Triangle ordering requires CPU-visible geometry");
+    order = limits ? std::make_unique<render::TriangleOrder>(*shadowScene, *limits) : nullptr;
+    lastOrder = {};
+    reset();
+}
+
+void Pipeline::setTargets(std::span<const RenderTarget> list) {
+    if (batch)
+        throw std::logic_error("Present the active batch before changing render targets");
+    detail::validateTargets(list, shadowScene->materials.size(), 16384);
+    if (std::ranges::equal(list, targets))
+        return;
+    if (!list.empty() && (!photometric || tracing() || shadowSet || !mapState.empty() || bendSize))
+        throw std::logic_error("Use photometric raster with CPU deformation, fixed maps and no shadow pages for render targets");
+    std::vector<RenderTarget> specs(list.begin(), list.end());
+    std::vector<std::unique_ptr<View>> next;
+    next.reserve(list.size());
+    for (size_t i = 0; i < list.size(); ++i)
+        next.emplace_back(std::make_unique<View>(*shadowScene));
+    configureTargets(list);
+    targets.swap(specs);
+    views.swap(next);
+    renderer.reset();
+}
+
+void Pipeline::present(const Hud& hud, glm::vec4 clear) {
+    if (!batch)
+        throw std::logic_error("Render at least one view before present");
+    presentTargets(hud, clear);
+    for (auto& view : views) {
+        if (!view->used)
+            view->renderer.reset();
+        view->used = false;
+    }
+    renderer.reset();
+    batch = false;
+}
+
+void Pipeline::prepareShadows(Packet& packet, const Lighting& light, const Effects& effects) {
     if (pendingMasks) {
         for (auto& state : mapState) {
             state.revision += state.overrideAlpha || state.pendingAlpha;
@@ -152,16 +202,21 @@ void Pipeline::setLights(std::span<const render::lights::Light> lights, render::
     selection = options;
     reconstructedList = options.reconstructSpots && !lights.empty() &&
                         std::ranges::all_of(lights, [](const auto& source) { return source.outer > 0; });
-    changedLights = true;
+    direct.lightsChanged = true;
+    for (auto& view : views)
+        view->history.lightsChanged = true;
 }
 
 void Pipeline::checkProfile(const render::ViewInput& input, const Lighting& lighting,
                             const Effects& effects) const {
     detail::validateFinish(effects.finish);
-    // Constants has no free slot for these. Refuse rather than drop them silently.
-    if (lighting.spotOuterCos > -1 || lighting.fogDensity > 0)
-        throw std::invalid_argument("Lighting spot cone and fog are forward Device only. Use "
-                                    "Pipeline::setLights spots or Quality::atmosphere");
+    effects.probes.validate();
+    if (effects.probes != materials::Probes{} && !hasEnvironment)
+        throw std::invalid_argument("Local probes require a baked environment");
+    if (lighting.spotOuterCos > -1)
+        throw std::invalid_argument("Use Pipeline::setLights to supply photometric spots");
+    if (lighting.fogDensity > 0 && (!photometric || atmosphereHeight > 0))
+        throw std::invalid_argument("Simple fog requires photometric rendering without atmosphere");
     if (effects.recenter && (!photometric || tracing() || atmosphereHeight > 0 ||
                              effects.measurement != Measurement::none ||
                              input.sampling != render::Sampling::temporal || !input.jitter))
@@ -315,12 +370,14 @@ void validateFinish(const Finish& finish) {
         !std::isfinite(finish.contrast) || finish.contrast < .5f || finish.contrast > 2.f ||
         !std::isfinite(finish.saturation) || finish.saturation < 0.f || finish.saturation > 2.f ||
         !std::isfinite(finish.bloom) || finish.bloom < 0.f || finish.bloom > 1.f || finish.debug < 0 ||
-        finish.debug > 5)
+        finish.debug > 5 || !(finish.focusDistance > 0 && std::isfinite(finish.focusDistance)) ||
+        !(finish.defocus >= 0 && finish.defocus <= 32) || !(finish.shutter >= 0 && finish.shutter <= 1) ||
+        !(finish.maxBlurPixels >= 1 && finish.maxBlurPixels <= 32))
         throw std::invalid_argument("Invalid display finish parameters");
 }
 bool finishEnabled(const Finish& finish) noexcept {
     return finish.filmic || finish.temperature != 0.f || finish.contrast != 1.f ||
-           finish.saturation != 1.f || finish.bloom != 0.f || finish.debug != 0;
+           finish.saturation != 1.f || finish.bloom != 0.f || finish.debug != 0 || finish.defocus > 0 || finish.shutter > 0;
 }
 Constants constants(const render::FramePacket<1>& packet, const Lighting& lighting, const Effects& effects,
                     unsigned resolution, unsigned firstDraw) {
@@ -348,7 +405,10 @@ Constants constants(const render::FramePacket<1>& packet, const Lighting& lighti
             view.jitter,
             {},
             {f.filmic ? 1.f : 0.f, f.temperature, f.contrast, f.saturation},
-            {f.bloom, float(f.debug), finishEnabled(f) ? 1.f : 0.f, effects.recenter ? 1.f : 0.f}};
+            {f.bloom, float(f.debug), finishEnabled(f) ? 1.f : 0.f, effects.recenter ? 1.f : 0.f},
+            {lighting.fogColor, lighting.fogDensity},
+            {f.focusDistance, f.defocus, f.shutter, f.maxBlurPixels},
+            effects.probes};
 }
 SkinUpload::SkinUpload(const render::Scene& source)
     : scene(source), count(scene.vertices.size()), draws(scene.draws.size()), first(scene.deform.firstVertex),

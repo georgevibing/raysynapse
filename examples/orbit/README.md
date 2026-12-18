@@ -1,0 +1,110 @@
+# Tidal Relay
+
+Pilot a wind-up tug through a glowing reef. Collect stranded buoys, tow them to the lighthouse in the middle and clear five tides before the clock or the hull runs out. All meshes, textures and lettering are generated from code.
+
+[Play in a WebGPU browser](https://georgevibing.github.io/raysynapse/tidal-relay/) · [See the source](main.cpp)
+
+## Build and play
+
+From the repository root, run `./dev orbit` or `./dev.cmd orbit` in PowerShell. Add `--web` for Chromium WebGPU on Windows. The [launcher](../../docs/dev.md) serves the browser version on other hosts. Follow the [build guide](../../docs/build.md#build-from-source) for the compiler and shader tools. This game needs no Blender exports.
+
+- **Windows D3D12** · In an x64 developer prompt, `make orbit` builds and tests. Launch `out/orbit/player/orbit.exe`.
+- **Chromium WebGPU** · With Emscripten active, run `make orbit-web` then `make orbit-serve`. Open the printed address, usually `http://127.0.0.1:8080/`. Use `make orbit-serve PORT=8081` if busy. Opening the HTML file directly does not work.
+
+| Input | Result |
+|---|---|
+| WASD or arrows | Steer |
+| Hold the left button or a finger | Steer toward that place |
+| Space, or a second finger on the web | Dash. Costs half of the spring |
+| Enter, Space or click | Start, or sail again after a result |
+| P | Pause or resume. Losing focus also pauses |
+| R | Restart from the first tide |
+| Backtick | Enter free flight or return to the overhead view. Play waits. WASD moves, Q and E change height, dragging looks |
+| Escape | Quit on Windows |
+
+## Rules worth knowing
+
+- Each buoy unloaded in one visit pays 50 points more than the one before. A long line earns more and is easier to cut.
+- Mantas damage the tug and cut the line where they cross it. Cut buoys drift and can be collected again.
+- Pink waves come from the clay vents. Dash through one for 50 points, or put a reef between the tug and the vent.
+- A delivery winds the spring. A cleared tide repairs one hull segment.
+- The drift arrow shows the current. It moves the tug and loose buoys and reverses every 12 seconds.
+
+## Stream the reef
+
+Watch the anemones around the four outer reefs. As one folds into the sand, [Gardens](gardens.hpp) replaces its geometry, material and striped albedo before it reopens. Twelve of 24 sites stay active. One spare mesh page keeps a partially uploaded crown hidden. Every page holds up to 144 triangles. Gardens limits uploads to 64 KiB of vertex and packed texture data per frame. See [live mesh streaming](../../docs/streaming.md) for handles, eviction and device limits.
+
+## Draw an overhead game
+
+The camera is an ordinary `Perspective` with a positive `orthoHeight`. The value is the full visible height in world units. This is the pattern in [tidal.hpp](tidal.hpp). It needs the `engine_stage_pipeline`, `engine_stage_photometric` and `engine_stage_hud` calls from the [build file](CMakeLists.txt).
+
+```cpp
+// Reserve the stream after building static art and before creating the world.
+tidal::Gardens gardens(scene);
+engine::render::game::World world(scene);
+engine::gpu::Pipeline pipeline(scene, config,
+    {.shadowResolution = 2048, .sceneSamples = 1, .photometric = true, .materialMaps = true});
+
+// Each frame
+const auto forward = glm::normalize(glm::vec3(0, -1, -.36f));
+const engine::render::Perspective camera{
+    -forward * 45.f, forward, glm::radians(40.f), float(width) / float(height), .1f, 110.f, {0, 1, 0}, 21.f};
+gardens.tick(dt, false, pipeline);
+world.update();
+pipeline.setHud(hud);
+pipeline.draw({.camera = camera, .width = width, .height = height, .jitter = false},
+              lighting, effects, gardens.policy(world.policy(1u)));
+```
+
+[rules.hpp](rules.hpp) needs only GLM and can run without a window. [reef.hpp](reef.hpp) builds the scene and the pool slots. [gardens.hpp](gardens.hpp) grows and replaces the anemones around the reefs while the game runs. Tune quotas, speeds and spawn times in the rules. Change colours in `Palette`.
+
+## Repeat a run
+
+Try `./dev.cmd orbit -- --smoke 600` on Windows or `./dev orbit --web -- smoke=600` in a browser. Use 900 frames or more to check actual deliveries across restarts in `game.totalRescued`. Riding a wave alone earns points but fails this check.
+
+`orbit.exe --smoke 900 --size 1280x720 --capture out/tidal.png` plays a scripted run at 1/60 second and prints one JSON object. From 900 frames on it exits with 1 if no buoy was delivered. Add `--seed N` for another tide.
+
+In the browser use `?smoke=900` and optionally `&seed=N`. Wait for `window.tidalRelay.state` to become `smoke-done` or `failed`. The same object holds `adapter`, `error`, `frames`, `game` and the final `smoke` result.
+
+The CPU checks need no GPU.
+
+```sh
+cmake -S examples/orbit -B out/orbit -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build out/orbit --target orbit-tests --config Release
+ctest --test-dir out/orbit -C Release --output-on-failure
+```
+
+After `make orbit-web`, use the [Playwright setup](../game/review.md#run-it) and run `node examples/orbit/review.mjs --adapter 4090 --out out/reef-check`. Supply the expected adapter and a new folder. The check saves the overhead route, runs a four-second soak and tests free flight, a portrait resize, return and restart. It also intercepts a missing `orbit.data` file and checks that **Reload** recovers. It rejects software rendering and records the browser and adapter in `report.json`.
+
+## Run the streaming soak
+
+Try eight seconds first. For the half-hour run choose one player and keep other GPU work idle.
+
+```sh
+./dev.cmd orbit -- --soak 8 --size 1920x1080
+./dev.cmd orbit -- --soak 1800 --size 1920x1080
+./dev orbit --web -- soak=1800
+```
+
+The pilot plays in real time. Gardens moves through sectors at four times normal speed. The [clock](soak.hpp) warms up for 60 frames and then targets 60 Hz for 1 to 1800 seconds, skipping missed slots. Run separately from smoke tests or captures. Windows runs offscreen, prints the adapter and timer type on stderr and emits a JSON report on stdout. In the browser use `?soak=1800` and keep the tab visible at the desired size. Wait for `window.tidalRelay.state` to become `soak-done` or `failed`. Inspect `window.tidalRelay.soak` on success or `window.tidalRelay.error` on failure. Repeat with a visible tab if `hidden` is true.
+
+- **Pacing** · Compare `frames` and `skippedSlots` with `targetSeconds × capHz`. Read mean, p95, p99 and worst milliseconds for synchronous simulation and submission (`frameWork`), time between calls including scheduler waits (`betweenFrames`) and total start-to-start time (`frameIntervals`). A slightly late wake can exceed 16.67 ms without missing a slot. Queue waits can contribute to frame work. These are host clocks.
+- **Memory** · `memory` gives readings at the start, each minute and the end. `peakSampleBytes` samples roughly once a second. Windows measures private committed bytes, WebGPU reports WebAssembly heap capacity. Neither counter measures GPU allocations.
+- **Progress** · `game` includes the warmup. Check that `streamAdds`, `streamRemoves`, `streamReplacements` and `streamMapBatches` advance, `streamPeakLive` stays at most 12 and `streamPeakBytes` stays within `streamBudget`. Persistent pending updates or repeated retries warrant checking map pressure.
+
+## When something fails
+
+- **Missing shaders folder** · Rebuild the `orbit` target and keep `shaders` beside `orbit.exe`.
+- **Pipeline requires a perspective camera** · The engine checkout predates orthographic support in `Pipeline`. Update `engine/` and rebuild.
+- **Build with ENGINE_MATERIAL_MAPS** · Configure from this folder. Its build file enables the option.
+- **Graphics device lost** · Interactive Windows play retries up to two device rebuilds and restarts the run. In the browser choose **Reload**.
+- **WebGPU is unavailable** · Use a current desktop Chrome or Edge with hardware acceleration, or the Windows build.
+
+## Limits
+
+- The scene uses one sample per pixel and no temporal filter, so thin edges can shimmer.
+- The sun shadow map covers the arena. Parts of the coral frame outside it receive no shadow.
+- Actor pools are fixed. A full particle pool drops decoration and never gameplay.
+- The best score lasts until the game closes. There is no sound or gamepad input.
+- The Windows picture pauses while the window is being dragged or resized.
+- A seed repeats on the same build. Compilers can differ in the last digit of trigonometry, so Windows and browser runs may diverge.

@@ -2,6 +2,7 @@
 #include "pipeline.hpp"
 #include <array>
 #include <optional>
+#include <bit>
 
 namespace engine::gpu::detail {
 struct alignas(16) Constants {
@@ -10,7 +11,10 @@ struct alignas(16) Constants {
     glm::vec4 screen, filter, bounce, temporal, clear, jitter;
     glm::vec4 reserved[4];
     glm::vec4 finishTone, finishBloom;
-    std::byte padding[224]{};
+    glm::vec4 fog, optics;
+    materials::Probes probes;
+    std::byte padding[16]{};
+
 };
 static_assert(sizeof(Constants) == 768 && sizeof(Constants) % 256 == 0 &&
               offsetof(Constants, screen) == 352 && offsetof(Constants, finishTone) == 512 &&
@@ -91,6 +95,15 @@ class SkinUpload {
     struct Ranges {
         std::array<Range, MAX_RANGES> items{};
         size_t count = 0, bytes = 0; // copies and total bytes
+        // Grow geometrically, capped at the complete immutable tail. The
+        // packed source contains no gaps between disjoint destination ranges.
+        size_t stagingCapacity(size_t tailBytes) const {
+            if (!bytes)
+                return 0;
+            if (bytes > tailBytes)
+                throw std::invalid_argument("Vertex uploads exceed their deformation tail");
+            return bytes > std::bit_floor(tailBytes) ? tailBytes : std::bit_ceil(bytes);
+        }
         bool empty() const { return count == 0; }
         size_t size() const { return count; }
         const Range* begin() const { return items.data(); }

@@ -1,0 +1,196 @@
+// SPDX-License-Identifier: MIT
+// Node 24, no third-party dependency for the native player.
+import {strict as assert} from "node:assert"
+import {execFileSync, spawnSync} from "node:child_process"
+import {createHash} from "node:crypto"
+import {createReadStream, mkdirSync, readFileSync, readdirSync, writeFileSync} from "node:fs"
+import {cpus, platform, release} from "node:os"
+import {dirname, join, resolve} from "node:path"
+import {parseArgs} from "node:util"
+import {warmup, duration, prefix, budgetMs, nativeSamples, summarize} from "./metrics.mjs"
+import {browserRun} from "./webgpu.mjs"
+
+const usage = `Night Shift 1080p hardware comparison
+
+node examples/game/measure/run.mjs --adapter "RTX 4090" [options]
+
+  --adapter TEXT      Required substring of the hardware adapter's name
+  --low-power         Prefer the low-power adapter. Still require --adapter to match
+  --backend NAME      native, web, both (default)
+  --mode NAME         check (default), time, probe
+  --renderer NAME     forward, pipeline, both (default)
+                      Native probes support pipeline only
+  --runs N            1 to 6 trials per renderer, alternating order. Default 1
+  --native FOLDER     Default out/game/player
+  --web FOLDER        Default out/game-web/player
+  --channel NAME      Playwright channel. Default chromium
+  --out FOLDER        New folder. Default out/game-measure/<UTC stamp>
+  --timeout SECONDS   30 to 1800 per player. Default 180
+  --strict            Exit 3 on measured budget misses
+  --json              Write the summary as JSON on stdout
+  --help              Show this text
+
+Use check before timing. A check saves an untimed split image for each
+renderer. Timing excludes readback. A probe measures GPU passes separately.
+See examples/game/measure/README.md for scope and measurement limits.`
+
+const string = {type: "string"}, flag = {type: "boolean"}
+function parse() {
+    const {values: v} = parseArgs({options: {
+        help: {...flag, short: "h"}, json: flag, strict: flag, "low-power": flag,
+        adapter: string, backend: string, mode: string, renderer: string, runs: string,
+        native: string, web: string, channel: string, out: string, timeout: string
+    }})
+    if (v.help) return
+    assert(v.adapter?.trim(), "Use --adapter with a hardware adapter name, e.g. --adapter 4090")
+    const backend = v.backend ?? "both", mode = v.mode ?? "check", renderer = v.renderer ?? "both"
+    assert(["both", "native", "web"].includes(backend), "Use --backend native, web or both")
+    assert(["check", "time", "probe"].includes(mode), "Use --mode check, time or probe")
+    assert(["both", "pipeline", "forward"].includes(renderer), "Use --renderer forward, pipeline or both")
+    if (backend !== "web" && mode === "probe" && renderer === "forward")
+        throw Error("Forward GPU probes require --backend web")
+    assert(/^[1-6]$/.test(v.runs ?? "1"), "Use --runs 1 to 6")
+    assert(/^\d{2,4}$/.test(v.timeout ?? "180") && !(Number(v.timeout) < 30 || Number(v.timeout) > 1800),
+        "Use --timeout 30 to 1800")
+    assert(v.out !== "" && v.native !== "" && v.web !== "", "Supply nonempty folder names")
+    const channel = v.channel ?? "chromium"
+    assert(/^[a-z][a-z-]{0,31}$/.test(channel), "Use a Playwright channel such as chromium")
+    const out = resolve(v.out ?? join("out", "game-measure", new Date().toISOString().replaceAll(":", "-")))
+    return {
+        backend, renderer, mode, channel, out, timeout: Number(v.timeout ?? 180) * 1000, runs: Number(v.runs ?? 1),
+        native: resolve(v.native ?? "out/game/player"), web: resolve(v.web ?? "out/game-web/player"),
+        lowPower: Boolean(v["low-power"]), adapter: v.adapter.trim(), json: v.json, strict: v.strict
+    }
+}
+
+async function inventory(root, native) {
+    // Limit the server to known staged content. Fingerprint again after the
+    // batch to catch a player rebuilt in place during comparison.
+    const files = {}
+    async function add(name) {
+        const hash = createHash("sha256")
+        let bytes = 0
+        for await (const chunk of createReadStream(join(root, name))) { hash.update(chunk); bytes += chunk.length }
+        assert(bytes > 0, "Empty player file " + name)
+        files[name] = {bytes, sha256: hash.digest("hex")}
+    }
+    const names = native ? ["game.exe", "night-line.pack"] :
+        ["index.html", "game.mjs", "input.mjs", "station.mjs", "game.js", "game.wasm", "game.data"]
+    for (const name of names) await add(name)
+    if (native) {
+        for (const name of readdirSync(root).filter(n => n.toLowerCase().endsWith(".dll"))) await add(name)
+        for (const item of readdirSync(join(root, "shaders"), {withFileTypes: true, recursive: true}))
+            if (item.isFile()) await add(join(item.parentPath.slice(root.length + 1), item.name))
+    }
+    return files
+}
+
+function nativeRun(root, {renderer, count, mode, timeout, adapter, png, lowPower}) {
+    const args = ["--" + renderer, "--size", "1920x1080", "--no-vsync", "--scale", "1",
+        "--measure", "--smoke", String(count)]
+    if (lowPower) args.push("--low-power")
+    if (png) args.push("--capture", png)
+    if (mode === "probe") args.push("--gpu-probe")
+    const {status, stdout, stderr, error} = spawnSync(join(root, "game.exe"), args, {
+        encoding: "utf8", windowsHide: true, timeout, maxBuffer: 2 ** 22
+    })
+    if (error) throw error
+    if (status !== 0) throw Error(stderr.trim() || "Native player exited with code " + status)
+    const name = /^Adapter (.+)$/m.exec(stdout)?.[1]?.trim()
+    const active = /^Renderer (.+)$/m.exec(stdout)?.[1]?.trim()
+    assert(name && name.toLowerCase().includes(adapter.toLowerCase()) &&
+        !/basic render|software|\bwarp\b/i.test(name), "Expected hardware " + adapter + ", saw " + name)
+    assert.equal(active, renderer, "Unexpected native renderer")
+    return {card: {name}, samples: nativeSamples(stdout), notes: stderr.split(/\r?\n/).filter(Boolean)}
+}
+
+function printSummary(trial) {
+    const {id, summary, startupBodyBytes} = trial
+    const {windows, startupSubmitMs: start, misses} = summary
+    if (!windows) return id + "  " + trial.capture + "  " + trial.card.name
+    const metrics = Object.entries(windows.all).filter(([, m]) => m?.p95 != null)
+    const timings = metrics.map(([label, m]) => label + " " + m.p95.toFixed(2) + "/" + m.p99.toFixed(2))
+    const bytes = startupBodyBytes ? " · " + startupBodyBytes + " B" : ""
+    return id + "  " + trial.card.name + "  first submit " + start.toFixed(1) + " ms" + bytes +
+        "\n  p95/p99 ms   " + timings.join("   ") + (misses.length ? "\n  misses   " + misses.join(", ") : "")
+}
+
+function revision() {
+    try {
+        const git = (...args) => execFileSync("git", args, {encoding: "utf8", windowsHide: true, stdio: "pipe"}).trim()
+        return {head: git("rev-parse", "HEAD"), dirty: !!git("status", "--porcelain")}
+    } catch { return null }
+}
+
+async function run(options) {
+    const {out, mode, runs, renderer, backend, json} = options
+    const count = mode === "check" ? prefix : warmup + duration
+    const report = {
+        status: "running", started: new Date().toISOString(), revision: revision(),
+        host: {platform: platform(), release: release(), cpu: cpus()[0]?.model, node: process.version},
+        settings: {mode, runs, renderer, backend, lowPower: options.lowPower, adapter: options.adapter, channel: options.channel,
+            resolution: [1920, 1080], renderScale: 1, smokeFrames: count, warmup, fixedStepSeconds: 1/60, budgetMs},
+        players: {}, trials: []
+    }
+    mkdirSync(dirname(out), {recursive: true})
+    mkdirSync(out)
+    const save = () => writeFileSync(join(out, "report.json"), JSON.stringify(report, null, 2) + "\n")
+    save()
+    try {
+        for (const api of backend === "both" ? ["native", "web"] : [backend]) {
+            const native = api === "native", root = options[api]
+            const files = report.players[api] = await inventory(root, native)
+            const paths = renderer !== "both" ? [renderer] :
+                native && mode === "probe" ? ["pipeline"] : ["forward", "pipeline"]
+            for (let trial = 1; trial <= runs; trial++) {
+                const controls = new Set()
+                for (const path of trial % 2 ? paths : paths.toReversed()) {
+                    const id = [api, path, trial].join("-")
+                    const capture = mode === "check" ? id + ".png" : null
+                    const png = capture ? join(out, capture) : null
+                    const args = {...options, count, renderer: path, png}
+                    report.active = id
+                    save()
+                    const raw = native ? nativeRun(root, args) : await browserRun(root, files, args)
+                    writeFileSync(join(out, id + ".json"), JSON.stringify(raw) + "\n")
+                    const summary = summarize(raw.samples, mode)
+                    const item = {id, api, renderer: path, trial, card: raw.card, browser: raw.browser,
+                        notes: raw.notes, startupBodyBytes: raw.startupBodyBytes, summary}
+                    if (png) {
+                        const bytes = readFileSync(png)
+                        assert.equal(bytes.readUInt32BE(16), 1920)
+                        assert.equal(bytes.readUInt32BE(20), 1080)
+                        item.capture = capture
+                        item.sha256 = createHash("sha256").update(bytes).digest("hex")
+                        assert(!controls.has(item.sha256), "Forward and Pipeline captured identical split images")
+                        controls.add(item.sha256)
+                    }
+                    report.trials.push(item)
+                    if (!json) console.log(printSummary(item))
+                    delete report.active
+                    save()
+                }
+            }
+            assert.deepEqual(await inventory(root, native), files, "Player changed during measurement")
+        }
+        report.status = report.trials.some(t => t.summary.misses?.length) ? "miss" : "complete"
+        if (options.strict && report.status === "miss") process.exitCode = 3
+    } catch (e) {
+        report.status = "failed"
+        report.failure = e.message
+        throw e
+    } finally {
+        save()
+        if (json) console.log(JSON.stringify(report))
+        console.error("Report " + join(out, "report.json"))
+    }
+}
+
+try {
+    const options = parse()
+    if (options) await run(options)
+    else console.log(usage)
+} catch (error) {
+    console.error(error.message)
+    process.exitCode = 1
+}

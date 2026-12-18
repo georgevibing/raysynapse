@@ -63,6 +63,13 @@ LightSample psLight(Varying i,bool front:SV_IsFrontFace) {
 #include "joint.slang"
 #endif
 
+// With standard [0,1] orthographic depth the affine Z row points forward
+// and its length is 1/(far-near). Normalize after rescaling so a long clip
+// range does not turn a unit view direction into a near-zero vector.
+bool parallelProjection() {return all(float3(frame.vp.x.w,frame.vp.y.w,frame.vp.z.w)==0);}
+float3 cameraZ() {return float3(frame.vp.x.z,frame.vp.y.z,frame.vp.z.z);}
+float rowScale(float3 r) {return max(max(abs(r.x),abs(r.y)),max(abs(r.z),1e-30));}
+
 Varying vsScene(Input v,uint id:SV_InstanceID) {
     Varying o=vertex(v,id,frame.vp);
 #ifdef PRECISE_CAMERA
@@ -72,12 +79,24 @@ Varying vsScene(Input v,uint id:SV_InstanceID) {
 #else
     o.previous=frame.previous.apply(o.previous);
 #endif
+    // Clip W stays one for UV and covered-sample interpolation. Its previous
+    // lane is free to carry previous axial depth for the history test. A lens
+    // or clip-plane change already resets previousVP to the current matrix.
+    float previousDepth=o.previous.w;
+    [branch] if(parallelProjection()) {
+        float scale=rowScale(cameraZ());
+        float3 axis=cameraZ()/scale;
+        previousDepth=(dot(axis,o.position-frame.eyeTime.xyz)+(o.previous.z-o.clip.z)/scale)
+                      *rsqrt(dot(axis,axis));
+    }
 #ifdef DIFFERENTIAL_MOTION
     // Interpolate the change before dividing by depth. This cancels the
     // shared rasterisation error on adjacent subpixel triangles. Keep
     // previous w independently for reprojection and the history test.
     float3 deltaClip=o.previous.xyw-o.clip.xyw;
-    o.previous=float4(deltaClip,o.previous.w);
+    o.previous=float4(deltaClip,previousDepth);
+#else
+    o.previous.w=previousDepth;
 #endif
     return o;
 }
@@ -106,9 +125,16 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     Instance a=instances[i.id];
     // Estimate the triangle plane while derivatives are still uniform.
     float3 facePlane=cross(ddx(i.position),ddy(i.position));
+    bool parallel=parallelProjection();
+    float3 v=unit(frame.eyeTime.xyz-i.position);
+    float axialDepth=i.viewDepth;
+    [branch] if(parallel) {
+        v=-unit(cameraZ()/rowScale(cameraZ()));
+        axialDepth=dot(v,frame.eyeTime.xyz-i.position);
+    }
 #ifdef SAMPLE_CUTOUTS
     float2 offset=sampleOffset(sampleID);
-    float4 position=atSample(float4(i.uv,0,1)/i.viewDepth,offset);
+    float4 position=atSample(float4(i.uv,parallel?axialDepth:0.,1)/i.viewDepth,offset);
     float4 tint=atSample(i.color/i.viewDepth,offset);
     if(position.w<=0) discard;
     float2 uv=position.xy/position.w;
@@ -121,7 +147,6 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #endif
     Surface s=readSurface(i.uv,tint,i.normal,i.tangent,front,a);
 #endif
-    float3 v=unit(frame.eyeTime.xyz-i.position);
     float3 d=frame.pointPosition.xyz-i.position;
     float3 direct=frame.radiance.rgb*litSurface(s,a,v,frame.direction.xyz);
 #ifdef PHOTOMETRIC
@@ -129,7 +154,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     float3 fill=0;
     bool useGrid=frame.reserved[1].z>0 && a.surface.z>0 && a.detail.w==0;
     [branch] if(useGrid)
-        integrateMapped(a,s,tint,i.normal,i.tangent,i.uv,du,dv,front,v,direct,fill);
+        integrateMapped(a,s,tint,i.normal,i.tangent,i.uv,du,dv,front,v,i.position,direct,fill);
 #else
     // A broad specular lobe does not guarantee a smooth diffuse response
     // at the terminator. Integrate both over the same normal footprint.
@@ -164,15 +189,14 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         // Interpolating world XYZ can move a sub-milliradian beam across
         // the pixel. Intersect the two pixel planes through the eye and
         // scale that ray by interpolated clip W (including camera jitter).
-        // A parallel projection has no such ray through the eye.
         float2 pixel=i.clip.xy;
-        float z=i.viewDepth;
+        float z=axialDepth;
 #ifdef SAMPLE_CUTOUTS
         // At a cutout the directional falloff of a narrow spotlight can
         // change within one pixel. Use the same covered sample that passed
         // opacity, with reciprocal clip W already interpolated at its UV.
         pixel+=offset;
-        z=1./position.w;
+        z=parallel?position.z:1./position.w;
 #endif
         float2 ndc=(pixel-.5*frame.screen.xy)*(float2(2,-2)*frame.screen.zw);
         float3 w=float3(frame.vp.x.w,frame.vp.y.w,frame.vp.z.w);
@@ -181,6 +205,20 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         float den=dot(r,w);
         float3 eye=abs(den)>1.e-12 ? frame.eyeTime.xyz : float3(0);
         float3 receiver=abs(den)>1.e-12 ? r*(z/den) : i.position;
+        float3 origin=0;
+        [branch] if(parallel) {
+            // Orthographic rays start at distinct points on the eye plane.
+            // Undo jitter in UV, then invert the orthogonal X and Y rows.
+            float2 xy=ndc-frame.jitter.xy*float2(2,-2);
+            float3 right=float3(frame.vp.x.x,frame.vp.y.x,frame.vp.z.x);
+            float3 up=float3(frame.vp.x.y,frame.vp.y.y,frame.vp.z.y);
+            origin=right*(xy.x/dot(right,right))+up*(xy.y/dot(up,up));
+            eye=frame.eyeTime.xyz;
+            w=-v;
+            r=w;
+            den=1.;
+            receiver=origin+r*z;
+        }
 #ifdef SAMPLE_CUTOUTS
         bool usePlane=true;
 #else
@@ -188,23 +226,23 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #endif
         // The rasterized depth can be biased by snapped edge positions.
         // Anchor an eye ray in the original triangle plane instead. Near
-        // parallel, degenerate or behind-eye hits retain interpolated W.
+        // parallel, degenerate or behind-eye hits retain interpolated depth.
         float incidence=dot(facePlane,r);
         if(usePlane && abs(den)>1.e-12 && incidence*incidence>1.e-8*dot(facePlane,facePlane)*dot(r,r)) {
-            float t=dot(facePlane,i.position-eye)/incidence;
-            if(t*den>0.) receiver=r*t;
+            float t=dot(facePlane,(i.position-eye)-origin)/incidence;
+            if(t*den>0.) receiver=origin+r*t;
         }
 #ifdef SHADOW_PAGES
 #ifndef SAMPLE_CUTOUTS
         // Uniform for the whole draw. Keep the unshadowed spot loop free
         // of per-light page lookups, retaining sun and built-in point pages.
         [branch] if(frame.reserved[0].x>1.)
-            extra=localLights(s,a,v,i.position,receiver,eye,i.clip.xy,i.viewDepth,dot(w,receiver),plane,true);
+            extra=localLights(s,a,v,i.position,receiver,eye,i.clip.xy,axialDepth,dot(w,receiver),plane,true);
         else
 #endif
-            extra=localLights(s,a,v,i.position,receiver,eye,i.clip.xy,i.viewDepth,dot(w,receiver),plane);
+            extra=localLights(s,a,v,i.position,receiver,eye,i.clip.xy,axialDepth,dot(w,receiver),plane);
 #else
-        extra=localLights(s,a,v,i.position,receiver,eye,i.clip.xy,i.viewDepth,dot(w,receiver),unit(i.normal)*(front?1:-1));
+        extra=localLights(s,a,v,i.position,receiver,eye,i.clip.xy,axialDepth,dot(w,receiver),unit(i.normal)*(front?1:-1));
 #endif
     }
     float3 exposedBounce=0;
@@ -258,7 +296,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     else
 #endif
     [branch] if(frame.reserved[0].w>0 && a.detail.w==0 && !meter)
-        light+=frame.reserved[0].w*environmentLight(irradianceAtlas,wrap,s,a,v);
+        light+=frame.reserved[0].w*environmentLight(irradianceAtlas,wrap,s,a,v,i.position);
     light+=extra;
 #endif
     if(a.detail.w>0) light=s.base.rgb+a.emissive.rgb;
@@ -276,6 +314,10 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     }
 #else
     light=light*frame.reserved[1].x+exposedBounce;
+    [branch] if(frame.fog.w>0 && !meter) {
+        float path=parallel ? max(0.,axialDepth) : length(i.position-frame.eyeTime.xyz);
+        light=lerp(frame.fog.rgb*frame.reserved[1].x,light,exp(-frame.fog.w*path));
+    }
 #endif
     if(meter) {
         // Encode the requested lux channel in two linear half lanes. Dim
@@ -296,16 +338,23 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     Result o;
     o.hdr=float4(min(light,65000),s.base.a);
     // The resolved history lives at pixel centers, independent of the sampling jitter.
+    float previousW=parallel?1.:i.previous.w;
 #ifdef DIFFERENTIAL_MOTION
     // For current NDC q, previous NDC minus q is (deltaXY - q*deltaW)/previousW.
     // Avoid reusing a surface at or behind the previous eye plane.
     float2 centreNdc=(i.clip.xy-.5*frame.screen.xy)*float2(2.,-2.)*frame.screen.zw;
-    float2 displacement=(i.previous.xy-centreNdc*i.previous.z)/max(1e-6,i.previous.w);
+    float2 displacement=(i.previous.xy-centreNdc*i.previous.z)/max(1e-6,previousW);
     float2 motion=displacement*float2(.5,-.5)+frame.jitter.zw;
     o.motion=i.previous.w>=1e-6 ? float4(motion,i.previous.w,i.viewDepth) : float4(0,0,0,i.viewDepth);
 #else
-    float2 motion=projectUV(i.previous)-i.clip.xy*frame.screen.zw+frame.jitter.zw;
+    float2 motion=projectUV(float4(i.previous.xyz,previousW))-i.clip.xy*frame.screen.zw+frame.jitter.zw;
     o.motion=float4(motion,i.previous.w,i.viewDepth);
 #endif
+    [branch] if(parallel) {
+        // Zero in the half-precision coverage lane means background. Keep
+        // covered edge samples and reject history outside its usable range.
+        o.motion.w=clamp(axialDepth,6.103515625e-5,65504.);
+        if(o.motion.w!=axialDepth || !(i.previous.w>0 && i.previous.w<=65504.)) o.motion.z=0;
+    }
     return o;
 }

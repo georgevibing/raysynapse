@@ -1,6 +1,6 @@
 # Play and change Night Shift
 
-Night Shift is a short first-person game at a railway ticket counter. Finish one shift, change a prop, then drive the game from your own program. The rules and drawing live in [`game.hpp`](../examples/game/game.hpp). A host supplies the window, input and [Device](../engine/device/README.md).
+Night Shift is a short first-person game at a railway ticket counter. Finish one shift, change a prop, then drive the game from your own program. The rules and drawing live in [`game.hpp`](../examples/game/game.hpp). A host supplies the window, input and a [Pipeline or Device](../engine/device/README.md).
 
 ## Finish a shift
 
@@ -11,6 +11,16 @@ Install the tools listed in the [player guide](../examples/game/README.md#build-
 ```
 
 In PowerShell use `./dev.cmd game`. Add `--web` for the browser player.
+
+## Turn on the station lights
+
+1. Run `./dev game -- --pipeline` or [open the WebGPU game](https://georgevibing.github.io/raysynapse/night-shift/?pipeline). Press **V**. Look for the moving reflection on the key, the clerk on the right and a live image on the monitor.
+2. In [the host](../examples/game/main.cpp), follow `Session` from the pack to `Quality::photometric`. The [room bake](../examples/game/probes.hpp) describes what the station reflects. Compare it with `--pipeline --no-probes` at the same camera.
+3. In [the game](../examples/game/game.hpp), find `lightRoom`. Halve the first pendant’s candela values, rebuild and look at the brass under the sign. Watch Tally’s lantern change colour with the signal. Each frame updates the small light list once.
+4. Follow `draw` from the monitor through the player camera and optional side view. Each [target](display.md) keeps its own history. `present` composes their display images and draws the interface at full resolution. Use `--lines` for [debug geometry](draw-tools.md).
+5. For a fixed comparison, run `out/game/player/game.exe --pipeline --smoke 225 --capture out/clerk.png` on Windows. The clerk salutes. Add `--lens` to see [focus and motion blur](game-optics.md). During flight, `Game::focusDistance` tracks the distance to the clerk’s face along the camera axis and returns to counter focus as you turn away. Inspecting the key sets focus to 45 cm. The [measurement tool](../examples/game/measure/README.md) compares longer runs.
+
+Run `./dev game` for the simpler forward version. A failed Pipeline request never silently switches to it.
 
 1. Click the view to lock the mouse. The brass key glows on the counter in front of you.
 2. Press **E** to take the key.

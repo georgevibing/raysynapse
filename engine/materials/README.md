@@ -2,6 +2,8 @@
 
 Use [`engine::materials`](library.hpp) to author reusable surface definitions and apply them to an existing [render scene](../render/README.md). C++ hosts need GLM and the standard library. The [JSON adapter](io.hpp), [development editor](editor.hpp) and [glTF collector](from-gltf.mjs) are optional. The same [studio](../sample/main.cpp) exercises the runtime on Direct3D 12 and WebGPU.
 
+To light a room from caller-supplied radiance, try [baking local light and reflection probes](../../docs/local-probes.md) with [probes.hpp](probes.hpp). The volume is independent of your material library.
+
 ## Try a finish
 
 Build the [browser studio](../device/README.md#build-the-studio) with `-DENGINE_BUILD_SAMPLE=ON -DENGINE_BUILD_EDITOR=ON`. Serve the resulting `sample/player` directory over localhost and open `/?materials` on a hardware WebGPU browser.

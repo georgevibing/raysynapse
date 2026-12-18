@@ -2,6 +2,68 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Two playable games
+
+**19 December 2026 · P1.3–P1.5, P2.2, P2.3, P2.5, P3.3 and P3.5 · Experimental.** Start [Night Shift](night-shift.md#turn-on-the-station-lights) with `./dev.cmd game -- --pipeline` or [Tidal Relay](../examples/orbit/README.md) with `./dev.cmd orbit`. On the web open [the station](https://georgevibing.github.io/raysynapse/night-shift/?pipeline) or [the reef](https://georgevibing.github.io/raysynapse/tidal-relay/). These are independent examples built against the same public headers. Base `f6c025d`, engine tree `8cf5fd70fcf8cb651b5a37d04acf112540a7a5c9`. The [previous camera checks](#zoom-and-change-resolution-in-play) and [departing train](#follow-the-departing-train) remain useful controls.
+
+### Light, cameras and surfaces
+
+- **P1.3 and P1.4.** A monitor, player view and optional counter camera share the hall. Each [render target](display.md) tracks its own history. Sun shadows, the moving signal lamp, 15 local sources, an optional 16th flashlight, haze, temporal AA and native-size UI run together. The main and side cameras use temporal sampling. The monitor uses a single sample. Local lights do not cast shadows in this mode. Keep forward Device as the default station fallback while the production checks are open.
+- **P2.3 and P2.5.** The [clerk clips](../examples/game/author/kimodo/README.md) stay unchanged. Four [new swatches](../examples/game/surfaces.md) replace seven albedo maps and save 7 MiB of decoded texture data. Compare `-DGAME_SURFACES=OFF` separately. The [room bake](local-probes.md) adds eight diffuse samples and one parallax-corrected reflection volume. Furniture and moving trains can still reflect incorrectly. The first blind review preferred a brighter counter but found the uniform muddy. A cool fill from the ticket grille improved separation. In the next shuffled stills one reviewer picked the revised lighting for all four views, most strongly for the face, gloves and blue jacket. The badge ran pale, thin tile edges remained bright and a small train alignment difference made that comparison weak. These are preferences for the complete treatment. In a separate blinded comparison of only `--no-probes` against the final bake on D3D12, the reviewer preferred the bake at smoke counts 1, 225 and 355. The split at 55 read more clearly without it. Keep the switch. The two screenshots in the [player guide](../examples/game/README.md) match the final baked frames at 55 and 225 by SHA-256.
+- **P1.5 and P2.2.** Try `--lines` over the counter. [Triangle sorting](draw-tools.md) is optional for overlapping transparent meshes. Tests use ray intersections and reject excess pair work. Split only interacting surfaces. No cost or correctness claim for arbitrary glass, cycles or GPU-only vertex motion. [Focus and motion blur](game-optics.md) are disabled by default. Compare with `--pipeline --lens` and keep the [offline reference](lens-reference.md) for occlusion and shutter tests.
+- **Limits found in review.** Forward Device's pixel ceiling alone allowed a 4K request at 2× to exceed Pipeline's 768 MiB. The game now reserves 48 MiB for padding and clamps both halves proportionally. [Regression](../examples/game/play-tests.cpp) covers 4K at 1.5× and 2×, split and full. A nondefault adapter request must still match the actual adapter.
+
+### Frame cost and delivery
+
+[Repeat the route](../examples/game/measure/README.md) at 1920 × 1080, render scale 1, one scene sample, 192 warmup ticks and 720 measured ticks. Run `--mode check` first. Compare three alternating pairs in `--mode time --runs 3`, then `--mode probe --renderer pipeline --runs 3` separately. Reject an unexpected API, fallback or wrong view before comparing times. Each pass allocation covers all cameras. Target 60 Hz with CPU p95 ≤4 ms and GPU p95 ≤16.67 ms. The host clock includes synchronous waits. Native probe times serialize targets. Browser pass times exclude copies and composition.
+
+RTX 4090, driver 616.92, Windows High performance power plan, Release with MSVC and Emscripten 7.0.5, Chromium 160.0.8195.19. Reports in `out/game-measure/ship-{check,time,probe}`. The two players both showed the monitor, side camera and moving clerk at warm tick 251. WebGPU recorded three sets of light, scene and resolve passes and one HUD. Each of the following ranges covers three runs. All times are milliseconds.
+
+| Run | First submit | CPU p95 | CPU p99 | Wall p95 | Worst wall |
+|---|---:|---:|---:|---:|---:|
+| D3D12 forward | 438–443 | 3.11–3.35 | 3.55–3.91 | 3.11–3.35 | 8.09 |
+| D3D12 Pipeline | 470–484 | 3.26–3.31 | 4.83–5.25 | 3.26–3.31 | 16.96 |
+| WebGPU forward | 746–759 | 1.60–2.00 | 2.00–2.30 | 7.40 | 8.40 |
+| WebGPU Pipeline | 780–849 | 1.80–1.90 | 2.10–2.20 | 7.40 | 8.20 |
+
+| Pipeline GPU | Setup p95 | Light p95 | Scene p95 | Resolve p95 | Total mean | Total p95 | Total p99 | Worst |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Budget | 1.17 | 3.00 | 9.00 | 3.50 | — | 16.67 | <20 | — |
+| D3D12 | ≤0.01 | 0.26–0.28 | 1.92–1.93 | 0.10–0.11 | 1.41–1.42 | 2.38 | 2.40 | 2.70 |
+| WebGPU | 0.00 | 0.32–0.33 | 2.05–2.06 | 0.19–0.20 | 1.64–1.65 | 2.52 | 2.54 | 2.76 |
+
+Each trial met its percentile targets. In all three native Pipeline runs the worst wall interval was a target rebuild at split entry (tick 36). Two exceeded one 60 Hz frame. The previous build reached 20.21 ms at exit (tick 72) in `out/game-measure/final-time`. No interval exceeded 33 ms. Check target reuse before claiming seamless switches. DXGI sampled up to 306,794,496 local bytes. WebGPU has no equivalent counter here. The smaller browser player delivered 17,375,355 bytes on loopback. First submission includes decode. A cold browser over the network can take longer. These tests do not establish presentation latency or the [release gate](qualification.md).
+
+- **Other adapters.** No RTX 3060-class card was available. On the integrated AMD Radeon Graphics, `game.exe --pipeline --low-power --size 1920x1080 --measure --gpu-probe --smoke 252` reported 236.08 ms GPU p95 over the 60 post-warmup ticks. Scene shading alone took 203.76 ms p95 against 9 ms, light 21.99 against 3 and resolve 10.83 against 3.5. Stop that route at the missed budget. Chromium still selected the 4090 under a low-power request and the AMD identity check rejected it. Neither qualifies a midrange device. Keep the 4090 as the current production target.
+- **First load.** The original loopback player transferred 73,613,336 body bytes. The [post-link step](../examples/game/compress.mjs) reduced the 71,753,649-byte asset file to 15,510,993 bytes by gzip and verified the decompressed bytes. The server needs no compression configuration. Test raw and corrupt bodies with `node --test examples/game/input.test.mjs`. Network startup depends on the host.
+
+### Replace meshes during play
+
+**P3.3.** [Reserve a stream](streaming.md) before constructing the device. Tidal Relay cycles through 24 reef sites using 12 visible pages, one spare and a 64 KiB payload ceiling per frame. A 900-tick native run delivered ten buoys. The CPU suite also exercises 108,000 simulated ticks. This is a fixed upper bound on draws and mesh size. Texture replacement submits the entire set on a direct view. Multiple Pipeline targets still require fixed maps. Disk scheduling and eviction policy belong to the game.
+
+A review caught two cases outside the reef. Padded images could exceed the device allowance even when raw bytes fit. The shared admission check rejects the 1,537th tiny map and leaves unrelated edits usable. D3D12 staging previously reserved the complete deformation suffix for a one-triangle edit. Each retired slot now packs just the changed ranges and grows geometrically up to the suffix size before opening the command list. A short earlier soak was stopped for these corrections. Use the [real-time pilot](../examples/orbit/README.md#run-the-streaming-soak) separately from CPU simulation.
+
+At 1920 × 1080 on D3D12, run `out/orbit/player/orbit.exe --soak 1800 --size 1920x1080`, seed 466401, executable SHA-256 `58da012a73ad4096092546758d55e01b549dd55ae2174abc3449212ff4058a80`. With the high-resolution timer, all 108,000 slots ran after 60 warmup frames. In `out/endurance/soak.json` the game counters include warmup. There were 221,027 spawns, 7,216 mesh adds, 7,204 removes, 7,204 replacements and 14,414 map batches. Peak upload 65,512 bytes, peak live 12, zero retries and zero pending at the end.
+
+| 30-minute run | Mean | p95 | p99 | Worst |
+|---|---:|---:|---:|---:|
+| Host simulation and submission, ms | 0.463 | 0.752 | 0.883 | 2.053 |
+| Start-to-start including timer, ms | 16.667 | 17.038 | 17.154 | 18.782 |
+
+No intervals exceeded 33.33 ms. 41,709 exceeded 16.67 ms without skipping a scheduled slot. Process private commit started and peaked at 327,626,752 bytes and ended at 327,413,760. The final 13 minute samples were constant. This is offscreen on one RTX 4090, with low-priority CPU builds during part of the run. It measures neither display latency nor GPU residency. The browser check uses four seconds. Large asynchronous levels, faults during long travel, a second full-duration project and the [production exits](roadmap.md#phase-3--handle-production-scale) remain open.
+
+### Checks and remaining work
+
+- Run `make check`, `make portable`, `make game`, `make orbit` and `make site`. The core, portable and standalone editor suites passed 32, 42 and 44 tests respectively. The [mesh](streaming.md) and [glass](draw-tools.md) tutorial programs printed the four-step replacement and an exact order for 28 triangles. Camera fixtures checked 3,456 parallel receivers. A clean CMake parent using only the engine ran on a hidden D3D12 window and offscreen with four scene samples, 14 mixed target draws, five HUD batches, a resize, a live replacement and eight rejection controls. Back to direct drawing, history restarted. Night Shift's 4K scale-2 smoke reached split at count 38. Lens and line opt-ins rendered together on D3D12 at 115 and WebGPU at 225. The fixed 1.85 m setting originally blurred the face in the portrait. The example now uses axial face distance, about 74 cm at the salute. A play test checks this distance and recovery when the clerk leaves the frame. This checks integration only.
+- Run the [station check](../examples/game/review.md) with `--pipeline --smoke 225 --smoke-scale 1.5`, repeat with defaults, then the [reef check](../examples/orbit/README.md#repeat-a-run). Chromium won both shifts, reached 1,052 spawns and nine reef replacements at tick 560, resized and returned from flight. Intercepting each data file with HTTP 404 produced a readable error and one Reload restored rendering. Site checks included keyboard search for the streaming tutorial at 1440 and 390 CSS pixels.
+- The [shared acceptance checks](qualification.md) remain open. Next, retest split changes without target allocations during play. Require the same images, memory within budget and no transition above 16.67 ms across three repetitions. Keep the existing path if a retained view shows a stale frame or costs more than its limit.
+
+### Why these techniques
+
+- [Godot viewports](https://docs.godotengine.org/en/stable/tutorials/rendering/viewports.html) and [Three.js render targets](https://threejs.org/manual/en/rendertargets.html) illustrate independent cameras and texture outputs. Use explicit producer order and reject feedback. [D3D12 fences](https://learn.microsoft.com/en-us/windows/win32/direct3d12/fence-based-resource-management) and [WebGPU queue completion](https://www.w3.org/TR/webgpu/#dom-gpuqueue-onsubmittedworkdone) govern retirement independently of game handles.
+- [Low-frequency irradiance and box projection](local-probes.md#how-it-works) keep the bake independent of the window resolution. Compare [Unity's box projection](https://docs.unity3d.com/Manual/AdvancedRefProbe.html). For shutter and focus, [GPU Gems 3 on motion](https://developer.nvidia.com/gpugems/gpugems3/part-iv-image-effects/chapter-27-motion-blur-post-processing-effect) and [foreground blur](https://developer.nvidia.com/gpugems/gpugems3/part-iv-image-effects/chapter-28-practical-post-process-depth-field) motivate using depth and motion. The single resolve cannot recover hidden surfaces. [FidelityFX DoF](https://gpuopen.com/manuals/fidelityfx_sdk/techniques/depth-of-field/) is a useful comparison when a separate pass is affordable.
+- [Microsoft's cache contract](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/ns-d3d12-d3d12_cached_pipeline_state), [Godot](https://docs.godotengine.org/en/stable/tutorials/performance/pipeline_compilations.html) and [Unreal](https://dev.epicgames.com/documentation/en-us/unreal-engine/optimizing-rendering-with-pso-caches-in-unreal-engine) distinguish compilation work from runtime reuse. The [native cache](pipeline-cache.md) accepts only a local opt-in directory. Its D3D12 hardware test exercises graphics and compute, a new description, hits, damage, driver refusal and fallback. A cache hit alone establishes no frame-time gain.
+
 ## Match Blender normal direction
 
 **18 December 2026 · P2.5 · Experimental.** [Make a pair of Meridian plates](import-report.md#try-the-meridian-plate) with Blender 5.1.0, drop each in the browser viewer and compile each for Windows. Viewer tree `4d989788` on `abd5424`. No engine, shader or pack format change.

@@ -44,6 +44,8 @@ Drop a self-contained `.glb` up to 32 MiB into the viewer to inspect your own mo
 
 ## Play Night Shift
 
+[Play in your browser](https://georgevibing.github.io/raysynapse/night-shift/?pipeline) · [Use the lighter renderer](https://georgevibing.github.io/raysynapse/night-shift/) · Desktop WebGPU, about 17 MB to load
+
 [![Night Shift in Direct3D 12. The clockwork clerk salutes as the 23:07 leaves Platform 7.](examples/game/salute.png)](docs/night-shift.md)
 
 The 23:07 is waiting. Press **C** to meet the clockwork clerk, then **C** again to step into his shoes. Take the brass key with **E**, unlock the route lever and turn around. The sleeper rolls past the arched windows on its way to North End.
@@ -53,12 +55,22 @@ Walk with **W A S D**. Press **V** to watch the clerk walk in split view, **F** 
 ```sh
 ./dev list
 ./dev fire
-./dev game
+./dev game -- --pipeline
 ```
 
-Use a checkout of `main`. On Windows, `./dev game` launches Direct3D 12. Add `--web` for WebGPU, or `--dry-run` to check the [build tools](docs/build.md#from-clone-to-fire-and-game). The first station build also needs Blender 5.1 and `pnpm install --frozen-lockfile`.
+The photometric Pipeline lights the hall with a moving lantern, spotlights and a [baked room](docs/local-probes.md). The monitor is another live camera. Try `./dev game --web -- pipeline` for WebGPU or `./dev game` for the forward fallback.
+
+Use a checkout of `main`. On Windows, `./dev.cmd game -- --pipeline` launches Direct3D 12. Use `--dry-run` to check the [build tools](docs/build.md#from-clone-to-fire-and-game). The first station build also needs Blender 5.1 and `pnpm install --frozen-lockfile`.
 
 [Follow the tutorial](docs/night-shift.md) · [Read the game source](examples/game/README.md) · [Browse commands](docs/dev.md)
+
+## Race the tide
+
+[![A tug threads the reef carrying two rescued lights](website/media/tidal-relay.webp)](https://georgevibing.github.io/raysynapse/tidal-relay/)
+
+[Play Tidal Relay](https://georgevibing.github.io/raysynapse/tidal-relay/) or run `./dev orbit`. Steer with the arrow keys, tow buoys home and press **Space** to dash through a wave. Each new buoy makes the line worth more and harder to defend.
+
+The [source](examples/orbit/README.md) shows how to combine a parallel camera, pooled actors and a changing reef. [Stream a mesh](docs/streaming.md) to swap geometry and maps during play, then [draw its bounds](docs/draw-tools.md) or [measure the frame](examples/game/measure/README.md).
 
 ## Build a ringed planet in C++
 

@@ -25,7 +25,7 @@ Ranks describe the original experiment order. Impact, confidence and effort are 
 
 Use [the full gate](qualification.md) for every live path. On RTX 4090, D3D12 and hardware Chromium WebGPU at 1672 × 941, 4× MSAA, run at least three alternating 60-warmup and 360-measured-frame trials per variant. Require GPU p95 ≤16.67 ms and p99 <20 ms, submit p95 ≤4 ms and p99 ≤8 ms, explicit payload <1 GiB. Investigate stalls above 33 ms and disabled regressions. Time full operations and fallbacks. Keep readback and offline reference costs separate.
 
-Return revision and input hashes, commands, actual active paths, off controls, paired frames, worst discrepancies and raw timing distributions. Stop at the first incorrect result or missed budget. Preserve the failing case. After two failed variations, revisit the cause and sources. Reserve a fresh route outside the tuning set for independent motion review. Repeat the combined checks in an independent application and a second real project on the same revision. A single row can advance independently, but both phases must pass before Phase 3.
+Return revision and input hashes, commands, actual active paths, off controls, paired frames, worst discrepancies and raw timing distributions. Stop at the first incorrect result or missed budget. Preserve the failing case. After two failed variations, revisit the cause and sources. Reserve a fresh route outside the tuning set for independent motion review. Repeat the combined checks in an independent application and a second real project on the same revision. Test [live scene changes](streaming.md) alongside both phases. Each combined exit still needs a separate pass on the same revision.
 
 ## Phase 1
 

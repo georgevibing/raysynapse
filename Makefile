@@ -42,7 +42,7 @@ lights: ## Compare tiled, clustered and overflow light IDs without a GPU
 	ctest --test-dir "$(BUILD)/light-selection" -C Release -V --no-tests=error
 
 test: ## Run the tool, example and release Node tests without a GPU
-	node --test "tools/boundary.test.mjs" "tools/dev.test.mjs" "examples/game/input.test.mjs" "tools/particle-batch.test.mjs" "examples/particle-lab/*.test.mjs" "examples/model-viewer/*.test.mjs" "examples/night-line/*.test.mjs" "examples/last-coal/review/*.test.mjs" "examples/last-coal/surfaces/*.test.mjs" "examples/model-viewer/metrics/*.test.mjs" "examples/model-viewer/finish-probe/*.test.mjs"
+	node --test "tools/boundary.test.mjs" "tools/dev.test.mjs" "examples/game/input.test.mjs" "examples/game/measure/*.test.mjs" "tools/particle-batch.test.mjs" "examples/particle-lab/*.test.mjs" "examples/model-viewer/*.test.mjs" "examples/night-line/*.test.mjs" "examples/last-coal/review/*.test.mjs" "examples/last-coal/surfaces/*.test.mjs" "examples/model-viewer/metrics/*.test.mjs" "examples/model-viewer/finish-probe/*.test.mjs"
 	node --test website/release.test.mjs
 
 check: core example lights lab-test test ## Check the CPU core, both examples, viewer and release metadata
@@ -50,6 +50,19 @@ check: core example lights lab-test test ## Check the CPU core, both examples, v
 viewer: ## Build the Windows D3D12 model viewer into out/viewer/player
 	cmake -S examples/model-viewer -B "$(BUILD)/viewer" $(release)
 	cmake --build "$(BUILD)/viewer" --config Release
+
+.PHONY: orbit orbit-web orbit-serve
+orbit: ## Build Tidal Relay for D3D12 and test its spawn and collision rules
+	cmake -S examples/orbit -B "$(BUILD)/orbit" $(release)
+	cmake --build "$(BUILD)/orbit" --config Release
+	ctest --test-dir "$(BUILD)/orbit" -C Release --output-on-failure --no-tests=error
+
+orbit-web: ## Build Tidal Relay for WebGPU
+	emcmake cmake -S examples/orbit -B "$(BUILD)/orbit-web" $(release)
+	cmake --build "$(BUILD)/orbit-web" --config Release
+
+orbit-serve: ## Serve the built Tidal Relay player on loopback with PORT=8080
+	node website/serve.mjs $(PORT) "$(BUILD)/orbit-web/player"
 
 .PHONY: relay-models relay relay-web relay-serve
 relay-models: ## Generate Relay's editable Blender keys and compile both rigs
@@ -146,7 +159,7 @@ particle-lab-web: ## Build the particle editor with Emscripten and Slang
 particle-lab: particle-lab-web ## Open the printed localhost link to edit particles
 	node website/serve.mjs $(PORT) "$(BUILD)/particle-lab/player"
 
-site: coal-web particle-lab-web ## Build the landing page, WebGPU flights and searchable documentation
+site: coal-web particle-lab-web game-web orbit-web ## Build both WebGPU games, flights and searchable documentation
 	emcmake cmake -S examples/worlds -B out/flight -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel
 	cmake --build out/flight
 	node website/build.mjs

@@ -6,6 +6,10 @@
 
 #include "scene.hpp"
 #include "clerk.hpp"
+#include "probes.hpp"
+#include <engine/device/pipeline.hpp>
+#include <engine/device/debug.hpp>
+#include <type_traits>
 
 #include <engine/animation/attachments.hpp>
 #include <engine/device/device.hpp>
@@ -82,11 +86,62 @@ class Game {
     void step(const Input& input, float dt);
     // Draws every view and presents. Zero extents skip the frame. renderScale, above
     // 0 to 2, sizes the player and split images. The HUD keeps the extent given here.
-    void draw(engine::gpu::Device& device, unsigned width, unsigned height, float renderScale = 1);
+    template<class Display>
+    void draw(Display& device, unsigned width, unsigned height, float renderScale = 1);
+    // Size one nonempty viewport. Reserve the monitor before dividing the rest
+    // between the two cameras. The HUD and camera lens use the original extent.
+    template <class Display>
+    [[nodiscard]] static engine::gpu::RenderTarget viewImage(unsigned width, unsigned height, float scale,
+                                                             bool split) {
+        // Session uses Quality's default sample count. Each Pipeline target has
+        // 20 bytes/sample (HDR, motion, depth) and 20 bytes/pixel (history pair,
+        // display). Leave 48 MiB of the 768 MiB limit for D3D12 allocation padding.
+        constexpr auto bytesPerPixel = 20u * engine::gpu::Quality{}.sceneSamples + 20u;
+        constexpr auto hdrPixels = (std::uint64_t(720) << 20) / bytesPerPixel;
+        constexpr auto total = std::is_same_v<Display, engine::gpu::Pipeline> ? hdrPixels
+                                                                             : engine::gpu::maxTargetPixels;
+        constexpr auto budget = total - std::uint64_t(feedWidth) * feedHeight;
+        return engine::gpu::scaledTarget(width, height, scale, 8192, split ? budget / 2 : budget).value();
+    }
+    void showVolumes(bool enabled) { volumes = enabled; }
+    void configureLighting(bool room, bool lens) {
+        effects.probes = room ? night_probe::volume() : engine::materials::Probes{};
+        effects.center = {0, 1.15f, 2.4f};
+        effects.extent = 6.6f;
+        effects.feedback = .84f;
+        effects.bias = .0011f;
+        effects.penumbra = 1.3f;
+        effects.samples = 4;
+        effects.indirect = .16f;
+        effects.continuousLighting = true;
+        effects.environmentScale = room ? .55f : 1.f;
+        effects.finish.bloom = .14f;
+        effects.finish.contrast = 1.13f;
+        effects.finish.saturation = 1.07f;
+        effects.finish.shutter = lens ? .32f : 0;
+        effects.finish.defocus = lens ? 3.f : 0;
+        cut = true;
+    }
     [[nodiscard]] bool won() const { return status_.step == Step::clear; }
 
     [[nodiscard]] const Status& status() const { return status_; }
     [[nodiscard]] glm::vec3 eye() const { return pose.eye; }
+    // The rack focus follows the clerk's face in free flight. Blend back to
+    // counter distance as the subject leaves the centre of the frame.
+    [[nodiscard]] float focusDistance() const {
+        if (status_.inspecting)
+            return .45f;
+        constexpr float counter = 1.85f;
+        if (!status_.fly)
+            return counter;
+        const auto head = clerkMotion.anchor + glm::vec3(0, 1.45f, 0) - pose.eye;
+        const float distance = glm::length(head);
+        if (distance < .2f)
+            return counter;
+        const float depth = glm::dot(head, direction(pose.yaw, pose.pitch));
+        const float alignment = glm::smoothstep(.80f, .94f, depth / distance);
+        return glm::mix(counter, std::max(.1f, depth - .105f), alignment);
+    }
     [[nodiscard]] unsigned viewWidth() const { return renderedWidth; }
     [[nodiscard]] unsigned viewHeight() const { return renderedHeight; }
     // Current magnification of the player view, 1 to 2. Other views never zoom.
@@ -169,7 +224,12 @@ class Game {
     std::function<bool(bool)> weatherHook;
 
     engine::gpu::Hud hud;
-    const engine::gpu::Device* display = nullptr;
+    bool volumes = false;
+    render::DebugLines outlines;
+    engine::gpu::Effects effects;
+    const void* display = nullptr;
+    glm::vec3 lanternAnchor{};
+    void lightRoom(engine::gpu::Pipeline&, engine::gpu::Lighting&) const;
     unsigned shownWidth = 0, shownHeight = 0;
     unsigned renderedWidth = 0, renderedHeight = 0;
     float shownScale = 0;
@@ -898,8 +958,9 @@ inline void Game::place() {
         actors.move(tallyParts[i], anim::attachment(robot, tally.joints(), i));
         actors.style(tallyParts[i], paint(layer::world, robotGlow));
     }
-    actors.move(lantern,
-                anim::attachment(robot, tally.joints(), int(props::robot::handR), props::lanternGrip));
+    const auto hand = anim::attachment(robot, tally.joints(), int(props::robot::handR), props::lanternGrip);
+    actors.move(lantern, hand);
+    lanternAnchor = glm::vec3(hand[3]);
     actors.style(lantern, paint(layer::world, lamp));
 
     const auto skin = clerkMotion.matrices(time);
@@ -1017,20 +1078,54 @@ inline engine::gpu::Lighting Game::lighting() const {
     return l;
 }
 
-inline void Game::draw(engine::gpu::Device& device, unsigned width, unsigned height, float renderScale) {
+// Keep the room lit while the flashlight is on. The emissive lenses and
+// their light sources use the same poses and the same route signal clock.
+inline void Game::lightRoom(engine::gpu::Pipeline& pipeline, engine::gpu::Lighting& light) const {
+    using render::lights::Light;
+    std::array<Light, 16> bulbs;
+    size_t count = 0;
+    const auto point = [&](glm::vec3 p, glm::vec3 cd, float range, float radius) {
+        bulbs.at(count++) = Light{p, range, cd, radius};
+    };
+    for (float x : {-4.8f, -1.64f, 1.64f, 4.8f})
+        point({x, 3.78f, 1.08f}, {10.5f, 6.65f, 3.2f}, 5.6f, .27f);
+    for (float x : {-3.63f, 3.63f}) {
+        point({x, 4.1f, 3.5f}, {6.5f, 4.4f, 2.6f}, 5.4f, .32f);
+        point({x, 2.65f, 5.18f}, {2.4f, 6.6f, 11.6f}, 5.6f, .32f);
+    }
+    // A downward wash from the marquee picks out the clerk and the key.
+    bulbs.at(count++) = {{-.85f, 2.9f, .64f}, 4.2f, {10.5f, 7.3f, 4.4f}, .16f,
+                         {.36f, -.86f, .62f}, glm::radians(61.f), glm::radians(26.f)};
+    // Cool spill from the ticket grille crosses the amber pendant wash.
+    bulbs.at(count++) = {{1.02f, 2.24f, .42f}, 3.6f, {.86f, 2.7f, 5.2f}, .27f,
+                         {-.52f, -.34f, 1.f}, glm::radians(41.f), glm::radians(19.f)};
+    point({1.9f, 2.18f, 3.85f}, {.62f, 2.3f, 4.35f}, 3.7f, .28f);
+    point(layout::monitor + glm::vec3(0, .28f, .18f), {.009f, .08f, .094f}, .78f, .17f);
+    const auto signal = routing >= lampTime ? glm::vec3(.04f, 1, .34f) : glm::vec3(1, .07f, .022f);
+    point(lanternAnchor + glm::vec3(0, -.046f, .03f), .015f * signal, .43f, .055f);
+    point(layout::lever + glm::vec3(.03f, .21f, .07f), .026f * signal, .54f, .065f);
+    const float t = std::clamp(routing - 2.6f, 0.f, 11.f);
+    point({.34f * t * t, 1.9f, skyline::trackCentre - .9f}, {6, 3.1f, 1.4f}, 5.f, .52f);
+    if (status_.flashlight)
+        bulbs.at(count++) = {light.pointPosition, 13.f, light.pointIntensity, .08f, light.spotDirection,
+                             glm::radians(25.f), glm::radians(13.f)};
+    light.pointIntensity = glm::vec3(0);
+    light.spotOuterCos = -1;
+    light.spotInnerCos = -1;
+    light.radiance = glm::vec3(1.34f, 2.12f, 3.74f);
+    light.exposure = 1.12f;
+    pipeline.setLights(std::span(bulbs).first(count));
+}
+
+template<class Display>
+inline void Game::draw(Display& device, unsigned width, unsigned height, float renderScale) {
     if (!width || !height)
         return;
     const bool split = status_.split && width >= 64;
     const unsigned mainWidth = split ? width / 2 : width;
-    // The feed keeps its size. The other views share the pixels it leaves and
-    // shrink to fit. Lenses and the HUD below stay on the unscaled extent.
-    constexpr std::uint64_t budget = engine::gpu::maxTargetPixels - std::uint64_t(feedWidth) * feedHeight;
-    const auto scaled = [&](unsigned viewWidth) {
-        return engine::gpu::scaledTarget(viewWidth, height, renderScale, 8192, split ? budget / 2 : budget)
-            .value();
-    };
-    const auto mainImage = scaled(mainWidth);
-    const auto sideImage = split ? scaled(width - mainWidth) : engine::gpu::RenderTarget{};
+    const auto mainImage = viewImage<Display>(mainWidth, height, renderScale, split);
+    const auto sideImage = split ? viewImage<Display>(width - mainWidth, height, renderScale, true)
+                                 : engine::gpu::RenderTarget{};
     if (display != &device || shownWidth != width || shownHeight != height || shownSplit != split ||
         shownScale != renderScale) {
         const auto clear = lighting().clear;
@@ -1055,14 +1150,27 @@ inline void Game::draw(engine::gpu::Device& device, unsigned width, unsigned hei
     if (refit || (cut && dusty()))
         place();
 
-    const auto light = lighting();
-    const auto drawView = [&](View target, render::Renderer<>& renderer, const render::Perspective& lens,
+    auto light = lighting();
+    constexpr bool physical = std::is_same_v<Display, engine::gpu::Pipeline>;
+    if constexpr (physical)
+        lightRoom(device, light);
+    const auto drawView = [&](View target, [[maybe_unused]] render::Renderer<>& renderer, const render::Perspective& lens,
                               unsigned viewWidth, unsigned viewHeight, std::uint32_t mask) {
-        const render::ViewInput view{
+        render::ViewInput view{
             .camera = lens, .width = viewWidth, .height = viewHeight, .time = time, .cut = cut};
         auto visible = station.cutaway.policy(actors.policy(mask), clerkMotion.anchor, target == sideTarget);
         const auto policy = render::weather::Policy(station.scene, visible, nullptr, &station.dust.quads());
-        device.renderTo(target, renderer.prepare(view, {}, policy), light);
+        if constexpr (physical) {
+            view.sampling = target == feedTarget ? render::Sampling::single : render::Sampling::temporal;
+            auto grading = effects;
+            if (target != mainTarget)
+                grading.finish.shutter = grading.finish.defocus = 0;
+            if (grading.finish.defocus > 0)
+                grading.finish.focusDistance = focusDistance();
+            device.renderTo(target, view, light, grading, policy);
+        } else {
+            device.renderTo(target, renderer.prepare(view, {}, policy), light);
+        }
     };
     // The monitor shows this frame's feed because the feed draws first.
     drawView(feedTarget, feedView, feedCamera(), feedWidth, feedHeight, layer::outside);
@@ -1088,6 +1196,15 @@ inline void Game::draw(engine::gpu::Device& device, unsigned width, unsigned hei
         hud.rect({w + 3 * scale, 5 * scale, font::width("COUNTER CAM", scale) + 10 * scale, 13 * scale},
                  {.02f, .03f, .045f, .75f});
         label("COUNTER CAM", w + 8 * scale, 8 * scale, scale, {.6f, .95f, .85f, 1});
+    }
+    if (volumes) {
+        outlines.clear();
+        outlines.sphere(lanternAnchor, .055f, {1, .71f, .22f, .8f}, 16);
+        outlines.box({-layout::counterHalfWidth, 0, 0},
+                     {layout::counterHalfWidth, layout::counterTop, layout::counterDepth},
+                     glm::mat4(1), {.1f, 1, .8f, .68f});
+        outlines.axes(leverWorld(), .26f, 2);
+        engine::gpu::drawDebug(hud, outlines, lens, {0, 0, w, h}, {.maxQuads = 1500});
     }
     overlay(lens, w, h);
     device.present(hud, {0, 0, 0, 1});
@@ -1120,7 +1237,10 @@ inline void Game::overlay(const render::Perspective& lens, float width, float he
         return fit(text, s, pad) < .7f * s;
     }; // Use shorter words.
     const auto plate = [&](float x, float y, float w, float h, float alpha) {
-        hud.rect({x, y, w, h}, {.02f, .03f, .045f, .6f * alpha});
+        const float edge = std::max(1.f, std::floor(.5f * s));
+        hud.rect({x, y, w, h}, {.018f, .079f, .084f, .74f * alpha});
+        hud.rect({x + edge, y + h, w - edge, edge}, {.015f, .025f, .025f, .65f * alpha});
+        hud.rect({x, y, w, edge}, {.86f, .69f, .39f, .58f * alpha});
     };
 
     // Objective card.
@@ -1141,7 +1261,14 @@ inline void Game::overlay(const render::Perspective& lens, float width, float he
     float headerBottom = pad + 2 * row + 10 * s;
     plate(pad, pad, card, 2 * row + 10 * s, 1);
     hud.rect({pad, pad, 2 * s, 2 * row + 10 * s}, gold);
-    label(part, 2 * pad, pad + 5 * s, partScale, gold);
+    const auto signal = won() ? glm::vec4(.34f, .96f, .76f, 1) : gold;
+    for (int stop = 0; stop < 2; ++stop) {
+        const auto lit = stop == 0 ? status_.step != Step::findKey : won();
+        const float span = (card - 3 * s) / 2;
+        hud.rect({pad + 2 * s + stop * (span + s), headerBottom - s, span, s},
+                 lit ? signal : glm::vec4(.5f, .63f, .62f, .48f));
+    }
+    label(part, 2 * pad, pad + 5 * s, partScale, signal);
     label(goal, 2 * pad, pad + 6 * s + row, goalScale, ivory);
 
     // Active modes, right aligned. They move below the card when both do not fit.
@@ -1210,6 +1337,8 @@ inline void Game::overlay(const render::Perspective& lens, float width, float he
     const auto hint = [&](std::string_view text, glm::vec4 color) {
         const float scale = fit(text, s), w = font::width(text, scale) + 10 * s;
         plate(cx - .5f * w, promptY - 3 * s, w, row + 3 * s, 1);
+        for (auto sign : {-1.f, 1.f})
+            hud.rect({cx + sign * (.5f * w - 1.5f * s) - .5f * s, promptY + s, s, 5 * s}, color);
         centred(text, cx, promptY, scale, color);
         promptY += row + 5 * s;
     };
@@ -1277,6 +1406,8 @@ inline void Game::overlay(const render::Perspective& lens, float width, float he
     const float fade = std::clamp((14 - time) / 2, 0.f, 1.f);
     if (fade > 0) {
         const float scale = std::min(fit(first, s), fit(second, s));
+        const auto span = std::max(font::width(first, scale), font::width(second, scale));
+        plate(pad - 3 * s, height - pad - 2 * row - 3 * s, span + 6 * s, 2 * row + 4 * s, .83f * fade);
         label(first, pad, height - pad - 2 * row, scale, {dim.x, dim.y, dim.z, dim.a * fade});
         label(second, pad, height - pad - row, scale, {dim.x, dim.y, dim.z, dim.a * fade});
     }

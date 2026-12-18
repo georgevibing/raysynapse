@@ -10,6 +10,7 @@
 #include "contacts.hpp"
 #include "express.hpp"
 #include "skyline.hpp"
+#include "surfaces.hpp"
 
 #include <engine/assets/pack.hpp>
 #include <engine/render/append.hpp>
@@ -185,6 +186,7 @@ inline bool projectEmblem(render::Scene& scene, std::uint32_t node, std::uint32_
     p.dust = b.group(glm::mat4(1), {}, "Night Shift dust").index();
 
     const auto range = render::appendStatic(hall, b.finish());
+    surfaces::apply(hall, range);
     station.cutaway.prepare(hall, range.firstDraw);
     const auto rebase = [&](std::uint32_t& node) { node += range.firstNode; };
     for (auto* node : {&p.key, &p.lever, &p.leverArm, &p.signalArm, &p.signalLamp, &p.monitor, &p.camera,

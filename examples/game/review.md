@@ -1,6 +1,10 @@
 # Check the WebGPU player
 
+Pass `--pipeline` to check the photometric player. Both the scripted shift and interactive controls must report `pipeline`. Omit that switch to test the forward fallback. Use [the timing route](measure/README.md) to check active GPU passes and compare costs.
+
 `review.mjs` runs a built [Night Shift](README.md) page in headless Chromium on the real GPU. It lets the game's autopilot win a scripted shift, then starts a second shift and presses the controls. Any failed check gives a nonzero exit status.
+
+The last check intercepts one `game.data` request with a 404 and saves the error screen. It clicks **Reload** and checks that one successful download starts rendering. Look under `recovery` in the report.
 
 ## Run it
 
