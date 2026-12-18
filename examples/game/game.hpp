@@ -345,8 +345,10 @@ inline void Game::step(const Input& raw, float dt) {
     }
     if (in.weather)
         toggleWeather();
-    if (in.fly)
+    if (in.fly) {
         toggleFly();
+        in.interact = false; // The switch wins, so E cannot reopen the key it just stowed.
+    }
     look(in);
     walk(in, dt);
     aim(); // Uses the transforms committed by the previous step.
@@ -364,6 +366,7 @@ inline void Game::step(const Input& raw, float dt) {
 
 inline void Game::toggleFly() {
     status_.fly = !status_.fly;
+    status_.inspecting = false; // Still held. Inspection would lock the camera being entered.
     if (status_.fly) {
         walkPose = pose;
         say("FREE FLIGHT. BACKTICK RETURNS");
@@ -1076,7 +1079,9 @@ inline void Game::overlay(const render::Perspective& lens, float width, float he
         prompt = "E  SECURITY FEED"sv;
     else if (status_.holding && !hot)
         prompt = "E  INSPECT THE KEY"sv;
-    float promptY = cy + (status_.inspecting ? .3f * height : 16 * s);
+    // An inspection prompt stays one row above the toast. Their plates are 2 * s apart.
+    const float toastY = .8f * height;
+    float promptY = status_.inspecting ? toastY - 16 * s : cy + 16 * s;
     const auto hint = [&](std::string_view text, glm::vec4 color) {
         const float scale = fit(text, s), w = font::width(text, scale) + 10 * s;
         plate(cx - .5f * w, promptY - 3 * s, w, row + 3 * s, 1);
@@ -1134,9 +1139,9 @@ inline void Game::overlay(const render::Perspective& lens, float width, float he
 
     if (!status_.message.empty()) {
         const float a = std::clamp(toastLeft / .4f, 0.f, 1.f), scale = fit(status_.message, s);
-        const float w = font::width(status_.message, scale) + 12 * s, y = .8f * height;
-        plate(cx - .5f * w, y - 4 * s, w, row + 6 * s, a);
-        centred(status_.message, cx, y, scale, {ivory.x, ivory.y, ivory.z, a});
+        const float w = font::width(status_.message, scale) + 12 * s;
+        plate(cx - .5f * w, toastY - 4 * s, w, row + 6 * s, a);
+        centred(status_.message, cx, toastY, scale, {ivory.x, ivory.y, ivory.z, a});
     }
 
     // Controls for the first moments of a shift.

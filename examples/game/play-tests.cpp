@@ -126,6 +126,72 @@ void layersAndPools(shift::Game& game) {
           "Removing from an empty floor must explain itself");
 }
 
+// Backtick must stow an inspected key both ways, or inspection locks the new camera.
+void inspectAndFly(shift::Game& game) {
+    const auto& status = game.status();
+    const auto use = press(&shift::Input::interact), fly = press(&shift::Input::fly);
+    shift::Input away, ahead, turn, rise, both = fly;
+    away.yaw = shift::props::pi;
+    ahead.forward = rise.up = 1;
+    turn.yaw = .5f * shift::props::pi;
+    both.interact = true;
+    const auto repeat = [&](const shift::Input& in, int count) {
+        for (int i = 0; i < count; ++i)
+            game.step(in, tick);
+    };
+    const auto worlds = [&] {
+        std::vector<glm::mat4> all;
+        for (const auto& node : game.scene().nodes)
+            all.push_back(node.world);
+        return all;
+    };
+    game.step(press(&shift::Input::reset), tick);
+    const auto home = game.eye();
+    game.step(use, tick);
+    game.step(away, tick);
+    repeat(ahead, 15);
+    game.step({}, 0); // Zero-length steps freeze the clock, so only input moves anything.
+    const auto walked = game.eye();
+    const auto carried = worlds();
+    check(status.holding && walked.z > home.z + .2f, "The held key must not block walking");
+
+    const auto inspect = [&] {
+        game.step(use, 0);
+        check(status.inspecting && status.holding, "E should inspect the held key");
+        const auto shown = worlds();
+        game.step(turn, 0);
+        check(worlds() != shown, "Look should turn the inspected key");
+    };
+    for (const auto& toggle : {fly, both})
+        for (const bool open : {true, false})
+            for (const bool flying : {true, false}) {
+                if (open)
+                    inspect();
+                game.step(toggle, 0);
+                check(status.fly == flying && status.holding && !status.inspecting && worlds() == carried,
+                      "Backtick should leave the key in the hand and the pose unchanged");
+            }
+
+    inspect();
+    game.step(fly, tick);
+    repeat(rise, 45);
+    const auto hover = game.eye();
+    check(hover.y > walked.y + 1, "Space should climb after inspection");
+    game.step(turn, tick);
+    repeat(ahead, 20);
+    check(std::abs(game.eye().x - hover.x) > .5f, "Look and W should steer the flight");
+    inspect();
+    game.step(fly, tick);
+    check(!status.fly && !status.inspecting && status.holding && glm::length(game.eye() - walked) < .001f,
+          "Landing should stow the key at the walking position");
+    repeat(ahead, 15);
+    check(game.eye().z > walked.z + .2f, "Walking should resume along the old heading");
+    (void)finish(game);
+    game.step(press(&shift::Input::reset), tick);
+    check(!status.holding && !status.fly && game.eye() == home && status.target == shift::Target::key,
+          "Reset should restore the original start");
+}
+
 void modes(shift::Game& game) {
     const auto& status = game.status();
     game.step(press(&shift::Input::reset), tick);
@@ -177,6 +243,7 @@ void play(const char* name, render::Scene hall, bool projected) {
     check(game.scene().draws.size() > 40 && game.scene().textures.size() >= 2, "Props are missing");
     shiftAndRestart(game);
     layersAndPools(game);
+    inspectAndFly(game);
     modes(game);
 }
 } // namespace
@@ -195,6 +262,7 @@ int main(int argc, char** argv) {
             check(!mentions(game, "No floor tiles"), "The emblem should project onto the hall floor");
             shiftAndRestart(game);
             layersAndPools(game);
+            inspectAndFly(game);
             modes(game);
         }
     } catch (const std::exception& error) {

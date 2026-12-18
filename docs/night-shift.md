@@ -20,7 +20,7 @@ The key turns, the lever drops and sparks fly from its pivot. Tally, the small r
 
 Then try the rest.
 
-- Press **E** while holding the key and looking at nothing usable. Looking around now turns the key. Press **E** to stow it.
+- Press **E** while holding the key and looking at nothing usable. Looking around now turns the key. Press **E** to stow it. Backtick also stows it as you take off or land, and you keep the key. If both keys arrive in the same step, backtick wins and **E** is ignored, so press **E** again.
 - Press **N** to drop a parcel and **X** to remove the one under the crosshair, or the newest one.
 - Press **V** for an overhead view of the counter. The monitor on the counter shows the security camera.
 - Press **F** for the flashlight, **T** for evening dust and backtick to fly.
@@ -132,7 +132,7 @@ Each step handles input, picks against the last committed frame, simulates, then
 
 ## Run the play tests
 
-The [tests](../examples/game/play-tests.cpp) need no GPU device. They finish the shift with `autopilot()`, reset it and require the same step count and final position. They also check parcel limits, picking layers, flight, the counter, nonfinite input and dust. Each check runs in three small generated halls and in the Night Line pack.
+The [tests](../examples/game/play-tests.cpp) need no GPU device. They finish the shift with `autopilot()`, reset it and require the same step count and final position. They also check parcel limits, picking layers, flight, key inspection across takeoff and landing, the counter, nonfinite input and dust. Each check runs in three small generated halls and in the Night Line pack.
 
 `make game` runs them. To repeat them after an edit, use an x64 developer shell.
 
