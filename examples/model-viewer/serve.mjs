@@ -17,6 +17,7 @@ export const ALLOWED_FILES = Object.freeze({
   'demo.rig': 'application/octet-stream',
   'demo.stage': 'text/plain; charset=utf-8',
   'studio.mjs': 'text/javascript; charset=utf-8',
+  'quality.mjs': 'text/javascript; charset=utf-8',
   'import-report.mjs': 'text/javascript; charset=utf-8',
   'pack-glb.mjs': 'text/javascript; charset=utf-8',
   'viewer-ui.mjs': 'text/javascript; charset=utf-8',

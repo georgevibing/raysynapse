@@ -1,0 +1,47 @@
+// The C++ QualitySession owns the choice and the actual pipeline size.
+// These IDs match QualityPreset. Reference is deliberately unavailable in real time.
+const labels = ['Performance', 'Balanced', 'High', 'Cinematic', 'Reference'];
+export const LIVE_QUALITY_PRESET_COUNT = labels.length - 1;
+export const QUALITY_PRESET = Object.freeze({ CINEMATIC: 3, REFERENCE: 4 });
+
+export function getQualityPresetInfo(index) {
+  if (!Number.isInteger(index) || index < 0 || index >= labels.length) return null;
+  const label = labels[index];
+  return { index, label, id: label.toLowerCase(), offlineOnly: index === QUALITY_PRESET.REFERENCE };
+}
+
+export function readQualityPlan(mod) {
+  const read = mod._rs_quality_info;
+  const requested = read(0);
+  const effective = read(1);
+  const reason = read(2);
+  if (!getQualityPresetInfo(requested) || !Number.isInteger(effective) ||
+      effective < -1 || effective >= LIVE_QUALITY_PRESET_COUNT || reason < 0) {
+    throw Error('Invalid viewer quality state');
+  }
+  return {
+    requested, effective: effective === -1 ? null : effective,
+    reasonText: reason ? mod.UTF8ToString(mod._rs_quality_reason()) : '',
+    extent: { width: read(3), height: read(4) },
+    shadowResolution: read(5), sceneSamples: read(6), stage: read(8) === 1,
+  };
+}
+
+export function selectQuality(mod, index) {
+  const info = getQualityPresetInfo(index);
+  if (!info || info.offlineOnly) return { ok: false, plan: readQualityPlan(mod) };
+  // On failure display the actual recovered pipeline. Never assume a request succeeded.
+  const ok = mod._rs_set_quality(index) === 1;
+  return { ok, plan: readQualityPlan(mod) };
+}
+
+export function formatQualitySummary(plan) {
+  if (!plan) return 'Loading quality settings…';
+  const requested = labels[plan.requested];
+  if (plan.effective === null) return requested + ' unavailable · ' + plan.reasonText;
+  const label = plan.effective === plan.requested ? requested : requested + ' → ' + labels[plan.effective];
+  const { width, height } = plan.extent;
+  const mode = plan.stage ? 'stage' : plan.sceneSamples > 1 ? 'photometric' : 'raster';
+  return [label, width + ' × ' + height, plan.sceneSamples + '× ' + mode,
+    plan.shadowResolution + ' shadow', plan.reasonText].filter(Boolean).join(' · ');
+}

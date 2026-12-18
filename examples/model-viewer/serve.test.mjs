@@ -25,6 +25,9 @@ function createFixture(t, { optional = true } = {}) {
     'pack-glb.mjs': Buffer.from('export async function packGlb() { return {}; }\n'),
     'viewer-ui.mjs': Buffer.from('export const ui = true;\n'),
     'styles.css': Buffer.from('canvas { display: block; }\n'),
+    'studio.mjs': Buffer.from('export const studio = true;\n'),
+    'quality.mjs': Buffer.from('export const quality = true;\n'),
+    'import-report.mjs': Buffer.from('export const describe = true;\n'),
     'camera.mjs': Buffer.from('export const camera = true;\n'),
   };
   if (optional) {

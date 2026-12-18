@@ -4,8 +4,10 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 
 namespace model_viewer {
@@ -44,12 +46,56 @@ enum class QualityFallback : std::uint8_t {
     return static_cast<QualityPreset>(std::clamp(tier, 0, 2));
 }
 
+[[nodiscard]] constexpr int legacyQualityIndex(QualityPreset preset) noexcept {
+    switch (preset) {
+    case QualityPreset::performance: return 0;
+    case QualityPreset::balanced: return 1;
+    case QualityPreset::high:
+    case QualityPreset::cinematic: return 2;
+    case QualityPreset::reference: return 1;
+    }
+    return 1;
+}
+
 [[nodiscard]] constexpr std::optional<QualityPreset> parseQualityPreset(std::string_view text) noexcept {
+    if (text == "low" || text == "Low")
+        return QualityPreset::performance;
+    if (text == "standard" || text == "Standard")
+        return QualityPreset::balanced;
     constexpr std::array lower{"performance", "balanced", "high", "cinematic", "reference"};
     for (unsigned i = 0; i < lower.size(); ++i)
         if (text == lower[i] || text == qualityPresetName(static_cast<QualityPreset>(i)))
             return static_cast<QualityPreset>(i);
     return std::nullopt;
+}
+
+// Check only the additional shader files used by this pipeline. Actual device
+// support, shader validation and allocation still depend on pipeline creation.
+[[nodiscard]] inline bool photometricPrograms(bool webgpu, bool pages, auto hasFile) {
+    if (webgpu) {
+        return hasFile("physical-light-ps.wgsl") && hasFile("physical-resolve4-ps.wgsl") &&
+               (pages ? hasFile("physical-center-pages-ps.wgsl") && hasFile("page-vs.wgsl") &&
+                            hasFile("page-ps.wgsl")
+                      : hasFile("physical-scene-ps.wgsl"));
+    }
+    return hasFile("physical-scene-vs.dxil") && hasFile("physical-light-ps.dxil") &&
+           hasFile("physical-resolve4-ps.dxil") &&
+           (pages ? hasFile("physical-center-pages-ps.dxil") && hasFile("page-vs.dxil") &&
+                        hasFile("page-ps.dxil")
+                  : hasFile("physical-scene-ps.dxil"));
+}
+
+[[nodiscard]] inline bool hasPhotometric4xShaders(const std::filesystem::path& shaderDir, bool pages = false) {
+#ifdef __EMSCRIPTEN__
+    constexpr bool webgpu = true;
+#else
+    constexpr bool webgpu = false;
+#endif
+    return !shaderDir.empty() && photometricPrograms(webgpu, pages, [&](const char* name) {
+        std::error_code ec;
+        const auto path = shaderDir / name;
+        return std::filesystem::is_regular_file(path, ec) && std::filesystem::file_size(path, ec) > 0 && !ec;
+    });
 }
 
 struct QualityCapabilities {
@@ -128,6 +174,9 @@ class QualitySession {
     [[nodiscard]] QualityTransition select(QualityPreset preset) {
         return apply({preset, state.viewport, state.stage, state.capabilities});
     }
+    [[nodiscard]] QualityTransition select(QualityPreset preset, RenderExtent viewport) {
+        return apply({preset, viewport, state.stage, state.capabilities});
+    }
     [[nodiscard]] QualityTransition resize(unsigned width, unsigned height) {
         return apply({state.preset, {width, height}, state.stage, state.capabilities});
     }
@@ -137,6 +186,8 @@ class QualitySession {
     [[nodiscard]] QualityTransition setCapabilities(QualityCapabilities caps) {
         return apply({state.preset, state.viewport, state.stage, caps});
     }
+
+    [[nodiscard]] QualityCapabilities capabilities() const noexcept { return state.capabilities; }
 
   private:
     QualityTransition apply(QualityRequest next) {
@@ -154,5 +205,60 @@ class QualitySession {
     QualityRequest state;
     QualityPlan current;
 };
+
+struct QualityCommitResult {
+    bool applied = false;
+    bool blocked = false;
+    QualityTransition transition{};
+    std::string error;
+};
+
+// Apply a QualitySession mutation on a copy and commit only after the host setup succeeds.
+// Blocked requests (such as offline Reference) and failed allocations leave `session` unchanged.
+template <class MutateFn, class ApplyFn>
+[[nodiscard]] inline QualityCommitResult tryCommitQuality(QualitySession& session, MutateFn&& mutate,
+                                                          ApplyFn&& apply) {
+    try {
+        QualitySession candidate = session;
+        const QualityTransition transition = mutate(candidate);
+        if (!transition.plan.runnable()) {
+            return {
+                .applied = false,
+                .blocked = true,
+                .transition = transition,
+                .error = qualityFallbackReason(transition.plan.reason),
+            };
+        }
+        if (!apply(transition)) {
+            return {
+                .applied = false,
+                .blocked = false,
+                .transition = transition,
+                .error = "Quality transition setup failed",
+            };
+        }
+        session = candidate;
+        return {
+            .applied = true,
+            .blocked = false,
+            .transition = transition,
+            .error = {},
+        };
+    } catch (const std::exception& e) {
+        return {
+            .applied = false,
+            .blocked = false,
+            .transition = {},
+            .error = e.what(),
+        };
+    } catch (...) {
+        return {
+            .applied = false,
+            .blocked = false,
+            .transition = {},
+            .error = "Unexpected error applying quality transition",
+        };
+    }
+}
 
 } // namespace model_viewer

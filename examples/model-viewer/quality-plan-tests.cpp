@@ -1,4 +1,5 @@
 #include "quality-plan.hpp"
+#include <string_view>
 #include <iostream>
 
 namespace {
@@ -105,6 +106,132 @@ void switches() {
     check(!s.select(reference).plan.runnable() && s.select(balanced).rebuildPipeline, "Reference recovery");
     check(s.setStage(false).plan == resolveQualityPlan({}), "Default control not restored");
 }
+
+void aliasesAndShaders() {
+    check(parseQualityPreset("low") == performance && parseQualityPreset("Low") == performance,
+          "Low alias");
+    check(parseQualityPreset("standard") == balanced && parseQualityPreset("Standard") == balanced,
+          "Standard alias");
+    check(legacyQualityIndex(performance) == 0 && legacyQualityIndex(balanced) == 1 &&
+              legacyQualityIndex(high) == 2 && legacyQualityIndex(cinematic) == 2,
+          "Legacy index mapping");
+
+    const auto exists = [](const char*) { return true; };
+    for (bool web : {false, true}) {
+        for (bool pages : {false, true}) {
+            check(photometricPrograms(web, pages, exists), "Complete shader set rejected");
+            const auto absent = [&](std::string_view missing) {
+                return !photometricPrograms(web, pages, [&](std::string_view name) { return name != missing; });
+            };
+            check(absent(web ? "physical-resolve4-ps.wgsl" : "physical-resolve4-ps.dxil"), "Missing resolve");
+            check(absent(web ? "physical-light-ps.wgsl" : "physical-light-ps.dxil"), "Missing light shader");
+            check(absent("physical-scene-vs.dxil") == !web, "Native photometric vertex shader");
+            check(absent(web ? "physical-scene-ps.wgsl" : "physical-scene-ps.dxil") == !pages,
+                  "Non-page receiver");
+            check(absent(web ? "physical-center-pages-ps.wgsl" : "physical-center-pages-ps.dxil") == pages &&
+                      absent(web ? "page-vs.wgsl" : "page-vs.dxil") == pages &&
+                      absent(web ? "page-ps.wgsl" : "page-ps.dxil") == pages,
+                  "Stage shadow-page programs");
+        }
+    }
+}
+
+void transactionalRecovery() {
+    QualitySession session({balanced, {1920, 1080}, false, {2048, 2048, true}});
+    const auto initial = session.plan();
+    check(initial.effective == balanced && initial.extent == RenderExtent{1440, 810} &&
+              initial.shadowResolution == 1024 && initial.sceneSamples == 1,
+          "Initial transactional baseline");
+
+    // Reference is offline-only: blocked before any pipeline allocation is attempted.
+    bool called = false;
+    const auto blockedRef = tryCommitQuality(
+        session, [](QualitySession& c) { return c.select(reference); },
+        [&](const QualityTransition&) {
+            called = true;
+            return true;
+        });
+    check(!blockedRef.applied && blockedRef.blocked && !called && session.plan() == initial &&
+              blockedRef.transition.plan.reason == offlineReferenceOnly,
+          "Reference must block without invoking setup or mutating session");
+
+    // Failed allocation (exception) preserves previous working selection.
+    const auto failedAlloc = tryCommitQuality(
+        session, [](QualitySession& c) { return c.select(cinematic); },
+        [](const QualityTransition&) -> bool {
+            throw std::runtime_error("Simulated 4x MSAA allocation failure");
+        });
+    check(!failedAlloc.applied && !failedAlloc.blocked && session.plan() == initial &&
+              failedAlloc.error == "Simulated 4x MSAA allocation failure",
+          "Throwing allocation must preserve previous selection");
+
+    // Failed allocation (false return) preserves previous working selection.
+    const auto rejectedAlloc = tryCommitQuality(
+        session, [](QualitySession& c) { return c.select(high); },
+        [](const QualityTransition&) { return false; });
+    check(!rejectedAlloc.applied && !rejectedAlloc.blocked && session.plan() == initial,
+          "Failed setup must preserve previous selection");
+
+    // Successful Cinematic commit.
+    const auto okCinematic = tryCommitQuality(
+        session, [](QualitySession& c) { return c.select(cinematic); },
+        [](const QualityTransition& t) {
+            return t.rebuildPipeline && t.plan.effective == cinematic && t.plan.sceneSamples == 4 &&
+                   t.plan.extent == RenderExtent{1920, 1080} && t.plan.shadowResolution == 2048;
+        });
+    check(okCinematic.applied && session.plan().effective == cinematic && session.plan().sceneSamples == 4,
+          "Cinematic commit failed");
+
+    // Deterministic fallback when 4x photometric shaders become unavailable.
+    const auto fallbackHigh = tryCommitQuality(
+        session, [](QualitySession& c) { return c.setCapabilities({2048, 2048, false}); },
+        [](const QualityTransition& t) {
+            return t.rebuildPipeline && t.plan.effective == high && t.plan.fallback() &&
+                   t.plan.reason == missingPhotometric4x && t.plan.sceneSamples == 1;
+        });
+    check(fallbackHigh.applied && session.plan().effective == high &&
+              session.plan().reason == missingPhotometric4x,
+          "Deterministic fallback to High failed");
+
+    // Stage without 4x is blocked and preserves active High selection.
+    const auto beforeStage = session.plan();
+    const auto blockedStage = tryCommitQuality(
+        session, [](QualitySession& c) { return c.setStage(true); },
+        [](const QualityTransition&) { return true; });
+    check(!blockedStage.applied && blockedStage.blocked && session.plan() == beforeStage &&
+              blockedStage.transition.plan.reason == stageRequires4x,
+          "Stage without 4x must block and preserve active plan");
+
+    // Restore 4x capability, enable stage, and verify stage stays at 4x even on Performance.
+    const auto restored4x = tryCommitQuality(
+        session,
+        [](QualitySession& c) {
+            (void)c.setCapabilities({2048, 2048, true});
+            return c.setStage(true);
+        },
+        [](const QualityTransition& t) { return t.plan.stage && t.plan.sceneSamples == 4; });
+    check(restored4x.applied && session.plan().stage && session.plan().sceneSamples == 4,
+          "Stage restore with 4x failed");
+
+    const auto stagePerf = tryCommitQuality(
+        session, [](QualitySession& c) { return c.select(performance); },
+        [](const QualityTransition& t) {
+            return t.plan.effective == performance && t.plan.stage && t.plan.sceneSamples == 4 &&
+                   t.plan.extent == RenderExtent{960, 540} && t.plan.shadowResolution == 512;
+        });
+    check(stagePerf.applied && session.plan().sceneSamples == 4 &&
+              session.plan().extent == RenderExtent{960, 540},
+          "Stage must remain 4x on Performance");
+
+    // Raising back to Cinematic restores full 1920x1080 extent.
+    const auto stageBack = tryCommitQuality(
+        session, [](QualitySession& c) { return c.select(cinematic); },
+        [](const QualityTransition& t) {
+            return t.plan.effective == cinematic && t.plan.extent == RenderExtent{1920, 1080};
+        });
+    check(stageBack.applied && session.plan().extent == RenderExtent{1920, 1080},
+          "Full viewport detail not restored after Performance");
+}
 } // namespace
 
 int main() {
@@ -112,6 +239,8 @@ int main() {
         controls();
         limits();
         switches();
+        aliasesAndShaders();
+        transactionalRecovery();
         std::cout << "quality-plan-tests passed\n";
     } catch (const std::exception& e) {
         std::cerr << "quality-plan-tests failed: " << e.what() << '\n';

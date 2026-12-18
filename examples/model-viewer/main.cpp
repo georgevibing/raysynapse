@@ -141,6 +141,72 @@ EMSCRIPTEN_KEEPALIVE void rs_reset_history() {
     }
 }
 
+EMSCRIPTEN_KEEPALIVE int rs_set_quality(int presetIndex) {
+    try {
+        g_fallbackError.clear();
+        if (presetIndex < 0 || presetIndex > 4) {
+            g_fallbackError = "Invalid quality preset index";
+            return 0;
+        }
+        return webViewer().setQualityPreset(static_cast<model_viewer::QualityPreset>(presetIndex)) ? 1 : 0;
+    } catch (const std::exception& e) {
+        g_fallbackError = e.what();
+        return 0;
+    } catch (...) {
+        g_fallbackError = "Unexpected error in rs_set_quality";
+        return 0;
+    }
+}
+
+EMSCRIPTEN_KEEPALIVE int rs_set_quality_limits(int maxRenderEdge, int maxShadowResolution) {
+    try {
+        g_fallbackError.clear();
+        if (maxRenderEdge <= 0 || maxShadowResolution <= 0) {
+            g_fallbackError = "Quality limits must be positive";
+            return 0;
+        }
+        return webViewer().setQualityLimits(static_cast<unsigned>(maxRenderEdge),
+                                            static_cast<unsigned>(maxShadowResolution))
+                   ? 1
+                   : 0;
+    } catch (const std::exception& e) {
+        g_fallbackError = e.what();
+        return 0;
+    } catch (...) {
+        g_fallbackError = "Unexpected error in rs_set_quality_limits";
+        return 0;
+    }
+}
+
+EMSCRIPTEN_KEEPALIVE int rs_quality_info(int field) {
+    try {
+        const auto& viewer = webViewer();
+        const auto& plan = viewer.qualityPlan();
+        switch (field) {
+        case 0: return static_cast<int>(plan.requested);
+        case 1: return plan.effective ? static_cast<int>(*plan.effective) : -1;
+        case 2: return static_cast<int>(plan.reason);
+        case 3: return static_cast<int>(plan.extent.width);
+        case 4: return static_cast<int>(plan.extent.height);
+        case 5: return static_cast<int>(plan.shadowResolution);
+        case 6: return static_cast<int>(plan.sceneSamples);
+        case 7: return viewer.qualityCapabilities().photometric4x ? 1 : 0;
+        case 8: return plan.stage ? 1 : 0;
+        default: return -1;
+        }
+    } catch (...) {
+        return -1;
+    }
+}
+
+EMSCRIPTEN_KEEPALIVE const char* rs_quality_reason() {
+    try {
+        return model_viewer::qualityFallbackReason(webViewer().qualityPlan().reason);
+    } catch (...) {
+        return "Unknown";
+    }
+}
+
 } // extern "C"
 
 #else
@@ -207,6 +273,33 @@ struct StudioControlState {
     return kLabels[static_cast<size_t>(std::clamp(debugMode, 0, 5))];
 }
 
+[[nodiscard]] std::wstring widenAscii(std::string_view text) {
+    std::wstring out;
+    out.reserve(text.size());
+    for (unsigned char ch : text)
+        out.push_back(ch < 128 ? static_cast<wchar_t>(ch) : L'?');
+    return out;
+}
+
+[[nodiscard]] std::string formatQualitySummary(const model_viewer::QualityPlan& plan) {
+    if (!plan.runnable()) {
+        return std::format("{} unavailable ({})", model_viewer::qualityPresetName(plan.requested),
+                           model_viewer::qualityFallbackReason(plan.reason));
+    }
+    const std::string presetLabel =
+        *plan.effective == plan.requested
+            ? std::string(model_viewer::qualityPresetName(*plan.effective))
+            : std::format("{}->{}", model_viewer::qualityPresetName(plan.requested),
+                          model_viewer::qualityPresetName(*plan.effective));
+    const char* samplingLabel = plan.stage ? "4x stage" : (plan.photometric ? "4x photometric" : "1x raster");
+    std::string summary = std::format("{} {}x{} {} S{}", presetLabel, plan.extent.width, plan.extent.height,
+                                      samplingLabel, plan.shadowResolution);
+    if (plan.fallback()) {
+        summary += std::format(" [Fallback: {}]", model_viewer::qualityFallbackReason(plan.reason));
+    }
+    return summary;
+}
+
 [[nodiscard]] int parseDebugArg(std::string_view value) {
     int parsed = 0;
     const char* begin = value.data();
@@ -233,6 +326,7 @@ struct StudioControlState {
 
 struct NativeCliOptions {
     model_viewer::CliOptions base;
+    model_viewer::QualityPreset qualityPreset = model_viewer::QualityPreset::balanced;
     StudioControlState studio;
     bool hasStudioOverrides = false;
     std::optional<std::array<float, 4>> pose;
@@ -271,10 +365,27 @@ struct NativeCliOptions {
             forwarded.push_back(argv[i]);
             break;
         }
-        if (arg == "--capture" || arg == "--quality") {
+        if (arg == "--capture") {
             forwarded.push_back(argv[i]);
             if (i + 1 < argc)
                 forwarded.push_back(argv[++i]);
+        } else if (arg == "--quality") {
+            const auto value = requireValue(arg);
+            const auto parsed = model_viewer::parseQualityPreset(value);
+            if (!parsed) {
+                throw std::invalid_argument(
+                    "Invalid --quality '" + std::string(value) +
+                    "' (expected low|performance, standard|balanced, high, or cinematic)");
+            }
+            if (*parsed == model_viewer::QualityPreset::reference) {
+                throw std::invalid_argument(
+                    "--quality reference is offline-only and unavailable in the real-time viewer "
+                    "(no integrated scene-linear capture or convergence path)");
+            }
+            result.qualityPreset = *parsed;
+            forwarded.push_back("--quality");
+            forwarded.push_back(
+                model_viewer::budgetProfile(model_viewer::legacyQualityIndex(*parsed)).name);
         } else if (arg == "--stage") {
             result.stage = std::string(requireValue(arg));
         } else if (arg == "--clip-time") {
@@ -344,13 +455,14 @@ std::filesystem::path executableDirectory() {
 
 void printUsage() {
     std::puts(
-        "Usage: model-viewer.exe [model.pack|model.rig] [--capture path.png] [--quality low|standard|high]\n"
+        "Usage: model-viewer.exe [model.pack|model.rig] [--capture path.png] [--quality preset]\n"
         "                        [--no-shadows] [--benchmark] [--studio] [--debug 0..5] [--bloom 0..1]\n"
         "\n"
         "Options:\n"
         "  --capture path.png          Render offscreen at default pose and save PNG\n"
-        "  --quality low|standard|high Select render edge and shadow budget (default: standard)\n"
-        "  --no-shadows                Disable directional shadows as a matched-lighting control\n"
+        "  --quality preset            Select low|performance, standard|balanced (default), high, or\n"
+        "                              cinematic (4x photometric if available; reference is offline-only)\n"
+        "  --no-shadows                Disable shadows for a matched lighting control\n"
         "  --benchmark                 Requires --capture; run 12 warm + 60 timed CPU submission draws\n"
         "  --clip-time seconds         Seek the first clip and hold its pose (loops at the end)\n"
         "  --stage scene.stage         Load view, motion and local lights with four photometric samples\n"
@@ -364,6 +476,7 @@ void printUsage() {
         "  Left drag       Orbit model\n"
         "  Right drag      Rotate key light\n"
         "  Mouse wheel     Zoom (or adjust speed in free flight)\n"
+        "  1 / 2 / 3 / 4   Live quality: Performance, Balanced, High, Cinematic (5: Reference status)\n"
         "  Space           Toggle key light animation\n"
         "  P               Pause or resume the stage or rig\n"
         "  N / Shift+N     Next or previous clip\n"
@@ -485,7 +598,21 @@ class NativeWindow {
                     animationSeconds += dt;
                 elapsed = static_cast<float>(animationSeconds);
             }
-            viewer->drawNative(ext.width, ext.height, elapsed);
+            const bool resized = viewer->drawNative(ext.width, ext.height, elapsed);
+            if (!resized && !resizeFailed) {
+                qualityNotice = L"Resize failed: " + widenAscii(viewer->error());
+                resizeFailed = true;
+                updateTitle();
+            } else if (resized && resizeFailed) {
+                qualityNotice.clear();
+                resizeFailed = false;
+                updateTitle();
+            }
+            const model_viewer::RenderExtent activeExtent{viewer->width(), viewer->height()};
+            if (activeExtent != lastTitleExtent) {
+                lastTitleExtent = activeExtent;
+                updateTitle();
+            }
         }
 
         releaseFlightCursor();
@@ -504,11 +631,33 @@ class NativeWindow {
     bool cursorReleased = false;
     bool skipDelta = false;
     bool stagePaused = false;
+    model_viewer::RenderExtent lastTitleExtent{0u, 0u};
+    std::wstring qualityNotice;
+    bool resizeFailed = false;
+
+    void selectLiveQuality(model_viewer::QualityPreset preset) {
+        if (!viewer)
+            return;
+        if (viewer->setQualityPreset(preset)) {
+            qualityNotice.clear();
+            resizeFailed = false;
+            lastTitleExtent = {viewer->width(), viewer->height()};
+        } else {
+            const std::string detail =
+                viewer->error().empty() ? "Quality change rejected" : viewer->error();
+            qualityNotice = widenAscii(detail);
+        }
+        updateTitle();
+    }
 
     void updateTitle() const {
         if (!handle || !viewer)
             return;
         std::wstring status;
+        status += L"  |  " + widenAscii(formatQualitySummary(viewer->qualityPlan()));
+        if (!qualityNotice.empty()) {
+            status += L"  |  " + qualityNotice;
+        }
         const auto& clips = viewer->playback();
         if (clips.clipCount()) {
             status += std::format(L"  |  Clip {}/{} {}  P pause/play, N next, Shift+N previous, J/L step, K rewind",
@@ -734,6 +883,12 @@ class NativeWindow {
             updateTitle();
             return;
         }
+        if (key >= '1' && key <= '5') {
+            if (repeated)
+                return;
+            selectLiveQuality(static_cast<model_viewer::QualityPreset>(key - '1'));
+            return;
+        }
         if (key < held.size())
             held[key] = true;
     }
@@ -871,10 +1026,11 @@ int main(int argc, char** argv) try {
     const auto shaderDir = exeDir / "shaders";
 
     if (!opts.capturePath.empty()) {
-        const auto profile = model_viewer::budgetProfile(opts.qualityIndex);
+        const auto profile =
+            model_viewer::budgetProfile(model_viewer::legacyQualityIndex(cli.qualityPreset));
         const unsigned captureWidth = profile.maxRenderEdge;
         const unsigned captureHeight = (profile.maxRenderEdge * 9u) / 16u;
-        model_viewer::Viewer viewer(shaderDir, nullptr, opts.qualityIndex, captureWidth, captureHeight);
+        model_viewer::Viewer viewer(shaderDir, nullptr, cli.qualityPreset, captureWidth, captureHeight);
         viewer.setShadows(opts.shadows);
         if (!viewer.load(packPath, cli.stage))
             throw std::runtime_error(viewer.error());
@@ -889,6 +1045,7 @@ int main(int argc, char** argv) try {
             constexpr float kStepRad = (2.0f * std::numbers::pi_v<float>) / static_cast<float>(kTimedFrames);
             const float originalLight = viewer.camera.lightAzimuth;
             std::cout << "Adapter: " << viewer.adapter() << '\n';
+            std::cout << "Quality: " << formatQualitySummary(viewer.qualityPlan()) << '\n';
             for (unsigned i = 0; i < kWarmFrames; ++i) {
                 viewer.camera.lightAzimuth = originalLight + static_cast<float>(i) * kStepRad;
                 viewer.drawNative(captureWidth, captureHeight, 0.0f);
@@ -906,7 +1063,8 @@ int main(int argc, char** argv) try {
             std::cout << std::format(
                 "CPU submission elapsed wall time ({} frames, {}x{}, quality={}, shadows={}, studio={}): "
                 "p50={:.3f} ms p95={:.3f} ms p99={:.3f} ms\n",
-                kTimedFrames, viewer.width(), viewer.height(), profile.name, opts.shadows ? "on" : "off",
+                kTimedFrames, viewer.width(), viewer.height(), formatQualitySummary(viewer.qualityPlan()),
+                opts.shadows ? "on" : "off",
                 cli.studio.studio ? "on" : "off", stats.p50Ms, stats.p95Ms, stats.p99Ms);
             viewer.camera.lightAzimuth = originalLight;
             if (cli.studio.studio) {
@@ -927,6 +1085,7 @@ int main(int argc, char** argv) try {
         }
         viewer.capture(opts.capturePath);
         std::cout << "Adapter: " << viewer.adapter() << '\n';
+        std::cout << "Quality: " << formatQualitySummary(viewer.qualityPlan()) << '\n';
         return 0;
     }
 
@@ -936,7 +1095,7 @@ int main(int argc, char** argv) try {
     const unsigned startH = initialExtent.height > 0 ? initialExtent.height : NativeWindow::kDefaultHeight;
 
     // Declare Viewer after NativeWindow so Pipeline (swap chain) is destroyed before HWND.
-    model_viewer::Viewer viewer(shaderDir, window.handle, opts.qualityIndex, startW, startH);
+    model_viewer::Viewer viewer(shaderDir, window.handle, cli.qualityPreset, startW, startH);
     viewer.setShadows(opts.shadows);
     if (!viewer.load(packPath, cli.stage))
         throw std::runtime_error(viewer.error());
@@ -945,6 +1104,7 @@ int main(int argc, char** argv) try {
         viewer.resetHistory();
     }
     std::cout << "Adapter: " << viewer.adapter() << '\n';
+    std::cout << "Quality: " << formatQualitySummary(viewer.qualityPlan()) << '\n';
     cli.applyPose(viewer);
     window.run(viewer, cli.studio);
     return 0;

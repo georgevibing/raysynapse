@@ -1,6 +1,5 @@
 import {
   adjustFlightSpeed,
-  computeCanvasDimensions,
   computeFlightDisplacement,
   createCameraState,
   DEFAULT_QUALITY_INDEX,
@@ -11,7 +10,6 @@ import {
   hasGlbHeader,
   lookBy,
   orbitBy,
-  QUALITY_PROFILES,
   radToDeg,
   resetCamera,
   setLightAzimuthDegrees,
@@ -25,6 +23,14 @@ import {
   zoomByFactor,
   zoomByWheel,
 } from './camera.mjs';
+import {
+  readQualityPlan,
+  selectQuality,
+  formatQualitySummary,
+  getQualityPresetInfo,
+  LIVE_QUALITY_PRESET_COUNT,
+  QUALITY_PRESET,
+} from './quality.mjs';
 import {
   applyStudioToModule,
   createStudioState,
@@ -162,6 +168,7 @@ const state = {
   camera: createCameraState(),
   studio: createStudioState(),
   studioTouched: false,
+  activePlan: null,
   qualityIndex: DEFAULT_QUALITY_INDEX,
   device: null,
   module: null,
@@ -170,6 +177,7 @@ const state = {
   fatal: false,
   loadingScene: false,
   lastRenderSize: '',
+  lastQualitySpec: '',
   inspectorOpen: window.innerWidth >= 1350,
   scene: {
     isExample: true,
@@ -180,6 +188,7 @@ const state = {
     warnings: [],
   },
 };
+
 
 const heldKeys = new Set();
 const activePointers = new Map();
@@ -311,15 +320,20 @@ function setShortcutsOpen(open) {
 }
 
 function syncQualityUI() {
-  const profile = getQualityProfile(state.qualityIndex);
+  const plan = state.activePlan;
+  const activeIndex = plan?.requested ?? state.qualityIndex;
   for (const group of [el.qualityTop, el.qualityPanel]) {
     for (const button of group.querySelectorAll('button[data-quality]')) {
-      const checked = Number(button.dataset.quality) === profile.index;
+      const checked = Number(button.dataset.quality) === activeIndex;
       button.setAttribute('aria-checked', String(checked));
       button.tabIndex = checked ? 0 : -1;
     }
   }
-  el.qualitySpec.textContent = profile.summary;
+  const summary = formatQualitySummary(plan);
+  if (summary !== state.lastQualitySpec) {
+    state.lastQualitySpec = summary;
+    el.qualitySpec.textContent = summary;
+  }
 }
 
 function syncSceneUI() {
@@ -451,7 +465,7 @@ function syncStudioUI() {
   if (el.outSaturation) el.outSaturation.value = formatFactor(studio.saturation);
 
   if (el.qualityModeNote) {
-    el.qualityModeNote.textContent = studio.enabled ? 'Studio · TAA' : 'Direct · No history';
+    el.qualityModeNote.textContent = studio.enabled ? 'Studio' : 'Direct';
   }
 }
 
@@ -494,32 +508,26 @@ function handleFatalError(title, message, steps = []) {
 function drawNow() {
   if (state.fatal || !state.module || !state.device) return false;
   const rect = el.stage.getBoundingClientRect();
-  const dims = computeCanvasDimensions(
-    rect.width,
-    rect.height,
-    window.devicePixelRatio,
-    state.qualityIndex,
-    state.maxTextureDimension,
-  );
-  if (!dims) return false;
-
-  if (el.canvas.width !== dims.width || el.canvas.height !== dims.height) {
-    el.canvas.width = dims.width;
-    el.canvas.height = dims.height;
-    resetModuleHistory(state.module);
-    taaSettler.arm(state.studio.enabled);
+  if (!Number.isFinite(rect.width) || !Number.isFinite(rect.height) || rect.width <= 0 || rect.height <= 0) {
+    return false;
   }
-
+  const dpr = Math.max(
+    1,
+    Math.min(4, Number.isFinite(window.devicePixelRatio) && window.devicePixelRatio > 0 ? window.devicePixelRatio : 1),
+  );
+  const rawWidth = Math.max(1, Math.round(rect.width * dpr));
+  const rawHeight = Math.max(1, Math.round(rect.height * dpr));
+  const sizeChanged = rawWidth !== state.viewportWidth || rawHeight !== state.viewportHeight;
   let ok = 0;
   try {
     ok = state.module._rs_draw(
-      dims.width,
-      dims.height,
+      rawWidth,
+      rawHeight,
       state.camera.yaw,
       state.camera.pitch,
       state.camera.zoom,
       state.camera.lightAzimuth,
-      dims.profile.index,
+      state.qualityIndex,
     );
   } catch (error) {
     handleFatalError('Renderer Stopped', error instanceof Error ? error.message : String(error), [
@@ -538,11 +546,19 @@ function drawNow() {
     return false;
   }
 
-  const sizeLabel = `${dims.width} × ${dims.height}`;
+  state.activePlan = readQualityPlan(state.module);
+  state.qualityIndex = state.activePlan.requested;
+  if (sizeChanged) {
+    state.viewportWidth = rawWidth;
+    state.viewportHeight = rawHeight;
+    taaSettler.arm(state.studio.enabled);
+  }
+  const sizeLabel = `${state.activePlan.extent.width} × ${state.activePlan.extent.height}`;
   if (sizeLabel !== state.lastRenderSize) {
     state.lastRenderSize = sizeLabel;
     el.renderRes.value = sizeLabel;
   }
+  if (sizeChanged || state.lastQualitySpec !== formatQualitySummary(state.activePlan)) syncQualityUI();
   return true;
 }
 
@@ -641,11 +657,29 @@ function handleResetStudio() {
 }
 
 function setQuality(index) {
-  const profile = getQualityProfile(index);
-  if (profile.index === state.qualityIndex) return;
-  state.qualityIndex = profile.index;
+  const presetInfo = getQualityPresetInfo(index);
+  if (!presetInfo) return;
+  if (presetInfo.offlineOnly || presetInfo.index === QUALITY_PRESET.REFERENCE) {
+    const notice =
+      'Reference is offline-only and unavailable in the live viewer (no scene-linear capture or convergence).';
+    showToast(notice, 'warn');
+    announce(notice);
+    return;
+  }
+  if (presetInfo.index === state.qualityIndex) return;
+
+  if (!state.module) return;
+  const { ok, plan } = selectQuality(state.module, presetInfo.index);
+  state.activePlan = plan;
+  state.qualityIndex = plan.requested;
   syncQualityUI();
-  announce(`Quality set to ${profile.label}, ${profile.summary}`);
+  if (!ok) {
+    const error = readModuleError(state.module) || 'Quality change rejected.';
+    showToast(error, 'error');
+    announce(error);
+  } else {
+    announce(formatQualitySummary(plan));
+  }
   requestDraw({ resetHistory: true });
 }
 
@@ -795,6 +829,8 @@ async function loadGlbFile(file) {
 
     syncCameraUI();
     syncSceneUI();
+    state.activePlan = readQualityPlan(state.module);
+    syncQualityUI();
     if (warnings.length > 0) {
       const preview = warnings.slice(0, 2).join(' · ');
       const extra = warnings.length > 2 ? ` (+${warnings.length - 2} more)` : '';
@@ -850,6 +886,8 @@ function loadExampleScene() {
   hideToast();
   syncCameraUI();
   syncSceneUI();
+  state.activePlan = readQualityPlan(state.module);
+  syncQualityUI();
   announce('Restored built-in Rangefinder');
   if (state.studioTouched) applyStudioToModule(state.module, state.studio);
   requestDraw({ resetHistory: true });
@@ -1212,6 +1250,17 @@ function wireKeyboardControls() {
         if (!e.repeat) handleToggleBloom();
         return;
       }
+      if (
+        e.code === 'Digit1' ||
+        e.code === 'Digit2' ||
+        e.code === 'Digit3' ||
+        e.code === 'Digit4' ||
+        e.code === 'Digit5'
+      ) {
+        e.preventDefault();
+        if (!e.repeat) setQuality(Number(e.code.charAt(5)) - 1);
+        return;
+      }
     }
 
     if (e.code === 'Space' && !isNativeSpaceTarget(e.target)) {
@@ -1507,7 +1556,8 @@ function wireToolbarAndInspector() {
       if (e.code !== 'ArrowLeft' && e.code !== 'ArrowRight') return;
       e.preventDefault();
       const delta = e.code === 'ArrowRight' ? 1 : -1;
-      const next = (state.qualityIndex + delta + QUALITY_PROFILES.length) % QUALITY_PROFILES.length;
+      const next =
+        (state.qualityIndex + delta + LIVE_QUALITY_PRESET_COUNT) % LIVE_QUALITY_PRESET_COUNT;
       setQuality(next);
       const nextBtn = group.querySelector(`button[data-quality="${next}"]`);
       nextBtn?.focus();
@@ -1675,6 +1725,11 @@ async function start() {
 
   state.module = mod;
 
+  const texLimit = Math.max(32, Math.floor(state.maxTextureDimension || 8192));
+  if (!mod._rs_set_quality_limits(texLimit, texLimit)) {
+    throw Error(readModuleError(mod) || 'Could not set WebGPU quality limits');
+  }
+
   const query = new URLSearchParams(location.search);
   const staged = query.has('stage');
   const rig = query.has('rig');
@@ -1698,6 +1753,9 @@ async function start() {
     ]);
   }
 
+  state.activePlan = readQualityPlan(mod);
+  syncQualityUI();
+
   // Render the initial frame before revealing the canvas so startup has no blank flash.
   if (!drawNow()) {
     throw new ViewerError(
@@ -1718,9 +1776,15 @@ async function start() {
   syncSceneUI();
   if (staged || rig) requestDraw();
 
+  const readyQuality =
+    state.qualityIndex === QUALITY_PRESET.CINEMATIC
+      ? 'cinematic'
+      : getQualityProfile(state.qualityIndex).id;
   return {
     adapter: state.adapterLabel,
-    quality: getQualityProfile(state.qualityIndex).id,
+    quality: readyQuality,
+    preset: getQualityPresetInfo(state.activePlan?.requested)?.id ?? readyQuality,
+    effectiveQuality: getQualityPresetInfo(state.activePlan?.effective)?.id ?? readyQuality,
     width: el.canvas.width,
     height: el.canvas.height,
   };

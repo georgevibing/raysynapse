@@ -21,7 +21,7 @@ cmake --build out/viewer
 CLI options:
 
 ```sh
-out/viewer/player/model-viewer.exe [model.pack|model.rig] [--capture path.png] [--quality low|standard|high] [--benchmark] [--no-shadows] [--studio] [--debug 0..5] [--bloom 0..1] [--stage scene.stage] [--clip-time seconds] [--view yaw pitch zoom light]
+out/viewer/player/model-viewer.exe [model.pack|model.rig] [--capture path.png] [--quality low|standard|high|cinematic] [--benchmark] [--no-shadows] [--studio] [--debug 0..5] [--bloom 0..1] [--stage scene.stage] [--clip-time seconds] [--view yaw pitch zoom light]
 ```
 
 - Positional `.pack` defaults to `example.pack` beside the executable. For offline compilation, install the pinned authoring tools with `pnpm install --frozen-lockfile`. Compile a `.glb` with `node engine/assets/compile.mjs model.glb out/model.pack` ([Scene compilation](../../engine/assets/README.md#compile-a-static-gltf-scene)).
@@ -37,7 +37,7 @@ make viewer-web
 make serve
 ```
 
-Or run `emcmake cmake -S examples/model-viewer -B out/viewer-web -G Ninja -DCMAKE_BUILD_TYPE=Release`, `cmake --build out/viewer-web`, and `node examples/model-viewer/serve.mjs out/viewer-web/player 8080`. Open the printed loopback URL in desktop Chromium with hardware WebGPU. Deploy the whole static `out/viewer-web/player` directory, including `studio.mjs` and `import-report.mjs`. For `?stage` include `demo.pack` and `demo.stage`. For `?rig` include `demo.rig`.
+Or run `emcmake cmake -S examples/model-viewer -B out/viewer-web -G Ninja -DCMAKE_BUILD_TYPE=Release`, `cmake --build out/viewer-web`, and `node examples/model-viewer/serve.mjs out/viewer-web/player 8080`. Open the printed loopback URL in desktop Chromium with hardware WebGPU. Deploy the whole static `out/viewer-web/player` directory, including `quality.mjs`, `studio.mjs` and `import-report.mjs`. For `?stage` include `demo.pack` and `demo.stage`. For `?rig` include `demo.rig`.
 
 ## Animation
 
@@ -54,6 +54,7 @@ Press **Y** to toggle Studio. **B** toggles bloom. **I** cycles luminance, motio
 | Zoom | Wheel, pinch, or focused `+`/`−` | Wheel |
 | Key light | **Space** sweeps; slider/buttons stop sweep | **Space** sweeps; right-drag rotates |
 | Free flight | `` ` `` toggles; mouse look, click pointer lock (**Esc** releases), **WASD**, **Q/E**, **Shift** fast, **C** slow, wheel speed | `` ` `` toggles; mouse look (**Tab** releases cursor), **WASD**, **E/Q**, **Shift** fast, **C/Ctrl** slow, wheel speed |
+| [Preset](../../docs/quality-plan.md) | **1–4** switch quality, **5** shows Reference status | Same |
 | Reset / UI | **R** resets; **?** shortcuts; **Esc** closes shortcuts or panel (`<960 px`) | **R** resets; **Esc** quits |
 
 On viewports narrower than `1350 px`, the **Controls** panel starts collapsed; open it from the dock. `prefers-reduced-motion: reduce` stops an active light sweep.
@@ -68,12 +69,13 @@ Drop or pick a single self-contained `.glb` up to **32 MiB** (`web/pack-glb.mjs`
 
 ## Quality profiles and CMake
 
-The default viewer uses a single-frame raster `Pipeline`. Studio adds temporal feedback and the [display finish](../../docs/finish.md). A [stage](../night-line/README.md) selects the experimental photometric path with 4x MSAA. The three profiles below cap dimensions independently. They are separate from the proposed [production presets](../../docs/roadmap.md).
+The default viewer uses a single-frame raster `Pipeline`. Studio adds temporal feedback and the [display finish](../../docs/finish.md). A [stage](../night-line/README.md) selects the experimental photometric path with 4x MSAA. The [live presets](../../docs/quality-plan.md) cap dimensions independently. Cinematic adds four photometric samples to ordinary models. It matches High on stages. Offline Reference is unavailable.
 
 | Profile | Flag / index | Max render edge | Shadow map |
 |---|---|---:|---:|
-| Low | `low` / `0` | 960 px | 512 px |
-| Standard | `standard` / `1` | 1440 px | 1024 px |
+| Performance | `low` / `0` | 960 px | 512 px |
+| Balanced | `standard` / `1` | 1440 px | 1024 px |
 | High | `high` / `2` | 2048 px | 2048 px |
+| Cinematic | `cinematic` / `3` | 2048 px | 2048 px |
 
 CMake runs `node examples/model-viewer/model.mjs output.pack` from any cwd using `engine/assets/pack.mjs`. For out-of-tree builds pass `-DRAYSYNAPSE_ROOT=/path/to/raysynapse`. See [Engine targets](../../engine/README.md), [Device contract](../../engine/device/README.md), and [MIT License](../../LICENSE).

@@ -27,7 +27,7 @@ viewer.setFinish(/*filmic=*/true, /*temperature=*/0.0f, /*contrast=*/1.0f,
 ## Limits
 
 - **Required `Effects::finish` contract:** `applyStudioFinish` requires `Effects::finish` with assignable `{filmic, temperature, contrast, saturation, bloom, debug}` members. Missing members fail to compile rather than silently falling back to a no-op.
-- **Sampling:** The ordinary model viewer uses one raster sample with photometric mode off. A stage requests four samples with photometric mode on, even with Studio off. Studio adds temporal sampling over those spatial samples. A rig that cannot preserve vertex alpha with packed motion falls back to single-frame rendering.
+- **Sampling:** The first three [presets](quality-plan.md) on ordinary models use one raster sample with photometric mode off. Cinematic requests four samples and photometric rendering. A stage requests four samples with photometric mode on, even with Studio off. Studio adds temporal sampling over those spatial samples. A rig that cannot preserve vertex alpha with packed motion falls back to single-frame rendering.
 - **Parameter clamping:** These are C++ limits. The interactive controls restrict focal length to 14–200 mm and exposure to ±4 EV. The browser contrast slider stops at 1.8. Non-finite inputs fall back to defaults; finite out-of-range inputs clamp to:
   - `focalMm`: `[8, 400]` mm (default `24 / (2 * tan(21°)) ≈ 31.26 mm`)
   - `sensorHeightMm`: `[2, 120]` mm (default `24 mm`)

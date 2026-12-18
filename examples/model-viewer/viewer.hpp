@@ -2,6 +2,7 @@
 
 #include "clip-player.hpp"
 #include "optics.hpp"
+#include "quality-plan.hpp"
 #include "stage.hpp"
 #include "scene-fx.hpp"
 #include "scene_view.hpp"
@@ -70,10 +71,8 @@ inline void syncWebCanvasSize(unsigned width, unsigned height) {
         {
             var c = Module['canvas'] ||
                     (typeof document !== 'undefined' ? document.querySelector('canvas') : null);
-            if (c && ((c.width | 0) !== $0 || (c.height | 0) !== $1)) {
-                c.width = $0;
-                c.height = $1;
-            }
+            if (c && (c.width | 0) !== $0) c.width = $0;
+            if (c && (c.height | 0) !== $1) c.height = $1;
         },
         static_cast<int>(width), static_cast<int>(height));
 }
@@ -102,9 +101,22 @@ class Viewer {
     Viewer(std::filesystem::path shaders, void* window = nullptr,
            int initialQuality = static_cast<int>(QualityTier::standard), unsigned initialWidth = 640u,
            unsigned initialHeight = 360u)
+        : Viewer(std::move(shaders), window, presetFromQualityTier(initialQuality), initialWidth, initialHeight) {}
+
+    Viewer(std::filesystem::path shaders, void* window, QualityPreset initialPreset,
+           unsigned initialWidth = 640u, unsigned initialHeight = 360u)
         : shaderDirectory(std::move(shaders)), windowHandle(window),
-          activeQuality(std::clamp(initialQuality, 0, 2)), renderWidth(std::max(initialWidth, 1u)),
+          qualitySession(QualityRequest{
+              .preset = initialPreset,
+              .viewport = {std::max(initialWidth, 1u), std::max(initialHeight, 1u)},
+              .stage = false,
+              .capabilities = {.maxRenderEdge = 2048u,
+                               .maxShadowResolution = 2048u,
+                               .photometric4x = hasPhotometric4xShaders(shaderDirectory)},
+          }),
+          activeQuality(legacyQualityIndex(initialPreset)), renderWidth(std::max(initialWidth, 1u)),
           renderHeight(std::max(initialHeight, 1u)) {
+        syncQualityState();
 #ifdef __EMSCRIPTEN__
         canvasSelector = resolveWebCanvasSelector();
 #endif
@@ -123,6 +135,14 @@ class Viewer {
     [[nodiscard]] const std::string& error() const noexcept { return lastError; }
     [[nodiscard]] std::string adapter() const { return pipeline ? pipeline->adapter() : std::string{}; }
     [[nodiscard]] int qualityIndex() const noexcept { return activeQuality; }
+    [[nodiscard]] const QualityPlan& qualityPlan() const noexcept { return qualitySession.plan(); }
+    [[nodiscard]] QualityPreset qualityPreset() const noexcept { return qualitySession.plan().requested; }
+    [[nodiscard]] std::optional<QualityPreset> effectiveQualityPreset() const noexcept {
+        return qualitySession.plan().effective;
+    }
+    [[nodiscard]] QualityCapabilities qualityCapabilities() const noexcept {
+        return qualitySession.capabilities();
+    }
     [[nodiscard]] unsigned width() const noexcept { return renderWidth; }
     [[nodiscard]] unsigned height() const noexcept { return renderHeight; }
     [[nodiscard]] bool studio() const noexcept { return studioEnabled; }
@@ -217,32 +237,41 @@ class Viewer {
             const SceneDrawCounts nextCounts = computeSceneDrawCounts(*nextScene);
             (void)engine::render::bindMaterials(*nextScene);
 
-            unsigned targetW = renderWidth;
-            unsigned targetH = renderHeight;
+            unsigned targetW = qualitySession.plan().viewport.width;
+            unsigned targetH = qualitySession.plan().viewport.height;
 #ifdef __EMSCRIPTEN__
             if (!pipeline) {
                 canvasSelector = resolveWebCanvasSelector();
                 queryWebCanvasSize(targetW, targetH);
             }
 #endif
-            const auto profile = budgetProfile(activeQuality);
-            const auto clamped = fitExtent(targetW, targetH, profile.maxRenderEdge);
+            auto nextSession = qualitySession;
+            auto caps = nextSession.capabilities();
+            caps.photometric4x = hasPhotometric4xShaders(shaderDirectory, !nextStage.shadowed.empty());
+            (void)nextSession.setCapabilities(caps);
+            (void)nextSession.resize(std::max(targetW, 1u), std::max(targetH, 1u));
+            const auto transition = nextSession.setStage(nextStage.enabled);
+            if (!transition.plan.runnable()) {
+                lastError = qualityFallbackReason(transition.plan.reason);
+                return false;
+            }
 
             // Release the active pipeline first to keep a single live surface and avoid leaks.
             pipeline.reset();
 
             try {
-                auto nextPipeline = makePipeline(*nextScene, clamped.width, clamped.height, activeQuality, nextStage);
+                auto nextPipeline = makePipeline(*nextScene, transition.plan, nextStage);
+                failedViewport.reset();
                 clips = std::move(nextClips);
                 previousTime = webTime = 0.0f;
                 stage = std::move(nextStage);
                 sceneEffects = std::move(nextEffects);
                 scene = std::move(nextScene);
                 pipeline = std::move(nextPipeline);
+                qualitySession = nextSession;
+                syncQualityState();
                 bounds = nextBounds;
                 sceneCounts = nextCounts;
-                renderWidth = clamped.width;
-                renderHeight = clamped.height;
                 frameCounter = 0;
                 lastStats = {};
                 historyTracker.invalidate();
@@ -253,6 +282,9 @@ class Viewer {
                 const std::string failure = uploadError.what();
                 nextScene.reset();
                 restorePreviousPipeline(failure);
+                return false;
+            } catch (...) {
+                restorePreviousPipeline("Unexpected error uploading scene");
                 return false;
             }
         } catch (const std::exception& e) {
@@ -275,8 +307,13 @@ class Viewer {
                 zoomFactor <= 0.0f || !std::isfinite(lightAzimuthRad))
                 throw std::invalid_argument("Camera and light parameters must be finite");
 
-            ensurePipeline(static_cast<unsigned>(widthPx), static_cast<unsigned>(heightPx), qualityIndex,
-                           true);
+            if (qualityIndex < 0 || qualityIndex > static_cast<int>(QualityPreset::reference))
+                throw std::invalid_argument("Invalid quality preset index");
+            const auto requestedPreset = static_cast<QualityPreset>(qualityIndex);
+            if (!ensurePipeline({static_cast<unsigned>(widthPx), static_cast<unsigned>(heightPx)},
+                                requestedPreset)) {
+                return false;
+            }
             const float aspect = static_cast<float>(renderWidth) / static_cast<float>(renderHeight);
             const auto perspective =
                 camera.resolveWebPerspective(bounds, aspect, yawRad, pitchRad, zoomFactor, activeFovY());
@@ -292,31 +329,39 @@ class Viewer {
         }
     }
 
-    void drawNative(unsigned widthPx, unsigned heightPx, float timeSeconds) {
+    // A window can keep drawing at its last good size after a failed resize.
+    // Never let an offscreen capture or timing job silently use that old size.
+    bool drawNative(unsigned widthPx, unsigned heightPx, float timeSeconds) {
         if (!scene)
             throw std::logic_error("No scene loaded");
-        ensurePipeline(widthPx, heightPx, activeQuality, false);
+        const RenderExtent viewport{widthPx, heightPx};
+        if ((!pipeline || failedViewport != viewport) && !ensurePipeline(viewport, qualityPreset())) {
+            if (!pipeline || !windowHandle)
+                throw std::runtime_error(lastError.empty() ? "No active pipeline" : lastError);
+            failedViewport = viewport;
+        }
         const float aspect = static_cast<float>(renderWidth) / static_cast<float>(renderHeight);
         const auto perspective = camera.currentNativePerspective(bounds, aspect, activeFovY());
         submitDraw(perspective, camera.lightAzimuth, timeSeconds);
+        return !failedViewport;
+    }
+
+    bool setQualityPreset(QualityPreset preset) {
+        return ensurePipeline(failedViewport.value_or(qualityPlan().viewport), preset);
+    }
+
+    bool setQualityLimits(unsigned maxRenderEdge, unsigned maxShadowResolution) {
+        return commitQuality([&](QualitySession& candidate) {
+            return candidate.setCapabilities({maxRenderEdge, maxShadowResolution,
+                                              hasPhotometric4xShaders(shaderDirectory, !stage.shadowed.empty())});
+        });
     }
 
     void setQuality(int qualityIndex) {
-        const int next = std::clamp(qualityIndex, 0, 2);
-        if (next == activeQuality)
-            return;
-        if (!scene) {
-            activeQuality = next;
-            return;
-        }
-        const auto profile = budgetProfile(next);
-        const auto extent = fitExtent(renderWidth, renderHeight, profile.maxRenderEdge);
-        pipeline.reset();
-        pipeline = makePipeline(*scene, extent.width, extent.height, next, stage);
-        activeQuality = next;
-        renderWidth = extent.width;
-        renderHeight = extent.height;
-        historyTracker.invalidate();
+        if (qualityIndex < 0 || qualityIndex > static_cast<int>(QualityPreset::reference))
+            throw std::invalid_argument("Invalid quality preset index");
+        if (!setQualityPreset(static_cast<QualityPreset>(qualityIndex)))
+            throw std::runtime_error(lastError.empty() ? "Failed to change quality preset" : lastError);
     }
 
 #ifndef __EMSCRIPTEN__
@@ -339,22 +384,33 @@ class Viewer {
 #endif
 
   private:
-    std::unique_ptr<engine::gpu::Pipeline> makePipeline(engine::render::Scene& targetScene, unsigned w,
-                                                        unsigned h, int qualityIndex, const Stage& recipe) const {
-        const auto profile = budgetProfile(qualityIndex);
+    void syncQualityState() noexcept {
+        const auto& plan = qualitySession.plan();
+        if (plan.effective) {
+            activeQuality = legacyQualityIndex(*plan.effective);
+            renderWidth = plan.extent.width;
+            renderHeight = plan.extent.height;
+        }
+    }
+
+    std::unique_ptr<engine::gpu::Pipeline> makePipeline(engine::render::Scene& targetScene,
+                                                        const QualityPlan& plan, const Stage& recipe) const {
+        if (!plan.runnable())
+            throw std::invalid_argument(qualityFallbackReason(plan.reason));
         engine::gpu::Config config{
-            .width = w,
-            .height = h,
+            .width = plan.extent.width,
+            .height = plan.extent.height,
             .shaderDirectory = shaderDirectory,
             .window = windowHandle,
             .canvas = canvasSelector.empty() ? std::string("#view") : canvasSelector,
         };
         engine::gpu::Quality quality{
-            .shadowResolution = profile.shadowResolution,
+            .shadowResolution = plan.shadowResolution,
             .tracing = engine::gpu::Tracing::raster,
-            .sceneSamples = recipe.enabled ? 4u : 1u,
-            .photometric = recipe.enabled,
-            .reversedDepth = false,
+            .sceneSamples = plan.sceneSamples,
+            .photometric = plan.photometric,
+            // Reduce depth ties between close, double-sided fittings in staged scenes.
+            .reversedDepth = recipe.enabled,
             // Six point faces. Each face needs a coarse page and four detail pages.
             .shadowPages = static_cast<unsigned>(recipe.shadowed.size()) * 30u,
         };
@@ -366,19 +422,29 @@ class Viewer {
             quality.photometric = true;
             quality.sceneSamples = 4;
         }
-        metricsQuality = quality;
+#endif
+#ifdef __EMSCRIPTEN__
+        syncWebCanvasSize(config.width, config.height);
 #endif
         auto result = std::make_unique<engine::gpu::Pipeline>(targetScene, config, quality);
         if (recipe.enabled) result->setLights(recipe.lights);
         if (!recipe.shadowed.empty())
             result->setShadowPages({.lights = recipe.shadowed});
+#ifdef MODEL_VIEWER_METRICS
+        metricsQuality = quality;
+#endif
         return result;
     }
 
     void restorePreviousPipeline(const std::string& failure) {
-        if (scene) {
+        // resize() can fail after detaching the display images. Release the
+        // damaged swap chain before opening another on the same window.
+        pipeline.reset();
+        if (scene && qualitySession.plan().runnable()) {
             try {
-                pipeline = makePipeline(*scene, renderWidth, renderHeight, activeQuality, stage);
+                const auto& previousPlan = qualitySession.plan();
+                pipeline = makePipeline(*scene, previousPlan, stage);
+                syncQualityState();
                 historyTracker.invalidate();
                 lastError = failure;
                 return;
@@ -395,29 +461,50 @@ class Viewer {
         lastError = failure;
     }
 
-    void ensurePipeline(unsigned requestedW, unsigned requestedH, int qualityIndex, bool syncCanvas) {
-        const int clampedQuality = std::clamp(qualityIndex, 0, 2);
-        const auto profile = budgetProfile(clampedQuality);
-        const auto extent = fitExtent(requestedW, requestedH, profile.maxRenderEdge);
+    bool applyPipelineTransition(const QualityTransition& transition) {
+        if (!scene)
+            return true;
+        const auto& next = transition.plan;
+        try {
+            if (!pipeline || transition.rebuildPipeline) {
+                pipeline.reset();
+                pipeline = makePipeline(*scene, next, stage);
+            } else if (transition.resizeOnly) {
 #ifdef __EMSCRIPTEN__
-        if (syncCanvas && (extent.width != requestedW || extent.height != requestedH))
-            syncWebCanvasSize(extent.width, extent.height);
-#else
-        (void)syncCanvas;
+                syncWebCanvasSize(next.extent.width, next.extent.height);
 #endif
-        if (!pipeline || clampedQuality != activeQuality) {
-            pipeline.reset();
-            pipeline = makePipeline(*scene, extent.width, extent.height, clampedQuality, stage);
-            activeQuality = clampedQuality;
-            renderWidth = extent.width;
-            renderHeight = extent.height;
-            historyTracker.invalidate();
-        } else if (extent.width != renderWidth || extent.height != renderHeight) {
-            pipeline->resize(extent.width, extent.height);
-            renderWidth = extent.width;
-            renderHeight = extent.height;
-            historyTracker.invalidate();
+                pipeline->resize(next.extent.width, next.extent.height);
+            }
+            return true;
+        } catch (const std::exception& e) {
+            restorePreviousPipeline(e.what());
+        } catch (...) {
+            restorePreviousPipeline("Failed to reconfigure quality pipeline");
         }
+        return false;
+    }
+
+    bool commitQuality(auto mutate) {
+        lastError.clear();
+        const auto commit = tryCommitQuality(qualitySession, mutate, [&](const QualityTransition& transition) {
+            return applyPipelineTransition(transition);
+        });
+        if (!commit.applied) {
+            if (lastError.empty())
+                lastError = commit.error;
+            return false;
+        }
+        failedViewport.reset();
+        syncQualityState();
+        if (commit.transition.resetHistory)
+            historyTracker.invalidate();
+        return true;
+    }
+
+    bool ensurePipeline(RenderExtent viewport, QualityPreset preset) {
+        if (pipeline && !failedViewport && qualityPlan().viewport == viewport && qualityPreset() == preset)
+            return true;
+        return commitQuality([&](QualitySession& candidate) { return candidate.select(preset, viewport); });
     }
 
     // Estimate a fixed orbit and shadow volume without following the moving subject every frame.
@@ -459,7 +546,7 @@ class Viewer {
 
     void submitDraw(const engine::render::Perspective& perspective, float lightAzimuthRad,
                     float timeSeconds) {
-        const auto profile = budgetProfile(activeQuality);
+        const unsigned activeShadowResolution = qualitySession.plan().shadowResolution;
         // Preserve vertex alpha when a rig cannot pack previous positions. Fall back to
         // single-frame shading for that rig instead of reusing unrelated temporal history.
         bool temporal = studioEnabled;
@@ -472,7 +559,7 @@ class Viewer {
             previousTime = timeSeconds;
         }
         const auto lightSetup = computeLightSetup(bounds, lightAzimuthRad);
-        const auto shadowSetup = computeShadowSetup(bounds, profile.shadowResolution);
+        const auto shadowSetup = computeShadowSetup(bounds, activeShadowResolution);
 
         engine::gpu::Lighting lighting;
         lighting.clear = lightSetup.clear;
@@ -575,6 +662,7 @@ class Viewer {
     std::unique_ptr<engine::gpu::Pipeline> pipeline;
     ModelBounds bounds;
     SceneDrawCounts sceneCounts;
+    QualitySession qualitySession;
     int activeQuality = static_cast<int>(QualityTier::standard);
     bool shadowsEnabled = true;
     bool studioEnabled = false;
@@ -590,6 +678,7 @@ class Viewer {
     FrameStats lastStats;
     unsigned renderWidth = 640u;
     unsigned renderHeight = 360u;
+    std::optional<RenderExtent> failedViewport;
     std::string lastError;
 };
 

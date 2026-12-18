@@ -70,22 +70,33 @@
             role="radio"
             aria-checked="false"
             data-quality="0"
-            title="Low · 960 px max edge · 512 shadow"
+            data-preset="performance"
+            title="Performance (Low) · 960 px max edge · 512 shadow"
           >Low</button>
           <button
             type="button"
             role="radio"
             aria-checked="true"
             data-quality="1"
-            title="Standard · 1440 px max edge · 1024 shadow"
+            data-preset="balanced"
+            title="Balanced (Standard) · 1440 px max edge · 1024 shadow"
           >Standard</button>
           <button
             type="button"
             role="radio"
             aria-checked="false"
             data-quality="2"
+            data-preset="high"
             title="High · 2048 px max edge · 2048 shadow"
           >High</button>
+          <button
+            type="button"
+            role="radio"
+            aria-checked="false"
+            data-quality="3"
+            data-preset="cinematic"
+            title="Cinematic · 2048 px max edge · 2048 shadow · 4× photometric MSAA when available"
+          >Cinematic</button>
         </div>
 
         <button
@@ -412,11 +423,13 @@
             role="radiogroup"
             aria-label="Render quality profile"
           >
-            <button type="button" role="radio" aria-checked="false" data-quality="0">Low</button>
-            <button type="button" role="radio" aria-checked="true" data-quality="1">Standard</button>
-            <button type="button" role="radio" aria-checked="false" data-quality="2">High</button>
+            <button type="button" role="radio" aria-checked="false" data-quality="0" data-preset="performance">Low</button>
+            <button type="button" role="radio" aria-checked="true" data-quality="1" data-preset="balanced">Standard</button>
+            <button type="button" role="radio" aria-checked="false" data-quality="2" data-preset="high">High</button>
+            <button type="button" role="radio" aria-checked="false" data-quality="3" data-preset="cinematic">Cinematic</button>
           </div>
-          <p class="quality-spec" id="quality-spec">1440 px max edge · 1024 shadow</p>
+          <p class="quality-spec" id="quality-spec">Loading quality settings…</p>
+          <p class="quality-offline" id="quality-reference-note">Reference is unavailable. It requires offline sampling.</p>
         </section>
 
         <section class="panel-group panel-group--legend" aria-label="Control reference">
@@ -580,6 +593,7 @@
             <div><dt><kbd>Y</kbd></dt><dd>Toggle Studio (TAA, filmic, bloom 0.12)</dd></div>
             <div><dt><kbd>I</kbd></dt><dd>Cycle debug: off, luminance, motion, depth, history, HDR headroom</dd></div>
             <div><dt><kbd>B</kbd></dt><dd>Toggle bloom strength</dd></div>
+            <div><dt><kbd>1</kbd>–<kbd>4</kbd></dt><dd>Quality: Performance (Low), Balanced (Standard), High, Cinematic (<kbd>5</kbd>: Reference offline-only)</dd></div>
             <div><dt>Controls panel</dt><dd>Lens mm (24 mm sensor), EV, white balance, contrast, saturation</dd></div>
           </dl>
         </div>

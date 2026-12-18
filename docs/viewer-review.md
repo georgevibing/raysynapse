@@ -33,7 +33,7 @@ python examples/night-line/centroid.py "$run/marquee/native-viewer-capture"
 python examples/night-line/centroid.py "$run/marquee/web-viewer-capture"
 ```
 
-The [diagnostic](../examples/night-line/centroid.py) compares 15 bulbs to their unjittered positions on the slow opening move. Inspect residual span, drift and the individual frames. This route is now a regression test. Reserve new motion for sign-off.
+The [diagnostic](../examples/night-line/centroid.py) compares 15 bulbs to their unjittered positions on the slow opening move. Inspect residual span, drift and the individual frames. Use the [motion comparison](motion-review.md) to localize differences and check return poses. This route is now a regression test. Reserve new motion for sign-off.
 
 ## Usage
 
