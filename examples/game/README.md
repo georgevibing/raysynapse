@@ -103,7 +103,7 @@ In the browser `?smoke=N` plays the same script at the current canvas size. Run 
 
 `make game` also runs the native play tests. Run `node --test examples/game/input.test.mjs` for the browser key and mouse mapping. It needs no GPU.
 
-[Check the browser player](review.md) with a scripted camera, interactive controls and a narrow viewport.
+[Check the browser player](review.md) with a scripted camera, interactive controls and a narrow viewport. [Compare the departing train](review.md#compare-the-departing-train) with `--smoke-scale 1` and `--smoke-scale 2` at a fixed frame.
 
 ## Options
 

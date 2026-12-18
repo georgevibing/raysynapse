@@ -35,6 +35,26 @@ Without supplied tangents the viewer separates shared vertices at mirrored UV bo
 
 Check the material name in the report before editing the mesh. The viewer stores normal scale from 0 to 8. A scale of 12 gives a warning and draws at 8. A negative scale blocks import. Occlusion strength, base color, roughness and metallic factors clamp to 0–1 with a warning. Emission after the strength multiplier caps at 65,504 per channel. Fix malformed numbers or color arrays in the exporter and rerun the report. An invalid replacement leaves the previous model available.
 
+## Try the Meridian plate
+
+Make two copies of the same railway sign with Blender 5.1. Use a new output directory. The [Blender script](../examples/model-viewer/meridian.py) creates an editable `Meridian.blend`, a wave normal map and two self-contained models. The right half of the brass pattern mirrors the left.
+
+```sh
+blender -b --factory-startup --python-exit-code 1 --python examples/model-viewer/meridian.py -- out/meridian
+node examples/model-viewer/batch-report.mjs --strict out/meridian/authored.glb out/meridian/generated.glb
+```
+
+Open [the viewer](../examples/model-viewer/README.md#browser-webgpu), drop **authored.glb** and set the light to 120°. Look at the raised bands above and below the numbers. Drop **generated.glb** and restore the same angle. The highlights should stay on the same ridges. Sweep with **Space** and watch both halves. Blender supplies the first file’s tangents. The viewer generates them for the second using the glTF normal map convention. Leave the green channel as exported.
+
+For the offline path, [build the Windows viewer](../examples/model-viewer/README.md#windows-d3d12) and run these commands from the repository root with its Node dependencies installed. Repeat with `generated` in both paths.
+
+```sh
+node engine/assets/compile.mjs out/meridian/authored.glb out/meridian/authored.pack
+out/viewer/player/model-viewer.exe out/meridian/authored.pack
+```
+
+Compare the two files **within each player**. The browser currently preserves more detail at glancing angles on this prop. If you previously saved a browser-generated pack with inverted relief, import the original GLB again. Keep your original Blender bake and exported tangents.
+
 ## Check a Blender camera
 
 1. Select the meshes and a perspective or orthographic camera in Blender. Export a self-contained glTF Binary with cameras enabled. Keep the file below 32 MiB.

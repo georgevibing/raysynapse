@@ -18,6 +18,7 @@ The script serves the folder on a free `127.0.0.1` port and stops the server at 
 |---|---|
 | `--out FOLDER` | New folder for the evidence. Defaults to a timestamp under `out/game-review` |
 | `--smoke N` | Scripted frames, 1 to 100000. Defaults to 180. From 180 on the shift must be won |
+| `--smoke-scale S` | Scripted render scale from 0.25 to 2. Defaults to 1. The interactive stage is independent. |
 | `--size WxH` | Viewport from 640x360 to 3840x2160. Defaults to 1280x720 |
 | `--timeout SECONDS` | Limit for each load and step, 5 to 1800. Defaults to 120. The smoke run gets another 0.1 s per frame |
 | `--channel NAME` | Playwright browser channel such as `chrome` or `msedge`. Defaults to `chromium` |
@@ -26,9 +27,20 @@ The script serves the folder on a free `127.0.0.1` port and stops the server at 
 
 The exit status is 0 when every check passed, 1 for a failed check or setup and 2 for invalid arguments.
 
+## Compare the departing train
+
+After [building the game](README.md), use the same camera at two render scales. The last car passes behind a narrow post near frame 597. Check the lit doorway at 586 and the lettering behind the train at 551.
+
+```sh
+node examples/game/review.mjs out/game-web/player --smoke 610 --smoke-scale 1 --out out/review-native-size
+node examples/game/review.mjs out/game-web/player --smoke 610 --smoke-scale 2 --out out/review-fine
+```
+
+Compare `scripted-final.png` in the two folders. Substitute the earlier frame count and fresh folders for another pose. In `report.json`, check `stages[0].view` for the actual scale and main target. At 1280 × 720, the 2× run draws at 2560 × 1440. Both screenshots and the HUD stay at 1280 × 720. A split view uses half the canvas width before scaling. The interactive test starts at 1× in both runs. Rebuild the player if these values are missing.
+
 ## What it checks
 
-1. **Scripted.** Opens `?smoke=N`, waits for every frame and checks the count and canvas size. With 180 frames or more both `window.nightShift.smoke.won` and `window.nightShift.won` must be true. Shorter runs record the win state without requiring it.
+1. **Scripted.** Opens `?smoke=N&scale=S`, waits for every frame and checks the count, canvas size, scale and main target dimensions. With 180 frames or more both `window.nightShift.smoke.won` and `window.nightShift.won` must be true. Shorter runs record the win state without requiring it.
 2. **Interactive.** Presses **Start shift**, samples 120 frames for timing, then takes the key and turns on the flashlight. It holds Z, tries 1 and 3, opens V, releases Z, and uses 2, V, 1 and 0 to return. Check the edges of the bars and the key in `interactive-low.png` and `interactive-high.png`. It then uses T twice, backtick, W with Space and the right arrow, backtick, C twice, N, X and R. Look for the clerk against the platform in `interactive-clerk.png`. It saves `interactive-split.png` with the split view open and `interactive-weather.png` after T switches the weather on. It then narrows the view to 390x844 and restores it.
 
 Both stages also require an empty `window.nightShift.notes`. The player lists missing station content there, including the reason when T has no dust to show. This check comes last, so the screenshots are saved first.

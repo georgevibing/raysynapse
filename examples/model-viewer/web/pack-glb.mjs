@@ -1711,6 +1711,13 @@ function triangulateIndices(rawIndices, mode) {
   throw new Error(`Unsupported primitive mode ${mode}`);
 }
 
+// UV derivatives follow increasing V (image down), while glTF tangent-space
+// green points up the image. Match the offline glTF-Transform conversion.
+// Keep the default +1 for a degenerate frame and never convert authored W.
+function generatedHandedness(dotB) {
+  return dotB > 0 ? -1 : 1;
+}
+
 // A shared vertex can sit on opposite sides of a mirrored UV seam. Keep
 // its first orientation on the original index. Only the other side needs
 // another vertex. Positions, normals and UVs still come from the source.
@@ -2014,7 +2021,7 @@ function buildPrimitiveGeometry({
           const cx = ny * tz - nz * ty;
           const cy = nz * tx - nx * tz;
           const cz = nx * ty - ny * tx;
-          tw = cx * bx + cy * by + cz * bz < 0 ? -1 : 1;
+          tw = generatedHandedness(cx * bx + cy * by + cz * bz);
         }
       }
 
@@ -2194,7 +2201,7 @@ function buildPrimitiveGeometry({
         const cy = unz * tx - unx * tz;
         const cz = unx * ty - uny * tx;
         const dotB = cx * genBitan[dst * 3] + cy * genBitan[dst * 3 + 1] + cz * genBitan[dst * 3 + 2];
-        tw = dotB < 0 ? -1 : 1;
+        tw = generatedHandedness(dotB);
       }
 
       if (mirrored) {

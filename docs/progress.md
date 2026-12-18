@@ -2,7 +2,24 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Match Blender normal direction
+
+**18 December 2026 · P2.5 · Experimental.** [Make a pair of Meridian plates](import-report.md#try-the-meridian-plate) with Blender 5.1.0, drop each in the browser viewer and compile each for Windows. Viewer tree `4d989788` on `abd5424`. No engine, shader or pack format change.
+
+- **Correction to the previous control.** The [strip test](#mirrored-normal-maps) correctly identified shared corners. Its reference incorrectly used increasing V for the green direction. Blender reverses V during glTF export and retains the original bitangent sign. [MikkTSpace’s glTF convention](https://github.com/donmccurdy/mikktspace-wasm/blob/main/README.md#usage), [glTF Transform 4.5.1](https://github.com/donmccurdy/glTF-Transform/blob/v4.5.1/packages/functions/src/tangents.ts#L105-L106) and [Three.js r180](https://github.com/mrdoob/three.js/blob/r180/examples/jsm/utils/BufferGeometryUtils.js#L96-L102) agree. Fix the two generated bases in the browser. Preserve supplied tangents, winding, node reflection and degenerate fallback. A shader-wide inversion would break authored assets. Two tests failed before the fix. All 17 [packing tests](../examples/model-viewer/pack-glb.test.mjs) pass, including flat, indexed and reflected cases.
+- **Evidence.** The original 17,212-triangle plate has two wave panels with opposite U, six materials and raised lettering. Both exports pass strict preflight. Compare yaw 11°, pitch 5°, zoom 1.25, 1440 × 810 at 12 light azimuths from 0° through 330° in steps of 30°. In x 325–1127, y 200–610, the old WebGPU import without tangents differed from Blender’s authored version by 57,229–60,189 RGB pixels per pose. Now zero on all 12. The supplied-tangent browser images stayed unchanged. Offline compiler to D3D12 also matched its authored control at every angle. Independent review confirmed the result. The input GLB SHA-256 prefixes are `476fab4ac91e` and `c385d052fb35`. Rebuilding twice changed some UV and tangent floats on untextured parts, up to 0.000101, with no change to the mapped panels or image.
+- **Remaining difference.** At 300° browser brass looks sharper than Windows. Giving both players the identical authored pack (`3e0acbf3eb33`) left mean absolute RGB error at 4.040 byte levels. A diagnostic switch from [8× anisotropy](../engine/device/webgpu/scene-pass.cpp) to [trilinear filtering](../engine/device/d3d12/device.cpp) in the browser reduced that to 0.593. It did not explain every pixel. Keep the current filters. This is separate from the sign error and from full tangent baker equivalence.
+
+## Follow the departing train
+
+**18 December 2026 · P1.3 and P1.4 · Experimental.** [Repeat a pose](../examples/game/review.md#compare-the-departing-train) with `--smoke-scale`. Game tree `2f011d36` keeps the player from `abd5424`. The review reports actual dimensions and rejects missing or mismatched targets. At 1280 × 720, 610 frames at 1× and 2× and 60 frames at 0.75× in split view reached 1280 × 720, 2560 × 1440 and 480 × 540 main targets respectively. Interactive checks passed after each run.
+
+- **Motion.** RTX 4090, driver 32.0.16.1692, D3D12 and Chromium 160.0.8195.19 WebGPU. Read back frames 360 and 550–610 in separate untimed runs, 248 images. Use one-based counts. In x 350–929, y 395–561 track the rightmost column with at least 24 red body pixels (R > 55, R > 1.8G and R > 1.35B). The tail moves from x 630 to 386 with no reversal and stays within two pixels of 2× on both players. Independent review identified post occlusion at 597. Lettering at 551 and the moving door lamp at 586 still alias. No missing carriage. Keep 1× and offer higher scale where affordable.
+- **Cost.** After a warmup per scale, run three pairs of 610-frame shifts in 1/2, 2/1, 1/2 order without screenshots. Median of run-mean CPU steps at 1× and 2× was 2.62 and 2.69 ms on native, 1.26 and 1.26 ms in Chromium. Separate interactive browser CPU p95 was 1.6 ms and frame interval p95 7.1 ms. These are smoke observations. GPU timestamps, production AA and the release matrix remain open.
+
 ## Mirrored normal maps
+
+**Updated finding.** The [Blender comparison](#match-blender-normal-direction) supersedes this strip’s handedness reference. The vertex split remains necessary.
 
 **18 December 2026 · P2.5 · Experimental.** [Check a normal map](import-report.md#check-a-normal-map) in the browser viewer. Model viewer tree `61375289` on `3d82b0d`, compared with `c806b20`. Engine unchanged. Run `node --test examples/model-viewer/pack-glb.test.mjs examples/model-viewer/import-report.test.mjs examples/model-viewer/batch-report.test.mjs`.
 

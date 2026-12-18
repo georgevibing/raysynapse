@@ -48,6 +48,7 @@ Options
                      Default out/game-review/<UTC time>
   --smoke N          Scripted frames, 1 to 100000. Default ${WIN_FRAMES}
                      From ${WIN_FRAMES} on the shift must be won
+  --smoke-scale S    Scripted render scale, 0.25 to 2. Default 1. Interactive starts at 1
   --size WxH         Browser viewport, 640x360 to 3840x2160. Default 1280x720
   --timeout SECONDS  Limit for each load and each step, 5 to 1800. Default 120
                      The smoke run gets another 0.1 s per frame
@@ -90,6 +91,7 @@ function readOptions(argv) {
     try {
         parsed = parseArgs({args: argv, allowPositionals: true, options: {
             out: {type: "string"}, smoke: {type: "string", default: String(WIN_FRAMES)},
+            "smoke-scale": {type: "string", default: "1"},
             size: {type: "string", default: "1280x720"}, timeout: {type: "string", default: "120"},
             channel: {type: "string", default: "chromium"}, json: {type: "boolean", default: false},
             help: {type: "boolean", short: "h", default: false}
@@ -104,10 +106,14 @@ function readOptions(argv) {
     if (!size) throw new UsageError("Use --size WIDTHxHEIGHT, for example 1280x720")
     if (!/^[a-z][a-z-]{0,31}$/.test(values.channel))
         throw new UsageError("Use a Playwright channel such as chromium, chrome or msedge")
+    const smokeScale = Number(values["smoke-scale"])
+    if (!(smokeScale >= 0.25 && smokeScale <= 2))
+        throw new UsageError(`Use --smoke-scale with a number from 0.25 to 2. Received ${values["smoke-scale"] || "nothing"}`)
     if (values.out === "") throw new UsageError("Use --out with a folder name")
     return {
         player: positionals[0] ?? DEFAULT_PLAYER,
         out: values.out ?? join("out", "game-review", new Date().toISOString().replace(/\D/g, "").slice(0, 17)),
+        smokeScale,
         smoke: wholeNumber(values.smoke, "--smoke", 1, 100000),
         viewport: {
             width: wholeNumber(size[1], "--size width", 640, 3840),
@@ -468,7 +474,7 @@ function checkNotes(notes) {
     check(!notes.length, "The station loaded with fallbacks. " + notes.join(". "))
 }
 
-function scripted({smoke: frames, viewport, limit}) {
+function scripted({smoke: frames, smokeScale, viewport, limit}) {
     return async ({stage, wait, evaluate, inspect}) => {
         const start = performance.now()
         await wait(() => ["smoke", "smoke-done"].includes(window.nightShift?.state), undefined, "Loading the smoke page")
@@ -484,6 +490,17 @@ function scripted({smoke: frames, viewport, limit}) {
             `The smoke run drew ${status.frames} of ${frames} frames`)
         check(near(status.smoke.width, viewport.width) && near(status.smoke.height, viewport.height),
             `The smoke canvas is ${status.smoke.width}x${status.smoke.height} in a ${viewport.width}x${viewport.height} view`)
+        // scripted() in main.cpp toggles split on zero-based frames 36 and 72.
+        // Our maximum viewport at 2x fits the target budget including the feed.
+        const split = frames > 36 && frames <= 72
+        const width = split ? Math.floor(status.smoke.width / 2) : status.smoke.width
+        const scale = Math.fround(smokeScale)
+        const expectedWidth = Math.round(width * scale)
+        const expectedHeight = Math.round(status.smoke.height * scale)
+        const {viewWidth, viewHeight} = status
+        stage.view = {scale: status.scale, viewWidth, viewHeight}
+        check(status.scale === scale && viewWidth === expectedWidth && viewHeight === expectedHeight,
+            `Expected a ${expectedWidth}x${expectedHeight} main target at ${smokeScale}x. Got ${JSON.stringify(stage.view)}`)
         check(Number.isFinite(status.smoke.meanCpuMs), "The smoke run reported no CPU time")
         await inspect("final")
         // The player fails such a run itself. Checking both public fields also
@@ -634,7 +651,8 @@ async function review(chromium, root, folder, options, report, log) {
         }
         const judge = await bounded(browser.newPage(), options.limit, "Image page")
         const env = {browser, judge, origin: server.origin, options, folder, report, log}
-        await runStage(env, "scripted", "smoke=" + options.smoke, scripted(options))
+        const query = new URLSearchParams({smoke: options.smoke, scale: options.smokeScale})
+        await runStage(env, "scripted", query.toString(), scripted(options))
         // ?drag keeps pointer lock out of a run that has no visible window.
         await runStage(env, "interactive", "drag", interactive(options))
     } finally {
@@ -713,7 +731,8 @@ async function main(argv) {
     const started = performance.now()
     const report = {
         version: 2, ok: false, startedAt: new Date().toISOString(), durationMs: 0,
-        player: options.player, smokeFrames: options.smoke, viewport: options.viewport, limitMs: options.limit,
+        player: options.player, smokeFrames: options.smoke, smokeScale: options.smokeScale,
+        viewport: options.viewport, limitMs: options.limit,
         platform: process.platform, node: process.versions.node, browser: null, gpu: null,
         stages: [], failures: [], console: [], limitations: LIMITATIONS
     }

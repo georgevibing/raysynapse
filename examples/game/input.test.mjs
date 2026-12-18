@@ -1,4 +1,6 @@
 import assert from "node:assert/strict"
+import {spawnSync} from "node:child_process"
+import {fileURLToPath} from "node:url"
 import {test} from "node:test"
 import {BUTTONS, EDGE_KEYS, HANDLED_KEYS, HELD_KEYS, createInput} from "./input.mjs"
 
@@ -117,3 +119,27 @@ test("unrelated keys are left to the browser", () => {
     assert.equal(input.take(0.016).buttons, 0)
     assert.throws(() => createInput({turnRate: 0}), RangeError)
 })
+
+const REVIEW = fileURLToPath(new URL("./review.mjs", import.meta.url))
+
+function runReview(args) {
+    const result = spawnSync(process.execPath, [REVIEW, ...args], {encoding: "utf8"})
+    assert.ifError(result.error)
+    return result
+}
+
+test("--help documents --smoke-scale for scripted mode", () => {
+    const result = runReview(["--help"])
+    assert.equal(result.status, 0)
+    assert.match(result.stdout, /--smoke-scale/)
+    assert.match(result.stdout, /scripted/i)
+})
+
+for (const value of ["0", "2.1", "NaN", "Infinity", "abc", "1.5x", ""]) {
+    test(`rejects invalid --smoke-scale value ${JSON.stringify(value)}`, () => {
+        const result = runReview(["--smoke-scale", value])
+        assert.equal(result.status, 2)
+        assert.match(result.stderr, /--smoke-scale/)
+        assert.match(result.stderr, /0\.25 to 2/)
+    })
+}

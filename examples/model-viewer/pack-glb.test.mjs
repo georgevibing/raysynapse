@@ -734,9 +734,9 @@ describe('packGlb: valid GLB imports and SCENE001 layout', () => {
     assert.equal(parsed.nodes.length, 4);
     assert.equal(parsed.nodes[3].name, 'MirroredChild~unmirror');
     assert.equal(parsed.nodes[3].parent, 2);
-    // Generated UV tangents on normal quad match (1, 0, 0, -1)
+    // The quad has V decreasing along +Y. glTF tangent-space green points up the image.
     assert(Math.abs(parsed.vertices[8] - 1) < 1e-5);
-    assert.equal(parsed.vertices[11], -1);
+    assert.equal(parsed.vertices[11], 1);
     // Mirrored draw reversed winding & negated X and tangent.w
     const mirroredDraw = parsed.draws[2];
     const mv0 = parsed.indices[mirroredDraw.first];
@@ -746,7 +746,7 @@ describe('packGlb: valid GLB imports and SCENE001 layout', () => {
     assert.equal(parsed.vertices[mv0 * 16], 0);
     assert.equal(parsed.vertices[mv1 * 16 + 1], 1); // vertex 2 has y=1
     assert.equal(parsed.vertices[mv2 * 16], -1); // vertex 1 had x=1, now -1
-    assert.equal(parsed.vertices[mv0 * 16 + 11], 1); // flipped handedness from -1 to +1
+    assert.equal(parsed.vertices[mv0 * 16 + 11], -1); // flipped handedness from +1 to -1
   });
 
   test('supports interleaved buffers, byteOffset, normalized UINT16 UVs, sparse overlay, TRIANGLE_STRIP and TRIANGLE_FAN', async () => {
@@ -1406,7 +1406,7 @@ describe('packGlb: valid GLB imports and SCENE001 layout', () => {
     }
     const normalPng = makePng(2, 2, normalRgba);
 
-    const makeStripGlb = ({ uvs, tangents = null, points = positions, mode = 4 }) => {
+    const makeStripGlb = ({ uvs, tangents = null, points = positions, mode = 4, flat = false, reflect = false }) => {
       const bin = new BinaryBuilder();
       const bPos = bin.append(points);
       const bNorm = bin.append(normals);
@@ -1426,7 +1426,8 @@ describe('packGlb: valid GLB imports and SCENE001 layout', () => {
         { bufferView: 2, componentType: 5126, count: points.length / 3, type: 'VEC2' },
         { bufferView: 3, componentType: 5123, count: 12, type: 'SCALAR' },
       ];
-      const attributes = { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2 };
+      const attributes = { POSITION: 0, TEXCOORD_0: 2 };
+      if (!flat) attributes.NORMAL = 1;
       if (tangents) {
         const bTan = bin.append(tangents);
         const bvIdx = bufferViews.length;
@@ -1440,7 +1441,7 @@ describe('packGlb: valid GLB imports and SCENE001 layout', () => {
         {
           asset: { version: '2.0' },
           scenes: [{ nodes: [0] }],
-          nodes: [{ name: 'Strip', mesh: 0 }],
+          nodes: [{ name: 'Strip', mesh: 0, scale: reflect ? [-1, 1, 1] : undefined }],
           images: [{ name: 'Normal', bufferView: 4, mimeType: 'image/png' }],
           textures: [{ source: 0 }],
           materials: [{ name: 'NormalMapped', normalTexture: { index: 0 } }],
@@ -1455,7 +1456,7 @@ describe('packGlb: valid GLB imports and SCENE001 layout', () => {
 
     const unmirroredUvs = new Float32Array([0, 0, 0.5, 0, 1, 0, 0, 1, 0.5, 1, 1, 1]);
     const identityTangents = new Float32Array([
-      1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1,
+      1, 0, 0, -1, 1, 0, 0, -1, 1, 0, 0, -1, 1, 0, 0, -1, 1, 0, 0, -1, 1, 0, 0, -1,
     ]);
     // Symmetric strip u = abs(x), v = y: shared seam vertices (1, 4) have opposite UV handedness on left vs right
     const mirroredUvs = new Float32Array([1, 0, 0, 0, 1, 0, 1, 1, 0, 1, 1, 1]);
@@ -1464,7 +1465,7 @@ describe('packGlb: valid GLB imports and SCENE001 layout', () => {
     ]);
 
     await withMockBrowserImageEnv(async () => {
-      // 1. Identity / no UV mirror: unchanged indexed topology and byte-identical to authored (1,0,0,1) tangents
+      // 1. Identity / no UV mirror: unchanged indexed topology and byte-identical to authored (1,0,0,-1) tangents
       const unmirroredRes = await packGlb(makeStripGlb({ uvs: unmirroredUvs }));
       const unmirroredAuthoredRes = await packGlb(
         makeStripGlb({ uvs: unmirroredUvs, tangents: identityTangents }),
@@ -1478,12 +1479,28 @@ describe('packGlb: valid GLB imports and SCENE001 layout', () => {
         assert(Math.abs(unmirroredParsed.vertices[o + 8] - 1) < 1e-5);
         assert(Math.abs(unmirroredParsed.vertices[o + 9]) < 1e-5);
         assert(Math.abs(unmirroredParsed.vertices[o + 10]) < 1e-5);
-        assert.equal(unmirroredParsed.vertices[o + 11], 1);
+        assert.equal(unmirroredParsed.vertices[o + 11], -1);
       }
       assert.equal(
         Buffer.compare(Buffer.from(unmirroredRes.bytes), Buffer.from(unmirroredAuthoredRes.bytes)),
         0,
       );
+
+      // Blender exports V = 1 - v while retaining bitangent_sign. Here increasing
+      // image height points along -Y. Reconstruct the direction, including for
+      // generated flat normals and negative determinant nodes.
+      for (const flat of [false, true]) {
+        for (const reflect of [false, true]) {
+          const input = makeStripGlb({ uvs: mirroredUvs, flat, reflect });
+          const mesh = parseAndValidateScene001((await packGlb(input)).bytes);
+          const start = mesh.draws[0].first;
+          for (const index of mesh.indices.slice(start, start + stripIndices.length)) {
+            const v = mesh.vertices.subarray(index * 16, index * 16 + 16);
+            const greenY = (v[5] * v[8] - v[3] * v[10]) * v[11];
+            assert.equal(greenY, -1, `Image-up normal, flat=${flat}, reflected=${reflect}`);
+          }
+        }
+      }
 
       // 2. Authored TANGENT on the mirrored UV strip: preserved verbatim without splitting
       const authoredRes = await packGlb(
@@ -1510,7 +1527,7 @@ describe('packGlb: valid GLB imports and SCENE001 layout', () => {
         const result = await packGlb(input);
         assert.equal(result.stats.vertices, 6);
         const mesh = parseAndValidateScene001(result.bytes);
-        assert.deepEqual(Array.from(mesh.indices, i => mesh.vertices[16 * i + 11]), [1, 1, 1, -1, -1, -1]);
+        assert.deepEqual(Array.from(mesh.indices, i => mesh.vertices[16 * i + 11]), [-1, -1, -1, 1, 1, 1]);
       }
 
       // 3. UV-mirrored seam without TANGENT: every triangle corner must get its side's UV tangent frame
@@ -1537,7 +1554,7 @@ describe('packGlb: valid GLB imports and SCENE001 layout', () => {
           assert.deepEqual([z, nx, ny, nz, u, v], [0, 0, 0, 1, Math.abs(x), y]);
           assert.equal(tx, side, 'Tangent must follow increasing U on this side');
           assert(Math.abs(ty) < 1e-6 && Math.abs(tz) < 1e-6);
-          assert.equal(tw, side, 'Incorrect handedness at the mirrored UV seam');
+          assert.equal(tw, -side, 'Image up follows decreasing V on both sides of the seam');
           if (x === 0) seam.get(side).add(i);
         }
       }
