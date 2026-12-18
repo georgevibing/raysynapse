@@ -64,6 +64,8 @@ On viewports narrower than `1350 px`, the **Controls** panel starts collapsed; o
 
 Drop or pick a single self-contained `.glb` up to **32 MiB** (`web/pack-glb.mjs`). Packing stays local with no server upload. Expand the [import report](../../docs/import-report.md) below the asset name to see limitations or save the JSON. The viewer keeps the previous scene on a file validation error. Reload the page after device loss.
 
+[Try a Blender camera](../../docs/import-report.md#check-a-blender-camera) to see which framing is omitted. The static viewer warns when it discards extra UV sets and identifies the set it keeps.
+
 - **Supported:** static triangles, `KHR_materials_emissive_strength`, `KHR_texture_transform`, `KHR_mesh_quantization`, PNG/JPEG images (up to `4096×4096`).
 - **Unsupported / fallbacks:** external `.gltf` and external URIs are rejected; `KHR_draco_mesh_compression` and `EXT_meshopt_compression` are rejected; `SCENE001` keeps **one UV set per primitive** (bake the surface maps onto one UV set with the same transform before export); the viewer warns on `emissiveTexture` and uses the RGB `emissiveFactor`; other optional `KHR_*` extensions warn and fall back to standard PBR; animations, skins, and morphs import rest/bind pose.
 - **Browser requirements:** secure context (`https://`, `localhost`, or `127.0.0.1`, not `file://`) and hardware WebGPU. Software fallback adapters are rejected; uncaptured errors or device loss show a reload curtain.

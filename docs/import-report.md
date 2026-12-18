@@ -4,6 +4,14 @@ The browser model viewer packs local `.glb` files on the client via [pack-glb.mj
 
 In the source viewer, drop a self-contained GLB and expand **Import report** below the asset name. Check warnings before deciding to use the result. Save the JSON to keep the file summary and any load error together. Fix the export and try the same file again. Choosing the built-in example clears the report. The report is a metadata estimate. Packing and device upload can still fail.
 
+## Check a Blender camera
+
+1. Select the meshes and a perspective or orthographic camera in Blender. Export a self-contained glTF Binary with cameras enabled. Keep the file below 32 MiB.
+2. Open it in the source WebGPU viewer. The viewer frames the geometry itself. Expand **Import report** and check the first referenced camera path. Save the JSON and look for `scene.cameras_omitted` in `report.features.approximated`. Its count covers the referenced nodes in the active scene.
+3. Export again without cameras. Compare the view and the report. The geometry should match and the camera warning should disappear. Use a [stage take](optics.md#stage-camera-takes) for authored movement in the viewer.
+
+A missing projection, invalid reference or impossible near/far range produces `scene.invalid_camera`. The current model stays visible. Check the named node or projection field, correct the source and retry. A perspective camera may omit the far plane. The viewer checks active references and follows the [glTF camera rules](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#camera). Use a full validator for the rest of the file.
+
 ## UI wiring and API
 
 Import helpers from either [import-report.mjs](../examples/model-viewer/web/import-report.mjs) or [pack-glb.mjs](../examples/model-viewer/web/pack-glb.mjs):
@@ -83,6 +91,8 @@ To export a `.glb` that loads cleanly in the RaySynapse browser viewer:
 | Embedded PNG / JPEG (`≤ 4096×4096`, `≤ 256 MiB` total mipmapped) | Supported | Decoded locally; ORM auto-packed | — |
 | KTX2 (`KHR_texture_basisu`) / WebP (`EXT_texture_webp`) | Optional fallback only | An optional texture needs a valid PNG or JPEG in its core `source`. A required extension or missing fallback blocks import. | Export PNG or JPEG images in Blender |
 | Single UV set + shared `KHR_texture_transform` | Supported | Baked into vertex UVs | — |
+| Extra UV sets | Approximated | A warning identifies which set the primitive keeps, including a texture transform override | Check the selected mapping in Blender |
+| Active camera | Approximated | Viewer supplies framing | Export geometry alone or set up a stage take |
 | Different UV sets or transforms across Base Color / Normal / Metallic-Roughness | Rejected | Import blocked | Bake all material maps onto one UV set with matching transforms |
 | `occlusionTexture` on different UV set or missing UV | Approximated | Optional AO skipped or UVs defaulted | Bake AO onto the primary UV set (or ORM red channel) |
 | Non-default sampler wrap/filter (`CLAMP_TO_EDGE`, `NEAREST`) | Approximated | Rendered with `REPEAT` + trilinear mipmaps | Add UV padding or keep UVs in `[0, 1]` |

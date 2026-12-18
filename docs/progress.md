@@ -218,3 +218,38 @@ The old area sum accepted duplicated half-panels. The new check compares facing,
 | WebGPU | 5.505 / 5.964 | 0.635 / 0.765 | 939–1202 | 358866924 |
 
 Largest paired increase over temporal alone for either grade with bloom was 0.456 ms native and 0.263 ms web. Maximum measured interval was 10.935 ms. Readback preflight reached 6.42 ms CPU p95 and 13.304 ms GPU p95 in Chromium. These short probes include extra work and precede the warmed trials. Clock logging started partway through and cannot explain the preflight or prove a speedup. Display pacing, independent projects, continuous held-out motion and the combined release check stay open. No qualification status changes.
+
+## C14 camera reporting and coverage
+
+### Check a Blender import
+
+Run the [camera check](import-report.md#check-a-blender-camera) in the WebGPU viewer. Export one model with and without a camera. The static viewer now identifies the camera it omits and which UV set survives. A malformed active camera stops packing before the previous scene is replaced. No engine, scene format, shader, stage camera or Windows importer change.
+
+The [C13 source](https://github.com/georgevibing/raysynapse/tree/056967c59214c3b8a0d52334a8d206c3b736cd91) supplied the comparison. Blender 5.1 exported Night Line without cameras (GLB SHA-256 prefix `c298fd2ee494`), then with perspective camera node 92 and identical binary payload. A third export used a second UV set for an emissive image on the case. [Khronos Validator](https://github.com/KhronosGroup/glTF-Validator) 2.0.0-dev.3.10 found zero errors and 47 generated-tangent warnings per file. Camera omission, the extra UV set and uniform emission fallback all appeared in the saved report. The live browser rejected an invalid far plane and retained the previous image byte for byte. The camera-free and camera-equipped views also matched. This checks disclosure of loss. Preserving authored framing, the mapped emission and separate UVs still requires work.
+
+At 1672 × 941 High, fresh hardware Chromium players on RTX 4090, alternating old / new, new / old, old / new. File selection to the camera file title took 540 / 555, 544 / 543 and 568 / 543 ms. All six captures matched (`4d82b72a4192`). Maximum observed sum of browser process working sets was 1,192,026,112 / 1,190,920,192 bytes old / new. Sampling every 15 ms plus process enumeration can miss peaks and count shared pages twice. These are cold UI measurements, separate from GPU allocation and frame budgets. No speed claim. Candidate module SHA-256 prefixes `af7423a4c00d` for report and `fdafc2383935` for packer.
+
+### Measure real emitter coverage
+
+Use [the geometry diagnostic](../examples/model-viewer/finish-probe/README.md#rasterize-a-small-emitter) on D3D12 and Chromium WebGPU. The two-triangle emitter and four samples per pixel distinguish lost coverage from loss during nonlinear extraction. The production shader is the post-average control. The alternative extracts each covered sample first. Preserve the earlier 28/32 failures in the duplicated-lane probe. Its fractional RGB input differs from actual raster coverage.
+
+| Square side | Trials per API at nominal size | Post-average failures | Per-sample failures | Completely missed |
+|---|---:|---:|---:|---:|
+| 0.375 px | 128 | 128 | 128 | 54 |
+| 1 px | 64 | 48 | 0 | 0 |
+| 2 px | 64 | 64 | 0 | 0 |
+
+The 0.375 px grid lost all samples at 30 of 64 positions on each API. The horizontal sweeps lost 12 of 32 at each intensity. Per-sample extraction removes the large shift in energy at one pixel but cannot recover absent samples. The dense control magnified each footprint by 4× or 8× per axis and normalized centroid distances back to nominal pixels. All 256 per-sample cases met the numeric energy and centroid bounds at this scale. Both APIs agreed on every mask. This experiment measures energy and centroid only. The larger footprint changes the apparent spread of the fixed filter. Retain the current default. Test a bounded additional sample pass on selected subpixel emitters against this reference, then compare the real sign in motion and charge the full path against the 0.6 ms budget.
+
+Final probe program SHA-256 prefixes `cf8f26216b26` (DXIL) and `6ef00b238a2d` (WGSL), driver 32.0.16.1692. Both controls reproduced all 28 earlier bloom failures. All swatches matched the corresponding control within each build. The integrated D3D12 diagnostic differed from the first isolated build in the post-average channel by up to 0.000000716. The masks and alternative were bit-identical. Both builds met the predeclared 0.00002 field residual check. Across the final runs the largest residual was 0.000001558.
+
+### Identify the winning face
+
+Use the [22 C13 diagnostic poses](#what-changed-the-decision) with the original and capped packs. For an isolated instrumented draw expand original indices in order. Pass a flat triangle index from the vertex ID and encode it plus facing in two half-float channels. Keep red and view depth, record the surface normal and inspect all four samples in each 3 × 3 patch. An independent decoder matched all 9,504 original red, alpha and view-depth samples against the earlier capture. Modified channels affect temporal history, so discard this diagnostic for final-image and pacing comparisons.
+
+| Tick and lane | D3D12 original | WebGPU original | Capped pack |
+|---|---|---|---|
+| 403, 0 | 144732 back | 144681 front | Both 144729 front |
+| 382, 1 | 236989 front | 236990 front | 237085 vs 237086 front |
+
+Indices are zero-based. The first pair shares a cap edge. The second pair shares a bevel edge with opposing winding and separate vertex normals. At 382 the observed normals differ by about 45° and linear red is 10.77 vs 0.048. Nominal projection places that sample about 0.00167 pixel from the shared edge. The recorded depth varying is interpolated at the pixel centre. It cannot settle the actual per-sample depth test. [Rasterization rules](https://learn.microsoft.com/en-us/windows/win32/direct3d11/d3d10-graphics-programming-guide-rasterizer-stage-rules) explain this distinction. [Filament's geometric filtering](https://github.com/google/filament/blob/30c80ec479abd3e693c33a5ea095ccc7b0b44ee4/shaders/src/surface_shading_lit.fs#L219-L223) uses the geometric normal. A within-face derivative alone can miss the jump across this split edge. Isolate the two faces, their sample depths and order before changing roughness or history. Keep the four independent history defects and the unseen route separate.

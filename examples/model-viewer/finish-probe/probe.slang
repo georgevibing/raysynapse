@@ -35,7 +35,25 @@ void csProbe(uint3 thread : SV_DispatchThreadID) {
     uint tag = 0;
     [unroll] for (int k = 0; k < 4; k++)
         tag |= uint(motion.Load(pixel,k).w) << (4 * k);
-    outBloom[index] = float4(opticalBloom(pixel,value), float(tag));
+    float3 bloom = opticalBloom(pixel,value);
+    if (frame.screen.z == 2.f) {
+        // Store the production result, the alternative and a directly observed
+        // coverage mask. Achromatic input, unity exposure, no temporal feedback.
+        uint mask = 0;
+        [unroll] for (int k = 0; k < 4; k++)
+            if (sceneColor.Load(pixel,k).r > 0) mask |= 1u << k;
+        float extracted = 0;
+        for (int y = -2; y <= 2; ++y) for (int x = -2; x <= 2; ++x) {
+            int2 q = int2(bloomIndex(pixel.x+x,int(width)), bloomIndex(pixel.y+y,int(height)));
+            float weight = bloomWeight(x) * bloomWeight(y) * .25f;
+            [unroll] for (int i = 0; i < 4; ++i) {
+                float c = sceneColor.Load(q,i).r;
+                extracted += weight * c * bloomGain(c);
+            }
+        }
+        bloom = float3(bloom.r, extracted, float(mask));
+    }
+    outBloom[index] = float4(bloom, float(tag));
     if (frame.screen.z == 0.f) {
         outLinear[index] = float4(value, float(tag));
         outDisabled[index] = uint4(encodeUnorm8(probeDisabled(value)), 255u);

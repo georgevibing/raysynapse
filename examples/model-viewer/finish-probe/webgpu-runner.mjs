@@ -1,4 +1,5 @@
 import {
+  MODE_AREA,
   MODE_BLOOM,
   MODE_COLOUR,
   PARAMS_BYTE_LENGTH,
@@ -106,7 +107,7 @@ export async function runWebGpuProbe({
       ],
     });
     let verifiedLanePixels = 0;
-    function encode(field, params, copies) {
+    function encode(field, params, copies, vertices = 3) {
       device.queue.writeBuffer(paramsBuf, 0, params);
       device.queue.writeBuffer(fieldBuf, 0, field);
       const encoder = device.createCommandEncoder();
@@ -115,7 +116,7 @@ export async function runWebGpuProbe({
       });
       draw.setPipeline(raster);
       draw.setBindGroup(0, inputs);
-      draw.draw(3);
+      draw.draw(vertices);
       draw.end();
       const pass = encoder.beginComputePass();
       pass.setPipeline(pipeline);
@@ -151,11 +152,12 @@ export async function runWebGpuProbe({
       });
     }
 
-    const bloomUniforms = buildUniformBuffer({ width, height, mode: MODE_BLOOM, finish, exposure });
+    const area = bloomCases[0].kind === 'area';
+    const bloomUniforms = buildUniformBuffer({ width, height, mode: area ? MODE_AREA : MODE_BLOOM, finish, exposure });
     const bloomReadbacks = [];
     for (const item of bloomCases) {
       const field = buildBloomField(item, width, height);
-      encode(field, bloomUniforms, [[outBloomBuf, readBloom]]);
+      encode(field, bloomUniforms, [[outBloomBuf, readBloom]], area ? 9 : 3);
       const bloomData = await readStagingBuffer(readBloom, Float32Array);
       requireFourLanes(bloomData, pixelCount);
       verifiedLanePixels += pixelCount;

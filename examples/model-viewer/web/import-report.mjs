@@ -623,7 +623,7 @@ function createReportBuilder(fileName, byteLength) {
   };
 }
 
-function classifyPackError(errorMessage, builder) {
+function classifyPackError(errorMessage, builder, errorCode = null) {
   const msg = sanitizeText(String(errorMessage ?? ''), 260);
   if (!msg) return;
   builder.setPrimaryError(msg);
@@ -633,6 +633,17 @@ function classifyPackError(errorMessage, builder) {
       builder.addItem('rejected', item);
     }
   };
+
+  if (errorCode === CAMERA_ERROR_CODE) {
+    rejectOnce({
+      code: CAMERA_ERROR_CODE,
+      category: 'scene',
+      title: 'Invalid glTF camera definition',
+      detail: msg,
+      fixId: 'fix-corrupt-glb',
+    });
+    return;
+  }
 
   if (/KHR_draco_mesh_compression/i.test(msg)) {
     rejectOnce({
@@ -869,6 +880,68 @@ class ContainerError extends Error {
     super(message);
     this.code = code;
   }
+}
+
+export const CAMERA_ERROR_CODE = 'scene.invalid_camera';
+
+export function formatCameraOmittedMessage(firstPath) {
+  return `The viewer ignores cameras and uses its own framing. First camera at ${firstPath}.`;
+}
+
+export function createCameraError(message) {
+  return Object.assign(new Error(message), { code: CAMERA_ERROR_CODE });
+}
+
+const CAMERA_PROJECTION_SPECS = Object.freeze({
+  perspective: [
+    ['yfov', true, (v) => v > 0],
+    ['znear', true, (v) => v > 0],
+    ['zfar', false, (v, p) => v > p.znear],
+    ['aspectRatio', false, (v) => v > 0],
+  ],
+  orthographic: [
+    ['xmag', true, (v) => v !== 0],
+    ['ymag', true, (v) => v !== 0],
+    ['znear', true, (v) => v >= 0],
+    ['zfar', true, (v, p) => v > p.znear],
+  ],
+});
+
+// Shared with pack-glb. Validates glTF 2.0 §5.12-§5.14 camera references.
+export function validateGltfCamera(rawCameras, cameraIndex, nodeIndex, validatedCameras = null) {
+  const refPath = `nodes[${nodeIndex}].camera`;
+  const fail = (path, message) => ({ ok: false, path, message });
+  if (!isNonNegInt(cameraIndex) || !Array.isArray(rawCameras) || cameraIndex >= rawCameras.length) {
+    return fail(refPath, `Invalid camera reference at ${refPath}`);
+  }
+  if (validatedCameras?.has(cameraIndex)) return { ok: true, path: refPath };
+  const camPath = `cameras[${cameraIndex}]`;
+  const cam = rawCameras[cameraIndex];
+  if (!isPlainObject(cam)) return fail(camPath, `Invalid camera object at ${camPath}`);
+  if (typeof cam.type !== 'string' || !hasOwn(CAMERA_PROJECTION_SPECS, cam.type)) {
+    const kind = typeof cam.type === 'string' ? ` "${sanitizeText(cam.type, 40)}"` : '';
+    return fail(`${camPath}.type`, `Invalid camera type${kind} at ${camPath}.type`);
+  }
+  const other = cam.type === 'perspective' ? 'orthographic' : 'perspective';
+  if (cam[other] !== undefined) {
+    return fail(`${camPath}.${other}`, `Camera at ${camPath} must not define ${other}`);
+  }
+  const proj = cam[cam.type];
+  if (!isPlainObject(proj)) {
+    return fail(`${camPath}.${cam.type}`, `Missing or invalid ${cam.type} projection at ${camPath}.${cam.type}`);
+  }
+  for (const [key, required, valid] of CAMERA_PROJECTION_SPECS[cam.type]) {
+    const val = proj[key];
+    if (val === undefined) {
+      if (required) return fail(`${camPath}.${cam.type}.${key}`, `Missing ${key} at ${camPath}.${cam.type}.${key}`);
+      continue;
+    }
+    if (typeof val !== 'number' || !Number.isFinite(val) || !valid(val, proj)) {
+      return fail(`${camPath}.${cam.type}.${key}`, `Invalid ${key} at ${camPath}.${cam.type}.${key}`);
+    }
+  }
+  validatedCameras?.add(cameraIndex);
+  return { ok: true, path: refPath };
 }
 
 // Shared with pack-glb. Never parse a second copy, including on malformed input.
@@ -1327,6 +1400,13 @@ function analyzeGltfJson(json, binChunk, builder, fileInfo, packStats) {
   const rawImages = Array.isArray(json.images) ? json.images : [];
   const rawSamplers = Array.isArray(json.samplers) ? json.samplers : [];
   const rawAccessors = Array.isArray(json.accessors) ? json.accessors : [];
+  const rejectCamera = (detail, example) => builder.addItem('rejected', {
+    code: CAMERA_ERROR_CODE, category: 'scene', title: 'Invalid glTF camera definition',
+    detail, example, fixId: 'fix-corrupt-glb',
+  });
+  const camerasArrayInvalid = json.cameras !== undefined && !Array.isArray(json.cameras);
+  const rawCameras = Array.isArray(json.cameras) ? json.cameras : null;
+  if (camerasArrayInvalid) rejectCamera('Invalid glTF cameras array at cameras', 'cameras');
 
   const meshUses = new Map();
   let activeMeshes = null;
@@ -1361,12 +1441,24 @@ function analyzeGltfJson(json, binChunk, builder, fileInfo, packStats) {
     };
     queueNodes(rootNodes);
     const meshesSet = new Set();
+    let validatedCameras = null;
+    let cameraNodeCount = 0;
+    let firstCameraPath = null;
     while (stack.length > 0 && visitedNodes.size < REPORT_LIMITS.maxScanItems) {
       const idx = stack.pop();
       if (visitedNodes.has(idx)) continue;
       visitedNodes.add(idx);
       const node = rawNodes[idx];
       if (!isPlainObject(node)) continue;
+      if (node.camera !== undefined && !camerasArrayInvalid) {
+        validatedCameras ??= new Set();
+        const check = validateGltfCamera(rawCameras, node.camera, idx, validatedCameras);
+        if (!check.ok) rejectCamera(check.message, check.path);
+        else {
+          cameraNodeCount++;
+          firstCameraPath ??= check.path;
+        }
+      }
       if (isNonNegInt(node.mesh) && node.mesh < rawMeshes.length) {
         meshesSet.add(node.mesh);
         meshUses.set(node.mesh, (meshUses.get(node.mesh) ?? 0) + 1);
@@ -1376,6 +1468,16 @@ function analyzeGltfJson(json, binChunk, builder, fileInfo, packStats) {
       if (Array.isArray(node.children)) queueNodes(node.children);
     }
     if (stack.length > 0) builder.markTruncated();
+    if (cameraNodeCount > 0 && !builder.hasCode('rejected', CAMERA_ERROR_CODE)) {
+      builder.addItem('approximated', {
+        code: 'scene.cameras_omitted',
+        category: 'scene',
+        title: 'glTF cameras omitted',
+        detail: formatCameraOmittedMessage(firstCameraPath),
+        count: cameraNodeCount,
+        example: firstCameraPath,
+      });
+    }
 
     activeMeshes = meshesSet;
     activeMaterials = new Set();
@@ -2124,9 +2226,11 @@ export function inspectGlb(input, options = {}) {
 
     if (opts.packError instanceof ContainerError) builder.setPrimaryError(opts.packError.message);
     else if (opts.packError) {
-      const errMsg =
-        opts.packError instanceof Error ? opts.packError.message : String(opts.packError);
-      classifyPackError(errMsg, builder);
+      const errMsg = opts.packError instanceof Error
+        ? opts.packError.message
+        : typeof opts.packError === 'string' ? opts.packError : 'Import failed';
+      const errCode = typeof opts.packError === 'object' && opts.packError !== null ? opts.packError.code : null;
+      classifyPackError(errMsg, builder, errCode);
     }
   } catch (internalErr) {
     const msg = internalErr instanceof Error ? internalErr.message : String(internalErr);
@@ -2284,10 +2388,11 @@ export function formatImportReportText(report, options = {}) {
     out.push('');
     out.push(`${heading} (${items.length}):`);
     for (const item of items) {
-      const ex =
-        Array.isArray(item.examples) && item.examples.length > 0
-          ? ` [${item.examples.join(', ')}]`
-          : '';
+      const detail = String(item.detail ?? '').replace(/\.$/, '');
+      const examples = Array.isArray(item.examples)
+        ? item.examples.filter((path) => !detail.endsWith(' at ' + path))
+        : [];
+      const ex = examples.length ? ` [${examples.join(', ')}]` : '';
       out.push(`- ${item.title}: ${item.detail}${ex}`);
     }
   };

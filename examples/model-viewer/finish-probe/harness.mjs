@@ -3,6 +3,7 @@ export const PROBE_HEIGHT = 16;
 export const PARAMS_BYTE_LENGTH = 112;
 export const MODE_COLOUR = 0;
 export const MODE_BLOOM = 1;
+export const MODE_AREA = 2;
 
 export function buildUniformBuffer({
   width = PROBE_WIDTH,
@@ -14,7 +15,7 @@ export function buildUniformBuffer({
   if (!Number.isInteger(width) || width <= 0 || !Number.isInteger(height) || height <= 0) {
     throw new RangeError('width and height must be positive integers');
   }
-  if (mode !== MODE_COLOUR && mode !== MODE_BLOOM) {
+  if (mode !== MODE_COLOUR && mode !== MODE_BLOOM && mode !== MODE_AREA) {
     throw new RangeError(`Unsupported probe mode: ${mode}`);
   }
   if (!finish || typeof finish !== 'object') {
@@ -56,6 +57,11 @@ export function buildSwatchField(inputLinear, width = PROBE_WIDTH, height = PROB
 export function buildBloomField(caseDef, width = PROBE_WIDTH, height = PROBE_HEIGHT) {
   if (!caseDef || !Array.isArray(caseDef.inputLinear) || caseDef.inputLinear.length !== 3) {
     throw new RangeError('Invalid bloom case definition');
+  }
+  if (caseDef.kind === 'area') {
+    const data = new Float32Array(width * height * 4);
+    data.set([...caseDef.coord, caseDef.size, caseDef.inputLinear[0]]);
+    return data;
   }
   if (caseDef.kind === 'constant' || caseDef.kind === 'empty') {
     return buildSwatchField(caseDef.inputLinear, width, height);

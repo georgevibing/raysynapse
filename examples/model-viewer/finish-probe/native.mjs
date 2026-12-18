@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, resolve } from 'node:path';
 import { buildReferenceSuite, evaluateProbe } from '../finish-oracle.mjs';
+import { captureReference, makeBloomCases, geometryCapture } from './area.mjs';
 import { resolveRevision } from './capture.mjs';
 import {
   FIELD_SLANG,
@@ -13,6 +14,7 @@ import {
   sha256Hex,
 } from './compile.mjs';
 import {
+  MODE_AREA,
   MODE_BLOOM,
   MODE_COLOUR,
   PARAMS_BYTE_LENGTH,
@@ -57,7 +59,8 @@ Options:
   --driver <version>  Require this exact DXGI driver version (default: FINISH_DRIVER)
   --adapter <name>    Require this substring in the active DXGI adapter name
   --debug             Enable D3D12 debug layer validation inside native.exe
-  --eval              Run finish-oracle.mjs evaluateProbe on the captured JSON
+  --geometry <mode>   Rasterize squares at nominal or dense scale (use nominal or dense)
+  --eval              Print numeric results and return 1 for a missed target
   --help, -h          Show this help`;
 
 const sourceText = (file) => readFileSync(file, 'utf8').replaceAll('\r\n', '\n');
@@ -85,7 +88,10 @@ export function parseNativeArgs(argv) {
       return argv[++i];
     };
     if (arg === '--help' || arg === '-h') options.help = true;
-    else if (arg === '--out') options.out = resolve(next());
+    else if (arg === '--geometry') {
+      options.geometry = next();
+      if (!['nominal', 'dense'].includes(options.geometry)) throw new RangeError('Expected nominal or dense');
+    } else if (arg === '--out') options.out = resolve(next());
     else if (arg === '--build-dir') options.buildDir = resolve(next());
     else if (arg === '--slangc') options.slangc = next();
     else if (arg === '--cl') options.cl = next();
@@ -264,8 +270,8 @@ export function encodeNativeRequest({
     throw new RangeError(`Uniform buffers must be ${PARAMS_BYTE_LENGTH}-byte ArrayBuffers`);
   }
   if (!Array.isArray(colourFields) || colourFields.length !== 35 ||
-      !Array.isArray(bloomFields) || bloomFields.length !== 41)
-    throw new RangeError('Schema 2 needs 35 colour fields and 41 bloom fields');
+      !Array.isArray(bloomFields) || bloomFields.length !== (new Float32Array(bloomUniforms)[2] === MODE_AREA ? 256 : 41))
+    throw new RangeError('Expected 35 colour fields and 41 bloom fields or 256 geometry fields');
 
   const vec4Bytes = width * height * 16;
   const totalBytes =
@@ -474,20 +480,18 @@ export function captureNativeProbe(options) {
   const compiled = compileNativeShaders({ buildDir, slangc: options.slangc });
   const exePath = compileNativeExecutable({ buildDir, cl: options.cl });
 
-  const reference = buildReferenceSuite();
+  const reference = captureReference(buildReferenceSuite(), options.geometry);
   const { width, height } = reference.dimensions;
   const colourCases = Object.values(reference.colour).flat().map(({ id, coord, inputLinear }) => ({
     id, coord, inputLinear,
   }));
-  const bloomCases = Object.values(reference.bloom).flat().map(({ id, kind, coord, inputLinear }) => ({
-    id, kind, coord, inputLinear,
-  }));
+  const bloomCases = makeBloomCases(reference);
 
   const colourUniforms = buildUniformBuffer({
     width, height, mode: MODE_COLOUR, finish: reference.finish, exposure: reference.exposure,
   });
   const bloomUniforms = buildUniformBuffer({
-    width, height, mode: MODE_BLOOM, finish: reference.finish, exposure: reference.exposure,
+    width, height, mode: options.geometry ? MODE_AREA : MODE_BLOOM, finish: reference.finish, exposure: reference.exposure,
   });
   const colourFields = colourCases.map((c) => buildSwatchField(c.inputLinear, width, height));
   const bloomFields = bloomCases.map((c) => buildBloomField(c, width, height));
@@ -523,7 +527,7 @@ export function captureNativeProbe(options) {
   const after = resolveRevision(provenance.revision);
   if (after.revisionSource !== provenance.revisionSource) throw Error('Revision source changed during capture');
 
-  const payload = assembleNativePayload({
+  const capture = assembleNativePayload({
     reference,
     device: {
       backend: 'd3d12',
@@ -548,7 +552,8 @@ export function captureNativeProbe(options) {
   });
 
   // Preserve all measured numbers (including expected baseline defects); reject malformed captures.
-  const report = evaluateProbe(payload);
+  const payload = options.geometry ? geometryCapture(capture, options.geometry) : capture;
+  const report = options.geometry ? payload.report : evaluateProbe(payload);
   mkdirSync(dirname(options.out), { recursive: true });
   writeFileSync(options.out, `${JSON.stringify(payload, null, 2)}\n`, { flag: 'wx' });
   return { outPath: options.out, buildDir: compiled.buildDir, exePath, payload, report };
@@ -577,7 +582,7 @@ if (import.meta.main) {
         exePath,
         device: payload.device,
         colourReadbacks: payload.colourReadbacks.length,
-        bloomReadbacks: payload.bloomReadbacks.length,
+        bloomReadbacks: (payload.results ?? payload.bloomReadbacks).length,
       }, null, 2));
     }
   } catch (error) {

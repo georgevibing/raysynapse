@@ -28,6 +28,21 @@ The [compiler helper](compile.mjs) copies the original `sceneUnits`, `readScene`
 
 For each stimulus a [full-screen triangle](field.slang) writes two four-sample RGBA16F targets. The colour texture carries identical RGB values in each sample. The auxiliary texture tags each sample with a distinct ID. A compute pass reads both multisampled textures and verifies the four IDs at every pixel. The probe records linear colour, shader-quantized SDR codes and full linear bloom fields before strength scaling. Subpixel motion uses controlled bilinear input coverage. These are isolated filter measurements. Natural triangle coverage, real swap-chain conversion, temporal history, sky and full-size viewer performance require separate checks.
 
+## Rasterize a small emitter
+
+Use this when a moving highlight shrinks or flashes. Add `--geometry nominal` to draw actual squares. Run from an x64 developer prompt with the [native prerequisites](native.md) and browser tools.
+
+```sh
+node examples/model-viewer/finish-probe/native.mjs --geometry nominal --out out/area-win.json --eval
+node examples/model-viewer/finish-probe/capture.mjs --geometry nominal --out out/area-web.json --eval
+```
+
+Expect exit 1 on both players at nominal size. Keep the JSON. Repeat with `--geometry dense` and fresh filenames for the magnified control. Omit the option for the original filter test. Exit 2 means the measurement itself failed.
+
+The full-screen triangle initializes black and tags each sample. Two more triangles draw an achromatic square with radiance 8 multiplied by 1 or 0.5. This models emission over black, without testing the transparent blend pipeline. Both APIs rasterize 32 horizontal phases per size and intensity, then 64 positions for the smallest source. The dense control enlarges the 2 px square by 4× and the others by 8× per axis, keeping the raster target 21 × 16. Energy is measured in raster units and centroid error in original pixels. Halos have the same kernel in raster space, so compare energy and centroid across scales, not radius.
+
+In the `geometry-1` JSON, inspect `report.missed` first. A missing sample cannot be recovered by changing the filter. Each `results` entry includes the integrated-area target, observed coverage, energy and centroid errors, and a flat row-major `postSampleMask` array. The three numbers per pixel are production bloom, per-sample extraction and the four-bit coverage mask. The [independent calculation](area-oracle.mjs) predicts both channels from that mask. A residual above 0.00002 invalidates the run. The exit code with `--eval` checks the per-sample alternative against 3% energy and 0.5 pixel centroid limits. Inspect `report.postFailures` for the production control. The [results](../../../docs/progress.md#measure-real-emitter-coverage) leave the live effect Experimental.
+
 ## Measured baseline on 18 December 2026
 
 The exported shaders were supplied as `f60eef4df4531445e587c95a91b4ac83e60b5d1d`. Slang 2026.24 produced the WGSL. Chromium 160.0.8195.19 used NVIDIA GeForce RTX 4090 with driver 32.0.16.1692. All 25,536 pixel checks saw four sample IDs.

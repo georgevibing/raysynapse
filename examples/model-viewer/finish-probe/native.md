@@ -2,6 +2,8 @@
 
 Use this Windows counterpart to the [WebGPU probe](README.md) to check whether a highlight changes brightness as it moves across a pixel. Both probes use the same [raster](field.slang) and [compute](probe.slang) sources and the production [resolve functions](../../../engine/device/shaders/resolve.slang). The [oracle](../../../docs/finish-oracle.md) checks both results against an independent supersampled response.
 
+Use the same [geometry controls](README.md#rasterize-a-small-emitter) for the D3D12 and WebGPU paths. The original filter test stays available without flags.
+
 ## Run it
 
 For a portable CPU check, run `node --test examples/model-viewer/finish-probe/native.test.mjs` with Node 24. For a native build, use x64 Visual Studio developer PowerShell with a Windows SDK and Slang on your path. Set `SLANGC` or use `--slangc` for a separate compiler installation. Run these commands from the repository root.

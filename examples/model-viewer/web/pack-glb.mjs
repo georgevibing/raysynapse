@@ -4,12 +4,15 @@
 
 import {
   buildImportReportFromError,
+  createCameraError,
+  formatCameraOmittedMessage,
   formatImportReportText,
   formatImportSummary,
   inspectGlb,
   readGlbContainer,
   REPORT_LIMITS,
   SUPPORTED_EXTENSIONS as extensionNames,
+  validateGltfCamera,
 } from './import-report.mjs';
 
 export { buildImportReportFromError, formatImportReportText, formatImportSummary, inspectGlb };
@@ -1569,6 +1572,10 @@ function parseMaterial(json, matIndex, warn) {
 }
 
 function validateAndTraverseScene(json, warn) {
+  if (json.cameras !== undefined && !Array.isArray(json.cameras)) {
+    throw createCameraError('Invalid glTF cameras array at cameras');
+  }
+  const rawCameras = Array.isArray(json.cameras) ? json.cameras : null;
   const rawNodes = json.nodes ?? [];
   if (!Array.isArray(rawNodes)) {
     throw new Error('Invalid glTF nodes array');
@@ -1654,6 +1661,8 @@ function validateAndTraverseScene(json, warn) {
   // Iterative preorder traversal guarantees parents precede children
   const ordered = [];
   const stack = [];
+  let validatedCameras = null;
+  let firstCameraPath = null;
   for (let i = rootNodes.length - 1; i >= 0; i--) {
     stack.push([rootNodes[i], -1, 0]);
   }
@@ -1663,6 +1672,12 @@ function validateAndTraverseScene(json, warn) {
       throw new Error(`glTF node hierarchy exceeds maximum depth of ${MAX_NODE_DEPTH}`);
     }
     const raw = rawNodes[gltfIndex];
+    if (raw.camera !== undefined) {
+      validatedCameras ??= new Set();
+      const check = validateGltfCamera(rawCameras, raw.camera, gltfIndex, validatedCameras);
+      if (!check.ok) throw createCameraError(check.message);
+      firstCameraPath ??= check.path;
+    }
     const outIndex = ordered.length;
     if (outIndex >= MAX_NODES) {
       throw new Error(`Scene exceeds maximum node count of ${MAX_NODES}`);
@@ -1687,6 +1702,8 @@ function validateAndTraverseScene(json, warn) {
       stack.push([children[i], outIndex, depth + 1]);
     }
   }
+
+  if (firstCameraPath) warn(formatCameraOmittedMessage(firstCameraPath));
 
   return ordered;
 }
@@ -1935,6 +1952,10 @@ function buildPrimitiveGeometry({
   // Validate encodings of remaining referenced attributes before decoding buffers
   const uvSet = material.uvMapping ? material.uvMapping.texCoord : 0;
   const uvAttrName = `TEXCOORD_${uvSet}`;
+  if (Object.keys(attrs).some((key) => /^TEXCOORD_[0-9]+$/.test(key) && key !== uvAttrName)) {
+    const chosen = attrs[uvAttrName] === undefined ? 'no UVs' : uvAttrName;
+    warn(`Only one UV set is supported. This primitive keeps ${chosen} and drops other UV sets.`);
+  }
   if (attrs[uvAttrName] !== undefined) {
     validateAttributeEncoding(accessors[attrs[uvAttrName]], 'TEXCOORD', hasQuantization);
   } else if (material.hasRequiredMap) {

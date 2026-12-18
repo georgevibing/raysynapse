@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { buildReferenceSuite, evaluateProbe } from '../finish-oracle.mjs';
+import { captureReference, makeBloomCases, geometryCapture } from './area.mjs';
 import {
   DEFAULT_WGSL_OUT,
   REPO_ROOT,
@@ -33,7 +34,8 @@ Options:
   --channel <name>          Playwright Chromium channel (e.g. chrome, msedge)
   --executable-path <path>  Explicit Chromium executable path
   --headed                  Launch Chromium with a visible window (default: headless)
-  --eval                    Run finish-oracle.mjs evaluateProbe on the captured JSON
+  --geometry <mode>   Rasterize squares at nominal or dense scale (use nominal or dense)
+  --eval                    Print numeric results and return 1 for a missed target
   --help, -h                Show this help`;
 
 export function parseArgs(argv) {
@@ -57,7 +59,10 @@ export function parseArgs(argv) {
       return argv[++i];
     };
     if (arg === '--help' || arg === '-h') options.help = true;
-    else if (arg === '--out') options.out = resolve(next());
+    else if (arg === '--geometry') {
+      options.geometry = next();
+      if (!['nominal', 'dense'].includes(options.geometry)) throw new RangeError('Expected nominal or dense');
+    } else if (arg === '--out') options.out = resolve(next());
     else if (arg === '--slangc') options.slangc = next();
     else if (arg === '--revision') options.revision = next();
     else if (arg === '--driver') options.driver = next();
@@ -193,18 +198,13 @@ export async function captureWebGpuProbe(options) {
   if (existsSync(options.out)) throw Error('Choose a fresh output path: ' + options.out);
   const compiled = compileProbeShader({ outPath: DEFAULT_WGSL_OUT, slangc: options.slangc });
 
-  const reference = buildReferenceSuite();
+  const reference = captureReference(buildReferenceSuite(), options.geometry);
   const colourCases = Object.values(reference.colour).flat().map(({ id, coord, inputLinear }) => ({
     id,
     coord,
     inputLinear,
   }));
-  const bloomCases = Object.values(reference.bloom).flat().map(({ id, kind, coord, inputLinear }) => ({
-    id,
-    kind,
-    coord,
-    inputLinear,
-  }));
+  const bloomCases = makeBloomCases(reference);
 
   const chromium = await loadPlaywright(options.playwright);
   const server = await createProbeServer();
@@ -248,7 +248,7 @@ export async function captureWebGpuProbe(options) {
     if (compiled.shaderSha256 !== hashSharedShaders()) throw Error('Shader sources changed during capture');
     const after = resolveRevision(provenance.revision);
     if (after.revisionSource !== provenance.revisionSource) throw Error('Revision source changed during capture');
-    const payload = assembleProbePayload({
+    const capture = assembleProbePayload({
       reference,
       device: {
         backend: 'webgpu',
@@ -270,7 +270,8 @@ export async function captureWebGpuProbe(options) {
     });
 
     // Retain every numeric failure for inspection. Reject malformed or incomplete captures.
-    const report = evaluateProbe(payload);
+    const payload = options.geometry ? geometryCapture(capture, options.geometry) : capture;
+    const report = options.geometry ? payload.report : evaluateProbe(payload);
     mkdirSync(dirname(options.out), { recursive: true });
     writeFileSync(options.out, `${JSON.stringify(payload, null, 2)}\n`, { flag: 'wx' });
     return { outPath: options.out, wgslPath: compiled.wgslPath, payload, report };
@@ -296,7 +297,7 @@ if (import.meta.main) {
         wgslPath,
         device: payload.device,
         colourReadbacks: payload.colourReadbacks.length,
-        bloomReadbacks: payload.bloomReadbacks.length,
+        bloomReadbacks: (payload.results ?? payload.bloomReadbacks).length,
       }, null, 2));
     }
   } catch (error) {

@@ -109,15 +109,15 @@ std::vector<uint8_t> readBinary(const std::filesystem::path& path) {
     return bytes;
 }
 
-// Schema 2 uses two cbuffers, followed by 35 colour and 41 bloom float4 fields.
+// Two cbuffers and 35 colour fields precede 41 filter fields or 256 geometry cases.
 // Check the uploaded dimensions and modes before allowing any shader to index them.
 ReqHeader validateRequest(std::span<const uint8_t> bytes) {
     ReqHeader req{};
     if (bytes.size() < sizeof(req)) throw std::runtime_error("Truncated request");
     std::memcpy(&req, bytes.data(), sizeof(req));
     if (req.magic != REQ_MAGIC || req.version != PROTOCOL_VERSION || req.width != 21 ||
-        req.height != 16 || req.colourCount != 35 || req.bloomCount != 41)
-        throw std::runtime_error("Unexpected schema 2 request header");
+        req.height != 16 || req.colourCount != 35 || (req.bloomCount != 41 && req.bloomCount != 256))
+        throw std::runtime_error("Unexpected finish probe request header");
     if (bytes.size() != sizeof(req) + 2 * PARAMS_BYTES +
         (req.colourCount + req.bloomCount) * req.width * req.height * 16)
         throw std::runtime_error("Request size mismatch");
@@ -125,7 +125,7 @@ ReqHeader validateRequest(std::span<const uint8_t> bytes) {
         float screen[3]{};
         std::memcpy(screen, bytes.data() + sizeof(req) + mode * PARAMS_BYTES, sizeof(screen));
         if (screen[0] != float(req.width) || screen[1] != float(req.height) ||
-            screen[2] != float(mode)) throw std::runtime_error("Invalid screen or probe mode");
+            screen[2] != (mode == 1 && req.bloomCount == 256 ? 2.f : float(mode))) throw std::runtime_error("Invalid screen or probe mode");
     }
     return req;
 }
@@ -396,7 +396,7 @@ int run(int argc, wchar_t** argv) {
     rasterParams[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
     rasterParams[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
     rasterParams[1].DescriptorTable = {1, &rasterSrv};
-    rasterParams[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+    rasterParams[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
     const auto rasterSig = createRootSig(dev, rasterParams);
 
     const D3D12_DESCRIPTOR_RANGE compSrvs{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 0, 0, 0};
@@ -543,7 +543,7 @@ int run(int argc, wchar_t** argv) {
         list->SetGraphicsRootDescriptorTable(1, srvGpu(0));
         list->SetPipelineState(rasterPso.Get());
         list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        list->DrawInstanced(3, 1, 0, 0);
+        list->DrawInstanced(cbOffset != 0 && req.bloomCount == 256 ? 9 : 3, 1, 0, 0);
 
         const std::array<D3D12_RESOURCE_BARRIER, 2> toCompute{
             transition(sceneColor.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET,

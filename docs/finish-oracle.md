@@ -12,6 +12,8 @@ node examples/model-viewer/finish-oracle.mjs --eval out/finish-d3d12.json
 
 The first command prints the reference and the second runs the CPU tests. The last requires a separately recorded capture file. Set both `FINISH_D3D12` and `FINISH_WEBGPU` to capture file paths before running the tests to check a matched pair. Without either path the capture test is skipped. Supplying only one path fails the test.
 
+For real raster coverage, run the [square emitter comparison](../examples/model-viewer/finish-probe/README.md#rasterize-a-small-emitter) separately. It logs the production response, a per-sample alternative and the observed coverage mask before evaluating energy.
+
 ## Capture contract
 
 Schema 2 replaces the incomplete schema 1 measurements. Take the dimensions, exposure, finish controls and case definitions from `--reference`. Produce one JSON object per backend. A capture tool is required to read the GPU buffers. The checker performs no rendering. Use the [WebGPU](../examples/model-viewer/finish-probe/README.md) and [D3D12](../examples/model-viewer/finish-probe/native.md) probes for matched raster and compute readbacks.

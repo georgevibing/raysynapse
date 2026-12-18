@@ -9,6 +9,7 @@ import {
   REPORT_LIMITS,
   REPORT_SCHEMA_VERSION,
   SUPPORTED_EXTENSIONS,
+  validateGltfCamera,
 } from './web/import-report.mjs';
 import { packGlb } from './web/pack-glb.mjs';
 
@@ -306,7 +307,7 @@ describe('import-report: compatible valid GLBs', () => {
     const img = bin.append(png);
     const buf = bin.finish();
 
-    const glb = buildGlb(
+    const makeGlb = (override) => buildGlb(
       {
         asset: { version: '2.0' },
         extensionsUsed: [...SUPPORTED_EXTENSIONS],
@@ -321,14 +322,14 @@ describe('import-report: compatible valid GLBs', () => {
             pbrMetallicRoughness: {
               baseColorTexture: {
                 index: 0,
-                extensions: { KHR_texture_transform: { scale: [2, 2] } },
+                extensions: { KHR_texture_transform: { scale: [2, 2], texCoord: override } },
               },
             },
             emissiveFactor: [1, 0.5, 0],
             extensions: { KHR_materials_emissive_strength: { emissiveStrength: 3 } },
           },
         ],
-        meshes: [{ primitives: [{ attributes: { POSITION: 0, TEXCOORD_0: 1 }, material: 0 }] }],
+        meshes: [{ primitives: [{ attributes: { POSITION: 0, TEXCOORD_0: 1, ...(override ? { TEXCOORD_1: 1 } : {}) }, material: 0 }] }],
         buffers: [{ byteLength: buf.byteLength }],
         bufferViews: [
           { buffer: 0, ...pos },
@@ -344,7 +345,7 @@ describe('import-report: compatible valid GLBs', () => {
     );
 
     await withMockBrowserImageEnv(async () => {
-      const res = await packGlb(glb, { fileName: 'quantized.glb' });
+      const res = await packGlb(makeGlb(), { fileName: 'quantized.glb' });
       assert.equal(res.report.ok, true);
       assert.equal(res.report.status, 'compatible');
       assert.deepEqual(
@@ -354,6 +355,11 @@ describe('import-report: compatible valid GLBs', () => {
       assert.equal(res.report.extensions.unsupportedOptional.length, 0);
       assert.equal(res.report.extensions.unsupportedRequired.length, 0);
       assert(res.report.features.supported.some((i) => i.code === 'texture.embedded_images'));
+
+      const extra = await packGlb(makeGlb(1));
+      assert(extra.report.features.approximated.some((i) => i.code === 'uv.extra_uv_sets'));
+      assert(extra.warnings.some((w) => w.includes('keeps TEXCOORD_1')));
+      assert.deepEqual(extra.bytes, res.bytes);
     });
   });
 
@@ -490,6 +496,7 @@ describe('import-report: approximated features and actionable author fixes', () 
       assert(approxCodes.has('texture.sampler_mode'));
       assert(approxCodes.has('uv.mismatch_occlusion'));
       assert(approxCodes.has('uv.extra_uv_sets'));
+      assert(res.warnings.some((w) => w.includes('keeps TEXCOORD_0')));
       assert(approxCodes.has('geometry.non_triangle_primitives'));
 
       const fixIds = new Set(report.fixes.map((f) => f.id));
@@ -967,5 +974,116 @@ describe('import-report: parity with the real packer', () => {
     await withMockBrowserImageEnv(async () => {
       assert.equal((await packGlb(file)).report.status, 'compatible_with_warnings');
     });
+  });
+});
+
+const makeCameraGlb = (cameras, camNodes = [{ name: 'Cam', camera: 0 }]) =>
+  makeSimpleTriangleGlb({
+    scenes: [{ nodes: [0, ...camNodes.map((_, i) => i + 1)] }],
+    nodes: [{ name: 'TriNode', mesh: 0 }, ...camNodes],
+    ...(cameras !== undefined ? { cameras } : {}),
+  });
+
+describe('import-report: glTF 2.0 core cameras', () => {
+  test('warns once on valid perspective/orthographic cameras, preserves pack bytes, and respects active scene', async () => {
+    const base = await packGlb(makeSimpleTriangleGlb({
+      scenes: [{ nodes: [0, 1] }],
+      nodes: [{ name: 'TriNode', mesh: 0 }, { name: 'Cam' }],
+    }));
+    assert.deepEqual(base.warnings, []);
+    assert.equal(base.report.status, 'compatible');
+
+    const validCams = [
+      { type: 'perspective', perspective: { yfov: Math.PI / 4, aspectRatio: 16 / 9, znear: 0.1, zfar: 100 } },
+      { type: 'perspective', perspective: { yfov: Math.PI / 3, znear: 0.05 } }, // infinite-far
+      { type: 'perspective', perspective: { yfov: 3.5, znear: 0.1, zfar: 10 } }, // SHOULD < pi
+      { type: 'orthographic', orthographic: { xmag: 2.5, ymag: 1.5, znear: 0, zfar: 50 } },
+      { type: 'orthographic', orthographic: { xmag: -2.5, ymag: -1.5, znear: 0.25, zfar: 20 } }, // SHOULD > 0
+    ];
+    const expectedMsg = 'The viewer ignores cameras and uses its own framing. First camera at nodes[1].camera.';
+    for (const cam of validCams) {
+      const glb = makeCameraGlb([cam]);
+      const rep = inspectGlb(glb);
+      assert.equal(rep.status, 'compatible_with_warnings');
+      const items = rep.features.approximated.filter((i) => i.code === 'scene.cameras_omitted');
+      assert.equal(items.length, 1);
+      assert.equal(items[0].detail, expectedMsg);
+      assert.equal(formatImportReportText(rep).split('nodes[1].camera').length, 2);
+      assert.deepEqual(items[0].examples, ['nodes[1].camera']);
+      const packed = await packGlb(glb);
+      assert.equal(Buffer.compare(Buffer.from(packed.bytes), Buffer.from(base.bytes)), 0);
+      assert.deepEqual(packed.warnings, [expectedMsg]);
+    }
+
+    // Multiple camera nodes warn once; repeated camera index validated once
+    const multi = makeCameraGlb(
+      [validCams[1], validCams[3]],
+      [{ name: 'A', camera: 0 }, { name: 'B', camera: 0 }, { name: 'C', camera: 1 }],
+    );
+    const multiPacked = await packGlb(multi);
+    assert.deepEqual(multiPacked.warnings, [expectedMsg]);
+    assert.equal(multiPacked.report.features.approximated.find((i) => i.code === 'scene.cameras_omitted').count, 3);
+    let reads = 0;
+    const seen = new Set();
+    const tracked = [{ get type() { reads++; return 'perspective'; }, perspective: { yfov: 0.8, znear: 0.1 } }];
+    assert.equal(validateGltfCamera(tracked, 0, 1, seen).ok, true);
+    const firstReads = reads;
+    assert.equal(validateGltfCamera(tracked, 0, 2, seen).ok, true);
+    assert.equal(reads, firstReads);
+
+    // No-camera regression and inactive-scene / unreferenced cameras ignored
+    const noCam = await packGlb(makeSimpleTriangleGlb());
+    assert.equal(noCam.report.status, 'compatible');
+    const inactive = makeSimpleTriangleGlb({
+      scene: 0, scenes: [{ nodes: [0] }, { nodes: [1] }],
+      nodes: [{ name: 'TriNode', mesh: 0 }, { name: 'Off', camera: 1 }],
+      cameras: [validCams[1], { type: 'invalid_in_inactive_scene' }],
+    });
+    assert.equal(inspectGlb(inactive).status, 'compatible');
+    const inactivePacked = await packGlb(inactive);
+    assert.deepEqual(inactivePacked.warnings, []);
+    assert.equal(Buffer.compare(Buffer.from(inactivePacked.bytes), Buffer.from(noCam.bytes)), 0);
+  });
+
+  test('rejects invalid camera containers, indices, objects, types, fields, and non-finite bounds without misclassifying names', async () => {
+    const pOk = { yfov: 0.8, znear: 0.1 };
+    const oOk = { xmag: 1, ymag: 1, znear: 0, zfar: 10 };
+    const badGlbs = [
+      makeSimpleTriangleGlb({ cameras: {} }),
+      makeCameraGlb(undefined),
+      makeCameraGlb([], [{ camera: 0 }]),
+      ...[-1, 0.5, '0', null, { toString: 42 }].map((camera) => makeCameraGlb([{ type: 'perspective', perspective: pOk }], [{ camera }])),
+      ...[null, [], { perspective: pOk }, { type: 'fisheye', perspective: pOk }, { type: 'toString' }, { type: { toString: 42 } },
+        { type: 'perspective' }, { type: 'orthographic' },
+        { type: 'perspective', perspective: pOk, orthographic: oOk },
+        { type: 'orthographic', orthographic: oOk, perspective: pOk },
+        { type: 'perspective', perspective: { znear: 0.1 } }, { type: 'perspective', perspective: { yfov: 0.8 } },
+        { type: 'perspective', perspective: { yfov: 0, znear: 0.1 } }, { type: 'perspective', perspective: { yfov: 0.8, znear: 0 } },
+        { type: 'perspective', perspective: { yfov: 0.8, znear: 1, zfar: 1 } }, { type: 'perspective', perspective: { yfov: 0.8, znear: 0.1, aspectRatio: 0 } },
+        { type: 'orthographic', orthographic: { ymag: 1, znear: 0, zfar: 10 } }, { type: 'orthographic', orthographic: { xmag: 1, znear: 0, zfar: 10 } },
+        { type: 'orthographic', orthographic: { xmag: 1, ymag: 1, zfar: 10 } }, { type: 'orthographic', orthographic: { xmag: 1, ymag: 1, znear: 0 } },
+        { type: 'orthographic', orthographic: { xmag: 0, ymag: 1, znear: 0, zfar: 10 } }, { type: 'orthographic', orthographic: { xmag: 1, ymag: 0, znear: 0, zfar: 10 } },
+        { type: 'orthographic', orthographic: { xmag: 1, ymag: 1, znear: -0.1, zfar: 10 } }, { type: 'orthographic', orthographic: { xmag: 1, ymag: 1, znear: 5, zfar: 5 } },
+      ].map((cam) => makeCameraGlb([cam])),
+      makeCameraGlb([{ type: 'perspective', perspective: pOk }, { type: 'orthographic', orthographic: { xmag: 1, ymag: 1, znear: 1, zfar: 1 } }], [{ camera: 0 }, { camera: 1 }]),
+    ];
+
+    for (const glb of badGlbs) {
+      const rep = inspectGlb(glb);
+      assert.equal(rep.ok, false);
+      assert(rep.features.rejected.some((i) => i.code === 'scene.invalid_camera'));
+      assert(!rep.features.approximated.some((i) => i.code === 'scene.cameras_omitted'));
+      await assert.rejects(packGlb(glb), (err) =>
+        err.report?.ok === false &&
+        err.report.features.rejected.some((i) => i.code === 'scene.invalid_camera') &&
+        !err.report.features.approximated.some((i) => i.code === 'scene.cameras_omitted'),
+      );
+    }
+
+    // Non-finite numbers (NaN / Infinity) and untrusted property names in unrelated errors
+    assert.equal(validateGltfCamera([{ type: 'perspective', perspective: { yfov: Number.NaN, znear: 0.1 } }], 0, 1).ok, false);
+    assert.equal(validateGltfCamera([{ type: 'orthographic', orthographic: { xmag: 1, ymag: Infinity, znear: 0, zfar: 10 } }], 0, 1).ok, false);
+    const spoofed = buildImportReportFromError(makeSimpleTriangleGlb(), new Error('Material "cameras[0] camera type": invalid alphaMode'));
+    assert(!spoofed.features.rejected.some((i) => i.code === 'scene.invalid_camera'));
   });
 });
