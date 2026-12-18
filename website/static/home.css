@@ -70,7 +70,10 @@ h1{font-size:clamp(78px,8.75vw,172px);font-weight:650;letter-spacing:-.071em;lin
 .viewer .btn{background:#101112bf;backdrop-filter:blur(14px);position:absolute;bottom:8%}
 .details{padding:52px 4vw 52px 0}
 h3{font-size:clamp(25px,2.2vw,38px);font-weight:600;letter-spacing:-.05em;line-height:1.2;margin:14px 0}
-.text-link{gap:12px;width:fit-content;margin-top:26px;font-size:15px;font-weight:700}
+.text-link{gap:12px;width:fit-content;font-size:15px;font-weight:700}
+.details .text-link{margin-top:26px}
+.inside .actions{flex-wrap:wrap;row-gap:8px}
+.actions .text-link{min-height:44px}
 .modules{display:grid;grid-template-columns:repeat(3,1fr);margin-top:76px;gap:4vw}
 .modules a{padding:28px 0 10px;border-top:1px solid var(--line);transition:border-color .2s}
 .modules a:hover{border-color:var(--accent)}
@@ -145,7 +148,8 @@ input[type=range]{accent-color:var(--accent);width:100%;margin:0;cursor:pointer}
   .intro p{font-size:15px;max-width:355px}.intro p br{display:none}.intro p br:after{content:' '}.eyebrow{font-size:10px;gap:9px}
   .back,.preview{object-position:76% 32%;height:68%}.back[data-id=choir]{object-position:65% 30%}.preview[data-id=choir]{object-position:70% 30%}
   .landscape:after{background:linear-gradient(180deg,#030405c9,transparent 19%,transparent 27%,#08080994 43%,#0b0c0e 68%)}
-  .actions{margin-top:24px;gap:22px}.actions .btn{min-height:46px;font-size:14px;gap:12px;padding:0 19px}
+  .actions{margin-top:24px;gap:22px}.actions .btn,.actions .text-link{font-size:14px;gap:12px}
+  .actions .btn{min-height:46px;padding:0 19px}
   #watch{font-size:14px;gap:7px}#watch small{font-size:10px}
   .rail{gap:15px}.selection{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
   .thumb img{width:100%;height:clamp(54px,15vw,80px)}
