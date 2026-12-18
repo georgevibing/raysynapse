@@ -1,10 +1,48 @@
 # RaySynapse production roadmap
 
-18 December 2026 · [Build and limits](build.md) · [Test protocol](qualification.md) · [Implementation log](progress.md) · [Engineering review and priorities](phase-review.md)
+18 December 2026 · [Build and limits](build.md) · [Test protocol](qualification.md) · [Implementation log](progress.md) · [Earlier engineering review](phase-review.md)
 
-The goal is a renderer that gives a new project a credible image, stable motion and predictable cost through documented public interfaces. “AAA” here is a project acceptance bar for a stated workload and platform. It is not a certification or a promise that every asset will look good.
+## Building a game
 
-**Reading the table.** Planned means no accepted implementation. In progress includes prototypes. Experimental requires a runnable opt-in. Verified requires the row's evidence and all common checks on a single candidate. A phase closes only when its rows also pass **together**. Preserve measurements even when a design fails. Creative approval belongs to the project owner.
+Start with [a first frame](build.md), [a mesh](drawing.md) or [a playable rig](playback.md). This is a general-purpose renderer. A game supplies its own assets, camera, inputs and gameplay.
+
+**Game use** describes the documented path in the current source. **Usable** means you can perform the named task today. **Limited** means a common use still needs a workaround or can visibly fail. Follow the links for setup and tested scope. The [production requirements](#production-requirements) below track the broader promises separately.
+
+| Feature | What works today | What to watch for |
+|---|---|---|
+| P1.1 Colour | **Usable** · [Switch curves and grade a shot](controls.md) in Studio. | Browser sliders and Windows controls differ. Calibrated colour remains open. |
+| P1.2 Bloom | **Limited** · [Toggle glow](controls.md) on bright surfaces. | Tiny lights can disappear. Give important cues a visible shape even with bloom off. |
+| P1.3 Presets | **Usable** · [Switch four settings](quality-plan.md) with 1–4. | Night Line uses 4× throughout. High and Cinematic look the same there. Offline Reference is unavailable. |
+| P1.4 Antialiasing | **Limited** · [Compare Studio temporal sampling](optics.md) with the single-frame path. | Thin highlights can flash or leave trails. Press **Y** to compare with Studio off. |
+| P1.5 Inspection | **Usable** · [Cycle five views](controls.md) and [inspect a slow frame](viewer-review.md#find-the-slowest-frames). | The trace reader runs offline. Surface, overdraw and mip views are missing. |
+| P2.1 Decals | **Limited** · [Project a colour plate](fx.md) onto a rigid panel. | Reproject after deformation. The decal cannot edit the receiver’s normal or roughness. |
+| P2.2 Effects | **Limited** · [Author particle bursts](../examples/particle-lab/README.md#add-a-second-burst), [trigger impacts](fx-events.md) and [draw trails](trails.md). | Use CPU contacts for moving meshes. The GPU path covers static meshes. Fire is a custom example. |
+| P2.3 Camera | **Usable** · [Run a take, cut, replay and fly](optics.md#stage-camera-takes). | The [lens sequence](lens-reference.md) is offline. Live depth of field and motion blur are missing. |
+| P2.4 Animation | **Usable** · [Play, seek and blend](playback.md) compiled skeletal and morph clips. | Use a compiled rig. Check contacts and shadows on moving surfaces. |
+| P2.5 Assets | **Limited** · [Inspect Blender exports](import-report.md#check-several-exports) and load supported meshes. | Browser GLB preview shows the rest pose. Check the report for lost maps, cameras and unsupported extensions. |
+
+## Work order
+
+1. **Make a game asset playable.** P2.5 and P2.4 come first. Start with the [Night Line sign](../examples/night-line/README.md#flip-the-counter-sign), which already plays. Replace it with a different Blender prop in both players. Play, blend, seek and reload alongside effects. Reject a broken replacement without losing the running scene. Repeat with the same public calls in a different project.
+2. **Make the game hold up in motion.** P1.3 and P1.4 come next. Walk a normal route, turn, cut, resize and switch quality down and back. Fix visible flashes, lost objects, broken recovery and repeatable frame stalls first. Check the [counter flash before history](progress.md#isolate-a-stationary-flash) and the [trail left by history](progress.md#follow-the-brass-edge-through-motion) separately at playback speed. Save the settings and before/after footage.
+3. **Keep independent work moving.** Finish an in-flight player change such as matching grades on both players or adding an effect without waiting for an unrelated investigation. Move a reproducible gameplay regression ahead of this list.
+
+**Current decision.** Both combined phase checks are open. A passing build or an isolated demo cannot close them. Work across Phases 1 and 2 in parallel. Start Phase 3 after both pass. Use the [test log](progress.md) to check existing results before repeating work.
+
+## Parked issues
+
+These investigations retain their original failures and still count against the affected production claims. Resume only on the stated trigger or a new user request.
+
+| Issue | Keep for reproduction | Reopen when |
+|---|---|---|
+| P1.4 / P2.3 · Brass glint and paper edge | [Fixed lens and time comparison](progress.md#ticket-highlight-and-paper-edge). Keep the current renderer. The alternative worsened the paper edge. | A normal play route shows the defect, or a new coverage method can handle the paper silhouette without losing the highlight. |
+| P1.2 · Very small emitters | [0.375 px emitter](progress.md#measure-real-emitter-coverage). Both extraction orders missed 54 of 128 positions. Use larger shapes for cues. | A gameplay cue disappears or an approach supplies coverage that the four samples missed. |
+| P1.5 · Browser submission spike | [Counter frame 292](progress.md#c18-counter-motion). Three repeats did not reproduce the miss. Keep the trace and the current submission path. | It recurs in play or a new trace can separate scheduling, upload and submission. |
+| P1.3 / P2.3 · Offline Reference setting | [Lens sequence and limits](progress.md#what-changes-with-focus). Keep the option unavailable. | A converged reference is available for a specific feature decision or a project needs offline output. |
+
+## Production requirements
+
+“AAA” is the quality target for a stated workload and platform. **Planned** has no accepted implementation. **In progress** includes prototypes. **Experimental** has a runnable opt-in. **Verified** requires the row and all [common checks](qualification.md) on one candidate. A phase closes only when its rows also pass together. Keep creative approval separate.
 
 ## Phase 1 · Make the stock image look better
 
@@ -68,4 +106,4 @@ Begin Phase 3 when Phases 1 and 2 have both passed their combined checks. Keep t
 
 ## Updating progress
 
-For each change update the affected row and [log](progress.md) with the revision or source fingerprint, activation, evidence, remaining failure and next decisive check. Keep technical sign-off separate from art direction. These phases do not supersede the individual [many-light](many-lights.md) or other experimental feature limits.
+When a capability changes, update the game-use table, work order and affected production row together. Keep the [log](progress.md) current with the revision or source fingerprint, activation, evidence, remaining failure and next decisive check. Keep technical sign-off separate from art direction. These phases do not supersede the individual [many-light](many-lights.md) or other experimental feature limits.

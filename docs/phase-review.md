@@ -2,11 +2,13 @@
 
 18 December 2026 · [Roadmap](roadmap.md) · [Qualification](qualification.md) · [Player evidence](progress.md#c13-coverage-and-frame-comparison)
 
+**Historical review.** Use the [current work order](roadmap.md#work-order) to choose work. Check [parked issues](roadmap.md#parked-issues) before resuming an experiment. The rankings and assignments below record earlier decisions.
+
 We inspected [the C12 source](https://github.com/georgevibing/raysynapse/tree/a510d67f2e2a4826af8792f587e7facd86384a49) against the production criteria. C13 decisions are identified below. All ten rows remain Experimental. The most useful shared change is a way to ask what a moving pixel **should** look like at a specific instant. A linear, fixed-time reference serves reconstruction, bloom, lens effects, the Reference preset and the inspector. Phase 2 also needs a second producer of dynamic geometry without corrupting the first. The independent small fixes are checking plate coverage and reporting imported cameras before replacing a scene.
 
 ## Priority and ownership
 
-Ranks order the next experiments. Impact, confidence and effort are engineering estimates for those experiments, not delivery dates. GPU cost is incremental work to measure. Every row below is a separate Neon brief. C13 assigned the comparison helper, plate validation and motion trial. C14 adds the [camera report, emitter comparison and triangle trace](progress.md#c14-camera-reporting-and-coverage). The renderer owner integrates shared code, reruns the controls and handles critical visual fixes. The separate VFX effort owns particle integration. Coordinate the shared draw ranges before changing clip playback.
+Ranks describe the original experiment order. Impact, confidence and effort are engineering estimates for those experiments, not delivery dates. GPU cost is incremental work to measure. Every row below is a separate Neon brief. C13 assigned the comparison helper, plate validation and motion trial. C14 adds the [camera report, emitter comparison and triangle trace](progress.md#c14-camera-reporting-and-coverage). The renderer owner integrates shared code, reruns the controls and handles critical visual fixes. The separate VFX effort owns particle integration. Coordinate the shared draw ranges before changing clip playback.
 
 | Rank | Row and next outcome | Visible gain / reuse | Confidence | Effort | GPU cost risk |
 |---|---|---|---|---|---|

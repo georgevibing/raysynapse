@@ -43,6 +43,12 @@ On RTX 4090, D3D12 and Chromium WebGPU at 1672×941, 4× MSAA, sample [the ticke
 
 Both APIs gave the same rounded changes. The maximum difference **between APIs** at 96 fixed samples was 0.165 codes before rounding. Independent review found readable destination and date, soft foreground and visible speckling on the brass. The largest shutter discrepancy lands at (536,302) on that highlight. Compare independent full shutter sequences and inspect foreground leakage before using these as ground truth. Never compare a partial shutter prefix with a complete interval. Point-source, moving fence, focus reversal, motion stability and live cost still need proof.
 
+### Ticket highlight and paper edge
+
+**18 December · P1.4 and P2.3 · Parked.** Reuse the [ticket settings](#what-changes-with-focus) at tick 76 on both APIs, diagnostic builds of `f4a3caa`. At (536,302), sample 8 of 32, zeroing only the last lamp reduced linear red from 19.076 to 0.060. Leave the lamp on. Two halves of a 1,024-sample lens and shutter estimate still differed by up to 35.77 display codes on brass and 6.45 on paper.
+
+Fix time and aperture position at that sample. Compare 4× MSAA with four separately shaded rays and midpoint grids, preserving texture gradients. Going from 16×16 to 32×32 changed peaks by 2.55 and 4.76 codes, above the two-code limit. Against the finer estimate, four rays improved brass RMS from 3.053 to 1.705 but worsened peak paper error from 85.69 to 91.31. Reject the replacement. No timing claim. Revisit [coverage at (1317,347)](roadmap.md#parked-issues) only with a new method or visible gameplay evidence.
+
 ### Rejecting mixed samples
 
 A [sampling analysis](https://pbr-book.org/4ed/Sampling_and_Reconstruction/Sampling_Theory) separates a current-frame miss from a history error. Following [adaptive temporal sampling](https://research.nvidia.com/publication/2018-08_adaptive-temporal-antialiasing) and the [TSR history review](https://dev.epicgames.com/documentation/en-us/unreal-engine/temporal-super-resolution-in-unreal-engine), test the cost of discarding history at mixed coverage before adding more samples.

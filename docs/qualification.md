@@ -4,6 +4,8 @@
 
 These are project gates chosen before tuning on 18 December 2026. They describe the production claim we want to earn. They are not measurements. Record the device, driver, browser, hashes, active controls and reference settings with each attempt.
 
+Use the [work order](roadmap.md#work-order) during development. Run the smallest check that can change the next decision. Reserve the full gate for a viable candidate or release. A [parked issue](roadmap.md#parked-issues) still counts against its affected claim. Independent game features can proceed.
+
 ## The shared release gate
 
 1. Build the public example, a clean independent application and a second real project with different content. Use the same engine, shaders and pack versions through the last test. Keep disabled control images, fresh unpublished motion, independent review and extracted player checks. Do not copy host content into the library.
