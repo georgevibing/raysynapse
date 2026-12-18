@@ -18,6 +18,7 @@ You keep your game loop, input and physics. Give RaySynapse a scene, update the 
 
 - **A level from code or Blender.** Combine [primitives](docs/primitives.md), [extruded paths](docs/paths.md) and [your own triangles](docs/meshes.md), or import [glTF assets](engine/assets/README.md). Fill a grandstand with [instances of one seat](engine/render/README.md#draw-meshes).
 - **Surfaces that respond to light.** Adjust roughness, metalness and normal maps with [physically based materials](engine/materials/README.md). Add [dynamic shadows, indirect light and HDR](engine/device/README.md#lighting-and-quality). Windows also supports optional DXR ray tracing.
+- **Interactive example.** [Relay](examples/relay/README.md) runs its own D3D12 and WebGPU players. Blend a telegraph signal, switch keys and reuse unchanged poses.
 - **Characters and moving props.** Blend [skeletal clips and morph targets](docs/playback.md) from compiled rigs. Try it on the [folding sign in Night Line](examples/night-line/README.md#flip-the-counter-sign).
 - **Hit effects and trails.** Spawn [sparks on impact](docs/fx-events.md), leave a [ribbon behind a projectile](docs/trails.md) or project a [decal](docs/fx.md). Experiment with bursts and trails in [Particle Lab](https://georgevibing.github.io/raysynapse/particle-lab/).
 

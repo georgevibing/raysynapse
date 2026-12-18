@@ -17,6 +17,8 @@ struct MeshRange {
     uint32_t node = 0, firstVertex = 0, firstDraw = 0, drawCount = 0;
 
   protected:
+    template <class> friend class SkinCache;
+    bool matches(const render::Scene&, const Rig&, const Player&) const;
     bool publish(render::Scene&, const Rig&, Player&, bool motion) const;
 };
 

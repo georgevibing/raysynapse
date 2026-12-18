@@ -2,6 +2,10 @@
 
 Use a compiled `.rig` to play joint and morph tracks. A `.pack` stores static geometry. The [browser viewer](../examples/model-viewer/README.md) static GLB importer shows the rest pose.
 
+## Try a second application
+
+[Relay](../examples/relay/README.md) builds a telegraph key from Blender and drives it with the same public animation API in a separate application. Press **Space** to blend the actions while watching the contacts. Press **C** to disable [held-pose reuse](../engine/animation/README.md#skip-a-held-pose). The image should stay the same. Press **Tab** to replace the key.
+
 ## Open the built player
 
 Run `node engine/animation/ribbon.mjs out/ribbon.rig` and launch `out/viewer/player/model-viewer.exe out/ribbon.rig --clip-time 1`. Omit `--clip-time 1` for normal playback. For WebGPU, generate the same fixture with `node engine/animation/ribbon.mjs out/viewer-web/player/demo.rig`, then `make serve` and open [the animated viewer](http://127.0.0.1:8080/?rig). Add `&still` to hold the start pose. The ribbon is a diagnostic fixture.

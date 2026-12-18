@@ -1,4 +1,4 @@
-#include "import.hpp"
+#include "skin-cache.hpp"
 
 #include <iostream>
 #include <stdexcept>
@@ -22,6 +22,38 @@ bool rejected(Scene& scene, const std::filesystem::path& path, ReadOptions optio
     } catch (const std::runtime_error&) {
         return true;
     }
+}
+
+void heldPose(const std::filesystem::path& path) {
+    Scene scene;
+    auto actor = appendActor(scene, path);
+    auto other = appendActor(scene, path);
+    Player player;
+    SkinCache cache(scene, actor, player);
+    auto& count = scene.deform.revision;
+    check(!cache.publish() && count == 0, "unbound player");
+    check(player.bind(actor.rig) && cache.publish() && cache.publish() && count == 1, "exact repeat");
+    check(player.morph("stretch", .25f) && cache.publish() && count == 2, "morph change");
+    check(player.morph("stretch", std::nextafter(.25f, 1.f)) && cache.publish() && count == 3,
+          "one-ULP morph change");
+    check(player.rotate(0, glm::angleAxis(.1f, glm::vec3(1, 0, 0))) && cache.publish() && count == 4,
+          "joint change");
+    check(cache.publish() && count == 4, "hold rotation");
+    cache.reset();
+    check(cache.publish() && count == 5, "explicit invalidation");
+    check(actor.skin(scene, player, true) && cache.publish() && count == 7, "clear foreign packed output");
+    auto& node = scene.draws[actor.firstDraw].node;
+    node = other.node;
+    check(!cache.publish() && count == 7, "broken draw on repeat");
+    node = actor.node;
+    check(cache.publish() && count == 8, "retry after rejection");
+    check(player.bind(other.rig) && !cache.publish() && count == 8, "wrong actor on repeat");
+    check(player.bind(actor.rig) && cache.publish() && count == 9, "rebind");
+    Player neighbour;
+    SkinCache second(scene, other, neighbour);
+    check(neighbour.bind(other.rig) && second.publish() && cache.publish() && second.publish() && count==12,
+          "another writer conservatively invalidates the shared revision");
+    check(second.publish() && count==12, "single-writer hold resumes");
 }
 
 void exercise(const std::filesystem::path& path) {
@@ -90,6 +122,7 @@ void exercise(const std::filesystem::path& path) {
 int main(int argc, char** argv) try {
     check(argc == 2, "expected a rig pack");
     exercise(argv[1]);
+    heldPose(argv[1]);
     return 0;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

@@ -48,6 +48,22 @@ viewer: ## Build the Windows D3D12 model viewer into out/viewer/player
 	cmake -S examples/model-viewer -B "$(BUILD)/viewer" $(release)
 	cmake --build "$(BUILD)/viewer" --config Release
 
+.PHONY: relay-models relay relay-web relay-serve
+relay-models: ## Generate Relay's editable Blender keys and compile both rigs
+	node examples/relay/build.mjs "$(BUILD)/relay-models"
+
+relay: relay-models ## Build Relay for Windows D3D12 and compare animation with the authored poses
+	cmake -S examples/relay -B "$(BUILD)/relay" $(release) -DRELAY_MODELS:PATH="$(abspath $(BUILD))/relay-models"
+	cmake --build "$(BUILD)/relay" --config Release
+	ctest --test-dir "$(BUILD)/relay" -C Release --output-on-failure --no-tests=error
+
+relay-web: relay-models ## Build Relay for Chromium WebGPU
+	emcmake cmake -S examples/relay -B "$(BUILD)/relay-web" $(release) -DRELAY_MODELS:PATH="$(abspath $(BUILD))/relay-models"
+	cmake --build "$(BUILD)/relay-web" --config Release
+
+relay-serve: ## Serve the built Relay WebGPU player on loopback with PORT=8080
+	node examples/relay/serve.mjs "$(BUILD)/relay-web/player" "$(PORT)"
+
 night-line: viewer ## Build the Blender railway hall and open it on Windows
 	node examples/night-line/build.mjs --out "$(BUILD)/night-line"
 	"$(BUILD)/viewer/player/model-viewer.exe" "$(BUILD)/night-line/night-line.pack" --stage examples/night-line/night-line.stage --studio

@@ -2,6 +2,35 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Relay and held poses
+
+**18 December 2026. P2.4, P2.5 and P1.3 remain Experimental.** [Run Relay](../examples/relay/README.md) with its own Win32 and browser hosts. It exercises two Blender instruments, a lamp driven by authored contact sockets, 180 ms blends, seek, replacement, free flight and two raster quality settings. [Source viewer](#live-asset-replacement) evidence covers different content. Neither player changes existing game defaults.
+
+**Decision.** Base `8f3c312`. [Pose caching work at Disney](https://media.disneyanimation.com/uploads/production/publication_asset/162/asset/Handling_Scene_Constraints_for_Pose-Based_Caching.pdf) highlights invalidation under constraints. [Godot](https://github.com/godotengine/godot/blob/4.4-stable/scene/3d/skeleton_3d.cpp) tracks dirty joint poses. Compare complete evaluated matrices and morph weights after all edits. Preserve the clock and all source samples. Unlike [texture palette playback](https://developer.nvidia.com/gpugems/gpugems3/part-i-geometry/chapter-2-animated-crowd-rendering) or [a compute skin cache](https://dev.epicgames.com/documentation/en-us/unreal-engine/skeletal-mesh-rendering-paths-in-unreal-engine), this keeps the CPU vertices and bounds available for game contact checks without new shader or buffer formats. Splitting fixed parts out of a rig would still upload every moving sample and require separate coordinated assets. Retain the direct path for continuously changing rigs, multiple writers and packed motion.
+
+**Predeclared checks.** Compare [unconditional skinning](../examples/relay/check.cpp) with [one saved pose](../engine/animation/skin-cache.hpp). Require exact vertices, bounds, contact and image recovery and at least half the updates removed on a 360-step two-clip route. Check the [existing budgets](qualification.md#the-shared-release-gate) and require lower average CPU submission outside the baseline spread. Use three warmed alternating trials per path, per API. No cost credit for loading or a change below noise.
+
+**Findings.** The original font scale produced local coordinates above the 10 m application guard. Applying scale before joining lettering fixed the import. The first shot crowded the controls. Both variants now use the wider framing. The application rejects a missing contact or actions that miss the authored open and closed checks. Regenerating the same source produced up to one float step of UV variation. Keep a single compiled pair per comparison.
+
+**Build and correctness.** Engine tree `1b212d56d22245abc2ea6df2f44be665f9940399`, Relay tree `7477ef84028f498229db1e1d3c70f107757fd40f`. [Build and controls](../examples/relay/README.md#repeat-the-checks). Windows MSVC 19.51 and Emscripten Release. The contact test also passed with MSVC AddressSanitizer in an external CMake parent using only the engine export. For the primary Blender 5.1 key, SHA-256 prefix `a987e7f362e88e26`, 360 steps with a change to Reply required 68 skins instead of 360 at 3,334,144 vertex bytes each. All vertex data, bounds and contact states matched the direct path at every step. A separate ribbon checks a one-ULP morph change, a joint edit, explicit reset, a damaged range, a second writer and rebind. A scene-wide revision can prevent any gain if multiple writers alternate.
+
+**Player check.** Hardware D3D12 raster and Chromium WebGPU on RTX 4090, driver 616.92. Both accepted the spare (`f90eff74e8d54a30`), rejected a truncated rig, resumed the prior clip and switched back. In-browser and window controls worked. Both restored exact paused pixels after rejection, High to Low to High, and free flight with actual translation and rotation. Native also restored the fixed view after resize. All 22 native and 21 web shots matched the pre-cache application on the same API. Across 21 shared views the largest mean absolute RGB difference was 0.000245 in 8-bit codes on the forward step. The contact light changed 80,230 pixels by more than two codes. An independent reviewer saw the release and the returning light in the numbered blend frames. The lever partially obscures the gap. A separate 8.32 s browser recording covers orbit, blend, preset changes, replacement and resize. This is sampled review. Full unseen motion, packed motion, fast camera history, forced device failure and game reuse remain open.
+
+**Timing controls.** Run the [Relay comparison](../examples/relay/README.md#repeat-the-checks) at 1672 × 941, High with 4× MSAA. The first 12 ticks produced five vertex updates with reuse and twelve without on each API. The exact timing entry points reproduced the corresponding illuminated and dark frames before measurement. The timing loop resets Call, warms up for 60 ticks and measures 360 without captures. It waits for completion on both APIs. The draw interval excludes presentation and event handling. The GPU counters cover passes, with CPU publication and submission measured separately.
+
+**Results.** Three runs per mode in direct, reuse, reuse, direct, direct, reuse order on each API. CPU submit includes evaluating the animation. Means cover all measured frames. Ranges give per-run means. Percentiles use the worst run. Times in ms.
+
+| Player | Pose path | Mean submit (range) | Submit p95 / p99 | Mean GPU | GPU p95 / p99 | Max completion |
+|---|---|---|---|---|---|---|
+| D3D12 | Direct | 0.824 (0.810–0.839) | 1.373 / 1.520 | 0.802 | 0.853 / 0.856 | 2.547 |
+| D3D12 | Reuse | 0.253 (0.228–0.290) | 1.108 / 1.529 | 0.700 | 0.798 / 0.806 | 2.530 |
+| WebGPU | Direct | 1.787 (1.754–1.809) | 2.300 / 2.500 | 1.442 | 1.966 / 2.032 | 6.900 |
+| WebGPU | Reuse | 0.467 (0.464–0.469) | 1.905 / 2.241 | 1.266 | 1.770 / 1.835 | 6.600 |
+
+On this repeated Call clip the update counter advanced 72 times between measured frames 0 and 359 with reuse, versus 359 directly. Explicit GPU payload stayed at 301,457,408 bytes on Windows and 259,960,920 in Chromium. Mean CPU savings cleared the baseline spread. Native submit p99 still reached 1.529 ms on a reuse trial. No completion crossed 33 ms. The two paths use the same shaders. GPU timestamps include changing uploads and clock conditions. Do not extrapolate these timings to continuously moving crowds or paced gameplay.
+
+**Next decision.** Use the direct path for previous-position motion. Check moving gameplay through a quality change before claiming either phase. The instrument provides a second application and moving content, with a limited view of the contacts. Independent unseen motion, consumer activation and the combined release checks remain open.
+
 ## Live asset replacement
 
 **18 December 2026 · P2.4, P2.5, P1.1, P1.3, P1.4 · Experimental.** Source base `1c11ff6`, measurement manifest `2111b9871dbc4c477eae9ce577c8aba91f74b22bbf14b2f6717796be0bc164ed`. [Press U](playback.md#reload-a-running-scene) to reread a local scene. [Four Windows grade flags](controls.md#match-a-graded-capture) reproduce the browser settings. No change to the renderer library or ordinary camera defaults.

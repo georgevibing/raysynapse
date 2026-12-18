@@ -10,6 +10,8 @@ To create an effect, [emit particles from your own points or lines](../../docs/f
 
 [Light a wood fire](https://georgevibing.github.io/raysynapse/last-coal/?hearth&scatter&refraction&water&shore) in desktop WebGPU. Press **P** to compare the reflections and **B** to compare how the flame catches on the wood. Press **M** for [sound and music](../../examples/last-coal/audio/README.md). Choose **Gust**, then **Cut fuel** and listen as the flame dies. Follow [The Last Coal](../../examples/last-coal/README.md) to run it on Windows or change the source.
 
+Build [Relay](../../examples/relay/README.md) for a small application that owns its own scene and inputs. Watch the contacts on the left. Press **Space** to change the rhythm and **Tab** to replace the entire key.
+
 Try the [Night Line tutorial](../../examples/night-line/README.md) to build a Blender scene, play a ten-second camera take with **T** and compare Studio with the standard viewer. Try [blending actions on the ticket counter](../../examples/night-line/README.md#flip-the-counter-sign) with **M**. Requires a source build.
 
 ## Open a model

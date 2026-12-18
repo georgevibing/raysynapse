@@ -7,6 +7,7 @@ const pages = [
   ["Start here", "", "Get started", "website/guides/start.md"],
   ["Start here", "drawing", "Draw a planet", "docs/drawing.md"],
   ["Start here", "viewer", "Model viewer", "examples/model-viewer/README.md"],
+  ["Start here", "relay", "Relay", "examples/relay/README.md"],
   ["Start here", "night-line", "Night Line", "examples/night-line/README.md"],
   ["Start here", "overview", "Build and install", "docs/build.md"],
   ["Start here", "integration", "CMake integration", "engine/README.md"],

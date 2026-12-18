@@ -152,12 +152,16 @@ MeshRange detail::append(Scene& scene, const std::filesystem::path& path, Rig& r
     return actor;
 }
 
+bool MeshRange::matches(const Scene& scene, const Rig& rig, const Player& player) const {
+    return player.boundTo(rig) && node < scene.nodes.size() && firstDraw >= scene.deform.firstDraw &&
+           firstVertex >= scene.deform.firstVertex && firstDraw < scene.draws.size() &&
+           firstVertex < scene.vertices.size() && drawCount != 0 &&
+           drawCount <= scene.draws.size() - firstDraw && scene.draws[firstDraw].node == node &&
+           rig.vertices.size() <= scene.vertices.size() - firstVertex;
+}
+
 bool MeshRange::publish(Scene& scene, const Rig& rig, Player& player, bool motion) const {
-    if (!player.boundTo(rig) || node >= scene.nodes.size() || firstDraw < scene.deform.firstDraw ||
-        firstVertex < scene.deform.firstVertex || firstDraw >= scene.draws.size() ||
-        firstVertex >= scene.vertices.size() || drawCount == 0 ||
-        drawCount > scene.draws.size() - firstDraw || scene.draws[firstDraw].node != node ||
-        rig.vertices.size() > scene.vertices.size() - firstVertex)
+    if (!matches(scene, rig, player))
         return false;
     auto output = std::span(scene.vertices).subspan(firstVertex, rig.vertices.size());
     if (!player.skin(output, motion))

@@ -59,6 +59,24 @@ void sampleRibbon(const std::filesystem::path& path) {
 - `actor.skin(scene, player)` writes only that actor's vertices, updates all its draw bounds from the current pose and increments `scene.deform.revision`. Keep animated draws and vertices in the contiguous tail beginning at `firstDraw` and `firstVertex`. Upload after all actors have been sampled and before rendering. Devices track uploaded revisions independently. Refresh acceleration structures after deformation when ray tracing. Avoid publishing unchanged poses.
 - Default skinning retains vertex colour. Only opt into `actor.skin(scene, player, true)` with a matching motion shader. Vertex `COLOR.xyz` then holds the previous local position and `COLOR.w` holds the numeric RGB8 integer `r | (g << 8) | (b << 16)`. Original vertex alpha is unavailable. Use the previous rendered pose as input. On a seek or camera cut publish the new pose twice to seed zero local motion and reset the host's temporal history.
 
+## Skip a held pose
+
+With assets enabled, include [skin-cache.hpp](skin-cache.hpp). Once the actor and its bound player are in their final locations, keep one cache beside them. For the ribbon above, replace the playback loop with the following.
+
+```cpp
+anim::SkinCache cache(scene, ribbon, player);
+for (int tick = 0; tick <= 120; ++tick) {
+    if (!player.advance(1.0 / 60) || !cache.publish())
+        throw std::runtime_error("Cannot update the ribbon");
+}
+```
+
+Advance the clock and apply any IK, layers and morph edits every tick. The cache keeps the last evaluated joint matrices and morph weights. An exact repeat retains the skinned vertices, draw bounds and deformation revision. The standard devices then skip the unchanged vertex upload. This helps doors and machines that hold a pose. Continuously changing poses still cost a skin and the input comparison.
+
+Keep the rig immutable. Use a single writer for these vertices. The scene, actor and player must outlive the cache and stay at stable addresses. Recreate it when replacing any of them. Call `cache.reset()` after rebinding or externally editing output data. A change to the shared scene deformation revision forces another skin, so alternating actors in one scene can cancel the savings. A failed publish returns false. Repair the input and retry before drawing.
+
+Use `actor.skin(scene, player)` to disable reuse. Keep calling `actor.skin(scene, player, true)` every required motion frame for packed previous positions. The cache covers current-pose output only. See the [repeat, joint and morph checks](import-tests.cpp).
+
 ## Control playback
 
 | Operation | Contract |
