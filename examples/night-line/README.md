@@ -59,6 +59,8 @@ For WebGPU copy the built `out/viewer-web/player` to a new directory, e.g. `out/
 
 The sign starts green. Press **P** to watch it turn red, settle and return. Press **M** while playing to blend into the next action over a quarter second. The third action only tilts the sign. Try **Shift+M** to go back and **N** for an immediate cut. A paused blend waits for playback. **Backtick** leaves the shot for inspection and returns to it. **T** returns to orbit. See the [clock and seek rules](../../docs/playback.md) for precise stepping.
 
+To [reload after editing](../../docs/playback.md#reload-a-running-scene), replace the compiled rig and press **U**. To switch between the sign and the ticket, replace the matching stage file too. Use copies for this experiment. **T** starts the new take.
+
 The stage positions this model with `rig-origin` in metres. Only the example knows the counter height. Keep the rig separate from the hall pack when replacing either asset. Reopen the ordinary hall to restore the previous scene. The script refuses to overwrite an existing Blender file or GLB.
 
 The optional counter take uses a seventh shadowed light under the trim. To see the cost and contact change, copy `counter.stage` and change only `shadow 0 2.46 0.49` to `point 0 2.46 0.49`. Keep the rest of the line. Compare the front feet at frame 60 and the wider moving shadow at frame 20. Reload the original to restore the shadow. The same change can affect the desk lamp behind the bars. Thin highlights on brass still flicker.

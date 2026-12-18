@@ -48,6 +48,9 @@ EMSCRIPTEN_KEEPALIVE int rs_load(int useExample) {
     }
 }
 
+EMSCRIPTEN_KEEPALIVE unsigned rs_recoveries() { return webViewer().recoveryCount(); }
+EMSCRIPTEN_KEEPALIVE int rs_has_scene() { return webViewer().hasScene(); }
+
 EMSCRIPTEN_KEEPALIVE float rs_view(int field) {
     const auto& camera = webViewer().camera;
     return field == 0 ? camera.yaw : field == 1 ? camera.pitch : field == 2 ? camera.zoom : camera.lightAzimuth;
@@ -240,6 +243,7 @@ EMSCRIPTEN_KEEPALIVE const char* rs_quality_reason() {
 #include <cstdio>
 #include <filesystem>
 #include <format>
+#include <functional>
 #include <iostream>
 #include <numbers>
 #include <stdexcept>
@@ -331,16 +335,13 @@ struct StudioControlState {
     return parsed;
 }
 
-[[nodiscard]] float parseBloomArg(std::string_view value) {
-    float parsed = 0.0f;
-    const char* begin = value.data();
-    const char* end = begin + value.size();
-    const auto [ptr, ec] = std::from_chars(begin, end, parsed);
-    if (ec != std::errc{} || ptr != end || !std::isfinite(parsed) || parsed < 0.0f || parsed > 1.0f) {
-        throw std::invalid_argument("Invalid --bloom '" + std::string(value) +
-                                    "' (expected number in 0..1)");
-    }
-    return parsed;
+[[nodiscard]] float parseStudioScalar(std::string_view flag, std::string_view value, float lo, float hi) {
+    float parsed{};
+    const char* end = value.data() + value.size();
+    const auto [ptr, ec] = std::from_chars(value.data(), end, parsed);
+    if (ec != std::errc{} || ptr != end || !std::isfinite(parsed) || parsed < lo || parsed > hi)
+        throw std::invalid_argument(std::format("Invalid {} '{}' (expected number in {}..{})", flag, value, lo, hi));
+    return parsed == 0.0f ? 0.0f : parsed;
 }
 
 [[nodiscard]] bool parseToneArg(std::string_view value) {
@@ -472,8 +473,21 @@ struct NativeCliOptions {
             result.studio.studio = true;
             result.studio.debug = parseDebugArg(requireValue(arg));
             result.hasStudioOverrides = true;
+        } else if (arg == "--exposure" || arg == "--temperature" || arg == "--contrast" || arg == "--saturation") {
+            auto& grade = result.studio;
+            const auto token = requireValue(arg);
+            if (arg == "--exposure")
+                grade.exposureEV = parseStudioScalar(arg, token, -4.0f, 4.0f);
+            else if (arg == "--temperature")
+                grade.temperature = parseStudioScalar(arg, token, -1.0f, 1.0f);
+            else if (arg == "--contrast")
+                grade.contrast = parseStudioScalar(arg, token, 0.5f, 1.8f);
+            else
+                grade.saturation = parseStudioScalar(arg, token, 0.0f, 2.0f);
+            grade.studio = true;
+            result.hasStudioOverrides = true;
         } else if (arg == "--bloom") {
-            const float value = parseBloomArg(requireValue(arg));
+            const float value = parseStudioScalar(arg, requireValue(arg), 0.0f, 1.0f);
             result.studio.studio = true;
             result.studio.bloom = value;
             if (value > 0.0f) {
@@ -522,7 +536,8 @@ void printUsage() {
     std::puts(
         "Usage: model-viewer.exe [model.pack|model.rig] [--capture path.png] [--quality preset]\n"
         "                        [--no-shadows] [--benchmark] [--studio] [--tone neutral|filmic]\n"
-        "                        [--debug 0..5] [--bloom 0..1]\n"
+        "                        [--debug 0..5] [--bloom 0..1] [--exposure -4..4]\n"
+        "                        [--temperature -1..1] [--contrast 0.5..1.8] [--saturation 0..2]\n"
         "\n"
         "Options:\n"
         "  --orrery                   Build Pocket Cosmos from primitives in memory\n"
@@ -542,6 +557,10 @@ void printUsage() {
         "  --debug 0..5                Select debug view (0 off, 1 luminance, 2 motion, 3 depth,\n"
         "                              4 history, 5 HDR headroom)\n"
         "  --bloom 0..1                Set bloom strength (default: 0.12 in Studio)\n"
+        "  --exposure -4..4            Set exposure in EV and enable Studio (default: 0)\n"
+        "  --temperature -1..1         Set white balance and enable Studio (default: 0)\n"
+        "  --contrast 0.5..1.8         Set display contrast and enable Studio (default: 1)\n"
+        "  --saturation 0..2           Set display saturation and enable Studio (default: 1)\n"
         "\n"
         "Controls:\n"
         "  Left drag       Orbit model\n"
@@ -556,6 +575,7 @@ void printUsage() {
         "  J / L           Pause and step back or forward by 10% of the clip\n"
         "  K               Rewind the clip\n"
         "  R               Reset camera and light\n"
+        "  U               Reload source inputs from disk (not available for --orrery)\n"
         "  Y               Toggle Studio look (keeps tone and bloom settings)\n"
         "  F               Toggle Studio tone curve (filmic / neutral)\n"
         "  I               Cycle debug view (off, luminance, motion, depth, history, HDR headroom)\n"
@@ -610,16 +630,29 @@ class NativeWindow {
         return {static_cast<unsigned>(r.right), static_cast<unsigned>(r.bottom)};
     }
 
-    void run(model_viewer::Viewer& targetViewer, StudioControlState initialStudio = {}) {
+    void run(model_viewer::Viewer& targetViewer, StudioControlState initialStudio = {},
+             std::function<bool(model_viewer::Viewer&)> reloadSource = {}) {
+        struct RunScope {
+            NativeWindow& self;
+            ~RunScope() {
+                self.releaseFlightCursor();
+                self.viewer = nullptr;
+            }
+        };
+
         viewer = &targetViewer;
         studioState = initialStudio;
+        canReload = static_cast<bool>(reloadSource);
+        reloadRequested = false;
+        reloadNotice.clear();
+        const RunScope scope{*this};
         stagePaused = viewer->presentation().enabled && viewer->playback().clipCount() &&
                       !viewer->playback().playing();
         updateTitle();
         ShowWindow(handle, SW_SHOW);
         UpdateWindow(handle);
 
-        const auto startTime = Clock::now();
+        auto startTime = Clock::now();
         auto lastFrame = startTime;
         double animationSeconds = 0.0;
 
@@ -641,6 +674,33 @@ class NativeWindow {
                 WaitMessage();
                 lastFrame = Clock::now();
                 continue;
+            }
+
+            // Run outside windowProc. Keep the old scene and playback clock on refusal.
+            if (reloadRequested && reloadSource) {
+                reloadRequested = false;
+                const auto before = Clock::now();
+                if (reloadSource(*viewer)) {
+                    cursorReleased = false;
+                    clearInput();
+                    releaseFlightCursor();
+                    stagePaused = false;
+                    animationSeconds = 0.0;
+                    startTime = Clock::now();
+                    resizeFailed = false;
+                    qualityNotice.clear();
+                    reloadNotice = L"Reloaded";
+                } else {
+                    if (!viewer->hasScene())
+                        throw std::runtime_error(viewer->error());
+                    startTime += Clock::now() - before;
+                    const auto reason = viewer->error().substr(0, 120);
+                    reloadNotice = L"Reload failed: " + widenAscii(reason);
+                    for (auto& ch : reloadNotice)
+                        if (ch < 32) ch = L' ';
+                }
+                skipDelta = true;
+                updateTitle();
             }
 
             if (clipped) {
@@ -694,9 +754,6 @@ class NativeWindow {
                 updateTitle();
             }
         }
-
-        releaseFlightCursor();
-        viewer = nullptr;
     }
 
   private:
@@ -711,8 +768,11 @@ class NativeWindow {
     bool cursorReleased = false;
     bool skipDelta = false;
     bool stagePaused = false;
+    bool canReload = false;
+    bool reloadRequested = false;
     model_viewer::RenderExtent lastTitleExtent{0u, 0u};
     std::wstring qualityNotice;
+    std::wstring reloadNotice;
     bool resizeFailed = false;
 
     void selectLiveQuality(model_viewer::QualityPreset preset) {
@@ -738,6 +798,8 @@ class NativeWindow {
         if (!qualityNotice.empty()) {
             status += L"  |  " + qualityNotice;
         }
+        if (canReload) status += L"  |  U reload";
+        if (!reloadNotice.empty()) status += L"  |  " + reloadNotice;
         const auto& clips = viewer->playback();
         if (clips.clipCount()) {
             status += std::format(L"  |  Clip {}/{}", clips.clipIndex() + 1, clips.clipCount());
@@ -922,6 +984,16 @@ class NativeWindow {
             clearInput();
             releaseFlightCursor();
             updateTitle();
+            return;
+        }
+        if (key == 'U') {
+            if (!canReload || repeated || (GetKeyState(VK_SHIFT) & 0x8000) != 0 ||
+                (GetKeyState(VK_CONTROL) & 0x8000) != 0 ||
+                (GetKeyState(VK_MENU) & 0x8000) != 0 ||
+                (GetKeyState(VK_LWIN) & 0x8000) != 0 ||
+                (GetKeyState(VK_RWIN) & 0x8000) != 0)
+                return;
+            reloadRequested = true;
             return;
         }
         if (key == 'Y') {
@@ -1238,7 +1310,10 @@ int main(int argc, char** argv) try {
     std::cout << "Adapter: " << viewer.adapter() << '\n';
     std::cout << "Quality: " << formatQualitySummary(viewer.qualityPlan()) << '\n';
     cli.applyPose(viewer);
-    window.run(viewer, cli.studio);
+    std::function<bool(model_viewer::Viewer&)> reloadSource;
+    if (!cli.orrery)
+        reloadSource = load;
+    window.run(viewer, cli.studio, std::move(reloadSource));
     return 0;
 } catch (const std::exception& e) {
     std::cerr << "model-viewer: " << e.what() << '\n';

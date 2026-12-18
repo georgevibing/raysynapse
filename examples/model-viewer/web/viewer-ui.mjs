@@ -390,6 +390,7 @@ function syncSceneUI() {
     if (scene.rig && state.module._rs_clip_count() > 1) {
       detail.push('N cut', 'M blend (250 ms)', 'Shift for previous');
     }
+    if (scene.demo) detail.push('U reload files');
     if (scene.stats) {
       if (Number.isFinite(scene.stats.vertices)) {
         detail.push(`${formatCount(scene.stats.vertices)} vertices`);
@@ -656,7 +657,9 @@ function commitStudioChange({ resetHistory = false, activate = true } = {}) {
   state.studioTouched = true;
   syncStudioUI();
   applyStudioToModule(state.module, state.studio);
-  requestDraw({ resetHistory });
+  // A paused take should settle to the same sequence as seeking directly to that frame.
+  const pausedTake = state.scene.take && !state.module._rs_take_playing() && !state.camera.flying;
+  requestDraw({ resetHistory: resetHistory || pausedTake });
 }
 
 function handleToggleStudio() {
@@ -1313,6 +1316,11 @@ function wireKeyboardControls() {
       if (!e.repeat) handleResetView();
       return;
     }
+    if (e.code === 'KeyU' && !e.shiftKey && state.scene.demo && !isTextOrSelectTarget(e.target)) {
+      e.preventDefault();
+      if (!e.repeat) void reloadDemo();
+      return;
+    }
 
     if (!isTextOrSelectTarget(e.target)) {
       if (e.code === 'KeyY') {
@@ -1679,9 +1687,9 @@ function wireResizeAndPreferences() {
 }
 
 // Explicit opt-in to fixed adjacent demo files. Query values never become paths.
-async function loadDemo(mod, still, staged, rig) {
+async function loadDemo(mod, still, staged, rig, reload = false) {
   const local = async (name, limit) => {
-    const response = await fetch('./' + name, { redirect: 'error' });
+    const response = await fetch('./' + name, { redirect: 'error', cache: reload ? 'no-store' : 'default' });
     if (!response.ok || Number(response.headers.get('content-length')) > limit)
       throw new Error('Missing or oversized ' + name);
     const bytes = new Uint8Array(await response.arrayBuffer());
@@ -1705,7 +1713,7 @@ async function loadDemo(mod, still, staged, rig) {
       if (still && mod._rs_clip_count() && !mod._rs_clip_seek(0)) throw new Error('Cannot pause clip.');
       state.scene = {
         isExample: false, name: 'Animation', fileName: 'demo.rig', fileBytes: size,
-        warnings: [], rig: true, seconds: 0,
+        warnings: [], rig: true, seconds: 0, demo: { staged, rig },
       };
       return;
     }
@@ -1719,7 +1727,9 @@ async function loadDemo(mod, still, staged, rig) {
     state.scene = {
       isExample: false, name: 'Night Line', fileName: 'demo.pack', fileBytes: size,
       warnings: [], stagePose, rig, seconds: 0, paused: still, hasTake: Boolean(mod._rs_has_take()),
+      demo: { staged, rig },
     };
+    if (reload) return;
     Object.assign(state.camera, stagePose);
     state.studio = createStudioState({ enabled: true });
     state.studioTouched = true;
@@ -1748,6 +1758,61 @@ async function loadDemo(mod, still, staged, rig) {
       try { mod.FS.unlink(path); } catch { /* Preserve the original load result. */ }
     }
   }
+}
+
+// U: reread the same fixed demo files after a Blender re-export, without a page reload.
+async function reloadDemo() {
+  const demo = state.scene.demo;
+  if (!demo || state.loadingScene || state.fatal || !state.module || !el.curtain.hidden) return;
+  if (typeof state.module._rs_recoveries !== 'function' || typeof state.module._rs_has_scene !== 'function') {
+    showToast('Reload needs a matching viewer build. Update all player files together and refresh the page.', 'error');
+    return;
+  }
+  const files = [...(demo.staged ? ['demo.pack', 'demo.stage'] : []), ...(demo.rig ? ['demo.rig'] : [])].join(' + ');
+  const recoveries = state.module._rs_recoveries();
+  state.loadingScene = true;
+  syncSceneUI();
+  showToast(`Reloading ${files}…`, 'busy');
+  try {
+    await loadDemo(state.module, false, demo.staged, demo.rig, true);
+  } catch (error) {
+    const message = String(error instanceof Error ? error.message : error).replace(/\.*$/, '');
+    // A failed upload rebuilds the previous pipeline; C++ reports when that also failed.
+    if (!state.module._rs_has_scene()) {
+      hideToast();
+      handleFatalError('Reload Failed', `${message}.`, [
+        'Re-export valid demo files beside index.html, then reload the page.',
+      ]);
+    } else {
+      const notice = `Reload refused. ${message}. Fix the files and press U again.`;
+      showToast(notice, 'error');
+      announce(notice);
+      // A paused image must survive a rejected edit without advancing temporal samples.
+      if (state.module._rs_recoveries() !== recoveries) requestDraw({ resetHistory: true });
+    }
+    return;
+  } finally {
+    state.loadingScene = false;
+    lastFrameTime = 0;
+    syncSceneUI();
+  }
+  if (state.fatal) return;
+
+  // Successful _rs_load resets C++ to the stage orbit with flight, take and clock cleared.
+  resetCamera(state.camera);
+  if (state.scene.stagePose) Object.assign(state.camera, state.scene.stagePose);
+  clearTransientInput();
+  if (state.studioTouched) applyStudioToModule(state.module, state.studio);
+  state.activePlan = readQualityPlan(state.module);
+  syncQualityUI();
+  syncCameraUI();
+  const done = `Reloaded ${files} · U reloads again`;
+  showToast(done, 'info');
+  announce(done);
+  setTimeout(() => {
+    if (!el.toast.hidden && el.toastMessage.textContent === done) hideToast();
+  }, 3000);
+  requestDraw({ resetHistory: true });
 }
 
 async function start() {

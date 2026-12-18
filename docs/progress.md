@@ -2,6 +2,31 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Live asset replacement
+
+**18 December 2026 · P2.4, P2.5, P1.1, P1.3, P1.4 · Experimental.** Source base `1c11ff6`, measurement manifest `2111b9871dbc4c477eae9ce577c8aba91f74b22bbf14b2f6717796be0bc164ed`. [Press U](playback.md#reload-a-running-scene) to reread a local scene. [Four Windows grade flags](controls.md#match-a-graded-capture) reproduce the browser settings. No change to the renderer library or ordinary camera defaults.
+
+**Approach.** Keep authored clips separate from the static pack. A [glTF animation](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#animations) names channels and samplers. A rest-pose preview cannot replace that data. As in [Filament resource loading](https://github.com/google/filament/blob/3cd45c525741b83078ae0559b2ec213b70f60462/libs/gltfio/include/gltfio/ResourceLoader.h) and [Three.js GLTFLoader](https://github.com/mrdoob/three.js/blob/76a4374c9fdc9a1a82572143797c4807e015a335/examples/jsm/loaders/GLTFLoader.js), distinguish input preparation from presentation. Stage the replacement privately with the existing viewer loader. Rebuilding the whole page would discard the previous scene on a failed import. One live surface limits recovery after GPU allocation failure.
+
+**Player check.** [Reload sequence](viewer-review.md#check-a-live-replacement) on RTX 4090, Windows D3D12 and hardware Chromium WebGPU. Both retained the sign on a truncated rig, loaded the bending ticket, refused a mismatched surface index and returned to the sign. Blending, seeking, quality changes and free flight remained usable. Native High at 1280×720 retained +0.5 EV. On the final pass, key to successful title change took 355–406 ms over four swaps. Browser High at 2048×1152 took 247 and 291 ms to the UI acknowledgement. These include file or loopback access, scene preparation and observer delay. They exclude presentation and are unsuitable for seamless streaming.
+
+**Failed control and fix.** With Studio on at frame 35, an unnecessary redraw following rejection changed 71,046 pixels by more than two display codes. Redraw only if the GPU surface was rebuilt. Restart accumulation for a grade edit on a paused take. The [browser test](../examples/model-viewer/review/reload.mjs) now compares clean screenshots. After the fix, the graded image, a fresh seek, the refused load and the return from Performance to High matched exactly. At a fixed frame after the first cut, resizing to 1280×720 and back and entering and leaving flight restored identical pixels. A live pause between frames and a later integer seek have different times.
+
+**Grade check.** At counter frame 35, High, filmic, bloom 0.12, set exposure 0.5 EV, temperature 0.25, contrast 1.2 and saturation 1.25. Native flag order preserved the output. The unchanged and explicit-default native images matched the previous player byte for byte. Across APIs the graded mean absolute RGB error was 0.0122 codes, peak 105 at (725,424) on the sign. The same location differed by 59 with the default finish. Thin details still need motion review. The moving highlight and contact holds remain open.
+
+**Steady playback.** [Moving counter](viewer-review.md#check-a-moving-actor), RTX 4090, D3D12 raster and Chromium hardware WebGPU, 1672×941 at 4× MSAA. The timing entry point checked camera, tick, finish and clean versus instrumented output first. Three alternating trials per mode after 60 ticks of warmup, 360 measured each. Worst per-trial percentiles in ms. Explicit payload was 415,621,120 bytes native and 371,246,700 in Chromium.
+
+| Player | Mode | GPU p95 / p99 | CPU submit p95 / p99 | Completion p95 / p99 |
+|---|---|---|---|---|
+| Windows | Studio off | 7.083 / 7.282 | 1.955 / 2.170 | 8.812 / 9.140 |
+| Windows | Studio on | 7.592 / 7.670 | 1.938 / 2.090 | 9.425 / 9.778 |
+| Chromium | Studio off | 8.978 / 10.027 | 3.755 / 4.100 | 22.375 / 23.855 |
+| Chromium | Studio on | 9.568 / 10.879 | 3.945 / 4.720 | 24.200 / 39.595 |
+
+GPU and submission passed the shared limits. This harness waits for completion. It excludes interactive presentation, editing and reload. Six WebGPU waits went over 33 ms. The longest was 191.675 ms in the first Studio trial, measured index 4, with 2.540 ms submit and 7.995 ms GPU. The two later Studio trials peaked below 25 ms. In a [separate queue trace](viewer-review.md#locate-a-browser-submission-spike) with reversed order, none of 2,160 timed browser frames exceeded 33 ms. Studio index 4 took 17.845–24.345 ms with six writes totalling 1,577,000 bytes and one submit. The original stall lacks an aligned queue trace. Cause unresolved. Reopen on recurrence with a scheduler and queue trace from that same frame.
+
+**Limits.** Same scene family and viewer on two platforms. A separate application, held-out motion, full colour calibration, continuous streaming and forced GPU failure recovery remain unverified. Keep the existing [production criteria](qualification.md).
+
 ## Water and moving surfaces
 
 **18 December 2026 · P2.2 experimental, P2.3 example capture.** Based on `e951dd6` with the README update from `5f16380`, [The Last Coal](../examples/last-coal/README.md) reflects the iron, flame and smoke in a shallow pool. Press **P** to compare surfaces, **C** to change framing and **M** for sound. [Particle Lab](../examples/particle-lab/README.md) now supports moving receivers and lifetime curves on WebGPU. These results extend [Grain and motion](#grain-and-motion). The alpha 3 archives are unchanged.

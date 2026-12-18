@@ -8,6 +8,17 @@ Run `node engine/animation/ribbon.mjs out/ribbon.rig` and launch `out/viewer/pla
 
 Press **P** to pause or resume, **J** or **L** to pause and step ten percent in either direction and **K** to rewind. For multiple clips, **N** cuts and **M** blends for 250 ms of playback. Hold **Shift** with either to go backward. A second blend starts from the current pose. A seek cancels a blend.
 
+## Reload a running scene
+
+After editing a model in Blender, export it again. Compile a fresh rig outside the directory being served. For example, run `node engine/animation/compile.mjs out/counter/counter.glb out/next.rig`. Once the compiler succeeds, replace the original rig with the new file and press **U** in the viewer.
+
+- **Windows** rereads the paths supplied at launch. Try the [animated sign](../examples/night-line/README.md#flip-the-counter-sign) or a standalone rig.
+- **Chromium** rereads the fixed files for `?stage`, `?rig` or `?stage&rig`. The combined view uses `demo.pack`, `demo.stage` and `demo.rig` beside `index.html`. Use a source build and serve all the matching player files together. Dropped GLBs, Pocket Cosmos and the built-in browser camera have no reloadable file set.
+
+**U** starts the first clip in the new orbit and leaves any take or flight. Quality and Studio settings carry over. Initial seek and pause arguments apply at startup. Finish replacing every matching file before pressing the key. The player reads them separately and rebuilds the scene synchronously. Expect a short pause. Use this while authoring.
+
+If validation fails, the current scene stays available. Correct the file indicated by the title or notification and press **U** again. If a device failure also prevents restoration of the previous pipeline, relaunch with known-good files. The [reload check](viewer-review.md#check-a-live-replacement) exercises both refusal and recovery.
+
 ## Check a rig before opening the player
 
 After `make viewer` with the default Ninja generator and tests enabled, run these from the repository root.

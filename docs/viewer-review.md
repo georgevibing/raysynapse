@@ -21,6 +21,18 @@ node "$tool/convert.mjs" "$run/take"
 node examples/model-viewer/review.mjs "$run/take/web-viewer.review.json" --compact
 ```
 
+### Check a live replacement
+
+Build the [counter](../examples/night-line/README.md#flip-the-counter-sign) and [curled ticket](../examples/night-line/README.md#bend-the-ticket). Start with a web player copy containing the hall, counter stage and counter rig. Use the same Playwright setup as above and a fresh output directory.
+
+```powershell
+node examples/model-viewer/review/reload.mjs --player out/counter/web --stage examples/night-line/ticket.stage --rig out/ticket/arc/ticket.rig --out out/review-reload
+```
+
+The check serves the player locally and intercepts the replacement files in memory. It checks the original paused sign after a malformed rig, then changes to one playing clip and back to three without a page refresh. It records the adapter, four UI captures and a pair of clean frames. Look for an unchanged paused frame after refusal. Use actual hardware for review.
+
+On Windows launch the counter using **copies** of the stage and rig. Pause the take, truncate only the copied rig and press **U**. The title should report a failure and **J/L** should still work. Replace both copies with the ticket files and press **U** again. Press **T** to watch the ticket. Leave the ticket stage in place and restore only the counter rig. The surface draw no longer exists, so **U** must refuse the pair. Restore the matching stage too, reload and use **M** to blend. See [the results](progress.md#live-asset-replacement).
+
 ### Check a moving actor
 
 Build the [counter sign](../examples/night-line/README.md#flip-the-counter-sign) and use the same measurement players. In PowerShell keep the output folders fresh.

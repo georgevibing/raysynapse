@@ -134,6 +134,8 @@ class Viewer {
     Viewer& operator=(const Viewer&) = delete;
 
     [[nodiscard]] bool hasScene() const noexcept { return scene != nullptr && pipeline != nullptr; }
+    // A failed GPU upload may have replaced the surface. An early validation failure leaves it intact.
+    [[nodiscard]] unsigned recoveryCount() const noexcept { return recoveredPipelines; }
     [[nodiscard]] const ModelBounds& modelBounds() const noexcept { return bounds; }
     [[nodiscard]] const std::string& error() const noexcept { return lastError; }
     [[nodiscard]] std::string adapter() const { return pipeline ? pipeline->adapter() : std::string{}; }
@@ -486,6 +488,7 @@ class Viewer {
             try {
                 const auto& previousPlan = qualitySession.plan();
                 pipeline = makePipeline(*scene, previousPlan, stage);
+                ++recoveredPipelines;
                 syncQualityState();
                 historyTracker.invalidate();
                 lastError = failure;
@@ -705,6 +708,7 @@ class Viewer {
     SceneDrawCounts sceneCounts;
     QualitySession qualitySession;
     int activeQuality = static_cast<int>(QualityTier::standard);
+    unsigned recoveredPipelines = 0;
     bool shadowsEnabled = true;
     bool studioEnabled = false;
     OpticsSettings opticsSettings;

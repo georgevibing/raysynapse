@@ -10,7 +10,7 @@ Use **1–4** for the [live quality presets](quality-plan.md). **5** explains wh
 
 On Windows, **-** and **=** change focal length, **[** and **]** change exposure and **,** and **.** adjust white balance. The browser's **Controls** panel also exposes saturation and contrast under **Tone & reset**. Changing an optical or finishing setting activates Studio. Reset the settings there, or relaunch the native player. These choices last for the session.
 
-For a matched native capture use `out/viewer/player/model-viewer.exe --studio --debug 0 --bloom 0.12 --capture out/camera.png`. Omit all three Studio flags for the ordinary camera. Invalid values stop the command with a usage error. Capture and playback differ from an [instrumented timing run](viewer-review.md).
+For a matched native capture use `out/viewer/player/model-viewer.exe --studio --debug 0 --bloom 0.12 --capture out/camera.png`. Omit all Studio and grade flags for the ordinary camera. Invalid values stop the command with a usage error. Capture and playback differ from an [instrumented timing run](viewer-review.md).
 
 Studio is experimental. It combines temporal sampling with [camera settings](optics.md) and a display finish. The regular viewer starts in single-frame mode. Night Line starts in Studio when launched with the tutorial commands.
 
@@ -31,3 +31,14 @@ node examples/model-viewer/tone-check.mjs out/neutral.png out/filmic.png
 Both commands enable Studio. Neutral applies the existing per-channel curve. Filmic uses a shared highlight shoulder. A new session restores the defaults. If the switch is missing, rebuild the viewer and redeploy its browser files together.
 
 The checker needs settled, equally sized RGB or RGBA PNGs of the same view at the same exposure, default colour settings and zero bloom. Each neutral byte represents a range of possible light levels. `maxOutsideCodes` measures how far a filmic channel fell outside the predicted range. `rejectedPixels` counts pixels more than two codes outside. `widePixels` flags uncertainty where a channel spans more than four codes. A zero exit means no rejected pixels. Exit 1 means a mismatch and 2 means invalid input. Check the shot and settings first. Bright neutral pixels can hide errors even when the comparison passes.
+
+## Match a graded capture
+
+Match the browser sliders on Windows with `--exposure` (-4 to 4 EV), `--temperature` (-1 to 1), `--contrast` (0.5 to 1.8) and `--saturation` (0 to 2). The defaults in that order are 0, 0, 1 and 1. Each flag enables Studio. To see the grade by itself, keep the same tone curve and disable bloom in both captures.
+
+```powershell
+out/viewer/player/model-viewer.exe --studio --bloom 0 --tone neutral --capture out/neutral-grade.png
+out/viewer/player/model-viewer.exe --bloom 0 --tone neutral --exposure 0.5 --temperature 0.25 --contrast 1.2 --saturation 1.25 --capture out/graded.png
+```
+
+Try the same values under **Controls** on the browser camera. Switch Filmic and bloom off. Look for warmer metal and stronger contrast. **R** resets the camera and keeps the grade. Relaunch without Studio or grade flags to restore single-frame rendering. The native player rejects missing, nonfinite and out-of-range values before opening a window.

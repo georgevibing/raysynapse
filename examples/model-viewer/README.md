@@ -23,7 +23,7 @@ cmake --build out/viewer
 CLI options:
 
 ```sh
-out/viewer/player/model-viewer.exe [model.pack|model.rig] [--capture path.png] [--quality low|standard|high|cinematic] [--benchmark] [--no-shadows] [--studio] [--tone neutral|filmic] [--debug 0..5] [--bloom 0..1] [--stage scene.stage] [--shot-frame N] [--clip-time seconds] [--view yaw pitch zoom light]
+out/viewer/player/model-viewer.exe [model.pack|model.rig] [--capture path.png] [--quality low|standard|high|cinematic] [--benchmark] [--no-shadows] [--studio] [--tone neutral|filmic] [--debug 0..5] [--bloom 0..1] [--exposure EV] [--temperature T] [--contrast C] [--saturation S] [--stage scene.stage] [--rig actor.rig] [--shot-frame N] [--clip-time seconds] [--view yaw pitch zoom light]
 ```
 
 - Positional `.pack` defaults to `example.pack` beside the executable. For offline compilation, install the pinned authoring tools with `pnpm install --frozen-lockfile`. Compile a `.glb` with `node engine/assets/compile.mjs model.glb out/model.pack` ([Scene compilation](../../engine/assets/README.md#compile-a-static-gltf-scene)).
@@ -44,6 +44,8 @@ Or run `emcmake cmake -S examples/model-viewer -B out/viewer-web -G Ninja -DCMAK
 ## Animation
 
 Pass a compiled `.rig` alone or add `--rig actor.rig` to a staged pack. Try the [animated counter](../night-line/README.md#flip-the-counter-sign) for **M** to blend and **N** to cut. Use `?stage&rig` in the browser for the mixed scene. The browser uses a locally installed `demo.rig` with `?rig`. See [play a skeletal animation](../../docs/playback.md) for the two-second test, shortcuts and limitations. Dropped GLBs still use the static importer.
+
+Press **U** to [reload the local scene](../../docs/playback.md#reload-a-running-scene) after recompiling a rig. A rejected file leaves the current scene available. A successful reload starts from the new orbit and retains quality and colour settings. See [match a graded capture](../../docs/controls.md#match-a-graded-capture) for the Windows flags.
 
 ## Controls
 

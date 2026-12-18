@@ -122,6 +122,8 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME model-viewer-tests COMMAND model-viewer-tests)
     if(WIN32 AND NOT EMSCRIPTEN)
+        add_test(NAME viewer-grade-options COMMAND "${MODEL_VIEWER_NODE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/check-grade.mjs" "$<TARGET_FILE:model-viewer>")
         add_test(NAME viewer-tone-options COMMAND model-viewer --tone neutral --studio --bloom 0 --help)
         set_tests_properties(viewer-tone-options PROPERTIES PASS_REGULAR_EXPRESSION "--tone neutral")
         add_test(NAME viewer-tone-invalid COMMAND model-viewer --tone unknown --help)
