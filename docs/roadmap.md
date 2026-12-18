@@ -13,7 +13,7 @@ Use the rangefinder and the Blender railway hall as contrasting tests of ordinar
 | ID | Deliverable | Stage | Required result |
 |---|---|---|---|
 | P1.1 | Colour management | Experimental | Selectable neutral and filmic output, white balance, saturation, contrast, controlled highlight compression and a graded reference. Compare two credible transforms, grey ramps, colour chart, skin and emissive hues. No clipped hue shifts or doubled encoding. |
-| P1.2 | HDR bloom | Experimental | Scale-aware, energy-tested highlights before display encoding. No star pattern, edge darkening, pulsing, fog over blacks or contaminated exposure and history. |
+| P1.2 | [HDR bloom](finish-oracle.md) | Experimental | Scale-aware, energy-tested highlights before display encoding. No star pattern, edge darkening, pulsing, fog over blacks or contaminated exposure and history. |
 | P1.3 | [Quality presets](quality-plan.md) | Experimental | Document Performance, Balanced, High, Cinematic and Reference by actual resolution, AA, lighting and cost. Select, fall back, resize and restore across both players. Reference uses converged sampling and reports its offline cost separately. |
 | P1.4 | [Antialiasing and reconstruction](progress.md) | Experimental | Stable thin detail through pan, light changes, occlusion, animated transparency and cuts. Test reactive masks, sharpening and changing render scale against a supersampled control. No trailing or disappearing lines. |
 | P1.5 | Inspector | Experimental | Explain an image and a frame-time spike using depth, velocity, history, exposure, surface, shadow, light complexity, overdraw and mip views, draw and memory counters, per-pass GPU and submit times. Export a reproducible report. No diagnostics in ordinary frames. |
@@ -28,13 +28,15 @@ Exercise an authored sign, moving effects, a camera rack and an animated import.
 |---|---|---|---|
 | P2.1 | Decals and localized wear | Experimental | Clipped colour, normal and roughness layers adhere on corners and moving receivers. Validate depth, blend order and UVs through extreme angles and overlap. No bleeding onto unrelated surfaces. |
 | P2.2 | Particles and environmental effects | Experimental | Reusable GPU simulation and fallback with deterministic emission, depth fades, sorted transparency, wind, animated sprites and trails. Test dust, rain, smoke and sparks through reversals and camera crossings with bounded live storage. |
-| P2.3 | Cinematic camera | Experimental | Reproducible sensor, focal length, exposure, focus, aperture, shutter, camera paths and clean capture. Check depth of field, bokeh and motion blur against lens and time integration through foreground edges. |
+| P2.3 | [Cinematic camera](optics.md) | Experimental | Reproducible sensor, focal length, exposure, focus, aperture, shutter, camera paths and clean capture. Check depth of field, bokeh and motion blur against lens and time integration through foreground edges. |
 | P2.4 | Animated models | Experimental | Play, scrub, blend, restart and seek skinned and morphed clips. Match independent poses, bounds, normals, deformation motion vectors and shadows. Rejected loads leave the previous scene usable. |
 | P2.5 | Blender and glTF workflow | Experimental | Predictable export, batch preparation and import report. Verify UV sets, cameras, lights, emissive textures, KTX2, Meshopt, Draco and extensions against known fixtures. Diagnose unsupported content before loss. Round trip a real authored asset in both hosts. |
 
 **Phase exit.** Deliver an independently reusable scene and short tutorials from Blender export to a recorded shot. The shot must combine all five features, survive edits, cuts, toggles, free flight and reload, and pass Phase 1 again. A CPU geometry helper or a bind-pose preview alone cannot close these rows.
 
 ## Phase 3 · Handle production scale
+
+Begin Phase 3 when Phases 1 and 2 have both passed their combined checks. Keep their quality and performance tests active as the renderer scales. Review implementation, tests and measurements together. Return specific defects for revision and independently trace critical visual or timing regressions before accepting changes.
 
 | ID | Deliverable | Stage | Required result |
 |---|---|---|---|

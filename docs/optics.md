@@ -11,7 +11,7 @@ viewer.setFinish(/*filmic=*/true, /*temperature=*/0.0f, /*contrast=*/1.0f,
                  /*saturation=*/1.0f, /*bloom=*/0.0f, /*debug=*/0);
 ```
 
-- **Physical FOV and auto-frame:** `verticalFovRad` computes `2 * atan(sensorHeightMm / (2 * focalMm))`. Default optics (`sensorHeightMm = 24`, `focalMm = 24 / (2 * tan(21°)) ≈ 31.26 mm`) match the `42°` default vertical FOV. Orbit distance scales with FOV and aspect so the model bounds stay framed (`kFramePadding = 1.22`).
+- **Physical FOV and auto-frame:** `verticalFovRad` computes `2 * atan(sensorHeightMm / (2 * focalMm))`. Default optics (`sensorHeightMm = 24`, `focalMm = 24 / (2 * tan(21°)) ≈ 31.26 mm`) match the `42°` default vertical FOV. The viewer evaluates the ratio and arctangent in double precision and rounds the result once. This keeps the recorded 31.26 mm lens matched across the tested Windows and browser players. Orbit distance scales with FOV and aspect so the model bounds stay framed (`kFramePadding = 1.22`).
 - **Exposure:** `exposureEV` scales linear lighting exposure by `2^exposureEV`.
 - **Temporal AA:** When studio mode is on, `Viewer` uses `Sampling::temporal`, 32-sample Halton jitter (`period = 32`), and `effects.feedback = 0.9f`.
 - **Finish:** `setFinish(...)` updates display/inspector grading only and does **not** reset temporal history in `Viewer`. When studio mode is on, `applyStudioFinish` writes sanitized values to `Effects::finish`; when off, `Effects::finish` is left untouched.

@@ -78,6 +78,13 @@ void testOpticsMathAndLimits() {
     requireNear(verticalFovRad(defaults), kDefaultFovY, 1e-5f,
                 "Default OpticsSettings must match 42-degree default vertical FOV");
 
+    // Feed the lens through the runtime math path used by the players.
+    // 2*atan(12/float32(31.26)) = 0.7330611583473721 before the final rounding.
+    volatile float inputFocal = 31.26f;
+    const OpticsSettings staged{inputFocal, 24.0f, 0.0f};
+    require(verticalFovRad(staged) == 0x1.7753cap-1f, "Staged lens projection rounded early");
+    require(verticalFovRad(defaults) == 0x1.7750ccp-1f, "Default Studio lens projection rounded early");
+
     // Physical thin-lens vertical FOV: 2 * atan(sensorHeight / (2 * focal)).
     const OpticsSettings lens50{50.0f, 24.0f, 0.0f};
     const float expected50 = 2.0f * std::atan(24.0f / 100.0f);

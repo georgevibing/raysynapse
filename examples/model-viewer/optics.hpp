@@ -109,7 +109,8 @@ struct FrameStats {
 // Physical thin-lens vertical field of view in radians: 2 * atan(sensorHeight / (2 * focal)).
 [[nodiscard]] inline float verticalFovRad(const OpticsSettings& optics) noexcept {
     const auto safe = sanitizeOptics(optics.focalMm, optics.sensorHeightMm, optics.exposureEV);
-    const float raw = 2.0f * std::atan(safe.sensorHeightMm / (2.0f * safe.focalMm));
+    // Round once after evaluating the lens projection in double precision.
+    const float raw = float(2.0 * std::atan(double(safe.sensorHeightMm) / (2.0 * safe.focalMm)));
     return std::clamp(raw, kMinPhysicalFovY, kMaxPhysicalFovY);
 }
 

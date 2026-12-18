@@ -104,3 +104,44 @@ Relative to temporal only, the ordinary and warmer finishes added at most 0.231 
 **Retest.** The independent reviewer found the joint closed on approach (67–74) and return (112–119) on both players. All four sampled rays at (541,326) on tick 72 hit the new steel strip. Both players repeated the same 120 poses and reset history only at 0 and 67. The seven rangefinder control PNGs from the native preset sweep and Chromium start, resize and Cinematic checks matched C9 byte for byte. Offline Reference remains unavailable.
 
 **Motion still fails.** The corrected pair has 2,059 observations over 64 codes, up from 2,052. Ten crossed above the threshold and three fell below or onto it. An independent count using the inclusive 64 bucket gives 2,138 versus 2,130. The strict comparison uses the inclusive 65 bucket. The worst pixel at tick 85 is unchanged. The left lamp at tick 58, (504,190) also still differs by 181 red codes. Before changing history rejection, capture the pre-history radiance, projected coordinates, four previous depths, depth margins and bilinear weights at these points and unblocked neighbours, including the two adjacent ticks. Identify the first differing input or comparison. Keep this route for regression and withhold a fresh route for independent review.
+
+### C11 · Match the lens and isolate highlight instability
+
+**Player change.** The [viewer lens](optics.md) now evaluates the focal ratio and arctangent in double precision before rounding to float. At 31.26 mm on a 24 mm sensor, a3b3b0c reported 0.733061135 radians natively and 0.733061194 in Chromium. On the [fanlight and marquee paths](viewer-review.md), 172 of 240 eye positions differed. The corrected builds agreed on all recorded fields of view, eyes, forward vectors and light directions. The 240 native frames matched C10 byte for byte. The seven rangefinder control PNGs were unchanged. Both viewers passed the preset checks. No history or bloom shader change shipped.
+
+**Two known paths.** Used the C10 pack and stage for every pair on the same RTX 4090, 1672 × 941, four samples, ordinary Studio finish. Count each pixel once per frame if any RGB channel differs by more than 64 codes between APIs. Parentheses give the largest difference. Repeated the full C10 marquee capture because C9 used an older pack. Each row is a separate build against a3b3b0c. Both APIs matched the listed source manifest prefix for each build.
+
+| Build | Fanlight | Marquee | Decision |
+|---|---|---|---|
+| C10 `fd4113bc4c56` | 2,059 (195) | 2,057 (209) | Control |
+| A · RGB agreement `7e3118ea2173` | 169 (169) | 144 (190) | Reject |
+| B · Perceptual clipping `6b77d0fa680a` | 168 (169) | 140 (191) | Reject |
+| C11 · Lens only `ca59d697cd3e` | 1,575 (195) | 1,866 (209) | Keep camera correction. P1.4 stays open. |
+
+**First differing decision.** Two isolated shader probes recorded 32-bit intermediates in a strip at the top of the display. They affected rows through 52, away from the inspected patches. The sampled RGB neighbourhoods matched the ordinary controls. At fanlight tick 84, (1253,543), the maximum difference between motion samples was 0.008974 px on D3D12 versus 0.007179 px on WebGPU. The 1/128 px test cleared stored depth on D3D12. At tick 85, (1259,545), both started at linear red 0.003704. Bilinear support was 0.5174 versus 1.0, resulting in zero versus 0.6741 history weight. At tick 57, (503,190), the lamp differed in the opposite direction, 0.007175 versus 0.008571 px. A CPU replay matched all 216 depth-validity and 432 history-use decisions. This explains the switches in those probes. It leaves the source of the motion rounding difference open.
+
+**Rejected filters.** A multiplied feedback by squared RGB agreement after clipping. B used exposure-scaled Reinhard compression before YCoCg variance clipping and reduced trust on large disagreements. Both preserved the motion and depth thresholds. See the [TAA survey](https://doi.org/10.1111/cgf.14018), [Playdead feedback](https://github.com/playdeadgames/temporal/blob/master/Assets/Shaders/TemporalReprojection.shader) and [FSR2 accumulation](https://github.com/GPUOpen-Effects/FidelityFX-FSR2/blob/master/src/ffx-fsr2-api/shaders/ffx_fsr2_accumulate.h). Both removed the three targeted API splits at fanlight 58 and 85 and marquee 107. Both still failed at fanlight 50 (857,514) and marquee 19 (1497,150). Independent review found more shimmer on moving grille slats, especially with A. For the close marquee section, tracked red contrast step RMS on D3D12 across 27 bars rose from 4.48 to 6.91 with A and 5.16 with B.
+
+**Current-time reference.** Held the scene at each selected tick and drew 8 × 8 and 16 × 16 midpoint grids of single-sample photometric projections per pixel at the original viewport. Recorded linear half-float RGB and sample indices in an isolated history target without feedback, recentering, grading or bloom. Averaged in double precision before applying the standard display transform. A pilot set the reference sample count after pipeline creation and failed its output index check. Discarded it. A constant-folded control also gave a different WebGPU lens, so both controls were rebuilt with runtime lens inputs. Verified matching submitted poses per API before comparison.
+
+For each centre, use a 16 × 16 patch and ticks t−1, t, t+1. Divide the RMS of signed RGB frame-step errors by that of unjittered four-sample raster. The gate requires ≤0.70. Each entry below gives D3D12 / WebGPU against the 16 × 16 grid. The zero-feedback column keeps jitter and reconstruction. These experiments used the original per-API lens, separate from the C11 correction.
+
+| Centre | Zero feedback | C10 | A | B |
+|---|---|---|---|---|
+| Fanlight 58 (504,190) | 1.52 / 1.52 | 1.81 / 1.77 | 1.53 / 1.53 | 1.52 / 1.52 |
+| Fanlight 85 (1259,545) | 2.20 / 2.20 | 2.81 / 3.04 | 2.20 / 2.21 | 2.24 / 2.25 |
+| Marquee 29 (1517,141) | 1.36 / 1.36 | 1.50 / 1.50 | 1.36 / 1.36 | 1.38 / 1.38 |
+| Marquee 107 (493,528) | 2.76 / 2.76 | 3.65 / 3.17 | 2.76 / 2.76 | 2.81 / 2.81 |
+
+The same decisions held against the 8 × 8 grid. The lamp patch still moved by up to 158 codes between reference grids. Do not claim convergence. The no-feedback control also failed. Stop tuning history weights and examine the actual sampling footprint, the current-frame filter and the edges that need more samples. Compare [adaptive sampling](https://research.nvidia.com/publication/2018-08_adaptive-temporal-antialiasing) and [the DirectX sample](https://learn.microsoft.com/en-us/samples/microsoft/xbox-gdk-samples/temporalantialiasing/). Refine the reference before full-route and independent motion review.
+
+**Bloom design.** The [CPU coverage probe](finish-oracle.md#why-sample-coverage-matters) reproduces the 16.88% half-pixel excess. Applying the curve before averaging the four samples recovers the integrated energy of translated 1 px and 2 px squares in this experiment. A 0.375 px square missed every sample at 30 of 64 positions. Keep the original hardware failure. Next compare actual subpixel emitter geometry with independently varied coverage, transparency and radiance. Check each sample before filtering and use an area reference for non-integer sizes.
+
+**C11 timing.** All 168 build inputs per API matched the viewer source under review. The same 4090, browser, C10 stage, 1672 × 941 four-sample orbit and alternating 60 warmup / 360 measured protocol apply. All 24 warmed trials passed the numerical budgets. All eight timing manifests validated. Worst trial percentiles for the ordinary Studio look and setup ranges over all looks follow.
+
+| Backend | GPU p95 / p99 ms | Submit p95 / p99 ms | Explicit bytes | Setup ms |
+|---|---|---|---|---|
+| D3D12 | 5.106 / 5.154 | 0.342 / 0.379 | 398385152 | 307–405 |
+| Hardware WebGPU | 6.423 / 6.554 | 0.560 / 0.655 | 354098668 | 840–900 |
+
+The ordinary and warmer finishes added at most 0.237 and 0.238 ms GPU p95 on D3D12 and 0.328 and 0.262 ms on WebGPU relative to temporal only. The longest interval was 11.205 ms. Separate preflight readbacks reached 5.075 ms CPU p95. No timing claim for A or B, display pacing or the reference instrument. Both roadmap phases remain Experimental.
