@@ -47,7 +47,10 @@ test("the README planet is the exact compiled C++ example", () => {
 test("front door and contribution links point to real files", () => {
   for (const file of ["README.md","CONTRIBUTING.md","CODE_OF_CONDUCT.md","SECURITY.md",
                       "docs/build.md","docs/releases.md","docs/many-lights.md"]) {
-    for (const [,url] of read(file).matchAll(/\]\(([^)]+)\)/g)) {
+    const markdown = read(file);
+    const links = markdown.matchAll(/\]\(([^)]+)\)/g);
+    const images = markdown.matchAll(/<img\b[^>]*?\bsrc=["']([^"']+)["']/gi);
+    for (const [,url] of [...links, ...images]) {
       if (/^(https?:|mailto:|#)/.test(url)) continue;
       const path=resolve(dirname(file),url.split("#")[0]);
       assert.ok(existsSync(path),file+" links to missing "+url);

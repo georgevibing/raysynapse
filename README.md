@@ -4,19 +4,45 @@
 [![Alpha 3](https://img.shields.io/badge/v0.1.0--alpha.3-preview-ff854e)](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.3)
 [![License: MIT](https://img.shields.io/badge/license-MIT-39826e)](LICENSE)
 
-**Build a tiny solar system. Give it a brass dial. Watch the light catch every tick.**
+**RaySynapse is an open-source C++23 renderer for real-time 3D games.** Use the same meshes, materials and Slang shaders on Windows with **Direct3D 12** and in the browser with **WebGPU**.
 
-RaySynapse is a C++23 renderer for Windows and the web. Take the same meshes, materials and Slang shaders from Direct3D 12 to WebGPU. The CPU core needs only GLM.
+You keep your game loop, input and physics. Give RaySynapse a scene, update the camera and move your objects. It handles culling, drawing, lighting, shadows and post-processing.
 
-[**Play with Pocket Cosmos**](https://georgevibing.github.io/raysynapse/viewer/?orrery) · [Drop in a GLB](https://georgevibing.github.io/raysynapse/viewer/) · [Read the guides](https://georgevibing.github.io/raysynapse/docs/) · [Download](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.3)
+[**Try the model viewer**](https://georgevibing.github.io/raysynapse/viewer/) · [Watch the reel](https://georgevibing.github.io/raysynapse/media/raysynapse.mp4) · [Documentation](https://georgevibing.github.io/raysynapse/docs/) · [Add to CMake](docs/build.md#integrate-with-cmake) · [Download](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.3)
 
-[![Pocket Cosmos, a blue marbled planet surrounded by brass orbits, an enamel sun and tiny moons. Rendered in RaySynapse.](examples/model-viewer/cosmos.png)](https://georgevibing.github.io/raysynapse/viewer/?orrery)
+[![Flames rising from the glowing grain of split logs in an iron bowl on wet cobblestones. Captured in Chromium with WebGPU.](examples/last-coal/hearth.png)](https://georgevibing.github.io/raysynapse/last-coal/?hearth&scatter&refraction)
 
-**Try it in desktop Chromium.** Drag to orbit. Press **Space** to sweep the light across the enamel. Scroll in to inspect the brasswork. Backtick lets you fly between the rings.
+**[The Last Coal](https://georgevibing.github.io/raysynapse/last-coal/?hearth&scatter&refraction)** · Hit **Gust**, then **Cut fuel**. Sparks and smoke keep rising as the flames die. In this [experimental WebGPU demo](examples/last-coal/README.md) on `main`, the wood grain determines where cracks glow and flames take root. [See how it works](docs/pyro.md).
 
-## Your first two shapes
+## What can you build?
 
-A sphere makes the planet. A tilted torus gives it a ring. Pick two finishes and let the builder take care of the buffers and bounds.
+- **A level from code or Blender.** Combine [primitives](docs/primitives.md), [extruded paths](docs/paths.md) and [your own triangles](docs/meshes.md), or import [glTF assets](engine/assets/README.md). Fill a grandstand with [instances of one seat](engine/render/README.md#draw-meshes).
+- **Surfaces that respond to light.** Adjust roughness, metalness and normal maps with [physically based materials](engine/materials/README.md). Add [dynamic shadows, indirect light and HDR](engine/device/README.md#lighting-and-quality). Windows also supports optional DXR ray tracing.
+- **Characters and moving props.** Blend [skeletal clips and morph targets](docs/playback.md) from compiled rigs. Try it on the [folding sign in Night Line](examples/night-line/README.md#flip-the-counter-sign).
+- **Hit effects and trails.** Spawn [sparks on impact](docs/fx-events.md), leave a [ribbon behind a projectile](docs/trails.md) or project a [decal](docs/fx.md). Experiment with bursts and trails in [Particle Lab](https://georgevibing.github.io/raysynapse/particle-lab/).
+
+## Take the controls
+
+Catch an eclipse in [Heliopause](https://georgevibing.github.io/raysynapse/?world=heliopause), skim the flooded cathedral in [The Drowned Choir](https://georgevibing.github.io/raysynapse/?world=choir) or watch a whale breach in [Blue Meridian](https://georgevibing.github.io/raysynapse/?world=meridian).
+
+[<img src="website/media/heliopause-small.webp" width="32%" alt="Heliopause, a bronze gate towering over red dunes at sunset">](https://georgevibing.github.io/raysynapse/?world=heliopause)
+[<img src="website/media/choir-small.webp" width="32%" alt="The Drowned Choir, shafts of sunlight crossing a flooded cathedral">](https://georgevibing.github.io/raysynapse/?world=choir)
+[<img src="website/media/meridian-small.webp" width="32%" alt="Blue Meridian, an aurora and a ringed planet above an icy fjord">](https://georgevibing.github.io/raysynapse/?world=meridian)
+
+These [three flights](examples/worlds/README.md) pair RaySynapse’s camera and frame data with custom WebGPU shaders. Choose **Enter world**, press **Space** to freeze time, then press **backtick** to fly around the scene.
+
+## Try a model in your browser
+
+Open [Rangefinder](https://georgevibing.github.io/raysynapse/viewer/) or [Pocket Cosmos](https://georgevibing.github.io/raysynapse/viewer/?orrery) in desktop Chromium with WebGPU. Both use the standard mesh pipeline. Drag to orbit, scroll to zoom and press **Space** to sweep the light.
+
+[<img src="website/media/viewer.webp" width="46%" alt="Rangefinder, a black camera with a ridged lens in the WebGPU viewer">](https://georgevibing.github.io/raysynapse/viewer/)
+[<img src="examples/model-viewer/cosmos.png" width="51%" alt="Pocket Cosmos, a blue enamel planet with brass rings, dial and moons">](https://georgevibing.github.io/raysynapse/viewer/?orrery)
+
+Drop a self-contained `.glb` up to 32 MiB into the viewer to inspect your own model in its rest pose. The file stays on your machine.
+
+## Build a ringed planet in C++
+
+Start with two shapes from Pocket Cosmos. Give a sphere a jade finish, tilt a gold torus around it and call `finish()` to get a scene your game can draw.
 
 ```cpp
 #include <engine/render/mesh.hpp>
@@ -36,7 +62,7 @@ engine::render::Scene planet() {
 }
 ```
 
-[Run this function](examples/first-frame/planet.cpp) with a C++23 compiler, CMake 3.28+, Ninja, Node 24 and GNU Make. Use a developer shell on Windows.
+Run the [compiled example](examples/first-frame/planet.cpp) with a C++23 compiler, CMake 3.28+, Ninja, Node 24 and GNU Make. On Windows, use a Visual Studio x64 developer shell.
 
 ```sh
 git clone https://github.com/georgevibing/raysynapse.git
@@ -44,21 +70,21 @@ cd raysynapse
 make example
 ```
 
-The CPU check prints the draw counts. To **see your edits**, [build the viewer](docs/drawing.md#see-the-pixels). The [complete scene](examples/model-viewer/orrery.hpp) paints bands of colour on the globe, places the moons and stamps out the dial from one box. Try making the jade rougher or tipping the ring upright.
+`make example` checks the two shapes above and the full model on the CPU without opening a window. Look for `Pocket Cosmos: 328 placements, 28 indexed calls`. The full model uses instancing so all 144 marks on the dial share one box.
 
-[Choose a shape](docs/primitives.md) · [Extrude a drawing](docs/paths.md) · [Use your own mesh](docs/meshes.md) · [Coming from Three.js](docs/drawing.md#coming-from-threejs) · [Add to CMake](docs/build.md#integrate-with-cmake)
+**Try an edit.** The viewer draws the full model. In [`orrery.hpp`](examples/model-viewer/orrery.hpp), raise the jade’s `roughness` from `.24f` to `.85f`. On Windows with [`slangc`](https://github.com/shader-slang/slang/releases/tag/v2026.24) on your `PATH`, build and launch the viewer.
 
-## Where to next?
+```sh
+make viewer
+out/viewer/player/model-viewer.exe --orrery
+```
 
-[![Heliopause, a solar gate rising above red dunes](website/media/share.jpg)](https://georgevibing.github.io/raysynapse/?world=heliopause)
+Press **Space**. The highlight spreads across the globe while the brass stays sharp. The [full tutorial](docs/drawing.md#see-the-pixels) includes the WebGPU build and explains how to draw the dial.
 
-| Try it | What to do |
-|---|---|
-| [Fly through three worlds](https://georgevibing.github.io/raysynapse/) | Freeze an eclipse or a breaching whale. Take the controls with backtick. The flights use custom WebGPU passes. [Watch the reel](https://georgevibing.github.io/raysynapse/media/raysynapse.mp4) on any screen. |
-| [The Last Coal](https://georgevibing.github.io/raysynapse/last-coal/?hearth&scatter&refraction) | Press **M** for sound. Kick up a gust, cut the fuel and listen to the fire die down. |
-| [Particle Lab](https://georgevibing.github.io/raysynapse/particle-lab/) | Wire a moving surface to a burst, then save and replay the graph. |
-| [Night Line](examples/night-line/README.md) | Build a railway hall in Blender and light a shot at the ticket counter. |
+## Use RaySynapse in your game
 
-RaySynapse is in developer alpha. Check [tested hardware and limits](docs/build.md#qualification-and-limitations) before choosing a target.
+[Add `engine/` to your CMake project](docs/build.md#integrate-with-cmake). The header-only [`engine::render`](engine/render/README.md) needs only GLM. Link [`engine::device`](engine/device/README.md) for GPU rendering. Choose a forward pass or the full pipeline, then enable assets, animation and materials as needed.
 
-[Changelog](CHANGELOG.md) · [Roadmap](docs/roadmap.md) · [Contribute](CONTRIBUTING.md) · [Report a bug](https://github.com/georgevibing/raysynapse/issues/new/choose) · [Security](SECURITY.md) · [Credits](NOTICES.md)
+RaySynapse is in **developer alpha** under the [MIT license](LICENSE). Hardware testing covers Windows x64 and desktop Chromium on the RTX 4090. Linux and macOS support the CPU libraries and tests. See [platform limits](docs/build.md#qualification-and-limitations) and [what works in a game](docs/roadmap.md#building-a-game).
+
+[Coming from Three.js](docs/drawing.md#coming-from-threejs) · [Changelog](CHANGELOG.md) · [Contribute](CONTRIBUTING.md) · [Get help](CONTRIBUTING.md#get-help-or-share-an-idea) · [Report a bug](https://github.com/georgevibing/raysynapse/issues/new/choose) · [Security](SECURITY.md) · [Credits](NOTICES.md)
