@@ -234,3 +234,13 @@ describe('TAA settler, formatting and WASM bridge', () => {
     assert.equal(resetModuleHistory({}), false);
   });
 });
+
+test('Entering a steep camera take preserves pitch on first horizontal look', async () => {
+  const { createCameraState, lookBy } = await import('./web/camera.mjs');
+  const state = createCameraState();
+  state.pitch = -Math.atan(20);
+  lookBy(state, 1, 0);
+  assert.equal(state.pitch, -Math.atan(20));
+  lookBy(state, 0, 100000);
+  assert.equal(state.pitch, 1.53);
+});

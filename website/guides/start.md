@@ -2,7 +2,7 @@
 
 RaySynapse is a modular C++23 renderer for Windows and the web. Start with a browser demo or build the core on your machine.
 
-Try the [Night Line tutorial](../../examples/night-line/README.md) to build a Blender scene, light it and compare Studio with the standard viewer. Requires a source build.
+Try the [Night Line tutorial](../../examples/night-line/README.md) to build a Blender scene, play a ten-second camera take with **T** and compare Studio with the standard viewer. Requires a source build.
 
 ## Open a model
 

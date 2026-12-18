@@ -354,6 +354,17 @@ class CameraController {
         flying = true;
     }
 
+    void startFlightAt(glm::vec3 eye, glm::vec3 forward) noexcept {
+        flyEye = eye;
+        flyYaw = std::atan2(-forward.x, -forward.z);
+        flyPitch = std::asin(std::clamp(-forward.y, -1.0f, 1.0f));
+        flying = flyEyeInitialized = true;
+        pendingWebLocalMove = {};
+    }
+
+    [[nodiscard]] float flightYaw() const noexcept { return flyYaw; }
+    [[nodiscard]] float flightPitch() const noexcept { return flyPitch; }
+
     void lookFlight(float dx, float dy) noexcept {
         if (!flying)
             return;

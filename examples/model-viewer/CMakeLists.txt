@@ -130,7 +130,7 @@ if(BUILD_TESTING)
                 "${engine_root}/assets/pack.mjs"
         VERBATIM)
     add_custom_target(model-viewer-ribbon DEPENDS "${ribbon}")
-    foreach(suite IN ITEMS optics scene-fx clip lens-reference quality-plan)
+    foreach(suite IN ITEMS optics scene-fx clip lens-reference quality-plan shot-track)
         add_executable(${suite}-tests ${suite}-tests.cpp)
         target_link_libraries(${suite}-tests PRIVATE engine::render)
         if(EMSCRIPTEN)

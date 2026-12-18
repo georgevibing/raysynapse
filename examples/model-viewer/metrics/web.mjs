@@ -45,14 +45,14 @@ export async function prepare({ samples, mode, look, hasStage = false }) {
   const setupMs = performance.now() - start;
   check();
   let busy = false;
-  window.render = async ({ tick, yaw, pitch, zoom, light, cut = false, capture: wantCapture = false }) => {
+  window.render = async ({ tick, yaw, pitch, zoom, light, cut = false, take = false, capture: wantCapture = false }) => {
     if (busy) throw Error('Issue one frame at a time');
     busy = true;
     try {
       check();
       submissions = 0;
       const t0 = performance.now();
-      const reason = module._renderPerf(tick, yaw, pitch, zoom, light, +cut);
+      const reason = module._renderPerf(tick, yaw, pitch, zoom, light, +cut, +take);
       const cpuMs = performance.now() - t0;
       if (reason) throw Error(module.UTF8ToString(reason));
       if (timing && submissions !== 1) throw Error('Invalid WebGPU submission count ' + submissions);

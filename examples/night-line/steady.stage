@@ -22,3 +22,12 @@ shadow 0 1.16 2.87 3.5 1.55 0.56 4.22 0.63
 shadow -0.304 1.695 0.129 0.59 0.284 0.102 0.87 0.083
 shadow -3.64 1.65 2.68 3.74 1.94 0.71 4.38 0.37
 shadow 3.64 1.65 2.68 3.74 1.94 0.71 4.38 0.37
+
+# Optional 30 fps take. Frame, eye xyz and target xyz in metres.
+# The numbered case, the clock and a pull back to the full ticket hall.
+cut 0 -3.09 0.39 2.85 -2.72 0.19 1.94
+move 96 -2.53 0.28 2.60 -2.66 0.19 1.97
+cut 97 0.82 3.22 2.32 0.03 3.61 0.54
+move 192 -0.26 3.58 3.23 -0.02 3.36 0.55
+cut 193 -1.13 1.48 5.52 -0.23 2.41 0.29
+move 300 -0.28 1.6 8.64 -0.06 2.09 0.21

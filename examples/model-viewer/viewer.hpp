@@ -4,6 +4,7 @@
 #include "optics.hpp"
 #include "quality-plan.hpp"
 #include "stage.hpp"
+#include "shot-player.hpp"
 #include "scene-fx.hpp"
 #include "scene_view.hpp"
 #include <engine/assets/pack.hpp>
@@ -183,6 +184,25 @@ class Viewer {
     }
 
     const Stage& presentation() const noexcept { return stage; }
+    const ShotPlayer& take() const noexcept { return shotPlayer; }
+    bool seekTake(unsigned frame) noexcept {
+        if (camera.isFlying() || !shotPlayer.seek(stage.shots, frame)) return false;
+        resetHistory();
+        return true;
+    }
+    bool takeKey(int code) noexcept {
+        if (camera.isFlying() || !shotPlayer.key(stage.shots, code)) return false;
+        if (code != 'P' || shotPlayer.frame() == 0) resetHistory();
+        return true;
+    }
+    void advanceTake(double dt) noexcept {
+        if (!camera.isFlying()) shotPlayer.advance(stage.shots, dt);
+    }
+    void enterTakeFlight() noexcept {
+        const auto pose = stage.shots.sample(shotPlayer.frame());
+        camera.startFlightAt(pose.eye, pose.forward);
+        resetHistory();
+    }
     void setTime(float t) noexcept { if (std::isfinite(t) && t >= 0.0f) webTime = t; }
     [[nodiscard]] const ClipPlayer& playback() const noexcept { return clips; }
 
@@ -207,6 +227,7 @@ class Viewer {
     }
 
     void resetCamera() noexcept {
+        shotPlayer = {};
         camera.resetAll();
         if (stage.enabled) {
             camera.yaw = stage.yaw;
@@ -544,8 +565,22 @@ class Viewer {
         }
     };
 
-    void submitDraw(const engine::render::Perspective& perspective, float lightAzimuthRad,
+    void submitDraw(engine::render::Perspective perspective, float lightAzimuthRad,
                     float timeSeconds) {
+        if (shotPlayer.active()) {
+            timeSeconds = static_cast<float>(shotPlayer.frame() / kShotTrackFps);
+            if (!camera.isFlying()) {
+                const auto pose = stage.shots.sample(shotPlayer.frame());
+                if (previousShot != pose.shot) resetHistory();
+                previousShot = pose.shot;
+                perspective.eye = pose.eye;
+                perspective.forward = pose.forward;
+                // Keep the frustum constant even on a long move away from the bounds.
+                const float span = stage.shotDistance + glm::length(bounds.center);
+                perspective.farClip = std::max(span + bounds.radius * 4, bounds.radius * 12);
+                perspective.nearClip = bounds.radius * .005f;
+            }
+        }
         const unsigned activeShadowResolution = qualitySession.plan().shadowResolution;
         // Preserve vertex alpha when a rig cannot pack previous positions. Fall back to
         // single-frame shading for that rig instead of reusing unrelated temporal history.
@@ -669,6 +704,8 @@ class Viewer {
     OpticsSettings opticsSettings;
     FinishSettings finishSettings;
     Stage stage;
+    ShotPlayer shotPlayer;
+    unsigned previousShot = 0;
     SceneEffects sceneEffects;
     ClipPlayer clips;
     float previousTime = 0;

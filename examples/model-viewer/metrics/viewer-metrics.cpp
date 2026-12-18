@@ -17,7 +17,7 @@ struct Look {
 struct Step {
     unsigned tick = 0;
     float yaw = 0, pitch = 0, zoom = 0, light = 0;
-    bool capture = false, cut = false;
+    bool capture = false, cut = false, take = false;
 };
 std::unique_ptr<model_viewer::Viewer> viewer;
 void setup(const std::filesystem::path& pack, const std::filesystem::path& shaders, unsigned samples,
@@ -53,6 +53,13 @@ void draw(const Step& s) {
     c.pitch = s.pitch;
     c.zoom = s.zoom;
     c.lightAzimuth = s.light;
+    if (s.take != viewer->take().active() && !viewer->takeKey('T'))
+        throw std::invalid_argument("Take requires an authored camera");
+    if (s.take) {
+        viewer->advanceTake(1.0 / 60.0);
+        if (viewer->take().frame() != s.tick * 0.5)
+            throw std::invalid_argument("Take requires consecutive ticks starting at zero");
+    }
     if (s.cut) {
         viewer->resetHistory();
     }
@@ -80,6 +87,7 @@ std::string inspect() {
       << ",\"eye\":" << vec3(v.camera.eye) << ",\"forward\":" << vec3(v.camera.forward)
       << ",\"fovY\":" << v.camera.fovY << ",\"direction\":" << vec3(l.direction)
       << ",\"exposure\":" << l.exposure;
+    s << ",\"take\":" << viewer->take().active();
     const auto& stats = viewer->frameStats();
     const auto& bounds = viewer->modelBounds();
     s << ",\"center\":" << vec3(bounds.center) << ",\"radius\":" << bounds.radius;
@@ -131,8 +139,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char* preparePerf(unsigned samples, int st
     return result.c_str();
 }
 extern "C" EMSCRIPTEN_KEEPALIVE const char* renderPerf(unsigned tick, float yaw, float pitch, float zoom,
-                                                      float light, int cut) try {
-    draw({tick, yaw, pitch, zoom, light, false, cut != 0});
+                                                      float light, int cut, int take) try {
+    draw({tick, yaw, pitch, zoom, light, false, cut != 0, take != 0});
     return nullptr;
 } catch (const std::exception& e) {
     result = e.what();
@@ -161,7 +169,7 @@ int main(int argc, char** argv) try {
         throw std::invalid_argument("Invalid configuration");
     std::vector<Step> path(count);
     for (auto& s : path)
-        if (!(std::cin >> s.tick >> s.yaw >> s.pitch >> s.zoom >> s.light >> s.capture >> s.cut))
+        if (!(std::cin >> s.tick >> s.yaw >> s.pitch >> s.zoom >> s.light >> s.capture >> s.cut >> s.take))
             throw std::invalid_argument("Invalid input row");
     std::cin >> std::ws;
     if (!std::cin.eof() || std::cin.bad())

@@ -420,20 +420,68 @@ bench(-4.155,-.911)
 bench(4.155,-.911)
 for i,(x,y,z,w,h,d,m) in enumerate([(-2.914,-1.43,.234,.74,.46,.317,wood),
                                      (-2.67,-1.889,.174,.655,.336,.233,red)]):
-    box(m,x,y,z,w,d,h,.033)
+    box(m,x,y,z,w,d,h,.033,name="CaseBody%d"%i)
     for side in (-1,1):
         edge=z+side*(h*.5-.035)
         box(leather,x,y-d*.5,edge,w-.051,.012,.026,.004)
         for stitch in range(34):
             box(thread,x+(stitch-16.5)*(w-.082)/34,y-d*.5-.0062,edge,.01,.0014,.002,0)
         box(leather,x+side*(w*.5-.034),y-d*.5,z,.025,.014,h-.081,.004)
-    box(leather,x,y,z+.013,w+.002,d+.003,.014,.005)
+    # The lid joint crosses behind the hasps. Keep the 07 plate below the bead.
+    front=y-d*.5
+    lid=z+.013
+    top=z+.5*h
+    box(leather,x,y,lid,w+.002,d+.003,.014,.005)
     for s in (-1,1):
-        box(black,x+s*w*.324,y,z,.041,d+.01,h+.01,.009)
-        box(amber,x+s*w*.324,y-d*.5-.014,z+.073,.065,.028,.05,.003)
-        box(amber,x+s*w*.441,y-d*.5-.003,z-h*.388,.081,.017,h*.185,.005)
-        post(gold,x+s*.112,y,z+.5*h,z+.5*h+.042,.011,10)
-    rod(black,(x-.119,y,z+h*.5+.042),(x+.119,y,z+h*.5+.042),.017,12)
+        cx=x+s*w*.324
+        # A continuous dark strap with two rows of saddle stitching.
+        box(black,cx,y,z,.041,d+.016,h+.01,.009)
+        for k in range(25):
+            height=z+(k-12)*(h-.04)/24
+            for side in (-1,1):
+                box(leather,cx+side*.015,front-.0082,height,.0015,.0009,.006,.0003)
+        # Paired latch plates, hinge knuckles, rolled lever and a recessed pin.
+        for dz in (-.019,.019):
+            box(amber,cx,front-.011,lid+dz,.052,.007,.035,.0028)
+            box(gold,cx,front-.0147,lid+dz,.046,.0018,.030,.0007)
+            for u in (-.017,.017):
+                dial(iron,cx+u,front-.016,lid+dz,.0025,.0018,12)
+        for u in (-.016,0,.016):
+            rod(amber,(cx+u-.007,front-.017,lid+.015),(cx+u+.007,front-.017,lid+.015),.004,16)
+        box(gold,cx,front-.020,lid-.002,.022,.006,.037,.002)
+        dial(black,cx,front-.023,lid-.009,.005,.002,24)
+        dial(amber,cx,front-.024,lid-.009,.0034,.002,16)
+        box(ink,cx,front-.025,lid-.009,.001,.0008,.005,.0003,s*.43)
+        box(amber,cx,front-.023,lid-.019,.026,.008,.006,.002)
+        # Wrapped corner and two recessed feet. Both bases touch the floor.
+        corner=x+s*(w*.5-.036)
+        for signZ in (-1,1):
+            cz0=z+signZ*(h*.5-.026)
+            box(amber,corner,front-.007,cz0,.066,.013,.043,.005)
+            for u in (-.021,.021):
+                dial(gold,corner+u,front-.014,cz0,.0036,.003,16)
+        for t in (-1,1):
+            post(iron,corner,y+t*(d*.5-.043),0,z-h*.5+.003,.014,20,.017)
+        # Handle pivots and ferrules. The leather grip has a crowned section.
+        post(amber,x+s*.112,y,top-.002,top+.006,.021)
+        post(gold,x+s*.112,y,top+.006,top+.045,.009)
+        dial(amber,x+s*.112,y,top+.047,.014,.029,32)
+        dial(gold,x+s*.112,y-.015,top+.047,.006,.004,20)
+        rod(gold,(x+s*.083,y,top+.047),(x+s*.107,y,top+.047),.013,24)
+    # Sweep one continuous grip with a gradual swell and rounded ends.
+    rings=32
+    sides=24
+    points=[]
+    for j in range(rings+1):
+        u=2*j/rings-1
+        radius=.014+.0025*cos(1.45*pi*u)+.002*abs(u)**8
+        for k in range(sides):
+            a=tau*k/sides
+            points.append((x+.092*u,y+radius*cos(a),top+.047+radius*sin(a)))
+    faces=[(j*sides+k,j*sides+(k+1)%sides,(j+1)*sides+(k+1)%sides,(j+1)*sides+k)
+           for j in range(rings) for k in range(sides)]
+    faces.extend([tuple(reversed(range(sides))),tuple(range(rings*sides,len(points)))])
+    geo(leather,points,faces,0,True)
 
 # An enamelled 'closed' plate hangs from the first grille.
 for x in (-1.51,-1.17):
@@ -462,7 +510,7 @@ for (key, bevel, smooth, name), (pts, faces) in parts.items():
     if bevel:
         b=obj.modifiers.new('Rolled edge','BEVEL')
         b.width=bevel
-        b.segments=2
+        b.segments=8 if name.startswith("CaseBody") else 2
         b.use_clamp_overlap=True
         b.harden_normals=True
         n=obj.modifiers.new('Face normals','WEIGHTED_NORMAL')

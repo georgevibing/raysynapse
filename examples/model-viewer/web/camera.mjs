@@ -48,6 +48,7 @@ export const CAMERA_LIMITS = Object.freeze({
   maxStepSeconds: 0.05,
   orbitSensitivity: 0.0065,
   flightLookSensitivity: 0.0032,
+  maxFlightPitch: 1.53,
   lightSweepSpeed: 0.52,
 });
 
@@ -134,8 +135,8 @@ export function lookBy(state, dx, dy, sensitivity = CAMERA_LIMITS.flightLookSens
   state.yaw = wrapAngle(state.yaw - dx * sensitivity);
   state.pitch = clamp(
     state.pitch + dy * sensitivity,
-    CAMERA_LIMITS.minPitch,
-    CAMERA_LIMITS.maxPitch,
+    -CAMERA_LIMITS.maxFlightPitch,
+    CAMERA_LIMITS.maxFlightPitch,
   );
   return state;
 }

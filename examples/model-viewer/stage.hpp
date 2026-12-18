@@ -1,6 +1,9 @@
 #pragma once
 
+#include "shot-track.hpp"
 #include <engine/render/lights.hpp>
+#include <algorithm>
+#include <charconv>
 #include <engine/render/scene.hpp>
 #include <glm/ext/matrix_transform.hpp>
 #include <cmath>
@@ -17,6 +20,8 @@ struct Stage {
     using Light = engine::render::lights::Light;
     std::vector<Light> lights;
     std::vector<uint32_t> shadowed;
+    ShotTrack shots;
+    float shotDistance = 0;
     std::string rotor;
     float speed = 0;
     size_t index = 0;
@@ -74,6 +79,20 @@ struct Stage {
                 result.decal = centre();
                 result.emitter = centre();
                 result.effects = true;
+            } else if (kind == "cut" || kind == "move") {
+                std::string token;
+                row >> token;
+                unsigned frame = 0;
+                const char* end = token.data() + token.size();
+                const auto parsed = std::from_chars(token.data(), end, frame);
+                if (parsed.ec != std::errc{} || parsed.ptr != end)
+                    throw std::invalid_argument("Expected a nonnegative integer camera frame");
+                auto point = [&] {
+                    return glm::vec3{number(-10000, 10000), number(-10000, 10000), number(-10000, 10000)};
+                };
+                const auto eye = point();
+                result.shots.add({frame, eye, point(), kind == "cut"});
+                result.shotDistance = std::max(result.shotDistance, glm::length(eye));
             } else if (kind == "spin" && result.rotor.empty()) {
                 row >> result.rotor;
                 result.speed = number(-360, 360);

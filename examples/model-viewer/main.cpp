@@ -49,6 +49,15 @@ EMSCRIPTEN_KEEPALIVE float rs_view(int field) {
     return field == 0 ? camera.yaw : field == 1 ? camera.pitch : field == 2 ? camera.zoom : camera.lightAzimuth;
 }
 
+EMSCRIPTEN_KEEPALIVE int rs_has_take() { return !webViewer().presentation().shots.empty(); }
+EMSCRIPTEN_KEEPALIVE int rs_take_key(int code) { return webViewer().takeKey(code); }
+EMSCRIPTEN_KEEPALIVE int rs_take_seek(unsigned frame) { return webViewer().seekTake(frame); }
+EMSCRIPTEN_KEEPALIVE int rs_take_playing() { return webViewer().take().playing(); }
+EMSCRIPTEN_KEEPALIVE double rs_take_frame() { return webViewer().take().frame(); }
+EMSCRIPTEN_KEEPALIVE void rs_take_advance(double dt) { webViewer().advanceTake(dt); }
+EMSCRIPTEN_KEEPALIVE float rs_flight_yaw() { return webViewer().camera.flightYaw(); }
+EMSCRIPTEN_KEEPALIVE float rs_flight_pitch() { return webViewer().camera.flightPitch(); }
+
 EMSCRIPTEN_KEEPALIVE void rs_time(float t) { webViewer().setTime(t); }
 
 EMSCRIPTEN_KEEPALIVE int rs_clip_count() { return webViewer().playback().clipCount(); }
@@ -98,7 +107,11 @@ EMSCRIPTEN_KEEPALIVE int rs_draw(int widthPx, int heightPx, float yawRad, float 
 
 EMSCRIPTEN_KEEPALIVE void rs_fly(float dx, float dy, float dz) {
     try {
-        webViewer().camera.webFly(dx, dy, dz);
+        auto& viewer = webViewer();
+        if (dx == 0 && dy == 0 && dz == 0 && viewer.take().active() && !viewer.camera.isFlying())
+            viewer.enterTakeFlight();
+        else
+            viewer.camera.webFly(dx, dy, dz);
     } catch (...) {
     }
 }
@@ -332,10 +345,13 @@ struct NativeCliOptions {
     std::optional<std::array<float, 4>> pose;
     std::filesystem::path stage;
     std::optional<double> clipTime;
+    std::optional<unsigned> shotFrame;
 
     void applyPose(model_viewer::Viewer& player) const {
         if (clipTime && !player.seekClip(*clipTime))
             throw std::invalid_argument("--clip-time requires a rig with a playable clip");
+        if (shotFrame && !player.seekTake(*shotFrame))
+            throw std::invalid_argument("No camera track or --shot-frame is past the end");
         if (!pose) return;
         auto& camera = player.camera;
         camera.yaw = (*pose)[0];
@@ -388,6 +404,15 @@ struct NativeCliOptions {
                 model_viewer::budgetProfile(model_viewer::legacyQualityIndex(*parsed)).name);
         } else if (arg == "--stage") {
             result.stage = std::string(requireValue(arg));
+        } else if (arg == "--shot-frame") {
+            if (result.shotFrame) throw std::invalid_argument("Duplicate --shot-frame");
+            const auto token = requireValue(arg);
+            const auto end = token.data() + token.size();
+            unsigned frame = 0;
+            const auto parsed = std::from_chars(token.data(), end, frame);
+            if (parsed.ec != std::errc{} || parsed.ptr != end)
+                throw std::invalid_argument("Expected nonnegative integer for --shot-frame");
+            result.shotFrame = frame;
         } else if (arg == "--clip-time") {
             if (result.clipTime)
                 throw std::invalid_argument("Duplicate --clip-time option");
@@ -440,6 +465,8 @@ struct NativeCliOptions {
     }
 
     result.base = model_viewer::parseCli(static_cast<int>(forwarded.size()), forwarded.data());
+    if (result.shotFrame && (result.stage.empty() || result.pose || result.clipTime || result.base.benchmark))
+        throw std::invalid_argument("--shot-frame requires --stage without --view, --clip-time or --benchmark");
     if (result.clipTime && result.base.packPath.empty())
         throw std::invalid_argument("--clip-time requires a .rig file");
     return result;
@@ -465,6 +492,7 @@ void printUsage() {
         "  --no-shadows                Disable shadows for a matched lighting control\n"
         "  --benchmark                 Requires --capture; run 12 warm + 60 timed CPU submission draws\n"
         "  --clip-time seconds         Seek the first clip and hold its pose (loops at the end)\n"
+        "  --shot-frame N              Pause a staged camera take on frame N (30 fps)\n"
         "  --stage scene.stage         Load view, motion and local lights with four photometric samples\n"
         "  --view yaw pitch zoom light Orbit angles in radians and zoom factor, then light azimuth in radians\n"
         "  --studio                    Enable Studio look (TAA, filmic, neutral balance, bloom 0.12)\n"
@@ -478,6 +506,7 @@ void printUsage() {
         "  Mouse wheel     Zoom (or adjust speed in free flight)\n"
         "  1 / 2 / 3 / 4   Live quality: Performance, Balanced, High, Cinematic (5: Reference status)\n"
         "  Space           Toggle key light animation\n"
+        "  T               Play staged camera / return to orbit. J/L step, K replay\n"
         "  P               Pause or resume the stage or rig\n"
         "  N / Shift+N     Next or previous clip\n"
         "  J / L           Pause and step back or forward by 10% of the clip\n"
@@ -577,8 +606,8 @@ class NativeWindow {
             }
 
             const auto now = Clock::now();
-            const float dt =
-                skipDelta ? 0.0f : std::min(0.05f, std::chrono::duration<float>(now - lastFrame).count());
+            const double activeTime = skipDelta ? 0.0 : std::chrono::duration<double>(now - lastFrame).count();
+            const float dt = std::min(.05f, static_cast<float>(activeTime));
             skipDelta = false;
             lastFrame = now;
 
@@ -593,7 +622,11 @@ class NativeWindow {
                                       held[VK_SHIFT], held['C'] || held[VK_CONTROL]);
 
             float elapsed = std::chrono::duration<float>(now - startTime).count();
-            if (viewer->presentation().enabled || viewer->playback().active()) {
+            if (viewer->take().active()) {
+                const bool wasPlaying = viewer->take().playing();
+                viewer->advanceTake(activeTime);
+                if (viewer->take().playing() != wasPlaying) updateTitle();
+            } else if (viewer->presentation().enabled || viewer->playback().active()) {
                 if (!stagePaused)
                     animationSeconds += dt;
                 elapsed = static_cast<float>(animationSeconds);
@@ -662,7 +695,16 @@ class NativeWindow {
         if (clips.clipCount()) {
             status += std::format(L"  |  Clip {}/{} {}  P pause/play, N next, Shift+N previous, J/L step, K rewind",
                                   clips.clipIndex() + 1, clips.clipCount(), clips.playing() ? L"playing" : L"paused");
+        } else if (viewer->take().active()) {
+            if (viewer->camera.isFlying())
+                status += L"  |  Take held";
+            else if (viewer->take().playing())
+                status += L"  |  T orbit, P pause, K replay";
+            else
+                status += std::format(L"  |  Frame {:.0f}  T orbit, P play, J/L step, K replay",
+                                      std::floor(viewer->take().frame()));
         } else if (viewer->presentation().enabled) {
+            if (!viewer->presentation().shots.empty()) status += L"  |  T camera take";
             status += stagePaused ? L"  |  P resume stage" : L"  |  P pause stage";
         }
         if (studioState.studio) {
@@ -677,21 +719,18 @@ class NativeWindow {
             const std::wstring title =
                 cursorReleased
                     ? std::format(
-                          L"RaySynapse Model Viewer{}  |  Free flight (cursor free: click or Tab to look, ` orbit)",
+                          L"RaySynapse Model Viewer{}  |  Free flight (cursor free: click or Tab to look, ` return)",
                           status)
                     : std::format(
                           L"RaySynapse Model Viewer{}  |  Free flight ({:.2f}x)  |  "
-                          L"` orbit, mouse look, WASD/EQ, wheel speed, Tab cursor, Y studio, I debug, B bloom, R reset",
+                          L"` return, mouse look, WASD/EQ, wheel speed, Tab cursor, Y studio, I debug, B bloom, R reset",
                           status, speed);
             SetWindowTextW(handle, title.c_str());
             return;
         }
-        const std::wstring title =
-            viewer->camera.animateKey
-                ? std::format(L"RaySynapse Model Viewer{}  |  Drag orbit, Space stop light, Y studio, I debug, B bloom, R reset, ` fly",
-                              status)
-                : std::format(L"RaySynapse Model Viewer{}  |  Drag orbit, Space light, Y studio, I debug, B bloom, R reset, ` fly, Esc quit",
-                              status);
+        const auto title = std::format(
+            L"RaySynapse Model Viewer{}  |  {}Space {}light, Y studio, I debug, B bloom, R reset, ` fly, Esc quit",
+            status, viewer->take().active() ? L"" : L"Drag orbit, ", viewer->camera.animateKey ? L"stop " : L"");
         SetWindowTextW(handle, title.c_str());
     }
 
@@ -764,7 +803,10 @@ class NativeWindow {
             const float aspect = (ext.width > 0 && ext.height > 0)
                                      ? static_cast<float>(ext.width) / static_cast<float>(ext.height)
                                      : 16.0f / 9.0f;
-            viewer->camera.toggleNativeFlight(viewer->modelBounds(), aspect);
+            if (viewer->take().active() && !viewer->camera.isFlying())
+                viewer->enterTakeFlight();
+            else
+                viewer->camera.toggleNativeFlight(viewer->modelBounds(), aspect, viewer->activeFovY());
             cursorReleased = false;
             clearInput();
             if (viewer->camera.isFlying()) {
@@ -786,6 +828,14 @@ class NativeWindow {
             else
                 engageFlightCursor();
             updateTitle();
+            return;
+        }
+        if (!viewer->presentation().shots.empty() && (key == 'T' ||
+            (viewer->take().active() && (key == 'P' || key == 'J' || key == 'K' || key == 'L')))) {
+            if ((!repeated || key == 'J' || key == 'L') && viewer->takeKey(static_cast<int>(key))) {
+                if (key == 'T') clearInput();
+                updateTitle();
+            }
             return;
         }
         if (key == 'P' && viewer->presentation().enabled) {
@@ -912,7 +962,7 @@ class NativeWindow {
         if (draggingOrbit || draggingLight) {
             const float dx = static_cast<float>(next.x - mousePos.x);
             const float dy = static_cast<float>(next.y - mousePos.y);
-            if (draggingOrbit)
+            if (draggingOrbit && !viewer->take().active())
                 viewer->camera.orbitDrag(dx, dy);
             if (draggingLight)
                 viewer->camera.dragLight(dx);
@@ -984,7 +1034,8 @@ class NativeWindow {
             if (self->viewer) {
                 const float notches =
                     static_cast<float>(GET_WHEEL_DELTA_WPARAM(wParam)) / static_cast<float>(WHEEL_DELTA);
-                self->viewer->camera.adjustZoom(notches);
+                if (!self->viewer->take().active() || self->viewer->camera.isFlying())
+                    self->viewer->camera.adjustZoom(notches);
                 if (self->viewer->camera.isFlying())
                     self->updateTitle();
             }

@@ -11,7 +11,29 @@ Use a source checkout with the [viewer prerequisites](../model-viewer/README.md)
 
 Both targets share the generated pack in `out/night-line/`. A fresh build creates an editable `.blend`, a self-contained `.glb` and the compiled `.pack`. Preserve any local edits. When source changes, choose a fresh build directory, e.g. `make night-line BUILD=out/night-line-revision`. For custom output use `node examples/night-line/build.mjs --help`. This example is built locally and is separate from the downloadable alpha.
 
-## Try one shot
+## Play the ten-second take
+
+Press **T**. The first shot follows the 07 luggage plate, the second crosses the station clock and the last pulls back into the hall. **P** pauses or resumes. **J/L** step to the previous or next whole frame. Try stepping from 96 to 97 and back. The clock should replace the case immediately. **K** restarts playback. The last frame holds.
+
+Use **backtick** to leave the shot and fly from its current position. The take waits until you return with **backtick**. Press **T** again to restore the previous orbit or **R** to return to the authored opening. Light and Studio edits persist across camera changes. Reload to restore all settings.
+
+Open [frame 97](http://127.0.0.1:8080/?stage&shot=97) in the running browser player or capture it without UI on Windows.
+
+```sh
+out/viewer/player/model-viewer.exe out/night-line/night-line.pack --stage examples/night-line/night-line.stage --studio --shot-frame 97 --quality high --capture out/clock.png
+```
+
+Frames run from 0 to 300. For a different take, replace the final camera records in a copy of the stage. Each line gives an integer frame at 30 fps followed by eye and target in metres. The following two-second move holds for one second before cutting to the dial.
+
+```text
+cut 0 -3.09 0.39 2.85 -2.72 0.19 1.94
+move 60 -2.53 0.28 2.60 -2.66 0.19 1.97
+cut 90 0.82 3.22 2.32 0.03 3.61 0.54
+```
+
+Keep the first cut at zero. Avoid looking straight up or down. See [camera settings](../../docs/optics.md#stage-camera-takes) for limits. Remove all cut and move lines for an orbit-only stage. After changing the asset source, use a fresh build directory to protect earlier Blender files.
+
+## Compare the image
 
 1. Press **Y** to compare the Studio finish with single-frame rendering. Press **B** for bloom. Watch thin gaps in the grilles, the edges of the glowing numbers and detail inside the lamps. Studio starts enabled in these commands.
 2. Drag to orbit. Press **backtick** to fly, move with **WASD** and **Q/E**, then press **backtick** again to return. **R** restores the stage's camera. **I** cycles debug layers. Return it to Off before a beauty capture.

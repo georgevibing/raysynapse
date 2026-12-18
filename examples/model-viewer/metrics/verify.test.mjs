@@ -89,3 +89,24 @@ test('Reject simulated time without actual movement, missing lights and a stale 
   for (const [key,x] of Object.entries({ stage:false, lights:18, eye:[10,0,3], rotorX:[1,0,0], key:[2,4,6] }))
     assert.throws(() => checkFrame({...row,view:{ ...row.view,[key]:x }}, request, look, 4, true, stage));
 });
+
+test('Take follows a fixed 30 fps clock and resets history at authored cuts', () => {
+  const viewLine = 'view 0 0 1 0\n';
+  const stage = parseStage(viewLine + 'cut 0 0 1 5 0 1 0\nmove 2 4 1 5 4 1 0\ncut 4 6 1 5 6 1 0');
+  assert.throws(() => parseStage(viewLine + 'move 0 0 1 5 0 1 0'));
+  assert.throws(() => parseStage(viewLine + 'cut 0 0 1 5 0 1 0\ncut 0 0 1 5 0 1 0'));
+  assert.throws(() => path(10, 'take', null, stage));
+  assert.throws(() => path(1, 'take', null, parseStage(viewLine)));
+  const steps = path(9, 'take', null, stage);
+  const { row, look } = example();
+  const a = .8;
+  Object.assign(row.view, { take: true, stage: true, samples: 4, photometric: true, recenter: true,
+    key: stage.key, lights: 0, forward: [0, 0, -1],
+    direction: [Math.sin(a) * Math.cos(.56), Math.sin(.56), Math.cos(a) * Math.cos(.56)] });
+  for (const [i, x] of [0, .625, 2, 3.375, 4, 4, 4, 4, 6].entries()) {
+    Object.assign(row.view, { eye: [x, 1, 5], seconds: i / 60, historyReset: i === 0 || i === 8 });
+    checkFrame(row, steps[i], look, 4, true, stage);
+  }
+  for (const patch of [{ historyReset: false }, { take: false }, { eye: [4, 1, 5] }, { forward: [0, 0, 1] }])
+    assert.throws(() => checkFrame({ ...row, view: { ...row.view, ...patch } }, steps[8], look, 4, true, stage));
+});

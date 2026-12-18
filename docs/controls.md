@@ -4,7 +4,7 @@ Use a [source build](../examples/model-viewer/README.md) with the built-in camer
 
 1. Hold the camera still and press **Y** to compare Studio with the ordinary image. Look at thin edges on the camera or the grilles above the counter.
 2. Press **B** to switch bloom off and on. **I** cycles luminance, motion, depth, history, HDR headroom and the original image. See [the colour key](finish.md) for what each view measures.
-3. Press **Space** to sweep the key light. Press it again to stop. Use **backtick** to enter or exit free flight. **R** resets the view. **P** pauses a stage or animated rig.
+3. Press **Space** to sweep the key light. Press it again to stop. Use **backtick** to enter or exit free flight. **R** resets the view. **P** pauses a stage or animated rig. In [Night Line](../examples/night-line/README.md#play-the-ten-second-take), press **T** to play the camera take or return to orbit. **J/L** step across a cut and **K** replays the take.
 
 Use **1–4** for the [live quality presets](quality-plan.md). **5** explains why offline Reference is unavailable.
 

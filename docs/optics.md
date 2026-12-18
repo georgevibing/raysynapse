@@ -38,6 +38,23 @@ viewer.setFinish(/*filmic=*/true, /*temperature=*/0.0f, /*contrast=*/1.0f,
 - **`Renderer` motion and clip-plane resets:** `engine::render::Renderer` (constructed by `Pipeline` with default `CutPolicy`) resets history when eye movement exceeds `0.25` world units/frame (fixed world-space threshold, so large-radius models can reset during fast orbit), direction dot `< 0.94`, `|ΔfovY| > 0.02`, or `nearClip`/`farClip` changes. `makePerspective` keeps clip planes bitwise constant during fixed-zoom orbit and close free flight; zoom changes or distant free flight update clip planes and reset history.
 - **Packet aliasing and multi-instance use:** `Renderer::prepare` returns a borrowed reference to its internal `FramePacket` overwritten by the next `prepare` on the same instance; copy needed fields before calling `prepare` again. Distinct `Renderer` / `Viewer` instances hold independent state and do not share mutable history.
 
+## Stage camera takes
+
+Play [Night Line](../examples/night-line/README.md#play-the-ten-second-take) with **T**. A [ShotTrack](../examples/model-viewer/shot-track.hpp) describes absolute eye and target positions. The [player](../examples/model-viewer/shot-player.hpp) advances a separate 30 fps timeline at fractional display times. The clock hand, motes and camera share this time. The orbit and its animation clock wait while the take is active. Free flight holds the take. The key light remains independently controllable.
+
+Each `move` eases from the preceding key with smoothstep. A `cut` holds the previous key until its frame and changes shot index immediately. The viewer resets history on a shot change even if playback skips the boundary. Stepping and explicit seeks also discard history. For a matched still, lock the light, exposure and lens. A paused capture starts with fresh history and will differ from an image accumulated in motion.
+
+```cpp
+model_viewer::ShotTrack track;
+track.add({0, {0, 1, 4}, {0, 1, 0}, true});
+track.add({60, {1, 1, 3}, {0, 1, 0}, false});
+const auto pose = track.sample(15.5); // eye, unit forward and shot index
+```
+
+The example accepts at most 256 keys through frame 108000 in increasing order, starting with a cut at zero. Positions must be finite within ±10000 m. Fixed +Y up requires at least 1 cm horizontal separation and a vertical displacement at most 20 times the horizontal distance throughout a move. An invalid addition throws before changing the track. The sampler clamps finite times at the ends. Interactive frame requests outside the track fail. Remove `--shot-frame` or the `shot` query parameter to recover.
+
+The distinction between cuts and continuous motion follows [Sequencer camera cuts](https://dev.epicgames.com/documentation/en-us/unreal-engine/cinematic-camera-cut-track-in-unreal-engine). The [pbrt camera interface](https://www.pbr-book.org/4ed/Cameras_and_Film/Camera_Interface) separates pose at sample time from lens and shutter integration. This example samples one time per draw. It has no roll, camera recording, lens blur or integrated shutter. The [lens control](lens-reference.md) remains separate.
+
 ## Jitter compensation
 
 The staged viewer enables the experimental `engine::gpu::Effects::recenter` when Studio uses temporal sampling. The default is off. This path requires jittered photometric raster colour without atmosphere or measurement modes. Reset history when switching. The [resolve shader](../engine/device/shaders/resolve.slang) evaluates the current HDR colour at output pixel centres using a 16-tap separable Catmull–Rom filter clamped to the four enclosing samples. Depth stays unfiltered. Motion already compensates for jitter changes. Bloom samples the original grid, so test its energy separately.

@@ -14,7 +14,7 @@
     <canvas
       id="canvas"
       tabindex="0"
-      aria-label="Interactive 3D model viewport. Drag or use arrow keys to orbit. Scroll, pinch, or press plus and minus to zoom. Press Space to toggle key light sweep, P to pause a stage or rig, Y for Studio look, I to cycle debug inspector, B for bloom, backtick for free flight, R to reset, or drop a local GLB file."
+      aria-label="Interactive 3D model viewport. Drag or use arrow keys to orbit. Scroll, pinch, or press plus and minus to zoom. Press Space to toggle key light sweep, T to play a camera take, P to pause a stage or rig, Y for Studio look, I to cycle debug inspector, B for bloom, backtick for free flight, R to reset, or drop a local GLB file."
     ></canvas>
 
     <div class="reticle" aria-hidden="true">
@@ -569,17 +569,18 @@
             <div><dt><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Orbit when viewport is focused</dd></div>
             <div><dt><kbd>+</kbd> / <kbd>−</kbd></dt><dd>Zoom in or out when focused</dd></div>
             <div><dt><kbd>Space</kbd></dt><dd>Play or pause key light sweep</dd></div>
-            <div><dt><kbd>P</kbd></dt><dd>Pause or resume a stage or rig</dd></div>
+            <div><dt><kbd>T</kbd></dt><dd>Play a staged camera take or return to orbit</dd></div>
+            <div><dt><kbd>P</kbd></dt><dd>Pause or resume a stage, take or rig</dd></div>
             <div><dt><kbd>N</kbd> / <kbd>Shift</kbd>+<kbd>N</kbd></dt><dd>Next or previous clip</dd></div>
-            <div><dt><kbd>J</kbd> / <kbd>L</kbd></dt><dd>Pause and step back or forward by 10%</dd></div>
-            <div><dt><kbd>K</kbd></dt><dd>Rewind the clip</dd></div>
+            <div><dt><kbd>J</kbd> / <kbd>L</kbd></dt><dd>Step one take frame or 10% of a clip</dd></div>
+            <div><dt><kbd>K</kbd></dt><dd>Rewind a clip or replay a take</dd></div>
             <div><dt><kbd>R</kbd></dt><dd>Reset camera, light and flight</dd></div>
           </dl>
         </div>
         <div class="shortcut-section">
           <h3>Free Flight</h3>
           <dl>
-            <div><dt><kbd>`</kbd> (Backtick)</dt><dd>Toggle flight; restores prior orbit</dd></div>
+            <div><dt><kbd>`</kbd> (Backtick)</dt><dd>Return to the previous orbit or camera take</dd></div>
             <div><dt>Move mouse</dt><dd>Look freely without holding a button</dd></div>
             <div><dt>Click viewport</dt><dd>Optional pointer lock; <kbd>Esc</kbd> releases</dd></div>
             <div><dt><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></dt><dd>Move forward, left, back, right</dd></div>

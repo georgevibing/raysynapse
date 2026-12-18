@@ -164,7 +164,14 @@ struct SceneEffects {
 
         const auto v = scene.vertices.size(), i = scene.indices.size(), d = scene.draws.size();
         try {
-            scene.textures.push_back(texture("Luggage 07", 256, 128, plate));
+            scene.textures.push_back(texture("Luggage 07", 512, 256, [](float x, float y) {
+                // Integrate the curved lettering and fasteners before building linear-light mips.
+                glm::vec4 ink{0};
+                for (float dy : {-.125f, .125f})
+                    for (float dx : {-.125f, .125f})
+                        ink += plate(.5f * x + dx, .5f * y + dy);
+                return .25f * ink;
+            }));
             scene.textures.push_back(texture("Soft mote", 32, 32, [](float x, float y) {
                 const glm::vec2 q{(x - 16.f) / 15.f, (y - 16.f) / 15.f};
                 const float a = (std::max)(0.f, 1.f - glm::dot(q, q));

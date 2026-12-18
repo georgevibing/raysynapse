@@ -21,7 +21,7 @@ cmake --build out/viewer
 CLI options:
 
 ```sh
-out/viewer/player/model-viewer.exe [model.pack|model.rig] [--capture path.png] [--quality low|standard|high|cinematic] [--benchmark] [--no-shadows] [--studio] [--debug 0..5] [--bloom 0..1] [--stage scene.stage] [--clip-time seconds] [--view yaw pitch zoom light]
+out/viewer/player/model-viewer.exe [model.pack|model.rig] [--capture path.png] [--quality low|standard|high|cinematic] [--benchmark] [--no-shadows] [--studio] [--debug 0..5] [--bloom 0..1] [--stage scene.stage] [--shot-frame N] [--clip-time seconds] [--view yaw pitch zoom light]
 ```
 
 - Positional `.pack` defaults to `example.pack` beside the executable. For offline compilation, install the pinned authoring tools with `pnpm install --frozen-lockfile`. Compile a `.glb` with `node engine/assets/compile.mjs model.glb out/model.pack` ([Scene compilation](../../engine/assets/README.md#compile-a-static-gltf-scene)).
@@ -50,6 +50,7 @@ Press **Y** to toggle Studio. **B** toggles bloom. **I** cycles luminance, motio
 
 | Action | Browser | Windows D3D12 |
 |---|---|---|
+| [Camera take](../night-line/README.md#play-the-ten-second-take) | **T** play or return, **P** pause, **J/L** step, **K** replay. Open `?stage&shot=97` to pause on a cut. | Same keys. Use `--stage scene.stage --shot-frame 97` without `--view`, `--clip-time` or `--benchmark`. |
 | Orbit | Drag, 1-finger drag, or focused arrow keys | Left-drag |
 | Zoom | Wheel, pinch, or focused `+`/`−` | Wheel |
 | Key light | **Space** sweeps; slider/buttons stop sweep | **Space** sweeps; right-drag rotates |

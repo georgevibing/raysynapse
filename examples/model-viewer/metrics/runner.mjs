@@ -42,7 +42,7 @@ function writeJson(file, record) {
   writeFileSync(file, JSON.stringify(record, null, 2) + '\n', { flag: 'wx' });
 }
 assert(['capture', 'preflight', 'timing', 'control'].includes(mode));
-assert(['orbit', 'light'].includes(route));
+assert(['orbit', 'light', 'take'].includes(route));
 assert([1, 4].includes(samples));
 assert(['native', 'web', 'both'].includes(backend));
 assert(Number.isInteger(frames) && frames >= 1 && frames <= 3600);
@@ -98,7 +98,7 @@ writeJson(join(destination, 'inputs.json'), { mode, samples, warm, frames, trial
 function nativeRun(dir, steps, look, profile) {
   const input = [[samples, steps.length, +look.studio, +look.filmic, look.temperature,
     look.contrast, look.saturation, look.bloom, look.debug, look.focal ?? 0, look.sensor ?? 24, look.ev ?? 0],
-    ...steps.map(s => [s.tick, s.yaw, s.pitch, s.zoom, s.light, +!!s.capture, +s.cut])];
+    ...steps.map(s => [s.tick, s.yaw, s.pitch, s.zoom, s.light, +!!s.capture, +s.cut, +!!s.take])];
   const result = spawnSync(join(native, 'viewer-metrics.exe'), ['--perf', pack, dir, profile, ...(stagePath ? [stagePath] : [])], {
     input: input.map(line => line.join(' ')).join('\n') + '\n',
     windowsHide: true, timeout: 1_800_000, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
@@ -200,7 +200,8 @@ async function run(api, name, profile, steps, label, warmup) {
     if (steps[i].capture) {
       const image = PNG.sync.read(readFileSync(resolvePng(dir, i)));
       assert(image.width === width && image.height === height);
-      captures.push({ i, rgba: image.data, digest: sha(image.data) });
+      // Only preflight compares decoded pixels in memory. Long takes keep their PNGs on disk.
+      captures.push({ i, rgba: mode === 'capture' ? undefined : image.data, digest: sha(image.data) });
     }
   }
   const stats = summary(rows.slice(warmup));
@@ -230,7 +231,7 @@ for (const api of apis) {
   // Two independent sensitivity pairs. Keep time and light fixed during the first.
   // In the second, the actual rotor moves against static camera and static lighting.
   // Scenes without a moving element use a key-light sweep instead.
-  const base = { ...steps.at(-1), tick: 0, cut: true };
+  const base = { ...steps.at(-1), tick: 0, cut: true, take: false };
   const timePose = stage?.speed ? { ...base, ...stage.view, yaw: stage.view.yaw - .014 } : null;
   steps.push({ ...base, yaw: base.yaw + (stage ? .012 : .05) }, { ...base, yaw: base.yaw + (stage ? .047 : .48) },
     timePose ?? { ...base, light: base.light - .35 },

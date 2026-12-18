@@ -34,6 +34,15 @@ export function parseStage(text) {
       spec.fx = fields.map(Number);
       assert(spec.fx.every(Number.isFinite));
     }
+    else if ((kind === 'move' || kind === 'cut') && fields.length === 7) {
+      const keys = spec.shots ??= [];
+      const frame = Number(fields[0]);
+      const xyz = fields.slice(1).map(v => Math.fround(Number(v)));
+      assert(keys.length < 256 && /^\d+$/.test(fields[0]) && frame <= 108000);
+      assert(keys.length ? frame > keys.at(-1).frame : frame === 0 && kind === 'cut');
+      assert(xyz.every(v => Number.isFinite(v) && Math.abs(v) <= 10000));
+      keys.push({ frame, cut: kind === 'cut', xyz });
+    }
     else if (kind === 'spin' && fields.length === 2) {
       spec.speed = +fields[1];
       assert(Number.isFinite(spec.speed));
@@ -48,6 +57,11 @@ export function parseStage(text) {
 export function path(count, route, custom, stage = null) {
   // 60 Hz. A fixed key allows history to accumulate while the camera turns.
   // A separate sweep first illuminates the right side, then reverses direction.
+  if (route === 'take') {
+    assert(!custom && stage?.shots && count <= 2 * stage.shots.at(-1).frame + 1,
+      'Use an authored stage with enough camera frames, without --poses');
+    return Array.from({ length: count }, (_, tick) => ({ tick, ...stage.view, take: true, cut: false }));
+  }
   if (custom) assert(custom.length >= count, 'Custom schedule too short');
   return Array.from({ length: count }, (_, i) => {
     const a = i * Math.PI / 180;
@@ -86,7 +100,26 @@ export function checkFrame(row, request, look, samples, timing, stage = null) {
   for (const key of ['temperature', 'contrast', 'saturation', 'bloom'])
     assert(close(view[key], look[key]), 'Wrong submitted finish field ' + key);
   const x = request.yaw, y = request.pitch, a = request.light + .80;
-  const forward = [-Math.sin(x) * Math.cos(y), -Math.sin(y), -Math.cos(x) * Math.cos(y)];
+  let forward = [-Math.sin(x) * Math.cos(y), -Math.sin(y), -Math.cos(x) * Math.cos(y)];
+  assert.equal(view.take ?? false, Boolean(request.take), 'Wrong camera mode');
+  if (request.take) {
+    // Independent evaluation of the submitted pose. Never request a manual history reset here.
+    const frame = request.tick * .5;
+    const k = stage.shots.findLastIndex(key => key.frame <= frame);
+    const start = stage.shots[k], end = stage.shots[k + 1];
+    let pose = start.xyz;
+    if (end && !end.cut) {
+      const u = (frame - start.frame) / (end.frame - start.frame);
+      const blend = 3 * u ** 2 - 2 * u ** 3;
+      pose = pose.map((p, i) => p * (1 - blend) + end.xyz[i] * blend);
+    }
+    const eye = pose.slice(0, 3);
+    const delta = pose.slice(3).map((v, i) => v - eye[i]);
+    forward = delta.map(v => v / Math.hypot(...delta));
+    assert(eye.every((v, i) => close(Math.fround(v), view.eye[i])), 'Wrong take eye');
+    if (look.studio && start.cut && start.frame === frame)
+      assert(view.historyReset, 'Camera cut reused history');
+  }
   const direction = [Math.sin(a) * Math.cos(.56), Math.sin(.56), Math.cos(a) * Math.cos(.56)];
   assert(forward.every((v, i) => close(v, view.forward[i])), 'Camera did not take requested route');
   assert(direction.every((v, i) => close(v, view.direction[i])), 'Light did not take requested route');
@@ -95,7 +128,7 @@ export function checkFrame(row, request, look, samples, timing, stage = null) {
   assert(close(view.fovY, fov), 'Wrong focal length');
   assert(close(view.exposure, 2 ** (look.ev ?? 0)), 'Wrong exposure');
   assert(view.eye.length === 3 && view.eye.every(Number.isFinite) && view.fovY > 0 && view.exposure > 0);
-  if (view.center) {
+  if (view.center && !request.take) {
     const dist = view.radius / Math.sin(fov * .5) * 1.22 / request.zoom;
     const eye = view.center.map((v, i) => v - forward[i] * dist);
     assert(eye.every((v, i) => Math.abs(v - view.eye[i]) < 0.00004 * Math.max(1, dist)), 'Wrong orbit position or zoom');

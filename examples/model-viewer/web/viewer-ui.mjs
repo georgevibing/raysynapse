@@ -347,6 +347,12 @@ function syncSceneUI() {
     el.assetStats.textContent = 'Drop a self-contained .glb anywhere on the viewport.';
   } else {
     const parts = [];
+    if (scene.hasTake) {
+      parts.push(scene.take
+        ? (state.camera.flying ? 'Take held' : state.module._rs_take_playing()
+          ? 'Playing take' : `Frame ${Math.floor(state.module._rs_take_frame())}`)
+        : 'T camera take');
+    }
     if (scene.rig) {
       const mod = state.module;
       const count = mod._rs_clip_count();
@@ -375,6 +381,7 @@ function syncSceneUI() {
     el.sceneMeta.textContent = `${summary} · ${state.adapterLabel}`;
 
     const detail = [];
+    if (scene.take) detail.push('T orbit', 'P pause/play', 'J/L step', 'K replay');
     if (scene.rig && state.module._rs_clip_count()) {
       detail.push('P pause/play', 'N next', 'Shift+N previous', 'J/L step', 'K rewind');
     }
@@ -429,7 +436,12 @@ function syncCameraUI() {
   el.flightBanner.hidden = !flying;
   el.flightSpeed.textContent = `${camera.flightSpeed.toFixed(2)}×`;
   el.btnFlyDock.setAttribute('aria-pressed', String(flying));
-  el.cameraModeLabel.textContent = flying ? 'Flight' : 'Orbit';
+  el.cameraModeLabel.textContent = flying ? 'Flight' : state.scene.take ? 'Take' : 'Orbit';
+  const locked = Boolean(state.scene.take);
+  for (const control of [el.rangeYaw, el.btnYawDec, el.btnYawInc, el.rangePitch, el.btnPitchDec,
+      el.btnPitchInc, el.rangeZoom, el.btnZoomIn, el.btnZoomInc, el.btnZoomOut, el.btnZoomDec]) {
+    control.disabled = locked;
+  }
 }
 
 function syncStudioUI() {
@@ -581,7 +593,16 @@ function stepFrame(now) {
   let keepRunning = false;
 
   const playing = state.scene.rig ? state.module._rs_clip_playing() : state.scene.stagePose && !state.scene.paused;
-  if (playing) {
+  if (state.scene.take) {
+    if (!state.camera.flying && state.module._rs_take_playing()) {
+      state.module._rs_take_advance(dt);
+      keepRunning = Boolean(state.module._rs_take_playing());
+      if (!keepRunning) {
+        syncSceneUI();
+        taaSettler.arm(state.studio.enabled);
+      }
+    }
+  } else if (playing) {
     state.scene.seconds += Math.min(Math.max(dt, 0), 0.1);
     state.module._rs_time(state.scene.seconds);
     keepRunning = true;
@@ -698,11 +719,18 @@ function handleToggleFlight() {
   if (result.shouldToggleFly) {
     toggleNativeFlight();
   }
+  if (state.scene.take) {
+    if (result.flying) {
+      state.camera.yaw = state.module._rs_flight_yaw();
+      state.camera.pitch = state.module._rs_flight_pitch();
+    }
+    syncSceneUI();
+  }
   syncCameraUI();
   announce(
     result.flying
       ? 'Free flight enabled. Move mouse to look and use W A S D to move.'
-      : 'Returned to orbit camera.',
+      : state.scene.take ? 'Returned to camera take.' : 'Returned to orbit camera.',
   );
   requestDraw({ resetHistory: !result.flying });
 }
@@ -719,6 +747,11 @@ function handleResetView() {
   clearTransientInput();
   if (result.shouldToggleFly) {
     toggleNativeFlight();
+  }
+  if (state.scene.take) {
+    state.module._rs_take_key('T'.charCodeAt(0));
+    state.scene.take = false;
+    syncSceneUI();
   }
   syncCameraUI();
   announce('Camera and lighting reset');
@@ -1063,6 +1096,7 @@ function wirePointerControls() {
     const prev = activePointers.get(e.pointerId);
     if (!prev) return;
 
+    if (state.scene.take) return;
     if (activePointers.size === 1) {
       const dx = e.clientX - prev.x;
       const dy = e.clientY - prev.y;
@@ -1134,7 +1168,7 @@ function wirePointerControls() {
       if (state.camera.flying) {
         adjustFlightSpeed(state.camera, e.deltaY, e.deltaMode);
         syncCameraUI();
-      } else {
+      } else if (!state.scene.take) {
         zoomByWheel(state.camera, e.deltaY, e.deltaMode);
         syncCameraUI();
         requestDraw();
@@ -1219,6 +1253,22 @@ function wireKeyboardControls() {
       }
       return;
     }
+    if (state.scene.hasTake && !isTextOrSelectTarget(e.target) &&
+        (e.code === 'KeyT' || (state.scene.take && ['KeyP', 'KeyJ', 'KeyK', 'KeyL'].includes(e.code)))) {
+      e.preventDefault();
+      if (state.camera.flying || (e.repeat && !['KeyJ', 'KeyL'].includes(e.code))) return;
+      if (state.module._rs_take_key(e.code.charCodeAt(3))) {
+        if (e.code === 'KeyT') {
+          clearTransientInput();
+          state.scene.take = !state.scene.take;
+        }
+        lastFrameTime = 0;
+        syncSceneUI();
+        syncCameraUI();
+        requestDraw();
+      }
+      return;
+    }
     if (e.code === 'KeyP' && state.scene.stagePose && !isTextOrSelectTarget(e.target)) {
       e.preventDefault();
       if (!e.repeat) {
@@ -1279,7 +1329,7 @@ function wireKeyboardControls() {
       return;
     }
 
-    if (document.activeElement === el.canvas && !state.camera.flying) {
+    if (document.activeElement === el.canvas && !state.camera.flying && !state.scene.take) {
       let handled = true;
       if (e.code === 'ArrowLeft') orbitBy(state.camera, 18, 0);
       else if (e.code === 'ArrowRight') orbitBy(state.camera, -18, 0);
@@ -1636,7 +1686,7 @@ async function loadDemo(mod, still, rig) {
     };
     state.scene = {
       isExample: false, name: 'Night Line', fileName: 'demo.pack', fileBytes: size,
-      warnings: [], stagePose, seconds: 0, paused: still,
+      warnings: [], stagePose, seconds: 0, paused: still, hasTake: Boolean(mod._rs_has_take()),
     };
     Object.assign(state.camera, stagePose);
     state.studio = createStudioState({ enabled: true });
@@ -1733,6 +1783,9 @@ async function start() {
   const query = new URLSearchParams(location.search);
   const staged = query.has('stage');
   const rig = query.has('rig');
+  if (query.has('shot') && (!staged || query.getAll('shot').length !== 1)) {
+    throw new ViewerError('Invalid Camera Take', 'Use a single shot frame with a stage.', ['Try ?stage&shot=0.']);
+  }
   if (staged && rig) {
     throw new ViewerError('Choose One Demo', 'A stage and a rig cannot share a model.', [
       'Open ?stage or ?rig separately.',
@@ -1742,6 +1795,16 @@ async function start() {
     if (rig) setCurtain('Loading Animation', 'Reading demo.rig...');
     else setCurtain('Loading Night Line', 'Preparing the railway hall...');
     await loadDemo(mod, query.has('still'), rig);
+    if (query.has('shot')) {
+      const frame = query.get('shot');
+      if (!/^\d{1,6}$/.test(frame) || !mod._rs_take_seek(Number(frame))) {
+        throw new ViewerError('Invalid Camera Take', 'No track or frame outside its range.', [
+          'Open ?stage without a shot frame to return to orbit.',
+        ]);
+      }
+      state.scene.take = true;
+      syncCameraUI();
+    }
   } else {
     setCurtain('Loading Rangefinder', 'Uploading built-in example scene...');
   }
@@ -1774,7 +1837,11 @@ async function start() {
 
   hideCurtain();
   syncSceneUI();
-  if (staged || rig) requestDraw();
+  if (staged || rig) {
+    requestDraw();
+    // A paused seek has already submitted the first of the 16 Studio samples.
+    if (state.scene.take) taaSettler.consumeFrame(state.studio.enabled);
+  }
 
   const readyQuality =
     state.qualityIndex === QUALITY_PRESET.CINEMATIC

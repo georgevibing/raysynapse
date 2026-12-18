@@ -51,8 +51,8 @@ void run() {
         const auto& v = scene.vertices[k];
         check(std::abs(v.uv.y - (.5f - (v.position.y - center.y) / .09f)) < 1e-5f, "Top-left image flipped");
     }
-    check(scene.textures.size() == 2 && scene.textures[0].levels == 9 && scene.textures[1].levels == 6 &&
-              scene.textures[0].bytes.size() == 174764 && scene.textures[1].bytes.size() == 5460,
+    check(scene.textures.size() == 2 && scene.textures[0].levels == 10 && scene.textures[1].levels == 6 &&
+              scene.textures[0].bytes.size() == 699052 && scene.textures[1].bytes.size() == 5460,
           "Incomplete mip chain");
     check(scene.textures[1].bytes[3] == 0 && scene.textures[1].bytes[4 * (32 * 16 + 16) + 3] > 250,
           "Visible sprite corners or hollow centre");
