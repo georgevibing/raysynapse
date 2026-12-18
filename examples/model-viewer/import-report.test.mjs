@@ -1227,3 +1227,304 @@ describe('import-report: material alphaMode, alphaCutoff, and doubleSided parity
     assert.equal((await packGlb(unusedGlb)).report.status, 'compatible');
   });
 });
+
+describe('import-report: normalTexture.scale and occlusionTexture.strength parity', () => {
+  const pngUri =
+    'data:image/png;base64,' +
+    Buffer.from(makePng(1, 1, new Uint8Array([128, 128, 255, 255]))).toString('base64');
+
+  const makeSlotGlb = (materials, extra = {}) =>
+    makeSimpleTriangleGlb({
+      images: [{ uri: pngUri }],
+      textures: [{ source: 0 }],
+      materials,
+      ...extra,
+    });
+
+  test('rejects active materials with invalid normalTexture.scale or occlusionTexture.strength before decoding and without duplicates after packing', async () => {
+    const cases = [
+      ...[-0.01, -1, 1e39, null, '1', true, {}, [], { toString: 42 }].map((scale) => [
+        { name: 'Brick_PNG', normalTexture: { index: 0, scale } },
+        'material.invalid_normal_scale',
+        'fix-normal-scale',
+      ]),
+      ...[1e39, -1e39, null, '0.5', true, {}, [], { toString: 42 }].map((strength) => [
+        { name: 'Plaster_PNG', occlusionTexture: { index: 0, strength } },
+        'material.invalid_occlusion_strength',
+        'fix-occlusion-strength',
+      ]),
+      [
+        { name: 'L'.repeat(300), normalTexture: { index: 0, scale: -2 } },
+        'material.invalid_normal_scale',
+        'fix-normal-scale',
+      ],
+      [
+        { name: 'O'.repeat(300), occlusionTexture: { index: 0, strength: null } },
+        'material.invalid_occlusion_strength',
+        'fix-occlusion-strength',
+      ],
+    ];
+
+    await withMockBrowserImageEnv(async ({ getDecodeCalls }) => {
+      for (const [mat, expectedCode, expectedFix] of cases) {
+        const glb = makeSlotGlb([mat]);
+        const rep = inspectGlb(glb);
+        assert.equal(rep.schemaVersion, REPORT_SCHEMA_VERSION);
+        assert.equal(rep.ok, false);
+        assert.equal(rep.status, 'rejected');
+        assert.equal(rep.features.rejected.length, 1);
+        assert.equal(rep.features.rejected[0].code, expectedCode);
+        assert.equal(rep.features.rejected[0].count, 1);
+        assert.equal(rep.features.rejected[0].examples.length, 1);
+        assert(rep.features.rejected[0].detail.includes(rep.features.rejected[0].examples[0]));
+        assert.deepEqual(
+          rep.fixes.map((f) => [f.id, f.severity]),
+          [[expectedFix, 'rejected']],
+        );
+
+        await assert.rejects(
+          packGlb(glb),
+          (err) =>
+            err.report?.ok === false &&
+            err.report.status === 'rejected' &&
+            err.report.features.rejected.length === 1 &&
+            err.report.features.rejected[0].code === expectedCode &&
+            err.report.fixes.length === 1 &&
+            err.report.fixes[0].id === expectedFix &&
+            err.report.fixes[0].severity === 'rejected',
+        );
+      }
+      assert.equal(getDecodeCalls(), 0);
+    });
+
+    // Non-finite JS numbers (NaN / Infinity) via parsedGlb
+    const baseParsed = {
+      asset: { version: '2.0' },
+      scenes: [{ nodes: [0] }],
+      nodes: [{ mesh: 0 }],
+      images: [{ uri: pngUri }],
+      textures: [{ source: 0 }],
+      meshes: [{ primitives: [{ attributes: { POSITION: 0, TEXCOORD_0: 1 }, material: 0 }] }],
+      accessors: [
+        { count: 3, componentType: 5126, type: 'VEC3' },
+        { count: 3, componentType: 5126, type: 'VEC2' },
+      ],
+    };
+    for (const bad of [Number.NaN, Infinity, -Infinity]) {
+      const normRep = inspectGlb(null, {
+        parsedGlb: { json: { ...baseParsed, materials: [{ name: 'NaNNorm', normalTexture: { index: 0, scale: bad } }] }, binChunk: null },
+      });
+      assert.equal(normRep.status, 'rejected');
+      assert(normRep.features.rejected.some((i) => i.code === 'material.invalid_normal_scale'));
+      const occRep = inspectGlb(null, {
+        parsedGlb: { json: { ...baseParsed, materials: [{ name: 'NaNOcc', occlusionTexture: { index: 0, strength: bad } }] }, binChunk: null },
+      });
+      assert.equal(occRep.status, 'rejected');
+      assert(occRep.features.rejected.some((i) => i.code === 'material.invalid_occlusion_strength'));
+    }
+  });
+
+  test('warns before decoding on clamped normalTexture.scale (> 8) and occlusionTexture.strength (< 0 or > 1) and avoids duplicates after packing', async () => {
+    const cases = [
+      [{ name: 'DeepBump', normalTexture: { index: 0, scale: 8.01 } }, 'material.clamped_normal_scale', 'fix-normal-scale'],
+      [{ name: 'HugeBump', normalTexture: { index: 0, scale: 12 } }, 'material.clamped_normal_scale', 'fix-normal-scale'],
+      [{ name: 'NegAO', occlusionTexture: { index: 0, strength: -0.01 } }, 'material.clamped_occlusion_strength', 'fix-occlusion-strength'],
+      [{ name: 'NegAOFull', occlusionTexture: { index: 0, strength: -1 } }, 'material.clamped_occlusion_strength', 'fix-occlusion-strength'],
+      [{ name: 'OverAO', occlusionTexture: { index: 0, strength: 1.01 } }, 'material.clamped_occlusion_strength', 'fix-occlusion-strength'],
+      [{ name: 'OverAOHigh', occlusionTexture: { index: 0, strength: 2.5 } }, 'material.clamped_occlusion_strength', 'fix-occlusion-strength'],
+    ];
+
+    await withMockBrowserImageEnv(async ({ getDecodeCalls }) => {
+      for (const [mat, expectedCode, expectedFix] of cases) {
+        const glb = makeSlotGlb([mat]);
+        const before = getDecodeCalls();
+        const rep = inspectGlb(glb);
+        assert.equal(getDecodeCalls(), before);
+        assert.equal(rep.ok, true);
+        assert.equal(rep.status, 'compatible_with_warnings');
+        assert.equal(rep.summary.badge, 'Warnings');
+        assert.equal(rep.features.approximated.length, 1);
+        assert.equal(rep.features.approximated[0].code, expectedCode);
+        assert.equal(rep.features.approximated[0].count, 1);
+        assert.deepEqual(rep.features.approximated[0].examples, [mat.name]);
+        assert(rep.features.approximated[0].detail.includes(mat.name));
+        assert.deepEqual(
+          rep.fixes.map((f) => [f.id, f.severity]),
+          [[expectedFix, 'approximated']],
+        );
+
+        const packed = await packGlb(glb);
+        assert.equal(packed.report.ok, true);
+        assert.equal(packed.report.status, 'compatible_with_warnings');
+        assert.equal(packed.report.features.approximated.length, 1);
+        assert.equal(packed.report.features.approximated[0].code, expectedCode);
+        assert.equal(packed.report.features.approximated[0].count, 1);
+        assert(!packed.report.features.approximated.some((i) => i.code === 'material.clamped_factor'));
+        assert.deepEqual(
+          packed.report.fixes.map((f) => [f.id, f.severity]),
+          [[expectedFix, 'approximated']],
+        );
+      }
+
+      // Multiple affected materials aggregate cleanly, respect example cap, and coexist with other clamped factors
+      const mats = Array.from({ length: 6 }, (_, i) => ({
+        name: `Bump${i}`,
+        pbrMetallicRoughness: i === 0 ? { roughnessFactor: 2 } : undefined,
+        normalTexture: { index: 0, scale: 9 + i },
+      }));
+      const multiGlb = makeSlotGlb(mats, {
+        meshes: [
+          {
+            primitives: mats.map((_, i) => ({
+              attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2 },
+              indices: 3,
+              material: i,
+            })),
+          },
+        ],
+      });
+      const multiPacked = await packGlb(multiGlb);
+      const normalItem = multiPacked.report.features.approximated.find(
+        (i) => i.code === 'material.clamped_normal_scale',
+      );
+      const factorItem = multiPacked.report.features.approximated.find(
+        (i) => i.code === 'material.clamped_factor',
+      );
+      assert.equal(normalItem.count, 6);
+      assert.equal(normalItem.examples.length, REPORT_LIMITS.maxExamplesPerIssue);
+      assert.equal(factorItem.count, 1);
+      assert.equal(
+        multiPacked.report.fixes.filter((f) => f.id === 'fix-normal-scale').length,
+        1,
+      );
+    });
+  });
+
+  test('preserves defaults, zero, thresholds, unused texture slots, and unused materials', async () => {
+    const validMats = [
+      { name: 'NoSlots', pbrMetallicRoughness: { baseColorFactor: [1, 1, 1, 1] } },
+      { name: 'DefaultNormal', normalTexture: { index: 0 } },
+      { name: 'ZeroNormal', normalTexture: { index: 0, scale: 0 } },
+      { name: 'MaxNormal', normalTexture: { index: 0, scale: 8 } },
+      { name: 'DefaultAO', occlusionTexture: { index: 0 } },
+      { name: 'ZeroAO', occlusionTexture: { index: 0, strength: 0 } },
+      { name: 'MaxAO', occlusionTexture: { index: 0, strength: 1 } },
+      { name: 'BothExact', normalTexture: { index: 0, scale: 1 }, occlusionTexture: { index: 0, strength: 0.5 } },
+    ];
+
+    await withMockBrowserImageEnv(async () => {
+      for (const mat of validMats) {
+        const glb = makeSlotGlb([mat]);
+        const rep = inspectGlb(glb);
+        assert.equal(rep.status, 'compatible');
+        assert.equal(rep.summary.badge, 'Ready');
+        assert.equal(rep.fixes.length, 0);
+        const packed = await packGlb(glb);
+        assert.equal(packed.report.status, 'compatible');
+        assert.deepEqual(packed.warnings, []);
+      }
+
+      // Unused materials (unreferenced, inactive scene, and non-triangle primitive only) are skipped
+      const unusedGlb = makeSlotGlb(
+        [
+          { name: 'ActiveGood', normalTexture: { index: 0, scale: 1 }, occlusionTexture: { index: 0, strength: 1 } },
+          { name: 'UnrefBad', normalTexture: { index: 0, scale: -5 }, occlusionTexture: { index: 0, strength: 'bad' } },
+          { name: 'InactiveClamped', normalTexture: { index: 0, scale: 20 }, occlusionTexture: { index: 0, strength: -0.5 } },
+          { name: 'LinesOnlyBad', normalTexture: { index: 0, scale: -1 }, occlusionTexture: { index: 0, strength: 3 } },
+        ],
+        {
+          scene: 0,
+          scenes: [{ nodes: [0] }, { nodes: [1] }],
+          nodes: [{ name: 'Active', mesh: 0 }, { name: 'Inactive', mesh: 1 }],
+          meshes: [
+            {
+              primitives: [
+                { attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2 }, indices: 3, material: 0 },
+                { mode: 1, attributes: { POSITION: 0 }, material: 3 },
+              ],
+            },
+            {
+              primitives: [
+                { attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2 }, indices: 3, material: 2 },
+              ],
+            },
+          ],
+        },
+      );
+      const unusedRep = inspectGlb(unusedGlb);
+      assert.equal(unusedRep.ok, true);
+      assert.equal(unusedRep.features.rejected.length, 0);
+      assert(!unusedRep.features.approximated.some((i) => i.code.includes('normal_scale') || i.code.includes('occlusion_strength')));
+      const unusedPacked = await packGlb(unusedGlb);
+      assert.equal(unusedPacked.report.ok, true);
+      assert(!unusedPacked.report.features.approximated.some((i) => i.code.includes('normal_scale') || i.code.includes('occlusion_strength')));
+    });
+  });
+});
+
+
+describe('import-report: PBR factors before and after packing', () => {
+  const mesh = mat => makeSimpleTriangleGlb({ materials: [{ name: 'Metal_PNG', ...mat }] });
+  test('rejects broken colour, emissive and surface values with a material fix', async () => {
+    for (const mat of [
+      { pbrMetallicRoughness: { baseColorFactor: [1, 0, 0] } },
+      { pbrMetallicRoughness: { metallicFactor: '1' } },
+      { pbrMetallicRoughness: { roughnessFactor: 1e39 } },
+      { emissiveFactor: [1, -0.5, 0] },
+      { extensions: { KHR_materials_emissive_strength: { emissiveStrength: -1 } } },
+      { normalTexture: false },
+    ]) {
+      const file = mesh(mat);
+      const report = inspectGlb(file);
+      assert.equal(report.status, 'rejected');
+      assert.equal(report.features.rejected[0].code, 'material.invalid_factor');
+      assert.equal(report.fixes[0].id, 'fix-pbr-factors');
+      await assert.rejects(packGlb(file), err => {
+        assert.deepEqual(err.report.features.rejected, report.features.rejected);
+        return true;
+      });
+    }
+  });
+
+  test('counts each bad active material and checks late indices before packing', async () => {
+    const primitive = material => ({
+      attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2 },
+      indices: 3,
+      material,
+    });
+    const materials = ['bronze', 'stone'].map(name => ({
+      name, pbrMetallicRoughness: { metallicFactor: 'bad' },
+    }));
+    const broken = makeSimpleTriangleGlb({
+      materials, meshes: [{ primitives: [primitive(0), primitive(1)] }],
+    });
+    const issue = inspectGlb(broken).features.rejected[0];
+    assert.equal(issue.count, 2);
+    assert.deepEqual(issue.examples, ['bronze', 'stone']);
+    await assert.rejects(packGlb(broken), error => error.report.features.rejected[0].count === 2);
+
+    const index = REPORT_LIMITS.maxScanItems;
+    const library = Array(index).fill({});
+    library.push({ name: 'last', pbrMetallicRoughness: { metallicFactor: 9 } });
+    const late = makeSimpleTriangleGlb({ materials: library, meshes: [{ primitives: [primitive(index)] }] });
+    for (const r of [inspectGlb(late), (await packGlb(late)).report]) {
+      assert.equal(r.status, 'compatible_with_warnings');
+      assert.deepEqual(r.features.approximated[0].examples, ['last']);
+    }
+  });
+
+  test('counts clamped channels once and keeps endpoints', async () => {
+    for (const [material, count] of [
+      [{ pbrMetallicRoughness: { baseColorFactor: [1, -1, 0, 2], metallicFactor: 2 } }, 3],
+      [{ emissiveFactor: [1, 1, 1], extensions: { KHR_materials_emissive_strength: { emissiveStrength: 70000 } } }, 3],
+      [{ pbrMetallicRoughness: { roughnessFactor: 0, metallicFactor: 1 }, emissiveFactor: [0, 1, 65504] }, 0],
+    ]) {
+      const file = mesh(material);
+      const before = inspectGlb(file);
+      const packed = await packGlb(file);
+      assert.deepEqual(packed.report.features.approximated, before.features.approximated);
+      assert.equal(before.features.approximated.find(f => f.code === 'material.clamped_factor')?.count ?? 0, count);
+      assert.equal(packed.warnings.length, count);
+    }
+  });
+});

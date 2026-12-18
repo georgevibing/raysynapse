@@ -1384,6 +1384,168 @@ describe('packGlb: valid GLB imports and SCENE001 layout', () => {
       await assert.rejects(packGlb(missingReqUv), /missing TEXCOORD_0.*one UV set/i);
     });
   });
+
+  test('splits UV-mirrored seam corners into separate tangent frames while leaving unmirrored and authored-tangent meshes unchanged', async () => {
+    const positions = new Float32Array([
+      -1, 0, 0, // 0: left bottom
+      0, 0, 0, // 1: seam bottom
+      1, 0, 0, // 2: right bottom
+      -1, 1, 0, // 3: left top
+      0, 1, 0, // 4: seam top
+      1, 1, 0, // 5: right top
+    ]);
+    const normals = new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]);
+    // Symmetric diagonals across x=0 with consistent +Z CCW winding on all 4 triangles
+    const stripIndices = new Uint16Array([0, 1, 4, 0, 4, 3, 1, 2, 4, 2, 5, 4]);
+    const normalRgba = new Uint8Array(2 * 2 * 4);
+    for (let i = 0; i < 4; i++) {
+      normalRgba[i * 4 + 0] = 128;
+      normalRgba[i * 4 + 1] = 128;
+      normalRgba[i * 4 + 2] = 255;
+      normalRgba[i * 4 + 3] = 255;
+    }
+    const normalPng = makePng(2, 2, normalRgba);
+
+    const makeStripGlb = ({ uvs, tangents = null, points = positions, mode = 4 }) => {
+      const bin = new BinaryBuilder();
+      const bPos = bin.append(points);
+      const bNorm = bin.append(normals);
+      const bUv = bin.append(uvs);
+      const bIdx = bin.append(stripIndices);
+      const bImg = bin.append(normalPng);
+      const bufferViews = [
+        { buffer: 0, ...bPos },
+        { buffer: 0, ...bNorm },
+        { buffer: 0, ...bUv },
+        { buffer: 0, ...bIdx },
+        { buffer: 0, ...bImg },
+      ];
+      const accessors = [
+        { bufferView: 0, componentType: 5126, count: points.length / 3, type: 'VEC3' },
+        { bufferView: 1, componentType: 5126, count: points.length / 3, type: 'VEC3' },
+        { bufferView: 2, componentType: 5126, count: points.length / 3, type: 'VEC2' },
+        { bufferView: 3, componentType: 5123, count: 12, type: 'SCALAR' },
+      ];
+      const attributes = { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2 };
+      if (tangents) {
+        const bTan = bin.append(tangents);
+        const bvIdx = bufferViews.length;
+        bufferViews.push({ buffer: 0, ...bTan });
+        const accIdx = accessors.length;
+        accessors.push({ bufferView: bvIdx, componentType: 5126, count: points.length / 3, type: 'VEC4' });
+        attributes.TANGENT = accIdx;
+      }
+      const buf = bin.finish();
+      return buildGlb(
+        {
+          asset: { version: '2.0' },
+          scenes: [{ nodes: [0] }],
+          nodes: [{ name: 'Strip', mesh: 0 }],
+          images: [{ name: 'Normal', bufferView: 4, mimeType: 'image/png' }],
+          textures: [{ source: 0 }],
+          materials: [{ name: 'NormalMapped', normalTexture: { index: 0 } }],
+          meshes: [{ primitives: [{ attributes, mode, indices: mode === 4 ? 3 : undefined, material: 0 }] }],
+          buffers: [{ byteLength: buf.byteLength }],
+          bufferViews,
+          accessors,
+        },
+        buf,
+      );
+    };
+
+    const unmirroredUvs = new Float32Array([0, 0, 0.5, 0, 1, 0, 0, 1, 0.5, 1, 1, 1]);
+    const identityTangents = new Float32Array([
+      1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1,
+    ]);
+    // Symmetric strip u = abs(x), v = y: shared seam vertices (1, 4) have opposite UV handedness on left vs right
+    const mirroredUvs = new Float32Array([1, 0, 0, 0, 1, 0, 1, 1, 0, 1, 1, 1]);
+    const authoredTangents = new Float32Array([
+      -1, 0, 0, -1, 0, 1, 0, -1, 1, 0, 0, 1, -1, 0, 0, -1, 0, 1, 0, 1, 1, 0, 0, 1,
+    ]);
+
+    await withMockBrowserImageEnv(async () => {
+      // 1. Identity / no UV mirror: unchanged indexed topology and byte-identical to authored (1,0,0,1) tangents
+      const unmirroredRes = await packGlb(makeStripGlb({ uvs: unmirroredUvs }));
+      const unmirroredAuthoredRes = await packGlb(
+        makeStripGlb({ uvs: unmirroredUvs, tangents: identityTangents }),
+      );
+      assert.deepEqual(unmirroredRes.warnings, []);
+      assert.deepEqual(unmirroredRes.stats, { vertices: 6, triangles: 4, materials: 1 });
+      const unmirroredParsed = parseAndValidateScene001(unmirroredRes.bytes);
+      assert.deepEqual([...unmirroredParsed.indices], [...stripIndices]);
+      for (let i = 0; i < 6; i++) {
+        const o = i * 16;
+        assert(Math.abs(unmirroredParsed.vertices[o + 8] - 1) < 1e-5);
+        assert(Math.abs(unmirroredParsed.vertices[o + 9]) < 1e-5);
+        assert(Math.abs(unmirroredParsed.vertices[o + 10]) < 1e-5);
+        assert.equal(unmirroredParsed.vertices[o + 11], 1);
+      }
+      assert.equal(
+        Buffer.compare(Buffer.from(unmirroredRes.bytes), Buffer.from(unmirroredAuthoredRes.bytes)),
+        0,
+      );
+
+      // 2. Authored TANGENT on the mirrored UV strip: preserved verbatim without splitting
+      const authoredRes = await packGlb(
+        makeStripGlb({ uvs: mirroredUvs, tangents: authoredTangents }),
+      );
+      assert.deepEqual(authoredRes.warnings, []);
+      assert.deepEqual(authoredRes.stats, { vertices: 6, triangles: 4, materials: 1 });
+      const authoredParsed = parseAndValidateScene001(authoredRes.bytes);
+      assert.deepEqual([...authoredParsed.indices], [...stripIndices]);
+      for (let i = 0; i < 6; i++) {
+        const o = i * 16;
+        assert(Math.abs(authoredParsed.vertices[o + 8] - authoredTangents[i * 4]) < 1e-5);
+        assert(Math.abs(authoredParsed.vertices[o + 9] - authoredTangents[i * 4 + 1]) < 1e-5);
+        assert(Math.abs(authoredParsed.vertices[o + 10] - authoredTangents[i * 4 + 2]) < 1e-5);
+        assert.equal(authoredParsed.vertices[o + 11], authoredTangents[i * 4 + 3]);
+      }
+
+      // Strip and fan expansion also creates shared corners without an index accessor.
+      for (const [mode, points, uv] of [
+        [5, [0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0], [0, 0, 1, 0, 0, 1, 0, 0]],
+        [6, [0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0], [0, 0, 1, 0, 0, 1, 1, 0]],
+      ]) {
+        const input = makeStripGlb({ mode, points: new Float32Array(points), uvs: new Float32Array(uv) });
+        const result = await packGlb(input);
+        assert.equal(result.stats.vertices, 6);
+        const mesh = parseAndValidateScene001(result.bytes);
+        assert.deepEqual(Array.from(mesh.indices, i => mesh.vertices[16 * i + 11]), [1, 1, 1, -1, -1, -1]);
+      }
+
+      // 3. UV-mirrored seam without TANGENT: every triangle corner must get its side's UV tangent frame
+      const mirroredRes = await packGlb(makeStripGlb({ uvs: mirroredUvs }));
+      assert.deepEqual(mirroredRes.warnings, []);
+      assert.equal(mirroredRes.stats.triangles, 4);
+      assert.equal(mirroredRes.stats.materials, 1);
+      const mirroredParsed = parseAndValidateScene001(mirroredRes.bytes);
+      assert.equal(mirroredParsed.draws.length, 1);
+      assert(mirroredParsed.materials[0].maps[1] >= 0);
+
+      assert.equal(mirroredRes.stats.vertices, 8);
+      assert.equal(mirroredRes.report.stats.vertices, 8);
+      const { indices, vertices } = mirroredParsed;
+      const seam = new Map([[-1, new Set()], [1, new Set()]]);
+      for (let t = 0; t < indices.length; t += 3) {
+        const corners = indices.slice(t, t + 3);
+        // Infer the patch from its centroid, independent of the vertex order.
+        const side = Math.sign(corners.reduce((sum, i) => sum + vertices[16 * i], 0));
+        assert.notEqual(side, 0);
+        for (const i of corners) {
+          const start = i * 16;
+          const [x, y, z, nx, ny, nz, u, v, tx, ty, tz, tw] = vertices.subarray(start, start + 12);
+          assert.deepEqual([z, nx, ny, nz, u, v], [0, 0, 0, 1, Math.abs(x), y]);
+          assert.equal(tx, side, 'Tangent must follow increasing U on this side');
+          assert(Math.abs(ty) < 1e-6 && Math.abs(tz) < 1e-6);
+          assert.equal(tw, side, 'Incorrect handedness at the mirrored UV seam');
+          if (x === 0) seam.get(side).add(i);
+        }
+      }
+      assert.equal(seam.get(-1).size, 2);
+      assert.equal(seam.get(1).size, 2);
+      for (const i of seam.get(-1)) assert(!seam.get(1).has(i));
+    });
+  });
 });
 
 describe('packGlb: rejection of malformed, unbounded and hostile inputs', () => {

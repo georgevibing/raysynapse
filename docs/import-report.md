@@ -27,6 +27,14 @@ The [batch tool](../examples/model-viewer/batch-report.mjs) writes JSON to stand
 
 Use stable local files. URLs, network paths, links, parent traversal and directory walks are unsupported. Limits are 128 files, 32 MiB each and 128 MiB of inspected input. A 2 MiB response limit can shorten reports. Rerun a file alone if `reportTruncated` is set. The tool uses basenames, but metadata inside the file can contain sensitive text. Review it before sharing. Check decoded textures and the packed model separately.
 
+## Check a normal map
+
+Export a panel with a mirrored UV island from Blender. Include the normal map and export tangents where available. [Check the GLB](#check-several-exports), drop it into the browser viewer and press **Space** to sweep the light. Check both sides of the seam. If one side looks flat or inverted, verify the UV map and tangent space used for the bake.
+
+Without supplied tangents the viewer separates shared vertices at mirrored UV boundaries when it generates a normal map basis. An exported tangent takes precedence. The split can increase the packed vertex count above the metadata estimate. If the packed model exceeds the limit, split the mesh into smaller exports. For exact agreement with a particular baker, supply its tangents.
+
+Check the material name in the report before editing the mesh. The viewer stores normal scale from 0 to 8. A scale of 12 gives a warning and draws at 8. A negative scale blocks import. Occlusion strength, base color, roughness and metallic factors clamp to 0–1 with a warning. Emission after the strength multiplier caps at 65,504 per channel. Fix malformed numbers or color arrays in the exporter and rerun the report. An invalid replacement leaves the previous model available.
+
 ## Check a Blender camera
 
 1. Select the meshes and a perspective or orthographic camera in Blender. Export a self-contained glTF Binary with cameras enabled. Keep the file below 32 MiB.

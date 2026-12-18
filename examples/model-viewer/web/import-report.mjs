@@ -188,6 +188,27 @@ const FIX_CATALOG = Object.freeze({
     action:
       'Set alphaMode to OPAQUE, MASK, or BLEND, use a finite non-negative alphaCutoff for MASK (default 0.5), set doubleSided to true or false, and re-export the GLB.',
   }),
+  'fix-normal-scale': Object.freeze({
+    severity: 'rejected',
+    category: 'material',
+    title: 'Keep normalTexture.scale within [0, 8]',
+    action:
+      'Set normalTexture.scale to a finite number in [0, 8] (default 1) and re-export the GLB.',
+  }),
+  'fix-occlusion-strength': Object.freeze({
+    severity: 'rejected',
+    category: 'material',
+    title: 'Keep occlusionTexture.strength within [0, 1]',
+    action:
+      'Set occlusionTexture.strength to a finite number in [0, 1] (default 1) and re-export the GLB.',
+  }),
+  'fix-pbr-factors': Object.freeze({
+    severity: 'rejected',
+    category: 'material',
+    title: 'Check the material factors before export',
+    action:
+      'Use four base colour channels, metallic and roughness in [0, 1]. Use three non-negative emission channels and a non-negative strength. Keep each multiplied channel at or below 65504.',
+  }),
   'simplify-pbr-extensions': Object.freeze({
     severity: 'approximated',
     category: 'extension',
@@ -263,6 +284,63 @@ function isNonNegInt(value) {
 
 function isPosInt(value) {
   return Number.isSafeInteger(value) && value > 0;
+}
+
+const MATERIAL_FACTORS = new Map([
+  ['factor', ['material factor', 'fix-pbr-factors']],
+  ['normal_scale', ['normalTexture.scale', 'fix-normal-scale']],
+  ['occlusion_strength', ['occlusionTexture.strength', 'fix-occlusion-strength']],
+]);
+
+// Keep the metadata-only check and the values written to SCENE001 in sync.
+// As in the pack format, negative normal scale is unsupported.
+export function readMaterialFactors(mat, name, warn) {
+  function invalid(field, kind = 'factor') {
+    throw Object.assign(new Error(`Material "${name}": invalid ${field}`), {
+      code: 'material.invalid_' + kind,
+    });
+  }
+
+  function scalar(value, field, max = 1, kind = 'factor', rejectNegative = false) {
+    if (!Number.isFinite(value) || !Number.isFinite(Math.fround(value)) || (rejectNegative && value < 0)) {
+      invalid(field, kind);
+    }
+    if (value >= 0 && value <= max) return value;
+    warn(`Material "${name}" ${field} (${value}) was clamped to [0, ${max}]`, kind);
+    return Math.max(0, Math.min(max, value));
+  }
+
+  const pbr = mat.pbrMetallicRoughness ?? {};
+  if (!isPlainObject(pbr)) invalid('pbrMetallicRoughness');
+  const rgba = pbr.baseColorFactor ?? [1, 1, 1, 1];
+  if (!Array.isArray(rgba) || rgba.length !== 4) invalid('baseColorFactor');
+  const base = rgba.map((v, k) => scalar(v, `baseColorFactor[${k}]`));
+  const roughness = scalar(pbr.roughnessFactor ?? 1, 'roughnessFactor');
+  const metallic = scalar(pbr.metallicFactor ?? 1, 'metallicFactor');
+
+  const ext = mat.extensions?.KHR_materials_emissive_strength;
+  if (ext !== undefined && !isPlainObject(ext)) invalid('KHR_materials_emissive_strength');
+  const strength = ext?.emissiveStrength === undefined ? 1 : ext.emissiveStrength;
+  if (!Number.isFinite(strength) || !Number.isFinite(Math.fround(strength)) || strength < 0)
+    invalid('emissiveStrength');
+  const rgb = mat.emissiveFactor ?? [0, 0, 0];
+  if (!Array.isArray(rgb) || rgb.length !== 3) invalid('emissiveFactor');
+  const emissive = rgb.map((v, k) => {
+    if (!Number.isFinite(v) || !Number.isFinite(Math.fround(v)) || v < 0) invalid(`emissiveFactor[${k}]`);
+    return scalar(v * strength, `emissive[${k}]`, 65504);
+  });
+
+  const normal = mat.normalTexture;
+  const ao = mat.occlusionTexture;
+  if (normal !== undefined && !isPlainObject(normal)) invalid('normalTexture');
+  if (ao !== undefined && !isPlainObject(ao)) invalid('occlusionTexture');
+  const normalScale = normal?.scale === undefined
+    ? 1
+    : scalar(normal.scale, 'normalTexture.scale', 8, 'normal_scale', true);
+  const occlusionStrength = ao?.strength === undefined
+    ? 1
+    : scalar(ao.strength, 'occlusionTexture.strength', 1, 'occlusion_strength');
+  return { base, emissive, roughness, metallic, normalScale, occlusionStrength };
 }
 
 const ALPHA_FIELDS = new Map([
@@ -689,7 +767,7 @@ function createReportBuilder(fileName, byteLength) {
   };
 }
 
-function classifyPackError(errorMessage, builder, errorCode = null) {
+function classifyPackError(errorMessage, builder, errorCode = null, example = null) {
   const msg = sanitizeText(String(errorMessage ?? ''), 260);
   if (!msg) return;
   builder.setPrimaryError(msg);
@@ -708,6 +786,24 @@ function classifyPackError(errorMessage, builder, errorCode = null) {
       detail: msg,
       fixId: 'fix-corrupt-glb',
     });
+    return;
+  }
+  const factor = typeof errorCode === 'string' && errorCode.startsWith('material.invalid_')
+    ? MATERIAL_FACTORS.get(errorCode.slice('material.invalid_'.length))
+    : null;
+  if (factor) {
+    const item = {
+      code: errorCode,
+      category: 'material',
+      title: 'Invalid ' + factor[0],
+      detail: msg,
+      example,
+      fixId: factor[1],
+    };
+    // Each referenced material contributes once. The later pack error repeats
+    // the first rejection and has no separate example.
+    if (example !== null) builder.addItem('rejected', item);
+    else rejectOnce(item);
     return;
   }
   if (ALPHA_FIELDS.has(errorCode)) {
@@ -1603,11 +1699,13 @@ function analyzeGltfJson(json, binChunk, builder, fileInfo, packStats) {
         trackTex(pbr.baseColorTexture);
         trackTex(pbr.metallicRoughnessTexture);
       }
-      trackTex(mat.normalTexture);
+      if (isPlainObject(mat.normalTexture)) trackTex(mat.normalTexture);
       const primary = readSlotUvMapping(pbr?.baseColorTexture ?? mat.normalTexture ?? pbr?.metallicRoughnessTexture);
       const ao = readSlotUvMapping(mat.occlusionTexture);
       // The packer drops AO on an incompatible UV set before decoding images.
-      trackTex(mat.occlusionTexture, !primary || !ao || sameUvMapping(primary, ao));
+      if (isPlainObject(mat.occlusionTexture)) {
+        trackTex(mat.occlusionTexture, !primary || !ao || sameUvMapping(primary, ao));
+      }
     }
   }
 
@@ -1856,15 +1954,19 @@ function analyzeGltfJson(json, binChunk, builder, fileInfo, packStats) {
     });
   }
 
-  const matScan = Math.min(rawMaterials.length, REPORT_LIMITS.maxScanItems);
-  if (rawMaterials.length > REPORT_LIMITS.maxScanItems) builder.markTruncated();
+  // Bound the number of records inspected, not the numerical IDs a model uses.
+  const materialIds = activeMaterials ?? rawMaterials.keys();
 
   const materialUvInfo = new Map(); // matIndex -> { name, uvMapping, hasRequiredMap }
   let hasPbrMaterials = false;
   let hasBlendOrMask = false;
 
-  for (let i = 0; i < matScan; i++) {
-    if (activeMaterials && !activeMaterials.has(i)) continue;
+  let inspected = 0;
+  for (const i of materialIds) {
+    if (++inspected > REPORT_LIMITS.maxScanItems) {
+      builder.markTruncated();
+      break;
+    }
     const mat = rawMaterials[i];
     if (!isPlainObject(mat)) continue;
     hasPbrMaterials = true;
@@ -1872,6 +1974,23 @@ function analyzeGltfJson(json, binChunk, builder, fileInfo, packStats) {
       typeof mat.name === 'string' && mat.name.length > 0
         ? sanitizeText(mat.name, 60)
         : `Material${i}`;
+
+    try {
+      readMaterialFactors(mat, matName, (detail, kind) => {
+        const [field, fixId] = MATERIAL_FACTORS.get(kind);
+        builder.addWarning(detail);
+        builder.addItem('approximated', {
+          code: 'material.clamped_' + kind,
+          category: 'material',
+          title: 'Clamped ' + field,
+          detail,
+          example: matName,
+          fixId,
+        });
+      });
+    } catch (error) {
+      classifyPackError(error.message, builder, error.code, matName);
+    }
 
     const alphaError = checkMaterialAlpha(mat, matName);
     if (alphaError) {

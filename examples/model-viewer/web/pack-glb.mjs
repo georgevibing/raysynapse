@@ -5,6 +5,7 @@
 import {
   buildImportReportFromError,
   checkMaterialAlpha,
+  readMaterialFactors,
   checkTextureSampler,
   createCameraError,
   formatCameraOmittedMessage,
@@ -1322,17 +1323,6 @@ function sameUvMapping(a, b) {
   );
 }
 
-function clampFactor(value, min, max, label, warn) {
-  if (!isFiniteF32(value)) {
-    throw new Error(`${label} must be a finite number`);
-  }
-  if (value < min || value > max) {
-    warn(`${label} (${value}) was clamped to [${min}, ${max}]`);
-    return Math.max(min, Math.min(max, value));
-  }
-  return value;
-}
-
 function parseMaterial(json, matIndex, warn) {
   if (matIndex === -1) {
     return {
@@ -1374,62 +1364,12 @@ function parseMaterial(json, matIndex, warn) {
     }
   }
 
+  const { base, emissive, roughness, metallic, normalScale, occlusionStrength } =
+    readMaterialFactors(mat, name, warn);
   const pbr = mat.pbrMetallicRoughness ?? {};
-  if (!isPlainObject(pbr)) {
-    throw new Error(`Material "${name}": invalid pbrMetallicRoughness`);
-  }
-
-  const rawBase = pbr.baseColorFactor ?? [1, 1, 1, 1];
-  if (!Array.isArray(rawBase) || rawBase.length !== 4) {
-    throw new Error(`Material "${name}": invalid baseColorFactor`);
-  }
-  const base = rawBase.map((v, k) =>
-    clampFactor(v, 0, 1, `Material "${name}" baseColorFactor[${k}]`, warn),
-  );
-
-  let emissiveStrength = 1;
-  if (mat.extensions?.KHR_materials_emissive_strength !== undefined) {
-    const ext = mat.extensions.KHR_materials_emissive_strength;
-    if (!isPlainObject(ext)) {
-      throw new Error(`Material "${name}": invalid KHR_materials_emissive_strength`);
-    }
-    if (ext.emissiveStrength !== undefined) {
-      if (!isFiniteF32(ext.emissiveStrength) || ext.emissiveStrength < 0) {
-        throw new Error(`Material "${name}": invalid emissiveStrength`);
-      }
-      emissiveStrength = ext.emissiveStrength;
-    }
-  }
-
-  const rawEmissive = mat.emissiveFactor ?? [0, 0, 0];
-  if (!Array.isArray(rawEmissive) || rawEmissive.length !== 3) {
-    throw new Error(`Material "${name}": invalid emissiveFactor`);
-  }
-  const emissive = rawEmissive.map((v, k) => {
-    if (!isFiniteF32(v) || v < 0) {
-      throw new Error(`Material "${name}": invalid emissiveFactor[${k}]`);
-    }
-    return clampFactor(v * emissiveStrength, 0, 65504, `Material "${name}" emissive[${k}]`, warn);
-  });
-
   if (mat.emissiveTexture !== undefined) {
     warn(`Material "${name}" uses emissiveTexture, which is not supported by SCENE001`);
   }
-
-  const roughness = clampFactor(
-    pbr.roughnessFactor ?? 1,
-    0,
-    1,
-    `Material "${name}" roughnessFactor`,
-    warn,
-  );
-  const metallic = clampFactor(
-    pbr.metallicFactor ?? 1,
-    0,
-    1,
-    `Material "${name}" metallicFactor`,
-    warn,
-  );
 
   const alphaError = checkMaterialAlpha(mat, name);
   if (alphaError) throw alphaError;
@@ -1439,41 +1379,6 @@ function parseMaterial(json, matIndex, warn) {
   const opaque = alphaMode === 'OPAQUE';
   if (opaque) base[3] = 1;
   const both = mat.doubleSided ?? false;
-
-  let normalScale = 1;
-  if (mat.normalTexture !== undefined) {
-    if (!isPlainObject(mat.normalTexture)) {
-      throw new Error(`Material "${name}": invalid normalTexture`);
-    }
-    if (mat.normalTexture.scale !== undefined) {
-      if (!isFiniteF32(mat.normalTexture.scale) || mat.normalTexture.scale < 0) {
-        throw new Error(`Material "${name}": invalid normalTexture.scale`);
-      }
-      normalScale = clampFactor(
-        mat.normalTexture.scale,
-        0,
-        8,
-        `Material "${name}" normalTexture.scale`,
-        warn,
-      );
-    }
-  }
-
-  let occlusionStrength = 1;
-  if (mat.occlusionTexture !== undefined) {
-    if (!isPlainObject(mat.occlusionTexture)) {
-      throw new Error(`Material "${name}": invalid occlusionTexture`);
-    }
-    if (mat.occlusionTexture.strength !== undefined) {
-      occlusionStrength = clampFactor(
-        mat.occlusionTexture.strength,
-        0,
-        1,
-        `Material "${name}" occlusionTexture.strength`,
-        warn,
-      );
-    }
-  }
 
   const baseBinding = parseTextureBinding(json, pbr.baseColorTexture, `${name}.baseColor`, warn);
   const normalBinding = parseTextureBinding(json, mat.normalTexture, `${name}.normal`, warn);
@@ -1806,6 +1711,48 @@ function triangulateIndices(rawIndices, mode) {
   throw new Error(`Unsupported primitive mode ${mode}`);
 }
 
+// A shared vertex can sit on opposite sides of a mirrored UV seam. Keep
+// its first orientation on the original index. Only the other side needs
+// another vertex. Positions, normals and UVs still come from the source.
+function splitTangentSeams(uvs, indices, output, vertexCount, remaining) {
+  const orientations = new Int32Array(vertexCount);
+  let count = 0;
+  for (let t = 0; t < indices.length; t += 3) {
+    const a = indices[t] * 2;
+    const b = indices[t + 1] * 2;
+    const c = indices[t + 2] * 2;
+    const det =
+      (uvs[b] - uvs[a]) * (uvs[c + 1] - uvs[a + 1]) -
+      (uvs[c] - uvs[a]) * (uvs[b + 1] - uvs[a + 1]);
+    if (Math.abs(det) <= 1e-20) continue;
+    const sign = Math.sign(det);
+    for (let corner = t; corner < t + 3; corner++) {
+      const vi = indices[corner];
+      const first = orientations[vi];
+      if (!first) {
+        orientations[vi] = sign;
+      } else if (Math.sign(first) !== sign) {
+        // Magnitude 1 means unsplit. Larger magnitudes encode the copy's
+        // offset in the appended range, plus 2.
+        if (Math.abs(first) === 1) {
+          if (vertexCount + count >= remaining) {
+            throw new Error(`Scene exceeds maximum vertex limit of ${MAX_VERTICES}`);
+          }
+          orientations[vi] = first * (2 + count++);
+        }
+        output[corner] = vertexCount + Math.abs(orientations[vi]) - 2;
+      }
+    }
+  }
+  if (!count) return null;
+  const source = new Uint32Array(count);
+  for (let i = 0; i < vertexCount; i++) {
+    const offset = Math.abs(orientations[i]) - 2;
+    if (offset >= 0) source[offset] = i;
+  }
+  return source;
+}
+
 function buildPrimitiveGeometry({
   primitive,
   material,
@@ -2105,18 +2052,14 @@ function buildPrimitiveGeometry({
       }
     }
   } else {
-    // Authored normals present: keep indexed topology
-    outVertices = new Float32Array(srcVertexCount * 16);
-    outIndices = new Uint32Array(triIndices.length);
-    if (mirrored) {
-      for (let t = 0; t < triIndices.length; t += 3) {
-        outIndices[t] = triIndices[t];
-        outIndices[t + 1] = triIndices[t + 2];
-        outIndices[t + 2] = triIndices[t + 1];
-      }
-    } else {
-      outIndices.set(triIndices);
-    }
+    outIndices = new Uint32Array(triIndices);
+    const seamSources =
+      !tangents && uvs && material.normalBinding &&
+      (primitive.indices !== undefined || mode !== MODE_TRIANGLES)
+        ? splitTangentSeams(uvs, triIndices, outIndices, srcVertexCount, remainingVertices)
+        : null;
+    const vertexCount = srcVertexCount + (seamSources?.length ?? 0);
+    outVertices = new Float32Array(vertexCount * 16);
 
     // Prepare fallback face normals only if any authored normal is degenerate
     let faceNormals = null;
@@ -2152,8 +2095,8 @@ function buildPrimitiveGeometry({
     let genTan = null;
     let genBitan = null;
     if (!tangents && uvs) {
-      genTan = new Float32Array(srcVertexCount * 3);
-      genBitan = new Float32Array(srcVertexCount * 3);
+      genTan = new Float32Array(vertexCount * 3);
+      genBitan = new Float32Array(vertexCount * 3);
       for (let t = 0; t < triIndices.length; t += 3) {
         const i0 = triIndices[t];
         const i1 = triIndices[t + 1];
@@ -2192,7 +2135,8 @@ function buildPrimitiveGeometry({
           bx = (bx / bLen) * area2;
           by = (by / bLen) * area2;
           bz = (bz / bLen) * area2;
-          for (const vi of [i0, i1, i2]) {
+          for (let k = t; k < t + 3; k++) {
+            const vi = outIndices[k];
             genTan[vi * 3] += tx;
             genTan[vi * 3 + 1] += ty;
             genTan[vi * 3 + 2] += tz;
@@ -2204,8 +2148,18 @@ function buildPrimitiveGeometry({
       }
     }
 
-    for (let i = 0; i < srcVertexCount; i++) {
-      const dstOff = i * 16;
+    // Reverse winding after accumulating in source order.
+    if (mirrored) {
+      for (let t = 0; t < outIndices.length; t += 3) {
+        const second = outIndices[t + 1];
+        outIndices[t + 1] = outIndices[t + 2];
+        outIndices[t + 2] = second;
+      }
+    }
+
+    for (let dst = 0; dst < vertexCount; dst++) {
+      const i = dst < srcVertexCount ? dst : seamSources[dst - srcVertexCount];
+      const dstOff = dst * 16;
       outVertices[dstOff] = mirrored ? -positions[i * 3] || 0 : positions[i * 3];
       outVertices[dstOff + 1] = positions[i * 3 + 1];
       outVertices[dstOff + 2] = positions[i * 3 + 2];
@@ -2229,9 +2183,9 @@ function buildPrimitiveGeometry({
         tz = tangents[i * 4 + 2];
         tw = tangents[i * 4 + 3] < 0 ? -1 : 1;
       } else if (genTan) {
-        tx = genTan[i * 3];
-        ty = genTan[i * 3 + 1];
-        tz = genTan[i * 3 + 2];
+        tx = genTan[dst * 3];
+        ty = genTan[dst * 3 + 1];
+        tz = genTan[dst * 3 + 2];
         const nLen = Math.hypot(nx, ny, nz);
         const unx = nLen > 1e-12 ? nx / nLen : 0;
         const uny = nLen > 1e-12 ? ny / nLen : 0;
@@ -2239,7 +2193,7 @@ function buildPrimitiveGeometry({
         const cx = uny * tz - unz * ty;
         const cy = unz * tx - unx * tz;
         const cz = unx * ty - uny * tx;
-        const dotB = cx * genBitan[i * 3] + cy * genBitan[i * 3 + 1] + cz * genBitan[i * 3 + 2];
+        const dotB = cx * genBitan[dst * 3] + cy * genBitan[dst * 3 + 1] + cz * genBitan[dst * 3 + 2];
         tw = dotB < 0 ? -1 : 1;
       }
 
@@ -2436,13 +2390,18 @@ function serializeScene001({
 export async function packGlb(arrayBuffer, options = {}) {
   const warnings = [];
   const warningSet = new Set();
-  const warn = (message) => {
+  // The metadata pass records factor diagnostics directly. Keep their raw
+  // messages in the public list without counting them again as generic warnings.
+  const packWarnings = [];
+  const warn = (message, factorCode) => {
     const limit = REPORT_LIMITS.maxIssuesPerBucket * 2;
     if (warnings.length >= limit) return;
     const text = message.length > 240 ? message.slice(0, 237) + '...' : message;
     if (!warningSet.has(text)) {
       warningSet.add(text);
-      warnings.push(warnings.length === limit - 1 ? 'Additional import warnings omitted' : text);
+      const entry = warnings.length === limit - 1 ? 'Additional import warnings omitted' : text;
+      warnings.push(entry);
+      if (!factorCode || entry !== text) packWarnings.push(entry);
     }
   };
 
@@ -2452,7 +2411,7 @@ export async function packGlb(arrayBuffer, options = {}) {
     const { bytes, stats } = await packParsedGlb(parsedGlb, warn);
     const report = inspectGlb(arrayBuffer, {
       fileName: options?.fileName,
-      packWarnings: warnings,
+      packWarnings,
       packStats: stats,
       parsedGlb,
     });
@@ -2461,7 +2420,7 @@ export async function packGlb(arrayBuffer, options = {}) {
     if (err && typeof err === 'object') {
       err.report = buildImportReportFromError(arrayBuffer, err, {
         fileName: options?.fileName,
-        packWarnings: warnings,
+        packWarnings,
         parsedGlb,
       });
     }
