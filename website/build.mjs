@@ -20,8 +20,9 @@ for (const [module,file,short] of [
   copyFileSync(pkg+"/LICENSE",output+"/"+short+"-license.txt");
 }
 copyFileSync("LICENSE",output+"/license.txt");
-mkdirSync(output+"/last-coal",{recursive:true});
-for (const file of ["index.html","player.mjs","last-coal.js","last-coal.wasm","coal.bin",
+mkdirSync(output+"/last-coal/audio",{recursive:true});
+for (const file of ["index.html","player.mjs","sound.mjs",
+  "audio/fire.mp3","audio/embers.mp3","audio/wind.mp3","audio/score.mp3","last-coal.js","last-coal.wasm","coal.bin",
   ...["advectMain","divergenceMain","pressureMain","projectMain","lightMain","particleStep","particleKeys","particleHistogram","particlePrefix","particleScatter","particleIndirect",
       "meshVS","meshPS","screenVS","compositePS","moteVS","motePS"].map(name=>name+".wgsl")]) {
   copyFileSync("out/coal-web/player/"+file,output+"/last-coal/"+file);

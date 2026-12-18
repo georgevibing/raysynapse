@@ -1,3 +1,4 @@
+import {createHash} from "node:crypto";
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {existsSync, readFileSync, readdirSync, statSync} from "node:fs";
@@ -43,6 +44,19 @@ test("fire uses local shaders, a lightweight poster and an optional recording", 
   const clip = statSync(output+"media/last-coal.mp4").size;
   assert.ok(clip > 0 && clip < 12*1024*1024);
   const player = output+"last-coal/";
+  assert.doesNotMatch(html,/\.mp3|sound\.mjs/);
+  const audio = JSON.parse(readFileSync("examples/last-coal/audio/sources.json","utf8"));
+  const sha = path => createHash("sha256").update(readFileSync(path)).digest("hex");
+  assert.equal(sha(output+"media/last-coal.mp4"),audio.recording.sha256);
+  const bytes = ["fire","embers","wind","score"].map(stem => {
+    const file = stem+".mp3";
+    const path = player+"audio/"+file;
+    assert.equal(sha(path),audio.outputs[file],file);
+    assert.ok(audio.sources.some(s => s.output === file && s.license === "CC0-1.0"));
+    return statSync(path).size;
+  });
+  assert.ok(bytes.every(size => size > 100000) && bytes.reduce((a,b) => a+b) < 3*1024*1024);
+  assert.match(readFileSync(player+"sound.mjs","utf8"),/decodeAudioData/);
   const fallback = readFileSync(player+"index.html","utf8");
   assert.ok(fallback.includes('url("../media/last-coal.webp")'));
   assert.ok(fallback.includes('id="fallback">Watch recording</button>'));
@@ -54,7 +68,7 @@ test("fire uses local shaders, a lightweight poster and an optional recording", 
   assert.ok(statSync(player+"last-coal.wasm").size < 512*1024);
   assert.match(readFileSync(player+"player.mjs","utf8"),/\.\.\/media\/last-coal\.mp4/);
   const results = JSON.parse(readFileSync(output+"search.json","utf8"));
-  for (const guide of ["last-coal","pyro","gpu-particles","fx-runtime","fire-review","fire-research"]) {
+  for (const guide of ["last-coal","pyro","gpu-particles","fx-runtime","fire-audio","fire-review","fire-research"]) {
     assert.ok(results.some(([,,url])=>url.startsWith("docs/"+guide+"/")),guide);
   }
 });

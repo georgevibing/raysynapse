@@ -7,18 +7,20 @@ A wood fire in a cast iron bowl. One simulation moves the hot gas, smoke, sparks
 ## Try a gust
 
 1. Open the [live example](https://georgevibing.github.io/raysynapse/last-coal/) in desktop Chromium with hardware WebGPU. Drag to orbit and scroll closer. With reduced motion enabled, press **Play**.
-2. Choose **Gust**. The tips lean before the smoke clears. Move **Wind** left to push them back.
-3. Zoom out and look down at the wet stone. Move around the bowl until you see the reflected flame. Open **Controls** to switch between **Detailed** and **Linear** flow. Changing flow restarts the burn.
-4. Choose **Cut fuel**. Watch the flames vanish while smoke and hot particles continue to move.
-5. Choose **Restart** to restore the initial wind, fuel and camera. Reload to clear the whole session.
+2. Press **M** or click **Sound off** for fire and music. Press again to drop the music, then again for silence. [Hear how the mix works](audio/README.md).
+3. Choose **Gust**. The tips lean before the smoke clears. Move **Wind** left to push them back.
+4. Zoom out and look down at the wet stone. Move around the bowl until you see the reflected flame. Open **Controls** to switch between **Detailed** and **Linear** flow. Changing flow restarts the burn.
+5. Choose **Cut fuel**. Listen for the coals. Watch the flames vanish while smoke and hot particles continue to move.
+6. Choose **Restart** to rewind the sound and restore the initial wind, fuel and camera. Reload to clear the whole session.
 
-No settings are saved. If WebGPU is unavailable, the poster replaces the live controls. Choose **Watch recording** to see a Windows capture. The player retries a temporary shader or texture download failure once. Reload to try again. Choose **Live view** to return to the simulation. The recording has standard video controls.
+No settings are saved. If WebGPU is unavailable, the poster replaces the live controls. Choose **Watch recording** to see a Windows capture. The player retries a temporary shader or texture download failure once. Reload to try again. Choose **Live view** to return to the simulation. The recording has its own stereo mix and volume control.
 
 | Action | Web | Windows |
 | --- | --- | --- |
 | Orbit and zoom | Drag and scroll | Drag and scroll |
 | Push the flame sideways | Gust | G |
 | Stop or restore the source | Cut fuel or Relight | F |
+| Fire with music, fire only, sound off | Sound button or M | M |
 | Pause or resume | Space | Space |
 | Step one tick | Period | Period |
 | Restart the burn | R | R |

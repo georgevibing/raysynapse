@@ -34,6 +34,7 @@ const pages = [
   ["Effects", "gpu-particles", "GPU particles", "docs/gpu-particles.md"],
   ["Effects", "brazier", "Build the brazier", "examples/last-coal/construction.md"],
   ["Effects", "fire-surfaces", "Scanned stone and bark", "examples/last-coal/surfaces/README.md"],
+  ["Effects", "fire-audio", "Mix the fire", "examples/last-coal/audio/README.md"],
   ["Effects", "fire-review", "Compare fire captures", "examples/last-coal/review/README.md"],
   ["Effects", "fire-research", "Research and tests", "docs/last-coal-plan.md"],
   ["Studio", "fx", "Decals and dust", "docs/fx.md"],

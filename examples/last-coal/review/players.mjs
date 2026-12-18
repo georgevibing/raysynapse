@@ -14,14 +14,15 @@ export function json(path, data) {
 
 const mime = {
     ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript",
-    ".bin": "application/octet-stream", ".wgsl": "text/plain", ".wasm": "application/wasm"
+    ".mp3": "audio/mpeg", ".bin": "application/octet-stream", ".wgsl": "text/plain", ".wasm": "application/wasm"
 };
 
 export function fingerprints(api, root) {
     const files = readdirSync(root, {withFileTypes: true}).filter(d => d.isFile()).map(d => d.name);
     const entries = files.filter(name => name === "coal.bin" || (api === "native" ?
         name === "last-coal.exe" || name.endsWith(".dxil") :
-        ["index.html", "player.mjs", "last-coal.js", "last-coal.wasm"].includes(name) || name.endsWith(".wgsl")));
+        ["index.html", "player.mjs", "sound.mjs", "last-coal.js", "last-coal.wasm"].includes(name) || name.endsWith(".wgsl")));
+    for (const track of ["fire", "embers", "wind", "score"]) entries.push("audio/" + track + ".mp3");
     assert(entries.includes(api === "native" ? "last-coal.exe" : "player.mjs"), "Missing built player in " + root);
     return Object.fromEntries(entries.map(name => [
         name, createHash("sha256").update(readFileSync(join(root, name))).digest("hex")

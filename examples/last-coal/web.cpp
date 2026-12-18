@@ -1,4 +1,5 @@
 #include "scene.hpp"
+#include "sound.hpp"
 #include <emscripten/emscripten.h>
 
 namespace {
@@ -8,6 +9,11 @@ std::array<std::uint32_t, 11> passes;
 } // namespace
 
 extern "C" {
+EMSCRIPTEN_KEEPALIVE const coal::sound::Gains* soundLevels() {
+    static coal::sound::Gains levels;
+    levels = coal::sound::mix(shot.frame);
+    return &levels;
+}
 EMSCRIPTEN_KEEPALIVE unsigned lightGroups() {
     return coal::lighting.groups;
 }

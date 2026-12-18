@@ -1,0 +1,108 @@
+{
+  "sources": [
+    {
+      "file": "camp.wav",
+      "title": "Fire Crackle",
+      "author": "Dma62",
+      "page": "https://commons.wikimedia.org/wiki/File:Fire_Crackle.wav",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/3/32/Fire_Crackle.wav",
+      "license": "CC0-1.0",
+      "terms": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "date": "2026-12-18",
+      "sha256": "1249cb19c1cf693eccbb5e05671f15c7df5c62cbcf04162696d75183e57b0b37",
+      "changes": "Audition only. Low level and wind rumble masked the cracks.",
+      "output": null
+    },
+    {
+      "file": "hearth.wav",
+      "title": "Fireplace #4",
+      "author": "Joseph Sardin",
+      "page": "https://bigsoundbank.com/fireplace-4-s2856.html",
+      "url": "https://bigsoundbank.com/UPLOAD/bwf-en/2856.wav",
+      "license": "CC0-1.0",
+      "terms": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "date": "2026-12-18",
+      "sha256": "9ac70d55d2a5d135aea3cb055fb2857f6664110b4df4044ca494192697e0a4ee",
+      "changes": "Main flame. Cut 35 s from 9.5 s, band-limit, narrow stereo, soften peaks and a double knock. Crossfade to 32 s.",
+      "output": "fire.mp3"
+    },
+    {
+      "file": "grass.wav",
+      "title": "Wind in Tall Grass",
+      "author": "Joseph Sardin",
+      "page": "https://bigsoundbank.com/wind-in-tall-grass-s0908.html",
+      "url": "https://bigsoundbank.com/UPLOAD/bwf-en/0908.wav",
+      "license": "CC0-1.0",
+      "terms": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "date": "2026-12-18",
+      "sha256": "e45986e15436ea41af289fb929524df889c1f3204e263fd6b1231d4140b11da1",
+      "changes": "Crosswind. Cut 33 s from 30 s, filter to 90–3650 Hz and crossfade to 29 s.",
+      "output": "wind.mp3"
+    },
+    {
+      "file": "close.mp3",
+      "title": "Close Up",
+      "author": "John Bartmann",
+      "page": "https://freemusicarchive.org/music/John_Bartmann/100-ambient-atmospheric-soundtracks-straylight-drones-collection/close-up-master/",
+      "url": "https://files.freemusicarchive.org/storage-freemusicarchive-org/tracks/qj74gvspElt4Mfz7lqaNXZDzlPN4n17S22B6n2vc.mp3",
+      "license": "CC0-1.0",
+      "terms": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "date": "2026-12-18",
+      "sha256": "5d5df2661f82a17cdcec5ac70589f645a9e87606af604ed576900630e9341fac",
+      "changes": "Audition only. Narrow low hum offered too little tonal movement.",
+      "output": null
+    },
+    {
+      "file": "beams.mp3",
+      "title": "C Beams",
+      "author": "John Bartmann",
+      "page": "https://freemusicarchive.org/music/John_Bartmann/100-ambient-atmospheric-soundtracks-straylight-drones-collection/c-beams-master/",
+      "url": "https://files.freemusicarchive.org/storage-freemusicarchive-org/tracks/84lNloVYvEFKCSFPbCQowJMLJFY5dRaOY869PTBH.mp3",
+      "license": "CC0-1.0",
+      "terms": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "date": "2026-12-18",
+      "sha256": "67d8ec18abafc3eea5aedb24ae557c5e0f22032933fab3c2bac791bf3c66e681",
+      "changes": "Underscore. Cut 64 s from 23 s, raise about one semitone, band-limit, narrow and crossfade to 52 s.",
+      "output": "score.mp3"
+    },
+    {
+      "file": "guitar.mp3",
+      "title": "Ambient Guitar Atmosphere 2",
+      "author": "Solar01",
+      "page": "https://freesound.org/people/Solar01/sounds/671836/",
+      "url": "https://cdn.freesound.org/previews/671/671836_14490715-hq.mp3",
+      "license": "CC0-1.0",
+      "terms": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "date": "2026-12-18",
+      "sha256": "9bd3f3d8b5ecaea4c054ca86fbf19eac0a173174905a24e5c2eab5a4b359a292",
+      "changes": "Guitar. Filter 32 s from 1.6 s, fade over 5 and 8 s, mix into the drone across the loop boundary.",
+      "output": "score.mp3"
+    },
+    {
+      "file": "open.wav",
+      "title": "Fireplace #2",
+      "author": "Joseph Sardin",
+      "page": "https://bigsoundbank.com/fireplace-2-s0031.html",
+      "url": "https://bigsoundbank.com/UPLOAD/bwf-en/0031.wav",
+      "license": "CC0-1.0",
+      "terms": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "date": "2026-12-18",
+      "sha256": "6fd7ed23ff8d9416209de1007162fc746301887ff56de75f3b23a10093ebd828",
+      "changes": "Residual crackle. Cut 25 s from 9 s, high-pass, narrow and soften peaks. Crossfade to 23 s.",
+      "output": "embers.mp3"
+    }
+  ],
+  "mastering": "master.py with 48 kHz stereo MP3 loops, 18 December 2026. All four layers also feed the 720-tick AAC mix in the recording.",
+  "outputs": {
+    "fire.mp3": "a8ed02d8ee42639882584ae6c20ea5b100f6991a6e94b43d2051ad47cb3e30b9",
+    "embers.mp3": "7cc200de18137c30f06984c40df52f50a19182d5a822b33c3fbad23aa73d35bf",
+    "wind.mp3": "155c531a7d542d3de189d38aac6ab4643e19116414e7f911a1e971e0f4ef7d68",
+    "score.mp3": "5ee107a1ab135d0d1c017b1cf66abca302bd6dc873f26097a7d022b0cb4e7b28"
+  },
+  "recording": {
+    "path": "website/media/last-coal.mp4",
+    "videoSource": "RaySynapse, original D3D12 seventh take from 7bf9e68. Copy video stream, add stereo AAC at 224 kbit/s.",
+    "sourceSha256": "9e0cbfc8f11ecb816a6308e11d91e19c8708e91858a9067a696af3429f4e4712",
+    "sha256": "5c99122a29d5223341f3638260e797838457cfc0e976a73ca7190badbf3ef4e3"
+  }
+}

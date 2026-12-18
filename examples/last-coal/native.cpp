@@ -1,4 +1,5 @@
 #include "scene.hpp"
+#include "sound-win.hpp"
 #include <engine/device/d3d12/display.hpp>
 #include <windowsx.h>
 #include <algorithm>
@@ -494,6 +495,8 @@ struct Player {
 
 struct Controls {
     Shot shot;
+    sound::Playback audio;
+    bool allowAudio = true;
     bool paused = false, step = false, fly = false;
     float orbit = 0, elevation = 0, radius = 0;
     vec3 target{};
@@ -565,7 +568,10 @@ LRESULT CALLBACK events(HWND window, UINT message, WPARAM key, LPARAM data) {
             c.toggle();
         if (key == 'F')
             c.shot.fuel = !c.shot.fuel;
+        if (key == 'M' && c.allowAudio)
+            c.audio.cycle();
         if (key == 'R') {
+            c.audio.restart();
             c.shot.world.restart(c.shot.fire);
             c.shot.fuel = true;
             c.shot.wind = 0;
@@ -589,6 +595,8 @@ LRESULT CALLBACK events(HWND window, UINT message, WPARAM key, LPARAM data) {
     return DefWindowProcW(window, message, key, data);
 }
 
+constexpr auto title = L"The Last Coal   |   G gust   F fuel   R restart   Space pause   ` fly";
+
 HWND create(Controls& controls) {
     WNDCLASSW cls{};
     cls.hInstance = GetModuleHandleW(nullptr);
@@ -596,8 +604,7 @@ HWND create(Controls& controls) {
     cls.lpszClassName = L"RaySynapseLastCoal";
     cls.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     RegisterClassW(&cls);
-    HWND window = CreateWindowW(cls.lpszClassName,
-                                L"The Last Coal   |   G gust   F fuel   R restart   Space pause   ` fly",
+    HWND window = CreateWindowW(cls.lpszClassName, title,
                                 WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1280, 760, nullptr,
                                 nullptr, cls.hInstance, nullptr);
     if (!window)
@@ -665,9 +672,12 @@ int main(int argc, char** argv) try {
     if (take && (capture.empty() || ticks > 720 || !benchmark.empty()))
         throw std::invalid_argument("Use --take with --capture and --ticks 1..720");
     const bool interactive = capture.empty() && benchmark.empty() && sequence.empty();
+    controls.allowAudio = interactive && !debug;
     HWND window = interactive ? create(controls) : nullptr;
-    Player player(window, fs::absolute(argv[0]).parent_path(), debug, shot.capacity, ordered);
+    auto directory = fs::absolute(argv[0]).parent_path();
+    Player player(window, directory, debug, shot.capacity, ordered);
     if (interactive) {
+        const wchar_t* lastStatus = nullptr;
         auto previous = Clock::now();
         double owed = 1.;
         ShowWindow(window, SW_SHOW);
@@ -702,6 +712,14 @@ int main(int argc, char** argv) try {
                 shot.update(width, height, steps > 0);
                 shot.wind = wind;
                 player.draw(shot.frame, steps > 0, i + 1 >= steps);
+            }
+            if (controls.allowAudio) {
+                bool muted = controls.paused || GetForegroundWindow() != window || IsIconic(window);
+                auto status = controls.audio.update(shot.frame, directory, muted);
+                if (status != lastStatus) {
+                    SetWindowTextW(window, (std::wstring(title) + L"   |   M audio   " + status).c_str());
+                    lastStatus = status;
+                }
             }
         }
     } else if (!sequence.empty()) {

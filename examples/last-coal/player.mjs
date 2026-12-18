@@ -1,3 +1,4 @@
+import {soundPlayer} from "./sound.mjs"
 import create from "./last-coal.js"
 
 const $ = (selector) => document.querySelector(selector)
@@ -6,9 +7,11 @@ const canvas = $("canvas")
 const report = $("output")
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches
 let recording = false
+let audio
 let release = () => {}
 const watch = () => {
     recording = true
+    audio?.close()
     release()
     document.body.classList.add("recording")
     const video = $("video")
@@ -19,6 +22,7 @@ const watch = () => {
 }
 $("#watch").onclick = $("#fallback").onclick = watch
 const error = (e) => {
+    audio?.close()
     $("#error").textContent = e.message || String(e)
     report.value = "Live view unavailable"
     console.error(e)
@@ -202,6 +206,7 @@ async function setup() {
             {binding:11,resource:materials},{binding:12,resource:sampler}]})
     const medium = device.createBindGroup({layout:composite.getBindGroupLayout(0),
         entries:[...inputs,{binding:2,resource:{buffer:field[0]}},{binding:1,resource:{buffer:velocity[0]}},{binding:7,resource:scene}]})
+    audio=soundPlayer(host,$("#sound"),playerAsset)
     let camera=entrance(), saved=null, paused=options.has("manual")||reduced, fuel=true
     let gust=0, tick=0, wind=0, mode=Number(options.get("mode")||0), exposure=1, highOrder=true
     const held=new Set()
@@ -299,6 +304,7 @@ async function setup() {
     }
     const update=()=>{
         if(recording)return
+        audio.pause(paused)
         report.value="WebGPU · "+(paused?"Paused":"Live")+" · "+(tick/60).toFixed(1)+" s"
         $("#speed").textContent=wind.toFixed(2)+" m/s"
         $("#pause").textContent=paused?"Play":"Pause"
@@ -313,6 +319,7 @@ async function setup() {
         camera=entrance()
         saved=null
         draw()
+        audio.restart()
         update()
     }
     $("#quality").onchange=e=>{highOrder=e.target.value==="high"; reset()}
@@ -333,7 +340,9 @@ async function setup() {
         if(!saved)camera.radius=clamp(camera.radius*Math.exp(e.deltaY*.001),.12,3.8)
     }
     window.addEventListener("keydown",e=>{
-        if(recording||e.target.matches("input,select")||e.altKey||e.ctrlKey||e.metaKey) return
+        if(recording||e.altKey||e.ctrlKey||e.metaKey) return
+        if(e.code==="KeyM"&&!e.repeat)$("#sound").click()
+        if(e.target.matches("input,select")) return
         if(e.code==="Space"&&e.target.matches("summary,button,a"))return
         held.add(e.code)
         if(e.repeat) return
@@ -400,6 +409,7 @@ async function setup() {
         owed-=steps
         for(let i=1;i<steps;i++)draw(true,false)
         draw(steps>0)
+        audio.update()
         if(tick%6===0)update()
         requestAnimationFrame(animate)
     }

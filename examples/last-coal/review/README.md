@@ -2,6 +2,10 @@
 
 Use the [review runner](run.mjs) to compare the native and WebGPU players at 1672 × 941 with 4× MSAA. The runner checks one example against the [shared qualification limits](../../../docs/qualification.md). It does not certify reuse, memory use or visual quality.
 
+## Check the live mix
+
+Build with `make coal-web`. Run `node examples/last-coal/review/audio.mjs` with Google Chrome installed and the Playwright setup below. It runs the live player with browser output muted. It checks startup without MP3 requests, two failed downloads, retry, all four loop lengths, signal level, wind response, pause, restart, the three sound modes and the switch to video. It blocks the video download. The separate [recording check](../audio/README.md#rebuild-the-soundtrack) uses FFmpeg.
+
 ## Run a matched check
 
 From the checkout root, install the pinned Node dependencies with `pnpm install --frozen-lockfile`. Rebuild both players from the same revision. The default player directories are `out/coal-native/player` and `out/coal-web/player`. Pass `--native DIR` or `--web DIR` to select other builds.
