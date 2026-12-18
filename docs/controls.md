@@ -3,7 +3,7 @@
 Use a [source build](../examples/model-viewer/README.md) with the built-in camera or [Night Line](../examples/night-line/README.md).
 
 1. Hold the camera still and press **Y** to compare Studio with the ordinary image. Look at thin edges on the camera or the grilles above the counter.
-2. Press **B** to switch bloom off and on. **I** cycles luminance, motion, depth, history, HDR headroom and the original image. See [the colour key](finish.md) for what each view measures.
+2. With Studio active, press **F** to switch between the neutral and filmic curves. Press **B** to switch bloom off and on. **I** cycles luminance, motion, depth, history, HDR headroom and the original image. See [the colour key](finish.md) for what each view measures.
 3. Press **Space** to sweep the key light. Press it again to stop. Use **backtick** to enter or exit free flight. **R** resets the view. **P** pauses a stage or animated rig. In [Night Line](../examples/night-line/README.md#play-the-ten-second-take), press **T** to play the camera take or return to orbit. **J/L** step across a cut and **K** replays the take.
 
 Use **1–4** for the [live quality presets](quality-plan.md). **5** explains why offline Reference is unavailable.
@@ -13,3 +13,21 @@ On Windows, **-** and **=** change focal length, **[** and **]** change exposure
 For a matched native capture use `out/viewer/player/model-viewer.exe --studio --debug 0 --bloom 0.12 --capture out/camera.png`. Omit all three Studio flags for the ordinary camera. Invalid values stop the command with a usage error. Capture and playback differ from an [instrumented timing run](viewer-review.md).
 
 Studio is experimental. It combines temporal sampling with [camera settings](optics.md) and a display finish. The regular viewer starts in single-frame mode. Night Line starts in Studio when launched with the tutorial commands.
+
+## Compare just the tone curve
+
+With Studio on, press **F** to switch between the neutral and filmic curves. On the web you can also use **Filmic** in Controls. On Windows the title shows the current curve. If Studio is off, the first press enables it too. Turn the inspector off with **I** to see the normal image. Press **F** again to restore the previous curve. The camera, exposure and bloom stay fixed while Studio is active.
+
+For a repeatable comparison, open [Night Line](../examples/night-line/README.md) at frame 97. Use `?stage&still&shot=97` on the web. Press **3** for High, then **B** to switch the default glow off. Look at the warm clock face and the bright streak across the left brass wing. Press **F**. The colours should change while the clock hand and framing stay put. For matched stills after a change, press **J**, then **L** to return to 97 and let the view settle.
+
+On Windows, run these from the repository root after building the example and its pack.
+
+```powershell
+out/viewer/player/model-viewer.exe out/night-line/night-line.pack --stage examples/night-line/night-line.stage --shot-frame 97 --quality high --bloom 0 --tone filmic --capture out/filmic.png
+out/viewer/player/model-viewer.exe out/night-line/night-line.pack --stage examples/night-line/night-line.stage --shot-frame 97 --quality high --bloom 0 --tone neutral --capture out/neutral.png
+node examples/model-viewer/tone-check.mjs out/neutral.png out/filmic.png
+```
+
+Both commands enable Studio. Neutral applies the existing per-channel curve. Filmic uses a shared highlight shoulder. A new session restores the defaults. If the switch is missing, rebuild the viewer and redeploy its browser files together.
+
+The checker needs settled, equally sized RGB or RGBA PNGs of the same view at the same exposure, default colour settings and zero bloom. Each neutral byte represents a range of possible light levels. `maxOutsideCodes` measures how far a filmic channel fell outside the predicted range. `rejectedPixels` counts pixels more than two codes outside. `widePixels` flags uncertainty where a channel spans more than four codes. A zero exit means no rejected pixels. Exit 1 means a mismatch and 2 means invalid input. Check the shot and settings first. Bright neutral pixels can hide errors even when the comparison passes.

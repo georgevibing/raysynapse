@@ -28,6 +28,7 @@ import {
   STUDIO_DEFAULTS,
   STUDIO_LIMITS,
   toggleBloom,
+  toggleFilmic,
   toggleStudio,
 } from './web/studio.mjs';
 
@@ -232,6 +233,23 @@ describe('TAA settler, formatting and WASM bridge', () => {
 
     assert.equal(applyStudioToModule(null, state), false);
     assert.equal(resetModuleHistory({}), false);
+  });
+
+  test('changing the display curve preserves the shot, finish controls and active history', () => {
+    const state = createStudioState({
+      enabled: false, filmic: true, focalMm: 85, exposureEV: 0.5,
+      temperature: 0.3, contrast: 1.25, saturation: 0.85, bloom: 0, debug: 2,
+    });
+    const on = { ...state, enabled: true };
+    const calls = [];
+    const mod = { _rs_set_finish: (...values) => calls.push(values) };
+    assert.equal(toggleFilmic(state).shouldResetHistory, true);
+    assert.deepEqual(state, { ...on, filmic: false });
+    applyStudioToModule(mod, state);
+    assert.equal(toggleFilmic(state).shouldResetHistory, false);
+    assert.deepEqual(state, on);
+    applyStudioToModule(mod, state);
+    assert.deepEqual(calls, [[0, 0.3, 1.25, 0.85, 0, 2], [1, 0.3, 1.25, 0.85, 0, 2]]);
   });
 });
 

@@ -1,3 +1,4 @@
+import { coverageTrial, selectionReport } from './selection.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { captureReference, geometryCapture, makeBloomCases } from './area.mjs';
@@ -109,4 +110,36 @@ test('geometry transport distinguishes missed samples, ordinary control and dens
     assert.throws(() => geometryCapture({ bloomReadbacks }, mode), /Invalid emitter/);
   }
   assert.equal(makeBloomCases(ordinary).length, 41);
+});
+
+test('subpixel selection needs a conservative trigger and off-grid controls', () => {
+  const box = { cx: 6, cy: 8, size: .375 };
+  const mask = new Uint8Array(AREA_W * AREA_H);
+  const lost = coverageTrial(box, 8, mask);
+  assert(!lost.passed && lost.energyError === 1 && lost.tests === 0);
+  assert.equal(coverageTrial(box, 8).tests, 64);
+  assert(coverageTrial(box, 8).passed);
+  assert(!coverageTrial({ ...box, size: Math.sqrt(.13) }, 8).passed);
+  assert.throws(() => coverageTrial(box, 0), RangeError);
+  assert.throws(() => coverageTrial({ cx: 0, cy: 0, size: 1e-180 }, 8), RangeError);
+  assert.throws(() => coverageTrial({ ...box, size: -1 }, 8), RangeError);
+  assert.throws(() => coverageTrial(box, 8, mask.fill(16)), RangeError);
+});
+
+test('selection consumes the original four-bit masks and rejects stale or damaged fields', () => {
+  const results = areaCases().map(d => ({ ...d, postSampleMask: Array.from(makeField(d)) }));
+  const data = { schemaVersion: 'geometry-1', mode: 'nominal', results };
+  const record = selectionReport(data).find(r => r.grid === 8);
+  assert.equal(record.fromBounds.failures, 1);
+  // A square can preserve energy yet miss the half-pixel centroid target.
+  const corner = coverageTrial({ cx: 6.375, cy: 8.375, size: .375 }, 8);
+  assert.equal(corner.energyError, 0);
+  assert(corner.centroidError > .5 && !corner.passed);
+  assert.equal(record.offsetBounds.failures, 32);
+  assert(record.fromMask.failures > 0 && record.fromMask.tests < record.fromBounds.tests);
+  assert.throws(() => selectionReport({ ...data, mode: 'dense' }), /nominal/);
+  assert.throws(() => selectionReport({ ...data, results: results.slice(1) }), /nominal/);
+  assert.throws(() => selectionReport({ ...data, results: results.toReversed() }), /Invalid emitter/);
+  results[0].postSampleMask[0] += 1;
+  assert.throws(() => selectionReport(data), /Inconsistent coverage/);
 });

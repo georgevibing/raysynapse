@@ -263,6 +263,7 @@ struct StudioControlState {
     float saturation = 1.0f;
     float bloom = 0.0f;
     float savedBloom = kDefaultStudioBloom;
+    bool explicitZeroBloom = false;
     int debug = 0;
 
     void applyAll(model_viewer::Viewer& viewer) const noexcept {
@@ -336,6 +337,15 @@ struct StudioControlState {
                                     "' (expected number in 0..1)");
     }
     return parsed;
+}
+
+[[nodiscard]] bool parseToneArg(std::string_view value) {
+    if (value == "filmic")
+        return true;
+    if (value == "neutral")
+        return false;
+    throw std::invalid_argument("Invalid --tone '" + std::string(value) +
+                                "' (expected neutral or filmic)");
 }
 
 struct NativeCliOptions {
@@ -444,7 +454,10 @@ struct NativeCliOptions {
             result.pose = pose;
         } else if (arg == "--studio") {
             result.studio.studio = true;
-            result.studio.filmic = true;
+            result.hasStudioOverrides = true;
+        } else if (arg == "--tone") {
+            result.studio.filmic = parseToneArg(requireValue(arg));
+            result.studio.studio = true;
             result.hasStudioOverrides = true;
         } else if (arg == "--debug") {
             result.studio.studio = true;
@@ -454,8 +467,12 @@ struct NativeCliOptions {
             const float value = parseBloomArg(requireValue(arg));
             result.studio.studio = true;
             result.studio.bloom = value;
-            if (value > 0.0f)
+            if (value > 0.0f) {
                 result.studio.savedBloom = value;
+                result.studio.explicitZeroBloom = false;
+            } else {
+                result.studio.explicitZeroBloom = true;
+            }
             bloomExplicit = true;
             result.hasStudioOverrides = true;
         } else {
@@ -491,7 +508,8 @@ std::filesystem::path executableDirectory() {
 void printUsage() {
     std::puts(
         "Usage: model-viewer.exe [model.pack|model.rig] [--capture path.png] [--quality preset]\n"
-        "                        [--no-shadows] [--benchmark] [--studio] [--debug 0..5] [--bloom 0..1]\n"
+        "                        [--no-shadows] [--benchmark] [--studio] [--tone neutral|filmic]\n"
+        "                        [--debug 0..5] [--bloom 0..1]\n"
         "\n"
         "Options:\n"
         "  --capture path.png          Render offscreen at default pose and save PNG\n"
@@ -505,6 +523,7 @@ void printUsage() {
         "  --rig actor.rig             Append an animated actor to the staged pack\n"
         "  --view yaw pitch zoom light Orbit angles in radians and zoom factor, then light azimuth in radians\n"
         "  --studio                    Enable Studio look (TAA, filmic, neutral balance, bloom 0.12)\n"
+        "  --tone neutral|filmic       Select Studio tone curve and enable Studio (default: filmic)\n"
         "  --debug 0..5                Select debug view (0 off, 1 luminance, 2 motion, 3 depth,\n"
         "                              4 history, 5 HDR headroom)\n"
         "  --bloom 0..1                Set bloom strength (default: 0.12 in Studio)\n"
@@ -521,7 +540,8 @@ void printUsage() {
         "  J / L           Pause and step back or forward by 10% of the clip\n"
         "  K               Rewind the clip\n"
         "  R               Reset camera and light\n"
-        "  Y               Toggle Studio look (filmic, neutral balance, bloom 0.12)\n"
+        "  Y               Toggle Studio look (keeps tone and bloom settings)\n"
+        "  F               Toggle Studio tone curve (filmic / neutral)\n"
         "  I               Cycle debug view (off, luminance, motion, depth, history, HDR headroom)\n"
         "  B               Toggle bloom\n"
         "  - / =           Adjust lens focal length (-/+5 mm at 24 mm sensor)\n"
@@ -717,7 +737,8 @@ class NativeWindow {
             status += stagePaused ? L"  |  P resume stage" : L"  |  P pause stage";
         }
         if (studioState.studio) {
-            status += std::format(L"  |  Studio {:.1f}mm {:+.1f}EV{}", studioState.focalMm,
+            status += std::format(L"  |  Studio {} {:.1f}mm {:+.1f}EV{}",
+                                  studioState.filmic ? L"Filmic" : L"Neutral", studioState.focalMm,
                                   studioState.exposureEV, studioState.bloom > 0.0f ? L" Bloom" : L"");
         }
         if (studioState.debug != 0) {
@@ -732,13 +753,13 @@ class NativeWindow {
                           status)
                     : std::format(
                           L"RaySynapse Model Viewer{}  |  Free flight ({:.2f}x)  |  "
-                          L"` return, mouse look, WASD/EQ, wheel speed, Tab cursor, Y studio, I debug, B bloom, R reset",
+                          L"` return, mouse look, WASD/EQ, wheel speed, Tab cursor, Y studio, F tone, I debug, B bloom, R reset",
                           status, speed);
             SetWindowTextW(handle, title.c_str());
             return;
         }
         const auto title = std::format(
-            L"RaySynapse Model Viewer{}  |  {}Space {}light, Y studio, I debug, B bloom, R reset, ` fly, Esc quit",
+            L"RaySynapse Model Viewer{}  |  {}Space {}light, Y studio, F tone, I debug, B bloom, R reset, ` fly, Esc quit",
             status, viewer->take().active() ? L"" : L"Drag orbit, ", viewer->camera.animateKey ? L"stop " : L"");
         SetWindowTextW(handle, title.c_str());
     }
@@ -878,14 +899,27 @@ class NativeWindow {
             if (repeated)
                 return;
             studioState.studio = !studioState.studio;
-            if (studioState.studio) {
-                studioState.filmic = true;
-                if (studioState.bloom <= 0.0f)
-                    studioState.bloom =
-                        studioState.savedBloom > 0.0f ? studioState.savedBloom : kDefaultStudioBloom;
-            }
+            if (studioState.studio && studioState.bloom <= 0.0f && !studioState.explicitZeroBloom)
+                studioState.bloom = studioState.savedBloom;
             studioState.applyAll(*viewer);
             viewer->resetHistory();
+            updateTitle();
+            return;
+        }
+        if (key == 'F') {
+            if (repeated || (GetKeyState(VK_CONTROL) & 0x8000) || (GetKeyState(VK_SHIFT) & 0x8000) ||
+                (GetKeyState(VK_MENU) & 0x8000))
+                return;
+            const bool wasStudio = studioState.studio;
+            studioState.filmic = !studioState.filmic;
+            studioState.studio = true;
+            if (wasStudio) {
+                studioState.applyFinish(*viewer);
+            } else {
+                if (!studioState.explicitZeroBloom && studioState.bloom <= 0.0f)
+                    studioState.bloom = studioState.savedBloom;
+                studioState.applyAll(*viewer);
+            }
             updateTitle();
             return;
         }
@@ -903,10 +937,12 @@ class NativeWindow {
                 return;
             if (studioState.bloom > 0.0f) {
                 studioState.savedBloom = studioState.bloom;
+                studioState.explicitZeroBloom = true;
                 studioState.bloom = 0.0f;
             } else {
                 studioState.bloom =
                     studioState.savedBloom > 0.0f ? studioState.savedBloom : kDefaultStudioBloom;
+                studioState.explicitZeroBloom = false;
             }
             studioState.studio = true;
             studioState.applyAll(*viewer);

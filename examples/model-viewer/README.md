@@ -21,7 +21,7 @@ cmake --build out/viewer
 CLI options:
 
 ```sh
-out/viewer/player/model-viewer.exe [model.pack|model.rig] [--capture path.png] [--quality low|standard|high|cinematic] [--benchmark] [--no-shadows] [--studio] [--debug 0..5] [--bloom 0..1] [--stage scene.stage] [--shot-frame N] [--clip-time seconds] [--view yaw pitch zoom light]
+out/viewer/player/model-viewer.exe [model.pack|model.rig] [--capture path.png] [--quality low|standard|high|cinematic] [--benchmark] [--no-shadows] [--studio] [--tone neutral|filmic] [--debug 0..5] [--bloom 0..1] [--stage scene.stage] [--shot-frame N] [--clip-time seconds] [--view yaw pitch zoom light]
 ```
 
 - Positional `.pack` defaults to `example.pack` beside the executable. For offline compilation, install the pinned authoring tools with `pnpm install --frozen-lockfile`. Compile a `.glb` with `node engine/assets/compile.mjs model.glb out/model.pack` ([Scene compilation](../../engine/assets/README.md#compile-a-static-gltf-scene)).
@@ -45,7 +45,7 @@ Pass a compiled `.rig` instead of a static pack on Windows. The browser uses a l
 
 ## Controls
 
-Press **Y** to toggle Studio. **B** toggles bloom. **I** cycles luminance, motion, depth, history, HDR headroom and off. Editing a finish activates Studio. On Windows try `--studio --bloom 0.12 --debug 0` or `--view 0.3 0.17 1 0.68` for yaw, pitch, zoom and key azimuth. Angles are in radians. See [controls](../../docs/controls.md) and [lens settings](../../docs/optics.md). These changes require a source build.
+Press **Y** to toggle Studio. While it is active, press **F** to [compare tone curves](../../docs/controls.md#compare-just-the-tone-curve) without changing exposure, sampling or bloom. **B** toggles bloom. **I** cycles luminance, motion, depth, history, HDR headroom and off. Editing a finish activates Studio. On Windows try `--studio --bloom 0.12 --debug 0` or `--view 0.3 0.17 1 0.68` for yaw, pitch, zoom and key azimuth. Angles are in radians. See [controls](../../docs/controls.md) and [lens settings](../../docs/optics.md). These changes require a source build.
 
 
 | Action | Browser | Windows D3D12 |

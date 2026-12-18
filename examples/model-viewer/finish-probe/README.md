@@ -43,6 +43,18 @@ The full-screen triangle initializes black and tags each sample. Two more triang
 
 In the `geometry-1` JSON, inspect `report.missed` first. A missing sample cannot be recovered by changing the filter. Each `results` entry includes the integrated-area target, observed coverage, energy and centroid errors, and a flat row-major `postSampleMask` array. The three numbers per pixel are production bloom, per-sample extraction and the four-bit coverage mask. The [independent calculation](area-oracle.mjs) predicts both channels from that mask. A residual above 0.00002 invalidates the run. The exit code with `--eval` checks the per-sample alternative against 3% energy and 0.5 pixel centroid limits. Inspect `report.postFailures` for the production control. The [results](../../../docs/progress.md#measure-real-emitter-coverage) leave the live effect Experimental.
 
+### Check which emitters would get extra samples
+
+After a nominal capture, run this CPU comparison from the repository root.
+
+```sh
+node examples/model-viewer/finish-probe/selection.mjs out/area-win.json
+```
+
+Look at grid 8. `fromMask` spends extra samples only where the four hardware samples already saw the square. `fromBounds` visits every pixel the projected square intersects. Each result counts fields outside the 3% energy or half-pixel centroid limit and the equivalent number of 2D midpoint tests. These are isolated squares over black. Their constant emitted radiance cancels in the ratio. The comparison excludes occlusion, texture filtering, the halo pass and GPU time.
+
+Check `offsetBounds` before choosing a grid. Its 32 positions and non-aligned width expose accidental agreement with the original phase spacing. A zero exit means the report was computed. Inspect the failure counts. If the file is incomplete or was captured at dense scale, repeat the nominal capture with a fresh output name.
+
 ## Measured baseline on 18 December 2026
 
 The exported shaders were supplied as `f60eef4df4531445e587c95a91b4ac83e60b5d1d`. Slang 2026.24 produced the WGSL. Chromium 160.0.8195.19 used NVIDIA GeForce RTX 4090 with driver 32.0.16.1692. All 25,536 pixel checks saw four sample IDs.

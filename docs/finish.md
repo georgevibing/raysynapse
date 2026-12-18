@@ -2,7 +2,7 @@
 
 **Experimental** · [Hardware pipeline](../engine/device/README.md) · [Acceptance tests](qualification.md#image-checks)
 
-In the [model viewer](../examples/model-viewer/README.md), press **Y** to enable Studio. Rotate a glossy surface through the light, then stop. Press **B** to compare the local glow around a bright highlight. Press **I** repeatedly to inspect the image and return to normal display. These controls affect the viewer session.
+In the [model viewer](../examples/model-viewer/README.md), press **Y** to enable Studio. Rotate a glossy surface through the light, then stop. Press **F** to [compare the two tone curves](controls.md#compare-just-the-tone-curve) with temporal sampling unchanged. Press **B** to compare the local glow around a bright highlight. Press **I** repeatedly to inspect the image and return to normal display. These controls affect the viewer session.
 
 ## Use the same controls in C++
 

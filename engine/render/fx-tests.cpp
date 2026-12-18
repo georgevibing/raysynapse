@@ -3,12 +3,15 @@
 
 #include <glm/ext/matrix_transform.hpp>
 
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstring>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace {
@@ -251,6 +254,239 @@ void testSlopedReceiver() {
                 check(v.color.a < 1e-4f, "Depth edge transparent");
         }
         check(maxAlpha > .9999f, "Depth fade retains full opacity on the interior strip");
+    }
+}
+
+// Independent double-precision oracle: enumerates pairwise intersections of the
+// 9 half-plane boundaries (3 triangle edges + 6 box planes) in barycentric space.
+Geometry verifyDecalOracle(std::span<const Vertex> verts, std::span<const std::uint32_t> idx,
+                           const DecalSpec& spec, const char* ctx,
+                           const glm::mat4& sourceWorld = glm::mat4(1), glm::dvec3* minLocalOut = nullptr,
+                           glm::dvec3* maxLocalOut = nullptr) {
+    struct Face {
+        glm::dvec3 p0, e1, e2, normal;
+        double remaining;
+    };
+    const glm::dvec3 center(spec.box.center), half(spec.box.halfExtent),
+        r = glm::normalize(glm::dvec3(spec.box.right));
+    const glm::dvec3 u = glm::normalize(glm::dvec3(spec.box.up) - r * glm::dot(glm::dvec3(spec.box.up), r));
+    const glm::dvec3 bn = glm::normalize(glm::cross(r, u));
+    const auto toLocal = [&](const glm::dvec3& p) {
+        const glm::dvec3 d = p - center;
+        return glm::dvec3(glm::dot(d, r) / half.x, glm::dot(d, u) / half.y, glm::dot(d, bn) / half.z);
+    };
+    const glm::dmat4 world(sourceWorld);
+    const bool flip = glm::determinant(glm::dmat3(world)) < 0.0;
+    const auto wp = [&](std::uint32_t k) {
+        return glm::dvec3(world * glm::dvec4(glm::dvec3(verts[k].position), 1.0));
+    };
+    double oracleArea = 0.0;
+    std::vector<Face> faces;
+    for (std::size_t t = 0; t + 2 < idx.size(); t += 3) {
+        std::uint32_t i0 = idx[t], i1 = idx[t + 1], i2 = idx[t + 2];
+        if (flip)
+            std::swap(i1, i2);
+        const glm::dvec3 p0 = wp(i0), p1 = wp(i1), p2 = wp(i2), e1 = p1 - p0, e2 = p2 - p0,
+                         cn = glm::cross(e1, e2);
+        const double cnLen = glm::length(cn);
+        if (cnLen <= 1e-10)
+            continue;
+        const glm::dvec3 gn = cn / cnLen;
+        if (const double f = glm::dot(gn, bn); f <= 0.0 || f < static_cast<double>(spec.minNormalDot))
+            continue;
+        const glm::dvec3 l0 = toLocal(p0), d1 = toLocal(p1) - l0, d2 = toLocal(p2) - l0;
+        const std::array<glm::dvec3, 9> hp{{{1, 0, 0},
+                                            {0, 1, 0},
+                                            {-1, -1, 1},
+                                            {d1.x, d2.x, l0.x + 1},
+                                            {-d1.x, -d2.x, 1 - l0.x},
+                                            {d1.y, d2.y, l0.y + 1},
+                                            {-d1.y, -d2.y, 1 - l0.y},
+                                            {d1.z, d2.z, l0.z + 1},
+                                            {-d1.z, -d2.z, 1 - l0.z}}};
+        std::vector<glm::dvec2> pts;
+        for (std::size_t i = 0; i < hp.size(); ++i)
+            for (std::size_t j = i + 1; j < hp.size(); ++j) {
+                const double det = hp[i].x * hp[j].y - hp[i].y * hp[j].x;
+                if (std::abs(det) <= 1e-12)
+                    continue;
+                const glm::dvec2 uv{(hp[i].y * hp[j].z - hp[i].z * hp[j].y) / det,
+                                    (hp[i].z * hp[j].x - hp[i].x * hp[j].z) / det};
+                if (std::ranges::all_of(hp,
+                                        [&](const glm::dvec3& h) {
+                                            return h.x * uv.x + h.y * uv.y + h.z >=
+                                                   -1e-9 * (1.0 + std::abs(h.x) + std::abs(h.y));
+                                        }) &&
+                    std::ranges::none_of(pts,
+                                         [&](const glm::dvec2& q) { return glm::length(q - uv) <= 1e-8; }))
+                    pts.push_back(uv);
+            }
+        if (pts.size() < 3)
+            continue;
+        glm::dvec2 c(0.0);
+        for (const auto& p : pts)
+            c += p;
+        c /= static_cast<double>(pts.size());
+        std::ranges::sort(pts, [&](const glm::dvec2& a, const glm::dvec2& b) {
+            return std::atan2(a.y - c.y, a.x - c.x) < std::atan2(b.y - c.y, b.x - c.x);
+        });
+        double uvArea = 0.0;
+        for (std::size_t i = 0; i < pts.size(); ++i)
+            uvArea += pts[i].x * pts[(i + 1) % pts.size()].y - pts[(i + 1) % pts.size()].x * pts[i].y;
+        if (const double triArea = 0.5 * std::abs(uvArea) * cnLen; triArea > 1e-12) {
+            oracleArea += triArea;
+            faces.push_back({p0, e1, e2, gn, triArea});
+        }
+    }
+
+    const Geometry g = projectDecal(verts, idx, spec, sourceWorld);
+    verifyGeometryAttributes(g, ctx);
+    const auto basePos = [&](const Vertex& v) {
+        return glm::dvec3(v.position) - glm::dvec3(v.normal) * static_cast<double>(spec.surfaceOffset);
+    };
+    const auto onFace = [](const glm::dvec3& p, const Face& f) {
+        const glm::dvec3 rel = p - f.p0;
+        const double d11 = glm::dot(f.e1, f.e1), d12 = glm::dot(f.e1, f.e2), d22 = glm::dot(f.e2, f.e2);
+        const double r1 = glm::dot(rel, f.e1), r2 = glm::dot(rel, f.e2), den = d11 * d22 - d12 * d12;
+        const double bu = (d22 * r1 - d12 * r2) / den, bv = (d11 * r2 - d12 * r1) / den;
+        return bu >= -1e-4 && bv >= -1e-4 && bu + bv <= 1.0 + 1e-4 &&
+               glm::length(p - (f.p0 + bu * f.e1 + bv * f.e2)) <= 1e-4;
+    };
+    glm::dvec3 minL(10.0), maxL(-10.0);
+    for (const Vertex& v : g.vertices) {
+        check(std::isfinite(v.uv.x) && std::isfinite(v.uv.y) && std::isfinite(v.color.r) &&
+                  std::isfinite(v.color.g) && std::isfinite(v.color.b) && std::isfinite(v.color.a),
+              ctx);
+        const glm::dvec3 loc = toLocal(basePos(v));
+        check(std::abs(loc.x) <= 1.0 + 1e-4 && std::abs(loc.y) <= 1.0 + 1e-4 && std::abs(loc.z) <= 1.0 + 1e-4,
+              ctx);
+        minL = glm::min(minL, loc);
+        maxL = glm::max(maxL, loc);
+        const glm::dvec2 c = glm::clamp(glm::dvec2(loc.x, loc.y), glm::dvec2(-1.0), glm::dvec2(1.0));
+        const glm::dvec2 expUv = glm::mix(glm::dvec2(spec.uvMin), glm::dvec2(spec.uvMax), 0.5 * (c + 1.0));
+        check(std::abs(static_cast<double>(v.uv.x) - expUv.x) <= 1e-4 &&
+                  std::abs(static_cast<double>(v.uv.y) - expUv.y) <= 1e-4,
+              ctx);
+    }
+    double actualArea = 0.0;
+    for (std::size_t i = 0; i < g.indices.size(); i += 3) {
+        const glm::dvec3 p0 = basePos(g.vertices[g.indices[i]]), p1 = basePos(g.vertices[g.indices[i + 1]]),
+                         p2 = basePos(g.vertices[g.indices[i + 2]]), cn = glm::cross(p1 - p0, p2 - p0);
+        check(glm::length(p1 - p0) > 1e-6 && glm::length(p2 - p1) > 1e-6 && glm::length(p0 - p2) > 1e-6 &&
+                  glm::dot(cn, cn) > 1e-18,
+              ctx);
+        const auto receiver = std::ranges::find_if(faces, [&](const Face& f) {
+            return onFace(p0, f) && onFace(p1, f) && onFace(p2, f) && glm::dot(cn, f.normal) > 0.0;
+        });
+        check(receiver != faces.end(), ctx);
+        const double area = 0.5 * glm::length(cn);
+        receiver->remaining -= area;
+        actualArea += area;
+    }
+    // A duplicated triangle can compensate for an equally large hole in a neighbouring panel.
+    for (const Face& face : faces)
+        check(std::abs(face.remaining) <= 1e-4, ctx);
+    check(std::abs(actualArea - oracleArea) <= 1e-4 && (oracleArea > 0.0 || g.empty()), ctx);
+    if (minLocalOut)
+        *minLocalOut = minL;
+    if (maxLocalOut)
+        *maxLocalOut = maxL;
+    return g;
+}
+
+void testDecalOracleCases() {
+    struct Mesh {
+        std::vector<Vertex> v;
+        std::vector<std::uint32_t> i;
+        void quad(glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 d) {
+            const auto base = static_cast<std::uint32_t>(v.size());
+            const glm::vec3 n = glm::normalize(glm::cross(b - a, c - a));
+            for (const glm::vec3 p : {a, b, c, d})
+                v.push_back({p, n, {0, 0}, {1, 0, 0, 1}, {1, 1, 1, 1}});
+            i.insert(i.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
+        }
+        void tri(glm::vec3 a, glm::vec3 b, glm::vec3 c) {
+            const auto base = static_cast<std::uint32_t>(v.size());
+            for (const glm::vec3 p : {a, b, c})
+                v.push_back({p, {0, 0, 1}, {0, 0}, {1, 0, 0, 1}, {1, 1, 1, 1}});
+            i.insert(i.end(), {base, base + 1, base + 2});
+        }
+        void tilted(float x0, float x1, float deg) {
+            const float c = std::cos(glm::radians(deg)), s = std::sin(glm::radians(deg));
+            quad({x0, -2 * c, -2 * s}, {x1, -2 * c, -2 * s}, {x1, 2 * c, 2 * s}, {x0, 2 * c, 2 * s});
+        }
+    };
+
+    // 1. Six box planes, mirrored/rotated projectors, winding, malformed/outside faces, and transforms.
+    Mesh six;
+    six.quad({-2, -2, -2}, {2, -2, 0}, {2, 2, 2}, {-2, 2, 0}); // z = 0.5*(x+y)
+    six.quad({-2, -2, -2}, {-2, 2, 0}, {2, 2, 2}, {2, -2, 0}); // Reversed winding (rejected)
+    six.quad({-2, -2, 3}, {2, -2, 3}, {2, 2, 3}, {-2, 2, 3});  // Outside +Z (unrelated)
+    six.tri({0, 0, 0}, {0.5f, 0, 0}, {1, 0, 0});               // Collinear zero-area face (skipped)
+    DecalSpec spec{{}, 0.f, 0.2f, {1.f, 0.f}, {0.f, 1.f}};
+    glm::dvec3 minL, maxL;
+    verifyDecalOracle(six.v, six.i, spec, "Oracle six box planes", glm::mat4(1), &minL, &maxL);
+    check(glm::length(minL + glm::dvec3(1.0)) < 1e-4 && glm::length(maxL - glm::dvec3(1.0)) < 1e-4,
+          "Oracle six-plane clip touches all six box faces");
+    spec.box = DecalBox::fromNormal({0.05f, -0.05f, 0.f}, {0.2f, -0.15f, 1.f}, {0.45f, 0.35f, 0.2f},
+                                    {0.2f, 1.f, 0.f}, 0.65f);
+    spec.uvMin = {0.9f, 0.8f};
+    spec.uvMax = {0.1f, 0.2f};
+    verifyDecalOracle(six.v, six.i, spec, "Oracle rotated mirrored projector");
+    verifyDecalOracle(six.v, six.i, spec, "Oracle negative-det reflected source",
+                      glm::scale(glm::mat4(1), glm::vec3(-1.f, 1.f, 1.f)));
+    verifyDecalOracle(six.v, six.i, spec, "Oracle triple-reflected source",
+                      glm::scale(glm::mat4(1), glm::vec3(-1.f, -1.f, -1.f)));
+
+    // 2. Grazing slopes straddling minNormalDot = 0.25 (75 deg accepted, 76 deg rejected).
+    Mesh graze, grazeRej;
+    graze.tilted(-1.f, 0.f, 75.f);
+    graze.tilted(0.f, 1.f, 76.f);
+    grazeRej.tilted(0.f, 1.f, 76.f);
+    DecalSpec gSpec{DecalBox::fromNormal({0, 0, 0}, {0, 0, 1}, {0.6f, 0.4f, 0.3f}), 0.f, 0.25f};
+    check(!verifyDecalOracle(graze.v, graze.i, gSpec, "Oracle grazing accept/reject").empty(),
+          "Oracle 75 deg grazing slope survives");
+    verifyDecalOracle(grazeRej.v, grazeRej.i, gSpec, "Oracle 76 deg grazing slope rejected");
+
+    // 3. Shared panel edges (coplanar + folded dihedral) and explicit surfaceOffset check.
+    Mesh seam, fold;
+    seam.quad({-2, -2, 0}, {0, -2, 0}, {0, 2, 0}, {-2, 2, 0});
+    seam.quad({0, -2, 0}, {2, -2, 0}, {2, 2, 0}, {0, 2, 0});
+    fold.quad({-2, -2, 0}, {0, -2, 0}, {0, 2, 0}, {-2, 2, 0});
+    fold.quad({0, -2, 0}, {2, -2, -1}, {2, 2, -1}, {0, 2, 0});
+    fold.quad({-2, -2, 0}, {-2, 2, 0}, {0, 2, 0}, {0, -2, 0}); // Back-facing seam twin
+    DecalSpec sSpec{DecalBox::fromNormal({0, 0, 0}, {0.1f, 0.f, 1.f}, {0.5f, 0.4f, 0.35f}, {0, 1, 0}, 0.4f),
+                    0.f};
+    verifyDecalOracle(seam.v, seam.i, sSpec, "Oracle coplanar shared panel edge");
+    verifyDecalOracle(fold.v, fold.i, sSpec, "Oracle folded shared panel edge");
+    sSpec.surfaceOffset = 0.004f;
+    for (const Vertex& v :
+         verifyDecalOracle(seam.v, seam.i, sSpec, "Oracle explicit surface offset").vertices)
+        check(std::abs(v.position.z - 0.004f) <= 1e-5f, "Explicit surface offset displaces along normal");
+
+    // 4. Deterministic seeded sweep over folded panels (values collected before indexing).
+    std::uint64_t rng = 0x9e3779b97f4a7c15ull;
+    const auto lerp = [](float t, float lo, float hi) { return lo + (hi - lo) * t; };
+    for (int k = 0; k < 12; ++k) {
+        std::array<float, 9> r{};
+        for (float& x : r) {
+            rng = rng * 6364136223846793005ull + 1442695040888963407ull;
+            x = static_cast<float>(rng >> 40) * (1.f / 16777216.f);
+        }
+        DecalSpec s{DecalBox::fromNormal(
+                        {lerp(r[0], -0.2f, 0.2f), lerp(r[1], -0.2f, 0.2f), lerp(r[2], -0.05f, 0.05f)},
+                        {lerp(r[3], -0.25f, 0.25f), lerp(r[4], -0.25f, 0.25f), 1.f},
+                        {lerp(r[5], 0.3f, 0.6f), lerp(r[6], 0.3f, 0.6f), lerp(r[7], 0.2f, 0.4f)}, {0, 1, 0},
+                        lerp(r[8], -3.14159f, 3.14159f)),
+                    0.f, 0.25f};
+        if (k & 1) {
+            s.uvMin = {1.f, 0.f};
+            s.uvMax = {0.f, 1.f};
+        }
+        const glm::mat4 xf =
+            (k % 3 == 0) ? glm::scale(glm::mat4(1), glm::vec3(-1.f, 1.f, 1.f)) : glm::mat4(1);
+        const auto message = "Decal area or UV mismatch at folded panel sample " + std::to_string(k);
+        verifyDecalOracle(fold.v, fold.i, s, message.c_str(), xf);
     }
 }
 
@@ -614,6 +850,7 @@ int main() {
         testDecalClippingAndBoundaries();
         testDecalReversalAndNormals();
         testSlopedReceiver();
+        testDecalOracleCases();
         testBurstCapacity();
         testParticlesExpiryKinematicsAndReproducibility();
         testValidationAndBudgets();

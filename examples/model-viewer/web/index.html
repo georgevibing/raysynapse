@@ -14,7 +14,7 @@
     <canvas
       id="canvas"
       tabindex="0"
-      aria-label="Interactive 3D model viewport. Drag or use arrow keys to orbit. Scroll, pinch, or press plus and minus to zoom. Press Space to toggle key light sweep, T to play a camera take, P to pause a stage or rig, Y for Studio look, I to cycle debug inspector, B for bloom, backtick for free flight, R to reset, or drop a local GLB file."
+      aria-label="Interactive 3D model viewport. Drag or use arrow keys to orbit. Scroll, pinch, or press plus and minus to zoom. Press Space to toggle key light sweep, T to play a camera take, P to pause a stage or rig, Y for Studio look, I to cycle debug inspector, B for bloom, F for filmic tone curve, backtick for free flight, R to reset, or drop a local GLB file."
     ></canvas>
 
     <div class="reticle" aria-hidden="true">
@@ -300,8 +300,9 @@
               <span class="inline-toggle-label">Bloom</span>
               <kbd>B</kbd>
             </button>
-            <button type="button" id="btn-filmic-panel" class="inline-toggle inline-toggle--block" aria-pressed="true" title="Toggle filmic tone curve">
+            <button type="button" id="btn-filmic-panel" class="inline-toggle inline-toggle--block" aria-pressed="true" title="Toggle filmic tone curve (F)">
               <span class="inline-toggle-label">Filmic</span>
+              <kbd>F</kbd>
             </button>
           </div>
 
@@ -441,6 +442,7 @@
             <div><dt><kbd>Y</kbd></dt><dd>Studio</dd></div>
             <div><dt><kbd>I</kbd></dt><dd>Debug view</dd></div>
             <div><dt><kbd>B</kbd></dt><dd>Bloom</dd></div>
+            <div><dt><kbd>F</kbd></dt><dd>Filmic curve</dd></div>
             <div><dt><kbd>R</kbd></dt><dd>Reset view</dd></div>
             <div><dt><kbd>?</kbd></dt><dd>All keys</dd></div>
           </dl>
@@ -591,9 +593,10 @@
         <div class="shortcut-section">
           <h3>Studio &amp; Inspector</h3>
           <dl>
-            <div><dt><kbd>Y</kbd></dt><dd>Toggle Studio (TAA, filmic, bloom 0.12)</dd></div>
+            <div><dt><kbd>Y</kbd></dt><dd>Toggle Studio with current finish settings</dd></div>
             <div><dt><kbd>I</kbd></dt><dd>Cycle debug: off, luminance, motion, depth, history, HDR headroom</dd></div>
             <div><dt><kbd>B</kbd></dt><dd>Toggle bloom strength</dd></div>
+            <div><dt><kbd>F</kbd></dt><dd>Toggle filmic tone curve</dd></div>
             <div><dt><kbd>1</kbd>–<kbd>4</kbd></dt><dd>Quality: Performance (Low), Balanced (Standard), High, Cinematic (<kbd>5</kbd>: Reference offline-only)</dd></div>
             <div><dt>Controls panel</dt><dd>Lens mm (24 mm sensor), EV, white balance, contrast, saturation</dd></div>
           </dl>

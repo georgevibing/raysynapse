@@ -48,11 +48,11 @@ import {
   setContrast,
   setDebugMode,
   setExposureEV,
-  setFilmic,
   setFocalMm,
   setSaturation,
   setTemperature,
   toggleBloom,
+  toggleFilmic,
   toggleStudio,
 } from './studio.mjs';
 
@@ -672,6 +672,13 @@ function handleToggleBloom() {
   announce(result.enabled ? `Bloom enabled (${formatBloom(result.bloom)})` : 'Bloom disabled');
 }
 
+function handleToggleFilmic() {
+  if (!state.module || state.fatal) return;
+  const { shouldResetHistory } = toggleFilmic(state.studio);
+  commitStudioChange({ resetHistory: shouldResetHistory, activate: false });
+  announce(state.studio.filmic ? 'Filmic tone curve enabled' : 'Filmic tone curve disabled');
+}
+
 function handleResetStudio() {
   if (!state.module || state.fatal) return;
   resetStudioSettings(state.studio);
@@ -1203,6 +1210,7 @@ function wireKeyboardControls() {
 
   function isTextOrSelectTarget(target) {
     if (!(target instanceof HTMLElement)) return false;
+    if (target.isContentEditable) return true;
     const tag = target.tagName;
     if (tag === 'SELECT' || tag === 'TEXTAREA') return true;
     if (tag === 'INPUT' && target.type !== 'range') return true;
@@ -1306,6 +1314,11 @@ function wireKeyboardControls() {
       if (e.code === 'KeyB') {
         e.preventDefault();
         if (!e.repeat) handleToggleBloom();
+        return;
+      }
+      if (e.code === 'KeyF' && !e.shiftKey) {
+        e.preventDefault();
+        if (!e.repeat) handleToggleFilmic();
         return;
       }
       if (
@@ -1432,11 +1445,7 @@ function wireToolbarAndInspector() {
   el.btnStudioDock?.addEventListener('click', handleToggleStudio);
   el.btnStudioPanel?.addEventListener('click', handleToggleStudio);
   el.btnBloomPanel?.addEventListener('click', handleToggleBloom);
-  el.btnFilmicPanel?.addEventListener('click', () => {
-    setFilmic(state.studio, !state.studio.filmic);
-    commitStudioChange();
-    announce(state.studio.filmic ? 'Filmic tone curve enabled' : 'Filmic tone curve disabled');
-  });
+  el.btnFilmicPanel?.addEventListener('click', handleToggleFilmic);
   el.selectDebug?.addEventListener('change', () => {
     if (setDebugMode(state.studio, Number(el.selectDebug.value))) {
       commitStudioChange();

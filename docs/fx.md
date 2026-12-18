@@ -66,6 +66,6 @@ The example reserves its own dynamic span. Prepare it before attaching the skinn
 
 ## Test and recover
 
-[CPU tests](../engine/render/fx-tests.cpp) cover the projection, reversal, lifetime, drag, bounds, 65,536 particles, renderer submission and rollback. The printed timings measure one CPU workload. Check actual GPU blending and motion in your player separately.
+[CPU tests](../engine/render/fx-tests.cpp) cover the projection, reversal, lifetime, drag, bounds, 65,536 particles, renderer submission and rollback. To check an edge after a projector change, run `ctest --test-dir out/core -R engine-fx-tests --output-on-failure` after the core build. The [receiver check](progress.md#check-the-panel-receiver) compares each clipped face and its UVs to an independent construction. If it fails, inspect the reported transform and the source winding before changing the offset. The printed timings measure one CPU workload. Check actual GPU blending and motion in your player separately.
 
 `appendDecal` and `appendParticles` can share a batch only when node and material match. Give each a separate source and destination, finite inputs and tint channels in [0, 1]. Invalid inputs and budget overflows throw `std::invalid_argument` without replacing the existing batch. Narrow the source list, shorten lifetimes or lower the emission rate before raising the explicit geometry budgets.

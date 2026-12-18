@@ -171,6 +171,11 @@ export function setExposureEV(state, exposureEV) {
   return changed;
 }
 
+export function toggleFilmic(state) {
+  setFilmic(state, !state.filmic);
+  return setStudioEnabled(state, true);
+}
+
 export function setFilmic(state, filmic) {
   const next = Boolean(filmic);
   const changed = state.filmic !== next;
