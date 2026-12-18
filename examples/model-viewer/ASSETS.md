@@ -51,3 +51,9 @@ RAYSYNAPSE_ROOT=/path/to/raysynapse node --test model.test.mjs
 ```
 
 Exact vertex, index, draw, texture and `SCENE001` pack byte counts are computed deterministically and verified against the emitted binary by [model.test.mjs](model.test.mjs).
+
+## Pocket Cosmos
+
+Original RaySynapse Contributors work, 18 December 2026, [MIT](../../LICENSE). [orrery.hpp](orrery.hpp) generates the entire object at runtime. The design brief was a tabletop solar system with a hand-painted blue planet, brass dial and enamel sun, made from the public C++ primitives. All colours and patterns are procedural. No downloaded meshes, textures, fonts or image generator inputs.
+
+[cosmos.png](cosmos.png) is an unedited 2048 × 1152 RTX 4090 Direct3D 12 capture for the README. Run the viewer with --orrery --studio --quality high --capture out/cosmos.png. SHA-256 ca15a2047788c8cfeb0e6670b2bb9827944f115b6548f33b93fc379b26593a61.

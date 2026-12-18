@@ -47,6 +47,11 @@ struct Scene {
         std::uint64_t revision{};
     } deform;
 
+    // Opt in before constructing a renderer or device. Keep opaque submission
+    // order so adjacent copies can use a single indexed instance range.
+    bool instanceRuns = false;
+    bool preserveOpaqueOrder = false; // Also keep submission order for individual draws.
+
     void updateWorld() {
         for (auto& n : nodes)
             n.world = n.parent < 0 ? n.local : nodes[static_cast<std::size_t>(n.parent)].world * n.local;

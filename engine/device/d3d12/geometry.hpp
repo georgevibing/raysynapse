@@ -52,6 +52,7 @@ struct Geometry {
     std::vector<Resource> textures;
     std::vector<UINT> materialOffset;
     std::vector<bool> twoSided;
+    bool instanceRuns = false;
 
     void upload(Context& context, Descriptors& heap, const render::Scene& scene,
                 std::span<const std::array<unsigned, 3>> materials, Layout layout = {});
@@ -74,8 +75,8 @@ struct Geometry {
     void draw(List& list, const Descriptors& heap, std::span<const unsigned> ids, UINT drawRoot,
               UINT materialRoot, Select&& select) const {
         ID3D12PipelineState* previous = nullptr;
-        render::encodeIndexed(
-            draws, ids,
+        render::encodeInstances(
+            draws, ids, instanceRuns,
             [&](unsigned id, unsigned material) {
                 const Binding binding = select(id, material, twoSided.at(material) ? 1u : 0u);
                 if (previous != binding.state) {
@@ -85,9 +86,9 @@ struct Geometry {
                 if (binding.maps)
                     list.SetGraphicsRootDescriptorTable(materialRoot, heap.gpu(materialOffset[material]));
             },
-            [&](unsigned id, unsigned first, unsigned count) {
+            [&](unsigned id, unsigned first, unsigned count, unsigned instances) {
                 list.SetGraphicsRoot32BitConstant(drawRoot, id, 0);
-                list.DrawIndexedInstanced(count, 1, first, 0, 0);
+                list.DrawIndexedInstanced(count, instances, first, 0, 0);
             });
     }
 };

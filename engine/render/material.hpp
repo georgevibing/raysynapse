@@ -13,6 +13,7 @@ struct Material {
     int albedo = -1, normal = -1, orm = -1;
     bool blend = false, doubleSided = false, wireframe = false;
     float coat = -1, reflection = 1;
+    bool unlit = false; // Display base colour plus emission through the same exposure and finish.
 
     [[nodiscard]] glm::vec4 surfaceFactors() const {
         return {roughness, metallic, normal < 0 ? 0.f : normalScale, cutoff};

@@ -1,15 +1,15 @@
 # Versions and checksums
 
-[Download v0.1.0-alpha.2](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.2) · [Changelog](../CHANGELOG.md) · [All releases](https://github.com/georgevibing/raysynapse/releases)
+[Download v0.1.0-alpha.3](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.3) · [Changelog](../CHANGELOG.md) · [All releases](https://github.com/georgevibing/raysynapse/releases)
 
 ## Pick a version
 
-The project uses [Semantic Versioning](https://semver.org/). A tag such as `v0.1.0-alpha.2` identifies the second prerelease of 0.1.0. Higher numeric alpha suffixes are newer. During initial development, APIs, layouts and pack formats can change. Pin a tag or commit and rebuild the host, shaders and dependent tools together.
+The project uses [Semantic Versioning](https://semver.org/). A tag such as `v0.1.0-alpha.3` identifies the third prerelease of 0.1.0. Higher numeric alpha suffixes are newer. During initial development, APIs, layouts and pack formats can change. Pin a tag or commit and rebuild the host, shaders and dependent tools together.
 
-For this release, check the [many-light changes](many-lights.md). The standard viewer keeps the same controls. Existing consumers can leave all new lighting options disabled.
+Check the [changelog](../CHANGELOG.md) for migration instructions and the [drawing guide](drawing.md) for API coverage.
 
 ```sh
-git clone --branch v0.1.0-alpha.2 --depth 1 https://github.com/georgevibing/raysynapse.git
+git clone --branch v0.1.0-alpha.3 --depth 1 https://github.com/georgevibing/raysynapse.git
 ```
 
 ## Check a download
@@ -19,7 +19,7 @@ Use the named `raysynapse-…-web.zip` to run the viewer or `raysynapse-…-sour
 On Windows, run this in the download folder and compare each hash with the line for that filename.
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\raysynapse-0.1.0-alpha.2-*.zip
+Get-FileHash -Algorithm SHA256 .\raysynapse-0.1.0-alpha.3-*.zip
 Get-Content .\SHA256SUMS.txt
 ```
 

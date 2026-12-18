@@ -2,6 +2,24 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Pocket Cosmos
+
+**18 December 2026 · P2.5 and P3.1.** The [in-memory drawing example](drawing.md) uses the stock mesh pipeline. An empty builder and a hand-authored triangle exercise the small cases. The full assembly uses the same headers to make a graduated brass dial and enamel planet. The player default remains the rangefinder. Neither the asset import target nor GPU-driven visibility is qualified by this example.
+
+### Controls
+
+Use the alpha 3 sources based on `5515993` and compare the two paths on the same release build. Set `--orrery` or `?orrery` for repeated indexed instances. Add `--single-draws` or `&single` for individual draws. Reject a missing mark, material change, stale placement after reset, extra instance across a hidden ID, or any mismatch in visible draw coverage. Compare the rangefinder before and after reload. Keep the existing [production budgets](qualification.md). Require the complete matrix before any performance claim. The fallback is the default opaque depth sort.
+
+### CPU checks
+
+`make example` prepares 328 placements in full view. The run encoder produces 28 indexed calls, including a single run of 144 dial marks. Four alternating MSVC Release assembly trials on a Ryzen 9 7900X placed 4,096 quads in 0.471–0.487 ms with shared geometry versus 1.325–1.384 ms with copies. Vertex and index payload alone falls from 1,146,880 to 280 bytes. This excludes capacity, node storage and GPU work. Repeat with `ctest --test-dir out/core -R engine-mesh-tests -V`. See [primitive limits](primitives.md), [path tests](paths.md) and [mesh validation](meshes.md). Rebuild the C++ consumers and shaders together.
+
+### Player comparison
+
+On the RTX 4090, driver 616.92, paired captures initially differed at 36 pixels on D3D12 and 43 in Chromium. The control changed both batching and opaque depth order. Keeping author order in both paths eliminated every differing pixel at the tested poses (1440 × 810 Windows, 1350 × 850 browser). The default front-to-back sort remains available. Changing the order can change the winning surface where depths tie.
+
+The seven-position light sweep with stops, reversals and shadow controls produced 60 identical PNG pairs between the two draw modes across three quality settings (51 WebGPU, nine D3D12). Both modes passed all 37 motion checks. An independent reviewer saw stair-stepping on thin metallic edges, strongest at Low, and jagged shadows on the right of the globe and plinth in both modes. Reproduce in the Balanced light sweep at 1.08 and 1.28 radians. These checks cover a fixed camera, not real-time camera motion. Chromium 160.0.8195.19 submitted 56 indexed calls instead of 656 across two passes, with a largest run of 144. Three paired Windows Balanced trials using `--capture out/frame.png --benchmark` with `--orrery`, then with or without `--single-draws`, used 12 warm and 60 measured frames each. CPU submission p95 in milliseconds was 0.097, 0.098, 0.211 individually and 0.106, 0.075, 0.090 batched. The distributions overlap. These are short diagnostics and do not establish a GPU speedup. Next test occlusion-heavy scenes with 4× MSAA, GPU timestamps and a second application before changing defaults.
+
 ## C25 capture and import checks
 
 **18 December 2026 · Experimental.** Three offline tools are available from source. These changes leave the renderer and interactive viewer defaults unchanged. The two trials below used separate local instrumented builds based on `f4a3caa`. They are research results, outside the released controls. All ten Phase 1 and 2 rows remain open.

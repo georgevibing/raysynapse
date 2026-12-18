@@ -4,6 +4,12 @@ Start with an empty [Scene](scene.hpp) and supply your own meshes and materials.
 
 Link [engine::render](../README.md#use-it-in-another-cmake-project). This header-only C++23 library takes a scene and a camera, prepares a frame and emits ordered indexed draws through your command encoder. It requires GLM. Pair it with [the optional hardware device](../device/README.md) for a complete forward pass, or supply your own command sink as shown below. [The asset reader](../assets/README.md) can populate a scene from a pack.
 
+## Draw meshes
+
+[Build a planet](../../docs/drawing.md) with the header-only [MeshBuilder](mesh.hpp). Start with a [shape](../../docs/primitives.md), a [path or outline](../../docs/paths.md), or your own [triangle buffer](../../docs/meshes.md). Register materials and textures once, then call `mesh` for each placement. Call `finish()` before creating a renderer. Keep the returned scene alive and call `updateWorld()` after editing local transforms.
+
+Set `scene.instanceRuns = true` before constructing the renderer and device to retain authored opaque order. This can save draw calls on repeated geometry at the cost of front-to-back sorting. Transparent sorting still runs. For a matched individual-draw comparison set `scene.preserveOpaqueOrder = true` in both scenes and change only `instanceRuns`. Both flags default to false. For a custom sink, [encodeInstances](encode.hpp) passes the original first draw ID, first index, index count and instance count. A gap in visible IDs, a different index range or a new material ends a run. Keep instance data in original draw order. Set the flag to false and recreate both objects to restore individual submissions.
+
 ## Physical lighting inputs
 
 The [optional spot controls](../device/README.md#experimental-coverage-and-selection) extend the light upload. For an empty list keep the four zero words. Otherwise word 7 is the second grid's positive clip-W threshold as float bits, or zero. Its XY masks follow the ordinary grid and optional 256 depth slices. Check primary overflow first. Choose the tighter mask only if *both* the centre and reconstructed receiver are beyond the split. Union the two depth masks before intersecting XY. Read source IDs in ascending order. The `references` and `maxOverlap` statistics describe the primary grid. `bytes` charges both grids. See the [independent readers](lights-tests.cpp).

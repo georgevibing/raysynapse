@@ -59,6 +59,7 @@ jobs:
           output="$("$exe" | tr -d '\r')"
           printf '%s\n' "$output"
           test "$output" = "Opaque draws: 1"
+          ctest --test-dir out/first-frame -C Release -V --no-tests=error
 
       - name: Check clustered light selection and overflow
         run: |

@@ -8,6 +8,10 @@ This inventory is a technical reference only. It is not legal advice and does no
 
 The three [world flights](examples/worlds/README.md), recordings in `website/media/`, synthesized score and sound effects, and model viewer capture are original project material under the repository license. Generated concept studies guided the composition. The live flights use code-generated geometry and colours. No external textures, models, audio samples or generated images are embedded in the three flights or their recordings.
 
+### Pocket Cosmos
+
+The [orrery and capture](examples/model-viewer/ASSETS.md#pocket-cosmos) are original RaySynapse Contributors work under the [MIT license](LICENSE). All shapes and colours come from C++ in the example.
+
 ### The Last Coal
 
 The [brazier, split wood, ash and stone](examples/last-coal/construction.md) are original procedural geometry. The example uses original shader code and renders the light and smoke at run time. The poster and recording in `website/media/` are captures of this example. The included [surface pack](examples/last-coal/surfaces/README.md) combines [Rock043S](https://ambientcg.com/a/Rock043S) and [Bark014](https://ambientcg.com/a/Bark014) by ambientCG (Lennart Demes), [CC0 1.0](https://docs.ambientcg.com/license/). See the [source manifest](examples/last-coal/surfaces/sources.json) for the original downloads and hashes. See [the design study](docs/last-coal-plan.md) for research references.
@@ -30,11 +34,11 @@ The site build uses [Slang 2026.24](https://github.com/shader-slang/slang/releas
 
 - RaySynapse source code, shaders and examples (`engine/`, `examples/first-frame/`, `examples/model-viewer/`) are licensed under [`LICENSE`](LICENSE) (`Copyright (c) 2026 georgevibing and contributors`).
 - Generated scene and rig fixtures (`examples/model-viewer/model.mjs`, `engine/assets/studio.mjs` and `engine/animation/ribbon.mjs`) are original procedural scripts authored under [`LICENSE`](LICENSE).
-- No external third-party textures, scans or pre-authored models ship in this preview. Local `.glb` or `.pack` files opened by a user retain their original author's license.
+- The model viewer bundles original procedural models. The source archive includes the credited CC0 inputs and derivatives described above. Local `.glb` or `.pack` files opened by a user retain their original author's license.
 
 ## Stock engine CMake and runtime components
 
-The prebuilt browser archive (`raysynapse-0.1.0-alpha.2-web.zip`) includes a `licenses/` folder at its root containing runtime notices for GLM, Emscripten, Emdawnwebgpu and linked library runtimes.
+The prebuilt browser archive (`raysynapse-0.1.0-alpha.3-web.zip`) includes a `licenses/` folder at its root containing runtime notices for GLM, Emscripten, Emdawnwebgpu and linked library runtimes.
 
 | Component | Local reference | Pinned version or build flag | Attribution pointer |
 |---|---|---|---|

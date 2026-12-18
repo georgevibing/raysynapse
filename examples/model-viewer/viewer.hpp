@@ -13,6 +13,7 @@
 #include <cmath>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #ifdef __EMSCRIPTEN__
@@ -241,8 +242,11 @@ class Viewer {
     }
 
     bool load(const std::filesystem::path& packPath, const std::filesystem::path& stagePath = {},
-              const std::filesystem::path& stageRig = {}) {
+              const std::filesystem::path& stageRig = {},
+              std::optional<engine::render::Scene> generated = {}) {
         try {
+            if (generated && (!packPath.empty() || !stagePath.empty() || !stageRig.empty()))
+                throw std::invalid_argument("Choose one model source");
             ClipPlayer nextClips;
             auto extension = packPath.extension().string();
             for (auto& ch : extension)
@@ -253,6 +257,7 @@ class Viewer {
             if (rig && !stagePath.empty())
                 throw std::invalid_argument("A stage requires its matching static pack");
             auto nextScene = std::make_unique<engine::render::Scene>(
+                generated ? std::move(*generated) :
                 rig ? nextClips.loadRig(packPath) : engine::assets::loadScene(packPath, {.validateSurface = true}));
             nextScene->updateWorld();
             auto nextStage = Stage::read(stagePath, *nextScene);

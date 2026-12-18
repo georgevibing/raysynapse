@@ -6,3 +6,8 @@ add_subdirectory("${RAYSYNAPSE_ROOT}/engine" renderer)
 
 add_executable(first-frame main.cpp)
 target_link_libraries(first-frame PRIVATE engine::render)
+
+add_executable(pocket-cosmos planet.cpp)
+target_link_libraries(pocket-cosmos PRIVATE engine::render)
+enable_testing()
+add_test(NAME pocket-cosmos COMMAND pocket-cosmos)

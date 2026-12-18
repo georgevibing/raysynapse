@@ -232,6 +232,7 @@ void Geometry::upload(Context& context, Descriptors& heap, const render::Scene& 
     vbv = {vertices->GetGPUVirtualAddress(), static_cast<UINT>(vertexBytes.size()), sizeof(Vertex)};
     ibv = {indices->GetGPUVirtualAddress(), static_cast<UINT>(indexBytes.size()), DXGI_FORMAT_R32_UINT};
     draws = scene.draws;
+    instanceRuns = scene.instanceRuns;
     if (layout.hitRecords) {
         // InstanceID is the stable draw index. Each triangle indexes the original global vertex buffer.
         std::vector<std::array<UINT, 2>> records;

@@ -9,6 +9,7 @@ int main() {
 #elif defined(__EMSCRIPTEN__)
 
 #include "viewer.hpp"
+#include "orrery.hpp"
 #include <emscripten/emscripten.h>
 #include <algorithm>
 #include <cmath>
@@ -31,6 +32,8 @@ extern "C" {
 EMSCRIPTEN_KEEPALIVE int rs_load(int useExample) {
     try {
         g_fallbackError.clear();
+        if (useExample == 5 || useExample == 6)
+            return webViewer().load({}, {}, {}, model_viewer::orrery(useExample == 5)) ? 1 : 0;
         if (useExample == 2) return webViewer().load("/demo.pack", "/demo.stage") ? 1 : 0;
         if (useExample == 3) return webViewer().load("/demo.rig") ? 1 : 0;
         if (useExample == 4) return webViewer().load("/demo.pack", "/demo.stage", "/demo.rig") ? 1 : 0;
@@ -226,6 +229,7 @@ EMSCRIPTEN_KEEPALIVE const char* rs_quality_reason() {
 #else
 
 #include "viewer.hpp"
+#include "orrery.hpp"
 #include <windows.h>
 #include <windowsx.h>
 #include <algorithm>
@@ -353,6 +357,7 @@ struct NativeCliOptions {
     model_viewer::QualityPreset qualityPreset = model_viewer::QualityPreset::balanced;
     StudioControlState studio;
     bool hasStudioOverrides = false;
+    bool orrery = false, singleDraws = false;
     std::optional<std::array<float, 4>> pose;
     std::filesystem::path stage;
     std::filesystem::path stageRig;
@@ -414,6 +419,10 @@ struct NativeCliOptions {
             forwarded.push_back("--quality");
             forwarded.push_back(
                 model_viewer::budgetProfile(model_viewer::legacyQualityIndex(*parsed)).name);
+        } else if (arg == "--orrery") {
+            result.orrery = true;
+        } else if (arg == "--single-draws") {
+            result.singleDraws = true;
         } else if (arg == "--stage") {
             result.stage = std::string(requireValue(arg));
         } else if (arg == "--rig") {
@@ -488,6 +497,10 @@ struct NativeCliOptions {
     }
 
     result.base = model_viewer::parseCli(static_cast<int>(forwarded.size()), forwarded.data());
+    if (result.orrery && (!result.base.packPath.empty() || !result.stage.empty()))
+        throw std::invalid_argument("--orrery replaces the pack or staged scene");
+    if (result.singleDraws && !result.orrery)
+        throw std::invalid_argument("--single-draws requires --orrery");
     if (!result.stageRig.empty() && (result.stage.empty() || result.base.packPath.empty()))
         throw std::invalid_argument("--rig requires a static pack and --stage");
     if (result.shotFrame && (result.stage.empty() || result.pose || result.clipTime || result.base.benchmark))
@@ -512,6 +525,8 @@ void printUsage() {
         "                        [--debug 0..5] [--bloom 0..1]\n"
         "\n"
         "Options:\n"
+        "  --orrery                   Build Pocket Cosmos from primitives in memory\n"
+        "  --single-draws              With --orrery, disable instance batching\n"
         "  --capture path.png          Render offscreen at default pose and save PNG\n"
         "  --quality preset            Select low|performance, standard|balanced (default), high, or\n"
         "                              cinematic (4x photometric if available; reference is offline-only)\n"
@@ -1136,6 +1151,11 @@ int main(int argc, char** argv) try {
     const auto exeDir = executableDirectory();
     const auto packPath = opts.packPath.empty() ? (exeDir / "example.pack") : opts.packPath;
     const auto shaderDir = exeDir / "shaders";
+    const auto load = [&](model_viewer::Viewer& target) {
+        if (cli.orrery)
+            return target.load({}, {}, {}, model_viewer::orrery(!cli.singleDraws));
+        return target.load(packPath, cli.stage, cli.stageRig);
+    };
 
     if (!opts.capturePath.empty()) {
         const auto profile =
@@ -1144,7 +1164,7 @@ int main(int argc, char** argv) try {
         const unsigned captureHeight = (profile.maxRenderEdge * 9u) / 16u;
         model_viewer::Viewer viewer(shaderDir, nullptr, cli.qualityPreset, captureWidth, captureHeight);
         viewer.setShadows(opts.shadows);
-        if (!viewer.load(packPath, cli.stage, cli.stageRig))
+        if (!load(viewer))
             throw std::runtime_error(viewer.error());
         if (cli.hasStudioOverrides) {
             cli.studio.applyAll(viewer);
@@ -1209,7 +1229,7 @@ int main(int argc, char** argv) try {
     // Declare Viewer after NativeWindow so Pipeline (swap chain) is destroyed before HWND.
     model_viewer::Viewer viewer(shaderDir, window.handle, cli.qualityPreset, startW, startH);
     viewer.setShadows(opts.shadows);
-    if (!viewer.load(packPath, cli.stage, cli.stageRig))
+    if (!load(viewer))
         throw std::runtime_error(viewer.error());
     if (cli.hasStudioOverrides) {
         cli.studio.applyAll(viewer);

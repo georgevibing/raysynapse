@@ -94,6 +94,7 @@ class ScenePass {
     wgpu::Sampler wrap;
     wgpu::BindGroupLayout materialLayout;
     std::span<const render::Draw> draws;
+    bool instanceRuns;
     std::vector<SurfaceMaterial> materials;
 
     bool configure(unsigned width, unsigned height, unsigned samples = 1);

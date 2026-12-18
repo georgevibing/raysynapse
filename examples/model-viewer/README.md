@@ -2,6 +2,8 @@
 
 Standalone Direct3D 12 and WebGPU model viewer on stock RaySynapse (`engine::device`, `engine::assets`) with optional Studio finishing and [Night Line](../night-line/README.md) stage playback. It opens on an original MIT procedural rangefinder camera (`example.pack`) facing `+Z` (`+Y` up, yaw `+0.3` rad, pitch `+0.17` rad) and auto-frames imported models from world-space bounds.
 
+Build [Pocket Cosmos](../../docs/drawing.md) from C++ shapes with `--orrery` on Windows or append `?orrery` to the [web viewer](https://georgevibing.github.io/raysynapse/viewer/?orrery). Use `--orrery --single-draws` or `?orrery&single` to compare individual draws. Open the viewer without arguments to restore the rangefinder. A pack, stage or rig replaces the built-in scene and cannot be combined with this option.
+
 ## Windows D3D12
 
 From the repository root in a Visual Studio x64 developer shell with CMake 3.28+, Ninja, Node 24, and `slangc` on `PATH`:

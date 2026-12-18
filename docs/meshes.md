@@ -1,0 +1,100 @@
+# Give a mesh a material
+
+Build a surface from your own triangles, [a primitive](primitives.md) or [a path](paths.md). [MeshBuilder](../engine/render/mesh.hpp) registers the geometry once. Each placement can have its own material, transform, parent and visibility. This C++23 API is part of `engine::render` and needs only GLM.
+
+## Make a two-tone kite
+
+Save this as `main.cpp`. The kite has two faces. Make one copper and the other blue. A second kite uses the same four vertices with one finish. Expect `4 vertices, 3 draws, picked copper` without opening a window.
+
+```cpp
+#include <engine/render/mesh.hpp>
+#include <engine/render/renderer.hpp>
+#include <array>
+#include <iostream>
+
+namespace r = engine::render;
+
+int main() {
+    r::MeshBuilder b;
+    const glm::vec3 corners[] = {{0,1,0}, {-.6f,0,0}, {0,-1.2f,0}, {.6f,0,0}};
+    const std::uint32_t faces[] = {0,1,2, 0,2,3};
+    const std::uint32_t counts[] = {3,3};
+    auto kite = b.geometry(r::triangles(corners, faces), counts);
+    auto copper = b.material({.name="copper", .base={.96f,.53f,.36f,1},
+                              .roughness=.3f, .metallic=1});
+    auto blue = b.material({.name="blue", .base={.03f,.12f,.85f,1}});
+    b.mesh(kite, std::array{copper, blue});
+    b.mesh(kite, blue, glm::translate(glm::mat4(1), {1.5f,0,0}));
+
+    auto scene = b.finish();
+    r::Renderer<> renderer(scene);
+    r::Perspective camera{{0,0,4},{0,0,-1},1.f,1.f,.1f,20.f};
+    const auto& frame = renderer.prepare({.camera=camera, .width=512, .height=512});
+    std::cout << scene.vertices.size() << " vertices, " << frame.opaque.size() << " draws";
+    if (auto ray = camera.ray(.45f,.5f))
+        if (auto hit = r::raycast(scene,*ray))
+            std::cout << ", picked " << scene.materials[scene.draws[hit->draw].material].name;
+    std::cout << '\n';
+}
+```
+
+In a new application, copy [engine/](../engine/README.md) beside `main.cpp`. Save this as `CMakeLists.txt` in the same folder.
+
+```cmake
+cmake_minimum_required(VERSION 3.28)
+project(MeshDemo LANGUAGES CXX)
+add_subdirectory(engine)
+add_executable(kite main.cpp)
+target_link_libraries(kite PRIVATE engine::render)
+```
+
+With Ninja and a C++23 developer shell, run these commands. On Windows run `./build/kite.exe` in the final step. CMake downloads pinned GLM on first configure.
+
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+./build/kite
+```
+
+For a complete example on screen, explore [Pocket Cosmos](../examples/model-viewer/orrery.hpp). To draw the kite, pass the same finished scene to the [hardware device](../engine/device/README.md). The host supplies the window or canvas, camera and lighting. Keep the scene alive while the renderer and device use it.
+
+## Choose a surface
+
+- `triangles(positions, indices, uv, colors)` accepts spans. Use counterclockwise faces as seen from outside. Omit the indices to make each three consecutive positions a separate face. Supply one UV and linear RGBA per position or omit either for zero UVs and white. The function copies the input.
+- With indexed data, larger adjacent faces contribute more to shared normals. Duplicate vertices at sharp edges, UV seams and mirrored UV islands. Use `recomputeFrames(geometry)` after editing positions or UVs. It rejects zero-area faces, unreferenced vertices and normals that cancel. Missing or collapsed UVs get a perpendicular tangent. Use real UVs for normal mapping.
+- Already have [Vertex](../engine/render/scene.hpp) data? Supply `Geometry{vertices, indices}` to preserve authored normals and tangents. Use unit perpendicular vectors and tangent W of +1 or −1. Keep tangents matched to your baking tool for MikkTSpace maps. Local positions and UVs must be finite with absolute values up to 10¹².
+- For one placement, call `b.mesh(geometry, material)`. For many, reuse the handle from `b.geometry(std::move(geometry))`. The optional second argument lists consecutive **index counts**, each a positive multiple of three. They must cover the entire buffer once. Supply one material per section for separate draws or a single material to draw everything together.
+
+## Paint and texture
+
+Pass [Material](../engine/render/material.hpp) to `b.material`. Use linear base RGBA, vertex colour, metallic, roughness, coat, reflection and alpha cutoff in [0, 1]. The default coat sentinel −1 disables coating. Emissive RGB accepts [0, 65504]. Normal scale accepts [0, 8]. Set `blend` for sorted straight alpha, `doubleSided` to show backs or `wireframe` for edges. Set `unlit = true` to skip lighting and show the base colour plus emission under the current exposure and display settings. For named presets or brushed finishes, see [material policies](../engine/materials/README.md).
+
+Add textures before their materials. Keep raw map slots at −1 and bind the builder's texture handles in the second argument. Try this before finishing the scene.
+
+```cpp
+auto swatch = b.texture({"ink", 1, 1, 1, r::Format::srgb8, {12, 72, 196, 255}});
+auto ink = b.material({.name="ink", .roughness=.65f}, {.albedo=swatch});
+b.mesh(kite, ink, glm::translate(glm::mat4(1), {-1.5f,0,0}));
+```
+
+Supply tightly packed mips in descending size, one or more levels. Use sRGB8 or sRGB BC7 for albedo. Use linear RGBA8, RGBA16F or BC7 for normal and ORM (occlusion, roughness, metallic). BC7 needs base dimensions divisible by four and device support. Use RGBA8 for a portable fallback. The builder checks dimensions up to 16,384 per axis, mip lengths and format, with a 512 MiB limit per texture. Your device may have lower limits. See [asset preparation](../engine/assets/README.md) for image import.
+
+## Place, animate and pick
+
+- `auto parent = b.group(local)` adds a transform without a draw. Both `group(local, parent, name)` and `mesh(shape, material, local, parent, name)` default to identity, no parent and an empty name. Use invertible, orientation-preserving affine matrices with finite inverse and entries up to 10¹² in absolute value, including the composed world matrix. Bake reflections into vertices, winding and tangent frames.
+- `b.finish()` transfers ownership and resets the builder. Keep the returned node ID from `mesh` or `group`. Set `scene.nodes[id.index()].local` and call `scene.updateWorld()` after changing transforms. Set `visible = false` on a parent to hide its subtree. Scene node, material and texture indices remain valid in that scene. Geometry handles are for construction only. Rebuild the renderer and device for topology changes.
+- `camera.ray(u,v)` starts at the near plane and ends at the far plane. Screen coordinates go from (0,0) at top left to (1,1) at bottom right. `raycast` returns the closest visible CPU triangle or an empty optional. Hits contain draw index, triangle within the draw, distance from the ray origin, world position, geometric normal facing the ray origin, barycentric weights and UV. Exact ties favour the first draw and triangle. Picking respects sidedness and parent visibility. It treats wireframes and alpha as solid faces and ignores shader displacement and custom visibility policies. It scans draw bounds, then the triangles in candidate draws. For large scenes, use a spatial index for frequent queries.
+
+## Cost and recovery
+
+Call `b.reserve(nodes, draws)` to preallocate a large batch. Registration validates every vertex and index and caches per-section bounds. Each later placement costs one node and one draw per selected section with no extra vertex or index storage. For adjacent copies using the same geometry and material, try `scene.instanceRuns = true` **before** renderer and device creation. It preserves opaque submission order. Compare against the default front-to-back path for your scene.
+
+The builder allows 65,536 each of nodes, draws and registered geometries, 16,384 materials, 4,096 textures, 16 million vertices and 96 million stored indices. Validation throws `std::invalid_argument` before committing a failed operation. Correct the data and retry, using handles from the same builder since the last finish. Recreate any input you moved. An empty scene is valid for CPU assembly. Register visible geometry before creating a hardware player.
+
+Run `make core` and `ctest --test-dir out/core -R engine-mesh-tests -V`. The [test](../engine/render/mesh-tests.cpp) places 4,096 quads in alternating trials. Shared geometry stores 280 bytes versus 1,146,880 bytes for independent copies. The timings cover CPU assembly through finish. Byte counts exclude capacity and node and draw records. Measure hardware frame cost separately.
+
+## Implementation notes
+
+Reviewed 18 December 2026. Like [Three.js BufferGeometry](https://threejs.org/docs/pages/BufferGeometry.html) and [Mesh](https://threejs.org/docs/pages/Mesh.html), the API separates geometry from placement. Section sizes avoid overlapping ranges. Compare the [Babylon.js normal calculation](https://github.com/BabylonJS/Babylon.js/blob/master/packages/dev/core/src/Meshes/mesh.vertexData.ts), which first normalizes each face. Here we retain the area weighting of [Three.js](https://github.com/mrdoob/three.js/blob/dev/src/core/BufferGeometry.js) by accumulating unnormalized cross products in double precision.
+
+The UV derivatives and handedness follow [Lengyel's derivation](https://terathon.com/blog/tangent-space.html). Projecting a safe coordinate axis onto the tangent plane for degenerate UVs avoids the negative-Z precision issue discussed by [Duff et al.](https://jcgt.org/published/0006/01/01/). The picking test projects geometry into ray space using the dominant direction as in [Woop, Benthin and Wald](https://jcgt.org/published/0002/01/05/paper.pdf) and [pbrt](https://www.pbr-book.org/4ed/Shapes/Triangle_Meshes). This CPU implementation uses double precision and a per-draw box test. It makes no exactness guarantee at extreme scales.

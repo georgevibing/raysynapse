@@ -5,6 +5,7 @@ import {brand, head, icon, site, repo} from "./layout.mjs";
 
 const pages = [
   ["Start here", "", "Get started", "website/guides/start.md"],
+  ["Start here", "drawing", "Draw a planet", "docs/drawing.md"],
   ["Start here", "viewer", "Model viewer", "examples/model-viewer/README.md"],
   ["Start here", "night-line", "Night Line", "examples/night-line/README.md"],
   ["Start here", "overview", "Build and install", "docs/build.md"],
@@ -12,6 +13,9 @@ const pages = [
   ["World flights", "flights", "Flight controls", "examples/worlds/README.md"],
   ...["heliopause","choir","meridian"].map((id, i) => ["World flights", id,
     ["Heliopause","The Drowned Choir","Blue Meridian"][i], "examples/worlds/"+id+".md"]),
+  ["Geometry", "meshes", "Meshes and materials", "docs/meshes.md"],
+  ["Geometry", "primitives", "Primitive shapes", "docs/primitives.md"],
+  ["Geometry", "paths", "Paths and outlines", "docs/paths.md"],
   ["Core concepts", "render", "Frame and scene", "engine/render/README.md"],
   ["Core concepts", "selection", "Light selection example", "examples/light-selection/README.md"],
   ["Core concepts", "many-lights", "Many-light experiment", "docs/many-lights.md"],

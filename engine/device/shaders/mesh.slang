@@ -47,7 +47,7 @@ Varying vertex(Input v,uint instanceID,Transform vp) {
 #ifdef WEB
     o.id=instanceID;
 #else
-    o.id=command.id;
+    o.id=command.id+instanceID;
 #endif
     Instance a=instances[o.id];
     o.position=a.world.apply(float4(v.position,1)).xyz;

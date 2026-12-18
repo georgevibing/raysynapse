@@ -2,6 +2,8 @@
 
 RaySynapse is a modular C++23 renderer for Windows and the web. Start with an empty scene and load your own models and materials. The examples below supply their own content.
 
+[Build a ringed planet](../../docs/drawing.md) from a sphere and a torus, or [open Pocket Cosmos](https://georgevibing.github.io/raysynapse/viewer/?orrery) in the viewer. Use [MeshBuilder](../../docs/meshes.md) to place your own triangles, share materials and pick a face under the cursor.
+
 To create an effect, [emit particles from your own points or lines](../../docs/fx-runtime.md). Your application decides how to draw each particle. For compute work, see [GPU particles](../../docs/gpu-particles.md) and [grid transport](../../docs/flow.md).
 
 [Open Particle Lab](https://georgevibing.github.io/raysynapse/particle-lab/). Drag **Wind** and **Trail**, then pause and press **Step**. Save the settings as JSON. The [walkthrough](../../examples/particle-lab/README.md) connects each control to its C++ or WebGPU call.
@@ -55,4 +57,4 @@ Replace `my_player` with your target name. Follow [Render a scene](../../engine/
 
 Use the [roadmap](../../docs/roadmap.md) to distinguish runnable experiments from verified features.
 
-The [alpha release](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.2) includes the web viewer and source. These guides track main. Expect changes to APIs, shaders and asset formats. Check [tested platforms and limits](../../docs/build.md#qualification-and-limitations) before choosing a target.
+The [alpha release](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.3) includes the web viewer and source. These guides track main. Expect changes to APIs, shaders and asset formats. Check [tested platforms and limits](../../docs/build.md#qualification-and-limitations) before choosing a target.

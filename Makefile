@@ -27,10 +27,11 @@ portable: ## Build and test CPU core, assets, animation and materials without a 
 	cmake --build "$(BUILD)/portable" --config Release
 	ctest --test-dir "$(BUILD)/portable" -C Release --output-on-failure --no-tests=error
 
-example: ## Build and run the CPU-only first-frame example
+example: ## Prepare a triangle and Pocket Cosmos on the CPU
 	cmake -S examples/first-frame -B "$(BUILD)/first-frame" $(release)
 	cmake --build "$(BUILD)/first-frame" --config Release
 	node -e "const fs = require('node:fs'), cp = require('node:child_process'), p = require('node:path'), d = process.argv[1], exe = ['first-frame', 'first-frame.exe', p.join('Release', 'first-frame.exe')].map((n) => p.join(d, n)).find((f) => fs.existsSync(f)); if (!exe) process.exit(1); cp.execFileSync(exe, { stdio: 'inherit' })" "$(BUILD)/first-frame"
+	ctest --test-dir "$(BUILD)/first-frame" -C Release -V --no-tests=error
 
 lights: ## Compare tiled, clustered and overflow light IDs without a GPU
 	cmake -S examples/light-selection -B "$(BUILD)/light-selection" $(release)

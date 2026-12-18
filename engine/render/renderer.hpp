@@ -169,6 +169,7 @@ class Renderer {
             DrawStyle style{m.base, m.emissive};
             style.detail.z = std::max(0.f, m.coat);
             style.castsShadow = !m.blend;
+            style.detail.w = m.unlit ? 1.f : 0.f;
             policy.configure(id, m, style);
             inst.base = style.base;
             inst.emissive = glm::vec4(style.emissive, m.reflection);
@@ -185,7 +186,7 @@ class Renderer {
                                                                    : DrawMode::opaque;
             queue.submit(id, d, world, mode, style.castsShadow && style.castsShadowMap, style.padding);
         }
-        queue.finish(!packet.gpuDriven);
+        queue.finish(!packet.gpuDriven && !scene.instanceRuns && !scene.preserveOpaqueOrder);
         previous = input;
         fresh = false;
         return packet;

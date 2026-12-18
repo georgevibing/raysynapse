@@ -2,17 +2,30 @@
 
 Notable changes to the RaySynapse developer preview are recorded here.
 
-## [Unreleased](https://github.com/georgevibing/raysynapse/compare/v0.1.0-alpha.2...HEAD)
+## [Unreleased](https://github.com/georgevibing/raysynapse/compare/v0.1.0-alpha.3...HEAD)
 
-### Added
+## [0.1.0-alpha.3](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.3) · 2026-12-18
 
-- Experimental [mesh contacts, event chains and lifetime curves](docs/fx-events.md), [ribbons](docs/trails.md), [managed GPU particle batches](docs/particle-batch.md) and [sampling helpers for scattering and refraction](docs/medium.md). Use [Particle Lab](examples/particle-lab/README.md) to edit and replay an emitter. The fire example has separate optics controls. Rebuild consumers of the extended particle structures.
+Generated with AI from the [changes since alpha 2](https://github.com/georgevibing/raysynapse/compare/v0.1.0-alpha.2...v0.1.0-alpha.3). This is a developer prerelease.
 
-### Changed
+### Build a scene in C++
 
-- **Breaking change on main for experimental effects.** [Emitter runtime v2](docs/fx-runtime.md) takes point or segment sources and a particle description. The previous fire preset and its cooling controls have left the SDK. [GPU particle configuration](docs/gpu-particles.md) accepts custom simulation and appearance. [Grid transport](docs/flow.md) replaces the old combustion-specific layout. Rebuild custom bindings and shaders together. [The Last Coal](examples/last-coal/README.md) owns the complete fire recipe. Released alpha archives are unchanged.
+- [Pocket Cosmos](https://georgevibing.github.io/raysynapse/viewer/?orrery) runs directly from geometry and materials on Windows and WebGPU. Try `make example`, then follow [Draw a planet](docs/drawing.md).
+- [MeshBuilder](docs/meshes.md) takes indexed or unindexed triangles, vertex colours, UVs, textures, material sections, parent transforms and reusable geometry. Generate surface frames, pick triangles with a ray and opt into unlit shading or indexed instancing.
+- [Primitive shapes](docs/primitives.md) and [paths](docs/paths.md) cover solids, polygon holes, extrusion, sweeps, surfaces, outlines and world-space strokes.
 
-- The [repository](https://github.com/georgevibing/raysynapse) and [hosted demos and guides](https://georgevibing.github.io/raysynapse/) have new addresses. Existing alpha tags, downloads and checksums are unchanged. For an HTTPS checkout with the project as `origin`, run `git remote set-url origin https://github.com/georgevibing/raysynapse.git`.
+### Explore the viewer and effects
+
+- [Studio](docs/controls.md) adds live presets, display controls, bloom, debug views and camera takes. [Night Line](examples/night-line/README.md) exercises the Blender workflow, lighting, animation and a bending ticket. The viewer can frame animated models, seek and blend actions. Deformed surfaces rebuild normals and tangents.
+- Three [offline tools](docs/progress.md#c25-capture-and-import-checks) check Blender export batches, compare lens samples and identify timing spikes.
+- [The Last Coal](examples/last-coal/README.md) combines fire, smoke, wind and optional sound. [Particle Lab](examples/particle-lab/README.md) exposes contacts, child events, curves, ribbons and GPU batches. [Volume helpers](docs/medium.md) cover scattering and refraction. The world flights have animated previews and a new reel.
+
+### Upgrade and known limits
+
+- Rebuild applications, shaders and bindings together. The C++ scene and material structures changed. Existing packs keep their layout. Instancing defaults to off. Geometry sharing is independent of batching.
+- For experiments built against intermediate commits, migrate custom emitters to [runtime v2](docs/fx-runtime.md), [GPU particle configuration](docs/gpu-particles.md) and [grid transport](docs/flow.md). The fire recipe lives in the example.
+- The [repository](https://github.com/georgevibing/raysynapse) moved. Update older HTTPS clones with `git remote set-url origin https://github.com/georgevibing/raysynapse.git`.
+- [Drawing coverage](docs/drawing.md#coming-from-threejs) lists remaining differences. Studio, effects and batching are experimental. See [the test log](docs/progress.md) for image quality and timing holds. Desktop hardware checks target the RTX 4090. Reference quality is offline only.
 
 ## [0.1.0-alpha.2](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.2) · 2026-12-17
 

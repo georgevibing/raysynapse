@@ -2,7 +2,7 @@
 
 [Light the fire](https://georgevibing.github.io/raysynapse/last-coal/) · [Watch the recording](https://georgevibing.github.io/raysynapse/media/last-coal.mp4) · [Read the scene code](scene.hpp)
 
-A wood fire in a cast iron bowl. One simulation moves the hot gas, smoke, sparks and ash. The Windows and browser players share C++ scene code and Slang shaders. This experimental example builds from main. The alpha 2 download predates it.
+A wood fire in a cast iron bowl. One simulation moves the hot gas, smoke, sparks and ash. The Windows and browser players share C++ scene code and Slang shaders. Build this experimental example from the source archive or main.
 
 [Try scattering and heat distortion together](https://georgevibing.github.io/raysynapse/last-coal/?scatter&refraction). Compare the smoke above the left log and watch the background through the hot air. These are experimental options. On Windows rebuild and copy the whole player folder, including `compositeDefault.dxil` for the original view.
 

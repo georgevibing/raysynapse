@@ -38,6 +38,12 @@ test("alpha versions, release badge, downloads and viewer agree", () => {
   assert.ok(read("README.md").includes(site+"viewer/"));
 });
 
+test("the README planet is the exact compiled C++ example", () => {
+  const block = read("README.md").split("```cpp\n")[1]?.split("\n```")[0];
+  assert.ok(block && read("examples/first-frame/planet.cpp").startsWith(block + "\n"));
+  assert.ok(read("README.md").includes(site + "viewer/?orrery"));
+});
+
 test("front door and contribution links point to real files", () => {
   for (const file of ["README.md","CONTRIBUTING.md","CODE_OF_CONDUCT.md","SECURITY.md",
                       "docs/build.md","docs/releases.md","docs/many-lights.md"]) {

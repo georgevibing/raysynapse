@@ -1819,8 +1819,12 @@ async function start() {
   }
 
   const query = new URLSearchParams(location.search);
+  const orrery = query.has('orrery');
   const staged = query.has('stage');
   const rig = query.has('rig');
+  if ((orrery && (staged || rig)) || (!orrery && query.has('single'))) {
+    throw new ViewerError('Invalid Model', 'Choose one scene.', ['Try ?orrery or ?orrery&single.']);
+  }
   if (query.has('shot') && (!staged || query.getAll('shot').length !== 1)) {
     throw new ViewerError('Invalid Camera Take', 'Use a single shot frame with a stage.', ['Try ?stage&shot=0.']);
   }
@@ -1839,9 +1843,13 @@ async function start() {
       syncCameraUI();
     }
   } else {
-    setCurtain('Loading Rangefinder', 'Uploading built-in example scene...');
+    if (orrery) {
+      setCurtain('Building Pocket Cosmos', 'Assembling the brass orbits...');
+      state.scene = { isExample: false, name: 'Pocket Cosmos', fileName: 'orrery.hpp', warnings: [] };
+    } else setCurtain('Loading Rangefinder', 'Uploading built-in example scene...');
   }
-  if (!staged && !rig && !mod._rs_load(1)) {
+  const source = orrery ? (query.has('single') ? 6 : 5) : 1;
+  if (!staged && !rig && !mod._rs_load(source)) {
     const detail = readModuleError(mod) || 'Could not load /example.pack.';
     throw new ViewerError('Scene Load Failed', detail, [
       'Confirm viewer.data (containing example.pack) sits beside index.html from the Emscripten build.',

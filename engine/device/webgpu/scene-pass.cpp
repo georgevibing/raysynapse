@@ -34,7 +34,7 @@ TextureFormat format(Format f) {
 ScenePass::ScenePass(const render::Scene& scene, std::string_view selector, size_t frameBytes,
                      size_t extraInstances)
     : gpu(Device::Acquire(emscripten_webgpu_get_device())), instance(CreateInstance()), draws(scene.draws),
-      triangles(scene.indices), uniformSize(frameBytes), instanceCapacity(draws.size() + extraInstances) {
+      instanceRuns(scene.instanceRuns), triangles(scene.indices), uniformSize(frameBytes), instanceCapacity(draws.size() + extraInstances) {
     if (!gpu || !instance || selector.empty())
         throw std::invalid_argument("Provide a WebGPU device and canvas selector");
     if (gpu.GetLimits(&limits) != Status::Success)
@@ -382,8 +382,8 @@ void ScenePass::draw(const RenderPassEncoder& pass, std::span<const unsigned> id
     pass.SetVertexBuffer(0, vertices);
     pass.SetIndexBuffer(indices, IndexFormat::Uint32);
     unsigned active = UINT32_MAX;
-    engine::render::encodeIndexed(
-        draws, ids,
+    engine::render::encodeInstances(
+        draws, ids, instanceRuns,
         [&](unsigned, unsigned material) {
             const auto& m = materials.at(material);
             const bool lines = wire && !wireframe.empty() && wireframe[material];
@@ -396,11 +396,11 @@ void ScenePass::draw(const RenderPassEncoder& pass, std::span<const unsigned> id
             }
             pass.SetBindGroup(1, m.maps);
         },
-        [&](unsigned id, unsigned firstIndex, unsigned indexCount) {
+        [&](unsigned id, unsigned firstIndex, unsigned indexCount, unsigned copies) {
             if (active == 2)
-                pass.DrawIndexed(2 * indexCount, 1, wireOffsets[id], 0, id);
+                pass.DrawIndexed(2 * indexCount, copies, wireOffsets[id], 0, id);
             else
-                pass.DrawIndexed(indexCount, 1, firstIndex, 0, id);
+                pass.DrawIndexed(indexCount, copies, firstIndex, 0, id);
         });
 }
 
