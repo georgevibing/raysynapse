@@ -1,0 +1,67 @@
+# Review The Last Coal
+
+Use the [review runner](run.mjs) to compare the native and WebGPU players at 1672 × 941 with 4× MSAA. The runner checks one example against the [shared qualification limits](../../../docs/qualification.md). It does not certify reuse, memory use or visual quality.
+
+## Run a matched check
+
+From the checkout root, install the pinned Node dependencies with `pnpm install --frozen-lockfile`. Rebuild both players from the same revision. The default player directories are `out/coal-native/player` and `out/coal-web/player`. Pass `--native DIR` or `--web DIR` to select other builds.
+
+For browser runs, make Playwright and its Chromium installation available locally. Set `VIEWER_PLAYWRIGHT` to an absolute path to the Playwright module if `@playwright/test` is unavailable. The runner launches a separate Chromium instance, serves only its recorded player files on a temporary loopback port and closes both when the batch finishes. Use `--headed` to see the browser. Windows and Chromium must both select the RTX 4090.
+
+```sh
+node --test examples/last-coal/review/checks.test.mjs
+node examples/last-coal/review/run.mjs --mode capture --out out/coal-check
+node examples/last-coal/review/run.mjs --mode timing --out out/coal-timing
+```
+
+The first command needs no GPU. Each player run requires a fresh output directory with an existing parent. Use `--api native` or `--api web` to isolate one backend. The default runs both in sequence. Use `--mode all` for captures followed by timing on each backend, or `--mode preflight` for only the timing controls.
+
+Inspect `summary.json` and the lossless images in each backend directory. A missing player, unsupported timestamp query, changed build, failed image control or missed timing limit yields a nonzero exit. Earlier evidence stays in place. Correct the problem, rebuild when necessary and use a new destination. The tool changes no player preferences.
+
+## Restart in place
+
+Run `node examples/last-coal/review/restart.mjs` after building the web player. It compares tick 100 on first entry and after a wind, fuel and camera change followed by Restart. It requires exact RGB agreement with 0, 1, 1,024 and 65,536 ordered slots and 256 dense slots. Where timing queries are available it also checks that pre-restart rows are gone.
+
+## Check mesh agreement without a GPU
+
+Run this separately from image comparisons. Use an x64 Visual Studio Developer PowerShell at the checkout root and rebuild the web player from the same source. The commands reuse the native CMake build’s GLM include path.
+
+```powershell
+New-Item -ItemType Directory -Force out/coal-mesh | Out-Null
+$glm = (Select-String '^glm_SOURCE_DIR:STATIC=(.+)' out/coal-native/CMakeCache.txt).Matches[0].Groups[1].Value
+cl /nologo /std:c++latest /permissive- /Zc:__cplusplus /EHsc /O2 /DNDEBUG "/I$glm" /Foout\coal-mesh\review.obj /Feout\coal-mesh\mesh-dump.exe examples\last-coal\review\mesh-dump.cpp
+if ($LASTEXITCODE -ne 0) { throw 'Mesh build failed' }
+node examples/last-coal/review/mesh.mjs --native out/coal-mesh/mesh-dump.exe --web out/coal-web/player
+```
+
+The [native helper](mesh-dump.cpp) generates the brazier from the same header as the native player. The [comparison](mesh.mjs) reads the web player’s Wasm mesh directly in Node. It requires identical vertex and triangle counts, indices and material IDs, and reports the first vertex displaced by more than 0.1 mm. The check borrows the model limits of 0.1 mm and 0.5° from the qualification guide and allows 0.0001 absolute error per UV and linear colour component for this example. A mismatch exits nonzero. Check that the builds match and that each random draw in the generator is sequenced explicitly. A shared seed alone cannot control argument evaluation order across compilers.
+
+## What to inspect
+
+| Pair or control | Check |
+| --- | --- |
+| Slab at tick 1 | At each pixel, compare decoded RGB to the double-precision emitting segment plus 0.2 background. The zero-extinction half should be (153, 102, 64) and the absorbing half (83, 51, 27), within one UNORM code. |
+| Filter and opaque blocker at tick 1 | The stack places an absorbing foreground in front of a clear emitter. A blocker covers the emitter on the right. Expect (93, 62, 39) and (6, 14, 25) within one code. |
+| High, linear, hidden and off at tick 100 | Confirm a visible response to scalar interpolation and to the effect. Compare Hidden to Off exactly. |
+| High and off repeats | Rebuild each state in a fresh process or page. Every RGB code must repeat exactly on its own backend. This checks fresh replay. Test in-place reset separately. |
+| Still and gust at tick 124 | A gust begins at tick 100 and peaks at 124. Check plume direction, light on the rim and contact with the logs. |
+| Lit and cut at tick 160 | Cut the fuel at tick 120. Check that the flames recede while smoke continues to move. |
+
+For a held-out view, add `--held-orbit RADIANS` to a capture or all run only after tuning. This records a further gust frame from the specified azimuth. The operator supplies the angle so the unseen view need not appear in the source. It is a single frame. Review continuous motion independently.
+
+For each active comparison the runner rejects a control that changes no pixel by more than one code. This is a sensitivity check. Inspect the magnitude and location of changes manually. Cross-API comparisons use decoded RGB, reporting mean absolute error, RMS error, p99 and peak channel error, the first worst pixel, and changed pixel counts. Investigate every visible mismatch. Build file hashes in `inputs.json` identify the programs and shaders used.
+
+## Timing scope
+
+Each backend starts its timing batch with three separate 420-frame endpoint probes through the timing entry points. Those runs include a capture and their CSV files are excluded from trial statistics. A missing high/linear or high/off response stops that backend before measurement.
+
+Detailed uses mode 5 and Linear uses mode 4. Both keep the same midpoint trace, rolling flow and boundary conditions. Only the scalar interpolation changes. Off skips simulation, light reduction, particle sorting, particle draw and volume integration. It retains the static mesh, material shaders and allocations. Hidden runs the simulation but suppresses its visible contribution. The two images must match exactly.
+
+The runner rotates the order of high, linear and off across three trials per variant. Increase repetitions with `--trials N` up to 30. Each trial starts in a fresh process or page, displays all 420 frames and measures ticks 61–420. No frame capture runs in a measured trial.
+
+- Native submission starts after the host tick and frame-slot wait. Web submission includes the Wasm tick. Neither measures display latency.
+- Native CSV contains simulation, opaque, volume and CPU submission milliseconds for the 360 measured frames. The runner sums GPU passes per frame before computing percentiles.
+- Browser JSON preserves all 420 rows as simulation, combined draw, total GPU and CPU submission milliseconds. A queue completion wait every six frames bounds outstanding work. Timestamp mapping occurs once after the final draw.
+- Trial files give nearest-rank p50, p95, p99 and maximum, plus every measured GPU or CPU submission stall over 33 ms. The summary includes paired p95 and p99 differences against both alternatives. Wall time includes setup and is separate from GPU time.
+
+Each trial must meet GPU p95 ≤ 16.67 ms and p99 < 20 ms, CPU submission p95 ≤ 4 ms and p99 ≤ 8 ms. Keep unsupported timing, stalls, clock and memory checks, display pacing, prolonged replay and independent review open until separately investigated.

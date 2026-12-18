@@ -33,6 +33,7 @@ EMSCRIPTEN_KEEPALIVE int rs_load(int useExample) {
         g_fallbackError.clear();
         if (useExample == 2) return webViewer().load("/demo.pack", "/demo.stage") ? 1 : 0;
         if (useExample == 3) return webViewer().load("/demo.rig") ? 1 : 0;
+        if (useExample == 4) return webViewer().load("/demo.pack", "/demo.stage", "/demo.rig") ? 1 : 0;
         const char* path = useExample != 0 ? "/example.pack" : "/input.pack";
         return webViewer().load(path) ? 1 : 0;
     } catch (const std::exception& e) {
@@ -344,6 +345,7 @@ struct NativeCliOptions {
     bool hasStudioOverrides = false;
     std::optional<std::array<float, 4>> pose;
     std::filesystem::path stage;
+    std::filesystem::path stageRig;
     std::optional<double> clipTime;
     std::optional<unsigned> shotFrame;
 
@@ -404,6 +406,10 @@ struct NativeCliOptions {
                 model_viewer::budgetProfile(model_viewer::legacyQualityIndex(*parsed)).name);
         } else if (arg == "--stage") {
             result.stage = std::string(requireValue(arg));
+        } else if (arg == "--rig") {
+            if (!result.stageRig.empty()) throw std::invalid_argument("Duplicate --rig");
+            result.stageRig = std::string(requireValue(arg));
+            if (result.stageRig.empty()) throw std::invalid_argument("Expected a file after --rig");
         } else if (arg == "--shot-frame") {
             if (result.shotFrame) throw std::invalid_argument("Duplicate --shot-frame");
             const auto token = requireValue(arg);
@@ -465,6 +471,8 @@ struct NativeCliOptions {
     }
 
     result.base = model_viewer::parseCli(static_cast<int>(forwarded.size()), forwarded.data());
+    if (!result.stageRig.empty() && (result.stage.empty() || result.base.packPath.empty()))
+        throw std::invalid_argument("--rig requires a static pack and --stage");
     if (result.shotFrame && (result.stage.empty() || result.pose || result.clipTime || result.base.benchmark))
         throw std::invalid_argument("--shot-frame requires --stage without --view, --clip-time or --benchmark");
     if (result.clipTime && result.base.packPath.empty())
@@ -494,6 +502,7 @@ void printUsage() {
         "  --clip-time seconds         Seek the first clip and hold its pose (loops at the end)\n"
         "  --shot-frame N              Pause a staged camera take on frame N (30 fps)\n"
         "  --stage scene.stage         Load view, motion and local lights with four photometric samples\n"
+        "  --rig actor.rig             Append an animated actor to the staged pack\n"
         "  --view yaw pitch zoom light Orbit angles in radians and zoom factor, then light azimuth in radians\n"
         "  --studio                    Enable Studio look (TAA, filmic, neutral balance, bloom 0.12)\n"
         "  --debug 0..5                Select debug view (0 off, 1 luminance, 2 motion, 3 depth,\n"
@@ -841,6 +850,8 @@ class NativeWindow {
         if (key == 'P' && viewer->presentation().enabled) {
             if (!repeated) {
                 stagePaused = !stagePaused;
+                if (viewer->playback().clipCount() && viewer->playback().playing() == stagePaused)
+                    viewer->clipKey('P');
                 updateTitle();
             }
             return;
@@ -1083,7 +1094,7 @@ int main(int argc, char** argv) try {
         const unsigned captureHeight = (profile.maxRenderEdge * 9u) / 16u;
         model_viewer::Viewer viewer(shaderDir, nullptr, cli.qualityPreset, captureWidth, captureHeight);
         viewer.setShadows(opts.shadows);
-        if (!viewer.load(packPath, cli.stage))
+        if (!viewer.load(packPath, cli.stage, cli.stageRig))
             throw std::runtime_error(viewer.error());
         if (cli.hasStudioOverrides) {
             cli.studio.applyAll(viewer);
@@ -1148,7 +1159,7 @@ int main(int argc, char** argv) try {
     // Declare Viewer after NativeWindow so Pipeline (swap chain) is destroyed before HWND.
     model_viewer::Viewer viewer(shaderDir, window.handle, cli.qualityPreset, startW, startH);
     viewer.setShadows(opts.shadows);
-    if (!viewer.load(packPath, cli.stage))
+    if (!viewer.load(packPath, cli.stage, cli.stageRig))
         throw std::runtime_error(viewer.error());
     if (cli.hasStudioOverrides) {
         cli.studio.applyAll(viewer);

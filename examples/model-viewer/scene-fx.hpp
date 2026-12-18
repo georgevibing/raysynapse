@@ -1,5 +1,6 @@
 #pragma once
 
+#include "dynamic-range.hpp"
 #include <engine/render/fx.hpp>
 #include <engine/render/visibility.hpp>
 #include <algorithm>
@@ -13,13 +14,13 @@
 namespace model_viewer {
 
 // Optional example for a stationary +Z-facing case. Prepare before device setup.
-// The motes own the scene's dynamic vertex tail. Leaving this unprepared is free.
+// The motes own the first dynamic span. An opaque rig may follow them.
 struct SceneEffects {
   private:
     using Scene = engine::render::Scene;
     using Geometry = engine::render::fx::Geometry;
     engine::render::fx::EmitterSpec dust{};
-    std::uint32_t firstVertex = UINT32_MAX;
+    DynamicRange motes_;
     static constexpr unsigned count = 256;
     // This example expects a flat panel. Bound the pairwise overlap check
     // on the clipped mesh at load time. projectDecal itself has no such limit.
@@ -224,6 +225,9 @@ struct SceneEffects {
     }
 
   public:
+    [[nodiscard]] const DynamicRange& range() const { return motes_; }
+    [[nodiscard]] std::size_t liveCount() const { return motes_.vertexCount() / 4; }
+
     void prepare(Scene& scene, glm::vec3 decalCenter, glm::vec3 emitterCenter) {
         namespace fx = engine::render::fx;
         if (scene.deform.firstDraw != UINT32_MAX || scene.deform.firstVertex != UINT32_MAX ||
@@ -280,9 +284,9 @@ struct SceneEffects {
             (void)fx::appendToScene(scene, tag).value();
             const auto start = static_cast<std::uint32_t>(scene.vertices.size());
             const auto draw = fx::appendToScene(scene, cloud).value();
+            motes_ = DynamicRange(scene, draw, 1, start, cloud.vertices.size());
             scene.deform = {draw, start, 1};
             dust = emitter;
-            firstVertex = start;
         } catch (...) {
             scene.draws.resize(d);
             scene.vertices.resize(v);
@@ -295,13 +299,12 @@ struct SceneEffects {
     }
 
     void update(Scene& scene, glm::vec3 eye, glm::vec3 forward, float time) const {
-        if (firstVertex == UINT32_MAX)
+        if (motes_.empty())
             return;
-        if (scene.deform.firstVertex != firstVertex || scene.vertices.size() != firstVertex + count * 4 ||
-            scene.deform.firstDraw + 1u != scene.draws.size() || scene.draws.back().material != dust.material)
+        if (!motes_.startsTail(scene) || !motes_.matches(scene))
             throw std::logic_error("Scene effects no longer own the dynamic geometry");
         const auto cloud = motes(dust, eye, forward, time);
-        std::copy(cloud.vertices.begin(), cloud.vertices.end(), scene.vertices.begin() + firstVertex);
+        std::copy(cloud.vertices.begin(), cloud.vertices.end(), scene.vertices.begin() + motes_.firstVertex());
         ++scene.deform.revision;
     }
 };

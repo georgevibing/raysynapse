@@ -27,10 +27,12 @@ Exercise an authored sign, moving effects, a camera rack and an animated import.
 | ID | Deliverable | Stage | Required result |
 |---|---|---|---|
 | P2.1 | [Decals and localized wear](progress.md#c13-coverage-and-frame-comparison) | Experimental | Clipped colour, normal and roughness layers adhere on corners and moving receivers. Validate depth, blend order and UVs through extreme angles and overlap. No bleeding onto unrelated surfaces. |
-| P2.2 | Particles and environmental effects | Experimental | Reusable GPU simulation and fallback with deterministic emission, depth fades, sorted transparency, wind, animated sprites and trails. Test dust, rain, smoke and sparks through reversals and camera crossings with bounded live storage. |
+| P2.2 | [Particles and environmental effects](../examples/last-coal/README.md) | Experimental | Reusable GPU simulation and fallback with deterministic emission, depth fades, sorted transparency, wind, animated sprites and trails. Test dust, rain, smoke and sparks through reversals and camera crossings with bounded live storage. |
 | P2.3 | [Cinematic camera](optics.md#stage-camera-takes) | Experimental | Reproducible sensor, focal length, exposure, focus, aperture, shutter, camera paths and clean capture. Check depth of field, bokeh and motion blur against lens and time integration through foreground edges. |
 | P2.4 | Animated models | Experimental | Play, scrub, blend, restart and seek skinned and morphed clips. Match independent poses, bounds, normals, deformation motion vectors and shadows. Rejected loads leave the previous scene usable. |
 | P2.5 | [Blender and glTF workflow](import-report.md#check-a-blender-camera) · [Evidence](progress.md#check-a-blender-import) | Experimental | Predictable export, batch preparation and import report. Verify UV sets, cameras, lights, emissive textures, KTX2, Meshopt, Draco and extensions against known fixtures. Diagnose unsupported content before loss. Round trip a real authored asset in both hosts. |
+
+**P2.2 study.** Track [The Last Coal](last-coal-plan.md#6-order-of-work) separately from the mixed rig, weather, trails and depth controls. Its fire and smoke are experimental custom passes. See the [effect runtime](fx-runtime.md), [particle simulation](gpu-particles.md) and [volume source](pyro.md).
 
 **Phase exit.** Deliver an independently reusable scene and short tutorials from Blender export to a recorded shot. The shot must combine all five features, survive edits, cuts, toggles, free flight and reload, and pass Phase 1 again. A CPU geometry helper or a bind-pose preview alone cannot close these rows.
 

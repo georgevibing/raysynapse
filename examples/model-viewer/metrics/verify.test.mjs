@@ -64,6 +64,10 @@ test('Reproducible route and boundary checks', () => {
 });
 
 test('Stage route starts at author pose, with bounded orbit and step', () => {
+  const mixed = 'view 0 0 1 0\nrig-origin -.1 2.4 .3';
+  assert.deepEqual(parseStage(mixed).rigOrigin, [-.1, 2.4, .3]);
+  assert.throws(() => parseStage(mixed + '\nrig-origin 0 1 2'));
+  assert.throws(() => parseStage('view 0 0 1 0\nrig-origin 0 1 NaN'));
   const s = parseStage('# test\nview -.13 -.049 4.1 -.58\nkey .21 .33 .52\npoint 0 1 2 3 4 5 6 7\nspin Seconds -6');
   const route = path(420, 'orbit', null, s);
   assert.equal(s.lights, 1);

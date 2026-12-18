@@ -91,6 +91,7 @@ class Viewer {
     // pipeline configuration and submitted inputs before scaling up a run.
     bool metricsTiming = false, metricsStage = false;
     const engine::render::Scene& metricsScene() const { return *scene; }
+    const SceneEffects& metricsParticles() const { return sceneEffects; }
     unsigned metricsSamples = 1;
     mutable engine::gpu::Quality metricsQuality{};
     engine::gpu::Pipeline& metricsPipe() { return *pipeline; }
@@ -238,23 +239,33 @@ class Viewer {
         resetHistory();
     }
 
-    bool load(const std::filesystem::path& packPath, const std::filesystem::path& stagePath = {}) {
+    bool load(const std::filesystem::path& packPath, const std::filesystem::path& stagePath = {},
+              const std::filesystem::path& stageRig = {}) {
         try {
             ClipPlayer nextClips;
             auto extension = packPath.extension().string();
             for (auto& ch : extension)
                 if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
             const bool rig = extension == ".rig";
+            if (!stageRig.empty() && (stagePath.empty() || rig))
+                throw std::invalid_argument("A second rig input requires a static pack and its stage");
             if (rig && !stagePath.empty())
                 throw std::invalid_argument("A stage requires its matching static pack");
             auto nextScene = std::make_unique<engine::render::Scene>(
                 rig ? nextClips.loadRig(packPath) : engine::assets::loadScene(packPath, {.validateSurface = true}));
             nextScene->updateWorld();
             auto nextStage = Stage::read(stagePath, *nextScene);
-            const auto nextBounds = rig ? motionBounds(nextClips, *nextScene) : computeModelBounds(*nextScene);
+            auto nextBounds = rig ? motionBounds(nextClips, *nextScene) : computeModelBounds(*nextScene);
             SceneEffects nextEffects;
             if (nextStage.effects)
                 nextEffects.prepare(*nextScene, nextStage.decal, nextStage.emitter);
+            if (!stageRig.empty()) {
+                // This entire scene is still private to the pending load.
+                auto actor = engine::animation::appendActor(*nextScene, stageRig);
+                nextScene->nodes.at(actor.node).local[3] += glm::vec4(nextStage.rigOrigin, 0);
+                nextClips.attachActor(*nextScene, std::move(actor), {.prefix = nextEffects.range()});
+                nextBounds = motionBounds(nextClips, *nextScene);
+            }
             const SceneDrawCounts nextCounts = computeSceneDrawCounts(*nextScene);
             (void)engine::render::bindMaterials(*nextScene);
 
@@ -586,10 +597,13 @@ class Viewer {
         // single-frame shading for that rig instead of reusing unrelated temporal history.
         bool temporal = studioEnabled;
         if (clips.active()) {
+            if (!clips.matches(*scene))
+                throw std::runtime_error("Dynamic draw ranges changed after attachment");
             if (!clips.setPackedMotion(studioEnabled))
                 temporal = false;
             const double dt = std::max(0.0, double(timeSeconds) - previousTime);
-            if (!clips.advance(dt))
+            const bool rewind = stage.enabled && clips.playing() && timeSeconds < previousTime;
+            if (!(rewind ? clips.seek(timeSeconds) : clips.advance(dt)))
                 throw std::runtime_error("Invalid animation interval");
             previousTime = timeSeconds;
         }
@@ -660,6 +674,8 @@ class Viewer {
 #ifdef MODEL_VIEWER_METRICS
         metricsView = view;
         metricsEffects = effects;
+        metricsEffects.packedMotion = clips.packedMotion();
+        metricsEffects.firstPackedDraw = clips.firstPackedDraw();
         metricsLighting = lighting;
 #endif
         StatsPolicy statsPolicy;

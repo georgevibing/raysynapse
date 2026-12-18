@@ -73,7 +73,7 @@ struct Effects {
     float reflections = 1;
     bool shadows = true;
     unsigned samples = 16;
-    bool packedMotion = false; // All deformed draws carry previous position and RGB8.
+    bool packedMotion = false; // Decode previous position and RGB8 in a suffix of the dynamic draws.
     float environmentScale = 1;
     Measurement measurement = Measurement::none;
     unsigned channel = 0;
@@ -99,7 +99,19 @@ struct Effects {
     // Reconstruct jittered current colour at fixed display centres before
     // temporal blending. Opt-in for photometric raster without atmosphere.
     bool recenter = false;
+    // Keep earlier dynamic RGBA geometry in the same upload/refit tail. The default
+    // preserves whole-tail packing for clients with only a skinned mesh.
+    unsigned firstPackedDraw = UINT32_MAX;
     bool operator==(const Effects&) const = default;
+
+    [[nodiscard]] float motionStart(unsigned firstDynamic, std::size_t drawCount) const {
+        if (firstPackedDraw == UINT32_MAX)
+            return packedMotion && firstDynamic != UINT32_MAX ? float(firstDynamic) : -1.f;
+        if (!packedMotion || firstPackedDraw < firstDynamic || firstPackedDraw >= drawCount ||
+            firstPackedDraw > (1u << 24))
+            throw std::invalid_argument("Packed motion must begin at an existing dynamic draw");
+        return float(firstPackedDraw);
+    }
 
     // Grading and inspection happen after the linear history write.
     [[nodiscard]] bool sharesHistory(Effects previous) const {
@@ -157,8 +169,10 @@ class Pipeline final {
         if (input.width != width || input.height != height || input.gpuDriven ||
             input.sampling == render::Sampling::progressive)
             throw std::invalid_argument("Pipeline requires a matching direct single or temporal view");
-        if ((bend != nullptr) != (bendSize != 0) || (bend && !effects.packedMotion))
+        if ((bend != nullptr) != (bendSize != 0) ||
+            (bend && (!effects.packedMotion || effects.firstPackedDraw != UINT32_MAX)))
             throw std::invalid_argument("Bend pipeline requires its field and packed motion");
+        (void)effects.motionStart(renderer.output().firstDynamic, renderer.output().instances.size());
         if (bend) {
             bend->validate();
             input.cut |= !bend->compatible(lastBend);

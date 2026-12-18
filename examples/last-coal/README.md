@@ -1,0 +1,97 @@
+# The Last Coal
+
+[Light the fire](https://georgevibing.github.io/raysynapse/last-coal/) · [Watch the recording](https://georgevibing.github.io/raysynapse/media/last-coal.mp4) · [Read the scene code](scene.hpp)
+
+A wood fire in a cast iron bowl. One simulation moves the hot gas, smoke, sparks and ash. The Windows and browser players share C++ scene code and Slang shaders. This experimental example builds from main. The alpha 2 download predates it.
+
+## Try a gust
+
+1. Open the [live example](https://georgevibing.github.io/raysynapse/last-coal/) in desktop Chromium with hardware WebGPU. Drag to orbit and scroll closer. With reduced motion enabled, press **Play**.
+2. Choose **Gust**. The tips lean before the smoke clears. Move **Wind** left to push them back.
+3. Zoom out and look down at the wet stone. Move around the bowl until you see the reflected flame. Open **Controls** to switch between **Detailed** and **Linear** flow. Changing flow restarts the burn.
+4. Choose **Cut fuel**. Watch the flames vanish while smoke and hot particles continue to move.
+5. Choose **Restart** to restore the initial wind, fuel and camera. Reload to clear the whole session.
+
+No settings are saved. If WebGPU is unavailable, choose **Watch recording** to see a Windows capture. Choose **Live view** to return to the simulation. The recording has standard video controls.
+
+| Action | Web | Windows |
+| --- | --- | --- |
+| Orbit and zoom | Drag and scroll | Drag and scroll |
+| Push the flame sideways | Gust | G |
+| Stop or restore the source | Cut fuel or Relight | F |
+| Pause or resume | Space | Space |
+| Step one tick | Period | Period |
+| Restart the burn | R | R |
+| Free flight and return | Backtick | Backtick |
+| Move in flight | WASD, E up, Q down, mouse to look | Same |
+| Hide browser controls | H | Window has no overlay |
+
+## Run from source
+
+Use the [build guide](../../docs/build.md) and put [Slang 2026.24](https://github.com/shader-slang/slang/releases/tag/v2026.24) on PATH. The first build fetches GLM. The checkout includes [two scanned surfaces](surfaces/README.md). CMake copies their 5.33 MiB pack beside the player. If loading fails, rebuild and serve that folder with its `coal.bin` intact.
+
+In a Visual Studio developer shell on Windows, run
+
+~~~sh
+make coal
+out/coal-native/player/last-coal.exe
+~~~
+
+For WebGPU activate Emscripten 7.0.5 and run
+
+~~~sh
+make coal-serve
+~~~
+
+Open [localhost](http://127.0.0.1:8080/). Use `make coal-serve PORT=8082` if another application uses port 8080. Stop the server with Ctrl+C. If a browser tab has an older player, rebuild and reload it before comparing frames.
+
+## Change the source
+
+Open [scene.hpp](scene.hpp). The scene passes the three measured log segments to the effect. Each segment has two endpoints and a radius in metres. The seed fixes the sequence of source variations.
+
+~~~cpp
+namespace fx = engine::render::fx;
+fx::World world;
+auto fire = world.play(fx::presets::woodFire(), {.source = fuelBed, .seed = 42});
+world.set(fire, fx::woodFire::wind, glm::vec3{.8f, 0, 0});
+world.advance();
+auto state = world.inspect(fire);
+~~~
+
+Try changing the seed to 31 and rebuilding. The individual jets should change. Set it back to 42 to recover the reference. The demo reads the horizontal X wind component each tick. To start with a steady wind on Windows, pass `--wind 0.8`.
+
+The [effect world](../../docs/fx-runtime.md) supplies time, inputs and CPU particles. A host attaches the [GPU simulation](../../docs/pyro.md), [particle pass](../../docs/gpu-particles.md) and [volume shader](../../engine/device/shaders/pyro-render.slang) to render the plume. The example uses its own material pass, four opaque samples per pixel and explicit depth-aware compositing. Loading a model into the general viewer will not start this effect.
+
+## Save a matched frame
+
+~~~sh
+out/coal-native/player/last-coal.exe --capture reflection.png --take --ticks 310
+out/coal-native/player/last-coal.exe --capture calm.png --ticks 100
+out/coal-native/player/last-coal.exe --capture gust.png --ticks 130 --gust 105
+out/coal-native/player/last-coal.exe --capture smoke.png --ticks 155 --cut 130
+~~~
+
+Each command starts from tick zero at 60 simulation ticks per second. Choose a new file name to preserve earlier captures. Use `--take` with ticks 1–720 to follow the recording, including the foreground reflection at tick 310. Use `--linear` for trilinear scalar sampling. `--mode 1` hides the fire and keeps the compute workload active. `--mode 4` also skips the compute work. [Compare both players](review/README.md) with the same inputs.
+
+## Compare particle costs
+
+The default pool has 256 slots, with up to 42 active. Each step samples the simulated air velocity, updates ash and sparks, sorts by depth and draws visible instances indirectly. Use `--dense` or `?dense` to skip sorting and submit every slot.
+
+To stress the pool, choose `--particles 1024` or `?particles=1024`. This replaces both the allocation and active limit. Try 0, 1, 1024 and 65536. The last setting can be slow on some devices. Remove the option to restore the normal fire. The [GPU guide](../../docs/gpu-particles.md) explains the storage layout.
+
+## Record the camera move
+
+Build the player first. Each command needs a new directory. The web command uses the same [Playwright setup](review/README.md) as the comparison tests.
+
+~~~sh
+node examples/last-coal/record.mjs native out/fire-native
+node examples/last-coal/record.mjs web out/fire-web
+~~~
+
+Both replay the same twelve seconds of input. The camera pulls back, the wind changes direction and the fuel cuts off. Each folder contains 360 numbered PNG files and the hashes of the player inputs. Play at 30 frames per second. The simulation runs at 60 ticks per second. Recording reads pixels back to the CPU and cannot measure performance.
+
+## Current limits
+
+The simulation occupies a local 0.8 × 1.6 × 0.8 metre grid. A strong crosswind can carry smoke beyond it. The wood is static. Exposed seams emit gas and the coals change brightness. The model approximates combustion and illumination. It cannot predict real temperatures, smoke exposure or fire spread. The [qualification log](../../docs/progress.md) distinguishes working examples from production-ready features.
+
+See [how the brazier is built](construction.md) and [the research and acceptance plan](../../docs/last-coal-plan.md).

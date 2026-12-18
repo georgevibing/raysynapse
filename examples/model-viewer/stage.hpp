@@ -30,7 +30,7 @@ struct Stage {
     glm::vec3 key{1};
     bool enabled = false;
     bool effects = false;
-    glm::vec3 decal{}, emitter{};
+    glm::vec3 decal{}, emitter{}, rigOrigin{0};
 
     static Stage read(const std::filesystem::path& file, const engine::render::Scene& scene) {
         Stage result;
@@ -40,6 +40,7 @@ struct Stage {
         std::ifstream input(file);
         if (!input) throw std::invalid_argument("Cannot open stage file");
         std::string line, kind;
+        bool haveRigOrigin = false;
         while (std::getline(input, line)) {
             std::istringstream row(line);
             if (!(row >> kind) || kind.starts_with('#')) continue;
@@ -72,6 +73,9 @@ struct Stage {
                 lamp.range = number(.01f, 10000);
                 lamp.radius = number(.001f, lamp.range);
                 result.lights.push_back(lamp);
+            } else if (kind == "rig-origin" && !haveRigOrigin) {
+                result.rigOrigin = {number(-10000, 10000), number(-10000, 10000), number(-10000, 10000)};
+                haveRigOrigin = true;
             } else if (kind == "fx" && !result.effects) {
                 auto centre = [&] {
                     return glm::vec3{number(-10000, 10000), number(-10000, 10000), number(-10000, 10000)};

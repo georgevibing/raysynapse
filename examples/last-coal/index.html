@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#080c10">
+<meta name="description" content="Orbit a wood fire, stir the smoke and watch the coals cool in this live WebGPU example.">
+<meta property="og:image" content="https://georgevibing.github.io/raysynapse/media/last-coal.webp">
+<title>The Last Coal · RaySynapse</title>
+<link rel="icon" href="data:,">
+<style>
+:root{color-scheme:dark;--ember:#ff945e;--text:#f6eee7;--glass:#0e1216e8}
+*{box-sizing:border-box}
+body{margin:0;background:#080c10;color:var(--text);font:500 14px/1.5 system-ui,sans-serif}
+main{position:relative;display:grid;place-items:center;height:100dvh;min-height:320px;overflow:hidden}
+canvas,video{width:100%;height:100%;object-fit:contain;position:absolute;inset:0}
+canvas{touch-action:none;cursor:grab}canvas:active{cursor:grabbing}
+header,footer{position:absolute;left:4%;right:4%;display:flex;align-items:center;gap:12px}
+header{top:max(22px,env(safe-area-inset-top));align-items:flex-start}
+h1{font:normal clamp(30px,3.8vw,60px)/1.08 Georgia,serif;letter-spacing:-.04em;margin:8px 0}
+.title{margin-right:auto;pointer-events:none;text-shadow:0 2px 12px #0008}
+.tag,output,.brand{font:500 11px/1.6 ui-monospace,monospace;letter-spacing:.085em;text-transform:uppercase}
+.tag{color:var(--ember)}output{color:#c3cdd5;letter-spacing:.04em}
+a{color:inherit;text-decoration:none}
+button,summary,header a{cursor:pointer;font:inherit;color:inherit;background:none;border:0;padding:10px 15px;border-radius:22px;transition:background .16s ease,color .16s ease,transform .16s ease}
+button:hover,summary:hover,header a:hover{background:#ffffff18;color:#fff}
+button:active{transform:scale(.97)}
+button:focus-visible,summary:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid var(--ember);outline-offset:3px}
+footer{bottom:max(24px,env(safe-area-inset-bottom));justify-content:center;pointer-events:none}
+.controls,details,header a,#status{border:1px solid #fff2;background:var(--glass);box-shadow:0 12px 40px #0004}
+.controls{pointer-events:auto;display:flex;padding:7px;align-items:center;justify-content:center;flex-wrap:wrap;border-radius:32px;gap:3px}
+#pause{background:var(--ember);color:#19110a;min-width:80px;font-weight:650}#pause:hover{background:#ffb385}
+label{display:flex;align-items:center;gap:10px;padding:4px 12px}
+input{accent-color:var(--ember);width:116px;cursor:pointer}
+select{font:inherit;background:#1f242a;border:1px solid #fff3;border-radius:6px;padding:4px 8px}#rate{color:#c3cdd5;font-size:12px}
+#speed{color:#e1c4ad;font:12px ui-monospace,monospace;min-width:65px;text-align:right}
+details{border-radius:22px;max-width:min(320px,74vw)}
+summary{list-style:none;text-align:center}
+details[open] summary{color:var(--ember)}
+details div{padding:0 21px 12px}details p{margin:6px 0 14px}
+#status{position:absolute;max-width:min(400px,90%);padding:24px;text-align:center;border-radius:20px}
+#status:has(#error:empty){display:none}
+#live{display:none}.recording #live{display:block;color:var(--ember);background:var(--glass)}
+.tag a{pointer-events:auto;font:inherit;border:0;padding:0;background:none;color:inherit}
+.tag a:hover{text-decoration:underline}
+#watch{background:#fcece0;color:#17120e}
+body.clean header,body.clean footer,body.recording footer,body.recording details,body.recording #status,body.recording canvas{display:none}
+@media(max-width:740px){body{font-size:13px}header{gap:4px}header a,summary,button{padding:9px 10px}.controls{border-radius:24px}label{order:2;width:100%}input{flex:1}details[open]{position:absolute;right:0}output,.tag{font-size:10px}h1{font-size:28px}.title{max-width:52vw}}
+@media(max-aspect-ratio: 4/5){canvas{object-fit:cover;height:min(100%,119vw);top:50%;transform:translateY(-50%)}
+main{background:linear-gradient(180deg,#101821 0%,#080c10 28%,#080c10 100%)}}
+@media(max-height:500px){header{top:8px}footer{bottom:8px}h1{font-size:22px}.controls{padding:3px}.tag,output{display:none}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+<canvas width="1672" height="941" aria-label="Interactive wood fire. Drag to orbit and scroll to zoom."></canvas>
+<video hidden controls playsinline preload="none" aria-label="Recorded demonstration of The Last Coal"></video>
+<header>
+<div class="title"><span class="tag"><a href="https://georgevibing.github.io/raysynapse/">RaySynapse</a> &nbsp; / &nbsp; VFX</span>
+<h1>The Last Coal</h1>
+<output>Preparing WebGPU…</output></div>
+<a href="https://georgevibing.github.io/raysynapse/docs/last-coal/">Tutorial ↗</a>
+<a id="live" href="./">Live view</a>
+<details><summary>Controls</summary><div>
+<p>Drag to orbit. Scroll to move closer. Press backtick to fly, move with WASD, rise or descend with E and Q. Press backtick again to return.</p>
+<p>Space pauses. Period advances one tick. R restarts. H hides or restores controls.</p>
+<p>Use the crosswind slider to bend the smoke. Press Gust for a short push.</p>
+<label>Flow <select id="quality"><option value="high">Detailed</option><option value="linear">Linear</option></select></label>
+<p id="rate">1672 × 941 · 4× MSAA</p>
+<button id="watch">Watch recording</button>
+</div></details>
+</header>
+<footer>
+<div class="controls">
+<button id="pause">Pause</button><button id="step" title="Pause and advance one tick">Step</button>
+<button id="fuel">Cut fuel</button><button id="gust">Gust</button>
+<label>Wind <input aria-label="Crosswind in metres per second" type="range" min="-2" max="2" step="0.05" value="0">
+<span id="speed">0.00 m/s</span></label>
+<button id="reset">Restart</button>
+</div>
+</footer>
+<div id="status"><p id="error" role="alert"></p><button id="fallback">Watch recording</button></div>
+</main>
+<script type="module" src="player.mjs"></script>
+</body></html>

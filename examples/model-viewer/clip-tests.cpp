@@ -1,8 +1,10 @@
 #include "clip-player.hpp"
+#include "scene-fx.hpp"
 #include <engine/render/bindings.hpp>
 #include <engine/render/renderer.hpp>
 #include <glm/ext/matrix_transform.hpp>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <iostream>
 #include <limits>
@@ -44,6 +46,7 @@ struct StubLighting {
 
 struct StubEffects {
     bool packedMotion = false;
+    unsigned firstPackedDraw = UINT32_MAX;
 };
 
 struct StubPipeline {
@@ -51,6 +54,7 @@ struct StubPipeline {
     unsigned drawCalls = 0;
     bool lastCut = false;
     bool lastPackedMotion = false;
+    unsigned firstPackedDraw = UINT32_MAX;
     uint64_t lastRevision = 0;
     bool reject = false;
 
@@ -62,6 +66,7 @@ struct StubPipeline {
         ++drawCalls;
         lastCut = view.cut;
         lastPackedMotion = effects.packedMotion;
+        firstPackedDraw = effects.firstPackedDraw;
         lastRevision = scene ? scene->deform.revision : 0;
     }
 };
@@ -458,6 +463,104 @@ void testRestOnlyAndPackedLimits(const std::filesystem::path& ribbon) {
                   "Motion packing incompatible adjacent draws accepted");
 }
 
+void testMixedRanges(const std::filesystem::path& ribbon) {
+    using namespace engine::render;
+    Scene scene;
+    scene.nodes.push_back({"Panel"});
+    scene.materials.push_back({"Leather"});
+    scene.draws.push_back({0, 0, 0, 6, {-.31f, -.2f, 0}, {.31f, .2f, 0}});
+    for (glm::vec2 p : {glm::vec2{-.31f, -.2f}, {.31f, -.2f}, {.31f, .2f}, {-.31f, .2f}})
+        scene.vertices.push_back({{p, 0}, {0, 0, 1}, {0, 0}, {1, 0, 0, 1}, glm::vec4{1}});
+    scene.indices = {0, 1, 2, 0, 2, 3};
+    scene.updateWorld();
+    model_viewer::SceneEffects dust;
+    dust.prepare(scene, {0, 0, 0}, {0, .5f, 1});
+    const auto dustOnly = scene;
+    const auto d = scene.deform;
+    const auto fxStart = d.firstVertex;
+    const auto actorStart = scene.vertices.size();
+    const auto update = [&](Scene& s, float t) { dust.update(s, {0, 0, 3}, {0, 0, -1}, t); };
+    const auto equal = [](const Scene& a, const Scene& b, size_t start, size_t count) {
+        return !std::memcmp(a.vertices.data() + start, b.vertices.data() + start, count * sizeof(Vertex));
+    };
+    ClipPlayer player;
+    requireThrows([&] { player.attachRig(scene, ribbon, {.packedMotion = true}); },
+                  "Undeclared dynamic prefix accepted");
+    require(scene.vertices.size() == actorStart && scene.deform.revision == d.revision &&
+                scene.indices == dustOnly.indices && !player.active(), "Failed attach mutated FX");
+    requireThrows([&] { (void)model_viewer::DynamicRange(scene, d.firstDraw, SIZE_MAX, fxStart, SIZE_MAX); },
+                  "Overflowing range accepted");
+    auto invalid = scene;
+    auto actor = engine::animation::appendActor(invalid, ribbon);
+    auto overlap = actor;
+    --overlap.firstVertex;
+    const model_viewer::ClipOptions packed{.packedMotion = true, .prefix = dust.range()};
+    requireThrows([&] { player.attachActor(invalid, overlap, packed); }, "Overlapping actor accepted");
+    actor.rig.vertices[0].color.a = .5f;
+    requireThrows([&] { player.attachActor(invalid, actor, packed); }, "Translucent vertex accepted");
+    require(!player.active() && invalid.deform.revision == d.revision &&
+                equal(dustOnly, invalid, 0, actorStart), "Failed validation partially published");
+
+    player.attachRig(scene, ribbon, packed);
+    require(scene.deform.firstDraw == d.firstDraw && scene.deform.firstVertex == fxStart &&
+                player.firstPackedDraw() == d.firstDraw + 1 && player.actor()->firstVertex == actorStart &&
+                dust.liveCount() == 256 && dust.range().vertexCount() == 1024, "Mixed ownership counters");
+    auto second = dustOnly;
+    ClipPlayer other;
+    other.attachRig(second, ribbon, packed);
+    auto control = dustOnly;
+    const auto topology = scene.indices;
+    for (unsigned i = 1; i <= 30; ++i) {
+        const float t = float(i) / 60;
+        update(scene, t);
+        require(player.step(scene, 1. / 60) && other.step(second, 1. / 60), "Mixed skin failed");
+        update(second, t);
+        update(control, t);
+        require(equal(scene, second, 0, scene.vertices.size()) && equal(scene, control, 0, actorStart) &&
+                    scene.indices == topology && second.indices == topology,
+                "Producer order changed rig, particle alpha or indices");
+    }
+
+    require(player.setPlaying(false) && player.publish(scene), "Mixed pause failed");
+    const auto paused = scene;
+    update(scene, 1.f);
+    const auto revision = scene.deform.revision;
+    require(player.step(scene, 0) && scene.deform.revision == revision &&
+                equal(scene, paused, actorStart, scene.vertices.size() - actorStart) &&
+                !equal(scene, paused, fxStart, dust.range().vertexCount()), "Paused rig changed during FX update");
+    const auto saved = scene;
+    StubPipeline pipeline{.scene = &scene};
+    auto view = makeDefaultView(player.restBounds());
+    view.cut = true;
+    player.submit(pipeline, scene, view, StubLighting{}, StubEffects{});
+    require(pipeline.lastCut && pipeline.lastPackedMotion && pipeline.firstPackedDraw == d.firstDraw + 1 &&
+                equal(scene, saved, 0, actorStart), "Packed camera cut touched earlier RGBA draws");
+
+    auto stale = scene;
+    stale.indices[stale.draws[d.firstDraw].firstIndex] = static_cast<std::uint32_t>(actorStart);
+    requireThrows([&] { update(stale, 2); }, "FX accepted changed indices");
+    require(!player.publish(stale) && stale.deform.revision == scene.deform.revision &&
+                equal(scene, stale, 0, scene.vertices.size()), "Clean pose ignored stale topology");
+    stale = scene;
+    stale.draws.back().firstIndex = UINT32_MAX;
+    require(!player.publish(stale) && !player.detach(stale) && player.active(), "Stale actor range accepted");
+    stale = scene;
+    stale.deform.firstVertex = static_cast<std::uint32_t>(actorStart);
+    requireThrows([&] { update(stale, 2); }, "Shifted FX range accepted");
+    require(!player.publish(stale), "Moved upload start accepted");
+
+    const auto actorNode = player.actor()->node;
+    require(player.detach(scene) && !player.active() && !scene.nodes[actorNode].visible &&
+                scene.indices == topology && equal(scene, saved, 0, actorStart), "Detach damaged particles");
+    view.cut = false;
+    player.submit(pipeline, scene, view, StubLighting{}, StubEffects{});
+    require(pipeline.lastCut && !pipeline.lastPackedMotion && pipeline.firstPackedDraw == UINT32_MAX,
+            "Detach left a packed suffix or stale history");
+    update(scene, 0);
+    update(control, 0);
+    require(equal(scene, control, 0, actorStart), "Dust replay failed after detach");
+}
+
 void testDiskRigFile(const std::filesystem::path& rigPath) {
     ClipPlayer player;
     auto scene = player.loadRig(rigPath);
@@ -503,6 +606,7 @@ int main(int argc, char** argv) try {
     testCutAndSeekMotionResetThroughPipeline(argv[1]);
     testValidationAndErrorRecovery(argv[1]);
     testRestOnlyAndPackedLimits(argv[1]);
+    testMixedRanges(argv[1]);
     for (int i = 1; i < argc; ++i)
         testDiskRigFile(argv[i]);
     std::cout << "model-viewer-clip-tests passed\n";

@@ -21,7 +21,8 @@ struct Step {
 };
 std::unique_ptr<model_viewer::Viewer> viewer;
 void setup(const std::filesystem::path& pack, const std::filesystem::path& shaders, unsigned samples,
-           const Look& look, bool timing, const std::filesystem::path& stage) {
+           const Look& look, bool timing, const std::filesystem::path& stage,
+           const std::filesystem::path& rig) {
     if (samples != 1 && samples != 4)
         throw std::invalid_argument("Expected one or four samples");
     if (viewer)
@@ -30,7 +31,7 @@ void setup(const std::filesystem::path& pack, const std::filesystem::path& shade
     viewer->metricsSamples = samples;
     viewer->metricsTiming = timing;
     viewer->metricsStage = !stage.empty();
-    if (!viewer->load(pack, stage))
+    if (!viewer->load(pack, stage, rig))
         throw std::runtime_error(viewer->error());
     if (viewer->presentation().enabled != viewer->metricsStage)
         throw std::runtime_error("Viewer loaded the wrong stage");
@@ -103,10 +104,17 @@ std::string inspect() {
           << ",\"fallbacks\":" << sh.fallbacks;
     }
     if (stage.effects) {
-        const auto& mesh = viewer->metricsScene();
-        s << ",\"moteVertices\":" << mesh.vertices.size() - mesh.deform.firstVertex
+        const auto& motes = viewer->metricsParticles();
+        s << ",\"moteVertices\":" << motes.range().vertexCount()
+          << ",\"moteLive\":" << motes.liveCount()
+          << ",\"moteDraw\":" << motes.range().firstDraw()
           << ",\"fx\":[" << stage.decal.x << "," << stage.decal.y << "," << stage.decal.z
           << "," << stage.emitter.x << "," << stage.emitter.y << "," << stage.emitter.z << "]";
+    }
+    if (viewer->playback().active()) {
+        s << ",\"rigVertices\":" << viewer->playback().actor()->rig.vertices.size()
+          << ",\"rigTime\":" << viewer->playback().time()
+          << ",\"firstPackedDraw\":" << (e.packedMotion ? std::to_string(e.firstPackedDraw) : "null");
     }
     if (!stage.rotor.empty()) {
         const auto rotation = glm::inverse(stage.rest) * viewer->metricsScene().nodes.at(stage.index).local;
@@ -132,7 +140,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char* preparePerf(unsigned samples, int st
                                                        float sensor, float ev, int hasStage) try {
     setup("/input.pack", "/shaders", samples,
           {studio != 0, filmic != 0, temperature, contrast, saturation, bloom, debug, focal, sensor, ev}, false,
-          hasStage ? "/input.stage" : "");
+          hasStage ? "/input.stage" : "", hasStage == 2 ? "/input.rig" : "");
     return nullptr;
 } catch (const std::exception& e) {
     result = e.what();
@@ -154,8 +162,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char* inspectPerf() {
 int main(int argc, char** argv) try {
     using Clock = std::chrono::steady_clock;
     using Ms = std::chrono::duration<double, std::milli>;
-    if ((argc != 5 && argc != 6) || std::string_view(argv[1]) != "--perf")
-        throw std::invalid_argument("Usage: viewer-metrics --perf PACK OUTPUT timing|capture|control [STAGE]");
+    if (argc < 5 || argc > 7 || std::string_view(argv[1]) != "--perf")
+        throw std::invalid_argument("Usage: viewer-metrics --perf PACK OUTPUT timing|capture|control [STAGE [RIG]]");
     const auto mode = std::string_view(argv[4]);
     const bool timing = mode == "timing";
     if (!timing && mode != "capture" && mode != "control")
@@ -184,7 +192,7 @@ int main(int argc, char** argv) try {
     results.reserve(count);
     const auto begin = Clock::now();
     setup(argv[2], std::filesystem::absolute(argv[0]).parent_path() / "shaders", samples, look, timing,
-          argc == 6 ? argv[5] : "");
+          argc >= 6 ? argv[5] : "", argc >= 7 ? argv[6] : "");
     const auto setupMs = Ms(Clock::now() - begin).count();
     for (size_t i = 0; i < path.size(); ++i) {
         const auto start = Clock::now();

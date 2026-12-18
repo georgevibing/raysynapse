@@ -360,7 +360,9 @@ function syncSceneUI() {
         const name = mod.UTF8ToString(mod._rs_clip_name());
         el.sceneTitle.textContent = name || scene.name;
         parts.push(`Clip ${mod._rs_clip_index() + 1}/${count}`);
-        parts.push(mod._rs_clip_playing() ? 'Playing' : `Paused at ${mod._rs_clip_time().toFixed(2)} s`);
+        if (!scene.take) {
+          parts.push(!scene.paused && mod._rs_clip_playing() ? 'Playing' : `Paused at ${mod._rs_clip_time().toFixed(2)} s`);
+        }
       } else {
         parts.push('Rest pose');
       }
@@ -382,7 +384,7 @@ function syncSceneUI() {
 
     const detail = [];
     if (scene.take) detail.push('T orbit', 'P pause/play', 'J/L step', 'K replay');
-    if (scene.rig && state.module._rs_clip_count()) {
+    if (!scene.take && scene.rig && state.module._rs_clip_count()) {
       detail.push('P pause/play', 'N next', 'Shift+N previous', 'J/L step', 'K rewind');
     }
     if (scene.stats) {
@@ -592,7 +594,7 @@ function stepFrame(now) {
   const dt = lastFrameTime > 0 ? (now - lastFrameTime) / 1000 : 0;
   let keepRunning = false;
 
-  const playing = state.scene.rig ? state.module._rs_clip_playing() : state.scene.stagePose && !state.scene.paused;
+  const playing = state.scene.stagePose ? !state.scene.paused : state.scene.rig && state.module._rs_clip_playing();
   if (state.scene.take) {
     if (!state.camera.flying && state.module._rs_take_playing()) {
       state.module._rs_take_advance(dt);
@@ -1242,7 +1244,8 @@ function wireKeyboardControls() {
       return;
     }
 
-    if (state.scene.rig && ['KeyP', 'KeyN', 'KeyJ', 'KeyL', 'KeyK'].includes(e.code) &&
+    if (state.scene.rig && !state.scene.take && !(state.scene.stagePose && e.code === 'KeyP') &&
+        ['KeyP', 'KeyN', 'KeyJ', 'KeyL', 'KeyK'].includes(e.code) &&
         !isTextOrSelectTarget(e.target)) {
       e.preventDefault();
       if (e.repeat && e.code !== 'KeyJ' && e.code !== 'KeyL') return;
@@ -1273,6 +1276,11 @@ function wireKeyboardControls() {
       e.preventDefault();
       if (!e.repeat) {
         state.scene.paused = !state.scene.paused;
+        if (state.scene.rig && state.module._rs_clip_count()) {
+          if (Boolean(state.module._rs_clip_playing()) === state.scene.paused)
+            state.module._rs_clip_key(80, 0);
+          syncSceneUI();
+        }
         announce(state.scene.paused ? 'Animation paused' : 'Animation playing');
         requestDraw();
       }
@@ -1648,7 +1656,7 @@ function wireResizeAndPreferences() {
 }
 
 // Explicit opt-in to fixed adjacent demo files. Query values never become paths.
-async function loadDemo(mod, still, rig) {
+async function loadDemo(mod, still, staged, rig) {
   const local = async (name, limit) => {
     const response = await fetch('./' + name, { redirect: 'error' });
     if (!response.ok || Number(response.headers.get('content-length')) > limit)
@@ -1661,14 +1669,15 @@ async function loadDemo(mod, still, rig) {
   try {
     let size = 0;
     const maxBytes = 256 * 1024 * 1024;
-    const files = rig ? [['demo.rig', maxBytes]] : [['demo.stage', 65536], ['demo.pack', maxBytes]];
+    const files = staged ? [['demo.stage', 65536], ['demo.pack', maxBytes]] : [];
+    if (rig) files.push(['demo.rig', maxBytes]);
     for (const [file, limit] of files) {
       const bytes = await local(file, limit);
       mod.FS.writeFile('/' + file, bytes);
       copied.push('/' + file);
       size += bytes.length;
     }
-    if (rig) {
+    if (!staged) {
       if (!mod._rs_load(3)) throw new Error(readModuleError(mod) || 'Invalid rig.');
       if (still && mod._rs_clip_count() && !mod._rs_clip_seek(0)) throw new Error('Cannot pause clip.');
       state.scene = {
@@ -1677,7 +1686,7 @@ async function loadDemo(mod, still, rig) {
       };
       return;
     }
-    if (!mod._rs_load(2)) throw new Error(readModuleError(mod) || 'Invalid staged scene.');
+    if (!mod._rs_load(rig ? 4 : 2)) throw new Error(readModuleError(mod) || 'Invalid staged scene.');
     const stagePose = {
       yaw: mod._rs_view(0),
       pitch: mod._rs_view(1),
@@ -1686,7 +1695,7 @@ async function loadDemo(mod, still, rig) {
     };
     state.scene = {
       isExample: false, name: 'Night Line', fileName: 'demo.pack', fileBytes: size,
-      warnings: [], stagePose, seconds: 0, paused: still, hasTake: Boolean(mod._rs_has_take()),
+      warnings: [], stagePose, rig, seconds: 0, paused: still, hasTake: Boolean(mod._rs_has_take()),
     };
     Object.assign(state.camera, stagePose);
     state.studio = createStudioState({ enabled: true });
@@ -1695,6 +1704,12 @@ async function loadDemo(mod, still, rig) {
     syncStudioUI();
     syncCameraUI();
   } catch (error) {
+    if (staged && rig) {
+      throw new ViewerError('Stage and Rig Load Failed', error.message, [
+        'Install demo.pack, demo.stage and demo.rig beside index.html and reload.',
+        'Open ?stage to try the same scene without the actor.',
+      ]);
+    }
     if (rig) {
       throw new ViewerError('Rig Load Failed', error.message, [
         'Place a compiled demo.rig beside index.html and reload.',
@@ -1786,15 +1801,10 @@ async function start() {
   if (query.has('shot') && (!staged || query.getAll('shot').length !== 1)) {
     throw new ViewerError('Invalid Camera Take', 'Use a single shot frame with a stage.', ['Try ?stage&shot=0.']);
   }
-  if (staged && rig) {
-    throw new ViewerError('Choose One Demo', 'A stage and a rig cannot share a model.', [
-      'Open ?stage or ?rig separately.',
-    ]);
-  }
   if (staged || rig) {
     if (rig) setCurtain('Loading Animation', 'Reading demo.rig...');
     else setCurtain('Loading Night Line', 'Preparing the railway hall...');
-    await loadDemo(mod, query.has('still'), rig);
+    await loadDemo(mod, query.has('still'), staged, rig);
     if (query.has('shot')) {
       const frame = query.get('shot');
       if (!/^\d{1,6}$/.test(frame) || !mod._rs_take_seek(Number(frame))) {

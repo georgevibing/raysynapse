@@ -4,7 +4,7 @@ The [site](https://georgevibing.github.io/raysynapse/) combines three custom Web
 
 ## Develop locally
 
-Use Node 24, pnpm 12.29.0, GNU Make, CMake 3.28+, Ninja and an activated Emscripten 7.0.5 environment. Windows uses the system `tar`. Linux and macOS use `unzip`. Run from the repository root.
+Use Node 24, pnpm 12.29.0, GNU Make, CMake 3.28+, Ninja, [Slang 2026.24](https://github.com/shader-slang/slang/releases/tag/v2026.24) with `slangc` on PATH and an activated Emscripten 7.0.5 environment. Windows uses the system `tar`. Linux and macOS use `unzip`. Run from the repository root.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -16,6 +16,8 @@ Open [localhost](http://127.0.0.1:8080/). Stop with Ctrl+C. The first build fetc
 Without Make, run the underlying commands.
 
 ```sh
+emcmake cmake -S examples/last-coal -B out/coal-web -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build out/coal-web
 emcmake cmake -S examples/worlds -B out/flight -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel
 cmake --build out/flight
 node website/build.mjs

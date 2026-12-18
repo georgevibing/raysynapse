@@ -50,6 +50,15 @@ ${icon('play')}${icon('pause')}</button>
 <p>Orbit the camera, sweep the light across the lens or drop in your own GLB. The viewer reads your file locally.</p>
 <a class="text-link" href="docs/viewer/">Viewer guide ${icon('arrow')}</a>
 </div></div>
+<div class="feature" id="effects">
+<a href="last-coal/" class="viewer">
+<img src="media/last-coal.webp" loading="lazy" alt="Split logs burning in a riveted iron bowl on wet cobblestones">
+<span class="btn">${icon('play')} Light the fire ${icon('arrow')}</span></a>
+<div class="details"><div class="micro">Live example &nbsp; / &nbsp; Experimental</div>
+<h3>The Last Coal</h3>
+<p>Send a gust through the flames, orbit the coals and cut the fuel. Watch the smoke keep moving as the last embers fade.</p>
+<a class="text-link" href="docs/last-coal/">Fire and smoke tutorial ${icon('arrow')}</a>
+</div></div>
 <div class="modules">
 ${[['render','Frame preparation','Turn a scene and camera into ordered draws.'],['device','Two graphics backends','Share scene data and Slang shaders across players.'],['world','Large worlds','Stream cells and place objects in local coordinates.']].map(([id,title,body])=>`<a href="docs/${id}/"><span class="micro">engine::${id} ${icon('arrow')}</span><h3>${title}</h3><p>${body}</p></a>`).join('')}
 </div></section>

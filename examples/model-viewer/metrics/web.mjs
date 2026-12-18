@@ -1,7 +1,7 @@
 import createPerf from './perf.js';
 import { captureProbe, timingProbe, trackPayload } from './probes.mjs';
 
-export async function prepare({ samples, mode, look, hasStage = false }) {
+export async function prepare({ samples, mode, look, hasStage = false, hasRig = false }) {
   const canvas = document.querySelector('#view');
   if (canvas.width !== 1672 || canvas.height !== 941) throw Error('Wrong instrument size');
   if (!['capture', 'control', 'timing'].includes(mode)) throw Error('Unknown mode');
@@ -28,6 +28,12 @@ export async function prepare({ samples, mode, look, hasStage = false }) {
     if (!file.ok) throw Error('Stage unavailable');
     module.FS.writeFile('/input.stage', new Uint8Array(await file.arrayBuffer()));
   }
+  if (hasRig) {
+    if (!hasStage) throw Error('A rig requires a static stage');
+    const file = await fetch('/input.rig');
+    if (!file.ok) throw Error('Rig unavailable');
+    module.FS.writeFile('/input.rig', new Uint8Array(await file.arrayBuffer()));
+  }
   const capture = captureProbe(gpu, canvas);
   const timing = mode === 'timing' && timingProbe(gpu, hasStage);
   // Start payload tracking after instrumentation allocation. No resizing, maps or scene replacement.
@@ -39,7 +45,8 @@ export async function prepare({ samples, mode, look, hasStage = false }) {
   }
   const start = performance.now();
   const issue = module._preparePerf(samples, +look.studio, +look.filmic,
-    look.temperature, look.contrast, look.saturation, look.bloom, look.debug, look.focal ?? 0, look.sensor ?? 24, look.ev ?? 0, +hasStage);
+    look.temperature, look.contrast, look.saturation, look.bloom, look.debug, look.focal ?? 0, look.sensor ?? 24, look.ev ?? 0,
+    hasRig ? 2 : +hasStage);
   if (issue) throw Error(module.UTF8ToString(issue));
   await gpu.queue.onSubmittedWorkDone();
   const setupMs = performance.now() - start;

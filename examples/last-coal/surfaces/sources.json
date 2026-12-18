@@ -1,0 +1,44 @@
+{
+  "author": "ambientCG (Lennart Demes)",
+  "authorPage": "https://docs.ambientcg.com/legal/",
+  "license": "CC0-1.0",
+  "terms": "https://docs.ambientcg.com/license/",
+  "downloaded": "2026-12-18",
+  "technique": "Surface photogrammetry",
+  "output": "coal.bin",
+  "outputSha256": "354517c168073c45d1353f6c22e93238780a0aeac27a40fe4579b4691b0a09a6",
+  "materials": [
+    {
+      "id": "Rock043S",
+      "page": "https://ambientcg.com/view?id=Rock043S",
+      "use": "Dry surface of the modelled paving stones",
+      "tileMetres": 0.9,
+      "url": "https://ambientcg.com/get?file=Rock043S_1K-PNG.zip",
+      "resolved": "https://acg-download.struffelproductions.com/file/ambientCG-Web/download/Rock043S_1TSIoBRk/Rock043S_1K-PNG.zip",
+      "sha256": "28ab30612bf50f5db6376e830920891981b741aa4ad1c54d3b84c93385435147",
+      "mapSha256": {
+        "Color": "330fa653cb05e2190956ea5c3d1fb3276b4ea5ad27575cae55d6daacbf91401a",
+        "Roughness": "e5b3a5dc661471d284f3ab212f7382cf70ffc3d778f55b1b9790ca1ab0d564d5",
+        "NormalDX": "34abe4af0d56216b39b115a43da44f410bc7b31c7a17b931936f494668bb82b3",
+        "Displacement": "fb7deb6001626e1bdb755ca95880114d8765def5dac659631d44172897a9d281",
+        "AmbientOcclusion": "acc9b02cd9ae47257f40f8ae22ce1c1b50830cdb2a479556ac706ad75be79c43"
+      }
+    },
+    {
+      "id": "Bark014",
+      "page": "https://ambientcg.com/view?id=Bark014",
+      "use": "Fir bark relief and colour on the fuel",
+      "tileMetres": 1.2,
+      "url": "https://ambientcg.com/get?file=Bark014_1K-PNG.zip",
+      "resolved": "https://acg-download.struffelproductions.com/file/ambientCG-Web/download/Bark014_EGP4wVso/Bark014_1K-PNG.zip",
+      "sha256": "57b041e2b2494d7a044405317716db21accc9c876e0dfbc1480a6f0554a564ed",
+      "mapSha256": {
+        "Color": "6a4bdc1b737cb5886c64495b3c9b7cd2a1ae568550c87594537319edc66819c6",
+        "Roughness": "0675f21938dfca7db5632745e6ae42b3d38bd518ecff7d16e86c42f853bf90f1",
+        "NormalDX": "acb2b0ece25b867fb0dc8e568c77cfa2fb3911765e4b3e553f48259220ca70b9",
+        "Displacement": "80d4fe815b9ac1c7c1bcf45711f4dc0ece30d1dc0abdba343e82eb8f75da862f",
+        "AmbientOcclusion": "b9792d0963902c12a4c0b3c1db08b4195c2d58b44d9955ed90b072e40734d76b"
+      }
+    }
+  ]
+}

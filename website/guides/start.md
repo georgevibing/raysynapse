@@ -2,6 +2,8 @@
 
 RaySynapse is a modular C++23 renderer for Windows and the web. Start with a browser demo or build the core on your machine.
 
+[Light a wood fire](https://georgevibing.github.io/raysynapse/last-coal/) in desktop WebGPU. Press **Gust**, then **Cut fuel** and watch the smoke drift. Follow [The Last Coal](../../examples/last-coal/README.md) to run it on Windows or change the source.
+
 Try the [Night Line tutorial](../../examples/night-line/README.md) to build a Blender scene, play a ten-second camera take with **T** and compare Studio with the standard viewer. Requires a source build.
 
 ## Open a model

@@ -11,7 +11,7 @@ import { width, height, variants, sha, parseStage, path, checkFrame, pixels, sum
 const require = createRequire(import.meta.url);
 const { PNG } = require('pngjs');
 const { values: options } = parseArgs({ options: {
-  ...Object.fromEntries(['native', 'web', 'pack', 'stage', 'out', 'mode', 'variants', 'api', 'samples', 'frames',
+  ...Object.fromEntries(['native', 'web', 'pack', 'stage', 'rig', 'out', 'mode', 'variants', 'api', 'samples', 'frames',
     'warm', 'trials', 'route', 'poses', 'adapter', 'looks', 'capture-at'].map(k => [k, { type: 'string' }])),
   headed: { type: 'boolean' },
 } });
@@ -24,6 +24,8 @@ const native = resolve(options.native ?? 'win/player');
 const web = resolve(options.web ?? 'web/player');
 const pack = resolve(options.pack);
 const stagePath = options.stage ? resolve(options.stage) : null;
+const rigPath = options.rig ? resolve(options.rig) : null;
+assert(!rigPath || stagePath, '--rig requires --stage');
 const stage = stagePath ? parseStage(readFileSync(stagePath, 'utf8')) : null;
 const samples = +(options.samples ?? (stage ? 4 : 1));
 assert(!stage || samples === 4, 'A stage must use 4x photometric rendering');
@@ -86,6 +88,7 @@ const packHash = hashFile(pack);
 if (sources.native && sources.web) assert.deepEqual(sources.native.inputs.map(x => x.digest),
   sources.web.inputs.map(x => x.digest), 'Player source digests do not match');
 const stageHash = stagePath ? hashFile(stagePath) : null;
+const rigHash = rigPath ? hashFile(rigPath) : null;
 const routeSteps = path(warm + frames, route, custom, stage);
 const resolvePng = (dir, i) => join(dir, i + '.png');
 const hashRoute = sha(JSON.stringify(routeSteps));
@@ -93,13 +96,15 @@ mkdirSync(destination);
 writeJson(join(destination, 'inputs.json'), { mode, samples, warm, frames, trials, route, width, height,
   requested, looks, apis, packHash, hashRoute, programs, sources, routeSteps,
   stage, stagePath: stagePath ? relative(destination, stagePath) : null, stageHash,
+  rigPath: rigPath ? relative(destination, rigPath) : null, rigHash,
   native: relative(destination, native), web: relative(destination, web), pack: relative(destination, pack) });
 
 function nativeRun(dir, steps, look, profile) {
   const input = [[samples, steps.length, +look.studio, +look.filmic, look.temperature,
     look.contrast, look.saturation, look.bloom, look.debug, look.focal ?? 0, look.sensor ?? 24, look.ev ?? 0],
     ...steps.map(s => [s.tick, s.yaw, s.pitch, s.zoom, s.light, +!!s.capture, +s.cut, +!!s.take])];
-  const result = spawnSync(join(native, 'viewer-metrics.exe'), ['--perf', pack, dir, profile, ...(stagePath ? [stagePath] : [])], {
+  const files = [stagePath, rigPath].filter(Boolean);
+  const result = spawnSync(join(native, 'viewer-metrics.exe'), ['--perf', pack, dir, profile, ...files], {
     input: input.map(line => line.join(' ')).join('\n') + '\n',
     windowsHide: true, timeout: 1_800_000, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
   });
@@ -118,6 +123,7 @@ async function browserRun(dir, steps, look, profile) {
   const files = new Map(Object.keys(programs.web).map(f => ['/' + f, join(web, f)]));
   files.set('/input.pack', pack);
   if (stagePath) files.set('/input.stage', stagePath);
+  if (rigPath) files.set('/input.rig', rigPath);
   const mime = { '.html': 'text/html', '.js': 'application/javascript', '.mjs': 'application/javascript',
     '.wasm': 'application/wasm' };
   const server = createServer((req, res) => {
@@ -142,7 +148,8 @@ async function browserRun(dir, steps, look, profile) {
     page.on('console', item => messages.push(item.type() + ' ' + item.text()));
     page.on('pageerror', err => errors.push(err.message));
     await page.goto('http://127.0.0.1:' + server.address().port + '/index.html');
-    const data = await page.evaluate(params => window.prepare(params), { samples, mode: profile, look, hasStage: !!stage });
+    const data = await page.evaluate(params => window.prepare(params),
+      { samples, mode: profile, look, hasStage: !!stage, hasRig: !!rigPath });
     const cdp = await browser.newBrowserCDPSession();
     const { gpu } = await cdp.send('SystemInfo.getInfo');
     const adapter = data.adapter;
@@ -197,6 +204,15 @@ async function run(api, name, profile, steps, label, warmup) {
   const captures = [];
   for (let i = 0; i < rows.length; i++) {
     checkFrame(rows[i], steps[i], look, samples, profile === 'timing', stage);
+    if (rigPath) {
+      const { rigVertices, firstPackedDraw, moteLive, moteDraw } = rows[i].view;
+      assert(rigVertices > 0, 'Missing actor');
+      if (stage.fx) assert.equal(moteLive, 256, 'Missing live particles');
+      if (look.studio) {
+        assert(Number.isInteger(firstPackedDraw), 'Missing packed actor motion');
+        if (stage.fx) assert.equal(firstPackedDraw, moteDraw + 1, 'Incorrect packing boundary');
+      } else assert.equal(firstPackedDraw, null);
+    }
     if (steps[i].capture) {
       const image = PNG.sync.read(readFileSync(resolvePng(dir, i)));
       assert(image.width === width && image.height === height);
@@ -281,6 +297,7 @@ for (const api of apis) {
 }
 assert.equal(hashFile(pack), packHash, 'Scene changed during test');
 if (stagePath) assert.equal(hashFile(stagePath), stageHash, 'Stage changed during test');
+if (rigPath) assert.equal(hashFile(rigPath), rigHash, 'Rig changed during test');
 const failures = reports.filter(r => r.failures?.length);
 writeJson(join(destination, 'results.json'), { mode, preflight, reports, failures: failures.length });
 if (failures.length) process.exitCode = 1;

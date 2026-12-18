@@ -20,9 +20,21 @@ for (const [module,file,short] of [
   copyFileSync(pkg+"/LICENSE",output+"/"+short+"-license.txt");
 }
 copyFileSync("LICENSE",output+"/license.txt");
+mkdirSync(output+"/last-coal",{recursive:true});
+for (const file of ["index.html","player.mjs","last-coal.js","last-coal.wasm","coal.bin",
+  ...["advectMain","divergenceMain","pressureMain","projectMain","lightMain","particleStep","particleKeys","particleHistogram","particlePrefix","particleScatter","particleIndirect",
+      "meshVS","meshPS","screenVS","compositePS","moteVS","motePS"].map(name=>name+".wgsl")]) {
+  copyFileSync("out/coal-web/player/"+file,output+"/last-coal/"+file);
+}
 for (const file of ["flight.mjs","flight.wasm"]) copyFileSync("out/flight/"+file,output+"/worlds/"+file);
 for (const file of ["render.mjs","pass.wgsl","drift.wgsl","lens.wgsl","foundry.mjs",...worlds.flatMap(([id])=>[id+".mjs",id+".wgsl"])]) {
   copyFileSync("examples/worlds/"+file,output+"/worlds/"+file);
+}
+for(const file of ["player.mjs","index.html"]) {
+  const path=output+"/last-coal/"+file;
+  writeFileSync(path,readFileSync(path,"utf8").replaceAll("https://georgevibing.github.io/raysynapse/docs/","../docs/")
+    .replaceAll('href="https://georgevibing.github.io/raysynapse/"','href="../"')
+    .replaceAll("https://georgevibing.github.io/raysynapse/media/last-coal.mp4","../media/last-coal.mp4"));
 }
 if (viewer.version !== version) throw new Error("The viewer pin must match package.json");
 const filename = `raysynapse-${version}-web.zip`;

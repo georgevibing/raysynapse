@@ -52,9 +52,9 @@ The projector creates a separate surface draw. It does not write into the receiv
 
 ## Animate safely
 
-`evaluateParticles` samples an absolute time in seconds. Velocities are in m/s, gravity and wind in m/s², optional linear drag in 1/s. Set `emitRate = 0` for burst-only emission. Seeded IDs control spawn position, velocity, lifetime, size and roll. The view determines billboard alignment and back-to-front order within one emitter. There is no global particle sort across emitters, collision, depth fade, trail or curl field.
+`evaluateParticles` samples an absolute time in seconds. Velocities are in m/s, gravity and wind in m/s², optional linear drag in 1/s. Set `emitRate = 0` for burst-only emission. Seeded IDs control spawn position, velocity, lifetime, size and roll. The view determines billboard alignment and back-to-front order within one emitter. This helper has no cross-emitter sort, collision, depth fade, trail or curl field. For GPU depth ordering and contacts, see [GPU particles](gpu-particles.md) and [The Last Coal](../examples/last-coal/README.md).
 
-Never append new draws each frame to a live [renderer](../engine/render/README.md#ownership-and-validation). Keep topology fixed. For animation, use a host-managed dynamic buffer or reserve a fixed vertex tail and enough quads for peak occupancy. Bind the same quad index pattern once, update sorted vertices, set unused alpha to zero, use conservative bounds and advance `scene.deform.revision`. Keep `packedMotion` off when vertex alpha carries the fade.
+Never append new draws each frame to a live [renderer](../engine/render/README.md#ownership-and-validation). Keep topology fixed. For animation, use a host-managed dynamic buffer or reserve a fixed vertex tail and enough quads for peak occupancy. Bind the same quad index pattern once, update sorted vertices, set unused alpha to zero, use conservative bounds and advance `scene.deform.revision`. Keep `packedMotion` off for an alpha-only tail. For [mixed dust and skinning](fx-runtime.md), keep dust first and set `firstPackedDraw` to the start of the opaque rig.
 
 ## Move through the effect
 
@@ -62,7 +62,7 @@ The [model viewer example](../examples/model-viewer/scene-fx.hpp) puts an enamel
 
 Keep one `model_viewer::SceneEffects effects` per scene. After `scene.updateWorld()`, call `effects.prepare(scene, plateCenter, dustCenter)` before binding materials or creating device resources. Pass both centres in world metres. Before each frame call `effects.update(scene, camera.eye, camera.forward, seconds)` with nonnegative absolute time. Try moving through the motes, reversing the view, then returning to the same time and pose. The plate should stay on its receiver and the motes should reproduce their earlier positions.
 
-The example needs an unused dynamic vertex range. It cannot share that range with a skinned model. To disable the effect, load a fresh scene and skip preparation. The [example tests](../examples/model-viewer/scene-fx-tests.cpp) check projection, texture bindings, sort order, bounds, unchanged indices and exact replay through the CPU frame builder.
+The example reserves its own dynamic span. Prepare it before attaching the skinned model. The two spans share a single upload and revision while preserving particle alpha. To disable the effect, load a fresh scene and skip preparation. The [example tests](../examples/model-viewer/scene-fx-tests.cpp) check projection, texture bindings, sort order, bounds, unchanged indices and exact replay through the CPU frame builder.
 
 ## Test and recover
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "dynamic-range.hpp"
 #include "scene_view.hpp"
 #include <engine/animation/import.hpp>
 #include <engine/render/renderer.hpp>
@@ -25,6 +26,7 @@ struct ClipOptions {
     bool autoplay = true;
     double speed = 1.0;
     bool packedMotion = false;      // Opt-in only; default preserves authored vertex RGBA colour.
+    DynamicRange prefix{};         // Optional dynamic RGBA draws preceding the final actor.
 };
 
 // Opt-in rigged-model playback adapter for the model viewer.
@@ -75,14 +77,14 @@ class ClipPlayer {
                 throw std::invalid_argument("Unknown initial clip");
             next.playing_ = options.autoplay;
         }
-        // The shader decodes every draw in the deformation tail, and RGB8 cannot encode vertex alpha.
-        next.canPack_ = scene.deform.firstDraw == mesh.firstDraw &&
-                        scene.deform.firstVertex == mesh.firstVertex &&
-                        scene.draws.size() == size_t(mesh.firstDraw) + mesh.drawCount &&
-                        scene.vertices.size() == size_t(mesh.firstVertex) + rig.vertices.size() &&
+        next.prefix_ = options.prefix;
+        next.range_ = DynamicRange(scene, mesh.firstDraw, mesh.drawCount, mesh.firstVertex, rig.vertices.size());
+        if (!next.matches(scene))
+            throw std::invalid_argument("Expected disjoint dynamic RGBA draws followed by one rig");
+        next.canPack_ = next.range_.opaque() &&
                         std::ranges::all_of(rig.vertices, [](const auto& v) { return v.color.w == 1.0f; });
         if (!next.setPackedMotion(options.packedMotion))
-            throw std::invalid_argument("Packed motion needs one deformation range and opaque vertex colours");
+            throw std::invalid_argument("Packed motion requires an opaque rig with opaque vertex colours");
         scene.updateWorld();
         next.dirty_ = true;
         next.pendingCut_ = true;
@@ -127,6 +129,27 @@ class ClipPlayer {
     [[nodiscard]] bool finished() const noexcept { return active() && fadeRemaining_ == 0.0 && player_.finished(); }
     [[nodiscard]] double speed() const noexcept { return speed_; }
     [[nodiscard]] bool packedMotion() const noexcept { return packedMotion_; }
+    [[nodiscard]] unsigned firstPackedDraw() const noexcept {
+        return active() && packedMotion_ ? range_.firstDraw() : UINT32_MAX;
+    }
+    [[nodiscard]] bool matches(const engine::render::Scene& scene) const {
+        if (!active() || !range_.endsAt(scene.draws.size(), scene.vertices.size()) || !range_.matches(scene))
+            return false;
+        if (prefix_.empty())
+            return range_.startsTail(scene);
+        return prefix_.startsTail(scene) && prefix_.endsAt(range_.firstDraw(), range_.firstVertex()) &&
+               prefix_.matches(scene);
+    }
+
+    // Hide the actor and restore its vertex colours without relocating the shared tail.
+    [[nodiscard]] bool detach(engine::render::Scene& scene) {
+        if (!matches(scene) || !setPackedMotion(false) || !publish(scene))
+            return false;
+        scene.nodes[actor_->node].visible = false;
+        clear();
+        pendingCut_ = true;
+        return true;
+    }
     [[nodiscard]] bool dirty() const noexcept { return active() && dirty_; }
     [[nodiscard]] bool pendingCut() const noexcept { return active() && pendingCut_; }
     [[nodiscard]] uint64_t publishedRevision() const noexcept { return publishedRevision_; }
@@ -321,7 +344,7 @@ class ClipPlayer {
     // Avoids publishing unchanged poses. On seek/cut with packedMotion enabled, publishes twice to
     // seed zero local motion (previous position == current position).
     [[nodiscard]] bool publish(engine::render::Scene& scene) {
-        if (!active())
+        if (!matches(scene))
             return false;
         if (!dirty_)
             return true;
@@ -355,9 +378,10 @@ class ClipPlayer {
                 notifyCut();
             if (!publish(scene))
                 throw std::runtime_error("Failed to publish animated pose to scene");
-            view.cut |= pendingCut_;
             effects.packedMotion = packedMotion_;
+            effects.firstPackedDraw = firstPackedDraw();
         }
+        view.cut |= pendingCut_;
         pipeline.draw(view, lighting, effects, std::forward<PolicyT>(policy));
         pendingCut_ = false;
     }
@@ -365,6 +389,7 @@ class ClipPlayer {
   private:
     // Player borrows its rig. Preserve the address when a successful load replaces the viewer state.
     std::unique_ptr<engine::animation::Actor> actor_;
+    DynamicRange prefix_, range_;
     engine::animation::Player player_;
     int clipIndex_ = -1;
     bool looping_ = true;

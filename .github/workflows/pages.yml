@@ -29,6 +29,15 @@ jobs:
         with:
           version: 12.29.0
       - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Install the pinned Slang compiler for the live fire example
+        run: |
+          mkdir -p "$RUNNER_TEMP/slang"
+          cd "$RUNNER_TEMP/slang"
+          curl -LfsS --retry 3 https://github.com/shader-slang/slang/releases/download/v2026.24/slang-2026.24-linux-x86_64.tar.gz -o compiler.tar.gz
+          echo "3fca796a0b71bee278f1cde48fd8fb4e3d18033dd62cd3e556a2661377dc5b47  compiler.tar.gz" | sha256sum --check
+          tar -xzf compiler.tar.gz
+          echo "$RUNNER_TEMP/slang/bin" >> "$GITHUB_PATH"
+          echo "LD_LIBRARY_PATH=$RUNNER_TEMP/slang/lib" >> "$GITHUB_ENV"
       - name: Build WebAssembly flights and generate documentation
         run: |
           git clone --depth 1 --branch 7.0.5 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"

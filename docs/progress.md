@@ -2,6 +2,36 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## P2.2 · Local fire and mixed motion
+
+[The Last Coal](../examples/last-coal/README.md) is a standalone experiment built from source. [Track the study](last-coal-plan.md#6-order-of-work) independently of the [production gate](qualification.md). The reference device is an RTX 4090, Windows D3D12 raster and Chromium hardware WebGPU, 1672 × 941, four samples on opaque geometry.
+
+- **Source and replay.** [The portable world](fx-runtime.md) supplies seeded control state and bounded CPU bursts. Its tests cover restart, drain, replay, stale handles and capacity. [The GPU pool](gpu-particles.md) has a separate persistent slot for each spark or flake. The default draw sorts by depth and uses indirect instance counts. A dense control is available. The [browser restart test](../examples/last-coal/review/README.md#restart-in-place) matched every RGB code after changing fuel, camera and wind, at 0, 1, 1,024 and 65,536 ordered slots and 256 dense slots. This checks replay at tick 100. It cannot certify performance at every count.
+- **Transport.** The [solver](pyro.md) advects local fuel, heat, soot, reaction progress and velocity. Mode 5 uses bounded quadratic sampling. The trilinear control in mode 4 retains the midpoint trace and rolling flow. Pressure residuals remain measurable. Both modes use eight pressure sweeps. The 64 × 128 × 64 simulation buffers cost 40 MiB before images, particles and geometry.
+- **Visual review.** The first high jet clipped the frame and obscured the fuel. A shorter source with more lateral flow exposed the grate and separated the tips. The first independent still review rated the strongest early image 7/10 for flame, 4/10 for smoke and 5/10 for fuel and light. Three blinded frame-sequence reviews of the fifth take on each player gave medians of 6.5 for fire, 6 for smoke, 5 for light and 6 for motion. Both players showed a flat flame edge at 4.5 s and a nearly simultaneous loss of the jets after cutting fuel. The foreground reflection followed the flame. These were agent reviews of decoded frames. They cannot establish human approval or certify playback quality.
+- **Reuse.** The [mixed viewer test](fx-runtime.md) exercises one animated ribbon and 256 CPU dust particles together in Night Line. It checks deformation range ownership, particle opacity and cuts independently from the fire. The animated model is a diagnostic fixture.
+
+### The Last Coal · sixth take
+
+**Optical controls.** All 1,573,352 pixels matched the expected RGB values on each player. Clear and absorbing slabs returned (153, 102, 64) and (83, 51, 27). The two-layer filter and the opaque blocker returned (93, 62, 39) and (6, 14, 25). Hidden and disabled matched exactly. The detailed and off captures each repeated exactly on their own player. Changing wind, fuel or interpolation changed the image.
+
+**Cost in milliseconds.** Three rotated trials of detailed, linear and off per player, each with 60 warm and 360 measured frames. These are the worst percentiles across trials and the largest paired differences of percentiles. GPU time sums passes per frame. Submission excludes presentation, startup and readback. None of the 6,480 measured frames crossed 33 ms on either timer.
+
+| Player | Detailed GPU p95 / p99 | Simulation p95 | Display p95 | Submit p95 / p99 | Added GPU / submit p95 |
+| --- | --- | --- | --- | --- | --- |
+| Windows | 3.235 / 3.368 | 0.497 | 2.729 | 0.202 / 0.259 | 2.289 / 0.122 |
+| Chromium | 4.092 / 4.186 | 0.855 | 3.403 | 0.125 / 0.150 | 3.716 / 0.060 |
+
+Skipping empty blocks reproduced the matched still but left a 4.57 ms added browser cost. Sharing optical depth between the primary view and water in the retired velocity buffer brought this take under the 4 ms target. The explicit mesh, textures, simulation and one set of display buffers total about 136.65 MiB before particle buffers, additional presentation images and staging. Peak residency and the incremental memory limit remain unverified.
+
+**Cross-player differences.** Mean absolute RGB error was 0.025 codes at the standard angle and 0.029 at a separate 4.137 radian view. Both p99 values were one code. Bright fuel edges still differ. The largest red channel differences were 105 at (817, 603) and 107 at (896, 573). This fails exact agreement across players.
+
+**Review.** Three new blind sequence reviews tied the players at median scores of 7.3 for flame, 6 for smoke, 5 for contact light and 6.7 for motion. Separating fuel reserves improved the falling flame. The front log still has a bright straight groove, the smoke column narrows too evenly at 4–5 seconds and the last roots still go dark too close together. Inspect the left flame at 8.1 seconds for stripes. The next comparison needs irregular glowing fractures, local light response and a less confined plume. This remains an experimental tutorial.
+
+**Web delivery.** The home page requested only the 98,184-byte poster for this example. The local reduced-motion browser visit reached the paused view at tick 100 in 691 ms, then 589 ms on re-entry, with 5,873,282 resource bytes each time. These two localhost observations exclude internet latency. Play, stepping, fuel, wind, camera changes, quality, restart, the recording and the tutorial were checked. The optional 8,154,159-byte Windows recording decoded through all 360 frames at 1600 × 900 and 30 fps. It uses take six with a 1672 × 941 source and frame 58 for the poster.
+
+The roadmap remains Experimental. A responsive example cannot certify the full particle scale, ordered transparency, trails, weather, the rest of Phase 2 or the independent consumer. Keep disabled controls, stable IDs and the [review procedure](../examples/last-coal/review/README.md) with the next attempt.
+
 ## 18 December 2026
 
 **Baseline** · Public a431ea6, Windows, RTX 4090, driver 616.92. Built the unchanged model viewer in separate Release directories on both D3D12 and Emscripten. Both viewer CPU suites passed. Preserve the existing single-frame configuration, the rangefinder and the same camera pose for disabled comparisons. The website flights use custom shader passes and are outside this comparison.

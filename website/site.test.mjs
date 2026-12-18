@@ -16,7 +16,9 @@ test("generated pages and headings work at a project subpath", () => {
   for (const file of pages) {
     const html = readFileSync(output+file,"utf8");
     assert.match(html,/<h1[ >]/,file);
-    assert.ok(html.includes(`content="${site}media/share.jpg"`),file);
+    const preview = file === "last-coal/index.html" ? "last-coal.webp" : "share.jpg";
+    assert.ok(html.includes(`content="${site}media/${preview}"`),file);
+    assert.ok(existsSync(output+"media/"+preview),preview);
     for (const [,url] of html.matchAll(/(?:href|src)="([^"]+)"/g)) links.push([file,url]);
   }
   for(const [,,url] of JSON.parse(readFileSync(output+"search.json","utf8"))) links.push(["index.html",url]);
@@ -32,6 +34,28 @@ test("generated pages and headings work at a project subpath", () => {
   }
   assert.deepEqual(problems,[]);
 });
+test("fire uses local shaders, a lightweight poster and an optional recording", () => {
+  const html = readFileSync(output+"index.html","utf8");
+  assert.match(html,/href="last-coal\/"/);
+  assert.match(html,/src="media\/last-coal.webp" loading="lazy"/);
+  assert.doesNotMatch(html,/last-coal\.(mp4|js|wasm)/);
+  assert.ok(statSync(output+"media/last-coal.webp").size < 225*1024);
+  const clip = statSync(output+"media/last-coal.mp4").size;
+  assert.ok(clip > 0 && clip < 12*1024*1024);
+  const player = output+"last-coal/";
+  for (const kernel of ["advectMain","divergenceMain","pressureMain","projectMain","lightMain","particleStep","particleKeys","particleHistogram","particlePrefix","particleScatter","particleIndirect",
+      "meshVS","meshPS","screenVS","compositePS","moteVS","motePS"]) {
+    assert.ok(readFileSync(player+kernel+".wgsl","utf8").includes("fn "+kernel+"("),kernel);
+  }
+  assert.equal(statSync(player+"coal.bin").size, 5592400);
+  assert.ok(statSync(player+"last-coal.wasm").size < 512*1024);
+  assert.match(readFileSync(player+"player.mjs","utf8"),/\.\.\/media\/last-coal\.mp4/);
+  const results = JSON.parse(readFileSync(output+"search.json","utf8"));
+  for (const guide of ["last-coal","pyro","gpu-particles","fx-runtime","fire-review","fire-research"]) {
+    assert.ok(results.some(([,,url])=>url.startsWith("docs/"+guide+"/")),guide);
+  }
+});
+
 test("camera loops stay finite and close at every display shape", async () => {
   for (const [id] of worlds) {
     const {camera} = await import("../examples/worlds/"+id+".mjs");

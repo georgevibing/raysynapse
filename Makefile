@@ -38,7 +38,7 @@ lights: ## Compare tiled, clustered and overflow light IDs without a GPU
 	ctest --test-dir "$(BUILD)/light-selection" -C Release -V --no-tests=error
 
 test: ## Run the model viewer Node tests without a GPU
-	node --test "examples/model-viewer/*.test.mjs" "examples/night-line/*.test.mjs" "examples/model-viewer/metrics/*.test.mjs" "examples/model-viewer/finish-probe/*.test.mjs"
+	node --test "examples/model-viewer/*.test.mjs" "examples/night-line/*.test.mjs" "examples/last-coal/review/*.test.mjs" "examples/last-coal/surfaces/*.test.mjs" "examples/model-viewer/metrics/*.test.mjs" "examples/model-viewer/finish-probe/*.test.mjs"
 	node --test website/release.test.mjs
 
 check: core example lights test ## Check the CPU core, both examples, viewer and release metadata
@@ -69,8 +69,20 @@ serve: ## Serve the built WebGPU model viewer on loopback with PORT=8080
 clean: ## Clean one configured CMake build with CONFIG=core, portable, first-frame, viewer or viewer-web
 	cmake --build "$(BUILD)/$(CONFIG)" --target clean
 
-.PHONY: site docs
-site: ## Build the landing page, WebGPU flights and searchable documentation
+.PHONY: coal coal-web coal-serve site docs
+coal: ## Build the Windows fire example and test its CPU contracts
+	cmake -S examples/last-coal -B "$(BUILD)/coal-native" $(release)
+	cmake --build "$(BUILD)/coal-native" --config Release
+	ctest --test-dir "$(BUILD)/coal-native" -C Release --output-on-failure --no-tests=error
+
+coal-web: ## Build the WebGPU fire example with Emscripten and Slang
+	emcmake cmake -S examples/last-coal -B "$(BUILD)/coal-web" -G Ninja -DCMAKE_BUILD_TYPE=Release
+	cmake --build "$(BUILD)/coal-web"
+
+coal-serve: coal-web ## Try the live fire on localhost (override PORT)
+	node website/serve.mjs $(PORT) "$(BUILD)/coal-web/player"
+
+site: coal-web ## Build the landing page, WebGPU flights and searchable documentation
 	emcmake cmake -S examples/worlds -B out/flight -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel
 	cmake --build out/flight
 	node website/build.mjs

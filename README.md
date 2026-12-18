@@ -12,6 +12,8 @@
 
 **Take the controls.** Click the diamond on the timeline to freeze an eclipse, a rising orrery or a whale mid-leap. Press backtick to leave the guided flight. Fly with WASD and look around with the mouse. The worlds use custom WGSL passes. [Watch the 30-second reel](https://georgevibing.github.io/raysynapse/media/raysynapse.mp4) without WebGPU.
 
+**[Play with fire.](https://georgevibing.github.io/raysynapse/last-coal/)** Push a gust through the flames, cut the fuel and follow the smoke. [Build the example](examples/last-coal/README.md) from main.
+
 **Bring a model.** Drop a GLB into the viewer and press Space to sweep light across it. Your model stays on your device.
 
 Try the [Night Line tutorial](examples/night-line/README.md) to build a Blender scene, light it and compare Studio with the standard viewer. Requires a source build.

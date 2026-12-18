@@ -39,6 +39,7 @@ void Device::prepareMaps(std::span<const MaterialMap> maps) const {
 }
 
 void Pipeline::initShadows(const render::Scene& scene, const Quality& quality) {
+    renderer.output().firstDynamic = scene.deform.firstDraw;
     if (quality.materialMaps) {
         mapState.resize(scene.materials.size());
         for (size_t i = 0; i < mapState.size(); ++i)
@@ -54,7 +55,6 @@ void Pipeline::initShadows(const render::Scene& scene, const Quality& quality) {
     pageCount = quality.shadowPages;
     pageSize = quality.pageSize;
     renderer.output().casters.resize(scene.draws.size());
-    renderer.output().firstDynamic = scene.deform.firstDraw;
 }
 
 void Pipeline::prepareMaps(std::span<const MaterialMap> maps) const {
@@ -337,7 +337,7 @@ Constants constants(const render::FramePacket<1>& packet, const Lighting& lighti
             {float(resolution), effects.extent, effects.bias, effects.shadows ? effects.penumbra : -1.f},
             {effects.indirect, effects.bounceRadius, effects.reflections, float(effects.samples)},
             {temporal && !view.reset ? effects.feedback : 0, temporal ? float(view.sample % 1024) : 0,
-             effects.packedMotion && firstDraw != UINT32_MAX ? float(firstDraw) : -1.f, 0},
+             effects.motionStart(firstDraw, packet.instances.size()), 0},
             lighting.clear,
             view.jitter,
             {},
@@ -345,14 +345,15 @@ Constants constants(const render::FramePacket<1>& packet, const Lighting& lighti
             {f.bloom, float(f.debug), finishEnabled(f) ? 1.f : 0.f, effects.recenter ? 1.f : 0.f}};
 }
 SkinUpload::SkinUpload(const render::Scene& source)
-    : scene(source), count(scene.vertices.size()), first(scene.deform.firstVertex),
+    : scene(source), count(scene.vertices.size()), draws(scene.draws.size()), first(scene.deform.firstVertex),
       draw(scene.deform.firstDraw), revision(scene.deform.revision) {
     if ((first == UINT32_MAX) != (draw == UINT32_MAX) ||
         (first != UINT32_MAX && (first >= count || draw >= scene.draws.size())))
         throw std::invalid_argument("Deformation must describe an existing vertex and draw range");
 }
 std::span<const std::byte> SkinUpload::changed() const {
-    if (count != scene.vertices.size() || first != scene.deform.firstVertex || draw != scene.deform.firstDraw)
+    if (count != scene.vertices.size() || draws != scene.draws.size() ||
+        first != scene.deform.firstVertex || draw != scene.deform.firstDraw)
         throw std::invalid_argument("Rebuild the device when the vertex range changes");
     if (first == UINT32_MAX || revision == scene.deform.revision)
         return {};

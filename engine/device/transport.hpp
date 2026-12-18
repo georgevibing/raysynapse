@@ -73,7 +73,7 @@ static_assert(sizeof(PageFrame) == 256 && offsetof(PageFrame, motion) == 64);
 // The topology stays fixed. Each backend uploads only changed vertices in the declared tail.
 class SkinUpload {
     const render::Scene& scene;
-    size_t count;
+    size_t count, draws;
     unsigned first, draw;
     uint64_t revision;
 
