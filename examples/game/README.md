@@ -48,6 +48,9 @@ cmake --build out/game
 | Space and Q | Up and down while flying |
 | E | Interact |
 | F | Flashlight |
+| Hold Z | Zoom the main view to 2×. Release to return |
+| 1, 2, 3 | Set render scale to 0.75×, 1× or 1.5× |
+| 0 | Restore the scale chosen at launch |
 | N and X | Spawn and remove |
 | Backtick | Enter free flight and return to the previous camera |
 | V | Show or hide the overhead counter camera beside your view |
@@ -83,7 +86,7 @@ Frames count from 0 and follow the same schedule for every N, so choose N to sto
 
 Each run prints the adapter and one summary line with frames, size, win state and mean CPU time. The exit code is 1 if the window closes early, rendering fails or a run of 180 frames or more ends without a win. A capture is still saved in that last case. Shorter runs only report the win state.
 
-In the browser `?smoke=N` plays the same script at the current canvas size. Run `./dev game --web -- smoke=180` to open with it. Read `window.nightShift` for `state`, `adapter`, `error`, `notes`, `won`, `frames`, `scale` and the `smoke` result. The state ends as `smoke-done`, or `failed` with a message when a run of 180 frames or more does not win.
+In the browser `?smoke=N` plays the same script at the current canvas size. Run `./dev game --web -- smoke=180` to open with it. Read `window.nightShift` for `state`, `adapter`, `error`, `notes`, `won`, `frames`, `scale`, `viewWidth`, `viewHeight`, `zoom` and the `smoke` result. The state ends as `smoke-done`, or `failed` with a message when a run of 180 frames or more does not win.
 
 `make game` also runs the native play tests. Run `node --test examples/game/input.test.mjs` for the browser key and mouse mapping. It needs no GPU.
 
@@ -109,9 +112,13 @@ A value outside its range, text such as `nan` or a missing value stops the playe
 
 ### Render scale
 
-`--scale` and `?scale` resize your view and the overhead camera. The window, HUD, captures and lens framing keep their size, and the monitor feed stays at 320 × 240. Try 0.75 when the GPU is the bottleneck and 1.5 or 2 for smoother edges. A scale of 1.5 draws 2.25 times as many pixels.
+Try **1**, **2** and **3** while looking at the ticket grille. Press **0** to restore the `--scale` or `?scale` setting (default 1). The last scale key pressed before a frame wins. **R** restarts the shift and keeps the selected scale.
 
-Each view is limited to 8192 pixels per side. All views together, including the feed, share 33,554,432 pixels, and the overhead camera gets half of what the feed leaves. A view over a limit shrinks to fit and keeps its proportions. The player does not report this. A 3840 × 2160 window fits at scale 2.
+The scale changes the pixel count for your view and the overhead camera. The window, HUD, captures and lens framing keep their size, and the monitor feed stays at 320 × 240. Try 0.75 when the GPU is the bottleneck and 1.5 or 2 for smoother edges. A scale of 1.5 draws 2.25 times as many pixels.
+
+Each view is limited to 8192 pixels per side. All views together, including the feed, share 33,554,432 pixels, and the overhead camera gets half of what the feed leaves. A view over a limit shrinks to fit and keeps its proportions. Check the Windows title or press **H** in the browser to see the requested scale and actual main view size after limits and splits. In `window.nightShift`, `viewWidth` and `viewHeight` are zero until the first draw. A 3840 × 2160 window fits at scale 2.
+
+Holding **Z** changes the player's field of view over 0.18 seconds. It leaves the overhead lens, monitor and interaction reach alone. Inspecting the key eases the lens back to 1×. If you keep holding **Z**, zoom returns when you stow the key.
 
 ### Frame cap
 
@@ -134,7 +141,7 @@ The player sleeps between frames and wakes for input, so a cap also lowers CPU a
 - **The cursor stays hidden on Windows.** Press Escape or switch windows to release it.
 - **The browser reports WebGPU unavailable or a software adapter.** Use a current desktop Chrome or Edge, enable hardware acceleration and update the graphics driver. Serve from `127.0.0.1` or https, since WebGPU requires a secure page.
 - **Graphics device lost or Rendering stopped.** The page stops drawing and shows the message. Reload to rebuild the station. On Windows the player rebuilds the device and restarts the shift up to two times, then exits with the error.
-- **Low frame rate.** The browser caps the drawing buffer at 2× device pixels and 3840 × 2160 pixels in total. Try `?scale=0.75` or `--scale 0.75`, shrink the window, or compare `--no-vsync` on Windows. Check that no `--limit` is set. Report the adapter line with any timing.
+- **Low frame rate.** The browser caps the drawing buffer at 2× device pixels and 3840 × 2160 pixels in total. Press **1** or try `?scale=0.75` or `--scale 0.75`, shrink the window, or compare `--no-vsync` on Windows. Check that no `--limit` is set. Report the adapter line with any timing.
 
 ## Limits
 

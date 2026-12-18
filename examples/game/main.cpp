@@ -45,7 +45,7 @@ constexpr unsigned smokeWinFrames = 180; // Runs at least this long must clear t
 constexpr unsigned minExtent = 16, maxExtent = 8192;
 constexpr double minScale = .25, maxScale = 2; // Render scale. game.mjs checks the same range.
 
-// Bit layout shared with input.mjs. Each bit is one edge press this frame.
+// Bit layout shared with input.mjs. Zoom is held. All other bits are edges.
 enum Press : unsigned {
     pressInteract = 1u << 0,
     pressFlashlight = 1u << 1,
@@ -55,7 +55,13 @@ enum Press : unsigned {
     pressReset = 1u << 5,
     pressSplit = 1u << 6,
     pressWeather = 1u << 7,
+    pressLow = 1u << 8,
+    pressNative = 1u << 9,
+    pressHigh = 1u << 10,
+    pressStartup = 1u << 11,
+    holdZoom = 1u << 12,
 };
+constexpr unsigned scaleMask = pressLow | pressNative | pressHigh | pressStartup;
 
 float finite(float value) {
     return std::isfinite(value) ? value : 0.f;
@@ -77,6 +83,15 @@ shift::Input makeInput(float forward, float right, float up, float yaw, float pi
     input.reset = (buttons & pressReset) != 0;
     input.split = (buttons & pressSplit) != 0;
     input.weather = (buttons & pressWeather) != 0;
+    input.zoom = (buttons & holdZoom) != 0;
+    if (buttons & pressLow)
+        input.resolution = shift::Resolution::low;
+    else if (buttons & pressNative)
+        input.resolution = shift::Resolution::native;
+    else if (buttons & pressHigh)
+        input.resolution = shift::Resolution::high;
+    else if (buttons & pressStartup)
+        input.resolution = shift::Resolution::startup;
     return input;
 }
 
@@ -143,7 +158,7 @@ class Session {
   public:
     Session(const fs::path& pack, const gpu::Config& config, float scale)
         : game_(pack), device_(game_.scene(), config), width_(config.width), height_(config.height),
-          scale_(scale) {}
+          scale_(scale), startupScale_(scale) {}
     Session(const Session&) = delete;
     Session& operator=(const Session&) = delete;
 
@@ -156,6 +171,22 @@ class Session {
             width_ = width;
             height_ = height;
         }
+        switch (input.resolution) {
+        case shift::Resolution::low:
+            scale_ = .75f;
+            break;
+        case shift::Resolution::native:
+            scale_ = 1;
+            break;
+        case shift::Resolution::high:
+            scale_ = 1.5f;
+            break;
+        case shift::Resolution::startup:
+            scale_ = startupScale_;
+            break;
+        case shift::Resolution::keep:
+            break;
+        }
         game_.step(input, dt);
         game_.draw(device_, width_, height_, scale_);
         return game_.won();
@@ -165,6 +196,10 @@ class Session {
         return frame(scripted(game_, index), smokeStep, width, height);
     }
     [[nodiscard]] std::string adapter() const { return device_.adapter(); }
+    [[nodiscard]] float scale() const { return scale_; }
+    [[nodiscard]] unsigned viewWidth() const { return game_.viewWidth(); }
+    [[nodiscard]] unsigned viewHeight() const { return game_.viewHeight(); }
+    [[nodiscard]] float zoom() const { return game_.zoom(); }
     // Fallbacks the game took while loading the station.
     [[nodiscard]] std::span<const std::string> notes() const { return game_.notes(); }
 #ifndef __EMSCRIPTEN__
@@ -176,6 +211,7 @@ class Session {
     gpu::Device device_;
     unsigned width_, height_;
     float scale_;
+    const float startupScale_;
 };
 } // namespace host
 
@@ -231,6 +267,19 @@ EMSCRIPTEN_KEEPALIVE int startGame(unsigned width, unsigned height, double scale
         return 0;
     });
 }
+EMSCRIPTEN_KEEPALIVE float gameRenderScale() {
+    return session ? session->scale() : 0;
+}
+EMSCRIPTEN_KEEPALIVE unsigned gameViewWidth() {
+    return session ? session->viewWidth() : 0;
+}
+EMSCRIPTEN_KEEPALIVE unsigned gameViewHeight() {
+    return session ? session->viewHeight() : 0;
+}
+EMSCRIPTEN_KEEPALIVE float gameZoom() {
+    return session ? session->zoom() : 0;
+}
+
 EMSCRIPTEN_KEEPALIVE int stepGame(double dt, unsigned width, unsigned height, float forward, float right,
                                   float up, float yaw, float pitch, unsigned buttons) {
     const auto input = host::makeInput(forward, right, up, yaw, pitch, buttons);
@@ -280,6 +329,10 @@ constexpr float turnRate = 1.8f;           // Radians per second for arrow keys.
 // independent like KeyboardEvent.code in the browser.
 enum Scan : unsigned {
     scanEscape = 0x01,
+    scan1 = 0x02,
+    scan2 = 0x03,
+    scan3 = 0x04,
+    scan0 = 0x0B,
     scanQ = 0x10,
     scanW = 0x11,
     scanE = 0x12,
@@ -290,6 +343,7 @@ enum Scan : unsigned {
     scanD = 0x20,
     scanF = 0x21,
     scanBacktick = 0x29,
+    scanZ = 0x2C,
     scanX = 0x2D,
     scanV = 0x2F,
     scanN = 0x31,
@@ -302,6 +356,14 @@ enum Scan : unsigned {
 
 unsigned edgeFor(unsigned code) {
     switch (code) {
+    case scan1:
+        return pressLow;
+    case scan2:
+        return pressNative;
+    case scan3:
+        return pressHigh;
+    case scan0:
+        return pressStartup;
     case scanE:
         return pressInteract;
     case scanF:
@@ -394,6 +456,8 @@ Controls
   WASD move, mouse or arrow keys look, Space up, Q down
   E interact, F flashlight, N spawn, X remove, backtick fly
   R reset, V overhead counter camera, T evening dust
+  Hold Z for 2x zoom. Keys 1/2/3 select 0.75x/1x/1.5x render scale
+  0 restores the startup scale without restarting the shift
   Click locks the mouse. Right-drag looks without locking
   Escape releases the mouse, a second Escape quits
 )";
@@ -530,8 +594,9 @@ struct Window {
     shift::Input take(float dt) {
         const float yaw = lookX * mouseSensitivity + (key(scanRight) - key(scanLeft)) * turnRate * dt;
         const float pitch = -lookY * mouseSensitivity + (key(scanUp) - key(scanDown)) * turnRate * dt;
-        const auto input = makeInput(key(scanW) - key(scanS), key(scanD) - key(scanA),
-                                     key(scanSpace) - key(scanQ), yaw, pitch, edges);
+        const auto input =
+            makeInput(key(scanW) - key(scanS), key(scanD) - key(scanA), key(scanSpace) - key(scanQ), yaw,
+                      pitch, edges | (key(scanZ) ? holdZoom : 0u));
         lookX = lookY = 0;
         edges = 0;
         return input;
@@ -569,8 +634,12 @@ LRESULT CALLBACK events(HWND handle, UINT message, WPARAM key, LPARAM data) {
         }
         const bool repeat = (data & (LPARAM(1) << 30)) != 0;
         w.held[code] = true;
-        if (!repeat)
-            w.edges |= edgeFor(code);
+        if (!repeat) {
+            const unsigned edge = edgeFor(code);
+            if (edge & scaleMask)
+                w.edges &= ~scaleMask;
+            w.edges |= edge;
+        }
         return 0;
     }
     case WM_KEYUP:
@@ -960,7 +1029,9 @@ class Player {
         if (elapsed >= 1) {
             const double fps = frames_ / elapsed, ms = cpu_ / std::max(frames_, 1u);
             wchar_t status[96];
-            std::swprintf(status, std::size(status), L"%.0f fps  %.1f ms", fps, ms);
+            std::swprintf(status, std::size(status), L"%.0f fps  %.1f ms  |  %ux%u  scale %.6g  zoom %.2fx",
+                          fps, ms, session_->viewWidth(), session_->viewHeight(), session_->scale(),
+                          session_->zoom());
             title(status);
             if (options_.fps)
                 std::printf("%.1f fps | %.2f ms CPU incl. present | %ux%u\n", fps, ms, width, height);

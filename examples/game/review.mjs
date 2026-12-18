@@ -523,11 +523,44 @@ function interactive({viewport}) {
             }, [name, before, SETTLE_FRAMES], `The ${name} key ${codes[name]}`)
             stage.controls.push({name, code: codes[name]})
         }
+        // Read the submitted view, not just the input bits. Keep the key
+        // in hand while zooming and changing the resolution of both views.
+        stage.views = []
+        const view = async (label, scale, zoom, split = false) => {
+            const state = await evaluate(() => {
+                const {scale, zoom, viewWidth, viewHeight} = window.nightShift
+                const {width, height} = window.reviewSteps
+                return {width, height, scale, zoom, viewWidth, viewHeight}
+            })
+            stage.views.push({label, ...state})
+            const width = split ? Math.floor(state.width / 2) : state.width
+            check(state.scale === scale && state.zoom === zoom &&
+                state.viewWidth === Math.round(width * scale) && state.viewHeight === Math.round(state.height * scale),
+                "Wrong lens or main target at " + label + ". Got " + JSON.stringify(state))
+        }
+        await view("start", 1, 1)
         await press("interact")
         await press("flashlight")
+        await guard(page.keyboard.down("KeyZ"), "Holding zoom")
+        await wait(() => window.nightShift.zoom === 2, undefined, "Zoom in")
+        stage.controls.push({name: "zoom", code: "KeyZ"})
+        await press("scaleLow")
+        await view("low", 0.75, 2)
+        await inspect("low")
+        await press("scaleHigh")
+        await view("high", 1.5, 2)
+        await inspect("high")
         await press("split")
+        await view("highSplit", 1.5, 2, true)
+        await guard(page.keyboard.up("KeyZ"), "Releasing zoom")
+        await wait(() => window.nightShift.zoom === 1, undefined, "Zoom out")
+        await press("scaleNative")
+        await view("split", 1, 1, true)
         await inspect("split")
         await press("split")
+        await press("scaleLow")
+        await press("scaleReset")
+        await view("restored", 1, 1)
         // Weather starts off and survives a reset, so switch it off again here.
         await press("weather")
         await inspect("weather")
@@ -557,6 +590,7 @@ function interactive({viewport}) {
             const from = await evaluate(() => window.reviewSteps.frames)
             await wait(([first, frames]) => window.reviewSteps.frames - first >= frames,
                 [from, SETTLE_FRAMES], "Drawing after the resize")
+            await view(label, 1, 1)
             stage.resizes.push({label, ...size})
             await inspect(label)
         }

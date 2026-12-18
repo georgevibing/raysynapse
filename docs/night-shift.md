@@ -25,7 +25,11 @@ Then try the rest.
 - Press **V** for an overhead view of the counter. The monitor on the counter shows the security camera.
 - Press **F** for the flashlight, **T** for evening dust and backtick to fly.
 
-The [player guide](../examples/game/README.md#controls) lists every control.
+### Try a different resolution
+
+Take the key, tilt up to the grille and hold **Z**. The scene magnifies to 2× while the key stays in reach and the HUD stays the same size. Press **1** for fewer pixels or **3** for finer edges. Press **V** to check that only your camera zooms. Release **Z** and press **0** to restore your launch setting. Check the main target size in the Windows title or the browser's **H** panel.
+
+The [player guide](../examples/game/README.md#controls) lists every control and [render scale limit](../examples/game/README.md#render-scale).
 
 ## Change a prop
 
@@ -98,7 +102,9 @@ It should print `Line clear` and write the picture. To accept a person instead, 
 |---|---|
 | `forward`, `right`, `up` | -1 to 1. `up` applies only while flying |
 | `yaw`, `pitch` | Radians to turn in this step, positive right and up |
-| Buttons | True for one step per press, not while held |
+| `zoom` | True each step while the key is held. Clear it on focus loss |
+| `resolution` | Host command. `Session` handles it. If you call `Game` directly, pass the desired scale as the fourth argument of `draw` |
+| Other buttons | True for one step per press |
 
 Construct the game before the device and destroy it after. Neither can move. Call `Device::resize` before `draw` when the window changes size. `step` treats nonfinite input as zero and limits `dt` to 0.1 seconds.
 

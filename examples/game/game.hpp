@@ -34,11 +34,15 @@ namespace shift {
 namespace game = engine::render::game;
 namespace anim = engine::animation;
 
+enum class Resolution { keep, low, native, high, startup };
+
 // Axes in [-1, 1]. Look deltas in radians, positive right and up. Every
-// button is true for one step on the press.
+// button is true for one step on the press, except zoom, which is true while
+// held.
 struct Input {
     float forward{}, right{}, up{}, yaw{}, pitch{};
-    bool interact{}, flashlight{}, spawn{}, remove{}, fly{}, reset{}, split{}, weather{};
+    bool interact{}, flashlight{}, spawn{}, remove{}, fly{}, reset{}, split{}, weather{}, zoom{};
+    Resolution resolution{}; // Host command. Session passes the selected scale to draw().
 };
 
 // Visibility and picking share these bits. The player's own body and the held
@@ -82,6 +86,10 @@ class Game {
 
     [[nodiscard]] const Status& status() const { return status_; }
     [[nodiscard]] glm::vec3 eye() const { return pose.eye; }
+    [[nodiscard]] unsigned viewWidth() const { return renderedWidth; }
+    [[nodiscard]] unsigned viewHeight() const { return renderedHeight; }
+    // Current magnification of the player view, 1 to 2. Other views never zoom.
+    [[nodiscard]] float zoom() const { return 1 + glm::smoothstep(0.f, 1.f, zoomed); }
     // Fallbacks taken while loading, e.g. a hall without a clock hand.
     [[nodiscard]] std::span<const std::string> notes() const { return station.notes; }
     // Deterministic input that finishes the shift from any reachable state.
@@ -120,6 +128,7 @@ class Game {
                            signalStart = .75f, signalEnd = 1.35f, lampTime = 1.05f, finish = 1.7f,
                            emblemEnd = 2.4f;
     static constexpr float fov = 1.2f, nearClip = .03f, farClip = 40.f;
+    static constexpr float zoomTime = .18f; // Seconds from 1x to 2x.
     static constexpr unsigned feedWidth = 320, feedHeight = 240;
     // Split view. sideOffset points from the target back to the lens, sideHeight
     // and sideWidth bound the parallel image in metres.
@@ -143,7 +152,9 @@ class Game {
     Pose pose, walkPose;
     glm::vec3 velocity{0};
     float time = 0, routing = 0, stride = 0, recoil = 0, inspectYaw = 0, inspectPitch = 0, toastLeft = 0;
+    float zoomed = 0; // Linear zoom progress in [0, 1]. zoom() eases it.
     glm::mat4 insertFrom{1};
+    float insertScale = 1; // Size of the held key when it left the hand.
     bool sparked = false, cut = true;
     std::array<Parcel, parcelSlots> parcels;
     std::array<Spark, sparkSlots> sparks;
@@ -155,6 +166,7 @@ class Game {
     engine::gpu::Hud hud;
     const engine::gpu::Device* display = nullptr;
     unsigned shownWidth = 0, shownHeight = 0;
+    unsigned renderedWidth = 0, renderedHeight = 0;
     float shownScale = 0;
     bool shownSplit = false;
     float viewAspect = 16.f / 9; // First-person view. Keeps the key in frame.
@@ -295,7 +307,7 @@ inline void Game::restart() {
     pose.pitch = std::atan2(to.y, std::hypot(to.x, to.z));
     walkPose = pose;
     velocity = glm::vec3(0);
-    time = routing = stride = recoil = inspectYaw = inspectPitch = toastLeft = 0;
+    time = routing = stride = recoil = inspectYaw = inspectPitch = toastLeft = zoomed = 0;
     sparked = false;
     parcelSerial = 0;
     aimedParcel.reset();
@@ -351,13 +363,22 @@ inline void Game::step(const Input& raw, float dt) {
     }
     look(in);
     walk(in, dt);
-    aim(); // Uses the transforms committed by the previous step.
+    // E and X act on the lens the player saw. Without a pick, wait for
+    // the new lens and do just one raycast pass for the next prompt.
+    const bool pick = in.interact || in.remove;
+    if (pick)
+        aim();
     if (in.interact)
         interact();
     if (in.spawn)
         spawnParcel();
     if (in.remove)
         removeParcel();
+    // Inspection eases back to 1x even while the button stays down.
+    const float previousZoom = zoomed;
+    zoomed = std::clamp(zoomed + (in.zoom && !status_.inspecting ? dt : -dt) / zoomTime, 0.f, 1.f);
+    if (!pick || zoomed != previousZoom)
+        aim();
     simulate(dt);
     place();
     if (in.interact || in.spawn || in.remove)
@@ -539,7 +560,9 @@ inline void Game::interact() {
             play(clips.shake, false);
             say("LOCKED. THE BRASS KEY IS ON THE COUNTER");
         } else if (status_.step == Step::throwLever) {
-            insertFrom = heldKey();
+            insertScale = 1 / zoom();
+            insertFrom =
+                heldKey() * props::scaled(glm::vec3(zoom())); // Rigid, so it converts to a quaternion.
             status_.holding = false;
             status_.step = Step::routing;
             routing = 0;
@@ -738,8 +761,12 @@ inline glm::mat4 Game::heldKey() const {
     // key inward on narrow views and push it away once its length cannot fit.
     const float away = std::clamp(.4f / viewAspect, 1.f, 2.f), depth = .36f * away;
     const float side = std::min(.19f, .92f * depth * std::tan(.5f * fov) * viewAspect - .034f);
-    const auto p = pose.eye + depth * f + side * r - (.14f * away + sway) * u;
-    return {glm::vec4(x, 0), glm::vec4(y, 0), glm::vec4(glm::cross(x, y), 0), glm::vec4(p, 1)};
+    // Shrink the key and its offset by the zoom. It keeps its place and size on
+    // screen without moving deeper into the counter.
+    const float shrink = 1 / zoom();
+    const auto p = pose.eye + depth * f + side * shrink * r - (.14f * away + sway) * shrink * u;
+    return glm::mat4{glm::vec4(x, 0), glm::vec4(y, 0), glm::vec4(glm::cross(x, y), 0), glm::vec4(p, 1)} *
+           props::scaled(glm::vec3(shrink));
 }
 
 inline glm::mat4 Game::inspectedKey() const {
@@ -748,8 +775,9 @@ inline glm::mat4 Game::inspectedKey() const {
     const float depth = std::clamp(.1f / (std::tan(.5f * fov) * viewAspect), .26f, .8f);
     const glm::mat4 view{glm::vec4(r, 0), glm::vec4(u, 0), glm::vec4(-f, 0),
                          glm::vec4(pose.eye + depth * f, 1)};
+    // The scale holds its size on screen while an active zoom eases out.
     return view * props::turnY(inspectYaw) * props::turnX(inspectPitch + props::pi / 2) *
-           props::at({-props::keyCentre, 0, 0});
+           props::scaled(glm::vec3(1 / zoom())) * props::at({-props::keyCentre, 0, 0});
 }
 
 // Write every moving object, commit once, then refresh picking for the next
@@ -776,7 +804,8 @@ inline void Game::place() {
             const auto q =
                 glm::slerp(glm::quat_cast(glm::mat3(insertFrom)), glm::quat_cast(glm::mat3(world)), t);
             const auto p = glm::mix(glm::vec3(insertFrom[3]), glm::vec3(world[3]), t);
-            world = props::at(p) * glm::mat4_cast(glm::normalize(q));
+            world = props::at(p) * glm::mat4_cast(glm::normalize(q)) *
+                    props::scaled(glm::vec3(1 + (insertScale - 1) * (1 - t)));
         }
         actors.move(key, world);
         actors.style(key, paint(layer::effect)); // Visible everywhere. Picks reach the lever behind it.
@@ -839,9 +868,11 @@ inline render::Perspective Game::playerCamera(unsigned width, unsigned height) c
     const float bob =
         status_.fly ? 0 : .012f * std::sin(stride) * std::min(glm::length(velocity) / 2.3f, 1.f);
     const float shake = .006f * recoil * std::sin(70 * time);
+    const float scale = zoom(); // Optical zoom divides the half-angle tangent. 1x
+                                // keeps fov exactly.
     return {pose.eye + glm::vec3(0, bob, 0),
             direction(pose.yaw, pose.pitch + shake),
-            fov,
+            scale > 1 ? 2 * std::atan(std::tan(.5f * fov) / scale) : fov,
             float(width) / float(height),
             nearClip,
             farClip};
@@ -924,6 +955,9 @@ inline void Game::draw(engine::gpu::Device& device, unsigned width, unsigned hei
         shownHeight = height;
         shownSplit = split;
         shownScale = renderScale;
+        renderedWidth = mainImage.width;
+        renderedHeight = mainImage.height;
+        cut = true;
     }
     // step() placed the key for the previous layout. Refit it before drawing.
     if (const float aspect = float(mainWidth) / float(height); aspect != viewAspect) {

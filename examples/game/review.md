@@ -29,11 +29,11 @@ The exit status is 0 when every check passed, 1 for a failed check or setup and 
 ## What it checks
 
 1. **Scripted.** Opens `?smoke=N`, waits for every frame and checks the count and canvas size. With 180 frames or more both `window.nightShift.smoke.won` and `window.nightShift.won` must be true. Shorter runs record the win state without requiring it.
-2. **Interactive.** Presses **Start shift**, samples 120 frames for timing, then uses E, F, V twice, T twice, backtick, W with Space and the right arrow, backtick, N, X and R. It saves `interactive-split.png` with the split view open and `interactive-weather.png` after T switches the weather on. It then narrows the view to 390x844 and restores it.
+2. **Interactive.** Presses **Start shift**, samples 120 frames for timing, then takes the key and turns on the flashlight. It holds Z, tries 1 and 3, opens V, releases Z, and uses 2, V, 1 and 0 to return. Check the edges of the bars and the key in `interactive-low.png` and `interactive-high.png`. It then uses T twice, backtick, W with Space and the right arrow, backtick, N, X and R. It saves `interactive-split.png` with the split view open and `interactive-weather.png` after T switches the weather on. It then narrows the view to 390x844 and restores it.
 
 Both stages also require an empty `window.nightShift.notes`. The player lists missing station content there, including the reason when T has no dust to show. This check comes last, so the screenshots are saved first.
 
-Each key must reach the game's step function and be followed by 12 more frames. Every saved stage must show an image that is not blank. The canvas is judged with the page overlays hidden.
+The check waits 12 more frames after each single press. It checks both ends of the zoom and the main target dimensions after each resolution change, split and resize. The interactive stage records them under `views`. Every saved stage must show an image that is not blank. The canvas is judged with the page overlays hidden.
 
 These end the stage at once and fail the run.
 
@@ -74,7 +74,7 @@ if ($LASTEXITCODE) { (Get-Content review.json -Raw | ConvertFrom-Json).failures 
 ## Limits
 
 - Image checks only reject blank output. They do not compare against a reference, so a wrong but detailed image passes. Review the screenshots.
-- A control passes when its key reaches the game and frames continue. The visible effect is not verified, so look for the dust in `interactive-weather.png`.
+- The script checks key delivery, continued rendering, lens values and main target dimensions. Inspect the images separately for visible defects, including missing dust in `interactive-weather.png`.
 - CPU step time includes command submission and is not GPU time. Headless frame intervals can differ from a visible window.
 - The required win comes from the autopilot inside the game at a fixed time step. The interactive stage does not play to a win with browser keys.
 - Pointer lock, mouse look, touch, audio, device loss recovery and other browser engines are not covered.

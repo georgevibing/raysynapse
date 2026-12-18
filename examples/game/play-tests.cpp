@@ -4,7 +4,9 @@
 // Pass night-line.pack as the first argument to repeat it in the real hall.
 #include "game.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <exception>
@@ -192,6 +194,86 @@ void inspectAndFly(shift::Game& game) {
           "Reset should restore the original start");
 }
 
+// Zoom is held, takes the same time at any step rate and leaves the key in
+// frame.
+void zoom(shift::Game& game) {
+    const auto& status = game.status();
+    const auto held = press(&shift::Input::zoom), reset = press(&shift::Input::reset);
+    const auto repeat = [&](const shift::Input& in, int count, float dt) {
+        for (int i = 0; i < count; ++i)
+            game.step(in, dt);
+    };
+    // A small vertical miss is close enough for aim assist at 1x. The prompt
+    // must use the lens being drawn, even partway through the zoom.
+    game.step(reset, tick);
+    shift::Input offset{};
+    offset.pitch = .06f;
+    game.step(offset, tick);
+    check(status.target == shift::Target::key, "Aim assist should find the key before zoom");
+    game.step(held, .1f);
+    const auto during = status.target;
+    game.step(held, 0);
+    check(during == status.target && during != shift::Target::key, "Zoom and the interaction prompt disagree");
+    for (const int rate : {30, 60, 120}) {
+        const float dt = 1.f / float(rate);
+        game.step(reset, dt);
+        game.step({}, dt);
+        check(game.zoom() == 1, "The default view must stay at exactly 1x");
+        repeat(held, rate / 10, dt);
+        check(std::abs(game.zoom() - 1.58299f) < 1e-3f, "Zoom must not depend on the step rate");
+        repeat(held, rate / 10, dt);
+        check(game.zoom() == 2, "Holding zoom should reach exactly 2x within .2 s");
+        repeat({}, rate / 5, dt);
+        check(game.zoom() == 1, "Releasing zoom should return to exactly 1x within .2 s");
+    }
+    repeat(held, 5, tick);
+    auto both = held;
+    both.reset = true;
+    game.step(both, tick);
+    check(game.zoom() == 1, "Reset must clear the zoom");
+
+    // The shift starts looking straight at the key, which gives its node and the
+    // view axis.
+    const auto& nodes = game.scene().nodes;
+    const auto counter = shift::props::at(shift::layout::key) * shift::props::turnY(shift::layout::keyYaw);
+    std::size_t key = 0;
+    const auto matches = [&](const glm::mat4& world) {
+        float most = 0;
+        for (int i = 0; i < 4; ++i)
+            most = std::max(most, glm::length(world[i] - counter[i]));
+        return most < 1e-4f;
+    };
+    while (key < nodes.size() && !matches(nodes[key].world))
+        ++key;
+    check(key < nodes.size(), "The key should start on the counter");
+    const auto axis = glm::normalize(shift::layout::key - game.eye());
+    const auto onScreen = [&] { // Offset from the crosshair as a tangent, magnified by the lens.
+        const auto to = glm::vec3(nodes[key].world[3]) - game.eye();
+        const float depth = glm::dot(to, axis);
+        return (to - depth * axis) * (game.zoom() / depth);
+    };
+    game.step(press(&shift::Input::interact), tick);
+    check(status.holding, "E takes the key");
+    const auto normal = onScreen();
+    repeat(held, 12, tick);
+    check(game.zoom() == 2 && glm::length(onScreen() - normal) < .05f,
+          "The held key should keep its place on screen at 2x");
+
+    // Inspection overrides a held zoom. Stowing the key hands it back.
+    auto away = held, use = held;
+    away.yaw = shift::props::pi;
+    use.interact = true;
+    game.step(away, tick);
+    game.step(use, tick);
+    check(status.inspecting, "E should inspect the held key while zoomed");
+    repeat(held, 12, tick);
+    check(status.inspecting && game.zoom() == 1, "Inspection must return to 1x");
+    game.step(use, tick);
+    repeat(held, 12, tick);
+    check(!status.inspecting && game.zoom() == 2, "A held zoom should resume after inspection");
+    game.step(reset, tick);
+}
+
 void modes(shift::Game& game) {
     const auto& status = game.status();
     game.step(press(&shift::Input::reset), tick);
@@ -244,6 +326,7 @@ void play(const char* name, render::Scene hall, bool projected) {
     shiftAndRestart(game);
     layersAndPools(game);
     inspectAndFly(game);
+    zoom(game);
     modes(game);
 }
 } // namespace
@@ -263,6 +346,7 @@ int main(int argc, char** argv) {
             shiftAndRestart(game);
             layersAndPools(game);
             inspectAndFly(game);
+            zoom(game);
             modes(game);
         }
     } catch (const std::exception& error) {

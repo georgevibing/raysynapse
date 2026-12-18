@@ -9,9 +9,13 @@ const input = createInput()
 const MAX_PIXELS = 3840 * 2160
 
 // Public status for automated checks. state is loading, ready, playing,
-// smoke, smoke-done or failed. notes lists fallbacks taken while loading. scale
-// is the requested render scale. The canvas and HUD keep their own resolution.
-const status = window.nightShift = {state: "loading", adapter: "", error: "", notes: [], won: false, frames: 0, scale: 1}
+// smoke, smoke-done or failed. notes lists fallbacks taken while loading. scale,
+// viewWidth, viewHeight and zoom track the active main render target and lens.
+// The canvas and HUD keep their own resolution.
+const status = window.nightShift = {
+    state: "loading", adapter: "", error: "", notes: [], won: false, frames: 0,
+    scale: 1, viewWidth: 0, viewHeight: 0, zoom: 1
+}
 
 class PlayerError extends Error {
     constructor(title, detail) {
@@ -188,6 +192,24 @@ function setWon(won) {
     updateHint()
 }
 
+const formatFactor = value => Number(value.toFixed(3)) + "×"
+let canvasWidth = 0, canvasHeight = 0
+function syncView() {
+    const scale = runtime._gameRenderScale(), zoom = runtime._gameZoom()
+    const viewWidth = runtime._gameViewWidth(), viewHeight = runtime._gameViewHeight()
+    if (viewWidth === status.viewWidth && viewHeight === status.viewHeight &&
+        scale === status.scale && zoom === status.zoom &&
+        canvasWidth === canvas.width && canvasHeight === canvas.height) return
+    Object.assign(status, {scale, zoom, viewWidth, viewHeight})
+    canvasWidth = canvas.width
+    canvasHeight = canvas.height
+    const lens = zoom > 1.01 ? " · zoom " + formatFactor(zoom) : ""
+    $("#render").textContent = viewWidth && viewHeight
+        ? "Main " + viewWidth + "×" + viewHeight + " · canvas " + canvasWidth + "×" + canvasHeight
+            + " · scale " + formatFactor(scale) + lens
+        : ""
+}
+
 let last = 0, rateStart = 0, rateFrames = 0, cpu = 0
 function frame(now) {
     if (stopped) return
@@ -203,14 +225,14 @@ function frame(now) {
         step.forward, step.right, step.up, step.yaw, step.pitch, step.buttons)
     const end = performance.now()
     if (code < 0) return fail("Rendering stopped", message(runtime._gameFailure()) || "Unknown failure")
+    syncView()
     setWon(code === 1)
     status.frames++
     cpu += end - start
     rateFrames++
     if (end - rateStart >= 1000) {
         const fps = 1000 * rateFrames / (end - rateStart)
-        $("#rate").textContent = Math.round(fps) + " fps · " + (cpu / rateFrames).toFixed(1) + " ms · "
-            + canvas.width + "×" + canvas.height + (status.scale === 1 ? "" : " · scale " + status.scale)
+        $("#rate").textContent = Math.round(fps) + " fps · " + (cpu / rateFrames).toFixed(1) + " ms"
         rateStart = end
         rateFrames = 0
         cpu = 0
@@ -230,6 +252,7 @@ function smoke(total) {
         const code = runtime._smokeGame(index, total, width, height)
         cpuTotal += performance.now() - start
         if (code < 0) return fail("Smoke run failed", message(runtime._gameFailure()) || "Unknown failure")
+        syncView()
         won = code === 1
         setWon(won)
         status.frames = ++index
@@ -257,6 +280,7 @@ async function boot() {
     fitCanvas()
     if (runtime._startGame(canvas.width, canvas.height, scale) < 0)
         throw new PlayerError("The station failed to load", message(runtime._gameFailure()))
+    syncView()
     status.adapter = message(runtime._gameAdapter())
     status.notes = message(runtime._gameNotes()).split("\n").filter(Boolean)
     for (const note of status.notes) console.warn("Night Shift warning. " + note)

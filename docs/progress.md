@@ -2,6 +2,19 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Zoom and change resolution in play
+
+**18 December 2026 · P1.3 and P2.3 · Experimental.** [Try the controls](night-shift.md#try-a-different-resolution). Night Shift changes its main and side render targets before drawing the HUD, following the [spatial scaling approach](https://dev.epicgames.com/documentation/en-us/unreal-engine/screen-percentage-with-temporal-upscale-in-unreal-engine). The player lens uses [perspective projection](https://pbr-book.org/4ed/Cameras_and_Film/Projective_Camera_Models) with the [Three.js r180 half-angle convention](https://github.com/mrdoob/three.js/blob/r180/src/cameras/PerspectiveCamera.js#L181-L189). Dividing the half-angle tangent by two doubles the projected size without walking the camera forward. The example owns the key framing, controls and timings. No renderer defaults changed.
+
+Tested `examples/game` tree `aee529f2` against `825aec9`, engine tree `8a28fa5e`. Release builds used the same station pack (SHA-256 starts `985a05579f25cb1e`), RTX 4090, Windows driver 32.0.16.1692, D3D12 and Chromium 160.0.8195.19 WebGPU.
+
+- **Picking.** A reviewer found that zooming after picking left a stale prompt. At a 0.06 radian offset the key was still offered after 100 ms of zoom, then disappeared on a zero-time step. The regression failed before the fix. The game now uses the displayed lens for actions and the incoming lens for the next prompt. [Play tests](night-shift.md#run-the-play-tests) cover the miss, 30/60/120 Hz, reset and inspection.
+- **Players.** Run `out/game/player/game.exe --debug --smoke 180 --capture out/end.png` and the [browser check](../examples/game/review.md). Both won. The native PNG matched the previous build byte for byte. With `--scale 1.125 --limit 60`, the live window returned from 960×540 and 1920×1080 to 1440×810. Split, focus loss and reset passed. Independent inspection of six browser stills found no blocking issue. The footer omits the shortcuts, so use H.
+- **Return.** A separate browser replay used `?play&drag&scale=1.125` at 1280×720 and 60 fixed steps/s. Take the key, tilt up, hold Z, try 1 then 3, release and press 0. Fly forward, up and right, change scale, restore, land, resize to 390×844, zoom and restore. The first comparison differed around the fading Controls button by up to three channel levels. With reduced motion all six full-page PNGs (frames 9, 64, 99, 123, 135, 168) matched both the previous build and a run without zoom or scale changes. These samples do not certify every intervening frame.
+- **Cost.** Three alternating 360-frame native smoke runs per build gave mean CPU times of 3.51–4.02 ms before and 3.66–3.98 ms after. No speedup established. Browser interactive CPU step p95 was 1.6 ms over the initial sample, with 7.1 ms frame interval p95. In a separate warmed run holding Z, alternate 1 and 3 in both orders, returning via 2 each time. Across 12 switches, the switching step took 1.3–2.2 ms and the next interval 6.8–7.0 ms. These are CPU and scheduling observations. GPU timestamps, independent motion, reuse, production budgets and the combined phase checks remain open.
+
+Next, check thin moving geometry through a lighting change at normal speed. Use the existing [temporal controls](#follow-the-brass-edge-through-motion) only if a visible defect recurs.
+
 ## Night Shift and game APIs
 
 **18 December 2026.** Start [Night Shift](night-shift.md) at the railway counter. The host owns the rules, assets, controls, sound policy and timing. The public interfaces also work without that player. Baseline `e187087` includes [Relay](#relay-and-held-poses). Existing applications must opt in to the new rendering paths.

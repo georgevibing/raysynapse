@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import {test} from "node:test"
-import {BUTTONS, EDGE_KEYS, HANDLED_KEYS, createInput} from "./input.mjs"
+import {BUTTONS, EDGE_KEYS, HANDLED_KEYS, HELD_KEYS, createInput} from "./input.mjs"
 
 test("movement keys map to axes in [-1, 1]", () => {
     const input = createInput()
@@ -72,9 +72,44 @@ test("non-finite and extreme values stay bounded", () => {
     assert.equal(frame.pitch, Math.PI)
 })
 
+test("render scale keys use edge bits and last press before frame wins", () => {
+    assert.equal(BUTTONS.scaleLow, 256)
+    assert.equal(BUTTONS.scaleNative, 512)
+    assert.equal(BUTTONS.scaleHigh, 1024)
+    assert.equal(BUTTONS.scaleReset, 2048)
+    const input = createInput()
+    input.keyDown("Digit1")
+    input.keyDown("KeyE")
+    input.keyDown("Digit3")
+    input.keyDown("Digit2", true)
+    assert.equal(input.take(0.016).buttons, BUTTONS.interact | BUTTONS.scaleHigh)
+    assert.equal(input.take(0.016).buttons, 0)
+    input.keyDown("Digit2")
+    input.keyDown("Digit0")
+    assert.equal(input.take(0.016).buttons, BUTTONS.scaleReset)
+})
+
+test("KeyZ holds zoom bit each frame until released or blurred", () => {
+    assert.equal(BUTTONS.zoom, 4096)
+    assert.equal(HELD_KEYS.KeyZ, "zoom")
+    const input = createInput()
+    assert.equal(input.keyDown("KeyZ"), true)
+    assert.equal(input.take(0.016).buttons, BUTTONS.zoom)
+    assert.equal(input.take(0.016).buttons, BUTTONS.zoom)
+    input.keyDown("Digit1")
+    assert.equal(input.take(0.016).buttons, BUTTONS.scaleLow | BUTTONS.zoom)
+    assert.equal(input.take(0.016).buttons, BUTTONS.zoom)
+    assert.equal(input.keyUp("KeyZ"), true)
+    assert.equal(input.take(0.016).buttons, 0)
+    input.keyDown("KeyZ")
+    input.keyDown("Digit3")
+    input.release()
+    assert.equal(input.take(0.016).buttons, BUTTONS.scaleHigh)
+})
+
 test("unrelated keys are left to the browser", () => {
     const input = createInput()
-    assert.equal(input.keyDown("KeyZ"), false)
+    assert.equal(input.keyDown("KeyU"), false)
     assert.equal(input.keyDown("Tab"), false)
     assert.equal(HANDLED_KEYS.has("Escape"), false)
     assert.equal(input.take(0.016).buttons, 0)
