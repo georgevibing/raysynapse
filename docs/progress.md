@@ -94,9 +94,48 @@ The six-shadow counter control at `97c2197` uses Studio, a 31.26 mm focal length
 - At tick 270 at (646,509), draws 101 and 102 agree in order. Motion already straddles the threshold before storage at 0.00976 and 0.00611 px. History is 0 and 86.5%. Red is 53 and 229. A preliminary reference near 99 still needs convergence. Extra storage precision alone cannot fix both.
 - At ticks 120–121, red jumps from 47 to 242 with zero history. Keep this sampling defect separate. Next compare surface identity and depth correspondence with the [FSR2 reconstruction approach](https://github.com/GPUOpen-Effects/FidelityFX-FSR2/blob/master/src/ffx-fsr2-api/shaders/ffx_fsr2_reconstruct_dilated_velocity_and_previous_depth.h), with history disabled and with converged current-time integration. Keep the original thresholds and the unseen take.
 
+## Grain and motion
+
+**P2.2 · 18 December 2026 · Experimental.** [The Last Coal](../examples/last-coal/README.md) starts a separate flame sheet at exposed grain and carries smoke into the cool light. [Particle Lab](../examples/particle-lab/README.md#add-a-second-burst) now saves connected nodes. These changes follow alpha 3 on main. The release archives are unchanged. Compare the [previous checklist](#particle-lab) before qualifying a feature.
+
+| Capability | Verified in this study | Open |
+|---|---|---|
+| Moving and skinned CPU receivers | [Two-joint example](fx-events.md#move-a-collision-mesh) on Windows and Wasm, native sanitizer, 400 motion controls. Both players report a hit at 0.329955 of the step and 180.049 m/s. | Chords between poses can miss curved motion. Check the live viewer rig. |
+| Static GPU contact | [Optional interaction kernel](particle-batch.md#use-a-larger-receiver), 257 drops on 32,768 triangles per API. CPU translation also matches 4,096 linear sweeps and the tie case. | Moving GPU receivers, overlapping worst cases and a second application. |
+| Chained emission | Impact and death on both APIs, 13,107 families in the translated probe. Replay, overflow, pause, recovery and 130,383 slot comparisons pass. | One parent per child, 64 slots per family, eight generations. GPU curve evaluation remains open. |
+| Authoring | Typed ports, two linked bursts, undo, duplicate, JSON v1 import and v2 replay, keyboard and mobile checks. Static mesh on WebGPU, moving floor and ribbons through Wasm fallback. | One active simulation, 32 nodes. Depth-tested ribbons, materials, weather and multiple outputs remain open. |
+| Volume transport | [Direct and indirect lighting and curved rays](medium.md). The 50,652 shader comparisons differ from double precision by at most 5.93e−8 on the additional channels. | Indirect light is diffuse and local. The screen-space receiver cannot see occluded geometry or caustics. |
+
+### What changed in the fire
+
+Start with the [matched capture commands](../examples/last-coal/review/README.md#compare-the-wood-and-flame) and the [research notes](last-coal-plan.md). The flame tests used the public baseline `f4a3caa` and isolated candidate 7. The example alone owns the wood, flow controls, lighting coefficients and camera.
+
+- **Rejected** the first pass. A violet halo surrounded the diagonal log and the cracks looked uniformly lit. Mask the cooler gas with the same vents that feed the simulation, and reduce the glow on intact fibres.
+- **Rejected** a regularly dithered ray and a fixed 0.43-cell step. The former produced a screen pattern. An independent reviewer counted seven red peaks on the left flame shoulder in the latter at row 295, x462–530 in the close-up. [Sampling studies](https://ep.liu.se/ecp/094/008/ecp13094008.pdf#page=2) distinguish this spatial aliasing from random noise. Compare against a 0.072-cell integration of the same fields.
+- **Rejected** dense sampling throughout the inner region. It resolved the bands but raised WebGPU p95 by as much as 5.07 ms. Candidate 7 uses the preceding fuel, heat and reaction values to raise the sample rate before reaching a luminous sheet. The pitch spans 0.144 to 0.48 cells. The mean largest channel error on the shoulder fell from 3.32 to 0.43 codes, p99 from 14 to 2, over x465–574, y245–353. Each is compared against a dense render of its own fields.
+- **Retained** the original burn as an independent control. The new switches cost no new grid allocation. A second diffuse bounce uses two spare channels at half grid resolution. The browser build needs the matching Wasm interface and shaders. Rebuild and deploy the whole player.
+
+### Cost at the entrance camera
+
+RTX 4090, driver 616.92, Chromium 160.0.8195.19, Windows Release, 1672 × 941, 4× MSAA, seed 42. Each of three rotating orders measured 360 frames after 60 warm frames. Each timing path first captured tick 420 with its switches checked. Timed runs exclude capture. Values below are milliseconds. The original uses both previous optics. The candidate uses all three switches.
+
+| API | Original GPU p95 | New GPU p95 | Largest GPU p99 | Worst GPU frame | Largest paired p95 increase | Max CPU submit p95 / p99 |
+|---|---:|---:|---:|---:|---:|---:|
+| D3D12 | 3.72–3.75 | 6.00–6.05 | 6.31 | 6.69 | 2.32 | 0.211 / 0.252 |
+| WebGPU | 4.42–4.55 | 7.73–7.77 | 8.18 | 8.87 | 3.35 | 0.125 / 0.195 |
+
+No measured GPU frame missed 16.67 ms. The GPU and submission increases passed the 4 ms and 0.5 ms limits. This is one camera on the supported device. Keep P2.2 Experimental pending independent integrated use, moving-view performance, presentation pacing and peak resident memory. Local evidence includes `perf6`, `perf7`, `review4`, `review7`, `dense6cap`, `motion7` and the [batch controls](particle-batch.md#check-both-paths).
+
+### Motion and recovery
+
+- The 27 stills per API include the reverse view at 2.71828 radians. Independent review found no regular bands at the flame shoulder. The camera move in `motion7` and `web7` contains 360 distinct consecutive frames per API. The largest frame mean difference was 0.0753 SDR codes or less at frame 248. The worst p99 was 1 code, with isolated larger differences up to 180 codes at (733, 521) on frame 110. This point lies on a brass rivet. The other 80 pixels of its 9 × 9 patch differ by at most one code per channel. Inspect coverage and moving specular highlights separately.
+- Check the small teeth at the tip on frame 176, rapid thinning on 223–224 and a brief flare near (790, 515) on 334. All three are still visible. In eight matched frames, using 0.072-cell steps changed any single channel by at most 11 codes. In the flare region the number of pixels with green at or above 120 went from 64 to 649 to 1,219 to 4, compared with 63, 648, 1,222 and 4 for the dense pass. Revisit the simulation before changing integration again.
+- With all three new controls off, all 13 WebGPU captures match the prior sound study exactly. Five native captures match exactly, including the volume-off pair. The other eight differ by at most one code on up to 741 pixels each. The native high control misses exact recovery on 384 pixels. Preserve `base7` and the old reference.
+- The translated particle kernel reproduced a missed 0.0001-radius sphere at an edge and vertex on a 10-unit step. Subtracting nearly equal squared distances erased the radius. The new test computes the discriminant from the cross product instead. A separate control places a sliding particle and a larger death child at the floor without counting an impact. Build the [interaction probes](particle-batch.md#check-both-paths) to repeat both. The standalone CMake check used a copy of the engine without examples or scene assets.
+
 ## Particle Lab
 
-**P2.2 · 18 December 2026 · Experimental.** Start with [the editor](../examples/particle-lab/README.md) or use the primitives directly. Controls for the four optics variants are in the [fire review](../examples/last-coal/review/README.md). The [shared gate](qualification.md) remains in force. The disabled reference is the public renderer at `d7d0a77`.
+**P2.2 · 18 December 2026 · Experimental.** This older checklist precedes [Grain and motion](#grain-and-motion). Start with [the editor](../examples/particle-lab/README.md) or use the primitives directly. Controls for the four optics variants are in the [fire review](../examples/last-coal/review/README.md). The [shared gate](qualification.md) remains in force. The disabled reference is the public renderer at `d7d0a77`.
 
 | User task | Checked here | Still open for production |
 |---|---|---|

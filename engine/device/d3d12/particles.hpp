@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../particles.hpp"
+#include "../particle-interactions.hpp"
 #include "context.hpp"
 #include <algorithm>
 #include <cstring>
@@ -42,15 +42,18 @@ class ParticleBatch {
                                                              "particleScatter",   "particleIndirect"};
     using Shaders = std::array<std::span<const std::byte>, entries.size()>;
 
-    ParticleBatch(Context& device, const Shaders& shaders, unsigned capacity, float dt = 1.f / 60.f)
-        : context(device), count(capacity), delta(dt) {
+    ParticleBatch(Context& device, const Shaders& shaders, unsigned capacity, float dt = 1.f / 60.f,
+                  std::span<const std::byte> interactionShader = {},
+                  unsigned maxTriangles = particle::InteractionPlan::smallTriangles)
+        : context(device), count(capacity), delta(dt), triangleBudget(maxTriangles) {
         const auto sizes = particle::layout(count, true);
+        const auto recordLimit = particle::InteractionPlan::recordLimit(maxTriangles);
         if (!std::isnormal(delta) || delta <= 0 || delta > 1)
             throw std::invalid_argument("Particle step must be positive and at most one second");
         for (auto bytes : shaders)
             if (bytes.empty())
                 throw std::invalid_argument("Missing particle shader");
-        createPipelines(shaders);
+        createPipelines(shaders, interactionShader);
         auto writable = [&](UINT64 bytes, std::wstring_view label) {
             return context.buffer(bytes, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, label,
                                   D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
@@ -58,6 +61,10 @@ class ParticleBatch {
         slots = writable(std::max<std::size_t>(64, sizes.particleBytes), L"Particle pool");
         keys = writable(std::max<std::size_t>(8, sizes.keyBytes), L"Particle order");
         args = writable(sizeof(D3D12_DRAW_ARGUMENTS), L"Particle arguments");
+        if (interact) {
+            events = writable(16ull * std::max<unsigned>(1, count), L"Particle event counters");
+            rules = writable(recordLimit * sizeof(particle::Vec4), L"Particle interaction rules");
+        }
         for (auto& frame : frames) {
             frame.allocator = context.allocator();
             frame.list = context.commandList(*frame.allocator.Get());
@@ -82,6 +89,35 @@ class ParticleBatch {
     [[nodiscard]] ID3D12Resource& pool() const { return *slots.Get(); }
     [[nodiscard]] ID3D12Resource& order() const { return *keys.Get(); }
     [[nodiscard]] ID3D12Resource& arguments() const { return *args.Get(); }
+    [[nodiscard]] unsigned roots() const { return interacting ? unsigned(shape[0]) : count; }
+    [[nodiscard]] ID3D12Resource* eventCounters() const { return interacting ? events.Get() : nullptr; }
+
+    void setInteractions(std::span<const particle::Triangle> mesh = {},
+                         std::span<const particle::Child> chain = {}, float friction = 0) {
+        if (!interact)
+            throw std::invalid_argument("Supply particleInteract.dxil at construction");
+        if (mesh.size() > triangleBudget)
+            throw std::invalid_argument("Increase maxTriangles at batch creation");
+        auto plan = particle::InteractionPlan::make(count, mesh, chain, friction);
+        if (!mesh.empty() || !chain.empty()) {
+            const auto bytes = plan.records.size() * sizeof(particle::Vec4);
+            auto upload = context.buffer(bytes, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD,
+                                         L"Particle rule upload");
+            {
+                Mapping mapping(*upload.Get());
+                std::memcpy(mapping.data(), plan.records.data(), bytes);
+            }
+            auto& frame = begin();
+            frame.list->CopyBufferRegion(rules.Get(), 0, upload.Get(), 0, bytes);
+            frame.fence = context.submit(*frame.list.Get());
+            context.wait(frame.fence);
+        }
+        shape = plan.shape;
+        treeNodes = plan.nodes;
+        surfaceFriction = friction;
+        interacting = !mesh.empty() || !chain.empty();
+        reset();
+    }
 
     void reset() {
         sorted = false;
@@ -91,7 +127,7 @@ class ParticleBatch {
     // Replace tick 1 with validated records. Wait for this upload to complete.
     // A short span marks all remaining slots inactive.
     void load(std::span<const particle::Particle> records) {
-        if (records.size() > count)
+        if (records.size() > roots())
             throw std::invalid_argument("Too many particle records");
         for (const auto& p : records) {
             for (const auto& v : {p.positionAge, p.velocityLife, p.priorSize, p.style})
@@ -105,10 +141,13 @@ class ParticleBatch {
         if (!count)
             return;
         const auto bytes = count * sizeof(particle::Particle);
-        auto staging = context.buffer(bytes, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD,
-                                      L"Initial particles");
+        const auto extra = interacting ? count * 16ull : 0ull;
+        auto staging = context.buffer(bytes + extra, D3D12_RESOURCE_STATE_GENERIC_READ,
+                                      D3D12_HEAP_TYPE_UPLOAD, L"Initial particles");
         {
             Mapping mapping(*staging.Get());
+            if (extra)
+                std::memset(mapping.data() + bytes, 0, extra);
             if (!records.empty())
                 std::memcpy(mapping.data(), records.data(), records.size_bytes());
             particle::Particle inactive{};
@@ -118,6 +157,8 @@ class ParticleBatch {
         }
         auto& frame = begin();
         frame.list->CopyBufferRegion(slots.Get(), 0, staging.Get(), 0, bytes);
+        if (extra)
+            frame.list->CopyBufferRegion(events.Get(), 0, staging.Get(), bytes, extra);
         frame.fence = context.submit(*frame.list.Get());
         context.wait(frame.fence);
         sorted = false;
@@ -139,6 +180,10 @@ class ParticleBatch {
         list.SetComputeRootUnorderedAccessView(2, slots->GetGPUVirtualAddress());
         list.SetComputeRootUnorderedAccessView(3, keys->GetGPUVirtualAddress());
         list.SetComputeRootUnorderedAccessView(4, args->GetGPUVirtualAddress());
+        if (interact) {
+            list.SetComputeRootShaderResourceView(5, rules->GetGPUVirtualAddress());
+            list.SetComputeRootUnorderedAccessView(6, events->GetGPUVirtualAddress());
+        }
         {
             Mapping mapping(*frame.upload.Get());
             unsigned previous = 0;
@@ -155,7 +200,9 @@ class ParticleBatch {
                 params.stage[0] = float(op.digit);
                 std::memcpy(mapping.data() + offset, &params, sizeof(params));
                 list.SetComputeRootConstantBufferView(0, base + offset);
-                list.SetPipelineState(pipelines[static_cast<unsigned>(op.pass)].Get());
+                list.SetPipelineState(interacting && op.pass == particle::Kernel::step
+                                          ? interact.Get()
+                                          : pipelines[static_cast<unsigned>(op.pass)].Get());
                 list.Dispatch(op.groups, 1, 1);
                 ++previous;
             };
@@ -187,9 +234,15 @@ class ParticleBatch {
     Context& context;
     unsigned count;
     float delta;
+    unsigned triangleBudget, treeNodes = 0;
     unsigned clock = 0, next = 0;
     bool sorted = false;
     Resource slots, keys, args;
+    Resource rules, events;
+    ComPtr<ID3D12PipelineState> interact;
+    particle::Vec4 shape{};
+    float surfaceFriction = 0;
+    bool interacting = false;
     ComPtr<ID3D12RootSignature> root;
     ComPtr<ID3D12CommandSignature> signature;
     std::array<ComPtr<ID3D12PipelineState>, entries.size()> pipelines;
@@ -223,13 +276,18 @@ class ParticleBatch {
             throw std::invalid_argument("Particle radius and lifetime must be normal floats");
         particle::setMotion(result, input.motion);
         unsigned flags = particle::wind;
-        if (input.floorContact)
+        if (interacting) {
+            result.reserved[0] = shape;
+            result.reserved[1] = {surfaceFriction, float(input.floorContact), float(treeNodes), 0};
+        }
+        if (input.floorContact && !interacting)
             flags |= particle::floorContact;
         if (input.flow) {
             const auto& flow = *input.flow;
             if (!flow.buffer || !std::isnormal(flow.spacing) || flow.spacing <= 0)
                 throw std::invalid_argument("Particle flow requires a buffer and positive spacing");
-            if (flow.buffer == slots || flow.buffer == keys || flow.buffer == args)
+            if (flow.buffer == slots || flow.buffer == keys || flow.buffer == args || flow.buffer == events ||
+                flow.buffer == rules)
                 throw std::invalid_argument("Particle velocity cannot alias batch buffers");
             ComPtr<ID3D12Device> device;
             ComPtr<IUnknown> owner, expected;
@@ -275,16 +333,17 @@ class ParticleBatch {
         return result;
     }
 
-    void createPipelines(const Shaders& shaders) {
-        D3D12_ROOT_PARAMETER params[5]{};
-        constexpr UINT registers[]{0, 1, 3, 4, 6};
-        for (UINT i = 0; i < 5; ++i) {
-            params[i].ParameterType = i == 0   ? D3D12_ROOT_PARAMETER_TYPE_CBV
-                                      : i == 1 ? D3D12_ROOT_PARAMETER_TYPE_SRV
-                                               : D3D12_ROOT_PARAMETER_TYPE_UAV;
+    void createPipelines(const Shaders& shaders, std::span<const std::byte> extra) {
+        D3D12_ROOT_PARAMETER params[7]{};
+        constexpr UINT registers[]{0, 1, 3, 4, 6, 2, 5};
+        const UINT parameters = extra.empty() ? 5 : 7;
+        for (UINT i = 0; i < parameters; ++i) {
+            params[i].ParameterType = i == 0             ? D3D12_ROOT_PARAMETER_TYPE_CBV
+                                      : i == 1 || i == 5 ? D3D12_ROOT_PARAMETER_TYPE_SRV
+                                                         : D3D12_ROOT_PARAMETER_TYPE_UAV;
             params[i].Descriptor.ShaderRegister = registers[i];
         }
-        D3D12_ROOT_SIGNATURE_DESC layout{5, params, 0, nullptr, D3D12_ROOT_SIGNATURE_FLAG_NONE};
+        D3D12_ROOT_SIGNATURE_DESC layout{parameters, params, 0, nullptr, D3D12_ROOT_SIGNATURE_FLAG_NONE};
         ComPtr<ID3DBlob> blob, errors;
         check(D3D12SerializeRootSignature(&layout, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &errors),
               "Serialize particle root signature");
@@ -297,6 +356,13 @@ class ParticleBatch {
             desc.CS = {shaders[i].data(), shaders[i].size()};
             check(context.gpu->CreateComputePipelineState(&desc, IID_PPV_ARGS(&pipelines[i])),
                   "Create particle compute pipeline");
+        }
+        if (!extra.empty()) {
+            D3D12_COMPUTE_PIPELINE_STATE_DESC desc{};
+            desc.pRootSignature = root.Get();
+            desc.CS = {extra.data(), extra.size()};
+            check(context.gpu->CreateComputePipelineState(&desc, IID_PPV_ARGS(&interact)),
+                  "Create particle interaction pipeline");
         }
         D3D12_INDIRECT_ARGUMENT_DESC arg{};
         arg.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DRAW;

@@ -83,6 +83,12 @@ coal-web: ## Build the WebGPU fire example with Emscripten and Slang
 coal-serve: coal-web ## Try the live fire on localhost (override PORT)
 	node website/serve.mjs $(PORT) "$(BUILD)/coal-web/player"
 
+.PHONY: moving-contact
+moving-contact: ## Sweep a particle against a two-joint skinned triangle
+	cmake -S examples/moving-contact -B "$(BUILD)/moving-contact" $(release)
+	cmake --build "$(BUILD)/moving-contact" --config Release
+	ctest --test-dir "$(BUILD)/moving-contact" -C Release --output-on-failure --no-tests=error
+
 .PHONY: particle-lab particle-lab-web lab-test
 lab-test: ## Run the native particle replay without a GPU
 	cmake -S examples/particle-lab -B "$(BUILD)/lab-test" $(release)

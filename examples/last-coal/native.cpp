@@ -362,7 +362,7 @@ struct Player {
         const bool simulateFX = frame.settings.y != 4;
         if (advance && simulateFX)
             engine::device::flow::step(8, [&](auto dispatch) { simulate(list, dispatch); });
-        if (simulateFX && (advance || ordered)) {
+        if (simulateFX && (advance || ordered || frame.sim.options.x >= 16)) {
             velocity[0].use(list, readAccess);
             field[0].use(list, readAccess);
             motes.use(list, writeAccess);
@@ -370,7 +370,7 @@ struct Player {
             args.use(list, writeAccess);
             list.SetComputeRootShaderResourceView(1, velocity[0].address());
             list.SetComputeRootShaderResourceView(2, field[0].address());
-            if (advance) {
+            if (advance || frame.sim.options.x >= 16) {
                 // After projection the intermediate velocity grid is free
                 // until the next tick. Reuse it for lights and shadows.
                 velocity[1].use(list, writeAccess);
@@ -430,7 +430,7 @@ struct Player {
             target = rtvs.cpu(back);
             list.OMSetRenderTargets(1, &target, FALSE, nullptr);
             list.SetGraphicsRootDescriptorTable(7, srv.gpu(0));
-            list.SetPipelineState((frame.right.w > 0 || frame.up.w > 0) ? composite.Get() : compositeDefault.Get());
+            list.SetPipelineState((frame.right.w > 0 || frame.up.w > 0 || frame.sim.options.x >= 8) ? composite.Get() : compositeDefault.Get());
             list.DrawInstanced(3, 1, 0, 0);
             if (simulateFX) {
                 list.SetPipelineState(drawMotes.Get());
@@ -569,6 +569,8 @@ LRESULT CALLBACK events(HWND window, UINT message, WPARAM key, LPARAM data) {
             c.toggle();
         if (key == 'F')
             c.shot.fuel = !c.shot.fuel;
+        if (key == 'B')
+            c.shot.hearth = !c.shot.hearth;
         if (key == 'L')
             c.shot.scatter = !c.shot.scatter;
         if (key == 'T')
@@ -600,7 +602,7 @@ LRESULT CALLBACK events(HWND window, UINT message, WPARAM key, LPARAM data) {
     return DefWindowProcW(window, message, key, data);
 }
 
-constexpr auto title = L"The Last Coal   |   L scatter   T refraction   G gust   F fuel   R restart   Space pause   ` fly";
+constexpr auto title = L"The Last Coal   |   B burn   L scatter   T refraction   G gust   F fuel   R restart   Space pause   ` fly";
 
 HWND create(Controls& controls) {
     WNDCLASSW cls{};
@@ -646,6 +648,8 @@ int main(int argc, char** argv) try {
             stop = unsigned(std::stoul(next()));
         else if (arg == "--mode")
             shot.mode = unsigned(std::stoul(next()));
+        else if (arg == "--hearth")
+            shot.hearth = true;
         else if (arg == "--scatter")
             shot.scatter = true;
         else if (arg == "--refraction")
@@ -776,6 +780,7 @@ int main(int argc, char** argv) try {
     if (!interactive && sequence.empty()) {
         std::cout << std::boolalpha << "Review {\"tick\":" << ticks << ",\"mode\":" << shot.mode
                   << ",\"samples\":4,\"highOrder\":" << shot.highOrder
+                  << ",\"hearth\":" << (shot.frame.sim.options.x >= 8)
                   << ",\"scatter\":" << (shot.frame.right.w > 0) << ",\"refraction\":" << (shot.frame.up.w > 0)
                   << ",\"recovered\":" << recoverOptics
                   << ",\"camera\":{\"orbit\":" << shot.orbit << ",\"elevation\":" << shot.elevation

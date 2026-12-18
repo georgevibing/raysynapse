@@ -6,9 +6,9 @@ RaySynapse is a modular C++23 renderer for Windows and the web. Start with an em
 
 To create an effect, [emit particles from your own points or lines](../../docs/fx-runtime.md). Your application decides how to draw each particle. For compute work, see [GPU particles](../../docs/gpu-particles.md) and [grid transport](../../docs/flow.md).
 
-[Open Particle Lab](https://georgevibing.github.io/raysynapse/particle-lab/). Drag **Wind** and **Trail**, then pause and press **Step**. Save the settings as JSON. The [walkthrough](../../examples/particle-lab/README.md) connects each control to its C++ or WebGPU call.
+[Open Particle Lab](https://georgevibing.github.io/raysynapse/particle-lab/). Open **Graph** and connect a second **Burst** to the first one’s **Next** input. Pause and press **Step**. Save the settings as JSON. The [walkthrough](../../examples/particle-lab/README.md) connects each control to its C++ or WebGPU call.
 
-[Light a wood fire](https://georgevibing.github.io/raysynapse/last-coal/) in desktop WebGPU. Press **M** for [sound and music](../../examples/last-coal/audio/README.md). Choose **Gust**, then **Cut fuel** and listen as the flame dies. Follow [The Last Coal](../../examples/last-coal/README.md) to run it on Windows or change the source.
+[Light a wood fire](https://georgevibing.github.io/raysynapse/last-coal/?hearth&scatter&refraction) in desktop WebGPU. Press **B** to compare how the flame catches on the wood. Press **M** for [sound and music](../../examples/last-coal/audio/README.md). Choose **Gust**, then **Cut fuel** and listen as the flame dies. Follow [The Last Coal](../../examples/last-coal/README.md) to run it on Windows or change the source.
 
 Try the [Night Line tutorial](../../examples/night-line/README.md) to build a Blender scene, play a ten-second camera take with **T** and compare Studio with the standard viewer. Try [blending actions on the ticket counter](../../examples/night-line/README.md#flip-the-counter-sign) with **M**. Requires a source build.
 

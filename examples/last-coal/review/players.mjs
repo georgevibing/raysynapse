@@ -124,7 +124,12 @@ async function webRun(browser, url, destination, input, name, kind) {
     }
 }
 
-export async function withWeb(root, files, destination, headed, run) {
+export function withWeb(root, files, destination, headed, run) {
+    return webSession(root, files, destination, headed, (browser, url) =>
+        run((input, name, kind) => webRun(browser, url, destination, input, name, kind)));
+}
+
+export async function webSession(root, files, destination, headed, run) {
     const require = createRequire(import.meta.url);
     const {chromium} = require(process.env.VIEWER_PLAYWRIGHT ?? "@playwright/test");
     const server = await serve(root, files);
@@ -141,7 +146,7 @@ export async function withWeb(root, files, destination, headed, run) {
         json(join(destination, "browser.json"), {version: browser.version(), devices: gpu.devices});
         const active = gpu.devices[0]?.deviceString ?? "";
         assert(/NVIDIA.*4090/i.test(active), "Expected RTX 4090 on Chromium, got " + active);
-        await run((input, name, kind) => webRun(browser, server.url, destination, input, name, kind));
+        await run(browser, server.url);
     } finally {
         try {
             await browser?.close();

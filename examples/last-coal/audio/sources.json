@@ -101,8 +101,14 @@
   },
   "recording": {
     "path": "website/media/last-coal.mp4",
-    "videoSource": "RaySynapse, original D3D12 seventh take from 7bf9e68. Copy video stream, add stereo AAC at 224 kbit/s.",
-    "sourceSha256": "9e0cbfc8f11ecb816a6308e11d91e19c8708e91858a9067a696af3429f4e4712",
-    "sha256": "5c99122a29d5223341f3638260e797838457cfc0e976a73ca7190badbf3ef4e3"
+    "videoSource": "RaySynapse D3D12, 18 December 2026. Run --sequence with --hearth --scatter --refraction, 720 ticks. Encode 360 frames at 30 Hz, 1600 × 900. Copy the existing stereo AAC from the previous recording identified below.",
+    "sourceSha256": "5c99122a29d5223341f3638260e797838457cfc0e976a73ca7190badbf3ef4e3",
+    "sha256": "58eb6d9480197588c0c2c45d1179db056afa4b45c5fb9b3aa95da99ef6a45f83",
+    "poster": {
+      "path": "website/media/last-coal.webp",
+      "source": "Frame 89, tick 178, Lanczos resize to 1600 × 900, WebP quality 91",
+      "sourceSha256": "ef0e0c89f5e15ed01d307fd7b4ef9c6ccc2f67fcc0a5e8170146e49b490aa44d",
+      "sha256": "24007fd81be8053548e83e880df2eec224960bf90446474fd326583480cfe9b2"
+    }
   }
 }

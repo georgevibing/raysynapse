@@ -57,6 +57,35 @@ int main() {
 - **Add a generation.** Append a second `fx::Child` with `.trigger = fx::Trigger::death` to make the first children leave a burst on expiry. Each rule consumes events at its own depth and creates particles at the next depth. Children start at age zero and first move on the next tick. An impact starts them one child radius from the surface. Death starts them at the last live centre. Child velocities use world axes. Set a minimum inward speed in m/s to suppress repeated births at resting contacts.
 - **Restart or disable.** `restart(h)` keeps the latest sources, keys and rules while resetting the emitter seed sequence. Particle IDs keep advancing. `setEnabled(h, false)` and drain suppress all births, including children. Explicit `burst(h, count)` requires an enabled emitter, works during pause and returns the count accepted. Use `setCollider({})`, `setCurve(h, {})` and `setChain(h, {})` to disable each option independently. Rejected edits throw `std::invalid_argument` and preserve the previous setting.
 
+## Move a collision mesh
+
+Supply matching triangles at the beginning and end of **each simulation tick**. For a skinned model, sample the skeleton at both times, run `player.skin(vertices)`, transform the positions into world metres and gather the same indexed faces in the same order. Only the application needs the animation module.
+
+```cpp
+world.setMovingCollider(before, after, {.restitution = .5f, .friction = .2f});
+world.step();
+for (const auto& hit : world.events())
+    if (hit.trigger == fx::Trigger::impact)
+        std::cout << hit.tickFraction << " of a tick, surface speed "
+                  << glm::length(hit.surfaceVelocity) << " m/s\n";
+```
+
+The world copies both poses. Keep the same vertex order within each triangle. Supply stationary faces in both arrays if you mix moving and fixed surfaces. Invalid endpoints or unequal counts leave the last valid submission intact. The API cannot detect reordered vertices. Reserve the triangle count once, even though each slot stores both poses.
+
+- **Play or pause.** The next step consumes the interval. Pausing the whole world and calling `advance()` leaves the interval pending. If you skip an update after a step, the end pose stays still. Pausing one emitter freezes its particles while the rest of the world advances.
+- **Cut or replay.** For a teleport, topology change or fallback, use `world.setCollider(after, response)` to install the new static pose immediately. For replay, repeat each pose pair on its original tick. Restarting one emitter leaves the shared mesh alone. Pass `world.setCollider({})` to remove it.
+- **Use the hit.** `tickFraction` runs from 0 to 1 across the whole tick, including repeat bounces. `surfaceVelocity` is the velocity of the material point at contact, interpolated from the three vertices. Bounce, friction and `minImpactSpeed` use the velocity relative to that point. The event preserves the actual impact position. A child born at tick end follows that point to the end pose and offsets along the impact normal.
+
+Run the [two-joint example](../examples/moving-contact/main.cpp) from the renderer root. It uses real skinning on a fast test triangle. Both endpoint poses clear the stationary particle. Expect one impact near 0.33 of a tick with the surface rising near 180 m/s.
+
+```sh
+cmake -S examples/moving-contact -B out/moving-contact -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build out/moving-contact
+ctest --test-dir out/moving-contact --output-on-failure -V
+```
+
+For WebAssembly use an activated Emscripten shell with Node. Prefix the first command with `emcmake` and use `out/moving-contact-web` in all three commands. Both tests run on the CPU without opening a window.
+
 ## Read the events
 
 Read `world.events()` after each completed tick, before the next step replaces the borrowed span. It lists particles in stable pool order and hits in travel order within each particle. An impact records the surface point, outward normal, triangle index in the supplied array and integrated velocity before response. A death records the last live position and velocity, zero normal and `UINT32_MAX` for the triangle. Explicit removal and restart produce no death events. An owner can already have retired, so check `world.alive(event.owner)` before editing it.
@@ -73,11 +102,15 @@ Check `world.stats()` for cumulative counts. `impacts` and `deaths` count simula
 
 This experimental CPU path sweeps a sphere along the straight segment between successive 60 Hz positions. It checks faces, finite edges and vertices. The response redirects unused displacement and velocity. After four contacts, a fifth would freeze that particle at its last resolved point with zero velocity and increment `contactClamps`. Check the speed, particle size and narrow gaps if this happens. Use a collision proxy for dense geometry. The tree prunes separated bounds but a sweep can still visit every triangle.
 
-A mesh replacement takes effect on the next tick. Motion between mesh revisions, particle pairs, curved travel within a tick and persistent resting manifolds are outside this model. Start particles clear of surfaces. Initial inward overlap can resolve at time zero. Stationary overlaps are left in place. The [GPU pool](gpu-particles.md) has its own integration path.
+Moving vertices travel on straight lines between poses. A rapidly rotating joint follows a chord here. A full turn between samples can disappear. Use a simple proxy, avoid collapsed faces and keep coordinates close to the effect. Extremely thin, grazing or nearly degenerate contacts can lose precision. This is a one-way particle response. The mesh does not receive forces. Particle pairs, curved travel within a tick and persistent resting contacts are outside this model. Start particles clear of surfaces. Initial inward overlap can resolve at time zero. Stationary overlaps are left in place. The [GPU pool](gpu-particles.md) has its own integration path.
 
 ## Design and checks
 
 The [CPU tests](../engine/render/fx-runtime-tests.cpp) compare 1,600 high-speed sweeps with independent 2D distances, including duplicate faces, then test parallel motion, repeated hits, capacity, replay and live edits. Run `ctest --test-dir build -R engine-fx-runtime-tests --output-on-failure` after building the engine tests in `build`.
+
+Motion tests include 256 stretching-face crossings at 780 m/s, 128 known contacts on a turning face, 16 narrow translated edge hits, a moving corner, a close miss and two bounces in a moving corridor. Early versions missed a one-micrometre moving face contact and a smaller translated edge contact. The solver now evaluates the distance directly during refinement and uses perpendicular distance for translated edge tests.
+
+Translation uses the surface frame. For [deforming faces](../engine/render/fx-moving.hpp), vertex, edge and face contacts give equations of degree 2, 4 and 6. The solver separates roots at stationary points and bisects each bracket at most 56 times. It checks the nearest finite feature and accepts inward motion. [Wang et al.](https://cims.nyu.edu/gcl/papers/2021-CCD.pdf) describe the higher-order equations and their numerical limits. [Li et al.](https://ipc-sim.github.io/C-IPC/file/paper.pdf) describe a conservative alternative based on distance and displacement bounds. The current solver has no formal guarantee against missed contacts. [Bullet](https://github.com/bulletphysics/bullet3/blob/master/src/BulletCollision/NarrowPhaseCollision/btContinuousConvexCollision.cpp) illustrates relative motion for rigid shapes. [Blender](https://github.com/blender/blender/blob/main/source/blender/blenkernel/intern/collision.cc) interpolates contact velocity over a moving triangle.
 
 - [Fauerby’s swept sphere study](https://peroxide.dk/papers/collision/collision.pdf) and [Eberly’s moving sphere and triangle analysis](https://www.geometrictools.com/Documentation/IntersectionMovingSphereTriangle.pdf) motivate separate face, segment and corner tests. [Babylon.js](https://github.com/BabylonJS/Babylon.js/blob/master/packages/dev/core/src/Collisions/collider.ts) uses quadratic feature tests. [PhysX 4.1](https://github.com/NVIDIAGameWorks/PhysX/blob/4.1/physx/source/geomutils/src/sweep/GuSweepSphereTriangle.cpp) considers alignment for nearly equal hits. Here exact ties prefer the earlier input triangle.
 - [Reeves on particle hierarchies](https://graphics.cs.cmu.edu/courses/15-869-F07/Papers/Reeves-1983-PSA.pdf) and [Krajcevski and Reppy on particle rules](https://people.cs.uchicago.edu/~jhr/papers/2011/padl-particles.pdf) inform the separation of birth, simulation and presentation. [Unity](https://docs.unity3d.com/6000.0/Documentation/Manual/PartSysSubEmitModule.html) and [Godot](https://docs.godotengine.org/en/stable/classes/class_particleprocessmaterial.html) both expose collision and death triggers. RaySynapse limits automatic links to a chain so storage and replay order stay predictable.

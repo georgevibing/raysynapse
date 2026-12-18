@@ -131,6 +131,10 @@ export async function review(config) {
             else await withWeb(root.web, files.web, dir, headed, run);
             assert.deepEqual(fingerprints(api, root[api]), files[api], "Player changed during review");
             if (output.captureFailures?.length || output.trials.some(t => !t.timesWithinLimits)) failed = true;
+            if (output.pairs?.some(p => p.deltas?.some(d => d.withinBudget === false))) {
+                console.error(api, "Incremental timing limit missed. See summary.json.");
+                failed = true;
+            }
         } catch (e) {
             output.error = e.message;
             console.error(api, e.message);

@@ -86,6 +86,8 @@ struct ParticleEvent {
     glm::vec3 position, normal, velocity;
     std::uint32_t triangle; // Mesh input order. UINT32_MAX for a death.
     std::uint32_t seed;
+    glm::vec3 surfaceVelocity{}; // World m/s at the contact point.
+    float tickFraction = 1.f;    // Time from the beginning of this tick.
     bool operator==(const ParticleEvent&) const = default;
 };
 
@@ -239,6 +241,17 @@ class World {
         if (mesh.size() > limits_.triangles)
             throw std::invalid_argument("fx.limits.triangles exhausted, increase the world limit");
         collider_.set(mesh, response);
+    }
+
+    // Two poses of the same topology over one tick. Without another submission
+    // the end pose remains stationary. Use setCollider for cuts or teleportation.
+    void setMovingCollider(std::span<const Triangle> previous, std::span<const Triangle> current,
+                           Response response = {}) {
+        if (previous.size() != current.size())
+            throw std::invalid_argument("fx.movingCollider requires matching triangle counts");
+        if (current.size() > limits_.triangles)
+            throw std::invalid_argument("fx.limits.triangles exhausted, increase the world limit");
+        collider_.set(current, response, previous);
     }
 
     void setCurve(Handle h, std::span<const LifetimeKey> keys) { lookup(h).curve.set(keys); }
@@ -407,6 +420,7 @@ class World {
                 collide(p, flight);
             return true;
         });
+        collider_.finishStep();
         // All dead slots are available. Children start at age zero and can
         // first generate an event on the next tick.
         for (const auto& event : signals_)
@@ -511,7 +525,8 @@ class World {
             retire(emitter);
     }
     void record(const Particle& p, const Flight& flight, Trigger trigger, glm::vec3 position,
-                glm::vec3 normal = {}, std::uint32_t triangle = UINT32_MAX, std::uint32_t hit = 0) {
+                glm::vec3 normal = {}, std::uint32_t triangle = UINT32_MAX, std::uint32_t hit = 0,
+                glm::vec3 surfaceVelocity = {}, float tickFraction = 1.f) {
         if (!limits_.events)
             return;
         if (signals_.size() == limits_.events) {
@@ -521,7 +536,8 @@ class World {
         const auto key = (std::uint64_t(flight.ticks) << 32) | hit;
         const auto seed =
             static_cast<std::uint32_t>(detail::splitmix64(flight.lineage ^ detail::splitmix64(key)));
-        signals_.push_back({trigger, p.id, p.owner, p.depth, position, normal, p.velocity, triangle, seed});
+        signals_.push_back({trigger, p.id, p.owner, p.depth, position, normal, p.velocity, triangle, seed,
+                            surfaceVelocity, tickFraction});
     }
 
     // Sweep the analytic tick chord. Apply the same reflection to the unused
@@ -529,8 +545,9 @@ class World {
     void collide(Particle& p, const Flight& flight) {
         using V = glm::dvec3;
         V start(p.previous), move = V(p.position) - start;
+        double elapsed = 0.;
         for (std::uint32_t i = 0;; ++i) {
-            const auto hit = collider_.sweep(start, move, p.radius);
+            const auto hit = collider_.sweep(start, move, p.radius, elapsed);
             if (hit.time > 1.) {
                 if (i)
                     p.position = glm::vec3(start + move);
@@ -543,10 +560,15 @@ class World {
                 return;
             }
             ++impacts_;
-            record(p, flight, Trigger::impact, glm::vec3(hit.point), glm::vec3(hit.normal), hit.triangle, i);
+            const V displacement = hit.surfaceDelta * (1. - elapsed);
+            const V velocity = hit.surfaceDelta * double(ticksPerSecond);
+            elapsed += (1. - elapsed) * hit.time;
+            record(p, flight, Trigger::impact, glm::vec3(hit.point), glm::vec3(hit.normal), hit.triangle, i,
+                   glm::vec3(velocity), float(elapsed));
             start = hit.point + hit.normal * (double(p.radius) * (1. + 1e-6));
-            move = collider_.respond(move * (1. - hit.time), hit.normal);
-            p.velocity = glm::vec3(collider_.respond(V(p.velocity), hit.normal));
+            move = collider_.respond((move - displacement) * (1. - hit.time), hit.normal) +
+                   displacement * (1. - hit.time);
+            p.velocity = glm::vec3(collider_.respond(V(p.velocity) - velocity, hit.normal) + velocity);
         }
     }
 
@@ -560,9 +582,13 @@ class World {
         const auto& child = rule.child;
         if (child.trigger != event.trigger)
             return;
-        if (event.trigger == Trigger::impact && -glm::dot(event.velocity, event.normal) < child.minImpactSpeed)
+        if (event.trigger == Trigger::impact &&
+            -glm::dot(event.velocity - event.surfaceVelocity, event.normal) < child.minImpactSpeed)
             return;
-        const auto start = event.position + event.normal * (child.particle.radius * (1.f + 1e-6f));
+        // Birth happens at tick end. Carry the impacted material point to
+        // that pose so a translating surface does not leave children behind.
+        const auto anchor = event.position + event.surfaceVelocity * ((1.f - event.tickFraction) * dt);
+        const auto start = anchor + event.normal * (child.particle.radius * (1.f + 1e-6f));
         spawn(child.particle, rule.motion, {start, child.count, event.seed ^ child.seed, emitter.wind},
               &emitter, event.depth + 1);
     }

@@ -1,7 +1,11 @@
 import init from "./lab.js";
-import {defaults, shower, ranges, rgb, validate} from "./preset.mjs";
+import {defaults, shower, ranges, rgb} from "./preset.mjs";
+import {compile,fromPreset} from "./graph.mjs";
+import {graphEditor} from "./canvas.mjs";
 const $=id=>document.getElementById(id);
-let settings={...defaults}, world, gpu, tick=0, lag=0, last=0, redraw=true, restart=true;
+const initial=fromPreset();
+let {settings,owners}=compile(initial);
+let world, gpu, tick=0, lag=0, last=0, redraw=true, restart=true;
 let playing=!matchMedia("(prefers-reduced-motion: reduce)").matches;
 const view=$("view"), screen=$("cpu").getContext("2d",{willReadFrequently:true}), grid=$("grid").getContext("2d");
 let width=0,height=0, scale=1, refresh=true, messageTimer;
@@ -27,9 +31,18 @@ controls("emission",{rate:"Rate",lift:"Lift",spread:"Spread",gravity:"Gravity",w
 controls("life",{start:"Birth",mid:"Midpoint",end:"End"});
 controls("interaction",{bounce:"Bounce",children:"Children",trail:"Trail"});
 const live=["color","start","mid","end"];
+const graph=graphEditor(initial,(next,key,unchanged)=>{
+  ({settings,owners}=next);
+  if(!unchanged){
+    if(!live.includes(key))restart=true;
+    else if(world&&!gpu)appearance();
+  }
+  sync();
+},message);
 function sync(){
   for(const [key,[min,max,,unit]] of Object.entries(ranges)){
     const v=settings[key], input=$(key);
+    input.disabled=!owners[key]||(key==="trail"&&!!gpu)||(key==="bounce"&&!settings.contact);
     input.value=v;
     if(key==="seed") continue;
     input.style.setProperty("--fill",100*(v-min)/(max-min)+"%");
@@ -48,12 +61,16 @@ function sync(){
     el.setAttribute("cx",pts[i][0]);
     el.setAttribute("cy",pts[i][1]);
   });
-  $("children").disabled=$("trail").disabled=!!gpu;
-  $("bounce").disabled=!settings.contact;
-  $("contactLabel").querySelector("span").textContent=gpu?"Floor":"Mesh";
-  $("mode").textContent=gpu?
-    "WebGPU uses a flat floor and an approximate rate. Switch to CPU for mesh contacts, child particles and ribbons.":
-    "Children spawn on "+(settings.contact?"impact with the mesh":"death")+". Motion edits replay the first two seconds. Size and color update live.";
+  $("contact").disabled=!owners.contact;
+  $("color").disabled=!owners.color;
+  $("curve").classList.toggle("disabled",!owners.mid);
+  const event=settings.chain[0]?.trigger;
+  const eventHelp=event==="impact"&&!settings.contact?"Enable Mesh to trigger impacts. ":
+    event?"Children spawn on "+event+". ":"";
+  $("mode").textContent=!owners.rate?
+    "Open Graph and connect Emitter to Simulate, then Simulate to Output.":
+    gpu?"WebGPU approximates rate and lifetime. Use CPU for ribbons or a moving mesh.":
+    eventHelp+"Motion edits replay two seconds. Size and color update live.";
   $("cpu").hidden=!!gpu;
   $("gpu").hidden=!gpu;
   $("play").textContent=playing?"Pause":"Play";
@@ -66,27 +83,31 @@ function appearance(){
 function reset(){
   const s=settings;
   tick=lag=0;
-  if(gpu) gpu.reset();
-  else {
-    world._setup(s.seed,s.rate,s.lift,s.spread,s.gravity,s.wind,s.bounce,+s.contact,s.children,s.trail,s.rain);
-    appearance();
+  if(gpu){
+    try{gpu.reset(s);return;}
+    catch(error){fallback(error.message);}
   }
+  world._setup(s.seed,s.rate,s.lift,s.spread,s.gravity,s.wind,s.bounce,+s.contact,s.trail,s.rain,s.travel);
+  s.chain.forEach(({children,trigger,speed,duration},i)=>{
+    if(!world._layer(i,children,+(trigger==="impact"),speed,duration,s.gravity,s.seed+i))
+      throw Error("Invalid burst layer "+(i+1));
+  });
+  appearance();
 }
 for(const key of [...Object.keys(ranges),"contact","color"]){
   const input=$(key);
   input.addEventListener(key==="seed"?"change":"input",()=>{
     const v=key==="color"?input.value:key==="contact"?input.checked:input.valueAsNumber;
     try{
-      settings=validate({...settings,[key]:v});
-      if(!live.includes(key)) restart=true;
-      else if(world && !gpu) appearance();
-    }catch(error){message(error.message);}
-    sync();
+      graph.edit(owners[key],key,v,input.type==="range"||input.type==="color");
+    }catch(error){message(error.message);sync();}
   });
+  input.addEventListener("change",graph.endEdit);
 }
 const chart=$("curve");
 let moving;
 function dragKey(e) {
+  if(!owners.mid)return;
   const box=chart.getBoundingClientRect();
   if(e.type==="pointerdown"){
     chart.setPointerCapture(e.pointerId);
@@ -98,17 +119,16 @@ function dragKey(e) {
   }
 }
 chart.onpointerdown=chart.onpointermove=dragKey;
-chart.onlostpointercapture=()=>moving=null;
+chart.onlostpointercapture=()=>{moving=null;graph.endEdit();};
 function loadRecipe(){
-  settings={...($("recipe").value==="rain"?shower:defaults)};
-  restart=true;sync();
+  graph.load(fromPreset($("recipe").value==="rain"?shower:defaults));
 }
 $("recipe").onchange=loadRecipe;
 $("reset").onclick=loadRecipe;
 $("save").onclick=()=>{
   const link=document.createElement("a");
   link.download="particles-"+settings.seed+".json";
-  link.href=URL.createObjectURL(new Blob([JSON.stringify(settings,null,2)+"\n"],{type:"application/json"}));
+  link.href=URL.createObjectURL(new Blob([JSON.stringify(graph.data(),null,2)+"\n"],{type:"application/json"}));
   link.click();
   setTimeout(()=>URL.revokeObjectURL(link.href),1000);
 };
@@ -118,9 +138,8 @@ $("file").onchange=async e=>{
   e.target.value="";
   if(!file) return;
   try {
-    if(file.size>8192) throw Error("Choose a recipe under 8 KiB.");
-    settings=validate(JSON.parse(await file.text()));
-    restart=true;sync();
+    if(file.size>32768) throw Error("Choose a graph of 32 KiB or less.");
+    graph.load(JSON.parse(await file.text()));
   } catch(error){message("Import failed. "+error.message);}
 };
 function fallback(reason) {
@@ -194,7 +213,7 @@ view.onwheel=e=>{
   refresh=redraw=true;
 };
 window.addEventListener("keydown",e=>{
-  if(e.target.matches("input,select") || e.ctrlKey || e.metaKey || e.altKey) return;
+  if(e.target.matches("input,select") || e.target.closest("#graph,#inspector") || e.ctrlKey || e.metaKey || e.altKey) return;
   if(e.code==="Backquote"&&!e.repeat){
     fly=fly?null:{eye:camera().eye,yaw,pitch};
     view.focus({preventScroll:true});help();
@@ -222,7 +241,7 @@ function resize(){
 new ResizeObserver(resize).observe(view);
 function floor({project}){
   grid.clearRect(0,0,width,height);
-  const y=x=>settings.contact ? .28-(gpu?0:.07*Math.abs(x)):0;
+  const y=x=>settings.contact ? .28-.07*Math.abs(x)+(gpu?0:world._offset()) : 0;
   const point=project(0,.34,0);
   if(point&&settings.rate&&!settings.rain){
     const [x0,y0,k]=point,r=Math.min(width,1.9*k);
@@ -240,7 +259,7 @@ function floor({project}){
     line(project(i,y(i),-4),project(i,y(i),4),!(i%2));
     for(const j of [-4,4]) line(project(0,y(0),i),project(j,y(j),i),!(i%2));
   }
-  if(settings.contact&&!gpu){
+  if(settings.contact){
     for(const j of [-4,4])
       line(project(Math.min(0,j),y(Math.min(0,j)),-4),project(Math.max(0,j),y(Math.max(0,j)),4),false);
   }
@@ -319,9 +338,9 @@ function loop(now){
   if(restart){reset();steps=120;restart=false;}
   if(steps||redraw){
     const c=camera();
-    if(refresh) floor(c);
-    refresh=redraw=false;
     if(gpu){
+      if(refresh)floor(c);
+      refresh=redraw=false;
       try{
         let remaining=steps;
         do {
@@ -332,6 +351,8 @@ function loop(now){
       }catch(error){fallback(error.message);}
     }else{
       for(let j=0;j<steps;j++) world._advance();
+      if(refresh||(steps&&settings.travel&&settings.contact))floor(c);
+      refresh=redraw=false;
       paint(c);
     }
     tick+=steps;

@@ -1,3 +1,5 @@
+#include "billet.slang"
+
 // The three fuel proxies, combustion model and plume styling belong to
 // this example. The reusable grid solver only knows about scalar fields.
 struct PyroParams {
@@ -90,6 +92,17 @@ void feed(float3 p, float skin, float t, float phase, float supply, inout float4
     float dt = domain.origin.w;
     float source = supply * domain.options.y * (.12 + 1.47*jet*jet)
                  * (seam + .63*skinFilm);
+    if((uint(domain.options.x)&8u)!=0u) {
+        float3 grain=nearestFibre(p,domain.logA0,domain.logB0,domain.logA1,
+                                  domain.logB1,domain.logA2,domain.logB2);
+        float vent=ventPattern(grain.xy).x;
+        // Air moving over a split lifts a thin jet. Hot joints keep
+        // feeding even as adjacent facets briefly go dark.
+        float pulse=.5+.5*sin(71.*grain.x+47.*grain.y+7.7*t+.82*twist);
+        float open=vent*(.47+.93*pulse);
+        float sheet=skinFilm*(.18+1.69*open);
+        source=supply*domain.options.y*(.14+1.61*jet*jet)*(.75*seam+sheet);
+    }
     float amount = 1. - exp(-27.*dt*source);
     f.x += (1. - f.x) * amount;
     f.y = max(f.y, .64 * (1. - exp(-145.*dt*source)));

@@ -22,6 +22,22 @@ The first command needs no GPU. Each player run requires a fresh output director
 
 Inspect `summary.json` and the lossless images in each backend directory. A missing player, unsupported timestamp query, changed build, failed image control or missed timing limit yields a nonzero exit. Earlier evidence stays in place. Correct the problem, rebuild when necessary and use a new destination. The tool changes no player preferences.
 
+## Compare the wood and flame
+
+Start from the same directory and browser setup as the matched check above.
+
+~~~sh
+node examples/last-coal/review/hearth.mjs --out out/hearth --mode all --held-orbit 2.71828
+out/coal-native/player/last-coal.exe --sequence out/fire-sequence --hearth --scatter --refraction
+node examples/last-coal/review/motion.mjs --native out/fire-sequence --out out/web-sequence
+~~~
+
+Use fresh output directories. The first command compares the original burn with both optics, the new burn alone and all three controls together. The stills include each optical switch off, the original fully disabled path, a repeat, the hidden volume, gust, fuel cutoff, cooling, linear advection, a close-up and a second angle. A switch must change pixels in the ordinary view, while repeat and hidden pairs must be exact. A changed pixel proves the control ran. Inspect the result separately.
+
+The second and third commands render 360 frames each at 30 Hz, with two simulation steps per frame. Keep the unaltered images for motion review. The browser check records adapter and player fingerprints, verifies tick and fuel, and saves per-frame SHA-256 and SDR differences in `frames.json`. Check the gust reversal at frames 192–193, the last flame around 332–335 and the faint remaining smoke. Screenshots cannot measure frame pacing.
+
+For a denser numerical reference copy the Windows player into a new directory. Recompile both `meshPS` and `compositePS` from `examples/last-coal/coal.slang` with the original build flags and `-DCOAL_STEP=0.072`. The override sets a fixed ray step in cells in the new burn. The standard path takes 0.144-cell steps around the reaction zone and blends up to 0.48 cells farther out. Render the same views using `--api native --mode capture --native PATH_TO_COPY`. A denser ray tests integration of the same simulated fields. It cannot validate the chemistry or a different exposure.
+
 ## Compare optics
 
 Build both players and use the same Playwright setup as above. Pick a fresh output directory.

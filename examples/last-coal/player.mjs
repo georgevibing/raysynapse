@@ -209,12 +209,14 @@ async function setup() {
     audio=soundPlayer(host,$("#sound"),playerAsset)
     let camera=entrance(), saved=null, paused=options.has("manual")||reduced, fuel=true
     let gust=0, tick=0, wind=0, mode=Number(options.get("mode")||0), exposure=1, highOrder=true
-    let scatter=options.has("scatter"), refraction=options.has("refraction")
+    let hearth=options.has("hearth"), scatter=options.has("scatter"), refraction=options.has("refraction")
     function syncOptics(){
-        host._optics(scatter,refraction)
+        host._optics(scatter,refraction,hearth)
+        $("#hearth").setAttribute("aria-pressed",String(hearth&&mode===0))
         $("#scatter").setAttribute("aria-pressed",String(scatter&&mode===0))
         $("#refraction").setAttribute("aria-pressed",String(refraction&&mode===0))
     }
+    $("#hearth").onclick=()=>{hearth=!hearth;syncOptics()}
     $("#scatter").onclick=()=>{scatter=!scatter;syncOptics()}
     $("#refraction").onclick=()=>{refraction=!refraction;syncOptics()}
     syncOptics()
@@ -247,7 +249,8 @@ async function setup() {
             }
         }
         const encoder=device.createCommandEncoder()
-        if (advance||ordered) {
+        const refreshLight=hearth&&scatter&&mode===0
+        if (advance||ordered||refreshLight) {
             if(advance){tick++; gust=Math.max(0,gust-1)}
             const solve=encoder.beginComputePass({timestampWrites:stamp(0,1)})
             if(advance&&mode!==4)for(const pass of plan) {
@@ -255,7 +258,7 @@ async function setup() {
                 solve.setBindGroup(0,groups[pass&3])
                 solve.dispatchWorkgroups(8,32,16)
             }
-            if(advance&&mode!==4) {
+            if((advance||refreshLight)&&mode!==4) {
                 solve.setPipeline(light)
                 solve.setBindGroup(0,groups[0])
                 solve.dispatchWorkgroups(host._lightGroups())
@@ -366,6 +369,7 @@ async function setup() {
             }
         }
         if(e.code==="KeyH")document.body.classList.toggle("clean")
+        if(e.code==="KeyB")$("#hearth").click()
         if(e.code==="KeyL")$("#scatter").click()
         if(e.code==="KeyT")$("#refraction").click()
         if(e.code==="Space"){e.preventDefault();$("#pause").click()}
@@ -389,7 +393,7 @@ async function setup() {
             info:()=>({tick,width,height,vertices:vertices.size/48,triangles:count/3,
                 adapter:adapter.info?.description, vendor:adapter.info?.vendor, architecture:adapter.info?.architecture,
                 fallback:adapter.info?.isFallbackAdapter, capacity, ordered, mode, samples:4, highOrder,
-                scatter:scatter&&mode===0,refraction:refraction&&mode===0,camera:{...camera},exposure,fuel, timers, active}),
+                hearth:hearth&&mode===0,scatter:scatter&&mode===0,refraction:refraction&&mode===0,camera:{...camera},exposure,fuel, timers, active}),
             set:values=>{
                 camera={...camera,...values.camera}
                 fuel=values.fuel??fuel
@@ -397,7 +401,8 @@ async function setup() {
                 mode=values.mode??mode
                 exposure=values.exposure??exposure
                 highOrder=values.highOrder??highOrder
-                if("scatter" in values||"refraction" in values||"mode" in values){
+                if("hearth" in values||"scatter" in values||"refraction" in values||"mode" in values){
+                    hearth=values.hearth??hearth
                     scatter=values.scatter??scatter
                     refraction=values.refraction??refraction
                     syncOptics()

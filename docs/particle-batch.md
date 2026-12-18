@@ -1,6 +1,6 @@
 # Draw GPU particles
 
-**Experimental · P2.2.** The batch owns simulation, depth ordering and indirect draw arguments. You provide particles or a point source, a camera and a render pipeline. It emits nothing by default. For collisions against a mesh, event chains or a machine without compute, use the [CPU simulation](fx-runtime.md).
+**Experimental · P2.2.** The batch owns simulation, depth ordering and indirect draw arguments. You provide particles or a point source, a camera and a render pipeline. It emits nothing by default. Opt into [static mesh contact and child particles](#mesh-contact-and-child-particles) on either GPU backend. For a machine without compute use the [CPU simulation](fx-runtime.md).
 
 ## WebGPU
 
@@ -80,6 +80,71 @@ Use a span of `engine::device::particles::Particle` for `myParticles`. The two r
 
 Use a single thread and the context's direct queue. `run` submits simulation and sorting and returns a fence value or zero for no work. Submit the draw before the next update. `ready()` is false after load or reset and `draw` skips until a new sort. The explicit upload waits for completion. Steady playback rotates three command allocators and uniform buffers, waiting for each slot's previous submission before reuse. Destroy the batch before the context. Destruction drains the queue. On device loss recreate both.
 
+## Mesh contact and child particles
+
+Compile the extra `particleInteract` entry in [particle-interactions.slang](../engine/device/shaders/particle-interactions.slang). The [Particle Lab](../examples/particle-lab/gpu.mjs) already includes it. Pass a flat list of three XYZ positions per triangle, in world metres. Use an empty list to remove the mesh.
+
+```js
+const batch = await createParticleBatch(device, {capacity: 4096, interactions: true});
+batch.setInteractions({
+  triangles: myTrianglePositions, friction: 0.1,
+  chain: [
+    {trigger: 'impact', count: 2, velocity: [0, 2, 0], variation: [1, 0, 1],
+     radius: 0.01, lifetime: 0.4, style: [1, 0.6, 0, 1], seed: 11, minImpactSpeed: 0.35},
+    {trigger: 'death', count: 1, radius: 0.015, lifetime: 0.2, style: [1, 1, 1, 1]}
+  ]
+});
+batch.load(myFloat32Records);
+batch.run({eye, forward, restitution: 0.5});
+```
+
+Send a particle towards the mesh. Its first inward hit at 0.35 m/s or faster spawns two children. Each child emits one more particle on expiry. New children draw immediately and advance on the next tick. A death trigger works without a mesh. A floor supplied in `run` can also trigger children.
+
+On D3D12 pass the seventh DXIL blob separately. Use the same triangle and rule values in the [C++ records](../engine/device/particle-interactions.hpp).
+
+```cpp
+using namespace engine::gpu::d3d12;
+ParticleBatch batch(context, shaders, 4096, 1.f / 60.f, interactionDxil);
+std::array chain{
+    particle::Child{.trigger = particle::Trigger::impact, .count = 2, .seed = 11,
+        .velocity = {0, 2, 0}, .variation = {1, 0, 1}, .radius = .01f, .lifetime = .4f,
+        .style = {1, .6f, 0, 1}, .minImpactSpeed = .35f},
+    particle::Child{.trigger = particle::Trigger::death, .radius = .015f,
+        .lifetime = .2f, .style = {1, 1, 1, 1}}
+};
+batch.setInteractions(myTriangles, chain, .1f);
+batch.load(myParticles);
+ParticleInput frame{.eye = eye, .forward = forward};
+frame.motion.restitution = .5f;
+batch.run(frame);
+```
+
+### Use a larger receiver
+
+The default batch reserves room for 128 triangles. Increase the budget at creation for larger meshes. Keep the same `setInteractions` call. Both hosts build a bounding volume hierarchy on the CPU for meshes above 128 triangles. Smaller meshes go through a direct scan, even in a larger batch.
+
+```js
+const batch = await createParticleBatch(device, {
+  capacity: 4096, interactions: true, maxTriangles: 32768
+});
+batch.setInteractions({triangles: myTrianglePositions});
+```
+
+```cpp
+ParticleBatch batch(context, shaders, 4096, 1.f / 60.f, interactionDxil, 32768);
+batch.setInteractions(myTriangles);
+```
+
+Budget for the [receiver storage](gpu-particles.md#add-mesh-contact-and-child-emission). The largest GPU rule buffer takes 2,097,840 bytes. Build the tree once during loading. Large overlapping triangles and very wide sweeps can still visit every leaf. Choose a smaller collision mesh or split the workload if the host misses its frame budget. WebGPU requires six storage bindings at the compute stage when interactions are enabled.
+
+### Limits and recovery
+
+- **Static contact.** The swept sphere tests both sides of up to 32,768 triangles, including edges and corners. Supply finite coordinates within ±1,000,000 m and a triangle area of at least 0.0000005 m². Work near the origin. Float precision can lose tiny features or grazing hits far away. The solver handles up to three contacts per tick, then stops at the last contact. Reduce the step if fast particles get stuck in tight corners. Use the CPU path for moving receivers.
+- **Child rules.** Supply up to eight generations, each with a single impact or death rule. `minImpactSpeed` uses incoming speed along the first contact normal in that tick. An impact child starts one child radius from the contact. A death child starts at the parent's last centre. With a floor, the centre of a new or loaded particle starts at least one radius above it. Correcting a low starting position by itself does not trigger an impact. Velocity and variation are world-space. Children share the batch acceleration, drag, wind, flow, floor and contact response. Friction removes a fraction of tangential velocity at each contact. Restitution reverses a fraction of inward velocity.
+- **Storage.** Each root reserves a family. Two children followed by one per child require 1 + 2 + 2 = 5 slots. A 4,096-slot batch then supports 819 roots. Families must fit the batch and use at most 64 slots each. Read `batch.roots` in JavaScript or `batch.roots()` in C++ before loading records or computing a per-root emission rate. Leave `active` at capacity to keep all child slots available. A request for an occupied or disabled slot is dropped. Existing children keep running.
+- **Counters.** After a simulation tick, read `batch.events` or `batch.eventCounters()` as one unsigned four-component vector per slot. The fields give depth, impacts, deaths and dropped child births since restart. Counters stay unchanged when the camera moves during pause. When interactions are disabled, the counter accessor returns null.
+- **Replacement.** `setInteractions` validates before upload and starts a fresh simulation. Call it when changing the mesh or rules, outside the hot loop. Calling it with no arguments restores the original step kernel. An invalid change leaves the previous simulation intact. If the optional shader fails, construct a plain six-kernel batch or switch to CPU and report the change to the user.
+
 ## Check both paths
 
 Run `node --test tools/particle-batch.test.mjs` for the CPU command checks. To run the optional WebGPU readback test, start `make particle-lab`, install a Playwright Chromium browser and set `PARTICLE_LAB_URL` to the served directory URL ending in a slash. Run the same command. Set `PARTICLE_REQUIRE_4090=1` for the production adapter checks in Chromium. If Playwright lives outside the checkout set `VIEWER_PLAYWRIGHT` to its module path.
@@ -87,12 +152,14 @@ Run `node --test tools/particle-batch.test.mjs` for the CPU command checks. To r
 For the native probe use a Visual Studio x64 developer shell with Slang, CMake, Ninja and Windows Graphics Tools installed.
 
 ```sh
-cmake -S tools/particle-batch -B out/particle-batch -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake -S tools/particle-batch -B out/particle-batch -G Ninja -DCMAKE_BUILD_TYPE=Release -DTEST_SLANG_CPU=ON
 cmake --build out/particle-batch
 ctest --test-dir out/particle-batch -V
 ```
 
-Both hardware probes check an indirect pixel, velocity sampling, floor contact and active cutoff. Expect 130,383 sorted slot comparisons across 0, 1, 129, 1,024 and 65,536 slots at 30, 60 and 120 Hz. The tests include depth ties, camera reversal, paused state, repeat and drain. Readbacks make these correctness checks unsuitable for timing.
+Both hardware probes check an indirect pixel, velocity sampling, floor contact and active cutoff. Expect 130,383 sorted slot comparisons across 0, 1, 129, 1,024 and 65,536 slots at 30, 60 and 120 Hz. The tests include depth ties, camera reversal, paused state, repeat and drain. A separate 11-slot probe checks mesh hits, misses, edge and corner contact at radii down to 0.0001, floor recovery, impact and death generations, bounded drops, paused counters, replay and disabled recovery. Readbacks make these correctness checks unsuitable for timing.
+
+The [dense receiver](../tools/particle-batch/receiver.hpp) checks 257 drops against 32,768 triangles, replacement with two triangles and the winner of an equal-time corner contact. Both hardware probes use analytical expected heights. For just the CPU translation use `ctest --test-dir out/particle-batch -R particle-cpu -V`. This optional probe depends on Slang 2026.24 generated names. It checks 13,107 families in 65,536 slots, the dense drops against an independent double-precision search and 4,096 oblique sweeps against the linear version of the same kernel. Omit `-DTEST_SLANG_CPU=ON` when building only the native probe in a fresh directory.
 
 ## Why this schedule
 

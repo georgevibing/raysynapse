@@ -2,6 +2,14 @@
 
 **Experimental example.** Start with [grid transport](flow.md) for a content-independent solver. Here [The Last Coal](../examples/last-coal/README.md) supplies its own [combustion shader](../examples/last-coal/combustion.slang), [volume shader](../examples/last-coal/pyro-render.slang) and [uniform block](../examples/last-coal/fire.hpp). The host chooses the three fuel shapes, controls and optical response. This study approximates a small wood fire. It cannot predict temperatures, smoke exposure or fire spread.
 
+## Connect the fuel and the visible grain
+
+Open [the live study](https://georgevibing.github.io/raysynapse/last-coal/?hearth&scatter&refraction). Pause, zoom in and advance one tick at a time with the period key. Press **B** to compare how the roots meet the wood. Restart to compare the whole simulation.
+
+The host projects each sample onto the nearest log in [billet.slang](../examples/last-coal/billet.slang). A broad field controls where the gas escapes. A finer pattern breaks up the glowing seams on the surface. Both use stationary coordinates, so a moving camera cannot drag the grain through the wood. The volume uses the current gas, heat, soot and reaction fields. [Scattering and refraction](medium.md) take ordinary radiance and index gradients. Another application can provide its own sources, grids and shaders.
+
+In the example uniform, bits 8 and 16 of `options.x` select the grain burn and its extra lighting cache respectively. The shadow records retain their original two channels. Their last two channels carry indirect sky and fuel coefficients. Refresh lighting on a paused frame when enabling the extra bounce. These bits belong to this example.
+
 ## Light the surfaces
 
 In [The Last Coal](../examples/last-coal/README.md), the [host boundary](../examples/last-coal/bed.slang) closes the iron wall and models a few last pockets of gas in the wood. It reads residual heat from the host frame immediately after the standard simulation block. The core solver also builds without this extension.

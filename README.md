@@ -55,8 +55,8 @@ The CPU check prints the draw counts. To **see your edits**, [build the viewer](
 | Try it | What to do |
 |---|---|
 | [Fly through three worlds](https://georgevibing.github.io/raysynapse/) | Freeze an eclipse or a breaching whale. Take the controls with backtick. The flights use custom WebGPU passes. [Watch the reel](https://georgevibing.github.io/raysynapse/media/raysynapse.mp4) on any screen. |
-| [The Last Coal](https://georgevibing.github.io/raysynapse/last-coal/) | Press **M** for sound. Kick up a gust, cut the fuel and listen to the fire die down. |
-| [Particle Lab](https://georgevibing.github.io/raysynapse/particle-lab/) | Turn a trail into a ribbon, change the wind and replay the result one step at a time. |
+| [The Last Coal](https://georgevibing.github.io/raysynapse/last-coal/?hearth&scatter&refraction) | Press **M** for sound. Kick up a gust, cut the fuel and listen to the fire die down. |
+| [Particle Lab](https://georgevibing.github.io/raysynapse/particle-lab/) | Wire a moving surface to a burst, then save and replay the graph. |
 | [Night Line](examples/night-line/README.md) | Build a railway hall in Blender and light a shot at the ticket counter. |
 
 RaySynapse is in developer alpha. Check [tested hardware and limits](docs/build.md#qualification-and-limitations) before choosing a target.

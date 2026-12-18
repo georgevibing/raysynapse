@@ -28,7 +28,32 @@ void lightMain(uint3 group:SV_GroupID,uint3 thread:SV_GroupThreadID) {
                 depth.x+=sampleField(products,q+sunRay*d,int3(n)).z;
                 depth.y+=sampleField(products,q+toBed*d,int3(n)).z;
             }
-            regions[6+key]=float4(depth,0.,0.);
+            // One diffuse bounce on six equal solid angles. In each
+            // direction integrate two disjoint 5-cell intervals. Pack
+            // sky and unit-power bed separately so cuts stay synchronous.
+            float2 indirect=0.;
+            if((uint(lightGrid.options.x)&16u)!=0u) {
+                const float h=lightGrid.grid.w;
+                [loop] for(int j=0;j<6;++j) {
+                    float3 axis=float3(j<2?1.:0.,j>=2&&j<4?1.:0.,j>=4?1.:0.)*(j%2==0?1.:-1.);
+                    float tau=0.;
+                    [unroll] for(int k=0;k<2;++k) {
+                        float3 offset=axis*(2.5+5.*float(k));
+                        float3 s=q+offset;
+                        if(all(s>=0.) && all(s<float3(n))) {
+                            float rho=max(0.,sampleField(products,s-.5,int3(n)).z);
+                            float dt=rho*10.5*5.*h;
+                            float3 bed=delta+offset*h;
+                            float3 incident=float3(1.,.009/(.011+dot(bed,bed)),0.);
+                            // Local half-interval approximates the incoming
+                            // attenuation before scattering toward this cell.
+                            indirect+=indirectIncident(incident*exp(-.5*dt),5.7/10.5,dt,tau,2.0943951).xy;
+                            tau+=dt;
+                        }
+                    }
+                }
+            }
+            regions[6+key]=float4(depth,indirect);
         }
         return;
     }

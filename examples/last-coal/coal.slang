@@ -141,6 +141,7 @@ float4 meshPS(Pixel s):SV_Target0 {
     float bump=mid+.24*fine;
     float r=length(p.xz);
     float fireOn=(camera.settings.y==1. || camera.settings.y==4.)?0.:1.;
+    bool hearth=grainBurn(camera.sim);
     bool wood=m>=2 && m<8;
     if(wood && fireOn>0.) {
         float3 probe=p+n*.016+float3(0.,.011,0.);
@@ -178,6 +179,12 @@ float4 meshPS(Pixel s):SV_Target0 {
         // A capillary film climbs higher in pits than on raised grains.
         crest=smoothstep(.55,.78,.70*surface.b+.30*detail.b);
         film=1.-smoothstep(0.,.0022,(p.y+.008)*(1.+1.45*crest));
+        // Break a level reflection where exposed aggregate emerges.
+        // Leave submerged joints dark enough to see through the sky.
+        if(hearth) {
+            float silt=grain(p.xz*12.+.31*mid)+.27*(detail.b-.5);
+            film*=.40+.60*smoothstep(.22,.74,silt+.39*(.53-surface.b));
+        }
         rough=lerp(rough,.058,film);
         relief=lerp(relief,.000013,film);
         blend*=1.-film;
@@ -227,6 +234,27 @@ float4 meshPS(Pixel s):SV_Target0 {
             bump-=.4*fissure*carbon;
             glow+=float3(1.,.092,.002)*(.2+.8*camera.settings.z)
                 *fissure*carbon*ember*max(0.,1.-r*4.3);
+        }
+    }
+    if(hearth && wood && m!=7) {
+        float3 fibre=nearestFibre(p,camera.sim.logs[0],camera.sim.logs[1],camera.sim.logs[2],
+                                  camera.sim.logs[3],camera.sim.logs[4],camera.sim.logs[5]);
+        float2 vents=ventPattern(fibre.xy);
+        float pocket=1.-smoothstep(.081,.236,r);
+        float reserve=pocket*camera.settings.z;
+        float exposed=reserve*(.18+.82*gasHeat)*(.18+.82*vents.x);
+        float plate=1.-smoothstep(.012,.205,vents.y+.36*(mid-.5)+.35*(fine-.5));
+        float hot=plate*exposed*smoothstep(.34,.83,.41*detail.b+.59*fine+.62*(mid-.5));
+        float ash=smoothstep(.53,.83,.44*mid+.32*fine+.24*surface.b)*(1.-plate);
+        // Pale insulating crust on cooler ridges. Recesses respond to
+        // changes in the heat field above the same fibre.
+        base*=1.-.59*reserve;
+        base+=float3(.136,.117,.103)*ash*reserve*(1.-gasHeat);
+        bump+=reserve*(.24*ash-.65*plate);
+        glow+=float3(1.,.044+.117*gasHeat,.005)*hot*2.15;
+        if(m==5 && p.y<.30) {
+            float core=smoothstep(.41,.70,mid+.34*(fine-.5));
+            glow+=float3(1.,.058,.001)*reserve*core*(.14+.92*plate);
         }
     }
     // Surface gradient from world position and a height in metres.
@@ -330,6 +358,11 @@ float4 meshPS(Pixel s):SV_Target0 {
             float3 bottom=clamp(colour,.03,.87)*float3(.040,.049,.057)
                 *surface.a*detail.a*(.55+.90*mid);
             reflectance*=1.-.62*crest;
+            if(hearth) {
+                float sediment=.38+.62*surface.a;
+                mirror*=float3(.78,.68,.59)*sediment;
+                bottom+=base*float3(.21,.14,.08)*(.28+mid)*detail.a;
+            }
             rgb=lerp(rgb,lerp(bottom,mirror,reflectance)+rgb*.205,film);
         }
     }
@@ -394,6 +427,43 @@ float2 refractGas(float3 d,float2 xy,float dz,float2 hit,float surface) {
     return pixels*rsqrt(1.+dot(pixels,pixels));
 }
 
+// Approximate the refractivity of dry air at constant pressure.
+// The solver stores normalized heat. This conversion is a display model,
+// not a measured gas temperature. Compute differences without subtracting
+// near-one indices in single precision.
+float airIndex(float3 q,int3 dim) {
+    float heat=max(0.,sampleField(plume,q,dim).y);
+    float ratio=4.5*heat;
+    return -.00027*ratio/(1.+ratio);
+}
+
+float2 traceGas(float3 d,float2 xy,float dz,float2 hit,float surface) {
+    float h=camera.sim.grid.w;
+    int3 dim=int3(camera.sim.grid.xyz);
+    float ds=(hit.y-hit.x)/24.;
+    RefractedRay ray;
+    ray.position=camera.eye.xyz+d*hit.x;
+    ray.direction=d;
+    [loop] for(int i=0;i<24;++i) {
+        float3 q=(ray.position+ray.direction*(.5*ds)-camera.sim.origin.xyz)/h-.5;
+        float3 edge=min(q,camera.sim.grid.xyz-1.-q);
+        float taper=smoothstep(0.,3.,min(edge.x,min(edge.y,edge.z)));
+        float3 dx=float3(.5,0.,0.);
+        float3 gradient=float3(airIndex(q+dx,dim)-airIndex(q-dx,dim),
+                               airIndex(q+dx.zxy,dim)-airIndex(q-dx.zxy,dim),
+                               airIndex(q+dx.yzx,dim)-airIndex(q-dx.yzx,dim));
+        ray=advanceRay(ray,gradient*(taper/h),ds);
+    }
+    float3 end=ray.position-camera.eye.xyz;
+    float depth=surface*dz;
+    float z=dot(ray.direction,camera.forward.xyz);
+    if(z<=.001) return 0.;
+    end+=ray.direction*((depth-dot(end,camera.forward.xyz))/z);
+    float2 delta=float2(dot(end,camera.right.xyz),dot(end,camera.up.xyz))/depth-xy;
+    float2 pixels=delta*float2(1.,-1.)*(.5*camera.outputSize.y/camera.outputSize.w);
+    return pixels*rsqrt(1.+dot(pixels,pixels));
+}
+
 float3 guardedRefraction(int2 pixel,float2 shift,float z,float3 base) {
     int2 origin=pixel+int2(floor(shift));
     float2 f=frac(shift);
@@ -444,6 +514,8 @@ float4 compositePS(float4 pos:SV_Position):SV_Target0 {
         farT=max(farT,t);
     }
     float phase=.35+.3*hash(float2(pixel));
+    if(grainBurn(camera.sim))
+        phase=.41+.18*hash(float2(pixel));
     float3 rgb=base*.25;
     // Use the physical focus plane at the brazier. Far stone samples are
     // gathered only from the same background to avoid halos around iron.
@@ -474,7 +546,9 @@ float4 compositePS(float4 pos:SV_Position):SV_Target0 {
         float2 hit=fieldInterval(camera.eye.xyz,d,camera.sim,nearT);
         if(bend) {
             if(hit.y>hit.x && nearT<50. && farT-nearT<.01) {
-                float2 shift=refractGas(d,xy,dz,hit,nearT);
+                bool curved=grainBurn(camera.sim);
+                float2 shift=curved ? traceGas(d,xy,dz,hit,nearT) : refractGas(d,xy,dz,hit,nearT);
+                if(curved) shift*=1.-coc;
                 float confidence=1.-smoothstep(.004,.01,farT-nearT);
                 rgb=guardedRefraction(pixel,shift*confidence,nearT*dz,rgb);
             }
@@ -512,6 +586,9 @@ float4 compositePS(float4 pos:SV_Position):SV_Target0 {
         float emitted=0.;
         [unroll]for(int j=0;j<6;j++)emitted+=energy(regions[j].w);
         float falloff=exp(-14.*dot(offAxis,offAxis))*smoothstep(t-.46,t,nearT)*step(0.,t);
+        // Keep a dark interval between separated flames. A broad veil
+        // over the contact points otherwise erases the coolest fibres.
+        if(grainBurn(camera.sim)) falloff*=.54;
         rgb+=float3(1.,.245,.04)*emitted*falloff*.18;
     }
     return float4(display(rgb),1.);
@@ -574,6 +651,13 @@ float4 motePS(MotePixel p):SV_Target0 {
         float edge=length(q)+.13*sin(5.*p.quad.x+p.state.z)+.21*abs(p.quad.x+p.quad.y);
         float a=(1.-smoothstep(.37,1.,edge))*opacity*.81;
         float3 ash=lerp(float3(.075,.067,.053),float3(1.,.32,.031),heat*heat);
+        if(grainBurn(camera.sim)) {
+            float facing=.5+.5*sin(p.state.z*1.77);
+            float glint=smoothstep(.40,.98,q.x+.42*q.y+.3*facing);
+            ash=lerp(float3(.14,.126,.112),ash,heat)
+               +float3(.39,.245,.113)*facing*(.21+glint);
+            a*=.44+.56*facing;
+        }
         return float4(a*ash,a);
     }
     float d=dot(q,q);

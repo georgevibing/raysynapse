@@ -589,6 +589,223 @@ void chainPressure() {
           "Unowned death");
 }
 
+void movingContacts() {
+    fx::World w({.particles = 4, .events = 8, .triangles = 1});
+    const std::array from{fx::Triangle{{-2, -1, -2}, {2, -1, -2}, {0, -1, 2}}};
+    const std::array to{fx::Triangle{{-2, 1, -2}, {2, 1, -2}, {0, 1, 2}}};
+    w.setMovingCollider(from, to, {.restitution = .5f, .friction = .5f});
+    w.emit({.velocityMin = {2, 0, 0}, .velocityMax = {2, 0, 0}, .radius = .1f}, fx::Burst{});
+    w.step();
+    check(w.events().size() == 1 && w.events()[0].surfaceVelocity.y == 120.f &&
+              std::abs(w.events()[0].tickFraction - .45f) < 1e-5f,
+          "Translation missed or wrong contact time");
+    check(w.particles()[0].velocity == glm::vec3(1, 180, 0) &&
+              std::abs(w.particles()[0].position.y - 1.65f) < 1e-5f,
+          "Moving surface impulse or remaining travel");
+    w.step();
+    check(w.events().empty(), "Stale trajectory replayed");
+
+    fx::World deform({.particles = 1, .events = 8, .triangles = 1});
+    const std::array bend{fx::Triangle{{-2, 1, -2}, {2, 1, -2}, {0, 3, 2}}};
+    deform.setMovingCollider(from, bend, {.restitution = 1});
+    deform.emit({.radius = .01f}, fx::Burst{});
+    deform.step();
+    check(!deform.events().empty() && deform.events()[0].surfaceVelocity.y > 170 &&
+              deform.events()[0].surfaceVelocity.y < 190 && deform.events()[0].tickFraction < .334f &&
+              deform.particles()[0].velocity.y > 300 && deform.particles()[0].velocity.z < 0,
+          "Moving face missed barycentric velocity");
+}
+
+void movingFeatures() {
+    // Translation would miss these if the collider used only the last pose.
+    // The third vertex also moves sideways to force a deforming triangle.
+    const std::array from{fx::Triangle{{0, -5, 0}, {2, -5, 0}, {0, -5, 2}}};
+    const std::array to{fx::Triangle{{0, 5, 0}, {2, 5, 0}, {.4f, 5, 2}}};
+    const auto run = [&](fx::World& w) {
+        auto prev = from, next = to;
+        w.setMovingCollider(prev, next, {.restitution = .5f});
+        prev[0].a = prev[0].b;
+        next[0].a.x = std::numeric_limits<float>::quiet_NaN();
+        reject([&] { w.setMovingCollider(prev, to); }, "degenerate");
+        reject([&] { w.setMovingCollider(from, next); }, "components");
+        reject([&] { w.setMovingCollider(from, {}); }, "matching");
+        reject([&] { w.setMovingCollider(from, to, {.friction = 2}); }, "friction");
+        w.emit({.radius = .125f}, {.position = {1, 0, -.075f}});
+        w.emit({.radius = .125f}, {.position = {-.06f, 0, -.08f}});
+        w.emit({.radius = .125f}, {.position = {1, 0, -.126f}});
+        w.pause(true);
+        w.advance();
+        check(!w.tick() && w.events().empty(), "Pause consumed the submitted interval");
+        w.step();
+        check(w.events().size() == 2, "Expected one moving edge and one corner hit");
+        const auto& edge = w.events()[0];
+        const auto& vertex = w.events()[1];
+        check(std::abs(edge.tickFraction - .49f) < 1e-5f && edge.position.x == 1 && edge.position.z == 0 &&
+                  edge.normal.z < -.5f && edge.surfaceVelocity.y == 600,
+              "Deforming edge");
+        check(std::abs(vertex.tickFraction - .4925f) < 1e-5f && vertex.position.x == 0 &&
+                  vertex.position.z == 0 && vertex.normal.x < -.4f,
+              "Deforming corner");
+        check(w.particles()[2].velocity == glm::vec3(0), "Deforming narrow miss");
+    };
+    constexpr fx::Limits limits{.particles = 3, .events = 8, .triangles = 1};
+    fx::World a(limits), b(limits);
+    run(a);
+    run(b);
+    check(std::ranges::equal(a.events(), b.events()) && std::ranges::equal(a.particles(), b.particles()),
+          "Moving sweep replay");
+    fx::World empty;
+    reject([&] { empty.setMovingCollider(from, to); }, "limits.triangles");
+    empty.setMovingCollider({}, {});
+
+    // Clearing or cutting motion must never replay it. Skipping a pose holds
+    // the endpoint in place for subsequent ticks.
+    fx::World cut(limits);
+    cut.setMovingCollider(from, to);
+    cut.setCollider(to);
+    cut.emit({.velocityMin = {0, 180, 0}, .velocityMax = {0, 180, 0}, .radius = .25f}, fx::Burst{});
+    cut.step();
+    check(cut.events().empty(), "Cut swept a teleport");
+    cut.setMovingCollider(to, to);
+    cut.step();
+    check(cut.events().size() == 1 && cut.events()[0].surfaceVelocity == glm::vec3(0), "Stationary end pose");
+    cut.setMovingCollider(to, from);
+    cut.setCollider({});
+    cut.step();
+    check(cut.events().empty(), "Cleared motion still active");
+    fx::World hold(limits);
+    hold.setMovingCollider(from, to);
+    hold.step();
+    hold.emit({.velocityMin = {0, 600, 0}, .velocityMax = {0, 600, 0}, .radius = .25f}, fx::Burst{});
+    hold.step();
+    check(hold.events().size() == 1 && hold.events()[0].surfaceVelocity.y == 0 &&
+              hold.events()[0].position.y == 5,
+          "Held pose replayed movement");
+}
+
+void relativeBounces() {
+    // In the moving frame this is a stationary one-metre corridor.
+    const std::array before{fx::Triangle{{-1, 0, -1}, {1, 0, -1}, {0, 0, 1}},
+                            fx::Triangle{{-1, 1, -1}, {1, 1, -1}, {0, 1, 1}}};
+    auto next = before;
+    for (auto& t : next) {
+        t.a.y += 1;
+        t.b.y += 1;
+        t.c.y += 1;
+    }
+    fx::World w({.particles = 1, .events = 4, .triangles = 2});
+    w.setMovingCollider(before, next, {.restitution = 1});
+    w.emit({.velocityMin = {0, 156, 0}, .velocityMax = {0, 156, 0}, .radius = .1f},
+           {.position = {0, .5f, 0}});
+    w.step();
+    check(w.events().size() == 2 && std::abs(w.events()[0].tickFraction - .25f) < 1e-5f &&
+              std::abs(w.events()[1].tickFraction - .75f) < 1e-5f &&
+              std::abs(w.events()[1].position.y - .75f) < 1e-5f &&
+              std::abs(w.particles()[0].position.y - 1.5f) < 1e-5f && w.particles()[0].velocity.y == 156,
+          "Second moving hit used the wrong local time");
+}
+
+void movingReference() {
+    // The projected centre stays strictly inside this stretching triangle.
+    // The surface normal stays vertical, so the first impact time follows
+    // directly from the signed height, independently of the polynomial solver.
+    fx::World w({.particles = 256, .emitters = 0, .events = 256, .triangles = 1});
+    const std::array a{fx::Triangle{{-4, -6, -3}, {4, -6, -3}, {0, -6, 4}}};
+    const std::array b{fx::Triangle{{-2, 7, -4}, {5, 7, -2}, {-.5f, 7, 5}}};
+    w.setMovingCollider(a, b, {.restitution = .75f});
+    std::array<double, 256> expected{};
+    for (unsigned i = 0; i < 256; ++i) {
+        const float y = (float(i) - 128.f) / 128.f;
+        const float r = i % 4 == 0 ? 1e-6f : .0001f + float(i % 8) * .005f;
+        w.emit({.radius = r}, {.position = {.5f, y, -.4f}});
+        expected[i] = (double(y) + 6. - r) / 13.;
+    }
+    w.step();
+    check(w.events().size() == 256, "Fast moving reference count");
+    for (unsigned i = 0; i < 256; ++i)
+        check(std::abs(w.events()[i].tickFraction - expected[i]) < 1e-6 &&
+                  std::abs(w.events()[i].normal.y - 1) < 1e-6 &&
+                  std::abs(w.events()[i].surfaceVelocity.y - 780) < 1e-4,
+              "Fast moving reference time");
+}
+
+void movingNarrowEdge() {
+    // At 13 m/tick a sub-micrometre radial offset disappears if the
+    // discriminant is formed by subtracting the squared travel twice.
+    const std::array from{fx::Triangle{{0, -6, 0}, {2, -6, 0}, {0, -6, 2}}};
+    const std::array to{fx::Triangle{{0, 7, 0}, {2, 7, 0}, {0, 7, 2}}};
+    fx::World w({.particles = 16, .events = 16, .triangles = 1});
+    w.setMovingCollider(from, to, {.restitution = .5f});
+    for (unsigned i = 0; i < 16; ++i)
+        w.emit({.radius = 1e-7f}, {.position = {.5f, float(i) / 32, -.75e-7f}});
+    w.step();
+    check(w.events().size() == 16, "Thin translated edge missed a hit");
+    for (const auto& hit : w.events())
+        check(std::abs(hit.normal.z + .75f) < 1e-5f && hit.normal.y > 0, "Translated edge contact normal");
+}
+
+void shearingSweep() {
+    // Construct known face contacts across a changing 3D normal. Both edges
+    // turn and change length. Approach along the intended contact normal.
+    const std::array from{fx::Triangle{{-2, -1, -2}, {2, -1, -2}, {0, -1, 2}}};
+    const std::array to{fx::Triangle{{-1, 0, -1.5f}, {2.5f, 1, -1}, {.2f, .25f, 3}}};
+    const auto a = from[0], b = to[0];
+    const auto delta = (b.a - a.a) * .25f + (b.b - a.b) * .375f + (b.c - a.c) * .375f;
+    fx::World world({.particles = 128, .events = 128, .triangles = 1});
+    world.setMovingCollider(from, to, {.restitution = 1});
+    constexpr float radius = .001f;
+    for (unsigned i = 1; i <= 128; ++i) {
+        const float u = float(i) / 129.f;
+        const auto v0 = glm::mix(a.a, b.a, u), v1 = glm::mix(a.b, b.b, u), v2 = glm::mix(a.c, b.c, u);
+        const auto point = v0 * .25f + v1 * .375f + v2 * .375f;
+        const auto normal = glm::normalize(glm::cross(v2 - v0, v1 - v0));
+        const auto direction = delta - 5.f * normal;
+        const auto speed = direction * float(fx::ticksPerSecond);
+        world.emit({.velocityMin = speed, .velocityMax = speed, .radius = radius},
+                   {.position = point + normal * radius - u * direction});
+    }
+    world.step();
+    check(world.events().size() == 128, "Turning face missed a hit");
+    for (const auto& hit : world.events()) {
+        check(std::abs(hit.tickFraction - float(hit.id) / 129.f) < 1e-6f &&
+                  glm::length(hit.surfaceVelocity - delta * float(fx::ticksPerSecond)) < 1e-4f,
+              "Turning face time or surface velocity");
+    }
+}
+
+void movingChildThreshold() {
+    // Both parent particles are stationary. Only the surface supplies the
+    // normal motion. Changing the event capacity must not affect response.
+    const std::array from{fx::Triangle{{-2, -1, -2}, {2, -1, -2}, {0, -1, 2}}};
+    const std::array to{fx::Triangle{{-2, 1, -2}, {2, 1, -2}, {0, 1, 2}}};
+    fx::World active({.particles = 4, .emitters = 2, .events = 2, .triangles = 1});
+    fx::World disabled({.particles = 1, .events = 0, .triangles = 1});
+    for (float limit : {119.f, 121.f}) {
+        const std::array points{fx::Source::point({0, 0, 0})};
+        const auto h =
+            active.play({.particle = {.radius = .1f}, .particlesPerSecond = 0}, {.source = points});
+        const std::array chain{fx::Child{.trigger = fx::Trigger::impact, .minImpactSpeed = limit}};
+        active.setChain(h, chain);
+        active.burst(h, 1);
+    }
+    disabled.emit({.radius = .1f}, fx::Burst{});
+    for (auto* world : {&active, &disabled}) {
+        world->setMovingCollider(from, to);
+        const auto bytes = world->stats().reservedBytes;
+        world->step();
+        check(world->stats().reservedBytes == bytes, "Motion changed the storage budget");
+    }
+    check(active.events().size() == 2 && active.stats().live == 3 && active.particles().back().depth == 1 &&
+              active.particles().back().owner == active.particles()[0].owner,
+          "Relative speed ignored for child");
+    check(std::abs(active.particles().back().position.y - 1.5f) < 1e-5f,
+          "Child born behind a moving surface");
+    check(disabled.events().empty() && disabled.stats().impacts == 1 &&
+              active.particles()[0].position == disabled.particles()[0].position &&
+              active.particles()[0].velocity == disabled.particles()[0].velocity,
+          "Event-free motion mismatch");
+}
+
 void stress() {
     for (const auto count : {0u, 1u, 1024u, 65536u}) {
         fx::World w({.particles = count, .emitters = 0});
@@ -648,6 +865,13 @@ int main(int argc, char** argv) {
         lifetimeKeys();
         eventChains();
         chainPressure();
+        movingContacts();
+        movingFeatures();
+        relativeBounces();
+        movingReference();
+        shearingSweep();
+        movingNarrowEdge();
+        movingChildThreshold();
         stress();
         std::cout << "FX CPU controls, bounded batches, motion and exact replay passed\n";
     } catch (const std::exception& e) {

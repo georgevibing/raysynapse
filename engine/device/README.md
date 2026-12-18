@@ -1,6 +1,6 @@
 # Render a frame on hardware
 
-Use [managed particle batches](../../docs/particle-batch.md) for D3D12 and WebGPU or [scattering and refraction](../../docs/medium.md) in a custom pass. For lower-level compute, start with [GPU particle buffers and sorting](../../docs/gpu-particles.md) or [grid transport and pressure projection](../../docs/flow.md). Both operate on host-supplied data. The forward pipeline never adds a particle draw or volume on its own.
+For an optional collision mesh and child rules, start with [the interaction plan](particle-interactions.hpp). Use [managed particle batches](../../docs/particle-batch.md) for D3D12 and WebGPU or [scattering and refraction](../../docs/medium.md) in a custom pass. For lower-level compute, start with [GPU particle buffers and sorting](../../docs/gpu-particles.md) or [grid transport and pressure projection](../../docs/flow.md). Both operate on host-supplied data. The forward pipeline never adds a particle draw or volume on its own.
 
 Opt into [indexed instancing](../render/README.md#draw-meshes) for repeated meshes. Recompile both players and their shaders together. Direct3D 12 adds the local instance ordinal to the first scene draw ID in the root constant. WebGPU passes that ID as the first instance. The switch leaves indirect dispatch and per-object history storage intact. Try [Pocket Cosmos](../../docs/drawing.md) with and without batching.
 

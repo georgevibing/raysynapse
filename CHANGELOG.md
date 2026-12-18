@@ -4,6 +4,10 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ## [Unreleased](https://github.com/georgevibing/raysynapse/compare/v0.1.0-alpha.3...HEAD)
 
+### Added
+
+- [Particle Lab](examples/particle-lab/README.md) now saves connected nodes. The CPU sweep accepts [moving and skinned receivers](docs/fx-events.md#move-a-collision-mesh). The optional [GPU interaction pass](docs/particle-batch.md) accepts static meshes and up to eight generations of child emission. Rebuild the shader and adapter together. [Volume helpers](docs/medium.md) integrate diffuse indirect light and curved rays. [The Last Coal](examples/last-coal/README.md) demonstrates both with grain-driven burning and a new recording.
+
 ## [0.1.0-alpha.3](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.3) · 2026-12-18
 
 Generated with AI from the [changes since alpha 2](https://github.com/georgevibing/raysynapse/compare/v0.1.0-alpha.2...v0.1.0-alpha.3). This is a developer prerelease.

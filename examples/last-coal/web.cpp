@@ -47,7 +47,8 @@ EMSCRIPTEN_KEEPALIVE void capacity(unsigned n) {
 EMSCRIPTEN_KEEPALIVE void restart() {
     shot.restart();
 }
-EMSCRIPTEN_KEEPALIVE void optics(int scatter, int refraction) {
+EMSCRIPTEN_KEEPALIVE void optics(int scatter, int refraction, int hearth) {
+    shot.hearth = hearth != 0;
     shot.scatter = scatter != 0;
     shot.refraction = refraction != 0;
 }

@@ -48,6 +48,42 @@ Start `result` at `float4(0,0,0,1)`. Stop at the opaque surface. Both rays are u
 
 `singleScatter` returns radiance **per metre**. Use `volume::integrate` for this quantity. The [homogeneous volume API](../engine/render/volumes.hpp) expects a source already divided by extinction. The [C++ reference](../engine/render/medium.hpp) accepts the same six arguments as Slang or the coloured material above. Invalid domains throw `std::invalid_argument`. Validate finite, nonnegative energy, depths and lengths on the host. Keep shader coefficients within float precision and clamp roundoff in a computed cosine.
 
+## Follow a second bounce
+
+Use `indirectIncident` when light reaches a point through surrounding fog. Start with six directions, one per face of a cube. For each direction, walk away from the point. Keep the optical depth between the point and the start of the current interval. Reset that depth when you change direction.
+
+~~~cpp
+// Inside the slab example above, after computing source
+glm::dvec3 mean(0.);
+for (int i = 0; i < 6; ++i) {
+    double nearer = 0.;
+    for (double tau : {.1, .2}) {
+        mean += volume::indirectIncident(beam, .7, tau, nearer, 4. * std::numbers::pi / 6.);
+        nearer += tau;
+    }
+}
+auto lit = volume::integrate(source + mean * (2. * glm::dvec3(material.albedo)), 2., .5);
+~~~
+
+Here every direction sees the same two intervals. Replace `beam` with the angular mean of incident radiance at each interval, already shadowed on the path from the light. Supply radiance in linear RGB, single-scattering albedo from 0 to 1, optical depths, and positive solid angles in steradians summing to 4π. The result includes scattering into the return path and extinction along it. Multiply the sum by the scattering coefficient at the receiver. Add the direct term before integrating the view segment once.
+
+This is an isotropic approximation for indirect light. Dense white media and narrow shafts need more directions and orders. A single angular mean loses directionality. Use [the analytic shell test](../engine/render/medium-tests.cpp) to check weights and units.
+
+## Trace a curved ray
+
+Use `advanceRay` for smooth changes in refractive index. Both C++ and Slang take the current ray, the gradient of log index per metre and the length of one step. The direction must have length one.
+
+~~~cpp
+using namespace engine::render::volume;
+RefractedRay ray{{0., 0., 0.}, {0., 0., 1.}};
+for (int i = 0; i < 128; ++i)
+    ray = advanceRay(ray, {.37, 0., 0.}, 3. / 128.);
+~~~
+
+This example uses an exponential index ramp. For a varying field, sample the gradient at `ray.position + ray.direction * (0.5 * step)` before **every** step. The product of gradient magnitude and step must stay below one. Subdivide large steps and check convergence. Validate the range before GPU submission. C++ rejects invalid inputs. Use separate interface intersection logic for abrupt boundaries such as a glass surface.
+
+The [fire example](../examples/last-coal/coal.slang) follows 24 steps through a normalized heat field, then reprojects the ray onto the visible depth plane. It approximates the logarithm of air index by its small departure from one. The example cannot reveal hidden geometry or recover light outside the frame. Use the cheaper projected gradient below if you only have two screen derivatives.
+
 ## Refract a background
 
 1. Stop the ray at the nearest opaque surface. Let `D` be the distance to that surface along the ray. Sample your field between the camera and `D`.
@@ -59,7 +95,7 @@ The [example shader](../examples/last-coal/coal.slang) projects central differen
 
 ## See it move
 
-In [The Last Coal](../examples/last-coal/README.md), **L** changes how smoke catches the sky and light from the fuel. **T** changes the shimmer over the stones. Both are off initially. The example uses its existing short shadow cache, a model of the glowing bed and an artistic heat-to-index scale. It handles one scattering event. Multiple scattering, calibrated gas properties and long shadow paths remain open.
+In [The Last Coal](../examples/last-coal/README.md), **L** changes how smoke catches the sky and light from the fuel. **T** changes the shimmer over the stones. The direct link in the tutorial opens with **B**, **L** and **T** on. The unparameterized example starts with all three off. With **B** off, the optics use single scattering and a projected gradient. With **B** on, the same switches use the diffuse second bounce and a curved ray. Calibrated gas properties and long shadow paths remain open.
 
 Run `make coal` for the [analytic controls](../engine/render/medium-tests.cpp) and [switch checks](../examples/last-coal/optics-tests.cpp). Follow the [hardware comparison](../examples/last-coal/review/README.md#compare-optics) for pixel and timing tests. Check silhouettes and moving detail in the original frames.
 
@@ -76,7 +112,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Reference build failed' }
 out/medium/check.exe
 ```
 
-Expect finite results. The maximum scattering error divided by the greater of 1 and the reference magnitude must be at most 0.00002. Absolute displacement and depth weight errors must stay within 1e−10 and 0.000005 respectively. Use the actual players to check shader compilation, displayed motion and cost on each GPU backend.
+Expect finite results. The maximum scattering error divided by the greater of 1 and the reference magnitude must be at most 0.00002. Absolute displacement and depth weight errors must stay within 1e−10 and 0.000005 respectively. The absolute tolerance for the additional indirect and curved-ray samples is 5e−7. Use the actual players to check shader compilation, displayed motion and cost on each GPU backend.
 
 ## Why these approximations
 

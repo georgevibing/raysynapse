@@ -51,15 +51,15 @@ ${icon('play')}${icon('pause')}</button>
 <a class="text-link" href="docs/viewer/">Viewer guide ${icon('arrow')}</a>
 </div></div>
 <div class="feature" id="effects">
-<a href="last-coal/" class="viewer">
+<a href="last-coal/?hearth&amp;scatter&amp;refraction" class="viewer">
 <img src="media/last-coal.webp" loading="lazy" alt="Split logs burning in a riveted iron bowl on wet cobblestones">
 <span class="btn">${icon('play')} Light the fire ${icon('arrow')}</span></a>
 <div class="details"><div class="micro">Live example &nbsp; / &nbsp; Experimental</div>
 <h3>The Last Coal</h3>
-<p>Send a gust through the flames, orbit the coals and cut the fuel. Watch the smoke keep moving as the last embers fade.</p>
+<p>Look closely at the cracks in the wood. Send a gust across the bowl, cut the fuel and follow the last thread of smoke.</p>
 <a class="text-link" href="docs/last-coal/">Fire and smoke tutorial ${icon('arrow')}</a>
 </div></div>
-<div class="actions"><a class="btn" href="particle-lab/">Open Particle Lab ${icon('arrow')}</a><a class="text-link" href="docs/particle-lab/">Edit an emitter ${icon('arrow')}</a></div>
+<div class="actions"><a class="btn" href="particle-lab/">Open Particle Lab ${icon('arrow')}</a><a class="text-link" href="docs/particle-lab/">Connect particle nodes ${icon('arrow')}</a></div>
 <div class="modules">
 ${[['render','Frame preparation','Turn a scene and camera into ordered draws.'],['device','Two graphics backends','Share scene data and Slang shaders across players.'],['world','Large worlds','Stream cells and place objects in local coordinates.']].map(([id,title,body])=>`<a href="docs/${id}/"><span class="micro">engine::${id} ${icon('arrow')}</span><h3>${title}</h3><p>${body}</p></a>`).join('')}
 </div></section>

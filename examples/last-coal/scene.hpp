@@ -47,7 +47,7 @@ struct Shot {
     unsigned mode = 0;
     unsigned capacity = 256, active = 42;
     bool fuel = true, highOrder = true;
-    bool scatter = false, refraction = false;
+    bool hearth = false, scatter = false, refraction = false;
     Frame frame{};
 
     // The automatic camera only supplies ordinary controls. The interactive
@@ -92,6 +92,8 @@ struct Shot {
             p.logs[i * 2 + 1] = vec4(log.b, log.radius);
         }
         p.options = {highOrder ? 5.f : 4.f, .62f, 1.65f, 1.58f};
+        if (hearth && mode == 0)
+            p.options.x += 8.f + (scatter ? 16.f : 0.f);
         const vec3 axis{std::sin(orbit) * std::cos(elevation), std::sin(elevation),
                         std::cos(orbit) * std::cos(elevation)};
         const vec3 right = glm::normalize(glm::cross(-axis, vec3{0, 1, 0}));

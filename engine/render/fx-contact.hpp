@@ -1,5 +1,7 @@
 #pragma once
 
+#include "fx-moving.hpp"
+
 #include <glm/glm.hpp>
 
 #include <algorithm>
@@ -22,23 +24,18 @@ struct Response {
 
 namespace detail {
 
-struct Contact {
-    double time = 2.; // Fraction of this segment. Values above one mean no hit.
-    glm::dvec3 point{}, normal{};
-    std::uint32_t triangle = UINT32_MAX;
-};
-
 // Balanced tree in median order. One allocation at world creation, even on replacement.
 // Equal times use the original triangle order, independent of traversal and partition.
 class Collider {
     using V = glm::dvec3;
     struct Node {
-        Triangle triangle;
+        Triangle triangle, previous;
         std::uint32_t index;
         glm::vec3 low{}, high{};
     };
     std::vector<Node> nodes_;
     Response response_{};
+    bool moving_ = false;
 
     void partition(std::size_t first, std::size_t end) {
         if (first == end)
@@ -48,6 +45,11 @@ class Collider {
             const auto& t = nodes_[i].triangle;
             low = glm::min(low, glm::min(t.a, glm::min(t.b, t.c)));
             high = glm::max(high, glm::max(t.a, glm::max(t.b, t.c)));
+            if (moving_) {
+                const auto& p = nodes_[i].previous;
+                low = glm::min(low, glm::min(p.a, glm::min(p.b, p.c)));
+                high = glm::max(high, glm::max(p.a, glm::max(p.b, p.c)));
+            }
         }
         const auto size = high - low;
         int axis = size.x > size.y ? 0 : 1;
@@ -75,7 +77,10 @@ class Collider {
         const double c = glm::dot(offset, offset) - r * r;
         if (c <= 0.)
             return 0.;
-        const double discriminant = b * b - glm::dot(delta, delta) * c;
+        // Compare perpendicular distance with radius. Expanding this as
+        // b*b - a*c loses the radius on a long, nearly head-on trajectory.
+        const auto across = glm::cross(offset, delta);
+        const double discriminant = r * r * glm::dot(delta, delta) - glm::dot(across, across);
         if (discriminant <= 0.)
             return 2.;
         return c / (std::sqrt(discriminant) - b);
@@ -132,8 +137,37 @@ class Collider {
 
     struct Sweep {
         V start, move, low, high;
-        double radius;
+        double radius, elapsed;
     };
+    static void moving(Contact& hit, const Node& node, const Sweep& s) {
+        using Triple = DeformingSweep::Triple;
+        const auto& p = node.previous;
+        const auto& q = node.triangle;
+        // A node's stored bounds cover its descendants as well. Reject the
+        // node's own swept face before doing any polynomial work.
+        const auto low = glm::min(glm::min(p.a, glm::min(p.b, p.c)), glm::min(q.a, glm::min(q.b, q.c)));
+        const auto high = glm::max(glm::max(p.a, glm::max(p.b, p.c)), glm::max(q.a, glm::max(q.b, q.c)));
+        if (glm::any(glm::greaterThan(s.low, V(high))) || glm::any(glm::lessThan(s.high, V(low))))
+            return;
+        const Triple delta{V(q.a) - V(p.a), V(q.b) - V(p.b), V(q.c) - V(p.c)};
+        const double left = 1. - s.elapsed;
+        if (delta[0] == delta[1] && delta[0] == delta[2]) {
+            // Exact translation in the rest frame of the end pose.
+            const auto displacement = delta[0] * left;
+            Contact local;
+            test(local, node, s.start + displacement, s.move - displacement, s.radius);
+            if (local.time <= 1. &&
+                (local.time < hit.time || (local.time == hit.time && node.index < hit.triangle))) {
+                local.point -= displacement * (1. - local.time);
+                local.surfaceDelta = delta[0];
+                hit = local;
+            }
+            return;
+        }
+        const Triple d{delta[0] * left, delta[1] * left, delta[2] * left};
+        const Triple a{V(q.a) - d[0], V(q.b) - d[1], V(q.c) - d[2]};
+        DeformingSweep{a, d, delta, s.start, s.move, s.radius, node.index}.test(hit);
+    }
     void query(Contact& hit, const Sweep& s, std::size_t first, std::size_t end) const {
         if (first == end)
             return;
@@ -141,7 +175,10 @@ class Collider {
         const auto& node = nodes_[mid];
         if (glm::any(glm::greaterThan(s.low, V(node.high))) || glm::any(glm::lessThan(s.high, V(node.low))))
             return;
-        test(hit, node, s.start, s.move, s.radius);
+        if (moving_)
+            moving(hit, node, s);
+        else
+            test(hit, node, s.start, s.move, s.radius);
         query(hit, s, first, mid);
         query(hit, s, mid + 1, end);
     }
@@ -152,29 +189,32 @@ class Collider {
     [[nodiscard]] std::uint64_t bytes() const noexcept { return nodes_.capacity() * bytesPerTriangle; }
     [[nodiscard]] bool empty() const noexcept { return nodes_.empty(); }
 
-    void set(std::span<const Triangle> mesh, Response response) {
+    void set(std::span<const Triangle> mesh, Response response, std::span<const Triangle> previous = {}) {
         if (!(response.restitution >= 0.f && response.restitution <= 1.f && response.friction >= 0.f &&
               response.friction <= 1.f))
             throw std::invalid_argument("fx.restitution and friction must be in [0,1]");
-        for (const auto& t : mesh) {
-            for (const auto& p : {t.a, t.b, t.c})
-                if (!glm::all(glm::lessThanEqual(glm::abs(p), glm::vec3(1e6f))))
-                    throw std::invalid_argument("fx.triangle components must be in [-1000000,1000000] m");
-            const auto n = glm::cross(V(t.b) - V(t.a), V(t.c) - V(t.a));
-            if (glm::dot(n, n) < 1e-24)
-                throw std::invalid_argument("fx.triangle is degenerate, require twice area >= 1e-12 m^2");
-        }
+        for (const auto pose : {mesh, previous})
+            for (const auto& t : pose) {
+                for (const auto& p : {t.a, t.b, t.c})
+                    if (!glm::all(glm::lessThanEqual(glm::abs(p), glm::vec3(1e6f))))
+                        throw std::invalid_argument("fx.triangle components must be in [-1000000,1000000] m");
+                const auto n = glm::cross(V(t.b) - V(t.a), V(t.c) - V(t.a));
+                if (glm::dot(n, n) < 1e-24)
+                    throw std::invalid_argument("fx.triangle is degenerate, require twice area >= 1e-12 m^2");
+            }
         nodes_.clear();
-        for (const auto& t : mesh)
-            nodes_.push_back({t, static_cast<std::uint32_t>(nodes_.size())});
+        moving_ = !previous.empty();
+        for (std::uint32_t i = 0; i < mesh.size(); ++i)
+            nodes_.push_back({mesh[i], moving_ ? previous[i] : mesh[i], i});
         partition(0, nodes_.size());
         response_ = response;
     }
-    [[nodiscard]] Contact sweep(V start, V move, double radius) const {
+    void finishStep() noexcept { moving_ = false; }
+    [[nodiscard]] Contact sweep(V start, V move, double radius, double elapsed) const {
         Contact best;
         query(best,
               {start, move, glm::min(start, start + move) - radius, glm::max(start, start + move) + radius,
-               radius},
+               radius, elapsed},
               0, nodes_.size());
         return best;
     }

@@ -1,4 +1,5 @@
 #include <engine/device/d3d12/particles.hpp>
+#include "receiver.hpp"
 #include <fstream>
 #include <iostream>
 #include <vector>
@@ -234,6 +235,150 @@ std::size_t test(Context& device, const ParticleBatch::Shaders& shaders, unsigne
     return compared;
 }
 
+void checkInteractions(Context& device, const ParticleBatch::Shaders& shaders,
+                       const std::filesystem::path& directory) {
+    using History = std::array<unsigned, 4>;
+    const auto kernel = readShader(directory, "particleInteract");
+    ParticleBatch batch(device, shaders, 11, .125f, kernel);
+    std::array<particle::Triangle, 2> mesh{
+        particle::Triangle{{-2, 0, -1}, {2, 0, -1}, {0, 0, 3}},
+        particle::Triangle{{-2, -.25f, -1}, {2, -.25f, -1}, {0, -.25f, 3}}};
+    std::array<particle::Child, 2> chain{particle::Child{.trigger = particle::Trigger::impact,
+                                                         .count = 2,
+                                                         .seed = 11,
+                                                         .velocity = {0, 2, 0},
+                                                         .variation = {.5f, 0, 0},
+                                                         .radius = .0625f,
+                                                         .lifetime = .125f,
+                                                         .style = {1, 0, 1, 1},
+                                                         .minImpactSpeed = .35f},
+                                         particle::Child{.trigger = particle::Trigger::death,
+                                                         .count = 1,
+                                                         .radius = .03125f,
+                                                         .lifetime = .5f,
+                                                         .style = {0, 1, 1, 1}}};
+    batch.setInteractions(mesh, chain, .5f);
+    require(batch.roots() == 2, "Family reservation");
+    std::array<Particle, 2> source{};
+    source[0] = {{0, 1, 1, 0}, {0, -16, 0, 1}, {0, 1, 1, .125f}, {}};
+    source[1] = {{4, 1, 1, 0}, {0, -16, 0, 1}, {4, 1, 1, .125f}, {}};
+    batch.load(source);
+    auto invalid = chain;
+    invalid[1].count = 6;
+    rejects([&] { batch.setInteractions(mesh, invalid); });
+    rejects([&] { batch.setInteractions(std::array<particle::Triangle, 1>{}); });
+    rejects([&] { batch.load(std::array<Particle, 3>{}); });
+    require(batch.roots() == 2 && batch.tick() == 1, "Rejected interaction changed state");
+    ParticleInput input{.seed = 7};
+    input.motion.restitution = .5f;
+    batch.run(input);
+    auto p = read<Particle>(device, batch.pool(), 11);
+    auto h = read<History>(device, *batch.eventCounters(), 11);
+    require(p[0].positionAge[1] == .6875f && p[0].velocityLife[1] == 8 && p[1].positionAge[1] == -1 &&
+                h[0] == History{0, 1, 0, 0} && h[1] == History{},
+            "Nearest face or miss");
+    for (unsigned i : {2u, 4u})
+        require(p[i].positionAge[3] == 0 && p[i].positionAge[1] == .0625f && p[i].style == chain[0].style &&
+                    h[i] == History{1, 0, 0, 0},
+                "Impact child");
+    require(p[2].velocityLife[0] != p[4].velocityLife[0] && p[10].positionAge[3] < 0 &&
+                read<D3D12_DRAW_ARGUMENTS>(device, batch.arguments(), 1)[0].InstanceCount == 4,
+            "Independent children");
+    batch.run(input);
+    auto after = read<Particle>(device, batch.pool(), 11);
+    h = read<History>(device, *batch.eventCounters(), 11);
+    for (unsigned i : {6u, 8u})
+        require(after[i].positionAge[3] == 0 && after[i].positionAge[1] == .3125f &&
+                    after[i].style == chain[1].style && h[i] == History{2, 0, 0, 0} && h[i - 4][2] == 1,
+                "Death chain");
+    batch.run({.steps = 0, .forward = {0, 0, -1}});
+    require(read<History>(device, *batch.eventCounters(), 11) == h, "Paused event mutation");
+    batch.load(source);
+    input.steps = 2;
+    batch.run(input);
+    auto replay = read<Particle>(device, batch.pool(), 11);
+    require(!std::memcmp(replay.data(), after.data(), 11 * sizeof(Particle)) &&
+                read<History>(device, *batch.eventCounters(), 11) == h,
+            "Event replay");
+    batch.load(source);
+    batch.run({.active = 1});
+    require(read<History>(device, *batch.eventCounters(), 1)[0] == History{0, 1, 0, 2}, "Bounded drops");
+    batch.setInteractions(std::array{particle::Triangle{{0, 0, 0}, {2, 0, 0}, {0, 0, 2}}});
+    source[0].positionAge = {-.0625f, 1, .5f, 0};
+    source[1].positionAge = {-.0625f, 1, -.0625f, 0};
+    batch.load(source);
+    batch.run();
+    p = read<Particle>(device, batch.pool(), 2);
+    require(p[0].velocityLife[0] < 0 && p[1].velocityLife[0] < 0 && p[1].velocityLife[2] < 0,
+            "Edge or vertex");
+    auto thin = source;
+    for (unsigned i = 0; i < 2; ++i) {
+        thin[i].positionAge = {-.00006f, 5, i ? -.00004f : .5f, 0};
+        thin[i].velocityLife = {0, -80, 0, 1};
+        thin[i].priorSize = {0, 0, 0, .0001f};
+    }
+    batch.load(thin);
+    batch.run();
+    p = read<Particle>(device, batch.pool(), 2);
+    require(p[0].velocityLife[0] < 0 && p[1].velocityLife[2] < 0, "Thin edge and cap");
+    auto death = chain[1];
+    death.radius = .1f;
+    batch.setInteractions({}, std::array{death});
+    thin[0] = {{0, .05f, 0, 0}, {1, 0, 0, 1}, {0, .05f, 0, .1f}, {}};
+    thin[1] = {{0, .05f, 0, 0}, {1, 0, 0, .125f}, {0, .05f, 0, .05f}, {}};
+    batch.load(thin);
+    batch.run({.floorContact = true});
+    p = read<Particle>(device, batch.pool(), 11);
+    h = read<History>(device, *batch.eventCounters(), 11);
+    require(p[0].positionAge[1] == .1f && p[6].positionAge[1] == .1f && p[6].priorSize[1] == .1f &&
+                !h[0][1] && !h[1][1],
+            "Floor repair without false impacts");
+    batch.setInteractions();
+    require(!batch.tick() && batch.roots() == 11 && !batch.eventCounters(), "Disable interactions");
+    batch.load(source);
+    batch.run();
+    require(read<Particle>(device, batch.pool(), 1)[0].positionAge[1] == -1, "Off recovery");
+    device.diagnostics();
+    std::cout << "Swept mesh, impact and death generations, bounded overflow, pause and recovery passed\n";
+}
+
+void checkDense(Context& device, const ParticleBatch::Shaders& shaders,
+                const std::filesystem::path& directory) {
+    const auto kernel = readShader(directory, "particleInteract");
+    auto mesh = fixture::receiver();
+    const auto drops = fixture::drops();
+    ParticleBatch batch(device, shaders, unsigned(drops.size()), .125f, kernel, 32768);
+    batch.setInteractions(mesh);
+    batch.load(drops);
+    mesh.push_back(mesh[0]);
+    rejects([&] { batch.setInteractions(mesh); });
+    require(batch.tick() == 1, "Rejected dense input changed state");
+    ParticleInput input{};
+    input.motion.restitution = .5f;
+    batch.run(input);
+    const auto slots = read<Particle>(device, batch.pool(), drops.size());
+    const auto events = read<std::array<unsigned, 4>>(device, *batch.eventCounters(), drops.size());
+    for (unsigned i = 0; i < drops.size(); ++i) {
+        const auto& p = drops[i].positionAge;
+        const auto expected =
+            i == 256 ? -.5f : .4375f + 1.5f * fixture::height(unsigned(p[0]), unsigned(p[2]));
+        require(slots[i].positionAge[1] == expected && events[i][1] == unsigned(i != 256),
+                "Large mesh sweep");
+    }
+    batch.setInteractions(std::span(mesh).first(2));
+    batch.load(drops);
+    batch.run(input);
+    require(read<Particle>(device, batch.pool(), 1)[0].positionAge[1] == -.5f, "Large to small replacement");
+    batch.setInteractions(fixture::corner(), fixture::child);
+    batch.load(std::span(&fixture::source, 1));
+    batch.run(input);
+    const auto child = read<Particle>(device, batch.pool(), 129)[128];
+    require(child.positionAge[0] == .125f && child.positionAge[1] == .0625f,
+            "Threaded equal-time contact priority");
+    device.diagnostics();
+    std::cout << "32768 triangles, 257 drops and direct replacement passed\n";
+}
+
 int main(int argc, char** argv) try {
     require(argc == 2, "Usage: particle-batch SHADER_DIRECTORY");
     ParticleBatch::Shaders shaders{};
@@ -245,6 +390,8 @@ int main(int argc, char** argv) try {
     Context device(true);
     std::cout << device.name << std::endl;
     checkMotion(device, shaders);
+    checkInteractions(device, shaders, argv[1]);
+    checkDense(device, shaders, argv[1]);
     std::size_t compared = 0;
     for (unsigned hz : {30u, 60u, 120u})
         for (unsigned count : {0u, 1u, 129u, 1024u, 65536u})

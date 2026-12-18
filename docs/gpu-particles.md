@@ -2,6 +2,8 @@
 
 **Experimental.** The [host interface](../engine/device/particles.hpp) describes buffers and dispatches. The [Slang kernels](../engine/device/shaders/particles.slang) manage a bounded pool, simulation and optional depth sorting. Supply your own geometry, material and draw pass. The pool starts idle.
 
+For a managed WebGPU or D3D12 batch, start with [Draw GPU particles](particle-batch.md). Both adapters can opt into [static triangle contacts and child emission](particle-batch.md#mesh-contact-and-child-particles).
+
 For a shorter setup, use the [D3D12 and WebGPU batch helpers](particle-batch.md). The [interactive lab](../examples/particle-lab/README.md) shows a WebGPU draw and an explicit CPU fallback.
 
 ## Try a point source
@@ -62,6 +64,31 @@ The uniform block occupies 320 bytes before API alignment. All vectors are conse
 Enable flow (1), floor contact (4) and wind (8) independently. Flow samples XYZ velocity after projection. Bind one float4 per cell in X-fastest order. Outside the grid particles follow ambient wind. The point integrator applies linear drag relative to that velocity. Drag zero ignores both wind and flow.
 
 Each idle active slot attempts to emit with probability `clamp(dt × rate, 0, 1)` per tick. The slot number, seed and tick determine random choices. Lowering the active slot limit clears excess slots immediately. This never resizes the allocation or reduces the dispatched slot count.
+
+## Add mesh contact and child emission
+
+Compile [particleInteract](../engine/device/shaders/particle-interactions.slang) as a separate compute entry. Dispatch it in place of `particleStep` only while interactions are active. The sorting and draw schedule stays the same. Custom simulation hooks keep the original six entry points and bindings.
+
+Pack inputs with [InteractionPlan::make](../engine/device/particle-interactions.hpp). Each generation uses five float4 records. The first carries the trigger, count, seed and next generation's first band. The next three hold launch velocity and radius, velocity variation and lifetime, then draw style. The fifth holds the current half-open band range and minimum incoming speed. The final leaf band has no outgoing rule. Triangle vertices start at record 45.
+
+| WebGPU group 0 | D3D12 space 0 | Additional input |
+| --- | --- | --- |
+| 2 | t2 | Read-only plan. Reserve `InteractionPlan::recordLimit(maxTriangles)` float4 records. Default 6,864 bytes. Maximum 2,097,840 bytes. |
+| 5 | u5 | One writable uint4 per slot, containing generation, contact count, death count and dropped births |
+
+Set `frame.reserved[0]` to the plan's shape, in order of root count, family width, child generation count and triangle count. Set `reserved[1]` to friction, floor enabled as 0 or 1, node count from `plan.nodes` and zero. Clear the ordinary floor flag for this entry. The sweep resolves floor and mesh together, using `physics.y` for floor height and `options.w` for restitution. Clear counters when loading initial slots. Starting at tick one also resets counters. Do not upload unvalidated rule offsets to a raw buffer.
+
+One invocation owns every slot in a family. Slot `band × roots + root` can only be written by that root. Visiting leaves first lets a child that expires this tick release its slot before another birth. Newly emitted children enter the same frame's sort at age zero. There is no global append race. A full branch drops the new birth even if another branch is empty.
+
+For 129–32,768 triangles the host appends a preorder bounding volume hierarchy to the plan. Each node uses two float4 records. XYZ bound all descendant vertices. Low W points to the first node beyond this subtree. High W stores zero for an interior node or `8 × first + count` for a leaf of up to four triangles. Test the box swept by the centre expanded by the radius. A disjoint box skips its subtree. Equal contact times prefer the floor and then the original triangle ID stored in the first vertex's W component. The direct path through 128 triangles needs no tree. Both paths allow up to three contacts per tick. Profile large meshes, long chains and wide bursts separately.
+
+### Design checks · 18 December 2026
+
+The tree uses [subtree skip connections](https://arxiv.org/pdf/2402.00665#page=2) and the overlap traversal used in [Bullet](https://github.com/bulletphysics/bullet3/blob/master/src/BulletCollision/BroadphaseCollision/btQuantizedBvh.cpp). The CPU median split bounds the depth, with strict leaf sizes as in [three-mesh-bvh](https://github.com/gkjohnson/three-mesh-bvh/blob/master/src/core/build/buildTree.js). Absolute jumps keep the shader free of traversal stacks. [Multi-BVH traversal](https://afra.dev/publications/Afra2013Stackless.pdf) supports alternative child orders with skip codes. A near-first order may reduce work for elongated sweeps. This implementation keeps input-order ties and checks every overlapping leaf.
+
+The face, bounded edge and vertex tests follow [Fauerby's swept sphere](https://www.peroxide.dk/papers/collision/collision.pdf) and [Eberly's moving sphere and triangle](https://www.geometrictools.com/Documentation/IntersectionMovingSphereTriangle.pdf). The incoming quadratic root uses `c / (sqrt(b² − ac) − b)` for the polynomial `at² + 2bt + c` with negative b. This avoids subtracting two close values at the beginning of a sweep. Compare the finite edge checks in [Babylon.js](https://github.com/BabylonJS/Babylon.js/blob/master/packages/dev/core/src/Collisions/collider.ts) and the [Jolt sphere cast](https://github.com/jrouwe/JoltPhysics/blob/master/Jolt/Physics/Collision/CastSphereVsTriangles.cpp). Jolt can use adjacency to suppress internal edges. This bounded triangle list has no adjacency. Inspect sliding across seams and near-tangent paths. Float rounding can still choose the wrong feature.
+
+[Reeves's particle hierarchies](https://graphics.cs.cmu.edu/courses/15-869-F07/Papers/Reeves-1983-PSA.pdf#page=7) motivate a parent tree. [Unity GPU Events](https://docs.unity3d.com/Packages/com.unity.visualeffectgraph@17.0/manual/Events.html#gpu-events) connect triggers to a child's initialization. [Godot's particle shader](https://github.com/godotengine/godot/blob/master/servers/rendering/renderer_rd/shaders/particles.glsl) claims a destination atomically. Fixed bands here give reproducible ownership under pressure. A dynamic alternative is [Blelloch's segmented allocation](https://www.cs.cmu.edu/~guyb/papers/Ble93.pdf#page=20) using a prefix scan of birth requests. Compare that approach when unused family slots and drops dominate. Preserve the same seeded replay and live-child protection controls.
 
 ## Supply your own simulation
 

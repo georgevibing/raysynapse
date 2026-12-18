@@ -40,7 +40,7 @@ export async function createPreview(canvas,onLoss) {
   const capacity=4096;
   try {
     context.configure({device,format,alphaMode:"premultiplied"});
-    const batch = await createParticleBatch(device,{capacity,dt:1/60});
+    const batch = await createParticleBatch(device,{capacity,dt:1/60,interactions:true});
     const module = device.createShaderModule({code});
     const pipeline = await device.createRenderPipelineAsync({
       layout:"auto",vertex:{module,entryPoint:"vertex"},
@@ -52,13 +52,27 @@ export async function createPreview(canvas,onLoss) {
       entries:[batch.pool,batch.order,view].map((buffer,binding)=>({binding,resource:{buffer}}))});
     device.lost.then(info=>{ if(info.reason!=="destroyed") onLoss(info.message); });
     return {
-      reset:()=>batch.reset(),
+      reset(s) {
+        if(s.contact && s.travel) throw Error("Moving mesh contacts require CPU mode.");
+        const triangles=s.contact?new Float32Array([
+          -4,0,-4,  0,.28,-4,  0,.28,4,
+          -4,0,-4,  0,.28,4,  -4,0,4,
+           0,.28,-4,  4,0,-4,  4,0,4,
+           0,.28,-4,  4,0,4,  0,.28,4
+        ]):new Float32Array();
+        const chain=s.chain.map(({trigger,children,speed,duration},i)=>({
+          trigger,count:children,seed:s.seed+i,minImpactSpeed:.35,radius:.009,
+          velocity:[0,1.15*speed,0],variation:[speed,.75*speed,speed],
+          lifetime:duration,style:[1,1,1,1]
+        }));
+        batch.setInteractions({triangles,chain,friction:.18});
+      },
       dispose(){batch.dispose();view.destroy();context.unconfigure();device.destroy();},
       draw(s,c,steps,present){
-        batch.run({steps,seed:s.seed,rate:s.rate/capacity,center:[0,s.rain?3.8:.34,0],
+        batch.run({steps,seed:s.seed,rate:s.rate/batch.roots,center:[0,s.rain?3.8:.34,0],
           spread:s.rain?[3,0,2]:[0,0,0],radius:.018,lifetime:s.rain ? .775 : 1.9,
           velocity:[0,(s.rain?-.8:.8)*s.lift,0],variation:[s.spread,.2*s.lift,s.spread],drag:.5,
-          acceleration:[0,-s.gravity,0],wind:[s.wind,0,0],floor:s.contact ? .28 : undefined,
+          acceleration:[0,-s.gravity,0],wind:[s.wind,0,0],
           restitution:s.bounce,eye:c.eye,forward:c.forward,near:.05});
         if(!present) return;
         device.queue.writeBuffer(view,0,new Float32Array([...c.eye,0,...c.right,2*c.focal/c.w,

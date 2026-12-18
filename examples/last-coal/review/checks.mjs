@@ -48,6 +48,7 @@ export function nativeArgs(input) {
         "--cut", cut, "--gust", gust, "--orbit", camera.orbit,
         "--elevation", camera.elevation, "--radius", camera.radius,
         ...(highOrder ? [] : ["--linear"]),
+        ...(input.hearth ? ["--hearth"] : []),
         ...(input.scatter ? ["--scatter"] : []),
         ...(input.refraction ? ["--refraction"] : []),
         ...(input.recoverOptics ? ["--recover-optics"] : [])
@@ -75,6 +76,7 @@ export function verifyState(info, expected) {
         assert.equal(info[key], expected[key], "Unexpected " + key);
     }
     assert.equal(info.fuel, !expected.cut || expected.tick < expected.cut, "Unexpected fuel state");
+    if ("hearth" in expected) assert.equal(info.hearth, expected.hearth && expected.mode === 0, "Unexpected hearth state");
     for (const key of ["scatter", "refraction"]) {
         if (key in expected) assert.equal(info[key], expected[key] && expected.mode === 0 && !expected.recoverOptics,
             "Unexpected " + key + " state");

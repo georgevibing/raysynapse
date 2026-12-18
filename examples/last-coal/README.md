@@ -1,14 +1,16 @@
 # The Last Coal
 
-[Light the fire](https://georgevibing.github.io/raysynapse/last-coal/) · [Watch the recording](https://georgevibing.github.io/raysynapse/media/last-coal.mp4) · [Read the scene code](scene.hpp)
+[Light the fire](https://georgevibing.github.io/raysynapse/last-coal/?hearth&scatter&refraction) · [Watch the recording](https://georgevibing.github.io/raysynapse/media/last-coal.mp4) · [Read the scene code](scene.hpp)
 
 A wood fire in a cast iron bowl. One simulation moves the hot gas, smoke, sparks and ash. The Windows and browser players share C++ scene code and Slang shaders. Build this experimental example from the source archive or main.
+
+**Look along the grain.** Press **B** to switch between the two burns. In the new one the same pattern places gas vents and bright cracks. **L** adds light scattered from the surrounding smoke. **T** traces curved paths through the heated air. Restart with **R** after changing the burn for a comparison from the same initial conditions. The [original burn](https://georgevibing.github.io/raysynapse/last-coal/) remains available.
 
 [Try scattering and heat distortion together](https://georgevibing.github.io/raysynapse/last-coal/?scatter&refraction). Compare the smoke above the left log and watch the background through the hot air. These are experimental options. On Windows rebuild and copy the whole player folder, including `compositeDefault.dxil` for the original view.
 
 ## Try a gust
 
-1. Open the [live example](https://georgevibing.github.io/raysynapse/last-coal/) in desktop Chromium with hardware WebGPU. Drag to orbit and scroll closer. With reduced motion enabled, press **Play**.
+1. Open the [live example](https://georgevibing.github.io/raysynapse/last-coal/?hearth&scatter&refraction) in desktop Chromium with hardware WebGPU. Drag to orbit and scroll closer. With reduced motion enabled, press **Play**.
 2. Press **M** or click **Sound off** for fire and music. Press again to drop the music, then again for silence. [Hear how the mix works](audio/README.md).
 3. Choose **Gust**. The tips lean before the smoke clears. Move **Wind** left to push them back.
 4. Zoom out and look down at the wet stone. Move around the bowl until you see the reflected flame. Open **Controls** to switch between **Detailed** and **Linear** flow. Changing flow restarts the burn.
@@ -22,6 +24,7 @@ No settings are saved. If WebGPU is unavailable, the poster replaces the live co
 | Orbit and zoom | Drag and scroll | Drag and scroll |
 | Push the flame sideways | Gust | G |
 | Stop or restore the source | Cut fuel or Relight | F |
+| Burn along grain | Controls or B | B |
 | Switch smoke scattering | Controls or L | L |
 | Switch heat refraction | Controls or T | T |
 | Fire with music, fire only, sound off | Sound button or M | M |
@@ -40,7 +43,7 @@ In a Visual Studio developer shell on Windows, run
 
 ~~~sh
 make coal
-out/coal-native/player/last-coal.exe
+out/coal-native/player/last-coal.exe --hearth --scatter --refraction
 ~~~
 
 For WebGPU activate Emscripten 7.0.5 and run
@@ -78,7 +81,7 @@ Each command starts from tick zero at 60 simulation ticks per second. Choose a n
 
 Pause after the smoke rises. Press **L** and orbit around the plume. Light from the sky and fuel now scatters towards you according to the view angle and smoke density. Press **T** and look down through the hot air at the paving. The shimmer follows the heat along each ray. Try one switch at a time, then both. Press the same keys to restore the usual smoke and shimmer without resetting the burn.
 
-Both experiments start off. Open the [live comparison](https://georgevibing.github.io/raysynapse/last-coal/?scatter&refraction) or add `--scatter` and `--refraction` to a Windows command. The switches only affect the normal view, mode 0.
+Launching without options starts the original burn with both optics off. Open the [live comparison](https://georgevibing.github.io/raysynapse/last-coal/?scatter&refraction) or add `--scatter` and `--refraction` to a Windows command. The switches only affect the normal view, mode 0.
 
 ~~~sh
 out/coal-native/player/last-coal.exe --capture optics.png --ticks 150 --elevation .54 --scatter --refraction
@@ -101,7 +104,7 @@ node examples/last-coal/record.mjs native out/fire-native
 node examples/last-coal/record.mjs web out/fire-web
 ~~~
 
-Both replay the same twelve seconds of input. The camera pulls back, the wind changes direction and the fuel cuts off. Each folder contains 360 numbered PNG files and the hashes of the player inputs. Play at 30 frames per second. The simulation runs at 60 ticks per second. Recording reads pixels back to the CPU and cannot measure performance.
+Both commands replay the original twelve seconds of input. To reproduce the current website recording, use the [grain burn and motion commands](review/README.md#compare-the-wood-and-flame). The camera pulls back, the wind changes direction and the fuel cuts off. Each folder contains 360 numbered PNG files and the hashes of the player inputs. Play at 30 frames per second. The simulation runs at 60 ticks per second. Recording reads pixels back to the CPU and cannot measure performance.
 
 ## Current limits
 
