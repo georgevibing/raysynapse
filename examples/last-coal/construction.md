@@ -14,6 +14,14 @@ Call `coal::brazier()` once at startup. Inspect the front from approximately (0.
 - The three centre lines and mean radii in `coal::logs` are shared with the fire setup. These low-cost obstacles approximate the exterior. They omit the split facets, bark and individual cracks.
 - The pavement uses common boundaries between setts of different lengths. The four supporting stones are flat under the feet. Local low spots expose water 8 mm below the contact plane.
 
+### Follow the heat and water
+
+The [surface shader](coal.slang) shades the hot material only where the interpolated groove is deep enough. A face can share a hot corner with a cold edge. Lighting the entire face leaves a rectangular mark. The shader reads heat and reaction progress 16 mm along the surface normal and 11 mm up. Six moving regions of the fire contribute to light on the grain and rim.
+
+[The fuel source](bed.slang) uses two small areas near the joints. On cutoff the available heat falls over 167 ticks. The rear joint loses its fuel first. The last direct release stays within 29 mm of the log proxy. Rising gases can keep burning above that layer.
+
+The wet film climbs roughly 0.9–2.2 mm above the water plane according to the scanned heights. The normal flattens and the reflection strengthens as the film thickens. Wet stone uses the broad light regions. Standing water also traces the volume and ripples around one impact. The reflected iron uses a profile approximation. Inspect handle reflections and the shoreline separately.
+
 ## Water, wood and moving light
 
 The [CC0 surface maps](surfaces/README.md) add rock pits and fir bark. Their colour, roughness, normal, height and occlusion share the same coordinates. The shader adds heat, charring and wetness. Each puddle is a level surface exposed by the low points in the mesh. Orbit until the flame appears in the water. Its reflection follows a second ray through the live gas. A simplified iron profile blocks the ray near the rim. It omits individual straps, rivets and logs. A small drop and the wind perturb the surface normal.

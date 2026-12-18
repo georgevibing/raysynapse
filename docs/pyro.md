@@ -58,7 +58,7 @@ Keep both pressure buffers alive between ticks when reusing pressure. Reset afte
 
 ## Reproduce the numerical check
 
-Use an x64 Visual Studio developer PowerShell with Slang 2026.24 on PATH. The [test](../engine/device/pyro-tests.cpp) runs the CPU translation of the four kernels. Its generated type names depend on the Slang version. Keep the generated header with the local toolchain. The GPU builds use the [device compiler flags](../engine/device/compile.cmake).
+Use an x64 Visual Studio developer PowerShell with Slang 2026.24 on PATH. The [test](../examples/last-coal/review/pyro-tests.cpp) runs the CPU translation of the four kernels. Its generated type names depend on the Slang version. Keep the generated header with the local toolchain. The GPU builds use the [device compiler flags](../engine/device/compile.cmake).
 
 ~~~powershell
 New-Item -ItemType Directory -Force out/coal-solver | Out-Null
@@ -73,7 +73,7 @@ foreach ($pass in 'advectMain','divergenceMain','pressureMain','projectMain') {
 }
 slangc $source @entries -I . -matrix-layout-column-major -O2 -target cpp -o out/coal-solver/pyro-cpu.hpp
 if ($LASTEXITCODE) { throw 'CPU translation failed' }
-cl.exe /nologo /O2 /openmp /std:c++20 /EHsc /Iout/coal-solver engine/device/pyro-tests.cpp /Fo:out/coal-solver/check.obj /Fe:out/coal-solver/check.exe
+cl.exe /nologo /O2 /openmp /std:c++20 /EHsc /Iout/coal-solver examples/last-coal/review/pyro-tests.cpp /Fo:out/coal-solver/check.obj /Fe:out/coal-solver/check.exe
 if ($LASTEXITCODE) { throw 'Test build failed' }
 & out/coal-solver/check.exe
 if ($LASTEXITCODE) { throw 'Compact test failed' }

@@ -45,6 +45,12 @@ make coal-serve
 
 Open [localhost](http://127.0.0.1:8080/). Use `make coal-serve PORT=8082` if another application uses port 8080. Stop the server with Ctrl+C. If a browser tab has an older player, rebuild and reload it before comparing frames.
 
+## Look closer
+
+- Pause and zoom into the forked crack across the front log. Step through a flare. Only the recessed fibres glow. The changing gas above them lights the surrounding grain.
+- Move the camera low and look across the paving. A film joins the wet stone to the deeper pools. Only the level water traces a ray through the fire.
+- Cut fuel once the fire is burning. Watch the two joints under the top log. They cool at different rates. A final small flame can survive on one side while the other sends up smoke.
+
 ## Change the source
 
 Open [scene.hpp](scene.hpp). The scene passes the three measured log segments to the effect. Each segment has two endpoints and a radius in metres. The seed fixes the sequence of source variations.

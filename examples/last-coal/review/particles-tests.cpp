@@ -1,5 +1,5 @@
 // Generate particles-cpu.hpp under out/ as documented in docs/gpu-particles.md.
-#include "particles.hpp"
+#include "../../../engine/device/particles.hpp"
 #include <algorithm>
 #include <bit>
 #include <cstring>

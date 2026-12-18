@@ -99,9 +99,10 @@ float3 skylobe(float3 d) {
     return float3(.17,.295,.46)*(.34+band*.75+lobe*1.71);
 }
 
-float3 puddle(float3 p,float3 d,float heat) {
-    float3 environment=sky(d)+skylobe(d);
-    if(d.y<=0.001) return environment;
+float3 puddle(float3 p,float3 d,float heat,bool lit,bool standing) {
+    // The directional sky highlight is already in the surface lighting.
+    float3 environment=sky(d)+.47*skylobe(d);
+    if(!lit || d.y<=0.001) return environment;
     float2 step=d.xz/d.y;
     float2 rim=p.xz+(.322-p.y)*step;
     float rimDistance=length(rim);
@@ -112,6 +113,9 @@ float3 puddle(float3 p,float3 d,float heat) {
     float brass=exp(-590.*abs(length(p.xz+(.30-p.y)*step)-.303));
     float3 metal=float3(.024,.033,.048)+heat*float3(.39,.098,.009)*(.24+brass+edge);
     if(visible<=0.) return metal;
+    // The thin film retains the broad flame highlight from the light
+    // regions. Reserve the volume trace for the level water surface.
+    if(!standing) return lerp(metal,environment,visible);
     float4 flame=integrateFire(camera.sim,plume,flow,regions,p,d,3.,.5,heat);
     return lerp(metal,environment*flame.w+flame.rgb,visible);
 }
@@ -130,11 +134,20 @@ float4 meshPS(Pixel s):SV_Target0 {
     float rough=.64;
     float metal=0.;
     float3 glow=0.;
+    // Sample transported heat just above the carbon. The moving gas controls
+    // short changes at a fracture, the fuel reserve controls its slow cooling.
+    float gasHeat=0.;
     float relief=.00034;
     float bump=mid+.24*fine;
     float r=length(p.xz);
     float fireOn=(camera.settings.y==1. || camera.settings.y==4.)?0.:1.;
     bool wood=m>=2 && m<8;
+    if(wood && fireOn>0.) {
+        float3 probe=p+n*.016+float3(0.,.011,0.);
+        float3 qGas=(probe-camera.sim.origin.xyz)/camera.sim.grid.w-.5;
+        float4 gas=sampleField(plume,qGas,int3(camera.sim.grid.xyz));
+        gasHeat=smoothstep(.12,.89,gas.y+.35*gas.w);
+    }
     float2 mapUV=wood ? uv/1.2 : p.xz/.9;
     // The full-size scans give the large pits and bark ridges. A second
     // sample supplies broken fibres and grains below the mesh scale.
@@ -146,7 +159,7 @@ float4 meshPS(Pixel s):SV_Target0 {
     float3 colour=pow(albedo.rgb,2.2);
     float2 slopes=surface.rg*2.-1.+(detail.rg-.5)*.84;
     float blend=0.;
-    float wet=0.;
+    float wet=0.,film=0.,crest=0.;
     if(m<2) {
         metal=1.;
         rough=(m==1?.26:.39)+.29*(fine-.5);
@@ -161,12 +174,14 @@ float4 meshPS(Pixel s):SV_Target0 {
         relief=.00021;
         blend=m==10 ? .84 : lerp(.65,.24,wet);
         if(m==10) { rough=max(rough,.44); base*=.34; }
-        if(m==9) {
-            rough=.058;
-            relief=.000013;
-            blend=0.;
-            base=float3(.007,.009,.012)*(.41+.85*mid);
-        }
+        // The plane in Shop::pavement lies 8 mm below the supports.
+        // A capillary film climbs higher in pits than on raised grains.
+        crest=smoothstep(.55,.78,.70*surface.b+.30*detail.b);
+        film=1.-smoothstep(0.,.0022,(p.y+.008)*(1.+1.45*crest));
+        rough=lerp(rough,.058,film);
+        relief=lerp(relief,.000013,film);
+        blend*=1.-film;
+        base=lerp(base,float3(.007,.009,.012)*(.41+.85*mid),film);
     } else {
         float line=grain(uv*float2(415.,23.)+float2(mid*2.,0));
         if(m==4) line=.5+.25*sin(length(uv+float2(.002,-.003))*1570.+mid*7.+grain(uv*28.)*12.);
@@ -181,11 +196,21 @@ float4 meshPS(Pixel s):SV_Target0 {
         base*=lerp(1.,texture*1.08,amount);
         rough=clamp(rough+.8*(albedo.a-.62)+.08*crevice,.36,.95);
         if(m==6) {
-            float pulse=.5+.5*sin(mid*6.+uv.y*44.+2.7*camera.sim.control.x+.8*sin(uv.x*33.+camera.sim.control.x*4.9));
-            float h=saturate(s.look.x+.32*(mid-.5)+.19*crevice+.23*(detail.a-.95)+.18*(pulse-.5));
-            float3 color=lerp(float3(1.,.017,.001),float3(1.,.28,.013),h*h);
-            glow=color*pow(h,1.9)*(1.+fine*3.2)*(.044+.956*camera.settings.z);
-            base=float3(.034,.009,.005);
+            // The mesh reserves a whole quad when ANY corner is hot.
+            // Emit only from its interpolated recess. At the shared lip
+            // the maximum stored value on a cold neighbour is .23 + .016.
+            float recess=smoothstep(.247,.56,s.look.x);
+            float fibre=grain(uv*float2(602.,103.)+float2(mid*2.7,fine));
+            float split=.5*(line+fibre)+.6*(mid-.5)+.37*(detail.b-.5);
+            float pore=smoothstep(.26,.64,split);
+            float t=camera.sim.control.x;
+            float pulse=.5+.5*sin(mid*6.+uv.y*76.+2.7*t+.94*sin(uv.x*33.+t*4.9));
+            float h=saturate(s.look.x+.36*(mid-.5)+.21*crevice+.23*(detail.a-.95)
+                +.27*(pulse-.5)+.19*gasHeat);
+            float3 color=lerp(float3(1.,.017,.001),float3(1.,.32,.018),h*h);
+            glow=color*(h*h)*recess*(.18+2.25*pore)*(.56+.76*fine)*(.02+.98*camera.settings.z);
+            base=float3(.024,.014,.011)*(.48+line+.43*fine);
+            bump-=.18*recess*pore;
         }
     }
     // The grooves in the carbonized surface are strongest above the
@@ -196,7 +221,7 @@ float4 meshPS(Pixel s):SV_Target0 {
         float ember=smoothstep(.35,.76,mid+.34*(fine-.5));
         float rising=saturate(camera.sim.control.x*.12);
         float carbon=saturate(.6+(.25-r)*2.+.2*rising);
-        if(m==6) glow*=.15+1.6*ember;
+        if(m==6) glow*=.29+1.56*ember;
         else {
             base*=1.-.44*fissure*carbon;
             bump-=.4*fissure*carbon;
@@ -228,6 +253,8 @@ float4 meshPS(Pixel s):SV_Target0 {
         float drop=.039*exp(-phase*phase*480.-age*2.1)*sin(phase*395.)*smoothstep(.0,.06,age);
         float2 wave=drop*offset/max(radius,.001)+ripple*(.005+abs(camera.sim.control.z)*.007);
         n=normalize(n+float3(wave.x,0.,wave.y));
+    } else if(m>=8 && film>0.) {
+        n=normalize(lerp(n,float3(0.,1.,0.),film));
     }
     float3 reflection=reflect(-v,n);
     float ndv=saturate(dot(v,n));
@@ -241,7 +268,7 @@ float4 meshPS(Pixel s):SV_Target0 {
     float3 skyLight=normalize(float3(-.65,.36,-1.));
     float shine=pow(saturate(dot(reflection,skyLight)),lerp(150.,6.,rough));
     rgb+=contact*float3(.46,.69,1.05)*(fresnel*shine+base*.38*saturate(dot(n,skyLight)));
-    float reflectedFlame=0.,pool=0.;
+    float reflectedFlame=0.,pool=0.,irradiance=0.;
     [loop] for (int i=0;i<6;i++) {
         if(fireOn==0.) break;
         float4 region=regions[i];
@@ -267,6 +294,9 @@ float4 meshPS(Pixel s):SV_Target0 {
             vis*=.025+.975*smoothstep(.303-penumbra,.303+penumbra,rim);
         }
         float3 flux=float3(1.,.251,.048)*power/(.018+d2);
+        // Broad illumination scattered back into the open seams of the
+        // split wood. Use the same six moving centroids for the nearby iron.
+        irradiance+=flux.x*(.12+.88*vis)*saturate(.64+.55*dot(l,n));
         float skyward=smoothstep(.24,.57,source.y);
         float distanceXZ=length(d.xz);
         float reach=exp(-2.41*distanceXZ);
@@ -275,7 +305,7 @@ float4 meshPS(Pixel s):SV_Target0 {
         reflectedFlame+=power*specLobe*(.18+.82*vis)/(.05+d2);
         if(m<2) {
             float hotSide=saturate(dot(normalize(p.xz+float2(.0001,0.)),source.xz*4.));
-            float lightWrap=.013+.31*hotSide;
+            float lightWrap=.021+.41*hotSide;
             rgb+=fireOn*flux*(.21+.79*vis)*lightWrap*(.022+fresnel)*smoothstep(.085,.29,p.y);
         }
         float3 h=normalize(v+l);
@@ -291,17 +321,16 @@ float4 meshPS(Pixel s):SV_Target0 {
         float feet=length(float2(max(abs(p.x),abs(p.z))-.30,min(abs(p.x),abs(p.z))));
         float occlusion=smoothstep(.207,.47,r)*smoothstep(.017,.07,feet);
         float3 bounce=float3(1.,.25,.04)*fireOn;
-        float finish=m==10?.045:m==9?.12:1.;
-        rgb+=bounce*occlusion*finish*(pool*(.075+.235*mid)+reflectedFlame*(.06+wet*.56));
-        if(m==9) {
+        float finish=lerp(m==10?.045:1.,.12,film);
+        rgb+=bounce*occlusion*finish*(pool*(.093+.29*mid)+reflectedFlame*(.06+wet*.56));
+        if(film>0.) {
             float reflectance=.0204+.9796*pow(1.-ndv,5.);
-            float3 mirror=sky(reflection)+skylobe(reflection);
-            if(fireOn>0.) mirror=puddle(p,reflection,camera.settings.z);
-            float3 bottom=clamp(colour,.03,.87)*float3(.044,.067,.078)*surface.a;
-            // Pores on exposed stones hold tiny discontinuous films.
-            float fleck=smoothstep(.71,.81,detail.b*.67+surface.b*.33);
-            reflectance*=1.-.73*fleck;
-            rgb=bottom*(1.-reflectance)+mirror*reflectance+rgb*.205;
+            float3 mirror=puddle(p,reflection,camera.settings.z,fireOn>0.,m==9);
+            // The dark bed keeps the same mapped fissures as the banks.
+            float3 bottom=clamp(colour,.03,.87)*float3(.040,.049,.057)
+                *surface.a*detail.a*(.55+.90*mid);
+            reflectance*=1.-.62*crest;
+            rgb=lerp(rgb,lerp(bottom,mirror,reflectance)+rgb*.205,film);
         }
     }
     if (m<2) {
@@ -309,7 +338,11 @@ float4 meshPS(Pixel s):SV_Target0 {
         rgb+=fireOn*camera.settings.z*float3(.048,.012,.0012)*(patina*.5+saturate(n.y)*.19)*(.26+mid)*(.21+.79*smoothstep(.04,.31,p.y));
     }
     if(m>=2 && m<=7) {
+        float bounce=1.-exp(-.31*irradiance);
         float heated=fireOn*camera.settings.z;
+        glow*=.32+1.16*bounce+.79*gasHeat;
+        float3 reflectedHeat=float3(1.,.24,.043)*(bounce*.68+gasHeat*.84);
+        rgb+=fireOn*reflectedHeat*(base+.016*fine)*(.45+.93*mid);
         float crack=smoothstep(.68,.89,mid+.21*(fine-.5));
         float3 coalLight=float3(1.,.139,.011);
         if(m==5) {

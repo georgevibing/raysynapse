@@ -71,7 +71,7 @@ Keep constants immutable until the GPU has consumed them. Allocate distinct snap
 
 ## Verify the kernels
 
-In an x64 Visual Studio developer PowerShell with Slang 2026.24 on PATH, run the following from the repository root. The [test](../engine/device/particles-tests.cpp) runs the CPU translation and depends on generated type names. Keep the header local.
+In an x64 Visual Studio developer PowerShell with Slang 2026.24 on PATH, run the following from the repository root. The [test](../examples/last-coal/review/particles-tests.cpp) runs the CPU translation and depends on generated type names. Keep the header local.
 
 ~~~powershell
 New-Item -ItemType Directory -Force out/coal-solver | Out-Null
@@ -86,11 +86,11 @@ foreach ($pass in 'particleStep','particleKeys','particleHistogram','particlePre
 }
 slangc $source @entries -I . -matrix-layout-column-major -O2 -target cpp -o out/coal-solver/particles-cpu.hpp
 if ($LASTEXITCODE) { throw 'CPU translation failed' }
-cl.exe /nologo /O2 /std:c++20 /EHsc /Iout/coal-solver engine/device/particles-tests.cpp /Fo:out/coal-solver/particles-tests.obj /Fe:out/coal-solver/particles-tests.exe
+cl.exe /nologo /O2 /std:c++20 /EHsc /Iout/coal-solver examples/last-coal/review/particles-tests.cpp /Fo:out/coal-solver/particles-tests.obj /Fe:out/coal-solver/particles-tests.exe
 if ($LASTEXITCODE) { throw 'Test build failed' }
 & out/coal-solver/particles-tests.exe
 ~~~
 
-On 18 December 2026 all six entries compiled to DXIL and WGSL. The generated CPU kernels matched a stable C++ reference at 0, 1, 127, 128, 129, 1,024 and 65,536 slots, including ties and reversed cameras. The tests also exercised invalid inputs, ground and log contact, reversed wind, flow drag, restart and cutoff. With a synthetic 0.8 m/s upward field and 0.5 heat inside a 2³ grid, the trial averaged 27.21 live sparks and 10.52 live flakes over ticks 61–240 across two runs. Those are slot counts, independent of visibility.
+On 18 December 2026 all six entries compiled to DXIL and WGSL. The generated CPU kernels matched a stable C++ reference at 0, 1, 127, 128, 129, 1,024 and 65,536 slots, including ties and reversed cameras. The tests also exercised invalid inputs, ground and log contact, reversed wind, flow drag, restart and cutoff. With a synthetic 0.8 m/s upward field and 0.5 heat inside a 2³ grid, the trial averaged 27.01 live sparks and 10.53 live flakes over ticks 61–240 across two runs. Those are slot counts, independent of visibility.
 
 Test the sorted path on each backend before depending on its timing, draw counts or visual result. Include interrupted emission, paused camera changes, transparent layers crossing smoke, overflow, depth contacts and matched disabled recovery. Compare native and browser motion against the [qualification guide](qualification.md).

@@ -122,6 +122,8 @@ Use a numerically stable small-depth branch. Skip a region only when conservativ
 - **Ash and extinction.** [Firebrand measurements](https://research.fs.usda.gov/download/treesearch/63043.pdf#page=5) and the [EPA Ireland wood-burn photographs](https://www.epa.ie/publications/research/reports/Research_Report_324.pdf#page=90) help separate changes in projected flake area from changes in radiance. Check that hot seams, grey ash and dead carbon remain distinguishable after the flame goes out. The short take compresses the cooling period for inspection.
 - **Fuel.** A scan of [a charred log](https://www.blendkit.com/asset-gallery-detail/17587d63-20b3-4bb4-a490-caa5725dbb68/) was intended for the background. The close view instead uses original splits and fractures and [two registered surface scans](../examples/last-coal/surfaces/README.md). No reference footage or third-party models ship with the example.
 
+Test the first sample along each camera ray at the centre, over a narrow range and over the full step. [Ray Marching Fog With Blue Noise](https://blog.demofox.org/2020/05/10/ray-marching-fog-with-blue-noise/) illustrates how the sample pattern trades visible bands for grain. Compare the same detached curl at 8.27 seconds at source resolution. Inspect motion separately for flicker. Keep the sequence fixed while paused.
+
 ## 4. Which implementation wins
 
 Use the same geometry, camera, inputs, exposure and display transform for all candidates. Build one offline high-resolution pyro sequence and a slow numerical rendering control to separate simulation quality from image quality. Only actual RaySynapse output counts as the live demo.

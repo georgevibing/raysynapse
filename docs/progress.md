@@ -11,6 +11,27 @@
 - **Visual review.** The first high jet clipped the frame and obscured the fuel. A shorter source with more lateral flow exposed the grate and separated the tips. The first independent still review rated the strongest early image 7/10 for flame, 4/10 for smoke and 5/10 for fuel and light. Three blinded frame-sequence reviews of the fifth take on each player gave medians of 6.5 for fire, 6 for smoke, 5 for light and 6 for motion. Both players showed a flat flame edge at 4.5 s and a nearly simultaneous loss of the jets after cutting fuel. The foreground reflection followed the flame. These were agent reviews of decoded frames. They cannot establish human approval or certify playback quality.
 - **Reuse.** The [mixed viewer test](fx-runtime.md) exercises one animated ribbon and 256 CPU dust particles together in Night Line. It checks deformation range ownership, particle opacity and cuts independently from the fire. The animated model is a diagnostic fixture.
 
+### The Last Coal · seventh take
+
+**What changed.** The [surface shader](../examples/last-coal/coal.slang) now keeps the hot part of a crack inside the recessed mesh. Local gas heat, six moving light regions and the cooling reserve drive the glow. A wet film joins the standing water to the scanned stones. The plume carries the smoke boundary with the rising curl. The [fuel bed](../examples/last-coal/bed.slang) lets the two joints burn out separately. The offline CPU checks now live beside the example so a host can copy the engine without their generated headers.
+
+**Matched review.** All three independent agent reviewers preferred the new Windows recording over take six with randomized labels. They saw better smoke motion at 4–5 seconds and a small final flame around 11.1 seconds. Median scores for the new sequence were 6 for flame, 7 for smoke, 5 for contact light and 7 for motion. Two preferred the finer flame edges of the earlier take. Nobody judged either sequence to be real footage. The reviews used decoded frames and consecutive samples, without human playback approval.
+
+**Remaining defect.** At frame 249 the thin curl on the left shows bands. An isolated full-step interleaved gradient offset changed these to diagonal dots. Scrambling strata over groups of four rays left conspicuous grain. Stronger fine folds did not fix the sampling error. Keep these trials out of the player. Next compare integration over the length of a step against a much finer reference, then inspect the light on the cut ends and inner rim.
+
+**RTX 4090, same protocol as take six.** All four optical controls, fresh repeats and hidden versus off matched exactly on both players. Browser restart repeated at tick 100 for all five pool configurations. Detailed simulation and display times below use the worst p95 of three runs. No measured GPU or submission time exceeded 33 ms in 6,480 frames.
+
+| Player | Detailed GPU p95 / p99 | Simulation p95 | Display p95 | Submit p95 / p99 | Added GPU / submit p95 |
+| --- | --- | --- | --- | --- | --- |
+| Windows | 3.335 / 3.495 | 0.499 | 2.826 | 0.263 / 0.297 | 2.377 / 0.088 |
+| Chromium | 4.232 / 4.431 | 0.874 | 3.578 | 0.125 / 0.150 | 3.634 / 0.060 |
+
+The browser off cost rose from 0.369–0.378 to 0.598–0.633 ms as the surface pass changed. The full detailed view also cost more. The lower paired difference alone does not establish a speedup. Memory residency is still unmeasured.
+
+**Agreement.** At the standard view the maximum RGB difference was 61 at (861, 498). The 4.137 radian view reached 100 at (899, 526). The p99 difference was one code in each. Across 27 matched frames from the recorded orbit the mean channel error was 0.042 codes. The worst was 163 red codes at (830, 494) in frame 30. Isolate that fuel edge before claiming parity.
+
+**Web example.** The updated poster uses frame 54 at 93,564 bytes. The recording is 7,699,749 bytes. It decoded through 360 frames at 1600 × 900 and 30 fps. Both source recordings also decoded through 360 frames at 1672 × 941.
+
 ### The Last Coal · sixth take
 
 **Optical controls.** All 1,573,352 pixels matched the expected RGB values on each player. Clear and absorbing slabs returned (153, 102, 64) and (83, 51, 27). The two-layer filter and the opaque blocker returned (93, 62, 39) and (6, 14, 25). Hidden and disabled matched exactly. The detailed and off captures each repeated exactly on their own player. Changing wind, fuel or interpolation changed the image.

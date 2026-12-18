@@ -55,22 +55,27 @@ float4 fireAndSmoke(float4 field,float stepMetres,float3 incident) {
     return emittingSegment(emission+scatter, sigma, stepMetres);
 }
 
-// Bend detail with the advected tracer, resolving folds below the grid scale.
-// The disturbance vanishes near solid boundaries, where a displaced root
-// would shine through a piece of wood.
-float3 foldFlame(float3 p, float t, float4 flow, float h) {
-    float a=length(flow.xyz);
-    float3 q=p*float3(43.,23.,41.)-t*float3(1.,18.,-3.);
+// Sample oblique folds at scales the ray steps can resolve. The signed
+// tracer and face flow bend the folds. Zero velocity pins the contact.
+float3 foldFlame(float3 p, float t, float4 flow, float h, float loft) {
+    float3 q=float3(31.*p.x+19.*p.z, 21.*p.y-17.*t, 33.*p.z-22.*p.x);
     q+=float3(.75,-.42,.51)*flow.w+flow.xyz*.47;
-    float3 roll=sin(q.zxy+sin(q.yzx*1.83));
-    float3 tip=sin(q*3.1+roll+sin(q.yzx*6.7));
-    float3 fine=sin(q.zxy*9.+tip*1.4+sin(q*14.));
-    float amount=saturate(a*1.4)*smoothstep(-1.5,-.4,flow.w);
-    float loft=smoothstep(.52,.98,p.y);
-    float3 drift=p*float3(19.,11.,17.)-float3(0.,6.2*t,0.)+flow.xyz*.74;
-    float3 billow=sin(drift.yzx+sin(drift.zxy*1.38+flow.w));
-    roll+=loft*(billow*1.9+.43*tip);
-    return amount*(roll*.62+tip*.32+fine*.068)*min(.016/h,1.8);
+    float3 roll=sin(q.zxy+sin(q.yzx*1.63));
+    float3 tip=sin(q*2.83+.68*q.zxy+roll+.68*sin(q.yzx*3.93));
+    float3 fine=sin(q.zxy*4.85-q.yzx*1.16+tip*.71);
+    float amount=saturate(length(flow.xyz)*1.4);
+    float3 folds=amount*(roll*.62+tip*.28+fine*.084)*min(.016/h,1.8);
+
+    // A broad lateral roll travels with the slower rising smoke. Cross
+    // shear first in X then in Z so a crest can curl around its flank.
+    // Keep this motion alive where the solver loses flow at its boundary.
+    float2 rise=p.y*float2(9.4,7.3)-t*float2(5.96,4.52);
+    float sway=sin(rise.x+3.1*p.z+.54*flow.w);
+    float sweep=sin(rise.y-4.3*p.x+.84*sway);
+    float3 billow=sin(float3(14.*p.z+rise.y,13.*p.x-11.*p.z,
+                             17.*p.x+rise.x)+roll*.54+flow.w);
+    float3 drift=float3(.064*sway,0.,.057*sweep)+.022*billow;
+    return folds+loft*(drift-.018*flow.xyz)/h;
 }
 
 float4 integrateFire(FlameGrid g,StructuredBuffer<float4> field,StructuredBuffer<float4> flow,
@@ -88,8 +93,10 @@ float4 integrateFire(FlameGrid g,StructuredBuffer<float4> field,StructuredBuffer
     [loop] for (int i=0; i<steps; ++i) {
         float3 q=(pos-g.origin.xyz)/g.grid.w;
         float4 velocity=sampleField(flow,q-.5,int3(g.grid.xyz));
-        float3 offset=foldFlame(pos,g.control.x,velocity,g.grid.w);
-        float4 v=sampleField(field,q-.5+offset,int3(g.grid.xyz));
+        float loft=smoothstep(.18,.48,q.y/g.grid.y);
+        float3 offset=foldFlame(pos-g.origin.xyz,g.control.x,velocity,g.grid.w,loft);
+        float3 donor=q+offset;
+        float4 v=sampleField(field,donor-.5,int3(g.grid.xyz));
         float edgeHeat=smoothstep(.22,.85,v.y);
         float inside=smoothstep(.05,.4,v.x);
         v.yw*=lerp(.42,1.11,edgeHeat)*(1.-.64*inside);
@@ -97,14 +104,19 @@ float4 integrateFire(FlameGrid g,StructuredBuffer<float4> field,StructuredBuffer
         // Keep the rise and breakup of smoke tied to transported soot.
         // Suppress thin haze, preserving denser folds under blue skylight.
         float suspended=saturate(v.z*4.);
-        float erosion=smoothstep(.17,.95,.45+velocity.w*.83+offset.x*.32+offset.y*.22);
-        v.z*=lerp(.05,1.42,smoothstep(.015,.39,suspended))*(.23+1.3*erosion);
-        // Keep the edge of the local simulation out of the plume silhouette.
-        float3 relative=2.*q/g.grid.xyz-1.;
-        float outer=dot(relative.xz,relative.xz)+.78*pow(max(0.,relative.y),3.);
-        v.z*=1.-smoothstep(.42,.93,outer);
+        // Thin out cooler eddies on the lee side. Use velocity rather
+        // than the absolute displacement to avoid darkening an entire roll.
+        float erosion=smoothstep(.08,.92,.44+velocity.w*.9+
+                                  dot(velocity.xyz,float3(.64,.13,-.53)));
+        v.z*=lerp(.05,1.42,smoothstep(.015,.39,suspended))*(.21+1.23*erosion);
+        // Move the outflow taper with the folds. A second, wider guard
+        // only fades contributions that would leave the actual ray box.
+        float3 relative=2.*donor/g.grid.xyz-1.;
+        float top=max(0.,relative.y);
+        float outer=dot(relative.xz,relative.xz)+.78*top*top*top;
+        v.z*=1.-smoothstep(.24,.91,outer);
         float3 edge=min(q,g.grid.xyz-q);
-        v*=smoothstep(0.,6.,min(min(edge.x,edge.y),edge.z));
+        v*=smoothstep(0.,6.+7.*loft,min(min(edge.x,edge.y),edge.z));
         if (v.y+v.z+v.w>.001) {
             float3 delta=pos-(g.origin.xyz+g.grid.xyz*g.grid.w*float3(.5,.16,.5));
             float3 skylight=float3(.084,.124,.168);
@@ -112,7 +124,7 @@ float4 integrateFire(FlameGrid g,StructuredBuffer<float4> field,StructuredBuffer
             // Shadow fields vary more slowly than the reaction front.
             // Reconstruct optical depth before applying Beer attenuation.
             float2 depth=0.;
-            if(v.z>.006) depth=sampleField(lighting,q*.5-.5,shadows,6).xy;
+            if(v.z>.006) depth=sampleField(lighting,donor*.5-.5,shadows,6).xy;
             float alignment=dot(-direction,-sunRay);
             float forwardScatter=.36/pow(max(.18,1.25-alignment),1.5);
             float3 light=skylight*exp(-depth.x*.74)*(.42+forwardScatter)
