@@ -4,6 +4,8 @@ The browser model viewer packs local `.glb` files on the client via [pack-glb.mj
 
 In the source viewer, drop a self-contained GLB and expand **Import report** below the asset name. Check warnings before deciding to use the result. Save the JSON to keep the file summary and any load error together. Fix the export and try the same file again. Choosing the built-in example clears the report. The report is a metadata estimate. Packing and device upload can still fail.
 
+For foliage, use `MASK` and start with `alphaCutoff` set to 0.5. If the leaf vanishes, check the exported base colour alpha and the threshold. A cutoff above one is legal and hides the entire surface. Use a boolean for `doubleSided` to show both sides. A name such as `CUTOUT` is not a supported alpha mode.
+
 ## Check several exports
 
 Before packing, check the exact files you intend to use. From a source checkout with Node 24, pass local GLBs one at a time on the same command line.
@@ -116,6 +118,7 @@ To export a `.glb` that loads cleanly in the RaySynapse browser viewer:
 | Active camera | Approximated | Viewer supplies framing | Export geometry alone or set up a stage take |
 | Different UV sets or transforms across Base Color / Normal / Metallic-Roughness | Rejected | Import blocked | Bake all material maps onto one UV set with matching transforms |
 | `occlusionTexture` on different UV set or missing UV | Approximated | Optional AO skipped or UVs defaulted | Bake AO onto the primary UV set (or ORM red channel) |
+| Invalid alpha mode, mask cutoff or double-sided flag | Rejected | Active material cannot be packed | Use `OPAQUE`, `MASK` or `BLEND`. For `MASK`, choose a finite nonnegative cutoff. Set `doubleSided` to true or false. |
 | Invalid sampler on an active texture | Rejected | `texture.invalid_sampler` | Check the sampler index, record, wrap and filter values. Omit the sampler for defaults. |
 | Non-default sampler wrap/filter (`CLAMP_TO_EDGE`, `NEAREST`) | Approximated | Rendered with `REPEAT` + trilinear mipmaps | Add UV padding or keep UVs in `[0, 1]` |
 | Animations, skins (`JOINTS_0`/`WEIGHTS_0`), morph targets / shape keys | Approximated | Imports rest/bind pose (base mesh) | Apply Armature/Shape Keys (**Convert → Mesh**) for a posed static view |

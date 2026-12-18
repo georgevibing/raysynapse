@@ -24,6 +24,7 @@ import {
   zoomByWheel,
 } from './camera.mjs';
 import {
+  InteractiveViewport,
   readQualityPlan,
   sameQualityOutput,
   selectQuality,
@@ -170,6 +171,8 @@ const state = {
   studio: createStudioState(),
   studioTouched: false,
   activePlan: null,
+  viewport: new InteractiveViewport(),
+  resizeNotice: null,
   qualityIndex: DEFAULT_QUALITY_INDEX,
   device: null,
   module: null,
@@ -536,18 +539,14 @@ function drawNow() {
   );
   const rawWidth = Math.max(1, Math.round(rect.width * dpr));
   const rawHeight = Math.max(1, Math.round(rect.height * dpr));
-  const sizeChanged = rawWidth !== state.viewportWidth || rawHeight !== state.viewportHeight;
-  let ok = 0;
+  let ok;
   try {
-    ok = state.module._rs_draw(
-      rawWidth,
-      rawHeight,
-      state.camera.yaw,
-      state.camera.pitch,
-      state.camera.zoom,
-      state.camera.lightAzimuth,
-      state.qualityIndex,
-    );
+    // Returning to the original viewport after recovery can leave the GPU
+    // extent unchanged. Start the same sequence as a successful resize back.
+    if (state.viewport.rejected && state.viewport.width === rawWidth && state.viewport.height === rawHeight) {
+      resetModuleHistory(state.module);
+    }
+    ok = state.viewport.draw(state.module, rawWidth, rawHeight, state.camera, state.qualityIndex, readModuleError);
   } catch (error) {
     handleFatalError('Renderer Stopped', error instanceof Error ? error.message : String(error), [
       'Reload the page to reinitialize WebGPU and WebAssembly.',
@@ -557,22 +556,29 @@ function drawNow() {
 
   if (!ok) {
     const reason = readModuleError(state.module) || 'Frame submission failed.';
-    state.camera.lightPlaying = false;
-    heldKeys.clear();
-    syncCameraUI();
-    showToast(`Render error: ${reason}`, 'error');
-    window.errors.push(reason);
+    handleFatalError('Renderer Stopped', reason, [
+      'Try a smaller window and reload the page to reinitialize WebGPU.',
+    ]);
     return false;
   }
 
   state.activePlan = readQualityPlan(state.module);
   state.qualityIndex = state.activePlan.requested;
-  if (sizeChanged) {
-    state.viewportWidth = rawWidth;
-    state.viewportHeight = rawHeight;
-    taaSettler.arm(state.studio.enabled);
-  }
+  const sizeChanged = state.viewport.changed;
   const sizeLabel = `${state.activePlan.extent.width} × ${state.activePlan.extent.height}`;
+  if (sizeChanged) {
+    taaSettler.arm(state.studio.enabled);
+    const rejected = state.viewport.rejected;
+    el.canvas.classList.toggle('is-resize-fallback', Boolean(rejected));
+    if (rejected) {
+      state.resizeNotice = `Resize failed. Playing at ${sizeLabel}. Resize again to retry. ${rejected.reason}`.trim();
+      showToast(state.resizeNotice, 'warn');
+      announce(state.resizeNotice);
+    } else if (state.resizeNotice) {
+      if (el.toastMessage.textContent === state.resizeNotice) hideToast();
+      state.resizeNotice = null;
+    }
+  }
   if (sizeLabel !== state.lastRenderSize) {
     state.lastRenderSize = sizeLabel;
     el.renderRes.value = sizeLabel;
@@ -700,6 +706,7 @@ function handleResetStudio() {
 }
 
 function setQuality(index) {
+  if (state.fatal) return;
   const presetInfo = getQualityPresetInfo(index);
   if (!presetInfo) return;
   if (presetInfo.offlineOnly || presetInfo.index === QUALITY_PRESET.REFERENCE) {
@@ -726,7 +733,9 @@ function setQuality(index) {
   }
   // An equivalent preset needs only the new label. Leave a paused frame
   // untouched and let an active take keep its existing animation callback.
-  if (!ok || !sameQualityOutput(previous, plan)) requestDraw({ resetHistory: true });
+  const retrySize = ok && state.viewport.rejected !== null;
+  if (retrySize) state.viewport.rejected = null;
+  if (!ok || retrySize || !sameQualityOutput(previous, plan)) requestDraw({ resetHistory: true });
 }
 
 function handleToggleLight() {
@@ -888,6 +897,7 @@ async function loadGlbFile(file) {
 
     syncCameraUI();
     syncSceneUI();
+    state.viewport.rejected = null;
     state.activePlan = readQualityPlan(state.module);
     syncQualityUI();
     if (warnings.length > 0) {
@@ -945,6 +955,7 @@ function loadExampleScene() {
   hideToast();
   syncCameraUI();
   syncSceneUI();
+  state.viewport.rejected = null;
   state.activePlan = readQualityPlan(state.module);
   syncQualityUI();
   announce('Restored built-in Rangefinder');
@@ -1235,7 +1246,7 @@ function wireKeyboardControls() {
   }
 
   window.addEventListener('keydown', (e) => {
-    if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (state.fatal || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
 
     if (e.code === 'Escape') {
       if (!el.shortcutsDialog.hidden) {
@@ -1297,7 +1308,7 @@ function wireKeyboardControls() {
         lastFrameTime = 0;
         syncSceneUI();
         syncCameraUI();
-        requestDraw();
+        requestDraw({ resetHistory: e.code === 'KeyP' && !state.module._rs_take_playing() });
       }
       return;
     }
@@ -1807,6 +1818,7 @@ async function reloadDemo() {
   if (state.scene.stagePose) Object.assign(state.camera, state.scene.stagePose);
   clearTransientInput();
   if (state.studioTouched) applyStudioToModule(state.module, state.studio);
+  state.viewport.rejected = null;
   state.activePlan = readQualityPlan(state.module);
   syncQualityUI();
   syncCameraUI();

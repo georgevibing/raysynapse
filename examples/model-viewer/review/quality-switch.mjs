@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
+import { controlFrameClock } from './frame-clock.mjs';
 import { createViewerServer } from '../serve.mjs';
 
 const require = createRequire(import.meta.url);
@@ -14,29 +15,7 @@ async function record(browser, url, directory, switchPresets) {
   page.setDefaultTimeout(15000);
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
-  // Leave UI and browser paints on the real clock. Only advance stepFrame on demand.
-  await page.addInitScript(() => {
-    const next = requestAnimationFrame.bind(window);
-    let held = null, tick = 0;
-    window.requestAnimationFrame = callback => {
-      if (callback.name !== 'stepFrame') return next(callback);
-      if (held) throw Error('Two viewer frames scheduled');
-      held = callback;
-      return 2147483000;
-    };
-    window.advanceTake = async count => {
-      let advanced = 0;
-      while (advanced < count && held) {
-        const callback = held;
-        held = null;
-        callback(1000 + tick++ * 1000 / 60);
-        ++advanced;
-      }
-      await new Promise(resolve => next(() => next(resolve)));
-      return { advanced, playing: Boolean(held) };
-    };
-  });
-
+  await controlFrameClock(page);
   await page.goto(url + '?stage&rig&shot=35', { waitUntil: 'domcontentloaded' });
   const ready = await page.evaluate(() => window.ready);
   console.log(ready.adapter);

@@ -122,6 +122,10 @@ kbd {
   cursor: grab;
 }
 
+#canvas.is-resize-fallback {
+  object-fit: contain;
+}
+
 #canvas:active {
   cursor: grabbing;
 }

@@ -54,3 +54,43 @@ export function formatQualitySummary(plan) {
   return [label, width + ' × ' + height, plan.sceneSamples + '× ' + mode,
     plan.shadowResolution + ' shadow', plan.reasonText].filter(Boolean).join(' · ');
 }
+
+// Interactive presentation only. Capture and timing clients still call the
+// strict draw export. Viewport dimensions precede the quality cap and may
+// differ from the actual canvas size.
+export class InteractiveViewport {
+  width = 0;
+  height = 0;
+  rejected = null;
+  changed = false;
+
+  submit(mod, width, height, camera, preset) {
+    return mod._rs_draw(width, height, camera.yaw, camera.pitch, camera.zoom, camera.lightAzimuth, preset) === 1;
+  }
+
+  draw(mod, width, height, camera, preset, readError) {
+    this.changed = false;
+    if (this.rejected?.width === width && this.rejected.height === height) {
+      return this.submit(mod, this.width, this.height, camera, preset);
+    }
+    const resizing = width !== this.width || height !== this.height;
+    const canRecover = resizing && this.width > 0 && typeof mod._rs_recoveries === 'function' &&
+      typeof mod._rs_has_scene === 'function';
+    const before = canRecover ? mod._rs_recoveries() : null;
+    if (this.submit(mod, width, height, camera, preset)) {
+      this.changed = resizing || this.rejected !== null;
+      this.width = width;
+      this.height = height;
+      this.rejected = null;
+      return true;
+    }
+    // Only a successful pipeline restoration authorizes a second draw. Do
+    // this inside the same animation callback so time and input advance once.
+    if (!canRecover || !(mod._rs_recoveries() > before) || !mod._rs_has_scene()) return false;
+    const reason = readError(mod);
+    if (!this.submit(mod, this.width, this.height, camera, preset)) return false;
+    this.rejected = { width, height, reason };
+    this.changed = true;
+    return true;
+  }
+}

@@ -1142,3 +1142,88 @@ describe('import-report: glTF 2.0 core cameras', () => {
     assert(!spoofed.features.rejected.some((i) => i.code === 'scene.invalid_camera'));
   });
 });
+
+describe('import-report: material alphaMode, alphaCutoff, and doubleSided parity', () => {
+  const makeMatGlb = (mat) => makeSimpleTriangleGlb({ materials: [mat] });
+
+  test('rejects active materials with invalid alphaMode, invalid MASK alphaCutoff, or malformed doubleSided in parity with packGlb', async () => {
+    const cases = [
+      ...['CUTOUT', 'opaque', '', 1, false, {}, []].map((alphaMode) => [
+        { name: 'Foliage_PNG', alphaMode },
+        'material.invalid_alpha_mode',
+      ]),
+      ...[-0.01, 1e39, '0.5', true, {}, []].map((alphaCutoff) => [
+        { name: 'Cutout_PNG', alphaMode: 'MASK', alphaCutoff },
+        'material.invalid_alpha_cutoff',
+      ]),
+      ...['true', 'false', 1, 0, {}, []].map((doubleSided) => [
+        { name: 'Leaf_PNG', doubleSided },
+        'material.invalid_double_sided',
+      ]),
+    ];
+
+    for (const [mat, expectedCode] of cases) {
+      const glb = makeMatGlb(mat);
+      const rep = inspectGlb(glb);
+      assert.equal(rep.ok, false);
+      assert.equal(rep.status, 'rejected');
+      assert.equal(rep.features.rejected.length, 1);
+      assert.equal(rep.features.rejected[0].code, expectedCode);
+      assert(rep.fixes.some((f) => f.id === 'fix-material-alpha' && f.severity === 'rejected'));
+      await assert.rejects(
+        packGlb(glb),
+        (err) =>
+          err.report?.ok === false &&
+          err.report.features.rejected.length === 1 &&
+          err.report.features.rejected[0].code === expectedCode &&
+          err.report.fixes.some((f) => f.id === 'fix-material-alpha'),
+      );
+    }
+
+    // Hostile non-string alphaMode never throws in inspectGlb
+    const hostile = makeMatGlb({ name: 'Hostile', alphaMode: { toString: 42 } });
+    const hostileRep = inspectGlb(hostile);
+    assert.equal(hostileRep.ok, false);
+    assert(hostileRep.features.rejected.some((i) => i.code === 'material.invalid_alpha_mode'));
+    assert(hostileRep.fixes.some((f) => f.id === 'fix-material-alpha'));
+    await assert.rejects(packGlb(hostile), (err) => err.code === 'material.invalid_alpha_mode' && err.report?.features.rejected.length === 1);
+  });
+
+  test('preserves valid alpha modes, legal non-negative MASK cutoffs including > 1, ignores non-MASK alphaCutoff, and skips unused materials', async () => {
+    const validMats = [
+      { alphaMode: 'OPAQUE', doubleSided: false },
+      { alphaMode: 'OPAQUE', alphaCutoff: -1 },
+      { alphaCutoff: 'ignored-when-opaque' },
+      { alphaMode: 'BLEND', alphaCutoff: -0.5, doubleSided: true },
+      { alphaMode: 'MASK', doubleSided: true },
+      { alphaMode: 'MASK', alphaCutoff: 0 },
+      { alphaMode: 'MASK', alphaCutoff: 0.5 },
+      { alphaMode: 'MASK', alphaCutoff: 1 },
+      { alphaMode: 'MASK', alphaCutoff: 1.5, doubleSided: true },
+      { alphaMode: null, alphaCutoff: null, doubleSided: null },
+    ];
+    for (const mat of validMats) {
+      const glb = makeMatGlb(mat);
+      assert.equal(inspectGlb(glb).status, 'compatible');
+      assert.equal((await packGlb(glb)).report.status, 'compatible');
+    }
+
+    // Unused materials (unreferenced and in inactive scene) are skipped
+    const unusedGlb = makeSimpleTriangleGlb({
+      scene: 0,
+      scenes: [{ nodes: [0] }, { nodes: [1] }],
+      nodes: [{ name: 'Active', mesh: 0 }, { name: 'Inactive', mesh: 1 }],
+      materials: [
+        { name: 'Good', alphaMode: 'MASK', alphaCutoff: 0.5, doubleSided: true },
+        { name: 'UnusedBadMode', alphaMode: 'CUTOUT', doubleSided: 'yes' },
+        { name: 'InactiveBadCutoff', alphaMode: 'MASK', alphaCutoff: -1 },
+      ],
+      meshes: [
+        { primitives: [{ attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2 }, indices: 3, material: 0 }] },
+        { primitives: [{ attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2 }, indices: 3, material: 2 }] },
+      ],
+    });
+    assert.equal(inspectGlb(unusedGlb).status, 'compatible');
+    assert.equal((await packGlb(unusedGlb)).report.status, 'compatible');
+  });
+});

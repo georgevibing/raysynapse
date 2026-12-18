@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  formatQualitySummary, getQualityPresetInfo, readQualityPlan, sameQualityOutput, selectQuality,
+  InteractiveViewport, formatQualitySummary, getQualityPresetInfo, readQualityPlan, sameQualityOutput, selectQuality,
 } from './web/quality.mjs';
 
 function fixture() {
@@ -61,4 +61,67 @@ test('Keep frame history for equivalent stage presets and device fallbacks only'
     { effective: null }, { stage: false }, { sceneSamples: 1 }, { shadowResolution: 1024 },
     { extent: { width: 1440, height: 941 } }, { extent: { width: 1672, height: 810 } },
   ]) assert(!sameQualityOutput(high, { ...cinema, ...change }));
+});
+
+function resizeFixture() {
+  const calls = [];
+  let restores = 0;
+  const mod = {
+    _rs_draw(w, h, ...args) {
+      calls.push([w, h, ...args]);
+      if (w === 1184) {
+        ++restores;
+        return 0;
+      }
+      return 1;
+    },
+    _rs_recoveries: () => restores,
+    _rs_has_scene: () => 1,
+  };
+  const viewport = new InteractiveViewport();
+  const camera = { yaw: 2, pitch: 0.1, zoom: 3, lightAzimuth: 1 };
+  const draw = (w, h = 720) => viewport.draw(mod, w, h, camera, 1, () => 'allocation refused');
+  return { calls, mod, viewport, draw };
+}
+
+test('A restored viewport draws once at the last raw size and continues without retrying', () => {
+  const { calls, mod, viewport, draw } = resizeFixture();
+  assert(draw(3840, 2160));
+  assert(draw(1184));
+  assert.equal(viewport.rejected.reason, 'allocation refused');
+  assert(viewport.changed);
+  assert.deepEqual(calls[2], calls[0]);
+  assert.deepEqual(calls[2].slice(2), calls[1].slice(2));
+  for (let i = 0; i < 60; ++i) assert(draw(1184));
+  assert.equal(viewport.changed, false);
+  assert.equal(calls.length, 63);
+  assert.equal(mod._rs_recoveries(), 1);
+  assert(draw(1184, 800));
+  assert.equal(mod._rs_recoveries(), 2);
+  assert(draw(1280));
+  assert.equal(viewport.rejected, null);
+  assert.deepEqual(calls.at(-1).slice(0, 2), [1280, 720]);
+});
+
+test('Do not silently recover startup, ordinary draw failure, missing recovery or a failed retry', () => {
+  const first = resizeFixture();
+  assert(!first.draw(1184));
+  assert.equal(first.calls.length, 1);
+  for (const override of [{ _rs_recoveries: undefined }, { _rs_recoveries: () => 0 }, { _rs_has_scene: () => 0 }]) {
+    const { draw, mod, calls } = resizeFixture();
+    assert(draw(1280));
+    Object.assign(mod, override);
+    assert(!draw(1184));
+    assert.equal(calls.length, 2);
+  }
+  for (const width of [1280, 1184]) {
+    const { draw, mod, viewport } = resizeFixture();
+    assert(draw(1280));
+    let failures = 0;
+    mod._rs_draw = () => { ++failures; return 0; };
+    mod._rs_recoveries = () => failures;
+    assert(!draw(width));
+    assert.equal(failures, width === 1280 ? 1 : 2);
+    assert.equal(viewport.rejected, null);
+  }
 });

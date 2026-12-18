@@ -4,6 +4,7 @@
 
 import {
   buildImportReportFromError,
+  checkMaterialAlpha,
   checkTextureSampler,
   createCameraError,
   formatCameraOmittedMessage,
@@ -1430,26 +1431,14 @@ function parseMaterial(json, matIndex, warn) {
     warn,
   );
 
+  const alphaError = checkMaterialAlpha(mat, name);
+  if (alphaError) throw alphaError;
   const alphaMode = mat.alphaMode ?? 'OPAQUE';
-  if (alphaMode !== 'OPAQUE' && alphaMode !== 'MASK' && alphaMode !== 'BLEND') {
-    throw new Error(`Material "${name}": invalid alphaMode "${alphaMode}"`);
-  }
-  let cutoff = 0;
-  if (alphaMode === 'MASK') {
-    const rawCutoff = mat.alphaCutoff ?? 0.5;
-    if (!isFiniteF32(rawCutoff) || rawCutoff < 0) {
-      throw new Error(`Material "${name}": invalid alphaCutoff`);
-    }
-    cutoff = rawCutoff;
-  }
+  const cutoff = alphaMode === 'MASK' ? mat.alphaCutoff ?? 0.5 : 0;
   const blend = alphaMode === 'BLEND';
   const opaque = alphaMode === 'OPAQUE';
   if (opaque) base[3] = 1;
-
   const both = mat.doubleSided ?? false;
-  if (typeof both !== 'boolean') {
-    throw new Error(`Material "${name}": invalid doubleSided flag`);
-  }
 
   let normalScale = 1;
   if (mat.normalTexture !== undefined) {

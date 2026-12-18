@@ -181,6 +181,13 @@ const FIX_CATALOG = Object.freeze({
     action:
       'SCENE001 does not sample emissiveTexture. Split glowing regions onto a separate material slot using uniform emissiveFactor (plus KHR_materials_emissive_strength), or bake glow into baseColorTexture.',
   }),
+  'fix-material-alpha': Object.freeze({
+    severity: 'rejected',
+    category: 'material',
+    title: 'Fix invalid material alpha or doubleSided settings',
+    action:
+      'Set alphaMode to OPAQUE, MASK, or BLEND, use a finite non-negative alphaCutoff for MASK (default 0.5), set doubleSided to true or false, and re-export the GLB.',
+  }),
   'simplify-pbr-extensions': Object.freeze({
     severity: 'approximated',
     category: 'extension',
@@ -256,6 +263,29 @@ function isNonNegInt(value) {
 
 function isPosInt(value) {
   return Number.isSafeInteger(value) && value > 0;
+}
+
+const ALPHA_FIELDS = new Map([
+  ['material.invalid_alpha_mode', 'alphaMode'],
+  ['material.invalid_alpha_cutoff', 'alphaCutoff'],
+  ['material.invalid_double_sided', 'doubleSided flag'],
+]);
+
+// Apply the same defaults and validation during metadata inspection and live packing.
+export function checkMaterialAlpha(mat, name) {
+  const mode = mat.alphaMode ?? 'OPAQUE';
+  const cutoff = mode === 'MASK' ? mat.alphaCutoff ?? 0.5 : 0;
+  let code;
+  if (mode !== 'OPAQUE' && mode !== 'MASK' && mode !== 'BLEND') {
+    code = 'material.invalid_alpha_mode';
+  } else if (typeof cutoff !== 'number' || !Number.isFinite(Math.fround(cutoff)) || cutoff < 0) {
+    code = 'material.invalid_alpha_cutoff';
+  } else if (typeof (mat.doubleSided ?? false) !== 'boolean') {
+    code = 'material.invalid_double_sided';
+  }
+  if (!code) return null;
+  const detail = `Material "${name}": invalid ${ALPHA_FIELDS.get(code)}`;
+  return Object.assign(new Error(detail), { code });
 }
 
 function hasOwn(obj, key) {
@@ -677,6 +707,16 @@ function classifyPackError(errorMessage, builder, errorCode = null) {
       title: 'Invalid glTF camera definition',
       detail: msg,
       fixId: 'fix-corrupt-glb',
+    });
+    return;
+  }
+  if (ALPHA_FIELDS.has(errorCode)) {
+    rejectOnce({
+      code: errorCode,
+      category: 'material',
+      title: 'Invalid material ' + ALPHA_FIELDS.get(errorCode),
+      detail: msg,
+      fixId: 'fix-material-alpha',
     });
     return;
   }
@@ -1833,7 +1873,10 @@ function analyzeGltfJson(json, binChunk, builder, fileInfo, packStats) {
         ? sanitizeText(mat.name, 60)
         : `Material${i}`;
 
-    if (mat.alphaMode === 'MASK' || mat.alphaMode === 'BLEND') {
+    const alphaError = checkMaterialAlpha(mat, matName);
+    if (alphaError) {
+      classifyPackError(alphaError.message, builder, alphaError.code);
+    } else if (mat.alphaMode === 'MASK' || mat.alphaMode === 'BLEND') {
       hasBlendOrMask = true;
     }
 

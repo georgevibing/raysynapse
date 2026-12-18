@@ -76,7 +76,7 @@ Drop or pick a single self-contained `.glb` up to **32 MiB** (`web/pack-glb.mjs`
 
 ## Quality profiles and CMake
 
-The default viewer uses a single-frame raster `Pipeline`. Studio adds temporal feedback and the [display finish](../../docs/finish.md). A [stage](../night-line/README.md) selects the experimental photometric path with 4x MSAA. The [live presets](../../docs/quality-plan.md) cap dimensions independently. Cinematic adds four photometric samples to ordinary models. It matches High on stages. Offline Reference is unavailable.
+The default viewer uses a single-frame raster `Pipeline`. Studio adds temporal feedback and the [display finish](../../docs/finish.md). A [stage](../night-line/README.md) selects the experimental photometric path with 4x MSAA. The [live presets](../../docs/quality-plan.md) cap dimensions independently. Cinematic adds four photometric samples to ordinary models. It matches High on stages. Offline Reference is unavailable. In the browser, a [recovered resize](../../docs/quality-plan.md#when-a-window-resize-fails) keeps playing at the last working size. Resize again to retry. Pausing a camera take with **P** starts a fresh temporal sequence for a repeatable still.
 
 | Profile | Flag / index | Max render edge | Shadow map |
 |---|---|---:|---:|

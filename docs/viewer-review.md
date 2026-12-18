@@ -31,6 +31,23 @@ node examples/model-viewer/review/quality-switch.mjs out/counter/web out/review-
 
 The [driver](../examples/model-viewer/review/quality-switch.mjs) opens the paused take at frame 35. It compares holding High with switching between High and Cinematic at the same camera times. Expect six matching images in each set and no new draw after a settled switch. Check the first differing pair under `high/` and `switch/` on failure. The check controls the source player's frame callback and requires an unminified build. Use the timing driver for performance.
 
+### Exercise a failed resize
+
+The [interactive viewer](../examples/model-viewer/web/quality.mjs) can keep drawing after a failed resize if the renderer restores the previous pipeline. To check the failure without exhausting device memory, prepare a separate host copy. This [probe](../examples/model-viewer/review/resize-probe.mjs) throws just before resizing the GPU pipeline to a width of 1184. The canvas has already changed size at that point. The normal viewer and renderer contain no injection switch.
+
+Use the same counter files and Playwright setup as above in PowerShell with Emscripten active. Start with new output directories.
+
+```powershell
+node examples/model-viewer/review/resize-probe.mjs out/probe-src
+emcmake cmake -S out/probe-src -B out/probe-web -G Ninja -DCMAKE_BUILD_TYPE=Release "-DRAYSYNAPSE_ROOT=$PWD" -DBUILD_TESTING=OFF
+cmake --build out/probe-web --target model-viewer
+Copy-Item out/counter/web/demo.pack,out/counter/web/demo.stage,out/counter/web/demo.rig out/probe-web/player/
+node examples/model-viewer/review/resize.mjs out/probe-web/player out/review-failure probe
+node examples/model-viewer/review/resize.mjs out/counter/web out/review-normal regular
+```
+
+The [route](../examples/model-viewer/review/resize.mjs) starts at frame 35, changes the viewport from 1280 × 720 to 1184 × 840 and continues the take. The probe must warn and fit the old image within the new window. The regular player must use the requested size. Check the portrait and return captures, paused resize, preset switch, cut, held W in free flight and return to the take. The test drives callbacks and saves screenshots. It does not measure pacing. Never distribute the probe build.
+
 ### Check a live replacement
 
 Build the [counter](../examples/night-line/README.md#flip-the-counter-sign) and [curled ticket](../examples/night-line/README.md#bend-the-ticket). Start with a web player copy containing the hall, counter stage and counter rig. Use the same Playwright setup as above and a fresh output directory.

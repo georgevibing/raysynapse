@@ -12,6 +12,10 @@ Build the [viewer](../examples/model-viewer/README.md) from source. Start with t
 
 For a still, run `out/viewer/player/model-viewer.exe --quality cinematic --capture out/cinematic.png`. Repeat with `high` and another filename. **Y** toggles the [Studio finish and temporal sampling](optics.md) independently. [Night Line](../examples/night-line/README.md) requires four photometric samples in every preset. Its High and Cinematic images are equivalent. In the source viewer, switching between them updates the label and preserves a settled frame and the ongoing take. [Check both in motion](viewer-review.md#switch-quality-in-motion). Use keys 1 and 3 there to compare resolution and shadow budgets. Reference requires offline scene-linear integration and a convergence check. The command line rejects it.
 
+## When a window resize fails
+
+The interactive browser viewer keeps the last working resolution if the device restores the previous pipeline. It displays the actual size and fits the picture inside the window. Movement continues. Resize again or select another quality preset to retry. If restoration fails, reload the page at a smaller size. Startup, fixed captures and timing tools still require the requested output. [Run the recovery check](viewer-review.md#exercise-a-failed-resize).
+
 ## What happens on a limited device
 
 The [C++ planner](../examples/model-viewer/quality-plan.hpp) selects from the full viewport and supplied limits. The browser reads the result directly from Wasm. Missing optional shaders can reduce a Cinematic request to High on a regular model. A stage without its required shaders cannot load. Small device limits can reduce the tier or cap the image. A small viewport by itself does not change tiers. The viewer reports an effective preset and the reason for a fallback. Shader files alone do not prove device support.
