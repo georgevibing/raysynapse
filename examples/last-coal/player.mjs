@@ -20,15 +20,29 @@ const watch = () => {
 $("#watch").onclick = $("#fallback").onclick = watch
 const error = (e) => {
     $("#error").textContent = e.message || String(e)
-    report.value = "WebGPU unavailable"
+    report.value = "Live view unavailable"
     console.error(e)
 }
 const clamp = (v, min, max) => Math.min(max, Math.max(min, v))
 const entrance = () => ({ orbit: 0.48, elevation: 0.255, radius: 1.47, x: 0, y: 0.415, z: 0 })
 const kernels = ["advectMain", "divergenceMain", "pressureMain", "projectMain"]
 
+// A freshly deployed shader can briefly miss at the edge. Retry once
+// without the cached response. Compilation errors still surface immediately.
+async function playerAsset(name) {
+    const url = new URL(name, import.meta.url)
+    try {
+        const response = await fetch(url)
+        if (response.ok || (response.status < 500 && ![404, 408].includes(response.status))) return response
+    } catch (error) {
+        if (!(error instanceof TypeError)) throw error
+    }
+    await new Promise(resolve => setTimeout(resolve, 350))
+    return fetch(url, {cache: "reload"})
+}
+
 async function loadProgram(device, name) {
-    const source = await fetch(new URL("./" + name + ".wgsl", import.meta.url))
+    const source = await playerAsset(name + ".wgsl")
     if (!source.ok) throw new Error("Missing shader " + name)
     const module = device.createShaderModule({ label: name, code: await source.text() })
     const info = await module.getCompilationInfo()
@@ -39,7 +53,7 @@ async function loadProgram(device, name) {
 }
 
 async function loadMaterials(device) {
-    const response = await fetch(new URL("./coal.bin", import.meta.url))
+    const response = await playerAsset("coal.bin")
     if (!response.ok) throw new Error("Missing material texture coal.bin")
     const data = await response.arrayBuffer()
     const layers = 4, levels = 10, size = 512

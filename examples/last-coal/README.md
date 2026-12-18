@@ -12,7 +12,7 @@ A wood fire in a cast iron bowl. One simulation moves the hot gas, smoke, sparks
 4. Choose **Cut fuel**. Watch the flames vanish while smoke and hot particles continue to move.
 5. Choose **Restart** to restore the initial wind, fuel and camera. Reload to clear the whole session.
 
-No settings are saved. If WebGPU is unavailable, choose **Watch recording** to see a Windows capture. Choose **Live view** to return to the simulation. The recording has standard video controls.
+No settings are saved. If WebGPU is unavailable, the poster replaces the live controls. Choose **Watch recording** to see a Windows capture. The player retries a temporary shader or texture download failure once. Reload to try again. Choose **Live view** to return to the simulation. The recording has standard video controls.
 
 | Action | Web | Windows |
 | --- | --- | --- |

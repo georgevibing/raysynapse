@@ -22,6 +22,8 @@ Inspect `summary.json` and the lossless images in each backend directory. A miss
 
 Run `node examples/last-coal/review/restart.mjs` after building the web player. It compares tick 100 on first entry and after a wind, fuel and camera change followed by Restart. It requires exact RGB agreement with 0, 1, 1,024 and 65,536 ordered slots and 256 dense slots. Where timing queries are available it also checks that pre-restart rows are gone.
 
+The final two pages interrupt the first shader and texture requests, then hold one shader unavailable. Expect one retry per failed download. If the second attempt fails, the recording button replaces the live controls.
+
 ## Check mesh agreement without a GPU
 
 Run this separately from image comparisons. Use an x64 Visual Studio Developer PowerShell at the checkout root and rebuild the web player from the same source. The commands reuse the native CMake build’s GLM include path.

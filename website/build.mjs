@@ -34,6 +34,7 @@ for(const file of ["player.mjs","index.html"]) {
   const path=output+"/last-coal/"+file;
   writeFileSync(path,readFileSync(path,"utf8").replaceAll("https://georgevibing.github.io/raysynapse/docs/","../docs/")
     .replaceAll('href="https://georgevibing.github.io/raysynapse/"','href="../"')
+    .replaceAll('url("https://georgevibing.github.io/raysynapse/media/last-coal.webp")','url("../media/last-coal.webp")')
     .replaceAll("https://georgevibing.github.io/raysynapse/media/last-coal.mp4","../media/last-coal.mp4"));
 }
 if (viewer.version !== version) throw new Error("The viewer pin must match package.json");

@@ -43,6 +43,9 @@ test("fire uses local shaders, a lightweight poster and an optional recording", 
   const clip = statSync(output+"media/last-coal.mp4").size;
   assert.ok(clip > 0 && clip < 12*1024*1024);
   const player = output+"last-coal/";
+  const fallback = readFileSync(player+"index.html","utf8");
+  assert.ok(fallback.includes('url("../media/last-coal.webp")'));
+  assert.ok(fallback.includes('id="fallback">Watch recording</button>'));
   for (const kernel of ["advectMain","divergenceMain","pressureMain","projectMain","lightMain","particleStep","particleKeys","particleHistogram","particlePrefix","particleScatter","particleIndirect",
       "meshVS","meshPS","screenVS","compositePS","moteVS","motePS"]) {
     assert.ok(readFileSync(player+kernel+".wgsl","utf8").includes("fn "+kernel+"("),kernel);

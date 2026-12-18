@@ -38,12 +38,23 @@ details{border-radius:22px;max-width:min(320px,74vw)}
 summary{list-style:none;text-align:center}
 details[open] summary{color:var(--ember)}
 details div{padding:0 21px 12px}details p{margin:6px 0 14px}
-#status{position:absolute;max-width:min(400px,90%);padding:24px;text-align:center;border-radius:20px}
+#status{position:absolute;max-width:min(420px,90%);text-align:center;border-radius:20px}
 #status:has(#error:empty){display:none}
 #live{display:none}.recording #live{display:block;color:var(--ember);background:var(--glass)}
 .tag a{pointer-events:auto;font:inherit;border:0;padding:0;background:none;color:inherit}
 .tag a:hover{text-decoration:underline}
 #watch{background:#fcece0;color:#17120e}
+body:has(#error:not(:empty)) :is(footer,details,canvas){display:none}
+body:has(#error:not(:empty)) header{display:flex}
+body:not(.recording):has(#error:not(:empty)) main{
+  background:linear-gradient(180deg,#05090ebd,#05090e1a 52%,#05090ee6),
+    url("https://georgevibing.github.io/raysynapse/media/last-coal.webp") center/cover no-repeat,#080c10
+}
+#status{bottom:max(6%,env(safe-area-inset-bottom));padding:18px 22px}
+#error{margin:0 0 14px;line-height:1.55;text-wrap:pretty}
+#fallback{background:var(--ember);color:#19110a;font-weight:650}
+#fallback:hover{background:#ffb385}
+@media(max-height:460px){#status{bottom:4%;padding:12px 18px;max-width:min(620px,92%)}#error{margin:0 0 6px}}
 body.clean header,body.clean footer,body.recording footer,body.recording details,body.recording #status,body.recording canvas{display:none}
 @media(max-width:740px){body{font-size:13px}header{gap:4px}header a,summary,button{padding:9px 10px}.controls{border-radius:24px}label{order:2;width:100%}input{flex:1}details[open]{position:absolute;right:0}output,.tag{font-size:10px}h1{font-size:28px}.title{max-width:52vw}}
 @media(max-aspect-ratio: 4/5){canvas{object-fit:cover;height:min(100%,119vw);top:50%;transform:translateY(-50%)}

@@ -53,6 +53,36 @@ try {
         console.log(slots, dense ? "dense" : "ordered", info.vendor, "exact tick 100");
         await page.close();
     }
+    // An edge miss during deployment and an interrupted material request
+    // should recover once. Permanent failures must expose the recording.
+    for (const persistent of [false, true]) {
+        const page = await browser.newPage({viewport: {width, height}});
+        let shaders = 0, textures = 0;
+        await page.route("**/screenVS.wgsl", route => {
+            shaders++;
+            if (persistent || shaders === 1) return route.fulfill({status: 503, body: ""});
+            return route.continue();
+        });
+        if (!persistent) {
+            await page.route("**/coal.bin", route => ++textures === 1
+                ? route.abort("connectionreset") : route.continue());
+        }
+        await page.goto(server.url + "?manual");
+        await page.waitForFunction(() => window.coal || document.querySelector("#error").textContent);
+        assert.equal(shaders, 2);
+        if (persistent) {
+            assert.match(await page.locator("#error").textContent(), /Missing shader screenVS/);
+            assert(await page.locator("#fallback").isVisible());
+            assert(await page.locator("footer").isHidden());
+            assert(await page.locator("details").isHidden());
+        } else {
+            assert.equal(textures, 2);
+            assert(await page.evaluate(() => window.coal?.info().active));
+            assert(await page.locator("#fallback").isHidden());
+        }
+        await page.close();
+    }
+    console.log("Transient requests recovered. Persistent failure offered the recording.");
 } finally {
     await browser?.close();
     await server.close();
