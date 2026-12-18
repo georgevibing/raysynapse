@@ -1,5 +1,7 @@
 # Render a frame on hardware
 
+For custom compute passes, start with [GPU particle buffers and sorting](../../docs/gpu-particles.md) or [grid transport and pressure projection](../../docs/flow.md). Both operate on host-supplied data. The forward pipeline never adds a particle draw or volume on its own.
+
 Link `engine::device` for [Direct3D 12](d3d12/README.md) on Windows or [WebGPU](webgpu/README.md) with Emscripten. Choose the API that fits your frame loop.
 
 | API | Supply each frame | Rendering |

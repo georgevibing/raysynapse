@@ -68,7 +68,7 @@ test("fire uses local shaders, a lightweight poster and an optional recording", 
   assert.ok(statSync(player+"last-coal.wasm").size < 512*1024);
   assert.match(readFileSync(player+"player.mjs","utf8"),/\.\.\/media\/last-coal\.mp4/);
   const results = JSON.parse(readFileSync(output+"search.json","utf8"));
-  for (const guide of ["last-coal","pyro","gpu-particles","fx-runtime","fire-audio","fire-review","fire-research"]) {
+  for (const guide of ["last-coal","pyro","gpu-particles","flow","fx-runtime","fire-audio","fire-review","fire-research"]) {
     assert.ok(results.some(([,,url])=>url.startsWith("docs/"+guide+"/")),guide);
   }
 });

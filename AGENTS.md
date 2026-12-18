@@ -1,5 +1,18 @@
 # RaySynapse contributor guidance
 
+## The renderer boundary is mandatory
+
+RaySynapse renders content supplied by the caller. A new scene, model, material style or effect must be possible without changing the engine. A new project starts with an empty scene. Keep `engine/` independently buildable and generic.
+
+- **Renderer primitives** include buffers and draws, mesh and image import, material and light descriptions, transforms, cameras, simulation and sampling kernels, sorting, compositing and explicit extension points. Accept caller data. Choose neutral defaults, state units and limits and reject invalid inputs before submission.
+- **Hosts own authored content.** Put meshes, textures, animation clips, sound, effect recipes, procedural asset generators, object placement, named presets, artistic curves, camera paths and project-specific shaders under `examples/<name>/` or in the consuming application. Do not copy them into the library, bake them into initializers, hide them behind a flag or rename a fixed recipe to sound generic. Never have the renderer reach back into an example at build or run time.
+- **Keep tests separate.** A minimal synthetic fixture for a numerical or import test may live with that test. The existing opt-in diagnostic studio is a test host. Keep its fixtures out of runtime targets and default scenes. New showcases go in `examples/`. No packaged art or audio under `engine/`.
+- **Review every change across the boundary.** Identify what the caller supplies, where it is validated and what is reusable with unrelated inputs. Exercise at least two materially different inputs and a disabled or empty case. Build the public API from a clean parent with only `engine/`. Reject changes that need a scene name, asset path, hardcoded shape count, palette, timing, emitter behavior or object ID to work. A documented hardware or storage limit must be independent of an example.
+- **Teach the primitive first.** Make the first public snippet use caller-owned data. Distinguish simulation from drawing. Link to the host’s source for a complete effect. For a breaking change include the replacement calls and affected versions. Check headers, shaders, bindings, build targets, exports, tests and published examples together.
+- Run `node --test tools/boundary.test.mjs`, `make check`, `pnpm lint` and the relevant host checks. The [boundary check](tools/boundary.test.mjs) catches known leaks. Review semantics as well. If a new leak is found, remove it and add a failing example to the check.
+
+## Contribution checks
+
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) and the affected module guide. Keep the render core usable with GLM alone. Put application-specific logic in an example or host.
 - With every feature or behavior change, update its public guide, example and tests in the same change. Explain how to try it, what to expect, limits and recovery. Update the [first steps](website/guides/start.md) and [documentation navigation](website/docs.mjs) when entry points change.
 - Run `make check` for the portable suite and `make site` for the generated guides and flights. See [site development](website/README.md) for tools. Verify changed rendering paths on hardware, including motion. Identify custom shaders and experimental paths. Keep generated art separate from real player captures.

@@ -29,6 +29,6 @@ for (const file of files.filter(file => file.endsWith(".md"))) {
 }
 console.log(`Checked ${scripts.length} JavaScript files and ${links} local Markdown links.`);
 
-const tests = spawnSync(process.execPath, ["--test", "website/release.test.mjs"], {stdio: "inherit"});
+const tests = spawnSync(process.execPath, ["--test", "website/release.test.mjs", "tools/boundary.test.mjs"], {stdio: "inherit"});
 if (tests.error) throw tests.error;
 process.exitCode = tests.status ?? 1;

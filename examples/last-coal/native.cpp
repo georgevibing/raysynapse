@@ -301,7 +301,7 @@ struct Player {
         return state;
     }
 
-    void simulate(List& list, pyro::Dispatch step) {
+    void simulate(List& list, engine::device::flow::Dispatch step) {
         const auto i = step.field, p = step.pressure;
         velocity[i].use(list, readAccess);
         field[i].use(list, readAccess);
@@ -360,7 +360,7 @@ struct Player {
         list.SetComputeRootConstantBufferView(0, address);
         const bool simulateFX = frame.settings.y != 4;
         if (advance && simulateFX)
-            pyro::step(8, [&](auto dispatch) { simulate(list, dispatch); });
+            engine::device::flow::step(8, [&](auto dispatch) { simulate(list, dispatch); });
         if (simulateFX && (advance || ordered)) {
             velocity[0].use(list, readAccess);
             field[0].use(list, readAccess);
@@ -572,7 +572,7 @@ LRESULT CALLBACK events(HWND window, UINT message, WPARAM key, LPARAM data) {
             c.audio.cycle();
         if (key == 'R') {
             c.audio.restart();
-            c.shot.world.restart(c.shot.fire);
+            c.shot.restart();
             c.shot.fuel = true;
             c.shot.wind = 0;
             c.gust = 0;

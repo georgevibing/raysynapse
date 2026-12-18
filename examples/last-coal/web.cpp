@@ -20,7 +20,7 @@ EMSCRIPTEN_KEEPALIVE unsigned lightGroups() {
 EMSCRIPTEN_KEEPALIVE const void* prepare() {
     mesh = coal::brazier();
     unsigned idx = 0;
-    coal::pyro::step(8, [&](auto dispatch) {
+    engine::device::flow::step(8, [&](auto dispatch) {
         passes[idx++] = unsigned(dispatch.pass) * 4 + dispatch.field * 2 + dispatch.pressure;
     });
     return passes.data();
@@ -45,7 +45,7 @@ EMSCRIPTEN_KEEPALIVE void capacity(unsigned n) {
         shot.capacity = shot.active = n;
 }
 EMSCRIPTEN_KEEPALIVE void restart() {
-    shot.world.restart(shot.fire);
+    shot.restart();
 }
 EMSCRIPTEN_KEEPALIVE const void* take(unsigned width, unsigned height, unsigned tick) {
     shot.take(tick);

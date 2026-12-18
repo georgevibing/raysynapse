@@ -10,7 +10,7 @@ A gust pushes a flame sideways through a gap in two split logs. One side of the 
 
 ## Starting point
 
-At [a510d67](https://github.com/georgevibing/raysynapse/tree/a510d67f2e2a4826af8792f587e7facd86384a49), [the existing API](https://github.com/georgevibing/raysynapse/blob/a510d67f2e2a4826af8792f587e7facd86384a49/docs/fx.md) can generate seeded CPU particles and sort billboards within an emitter. The example's dynamic geometry allocation currently makes particles compete with skinned motion. [P2.2](https://github.com/georgevibing/raysynapse/blob/a510d67f2e2a4826af8792f587e7facd86384a49/docs/roadmap.md) is Experimental. It covers reusable particles, wind, trails, depth fades and transparency. Interactive combustion and luminous volumes require additional work. Track them separately so one attractive shot cannot qualify the entire system.
+At [a510d67](https://github.com/georgevibing/raysynapse/tree/a510d67f2e2a4826af8792f587e7facd86384a49), [the existing API](https://github.com/georgevibing/raysynapse/blob/a510d67f2e2a4826af8792f587e7facd86384a49/docs/fx.md) can generate seeded CPU particles and sort billboards within an emitter. At that revision, particles competed with skinned motion. [The current viewer](fx-runtime.md#repeat-the-range-check) separates their ranges. [P2.2](https://github.com/georgevibing/raysynapse/blob/a510d67f2e2a4826af8792f587e7facd86384a49/docs/roadmap.md) is Experimental. It covers reusable particles, wind, trails, depth fades and transparency. Interactive combustion and luminous volumes require additional work. Track them separately so one attractive shot cannot qualify the entire system.
 
 ## 1. The developer experience
 
@@ -18,19 +18,9 @@ At [a510d67](https://github.com/georgevibing/raysynapse/tree/a510d67f2e2a4826af8
 
 ### The first minute
 
-Start with the [complete CPU example](fx-runtime.md). The host supplies the log segments in metres. The [live example](../examples/last-coal/README.md) shows how the hardware path consumes this state.
+Start with [caller-defined particle emitters](fx-runtime.md). Provide a position, velocity, lifetime and particle count. Use the same state across cameras and supply your own drawing code. For larger sets, [GPU simulation and sorting](gpu-particles.md) accept a host shader. [Grid transport](flow.md) works independently of any particle source.
 
-~~~cpp
-namespace fx = engine::render::fx;
-fx::World world;
-auto fire = world.play(fx::presets::woodFire(), {.source = logs, .seed = 42});
-world.emit(fx::presets::sparks(), {.position = logs[0].a, .count = 8});
-world.set(fire, fx::woodFire::wind, {1.4f, 0.f, 0.f});
-world.advance();
-world.stop(fire, fx::Stop::Drain);
-~~~
-
-Each line illustrates a separate action. The host supplies elapsed time, world transforms and optional scene inputs. The world advances once per simulation tick. Both eyes, extra cameras and shadow views read the same state. A preset expands to an ordinary editable effect. The expert can replace its source shape, force law, collision input or shading stage individually.
+[The Last Coal](../examples/last-coal/README.md) is one application of those tools. It owns the geometry, three fuel sources, reaction model, light extraction, sparks, ash, sound and artistic choices. The table below describes the wider research goals. It includes future work.
 
 | What someone wants | Contract to provide |
 |---|---|

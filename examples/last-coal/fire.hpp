@@ -1,11 +1,12 @@
 #pragma once
 
+#include <engine/device/flow.hpp>
 #include <array>
 #include <cstdint>
 #include <stdexcept>
 #include <glm/glm.hpp>
 
-namespace engine::device::pyro {
+namespace coal::fire {
 
 // Shared uniform block. Specify the lower corner and cubic cell size in metres.
 struct alignas(16) Params {
@@ -35,24 +36,4 @@ constexpr LightLayout lightLayout(unsigned x, unsigned y, unsigned z) {
     return {unsigned(6 + voxels), unsigned(groups)};
 }
 
-enum class Kernel : std::uint32_t { advect, divergence, pressure, project };
-
-// Indices refer to read slots. The destination is always the opposite slot.
-// Compute each stage once regardless of how many views consume the volume.
-struct Dispatch {
-    Kernel pass;
-    unsigned field;
-    unsigned pressure;
-};
-
-template <class Submit> void step(unsigned sweeps, Submit submit) {
-    if (sweeps < 2 || sweeps > 64 || sweeps % 2 != 0)
-        throw std::invalid_argument("Use an even pressure sweep count in [2,64]");
-    submit(Dispatch{Kernel::advect, 0, 1});
-    submit(Dispatch{Kernel::divergence, 1, 1});
-    for (unsigned i = 0; i < sweeps; ++i)
-        submit(Dispatch{Kernel::pressure, 1, i % 2});
-    submit(Dispatch{Kernel::project, 1, 0});
-}
-
-} // namespace engine::device::pyro
+} // namespace coal::fire

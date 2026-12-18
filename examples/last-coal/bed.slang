@@ -75,4 +75,4 @@ void residualSource(float3 p,float distanceToLog,float t,float feed,float heat,f
     gas*=exp(-dt*78.*external);
 }
 
-#include "engine/device/shaders/pyro.slang"
+#include "combustion.slang"

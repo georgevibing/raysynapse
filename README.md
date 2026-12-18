@@ -4,7 +4,7 @@
 [![Alpha 2](https://img.shields.io/badge/v0.1.0--alpha.2-preview-ff854e)](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.2)
 [![License: MIT](https://img.shields.io/badge/license-MIT-39826e)](LICENSE)
 
-**One C++23 renderer for Windows and the web.** Share scene data and Slang shaders across Direct3D 12 and WebGPU. The core needs only GLM.
+**One C++23 renderer for Windows and the web.** Share scene data and Slang shaders across Direct3D 12 and WebGPU. The core needs only GLM. Bring your own models, materials and [particle effects](docs/fx-runtime.md).
 
 [**Fly through three worlds**](https://georgevibing.github.io/raysynapse/) · [Open the model viewer](https://georgevibing.github.io/raysynapse/viewer/) · [Read the docs](https://georgevibing.github.io/raysynapse/docs/) · [Download the alpha](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.2)
 

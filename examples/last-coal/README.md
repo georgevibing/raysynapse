@@ -55,20 +55,9 @@ Open [localhost](http://127.0.0.1:8080/). Use `make coal-serve PORT=8082` if ano
 
 ## Change the source
 
-Open [scene.hpp](scene.hpp). The scene passes the three measured log segments to the effect. Each segment has two endpoints and a radius in metres. The seed fixes the sequence of source variations.
+The [example](scene.hpp) owns the wood positions, seed, ignition and cooling schedule. Change `seed = 42` to `seed = 31` in `Shot` and rebuild. The jets should change. Restore 42 to recover the reference. On Windows, try `--wind 0.8` for a steady crosswind.
 
-~~~cpp
-namespace fx = engine::render::fx;
-fx::World world;
-auto fire = world.play(fx::presets::woodFire(), {.source = fuelBed, .seed = 42});
-world.set(fire, fx::woodFire::wind, glm::vec3{.8f, 0, 0});
-world.advance();
-auto state = world.inspect(fire);
-~~~
-
-Try changing the seed to 31 and rebuilding. The individual jets should change. Set it back to 42 to recover the reference. The demo reads the horizontal X wind component each tick. To start with a steady wind on Windows, pass `--wind 0.8`.
-
-The [effect world](../../docs/fx-runtime.md) supplies time, inputs and CPU particles. A host attaches the [GPU simulation](../../docs/pyro.md), [particle pass](../../docs/gpu-particles.md) and [volume shader](../../engine/device/shaders/pyro-render.slang) to render the plume. The example uses its own material pass, four opaque samples per pixel and explicit depth-aware compositing. Loading a model into the general viewer will not start this effect.
+For your own effect, start with the renderer’s [CPU emitters](../../docs/fx-runtime.md), [GPU particle operations](../../docs/gpu-particles.md) or [grid solver](../../docs/flow.md). These are independent building blocks. The Last Coal uses the GPU path. It defines [emission and motion](motes.slang), [combustion](combustion.slang), [gas shading](pyro-render.slang), [lighting](fire-lights.slang) and [meshes](brazier.hpp) here in the example. Read the [walkthrough](../../docs/pyro.md) to trace a tick through to a draw.
 
 ## Save a matched frame
 

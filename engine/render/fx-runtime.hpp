@@ -6,6 +6,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <numbers>
 #include <span>
 #include <stdexcept>
 #include <string_view>
@@ -14,52 +15,39 @@
 namespace engine::render::fx {
 
 inline constexpr std::uint32_t ticksPerSecond = 60;
-inline constexpr std::uint32_t maxLogs = 16;
-inline constexpr std::uint32_t runtimeVersion = 1;
+inline constexpr std::uint32_t maxSources = 16;
+inline constexpr std::uint32_t runtimeVersion = 2;
 
-struct Log {
+// World-space positions and radii in metres. A segment with radius zero emits
+// along the line. A positive radius samples the lateral surface of a cylinder.
+struct Source {
     glm::vec3 a{}, b{};
     float radius = 0.f;
+
+    [[nodiscard]] static Source point(glm::vec3 position) { return {position, position, 0.f}; }
+    [[nodiscard]] static Source segment(glm::vec3 start, glm::vec3 end, float r = 0.f) {
+        return {start, end, r};
+    }
 };
 
-struct Sparks {
-    glm::vec3 velocityMin{-.25f, .8f, -.25f};
-    glm::vec3 velocityMax{.25f, 1.8f, .25f};
-    float minLifetime = .35f;
-    float maxLifetime = 1.15f;
-    float radius = .0015f;
-    float gravity = -2.2f; // Signed vertical acceleration in m/s^2.
-    float drag = 1.6f;     // Linear drag relative to moving air, in 1/s.
+struct ParticleSpec {
+    glm::vec3 velocityMin{}, velocityMax{}; // m/s
+    float minLifetime = 1.f, maxLifetime = 1.f; // seconds
+    float radius = .5f; // metres
+    glm::vec3 acceleration{}; // m/s^2
+    float drag = 0.f; // Linear drag relative to moving air, in 1/s.
 };
 
-// CPU source controls and airborne sparks. The host chooses how to render the plume.
-struct WoodFire {
-    Sparks sparks{};
-    std::uint32_t sparksPerSecond = 12;
-    std::uint32_t heatTicks = 30;
-    std::uint32_t smokeTicks = 150;
+struct Emitter {
+    ParticleSpec particle{};
+    std::uint32_t particlesPerSecond = 1;
 };
 
-namespace presets {
-[[nodiscard]] inline Sparks sparks() { return {}; }
-[[nodiscard]] inline WoodFire woodFire() { return {}; }
-} // namespace presets
-
-namespace woodFire {
-struct Wind {
-    static constexpr std::string_view unit = "m/s";
-    static constexpr float maxComponent = 100.f;
-};
-struct Fuel {};
-inline constexpr Wind wind{};
-inline constexpr Fuel fuel{};
-} // namespace woodFire
-
-struct Ignition {
-    std::span<const Log> source{};
+struct Start {
+    std::span<const Source> source{};
     std::uint32_t seed = 1;
     glm::vec3 wind{};
-    bool fuel = true;
+    bool enabled = true;
 };
 
 struct Burst {
@@ -77,15 +65,13 @@ struct Handle {
 
 enum class Stop { Drain, Kill };
 
-struct FireView {
-    std::span<const Log> source;
+struct EmitterView {
+    std::span<const Source> source;
     std::uint32_t seed;
     std::uint64_t tick;
     glm::vec3 wind;
-    bool fuel;
-    float heat, smoke;
-    bool draining, paused;
-    static constexpr auto windUnit = woodFire::wind.unit;
+    bool enabled, draining, paused;
+    static constexpr std::string_view windUnit = "m/s";
 };
 
 struct Particle {
@@ -93,7 +79,6 @@ struct Particle {
     float age = 0.f;
     float lifetime = 0.f;
     float radius = 0.f;
-    float heat = 1.f;
     std::uint64_t id = 0;
     std::uint64_t event = 0;
     Handle owner{};
@@ -109,7 +94,7 @@ struct Particle {
 
 struct Limits {
     std::uint32_t particles = 4096;
-    std::uint32_t effects = 16;
+    std::uint32_t emitters = 16;
 };
 
 struct Statistics {
@@ -119,42 +104,43 @@ struct Statistics {
 };
 
 class World {
-    // Closed-form coefficients for dv/dt = gravity + drag * (wind - v).
+    // Closed-form coefficients for dv/dt = acceleration + drag * (wind - v).
     // Compute once per recipe, including the drag-free limit.
     struct Motion {
-        float drag, gravity, velocityScale, positionScale;
+        glm::vec3 acceleration;
+        float drag, velocityScale, positionScale;
     };
     struct Flight {
         Motion motion;
         glm::vec3 wind;
         std::uint32_t ticks = 0;
     };
-    struct Fire {
-        std::array<Log, maxLogs> logs{};
+    struct Instance {
+        std::array<Source, maxSources> sources{};
         std::uint32_t count = 0;
         Handle handle{};
-        WoodFire recipe{};
+        Emitter recipe{};
         Motion motion{};
         std::uint32_t seed = 0;
         glm::vec3 initialWind{}, wind{};
-        bool initialFuel = false, fuel = false, draining = false, paused = false;
+        bool initialEnabled = false, enabled = false, draining = false, paused = false;
         std::uint64_t tick = 0, ordinal = 0;
-        std::uint32_t heat = 0, smoke = 0, remainder = 0, live = 0;
+        std::uint32_t remainder = 0, live = 0;
     };
 
   public:
     [[nodiscard]] static std::uint64_t requiredBytes(Limits limits) {
         if (limits.particles > (1u << 20))
             throw std::invalid_argument("fx.limits.particles must be in [0,1048576]");
-        if (limits.effects > 1024)
-            throw std::invalid_argument("fx.limits.effects must be in [0,1024]");
-        return limits.effects * sizeof(Fire) + limits.particles * (sizeof(Particle) + sizeof(Flight));
+        if (limits.emitters > 1024)
+            throw std::invalid_argument("fx.limits.emitters must be in [0,1024]");
+        return limits.emitters * sizeof(Instance) + limits.particles * (sizeof(Particle) + sizeof(Flight));
     }
 
     World() : World(Limits{}) {}
     explicit World(Limits limits) : limits_(limits) {
         (void)requiredBytes(limits);
-        fires_.resize(limits.effects);
+        emitters_.resize(limits.emitters);
         particles_.reserve(limits.particles);
         flights_.reserve(limits.particles);
     }
@@ -163,80 +149,80 @@ class World {
     World(World&&) noexcept = default;
     World& operator=(World&&) noexcept = default;
 
-    [[nodiscard]] Handle play(const WoodFire& recipe, const Ignition& start) {
+    // Copy host shapes and parameters on entry. Only the handle is needed for subsequent edits.
+    [[nodiscard]] Handle play(const Emitter& recipe, const Start& start) {
         validate(start.source);
         validateWind(start.wind);
-        const auto motion = compile(recipe.sparks);
-        if (recipe.sparksPerSecond > 65536)
-            throw std::invalid_argument("woodFire.sparksPerSecond must be in [0,65536]");
-        if (recipe.heatTicks == 0 || recipe.smokeTicks == 0)
-            throw std::invalid_argument("woodFire.heatTicks and smokeTicks must be positive");
-        for (std::uint32_t slot = 0; slot < fires_.size(); ++slot) {
-            Fire& fire = fires_[slot];
-            if (fire.handle.generation)
+        const auto motion = compile(recipe.particle);
+        if (recipe.particlesPerSecond > 65536)
+            throw std::invalid_argument("fx.particlesPerSecond must be in [0,65536]");
+        for (std::uint32_t slot = 0; slot < emitters_.size(); ++slot) {
+            Instance& emitter = emitters_[slot];
+            if (emitter.handle.generation)
                 continue;
-            fire = {};
-            fire.handle = {slot, ++generation_};
-            fire.recipe = recipe;
-            fire.motion = motion;
-            fire.seed = start.seed;
-            fire.initialWind = start.wind;
-            fire.initialFuel = start.fuel;
-            assign(fire, start.source);
-            ignite(fire);
+            emitter = {};
+            emitter.handle = {slot, ++generation_};
+            emitter.recipe = recipe;
+            emitter.motion = motion;
+            emitter.seed = start.seed;
+            emitter.initialWind = start.wind;
+            emitter.initialEnabled = start.enabled;
+            assign(emitter, start.source);
+            reset(emitter);
             ++active_;
-            return fire.handle;
+            return emitter.handle;
         }
-        throw std::invalid_argument("fx.limits.effects exhausted, kill a fire or increase the limit");
+        throw std::invalid_argument("fx.limits.emitters exhausted, kill an emitter or increase the limit");
     }
 
     [[nodiscard]] bool alive(Handle h) const noexcept {
-        return h.generation != 0 && h.slot < fires_.size() && fires_[h.slot].handle == h;
+        return h.generation != 0 && h.slot < emitters_.size() && emitters_[h.slot].handle == h;
     }
 
-    [[nodiscard]] FireView inspect(Handle h) const {
-        const auto& fire = lookup(h);
-        return {{fire.logs.data(), fire.count}, fire.seed, fire.tick, fire.wind, fire.fuel,
-                float(fire.heat) / float(fire.recipe.heatTicks),
-                float(fire.smoke) / float(fire.recipe.smokeTicks), fire.draining, fire.paused};
+    // The source span borrows this slot until attach(), retirement or world destruction.
+    [[nodiscard]] EmitterView inspect(Handle h) const {
+        const auto& emitter = lookup(h);
+        return {{emitter.sources.data(), emitter.count}, emitter.seed, emitter.tick, emitter.wind, emitter.enabled,
+                emitter.draining, emitter.paused};
     }
 
-    void set(Handle h, woodFire::Wind, glm::vec3 value) {
+    void setWind(Handle h, glm::vec3 value) {
         validateWind(value);
         lookup(h).wind = value;
     }
-    void set(Handle h, woodFire::Fuel, bool value) {
-        auto& fire = lookup(h);
-        if (fire.draining && value)
-            throw std::invalid_argument("woodFire.fuel requires restart during drain");
-        fire.fuel = value;
+    // Disable spawning only. Existing particles keep moving.
+    void setEnabled(Handle h, bool value) {
+        auto& emitter = lookup(h);
+        if (emitter.draining && value)
+            throw std::invalid_argument("fx.setEnabled requires restart during drain");
+        emitter.enabled = value;
     }
 
     // Replace the source in world metres. Airborne particles stay in world space.
-    void attach(Handle h, std::span<const Log> source) {
+    void attach(Handle h, std::span<const Source> source) {
         validate(source);
         assign(lookup(h), source);
     }
     void restart(Handle h) {
-        Fire& fire = lookup(h);
+        Instance& emitter = lookup(h);
         removeParticles(h);
-        ignite(fire);
+        reset(emitter);
     }
     void stop(Handle h, Stop mode) {
-        Fire& fire = lookup(h);
+        Instance& emitter = lookup(h);
         if (mode == Stop::Drain) {
-            fire.draining = true;
-            fire.fuel = false;
-            fire.paused = false;
+            emitter.draining = true;
+            emitter.enabled = false;
+            emitter.paused = false;
         } else {
             removeParticles(h);
-            retire(fire);
+            retire(emitter);
         }
     }
 
     // Invalid input rejects the entire batch before allocating any event IDs.
     // Capacity pressure accepts the prefix that fits, in caller order.
-    std::uint32_t emit(const Sparks& recipe, std::span<const Burst> bursts) {
+    std::uint32_t emit(const ParticleSpec& recipe, std::span<const Burst> bursts) {
         const auto motion = compile(recipe);
         for (const auto& burst : bursts) {
             validatePosition(burst.position);
@@ -247,7 +233,7 @@ class World {
             spawn(recipe, motion, burst, nullptr);
         return static_cast<std::uint32_t>(particles_.size() - before);
     }
-    std::uint32_t emit(const Sparks& recipe, const Burst& burst) {
+    std::uint32_t emit(const ParticleSpec& recipe, const Burst& burst) {
         return emit(recipe, std::span{&burst, 1});
     }
 
@@ -255,10 +241,11 @@ class World {
     void pause(Handle h, bool paused) { lookup(h).paused = paused; }
     [[nodiscard]] bool paused() const noexcept { return paused_; }
     [[nodiscard]] std::uint64_t tick() const noexcept { return tick_; }
+    // Read before the next change to the pool. Particle IDs survive compaction.
     [[nodiscard]] std::span<const Particle> particles() const noexcept { return particles_; }
     [[nodiscard]] Statistics stats() const noexcept {
         return {limits_, static_cast<std::uint32_t>(particles_.size()), active_, events_, emitted_,
-                dropped_, fires_.capacity() * sizeof(Fire) + particles_.capacity() * sizeof(Particle) +
+                dropped_, emitters_.capacity() * sizeof(Instance) + particles_.capacity() * sizeof(Particle) +
                               flights_.capacity() * sizeof(Flight)};
     }
 
@@ -293,33 +280,32 @@ class World {
     void step() {
         ++tick_;
         compact([&](Particle& p, Flight& flight) {
-            auto* fire = p.owner.generation ? &fires_[p.owner.slot] : nullptr;
-            if (fire && fire->paused)
+            auto* emitter = p.owner.generation ? &emitters_[p.owner.slot] : nullptr;
+            if (emitter && emitter->paused)
                 return true;
             p.age = float(++flight.ticks) / ticksPerSecond;
             if (p.age >= p.lifetime) {
-                if (fire)
-                    --fire->live;
+                if (emitter)
+                    --emitter->live;
                 return false;
             }
             p.previous = p.position;
             const auto& m = flight.motion;
-            auto acceleration = ((fire ? fire->wind : flight.wind) - p.velocity) * m.drag;
-            acceleration.y += m.gravity;
+            const auto wind = emitter ? emitter->wind : flight.wind;
+            const auto acceleration = m.acceleration + (wind - p.velocity) * m.drag;
             p.position += p.velocity * dt + acceleration * m.positionScale;
             p.velocity += acceleration * m.velocityScale;
-            p.heat = 1.f - p.age / p.lifetime;
             return true;
         });
-        for (auto& fire : fires_)
-            if (fire.handle.generation && !fire.paused)
-                update(fire);
+        for (auto& emitter : emitters_)
+            if (emitter.handle.generation && !emitter.paused)
+                update(emitter);
     }
 
   private:
     static constexpr float dt = 1.f / ticksPerSecond;
     Limits limits_;
-    std::vector<Fire> fires_;
+    std::vector<Instance> emitters_;
     std::vector<Particle> particles_;
     std::vector<Flight> flights_;
     std::uint64_t generation_ = 0, tick_ = 0, events_ = 0, emitted_ = 0, dropped_ = 0;
@@ -330,113 +316,111 @@ class World {
         if (!alive(h))
             throw std::invalid_argument("fx.handle is stale, use the result of play()");
     }
-    const Fire& lookup(Handle h) const {
+    const Instance& lookup(Handle h) const {
         require(h);
-        return fires_[h.slot];
+        return emitters_[h.slot];
     }
-    Fire& lookup(Handle h) {
+    Instance& lookup(Handle h) {
         require(h);
-        return fires_[h.slot];
+        return emitters_[h.slot];
     }
     static void validateWind(glm::vec3 wind) {
-        if (!detail::finite(wind) || glm::any(glm::greaterThan(glm::abs(wind), glm::vec3(woodFire::wind.maxComponent))))
+        if (!detail::finite(wind) || glm::any(glm::greaterThan(glm::abs(wind), glm::vec3(100.f))))
             throw std::invalid_argument("fx.wind components must be in [-100,100] m/s");
     }
     static void validatePosition(glm::vec3 position) {
         if (!detail::finite(position) || glm::any(glm::greaterThan(glm::abs(position), glm::vec3(1e6f))))
             throw std::invalid_argument("fx.position components must be in [-1000000,1000000] m");
     }
-    static void validate(std::span<const Log> source) {
-        if (source.empty() || source.size() > maxLogs)
-            throw std::invalid_argument("woodFire.source requires 1 to 16 log segments");
-        for (const auto& log : source) {
-            validatePosition(log.a);
-            validatePosition(log.b);
-            if (!(log.radius > 0.f && log.radius <= 100.f))
-                throw std::invalid_argument("woodFire.source.radius must be in (0,100] m");
-            if (glm::length(log.b - log.a) < 1e-5f)
-                throw std::invalid_argument("woodFire.source endpoints must be at least 0.00001 m apart");
+    static void validate(std::span<const Source> source) {
+        if (source.empty() || source.size() > maxSources)
+            throw std::invalid_argument("fx.source requires 1 to 16 points or segments");
+        for (const auto& shape : source) {
+            validatePosition(shape.a);
+            validatePosition(shape.b);
+            if (!(shape.radius >= 0.f && shape.radius <= 100.f))
+                throw std::invalid_argument("fx.source.radius must be in [0,100] m");
+            if (shape.radius > 0.f && glm::length(shape.b - shape.a) < 1e-5f)
+                throw std::invalid_argument("fx.source cylinder endpoints must be at least 0.00001 m apart");
         }
     }
-    static Motion compile(const Sparks& recipe) {
+    static Motion compile(const ParticleSpec& recipe) {
         if (!detail::finite(recipe.velocityMin) || !detail::finite(recipe.velocityMax) ||
             glm::any(glm::greaterThan(recipe.velocityMin, recipe.velocityMax)) ||
             glm::any(glm::lessThan(recipe.velocityMin, glm::vec3(-1000.f))) ||
             glm::any(glm::greaterThan(recipe.velocityMax, glm::vec3(1000.f))))
-            throw std::invalid_argument("sparks.velocityMin/Max must be ordered in [-1000,1000] m/s");
+            throw std::invalid_argument("fx.velocityMin/Max must be ordered in [-1000,1000] m/s");
         if (!(recipe.minLifetime > 0 && recipe.maxLifetime <= 3600 && recipe.minLifetime <= recipe.maxLifetime))
-            throw std::invalid_argument("sparks.minLifetime/maxLifetime must be ordered in (0,3600] s");
+            throw std::invalid_argument("fx.minLifetime/maxLifetime must be ordered in (0,3600] s");
         if (!(recipe.radius > 0 && recipe.radius <= 100))
-            throw std::invalid_argument("sparks.radius must be in (0,100] m");
-        if (!(std::abs(recipe.gravity) <= 1000))
-            throw std::invalid_argument("sparks.gravity must be in [-1000,1000] m/s^2");
+            throw std::invalid_argument("fx.radius must be in (0,100] m");
+        if (!detail::finite(recipe.acceleration) ||
+            glm::any(glm::greaterThan(glm::abs(recipe.acceleration), glm::vec3(1000.f))))
+            throw std::invalid_argument("fx.acceleration components must be in [-1000,1000] m/s^2");
         if (!(recipe.drag >= 0 && recipe.drag <= 1000))
-            throw std::invalid_argument("sparks.drag must be in [0,1000] /s");
+            throw std::invalid_argument("fx.drag must be in [0,1000] /s");
         const double d = recipe.drag;
         const double v = d > 1e-6 ? -std::expm1(-d * dt) / d : dt;
         const double x = d > 1e-6 ? (dt - v) / d : .5 * dt * dt;
-        return {recipe.drag, recipe.gravity, float(v), float(x)};
+        return {recipe.acceleration, recipe.drag, float(v), float(x)};
     }
-    static void assign(Fire& fire, std::span<const Log> source) {
+    static void assign(Instance& emitter, std::span<const Source> source) {
         // A caller may pass a subspan of inspect(h).source back to attach().
         for (std::size_t i = 0; i < source.size(); ++i)
-            fire.logs[i] = source[i];
-        fire.count = static_cast<std::uint32_t>(source.size());
+            emitter.sources[i] = source[i];
+        emitter.count = static_cast<std::uint32_t>(source.size());
     }
-    static void ignite(Fire& fire) {
-        fire.wind = fire.initialWind;
-        fire.fuel = fire.initialFuel;
-        fire.draining = fire.paused = false;
-        fire.tick = fire.ordinal = 0;
-        fire.live = fire.remainder = 0;
-        fire.heat = fire.fuel ? fire.recipe.heatTicks : 0;
-        fire.smoke = fire.fuel ? fire.recipe.smokeTicks : 0;
+    static void reset(Instance& emitter) {
+        emitter.wind = emitter.initialWind;
+        emitter.enabled = emitter.initialEnabled;
+        emitter.draining = emitter.paused = false;
+        emitter.tick = emitter.ordinal = 0;
+        emitter.live = emitter.remainder = 0;
     }
-    void retire(Fire& fire) {
-        fire.handle = {};
+    void retire(Instance& emitter) {
+        emitter.handle = {};
         --active_;
     }
-    void update(Fire& fire) {
-        ++fire.tick;
-        if (fire.fuel) {
-            if (fire.heat < fire.recipe.heatTicks)
-                ++fire.heat;
-            fire.smoke = fire.recipe.smokeTicks;
-            fire.remainder += fire.recipe.sparksPerSecond;
-            const auto count = fire.remainder / ticksPerSecond;
-            fire.remainder %= ticksPerSecond;
+    void update(Instance& emitter) {
+        ++emitter.tick;
+        if (emitter.enabled) {
+            emitter.remainder += emitter.recipe.particlesPerSecond;
+            const auto count = emitter.remainder / ticksPerSecond;
+            emitter.remainder %= ticksPerSecond;
             if (count)
-                spawn(fire.recipe.sparks, fire.motion, {{}, count, fire.seed, fire.wind}, &fire);
-        } else if (fire.heat)
-            --fire.heat;
-        else if (fire.smoke)
-            --fire.smoke;
-        if (fire.draining && !fire.live && !fire.heat && !fire.smoke)
-            retire(fire);
+                spawn(emitter.recipe.particle, emitter.motion, {{}, count, emitter.seed, emitter.wind}, &emitter);
+        }
+        if (emitter.draining && !emitter.live)
+            retire(emitter);
     }
-    static glm::vec3 sample(const Fire& fire, std::uint64_t ordinal) {
-        const auto& log = fire.logs[ordinal % fire.count];
-        const auto axis = glm::normalize(log.b - log.a);
-        const auto side = glm::normalize(glm::cross(std::abs(axis.y) < .999f ? glm::vec3(0, 1, 0)
-                                                                            : glm::vec3(1, 0, 0), axis));
-        const float u = detail::hash01(fire.seed, ordinal, 4);
-        const float s = detail::hashRange(fire.seed, ordinal, 5, -.95f, .95f);
-        const auto radial = side * s + glm::cross(axis, side) * std::sqrt(1.f - s * s);
-        return glm::mix(log.a, log.b, u) + radial * log.radius;
+    // Rotate through sources in caller order. Dropped particles still consume ordinals.
+    static glm::vec3 sample(const Instance& emitter, std::uint64_t ordinal) {
+        const auto& shape = emitter.sources[ordinal % emitter.count];
+        if (shape.a == shape.b)
+            return shape.a;
+        const auto centre = glm::mix(shape.a, shape.b, detail::hash01(emitter.seed, ordinal, 4));
+        if (shape.radius == 0.f)
+            return centre;
+        const auto axis = glm::normalize(shape.b - shape.a);
+        const auto reference = std::abs(axis.y) < .999f ? glm::vec3(0, 1, 0) : glm::vec3(1, 0, 0);
+        const auto side = glm::normalize(glm::cross(reference, axis));
+        const float angle = 2.f * std::numbers::pi_v<float> * detail::hash01(emitter.seed, ordinal, 5);
+        const auto radial = side * std::cos(angle) + glm::cross(axis, side) * std::sin(angle);
+        return centre + radial * shape.radius;
     }
-    void spawn(const Sparks& recipe, Motion motion, const Burst& burst, Fire* fire) {
+    void spawn(const ParticleSpec& recipe, Motion motion, const Burst& burst, Instance* emitter) {
         if (!burst.count)
             return;
         ++events_;
         const auto available = limits_.particles - static_cast<std::uint32_t>(particles_.size());
         const auto count = std::min(burst.count, available);
         for (std::uint32_t i = 0; i < count; ++i) {
-            const auto ordinal = fire ? fire->ordinal + i : i;
+            const auto ordinal = emitter ? emitter->ordinal + i : i;
             Particle p;
             p.id = emitted_ + dropped_ + i + 1;
             p.event = events_;
-            p.owner = fire ? fire->handle : Handle{};
-            p.position = p.previous = fire ? sample(*fire, ordinal) : burst.position;
+            p.owner = emitter ? emitter->handle : Handle{};
+            p.position = p.previous = emitter ? sample(*emitter, ordinal) : burst.position;
             for (int j = 0; j < 3; ++j)
                 p.velocity[j] = detail::hashRange(burst.seed, ordinal, static_cast<std::uint32_t>(j),
                                                  recipe.velocityMin[j], recipe.velocityMax[j]);
@@ -447,9 +431,9 @@ class World {
         }
         emitted_ += count;
         dropped_ += burst.count - count;
-        if (fire) {
-            fire->ordinal += burst.count;
-            fire->live += count;
+        if (emitter) {
+            emitter->ordinal += burst.count;
+            emitter->live += count;
         }
     }
     // Compact the draw stream and the simulation-only fields in the same stable order.

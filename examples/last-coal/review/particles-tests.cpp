@@ -38,7 +38,7 @@ struct Test {
 
     explicit Test(unsigned count)
         : n(count), slots(n), keys(px::layout(n, true).keyBytes / sizeof(Key)), motion(8), gas(8) {
-        px::configure(frame, n, n, 0, 0);
+        px::configure(frame, n, n);
         px::setSource(frame, {});
         frame.grid = {2, 2, 2, 1};
         frame.origin = {-1, -1, -1, 1.f / 60.f};
@@ -51,8 +51,11 @@ struct Test {
         px::schedule(n, advance, sorted, [&](px::Dispatch dispatch) {
             frame.stage[0] = float(dispatch.digit);
             auto params = std::bit_cast<ParticleParams_0>(frame);
-            GlobalParams_0 map{&params, {motion.data(), motion.size()}, {gas.data(), gas.size()},
-                               {slots.data(), n}, {keys.data(), keys.size()}, {args, 4}};
+            GlobalParams_0 map{&params, {motion.data(), motion.size()}, {slots.data(), n},
+                               {keys.data(), keys.size()}, {args, 4}};
+#ifdef TEST_MOTES
+            map.gas_0 = {gas.data(), gas.size()};
+#endif
             ComputeVaryingInput groups{{0, 0, 0}, {dispatch.groups, 1, 1}};
             entries[unsigned(dispatch.pass)](&groups, nullptr, &map);
         });
@@ -89,11 +92,44 @@ void sorting(unsigned n) {
     require(n == 0 || !std::memcmp(original.data(), t.slots.data(), n * sizeof(Particle_0)), "Camera advanced state");
 }
 
+#ifndef TEST_MOTES
+void point() {
+    Test t(4);
+    t.submit(true, true);
+    require(!t.args[1], "An idle pool must not emit");
+    px::setSource(t.frame, {.centreRadius = {1, 2, 3, .025f},
+                            .spreadLifetime = {0, 0, 0, .5f},
+                            .launchDrag = {0, 0, -2, 0},
+                            .style = {-1, .6f, 4, .1f}});
+    t.frame.control[1] = 60;
+    px::setMotion(t.frame, {.acceleration = {1, 0, -3}});
+    t.frame.stage[3] = 12;
+    t.submit(true, true);
+    require(t.args[0] == 12 && t.args[1] == 4, "Custom draw count or full-rate emission");
+    t.frame.control[1] = 0;
+    for (unsigned tick = 2; tick <= 32; ++tick) {
+        t.frame.control[0] = tick / 60.f;
+        t.submit(true, true);
+        if (tick != 2)
+            continue;
+        auto& p = t.slots[0];
+        require(p.priorSize_0.x == 1 && p.priorSize_0.w == .025f && p.positionAge_0.x > 1 &&
+                    p.positionAge_0.y == 2 && p.velocityLife_0.z < -2,
+                "Arbitrary acceleration or spawn geometry changed");
+        require(p.style_0.x == -1 && p.style_0.y == .6f && p.style_0.z == 4 && p.style_0.w == .1f,
+                "User style changed");
+    }
+    require(!t.args[1], "Point source did not drain");
+}
+#else
+constexpr unsigned wood = 2u; // Local to the custom shader.
+#endif
+
 void movement() {
     Test t(1);
     auto& p = t.slots[0];
     t.frame.control = {1, 0, 1, 42};
-    t.frame.physics = {-9.81f, -.01f, 0, 1};
+    px::setMotion(t.frame, {.acceleration = {0, -9.81f, 0}, .floorHeight = -.01f, .restitution = .4f});
     t.frame.setup[3] = px::floorContact;
     p.positionAge_0 = {0, .005f, 0, 0};
     p.velocityLife_0 = {0, -3, 0, 2};
@@ -107,21 +143,27 @@ void movement() {
     t.submit(true, false);
     require(std::abs(p.velocityLife_0.x - (1.f - std::exp(-.05f))) < 1.e-6f, "Flow drag");
     t.frame.setup[3] = px::wind;
-    t.frame.control[2] = -1;
+    px::setMotion(t.frame, {.windVelocity = {-1, 0, 0}});
     t.submit(true, false);
     require(p.velocityLife_0.x < 0, "Reversed wind");
-    t.frame.setup[3] = px::wood;
+#ifdef TEST_MOTES
+    t.frame.setup[3] = wood;
     t.frame.source[0] = {-.2f, 0, 0, .05f};
     t.frame.source[1] = {.2f, 0, 0, .05f};
     p.positionAge_0 = {0, .06f, 0, 0};
     p.velocityLife_0 = {0, -1.f, 0, 2};
     t.submit(true, false);
     require(p.positionAge_0.y >= .052f && p.velocityLife_0.y > 0, "Wood contact");
+#endif
 }
 
+#ifdef TEST_MOTES
 void woodFire() {
     Test t(256);
-    px::configure(t.frame, 256, 42, 11, px::flow | px::wood | px::wind | px::floorContact);
+    px::configure(t.frame, 256, 42, px::flow | px::wind | px::floorContact);
+    t.frame.setup[2] = 11;
+    t.frame.setup[3] += wood;
+    t.frame.physics[0] = -9.81f;
     t.frame.source = {{{-.21f, .307f, .107f, .047f}, {.228f, .307f, .071f, .047f},
                        {-.225f, .309f, -.119f, .049f}, {.189f, .309f, -.072f, .049f},
                        {-.145f, .393f, -.179f, .036f}, {.121f, .389f, .183f, .036f}}};
@@ -155,20 +197,33 @@ void woodFire() {
     require(ash >= 8 && ash <= 11 && sparks >= 25 && sparks <= 31, "Unexpected occupancy");
     std::cout << "Mean live slots " << sparks << " sparks and " << ash << " flakes\n";
 }
+#endif
 } // namespace
 
 int main() try {
     px::Frame f;
     reject([] { px::layout(65537, true); });
-    reject([&] { px::configure(f, 1, 2, 0, 0); });
-    reject([&] { px::configure(f, 2, 1, 2, 0); });
+    reject([&] { px::configure(f, 1, 2); });
+    reject([&] { px::configure(f, 2, 1, 2); });
+    reject([&] { px::setMotion(f, {.flowGain = -1}); });
+    reject([&] { px::setMotion(f, {.restitution = 1.01f}); });
     px::PointSource invalid;
     invalid.launchDrag[3] = std::numeric_limits<float>::quiet_NaN();
+    reject([&] { px::setSource(f, invalid); });
+    invalid = {};
+    invalid.velocityVariation[0] = -1;
+    reject([&] { px::setSource(f, invalid); });
+    invalid = {};
+    invalid.style[1] = std::numeric_limits<float>::infinity();
     reject([&] { px::setSource(f, invalid); });
     for (unsigned n : {0, 1, 127, 128, 129, 1024, 65536})
         sorting(n);
     movement();
+#ifdef TEST_MOTES
     woodFire();
+#else
+    point();
+#endif
     std::cout << "Particle tests passed\n";
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';

@@ -38,7 +38,7 @@ lights: ## Compare tiled, clustered and overflow light IDs without a GPU
 	ctest --test-dir "$(BUILD)/light-selection" -C Release -V --no-tests=error
 
 test: ## Run the model viewer Node tests without a GPU
-	node --test "examples/model-viewer/*.test.mjs" "examples/night-line/*.test.mjs" "examples/last-coal/review/*.test.mjs" "examples/last-coal/surfaces/*.test.mjs" "examples/model-viewer/metrics/*.test.mjs" "examples/model-viewer/finish-probe/*.test.mjs"
+	node --test "tools/boundary.test.mjs" "examples/model-viewer/*.test.mjs" "examples/night-line/*.test.mjs" "examples/last-coal/review/*.test.mjs" "examples/last-coal/surfaces/*.test.mjs" "examples/model-viewer/metrics/*.test.mjs" "examples/model-viewer/finish-probe/*.test.mjs"
 	node --test website/release.test.mjs
 
 check: core example lights test ## Check the CPU core, both examples, viewer and release metadata

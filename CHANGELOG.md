@@ -6,6 +6,8 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Changed
 
+- **Breaking change on main for experimental effects.** [Emitter runtime v2](docs/fx-runtime.md) takes point or segment sources and a particle description. The previous fire preset and its cooling controls have left the SDK. [GPU particle configuration](docs/gpu-particles.md) accepts custom simulation and appearance. [Grid transport](docs/flow.md) replaces the old combustion-specific layout. Rebuild custom bindings and shaders together. [The Last Coal](examples/last-coal/README.md) owns the complete fire recipe. Released alpha archives are unchanged.
+
 - The [repository](https://github.com/georgevibing/raysynapse) and [hosted demos and guides](https://georgevibing.github.io/raysynapse/) have new addresses. Existing alpha tags, downloads and checksums are unchanged. For an HTTPS checkout with the project as `origin`, run `git remote set-url origin https://github.com/georgevibing/raysynapse.git`.
 
 ## [0.1.0-alpha.2](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.2) · 2026-12-17

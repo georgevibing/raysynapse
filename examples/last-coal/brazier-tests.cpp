@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "brazier.hpp"
-#include <engine/device/pyro.hpp>
+#include "fire.hpp"
 
 #include <array>
 #include <cmath>
@@ -209,7 +209,7 @@ void supports(const Mesh& m) {
 } // namespace
 
 int main() {
-    using engine::device::pyro::lightLayout;
+    using coal::fire::lightLayout;
     static_assert(lightLayout(64, 128, 64).groups == 518);
     static_assert(lightLayout(64, 128, 64).records == 65542);
     static_assert(lightLayout(5, 7, 9).records == 66);

@@ -1,5 +1,7 @@
 # Render a scene from C++
 
+Start with an empty [Scene](scene.hpp) and supply your own meshes and materials. Use [decals and billboards](../../docs/fx.md) for stateless geometry or the [emitter pool](../../docs/fx-runtime.md) for fixed-tick positions, lifetimes and motion. The pool produces particle state. Your host chooses what to draw.
+
 Link [engine::render](../README.md#use-it-in-another-cmake-project). This header-only C++23 library takes a scene and a camera, prepares a frame and emits ordered indexed draws through your command encoder. It requires GLM. Pair it with [the optional hardware device](../device/README.md) for a complete forward pass, or supply your own command sink as shown below. [The asset reader](../assets/README.md) can populate a scene from a pack.
 
 ## Physical lighting inputs

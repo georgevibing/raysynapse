@@ -1,42 +1,39 @@
 #pragma once
 
-#include <engine/device/pyro.hpp>
+#include "fire.hpp"
 #include <engine/device/particles.hpp>
-#include <engine/render/fx-runtime.hpp>
 #include "brazier.hpp"
 #include <cmath>
+#include <cstdint>
+#include <stdexcept>
 
 namespace coal {
-namespace fx = engine::render::fx;
-namespace pyro = engine::device::pyro;
 namespace particles = engine::device::particles;
 using glm::vec3;
 using glm::vec4;
 
-inline constexpr auto lighting = pyro::lightLayout(64, 128, 64);
+inline constexpr auto lighting = fire::lightLayout(64, 128, 64);
 static_assert(lighting.records <= 64 * 128 * 64);
 
-inline const auto fuelBed = [] {
-    std::array<fx::Log, logs.size()> sources{};
-    for (size_t i = 0; i < logs.size(); ++i)
-        sources[i] = {logs[i].a, logs[i].b, logs[i].radius};
-    return sources;
-}();
-
 struct alignas(16) Frame {
-    pyro::Params sim;
+    fire::Params sim;
     vec4 eye, right, up, forward, outputSize, settings;
     vec4 view, particles, dynamics, sort;
 };
 static_assert(sizeof(Frame) == 320);
 
 struct Shot {
-    static_assert(logs.size() * 2 == std::tuple_size_v<decltype(pyro::Params::logs)>);
-    fx::World world;
-    // The interactive example runs its sparks on the GPU. Use the same
-    // controls without also simulating the host's default CPU sparks.
-    fx::Handle fire =
-        world.play(fx::WoodFire{.sparksPerSecond = 0, .heatTicks = 167}, {.source = fuelBed, .seed = 42});
+    static_assert(logs.size() * 2 == std::tuple_size_v<decltype(fire::Params::logs)>);
+    // The GPU simulates particles. The example controls the burn envelope.
+    static constexpr unsigned heatTicks = 167, smokeTicks = 150;
+    unsigned seed = 42, heat = heatTicks, smoke = smokeTicks;
+    std::uint64_t elapsed = 0;
+    void restart() {
+        elapsed = 0;
+        heat = heatTicks;
+        smoke = smokeTicks;
+    }
+
     vec3 target{};
     float orbit = 0, elevation = 0, radius = 0, wind = 0;
     Shot() { entrance(); }
@@ -73,15 +70,23 @@ struct Shot {
     }
 
     void update(unsigned width, unsigned height, bool advance) {
-        world.set(fire, fx::woodFire::wind, vec3(wind, 0, 0));
-        world.set(fire, fx::woodFire::fuel, fuel);
-        if (advance)
-            world.advance();
-        auto s = world.inspect(fire);
+        if (!(std::abs(wind) <= 100.f))
+            throw std::invalid_argument("Wind must be in [-100,100] m/s");
+        if (advance) {
+            ++elapsed;
+            if (fuel) {
+                if (heat < heatTicks)
+                    ++heat;
+                smoke = smokeTicks;
+            } else if (heat)
+                --heat;
+            else if (smoke)
+                --smoke;
+        }
         auto& p = frame.sim;
-        p.control = {float(s.tick) / 60.f, s.fuel ? 1.f : 0.f, s.wind.x, float(s.seed)};
-        for (size_t i = 0; i < s.source.size(); ++i) {
-            const auto& log = s.source[i];
+        p.control = {float(elapsed) / 60.f, fuel ? 1.f : 0.f, wind, float(seed)};
+        for (size_t i = 0; i < logs.size(); ++i) {
+            const auto& log = logs[i];
             p.logs[i * 2] = vec4(log.a, log.radius);
             p.logs[i * 2 + 1] = vec4(log.b, log.radius);
         }
@@ -96,7 +101,7 @@ struct Shot {
         frame.up = vec4(up, 0);
         frame.forward = vec4(-axis, 0);
         frame.outputSize = {float(width), float(height), float(width) / float(height), .39f};
-        frame.settings = {exposure, float(mode), s.heat, s.smoke};
+        frame.settings = {exposure, float(mode), float(heat) / heatTicks, float(smoke) / smokeTicks};
         frame.view = vec4(-axis, glm::dot(-axis, vec3(frame.eye)));
         frame.particles = {float(capacity), float(active), float(std::min(active, 11u)), 15};
         frame.dynamics = {-9.81f, 0, 0, 1};

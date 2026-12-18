@@ -1,12 +1,12 @@
-# Local fire and smoke
+# Example walkthrough — The Last Coal
 
-**Experimental.** [The Last Coal](../examples/last-coal/README.md) supplies three pieces of fuel and the camera. The [compute shader](../engine/device/shaders/pyro.slang) advances one field for all views. The [host contract](../engine/device/pyro.hpp) defines the uniform block and the order of the dispatches. This study approximates the appearance of a small wood fire. It cannot predict temperatures, smoke exposure or fire spread.
+**Experimental example.** Start with [grid transport](flow.md) for a content-independent solver. Here [The Last Coal](../examples/last-coal/README.md) supplies its own [combustion shader](../examples/last-coal/combustion.slang), [volume shader](../examples/last-coal/pyro-render.slang) and [uniform block](../examples/last-coal/fire.hpp). The host chooses the three fuel shapes, controls and optical response. This study approximates a small wood fire. It cannot predict temperatures, smoke exposure or fire spread.
 
 ## Light the surfaces
 
 In [The Last Coal](../examples/last-coal/README.md), the [host boundary](../examples/last-coal/bed.slang) closes the iron wall and models a few last pockets of gas in the wood. It reads residual heat from the host frame immediately after the standard simulation block. The core solver also builds without this extension.
 
-Call `engine::device::pyro::lightLayout(nx, ny, nz)`. Bind simulation constants at 0, the latest scalar field at 2 and a writable buffer of at least `layout.records` float4 values at 3. After projection dispatch [`lightMain`](../engine/device/shaders/fire-lights.slang) with `(layout.groups, 1, 1)`. The first six groups integrate light in a 3 × 2 partition of the volume. XYZ gives a world-space centroid. W gives a brightness weight scaled by cell volume. Ignore the position when the weight is zero. This is a relative signal, without photometric units.
+Call `coal::fire::lightLayout(nx, ny, nz)`. Bind simulation constants at 0, the latest scalar field at 2 and a writable buffer of at least `layout.records` float4 values at 3. After projection dispatch [`lightMain`](../examples/last-coal/fire-lights.slang) with `(layout.groups, 1, 1)`. The first six groups integrate light in a 3 × 2 partition of the volume. XYZ gives a world-space centroid. W gives a brightness weight scaled by cell volume. Ignore the position when the weight is zero. This is a relative signal, without photometric units.
 
 The other groups compute optical depth toward the sky and fuel at half resolution on each axis. These samples start at record 6. The camera and water rays share that result. At the example's resolution the dispatch uses 518 groups and 65,542 float4s. Invalid grid dimensions or a dispatch over 65,535 groups throw before any GPU work.
 
@@ -15,7 +15,7 @@ Transition that buffer to shader read before the opaque pass. The example borrow
 ## Run one step
 
 1. Allocate two velocity buffers, two scalar buffers and two pressure buffers. Use the same cell count in all six. Supply the constants below. Start at tick 1.
-2. Call `engine::device::pyro::step(8, submit)`. The callback receives the kernel and the two **read** slots. Bind each write slot to the opposite buffer in its pair. Dispatch each axis with the cell count divided by 8, 4 and 4 respectively, rounding up. Complete the writes before the next dependent dispatch.
+2. Call `engine::device::flow::step(8, submit)`. The callback receives the kernel and the two **read** slots. Bind each write slot to the opposite buffer in its pair. Dispatch each axis with the cell count divided by 8, 4 and 4 respectively, rounding up. Complete the writes before the next dependent dispatch.
 3. Draw from velocity and scalar slot 0. Render as many views as needed. Advance once per simulation tick. On pause keep reading the finished buffers. To stop the source set fuel to zero and keep ticking. Smoke and residual heat will drain. To start over, replay from tick 1 with the same seed. No state persists after releasing the buffers.
 
 The grid is Y-up with cubic cells. The linear index is `x + nx * (y + ny * z)`. Sample scalar values at `origin.xyz + (cell + 0.5) * grid.w`. At 64 × 128 × 64 with spacing 0.0125 m the domain spans 0.8 × 1.6 × 0.8 m. The buffers use 80 bytes per cell, **40 MiB** in total. Budget separately for uniforms, allocation overhead, render targets, light and any additional particle state.
@@ -62,7 +62,7 @@ Use an x64 Visual Studio developer PowerShell with Slang 2026.24 on PATH. The [t
 
 ~~~powershell
 New-Item -ItemType Directory -Force out/coal-solver | Out-Null
-$source = 'engine/device/shaders/pyro.slang'
+$source = 'examples/last-coal/combustion.slang'
 $entries = @()
 foreach ($pass in 'advectMain','divergenceMain','pressureMain','projectMain') {
     $entries += @('-entry', $pass, '-stage', 'compute')

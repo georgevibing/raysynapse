@@ -1,4 +1,4 @@
-#include "emission.slang"
+#include "engine/device/shaders/emission.slang"
 
 // Volume layout shared by the solver and all consuming views. Air outside
 // the domain is transparent. Query in units of cell centres.

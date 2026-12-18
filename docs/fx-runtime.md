@@ -1,91 +1,99 @@
-# Control effects from C++
+# Simulate particles in C++
 
-[fx-runtime.hpp](../engine/render/fx-runtime.hpp) adds an experimental CPU simulation to
-[engine::render](../engine/README.md). It requires C++23 and GLM. Keep the existing
-[decal and billboard API](fx.md) for stateless sampling at absolute times.
+Use [fx::World](../engine/render/fx-runtime.hpp) to spawn particles, change their motion and replay a fixed sequence. This experimental CPU API needs C++23 and GLM. Your application chooses the shapes, materials and draw calls. For stateless geometry at an absolute time, see [decals and billboards](fx.md). For compute dispatches, see [GPU particles](gpu-particles.md).
 
-## Start a fire and turn the wind
+## Emit from a point and a line
 
-The two log segments below are in world metres with +Y up. Each has two end centres and one
-radius. The world copies the segments at ignition. A draw can read the same state from several
-cameras without ticking the simulation again.
+Save this as `main.cpp`. One emitter alternates between two sources. Each particle lives for one second. Drag lets the wind carry both streams to the right.
 
 ```cpp
 #include <engine/render/fx-runtime.hpp>
+#include <iostream>
 
 namespace fx = engine::render::fx;
 
 int main() {
-    const fx::Log logs[] = {
-        {{-.20f, .12f, -.06f}, {.20f, .14f, -.03f}, .05f},
-        {{-.06f, .21f, -.16f}, {.02f, .23f, .18f}, .04f},
-    };
     fx::World world;
-    auto fire = world.play(fx::presets::woodFire(), {.source = logs, .seed = 42});
-    world.emit(fx::presets::sparks(), {.position = logs[0].a, .count = 8});
-    world.set(fire, fx::woodFire::wind, {1.4f, 0, 0});
+    const fx::Source sources[] = {
+        fx::Source::point({0, 0, 0}),
+        fx::Source::segment({-1, 1, 0}, {1, 1, 0}),
+    };
+    fx::Emitter emitter;
+    emitter.particlesPerSecond = 24;
+    emitter.particle.radius = .02f;
+    emitter.particle.velocityMin = {-.2f, .5f, 0};
+    emitter.particle.velocityMax = { .2f,  1.f, 0};
+    emitter.particle.drag = 1.f;
+
+    auto h = world.play(emitter, {.source = sources, .seed = 42});
+    world.setWind(h, {.8f, 0, 0});
     for (unsigned i = 0; i < fx::ticksPerSecond; ++i)
         world.advance();
-    world.stop(fire, fx::Stop::Drain);
-    while (world.alive(fire))
+    std::cout << world.particles().size() << " live\n";
+
+    world.stop(h, fx::Stop::Drain);
+    while (world.alive(h))
         world.advance();
+    std::cout << world.particles().size() << " live\n";
 }
 ```
 
-The preset starts lit, emits twelve sparks per second and supplies normalized heat and smoke
-controls. It models flight under vertical acceleration and linear drag relative to moving air.
-The host provides drawing, lighting and any volumetric simulation. The envelopes represent
-control signals. They do not predict a real log's burn rate. The CPU sparks have no collisions.
+Already linking `engine::render`? Build and run your program. For a standalone test, copy the [engine directory](../engine/README.md) beside `main.cpp` as `engine/`. Add this `CMakeLists.txt` next to it.
+
+```cmake
+cmake_minimum_required(VERSION 3.28)
+project(ParticleDemo LANGUAGES CXX)
+add_subdirectory(engine)
+add_executable(particles main.cpp)
+target_link_libraries(particles PRIVATE engine::render)
+```
+
+From that folder, run the following commands with CMake 3.28+ and Ninja. The first configure downloads GLM.
+
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+./build/particles
+```
+
+On Windows use a Visual Studio developer shell and run `./build/particles.exe`. Expect `24 live`, then `0 live`. The program runs entirely on the CPU and opens no window.
 
 ## Drive a frame
 
-1. Apply controls at the current integer tick. Use `world.set(fire, fx::woodFire::fuel, false)` to
-   suspend births while keeping the handle. Turn fuel back on to resume. Set wind in m/s.
-   To follow a moving attachment, pass updated world segments to `world.attach(fire, logs)`.
-   A teleport moves future births. Airborne sparks retain their world positions.
-2. Call `world.advance()` once per 1/60 s of simulation time. Accumulate any remainder in the
-   host. `world.pause(true)` holds all effects. `world.step()` forces one tick while globally
-   paused. `world.pause(fire, true)` independently freezes the source and its particles.
-3. Use `world.inspect(fire)` for the source, seed, local tick, wind, wind unit, fuel, pause,
-   drain, heat and smoke. Read `world.particles()` for the combined stream. Interpolate each
-   position with `p.interpolate(alpha)` from the previous to the current tick, using the same
-   fractional remainder for every view. Consume borrowed spans before the next mutation.
+1. Set controls before the next tick. Use `world.setEnabled(h, false)` to stop new births while existing particles keep moving. Resume with `true`. Passing new sources to `world.attach(h, sources)` moves only future births.
+2. Call `world.advance()` once per 1/60 s of simulation time. Accumulate any remainder in the host. Call `world.pause(true)` to pause everything or `world.step()` to force one tick. A separate `world.pause(h, true)` freezes that emitter and its particles even during a step.
+3. Read `world.inspect(h)` for the sources, seed, local tick, wind and playback state. Read `world.particles()` for all live particles. Use `p.owner` to choose their appearance. Interpolate positions with `p.interpolate(alpha)`, where `alpha` is the fractional tick in [0, 1]. Draw each view from the same state. Consume borrowed spans before modifying the pool.
 
-With the default preset, fuel cutoff lowers heat to zero over 30 ticks and smoke over the
-following 150. Draining releases a local pause and retires the handle when both envelopes and
-its sparks have expired. Restart before retirement with `world.restart(fire)` to restore the
-original seed, fuel and wind on the current attachment. The global clock and IDs keep advancing.
-`world.stop(fire, fx::Stop::Kill)` removes just that fire and its sparks immediately. Separate
-bursts have their own wind and lifetime. Keep handles within their originating world. A stale
-generation fails validation even after its slot is reused.
+## Choose a source and motion
+
+- Pass 1–16 sources in world metres. The world copies them and cycles through them in order. `fx::Source::point(p)` emits exactly at `p`. `fx::Source::segment(a, b)` samples the line between the endpoints. Add a positive third argument to sample the side of a cylinder of that radius.
+- Set `emitter.particle` before calling `play`. Velocity limits are per axis in m/s. Set `acceleration` in m/s² and `drag` in 1/s. With zero drag, wind has no effect. Set `minLifetime` and `maxLifetime` in seconds. The CPU integrates motion without collisions.
+- For a one-time burst use `world.emit(emitter.particle, {.position = {2, 0, 0}, .count = 8})`. Pass a span of `fx::Burst` for several bursts. Each burst supplies its own wind and seed. The return value counts accepted particles. Bursts have no emitter owner.
+
+## Restart or remove an emitter
+
+`world.restart(h)` removes that emitter’s particles and resets its clock, seed sequence, wind and enabled state. It keeps the latest attachment. The global clock and particle IDs keep advancing.
+
+`fx::Stop::Drain` releases an emitter pause, stops spawning and retires the handle after the last particle expires. An empty emitter retires on the next tick. Before retirement, restart to resume emission. Use `world.stop(h, fx::Stop::Kill)` to remove that emitter and its particles immediately. Independent bursts survive. Keep handles in their original world and check `world.alive(h)` before reusing one.
 
 ## Size, diagnose and replay
 
-- Inspect `fx::World::requiredBytes(limits)` before construction. The default pool reserves
-  16 fire slots and 4,096 particles. Maximum capacities are 1,024 and 1,048,576 respectively.
-  Zero disables a pool. `world.stats().reservedBytes` counts reserved vector payload, excluding
-  allocator overhead and any device work. Destroy the world to release it.
-- Supply 1–16 nondegenerate segments. Coordinates must be within ±1,000,000 m, radii in
-  (0, 100] m and wind components within ±100 m/s. Adjust a copy of the preset before playing
-  it. Invalid controls and exhausted fire slots throw `std::invalid_argument`.
-- Use `world.emit(recipe, std::span<const fx::Burst>{bursts})` for several bursts. Invalid
-  inputs reject the whole batch. Valid requests fill free slots in caller order and return
-  the number accepted. Check cumulative `emitted` and `dropped` alongside `live`. Dropped
-  requests still consume particle IDs. Seed each burst separately for distinct trajectories.
-- Use a fresh world and play the same initial sources. `world.replayTo(target, cues, apply)`
-  visits ordered cues with unsigned `tick` fields, including those at the target. Supply a
-  callback taking the world and one cue. Apply edits there and leave stepping to the replay.
-  To seek backwards, reconstruct from zero. Expect exact repeats within one build. Different
-  floating-point implementations can differ slightly.
+- The default pool holds 16 emitters and 4,096 particles. Pass `fx::Limits{.particles = 8192, .emitters = 32}` to the world constructor to change it. The maxima are 1,048,576 particles and 1,024 emitters. Zero disables a pool. Use `fx::World::requiredBytes(limits)` to estimate storage. `world.stats().reservedBytes` counts vector payload, excluding allocator overhead.
+- Each emitter accepts 0–65,536 particles per second. Positions must stay within ±1,000,000 m, wind within ±100 m/s, velocity within ±1,000 m/s and acceleration within ±1,000 m/s² per axis. Drag ranges from 0 to 1,000. Lifetimes must be positive and at most 3,600 s. Particle and cylinder radii must be positive and at most 100 m. Cylinder endpoints must be at least 0.00001 m apart.
+- Invalid controls, stale handles and exhausted emitter slots throw `std::invalid_argument`. Correct the named input or release a slot. Invalid burst batches fail as a whole. Valid bursts fill available slots in order. Check cumulative `emitted` and `dropped` alongside `live`. Dropped particles consume IDs and advance source selection.
+- Start a fresh world with the same initial sources. `world.replayTo(target, cues, apply)` visits ordered cues with unsigned `tick` fields, including those at the target. Supply a callback taking the world and one cue. Apply edits there and leave stepping to the replay. To seek backwards, reconstruct from zero. Exact repeats apply within one build. Different floating-point implementations may vary.
 
-Run the [CPU test](../engine/render/fx-runtime-tests.cpp) without arguments for validation.
-In a native [Last Coal build](../examples/last-coal/CMakeLists.txt), run
-`fx-runtime-tests --inspect 60` for a JSON record. The two-log test applies a gust at tick
-45, reverses at 72 and cuts fuel at 96. At 60 expect wind [1.4, 0, 0] m/s. At 126 expect
-zero heat and residual smoke. At 276 both envelopes reach zero. GPU time is unavailable
-and reported as null. The command accepts integer ticks 0–3,600. Invalid usage exits 2.
+Run the [CPU test](../engine/render/fx-runtime-tests.cpp) with `./out/core/engine/engine-fx-runtime-tests --inspect 60` after a [core build](build.md#run-the-portable-no-gpu-check). Expect wind [1.4, 0, 0] m/s. At tick 72 the wind reverses. At 96 spawning stops. The command accepts integer ticks 0–3,600. Invalid usage exits 2. GPU time is reported as null.
 
-## Combine the viewer's dust with a rig
+## Migrate from runtime version 1
+
+Replace the old fire preset with an `fx::Emitter` and explicit sources. Set the particle parameters and emission rate in your application. Replace the old wind and fuel setters with `setWind` and `setEnabled`. Rename the effect capacity to `limits.emitters`. The version 2 inspection record reports `enabled`. Derive any colour or brightness curve from age and lifetime in your host.
+
+[The Last Coal](../examples/last-coal/README.md) owns its burn and cooling curves, meshes and GPU simulation. Its [scene code](../examples/last-coal/scene.hpp) shows how a host supplies those controls. It runs its particles on the GPU and does not create a CPU particle world.
+
+## Repeat the range check
+
+Use this separate viewer test to check that animated vertices and particle vertices do not overwrite each other.
 
 Build the [model viewer](../examples/model-viewer/README.md) with its clip tests to obtain
 `tests/ribbon.rig`. On Windows use

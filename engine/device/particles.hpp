@@ -10,7 +10,7 @@ namespace engine::device::particles {
 
 inline constexpr unsigned MAX_COUNT = 65'536;
 inline constexpr unsigned BLOCK = 128;
-enum Flag : unsigned { flow = 1, wood = 2, floorContact = 4, wind = 8 };
+enum Flag : unsigned { flow = 1, floorContact = 4, wind = 8 };
 
 using Vec4 = std::array<float, 4>;
 
@@ -18,34 +18,59 @@ struct alignas(16) Particle {
     Vec4 positionAge, velocityLife, priorSize, style;
 };
 
-// The first ten vectors can be replaced by a compatible gas solver block
-// in wood mode. The middle six vectors are available to the host camera.
+// Defaults describe an idle pool. All positions are in metres, all times in seconds.
+// The first 16 vectors are reusable by custom policies. Preserve origin.w and control
+// for the simulation clock, emission and seed.
 struct alignas(16) Frame {
-    Vec4 grid{}, origin{0, 0, 0, 1.f / 60.f}, control{1.f / 60.f, 1, 0, 42};
+    Vec4 grid{}, origin{0, 0, 0, 1.f / 60.f}, control{1.f / 60.f, 0, 0, 0};
     std::array<Vec4, 6> source{};
-    Vec4 options{};
+    Vec4 options{}; // X/Z acceleration, Y wind, floor restitution
     std::array<Vec4, 6> reserved{};
-    Vec4 view{0, 0, 1, 0}, setup{}, physics{-9.81f, 0, 0, 1}, stage{};
+    Vec4 view{0, 0, 1, 0}, setup{}, physics{0, 0, 0, 1}, stage{};
 };
 static_assert(sizeof(Particle) == 64 && sizeof(Frame) == 320 && offsetof(Frame, view) == 256);
 
 struct PointSource {
-    Vec4 centreRadius{0, 0, 0, .002f};
+    Vec4 centreRadius{0, 0, 0, 1};
     Vec4 spreadLifetime{0, 0, 0, 1};
-    Vec4 launchDrag{0, 2, 0, .2f};
-    Vec4 variationHeat{.1f, .2f, .1f, 1};
+    Vec4 launchDrag{};
+    Vec4 velocityVariation{}; // Independent half-width per axis, w reserved.
+    Vec4 style{};             // Passed through unchanged for the draw shader.
 };
 
 inline void setSource(Frame& frame, PointSource point) {
-    for (const Vec4& v : {point.centreRadius, point.spreadLifetime, point.launchDrag, point.variationHeat})
+    for (const Vec4& v : {point.centreRadius, point.spreadLifetime, point.launchDrag,
+                          point.velocityVariation, point.style})
         for (float x : v)
             if (!std::isfinite(x))
                 throw std::invalid_argument("Particle source must be finite");
-    if (point.centreRadius[3] <= 0 || point.spreadLifetime[3] <= 0 || point.launchDrag[3] < 0 ||
-        point.variationHeat[3] < 0 || point.variationHeat[3] > 1)
-        throw std::invalid_argument("Invalid radius, lifetime, drag or heat");
-    frame.source = {point.centreRadius, point.spreadLifetime, point.launchDrag, point.variationHeat};
-    frame.setup[3] = float(unsigned(frame.setup[3]) & ~wood);
+    if (point.centreRadius[3] <= 0 || point.spreadLifetime[3] <= 0 || point.launchDrag[3] < 0)
+        throw std::invalid_argument("Invalid radius, lifetime or drag");
+    for (unsigned i = 0; i < 3; ++i)
+        if (point.spreadLifetime[i] < 0 || point.velocityVariation[i] < 0)
+            throw std::invalid_argument("Particle spread and velocity variation must be nonnegative");
+    frame.source = {point.centreRadius, point.spreadLifetime, point.launchDrag, point.velocityVariation, point.style};
+}
+
+struct Motion {
+    std::array<float, 3> acceleration{};
+    std::array<float, 3> windVelocity{};
+    float floorHeight = 0;
+    float restitution = 0;
+    float flowGain = 1;
+};
+
+inline void setMotion(Frame& frame, Motion motion) {
+    auto [x, y, z] = motion.acceleration;
+    auto [u, v, w] = motion.windVelocity;
+    for (float value : {x, y, z, u, v, w, motion.floorHeight, motion.restitution, motion.flowGain})
+        if (!std::isfinite(value))
+            throw std::invalid_argument("Particle motion must be finite");
+    if (motion.restitution < 0 || motion.restitution > 1 || motion.flowGain < 0 || motion.flowGain > 1)
+        throw std::invalid_argument("Particle restitution and flow gain must be in [0,1]");
+    frame.control[2] = u;
+    frame.physics = {y, motion.floorHeight, w, motion.flowGain};
+    frame.options = {x, z, v, motion.restitution};
 }
 
 struct Layout {
@@ -61,10 +86,10 @@ inline Layout layout(unsigned count, bool sorted) {
     return {groups, count * sizeof(Particle), pairs * 2 * sizeof(std::uint32_t), sorted ? 16u : 0u};
 }
 
-inline void configure(Frame& frame, unsigned count, unsigned active, unsigned flakes, unsigned flags) {
-    if (count > MAX_COUNT || active > count || flakes > active || flags > 15)
-        throw std::invalid_argument("Check particle capacity, active slots, flake slots and flags");
-    frame.setup = {float(count), float(active), float(flakes), float(flags)};
+inline void configure(Frame& frame, unsigned count, unsigned active, unsigned flags = 0) {
+    if (count > MAX_COUNT || active > count || (flags & ~(flow | floorContact | wind)) != 0)
+        throw std::invalid_argument("Check particle capacity, active slots and flags");
+    frame.setup = {float(count), float(active), 0, float(flags)};
 }
 
 enum class Kernel { step, keys, histogram, prefix, scatter, indirect };

@@ -1,6 +1,8 @@
 # Render core, devices, assets and editor
 
-This directory builds independently with CMake 3.28 and a C++23 compiler. It reuses existing dependency targets or fetches pinned GLM and, for editing, nlohmann/json. Start with the layers your host needs. All options default to off.
+This directory builds independently with CMake 3.28 and a C++23 compiler. It reuses existing dependency targets or fetches pinned GLM and, for editing, nlohmann/json. Start with the layers your host needs. Optional renderer modules and the diagnostic studio default to off. A top-level CMake build enables tests through CTest. Pass `-DBUILD_TESTING=OFF -DENGINE_BUILD_SAMPLE=OFF` for a library-only build without generated studio fixtures.
+
+The host supplies all content. Use [particle emitters](../docs/fx-runtime.md), [GPU particle operations](../docs/gpu-particles.md) and [grid transport](../docs/flow.md) with your own inputs. The example applications own their own meshes, shaders, effect design and sound.
 
 | Target | Enable | Role |
 |---|---|---|

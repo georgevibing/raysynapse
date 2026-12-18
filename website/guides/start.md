@@ -1,6 +1,8 @@
 # Get started
 
-RaySynapse is a modular C++23 renderer for Windows and the web. Start with a browser demo or build the core on your machine.
+RaySynapse is a modular C++23 renderer for Windows and the web. Start with an empty scene and load your own models and materials. The examples below supply their own content.
+
+To create an effect, [emit particles from your own points or lines](../../docs/fx-runtime.md). Your application decides how to draw each particle. For compute work, see [GPU particles](../../docs/gpu-particles.md) and [grid transport](../../docs/flow.md).
 
 [Light a wood fire](https://georgevibing.github.io/raysynapse/last-coal/) in desktop WebGPU. Press **M** for [sound and music](../../examples/last-coal/audio/README.md). Choose **Gust**, then **Cut fuel** and listen as the flame dies. Follow [The Last Coal](../../examples/last-coal/README.md) to run it on Windows or change the source.
 

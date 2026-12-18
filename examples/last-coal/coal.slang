@@ -1,4 +1,4 @@
-#include "engine/device/shaders/pyro-render.slang"
+#include "pyro-render.slang"
 
 struct Shot {
     FlameGrid sim;
