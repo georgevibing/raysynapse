@@ -62,3 +62,7 @@ The optional Basis Universal KTX2 transcoder (`engine/assets/textures.mjs`) is n
 - Native binaries built with GCC or MinGW-w64 link `libstdc++` and `libgcc` (GPL-3.0 with the GCC Runtime Library Exception), and Linux binaries link `glibc` (LGPL-2.1). Static linking or shipping MinGW runtime DLLs carries runtime license obligations that distributors must review.
 - Emscripten browser outputs embed permissive runtime code (LLVM/libc++, musl, Emscripten glue and Emdawnwebgpu) rather than GPL or LGPL by default, subject to auditing your installed `emsdk` version.
 - Audit `pnpm-lock.yaml` and `node_modules/` in a source checkout before redistributing any JavaScript packages, and check compatibility separately before combining copyleft libraries with proprietary vendor DLLs or non-permissive user `.glb` assets.
+
+### Night Line ticket
+
+The original [print layout](examples/night-line/ticket-ink.mjs), [model and movement](examples/night-line/ticket.py) were authored for RaySynapse on 18 December 2026 under this repository's MIT licence. The generator uses the existing IBM Plex Mono and Manrope packages and credits above, both under [SIL OFL 1.1](https://openfontlicense.org/open-font-license-official-text/). It rasterizes the text into an ink atlas. No font files are embedded in the model. Chromium, Playwright and Blender 5.1 are local authoring tools. The generated images, Blender projects, GLBs, pose observations and runtime packs remain local.

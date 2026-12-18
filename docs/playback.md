@@ -68,3 +68,9 @@ At one second, the strip's top edge moves 0.84 units right and 0.12 up. The hing
 - For a model change, prepare a new [ClipPlayer](../examples/model-viewer/clip-player.hpp) and scene together. Swap both in only after upload succeeds. Use an inactive player for static scenes.
 
 Default skinning preserves vertex RGBA. Opt into `ClipOptions::packedMotion` only with a matching motion shader, an opaque actor at the end of the dynamic range and opaque vertex colours. It stores the previous position with RGB8. Pass camera cuts through `view.cut` so submission resets motion and history. Use the [engine animation API](../engine/animation/README.md#use-it-in-another-application) for independent actors sharing a stage.
+
+## Follow the deformed surface
+
+For smooth, deforming geometry, try the optional [surface reconstruction](../engine/animation/README.md#follow-the-deformed-surface). In a copy of the viewer stage, add `rig-surface 0` for the first draw of the attached rig. Choose a draw with its own vertices. The player rejects an absent rig, a missing draw, shared vertices across draws and conflicting UV orientations. Split the vertices or remove the line and reopen the stage to keep authored shading.
+
+The [ticket](../examples/night-line/README.md#bend-the-ticket) demonstrates this on a moving sheet. The example runs the CPU pass after skinning and before upload. Look for shading that follows the bend, including the small curl near the corner. It cannot remove a ripple in the geometry or repair moving shadow bands.

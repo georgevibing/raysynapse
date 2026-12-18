@@ -2,6 +2,49 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## C23 ticket bend and motion rejection
+
+**P2.4 and P1.4 · 18 December 2026 · Experimental.** [Bend the ticket](../examples/night-line/README.md#bend-the-ticket) in Night Line. Use [the comparison](viewer-review.md#compare-a-surface-correction) for the deliberately difficult five-joint rig. Both use a morph and a skin. Studio and surface correction are opt-in. The viewer stage selects an independent draw. The library takes caller geometry.
+
+### What changes in motion
+
+The paper now curls across the clip and casts a moving shadow on the walnut. Sparse keys increased sampled peak longitudinal stretch from 2.35% to 7.41%. Sampling the arc every tick reduced it to 0.289% at a lift of 50.3 mm. This change to the authored example accounts for most of the visible improvement.
+
+Skinning a normal as a locally rigid vector misses the [spatial gradient of the weights](https://cims.nyu.edu/gcl/papers/EG2014-Lighting.pdf). The optional [CPU pass](../engine/animation/surface.hpp) follows the triangle and vertex stages of [Epic's tangent recomputation](https://dev.epicgames.com/documentation/en-us/unreal-engine/skeletal-mesh-rendering-paths-in-unreal-engine#recomputetangents). It caches rest angles and [UV directions](https://pbr-book.org/4ed/Shapes/Triangle_Meshes), then rebuilds frames after deformation. Preserve artist normals by default. Split shared edges at hard or mirrored seams. Validate normal maps in the target application before opting in.
+
+| Blender 5.1 interior comparison | Worst normal error | Above 0.5° out of 402,325 |
+|---|---:|---:|
+| Stress, stock transforms | 6.7793° | 159,005 |
+| Stress, local least-squares differential with rest correction | 0.6366° | 44 |
+| Stress, reconstructed triangles | 0.1146° | 0 |
+| Arc, stock transforms | 0.3704° | 0 |
+| Arc, reconstructed triangles | 0.2660° | 0 |
+
+Both final GLBs passed Khronos validation with zero errors and warnings. Positions stayed within 0.038 mm. Live and clip bounds and previous positions passed. Recheck the cut edges, tangents, morph-only objects, an unrelated model and an independent active host. These checks cover geometric agreement with Blender. They do not establish glTF conformance.
+
+On the arc at tick 41, enabling the pass changes at most one RGB code in either player. Dark bands beside the serial number move at ticks 39–41. In a copy of `ticket.stage`, change only `shadow -0.07` to `point -0.07`. In the 80 × 130 crop at (1112,340), the shadow changes up to 24 codes. Check the winning blocker against a converged light integral and the serrated cast edge on the board. The full-frame native to browser peak at 41 reaches 71 codes. Independent motion, cross-API differences and [release qualification](qualification.md) remain open.
+
+### Cost of the difficult bend
+
+The isolated viewer used the ticket changes on `d7d0a77`, before the separate Particle Lab merge. RTX 4090, driver 616.92, Chromium 160.0.8195.19, 1672 × 941 at 4× MSAA. The timing entry point reproduced all five untimed probes exactly per variant and API. Reconstructing the surface changed 115,111 native and 115,104 browser pixels at tick 41. Three alternating pairs per API ran 60 warm and 360 measured frames each. Each column gives the worst trial in milliseconds except for explicit GPU bytes.
+
+| API | Frame | GPU p95 / p99 | CPU p95 / p99 | Longest frame | Bytes |
+|---|---|---:|---:|---:|---:|
+| D3D12 | Stock | 7.287 / 7.494 | 1.621 / 1.838 | 9.40 | 437,837,824 |
+| D3D12 | Reconstructed | 7.383 / 7.615 | 1.922 / 2.077 | 9.85 | 437,837,824 |
+| WebGPU | Stock | 7.799 / 8.061 | 3.125 / 3.480 | 20.34 | 393,384,880 |
+| WebGPU | Reconstructed | 7.864 / 7.995 | 3.365 / 3.610 | 20.93 | 393,384,880 |
+
+All twelve trials met the frame, submission and payload limits. The difference in worst CPU p95 was +0.301 ms native and +0.240 ms in Chromium. The clock log ends about seven seconds early. Keep the earlier 8.595 ms CPU p99 outlier open. This offscreen test excludes presentation and capture. Check the combined revision, display pacing and held-out content before qualifying.
+
+### Why the counter flashes
+
+The six-shadow counter control at `97c2197` uses Studio, a 31.26 mm focal length and no bloom. A four-sample diagnostic and independent float replay traced the history decision. The shipping shader is unchanged.
+
+- At tick 39 near (928,432), the vertical spread across samples is 0.00157 px before storage on both APIs. Half precision rounds it to 0 and 0.01436 px, straddling the 1/128 px test. At tick 40 at (928,454), native blends 43.8% history while the browser loses support and blends none. Red is 232 and 176 against 199 at 64 × 64 offsets with four samples each.
+- At tick 270 at (646,509), draws 101 and 102 agree in order. Motion already straddles the threshold before storage at 0.00976 and 0.00611 px. History is 0 and 86.5%. Red is 53 and 229. A preliminary reference near 99 still needs convergence. Extra storage precision alone cannot fix both.
+- At ticks 120–121, red jumps from 47 to 242 with zero history. Keep this sampling defect separate. Next compare surface identity and depth correspondence with the [FSR2 reconstruction approach](https://github.com/GPUOpen-Effects/FidelityFX-FSR2/blob/master/src/ffx-fsr2-api/shaders/ffx_fsr2_reconstruct_dilated_velocity_and_previous_depth.h), with history disabled and with converged current-time integration. Keep the original thresholds and the unseen take.
+
 ## Particle Lab
 
 **P2.2 · 18 December 2026 · Experimental.** Start with [the editor](../examples/particle-lab/README.md) or use the primitives directly. Controls for the four optics variants are in the [fire review](../examples/last-coal/review/README.md). The [shared gate](qualification.md) remains in force. The disabled reference is the public renderer at `d7d0a77`.

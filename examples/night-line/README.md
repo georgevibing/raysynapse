@@ -76,3 +76,35 @@ Play the take with **T**. After the second cut watch the rim of the right-hand p
 The plate needs one visible opaque draw covering the entire 170 × 90 mm rectangle. Shared triangle edges are fine. Overlaps, holes and panels at different depths can make the stage fail to load. Keep the projected panel flat within 0.01 mm and at most 256 clipped triangles to bound this example’s load-time checks. If it fails, restore the original receiver or open the pack without the stage to inspect the surface. The shared decal projector has no such triangle limit.
 
 **Limits.** This is a front-facing set with a walkable inspection area. It uses a fixed rigid clock, the [CPU effects example](../../docs/fx.md), six shadowed lights (seven in the counter take) and additional unshadowed fills. The projection needs a stationary flat +Z surface. Glass volume, reflections, indirect transport, lens blur and GPU particle simulation remain outside this shot. Check the [test log](../../docs/progress.md) before drawing quality or performance conclusions. See [asset credits](../../NOTICES.md#night-line).
+
+## Bend the ticket
+
+Build the hall and viewer first. This example separates a paper ticket from its rigid brass clip. When the paper curls, the stock's printed lines follow the bend. Inspect the free edge and the shadow on the board. The close camera deliberately exposes shadow steps on the coupon.
+
+Use the same [Playwright and Chromium setup](../../docs/viewer-review.md#capture-the-railway-hall) as the measurement tool. The ink generator draws original text and lines with the two website fonts. It runs locally. Choose fresh paths for each build.
+
+```powershell
+$example = "examples/night-line"
+node "$example/ticket-ink.mjs" out/ticket/face.png
+blender -t 2 -b --factory-startup --python-exit-code 1 --python "$example/ticket.py" -- out/ticket/arc
+node engine/animation/compile.mjs out/ticket/arc/ticket.glb out/ticket/arc/ticket.rig
+out/viewer/player/model-viewer.exe out/night-line/night-line.pack --stage "$example/ticket.stage" --rig out/ticket/arc/ticket.rig --studio --shot-frame 38
+```
+
+For WebGPU follow the [counter steps](#flip-the-counter-sign) with a fresh web directory. Use the same pack and substitute `ticket.stage` and `out/ticket/arc/ticket.rig` as `demo.stage` and `demo.rig`. Open the [ticket camera](http://127.0.0.1:8081/?stage&rig&still&shot=38). Toggle Studio with Y. Press T to return to orbit and T again for the take. Backtick enters or leaves free flight.
+
+The [stage](ticket.stage) selects actor draw 22. Remove the `rig-surface` line from a copy and reopen it to compare the original shading. Other models can use a different index. If the mesh order changes, inspect the compiled draws and update the index. The engine has no knowledge of the ticket, clip or camera.
+
+### Check the difficult bend
+
+The five-joint stress version deliberately stretches and ripples. Keep it as a regression case for the [surface frame test](../../docs/playback.md#follow-the-deformed-surface). Run these commands from a C++23 developer shell after making the ink above.
+
+```powershell
+blender -t 2 -b --factory-startup --python-exit-code 1 --python "$example/ticket.py" -- out/ticket/stress --stress
+node engine/animation/compile.mjs out/ticket/stress/ticket.glb out/ticket/stress/ticket.rig
+cmake -S "$example/review" -B out/ticket-review -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build out/ticket-review --target ticket-check
+out/ticket-review/ticket-check.exe out/ticket/stress/ticket.rig out/ticket/stress/eval.txt 22
+```
+
+Expect 3,325 interior samples at each of 121 ticks, positions within 0.1 mm, normals within 0.5° of Blender, valid bounds and exact previous positions. Omit the final 22 to reproduce the expected normal failure. Repeat with the arc files for a gentler bend. The checker reads trusted local outputs in the layout written by [ticket.py](ticket.py). It excludes the cut edge and hardware. Rebuild both files together after an edit.

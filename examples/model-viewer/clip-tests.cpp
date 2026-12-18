@@ -791,6 +791,52 @@ void testClipBoundsArithmetic() {
     check(rig, "Accumulated joint rotation rounding escaped the clip bounds");
 }
 
+void testSurfaceFrames(const std::filesystem::path& ribbon) {
+    // Split the ribbon into two interleaved index ranges in actor-local space.
+    using namespace engine;
+    auto setup = [&](bool shared) {
+        auto scene = makeStaticTriangleScene();
+        auto actor = animation::appendActor(scene, ribbon);
+        const auto first = actor.firstVertex;
+        auto& draw = scene.draws[actor.firstDraw];
+        const auto start = draw.firstIndex;
+        const uint32_t ids[] = {0, 1, 4, 2, 3, shared ? 4u : 5u};
+        for (size_t i = 0; i < 6; ++i)
+            scene.indices[start + i] = first + ids[i];
+        draw.indexCount = 3;
+        auto second = draw;
+        second.firstIndex += 3;
+        scene.draws.push_back(second);
+        ++actor.drawCount;
+        return std::pair(std::move(scene), std::move(actor));
+    };
+    ClipPlayer p;
+    auto [scene, actor] = setup(false);
+    const auto first = actor.firstVertex;
+    const auto before = scene.vertices;
+    for (auto& vertex : actor.rig.vertices)
+        vertex.normal = {0, 1, 0};
+    p.attachActor(scene, std::move(actor), {.surfaceDraw = 0});
+    require(p.surfaceSpan() == 5 && p.step(scene, 1. / 60.), "Surface publish");
+    for (auto v : {0, 1, 4})
+        requireNearVec3(scene.vertices[first + v].normal, {0, 0, 1}, 1e-5f, "Wrong surface normal");
+    for (auto v : {2, 3, 5})
+        requireNearVec3(scene.vertices[first + v].normal, {0, 1, 0}, 1e-5f, "Unselected normal changed");
+    require(std::memcmp(before.data(), scene.vertices.data(), sizeof(render::Vertex) * first) == 0,
+            "Surface modified static prefix");
+    const auto old = p.actor();
+    auto [badScene, badActor] = setup(true);
+    const auto revision = badScene.deform.revision;
+    requireThrows([&] { p.attachActor(badScene, std::move(badActor), {.surfaceDraw = 0}); },
+                  "Surface leaked across draws");
+    require(old == p.actor() && badScene.deform.revision == revision && p.step(scene, 1. / 60.),
+            "Failed surface load corrupted active state");
+    auto [other, index] = setup(false);
+    requireThrows([&] { p.attachActor(other, std::move(index), {.surfaceDraw = 2}); }, "Missing surface draw");
+    p.clear();
+    require(p.surfaceSpan() == 0, "Surface leaked after clear");
+}
+
 void testMotionBoundsRejectsNoActor(const std::filesystem::path& ribbon) {
     auto scene = makeStaticTriangleScene();
     ClipPlayer inactive, detached;
@@ -814,6 +860,7 @@ int main(int argc, char** argv) try {
     testValidationAndErrorRecovery(argv[1]);
     testRestOnlyAndPackedLimits(argv[1]);
     testMixedRanges(argv[1]);
+    testSurfaceFrames(argv[1]);
     testMotionBoundsContainmentAndNoSideEffects(argv[1]);
     testClipBoundsArithmetic();
     testMotionBoundsRejectsNoActor(argv[1]);

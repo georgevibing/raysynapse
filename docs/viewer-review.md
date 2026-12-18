@@ -179,3 +179,17 @@ Image entries accept a `.png` path, `{ "path": "frame.rgba", "width": W, "height
 - **Exit 4 (`MISSING_ENTRY_POINT` / `STALE_ENTRY_POINT` / `INVALID_TARGET` / `TARGET_MISMATCH` / `REPEATED_EVIDENCE` / `*_INSENSITIVE`)**: rebuild the viewer binary from the current revision so its file path, SHA-256, and mtime are valid, populate `adapterType`, `expected`, and `actual` target fields, and re-capture distinct `>= 8x8` camera/tick/feature-off probes before re-running.
 - **Exit 3 (`MISSING_GPU_SOURCE` / `INVALID_GPU_SOURCE` / `MISSING_GPU_TIMING` / `GPU_INFERRED_FROM_CPU` / `DUPLICATE_TRIAL_ID` / `NON_ALTERNATING_ORDER` / `INVALID_SAMPLE`)**: label `gpuSource` with a known GPU timestamp query source, collect strictly positive per-frame GPU timestamps (never `0` or CPU submit times), assign unique trial IDs, and strictly alternate the same cohort forward and reversed across `>= 3` warmed trials of `>= 360` frames.
 - **Exit 5 or 6**: inspect `worstCoordinate`, `worstSignedTemporalError`, and per-trial `p95Ms`/`p99Ms` (both `maxTrialP95Ms` and `pooledP95Ms`) in the JSON report to isolate the failing frame or trial spike.
+
+## Compare a surface correction
+
+Use the [stress rig and ink](../examples/night-line/README.md#check-the-difficult-bend) and the two measurement players above. The control and comparison files must match apart from comments and one `rig-surface` line. The runner checks actual activation, camera and motion and compares captured output through the timing entry before the warmed trials.
+
+```powershell
+$fixture = "examples/night-line"
+$pair = @("--pack", "out/night-line/night-line.pack", "--rig", "out/ticket/stress/ticket.rig",
+          "--stage", "$fixture/ticket-control.stage", "--surface-stage", "$fixture/ticket-surface.stage",
+          "--route", "take", "--variants", "viewer,surface", "--proof-at", "41")
+node "$tool/runner.mjs" @players @pair --mode timing --out "$run/bend"
+```
+
+The two Studio views differ only in surface reconstruction. `--proof-at` is a zero-based tick in the submitted route. Choose a tick where the surface bends. To diagnose a failure, compare the clean and check images at that tick, verify the rig's draw number and run the offline checker before timing again. Omit the comparison stage and use `--variants viewer` for the control alone.

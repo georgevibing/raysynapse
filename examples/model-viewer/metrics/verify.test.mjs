@@ -159,3 +159,10 @@ test('Validate rig containment metadata when present without rejecting legacy re
     assert.throws(() => checkFrame({ ...row, view: { ...rigView, ...patch } }, request, look, 1, true), JSON.stringify(patch));
   }
 });
+
+test('surface draw is one nonnegative actor-local index', () => {
+  const view = 'view 0 0 1 0\n';
+  assert.equal(parseStage(view + 'rig-surface 0').surfaceDraw, 0);
+  for (const arg of ['-1', '1.2', '+2', '', '1 2', '2147483648', '0\nrig-surface 0'])
+    assert.throws(() => parseStage(view + 'rig-surface ' + arg));
+});

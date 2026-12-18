@@ -34,6 +34,10 @@ export function parseStage(text) {
       spec.shadow = (spec.shadow ?? 0)+1;
       spec.lights++;
     }
+    else if (kind === 'rig-surface' && spec.surfaceDraw == null && fields.length === 1) {
+      assert(/^\d+$/.test(fields[0]) && Number(fields[0]) <= 2147483647);
+      spec.surfaceDraw = Number(fields[0]);
+    }
     else if (kind === 'rig-origin' && !spec.rigOrigin && fields.length === 3) {
       spec.rigOrigin = fields.map(Number);
       assert(spec.rigOrigin.every(x => Number.isFinite(x) && Math.abs(x) <= 10000));

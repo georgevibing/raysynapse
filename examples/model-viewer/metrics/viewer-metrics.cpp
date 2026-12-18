@@ -115,6 +115,7 @@ std::string inspect() {
         // Posed local box transformed to world space. Corners need not be actual vertices.
         const auto rigBounds = viewer->playback().actorWorldBounds(viewer->metricsScene());
         s << ",\"rigVertices\":" << viewer->playback().actor()->rig.vertices.size()
+          << ",\"surfaceSpan\":" << viewer->playback().surfaceSpan()
           << ",\"rigTime\":" << viewer->playback().time()
           << ",\"rigClip\":" << viewer->playback().clipIndex()
           << ",\"rigMinimum\":" << vec3(rigBounds.minimum)

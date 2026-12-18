@@ -103,3 +103,28 @@ The default little-endian prefix starts with `SKIN0001` and counts for bones, bi
 5. The ordinary [scene pack](../assets/README.md) follows with signature `SCENE001`, a single identity root and the same vertex count. Hosts can supply their own eight-byte `signature` and `meshSignature` to the writer and [ReadOptions](import.hpp). Keep signatures in sync and version any incompatible layout change.
 
 The reader limits a pack to 16,384 nodes, 65,536 bindings, 2,000,000 vertices, 8,192 morphs, 8,000,000 sparse deltas, 4,096 clips, 250,000 tracks and 8,000,000 stored samples. Budget for rest and deformed vertices, pose buffers, textures and upload bandwidth separately.
+
+## Follow the deformed surface
+
+A joint can leave one end of a sheet still while pulling the other end up. The transformed rest normals can miss that slope. Use [SurfaceFrames](surface.hpp) after skinning when the mesh itself should determine the shading. Leave it out to keep authored normals and tangents.
+
+```cpp
+#include <engine/animation/surface.hpp>
+#include <stdexcept>
+
+engine::animation::SurfaceFrames frames;
+// Bind once with the rest vertices of an independently indexed surface.
+// The index triplets refer to the full scene. firstVertex is the slice's base.
+if (!frames.bind(restVertices, triangleIndices, firstVertex))
+    throw std::invalid_argument("Check surface indices, positions, UVs and mirror seams");
+
+// After each successful skin, before the upload of this pose.
+if (!frames.update(deformedVertices))
+    throw std::runtime_error("Check the vertex count and finite positions");
+```
+
+Use the same vertex order and span size for both calls. Split vertices along hard edges and texture seams, especially at reflected islands. Bind again after UV or topology changes. Use one instance per independently updated surface. Publish the changed vertices with the normal scene deformation revision. The helper adds no upload or revision of its own.
+
+Bind caches the triangle indices, corner angles and UV directions. Update accumulates current face normals and U directions with those fixed weights, then orthogonalizes each tangent. This CPU approximation works best for modest stretch. It does not reproduce a particular normal-map baker. Collapsed rest triangles use equal weights. Current collapsed triangles contribute nothing. A zero total leaves the input frame alone. Degenerate UVs use the projected input tangent or a perpendicular axis. Previous positions, colour, UVs and bounds stay intact.
+
+Use a consistent winding. Mirroring the geometry reverses its face orientation. Preserve the authored path for custom normals, severe stretch or collapsing folds where this convention is unsuitable. Check the [ticket example](../../examples/night-line/README.md#bend-the-ticket) for a selected draw and an independent geometry comparison.

@@ -12,7 +12,7 @@ const require = createRequire(import.meta.url);
 const { PNG } = require('pngjs');
 const { values: options } = parseArgs({ options: {
   ...Object.fromEntries(['native', 'web', 'pack', 'stage', 'rig', 'out', 'mode', 'variants', 'api', 'samples', 'frames',
-    'warm', 'trials', 'route', 'poses', 'adapter', 'looks', 'capture-at'].map(k => [k, { type: 'string' }])),
+    'warm', 'trials', 'route', 'poses', 'adapter', 'looks', 'capture-at', 'surface-stage', 'proof-at'].map(k => [k, { type: 'string' }])),
   trace: { type: 'boolean' },
   headed: { type: 'boolean' },
 } });
@@ -30,14 +30,28 @@ const stagePath = options.stage ? resolve(options.stage) : null;
 const rigPath = options.rig ? resolve(options.rig) : null;
 assert(!rigPath || stagePath, '--rig requires --stage');
 const stage = stagePath ? parseStage(readFileSync(stagePath, 'utf8')) : null;
+const surfacePath = options['surface-stage'] ? resolve(options['surface-stage']) : null;
+if (surfacePath) {
+  assert(stage && rigPath && stage.surfaceDraw == null, 'Start with an uncorrected stage and a rig');
+  const { surfaceDraw, ...control } = parseStage(readFileSync(surfacePath, 'utf8'));
+  assert(surfaceDraw != null, 'Supply a matching stage with rig-surface');
+  assert.deepEqual(control, stage, 'Only the rig surface may change');
+  const withoutSurface = text => text.split(/\r?\n/).map(x => x.trim())
+    .filter(x => x && !x.startsWith('#') && !x.startsWith('rig-surface '));
+  assert.deepEqual(withoutSurface(readFileSync(surfacePath, 'utf8')), withoutSurface(readFileSync(stagePath, 'utf8')));
+}
 const samples = +(options.samples ?? (stage ? 4 : 1));
 assert(!stage || samples === 4, 'A stage must use 4x photometric rendering');
 const warm = +(options.warm ?? (mode === 'capture' ? 0 : 60));
 const frames = +(options.frames ?? (mode === 'capture' ? 1 : 360));
 const trials = +(options.trials ?? (mode === 'timing' || mode === 'control' ? 3 : 1));
+const proofAt = +(options['proof-at'] ?? Math.min(7, warm + frames - 1));
+assert(Number.isInteger(proofAt) && proofAt >= 0 && proofAt < warm + frames, 'Invalid proof tick');
 const route = options.route ?? 'orbit';
-const looks = options.looks ? JSON.parse(readFileSync(options.looks)) : variants;
+const looks = options.looks ? JSON.parse(readFileSync(options.looks)) : { ...variants };
+if (surfacePath) looks.surface = { ...looks.viewer, surface: true };
 const requested = (options.variants ?? 'default,cinema').split(',');
+if (surfacePath) assert.deepEqual(requested, ['viewer', 'surface'], 'Pair --variants viewer,surface');
 const compareGPU = options.adapter ?? '4090';
 const captures = options['capture-at']?.split(',').map(Number);
 const custom = options.poses ? JSON.parse(readFileSync(options.poses)) : null;
@@ -60,6 +74,7 @@ assert.deepEqual(looks.default, variants.default, 'Control look must remain unch
 for (const name of requested) {
   assert(/^[a-z0-9][a-z0-9-]{0,40}$/.test(name) && Object.hasOwn(looks, name), 'Unknown look ' + name);
   const x = looks[name];
+  assert(!x.surface || (name === 'surface' && surfacePath));
   assert(typeof x.studio === 'boolean' && typeof x.filmic === 'boolean');
   assert([x.temperature, x.contrast, x.saturation, x.bloom, x.debug].every(Number.isFinite));
   assert(Number.isInteger(x.debug));
@@ -90,6 +105,7 @@ for (const api of apis) {
 const packHash = hashFile(pack);
 if (sources.native && sources.web) assert.deepEqual(sources.native.inputs.map(x => x.digest),
   sources.web.inputs.map(x => x.digest), 'Player source digests do not match');
+const surfaceHash = surfacePath ? hashFile(surfacePath) : null;
 const stageHash = stagePath ? hashFile(stagePath) : null;
 const rigHash = rigPath ? hashFile(rigPath) : null;
 const routeSteps = path(warm + frames, route, custom, stage);
@@ -98,6 +114,7 @@ const hashRoute = sha(JSON.stringify(routeSteps));
 mkdirSync(destination);
 writeJson(join(destination, 'inputs.json'), { mode, trace: !!options.trace, samples, warm, frames, trials, route, width, height,
   requested, looks, apis, packHash, hashRoute, programs, sources, routeSteps,
+  proofAt, surfaceHash, surfacePath: surfacePath ? relative(destination, surfacePath) : null,
   stage, stagePath: stagePath ? relative(destination, stagePath) : null, stageHash,
   rigPath: rigPath ? relative(destination, rigPath) : null, rigHash,
   native: relative(destination, native), web: relative(destination, web), pack: relative(destination, pack) });
@@ -106,7 +123,7 @@ function nativeRun(dir, steps, look, profile) {
   const input = [[samples, steps.length, +look.studio, +look.filmic, look.temperature,
     look.contrast, look.saturation, look.bloom, look.debug, look.focal ?? 0, look.sensor ?? 24, look.ev ?? 0],
     ...steps.map(s => [s.tick, s.yaw, s.pitch, s.zoom, s.light, +!!s.capture, +s.cut, +!!s.take])];
-  const files = [stagePath, rigPath].filter(Boolean);
+  const files = [look.surface ? surfacePath : stagePath, rigPath].filter(Boolean);
   const result = spawnSync(join(native, 'viewer-metrics.exe'), ['--perf', pack, dir, profile, ...files], {
     input: input.map(line => line.join(' ')).join('\n') + '\n',
     windowsHide: true, timeout: 1_800_000, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
@@ -125,7 +142,7 @@ async function browserRun(dir, steps, look, profile) {
   const playwright = require(process.env.VIEWER_PLAYWRIGHT ?? '@playwright/test');
   const files = new Map(Object.keys(programs.web).map(f => ['/' + f, join(web, f)]));
   files.set('/input.pack', pack);
-  if (stagePath) files.set('/input.stage', stagePath);
+  if (stagePath) files.set('/input.stage', look.surface ? surfacePath : stagePath);
   if (rigPath) files.set('/input.rig', rigPath);
   const mime = { '.html': 'text/html', '.js': 'application/javascript', '.mjs': 'application/javascript',
     '.wasm': 'application/wasm' };
@@ -216,6 +233,7 @@ async function run(api, name, profile, steps, label, warmup) {
     if (rigPath) {
       const { rigVertices, firstPackedDraw, moteLive, moteDraw } = rows[i].view;
       assert(rigVertices > 0, 'Missing actor');
+      assert.equal(rows[i].view.surfaceSpan > 0, !!look.surface || stage.surfaceDraw != null, 'Rig surface mismatch');
       if (stage.fx) assert.equal(moteLive, 256, 'Missing live particles');
       if (look.studio) {
         assert(Number.isInteger(firstPackedDraw), 'Missing packed actor motion');
@@ -250,7 +268,7 @@ for (const api of apis) {
   }
   // Proof on the same entry point, same pack and same view as timed runs, prior to scaling up.
   // Never reuse a warmed process between variants. Capture during proof only.
-  const steps = routeSteps.slice(0, Math.min(8, routeSteps.length)).map(step => ({ ...step }));
+  const steps = routeSteps.slice(0, proofAt + 1).map(step => ({ ...step }));
   steps.at(-1).capture = true;
   const tick = steps.at(-1).tick;
   // Two independent sensitivity pairs. Keep time and light fixed during the first.
@@ -277,6 +295,7 @@ for (const api of apis) {
     };
     preflight.push({ api, name, tick, witnesses, clean: a.digest, probe: b.digest,
       off: off.captures[0].digest, delta, activation });
+    if (surfacePath && name === 'viewer') off = probe;
     writeFileSync(join(destination, 'preflight.json'), JSON.stringify(preflight, null, 2));
     assert.deepEqual(clean.captures.map(c => c.digest), probe.captures.map(c => c.digest),
       'Timing changed rendered pixels. Examine clean/check PNGs');
@@ -305,6 +324,7 @@ for (const api of apis) {
   }
 }
 assert.equal(hashFile(pack), packHash, 'Scene changed during test');
+if (surfacePath) assert.equal(hashFile(surfacePath), surfaceHash, 'Surface stage changed during test');
 if (stagePath) assert.equal(hashFile(stagePath), stageHash, 'Stage changed during test');
 if (rigPath) assert.equal(hashFile(rigPath), rigHash, 'Rig changed during test');
 const failures = reports.filter(r => r.failures?.length);

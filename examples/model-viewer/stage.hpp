@@ -29,6 +29,7 @@ struct Stage {
     float yaw = 0, pitch = 0, zoom = 1, azimuth = 0;
     glm::vec3 key{1};
     bool enabled = false;
+    int surfaceDraw = -1;
     bool effects = false;
     glm::vec3 decal{}, emitter{}, rigOrigin{0};
 
@@ -73,6 +74,15 @@ struct Stage {
                 lamp.range = number(.01f, 10000);
                 lamp.radius = number(.001f, lamp.range);
                 result.lights.push_back(lamp);
+            } else if (kind == "rig-surface" && result.surfaceDraw == -1) {
+                std::string token;
+                row >> token;
+                unsigned draw = 0;
+                const auto end = token.data() + token.size();
+                const auto parsed = std::from_chars(token.data(), end, draw);
+                if (parsed.ec != std::errc{} || parsed.ptr != end || draw > 2147483647u)
+                    throw std::invalid_argument("rig-surface needs one nonnegative draw index");
+                result.surfaceDraw = static_cast<int>(draw);
             } else if (kind == "rig-origin" && !haveRigOrigin) {
                 result.rigOrigin = {number(-10000, 10000), number(-10000, 10000), number(-10000, 10000)};
                 haveRigOrigin = true;

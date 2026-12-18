@@ -260,11 +260,14 @@ class Viewer {
             SceneEffects nextEffects;
             if (nextStage.effects)
                 nextEffects.prepare(*nextScene, nextStage.decal, nextStage.emitter);
+            if (nextStage.surfaceDraw >= 0 && stageRig.empty())
+                throw std::invalid_argument("rig-surface requires a stage rig");
             if (!stageRig.empty()) {
                 // This entire scene is still private to the pending load.
                 auto actor = engine::animation::appendActor(*nextScene, stageRig);
                 nextScene->nodes.at(actor.node).local[3] += glm::vec4(nextStage.rigOrigin, 0);
-                nextClips.attachActor(*nextScene, std::move(actor), {.prefix = nextEffects.range()});
+                nextClips.attachActor(*nextScene, std::move(actor), {.prefix = nextEffects.range(),
+                                                                  .surfaceDraw = nextStage.surfaceDraw});
                 nextBounds = motionBounds(nextClips, *nextScene);
             }
             const SceneDrawCounts nextCounts = computeSceneDrawCounts(*nextScene);

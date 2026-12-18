@@ -3,6 +3,7 @@
 #include "dynamic-range.hpp"
 #include "scene_view.hpp"
 #include <engine/animation/import.hpp>
+#include <engine/animation/surface.hpp>
 #include <engine/render/renderer.hpp>
 #include <algorithm>
 #include <cmath>
@@ -15,6 +16,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace model_viewer {
 
@@ -27,12 +29,15 @@ struct ClipOptions {
     double speed = 1.0;
     bool packedMotion = false;      // Opt-in only; default preserves authored vertex RGBA colour.
     DynamicRange prefix{};         // Optional dynamic RGBA draws preceding the final actor.
+    int surfaceDraw = -1;          // Optional actor-local draw with independent vertex indices.
 };
 
 // Opt-in rigged-model playback adapter for the model viewer.
 // Default-constructed instances are inactive and leave the static .pack / rest-pose .glb path unaffected.
 class ClipPlayer {
   public:
+    [[nodiscard]] size_t surfaceSpan() const noexcept { return surfaceCount_; }
+
     void clear() noexcept { *this = ClipPlayer{}; }
 
     // Load a compiled .rig (from offline glTF rig compiler or ribbon.rig) into a fresh Scene.
@@ -85,6 +90,36 @@ class ClipPlayer {
                         std::ranges::all_of(rig.vertices, [](const auto& v) { return v.color.w == 1.0f; });
         if (!next.setPackedMotion(options.packedMotion))
             throw std::invalid_argument("Packed motion requires an opaque rig with opaque vertex colours");
+        if (options.surfaceDraw < -1)
+            throw std::invalid_argument("Invalid surface draw");
+        if (options.surfaceDraw >= 0) {
+            const auto part = static_cast<uint32_t>(options.surfaceDraw);
+            if (part >= mesh.drawCount)
+                throw std::invalid_argument("rig-surface index exceeds actor draw count");
+            const auto& draw = scene.draws[mesh.firstDraw + part];
+            if (!draw.indexCount || draw.firstIndex > scene.indices.size() ||
+                draw.indexCount > scene.indices.size() - draw.firstIndex)
+                throw std::invalid_argument("Invalid surface drawing range");
+            auto indices = std::span(scene.indices).subspan(draw.firstIndex, draw.indexCount);
+            const auto [low, high] = std::minmax_element(indices.begin(), indices.end());
+            if (*low < mesh.firstVertex || *high - mesh.firstVertex >= rig.vertices.size())
+                throw std::invalid_argument("Surface spans another actor");
+            next.surfaceStart_ = *low;
+            next.surfaceCount_ = size_t(*high) - *low + 1;
+            std::vector<uint8_t> used(next.surfaceCount_);
+            for (auto i : indices)
+                used[i - *low] = 1;
+            for (const auto& other : std::span(scene.draws).subspan(mesh.firstDraw, mesh.drawCount)) {
+                if (&other == &draw)
+                    continue;
+                for (auto i : std::span(scene.indices).subspan(other.firstIndex, other.indexCount))
+                    if (i >= *low && i <= *high && used[i - *low])
+                        throw std::invalid_argument("Split rig-surface vertices shared with other draws");
+            }
+            const auto rest = std::span(rig.vertices).subspan(*low - mesh.firstVertex, next.surfaceCount_);
+            if (!next.frames_.bind(rest, indices, *low))
+                throw std::invalid_argument("Cannot prepare surface triangles");
+        }
         scene.updateWorld();
         next.dirty_ = true;
         next.pendingCut_ = true;
@@ -354,6 +389,8 @@ class ClipPlayer {
             if (!actor_->skin(scene, player_, true))
                 return false;
         }
+        if (surfaceCount_ && !frames_.update(std::span(scene.vertices).subspan(surfaceStart_, surfaceCount_)))
+            return false;
         publishedRevision_ = scene.deform.revision;
         motionLive_ = packedMotion_ && !motionReset_;
         dirty_ = false;
@@ -391,6 +428,8 @@ class ClipPlayer {
     std::unique_ptr<engine::animation::Actor> actor_;
     DynamicRange prefix_, range_;
     engine::animation::Player player_;
+    engine::animation::SurfaceFrames frames_;
+    size_t surfaceStart_ = 0, surfaceCount_ = 0;
     int clipIndex_ = -1;
     bool looping_ = true;
     bool playing_ = false;
