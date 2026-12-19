@@ -6,6 +6,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -94,19 +95,64 @@ async function restore({ repository, revision }, log = console.log) {
   return folder;
 }
 
+// Read previous template files either from the cached renderer folder or from git at the old commit (M11).
+function previousTemplateSource(old, repository) {
+  const cached = full(old) && folderOf(old);
+  if (cached && existsSync(join(cached, 'examples/starter/template'))) {
+    const base = join(cached, 'examples/starter/template');
+    return {
+      read(name) {
+        const file = join(base, name);
+        return existsSync(file) ? readFileSync(file) : null;
+      },
+      list() {
+        const out = new Map();
+        for (const item of readdirSync(base, { recursive: true, withFileTypes: true }))
+          if (item.isFile()) {
+            const file = join(item.parentPath, item.name);
+            out.set(relative(base, file).replaceAll('\\', '/'), sha256(readFileSync(file)));
+          }
+        return out;
+      },
+    };
+  }
+  if (!full(old) || !haveGit()) return null;
+  const local = read('raysynapse.local.json')?.renderer;
+  const candidates = [local ? resolve(project, local) : null, address(repository)];
+  const gitRepo = candidates.find((dir) => dir && existsSync(join(dir, '.git')) && git(['-C', dir, 'cat-file', '-e', `${old}^{commit}`]).status === 0);
+  if (!gitRepo) return null;
+  const readGit = (name) => {
+    const res = spawnSync('git', ['-C', gitRepo, 'show', `${old}:examples/starter/template/${name}`], { windowsHide: true, maxBuffer: 16 * 1024 * 1024 });
+    return res.status === 0 ? res.stdout : null;
+  };
+  return {
+    read: readGit,
+    list() {
+      const out = new Map();
+      const listed = git(['-C', gitRepo, 'ls-tree', '-r', '--name-only', old, 'examples/starter/template']);
+      if (listed.status !== 0) return out;
+      for (const line of listed.stdout.split(/\r?\n/).filter(Boolean)) {
+        const rel = line.replace(/^examples\/starter\/template\//, '');
+        const bytes = readGit(rel);
+        if (bytes) out.set(rel, sha256(bytes));
+      }
+      return out;
+    },
+  };
+}
+
 // Template files that differ between two renderer revisions, for the upgrade report.
-function templateChanges(before, after) {
-  const list = (root) => {
-    const base = join(root, 'examples/starter/template'), out = new Map();
-    if (!existsSync(base)) return out;
+function templateChanges(prevSource, after) {
+  if (!prevSource) return [];
+  const base = join(after, 'examples/starter/template'), now = new Map();
+  if (existsSync(base)) {
     for (const item of readdirSync(base, { recursive: true, withFileTypes: true }))
       if (item.isFile()) {
         const file = join(item.parentPath, item.name);
-        out.set(relative(base, file).replaceAll('\\', '/'), sha256(readFileSync(file)));
+        now.set(relative(base, file).replaceAll('\\', '/'), sha256(readFileSync(file)));
       }
-    return out;
-  };
-  const old = list(before), now = list(after);
+  }
+  const old = prevSource.list();
   return [...new Set([...old.keys(), ...now.keys()])].sort().filter((name) => old.get(name) !== now.get(name))
     .map((name) => ({
       status: !old.has(name) ? 'new' : !now.has(name) ? 'removed' : 'changed',
@@ -116,11 +162,11 @@ function templateChanges(before, after) {
 
 // Safely update managed agent/schema files without clobbering developer additions:
 // - AGENTS.md: replace only between raysynapse:managed:start and raysynapse:managed:end.
-// - CLAUDE.md and game.schema.json: replace only when absent or byte-identical to the previous template.
-function updateAgentFiles(previousRoot, nextRoot) {
+// - CLAUDE.md and game.schema.json: replace only when absent or unmodified from the previous template.
+function updateAgentFiles(prevSource, nextRoot) {
   const results = [];
   const nextBase = join(nextRoot, 'examples/starter/template');
-  const prevBase = previousRoot && existsSync(previousRoot) ? join(previousRoot, 'examples/starter/template') : null;
+  const sameText = (a, b) => a.equals(b) || a.toString('utf8').replaceAll('\r\n', '\n') === b.toString('utf8').replaceAll('\r\n', '\n');
 
   const nextAgentsPath = join(nextBase, 'AGENTS.md');
   if (existsSync(nextAgentsPath)) {
@@ -157,9 +203,9 @@ function updateAgentFiles(previousRoot, nextRoot) {
       continue;
     }
     const localBytes = readFileSync(localFile);
-    if (localBytes.equals(nextBytes)) continue;
-    const prevFile = prevBase && join(prevBase, name);
-    const unmodified = prevFile && existsSync(prevFile) && localBytes.equals(readFileSync(prevFile));
+    if (sameText(localBytes, nextBytes)) continue;
+    const prevBytes = prevSource?.read(name);
+    const unmodified = Boolean(prevBytes && sameText(localBytes, prevBytes));
     if (unmodified) {
       writeFileSync(localFile, nextBytes);
       results.push({ file: name, status: 'changed', updated: true });
@@ -203,9 +249,9 @@ async function upgrade(settings, rest) {
   const next = full(old) && text.includes(old) ? text.replace(old, revision) // Keeps your formatting.
     : JSON.stringify({ ...settings, renderer: { ...settings.renderer, revision } }, null, 2) + '\n';
   writeFileSync(configPath, next);
-  const previous = full(old) && folderOf(old);
-  const changes = previous && existsSync(previous) ? templateChanges(previous, folder) : [];
-  const agentFiles = updateAgentFiles(previous, folder);
+  const prevSource = previousTemplateSource(old, repository);
+  const changes = templateChanges(prevSource, folder);
+  const agentFiles = updateAgentFiles(prevSource, folder);
   const rollback = `./dev upgrade ${full(old) ? old : '<revision>'}`;
   if (json) {
     process.stdout.write(JSON.stringify({
@@ -267,17 +313,48 @@ const wantJson = rawArgs.includes('--json');
 try {
   process.exitCode = await start(rawArgs);
 } catch (error) {
-  if (!(error instanceof Stop)) throw error;
-  if (wantJson) {
-    const command = rawArgs.find((a) => !a.startsWith('-')) ?? 'run';
+  const command = rawArgs.find((a) => !a.startsWith('-')) ?? 'run';
+  if (error instanceof Stop) {
+    if (wantJson) {
+      process.stdout.write(JSON.stringify({
+        ok: false,
+        command,
+        stage: 'setup',
+        problems: [{ code: error.code, stage: 'setup', message: error.summary, ...(error.fix ? { fix: error.fix } : {}) }],
+      }, null, 2) + '\n');
+    } else {
+      console.error('\n' + error.message);
+    }
+    process.exitCode = 1;
+  } else if (wantJson) {
+    const stack = error?.stack ? String(error.stack) : String(error);
+    let logFile = null;
+    try {
+      const dir = join(project, 'out');
+      mkdirSync(dir, { recursive: true });
+      logFile = resolve(dir, `raysynapse-error-${process.pid}-${Date.now()}.log`);
+      writeFileSync(logFile, stack + '\n', 'utf8');
+    } catch {
+      try {
+        logFile = resolve(tmpdir(), `raysynapse-error-${process.pid}-${Date.now()}.log`);
+        writeFileSync(logFile, stack + '\n', 'utf8');
+      } catch { logFile = null; }
+    }
+    process.stderr.write(stack + '\n');
     process.stdout.write(JSON.stringify({
       ok: false,
       command,
       stage: 'setup',
-      problems: [{ code: error.code, stage: 'setup', message: error.summary, ...(error.fix ? { fix: error.fix } : {}) }],
+      ...(logFile ? { log: logFile } : {}),
+      problems: [{
+        code: 'RS-INTERNAL',
+        stage: 'setup',
+        message: String(error?.message ?? error).slice(0, 400),
+        ...(logFile ? { fix: `Inspect the full trace in ${logFile} and fix the reported error.` } : {}),
+      }],
     }, null, 2) + '\n');
+    process.exitCode = 1;
   } else {
-    console.error('\n' + error.message);
+    throw error;
   }
-  process.exitCode = 1;
 }

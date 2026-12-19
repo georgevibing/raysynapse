@@ -3,8 +3,9 @@
 // npm create raysynapse my-game
 // Copies the starter template and pins the renderer revision this package was built from.
 // create.mjs, pin.json and template/ are added when the package is assembled by build.mjs.
-import { readFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, relative, resolve } from 'node:path';
 
 const usage = `npm create raysynapse <folder> [-- --revision COMMIT] [-- --repository ADDRESS] [-- --json]
 
@@ -53,17 +54,41 @@ async function main(args) {
 try {
   await main(process.argv.slice(2));
 } catch (error) {
-  if (!error.user) throw error;
-  if (wantJson) {
-    const code = error.code ?? 'RS-SETUP-PROJECT-DIR';
+  if (error?.user) {
+    if (wantJson) {
+      const code = error.code ?? 'RS-SETUP-PROJECT-DIR';
+      process.stdout.write(JSON.stringify({
+        ok: false,
+        command: 'new',
+        stage: 'setup',
+        problems: [{ code, stage: 'setup', message: error.message.split('\n')[0] }],
+      }, null, 2) + '\n');
+    } else {
+      console.error(error.message);
+    }
+    process.exitCode = 1;
+  } else if (wantJson) {
+    const stack = error?.stack ? String(error.stack) : String(error);
+    let logFile = null;
+    try {
+      logFile = resolve(tmpdir(), `raysynapse-error-${process.pid}-${Date.now()}.log`);
+      writeFileSync(logFile, stack + '\n', 'utf8');
+    } catch { logFile = null; }
+    process.stderr.write(stack + '\n');
     process.stdout.write(JSON.stringify({
       ok: false,
       command: 'new',
       stage: 'setup',
-      problems: [{ code, stage: 'setup', message: error.message.split('\n')[0] }],
+      ...(logFile ? { log: logFile } : {}),
+      problems: [{
+        code: 'RS-INTERNAL',
+        stage: 'setup',
+        message: String(error?.message ?? error).slice(0, 400),
+        ...(logFile ? { fix: `Inspect the full trace in ${logFile} and fix the reported error.` } : {}),
+      }],
     }, null, 2) + '\n');
+    process.exitCode = 1;
   } else {
-    console.error(error.message);
+    throw error;
   }
-  process.exitCode = 1;
 }

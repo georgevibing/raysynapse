@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
-// Compare two PNG images: size, differing pixel percentage, mean/max channel difference,
+// Compare two PNG images: size, differing pixel count/percentage, mean/max RGBA channel difference,
 // bounding box of differences and optional highlighted diff PNG. Zero external dependencies.
+// Supports 8-bit and 16-bit non-interlaced grayscale, RGB, palette (PLTE+tRNS), gray+alpha and RGBA PNGs.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { crc32, deflateSync, inflateSync } from 'node:zlib';
@@ -14,12 +15,13 @@ function paeth(a, b, c) {
   return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
 }
 
-// Decode an 8-bit non-interlaced PNG (grayscale, RGB, grayscale+alpha, RGBA) to RGBA Uint8Array.
+// Decode a non-interlaced PNG (8-bit or 16-bit; grayscale, RGB, palette, gray+alpha, RGBA) to 8-bit RGBA.
 export function decodePng(buffer) {
   if (!Buffer.isBuffer(buffer)) buffer = Buffer.from(buffer);
   if (buffer.length < 33 || !buffer.subarray(0, 8).equals(PNG_SIG))
     throw Error('Not a valid PNG file (missing PNG signature).');
   let width = 0, height = 0, depth = 0, colorType = 0, interlace = 0, sawIhdr = false;
+  let palette = null, trns = null;
   const idat = [];
   for (let at = 8; at + 12 <= buffer.length;) {
     const length = buffer.readUInt32BE(at);
@@ -38,6 +40,10 @@ export function decodePng(buffer) {
       if (!width || !height) throw Error('PNG image has zero dimensions.');
       if (compression !== 0 || filter !== 0) throw Error('Unsupported PNG compression or filter method.');
       sawIhdr = true;
+    } else if (type === 'PLTE') {
+      palette = chunk;
+    } else if (type === 'tRNS') {
+      trns = chunk;
     } else if (type === 'IDAT') {
       idat.push(chunk);
     } else if (type === 'IEND') {
@@ -46,23 +52,32 @@ export function decodePng(buffer) {
     at = dataEnd + 4;
   }
   if (!sawIhdr || !idat.length) throw Error('PNG is missing IHDR or IDAT data.');
-  if (depth !== 8 || interlace !== 0 || ![0, 2, 4, 6].includes(colorType))
-    throw Error(`Unsupported PNG format (depth=${depth}, colorType=${colorType}, interlace=${interlace}).`);
-  const channels = colorType === 0 ? 1 : colorType === 2 ? 3 : colorType === 4 ? 2 : 4;
-  const stride = width * channels;
+  if (interlace !== 0) throw Error('Interlaced PNGs are not supported. Convert to a non-interlaced 8-bit RGBA PNG.');
+  const validColor = [0, 2, 3, 4, 6].includes(colorType);
+  const validDepth = colorType === 3 ? [1, 2, 4, 8].includes(depth) : [8, 16].includes(depth);
+  if (!validColor || !validDepth)
+    throw Error(`Unsupported PNG format (depth=${depth}, colorType=${colorType}). Convert to 8-bit RGBA PNG.`);
+  if (colorType === 3 && (!palette || palette.length < 3))
+    throw Error('Palette PNG is missing a valid PLTE chunk.');
+
+  const channels = colorType === 0 || colorType === 3 ? 1 : colorType === 2 ? 3 : colorType === 4 ? 2 : 4;
+  const bitsPerPixel = channels * depth;
+  const bpp = Math.max(1, bitsPerPixel >> 3);
+  const stride = Math.ceil((width * bitsPerPixel) / 8);
   const raw = inflateSync(Buffer.concat(idat));
   if (raw.length < height * (stride + 1)) throw Error('Truncated PNG image data.');
   const prev = new Uint8Array(stride);
   const curr = new Uint8Array(stride);
   const rgba = new Uint8Array(width * height * 4);
+
   for (let y = 0; y < height; ++y) {
     const rowStart = y * (stride + 1);
     const filter = raw[rowStart];
     for (let i = 0; i < stride; ++i) {
       const x = raw[rowStart + 1 + i];
-      const a = i >= channels ? curr[i - channels] : 0;
+      const a = i >= bpp ? curr[i - bpp] : 0;
       const b = prev[i];
-      const c = i >= channels ? prev[i - channels] : 0;
+      const c = i >= bpp ? prev[i - bpp] : 0;
       let val;
       if (filter === 0) val = x;
       else if (filter === 1) val = (x + a) & 255;
@@ -74,7 +89,34 @@ export function decodePng(buffer) {
     }
     prev.set(curr);
     const outRow = y * width * 4;
-    if (colorType === 6) {
+    if (colorType === 3) {
+      const mask = (1 << depth) - 1;
+      for (let x = 0; x < width; ++x) {
+        const bitOffset = x * depth;
+        const byte = curr[bitOffset >> 3];
+        const shift = 8 - depth - (bitOffset & 7);
+        const idx = (byte >> shift) & mask;
+        const p = idx * 3;
+        const d = outRow + x * 4;
+        rgba[d] = palette[p] ?? 0;
+        rgba[d + 1] = palette[p + 1] ?? 0;
+        rgba[d + 2] = palette[p + 2] ?? 0;
+        rgba[d + 3] = trns && idx < trns.length ? trns[idx] : 255;
+      }
+    } else if (depth === 16) {
+      for (let x = 0; x < width; ++x) {
+        const s = x * channels * 2, d = outRow + x * 4;
+        if (colorType === 6) {
+          rgba[d] = curr[s]; rgba[d + 1] = curr[s + 2]; rgba[d + 2] = curr[s + 4]; rgba[d + 3] = curr[s + 6];
+        } else if (colorType === 2) {
+          rgba[d] = curr[s]; rgba[d + 1] = curr[s + 2]; rgba[d + 2] = curr[s + 4]; rgba[d + 3] = 255;
+        } else if (colorType === 0) {
+          rgba[d] = curr[s]; rgba[d + 1] = curr[s]; rgba[d + 2] = curr[s]; rgba[d + 3] = 255;
+        } else {
+          rgba[d] = curr[s]; rgba[d + 1] = curr[s]; rgba[d + 2] = curr[s]; rgba[d + 3] = curr[s + 2];
+        }
+      }
+    } else if (colorType === 6) {
       rgba.set(curr, outRow);
     } else if (colorType === 2) {
       for (let x = 0; x < width; ++x) {
@@ -137,12 +179,17 @@ export function compareImages(a, b, { threshold = 0, maxPercent = 0.5, makeDiff 
   for (let y = 0; y < a.height; ++y) {
     for (let x = 0; x < a.width; ++x) {
       const at = (y * a.width + x) * 4;
-      const dr = Math.abs(a.data[at] - b.data[at]);
-      const dg = Math.abs(a.data[at + 1] - b.data[at + 1]);
-      const db = Math.abs(a.data[at + 2] - b.data[at + 2]);
-      const da = Math.abs(a.data[at + 3] - b.data[at + 3]);
+      const a1 = a.data[at + 3], a2 = b.data[at + 3];
+      // Two fully transparent pixels are visually identical regardless of invisible RGB channels.
+      let dr = 0, dg = 0, db = 0, da = 0;
+      if (a1 !== 0 || a2 !== 0) {
+        dr = Math.abs(a.data[at] - b.data[at]);
+        dg = Math.abs(a.data[at + 1] - b.data[at + 1]);
+        db = Math.abs(a.data[at + 2] - b.data[at + 2]);
+        da = Math.abs(a1 - a2);
+      }
       const pixelMax = Math.max(dr, dg, db, da);
-      sumChannelDiff += (dr + dg + db) / 3;
+      sumChannelDiff += (dr + dg + db + da) / 4;
       if (pixelMax > maxDiff) maxDiff = pixelMax;
       if (pixelMax > threshold) {
         ++differingPixels;
@@ -166,10 +213,13 @@ export function compareImages(a, b, { threshold = 0, maxPercent = 0.5, makeDiff 
       }
     }
   }
-  const percent = totalPixels ? Math.round((differingPixels / totalPixels) * 100 * 10000) / 10000 : 0;
+  const exactPercent = totalPixels ? (differingPixels / totalPixels) * 100 : 0;
+  const percent = Math.round(exactPercent * 10000) / 10000;
   const meanDiff = totalPixels ? Math.round((sumChannelDiff / totalPixels) * 10000) / 10000 : 0;
   const bbox = differingPixels > 0 ? { x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1 } : null;
-  const ok = percent <= maxPercent;
+  // Decide pass/fail on exact integer pixel count so --max-percent 0 never passes by rounding.
+  const allowedPixels = Math.floor((maxPercent * totalPixels) / 100 + 1e-12);
+  const ok = differingPixels <= allowedPixels;
   return {
     ok,
     size: { width: a.width, height: a.height },
@@ -199,7 +249,7 @@ export function comparePngFiles(pathA, pathB, { out = null, threshold = 0, maxPe
   if (a.error) {
     return {
       ok: false, command: 'compare', a: fileA, b: fileB, size: null, threshold, maxPercent,
-      totalPixels: 0, differingPixels: 0, percent: 0, meanDiff: 0, maxDiff: 0, bbox: null, diffImage: null,
+      totalPixels: 0, differingPixels: 0, percent: null, meanDiff: null, maxDiff: null, bbox: null, diffImage: null,
       problems: [a.error],
     };
   }
@@ -207,7 +257,7 @@ export function comparePngFiles(pathA, pathB, { out = null, threshold = 0, maxPe
   if (b.error) {
     return {
       ok: false, command: 'compare', a: fileA, b: fileB, size: { width: a.width, height: a.height }, threshold, maxPercent,
-      totalPixels: 0, differingPixels: 0, percent: 0, meanDiff: 0, maxDiff: 0, bbox: null, diffImage: null,
+      totalPixels: 0, differingPixels: 0, percent: null, meanDiff: null, maxDiff: null, bbox: null, diffImage: null,
       problems: [b.error],
     };
   }
@@ -218,7 +268,7 @@ export function comparePngFiles(pathA, pathB, { out = null, threshold = 0, maxPe
       sizeA: { width: a.width, height: a.height },
       sizeB: { width: b.width, height: b.height },
       threshold, maxPercent,
-      totalPixels: 0, differingPixels: 0, percent: 100, meanDiff: 0, maxDiff: 255, bbox: null, diffImage: null,
+      totalPixels: 0, differingPixels: 0, percent: null, meanDiff: null, maxDiff: null, bbox: null, diffImage: null,
       problems: [makeProblem('RS-COMPARE-SIZE', {
         stage: 'compare',
         file: fileB,

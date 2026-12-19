@@ -225,6 +225,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   } catch (error) {
     if (!(error instanceof ImportError)) throw error;
     console.error('\n' + [`game.json cannot be used. ${error.message}`, ...error.steps].join('\n') + '\nThe last working player was kept.\n');
+    console.error('RS_PROBLEM ' + JSON.stringify({
+      code: error.code ?? 'RS-IMPORT-PUBLISH',
+      stage: 'import',
+      file: error.file ?? 'game.json',
+      message: error.message,
+      ...(error.steps?.length ? { fix: error.steps.join(' ') } : {}),
+    }));
     process.exitCode = 1;
   }
 }

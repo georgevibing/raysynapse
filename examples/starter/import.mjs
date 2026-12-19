@@ -52,7 +52,7 @@ export function readGame(project) {
   const R = GAME_RULES;
   only(game, 'the file', R.topKeys);
   need(game.$schema === undefined || typeof game.$schema === 'string', '"$schema"', 'a schema path or URL');
-  const player = game.player, actions = player?.actions ?? {};
+  const player = game.player, actions = player?.actions === undefined ? {} : player.actions;
   if (!model(player?.model)) fail('RS-IMPORT-GAME-VALUE', 'game.json needs "player.model", the file name of a model in models/.', example);
   only(player, '"player"', R.playerKeys);
   if (typeof actions !== 'object' || actions === null || Array.isArray(actions) || Object.entries(actions).some(([action, clip]) => !/^[\w-]{1,32}$/.test(action) || typeof clip !== 'string' || !clip))
@@ -61,8 +61,8 @@ export function readGame(project) {
     need(value === undefined || number(value, R.size.min, R.size.max), where, `a length in metres from ${R.size.min} to ${R.size.max}`);
     return value ?? R.size.default;
   };
-  const scene = only(game.scene ?? {}, '"scene"', R.sceneKeys);
-  const sun = only(scene.sun ?? {}, '"scene.sun"', R.sunKeys);
+  const scene = only(game.scene === undefined ? {} : game.scene, '"scene"', R.sceneKeys);
+  const sun = only(scene.sun === undefined ? {} : scene.sun, '"scene.sun"', R.sunKeys);
   need(scene.sky === undefined || numbers(scene.sky, 3, R.sky.min, R.sky.max), '"scene.sky"', 'three numbers from 0 to 1, red, green and blue');
   need(sun.toward === undefined || (numbers(sun.toward, 3) && Math.hypot(...sun.toward) > 1e-3 && sun.toward[1] > 0), '"scene.sun.toward"',
     'three numbers that point from the ground up to the sun, for example [0.5, 1, 0.45]');
@@ -77,9 +77,10 @@ export function readGame(project) {
     return { model: entry.model, at: entry.at ?? [...R.at.default], turn: entry.turn ?? R.turn.default, size: size(entry.size, where + ' "size"') };
   });
   const materials = [];
-  for (const [file, group] of Object.entries(only(game.materials ?? {}, '"materials"', Object.keys(game.materials ?? {})))) {
+  const rawMaterials = game.materials === undefined ? {} : game.materials;
+  for (const [file, group] of Object.entries(only(rawMaterials, '"materials"', Object.keys(rawMaterials && typeof rawMaterials === 'object' ? rawMaterials : {})))) {
     need(model(file), `"materials" key "${file}"`, 'the file name of a model in models/');
-    for (const [name, values] of Object.entries(only(group, `"materials" for ${file}`, Object.keys(group ?? {})))) {
+    for (const [name, values] of Object.entries(only(group, `"materials" for ${file}`, Object.keys(group && typeof group === 'object' ? group : {})))) {
       const where = `the material "${name}" of ${file}`;
       only(values, where, R.materialKeys);
       need(!/[\t\r\n]/.test(name) && name, where, 'named as in the model');
@@ -151,6 +152,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (project) readGame(project);
   } catch (error) {
     console.error('\n' + [`game.json cannot be used. ${error.message}`, ...(error.steps ?? [])].join('\n') + '\n');
+    console.error('RS_PROBLEM ' + JSON.stringify({
+      code: error.code ?? 'RS-IMPORT-GAME-VALUE',
+      stage: 'import',
+      file: error.file ?? resolve(project, 'game.json'),
+      message: error.message,
+      ...(error.steps?.length ? { fix: error.steps.join(' ') } : {}),
+    }));
     process.exit(1);
   }
   try {
@@ -160,6 +168,22 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const lines = failure(name, error);
     if (!(error instanceof ImportError)) lines.push('Or move the file out of models/ to build without it.');
     console.error('\n' + lines.join('\n') + '\n');
+    const isNotGlb = !(error instanceof ImportError) && /damaged or is not a GLB/i.test(lines[1] ?? '');
+    const message = error instanceof ImportError
+      ? error.message
+      : isNotGlb
+        ? `${name} is damaged or is not a valid glTF Binary (.glb) file.`
+        : lines[0];
+    const fix = error instanceof ImportError
+      ? (error.steps ?? []).join(' ')
+      : lines.slice(1).join(' ');
+    console.error('RS_PROBLEM ' + JSON.stringify({
+      code: error.code ?? 'RS-IMPORT-MODEL-INVALID',
+      stage: 'import',
+      file: error.file ?? (input ? resolve(input) : name),
+      message,
+      ...(fix ? { fix } : {}),
+    }));
     process.exitCode = 1;
   }
 }

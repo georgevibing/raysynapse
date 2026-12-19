@@ -1,8 +1,28 @@
 // SPDX-License-Identifier: MIT
-// Stable problem codes for the starter tools, importer, build and players.
+// Stable problem codes, bounded problem formatting, build-output parsing and shared JSON emission.
 // docs/errors.md is generated directly from CODES so the guide and code never drift.
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
+
+const isWin = process.platform === 'win32';
+
+export const MAX_PROBLEMS = 20;
+export const MAX_MESSAGE_CHARS = 400;
+
+export function emscriptenInstallFix(platform = process.platform) {
+  if (platform === 'win32') {
+    return 'Run: git clone https://github.com/emscripten-core/emsdk && cd emsdk && .\\emsdk.bat install 7.0.5 && .\\emsdk.bat activate 7.0.5 then set EMSDK to that emsdk folder (or keep it in %USERPROFILE%\\emsdk or out\\tools\\emsdk).';
+  }
+  return 'Run: git clone https://github.com/emscripten-core/emsdk && cd emsdk && ./emsdk install 7.0.5 && ./emsdk activate 7.0.5 then export EMSDK="$PWD" (or keep it in ~/emsdk or out/tools/emsdk).';
+}
+
+export function playwrightInstallFix(installedChromium = null) {
+  const matchNote = installedChromium
+    ? ` Installed browser folder detected (${installedChromium}); install the matching playwright-core version (for example playwright-core@1.66.0 for chromium-1259) or install both together.`
+    : '';
+  return `Run: npm --prefix out/tools/playwright install --no-save playwright-core && npx --prefix out/tools/playwright playwright-core install chromium (or set PLAYWRIGHT_PATH to an existing playwright-core directory).${matchNote}`;
+}
 
 export const CODES = Object.freeze({
   // CLI / usage
@@ -23,6 +43,18 @@ export const CODES = Object.freeze({
     summary: 'Missing or invalid positional argument',
     cause: 'A command did not receive a required argument (such as a folder for new, two PNGs for compare, or --input for shot).',
     fix: 'Supply the required arguments shown by ./dev help.',
+  },
+  'RS-CLI-BUSY': {
+    category: 'CLI',
+    summary: 'Another check or shot is already running in this project',
+    cause: 'A second ./dev check, ./dev shot or ./dev build started while another run holds the project lock in out/.dev-check.lock.',
+    fix: 'Wait for the running command to finish or stop its PID, then rerun.',
+  },
+  'RS-INTERNAL': {
+    category: 'CLI',
+    summary: 'Unexpected internal or filesystem error',
+    cause: 'An unhandled exception (such as a filesystem permission or path conflict error) occurred while executing the command.',
+    fix: 'Inspect the message and log file on disk, fix the path or permissions issue, and rerun.',
   },
 
   // Setup / project / toolchain
@@ -72,19 +104,27 @@ export const CODES = Object.freeze({
     category: 'Setup',
     summary: 'CMake 3.28 or newer not found',
     cause: 'cmake is neither on PATH nor bundled in an installed Visual Studio.',
-    fix: 'Install CMake 3.28+ (winget install Kitware.CMake on Windows, brew install cmake on macOS, or your package manager on Linux).',
+    fix: isWin
+      ? 'Run: winget install Kitware.CMake and open a new terminal.'
+      : process.platform === 'darwin'
+        ? 'Run: brew install cmake'
+        : 'Install the cmake package (3.28+) for your Linux distribution.',
   },
   'RS-SETUP-NINJA': {
     category: 'Setup',
     summary: 'Ninja build tool not found',
     cause: 'ninja is neither on PATH nor bundled in an installed Visual Studio.',
-    fix: 'Install Ninja (winget install Ninja-build.Ninja on Windows, brew install ninja on macOS, or your package manager on Linux).',
+    fix: isWin
+      ? 'Run: winget install Ninja-build.Ninja and open a new terminal.'
+      : process.platform === 'darwin'
+        ? 'Run: brew install ninja'
+        : 'Install the ninja-build package for your Linux distribution.',
   },
   'RS-SETUP-EMSCRIPTEN': {
     category: 'Setup',
     summary: 'Emscripten SDK not found',
-    cause: 'EMSDK is unset and no emsdk installation was found on PATH, beside the checkout, or in the home directory.',
-    fix: 'Install emsdk 7.0.5 (git clone https://github.com/emscripten-core/emsdk && emsdk install 7.0.5 && emsdk activate 7.0.5) and set EMSDK.',
+    cause: 'EMSDK is unset and no emsdk installation was found on PATH, beside the checkout, in out/tools/emsdk or in the home directory.',
+    fix: emscriptenInstallFix(process.platform),
   },
   'RS-SETUP-SLANG': {
     category: 'Setup',
@@ -102,7 +142,7 @@ export const CODES = Object.freeze({
     category: 'Setup',
     summary: 'Headless browser (Playwright or Chromium) not available',
     cause: 'Playwright could not be loaded or its Chromium executable is not installed for headless WebGPU checks.',
-    fix: 'Install playwright-core and Chromium (npx playwright install chromium) or set PLAYWRIGHT_PATH to an installed playwright/playwright-core folder.',
+    fix: playwrightInstallFix(),
   },
   'RS-SETUP-PORT': {
     category: 'Setup',
@@ -208,7 +248,7 @@ export const CODES = Object.freeze({
     category: 'Build',
     summary: 'Build step failed',
     cause: 'The build command exited with a nonzero status without a more specific compiler or importer diagnostic.',
-    fix: 'Read the build output on stderr, fix the first error, and rerun (add --clean if stale build files remain).',
+    fix: 'Read the build log file, fix the first error, and rerun (add --clean if stale build files remain).',
   },
 
   // Run / players
@@ -234,7 +274,7 @@ export const CODES = Object.freeze({
     category: 'Run',
     summary: 'Browser has no usable WebGPU adapter or device',
     cause: 'navigator.gpu is unavailable, the page is not in a secure context, no adapter was returned, or requestDevice() failed.',
-    fix: 'Use desktop Chromium/Edge with hardware WebGPU enabled (graphics acceleration on, updated driver). RaySynapse browsers are WebGPU-only.',
+    fix: 'Use desktop Chromium or Edge with hardware WebGPU enabled (graphics acceleration on, updated driver). Browser rendering is WebGPU-only.',
   },
   'RS-RUN-WEBGPU-ERROR': {
     category: 'Run',
@@ -245,7 +285,7 @@ export const CODES = Object.freeze({
   'RS-RUN-TIMEOUT': {
     category: 'Run',
     summary: 'Command timed out',
-    cause: 'A build or player run did not finish within the configured timeout.',
+    cause: 'A build or player run did not finish within the configured timeout (for example due to an infinite loop in update()).',
     fix: 'Check for an infinite loop or stall in update()/draw(), or raise --timeout if a cold build needs longer.',
   },
   'RS-RUN-CRASH': {
@@ -272,15 +312,15 @@ export const CODES = Object.freeze({
     category: 'Shot',
     summary: 'Expected screenshot or state file was not created',
     cause: 'A player finished without writing one of the PNG or JSON state files requested by the script.',
-    fix: 'Check stderr and ensure the player rendered at least one frame and the output directory is writable.',
+    fix: 'Check the log file and ensure the player rendered at least one frame and the output directory is writable.',
   },
 
   // Compare
   'RS-COMPARE-READ': {
     category: 'Compare',
     summary: 'Could not read PNG image',
-    cause: 'One of the image paths passed to ./dev compare does not exist or is not a valid PNG file.',
-    fix: 'Pass two existing PNG files produced by ./dev check, ./dev shot or --capture.',
+    cause: 'One of the image paths passed to ./dev compare does not exist, is not a valid PNG, or uses an unsupported interlaced format.',
+    fix: 'Pass two existing non-interlaced PNG files (convert to 8-bit RGBA PNG if needed).',
   },
   'RS-COMPARE-SIZE': {
     category: 'Compare',
@@ -322,19 +362,85 @@ export const CODES = Object.freeze({
   },
 });
 
+export function clampText(text, max = MAX_MESSAGE_CHARS) {
+  const s = String(text ?? '').replace(/\s+/g, ' ').trim();
+  return s.length <= max ? s : s.slice(0, max - 3) + '...';
+}
+
 export function makeProblem(code, { stage, message, file, line, column, fix } = {}) {
   const entry = CODES[code];
   const problem = {
     code: entry ? code : 'RS-BUILD-FAILED',
-    message: String(message ?? entry?.summary ?? 'Unknown error').trim(),
+    message: clampText(message ?? entry?.summary ?? 'Unknown error', MAX_MESSAGE_CHARS),
   };
   if (stage) problem.stage = stage;
   if (file) problem.file = String(file);
   if (Number.isInteger(line) && line >= 1) problem.line = line;
   if (Number.isInteger(column) && column >= 1) problem.column = column;
   const resolvedFix = fix ?? entry?.fix;
-  if (resolvedFix) problem.fix = String(resolvedFix);
+  if (resolvedFix) problem.fix = clampText(resolvedFix, MAX_MESSAGE_CHARS);
   return problem;
+}
+
+// Deduplicate by (code, file, line), clamp messages, and cap at maxProblems.
+export function boundProblems(list, { maxProblems = MAX_PROBLEMS, maxMessage = MAX_MESSAGE_CHARS } = {}) {
+  const seen = new Set();
+  const unique = [];
+  for (const raw of list ?? []) {
+    if (!raw) continue;
+    const key = `${raw.code}|${raw.file ?? ''}|${raw.line ?? ''}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const p = {
+      code: raw.code,
+      message: clampText(raw.message, maxMessage),
+    };
+    if (raw.stage) p.stage = raw.stage;
+    if (raw.file) p.file = raw.file;
+    if (Number.isInteger(raw.line) && raw.line >= 1) p.line = raw.line;
+    if (Number.isInteger(raw.column) && raw.column >= 1) p.column = raw.column;
+    if (raw.fix) p.fix = clampText(raw.fix, maxMessage);
+    unique.push(p);
+  }
+  const problems = unique.slice(0, maxProblems);
+  const dropped = Math.max(0, unique.length - problems.length);
+  return { problems, dropped };
+}
+
+export function writeLogFile(file, content) {
+  if (!file) return null;
+  try {
+    const abs = resolve(file);
+    mkdirSync(resolve(abs, '..'), { recursive: true });
+    writeFileSync(abs, String(content ?? ''), 'utf8');
+    return abs;
+  } catch {
+    return null;
+  }
+}
+
+export function emitJson(obj, singleLine = false) {
+  process.stdout.write((singleLine ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + '\n');
+}
+
+export function emitUnexpectedError(error, command = 'run', logDir = null) {
+  const stack = error?.stack ? String(error.stack) : String(error);
+  const logBase = logDir ?? tmpdir();
+  const logFile = writeLogFile(join(logBase, `raysynapse-error-${process.pid}-${Date.now()}.log`), stack + '\n');
+  process.stderr.write(stack + '\n');
+  const problem = makeProblem('RS-INTERNAL', {
+    stage: 'run',
+    file: error?.path ? String(error.path) : undefined,
+    message: error?.message ?? String(error),
+    fix: logFile ? `Inspect the full trace in ${logFile} and fix the reported path or error.` : CODES['RS-INTERNAL'].fix,
+  });
+  emitJson({
+    ok: false,
+    command,
+    stage: 'run',
+    ...(logFile ? { log: logFile } : {}),
+    problems: [problem],
+  });
 }
 
 export function coded(error, code, extra = {}) {
@@ -357,7 +463,7 @@ export class ProblemError extends Error {
     this.file = file;
     this.line = line;
     this.column = column;
-    this.fix = fix ?? steps.join(' ') ?? CODES[code]?.fix;
+    this.fix = fix ?? (steps.length ? steps.join(' ') : CODES[code]?.fix);
     this.steps = steps;
   }
 }
@@ -391,35 +497,59 @@ function resolveProjectFile(project, raw) {
 }
 
 // Parse build output (Ninja + MSVC + Emscripten/Clang + Slang + import.mjs + publish.mjs)
-// into structured problems and the owning stage ('import' or 'build').
-export function parseBuildProblems(output, project = '') {
+// into bounded structured problems and the owning stage ('import' or 'build').
+export function parseBuildProblems(output, project = '', { maxProblems = MAX_PROBLEMS } = {}) {
   const text = String(output ?? '').replaceAll('\r\n', '\n').replaceAll('\r', '\n');
   const lines = text.split('\n');
-  const problems = [];
-  const seen = new Set();
-  const push = (problem) => {
-    const key = `${problem.code}|${problem.file ?? ''}|${problem.line ?? ''}|${problem.message}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    problems.push(problem);
-  };
+  const rawProblems = [];
 
-  // 1. Explicit importer/publisher failures (may occur inside CMake/Ninja custom commands).
+  // 0. Structured RS_PROBLEM markers emitted by import.mjs / publish.mjs (M5).
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('RS_PROBLEM ')) continue;
+    try {
+      const parsed = JSON.parse(trimmed.slice('RS_PROBLEM '.length));
+      if (parsed?.code && parsed?.message) {
+        rawProblems.push(makeProblem(parsed.code, {
+          stage: parsed.stage ?? 'import',
+          file: parsed.file ? resolveProjectFile(project, parsed.file) : undefined,
+          line: parsed.line,
+          column: parsed.column,
+          message: parsed.message,
+          fix: parsed.fix,
+        }));
+      }
+    } catch {
+      // Fall through to prose parsers.
+    }
+  }
+  if (rawProblems.length) {
+    const { problems, dropped } = boundProblems(rawProblems, { maxProblems });
+    return { stage: problems[0]?.stage ?? 'import', problems, dropped };
+  }
+
+  // 1. Prose fallback for importer/publisher failures (older projects or tests).
   for (let i = 0; i < lines.length; ++i) {
     const line = lines[i].trim();
     if (!line) continue;
-    // Direct tag emitted by import.mjs / publish.mjs if present, or recognised prose.
     const importMatch = /^(models\/[^\s]+\.glb)\s+(?:was not|could not be) imported\.\s*(.*)$/i.exec(line);
     if (importMatch) {
       const modelFile = resolveProjectFile(project, importMatch[1]);
-      const detail = [importMatch[2], lines[i + 1]?.trim(), lines[i + 2]?.trim()].filter((l) => l && !/^(FAILED:|ninja:|\[\d+\/\d+\]|The last working)/.test(l));
-      const joined = detail.join(' ');
-      const code = /has no clip named|has no animation the game can play/i.test(joined) ? 'RS-IMPORT-CLIP-MISSING' : 'RS-IMPORT-MODEL-INVALID';
-      push(makeProblem(code, {
+      const follow = [];
+      for (let j = i + 1; j < Math.min(i + 5, lines.length); ++j) {
+        const next = lines[j].trim();
+        if (!next || /^(FAILED:|ninja:|\[\d+\/\d+\]|The last working|RS_PROBLEM )/.test(next)) break;
+        follow.push(next);
+      }
+      const head = importMatch[2] || follow[0] || line;
+      const all = [head, ...follow].join(' ');
+      const code = /has no clip named|has no animation the game can play/i.test(all) ? 'RS-IMPORT-CLIP-MISSING' : 'RS-IMPORT-MODEL-INVALID';
+      const fixLine = follow.find((l) => /Export|Fix|Use|Apply|Connect|KTX2|actions/i.test(l)) ?? follow.at(-1) ?? CODES[code].fix;
+      rawProblems.push(makeProblem(code, {
         stage: 'import',
         file: modelFile,
-        message: joined || line,
-        fix: detail.at(-1) || CODES[code].fix,
+        message: head,
+        fix: fixLine,
       }));
       continue;
     }
@@ -428,7 +558,7 @@ export function parseBuildProblems(output, project = '') {
       const follow = [];
       for (let j = i + 1; j < Math.min(i + 5, lines.length); ++j) {
         const next = lines[j].trim();
-        if (!next || /^(FAILED:|ninja:|\[\d+\/\d+\]|The last working)/.test(next)) break;
+        if (!next || /^(FAILED:|ninja:|\[\d+\/\d+\]|The last working|RS_PROBLEM )/.test(next)) break;
         follow.push(next);
       }
       const all = [msg, ...follow].join(' ');
@@ -440,7 +570,7 @@ export function parseBuildProblems(output, project = '') {
       else if (/has no material named/i.test(all)) code = 'RS-IMPORT-MATERIAL-MISSING';
       else if (/names .* but models\//i.test(all)) code = 'RS-IMPORT-MODEL-MISSING';
       else if (/GAME_ACTIONS/i.test(all)) code = 'RS-IMPORT-PUBLISH';
-      push(makeProblem(code, {
+      rawProblems.push(makeProblem(code, {
         stage: 'import',
         file: resolveProjectFile(project, 'game.json'),
         message: msg || line,
@@ -449,13 +579,12 @@ export function parseBuildProblems(output, project = '') {
       continue;
     }
   }
-  if (problems.length) return { stage: 'import', problems };
+  if (rawProblems.length) {
+    const { problems, dropped } = boundProblems(rawProblems, { maxProblems });
+    return { stage: 'import', problems, dropped };
+  }
 
-  // 2. Slang shader errors:
-  //   error[E20001]: unexpected token
-  //     --> D:/game/shaders/toon.slang:20:9
-  // or:
-  //   D:/game/shaders/toon.slang(20): error 20001: ...
+  // 2. Slang shader errors (M6: preserve the caret annotation with the offending identifier).
   for (let i = 0; i < lines.length; ++i) {
     const line = lines[i];
     const slangArrow = /^\s*-->\s*(.+?\.slang):(\d+)(?::(\d+))?\s*$/i.exec(line);
@@ -467,7 +596,14 @@ export function parseBuildProblems(output, project = '') {
           break;
         }
       }
-      push(makeProblem('RS-BUILD-SHADER', {
+      for (let j = i + 1; j <= Math.min(lines.length - 1, i + 4); ++j) {
+        const caret = /\^+\s+(.+)$/.exec(lines[j]);
+        if (caret && !msg.includes(caret[1].trim())) {
+          msg = `${msg}: ${caret[1].trim()}`;
+          break;
+        }
+      }
+      rawProblems.push(makeProblem('RS-BUILD-SHADER', {
         stage: 'build',
         file: resolveProjectFile(project, slangArrow[1]),
         line: Number(slangArrow[2]),
@@ -478,7 +614,7 @@ export function parseBuildProblems(output, project = '') {
     }
     const slangParen = /^\s*(.+?\.slang)\((\d+)(?:,(\d+))?\)\s*:\s*(?:fatal )?error\s*[^:]*:\s*(.+)$/i.exec(line);
     if (slangParen) {
-      push(makeProblem('RS-BUILD-SHADER', {
+      rawProblems.push(makeProblem('RS-BUILD-SHADER', {
         stage: 'build',
         file: resolveProjectFile(project, slangParen[1]),
         line: Number(slangParen[2]),
@@ -489,7 +625,7 @@ export function parseBuildProblems(output, project = '') {
     }
     const slangColon = /^\s*(.+?\.slang):(\d+)(?::(\d+))?\s*:\s*(?:fatal )?error\s*[^:]*:\s*(.+)$/i.exec(line);
     if (slangColon) {
-      push(makeProblem('RS-BUILD-SHADER', {
+      rawProblems.push(makeProblem('RS-BUILD-SHADER', {
         stage: 'build',
         file: resolveProjectFile(project, slangColon[1]),
         line: Number(slangColon[2]),
@@ -499,14 +635,16 @@ export function parseBuildProblems(output, project = '') {
       continue;
     }
   }
-  if (problems.length) return { stage: 'build', problems };
+  if (rawProblems.length) {
+    const { problems, dropped } = boundProblems(rawProblems, { maxProblems });
+    return { stage: 'build', problems, dropped };
+  }
 
   // 3. C++ compiler errors: MSVC and Clang/Emscripten.
   for (const line of lines) {
-    // MSVC: D:\game\main.cpp(70): error C2065: ...  or  main.cpp(70,12): error C2065: ...
     const msvc = /^\s*(.+?\.(?:cpp|hpp|h|cc|cxx|c|ixx))\((\d+)(?:,(\d+))?\)\s*:\s*(?:fatal )?error\s+([A-Z]\d+)\s*:\s*(.+)$/i.exec(line);
     if (msvc) {
-      push(makeProblem('RS-BUILD-CPP', {
+      rawProblems.push(makeProblem('RS-BUILD-CPP', {
         stage: 'build',
         file: resolveProjectFile(project, msvc[1]),
         line: Number(msvc[2]),
@@ -515,10 +653,9 @@ export function parseBuildProblems(output, project = '') {
       }));
       continue;
     }
-    // Clang / Emscripten / GCC: D:/game/main.cpp:70:25: error: ...
     const clang = /^\s*(.+?\.(?:cpp|hpp|h|cc|cxx|c|ixx)):(\d+):(\d+):\s*(?:fatal )?error:\s*(.+)$/i.exec(line);
     if (clang) {
-      push(makeProblem('RS-BUILD-CPP', {
+      rawProblems.push(makeProblem('RS-BUILD-CPP', {
         stage: 'build',
         file: resolveProjectFile(project, clang[1]),
         line: Number(clang[2]),
@@ -527,39 +664,42 @@ export function parseBuildProblems(output, project = '') {
       }));
       continue;
     }
-    // Linker errors (MSVC LNK / wasm-ld / lld)
     const linker = /\b(?:LNK\d{4}|wasm-ld|lld|undefined symbol)\b.*$/i.exec(line);
     if (linker && /\berror\b/i.test(line)) {
-      push(makeProblem('RS-BUILD-LINK', {
+      rawProblems.push(makeProblem('RS-BUILD-LINK', {
         stage: 'build',
         message: line.trim(),
       }));
     }
   }
-  if (problems.length) return { stage: 'build', problems };
+  if (rawProblems.length) {
+    const { problems, dropped } = boundProblems(rawProblems, { maxProblems });
+    return { stage: 'build', problems, dropped };
+  }
 
   // 4. CMake configure errors
   const cmakeError = /CMake Error at ([^:]+):(\d+)[^]*?:\s*\n\s*(.+)/m.exec(text);
   if (cmakeError) {
-    push(makeProblem('RS-BUILD-CONFIGURE', {
+    rawProblems.push(makeProblem('RS-BUILD-CONFIGURE', {
       stage: 'build',
       file: resolveProjectFile(project, cmakeError[1]),
       line: Number(cmakeError[2]),
       message: cmakeError[3].trim(),
     }));
-    return { stage: 'build', problems };
+    const { problems, dropped } = boundProblems(rawProblems, { maxProblems });
+    return { stage: 'build', problems, dropped };
   }
 
   // Fallback generic build error with the most informative trimmed line.
   const firstError = lines.map((l) => l.trim()).find((l) => /\berror\b/i.test(l) && !l.startsWith('FAILED:'));
-  push(makeProblem('RS-BUILD-FAILED', {
+  rawProblems.push(makeProblem('RS-BUILD-FAILED', {
     stage: 'build',
-    message: firstError || 'The build failed. Read stderr for the full log.',
+    message: firstError || 'The build failed. Read the build log for details.',
   }));
-  return { stage: 'build', problems };
+  return { stage: 'build', problems: rawProblems, dropped: 0 };
 }
 
-// Generate docs/errors.md directly from CODES.
+// Generate docs/errors.md directly from CODES (platform-neutral hints in the table).
 export function renderErrorsDoc() {
   const lines = [
     '# Error codes',
@@ -578,16 +718,22 @@ export function renderErrorsDoc() {
     '}',
     '```',
     '',
-    '`file`, `line`, `column`, `stage` and `fix` are included whenever known. Messages name the offending file, asset or setting.',
+    '`file`, `line`, `column`, `stage` and `fix` are included whenever known. Output is bounded to at most 20 deduplicated problems (messages capped at 400 characters); any additional diagnostics are counted in `dropped` and written in full to the `log` file.',
     '',
   ];
+  const neutralFix = (code, entry) => {
+    if (code === 'RS-SETUP-CMAKE') return 'Install CMake 3.28+ (`winget install Kitware.CMake` on Windows, `brew install cmake` on macOS, or your Linux package manager).';
+    if (code === 'RS-SETUP-NINJA') return 'Install Ninja (`winget install Ninja-build.Ninja` on Windows, `brew install ninja` on macOS, or your Linux package manager).';
+    if (code === 'RS-SETUP-EMSCRIPTEN') return 'Clone https://github.com/emscripten-core/emsdk, `cd emsdk`, run `emsdk install 7.0.5` and `emsdk activate 7.0.5`, and set `EMSDK` to that folder.';
+    return entry.fix;
+  };
   const categories = [...new Set(Object.values(CODES).map((entry) => entry.category))];
   for (const category of categories) {
     lines.push(`## ${category}`, '', '| Code | Cause | Fix |', '| --- | --- | --- |');
     for (const [code, entry] of Object.entries(CODES)) {
       if (entry.category !== category) continue;
       const esc = (s) => s.replaceAll('|', '\\|');
-      lines.push(`| \`${code}\` | ${esc(entry.cause)} | ${esc(entry.fix)} |`);
+      lines.push(`| \`${code}\` | ${esc(entry.cause)} | ${esc(neutralFix(code, entry))} |`);
     }
     lines.push('');
   }

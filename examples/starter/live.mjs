@@ -56,7 +56,7 @@ export function problemFrom(output, project = '') {
   // up to the next step of the build.
   let said = lines.slice(start < 0 ? 0 : start + 2);
   const end = said.findIndex((line) => /^(FAILED:|ninja: |\[\d+\/\d+\] )/.test(line));
-  said = (end < 0 ? said : said.slice(0, end)).map((line) => line.trim()).filter((line) => line && !/^[\s|^~'-]+$/.test(line));
+  said = (end < 0 ? said : said.slice(0, end)).map((line) => line.trim()).filter((line) => line && !line.startsWith('RS_PROBLEM ') && !/^[\s|^~'-]+$/.test(line));
   // A compiler prints the file it works on first. Start at its first error.
   const error = said.findIndex((line) => /\berror\b/i.test(line));
   const picked = said.slice(Math.max(error, 0), Math.max(error, 0) + 4).map((line) => {
@@ -145,6 +145,7 @@ export function devServer({ player, folder, port, onShown, hello, onPage }) {
       send: (data) => { for (const page of pages) page.write(`data: ${JSON.stringify(data)}\n\n`); },
       close: () => new Promise((closed) => {
         for (const page of pages) page.end();
+        server.closeAllConnections?.();
         server.close(closed);
       }),
     }));
@@ -363,7 +364,13 @@ export async function develop({ project, folder, player, web, port, extra, make,
   process.off('SIGTERM', interrupt);
   stopping = true;
   unwatch();
-  if (child) child.kill();
+  if (child) {
+    if (process.platform === 'win32' && child.pid) {
+      spawn('taskkill', ['/pid', String(child.pid), '/t', '/f'], { stdio: 'ignore', windowsHide: true });
+    } else {
+      child.kill();
+    }
+  }
   await site?.close();
   return exit;
 }

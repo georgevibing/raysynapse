@@ -2,13 +2,14 @@
 // Build, start, verify and package a project made from the starter. The project's dev.mjs calls
 // main(). Finds Visual Studio or Emscripten, fetches the pinned Slang compiler once and
 // installs the model importer once. Nothing is installed outside the project and the renderer.
-import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { delimiter, dirname, join, relative, resolve } from 'node:path';
-import { SLANG, ToolError as Stop, bundledTools, fetchSlang, findEmscripten, findVisualStudio, studioEnvironment, which } from '../../tools/toolchain.mjs';
+import { join, relative, resolve } from 'node:path';
+import { SLANG, ToolError as Stop } from '../../tools/toolchain.mjs';
 import {
-  buildPlayerCaptured,
+  acquireProjectLock,
+  buildPlayer,
   formatCheckText,
   formatCompareText,
   formatDoctorText,
@@ -18,8 +19,9 @@ import {
   runList,
   runShot,
 } from './agent.mjs';
+import { runAllCleanups } from './browser.mjs';
 import { comparePngFiles } from './compare.mjs';
-import { ProblemError, coded, makeProblem, problemFromError } from './errors.mjs';
+import { ProblemError, coded, emitJson, emitUnexpectedError, makeProblem, problemFromError } from './errors.mjs';
 import { develop } from './live.mjs';
 import { describe, fileName, knownToWindows, packageWeb, packageWindows, builtProgram, serveFolder } from './package.mjs';
 
@@ -44,8 +46,8 @@ export const usage = `./dev [command] [options] [-- player options]        (Powe
   --windows       Use the Windows player
   --all           With check, run both players and compare their final frames
   --json          Print one JSON object on stdout (human progress goes to stderr)
-  --input SCRIPT  With shot, path to a JSON script or inline JSON
-  --out PATH      Output directory (check, shot) or diff PNG path (compare)
+  --input SCRIPT  With shot, path to a JSON script or inline JSON (relative to cwd)
+  --out PATH      Output directory (check, shot) or diff PNG path (compare), relative to cwd
   --frames N      With check, number of scripted frames to draw (default 60)
   --threshold N   With compare or check, channel diff threshold 0..255 (default 0 for compare, 2 for check --all)
   --max-percent N With compare or check, allowed differing pixel percentage (default 0.5)
@@ -170,57 +172,6 @@ export function parse(args, platform = process.platform) {
   return out;
 }
 
-// ---------- tools ----------
-
-async function tools(web, env) {
-  const studio = windows ? findVisualStudio(env) : null;
-  if (!web && !studio)
-    throw coded(new Stop('Visual Studio with C++ was not found.', 'Install Visual Studio 2022 or newer and tick Desktop development with C++.',
-      'https://visualstudio.microsoft.com/downloads/', 'Or run ./dev --web, which needs Emscripten instead.'), 'RS-SETUP-VS', { stage: 'setup' });
-  const building = web ? { ...env } : await studioEnvironment(studio, env);
-  const bundled = studio ? bundledTools(studio) : {};
-  const find = (name) => which(name, building) ?? (bundled[name] && existsSync(bundled[name]) ? bundled[name] : null);
-  const cmake = find('cmake'), ninja = find('ninja');
-  const install = (id, brew) => windows ? `Install it with winget install ${id}, then open a new terminal.`
-    : process.platform === 'darwin' ? `Install it with brew install ${brew}` : `Install the ${brew} package for your system.`;
-  if (!cmake) throw coded(new Stop('CMake 3.28 or newer was not found.', install('Kitware.CMake', 'cmake')), 'RS-SETUP-CMAKE', { stage: 'setup' });
-  if (!ninja) throw coded(new Stop('Ninja was not found.', install('Ninja-build.Ninja', 'ninja')), 'RS-SETUP-NINJA', { stage: 'setup' });
-  const emscripten = web ? findEmscripten(env) : null;
-  const toolchain = emscripten && join(emscripten, 'cmake/Modules/Platform/Emscripten.cmake');
-  if (web && !toolchain)
-    throw coded(new Stop('Emscripten was not found.', 'Install it once:', '  git clone https://github.com/emscripten-core/emsdk',
-      ...(windows ? ['  cd emsdk', '  ./emsdk.bat install 7.0.5', '  ./emsdk.bat activate 7.0.5', 'Then set EMSDK to that folder, or keep it beside the game or in your home folder.']
-        : ['  cd emsdk && ./emsdk install 7.0.5 && ./emsdk activate 7.0.5', 'Then set EMSDK to that folder, or keep it in your home folder.'])), 'RS-SETUP-EMSCRIPTEN', { stage: 'setup' });
-  return { cmake, ninja, toolchain, env: building };
-}
-
-function installImporter(root, env, log = console.log, toStderr = false) {
-  if (existsSync(join(root, 'node_modules/@gltf-transform/core/package.json'))) return;
-  const { packageManager } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-  log(`Installing the model importer once in ${root}`);
-  const args = ['install', '--frozen-lockfile', '--ignore-scripts'];
-  const pnpm = which('pnpm', env), npm = which('npm', env);
-  const [file, all] = pnpm ? [pnpm, args] : [npm, ['exec', '--yes', '--', packageManager, ...args]];
-  const stdio = toStderr ? ['ignore', 'pipe', 'pipe'] : 'inherit';
-  const result = file && (windows && /\.(cmd|bat)$/i.test(file)
-    ? spawnSync(env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', `""${file}" ${all.join(' ')}"`], { cwd: root, stdio, windowsVerbatimArguments: true })
-    : spawnSync(file, all, { cwd: root, stdio }));
-  if (toStderr && result?.stdout) process.stderr.write(result.stdout);
-  if (toStderr && result?.stderr) process.stderr.write(result.stderr);
-  if (!result || result.status !== 0)
-    throw coded(new Stop('The model importer could not be installed.', `Run pnpm install --frozen-lockfile in ${root}`, 'Install pnpm with npm install --global pnpm'), 'RS-SETUP-IMPORTER', { stage: 'setup' });
-}
-
-// ---------- build and start ----------
-
-function step(file, args, options, failure, toStderr = false) {
-  const result = spawnSync(file, args, { stdio: toStderr ? ['ignore', 'pipe', 'pipe'] : 'inherit', ...options });
-  if (toStderr && result.stdout) process.stderr.write(result.stdout);
-  if (toStderr && result.stderr) process.stderr.write(result.stderr);
-  if (result.error) throw coded(new Stop(`Could not start ${file}. ${result.error.message}`), 'RS-BUILD-FAILED', { stage: 'build' });
-  if (result.status !== 0) throw failure;
-}
-
 const freePort = (port) => new Promise((done, fail) => {
   const probe = createServer().once('error', fail).listen(port, '127.0.0.1', () => {
     const { port: chosen } = probe.address();
@@ -235,41 +186,6 @@ const openPort = (port) => freePort(port).catch(() => {
   throw coded(new Stop(`Port ${port} is in use.`, `Add --port ${port + 1}, or --port 0 for a free one.`), 'RS-SETUP-PORT', { stage: 'setup' });
 });
 
-// Configure and build one player for interactive/live mode. Returns its folder and rebuild handle.
-async function build(project, context, web, clean, json = false) {
-  const log = json ? (...a) => console.error(...a) : console.log;
-  const tool = await tools(web, process.env);
-  const slangc = await fetchSlang(tool.env, log, context.tools);
-  if (readdirSync(join(project, 'models')).some((name) => /\.glb$/i.test(name))) installImporter(context.root, process.env, log, json);
-  const folder = join(project, 'out', web ? 'web' : 'windows');
-  if (clean) rmSync(folder, { recursive: true, force: true });
-  // A downloaded Slang keeps its libraries beside it. Not every system looks there.
-  const library = process.platform === 'darwin' ? 'DYLD_LIBRARY_PATH' : 'LD_LIBRARY_PATH';
-  const env = windows ? tool.env : { ...tool.env, [library]: [resolve(dirname(slangc), '../lib'), tool.env[library]].filter(Boolean).join(delimiter) };
-  const environment = { env, cwd: project };
-  step(tool.cmake, ['-S', project, '-B', folder, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', `-DCMAKE_MAKE_PROGRAM=${tool.ninja}`,
-    `-DRAYSYNAPSE_ROOT=${context.root.replaceAll('\\', '/')}`, `-DSLANGC=${slangc}`, `-DNODE_EXECUTABLE=${process.execPath}`,
-    ...(tool.toolchain ? [`-DCMAKE_TOOLCHAIN_FILE=${tool.toolchain}`] : [])],
-  environment, coded(new Stop('The project could not be configured. Read the first error above.', 'If tools or folders moved, run the same command with --clean.'), 'RS-BUILD-CONFIGURE', { stage: 'build' }), json);
-  step(tool.cmake, ['--build', folder], environment, coded(new Stop('The build failed. Fix the first error above and run again.',
-    'The last working player was kept.'), 'RS-BUILD-FAILED', { stage: 'build' }), json);
-  // Later builds for a running game. They show their output and hand it back.
-  const make = (targets) => new Promise((done) => {
-    const child = spawn(tool.cmake, ['--build', folder, ...(targets.length ? ['--target', ...targets] : [])], { ...environment, stdio: ['ignore', 'pipe', 'pipe'] });
-    let output = '';
-    const outStream = json ? process.stderr : process.stdout;
-    for (const stream of [child.stdout, child.stderr])
-      stream.on('data', (part) => {
-        output += part;
-        outStream.write(part);
-      });
-    child.once('error', (error) => done({ ok: false, output: error.message })).once('exit', (code) => done({ ok: code === 0, output }));
-  });
-  // What a running game can take without a restart: its content and its surface shaders.
-  const listed = spawnSync(tool.cmake, ['--build', folder, '--target', 'help'], { ...environment, encoding: 'utf8' }).stdout ?? '';
-  const targets = ['content', ...new Set([...listed.matchAll(/^(?:.*[\\/])?(game-material-[\w-]+): phony/gm)].map((match) => match[1]))];
-  return { player: join(folder, 'player'), folder, make, targets };
-}
 const settingsOf = (project) => JSON.parse(readFileSync(join(project, 'raysynapse.json'), 'utf8'));
 
 function origin(project, context) {
@@ -277,47 +193,70 @@ function origin(project, context) {
   return `RaySynapse in ${relative(project, context.root) || context.root} (raysynapse.local.json)`;
 }
 
-const emitJson = (obj, singleLine = false) => {
-  process.stdout.write((singleLine ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + '\n');
-};
+// Install SIGINT/SIGTERM cleanup around bounded commands so Ctrl-C kills child trees,
+// closes browsers/servers, releases locks and exits cleanly (C1).
+async function withSignalCleanup(fn) {
+  let shuttingDown = false;
+  const onSignal = () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    void runAllCleanups().finally(() => process.exit(130));
+  };
+  process.on('SIGINT', onSignal);
+  process.on('SIGTERM', onSignal);
+  try {
+    return await fn();
+  } finally {
+    process.off('SIGINT', onSignal);
+    process.off('SIGTERM', onSignal);
+  }
+}
 
 async function packageGame(project, options, context) {
   const { title } = settingsOf(project);
   const made = [];
   const outputs = {};
   const problems = [];
-  for (const target of options.targets) {
-    if (options.json) {
-      const built = await buildPlayerCaptured(project, context, target, {
+  const lock = acquireProjectLock(project, 'package');
+  try {
+    for (const target of options.targets) {
+      const built = await buildPlayer(project, context, target, {
         clean: options.clean,
+        capture: options.json,
         timeoutMs: (options.timeout ?? 300) * 1000,
         log: (chunk) => process.stderr.write(String(chunk)),
+        json: options.json,
       });
-      if (!built.ok) {
-        emitJson({ ok: false, command: 'package', title, stage: built.stage, outputs, problems: built.problems });
+      if (options.json && !built.ok) {
+        emitJson({
+          ok: false, command: 'package', title, stage: built.stage, outputs,
+          dropped: built.dropped ?? 0,
+          ...(built.log ? { log: built.log } : {}),
+          problems: built.problems,
+        });
         return 1;
       }
-    } else {
-      await build(project, context, target === 'web', options.clean, false);
-    }
-    try {
-      const result = target === 'web' ? packageWeb(project, title) : packageWindows(project, title);
-      made.push([target, result]);
-      outputs[target] = {
-        folder: resolve(result.folder),
-        ...(result.program ? { program: resolve(result.program) } : {}),
-        archive: resolve(result.archive),
-        bytes: result.bytes,
-        unlistedNotices: result.unlisted ?? [],
-      };
-    } catch (error) {
-      if (options.json) {
-        problems.push(problemFromError(error, 'package', 'RS-PACKAGE-MISSING'));
-        emitJson({ ok: false, command: 'package', title, stage: 'package', outputs, problems });
-        return 1;
+      try {
+        const result = target === 'web' ? packageWeb(project, title) : packageWindows(project, title);
+        made.push([target, result]);
+        outputs[target] = {
+          folder: resolve(result.folder),
+          ...(result.program ? { program: resolve(result.program) } : {}),
+          archive: resolve(result.archive),
+          bytes: result.bytes,
+          unlistedNotices: result.unlisted ?? [],
+        };
+      } catch (error) {
+        if (options.json) {
+          problems.push(problemFromError(error, 'package', 'RS-PACKAGE-MISSING'));
+          emitJson({ ok: false, command: 'package', title, stage: 'package', outputs, problems });
+          return 1;
+        }
+        throw coded(new Stop(error.message), error.code ?? 'RS-PACKAGE-MISSING', { stage: 'package', file: error.file });
       }
-      throw coded(new Stop(error.message), error.code ?? 'RS-PACKAGE-MISSING', { stage: 'package', file: error.file });
     }
+  } finally {
+    lock.release();
   }
   if (options.json) {
     emitJson({ ok: true, command: 'package', title, outputs, problems: [] });
@@ -356,7 +295,10 @@ async function serve(project, options) {
     console.log(`\nServing dist/web at ${url}\nOpen it in desktop Chrome or Edge. Press Ctrl+C to stop.`);
   }
   return new Promise((done) => {
-    const close = () => server.close(() => done(0));
+    const close = () => {
+      server.closeAllConnections?.();
+      server.close(() => done(0));
+    };
     process.once('SIGINT', close);
     process.once('SIGTERM', close);
   });
@@ -365,8 +307,8 @@ async function serve(project, options) {
 async function run(project, options, context) {
   if (options.command === 'doctor') {
     const report = await runDoctor(project, context);
-    const { _browser, ...publicReport } = report;
-    void _browser;
+    const { _browser, _vsEnv, _studio, ...publicReport } = report;
+    void _browser; void _vsEnv; void _studio;
     if (options.json) emitJson(publicReport);
     else console.log(formatDoctorText(publicReport));
     return publicReport.ok ? 0 : 1;
@@ -393,74 +335,95 @@ async function run(project, options, context) {
     return report.ok ? 0 : 1;
   }
   if (options.command === 'check') {
-    const report = await runCheck(project, context, {
-      windows: options.windows,
-      web: options.chosenWeb,
-      all: options.all,
-      frames: options.frames,
-      out: options.out,
-      clean: options.clean,
-      timeout: options.timeout,
-      threshold: options.threshold,
-      maxPercent: options.maxPercent,
-      debug: options.debug,
-      disableWebgpu: options.disableWebgpu,
-      log: (chunk) => process.stderr.write(String(chunk)),
-    });
-    if (options.json) emitJson(report);
-    else console.log(formatCheckText(report));
-    return report.ok ? 0 : 1;
-  }
-  if (options.command === 'shot') {
-    const report = await runShot(project, context, {
-      windows: options.windows,
-      web: options.chosenWeb,
-      input: options.input,
-      out: options.out,
-      clean: options.clean,
-      timeout: options.timeout,
-      width: options.width,
-      height: options.height,
-      quality: options.quality,
-      debug: options.debug,
-      disableWebgpu: options.disableWebgpu,
-      log: (chunk) => process.stderr.write(String(chunk)),
-    });
-    if (options.json) emitJson(report);
-    else console.log(formatShotText(report));
-    return report.ok ? 0 : 1;
-  }
-  if (options.command === 'package') return packageGame(project, options, context);
-  if (options.command === 'serve') return serve(project, options);
-  if (options.build) {
-    if (options.json) {
-      const target = options.web ? 'web' : 'windows';
-      const built = await buildPlayerCaptured(project, context, target, {
+    return withSignalCleanup(async () => {
+      const report = await runCheck(project, context, {
+        windows: options.windows,
+        web: options.chosenWeb,
+        all: options.all,
+        frames: options.frames,
+        out: options.out,
         clean: options.clean,
-        timeoutMs: (options.timeout ?? 300) * 1000,
+        timeout: options.timeout,
+        threshold: options.threshold,
+        maxPercent: options.maxPercent,
+        debug: options.debug,
+        disableWebgpu: options.disableWebgpu,
         log: (chunk) => process.stderr.write(String(chunk)),
       });
-      emitJson({
-        ok: built.ok,
-        command: 'build',
-        target,
-        ...(built.stage ? { stage: built.stage } : {}),
-        folder: built.folder,
-        player: built.player,
-        ...(built.program ? { program: built.program } : {}),
-        ...(built.entry ? { entry: built.entry } : {}),
-        durationMs: built.durationMs,
-        problems: built.problems,
+      if (options.json) emitJson(report);
+      else console.log(formatCheckText(report));
+      return report.ok ? 0 : 1;
+    });
+  }
+  if (options.command === 'shot') {
+    return withSignalCleanup(async () => {
+      const report = await runShot(project, context, {
+        windows: options.windows,
+        web: options.chosenWeb,
+        input: options.input,
+        out: options.out,
+        clean: options.clean,
+        timeout: options.timeout,
+        width: options.width,
+        height: options.height,
+        quality: options.quality,
+        debug: options.debug,
+        disableWebgpu: options.disableWebgpu,
+        log: (chunk) => process.stderr.write(String(chunk)),
       });
-      return built.ok ? 0 : 1;
-    }
-    const built = await build(project, context, options.web, options.clean, false);
-    console.log(`Built ${built.player}`);
-    return 0;
+      if (options.json) emitJson(report);
+      else console.log(formatShotText(report));
+      return report.ok ? 0 : 1;
+    });
+  }
+  if (options.command === 'package') return withSignalCleanup(() => packageGame(project, options, context));
+  if (options.command === 'serve') return serve(project, options);
+  if (options.build) {
+    return withSignalCleanup(async () => {
+      const target = options.web ? 'web' : 'windows';
+      const lock = acquireProjectLock(project, 'build');
+      try {
+        const built = await buildPlayer(project, context, target, {
+          clean: options.clean,
+          capture: options.json,
+          timeoutMs: (options.timeout ?? 300) * 1000,
+          log: (chunk) => process.stderr.write(String(chunk)),
+          json: options.json,
+        });
+        if (options.json) {
+          emitJson({
+            ok: built.ok,
+            command: 'build',
+            target,
+            ...(built.stage ? { stage: built.stage } : {}),
+            folder: built.folder,
+            player: built.player,
+            ...(built.program ? { program: built.program } : {}),
+            ...(built.entry ? { entry: built.entry } : {}),
+            durationMs: built.durationMs,
+            dropped: built.dropped ?? 0,
+            ...(built.log ? { log: built.log } : {}),
+            problems: built.problems,
+          });
+          return built.ok ? 0 : 1;
+        }
+        console.log(`Built ${built.player}`);
+        return 0;
+      } finally {
+        lock.release();
+      }
+    });
   }
 
-  // Interactive / live dev run.
-  const built = await build(project, context, options.web, options.clean, options.json), { player } = built;
+  // Interactive / live dev run (uses shared buildPlayer, M12).
+  const target = options.web ? 'web' : 'windows';
+  const built = await withSignalCleanup(() => buildPlayer(project, context, target, {
+    clean: options.clean,
+    capture: false,
+    timeoutMs: (options.timeout ?? 300) * 1000,
+    json: options.json,
+  }));
+  const { player } = built;
   // A scripted native run draws its frames and leaves. Nothing to follow.
   if (!options.web && options.extra.some((arg) => ['--smoke', '--tour', '--capture', '--script', '--help', '-h'].includes(arg))) {
     const code = await wait(spawn(builtProgram(player), options.extra, {
@@ -532,17 +495,24 @@ export async function main(project, args, context = {}) {
     }
     return await run(project, options, { root: resolve(import.meta.dirname, '../..'), pinned: false, ...context });
   } catch (error) {
-    if (!(error instanceof Stop) && !(error instanceof ProblemError)) throw error;
-    if (wantJson) {
-      emitJson({
-        ok: false,
-        command,
-        stage: error.stage ?? 'setup',
-        problems: [problemFromError(error, error.stage ?? 'setup', 'RS-CLI-OPTION')],
-      });
-    } else {
-      console.error('\n' + error.message);
+    if (error instanceof Stop || error instanceof ProblemError) {
+      if (wantJson) {
+        emitJson({
+          ok: false,
+          command,
+          stage: error.stage ?? 'setup',
+          problems: [problemFromError(error, error.stage ?? 'setup', 'RS-CLI-OPTION')],
+        });
+      } else {
+        console.error('\n' + error.message);
+      }
+      return 1;
     }
-    return 1;
+    // I2: in --json mode every exit path prints exactly one JSON object, including unexpected exceptions.
+    if (wantJson) {
+      emitUnexpectedError(error, command, resolve(project, 'out'));
+      return 1;
+    }
+    throw error;
   }
 }
