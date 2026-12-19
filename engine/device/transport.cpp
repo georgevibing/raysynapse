@@ -393,9 +393,10 @@ void Pipeline::checkProfile(const render::ViewInput& input, const Lighting& ligh
     if (effects.finish.bloomFilter == BloomFilter::pyramid) {
         if (!bloomPyramid)
             throw std::invalid_argument("Finish::bloomFilter pyramid requires Quality::bloomPyramid");
-        if (effects.finish.coverageBloom)
+        // With bloom 0 or a debug view the pyramid is off, and the combinations below are allowed.
+        if (effects.finish.coverageBloom && detail::pyramidBloom(effects.finish))
             throw std::invalid_argument("Finish::bloomFilter pyramid cannot be combined with Finish::coverageBloom");
-        if (effects.measurement != Measurement::none)
+        if (effects.measurement != Measurement::none && detail::pyramidBloom(effects.finish))
             throw std::invalid_argument("Finish::bloomFilter pyramid cannot be combined with Effects::measurement");
     }
     if (effects.recenter && (!photometric || tracing() || atmosphereHeight > 0 ||
