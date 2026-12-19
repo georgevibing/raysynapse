@@ -50,6 +50,9 @@ enum class Saved {
 
 inline Input scripted(unsigned frame);
 
+struct StateSnapshot;
+class StateWriter;
+
 // Thrown when a reload leaves no renderer. Everything else a reload throws keeps the game running.
 struct Lost : std::runtime_error {
     using std::runtime_error::runtime_error;
@@ -74,6 +77,12 @@ class Game {
     // What to keep when a C++ edit restarts the game, and how to take it back.
     [[nodiscard]] virtual std::vector<float> save() const { return {}; }
     virtual void restore(std::span<const float> saved) { (void)saved; }
+    // On-demand state snapshot hooks for ./dev check, ./dev shot and window.game.snapshot().
+    // Keep observation off during normal play so ordinary frames pay nothing.
+    virtual void observeState(bool enabled) { (void)enabled; }
+    virtual void inspect(StateSnapshot& out) const { (void)out; }
+    // Override to add game-specific fields (for example score or health). Default adds nothing.
+    virtual void state(StateWriter& out) const { (void)out; }
     std::string problem; // Why the last save could not be used. Show it until ./dev clears it.
 };
 

@@ -295,28 +295,39 @@ function frame(now) {
 }
 // ?smoke=N draws N scripted frames, then stops.
 async function smoke(total) {
+  const times = [];
   for (; status.frames < total; ++status.frames) {
     if (status.state === 'failed') return;
     await prepared();
-    if (!runtime._scriptedGame(status.frames, canvas.width, canvas.height)) return fail(failure());
+    const last = status.frames + 1 === total;
+    if (last && runtime._observeGameState) runtime._observeGameState(1);
+    const t0 = performance.now();
+    const ok = runtime._scriptedGame(status.frames, canvas.width, canvas.height);
+    if (last && runtime._observeGameState) runtime._observeGameState(0);
+    if (!ok) return fail(failure());
+    times.push(performance.now() - t0);
     await new Promise(requestAnimationFrame);
   }
   await device.queue.onSubmittedWorkDone();
+  if (times.length) {
+    const sorted = times.slice().sort((a, b) => a - b);
+    status.timing = { medianMs: sorted[sorted.length >> 1], worstMs: sorted[sorted.length - 1] };
+  }
   if (status.state !== 'failed') status.state = 'done';
 }
 
 async function boot() {
   // Nothing large is requested until the browser is known to work.
   const support = await check({ gpu: navigator.gpu, secure: window.isSecureContext, agent: navigator.userAgent });
-  status.support = { ok: support.ok, slow: !!support.slow };
+  status.support = { ok: support.ok, slow: !!support.slow, title: support.title, steps: support.steps };
   if (!support.ok) {
     document.getElementById('download').hidden = !document.getElementById('download').getAttribute('href');
     return fail(support.title, support.steps);
   }
-  const total = Number(params.get('smoke'));
+  const total = Number(params.get('smoke')), scripted = params.get('script') === '1';
   auto = suggest({ adapter: support.adapter, agent: navigator.userAgent, memory: navigator.deviceMemory,
     cores: navigator.hardwareConcurrency, touch: matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches });
-  quality = pickQuality({ query: params.get('quality'), stored: stored(SAVED), slow: stored(SLOW), auto: auto.preset, smoke: total > 0 });
+  quality = pickQuality({ query: params.get('quality'), stored: stored(SAVED), slow: stored(SLOW), auto: auto.preset, smoke: total > 0 || scripted });
   if (quality.mode === 'auto' && quality.tier !== auto.preset)
     quality.reason = 'Frames were slow at a higher quality on an earlier visit.';
   tune = quality.mode === 'auto' ? tuner(quality.tier) : null;
@@ -339,10 +350,30 @@ async function boot() {
   if (status.state === 'failed') return;
   // ./dev --web adds a script that puts saved files into the running game. It finds the game here.
   Object.defineProperty(status, 'runtime', { value: runtime });
+  Object.defineProperty(status, 'snapshot', { value: () => JSON.parse(runtime.UTF8ToString(runtime._stateGame())) });
   if (total > 0) {
     document.getElementById('cover').hidden = true;
     status.state = 'smoke';
     return smoke(total);
+  }
+  if (scripted) {
+    document.getElementById('cover').hidden = true;
+    Object.defineProperty(status, 'step', { value: async (seconds, heldBits, edgeBits, lookX, lookY, wantState) => {
+      if (status.state === 'failed') return -1;
+      await prepared();
+      const t0 = performance.now();
+      if (!runtime._stepScriptGame(seconds, canvas.width, canvas.height, heldBits, edgeBits, lookX, lookY, wantState ? 1 : 0)) {
+        fail(failure());
+        return -1;
+      }
+      const ms = performance.now() - t0;
+      ++status.frames;
+      await new Promise(requestAnimationFrame);
+      if (wantState) await device.queue.onSubmittedWorkDone();
+      return ms;
+    } });
+    status.state = 'script';
+    return;
   }
   status.state = 'playing';
   listen();

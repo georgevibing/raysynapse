@@ -1,0 +1,304 @@
+#pragma once
+// On-demand JSON state snapshot for automated checks and ./dev shot.
+// Normal play leaves Observed::active false, so nothing is counted or serialized.
+
+#include "world.hpp"
+
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace host {
+
+// Escape a UTF-8 string as a JSON string literal.
+inline void appendJsonString(std::string& out, std::string_view text) {
+    out.push_back('"');
+    for (const unsigned char c : text) {
+        switch (c) {
+        case '"': out += "\\\""; break;
+        case '\\': out += "\\\\"; break;
+        case '\b': out += "\\b"; break;
+        case '\f': out += "\\f"; break;
+        case '\n': out += "\\n"; break;
+        case '\r': out += "\\r"; break;
+        case '\t': out += "\\t"; break;
+        default:
+            if (c < 0x20) {
+                char buf[7];
+                std::snprintf(buf, sizeof(buf), "\\u%04x", unsigned(c));
+                out += buf;
+            } else {
+                out.push_back(char(c));
+            }
+        }
+    }
+    out.push_back('"');
+}
+
+inline void appendJsonNumber(std::string& out, double value) {
+    if (!std::isfinite(value)) {
+        out += "null";
+        return;
+    }
+    if (std::abs(value) < 1e-9)
+        value = 0.0;
+    char buf[48];
+    std::snprintf(buf, sizeof(buf), "%.6g", value);
+    out += buf;
+}
+
+inline void appendJsonVec3(std::string& out, glm::vec3 v) {
+    out.push_back('[');
+    appendJsonNumber(out, v.x);
+    out.push_back(',');
+    appendJsonNumber(out, v.y);
+    out.push_back(',');
+    appendJsonNumber(out, v.z);
+    out.push_back(']');
+}
+
+// Passed to Game::state(StateWriter&) so a game can expose its own fields (score, health, ...).
+class StateWriter {
+    std::string body;
+    bool first = true;
+
+    void key(std::string_view name) {
+        if (!first)
+            body.push_back(',');
+        first = false;
+        appendJsonString(body, name);
+        body.push_back(':');
+    }
+
+  public:
+    void number(std::string_view name, double value) {
+        key(name);
+        appendJsonNumber(body, value);
+    }
+    void integer(std::string_view name, std::int64_t value) {
+        key(name);
+        body += std::to_string(value);
+    }
+    void flag(std::string_view name, bool value) {
+        key(name);
+        body += value ? "true" : "false";
+    }
+    void text(std::string_view name, std::string_view value) {
+        key(name);
+        appendJsonString(body, value);
+    }
+    void vec3(std::string_view name, glm::vec3 value) {
+        key(name);
+        appendJsonVec3(body, value);
+    }
+    [[nodiscard]] std::string finish() const { return "{" + body + "}"; }
+};
+
+// Lightweight per-frame capture guard owned by the game. Does nothing while active is false.
+struct Observed {
+    bool active = false;
+    bool hasCamera = false;
+    engine::render::Perspective camera{};
+    engine::gpu::Lighting lighting{};
+    engine::gpu::FrameStats::Totals stats{};
+    std::uint32_t localLights = 0;
+
+    [[nodiscard]] engine::gpu::FrameStats::Totals* statsPtr() noexcept {
+        if (!active)
+            return nullptr;
+        stats = {};
+        return &stats;
+    }
+    void record(const engine::render::Perspective& cam, const engine::gpu::Lighting& light,
+                std::uint32_t locals = 0) noexcept {
+        if (!active)
+            return;
+        camera = cam;
+        lighting = light;
+        localLights = locals;
+        hasCamera = true;
+    }
+};
+
+struct ObjectState {
+    std::string handle;
+    std::string name;
+    std::string model;
+    glm::vec3 position{0};
+    float yaw = 0;
+    glm::vec3 scale{1};
+    bool visible = true;
+    bool hasClip = false;
+    std::string clip;
+    bool hasGraphState = false;
+    std::string graphState;
+};
+
+struct StateSnapshot {
+    bool hasCamera = false;
+    engine::render::Perspective camera{};
+    engine::gpu::Lighting lighting{};
+    engine::gpu::FrameStats::Totals stats{};
+    std::uint32_t localLights = 0;
+    std::vector<ObjectState> objects;
+};
+
+inline void fillState(StateSnapshot& out, const World& world, const Observed& observed,
+                      std::string_view playerGraphState = {}) {
+    out.hasCamera = observed.hasCamera;
+    out.camera = observed.camera;
+    out.lighting = observed.lighting;
+    out.stats = observed.stats;
+    out.localLights = observed.localLights;
+    out.objects.clear();
+    const auto live = world.stage.objects();
+    out.objects.reserve(live.size());
+    for (const auto& info : live) {
+        ObjectState entry;
+        entry.handle = std::to_string(info.object.slot) + ":" + std::to_string(info.object.version);
+        entry.model = std::string(info.modelName);
+        entry.name = entry.model;
+        glm::vec3 foot{0};
+        for (std::size_t i = 0; i < world.models.size(); ++i) {
+            if (world.models[i].model == info.model) {
+                foot = world.models[i].foot;
+                if (world.models[i].object == info.object) {
+                    if (i == 0) {
+                        entry.name = "player";
+                        if (!playerGraphState.empty()) {
+                            entry.hasGraphState = true;
+                            entry.graphState = std::string(playerGraphState);
+                        }
+                    } else {
+                        entry.name = world.models[i].name;
+                    }
+                }
+                break;
+            }
+        }
+        entry.position = glm::vec3(info.world * glm::vec4(foot, 1));
+        entry.yaw = std::atan2(info.world[2][0], info.world[2][2]);
+        entry.scale = {glm::length(glm::vec3(info.world[0])), glm::length(glm::vec3(info.world[1])),
+                       glm::length(glm::vec3(info.world[2]))};
+        entry.visible = info.visible;
+        if (info.animated && !info.driven && !info.clipName.empty()) {
+            entry.hasClip = true;
+            entry.clip = std::string(info.clipName);
+        }
+        out.objects.push_back(std::move(entry));
+    }
+}
+
+inline const char* presetName(Preset value) noexcept {
+    switch (value) {
+    case Preset::low: return "low";
+    case Preset::medium: return "medium";
+    case Preset::high: return "high";
+    }
+    return "high";
+}
+
+inline std::string serializeStateJson(const Game& game, unsigned frame, double elapsedSeconds, unsigned width,
+                                      unsigned height) {
+    StateSnapshot snap;
+    game.inspect(snap);
+    StateWriter custom;
+    game.state(custom);
+
+    std::string out;
+    out.reserve(1024);
+    out += "{\"frame\":";
+    out += std::to_string(frame);
+    out += ",\"elapsedSeconds\":";
+    appendJsonNumber(out, elapsedSeconds);
+    out += ",\"quality\":";
+    appendJsonString(out, presetName(preset));
+    out += ",\"renderSize\":{\"width\":";
+    out += std::to_string(width);
+    out += ",\"height\":";
+    out += std::to_string(height);
+    out += "},\"camera\":";
+    if (snap.hasCamera) {
+        out += "{\"eye\":";
+        appendJsonVec3(out, snap.camera.eye);
+        out += ",\"direction\":";
+        appendJsonVec3(out, snap.camera.forward);
+        out += ",\"fovY\":";
+        appendJsonNumber(out, snap.camera.fovY);
+        out += ",\"aspect\":";
+        appendJsonNumber(out, snap.camera.aspect);
+        out += ",\"near\":";
+        appendJsonNumber(out, snap.camera.nearClip);
+        out += ",\"far\":";
+        appendJsonNumber(out, snap.camera.farClip);
+        out += '}';
+    } else {
+        out += "null";
+    }
+    const auto draws = snap.stats.opaque.calls + snap.stats.transparent.calls;
+    const auto triangles = snap.stats.opaque.triangles + snap.stats.transparent.triangles;
+    const auto instances = snap.stats.opaque.instances + snap.stats.transparent.instances;
+    out += ",\"stats\":{\"draws\":";
+    out += std::to_string(draws);
+    out += ",\"triangles\":";
+    out += std::to_string(triangles);
+    out += ",\"opaqueCalls\":";
+    out += std::to_string(snap.stats.opaque.calls);
+    out += ",\"opaqueTriangles\":";
+    out += std::to_string(snap.stats.opaque.triangles);
+    out += ",\"transparentCalls\":";
+    out += std::to_string(snap.stats.transparent.calls);
+    out += ",\"transparentTriangles\":";
+    out += std::to_string(snap.stats.transparent.triangles);
+    out += ",\"instances\":";
+    out += std::to_string(instances);
+    out += "},\"lights\":{\"sky\":";
+    appendJsonVec3(out, glm::vec3(snap.lighting.clear));
+    out += ",\"sun\":{\"direction\":";
+    appendJsonVec3(out, snap.lighting.direction);
+    out += ",\"radiance\":";
+    appendJsonVec3(out, snap.lighting.radiance);
+    out += "},\"localCount\":";
+    out += std::to_string(snap.localLights);
+    out += "},\"objects\":[";
+    for (std::size_t i = 0; i < snap.objects.size(); ++i) {
+        if (i)
+            out.push_back(',');
+        const auto& obj = snap.objects[i];
+        out += "{\"handle\":";
+        appendJsonString(out, obj.handle);
+        out += ",\"name\":";
+        appendJsonString(out, obj.name);
+        out += ",\"model\":";
+        appendJsonString(out, obj.model);
+        out += ",\"position\":";
+        appendJsonVec3(out, obj.position);
+        out += ",\"yaw\":";
+        appendJsonNumber(out, obj.yaw);
+        out += ",\"scale\":";
+        appendJsonVec3(out, obj.scale);
+        out += ",\"visible\":";
+        out += obj.visible ? "true" : "false";
+        out += ",\"clip\":";
+        if (obj.hasClip)
+            appendJsonString(out, obj.clip);
+        else
+            out += "null";
+        out += ",\"graphState\":";
+        if (obj.hasGraphState)
+            appendJsonString(out, obj.graphState);
+        else
+            out += "null";
+        out.push_back('}');
+    }
+    out += "],\"game\":";
+    out += custom.finish();
+    out.push_back('}');
+    return out;
+}
+
+} // namespace host

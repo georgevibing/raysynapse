@@ -1,6 +1,7 @@
 // Your game. Change this file first. Window, input and loading code is in host/.
 #include "host/game.hpp"
 #include "host/hud.hpp"
+#include "host/state.hpp"
 #include "host/world.hpp"
 #include "moves.hpp"
 #include "raster.hpp"
@@ -29,6 +30,7 @@ class MyGame final : public host::Game {
     float lookTime = 0; // Seconds since the look changed.
     materials::Environment sky = host::makeSky(); // Lights the shadows. The renderer reads it while it draws.
     std::unique_ptr<gpu::Pipeline> pipeline;
+    host::Observed observed;
 
     gpu::Quality quality() const {
         auto q = raster::quality(sky);
@@ -47,6 +49,8 @@ class MyGame final : public host::Game {
         : config(config), content(content), world(std::make_unique<host::World>(content)),
           hud(content), pipeline(std::make_unique<gpu::Pipeline>(world->stage.scene(), config, quality())) {}
     gpu::Pipeline& renderer() override { return *pipeline; }
+    void observeState(bool enabled) override { observed.active = enabled; }
+    void inspect(host::StateSnapshot& out) const override { host::fillState(out, *world, observed, moves.stateName()); }
     // A preset change rebuilds the renderer with the new shadow resolution.
     void choose() override { host::restartRenderer(pipeline, *world, config, [&] { return quality(); }); }
 
@@ -156,7 +160,8 @@ class MyGame final : public host::Game {
         pipeline->resize(width, height);
         pipeline->setHud(hud.draw(width, height, time, world->text, motionFilter, animation, problem));
         (void)world->stage.sync(*pipeline); // Send what was loaded, spawned or removed since the last frame.
-        pipeline->draw(view, light, effects, world->stage.policy());
+        pipeline->draw(view, light, effects, world->stage.policy(), nullptr, observed.statsPtr());
+        observed.record(shot, light);
     }
 };
 
