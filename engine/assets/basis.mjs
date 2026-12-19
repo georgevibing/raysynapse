@@ -106,7 +106,8 @@ function fileListFor(kind) {
 }
 
 // Synchronous zero-network check: true iff every pinned file for `kind` exists in cache and matches SHA-256.
-export function hasCachedBasis(kind = 'transcoder', { dir, cacheDir } = {}) {
+export function hasCachedBasis(kind = 'transcoder', options = {}) {
+  const { dir, cacheDir } = typeof options === 'string' ? { cacheDir: options } : (options ?? {});
   const target = dir ? resolve(dir) : resolve(cacheDir ?? defaultBasisCacheDir());
   if (dir) {
     return existsSync(join(target, 'basis_transcoder.js')) && existsSync(join(target, 'basis_transcoder.wasm'));
@@ -136,8 +137,22 @@ async function fetchPinned(dir, list, { offline = process.env.RAYSYNAPSE_OFFLINE
     }
     mkdirSync(dirname(dest), { recursive: true });
     const url = BASIS.baseUrl + remotePath;
-    const reply = await fetch(url);
-    if (!reply.ok) throw new Error(`Failed to download ${url}: HTTP ${reply.status}`);
+    let reply;
+    try {
+      reply = await fetch(url);
+    } catch (error) {
+      throw new Error(
+        `Cannot download Basis Universal file ${localName} into ${dir} (${error?.cause?.code ?? error?.message ?? error}). ` +
+        `Pre-fetch while online with: node engine/assets/basis.mjs --fetch`,
+        { cause: error },
+      );
+    }
+    if (!reply.ok) {
+      throw new Error(
+        `Failed to download Basis Universal file ${localName} into ${dir} (HTTP ${reply.status} from ${url}). ` +
+        `Pre-fetch while online with: node engine/assets/basis.mjs --fetch`,
+      );
+    }
     const bytes = Buffer.from(await reply.arrayBuffer());
     const actual = sha256(bytes);
     if (actual !== expectedHash)
@@ -274,7 +289,7 @@ export function encodeKtx2(
 // Helper for tests: return null when the requested Basis cache is present, or a skip reason when
 // absent outside CI. Under CI (process.env.CI), throws instead of skipping so CI never hides gaps.
 export function basisTestSkipReason(kind = 'all', cacheDir) {
-  if (hasCachedBasis(kind, cacheDir)) return null;
+  if (hasCachedBasis(kind, cacheDir ? { cacheDir } : {})) return null;
   const dir = cacheDir ? resolve(cacheDir) : defaultBasisCacheDir();
   const reason = `Basis Universal cache (${kind}) is absent in ${dir}; pre-fetch with: node engine/assets/basis.mjs --fetch`;
   if (process.env.CI)

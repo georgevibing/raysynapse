@@ -650,3 +650,17 @@ test('ASTC 4x4 decoder places dual-plane CCS below extra CEM bits in multi-parti
   }
   assert(sawPart0 > 0 && sawPart1 > 0, 'Expected both partitions present in 4x4 block');
 });
+
+test('basisTestSkipReason respects explicit cacheDir argument (m2)', () => {
+  const emptyDir = mkdtempSync(join(tmpdir(), 'raysynapse-basis-empty-'));
+  const prevCi = process.env.CI;
+  delete process.env.CI;
+  try {
+    const reason = basisTestSkipReason('all', emptyDir);
+    assert(reason && reason.includes(emptyDir) && reason.includes('--fetch'),
+      `Expected skip reason naming emptyDir and --fetch, got: ${reason}`);
+  } finally {
+    if (prevCi !== undefined) process.env.CI = prevCi;
+    rmSync(emptyDir, { recursive: true, force: true });
+  }
+});

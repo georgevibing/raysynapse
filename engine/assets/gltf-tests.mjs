@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { Document, NodeIO } from '@gltf-transform/core';
 import { compressTexture } from '@gltf-transform/functions';
 import { PNG } from 'pngjs';
+import { basisTestSkipReason } from './basis.mjs';
 import { alternateTextureGlbs, jpegPair } from './gltf-test-images.mjs';
 import { checkUVSelection } from './gltf-test-uvs.mjs';
 import { readGeometry } from './geometry.mjs';
@@ -86,10 +87,15 @@ for await (const { extension, mime, mode, glb } of alternateTextureGlbs(d, io)) 
       await assert.rejects(readGeometry(dual, { basisSource: 'ask' }), /Match the scene pack/);
     }
   } else if (mime === 'image/ktx2') {
-    // KTX2 imports out of the box, including when KHR_texture_basisu is required without a PNG/JPEG fallback.
-    const ktxTarget = join(dir, `${extension}-${mode}.pack`);
-    const compiled = await compileScene(dual, ktxTarget);
-    assert(compiled.maps >= 1);
+    const skip = basisTestSkipReason('transcoder');
+    if (skip) {
+      console.log(`Skipping KTX2 scene compile check: ${skip}`);
+    } else {
+      // KTX2 imports out of the box, including when KHR_texture_basisu is required without a PNG/JPEG fallback.
+      const ktxTarget = join(dir, `${extension}-${mode}.pack`);
+      const compiled = await compileScene(dual, ktxTarget);
+      assert(compiled.maps >= 1);
+    }
   } else {
     await assert.rejects(compileScene(dual, target), /WebP|PNG|Basis/);
   }

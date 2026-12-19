@@ -233,8 +233,27 @@ function named(player, files) {
   return found;
 }
 
+// Refuse to package a build whose CMakeCache has GAME_TEXTURES=compressed with
+// ENGINE_BASIS_TRANSCODER=OFF (or UASTC packs without the transcoder compiled in).
+function checkPackTranscoderParity(project, web) {
+  const build = join(project, 'out', web ? 'web' : 'windows');
+  const cacheFile = join(build, 'CMakeCache.txt');
+  if (!existsSync(cacheFile)) return;
+  const cache = readFileSync(cacheFile, 'utf8');
+  const transcoderOn = /^ENGINE_BASIS_TRANSCODER:BOOL=(?:ON|1|TRUE)$/im.test(cache);
+  if (transcoderOn) return;
+  const texturesCompressed = /^GAME_TEXTURES:STRING=compressed$/im.test(cache);
+  if (texturesCompressed) {
+    throw Error(
+      `Refusing to package ${web ? 'web' : 'windows'}: GAME_TEXTURES=compressed but ENGINE_BASIS_TRANSCODER is OFF in ${cacheFile}. ` +
+      'Rebuild with ENGINE_BASIS_TRANSCODER=ON (run "node engine/assets/basis.mjs --fetch" first if offline).',
+    );
+  }
+}
+
 // dist/windows/<Name>.exe with shaders/ and content/, and dist/<Name>-windows.zip.
 export function packageWindows(project, title) {
+  checkPackTranscoderParity(project, false);
   const player = join(project, 'out/windows/player'), name = fileName(title), dist = join(project, 'dist');
   checkDestination(join(dist, 'windows'));
   const built = builtProgram(player), exe = readFileSync(built);
@@ -257,6 +276,7 @@ export function packageWindows(project, title) {
 
 // dist/web with index.html beside everything it loads, and dist/<Name>-web.zip.
 export function packageWeb(project, title) {
+  checkPackTranscoderParity(project, true);
   const player = join(project, 'out/web/player'), name = fileName(title), dist = join(project, 'dist');
   checkDestination(join(dist, 'web'));
   const files = readdirSync(player, { withFileTypes: true }).filter((item) => item.isFile()).map((item) => item.name);

@@ -139,11 +139,19 @@ async function build(project, context, web, clean, { textures = 'fast' } = {}) {
   const env = windows ? tool.env : { ...tool.env, [library]: [resolve(dirname(slangc), '../lib'), tool.env[library]].filter(Boolean).join(delimiter) };
   const environment = { env, cwd: project };
   const basisDir = process.env.RAYSYNAPSE_BASIS_DIR || defaultBasisCacheDir(context.root);
-  const basisCache = existsSync(join(basisDir, 'transcoder/basisu_transcoder.cpp')) ? basisDir : null;
+  const hasCpp = existsSync(join(basisDir, 'transcoder/basisu_transcoder.cpp'));
+  if (textures === 'compressed' && !hasCpp) {
+    throw new Stop(
+      `Cannot build compressed textures: Basis Universal transcoder cache is missing in ${basisDir}.`,
+      'Run "node engine/assets/basis.mjs --fetch" while online, or set RAYSYNAPSE_BASIS_DIR to a populated cache.',
+    );
+  }
+  const enableTranscoder = textures === 'compressed' || hasCpp;
   step(tool.cmake, ['-S', project, '-B', folder, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', `-DCMAKE_MAKE_PROGRAM=${tool.ninja}`,
     `-DRAYSYNAPSE_ROOT=${context.root.replaceAll('\\', '/')}`, `-DSLANGC=${slangc}`, `-DNODE_EXECUTABLE=${process.execPath}`,
     `-DGAME_TEXTURES=${textures}`,
-    ...(basisCache ? [`-DENGINE_BASIS_CACHE_DIR=${basisCache.replaceAll('\\', '/')}`] : []),
+    `-DENGINE_BASIS_TRANSCODER=${enableTranscoder ? 'ON' : 'OFF'}`,
+    `-DENGINE_BASIS_CACHE_DIR=${hasCpp ? basisDir.replaceAll('\\', '/') : ''}`,
     ...(tool.toolchain ? [`-DCMAKE_TOOLCHAIN_FILE=${tool.toolchain}`] : [])],
   environment, new Stop('The project could not be configured. Read the first error above.', 'If tools or folders moved, run the same command with --clean.'));
   step(tool.cmake, ['--build', folder], environment, new Stop('The build failed. Fix the first error above and run again.',
@@ -174,9 +182,19 @@ function origin(project, context) {
 async function packageGame(project, options, context) {
   const { title } = settingsOf(project);
   // Populate the unified Basis Universal cache once (Wasm encoder/transcoder + C++ transcoder)
-  // so every packaged target builds offline from the same cache directory.
+  // so every packaged target builds with matched compressed packs + transcoder, never a mismatch.
   const basisDir = process.env.RAYSYNAPSE_BASIS_DIR || defaultBasisCacheDir(context.root);
-  if (!hasCachedBasis('all', basisDir)) await fetchAllBasis({ cacheDir: basisDir });
+  if (!hasCachedBasis('all', { cacheDir: basisDir })) {
+    try {
+      await fetchAllBasis({ cacheDir: basisDir });
+    } catch (error) {
+      throw new Stop(
+        `Cannot package compressed textures: ${error.message}`,
+        `Pre-fetch Basis Universal while online with: node engine/assets/basis.mjs --fetch`,
+        `Or set RAYSYNAPSE_BASIS_DIR to a folder already populated with Basis Universal files.`,
+      );
+    }
+  }
   const made = [];
   for (const target of options.targets) {
     await build(project, context, target === 'web', options.clean, { textures: 'compressed' });
