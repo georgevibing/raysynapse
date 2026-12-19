@@ -390,6 +390,13 @@ test('every package carries the licences of what is built into it', (t) => {
   assert.equal(readFileSync(join(licenses, 'stb_truetype.txt'), 'utf8'), 'This software is available under 2 licenses -- choose whichever you prefer.\nALTERNATIVE A - MIT License\nALTERNATIVE B - Public Domain\n---\n');
   assert.equal(readFileSync(join(licenses, 'Emdawnwebgpu.txt'), 'utf8'), 'Copyright The Dawn Authors');
   assert.doesNotMatch(describe(web), /licence/i);
+  const split = join(emscripten, 'cache/ports/emdawnwebgpu/emdawnwebgpu_pkg');
+  mkdirSync(join(split, 'webgpu_cpp'));
+  mkdirSync(join(split, 'webgpu/src'), { recursive: true });
+  renameSync(join(split, 'LICENSE'), join(split, 'webgpu_cpp/LICENSE'));
+  writeFileSync(join(split, 'webgpu/src/LICENSE'), 'Emscripten bindings');
+  assert.deepEqual(packageWeb(project, 'Tidal Relay 2').unlisted, []);
+  assert.equal(readFileSync(join(licenses, 'Emdawnwebgpu.txt'), 'utf8'), 'Copyright The Dawn Authors\n\nEmscripten bindings');
   // The Windows program has no browser runtime in it and names the C++ runtime it carries.
   const windows = packageWindows(project, 'Tidal Relay 2');
   assert.deepEqual(readdirSync(join(windows.folder, 'licenses')).sort(), ['GLM.txt', 'NOTICES.txt', 'RaySynapse.txt', 'fonts-OFL.txt']);

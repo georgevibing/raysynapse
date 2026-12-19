@@ -4,11 +4,9 @@ Want to play something first? [Create a game](../examples/starter/README.md) and
 
 ## Which draw call should I use?
 
-| Your goal | Start here | What you supply |
-|---|---|---|
-| A lit 3D game with moving characters | [`gpu::Pipeline::draw`](../engine/device/pipeline.hpp) and [Stage](stage.md) | A view, lights, effects and the stage policy. The pipeline prepares the frame and renders it. |
-| A small forward renderer or a custom draw policy | [`gpu::Device::render`](../engine/device/device.hpp) | A packet from `render::Renderer<>::prepare`. You control preparation and submission. |
-| Your own passes, a simulation or a CPU test | [`render::Renderer<>::prepare`](../engine/render/README.md) | A scene and view. Read the draw lists or send them to your own encoder. No window or GPU required. |
+- **A lit 3D game with moving characters.** Start with [Stage](stage.md) and [`gpu::Pipeline::draw`](../engine/device/pipeline.hpp). Supply the camera view, lights, effects and Stage policy. The pipeline prepares and draws the frame.
+- **A forward renderer with your own draw policy.** Call [`gpu::Device::render`](../engine/device/device.hpp) with a prepared draw packet. You control preparation and submission.
+- **Your own passes or a CPU test.** Call [`render::Renderer<>::prepare`](../engine/render/README.md) with a scene and a view. Inspect draw lists or send them to your own encoder. No window or GPU required.
 
 The names above live under `engine`. Stage manages models and copies. It works with a Pipeline and does no rendering on its own. You can also give a fixed scene directly to a Pipeline. See [all CMake targets](../engine/README.md#choose-modules).
 

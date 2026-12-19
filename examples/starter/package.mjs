@@ -3,7 +3,7 @@
 // ./dev package and ./dev serve in a project call this.
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { dirname, extname, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { crc32, deflateRawSync } from 'node:zlib';
 
 // "My first game!" becomes MyFirstGame. Letters and digits of any script stay.
@@ -150,8 +150,10 @@ const PARTS = [
     from: (at) => {
       const port = join(at.emscripten, 'cache/ports/emdawnwebgpu');
       return [port, ...readdirSync(port, { withFileTypes: true }).filter((item) => item.isDirectory()).map((item) => join(port, item.name))]
-        .map((folder) => join(folder, 'LICENSE')).find((file) => existsSync(file));
+        .flatMap((folder) => [join(folder, 'webgpu_cpp/LICENSE'), join(folder, 'LICENSE')]).find((file) => existsSync(file));
     },
+    // Some releases split Dawn's notice from Emscripten's bindings.
+    companion: (file) => basename(dirname(file)) === 'webgpu_cpp' ? resolve(dirname(file), '../webgpu/src/LICENSE') : null,
     see: 'https://dawn.googlesource.com/dawn/+/refs/heads/main/LICENSE' },
 ];
 
@@ -171,7 +173,10 @@ export function writeNotices(folder, { project, title, web, renderer = resolve(i
   for (const part of PARTS.filter((part) => !part.web || web)) {
     let text = null;
     try {
-      text = readFileSync(part.from({ renderer, build, emscripten }), 'utf8');
+      const source = part.from({ renderer, build, emscripten });
+      text = readFileSync(source, 'utf8');
+      const companion = part.companion?.(source);
+      if (companion && existsSync(companion)) text += '\n\n' + readFileSync(companion, 'utf8');
       if (part.cut) text = part.cut.test(text) ? text.slice(text.search(part.cut)).replace(/\*\/\s*$/, '').trimEnd() + '\n' : null;
     } catch { /* Listed with its address below. */ }
     if (text) writeFileSync(join(out, part.file), text);
