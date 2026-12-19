@@ -75,6 +75,8 @@ Set `DrawStyle::parameters` in the draw policy instead to give two objects with 
 
 ## Where it does not apply
 
+A material with both `shader` and [lobes](meshes.md#glass-cloth-and-brushed-metal) draws your shader without its glass, sheen or specular, so a game can switch a cloth or glass model to a host look and back. The brush direction in `Instance.detail.xy` is shared: glTF anisotropy and the library brush both write it, and your shader can read it there. `Quality::lobes` uses one of the 16 shader slots, so a pipeline with lobes takes at most 15 host shaders.
+
 The forward `Device` draws the stock surface and ignores `shader`. The Pipeline rejects `Quality::shaders` together with ray tracing, the sky atmosphere, sample-rate cutouts, joint filtering or the experimental lighting options. The message names the conflict. Leave `Quality::shaders` empty to turn the feature off. The output is then identical to a build without it.
 
 | Message | What to do |

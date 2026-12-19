@@ -120,4 +120,6 @@ The default viewer uses a single-frame raster `Pipeline`. Studio adds temporal f
 | High | `high` / `2` | 2048 px | 2048 px |
 | Cinematic | `cinematic` / `3` | 2048 px | 2048 px |
 
+Cinematic draws [glass, cloth and brushed metal](../../docs/meshes.md#glass-cloth-and-brushed-metal) with `Quality::lobes` when the model uses `KHR_materials_transmission`, `_volume`, `_ior`, `_sheen`, `_specular` or `_anisotropy` and the lobe programs are staged. The other profiles draw the stock surface. Set `MODEL_VIEWER_VALIDATION=1` to run the Windows viewer with the D3D12 debug layer.
+
 CMake runs `node examples/model-viewer/model.mjs output.pack` from any cwd using `engine/assets/pack.mjs`. For out-of-tree builds pass `-DRAYSYNAPSE_ROOT=/path/to/raysynapse`. See [Engine targets](../../engine/README.md), [Device contract](../../engine/device/README.md), and [MIT License](../../LICENSE).

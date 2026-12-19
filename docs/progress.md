@@ -2,6 +2,25 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Draw glass, cloth and brushed metal
+
+**19 December 2026 · rendering S6 · Opt-in.** Branch `baseline/lobes` from `51ed2e0`. [Material lobes](meshes.md#glass-cloth-and-brushed-metal) add transmission with volume, IOR, sheen, specular and glTF anisotropy to `render::Material`, drawn by a photometric raster Pipeline with `Quality::lobes`. Sheen uses the Charlie distribution and its fitted visibility with albedo scaling ([Estevez and Kulla 2017](https://blog.selfshadow.com/publications/s2017-shading-course/imageworks/s2017_pbs_imageworks_sheen.pdf)); anisotropy uses the GGX of [Walter et al. 2007](https://www.cs.cornell.edu/~srm/publications/EGSR07-btdf.pdf) and the [anisotropic masking of Heitz 2014](https://jcgt.org/published/0003/02/03/) with the roughness stretch of [`KHR_materials_anisotropy`](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_anisotropy); transmission follows the [glTF sample viewer](https://github.com/KhronosGroup/glTF-Sample-Renderer) and [Filament](https://google.github.io/filament/Filament.html#materialsystem/refraction) with a mipmapped opaque scene copy.
+
+| Check | Result |
+|---|---|
+| `engine-lobes-tests`, double-precision reference | Each lobe matches an independent evaluation within 3.4e-13 relative. White furnace 1.00545 (limit 1.02). Reciprocity 1.4e-15. Snell and dielectric Fresnel 2.2e-16. Beer–Lambert 3.3e-7. Each has a control that fails |
+| Kit check `--lobes`, D3D12 debug layer, RTX 4090 | Sphere rows at 1×, 4×, shadow pages, render target, output pass and lobes off: mean error 0.04 to 0.30 codes per sphere (limit 3). Lobes-off control 14.05 to 70.06 codes. Furnace 0.94 to 1.00 of the background, control 1.16. Slab edges within 0.76 px of Snell at 1× and 0.60 px at 4× (limit 2), control 45.30 px. Tint within 0.2% (limit 5%), control 30% off |
+| Kit check `--lobes`, Chromium WebGPU, RTX 4090 | The same numbers. Ray tracing, sample cutouts and joint filtering are refused naming `Quality::lobes` on both |
+| Import | Seven GLB fixtures, one with every lobe, compile to the same `LOBES001` bytes in the engine and browser importers and are reported as drawn. Lobe textures and an unknown extension are listed. Corrupt sections are refused, an unchanged copy loads |
+| Model viewer | Glass, cloth, brushed metal and every-lobe spheres at Cinematic on D3D12 with the debug layer and in Chromium WebGPU. Balanced and Standard draw the stock surface |
+| Starter | A robot given sheen and anisotropy drew them at Medium and High with CPU skinning on D3D12 with the debug layer and in Chromium WebGPU, also under the toon shader |
+| Off path | Kit check (537 frames), stage check (138 files), District, the starter at Low, Medium and High and the viewer at Balanced and Cinematic were byte-identical to `51ed2e0` on D3D12. 42 stock shaders were unchanged. The old example pack loads and draws the same |
+| Cost, indicative | 4× at 1672 × 941 on the RTX 4090 while nothing else ran: the copy and mips took about 0.03 ms. Sheen, specular and anisotropy added no measurable time. The scene copy holds about 16 MiB per view |
+
+**Limits.** Lobe textures are not drawn. Glass refracts with one screen offset, so a thick sphere's top shows what is behind it, and it does not see other glass or blended surfaces. GPU skinning, the atmosphere and ray tracing are refused with lobes. The forward Device draws the stock surface.
+
+**Next check.** Draw the lobes with GPU skinning on both backends, and measure the copy on the MacBook Air.
+
 ## Shadow a whole level from the sun
 
 **19 December 2026 · rendering S1 · Opt-in.** Based on `a3bb729`. Call `Pipeline::setSunCascades(cascades, metres)`, or set `shadows::Options::sunDistance` with 1 to 4 `cascades`, to fit the sun's shadow pages to each view's camera. See [sun shadows](sun-shadows.md). [District](../examples/district/README.md) uses three cascades of 1024 out to 90 m. The starter's Medium and High presets use three of 512 out to 40 m and four of 1024 out to 80 m. Low keeps one map.

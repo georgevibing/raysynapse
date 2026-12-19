@@ -221,7 +221,7 @@ const FIX_CATALOG = Object.freeze({
     category: 'extension',
     title: 'Approximate advanced material extensions in base PBR',
     action:
-      'Clearcoat, transmission, sheen, specular, volume, unlit, and similar extensions fall back to standard metallic-roughness PBR. Tune Principled BSDF Base Color, Metallic, Roughness, Normal, and Alpha sockets directly.',
+      'Clearcoat, iridescence, unlit and similar extensions fall back to standard metallic-roughness PBR. Transmission, volume, IOR, sheen, specular and anisotropy factors draw at Cinematic. Tune Principled BSDF Base Color, Metallic, Roughness, Normal, and Alpha sockets directly.',
   }),
   'realize-gpu-instances': Object.freeze({
     severity: 'approximated',

@@ -199,7 +199,9 @@ To export a `.glb` that loads cleanly in the RaySynapse browser viewer:
 | Metallic-roughness PBR + `OPAQUE` / `MASK` / `BLEND` / `doubleSided` | Supported | Full PBR with mipmaps and ORM packing | — |
 | `KHR_materials_emissive_strength` | Supported | Multiplies `emissiveFactor` | — |
 | `emissiveTexture` | Approximated | Ignored; falls back to `emissiveFactor` | Split glowing parts by material or [convert a pixel sign](#keep-the-lettering-on-a-glowing-sign) |
-| Clearcoat, transmission, volume, sheen, specular, IOR, unlit (`KHR_materials_*`) | Approximated | Ignored; falls back to standard PBR | Tune Principled BSDF Base Color, Metallic, Roughness, Normal, Alpha |
+| Transmission, volume, IOR, sheen, specular, anisotropy (`KHR_materials_*`) factors | Supported | Listed as "Material lobe (…)". Drawn at Cinematic with [`Quality::lobes`](meshes.md#glass-cloth-and-brushed-metal); other profiles draw the stock surface | — |
+| Textures of those extensions (`transmissionTexture`, `thicknessTexture`, `sheenColorTexture`, …) | Approximated | `material.lobe_texture`; the factor draws without the map | Bake the map into the factor or split the material |
+| Clearcoat, unlit (`KHR_materials_*`) | Approximated | Ignored; falls back to standard PBR | Tune Principled BSDF Base Color, Metallic, Roughness, Normal, Alpha |
 | Embedded PNG / JPEG (`≤ 4096×4096`, `≤ 256 MiB` total mipmapped) | Supported | Decoded locally; ORM auto-packed | — |
 | KTX2 (`KHR_texture_basisu`) / WebP (`EXT_texture_webp`) | Optional fallback only | An optional texture needs a valid PNG or JPEG in its core `source`. A required extension or missing fallback blocks import. | Export PNG or JPEG images in Blender |
 | Single UV set + shared `KHR_texture_transform` | Supported | Baked into vertex UVs | — |

@@ -79,6 +79,40 @@ b.mesh(kite, ink, glm::translate(glm::mat4(1), {-1.5f,0,0}));
 
 Supply tightly packed mips in descending size, one or more levels. Use sRGB8 or sRGB BC7 for albedo. Use linear RGBA8, RGBA16F or BC7 for normal and ORM (occlusion, roughness, metallic). BC7 needs base dimensions divisible by four and device support. Use RGBA8 for a portable fallback. The alpha of the ORM map scales the material's emission, so a glow can follow a pattern. Write 255 there for an even glow. A material without an ORM map glows evenly. The builder checks dimensions up to 16,384 per axis, mip lengths and format, with a 512 MiB limit per texture. Your device may have lower limits. See [asset preparation](../engine/assets/README.md) for image import.
 
+## Glass, cloth and brushed metal
+
+Set `Material::lobes` ([MaterialLobes](../engine/render/lobes.hpp)) for glass, velvet, a tinted window or a brushed pot. Every field starts neutral, so a material that leaves it alone draws exactly as before.
+
+```cpp
+auto glass = b.material({.name = "bottle", .base = {0.9f, 1, 0.95f, 1}, .roughness = .05f,
+                         .lobes = {.transmission = 1, .ior = 1.5f, .thickness = .02f,
+                                   .attenuationColour = {.4f, .8f, .5f}, .attenuationDistance = .05f}});
+auto velvet = b.material({.name = "cushion", .base = {.3f, .02f, .08f, 1}, .roughness = .9f,
+                          .lobes = {.sheenColour = {1, .4f, .6f}, .sheenRoughness = .4f}});
+auto steel = b.material({.name = "pot", .base = {.9f, .9f, .9f, 1}, .roughness = .35f, .metallic = 1,
+                         .lobes = {.anisotropy = .8f, .anisotropyRotation = 0}});
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `transmission` | 0 | Fraction of the dielectric base that lets light through, 0–1. The base colour tints it |
+| `ior` | 1.5 | Index of refraction, 1–5. 1.5 is the stock 4% reflectance |
+| `thickness` | 0 | Mesh units along the normal, 0–1000, scaled by the node. 0 is a thin wall that does not bend the view |
+| `attenuationColour`, `attenuationDistance` | white, infinite | Light that travels the distance in metres inside turns to the linear colour (Beer–Lambert) |
+| `sheenColour`, `sheenRoughness` | black, 0 | Linear colour and roughness, each 0–1, of a soft rim on cloth |
+| `specular`, `specularColour` | 1, white | Strength and linear tint of the dielectric reflectance, each 0–1 |
+| `anisotropy`, `anisotropyRotation` | 0, 0 | Strength 0–1 and radians from the mesh tangent. Highlights stretch along the direction |
+
+Turn them on in a photometric raster Pipeline with `Quality::lobes = true` and `engine_stage_lobes(game)` in CMake. Without it, and on the forward Device, the stock surface draws: brushed metal keeps its stretched highlight, glass is opaque and casts no shadow, and sheen and specular are ignored. The [model viewer](../examples/model-viewer/README.md) turns lobes on at Cinematic and the starter at Medium and High, each only when a model in the scene uses them, because the Pipeline keeps a scene copy for every view while `Quality::lobes` is on.
+
+The Pipeline draws opaque surfaces, copies the HDR image to a scene colour with a blurred mip chain, then draws transmissive surfaces from it and finally blended ones. A transmissive surface sees the opaque scene behind it but not other glass or blended surfaces. It refracts with one screen offset, as the [glTF sample viewer](https://github.com/KhronosGroup/glTF-Sample-Renderer) does, so the top of a thick sphere shows what is behind it, not what is beneath. Rougher glass reads a blurrier level. Transmissive surfaces cast no shadow. Ray tracing does not see the lobes.
+
+With `Quality::lobes` the scene colour costs `8 × width × height × 4/3` bytes per view, about 16 MiB at 1672 × 941, whether or not a surface is transmissive. The copy runs only in frames that draw a transmissive surface. The copy and mips took about 0.03 ms on an RTX 4090 at 4× samples. Sheen, specular and anisotropy cost no measurable time in the same test. These are indicative numbers from one machine.
+
+`Quality::lobes` throws, naming both settings, with ray tracing, the atmosphere, sample cutouts, directional refinement, joint filtering, differential motion, separate coverage, a second raster profile, compact or hard page filters, material maps, compute bends and GPU skinning. It uses one of the 16 host shader slots. A material with a host surface shader draws that shader without its lobes. An invalid value throws `std::invalid_argument` naming the material and the field, for example `Material 'bottle': invalid MaterialLobes::ior`. See the [compatibility table](game-api.md#which-features-work-together).
+
+glTF files carry these as `KHR_materials_transmission`, `_volume`, `_ior`, `_sheen`, `_specular` and `_anisotropy`. The [importers](import-report.md) read the factors. Lobe textures are listed and not drawn.
+
 ## Place, animate and pick
 
 - `auto parent = b.group(local)` adds a transform without a draw. Both `group(local, parent, name)` and `mesh(shape, material, local, parent, name)` default to identity, no parent and an empty name. Use invertible, orientation-preserving affine matrices with finite inverse and entries up to 10¹² in absolute value, including the composed world matrix. Bake reflections into vertices, winding and tangent frames.

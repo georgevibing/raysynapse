@@ -32,7 +32,7 @@ class MyGame final : public host::Game {
     std::unique_ptr<gpu::Pipeline> pipeline;
 
     gpu::Quality quality() const {
-        auto q = raster::quality(sky);
+        auto q = raster::quality(sky, world->stage.scene());
         q.shaders = {"toon", "dissolve"};
         return q;
     }

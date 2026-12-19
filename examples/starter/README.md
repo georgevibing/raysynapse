@@ -153,6 +153,7 @@ models/hero.glb: The player. idle plays Breathe, walk plays Stride
 
 - Every other `.glb` in `models/` is scenery. Adding `barrel.glb` never changes the player, whatever its name.
 - Clip names are the action names from Blender, matched exactly. To add an action, add a line such as `"jump": "Hop"`, ask for it in [main.cpp](template/main.cpp) and add `jump` to `GAME_ACTIONS` in [CMakeLists.txt](template/CMakeLists.txt).
+- Glass, velvet and brushed metal exported from Blender (`KHR_materials_transmission`, `_volume`, `_ior`, `_sheen`, `_specular`, `_anisotropy`) draw at Medium and High when a model uses them. Low draws plain surfaces. The factors are read; their textures are listed by the build and not drawn. See [glass, cloth and brushed metal](../../docs/meshes.md#glass-cloth-and-brushed-metal).
 - A player with no animation needs `"actions": {}`. It hops instead of walking, whatever `GAME_ACTIONS` lists.
 - `turn` is optional. The sample lists `"turn": "Turn"`, so a model without a turning clip stops the build. Remove that line and the player turns on the spot with its idle clip. A model without the robot's `Torso` and `HeadJoint` joints skips the head turn. Change the joint names in [moves.hpp](template/moves.hpp).
 
