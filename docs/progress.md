@@ -4,7 +4,7 @@
 
 ## Drive a character with an animation graph
 
-**19 December 2026 · rendering P2.4 · branch `baseline/anim`.** Added an optional [animation graph](animation-graph.md) to `engine::animation` and drove the starter robot with it. Activation: include `graph.hpp`, build a `Graph` from a rig and a description, then `Animator::update`, `solve` and `apply` each frame. `Player::drive` shows the pose and Stage skins it unchanged on either path.
+**19 December 2026 · rendering P2.4 · branch `baseline/anim`, first pass at `63a1440`, review fixes at `6ca5d96`.** Added an optional [animation graph](animation-graph.md) to `engine::animation` and drove the starter robot with it. Activation: include `graph.hpp`, build a `Graph` from a rig and a description, then `Animator::update`, `solve` and `apply` each frame. `Player::drive` shows the pose and Stage skins it unchanged on either path.
 
 | Check | Result |
 |---|---|
@@ -16,7 +16,36 @@
 
 Indicative cost while other builds ran: 1,000 characters with 48 joints, a three-state graph and one limb take 5.8 ms per update on one thread.
 
-Remaining: interruptions hold the shown pose rather than inertializing, markers come from the leading blend sample only, and no game ships root motion yet. Next check: a humanoid with a real walk, run and strafe set, root motion and foot IK on steps.
+**Review fixes at `6ca5d96`.** An independent review found three important defects, each now covered by a test that failed before its fix.
+- Player edits piled up on a driven pose: ten 10° rotations turned a neck 100°. Each `advance` now restores the driven pose, so edits expire as they do for clips.
+- Root speed fell from 2.5 m/s to 0.01 m/s on the frame after an interrupted blend, and on every `bind`. A frozen snapshot now keeps the root velocity it froze with, so the largest change in one frame is below 0.1 m/s.
+- An unused trigger stayed set and fired a second jump when the first one ended. Triggers now clear after `lasts` seconds (0.25 s by default) or with `reset`. Every layer that tests a trigger sees it in the update it fires.
+
+The same round also changed these:
+- A backward one-shot starts at its end, also as the entry state, and its exit time counts in its direction of play.
+- `set(index, 1.5)` compiles.
+- `Graph` cannot be copied or moved.
+- An update fires at most five loops of markers and never allocates, including a 60 s step.
+- A layer at weight zero is not sampled.
+- Blend-space markers fire once from the shared phase. One name at different fractions is refused at build.
+- The starter reloads a changed `game.json` with `bind` and keeps its last good graph if a new one fails.
+
+New tests cover:
+- the 25 % point of the ease
+- an interrupted frame against its neighbours
+- a pitched look-at over an offset chain
+- root motion of a 1D space and of a 1.25 s step over a 1 s turn
+- the GPU previous palette
+- `SkinCache` reuse of a driven pose
+
+Rerun on the RTX 4090:
+- `engine-graph-tests` also passed as WebAssembly in node with clang `-Werror`.
+- The 23-save live check passed on D3D12 and Chromium WebGPU.
+- Starter frames 34, 105 and 180 matched the first pass byte for byte on D3D12, and differed from WebGPU by 0.001 levels on average.
+- District passed on both players.
+- Indicative cost was 6.0 ms per 1,000 characters.
+
+Remaining: interruptions hold the shown pose rather than inertializing, and no game ships root motion yet. Next check: a humanoid with a real walk, run and strafe set, root motion and foot IK on steps.
 
 ## Integrate the two game workflows
 
