@@ -211,7 +211,8 @@ struct Device::Impl : MapScene {
         }
         auto encoder = gpu.CreateCommandEncoder();
         const wgpu::Color background{clear.r, clear.g, clear.b, clear.a};
-        v.hud.encode(queue, encoder, output.CreateView(), size, hud.quads(), modes, sceneViews, &background);
+        v.hud.encode(queue, encoder, output.CreateView(), size, hud.quads(), modes, sceneViews, &background,
+                     hud.glyphSheet());
         submit(encoder);
         v.stats = {v.recorded, hud.size(), hud.batches()};
         v.recorded = 0;

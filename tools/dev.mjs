@@ -111,7 +111,7 @@ export const TARGETS = Object.freeze({
   },
 });
 
-const COMMANDS = ["list", "doctor", "help"];
+const COMMANDS = ["new", "list", "doctor", "help"];
 const SERVERS = {viewer: "examples/model-viewer/serve.mjs", relay: "examples/relay/serve.mjs", site: "website/serve.mjs"};
 
 const TOOLS = {
@@ -356,6 +356,11 @@ export function parseCommandLine(argv) {
   const [first, ...rest] = positionals;
   const word = first?.toLowerCase();
   if (first === undefined) request.command = "help";
+  else if (word === "new") {
+    request.command = "new";
+    request.folder = rest.shift();
+    if (!request.folder && !request.help) throw usageError("Name a folder for the project.", "For example dev new ../my-game");
+  }
   else if (word === "help") {
     request.command = "help";
     if (rest.length) request.target = resolveTarget(rest.shift());
@@ -373,7 +378,7 @@ export function parseCommandLine(argv) {
   }
   if (request.json) request.dryRun = true;
   if (request.command !== "run") {
-    const allowed = request.command === "help" ? [] : ["--json"];
+    const allowed = ["help", "new"].includes(request.command) ? [] : ["--json"];
     const stray = request.given.find(f => !allowed.includes(f));
     if (stray) throw usageError(`${stray} only applies to player commands such as dev fire.`);
     if (request.extra.length) throw usageError("Arguments after -- need a player command such as dev fire.");
@@ -698,6 +703,7 @@ export function usage(host) {
     "",
     "Usage",
     `  ${dev} <player> [options] [-- player arguments]`,
+    `  ${dev} new <folder>          Start your own game from a small template`,
     `  ${dev} list | doctor | help [player]`,
     "",
     "Players",
@@ -867,6 +873,17 @@ export async function main(argv, host = createHost()) {
       const report = await doctor(host);
       host.out(request.json ? JSON.stringify(report, null, 2) : formatDoctor(report, host));
       return 0;
+    }
+    if (request.command === "new") {
+      const {createProject} = await import("../examples/starter/create.mjs");
+      try {
+        const {folder, title} = createProject(request.folder);
+        host.out([`Created ${title} in ${folder}`, "", `  cd "${folder}"`, "  node run.mjs           Windows player",
+          "  node run.mjs --web     Browser player", "", "Edit main.cpp. Put .glb models in models/. See README.md there."].join("\n"));
+        return 0;
+      } catch (error) {
+        throw error.user ? new DevError(error.message) : error;
+      }
     }
     const plan = planRun(request, host);
     if (request.json) {

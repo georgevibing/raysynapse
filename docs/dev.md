@@ -26,6 +26,14 @@ Try these next.
 ./dev doctor                     # check tools, ports and every player
 ```
 
+## Start a project
+
+```sh
+./dev new ../my-game
+```
+
+This copies the [starter template](../examples/starter/README.md) into a new folder outside the checkout. Run `node run.mjs` there. It refuses a folder that already has files.
+
 ## Players
 
 | Player | Native on Windows | Web |

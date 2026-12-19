@@ -146,7 +146,7 @@ A derived packet may define `void classify(unsigned id, bool enabled, const Mate
 
 ## Shader contract
 
-Only [Instance](frame.hpp) has a fixed 256-byte upload layout with 16-byte alignment. Matrix offsets are 0, 64 and 128 for world, inverse transpose and previous world. At 192, 208, 224 and 240 are linear base RGBA, emissive RGB with reflection factor, [surface factors](material.hpp) and detail. Surface channels are roughness, metallic, mapped normal scale and alpha cutoff. Detail defaults to zero with coat in z. Match the layout assertions in consuming shaders. Pack `FrameView` into your own uniforms. Never upload the C++ packet as bytes.
+Only [Instance](frame.hpp) has a fixed 256-byte upload layout with 16-byte alignment. Matrix offsets are 0, 64 and 128 for world, inverse transpose and previous world. At 192, 208, 224 and 240 are linear base RGBA, emissive RGB with reflection factor, [surface factors](material.hpp) and detail. Surface channels are roughness, metallic, mapped normal scale and alpha cutoff. Detail defaults to zero with coat in z. While `Material::shader` selects a [host shader](../../docs/shaders.md), the fourth column of the inverse transpose carries `DrawStyle::parameters`. Match the layout assertions in consuming shaders. Pack `FrameView` into your own uniforms. Never upload the C++ packet as bytes.
 
 ## Local bend field
 

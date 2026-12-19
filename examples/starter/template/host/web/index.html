@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>@GAME_TITLE@</title>
+  <link rel="icon" href="data:,">
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #243447; color: #fff; font: 16px/1.5 system-ui, sans-serif; }
+    #view { display: block; width: 100%; height: 100%; touch-action: none; outline: none; }
+    #cover { position: fixed; inset: 0; display: grid; place-items: center; padding: 24px; background: #243447; text-align: center; }
+    #cover[hidden] { display: none; }
+  </style>
+</head>
+<body>
+  <canvas id="view" tabindex="0" aria-label="@GAME_TITLE@. Move with WASD or arrow keys"></canvas>
+  <div id="cover" role="status"><p id="message">Loading</p></div>
+  <script type="module" src="./host.mjs"></script>
+</body>
+</html>

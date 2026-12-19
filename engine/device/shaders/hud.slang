@@ -48,6 +48,8 @@ float4 psHud(HudVarying i) : SV_Target0 {
         texel.rgb = linearToSrgb(texel.rgb); // sRGB view decoded the stored bytes
     if ((i.mode & 4u) != 0u)
         texel.a = 1; // render target feeds are opaque
+    if ((i.mode & 8u) != 0u)
+        texel = float4(1, 1, 1, texel.r); // glyph coverage
     if ((i.mode & 1u) == 0u)
         texel = float4(1, 1, 1, 1);
     return saturate(i.color * texel);

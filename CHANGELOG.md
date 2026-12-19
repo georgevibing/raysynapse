@@ -6,6 +6,9 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Added
 
+- [Start your own game](examples/starter/README.md) with `./dev new ../my-game`. It creates a project outside the checkout, finds the compilers and runs your `.glb` on Windows or in the browser.
+- [Surface shaders](docs/shaders.md) in the photometric Pipeline. One Slang file changes the surface and its shadows. Select it with `Material::shader` and animate it with `Material::parameters`.
+- [Text with your own fonts](docs/text.md) through `engine::text`. Unicode, fallback fonts, kerning, wrapping and alignment in both renderers.
 - Selected spot and point lights can [cast shadows in every render target](docs/display.md#cast-spotlight-shadows-in-every-view). Choose soft, compact or hard edges with `Quality::pageFilter`. Try `--pipeline --local-shadows` in Night Shift.
 - [Particle Lab](examples/particle-lab/README.md) now saves connected nodes. The CPU sweep accepts [moving and skinned receivers](docs/fx-events.md#move-a-collision-mesh). Subdivide a CPU step with [intermediate poses](docs/fx-events.md#catch-a-rotating-tip). The optional [GPU interaction pass](docs/particle-batch.md) accepts static or moving meshes and up to eight generations of child emission. Rebuild the shader and adapter together. [Lifetime curves](docs/particle-batch.md#change-size-and-colour-over-life) give CPU and GPU draws matching size and colour. [Volume helpers](docs/medium.md) integrate diffuse indirect light and curved rays. [The Last Coal](examples/last-coal/README.md) demonstrates both with grain-driven burning, reflected fire and an [18-second film](examples/last-coal/README.md#record-the-film).
 

@@ -45,7 +45,7 @@ struct State {
     bool visible = false, castsShadow = false;
     float padding = 0;
     bool dynamic = false;
-    uint64_t revision{}; // Bump when replacing geometry or alpha texels in place.
+    uint64_t revision{}; // Bump when replacing geometry, alpha texels or any map a host shader cuts with.
 };
 
 struct Stats {
@@ -96,6 +96,10 @@ struct Stamp {
     int albedo;
     bool doubleSided;
     uint64_t revision;
+    // A host shader can cut coverage from anything it reads. Zero for the stock surface.
+    int shader;
+    glm::vec4 parameters, base, emissive, surface, detail;
+    int normal, orm;
     bool operator==(const Stamp&) const = default;
 };
 struct Object {
@@ -247,6 +251,7 @@ inline void Set::gather(const Scene& scene, std::span<const Instance> instances,
         const auto& state = states[i];
         if (d.material >= scene.materials.size() || !(state.padding >= 0 && std::isfinite(state.padding)) ||
             !std::isfinite(inst.base.a) || !std::isfinite(inst.surface.w) || !detail::finite(inst.world) ||
+            (scene.materials[d.material].shader >= 0 && !detail::finite(inst.inverseTranspose[3])) ||
             !glm::all(glm::lessThanEqual(d.minimum, d.maximum)))
             throw std::invalid_argument("Invalid shadow geometry or material");
         const auto& m = scene.materials[d.material];
@@ -256,8 +261,12 @@ inline void Set::gather(const Scene& scene, std::span<const Instance> instances,
             throw std::invalid_argument("Non-finite shadow bounds");
         box.half += 32 * std::numeric_limits<float>::epsilon() * (glm::abs(box.center) + box.half + 1.f);
         const bool dynamic = state.dynamic || i >= scene.deform.firstDraw;
+        const auto host = [&](const glm::vec4& value) { return m.shader >= 0 ? value : glm::vec4(0); };
         const detail::Stamp stamp{inst.world,   inst.base.a, inst.surface.w, d.material,    d.firstIndex,
-                                  d.indexCount, m.albedo,    m.doubleSided,  state.revision};
+                                  d.indexCount, m.albedo,    m.doubleSided,  state.revision,
+                                  m.shader,     host(inst.inverseTranspose[3]), host(inst.base),
+                                  host(inst.emissive), host(inst.surface), host(inst.detail),
+                                  m.shader >= 0 ? m.normal : 0, m.shader >= 0 ? m.orm : 0};
         auto& object = objects[i];
         const bool receiver = state.visible && (dynamic || camera.intersects(box));
         const bool caster = state.visible && state.castsShadow;

@@ -26,6 +26,8 @@ struct DrawStyle {
     // Instance::surface.w. Scale it by the same factor as base.a so a faded
     // cutout keeps its authored mask. [0, 1]. The material is never changed.
     float cutoffScale = 1;
+    // Starts as Material::parameters. Read only by a host shader.
+    glm::vec4 parameters{0};
 };
 
 // Derive from this policy to override only what the host needs. These calls
@@ -114,6 +116,7 @@ class Renderer {
     std::vector<float> depths;
     std::vector<bool> visible;
     std::vector<std::uint64_t> stamps; // Last policy history value per draw.
+    std::vector<std::uint8_t> hosted;  // Draws whose normal matrix carries host parameters.
     Packet packet{};
     ViewInput previous{};
     CutPolicy cuts;
@@ -127,7 +130,7 @@ class Renderer {
   public:
     explicit Renderer(const Scene& source, size_t extraInstances = 0, CutPolicy policy = {})
         : scene(source), depths(source.draws.size()), visible(source.nodes.size()),
-          stamps(source.draws.size()), cuts(policy) {
+          stamps(source.draws.size()), hosted(source.draws.size()), cuts(policy) {
         const auto count = scene.draws.size();
         if (count > UINT32_MAX || extraInstances > UINT32_MAX - count)
             throw std::invalid_argument("Too many render instances");
@@ -155,6 +158,7 @@ class Renderer {
     // Hosts may initialize extension fields and trailing instances, without
     // changing the sizes or history of the renderer's own buffers.
     Packet& output() { return packet; }
+    [[nodiscard]] const Scene& source() const noexcept { return scene; }
 
     template <class Policy = ScenePolicy>
     const Packet& prepare(const ViewInput& input, const std::array<ShadowView, Layers>& shadows = {},
@@ -198,7 +202,8 @@ class Renderer {
             inst.previous = restart ? world : inst.world;
             // Static draws keep their normal matrix. The first frame, a cut or
             // any bit change (including a signed zero) rebuilds the transform.
-            if (packet.view.reset || std::memcmp(&inst.world, &world, sizeof(world)) != 0) {
+            if (packet.view.reset || (hosted[id] && m.shader < 0) ||
+                std::memcmp(&inst.world, &world, sizeof(world)) != 0) {
                 inst.world = world;
                 inst.inverseTranspose = glm::transpose(glm::inverse(world));
             }
@@ -207,12 +212,17 @@ class Renderer {
             style.castsShadow = !m.blend;
             style.detail.w = m.unlit ? 1.f : 0.f;
             style.blend = m.blend;
+            style.parameters = m.parameters;
             policy.configure(id, m, style);
             inst.base = style.base;
             inst.emissive = glm::vec4(style.emissive, m.reflection);
             inst.surface = m.surfaceFactors();
             inst.surface.w *= style.cutoffScale;
             inst.detail = style.detail;
+            // Normals are directions, so the stock programs never read this column.
+            hosted[id] = m.shader >= 0;
+            if (m.shader >= 0)
+                inst.inverseTranspose[3] = style.parameters;
             // Keep instance history and ray-visible data current even offscreen.
             const bool enabled = visible[d.node] && style.visible;
             if constexpr (requires { packet.classify(id, enabled, m, style); })

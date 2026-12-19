@@ -9,15 +9,24 @@ struct PageDraw {
 
 Varying vsPage(Input v,uint id:SV_InstanceID) {
     Varying o=vertex(v,id,pageVP.matrix);
-    // Deformation stores previous position in the vertex colour.
-    if(pageVP.motion.x>=0 && o.id>=uint(max(0.,pageVP.motion.x))) o.color.a=1.;
+    // Deformation stores previous position in the vertex colour and packs the colour.
+    if(pageVP.motion.x>=0 && o.id>=uint(max(0.,pageVP.motion.x))) o.color=vertexColor(v.color);
     return o;
 }
 
-void psPage(Varying i) {
+void psPage(Varying i
+#ifdef MATERIAL
+            ,bool front:SV_IsFrontFace
+#endif
+) {
     Instance a=instances[i.id];
+#ifdef MATERIAL
+    Surface s=readSurface(i.uv,i.color,i.normal,i.tangent,front,a);
+    hostSurface(s,a,i.position,i.normal,i.tangent,i.uv,i.color,front);
+#else
     float alpha=albedo.Sample(wrap,i.uv).a*i.color.a*a.base.a;
     if(alpha<a.surface.w) discard;
+#endif
 }
 
 #else

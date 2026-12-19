@@ -9,6 +9,7 @@ The host supplies all content. Use [particle emitters](../docs/fx-runtime.md), [
 | [`engine::render`](render/README.md) | Always | Scene, camera, frame preparation and indexed passes with GLM only |
 | [`engine::assets`](assets/README.md) | `ENGINE_BUILD_ASSETS` | Read generated packs and static glTF converted offline |
 | [`engine::device`](device/README.md) | `ENGINE_BUILD_DEVICE` | Direct3D 12 or WebGPU, Slang shaders, lighting and presentation |
+| [`engine::text`](../docs/text.md) | `ENGINE_BUILD_TEXT` | TrueType and OpenType text for the HUD. Unicode, fallback fonts and line wrapping |
 | [`engine::animation`](animation/README.md) | `ENGINE_BUILD_ANIMATION` | Clip playback, blending, morphs, skinning, optional pack reader with assets |
 | [`engine::materials`](materials/README.md) | `ENGINE_BUILD_MATERIALS` | Inherited PBR definitions, texture binding, per-draw instances and glTF sidecars |
 | [`engine::material-io`](materials/io.hpp) | Materials with `ENGINE_MATERIAL_JSON` or editor | Scoped JSON libraries |

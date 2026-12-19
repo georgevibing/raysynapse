@@ -26,7 +26,7 @@ core: ## Build and test the C++23 CPU render core without a GPU
 	ctest --test-dir "$(BUILD)/core" -C Release --output-on-failure --no-tests=error
 
 portable: ## Build and test CPU core, assets, animation and materials without a GPU
-	cmake -S . -B "$(BUILD)/portable" $(release) -DBUILD_TESTING=ON -DENGINE_BUILD_ASSETS=ON -DENGINE_BUILD_ANIMATION=ON -DENGINE_BUILD_MATERIALS=ON
+	cmake -S . -B "$(BUILD)/portable" $(release) -DBUILD_TESTING=ON -DENGINE_BUILD_TEXT=ON -DENGINE_BUILD_ASSETS=ON -DENGINE_BUILD_ANIMATION=ON -DENGINE_BUILD_MATERIALS=ON
 	cmake --build "$(BUILD)/portable" --config Release
 	ctest --test-dir "$(BUILD)/portable" -C Release --output-on-failure --no-tests=error
 
@@ -42,7 +42,7 @@ lights: ## Compare tiled, clustered and overflow light IDs without a GPU
 	ctest --test-dir "$(BUILD)/light-selection" -C Release -V --no-tests=error
 
 test: ## Run the tool, example and release Node tests without a GPU
-	node --test "tools/boundary.test.mjs" "tools/dev.test.mjs" "examples/game/input.test.mjs" "examples/game/measure/*.test.mjs" "tools/particle-batch.test.mjs" "examples/particle-lab/*.test.mjs" "examples/model-viewer/*.test.mjs" "examples/night-line/*.test.mjs" "examples/last-coal/review/*.test.mjs" "examples/last-coal/surfaces/*.test.mjs" "examples/model-viewer/metrics/*.test.mjs" "examples/model-viewer/finish-probe/*.test.mjs"
+	node --test "tools/boundary.test.mjs" "tools/dev.test.mjs" "examples/starter/*.test.mjs" "examples/game/input.test.mjs" "examples/game/measure/*.test.mjs" "tools/particle-batch.test.mjs" "examples/particle-lab/*.test.mjs" "examples/model-viewer/*.test.mjs" "examples/night-line/*.test.mjs" "examples/last-coal/review/*.test.mjs" "examples/last-coal/surfaces/*.test.mjs" "examples/model-viewer/metrics/*.test.mjs" "examples/model-viewer/finish-probe/*.test.mjs"
 	node --test website/release.test.mjs
 
 check: core example lights lab-test test ## Check the CPU core, both examples, viewer and release metadata

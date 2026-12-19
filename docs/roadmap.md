@@ -4,7 +4,7 @@
 
 ## Building a game
 
-Start with [a first frame](build.md), [a mesh](drawing.md) or [a playable rig](playback.md). This is a general-purpose renderer. A game supplies its own assets, camera, inputs and gameplay.
+Start with [your own project](../examples/starter/README.md), [a first frame](build.md), [a mesh](drawing.md) or [a playable rig](playback.md). This is a general-purpose renderer. A game supplies its own assets, camera, inputs and gameplay.
 
 Try the photometric Pipeline in [Night Shift](night-shift.md) with `./dev.cmd game -- --pipeline` or pilot the tug in [Tidal Relay](../examples/orbit/README.md) with `./dev.cmd orbit`. Both games also run in a WebGPU browser. The [two game checks](progress.md#two-playable-games) build on the [first game APIs](progress.md#night-shift-and-game-apis).
 
@@ -17,6 +17,8 @@ Try the photometric Pipeline in [Night Shift](night-shift.md) with `./dev.cmd ga
 | P1.3 Presets | **Usable** · [Switch viewer settings](quality-plan.md) with 1–4. In Night Shift [change resolution](night-shift.md#try-a-different-resolution) with 1–3, read the effective scale, restore with 0 and [keep split views ready](night-shift.md#switch-cameras-without-rebuilding-targets) with K. | Night Line uses 4× throughout. High and Cinematic look the same there. Offline Reference is unavailable. |
 | P1.4 Antialiasing | **Limited** · [Compare Studio temporal sampling](optics.md) with the single-frame path. | Thin highlights can flash or leave trails. Press **Y** to compare with Studio off. |
 | P1.5 Inspection | **Usable** · [Count camera draws](frame-stats.md#inspect-one-camera-in-pipeline) and [target bytes](frame-stats.md#read-target-storage), [draw debug lines](draw-tools.md), [cycle inspection views](controls.md) and [inspect a slow frame](viewer-review.md#find-the-slowest-frames). | The trace reader runs offline. [Shaded normals](controls.md#check-a-shading-normal) work on raster at 1× and 4×. [Albedo mip estimates](controls.md#check-texture-detail) cover raster textures. [Camera coverage](night-shift.md#find-overlapping-geometry) includes hidden surfaces. It cannot measure shader invocations. |
+| P1.6 Surface shaders | **Usable** · [Write one Slang file](shaders.md) that changes a surface and its shadow. | Photometric raster Pipeline only. Vertices do not move. The forward Device draws the stock surface. |
+| P1.7 Text | **Usable** · [Draw Unicode text](text.md) in your own font on both renderers. | No shaping or right-to-left order yet. Convert text to NFC. |
 | P2.1 Decals | **Limited** · [Project a plate](fx.md) or [paint masked roughness](fx.md#paint-roughness-under-a-mask) on a surface before upload. | Reproject after deformation. A projected ticket changes its own ink. It cannot change the wrapper underneath or layer normals. |
 | P2.2 Effects | **Limited** · [Author particle bursts](../examples/particle-lab/README.md#add-a-second-burst), [trigger impacts](fx-events.md), [edit size and colour over life](particle-batch.md#change-size-and-colour-over-life) and [draw trails](trails.md). | [Move a mesh on GPU](particle-batch.md#move-a-receiver) or [sample a curved path on CPU](fx-events.md#catch-a-rotating-tip). [Try five weather effects](weather.md) or press T for dust in Night Shift. Fast rotation can escape a single sweep. |
 | P2.3 Camera | **Usable** · [Use a file camera](import-report.md#check-a-blender-camera), [pause and fly](night-shift.md#pause-and-inspect-a-frame), [zoom during play](night-shift.md#try-a-different-resolution), [run a take, cut, replay and fly](optics.md#stage-camera-takes) or [record a 4K sequence](../examples/last-coal/README.md#record-the-film). | [Switch between inspection and flight](progress.md#fly-while-holding-the-key) or [combine orthographic and perspective views](display.md). Compare [live lens effects](game-optics.md) with the [offline sequence](lens-reference.md). The live filter can miss occluded detail. |
@@ -29,6 +31,8 @@ Try the photometric Pipeline in [Night Shift](night-shift.md) with `./dev.cmd ga
 ## Work order
 
 **Build games on Pipeline.** Use the HDR path for new game features. Keep Device as the lightweight option and the default fallback for Night Shift while the new path is experimental. Prioritize visible gameplay defects, [1080p frame cost and download size](../examples/game/measure/README.md), then [live resource changes](streaming.md). Keep new fire, weather, hair, virtual geometry and showcase projects on hold. Revisit Vulkan if Linux or Android becomes a target.
+
+**Starter project.** [A new project](progress.md#start-a-game-shade-it-and-label-it) runs a caller's GLB on Windows and the web. Next, play a character's animation in the template, then shape right-to-left and Indic text. Reopen the timing only if a first run exceeds ten minutes.
 
 **Night Shift.** [Meet the crew](night-shift.md#meet-the-crew) with **C**, use **V** to follow the clerk on foot and turn to watch the 23:07 leave. The [station and motion checks](progress.md#the-last-train) cover the game example.
 

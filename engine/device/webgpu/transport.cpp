@@ -34,12 +34,20 @@ struct Pipeline::Impl final : MapScene {
     Sides lightStates, solids, blends;
     std::optional<Sides> masked, integrated, alternate, layers, maskedLayers;
     wgpu::RenderPipeline post;
+    // One set per host shader, in Quality::shaders order.
+    struct Host {
+        Sides light, opaque, blended, caster;
+        std::optional<Sides> layers;
+    };
+    std::vector<Host> hosts;
+    const render::Scene& scene;
 
     // Optional post-resolve HUD, created by the first nonempty setHud,
     // render target set or present. Only the direct path draws these quads.
     struct Overlay {
         HudPass pass;
         std::vector<HudQuad> quads;
+        std::shared_ptr<const render::GlyphSheet> sheet;
     };
     std::unique_ptr<Overlay> overlay;
     std::filesystem::path shaderDirectory;
@@ -76,7 +84,7 @@ struct Pipeline::Impl final : MapScene {
     }
 
     Impl(render::Scene& scene, const Config& cfg, Quality quality)
-        : MapScene(scene, cfg.canvas, sizeof(detail::Constants), quality.materialMaps), skin(scene),
+        : MapScene(scene, cfg.canvas, sizeof(detail::Constants), quality.materialMaps), scene(scene), skin(scene),
           resolution(quality.shadowResolution) {
         detail::validateQuality(quality);
         if (quality.tracing == Tracing::required)
@@ -212,6 +220,33 @@ struct Pipeline::Impl final : MapScene {
             program.mask = 0x5u;
         }
         blends = pipelines(program, true);
+        for (const auto& name : quality.shaders) {
+            const auto host = [&](const std::string& pass) {
+                return shader(cfg.shaderDirectory, detail::materialProgram(name, pass.c_str()).c_str());
+            };
+            auto& set = hosts.emplace_back();
+            set.light = pipelines({pipelineLayout({lightLayout, materialLayout}), load("light-vs"), host("light"),
+                                   outputs, "vsLight", "psLight"});
+            const auto surface = host(quality.shadowPages ? detail::pageProgram(quality) : "scene");
+            Program colour{shaders, vs, surface, outputs, "vsScene", "psScene"};
+            colour.samples = samples;
+            colour.reversed = reverse;
+            set.opaque = pipelines(colour);
+            if (quality.layerInspection) {
+                auto count = colour;
+                count.countLayers = true;
+                set.layers = pipelines(count);
+            }
+            colour.invalidateMotion = true;
+            set.blended = pipelines(colour, true);
+            if (quality.shadowPages) {
+                const auto pageVs = shader(cfg.shaderDirectory, "page-vs");
+                const auto pagePs = host("page");
+                Program depth{pageLayout, pageVs, pagePs, {}, "vsPage", "psPage"};
+                depth.reversed = true;
+                set.caster = pipelines(depth);
+            }
+        }
         constexpr std::array targets{OUTPUT, HDR};
         post = pipeline({pipelineLayout({postLayout}), load("resolve-vs"),
                          load(samples == 4 ? "resolve4-ps" : "resolve-ps"), targets, "vsResolve", "psResolve",
@@ -226,6 +261,7 @@ struct Pipeline::Impl final : MapScene {
     }
 
     Image pageDepth;
+    wgpu::PipelineLayout pageLayout;
     void makePages(const Config& cfg, const Quality& quality) {
         const auto count = quality.shadowPages;
         const auto side = quality.pageSize;
@@ -243,9 +279,9 @@ struct Pipeline::Impl final : MapScene {
             range.size = sizeof(detail::PageFrame);
             pageGroups.push_back(group(bindings, {range, bind(1, instances), bind(2, wrap)}));
         }
-        const auto pipelineGroups = pipelineLayout({bindings, materialLayout});
+        pageLayout = pipelineLayout({bindings, materialLayout});
         const auto vs = shader(cfg.shaderDirectory, "page-vs"), ps = shader(cfg.shaderDirectory, "page-ps");
-        Program program{pipelineGroups, vs, ps, {}, "vsPage", "psPage"};
+        Program program{pageLayout, vs, ps, {}, "vsPage", "psPage"};
         program.reversed = true;
         casters = pipelines(program);
     }
@@ -270,7 +306,9 @@ struct Pipeline::Impl final : MapScene {
             const wgpu::RenderPassDescriptor desc{.label = "Shadow page", .depthStencilAttachment = &z};
             auto pass = encoder.BeginRenderPass(&desc);
             pass.SetBindGroup(0, pageGroups[index++]);
-            draw(pass, page.draws, casters);
+            detail::splitShaders(page.draws, scene, !hosts.empty(), [&](auto ids, int shader) {
+                draw(pass, ids, shader < 0 ? casters : hosts[size_t(shader)].caster);
+            });
             pass.End();
         }
     }
@@ -389,7 +427,7 @@ struct Pipeline::Impl final : MapScene {
         auto encoder = gpu.CreateCommandEncoder();
         const wgpu::Color background{clear.r, clear.g, clear.b, clear.a};
         overlay->pass.encode(queue, encoder, output.CreateView(), size, hud.quads(), modes, sceneViews,
-                             &background);
+                             &background, hud.glyphSheet());
         ScenePass::submit(encoder);
         display.recorded = 0;
     }
@@ -416,7 +454,7 @@ struct Pipeline::Impl final : MapScene {
     // and light buffers stay ordered with it, so views need no extra copies.
     bool record(const Packet& packet, const Lighting& lights, const Effects& effects, FrameStats::Totals* stats) {
         auto* const target = select(packet);
-        auto& scene = target ? target->scene : window;
+        auto& images = target ? target->scene : window;
         auto uniforms = detail::constants(packet, lights, effects, resolution, skin.firstDraw());
         checkMaps();
         // Reject CPU tail revisions and unsupported packing before acquiring.
@@ -473,7 +511,7 @@ struct Pipeline::Impl final : MapScene {
                 .view = z,
                 .depthLoadOp = wgpu::LoadOp::Clear,
                 .depthStoreOp = wgpu::StoreOp::Discard,
-                .depthClearValue = reverse && z.Get() == scene.depth.view.Get() ? 0.f : 1.f};
+                .depthClearValue = reverse && z.Get() == images.depth.view.Get() ? 0.f : 1.f};
             const wgpu::RenderPassDescriptor desc{.label = label,
                                                   .colorAttachmentCount = colors.size(),
                                                   .colorAttachments = colors.data(),
@@ -483,40 +521,60 @@ struct Pipeline::Impl final : MapScene {
             emit(commands);
             commands.End();
         };
+        const bool custom = !hosts.empty();
         pass("Reflective shadow map", light, normals.view, flux.view, sunDepth.view,
-             [&](auto& cmds) { draw(cmds, packet.shadows[0], lightStates); }, {0, 0, 0, 0});
-        pass("Opaque and transparent", shading, scene.hdr.view, scene.motion.view, scene.depth.view,
+             [&](auto& cmds) {
+                 detail::splitShaders(packet.shadows[0], scene, custom, [&](auto ids, int shader) {
+                     draw(cmds, ids, shader < 0 ? lightStates : hosts[size_t(shader)].light);
+                 });
+             },
+             {0, 0, 0, 0});
+        pass("Opaque and transparent", shading, images.hdr.view, images.motion.view, images.depth.view,
              [&](auto& cmds) {
                  const bool inspect = effects.finish.debug == Finish::layers;
                  const auto& solid = inspect ? layers.value() : solids;
                  const auto& cutouts = inspect ? maskedLayers : masked;
-                 detail::drawOpaque(
-                     packet.opaque, packet.instances, solid, cutouts,
-                     [&](auto ids, const Sides& states) {
-                         draw(cmds, ids, states, nullptr, stats ? &stats->opaque : nullptr);
-                     },
-                     effects.jointFiltering ? &integrated.value() : nullptr);
+                 auto* const opaqueStats = stats ? &stats->opaque : nullptr;
+                 auto* const transparentStats = stats ? &stats->transparent : nullptr;
+                 detail::splitShaders(packet.opaque, scene, custom, [&](auto run, int shader) {
+                     if (shader >= 0) {
+                         const auto& host = hosts[size_t(shader)];
+                         draw(cmds, run, inspect ? host.layers.value() : host.opaque, nullptr, opaqueStats);
+                         return;
+                     }
+                     detail::drawOpaque(
+                         run, packet.instances, solid, cutouts,
+                         [&](auto ids, const Sides& states) { draw(cmds, ids, states, nullptr, opaqueStats); },
+                         effects.jointFiltering ? &integrated.value() : nullptr);
+                 });
                  if (!packet.transparent.empty()) {
-                     draw(cmds, packet.transparent, inspect ? solid : blends, nullptr,
-                          stats ? &stats->transparent : nullptr);
+                     detail::splitShaders(packet.transparent, scene, custom, [&](auto run, int shader) {
+                         if (shader >= 0) {
+                             const auto& host = hosts[size_t(shader)];
+                             draw(cmds, run, inspect ? host.layers.value() : host.blended, nullptr, transparentStats);
+                         } else {
+                             draw(cmds, run, inspect ? solid : blends, nullptr, transparentStats);
+                         }
+                     });
                      if (alternate)
                          draw(cmds, packet.transparent, *alternate, nullptr, stats ? &stats->transparent : nullptr);
                  }
              },
              {0, 0, 0, 0});
-        pass("Temporal resolve", scene.resolve[scene.write], output, scene.history[scene.write].view, {},
+        pass("Temporal resolve", images.resolve[images.write], output, images.history[images.write].view, {},
              [&](auto& cmds) {
                  cmds.SetPipeline(post);
                  cmds.Draw(3);
              },
              {0, 0, 0, 0});
         if (!target && overlay && !overlay->quads.empty())
-            overlay->pass.encode(queue, encoder, output, size, overlay->quads, modes, sceneViews, nullptr);
+            overlay->pass.encode(queue, encoder, output, size, overlay->quads, modes, sceneViews, nullptr,
+                                 overlay->sheet);
         ScenePass::submit(encoder);
         submission.submitted();
         skin.committed();
         skins.committed();
-        scene.write = 1 - scene.write;
+        images.write = 1 - images.write;
         if (target) {
             display.rendered[packet.target] = 1;
             ++display.recorded;
@@ -558,6 +616,7 @@ void Pipeline::setHud(const Hud& hud) {
     if (!impl.overlay)
         impl.createOverlay();
     impl.overlay->quads.assign(hud.quads().begin(), hud.quads().end());
+    impl.overlay->sheet = hud.glyphSheet();
 }
 void Pipeline::configureTargets(std::span<const RenderTarget> list) {
     impl_->configureTargets(list);

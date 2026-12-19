@@ -2,6 +2,20 @@
 
 RaySynapse is a modular C++23 renderer for Windows and the web. Start with an empty scene and load your own models and materials. The examples below supply their own content.
 
+## Start your own game
+
+```sh
+git clone https://github.com/georgevibing/raysynapse.git
+cd raysynapse
+./dev new ../my-game
+cd ../my-game
+node run.mjs
+```
+
+A robot appears and drives with **W A S D**. To play your own model, put its `.glb` in `models/`, delete `robot.glb` and run again. Add `--web` for the browser player. The [starter guide](../../examples/starter/README.md) lists the tools to install first. Then [write a surface shader](../../docs/shaders.md) or [add text in your own font](../../docs/text.md).
+
+## See what it can do
+
 [Build a ringed planet](../../docs/drawing.md) from a sphere and a torus, or [open Pocket Cosmos](https://georgevibing.github.io/raysynapse/viewer/?orrery) in the viewer. Use [MeshBuilder](../../docs/meshes.md) to place your own triangles, share materials and pick a face under the cursor.
 
 To create an effect, [emit particles from your own points or lines](../../docs/fx-runtime.md). Your application decides how to draw each particle. For compute work, see [GPU particles](../../docs/gpu-particles.md) and [grid transport](../../docs/flow.md).

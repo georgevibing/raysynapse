@@ -71,7 +71,7 @@ class HudPass {
     void encode(const wgpu::Queue& queue, const wgpu::CommandEncoder& encoder,
                 const wgpu::TextureView& output, wgpu::Extent3D size, std::span<const gpu::HudQuad> quads,
                 std::span<const uint8_t> modes, std::span<const wgpu::TextureView> sources,
-                const wgpu::Color* clear) {
+                const wgpu::Color* clear, const std::shared_ptr<const render::GlyphSheet>& sheet) {
         if (quads.empty() && !clear)
             return;
         if (!quads.empty()) {
@@ -88,6 +88,8 @@ class HudPass {
             queue.WriteBuffer(records, 0, scratch.data(), bytes);
             const Constants constants{{1.f / float(size.width), 1.f / float(size.height)}, 0, 0};
             queue.WriteBuffer(frame, 0, &constants, sizeof(constants));
+            if (sheet)
+                copyGlyphs(queue, sheet);
             if (textureGroups.size() != sources.size())
                 textureGroups.assign(sources.size(), {});
         }
@@ -122,7 +124,30 @@ class HudPass {
     wgpu::Buffer frame, records;
     size_t capacity = 0;
     wgpu::Sampler clamp;
-    wgpu::BindGroup frameGroup, blank;
+    wgpu::BindGroup frameGroup, blank, glyphGroup;
+    wgpu::Texture glyphs;
+    gpu::detail::GlyphUploads uploads;
+
+    // Queue writes stay ordered before this frame's submission.
+    void copyGlyphs(const wgpu::Queue& queue, const std::shared_ptr<const render::GlyphSheet>& sheet) {
+        if (!glyphs || uploads.resized(*sheet)) {
+            const wgpu::TextureDescriptor desc{
+                .label = "Glyph sheet",
+                .usage = wgpu::TextureUsage::TextureBinding | wgpu::TextureUsage::CopyDst,
+                .dimension = wgpu::TextureDimension::e2D,
+                .size = {sheet->size, sheet->size, 1},
+                .format = wgpu::TextureFormat::R8Unorm};
+            glyphs = gpu.CreateTexture(&desc);
+            glyphGroup = textureGroup(glyphs.CreateView());
+        }
+        const auto rows = uploads.take(sheet);
+        if (!rows.count)
+            return;
+        const wgpu::TexelCopyTextureInfo out{.texture = glyphs, .origin = {0, rows.first, 0}};
+        const wgpu::TexelCopyBufferLayout layout{.bytesPerRow = sheet->size, .rowsPerImage = rows.count};
+        const wgpu::Extent3D extent{sheet->size, rows.count, 1};
+        queue.WriteTexture(&out, rows.pixels, size_t(sheet->size) * rows.count, &layout, &extent);
+    }
     std::vector<wgpu::BindGroup> textureGroups, feedGroups;
     std::vector<gpu::HudQuad> scratch;
 
@@ -142,6 +167,8 @@ class HudPass {
     const wgpu::BindGroup& source(uint32_t key, std::span<const wgpu::TextureView> sources) {
         if (key == gpu::HudQuad::none)
             return blank;
+        if (key == gpu::HudQuad::glyphs)
+            return glyphGroup;
         if (key & gpu::HudQuad::feed)
             return feedGroups.at(key & ~gpu::HudQuad::feed);
         auto& cached = textureGroups.at(key);

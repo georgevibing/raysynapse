@@ -717,6 +717,43 @@ void shadowCache() {
     check(cached(), "a steady fade keeps warm pages");
     frame(1);
     check(pages.stats().updates > 0 && redraws(0), "full opacity returns the actor to its pages");
+
+    // A host shader can cut coverage from its parameters, so they invalidate pages too.
+    auto& material = scene.materials[scene.draws[0].material];
+    material.parameters = {.5f, 0, 0, 0};
+    frame(1);
+    check(cached(), "stock materials ignore parameters");
+    const auto untouched = glm::transpose(glm::inverse(renderer.output().instances[0].world))[3];
+    check(renderer.output().instances[0].inverseTranspose[3] == untouched, "stock instances keep their data");
+    material.shader = 0;
+    frame(1);
+    check(pages.stats().updates > 0 && redraws(0) &&
+              renderer.output().instances[0].inverseTranspose[3] == material.parameters,
+          "parameters reach the instance");
+    frame(1);
+    check(cached(), "steady parameters keep warm pages");
+    material.parameters.x = .6f;
+    frame(1);
+    check(pages.stats().updates > 0 && redraws(0), "changed parameters redraw the shadow");
+    for (const auto change : {+[](Material& m) { m.roughness = .25f; }, +[](Material& m) { m.metallic = .5f; },
+                              +[](Material& m) { m.base.r = .5f; }, +[](Material& m) { m.emissive.g = 2; },
+                              +[](Material& m) { m.coat = .5f; }, +[](Material& m) { m.orm = 0; }}) {
+        change(material);
+        frame(1);
+        check(pages.stats().updates > 0 && redraws(0), "any input of a host shader redraws the shadow");
+        frame(1);
+        check(cached(), "a steady host surface keeps warm pages");
+    }
+    material.shader = -1;
+    material.orm = -1;
+    frame(1);
+    check(renderer.output().instances[0].inverseTranspose[3] == untouched, "the stock surface restores its matrix");
+    material.roughness = .75f;
+    frame(1);
+    check(cached(), "a stock caster ignores roughness");
+    material.shader = 0;
+    material.parameters.x = std::numeric_limits<float>::quiet_NaN();
+    reject([&] { frame(1); }, "nonfinite parameters");
 }
 
 void attachments() {

@@ -17,6 +17,9 @@ struct LightSample {
 LightSample psLight(Varying i,bool front:SV_IsFrontFace) {
     Instance a=instances[i.id];
     Surface s=readSurface(i.uv,i.color,i.normal,i.tangent,front,a);
+#ifdef MATERIAL
+    hostSurface(s,a,i.position,i.normal,i.tangent,i.uv,i.color,front);
+#endif
     float cosine=saturate(dot(s.n,frame.direction.xyz));
     float3 reflected=frame.radiance.rgb*s.base.rgb*(1-s.metal)*cosine/PI;
 #ifdef ATMOSPHERE
@@ -162,6 +165,9 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #endif
     Surface s=readSurface(i.uv,tint,i.normal,i.tangent,front,a);
 #endif
+#ifdef MATERIAL
+    hostSurface(s,a,i.position,i.normal,i.tangent,i.uv,tint,front);
+#endif
     // Preserve material coverage and straight alpha. Bypass all lighting
     // and exposure once the normal map and face orientation are known.
     [branch] if(inspectingSurface()) {
@@ -176,7 +182,8 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     }
     float3 d=frame.pointPosition.xyz-i.position;
     float3 direct=frame.radiance.rgb*litSurface(s,a,v,frame.direction.xyz);
-#ifdef PHOTOMETRIC
+// The footprint integral reads the stock maps and would undo a host normal.
+#if defined(PHOTOMETRIC) && !defined(MATERIAL)
 #ifdef JOINT_FILTER
     float3 fill=0;
     bool useGrid=frame.reserved[1].z>0 && a.surface.z>0 && a.detail.w==0;
@@ -341,6 +348,9 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     }
 #else
     light=light*frame.reserved[1].x+exposedBounce;
+#ifdef MATERIAL
+    light=max(materialColor(hostInput(a,i.position,i.normal,i.uv,tint,front),hostView(s,a),v,light),0.);
+#endif
     [branch] if(frame.fog.w>0 && !meter) {
         float path=parallel ? max(0.,axialDepth) : length(i.position-frame.eyeTime.xyz);
         light=lerp(frame.fog.rgb*frame.reserved[1].x,light,exp(-frame.fog.w*path));

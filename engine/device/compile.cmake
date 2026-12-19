@@ -17,6 +17,6 @@ function(engine_shader output directory name source entry stage)
         COMMAND "${SLANGC}" "${source}" -stage "${stage}" -entry "${entry}"
             -I "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../.."
             -target "${format}" -matrix-layout-column-major -O2 ${flags} ${ARGN} -o "${file}"
-        DEPENDS ${deps} VERBATIM)
+        DEPENDS ${deps} ${ENGINE_SHADER_DEPENDS} VERBATIM)
     set(${output} "${file}" PARENT_SCOPE)
 endfunction()

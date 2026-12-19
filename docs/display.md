@@ -201,6 +201,8 @@ Image quality, memory peaks and frame time depend on your scene. Measure them on
 
 ## HUD over the HDR pipeline
 
+For real fonts and Unicode see [text](text.md).
+
 Use `setHud` with the single-view `Pipeline::draw`. Stage the shaders with `engine_stage_hud(my_player)` after `engine_stage_pipeline`. A host that also calls `engine_stage_forward` already has them.
 
 ```cpp

@@ -8,6 +8,7 @@
 #include "../hud.hpp"
 #include <algorithm>
 #include <bit>
+#include <cstring>
 #include <stdexcept>
 #include <vector>
 
@@ -20,6 +21,8 @@ class UploadRing {
     struct Range {
         std::byte* cpu;
         GpuAddress gpu;
+        ID3D12Resource* buffer;
+        UINT64 offset;
     };
     void reset() noexcept {
         current = 0;
@@ -46,7 +49,7 @@ class UploadRing {
         auto& chunk = chunks[current];
         const auto offset = used;
         used += bytes;
-        return {chunk.data + offset, chunk.buffer->GetGPUVirtualAddress() + offset};
+        return {chunk.data + offset, chunk.buffer->GetGPUVirtualAddress() + offset, chunk.buffer.Get(), offset};
     }
 
   private:
@@ -71,8 +74,9 @@ inline D3D12_SHADER_RESOURCE_VIEW_DESC feedView(bool srgb) {
     return view;
 }
 
-// Heap layout: [null][one SRV per scene texture][maxTargets feed SRVs].
-// Descriptors change only at creation and in setFeed, after the caller drained.
+// Heap layout: [null][one SRV per scene texture][maxTargets feed SRVs][glyph sheet].
+// Descriptors change only at creation, in setFeed after the caller drained, and for a
+// glyph sheet of another size, which drains first.
 class HudPass {
   public:
     [[nodiscard]] bool ready() const { return state != nullptr; }
@@ -81,7 +85,7 @@ class HudPass {
     void create(Context& context, const std::filesystem::path& directory,
                 std::span<const Resource> textures) {
         constexpr UINT limit = D3D12_MAX_SHADER_VISIBLE_DESCRIPTOR_HEAP_SIZE_TIER_1;
-        if (textures.size() > limit - 1 - maxTargets)
+        if (textures.size() > limit - 2 - maxTargets)
             throw std::invalid_argument("Too many scene textures for the HUD table");
         const Shader vs(directory / "hud-vs.dxil"), ps(directory / "hud-ps.dxil");
         D3D12_ROOT_PARAMETER constants{};
@@ -102,7 +106,7 @@ class HudPass {
         auto nextState = build(context, desc);
 
         const auto count = static_cast<UINT>(textures.size());
-        heap.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1 + count + UINT(maxTargets));
+        heap.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 2 + count + UINT(maxTargets));
         nullView(context, 0);
         sourceModes.assign(count, detail::hudUnsupported);
         for (UINT i = 0; i < count; ++i) {
@@ -117,7 +121,7 @@ class HudPass {
                 nullView(context, 1 + i);
         }
         textureCount = count;
-        for (UINT i = 0; i < maxTargets; ++i)
+        for (UINT i = 0; i <= maxTargets; ++i)
             nullView(context, 1 + count + i);
         root = std::move(nextRoot);
         state = std::move(nextState);
@@ -138,9 +142,12 @@ class HudPass {
 
     // The output must be in the render target state. Validate quads first.
     void draw(Context& context, List& list, UploadRing& ring, D3D12_CPU_DESCRIPTOR_HANDLE output, UINT width,
-              UINT height, std::span<const HudQuad> quads) const {
+              UINT height, std::span<const HudQuad> quads,
+              const std::shared_ptr<const render::GlyphSheet>& sheet) {
         if (quads.empty())
             return;
+        if (sheet)
+            copyGlyphs(context, list, ring, sheet);
         const auto upload = ring.allocate(context, quads.size_bytes());
         detail::encodeHud(quads, reinterpret_cast<HudQuad*>(upload.cpu), sourceModes);
         ID3D12DescriptorHeap* heaps[] = {heap.get()};
@@ -155,7 +162,9 @@ class HudPass {
         list.SetGraphicsRootShaderResourceView(1, upload.gpu);
         Hud::forEachBatch(quads, [&](size_t first, size_t count, uint32_t key) {
             UINT slot = 0;
-            if (key != HudQuad::none)
+            if (key == HudQuad::glyphs)
+                slot = 1 + textureCount + UINT(maxTargets);
+            else if (key != HudQuad::none)
                 slot = (key & HudQuad::feed) ? 1 + textureCount + (key & ~HudQuad::feed) : 1 + key;
             list.SetGraphicsRootDescriptorTable(2, heap.gpu(slot));
             list.SetGraphicsRoot32BitConstant(0, static_cast<UINT>(first), 2);
@@ -169,6 +178,38 @@ class HudPass {
     Descriptors heap;
     std::vector<uint8_t> sourceModes;
     UINT textureCount = 0;
+    Resource glyphs;
+    detail::GlyphUploads uploads;
+
+    void copyGlyphs(Context& context, List& list, UploadRing& ring,
+                    const std::shared_ptr<const render::GlyphSheet>& sheet) {
+        if (!glyphs || uploads.resized(*sheet)) {
+            if (glyphs)
+                context.drain(); // Frames in flight still read the old image and descriptor.
+            glyphs = context.create(imageDesc(sheet->size, sheet->size, DXGI_FORMAT_R8_UNORM, D3D12_RESOURCE_FLAG_NONE),
+                                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_HEAP_TYPE_DEFAULT,
+                                    L"Glyph sheet", nullptr);
+            context.gpu->CreateShaderResourceView(glyphs.Get(), nullptr, heap.cpu(1 + textureCount + UINT(maxTargets)));
+        }
+        const auto rows = uploads.take(sheet);
+        if (!rows.count)
+            return;
+        const UINT64 bytes = UINT64(sheet->size) * rows.count; // The size is a multiple of the 256-byte pitch.
+        constexpr UINT64 align = D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT;
+        const auto stage = ring.allocate(context, bytes + align);
+        const UINT64 skip = (align - stage.offset % align) % align;
+        std::memcpy(stage.cpu + skip, rows.pixels, size_t(bytes));
+        D3D12_TEXTURE_COPY_LOCATION from{}, to{};
+        from.pResource = stage.buffer;
+        from.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        from.PlacedFootprint = {stage.offset + skip,
+                                {DXGI_FORMAT_R8_UNORM, sheet->size, rows.count, 1, sheet->size}};
+        to.pResource = glyphs.Get();
+        to.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        transition(list, *glyphs.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
+        list.CopyTextureRegion(&to, 0, rows.first, 0, &from, nullptr);
+        transition(list, *glyphs.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    }
 
     void nullView(Context& context, UINT slot) const {
         const auto view = feedView(false);

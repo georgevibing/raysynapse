@@ -409,7 +409,7 @@ struct Device::Impl {
             const auto color = rtvs.cpu(index);
             transition(list, target, PRESENT, RENDER);
             list.ClearRenderTargetView(color, &clear.x, 0, nullptr);
-            v.hud.draw(context, list, v.rings[v.cursor], color, width, height, hud.quads());
+            v.hud.draw(context, list, v.rings[v.cursor], color, width, height, hud.quads(), hud.glyphSheet());
             transition(list, target, RENDER, PRESENT);
             v.open = false;
             v.slots[v.cursor].serial = context.submit(list);

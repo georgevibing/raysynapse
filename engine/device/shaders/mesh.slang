@@ -2,11 +2,11 @@
 #ifdef TRANSPORT
 #include "constants.slang"
 bool motionPacked(uint id) {return frame.temporal.z>=0&&id>=uint(max(0,frame.temporal.z));}
+#endif
 float4 vertexColor(float4 packed) {
     uint p=uint(packed.w);
     return float4(float3(p&255u,(p>>8)&255u,p>>16)/255,1);
 }
-#endif
 #include "surface.slang"
 #include "../../materials/surface.slang"
 
@@ -171,4 +171,8 @@ float3 keyFootprint(Surface s,Instance a,float3 normal,float4 tangent,float2 st,
 
 #ifdef SAMPLE_CUTOUTS
 #include "strata.slang"
+#endif
+
+#ifdef MATERIAL
+#include "material.slang"
 #endif

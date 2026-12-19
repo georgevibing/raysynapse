@@ -44,6 +44,7 @@ void Pipeline::initShadows(const render::Scene& scene, const Quality& quality) {
     shadowScene = &scene;
     reversedDepth = quality.reversedDepth;
     layerInspection = quality.layerInspection;
+    shaderCount = quality.shaders.size();
     hasEnvironment = quality.environment != nullptr;
     gpuDeformation = quality.computeBend || quality.skinning != nullptr;
     renderer.output().firstDynamic = scene.deform.firstDraw;
@@ -75,7 +76,7 @@ void Pipeline::commitMaps(std::span<const MaterialMap> maps) noexcept {
         for (auto& state : mapState)
             state.pendingAlpha = false;
         for (const auto& map : maps)
-            if (map.channel == Channel::albedo)
+            if (map.channel == Channel::albedo || shaderCount) // A host shader can cut with any map.
                 mapState[map.material].pendingAlpha = true;
         pendingMasks = true;
     }
@@ -91,7 +92,7 @@ MaterialMapVersion Pipeline::cacheMaterialMaps(std::span<const MaterialMap> maps
     auto albedo = std::make_shared<std::vector<unsigned>>();
     if (shadowSet)
         for (const auto& map : maps)
-            if (map.channel == Channel::albedo)
+            if (map.channel == Channel::albedo || shaderCount)
                 albedo->push_back(map.material);
     setMaterialMaps(maps);
     cachedAlbedo = std::move(albedo);
@@ -208,6 +209,15 @@ void Pipeline::setLights(std::span<const render::lights::Light> lights, render::
     direct.lightsChanged = true;
     for (auto& view : views)
         view->history.lightsChanged = true;
+}
+
+void detail::checkShaders(const render::Scene& scene, std::size_t count) {
+    for (const auto& material : scene.materials)
+        if (material.shader < -1 || (material.shader >= 0 && size_t(material.shader) >= count))
+            throw std::invalid_argument("Material shader index is outside Quality::shaders");
+}
+void Pipeline::checkShaders(const render::Scene& scene) const {
+    detail::checkShaders(scene, shaderCount);
 }
 
 void Pipeline::checkProfile(const render::ViewInput& input, const Lighting& lighting,
@@ -349,6 +359,25 @@ void validateQuality(const Quality& quality) {
         if (!quality.photometric)
             throw std::invalid_argument("Environment lighting requires the photometric pipeline");
         materials::validateEnvironment(*quality.environment);
+    }
+    if (!quality.shaders.empty()) {
+        if (!quality.photometric || quality.tracing != Tracing::raster || quality.atmosphere ||
+            quality.sampleCutouts || quality.directionalRefinement || quality.jointFiltering ||
+            quality.differentialMotion || quality.separateCoverage)
+            throw std::invalid_argument("Host shaders require photometric raster without atmosphere, cutout coverage, "
+                                        "directional refinement, joint filtering, differential motion or separate "
+                                        "coverage");
+        if (quality.shaders.size() > maxShaders)
+            throw std::invalid_argument("Use at most 16 host shaders");
+        for (size_t i = 0; i < quality.shaders.size(); ++i) {
+            const auto& name = quality.shaders[i];
+            const bool valid = !name.empty() && name.size() <= 32 && std::ranges::all_of(name, [](char c) {
+                return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
+            });
+            if (!valid || std::find(quality.shaders.begin(), quality.shaders.begin() + std::ptrdiff_t(i), name) !=
+                              quality.shaders.begin() + std::ptrdiff_t(i))
+                throw std::invalid_argument("Name host shaders with unique a-z, 0-9 and _ of at most 32 characters");
+        }
     }
     if (quality.shadowResolution < 32 || quality.shadowResolution > 8192)
         throw std::invalid_argument("Light map resolution must be 32 to 8192");

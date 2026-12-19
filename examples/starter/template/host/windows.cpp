@@ -1,0 +1,252 @@
+// Window, keyboard, mouse and frame loop for Windows. Your game is in main.cpp.
+#include "game.hpp"
+
+#include <array>
+#include <charconv>
+#include <chrono>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+
+#include <windows.h>
+#include <windowsx.h>
+
+namespace {
+namespace fs = std::filesystem;
+using Clock = std::chrono::steady_clock;
+
+constexpr const char* usage = R"(Options
+  --size WxH      Window size. Default 1280x720
+  --smoke N       Draw N scripted frames without a window, then exit
+  --capture FILE  Save the last scripted frame as PNG. Uses --smoke 180 if absent
+  --no-vsync      Do not wait for the display
+  --debug         Enable the D3D12 debug layer from Windows Graphics Tools
+)";
+
+std::string narrow(std::wstring_view text) {
+    const int size = WideCharToMultiByte(CP_UTF8, 0, text.data(), int(text.size()), nullptr, 0, nullptr, nullptr);
+    std::string out(std::size_t(std::max(size, 0)), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, text.data(), int(text.size()), out.data(), size, nullptr, nullptr);
+    return out;
+}
+std::wstring widen(std::string_view text) {
+    const int size = MultiByteToWideChar(CP_UTF8, 0, text.data(), int(text.size()), nullptr, 0);
+    std::wstring out(std::size_t(std::max(size, 0)), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, text.data(), int(text.size()), out.data(), size);
+    return out;
+}
+fs::path playerFolder() {
+    std::wstring name(32768, L'\0');
+    name.resize(GetModuleFileNameW(nullptr, name.data(), DWORD(name.size())));
+    return fs::path(name).parent_path();
+}
+
+struct Options {
+    unsigned width = 1280, height = 720, smoke = 0;
+    fs::path capture;
+    bool vsync = true, debug = false, help = false;
+};
+unsigned number(std::wstring_view text) {
+    const auto digits = narrow(text);
+    unsigned value = 0;
+    const auto [end, error] = std::from_chars(digits.data(), digits.data() + digits.size(), value);
+    if (digits.empty() || error != std::errc{} || end != digits.data() + digits.size())
+        throw std::invalid_argument("Expected a whole number, received " + digits);
+    return value;
+}
+Options parse(int argc, wchar_t** argv) {
+    Options out;
+    for (int i = 1; i < argc; ++i) {
+        const std::wstring_view arg = argv[i];
+        const auto next = [&]() -> std::wstring_view {
+            if (++i >= argc)
+                throw std::invalid_argument("Missing value after " + narrow(arg));
+            return argv[i];
+        };
+        if (arg == L"--help" || arg == L"-h")
+            out.help = true;
+        else if (arg == L"--no-vsync")
+            out.vsync = false;
+        else if (arg == L"--debug")
+            out.debug = true;
+        else if (arg == L"--smoke")
+            out.smoke = number(next());
+        else if (arg == L"--capture")
+            out.capture = fs::path(next());
+        else if (arg == L"--size") {
+            const auto size = next();
+            const auto x = size.find(L'x');
+            if (x == size.npos)
+                throw std::invalid_argument("Use --size WIDTHxHEIGHT, for example 1280x720");
+            out.width = number(size.substr(0, x));
+            out.height = number(size.substr(x + 1));
+        } else
+            throw std::invalid_argument("Unknown option " + narrow(arg) + "\n" + usage);
+    }
+    if (std::min(out.width, out.height) < host::minimumSize || std::max(out.width, out.height) > host::maximumSize)
+        throw std::invalid_argument("Use a size from 16 to 8192 pixels per side");
+    if (!out.capture.empty() && !out.smoke)
+        out.smoke = 180;
+    return out;
+}
+std::unique_ptr<host::Game> start(const Options& options, HWND window) {
+    const auto folder = playerFolder();
+    engine::gpu::Config config{.width = options.width,
+                               .height = options.height,
+                               .shaderDirectory = folder / "shaders",
+                               .window = window};
+    config.vsync = options.vsync;
+    config.debug = options.debug;
+    auto game = host::createGame(config, folder / "content");
+    std::cout << game->renderer().adapter() << std::endl;
+    return game;
+}
+
+// Physical scan codes in the order of host::Key. Extended keys are offset by 0x100.
+constexpr std::array<unsigned, 17> scans{0x11, 0x1E, 0x1F, 0x20, 0x148, 0x14B, 0x150, 0x14D, 0x10,
+                                         0x12, 0x39, 0x1C, 0x2A, 0x29,  0x02,  0x03,  0x04};
+static_assert(scans.size() == unsigned(host::Key::digit3) + 1);
+
+struct Window {
+    HWND handle = nullptr;
+    host::Input input;
+    POINT last{};
+    bool dragging = false, closing = false;
+
+    host::Input take() {
+        const auto out = input;
+        input.edges = 0;
+        input.look = {0, 0};
+        return out;
+    }
+    void key(unsigned scan, bool down, bool repeat) {
+        const auto found = std::ranges::find(scans, scan);
+        if (found == scans.end())
+            return;
+        const auto bit = 1u << unsigned(found - scans.begin());
+        input.held = down ? input.held | bit : input.held & ~bit;
+        if (down && !repeat)
+            input.edges |= bit;
+    }
+};
+LRESULT CALLBACK onMessage(HWND handle, UINT message, WPARAM key, LPARAM data) {
+    auto* w = reinterpret_cast<Window*>(GetWindowLongPtrW(handle, GWLP_USERDATA));
+    if (!w)
+        return DefWindowProcW(handle, message, key, data);
+    const POINT at{GET_X_LPARAM(data), GET_Y_LPARAM(data)};
+    switch (message) {
+    case WM_CLOSE: // Only raise a flag. The renderer must go before its window.
+        w->closing = true;
+        return 0;
+    case WM_KEYDOWN:
+    case WM_KEYUP:
+        if (key == VK_ESCAPE)
+            w->closing = true;
+        w->key((unsigned(data >> 16) & 0xFF) | (data >> 24 & 1 ? 0x100u : 0u), message == WM_KEYDOWN, data >> 30 & 1);
+        return 0;
+    case WM_LBUTTONDOWN:
+        SetCapture(handle);
+        w->dragging = true;
+        w->last = at;
+        return 0;
+    case WM_LBUTTONUP:
+        ReleaseCapture();
+        return 0;
+    case WM_CAPTURECHANGED:
+        w->dragging = false;
+        return 0;
+    case WM_MOUSEMOVE:
+        if (w->dragging)
+            w->input.look += glm::vec2(float(at.x - w->last.x), float(w->last.y - at.y)) * .004f;
+        w->last = at;
+        return 0;
+    case WM_KILLFOCUS:
+        w->input.held = 0;
+        return 0;
+    case WM_ERASEBKGND:
+        return 1;
+    }
+    return DefWindowProcW(handle, message, key, data);
+}
+
+void play(const Options& options) {
+    Window window;
+    WNDCLASSW type{};
+    type.hInstance = GetModuleHandleW(nullptr);
+    type.lpfnWndProc = onMessage;
+    type.lpszClassName = L"GameWindow";
+    type.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    RegisterClassW(&type);
+    RECT rect{0, 0, LONG(options.width), LONG(options.height)};
+    AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
+    window.handle = CreateWindowW(type.lpszClassName, widen(GAME_TITLE).c_str(), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT,
+                                  CW_USEDEFAULT, rect.right - rect.left, rect.bottom - rect.top, nullptr, nullptr,
+                                  type.hInstance, nullptr);
+    if (!window.handle)
+        throw std::runtime_error("Cannot create the game window");
+    SetWindowLongPtrW(window.handle, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&window));
+    struct Guard { // Declared before the game, so the renderer is released first.
+        HWND handle;
+        ~Guard() {
+            SetWindowLongPtrW(handle, GWLP_USERDATA, 0);
+            DestroyWindow(handle);
+        }
+    } guard{window.handle};
+
+    const auto game = start(options, window.handle);
+    ShowWindow(window.handle, SW_SHOW);
+    SetForegroundWindow(window.handle);
+    auto previous = Clock::now();
+    while (!window.closing) {
+        MSG message{};
+        while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+        GetClientRect(window.handle, &rect);
+        const auto now = Clock::now();
+        const float seconds = std::chrono::duration<float>(now - std::exchange(previous, now)).count();
+        const auto width = unsigned(rect.right), height = unsigned(rect.bottom);
+        if (std::min(width, height) < host::minimumSize) {
+            WaitMessage(); // Minimized.
+            continue;
+        }
+        game->update(window.take(), std::min(seconds, .1f));
+        game->draw(std::min(width, host::maximumSize), std::min(height, host::maximumSize));
+    }
+}
+void smoke(const Options& options) {
+    const auto game = start(options, nullptr);
+    for (unsigned i = 0; i < options.smoke; ++i) {
+        game->update(host::scripted(i), 1.f / 60);
+        game->draw(options.width, options.height);
+    }
+    if (!options.capture.empty())
+        game->renderer().capture(options.capture);
+    std::cout << "Drew " << options.smoke << " frames" << std::endl;
+}
+} // namespace
+
+int wmain(int argc, wchar_t** argv) {
+    bool window = false;
+    try {
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        const auto options = parse(argc, argv);
+        if (options.help)
+            std::cout << usage;
+        else if (options.smoke)
+            smoke(options);
+        else {
+            window = true;
+            play(options);
+        }
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << std::endl;
+        if (window)
+            MessageBoxW(nullptr, widen(error.what()).c_str(), widen(GAME_TITLE).c_str(), MB_OK | MB_ICONERROR);
+        return 1;
+    }
+}

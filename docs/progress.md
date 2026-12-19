@@ -2,6 +2,18 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Start a game, shade it and label it
+
+**19 December 2026 · P2.5, P3.1 · Usable.** From `5f2a8cd`. A developer can now [create a project](../examples/starter/README.md), drop in a GLB, give it a [surface shader](shaders.md) and write [Unicode text](text.md) without editing the engine.
+
+- **First run.** On a clean copy of the source with the compilers installed, `./dev new` to a rendered Windows frame took 18 s, including the Slang download. The browser build took a further 10 s. Ryzen 9 7900X with a warm pnpm store, so expect longer on a laptop. The goal was ten minutes.
+- **Models.** Checked with the generated robot and five [Khronos samples](https://github.com/KhronosGroup/glTF-Sample-Assets). Damaged Helmet, Box Textured, Cesium Man and Animated Morph Cube import, the last two in their rest pose. Negative Scale Test and a truncated file stop the build with a fix. An empty `models/` folder shows a hint on screen.
+- **Same picture.** On the RTX 4090, Direct3D 12 and Chromium WebGPU both pass the [GPU comparison](../examples/kit-check/README.md) for the sun map and shadow pages. The debug layer reported only clear-value performance notes. With no host shaders, three Night Shift Pipeline frames are byte-identical to `5f2a8cd`.
+- **Cost.** 1920 × 1080, RTX 4090, Direct3D 12, starter scene, three alternating pairs of 600 frames. Whole GPU p95 was 0.200–0.216 ms with stock materials and no text, and 0.203 ms with the dissolve shader and two lines of text. The budget was 1 ms. The robot covers a small part of the frame. A shader that fills the screen costs more.
+- **Text safety.** 8,000 damaged copies of TrueType fonts and 4,000 of a CFF font ran under AddressSanitizer without a memory error. An independent review first found unsafe reads for crafted character maps, CFF tables and outlines. Those now have their own checks and tests.
+- **Failed trials.** The first helmet import was almost black. The pack reads occlusion from the red channel of the roughness map, which glTF leaves undefined when occlusion has its own image. Sky light and reflection strength did not help. The starter importer now packs both maps. The glow texture then covered the whole model, because a pack stores one emission colour, so the importer skips it with a note.
+- **Open.** No macOS, Linux or mid-range GPU run. Shaping for Arabic, Hebrew and Indic scripts, colour emoji, character animation in the starter and hot reload remain.
+
 ## Cast spotlight shadows in every view
 
 **19 December 2026 · P1.5, P2.1, P3.1 · Experimental.** From `c852a22`. `Pipeline::setTargets` used to reject a shadow page pool, so a game with a monitor or split view had no spotlight shadows. Now the window and all targets share one pool. Try `--pipeline --local-shadows` or `?pipeline&local-shadows` in [Night Shift](night-shift.md#turn-on-the-station-lights). The option is off by default.

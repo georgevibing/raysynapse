@@ -140,6 +140,39 @@ struct TransportStates {
     Sides light, opaque, blended, caster;
     std::optional<Sides> masked, integrated, alternate, layers, maskedLayers;
     Pipeline resolve;
+    // One set per host shader, in Quality::shaders order.
+    struct Host {
+        Sides light, opaque, blended, caster;
+        std::optional<Sides> layers;
+    };
+    std::vector<Host> hosts;
+
+    // Derive the blended and layer-count variants from one opaque description.
+    static D3D12_GRAPHICS_PIPELINE_STATE_DESC countLayers(D3D12_GRAPHICS_PIPELINE_STATE_DESC desc) {
+        desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+        desc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+        desc.BlendState.IndependentBlendEnable = TRUE;
+        auto& red = desc.BlendState.RenderTarget[0];
+        red.BlendEnable = TRUE;
+        red.SrcBlend = red.DestBlend = D3D12_BLEND_ONE;
+        red.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_RED;
+        desc.BlendState.RenderTarget[1].RenderTargetWriteMask = 0;
+        return desc;
+    }
+    static D3D12_GRAPHICS_PIPELINE_STATE_DESC blend(D3D12_GRAPHICS_PIPELINE_STATE_DESC desc) {
+        desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+        desc.BlendState.IndependentBlendEnable = TRUE;
+        auto& target = desc.BlendState.RenderTarget[0];
+        target.BlendEnable = TRUE;
+        target.SrcBlend = D3D12_BLEND_SRC_ALPHA;
+        target.DestBlend = target.DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
+        // Invalidate motion on transparent pixels. Retain the underlying depth for clear composition.
+        auto& motion = desc.BlendState.RenderTarget[1];
+        motion.BlendEnable = TRUE;
+        motion.SrcBlend = motion.DestBlend = motion.SrcBlendAlpha = D3D12_BLEND_ZERO;
+        motion.DestBlendAlpha = D3D12_BLEND_ONE;
+        return desc;
+    }
     void create(Context& ctx, const std::filesystem::path& dir, bool trace, const Quality& quality) {
         const bool physical = quality.photometric, pages = quality.shadowPages != 0,
                    sky = quality.atmosphere != nullptr;
@@ -191,31 +224,15 @@ struct TransportStates {
                 (*masked)[side] = build(ctx, desc);
                 desc.PS = ps.code(); // Blends retain their continuous material alpha.
             }
-            desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
-            desc.BlendState.IndependentBlendEnable = TRUE;
             if (layers) {
-                auto count = desc;
-                count.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_ALWAYS;
-                auto& red = count.BlendState.RenderTarget[0];
-                red.BlendEnable = TRUE;
-                red.SrcBlend = red.DestBlend = D3D12_BLEND_ONE;
-                red.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_RED;
-                count.BlendState.RenderTarget[1].RenderTargetWriteMask = 0;
+                auto count = countLayers(desc);
                 (*layers)[side] = build(ctx, count);
                 if (coverage) {
                     count.PS = coverage->code();
                     (*maskedLayers)[side] = build(ctx, count);
                 }
             }
-            auto& target = desc.BlendState.RenderTarget[0];
-            target.BlendEnable = TRUE;
-            target.SrcBlend = D3D12_BLEND_SRC_ALPHA;
-            target.DestBlend = target.DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
-            // Invalidate motion on transparent pixels. Retain the underlying depth for clear composition.
-            auto& motion = desc.BlendState.RenderTarget[1];
-            motion.BlendEnable = TRUE;
-            motion.SrcBlend = motion.DestBlend = motion.SrcBlendAlpha = D3D12_BLEND_ZERO;
-            motion.DestBlendAlpha = D3D12_BLEND_ONE;
+            desc = blend(desc);
             // Preserve source-over order on each sample. Neither mask touches
             // the other's destinations and the opaque depth is read-only.
             if (alternate) {
@@ -242,6 +259,42 @@ struct TransportStates {
                 desc.NumRenderTargets = 2;
                 desc.RTVFormats[0] = desc.RTVFormats[1] = HDR_FORMAT;
                 light[side] = build(ctx, desc);
+            }
+        }
+        for (const auto& name : quality.shaders) {
+            const auto program = [&](const char* pass) {
+                return Shader(dir / (detail::materialProgram(name, pass) + ".dxil"));
+            };
+            auto& host = hosts.emplace_back();
+            const Shader surface(program(scene.c_str())), sunVs(dir / "light-vs.dxil"), sun(program("light"));
+            if (quality.layerInspection)
+                host.layers.emplace();
+            for (size_t side = 0; side < 2; ++side) {
+                auto desc = graphics(mesh.Get(), vs, surface.code(), side != 0);
+                desc.NumRenderTargets = 2;
+                desc.RTVFormats[0] = desc.RTVFormats[1] = HDR_FORMAT;
+                desc.SampleDesc.Count = samples;
+                if (quality.reversedDepth)
+                    desc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
+                desc.RasterizerState.MultisampleEnable = samples > 1;
+                host.opaque[side] = build(ctx, desc);
+                host.blended[side] = build(ctx, blend(desc));
+                if (host.layers)
+                    (*host.layers)[side] = build(ctx, countLayers(desc));
+                auto reflected = graphics(mesh.Get(), sunVs, sun.code(), side != 0);
+                reflected.NumRenderTargets = 2;
+                reflected.RTVFormats[0] = reflected.RTVFormats[1] = HDR_FORMAT;
+                host.light[side] = build(ctx, reflected);
+            }
+            if (pages) {
+                const Shader pageVs(dir / "page-vs.dxil"), pagePs(program("page"));
+                for (size_t side = 0; side < 2; ++side) {
+                    auto depth = graphics(mesh.Get(), pageVs, pagePs.code(), side != 0);
+                    depth.NumRenderTargets = 0;
+                    depth.RTVFormats[0] = DXGI_FORMAT_UNKNOWN;
+                    depth.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
+                    host.caster[side] = build(ctx, depth);
+                }
             }
         }
         const D3D12_DESCRIPTOR_RANGE inputs{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 0, 0, 0};
@@ -309,6 +362,7 @@ struct Pipeline::Impl {
     bool hasEnvironment = false;
     UINT samples = 1;
     UINT firstMaterial = d3d12::RESERVED;
+    const render::Scene& scene;
     detail::SkinUpload skin;
     d3d12::BendPass bends;
     d3d12::SkinPass skins;
@@ -318,6 +372,7 @@ struct Pipeline::Impl {
         d3d12::HudPass pass;
         std::array<d3d12::UploadRing, d3d12::FRAME_COUNT> rings;
         std::vector<HudQuad> quads;
+        std::shared_ptr<const render::GlyphSheet> sheet;
     };
     std::unique_ptr<Overlay> overlay;
     // Optional offscreen views, created by the first configureTargets or presentTargets.
@@ -341,7 +396,7 @@ struct Pipeline::Impl {
     Impl(render::Scene& scene, const Config& config, Quality quality)
         : context(config.debug, config.preferLowPower ? DXGI_GPU_PREFERENCE_MINIMUM_POWER
                                                         : DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE),
-          skin(scene), resolution(quality.shadowResolution) {
+          scene(scene), skin(scene), resolution(quality.shadowResolution) {
         using namespace d3d12;
         detail::validateQuality(quality);
         checkExtent(config.width, config.height);
@@ -674,7 +729,7 @@ struct Pipeline::Impl {
 #endif
         transition(list, window, PRESENTING, DRAWING);
         list.ClearRenderTargetView(output, &clear.x, 0, nullptr);
-        v.hud.draw(context, list, ring, output, width, height, hud.quads());
+        v.hud.draw(context, list, ring, output, width, height, hud.quads(), hud.glyphSheet());
         transition(list, window, DRAWING, PRESENTING);
 #ifdef ENGINE_STUDIO_BENCHMARK
         targetTimer.mark(list, StudioTimestamps::FRAME_END);
@@ -840,6 +895,7 @@ struct Pipeline::Impl {
         const auto draw = [&](const auto& ids, const auto& pipelines, FrameStats::Pass* counts = nullptr) {
             drawWith(active, ids, pipelines, counts);
         };
+        const bool custom = !states.hosts.empty();
         if (shadowDepth) {
             if (!packet.changes.empty()) {
                 const auto matrices = pageStage->GetGPUVirtualAddress() + render::shadows::MAX_BYTES;
@@ -863,7 +919,9 @@ struct Pipeline::Impl {
                     list.ClearDepthStencilView(layer, D3D12_CLEAR_FLAG_DEPTH, 0, 0, 0, nullptr);
                     list.SetGraphicsRootConstantBufferView(FRAME, matrices + update.slot *
                                                                                  sizeof(detail::PageFrame));
-                    drawWith(maps, update.draws, states.caster);
+                    detail::splitShaders(update.draws, scene, custom, [&](auto ids, int shader) {
+                        drawWith(maps, ids, shader < 0 ? states.caster : states.hosts[size_t(shader)].caster);
+                    });
                 }
                 transition(list, *shadowDepth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, READ);
                 list.SetGraphicsRootConstantBufferView(FRAME, base);
@@ -902,7 +960,9 @@ struct Pipeline::Impl {
         } else {
             viewport(list, resolution, resolution);
             start(NORMALS, 1, glm::vec4(0));
-            draw(packet.shadows[0], states.light);
+            detail::splitShaders(packet.shadows[0], scene, custom, [&](auto ids, int shader) {
+                draw(ids, shader < 0 ? states.light : states.hosts[size_t(shader)].light);
+            });
             finish(NORMALS);
             list.SetGraphicsRootDescriptorTable(SUN, active.gpu(NORMALS));
         }
@@ -914,12 +974,26 @@ struct Pipeline::Impl {
         const bool inspect = effects.finish.debug == Finish::layers;
         const auto& solid = inspect ? states.layers.value() : states.opaque;
         const auto& cutouts = inspect ? states.maskedLayers : states.masked;
-        detail::drawOpaque(packet.opaque, packet.instances, solid, cutouts,
-                           [&](auto ids, const auto& statesForPart) {
-                               draw(ids, statesForPart, stats ? &stats->opaque : nullptr);
-                           },
-                           effects.jointFiltering ? &states.integrated.value() : nullptr);
-        draw(packet.transparent, inspect ? solid : states.blended, stats ? &stats->transparent : nullptr);
+        auto* const opaqueStats = stats ? &stats->opaque : nullptr;
+        auto* const transparentStats = stats ? &stats->transparent : nullptr;
+        detail::splitShaders(packet.opaque, scene, custom, [&](auto run, int shader) {
+            if (shader >= 0) {
+                const auto& host = states.hosts[size_t(shader)];
+                draw(run, inspect ? host.layers.value() : host.opaque, opaqueStats);
+                return;
+            }
+            detail::drawOpaque(run, packet.instances, solid, cutouts,
+                               [&](auto ids, const auto& statesForPart) { draw(ids, statesForPart, opaqueStats); },
+                               effects.jointFiltering ? &states.integrated.value() : nullptr);
+        });
+        detail::splitShaders(packet.transparent, scene, custom, [&](auto run, int shader) {
+            if (shader >= 0) {
+                const auto& host = states.hosts[size_t(shader)];
+                draw(run, inspect ? host.layers.value() : host.blended, transparentStats);
+            } else {
+                draw(run, inspect ? solid : states.blended, transparentStats);
+            }
+        });
         if (states.alternate)
             draw(packet.transparent, *states.alternate, stats ? &stats->transparent : nullptr);
         finish(HDR);
@@ -949,7 +1023,8 @@ struct Pipeline::Impl {
             // After display mapping, before presentation. Slot::begin retired this ring.
             auto& ring = overlay->rings[cursor];
             ring.reset();
-            overlay->pass.draw(context, list, ring, rtvs.cpu(index), width, height, overlay->quads);
+            overlay->pass.draw(context, list, ring, rtvs.cpu(index), width, height, overlay->quads,
+                               overlay->sheet);
         }
         transition(list, target, DRAWING, idle);
 #ifdef ENGINE_STUDIO_BENCHMARK
@@ -1040,6 +1115,7 @@ void Pipeline::setHud(const Hud& hud) {
     // The direct window path cannot show render targets. Sprites, text and rectangles only.
     detail::checkHud(hud.quads(), impl.overlay->pass.modes(), {});
     impl.overlay->quads.assign(hud.quads().begin(), hud.quads().end());
+    impl.overlay->sheet = hud.glyphSheet();
 }
 void Pipeline::configureTargets(std::span<const RenderTarget> list) {
     impl_->configureTargets(list);

@@ -929,8 +929,73 @@ void forwardLighting() {
 }
 } // namespace
 
+void hostShaders() {
+    using namespace engine;
+    using gpu::detail::validateQuality;
+    const auto quality = [](std::vector<std::string> names) {
+        gpu::Quality q;
+        q.photometric = true;
+        q.shaders = std::move(names);
+        return q;
+    };
+    validateQuality(quality({"toon", "dissolve_2"}));
+    auto pages = quality({"toon"});
+    pages.sceneSamples = 4;
+    pages.shadowPages = 8;
+    pages.pageFilter = gpu::PageFilter::hard;
+    validateQuality(pages);
+    validateQuality(quality(std::vector<std::string>{}));
+    for (const auto& names : std::vector<std::vector<std::string>>{
+             {""}, {"Toon"}, {"a-b"}, {"../x"}, {"toon", "toon"}, {std::string(33, 'a')}})
+        rejects([&] { validateQuality(quality(names)); });
+    std::vector<std::string> many;
+    for (int i = 0; i < 17; ++i)
+        many.push_back("s" + std::to_string(i));
+    rejects([&] { validateQuality(quality(many)); });
+    const auto unsupported = [&](auto change) {
+        auto q = quality({"toon"});
+        change(q);
+        rejects([&] { validateQuality(q); });
+    };
+    unsupported([](auto& q) { q.photometric = false; });
+    unsupported([](auto& q) { q.tracing = gpu::Tracing::automatic; });
+    unsupported([](auto& q) { q.sceneSamples = 4, q.sampleCutouts = true; });
+    unsupported([](auto& q) { q.shadowPages = 1, q.directionalRefinement = true; });
+    unsupported([](auto& q) { q.jointFiltering = true; });
+    unsupported([](auto& q) { q.differentialMotion = true; });
+    unsupported([](auto& q) { q.sceneSamples = 4, q.separateCoverage = true; });
+    require(gpu::detail::materialProgram("toon", "scene") == "material-toon-scene-ps", "Host program name");
+
+    render::Scene scene;
+    scene.materials.resize(3);
+    scene.materials[1].shader = 0;
+    scene.materials[2].shader = 1;
+    for (unsigned material : {0u, 0u, 1u, 1u, 2u, 0u})
+        scene.draws.push_back({.node = 0, .material = material});
+    const std::array<unsigned, 6> ids{0, 1, 2, 3, 4, 5};
+    std::vector<std::pair<int, size_t>> runs;
+    const auto collect = [&](std::span<const unsigned> part, int shader) {
+        runs.push_back({shader, part.size()});
+    };
+    gpu::detail::checkShaders(scene, 2);
+    rejects([&] { gpu::detail::checkShaders(scene, 1); });
+    rejects([&] { gpu::detail::checkShaders(scene, 0); });
+    scene.materials[0].shader = -2;
+    rejects([&] { gpu::detail::checkShaders(scene, 2); });
+    scene.materials[0].shader = -1;
+    gpu::detail::splitShaders(ids, scene, true, collect);
+    require(runs == std::vector<std::pair<int, size_t>>{{-1, 2}, {0, 2}, {1, 1}, {-1, 1}}, "Shader runs");
+    runs.clear();
+    gpu::detail::splitShaders(ids, scene, false, collect);
+    require(runs == std::vector<std::pair<int, size_t>>{{-1, 6}}, "Stock scenes stay in one run");
+    runs.clear();
+    gpu::detail::splitShaders(std::span<const unsigned>{}, scene, true, collect);
+    require(runs.empty(), "No draws");
+}
+
 int main() try {
     bindings();
+    hostShaders();
     bends();
     transport();
     skinRanges();

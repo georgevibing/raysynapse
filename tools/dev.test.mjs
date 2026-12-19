@@ -84,6 +84,16 @@ test("parses players, aliases, flags and extra arguments", () => {
   assert.equal(request("doctor", "--json").json, true);
 });
 
+test("new needs one folder, keeps its case and creates nothing on refusal", async () => {
+  const parsed = request("new", "../My-Game");
+  assert.equal(parsed.command, "new");
+  assert.equal(parsed.folder, "../My-Game");
+  throwsDev(() => request("new"), /Name a folder/, 2);
+  const host = fakeHost();
+  assert.equal(await main(["new", path.join(repo, "inside-the-checkout")], host), 1);
+  assert.match(host.errors.join("\n"), /outside the RaySynapse checkout/);
+});
+
 test("--port accepts both spellings and implies nothing invalid", () => {
   assert.equal(request("fire", "--port", "8081").port, 8081);
   assert.equal(request("fire", "--port=0").port, 0);

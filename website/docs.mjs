@@ -5,6 +5,7 @@ import {brand, head, icon, site, repo} from "./layout.mjs";
 
 const pages = [
   ["Start here", "", "Get started", "website/guides/start.md"],
+  ["Start here", "starter", "Start your own game", "examples/starter/README.md"],
   ["Start here", "drawing", "Draw a planet", "docs/drawing.md"],
   ["Start here", "viewer", "Model viewer", "examples/model-viewer/README.md"],
   ["Start here", "relay", "Relay", "examples/relay/README.md"],
@@ -28,6 +29,9 @@ const pages = [
   ["Build a game", "cameras", "Orthographic cameras and projection", "docs/cameras.md"],
   ["Build a game", "forward", "Fog and flashlight", "docs/forward.md"],
   ["Build a game", "display", "Render targets, HUD and vsync", "docs/display.md"],
+  ["Build a game", "shaders", "Surface shaders", "docs/shaders.md"],
+  ["Build a game", "text", "Text and fonts", "docs/text.md"],
+  ["Build a game", "kit-check", "Check shaders and text", "examples/kit-check/README.md"],
   ["Build a game", "frame-stats", "Frame statistics", "docs/frame-stats.md"],
   ["Build a game", "loading", "Loading", "docs/loading.md"],
   ["Build a game", "lod", "Level of detail", "docs/lod.md"],

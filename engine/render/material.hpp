@@ -14,6 +14,10 @@ struct Material {
     bool blend = false, doubleSided = false, wireframe = false;
     float coat = -1, reflection = 1;
     bool unlit = false; // Display base colour plus emission through the same exposure and finish.
+    // Index into gpu::Quality::shaders, or -1 for the stock surface. Pipeline only. The
+    // forward Device draws the stock surface. Parameters are the host shader's own data.
+    int shader = -1;
+    glm::vec4 parameters{0};
 
     [[nodiscard]] glm::vec4 surfaceFactors() const {
         return {roughness, metallic, normal < 0 ? 0.f : normalScale, cutoff};

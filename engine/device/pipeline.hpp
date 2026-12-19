@@ -56,6 +56,9 @@ struct Quality {
     const render::Skinning* skinning = nullptr;
     // Create additive raster states for Finish::layers. No additional render targets.
     bool layerInspection = false;
+    // Host surface shaders selected by Material::shader, in index order. Stage each name with
+    // engine_stage_material. Requires photometric raster. See docs/shaders.md.
+    std::vector<std::string> shaders{};
 };
 
 #ifdef ENGINE_STUDIO_BENCHMARK
@@ -276,6 +279,7 @@ class Pipeline final {
     size_t bendSize{};
     bool photometric = false, reversedDepth = false, directionalRefinement = false, hasEnvironment = false;
     bool jointFiltering = false, layerInspection = false;
+    size_t shaderCount = 0;
     float atmosphereHeight = 0;
     std::vector<render::lights::Light> sources;
     render::lights::Options selection;
@@ -297,6 +301,7 @@ class Pipeline final {
     void commitMaps(std::span<const MaterialMap> maps) noexcept;
     void initShadows(const render::Scene&, const Quality&);
     void prepareShadows(Packet&, const Lighting&, const Effects&);
+    void checkShaders(const render::Scene&) const;
     void checkProfile(const render::ViewInput&, const Lighting&, const Effects&) const;
     render::Bend lastBend{};
     struct History {
@@ -348,6 +353,7 @@ class Pipeline final {
             input.cut |= !bend->compatible(lastBend);
         }
         checkProfile(input, lighting, effects);
+        checkShaders(active.source());
         const auto sun = lightView(lighting, effects);
         input.cut |= !effects.sharesHistory(history.effects) || lighting.exposure != history.light.exposure ||
                      selection.reconstructSpots != history.reconstruction ||
@@ -361,6 +367,7 @@ class Pipeline final {
         if (bend)
             active.output().bend = render::BendProfile::pose(*bend, lastBend, bendSize, packet.view.reset);
         try {
+            checkShaders(active.source()); // The policy may have edited the scene.
             if (std::ranges::any_of(packet.wireframe, [](bool value) { return value; }))
                 throw std::invalid_argument("Pipeline requires filled geometry");
             if (order)

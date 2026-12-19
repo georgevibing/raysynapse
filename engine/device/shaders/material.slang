@@ -1,0 +1,58 @@
+// Interface between a host surface shader and the stock passes. engine_stage_material
+// generates host-material.slang, which includes the host's file. That file defines
+//   void materialSurface(MaterialInput i, inout MaterialSurface s);
+//   float3 materialColor(MaterialInput i, MaterialSurface s, float3 view, float3 lit);
+// The same surface function runs in the camera, sun map and shadow page passes, so a
+// discard or a lowered alpha cuts the shadow as well. Both run for every covered pixel.
+struct MaterialInput {
+    float3 position;   // World space, metres.
+    float3 local;      // Mesh space of this draw. Patterns stay attached when it moves.
+    float3 normal;     // Interpolated world normal on the visible side, before the normal map.
+    float2 uv;
+    float4 color;      // Vertex colour.
+    float4 parameters; // DrawStyle::parameters. Pass time here. Cached shadows follow changes.
+};
+struct MaterialSurface {
+    float3 color;    // Linear base colour, after texture, vertex and material factors.
+    float alpha;     // Discarded below the material cutoff. Coverage for blended materials.
+    float3 normal;   // World space. Normalized again after the host returns.
+    float roughness; // [0, 1]
+    float metallic;  // [0, 1]
+    float occlusion; // [0, 1]. Scales indirect light only.
+    float3 emissive; // Linear radiance.
+};
+#include <host-material.slang>
+
+MaterialInput hostInput(Instance a,float3 position,float3 normal,float2 uv,float4 color,bool front) {
+    MaterialInput i;
+    i.position=position;
+    // Columns of the inverse transpose are the rows of the inverse.
+    float3 d=position-a.world.w.xyz;
+    i.local=float3(dot(a.normal.x.xyz,d),dot(a.normal.y.xyz,d),dot(a.normal.z.xyz,d));
+    i.normal=unit(normal)*(front?1:-1);
+    i.uv=uv;
+    i.color=color;
+    i.parameters=a.normal.w;
+    return i;
+}
+MaterialSurface hostView(Surface s,Instance a) {
+    MaterialSurface m;
+    m.color=s.base.rgb; m.alpha=s.base.a; m.normal=s.n;
+    m.roughness=s.rough; m.metallic=s.metal; m.occlusion=s.ao;
+    m.emissive=a.emissive.rgb;
+    return m;
+}
+void hostSurface(inout Surface s,inout Instance a,float3 position,float3 normal,float4 tangent,float2 uv,float4 color,bool front) {
+    MaterialSurface m=hostView(s,a);
+    materialSurface(hostInput(a,position,normal,uv,color,front),m);
+    if(m.alpha<a.surface.w) discard;
+    s.base=float4(max(m.color,0.),saturate(m.alpha));
+    s.n=unit(m.normal);
+    // Anisotropic highlights follow the final normal, as in readSurface.
+    float3 n=unit(normal);
+    s.brush=materialBrush(a.detail,s.n,unit(tangent.xyz-n*dot(n,tangent.xyz)),tangent.w*(front?1:-1));
+    s.rough=saturate(m.roughness);
+    s.metal=saturate(m.metallic);
+    s.ao=saturate(m.occlusion);
+    a.emissive.rgb=max(m.emissive,0.);
+}

@@ -31,6 +31,39 @@ inline const char* pageProgram(const Quality& quality) {
            : quality.pageFilter == PageFilter::hard  ? "hard-pages"
            : quality.directionalRefinement ? "pages" : "center-pages";
 }
+// One host surface shader replaces the stock pixel program in the camera, sun map
+// and shadow page passes.
+inline std::string materialProgram(const std::string& name, const char* pass) {
+    return "material-" + name + "-" + pass + "-ps";
+}
+inline constexpr size_t maxShaders = 16;
+
+// Throws when a material selects a shader the pipeline does not have.
+void checkShaders(const render::Scene& scene, std::size_t count);
+
+// Split an ordered pass where the host shader changes. Instanced runs share a
+// material, so a split never divides one. Emit receives -1 for stock surfaces.
+template <class Emit>
+void splitShaders(std::span<const unsigned> ids, const render::Scene& scene, bool custom, Emit&& emit) {
+    if (ids.empty())
+        return;
+    if (!custom) {
+        emit(ids, -1);
+        return;
+    }
+    const auto shader = [&](unsigned id) { return scene.materials[scene.draws.at(id).material].shader; };
+    size_t first = 0;
+    int active = shader(ids.front());
+    for (size_t i = 1; i < ids.size(); ++i) {
+        const int next = shader(ids[i]);
+        if (next != active) {
+            emit(ids.subspan(first, i - first), active);
+            first = i;
+            active = next;
+        }
+    }
+    emit(ids.subspan(first), active);
+}
 void reverseDepth(Constants& frame, glm::vec2 planes);
 void configureAtmosphere(Constants& frame, const Effects& effects);
 void configurePhotometry(Constants& frame, const Effects& effects, bool environment, bool local,

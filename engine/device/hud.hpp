@@ -3,12 +3,14 @@
 // Portable display composition for the forward Device and the HDR Pipeline.
 // CPU only. Backends consume HudQuad records directly. See docs/display.md.
 
+#include "../render/glyphs.hpp"
 #include "../render/scene.hpp"
 #include <glm/glm.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <stdexcept>
 #include <string_view>
@@ -42,8 +44,10 @@ struct HudQuad {
     static constexpr uint32_t textured = 1; // Multiply by the source texel.
     static constexpr uint32_t encoded = 2;  // Backend flag: re-encode an sRGB-decoded texel.
     static constexpr uint32_t opaque = 4;   // Ignore source alpha. Used for render targets.
+    static constexpr uint32_t coverage = 8; // Use the red channel as alpha.
     static constexpr uint32_t none = UINT32_MAX;
     static constexpr uint32_t feed = 0x80000000u; // Source bit selecting a render target.
+    static constexpr uint32_t glyphs = 0x7fffffffu; // The HUD's glyph sheet.
 };
 static_assert(sizeof(HudQuad) == 64 && offsetof(HudQuad, mode) == 48);
 
@@ -73,7 +77,7 @@ class Hud {
     // Index into scene.textures. RGBA8 or sRGB8 sources only.
     Hud& sprite(unsigned texture, glm::vec4 box, glm::vec4 uv = {0, 0, 1, 1},
                 glm::vec4 color = glm::vec4(1)) {
-        if (texture >= HudQuad::feed)
+        if (texture >= HudQuad::glyphs)
             throw std::invalid_argument("Invalid HUD texture");
         push(box, uv, color, HudQuad::textured, texture);
         return *this;
@@ -82,7 +86,7 @@ class Hud {
     // '\n' starts a new line at origin.x and a space only advances. cell is one glyph in pixels.
     Hud& text(unsigned texture, std::string_view ascii, glm::vec2 origin, glm::vec2 cell,
               glm::vec4 color = glm::vec4(1)) {
-        if (texture >= HudQuad::feed || !bounded(glm::vec4(origin, cell)) || cell.x <= 0 || cell.y <= 0 ||
+        if (texture >= HudQuad::glyphs || !bounded(glm::vec4(origin, cell)) || cell.x <= 0 || cell.y <= 0 ||
             !validColor(color))
             throw std::invalid_argument("Invalid HUD text");
         const auto before = items.size();
@@ -108,6 +112,26 @@ class Hud {
         }
         return *this;
     }
+    // Text from engine::text, or any host cache that fills a GlyphSheet. The origin snaps
+    // to whole pixels so glyphs map one to one. One sheet per HUD. The HUD keeps it alive.
+    Hud& glyphs(const std::shared_ptr<const render::GlyphSheet>& source,
+                std::span<const render::GlyphQuad> quads, glm::vec2 origin, glm::vec4 color = glm::vec4(1)) {
+        if (!source || !source->valid() || (sheet && sheet != source) || !bounded(glm::vec4(origin, 0, 0)) ||
+            !validColor(color))
+            throw std::invalid_argument("Invalid HUD glyphs. Use one valid sheet in each HUD");
+        const auto before = items.size();
+        const glm::vec4 shift(glm::round(origin), 0, 0);
+        try {
+            for (const auto& quad : quads)
+                push(quad.rect + shift, quad.uv, color, HudQuad::textured | HudQuad::coverage, HudQuad::glyphs);
+        } catch (...) {
+            items.resize(before);
+            throw;
+        }
+        if (!quads.empty())
+            sheet = source;
+        return *this;
+    }
     // Restrict later quads to a rectangle. The CPU trims rectangles and UVs.
     Hud& clip(glm::vec4 box) {
         if (!finite(box) || box.z < 0 || box.w < 0)
@@ -122,11 +146,13 @@ class Hud {
     }
     void clear() noexcept {
         items.clear();
+        sheet.reset();
         clipped = false;
     }
 
     [[nodiscard]] std::span<const HudQuad> quads() const noexcept { return items; }
     [[nodiscard]] bool empty() const noexcept { return items.empty(); }
+    [[nodiscard]] const std::shared_ptr<const render::GlyphSheet>& glyphSheet() const noexcept { return sheet; }
     [[nodiscard]] size_t size() const noexcept { return items.size(); }
 
     // f(first, count, source). Untextured quads join the surrounding batch.
@@ -154,6 +180,7 @@ class Hud {
 
   private:
     std::vector<HudQuad> items;
+    std::shared_ptr<const render::GlyphSheet> sheet;
     glm::vec4 bounds{0};
     bool clipped = false;
 
@@ -241,8 +268,8 @@ inline void validateTargets(std::span<const RenderTarget> targets, size_t materi
 inline void checkHud(std::span<const HudQuad> quads, std::span<const uint8_t> textures,
                      std::span<const uint8_t> targets) {
     Hud::forEachBatch(quads, [&](size_t, size_t, uint32_t source) {
-        if (source == HudQuad::none)
-            return;
+        if (source == HudQuad::none || source == HudQuad::glyphs)
+            return; // Hud::glyphs accepts only a valid sheet.
         if (source & HudQuad::feed) {
             const auto id = source & ~HudQuad::feed;
             if (id >= targets.size())
@@ -254,6 +281,40 @@ inline void checkHud(std::span<const HudQuad> quads, std::span<const uint8_t> te
         }
     });
 }
+
+// Tracks which rows of a glyph sheet a backend still has to copy. Sheets only grow,
+// so rows copied earlier stay correct for frames in flight.
+class GlyphUploads {
+  public:
+    struct Rows {
+        unsigned first = 0, count = 0;
+        const uint8_t* pixels = nullptr; // Full rows of sheet->size bytes.
+    };
+    // True when the backend needs a texture of a different size.
+    [[nodiscard]] bool resized(const render::GlyphSheet& sheet) const noexcept { return size != sheet.size; }
+    Rows take(const std::shared_ptr<const render::GlyphSheet>& sheet) {
+        if (sheet != current) {
+            current = sheet;
+            size = sheet->size;
+            copied = 0;
+        }
+        unsigned first = size, last = 0;
+        for (; copied < sheet->writes.size(); ++copied) {
+            // Include the empty texel around each glyph.
+            const auto& r = sheet->writes[copied];
+            first = std::min(first, r.y ? r.y - 1 : 0);
+            last = std::max(last, std::min(size, r.y + r.height + 1));
+        }
+        if (last <= first)
+            return {};
+        return {first, last - first, sheet->coverage.data() + size_t(first) * size};
+    }
+
+  private:
+    std::shared_ptr<const render::GlyphSheet> current;
+    unsigned size = 0;
+    size_t copied = 0;
+};
 
 // Copy for upload and mark sRGB sources, which the GPU reads as linear.
 inline void encodeHud(std::span<const HudQuad> quads, HudQuad* out, std::span<const uint8_t> textures) {
