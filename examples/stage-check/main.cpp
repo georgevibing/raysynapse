@@ -166,11 +166,9 @@ struct Check {
             options.lights = {0};
             options.directional = true;
             options.bias = .01f;
-            if (fitted) {
-                options.cascades = 3;
-                options.sunDistance = 40;
-            }
             pipeline->setShadowPages(options);
+            if (fitted)
+                pipeline->setSunCascades(3, 40); // Keeps the spot light's page.
         }
     }
     stage::Model model(int kind) {

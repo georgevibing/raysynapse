@@ -45,8 +45,7 @@ inline engine::gpu::Quality quality(const engine::materials::Environment& sky) {
 // Call after every new pipeline. Without cascades the sun map follows effects.center.
 inline void shadows(engine::gpu::Pipeline& pipeline) {
     if (cascades())
-        pipeline.setShadowPages(
-            {.directional = true, .divisions = 1, .cascades = level().cascades, .sunDistance = level().sunDistance});
+        pipeline.setSunCascades(level().cascades, level().sunDistance);
 }
 
 inline void toggle(engine::gpu::Pipeline& pipeline) {
