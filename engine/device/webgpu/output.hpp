@@ -108,8 +108,11 @@ class OutputPass {
                                            .dimension = wgpu::TextureDimension::e2D,
                                            .size = {width, height, 1},
                                            .format = HDR};
-        if (view.texture)
+        if (view.texture) {
             view.texture.Destroy();
+            if (bloom.ready()) // The pyramid's groups read the image being replaced.
+                bloom.release(slot);
+        }
         view.texture = gpu.CreateTexture(&desc);
         view.view = view.texture.CreateView();
         view.meter = group(meterLayout, {slice(slot), bind(1, view.view), bind(2, bins)});

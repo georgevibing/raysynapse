@@ -81,6 +81,10 @@ class OutputPass {
             if (desc.Width == width && desc.Height == height)
                 return rtvs.cpu(slot);
             context.drain();
+            if (bloom.ready()) { // The pyramid's descriptors read the image being replaced.
+                bloom.release(slot);
+                noGlow(slot);
+            }
         }
         D3D12_CLEAR_VALUE clear{};
         clear.Format = HDR_FORMAT;
@@ -105,8 +109,7 @@ class OutputPass {
         if (!images.at(slot))
             return 0;
         const auto desc = images[slot]->GetDesc();
-        return context.gpu->GetResourceAllocationInfo(0, 1, &desc).SizeInBytes +
-               (bloom.ready() ? bloom.bytes(context, slot) : 0);
+        return context.gpu->GetResourceAllocationInfo(0, 1, &desc).SizeInBytes;
     }
 
     // After the resolve: the linear image is in the render target state and the

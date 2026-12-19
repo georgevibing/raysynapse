@@ -44,7 +44,7 @@ class BloomPyramid {
     void prepare(Context& context, UINT slot, ID3D12Resource& linear, UINT width, UINT height,
                  D3D12_CPU_DESCRIPTOR_HANDLE sum) {
         auto& v = views.at(slot);
-        if (v.width == width && v.height == height && v.source == &linear)
+        if (v.width == width && v.height == height && v.source.Get() == &linear)
             return;
         if (v.width != width || v.height != height) {
             if (!v.downs.empty())
@@ -80,17 +80,8 @@ class BloomPyramid {
         const auto& last = v.ups.empty() ? v.downs[0] : v.ups[0];
         context.gpu->CreateShaderResourceView(last.Get(), nullptr, sum);
     }
+    // Only while no submitted list can read the slot's images.
     void release(UINT slot) { views.at(slot) = {}; }
-    // Bytes of the view's levels, zero before first use.
-    [[nodiscard]] UINT64 bytes(Context& context, UINT slot) const {
-        UINT64 total = 0;
-        for (const auto* list : {&views.at(slot).downs, &views.at(slot).ups})
-            for (const auto& image : *list) {
-                const auto desc = image->GetDesc();
-                total += context.gpu->GetResourceAllocationInfo(0, 1, &desc).SizeInBytes;
-            }
-        return total;
-    }
 
     // The linear image must be readable by shaders. Leaves every level readable.
     // Sets this pass's descriptor heap: the caller sets its own again afterwards.
@@ -115,7 +106,9 @@ class BloomPyramid {
         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
     struct View {
         UINT width = 0, height = 0, levels = 0;
-        const ID3D12Resource* source = nullptr; // The linear image the descriptors read.
+        // The linear image the descriptors read. Held, so a freed image's address is never
+        // mistaken for its replacement.
+        Resource source;
         std::vector<Resource> downs, ups;
         std::vector<std::array<UINT, 2>> sizes;
     };
