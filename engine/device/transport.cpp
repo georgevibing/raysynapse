@@ -220,8 +220,9 @@ SceneStorage Pipeline::edit(const render::SceneEdit& change) {
     if (batch || preparing)
         throw std::logic_error("Edit the scene between frames");
     const auto& scene = renderer.source();
-    if (tracing() || gpuDeformation || !mapState.empty())
-        throw std::logic_error("Scene edits need Tracing::raster, CPU deformation and Quality::materialMaps = false");
+    if (tracing() || bendSize || !mapState.empty())
+        throw std::logic_error("Scene edits need Tracing::raster, Quality::computeBend = false and "
+                               "Quality::materialMaps = false");
     const auto before = renderer.output().instances.size();
     const auto count = scene.draws.size();
     if (count < before || count > UINT32_MAX)
@@ -385,11 +386,11 @@ void validatePages(unsigned count, unsigned size, bool directionalRefinement,
 void validateQuality(const Quality& quality) {
     if (const auto& other = quality.alternateRaster) {
         if (!quality.photometric || quality.tracing != Tracing::raster || quality.computeBend ||
-            quality.skinning || quality.shadowPages || quality.materialMaps || quality.atmosphere ||
+            quality.shadowPages || quality.materialMaps || quality.atmosphere ||
             quality.sampleCutouts || quality.jointFiltering || quality.differentialMotion ||
             quality.separateCoverage || quality.layerInspection)
             throw std::invalid_argument(
-                "Prepared profiles require direct photometric raster with CPU poses and fixed maps");
+                "Prepared profiles require direct photometric raster without bends and with fixed maps");
         if (other->sceneSamples != 1 && other->sceneSamples != 4)
             throw std::invalid_argument("Use one or four alternate scene samples");
         if (other->shadowResolution < 32 || other->shadowResolution > 8192)

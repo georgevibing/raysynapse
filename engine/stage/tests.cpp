@@ -67,12 +67,15 @@ struct Device {
     const Scene& scene;
     std::vector<std::uint8_t> vertices, indices, textures;
     std::size_t edits = 0, uploaded = 0;
+    const render::Skinning* skinning = nullptr; // Poses the animated part itself, like Quality::skinning.
     explicit Device(const Scene& source)
         : scene(source), vertices(source.vertices.size(), 1), indices(source.indices.size(), 1),
           textures(source.textures.size(), 1) {}
 
     bool edit(const SceneEdit& change) {
         ++edits;
+        if (skinning)
+            skinning->associate(scene); // A real device refuses a setup that did not follow the scene.
         check(scene.vertices.size() >= vertices.size() && scene.indices.size() >= indices.size() &&
                   scene.textures.size() >= textures.size(),
               "A scene shrank");
@@ -111,7 +114,16 @@ struct Device {
             check(map < 0 || (std::size_t(map) < textures.size() && textures[std::size_t(map)]), "Unsent texture");
         for (auto i = d.firstIndex; i < d.firstIndex + d.indexCount; ++i) {
             check(indices[i] != 0, "Unsent index");
-            check(scene.indices[i] < vertices.size() && vertices[scene.indices[i]], "Unsent vertex");
+            const auto vertex = scene.indices[i];
+            if (skinning && vertex >= scene.deform.firstVertex) {
+                bool posed = false;
+                for (std::size_t a = 0; a < skinning->actors() && !posed; ++a)
+                    posed = skinning->alive(a) && vertex >= skinning->firstVertex(a) &&
+                            vertex - skinning->firstVertex(a) < skinning->vertices(a);
+                check(posed, "A vertex no actor poses");
+                continue;
+            }
+            check(vertex < vertices.size() && vertices[vertex], "Unsent vertex");
         }
     }
 };
@@ -380,9 +392,109 @@ void animated(const std::vector<std::byte>& rig) {
     check(view.frame().size() == 80, "Only the planks are left");
 }
 
-void churn(const std::vector<std::byte>& rig) {
-    stage::Stage stage;
+// The same play on two stages: one poses on the CPU, the other hands skeletons to the device.
+void skinnedOnDevice(const std::vector<std::byte>& rig) {
+    stage::Stage cpu, gpu({}, stage::Skin::gpu);
+    check(!cpu.skinning() && gpu.skinning() && gpu.skinning()->editable(), "Only a GPU stage has a skinning setup");
+    const auto& setup = *gpu.skinning();
+    View view(gpu);
+    view.device.skinning = &setup;
+    (void)view.frame(); // An empty stage draws with an empty setup.
+    const auto ribbon = gpu.load(rig, "ribbon"), twin = cpu.load(rig, "ribbon");
+    const auto a = gpu.spawn(ribbon, at(0)), b = gpu.spawn(ribbon, at(5));
+    const auto ca = cpu.spawn(twin, at(0)), cb = cpu.spawn(twin, at(5));
+    const auto& scene = gpu.scene();
+    check(setup.actors() == 2 && setup.alive(0) && setup.alive(1) && setup.firstVertex() == scene.deform.firstVertex &&
+              setup.vertices() == scene.vertices.size() - scene.deform.firstVertex,
+          "Every animated copy is an actor");
+    check(gpu.play(b, 0) && cpu.play(cb, 0) && gpu.player(b)->seek(.37) && cpu.player(cb)->seek(.37),
+          "Start the copies apart");
+
+    std::vector<float> rows;
+    std::vector<render::Vertex> posed;
+    const auto compare = [&](const char* message) {
+        rows.resize(setup.joints() * render::Skinning::JOINT_FLOATS);
+        posed.resize(setup.vertices());
+        setup.pack(rows);
+        setup.reference(rows, {}, false, posed);
+        const auto& expected = cpu.scene();
+        check(expected.vertices.size() - expected.deform.firstVertex == posed.size(), "Both stages hold the same tail");
+        float worst = 0;
+        for (std::size_t i = 0; i < posed.size(); ++i) {
+            const auto& want = expected.vertices[expected.deform.firstVertex + i];
+            worst = std::max({worst, glm::length(posed[i].position - want.position),
+                              glm::length(posed[i].normal - want.normal)});
+        }
+        check(worst < 2e-4f, message);
+        for (auto id = scene.deform.firstDraw; id < scene.draws.size(); ++id) {
+            const auto& draw = scene.draws[id];
+            if (!draw.indexCount || scene.materials[draw.material].name == "free")
+                continue;
+            for (auto i = draw.firstIndex; i < draw.firstIndex + draw.indexCount; ++i) {
+                const auto p = posed[scene.indices[i] - scene.deform.firstVertex].position;
+                check(glm::all(glm::greaterThanEqual(p, draw.minimum)) && glm::all(glm::lessThanEqual(p, draw.maximum)),
+                      "A posed vertex is outside the bounds of its draw");
+            }
+        }
+    };
+    const auto revision = scene.deform.revision;
+    const auto step = [&](const char* message) {
+        gpu.update(.05f);
+        cpu.update(.05f);
+        (void)view.frame();
+        compare(message);
+    };
+    compare("A new copy matches the CPU pose");
+    bool reshaped = false;
+    const auto layout = setup.layout();
+    for (int i = 0; i < 12; ++i)
+        step("A playing copy matches the CPU pose");
+    reshaped = setup.layout() != layout;
+    check(scene.deform.revision == revision, "The stage sends no posed vertices itself");
+    // The fixture animates a shape key, which the stage bakes into the rest vertices it sends.
+    check(reshaped, "A changing shape key is sent as new rest vertices");
+    check(view.device.uploaded < 64 * 1024, "Posed vertices are not uploaded");
+
+    // Hidden while time passes, then shown: no motion from the old pose.
+    const auto born = setup.born(0);
+    const auto stamped = gpu.policy().history(scene, scene.deform.firstDraw);
+    check(gpu.show(a, false) && cpu.show(ca, false), "Hide a copy");
+    gpu.update(.05f);
+    cpu.update(.05f);
+    check(gpu.show(a, true) && cpu.show(ca, true), "Show it again");
+    step("A copy shown again matches the CPU pose");
+    check(setup.born(0) > born && gpu.policy().history(scene, scene.deform.firstDraw) != stamped,
+          "A copy shown again starts without motion");
+
+    // Static models arrive below the animated part. The actors keep their place in it.
+    const auto first = scene.deform.firstVertex;
+    const auto plank = gpu.load(strip(200, 2, 4, 1), "plank"), plankTwin = cpu.load(strip(200, 2, 4, 1), "plank");
+    for (int i = 0; i < 40; ++i) {
+        (void)gpu.spawn(plank, at(float(i)));
+        (void)cpu.spawn(plankTwin, at(float(i)));
+    }
+    check(scene.deform.firstVertex > first, "The animated part moved up");
+    setup.associate(scene); // A device created now, before any sync, finds the setup in step.
+    step("Copies match after the animated part moved");
+    check(setup.firstVertex() == scene.deform.firstVertex && setup.firstVertex(1) > setup.firstVertex(0),
+          "The setup followed the scene");
+
+    // Removing frees the actor, and the next copy takes its place.
+    check(gpu.remove(a) && cpu.remove(ca) && !setup.alive(0) && setup.alive(1), "Remove a copy");
+    step("The other copy plays on");
+    const auto c = gpu.spawn(ribbon, at(9));
+    const auto cc = cpu.spawn(twin, at(9));
+    check(setup.alive(0) && gpu.alive(c) && cpu.alive(cc), "The next copy is the freed actor");
+    step("A copy in reused room matches the CPU pose");
+    check(gpu.unload(ribbon) && cpu.unload(twin) && !setup.alive(0) && !setup.alive(1), "Unload the animated model");
+    gpu.update(.05f);
+    check(view.frame().size() == 80, "Only the planks are left");
+}
+
+void churn(const std::vector<std::byte>& rig, stage::Skin skin) {
+    stage::Stage stage({}, skin);
     View view(stage);
+    view.device.skinning = stage.skinning();
     std::mt19937 random(7);
     std::vector<stage::Model> models;
     std::vector<stage::Object> objects;
@@ -431,7 +543,9 @@ int main(int argc, char** argv) {
         statics();
         budgets();
         animated(rig);
-        churn(rig);
+        skinnedOnDevice(rig);
+        churn(rig, stage::Skin::cpu);
+        churn(rig, stage::Skin::gpu);
     } catch (const std::exception& error) {
         std::cerr << "stage tests failed: " << error.what() << '\n';
         return 1;

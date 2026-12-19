@@ -47,10 +47,14 @@ struct SkinProfile {
 };
 static_assert(sizeof(SkinProfile) == 16);
 
-// Immutable rest/influence payload for the whole contiguous deformation tail
-// of one scene, plus mutable per-actor palettes. Pipelines borrow this object
-// through Quality::skinning and read the palettes during each draw. Mutate
-// palettes only between draws, on the render thread.
+// Rest/influence payload for the deformation tail of one scene, plus mutable
+// per-actor palettes. Pipelines borrow this object through Quality::skinning
+// and read the palettes during each draw. Mutate palettes only between draws,
+// on the render thread.
+//
+// Built from a list of actors the setup is fixed: the actors fill the tail and
+// nothing may move. Built from a scene alone it starts empty and takes actors
+// with add() and remove() while a pipeline draws, see docs/skinning.md.
 class Skinning {
   public:
     static constexpr std::size_t MAX_VERTICES = 65535u * 128u; // one dispatch dimension
@@ -60,7 +64,7 @@ class Skinning {
         glm::vec3 minimum{0}, maximum{0};
     };
 
-    // Throws std::invalid_argument for an invalid or non-tail setup.
+    // A fixed setup. Throws std::invalid_argument for an invalid or non-tail setup.
     Skinning(const Scene& scene, std::span<const SkinActor> actors) : owner(&scene) {
         const auto first = scene.deform.firstVertex;
         if (actors.empty() || first == UINT32_MAX || scene.deform.firstDraw >= scene.draws.size() ||
@@ -71,95 +75,177 @@ class Skinning {
         firstVertex_ = first;
         firstDraw_ = scene.deform.firstDraw;
         draws_ = scene.draws.size();
-        std::size_t vertex = first, joint = 0, widest = 0;
+        std::size_t vertex = first;
         for (const auto& a : actors) {
             if (a.firstVertex != vertex || a.rest.empty() || a.weights.size() != a.rest.size() ||
                 a.rest.size() > scene.vertices.size() - vertex)
                 throw std::invalid_argument("Skinned actors must fill the deformation tail contiguously");
-            if (!a.joints || a.joints > MAX_JOINTS - joint)
-                throw std::invalid_argument("Invalid skinning joint count");
             vertex += a.rest.size();
-            joint += a.joints;
-            widest = std::max<std::size_t>(widest, a.joints);
         }
         if (vertex != scene.vertices.size())
             throw std::invalid_argument("Skinned actors must end at the last scene vertex");
-        rest_.reserve(vertex - first);
-        influences_.reserve(vertex - first);
-        boxes.assign(joint, Box{glm::vec3(std::numeric_limits<float>::max()),
-                                glm::vec3(-std::numeric_limits<float>::max())});
-        bases.reserve(actors.size() + 1);
-        vertexBases.reserve(actors.size() + 1);
-        identities.reserve(actors.size());
-        std::uint32_t base = 0;
-        for (const auto& a : actors) {
-            identities.push_back(a.identity);
-            bases.push_back(base);
-            vertexBases.push_back(static_cast<std::uint32_t>(rest_.size()));
-            for (std::size_t i = 0; i < a.rest.size(); ++i) {
-                const auto& v = a.rest[i];
-                if (!finite(v.position) || !finite(v.normal) || !finite(v.uv) || !finite(v.tangent) ||
-                    !finite(v.color))
-                    throw std::invalid_argument("Non-finite skinning rest vertex");
-                const auto& w = a.weights[i];
-                SkinInfluence packed{};
-                float sum = 0;
-                for (std::size_t j = 0; j < 8; ++j) {
-                    packed.joints[j] = base;
-                    if (w.weights[j] == 0)
-                        continue;
-                    if (!(w.weights[j] > 0) || !std::isfinite(w.weights[j]) || w.joints[j] >= a.joints)
-                        throw std::invalid_argument("Invalid skinning influence");
-                    sum += w.weights[j];
-                }
-                if (!(std::abs(sum - 1) <= 0.001f))
-                    throw std::invalid_argument("Skinning weights must be normalized");
-                for (std::size_t j = 0; j < 8; ++j)
-                    if (w.weights[j] > 0) {
-                        packed.joints[j] = base + w.joints[j];
-                        packed.weights[j] = w.weights[j] / sum;
-                        auto& box = boxes[packed.joints[j]];
-                        box.minimum = glm::min(box.minimum, v.position);
-                        box.maximum = glm::max(box.maximum, v.position);
-                    }
-                rest_.push_back(v);
-                influences_.push_back(packed);
-            }
-            base += a.joints;
-        }
-        bases.push_back(base);
-        vertexBases.push_back(static_cast<std::uint32_t>(rest_.size()));
-        palettes.assign(joint, glm::mat4(1));
-        scratch.resize(widest);
+        rest_.resize(vertex - first);
+        influences_.resize(vertex - first);
+        for (const auto& a : actors)
+            (void)place(a);
+        log.clear(); // A device uploads a fixed setup whole.
     }
+    // An empty setup that takes actors later. The scene needs no deformation tail yet.
+    explicit Skinning(const Scene& scene) : owner(&scene), editable_(true) {}
     // Pipelines keep the address. Hold it in place, e.g. std::optional::emplace.
     Skinning(const Skinning&) = delete;
     Skinning& operator=(const Skinning&) = delete;
 
-    // The device must be created for the same scene and unchanged tail layout.
+    // Place one more actor in the tail of the scene. Only for a setup built from the scene
+    // alone. Append or reuse the actor's vertices in Scene::vertices first, declare the tail
+    // in Scene::deform and send the change with Pipeline::edit before the next draw. The
+    // actor may sit anywhere in the tail that no other actor uses. It starts in its rest
+    // pose and without motion. Returns its number, which stays valid until remove().
+    // Throws std::invalid_argument and changes nothing when the actor cannot be used.
+    [[nodiscard]] std::size_t add(const SkinActor& actor) {
+        if (!editable_)
+            throw std::logic_error("Build the skinning setup from the scene alone to add actors later");
+        follow();
+        const auto end = owner->vertices.size();
+        if (actor.rest.empty() || actor.weights.size() != actor.rest.size() || actor.firstVertex < firstVertex_ ||
+            actor.firstVertex > end || actor.rest.size() > end - actor.firstVertex || rest_.empty())
+            throw std::invalid_argument("A skinned actor must lie inside the deformation tail");
+        const auto first = actor.firstVertex - firstVertex_;
+        for (const auto& other : cast)
+            if (other.alive && first < other.first + other.count && other.first < first + actor.rest.size())
+                throw std::invalid_argument("Skinned actors must not share vertices");
+        return place(actor);
+    }
+    // Its vertices and palette rows are free for another actor. False for a number that
+    // names no actor.
+    bool remove(std::size_t actor) {
+        if (!editable_)
+            throw std::logic_error("Build the skinning setup from the scene alone to remove actors");
+        if (actor >= cast.size() || !cast[actor].alive)
+            return false;
+        cast[actor].alive = false;
+        freeJoints.push_back({cast[actor].base, cast[actor].joints});
+        freeActors.push_back(static_cast<std::uint32_t>(actor));
+        ++layout_;
+        return true;
+    }
+    // Replace the rest vertices of one actor, for example with shape keys applied. Its
+    // influences, palette and number stay. The previous position written for motion is the
+    // new shape in the earlier pose, so the change of shape itself leaves no motion.
+    // Throws std::invalid_argument and changes nothing for another count or a value that
+    // is not finite. False for no actor.
+    bool reshape(std::size_t actor, std::span<const Vertex> rest) {
+        if (!alive(actor))
+            return false;
+        const auto& a = cast[actor];
+        if (rest.size() != a.count)
+            throw std::invalid_argument("A reshaped actor keeps its vertex count");
+        for (const auto& v : rest)
+            if (!finite(v.position) || !finite(v.normal) || !finite(v.uv) || !finite(v.tangent) || !finite(v.color))
+                throw std::invalid_argument("Non-finite skinning rest vertex");
+        const Box none{glm::vec3(std::numeric_limits<float>::max()), glm::vec3(-std::numeric_limits<float>::max())};
+        std::fill_n(boxes.begin() + a.base, a.joints, none);
+        for (std::size_t i = 0; i < rest.size(); ++i) {
+            rest_[a.first + i] = rest[i];
+            const auto& f = influences_[a.first + i];
+            for (std::size_t j = 0; j < 8; ++j)
+                if (f.weights[j] > 0) {
+                    auto& box = boxes[f.joints[j]];
+                    box.minimum = glm::min(box.minimum, rest[i].position);
+                    box.maximum = glm::max(box.maximum, rest[i].position);
+                }
+        }
+        ++layout_;
+        record(a.first, a.count);
+        return true;
+    }
+    // Forget the actor's earlier pose, for example after it jumped to another place or was
+    // hidden for a while. Its next frame is drawn without motion. False for no actor.
+    bool restart(std::size_t actor) {
+        if (!alive(actor))
+            return false;
+        cast[actor].born = ++layout_;
+        return true;
+    }
+    // After the tail moved or grew in the scene. Actors keep their place relative to the
+    // start of the tail, so moving the whole tail up to make room for static meshes needs
+    // nothing else. add() calls it. Throws when live actors no longer fit.
+    void follow() {
+        if (!editable_)
+            throw std::logic_error("A fixed skinning setup cannot follow a changed tail");
+        const auto first = owner->deform.firstVertex;
+        std::size_t used = 0;
+        for (const auto& a : cast)
+            if (a.alive)
+                used = std::max<std::size_t>(used, std::size_t(a.first) + a.count);
+        if (first == UINT32_MAX || first > owner->vertices.size()) {
+            if (used)
+                throw std::invalid_argument("Skinned actors need the scene deformation tail");
+            return;
+        }
+        const auto size = owner->vertices.size() - first;
+        if (size < used || size > MAX_VERTICES)
+            throw std::invalid_argument(size < used ? "The deformation tail no longer holds its skinned actors"
+                                                    : "Skinning tail exceeds the dispatch limit");
+        if (first == firstVertex_ && size == rest_.size() && owner->deform.firstDraw == firstDraw_)
+            return;
+        firstVertex_ = first;
+        firstDraw_ = owner->deform.firstDraw;
+        rest_.resize(size);
+        influences_.resize(size);
+        ++layout_;
+    }
+
+    // The device must be created for the same scene and tail layout. A setup that takes
+    // actors later only has to match the tail it last followed.
     void associate(const Scene& scene) const {
+        if (editable_) {
+            const auto first = scene.deform.firstVertex;
+            const std::size_t tail = first == UINT32_MAX || first > scene.vertices.size() ? 0 : scene.vertices.size() - first;
+            if (&scene != owner || tail != rest_.size() || (tail && first != firstVertex_))
+                throw std::invalid_argument("Call Skinning::follow after the deformation tail changed");
+            return;
+        }
         if (&scene != owner || scene.deform.firstVertex != firstVertex_ ||
             scene.deform.firstDraw != firstDraw_ || scene.draws.size() != draws_ ||
             scene.vertices.size() != std::size_t(firstVertex_) + rest_.size())
             throw std::invalid_argument("Skinning setup belongs to a different scene or tail");
     }
 
-    [[nodiscard]] std::size_t actors() const { return bases.size() - 1; }
+    // Actor numbers in use lie below this. With add() and remove() some may be free.
+    [[nodiscard]] std::size_t actors() const { return cast.size(); }
+    [[nodiscard]] bool alive(std::size_t actor) const { return actor < cast.size() && cast[actor].alive; }
+    [[nodiscard]] bool editable() const { return editable_; }
     [[nodiscard]] std::uint32_t firstVertex() const { return firstVertex_; }
     [[nodiscard]] std::size_t vertices() const { return rest_.size(); }
     [[nodiscard]] std::size_t joints() const { return palettes.size(); }
-    [[nodiscard]] std::size_t joints(std::size_t actor) const {
-        return bases.at(actor + 1) - bases.at(actor);
-    }
-    [[nodiscard]] std::size_t vertices(std::size_t actor) const {
-        return vertexBases.at(actor + 1) - vertexBases.at(actor);
-    }
+    [[nodiscard]] std::size_t joints(std::size_t actor) const { return cast.at(actor).alive ? cast[actor].joints : 0; }
+    [[nodiscard]] std::size_t vertices(std::size_t actor) const { return cast.at(actor).alive ? cast[actor].count : 0; }
+    // First vertex of the actor in Scene::vertices.
+    [[nodiscard]] std::uint32_t firstVertex(std::size_t actor) const { return firstVertex_ + cast.at(actor).first; }
+    // First palette row of the actor among joints().
+    [[nodiscard]] std::size_t firstJoint(std::size_t actor) const { return cast.at(actor).base; }
     [[nodiscard]] std::span<const Vertex> rest() const { return rest_; }
     [[nodiscard]] std::span<const SkinInfluence> influences() const { return influences_; }
     [[nodiscard]] std::span<const glm::mat4> palette(std::size_t actor) const {
-        return std::span(palettes).subspan(bases.at(actor), joints(actor));
+        return std::span(palettes).subspan(cast.at(actor).base, joints(actor));
     }
-    [[nodiscard]] const void* identity(std::size_t actor) const { return identities.at(actor); }
+    [[nodiscard]] const void* identity(std::size_t actor) const { return cast.at(actor).identity; }
+    // Advances when an actor arrives or leaves and when the tail changes size.
+    [[nodiscard]] std::uint64_t layout() const { return layout_; }
+    // The layout() value at which the actor was placed.
+    [[nodiscard]] std::uint64_t born(std::size_t actor) const { return cast.at(actor).born; }
+    // Calls emit(first, count), in vertices from the start of the tail, for every range of
+    // rest() and influences() written after layout value `since`. False when that is too
+    // long ago to know. Then send both streams whole.
+    template <class Emit> [[nodiscard]] bool changes(std::uint64_t since, Emit&& emit) const {
+        if (since < logFloor)
+            return false;
+        for (const auto& change : log)
+            if (change.layout > since)
+                emit(change.first, change.count);
+        return true;
+    }
     // Advances only when a palette's bytes change. Devices skip unchanged poses.
     [[nodiscard]] std::uint64_t revision() const { return revision_; }
 
@@ -169,7 +255,7 @@ class Skinning {
     // byte-identical pose succeeds without advancing revision(). Signed zeros
     // count as different bytes.
     template <class Fill> [[nodiscard]] bool writePalette(std::size_t actor, Fill&& fill) {
-        if (actor >= actors())
+        if (!alive(actor))
             return false;
         const auto out = std::span(scratch).first(joints(actor));
         if (!fill(out))
@@ -177,7 +263,7 @@ class Skinning {
         for (const auto& m : out)
             if (!finite(m))
                 return false;
-        const auto live = std::span(palettes).subspan(bases[actor], out.size());
+        const auto live = std::span(palettes).subspan(cast[actor].base, out.size());
         if (sameBytes(out, live))
             return true;
         std::ranges::copy(out, live.begin());
@@ -219,7 +305,7 @@ class Skinning {
         // output, since a translation may cancel a large rotated term.
         float magnitude = 0;
         for (std::size_t j = 0; j < pose.size(); ++j) {
-            const auto& box = boxes[bases[actor] + j];
+            const auto& box = boxes[cast[actor].base + j];
             if (box.minimum.x > box.maximum.x)
                 continue;
             const auto& m = pose[j];
@@ -299,10 +385,112 @@ class Skinning {
     std::vector<Vertex> rest_;
     std::vector<SkinInfluence> influences_;
     std::vector<Box> boxes;
-    std::vector<std::uint32_t> bases, vertexBases;
-    std::vector<const void*> identities;
+    struct Actor {
+        std::uint32_t base{}, joints{}; // Palette rows.
+        std::uint32_t first{}, count{}; // Vertices from the start of the tail.
+        const void* identity{};
+        std::uint64_t born{};
+        bool alive{};
+    };
+    struct Rows {
+        std::uint32_t base, count;
+    };
+    struct Change {
+        std::uint64_t layout;
+        std::uint32_t first, count;
+    };
+    static constexpr std::size_t LOG = 256;
+    std::vector<Actor> cast;
+    std::vector<Rows> freeJoints;
+    std::vector<std::uint32_t> freeActors;
+    std::vector<Change> log; // Rest and influence ranges written, oldest first.
+    std::uint64_t logFloor{}; // Changes at or below this layout are no longer listed.
     std::vector<glm::mat4> palettes, scratch;
-    std::uint64_t revision_{};
+    std::uint64_t revision_{}, layout_{};
+    bool editable_{};
+
+    void record(std::uint32_t first, std::uint32_t count) {
+        if (log.size() == LOG) {
+            logFloor = log.front().layout;
+            log.erase(log.begin());
+        }
+        log.push_back({layout_, first, count});
+    }
+    // Validate everything, then write. The actor's vertices lie inside rest_.
+    std::size_t place(const SkinActor& a) {
+        if (!a.joints || a.joints > MAX_JOINTS)
+            throw std::invalid_argument("Invalid skinning joint count");
+        std::vector<SkinInfluence> packed(a.rest.size());
+        for (std::size_t i = 0; i < a.rest.size(); ++i) {
+            const auto& v = a.rest[i];
+            if (!finite(v.position) || !finite(v.normal) || !finite(v.uv) || !finite(v.tangent) || !finite(v.color))
+                throw std::invalid_argument("Non-finite skinning rest vertex");
+            const auto& w = a.weights[i];
+            float sum = 0;
+            for (std::size_t j = 0; j < 8; ++j) {
+                if (w.weights[j] == 0)
+                    continue;
+                if (!(w.weights[j] > 0) || !std::isfinite(w.weights[j]) || w.joints[j] >= a.joints)
+                    throw std::invalid_argument("Invalid skinning influence");
+                sum += w.weights[j];
+            }
+            if (!(std::abs(sum - 1) <= 0.001f))
+                throw std::invalid_argument("Skinning weights must be normalized");
+            for (std::size_t j = 0; j < 8; ++j)
+                if (w.weights[j] > 0) {
+                    packed[i].joints[j] = w.joints[j];
+                    packed[i].weights[j] = w.weights[j] / sum;
+                }
+        }
+        // Palette rows never move, because influences name them. Reuse freed rows first.
+        std::uint32_t base = static_cast<std::uint32_t>(palettes.size());
+        auto spare = std::ranges::find_if(freeJoints, [&](const Rows& rows) { return rows.count >= a.joints; });
+        if (spare == freeJoints.end() && a.joints > MAX_JOINTS - palettes.size())
+            throw std::invalid_argument("Invalid skinning joint count");
+        cast.reserve(cast.size() + (freeActors.empty() ? 1 : 0));
+        if (spare != freeJoints.end()) {
+            base = spare->base;
+            spare->base += a.joints;
+            spare->count -= a.joints;
+            if (!spare->count)
+                freeJoints.erase(spare);
+        } else {
+            palettes.resize(palettes.size() + a.joints, glm::mat4(1));
+            boxes.resize(palettes.size());
+        }
+        const auto first = a.firstVertex - firstVertex_;
+        const Box none{glm::vec3(std::numeric_limits<float>::max()), glm::vec3(-std::numeric_limits<float>::max())};
+        std::fill_n(boxes.begin() + base, a.joints, none);
+        std::fill_n(palettes.begin() + base, a.joints, glm::mat4(1));
+        for (std::size_t i = 0; i < a.rest.size(); ++i) {
+            auto& f = packed[i];
+            for (std::size_t j = 0; j < 8; ++j) {
+                f.joints[j] += base;
+                if (f.weights[j] > 0) {
+                    auto& box = boxes[f.joints[j]];
+                    box.minimum = glm::min(box.minimum, a.rest[i].position);
+                    box.maximum = glm::max(box.maximum, a.rest[i].position);
+                }
+            }
+            rest_[first + i] = a.rest[i];
+            influences_[first + i] = f;
+        }
+        if (scratch.size() < a.joints)
+            scratch.resize(a.joints);
+        ++layout_;
+        ++revision_; // The rest pose is a new pose.
+        record(static_cast<std::uint32_t>(first), static_cast<std::uint32_t>(a.rest.size()));
+        const Actor actor{base, a.joints, static_cast<std::uint32_t>(first), static_cast<std::uint32_t>(a.rest.size()),
+                          a.identity, layout_, true};
+        if (!freeActors.empty()) {
+            const auto id = freeActors.back();
+            freeActors.pop_back();
+            cast[id] = actor;
+            return id;
+        }
+        cast.push_back(actor);
+        return cast.size() - 1;
+    }
 
     static bool sameBytes(std::span<const glm::mat4> a, std::span<const glm::mat4> b) {
         if constexpr (sizeof(glm::mat4) == 16 * sizeof(float)) {
@@ -364,24 +552,41 @@ class SkinHistory {
         if (job.count != setup.vertices() || job.joints != setup.joints() || job.motion > 1)
             throw std::invalid_argument("Invalid skinning frame");
         const auto size = setup.joints() * Skinning::JOINT_FLOATS;
-        if (owner != &setup || last.size() != size) {
+        if (owner != &setup || (!setup.editable() && last.size() != size)) {
             *this = {};
             owner = &setup;
-            last.assign(size, 0.f);
-            next.assign(size, 0.f);
+        }
+        // Palette rows keep their place when actors arrive, so earlier poses stay usable.
+        if (last.size() != size) {
+            last.resize(size, 0.f);
+            next.resize(size, 0.f);
         }
         pending = Pending::none;
+        if (!job.count || !size)
+            return {};
         // The vertex stream still holds the last committed RGBA result.
-        if (settled && !job.motion && setup.revision() == revision)
+        if (settled && !job.motion && setup.revision() == revision && setup.layout() == layout)
             return {};
         setup.pack(next);
+        // An actor placed since the last submitted frame has no earlier pose.
+        for (std::size_t actor = 0; actor < setup.actors(); ++actor)
+            if (setup.alive(actor) && setup.born(actor) > layout) {
+                const auto first = setup.firstJoint(actor) * Skinning::JOINT_FLOATS;
+                const auto count = setup.joints(actor) * Skinning::JOINT_FLOATS;
+                std::copy_n(next.begin() + first, count, last.begin() + first);
+            }
         settled = false; // an uncommitted dispatch may still have executed
         pending = job.motion ? Pending::motion : Pending::still;
         pendingRevision = setup.revision();
+        pendingLayout = setup.layout();
         if (!job.motion)
             return {true, next, {}};
         return {true, next, primed && !reset ? std::span<const float>(last) : std::span<const float>(next)};
     }
+
+    // The vertex stream was replaced or its tail moved, for example by a scene edit. The
+    // next plan() dispatches again. Earlier poses stay, so motion continues.
+    void invalidate() { settled = false; }
 
     // Call after the frame that used the last plan() was submitted.
     void committed() {
@@ -389,6 +594,7 @@ class SkinHistory {
             return;
         std::swap(last, next);
         revision = pendingRevision;
+        layout = pendingLayout;
         primed = true;
         settled = pending == Pending::still;
         pending = Pending::none;
@@ -398,7 +604,7 @@ class SkinHistory {
     enum class Pending : std::uint8_t { none, still, motion };
     const Skinning* owner{};
     std::vector<float> last, next; // committed pose, planned pose
-    std::uint64_t revision{}, pendingRevision{};
+    std::uint64_t revision{}, pendingRevision{}, layout{}, pendingLayout{};
     Pending pending = Pending::none;
     bool primed{}, settled{};
 };

@@ -392,7 +392,8 @@ struct Pipeline::Impl {
     // Optional offscreen views, created by the first configureTargets or presentTargets.
     std::unique_ptr<d3d12::TargetSet> views;
     std::vector<render::MaterialMaps> bound; // Scene textures per material. Empty with live maps.
-    bool gpuDeformation = false;
+    bool gpuDeformation = false, bent = false;
+    bool posed = false; // GPU skinning ran for a view that waits for present.
     std::filesystem::path shaderDirectory;
     bool vsync = true;
     unsigned width = 0, height = 0, write = 0;
@@ -459,6 +460,7 @@ struct Pipeline::Impl {
             bound = std::move(bindings);
         }
         gpuDeformation = quality.computeBend || quality.skinning != nullptr;
+        bent = quality.computeBend;
         if (const auto* sky = quality.atmosphere) {
             atmosphere = uploadAtlas(context, sky->width, sky->height, sky->rgba16f);
             context.gpu->CreateShaderResourceView(atmosphere.Get(), nullptr, heap.cpu(firstMaterial - 1));
@@ -481,8 +483,9 @@ struct Pipeline::Impl {
         if (quality.skinning) {
             if (quality.computeBend)
                 throw std::invalid_argument("GPU skinning and bends cannot share the deformation tail");
-            (void)skin.bindPose();
-            skins.create(context, config.shaderDirectory, *quality.skinning, scene, slots.size());
+            if (quality.skinning->vertices()) // A setup that takes actors later may start empty.
+                (void)skin.bindPose();
+            skins.create(context, config.shaderDirectory, *quality.skinning, scene);
         }
         const UINT profiles = alternate ? 2 : 1;
         rtvs.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, FRAME_COUNT + profiles * COUNT);
@@ -630,13 +633,16 @@ struct Pipeline::Impl {
     SceneStorage edit(const render::SceneEdit& change) {
         using namespace d3d12;
         requireUsable();
-        if (rays || sets || gpuDeformation)
-            throw std::logic_error("Scene edits need Tracing::raster, CPU deformation and Quality::materialMaps = false");
+        if (rays || sets || bent)
+            throw std::logic_error("Scene edits need Tracing::raster, Quality::computeBend = false and "
+                                   "Quality::materialMaps = false");
         (void)detail::SkinUpload{scene}; // The tail must describe the edited scene.
+        skins.follows(scene);
         (void)geometry.collect(context);
         const auto result = geometry.edit(context, heap, scene, change);
         const auto serial = context.latest();
         skin.rebind();
+        skins.edited();
         bound = geometry.maps;
         if (result.heapReplaced) {
             reservedViews(heap);
@@ -672,7 +678,8 @@ struct Pipeline::Impl {
         UINT64 retiring = 0;
         for (const auto& item : geometry.retired)
             retiring += item.bytes;
-        return {result.uploaded, geometry.vertexCapacity + geometry.indexCapacity, retiring, result.grew};
+        return {result.uploaded, geometry.vertexCapacity + geometry.indexCapacity, retiring, skins.reserved(),
+                result.grew};
     }
     void replaceMaps(std::span<const MaterialMap> maps) {
         if (!sets || sets->budget.failed())
@@ -760,8 +767,8 @@ struct Pipeline::Impl {
             throw std::logic_error("Pipeline render targets require Tracing::raster");
         if (sets)
             throw std::logic_error("Pipeline render targets require Quality::materialMaps = false");
-        if (gpuDeformation)
-            throw std::logic_error("Pipeline render targets require CPU deformation");
+        if (bent)
+            throw std::logic_error("Pipeline render targets require Quality::computeBend = false");
         auto next = std::make_unique<d3d12::TargetSet>();
         next->hud.create(context, shaderDirectory, geometry.textures);
 #ifdef ENGINE_STUDIO_BENCHMARK
@@ -878,6 +885,7 @@ struct Pipeline::Impl {
         targetSum = {};
 #endif
         v.cursor = (v.cursor + 1) % v.slots.size();
+        posed = false;
         display.present(context, vsync);
         context.diagnostics();
         rendered = true;
@@ -994,8 +1002,10 @@ struct Pipeline::Impl {
         if (skinning.count || deformed) {
             (void)skin.bindPose();
             // A skipped still pose keeps the resident tail and the current BLAS.
+            // Views recorded for one present share the pose the first of them wrote.
             if (skinning.count)
-                deformed = skins.encode(list, cursor, *geometry.vertices.Get(), skin.offset(), skinning,
+                deformed = !(offscreen && posed) &&
+                           skins.encode(context, list, slot.posing, *geometry.vertices.Get(), skin.offset(), skinning,
                                         packet.view.reset);
             else
                 bends.encode(list, *geometry.vertices.Get(), skin.offset(), packet.bend, false);
@@ -1186,6 +1196,7 @@ struct Pipeline::Impl {
         }
         skin.committed();
         skins.committed();
+        posed = offscreen != nullptr;
         if (offscreen) {
 #ifdef ENGINE_STUDIO_BENCHMARK
             measureTarget(slot.serial, false);

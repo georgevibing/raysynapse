@@ -1,34 +1,37 @@
 #pragma once
 
 #include "pipeline.hpp"
+#include "slot.hpp"
 #include "../../render/skinning.hpp"
+#include <algorithm>
 #include <array>
+#include <bit>
 #include <cstring>
+#include <memory>
+#include <utility>
 #include <vector>
 
 namespace engine::gpu::d3d12 {
-// Opt-in linear blend skinning of the whole deformation tail. Rest vertices
-// and influences are uploaded once. Each frame writes only the palette rows
-// into the upload buffer of the current fenced frame slot.
+// Opt-in linear blend skinning of the whole deformation tail. Rest vertices and influences
+// are uploaded on the first frame and again where a setup that takes actors later changed.
+// Storage doubles when the tail outgrows it. Each frame writes only the palette rows into
+// the upload buffer of the current fenced frame slot.
 class SkinPass {
   public:
     [[nodiscard]] bool active() const { return setup != nullptr; }
-    // Empty when disabled. Validates the frame before any command is recorded.
+    // Empty when disabled and while a setup holds no vertices. Validates the frame before
+    // any command is recorded.
     [[nodiscard]] render::SkinProfile profile(bool packedMotion, unsigned firstPackedDraw) const {
-        return setup ? setup->profile(packedMotion, firstPackedDraw) : render::SkinProfile{};
+        return setup && setup->vertices() ? setup->profile(packedMotion, firstPackedDraw) : render::SkinProfile{};
     }
 
     void create(Context& context, const std::filesystem::path& shaderDirectory,
-                const render::Skinning& skinning, const render::Scene& scene, size_t slotCount) {
-        if (setup || !slotCount)
+                const render::Skinning& skinning, const render::Scene& scene) {
+        if (setup)
             throw std::invalid_argument("Invalid skinning allocation");
         skinning.associate(scene);
-        const auto rest = skinning.rest();
-        const auto weights = skinning.influences();
-        if (rest.empty() || rest.size() > render::Skinning::MAX_VERTICES || !skinning.joints())
+        if (!skinning.editable() && (skinning.rest().empty() || !skinning.joints()))
             throw std::invalid_argument("Invalid skinning allocation");
-        const auto restBytes = rest.size_bytes(), weightBytes = weights.size_bytes();
-        paletteBytes = 2 * skinning.joints() * render::Skinning::JOINT_FLOATS * sizeof(float);
         D3D12_ROOT_PARAMETER constants{};
         constants.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
         constants.Constants = {0, 0, sizeof(render::SkinProfile) / 4};
@@ -43,53 +46,54 @@ class SkinPass {
         desc.CS = shader.code();
         check(context.gpu->CreateComputePipelineState(&desc, IID_PPV_ARGS(&pipeline)),
               "Create skinning pipeline");
-        source = context.buffer(restBytes, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT,
-                                L"Skin rest vertices");
-        influences = context.buffer(weightBytes, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT,
-                                    L"Skin influences");
-        scratch = context.buffer(restBytes, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT,
-                                 L"Skin result", D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-        palettes.clear();
-        for (size_t i = 0; i < slotCount; ++i)
-            palettes.push_back(context.buffer(paletteBytes, D3D12_RESOURCE_STATE_GENERIC_READ,
-                                              D3D12_HEAP_TYPE_UPLOAD, L"Skin palette"));
-        auto upload = context.buffer(restBytes + weightBytes, D3D12_RESOURCE_STATE_GENERIC_READ,
-                                     D3D12_HEAP_TYPE_UPLOAD, L"Stage skin payload");
-        {
-            Mapping mapped(*upload.Get());
-            std::memcpy(mapped.data(), rest.data(), restBytes);
-            std::memcpy(mapped.data() + restBytes, weights.data(), weightBytes);
-        }
-        auto allocator = context.allocator();
-        auto list = context.commandList(*allocator.Get());
-        list->CopyBufferRegion(source.Get(), 0, upload.Get(), 0, restBytes);
-        list->CopyBufferRegion(influences.Get(), 0, upload.Get(), restBytes, weightBytes);
-        transition(*list.Get(), *source.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
-                   D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-        transition(*list.Get(), *influences.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
-                   D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-        // Static payload, once at creation. No per-frame fence.
-        context.wait(context.submit(*list.Get()));
         history = {};
+        synced = false;
         setup = &skinning;
     }
 
-    // Call after the frame slot's fence wait (Slot::begin). Returns whether a
-    // dispatch and tail copy were recorded. An unchanged still pose keeps the
-    // last submitted result. On true the caller owns the final COPY_DEST to
-    // readable-state barrier and BLAS refits.
-    [[nodiscard]] bool encode(List& list, size_t slot, ID3D12Resource& destination, UINT64 offset,
-                              const render::SkinProfile& job, bool reset) {
+    // The scene was edited: its vertex buffer may be new and the tail may have moved.
+    // Call follows() before the edit and edited() after it.
+    void follows(const render::Scene& scene) const {
+        if (setup)
+            setup->associate(scene);
+    }
+    void edited() { history.invalidate(); }
+    // Bytes the device holds for rest vertices, influences and results once the next frame
+    // has made room for the setup.
+    [[nodiscard]] UINT64 reserved() const {
+        return setup ? UINT64(room(setup->vertices())) * (2 * sizeof(render::Vertex) + sizeof(render::SkinInfluence))
+                     : 0;
+    }
+
+    // Call after the fence wait of the slot that submits `list` (Slot::begin), with that
+    // slot's posing storage. Returns whether a dispatch and tail copy were recorded. An
+    // unchanged still pose keeps the last submitted result. On true the caller owns the
+    // final COPY_DEST to readable-state barrier and BLAS refits. Several views of one
+    // frame share the result: encode for the first of them only.
+    [[nodiscard]] bool encode(Context& context, List& list, Slot::Posing& frame, ID3D12Resource& destination,
+                              UINT64 offset, const render::SkinProfile& job, bool reset) {
         if (!setup)
             throw std::invalid_argument("Invalid skinning frame");
         const auto bytes = UINT64(job.count) * sizeof(render::Vertex);
         const auto extent = destination.GetDesc().Width;
         if (offset > extent || offset % sizeof(render::Vertex) || bytes > extent - offset)
             throw std::invalid_argument("Invalid skinning target");
-        auto& palette = *palettes.at(slot).Get();
+        // The slot's last submission has completed, so nothing still reads these.
+        frame.retired.clear();
+        frame.staging.Reset();
+        // What an earlier frame recorded was never submitted, so its copies may be missing.
+        if (std::exchange(recorded, false))
+            synced = false;
         const auto plan = history.plan(*setup, job, reset);
         if (!plan.dispatch)
             return false;
+        recorded = true;
+        const auto rows = plan.current.size_bytes() * 2;
+        if (!frame.palette || frame.palette->GetDesc().Width < rows)
+            frame.palette = context.buffer(std::bit_ceil(UINT64(rows)), D3D12_RESOURCE_STATE_GENERIC_READ,
+                                           D3D12_HEAP_TYPE_UPLOAD, L"Skin palette");
+        sync(context, list, frame);
+        auto& palette = *frame.palette.Get();
         {
             // Still frames upload only the current rows. The kernel skips prior rows.
             const Mapping mapped(palette);
@@ -113,15 +117,108 @@ class SkinPass {
         return true;
     }
     // Call beside SkinUpload::committed() after a successful submission.
-    void committed() { history.committed(); }
+    void committed() {
+        history.committed();
+        recorded = false;
+    }
 
   private:
+    using Frame = Slot::Posing;
+    struct Piece {
+        std::uint32_t first, count;
+    };
     const render::Skinning* setup{};
-    size_t paletteBytes{};
     render::SkinHistory history;
     Resource source, influences, scratch;
-    std::vector<Resource> palettes;
+    std::vector<Piece> pieces;
+    size_t capacity{}, resident{}; // Vertices the buffers hold, and how many were sent.
+    std::uint64_t seen{};
+    bool synced{}, recorded{};
     Pipeline pipeline;
     ComPtr<ID3D12RootSignature> root;
+
+    [[nodiscard]] size_t room(size_t count) const {
+        return count <= capacity
+                   ? capacity
+                   : std::min(std::max<size_t>(std::bit_ceil(count), 1024), render::Skinning::MAX_VERTICES);
+    }
+    // Bring rest vertices and influences up to date inside this frame's commands. Buffers
+    // idle in COMMON between submissions, so the copies below promote them.
+    void sync(Context& context, List& list, Frame& frame) {
+        const auto rest = setup->rest();
+        const auto weights = setup->influences();
+        const auto count = rest.size();
+        if (synced && seen == setup->layout() && count <= capacity)
+            return;
+        pieces.clear();
+        const bool whole = !synced || !setup->changes(seen, [&](std::uint32_t first, std::uint32_t n) {
+            if (first < count)
+                pieces.push_back({first, std::uint32_t(std::min<size_t>(n, count - first))});
+        });
+        if (whole)
+            pieces.assign(1, {0, std::uint32_t(count)});
+        size_t total = 0;
+        for (const auto& piece : pieces)
+            total += piece.count;
+        constexpr auto vertexBytes = sizeof(render::Vertex), weightBytes = sizeof(render::SkinInfluence);
+        Resource staging, nextSource, nextInfluences, nextScratch;
+        size_t nextCapacity = capacity;
+        // Allocate everything before recording, so a failure leaves this pass as it was.
+        if (total)
+            staging = context.buffer(total * (vertexBytes + weightBytes), D3D12_RESOURCE_STATE_GENERIC_READ,
+                                     D3D12_HEAP_TYPE_UPLOAD, L"Skin payload staging");
+        if (count > capacity) {
+            nextCapacity = room(count);
+            nextSource = context.buffer(nextCapacity * vertexBytes, D3D12_RESOURCE_STATE_COMMON,
+                                        D3D12_HEAP_TYPE_DEFAULT, L"Skin rest vertices");
+            nextInfluences = context.buffer(nextCapacity * weightBytes, D3D12_RESOURCE_STATE_COMMON,
+                                            D3D12_HEAP_TYPE_DEFAULT, L"Skin influences");
+            nextScratch = context.buffer(nextCapacity * vertexBytes, D3D12_RESOURCE_STATE_COMMON,
+                                         D3D12_HEAP_TYPE_DEFAULT, L"Skin result",
+                                         D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+            frame.retired.reserve(frame.retired.size() + 3);
+        }
+        bool written = total != 0;
+        if (nextSource) {
+            const auto kept = whole ? 0 : std::min(resident, count);
+            if (kept) {
+                list.CopyBufferRegion(nextSource.Get(), 0, source.Get(), 0, kept * vertexBytes);
+                list.CopyBufferRegion(nextInfluences.Get(), 0, influences.Get(), 0, kept * weightBytes);
+                written = true;
+            }
+            for (auto* old : {std::addressof(source), std::addressof(influences), std::addressof(scratch)})
+                if (*old)
+                    frame.retired.push_back(std::move(*old));
+            source = std::move(nextSource);
+            influences = std::move(nextInfluences);
+            scratch = std::move(nextScratch);
+            capacity = nextCapacity;
+            synced = false; // Until the copies below are recorded.
+        }
+        if (total) {
+            const Mapping mapped(*staging.Get());
+            size_t at = 0;
+            for (const auto& piece : pieces) {
+                std::memcpy(mapped.data() + at, rest.data() + piece.first, piece.count * vertexBytes);
+                list.CopyBufferRegion(source.Get(), piece.first * vertexBytes, staging.Get(), at,
+                                      piece.count * vertexBytes);
+                at += piece.count * vertexBytes;
+                std::memcpy(mapped.data() + at, weights.data() + piece.first, piece.count * weightBytes);
+                list.CopyBufferRegion(influences.Get(), piece.first * weightBytes, staging.Get(), at,
+                                      piece.count * weightBytes);
+                at += piece.count * weightBytes;
+            }
+            frame.staging = std::move(staging);
+        }
+        if (written) {
+            transition(list, *source.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+                       D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            transition(list, *influences.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+                       D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        }
+        resident = count;
+        seen = setup->layout();
+        synced = true;
+    }
 };
 } // namespace engine::gpu::d3d12

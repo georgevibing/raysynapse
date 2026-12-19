@@ -13,6 +13,10 @@ import { join, resolve } from 'node:path';
 import { PNG } from 'pngjs';
 
 const STEPS = 10;
+// Sun map or shadow pages, with animated copies posed on the CPU or on the GPU.
+const MODES = ['sun', 'pages', 'sun-gpu', 'pages-gpu'];
+// Pixels that may differ between a frame posed on the GPU and the same frame posed on the CPU.
+const SKIN_PIXELS = 0;
 const PHASES = ['empty', ...Array.from({ length: STEPS }, (_, i) => `step${i}`), 'grown-feed', 'grown', 'grown-alt',
   'cleared', 'again', 'fresh', 'fresh-feed', 'fresh-alt', 'history-edit', 'history-plain', 'plain-grown', 'plain-fresh'];
 
@@ -33,7 +37,7 @@ async function capture(player, out) {
       ...(process.platform === 'win32' ? ['--use-angle=d3d11'] : [])],
   });
   try {
-    for (const mode of ['sun', 'pages']) {
+    for (const mode of MODES) {
       for (const play of [false, true]) {
         const page = await browser.newPage({ viewport: { width: 960, height: 540 }, deviceScaleFactor: 1 });
         page.on('console', (message) => {
@@ -42,7 +46,7 @@ async function capture(player, out) {
         });
         for (let tries = 0; ; ++tries) {
           try {
-            await page.goto(`http://127.0.0.1:${port}/${mode === 'pages' ? '?pages' : ''}`);
+            await page.goto(`http://127.0.0.1:${port}/?${mode.replace('sun', '').replace('-', '&')}`);
             break;
           } catch (error) {
             if (tries === 20) throw error;
@@ -66,19 +70,20 @@ async function capture(player, out) {
 }
 
 function check(dir) {
-  for (const mode of ['sun', 'pages']) {
-    const image = Object.fromEntries(PHASES.map((name) => {
-      const png = PNG.sync.read(readFileSync(join(dir, `${mode}-${name}.png`)));
-      assert.deepEqual([png.width, png.height], [960, 540]);
-      return [name, png.data];
-    }));
-    const differ = (a, b) => {
+  const read = (mode) => Object.fromEntries(PHASES.map((name) => {
+    const png = PNG.sync.read(readFileSync(join(dir, `${mode}-${name}.png`)));
+    assert.deepEqual([png.width, png.height], [960, 540]);
+    return [name, png.data];
+  }));
+  for (const mode of MODES) {
+    const image = read(mode);
+    const count = (one, other) => {
       let count = 0;
       for (let at = 0; at < 960 * 540 * 4; at += 4)
-        if (image[a][at] !== image[b][at] || image[a][at + 1] !== image[b][at + 1] || image[a][at + 2] !== image[b][at + 2])
-          ++count;
+        if (one[at] !== other[at] || one[at + 1] !== other[at + 1] || one[at + 2] !== other[at + 2]) ++count;
       return count;
     };
+    const differ = (a, b) => count(image[a], image[b]);
     const same = (a, b) => assert.equal(differ(a, b), 0, `${mode}: ${a} and ${b} differ`);
     same('grown', 'fresh'); // Ten steps of edits look like one upload.
     same('grown-feed', 'fresh-feed'); // Also through a render target, where the mode has one.
@@ -92,6 +97,12 @@ function check(dir) {
     for (let i = 1; i < STEPS; ++i)
       assert(differ(`step${i}`, `step${i - 1}`) > 500, `${mode}: step ${i} changed nothing`);
     assert(differ('history-edit', 'grown') > 1000, `${mode}: no history was gathered`);
+    if (mode.endsWith('-gpu')) {
+      // Skeletons posed on the GPU draw the picture that vertices posed on the CPU draw.
+      const cpu = read(mode.slice(0, -4));
+      for (const name of ['step4', 'step7', 'grown', 'grown-feed', 'grown-alt', 'again', 'history-edit'])
+        assert(count(image[name], cpu[name]) <= SKIN_PIXELS, `${mode}: ${name} differs from the CPU pose`);
+    }
     console.log(`${mode}: grown, cleared, refilled and history frames passed`);
   }
 }

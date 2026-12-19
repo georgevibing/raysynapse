@@ -5,10 +5,17 @@
 #include <bit>
 #include <cstring>
 #include <stdexcept>
+#include <vector>
 namespace engine::gpu::d3d12 {
 // The command allocator and upload bytes are writable only after their
 // submission has completed. Captures wait separately on their copy list.
 struct Slot {
+    // What GPU skinning staged for this submission: palette rows, rest vertices that changed
+    // and storage it replaced. See SkinPass::encode.
+    struct Posing {
+        Resource palette, staging;
+        std::vector<Resource> retired;
+    } posing;
     Resource deformation, acceleration;
     ComPtr<ID3D12CommandAllocator> allocator;
     ComPtr<List> list;

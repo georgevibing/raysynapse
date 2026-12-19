@@ -27,6 +27,27 @@
 | [Run Night Shift](night-shift.md) with `./dev.cmd game -- --pipeline`. Change resolution, press V and return. | [Six Windows switches](#keep-the-camera-switch-under-one-frame) took 3.16–3.43 ms with prepared layouts. The [filtered sphere](#keep-the-route-signal-visible) stayed visible in all 153 browser frames at quarter scale. The [moving lantern](#read-the-lantern-in-motion) changed colour without a trail. | [Rebuilding stalled both players](#change-coverage-during-play). [Prepared coverage and shadows](#keep-the-quality-switch-on-one-device) passed. Compare complete presets on a moving route. Measure the halo separately from source visibility, retain the first frames after a cut and include the cost of the spare layout. |
 | [Bend the ticket](../examples/night-line/README.md#bend-the-ticket) and [play effects beside a rig](fx-runtime.md#repeat-the-range-check). | All 452 corners of the [print](#keep-the-ink-on-the-paper) followed the paper for 121 ticks. [Tidal Relay](#animate-a-surface-while-the-world-streams) adds overlapping marks during live streaming. [Live replacement](#live-asset-replacement) rejected a bad import while keeping the previous scene. | [The stamped take survived an edit](#edit-a-blender-take-without-losing-the-frame). Combine imported motion, decals, particles and camera edits. Repeat in an unrelated application, including motion vectors, shadow checks and off controls. |
 
+## Pose a crowd on the GPU while the scene changes
+
+**Try it.** Create the stage with `stage::Skin::gpu` and give `stage.skinning()` to the pipeline, as [the stage guide](stage.md#pose-crowds-on-the-gpu) shows. Run the [stage check](../examples/stage-check/README.md) to compare on your hardware.
+
+**What changed.** GPU skinning used to need a scene that never changed, and refused render targets and a second raster profile. Now a `render::Skinning` built from the scene alone [takes and gives up actors](skinning.md#add-and-remove-actors-while-the-game-runs) while a pipeline draws, `Pipeline::edit` accepts it, several render targets share one pose per frame and the second raster profile works with it. The stage uses this for its animated copies, shape keys included.
+
+**Result on the RTX 4090.** The stage check ran its ten steps with the sun map and with shadow pages, posing on the CPU and on the GPU. Two animated copies arrive in steps 1, 4 and 7, half of them leave two steps later, and static models move the animated part up in between.
+
+| Check | D3D12 with the debug layer | Chromium WebGPU |
+|---|---|---|
+| Grown scene against the same scene uploaded at once: window, render target, second profile | 0 differing pixels | 0 differing pixels |
+| Emptied stage against the empty one, refilled against the first fill, history kept across an edit | 0 differing pixels | 0 differing pixels |
+| Frames posed on the GPU against the same frames posed on the CPU, seven frames per mode | 0 differing pixels | 0 differing pixels |
+| Longest frame after a step, GPU posing, steps 0 to 6 | 7.0 to 9.6 ms | 7.0 to 8.8 ms |
+| Longest frame after a step, GPU posing, steps 7 to 9 (24 MiB sent each) | 17.7 to 19.7 ms | 9.0 to 14.2 ms |
+| Usual frame at 144 Hz | 6.9 ms | 6.9 ms |
+
+The [skinning probe](../examples/skin-probe/README.md) still passes on D3D12 with the debug layer, in the basic and the motion run. Portable tests cover a setup that grows, moves, shrinks and reuses freed actors, and the stage in both modes against the CPU pose.
+
+**Limits.** The check has two to four animated copies of one small rig, so it says nothing about the cost of a large crowd. Each render target in it holds one view, so two views sharing a pose are not compared here. Bends, ray tracing and `Quality::materialMaps` still refuse scene edits. GPU skinning stays experimental.
+
 ## Start without a twelve second pause
 
 **19 December 2026 · Adoption · Fixed for the starter and Night Shift on the RTX 4090 workstation.** A new starter window on this computer often stopped right after it opened, [seen during the live editing work](#change-a-running-game-by-saving-a-file). It is the first thing a new developer sees.
