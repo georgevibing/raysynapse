@@ -82,6 +82,7 @@ class HudPass {
   public:
     [[nodiscard]] bool ready() const { return state != nullptr; }
     [[nodiscard]] std::span<const uint8_t> modes() const { return sourceModes; }
+    [[nodiscard]] std::span<const render::Format> formats() const { return sourceFormats; }
 
     void create(Context& context, const std::filesystem::path& directory,
                 std::span<const Resource> textures) {
@@ -104,6 +105,7 @@ class HudPass {
         heap.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 2 + count + UINT(maxTargets));
         nullView(context, 0);
         sourceModes.assign(count, detail::hudUnsupported);
+        sourceFormats.assign(count, render::Format::rgba8);
         for (UINT i = 0; i < count; ++i)
             source(context, textures, i);
         textureCount = count;
@@ -148,10 +150,14 @@ class HudPass {
     void source(Context& context, std::span<const Resource> textures, UINT i) {
         const auto info = textures[i]->GetDesc();
         sourceModes[i] = detail::hudUnsupported;
+        sourceFormats[i] = info.Format == DXGI_FORMAT_R8G8B8A8_UNORM        ? render::Format::rgba8
+                           : info.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB ? render::Format::srgb8
+                           : info.Format == DXGI_FORMAT_R16G16B16A16_FLOAT  ? render::Format::rgba16f
+                           : info.Format == DXGI_FORMAT_BC7_UNORM           ? render::Format::bc7
+                           : info.Format == DXGI_FORMAT_BC7_UNORM_SRGB      ? render::Format::bc7srgb
+                                                                            : render::Format::rgba16f;
         if (info.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D && info.DepthOrArraySize == 1)
-            sourceModes[i] = info.Format == DXGI_FORMAT_R8G8B8A8_UNORM        ? detail::hudLinear
-                             : info.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB ? detail::hudSrgb
-                                                                              : detail::hudUnsupported;
+            sourceModes[i] = detail::hudMode(sourceFormats[i]);
         if (sourceModes[i] != detail::hudUnsupported)
             context.gpu->CreateShaderResourceView(textures[i].Get(), nullptr, heap.cpu(1 + i));
         else
@@ -218,6 +224,7 @@ class HudPass {
     }
     Descriptors heap;
     std::vector<uint8_t> sourceModes;
+    std::vector<render::Format> sourceFormats;
     UINT textureCount = 0;
     bool sourced = false; // A quad showed a scene image since the last refresh.
     Resource glyphs;

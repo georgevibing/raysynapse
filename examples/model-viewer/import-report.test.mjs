@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { deflateSync, inflateSync } from 'node:zlib';
+import { formatTextureCosts } from '../../engine/animation/model-report.mjs';
+import { importModel } from '../../engine/animation/model.mjs';
+import { basisTestSkipReason, encodeKtx2, ensureBasisEncoder } from '../../engine/assets/basis.mjs';
 import {
   buildImportReportFromError,
   formatImportReportText,
@@ -639,10 +645,11 @@ describe('import-report: rejected failure fixtures and author fixes', () => {
       );
 
     await withMockBrowserImageEnv(async ({ getDecodeCalls }) => {
+      // Truncated 12-byte KTX2 header is still rejected statically as corrupt.
       const ktxReport = inspectGlb(makeTexGlb(2, null));
       assert.equal(ktxReport.ok, false);
       assert(ktxReport.features.rejected.some((i) => i.code === 'texture.ktx2'));
-      assert(ktxReport.fixes.some((f) => f.id === 'convert-textures-png-jpeg'));
+      assert(ktxReport.fixes.some((f) => f.id === 'fix-image-payload'));
 
       const webpReport = inspectGlb(makeTexGlb(3, null));
       assert.equal(webpReport.ok, false);
@@ -896,25 +903,23 @@ describe('import-report: parity with the real packer', () => {
 
   test('distinguishes unsupported compressed textures from a valid uncompressed fallback', async () => {
     const png = makePng(1, 1, new Uint8Array([0, 100, 200, 255]));
-    for (const [ext, code] of [['KHR_texture_basisu','texture.ktx2'], ['EXT_texture_webp','texture.webp']]) {
-      const extra = {
-        extensionsUsed: [ext],
-        images: [{ uri:'data:image/png;base64,' + Buffer.from(png).toString('base64') }, { mimeType:'image/webp' }],
-        textures: [{ extensions: { [ext]: { source: 1 } } }],
-        materials: [{ pbrMetallicRoughness: { baseColorTexture: { index: 0 } } }],
-      };
-      const noFallback = makeSimpleTriangleGlb(extra);
-      assert(inspectGlb(noFallback).features.rejected.some(i => i.code === code));
-      await assert.rejects(packGlb(noFallback), err =>
-        err.report?.fixes?.some(f => f.id === 'convert-textures-png-jpeg'));
-      extra.textures[0].source = 0;
-      const fallback = makeSimpleTriangleGlb(extra);
-      assert.equal(inspectGlb(fallback).status, 'compatible_with_warnings');
-      await withMockBrowserImageEnv(async () => {
-        const {report} = await packGlb(fallback);
-        assert.equal(report.status, 'compatible_with_warnings');
-      });
-    }
+    const extra = {
+      extensionsUsed: ['EXT_texture_webp'],
+      images: [{ uri: 'data:image/png;base64,' + Buffer.from(png).toString('base64') }, { mimeType: 'image/webp' }],
+      textures: [{ extensions: { EXT_texture_webp: { source: 1 } } }],
+      materials: [{ pbrMetallicRoughness: { baseColorTexture: { index: 0 } } }],
+    };
+    const noFallback = makeSimpleTriangleGlb(extra);
+    assert(inspectGlb(noFallback).features.rejected.some(i => i.code === 'texture.webp'));
+    await assert.rejects(packGlb(noFallback), err =>
+      err.report?.fixes?.some(f => f.id === 'convert-textures-png-jpeg'));
+    extra.textures[0].source = 0;
+    const fallback = makeSimpleTriangleGlb(extra);
+    assert.equal(inspectGlb(fallback).status, 'compatible_with_warnings');
+    await withMockBrowserImageEnv(async () => {
+      const {report} = await packGlb(fallback);
+      assert.equal(report.status, 'compatible_with_warnings');
+    });
   });
 
   test('reports only reachable triangles and ignores unused optional compression declarations', async () => {
@@ -1526,5 +1531,158 @@ describe('import-report: PBR factors before and after packing', () => {
       assert.equal(before.features.approximated.find(f => f.code === 'material.clamped_factor')?.count ?? 0, count);
       assert.equal(packed.warnings.length, count);
     }
+  });
+});
+
+describe('import-report: KTX2 support, multi-mip preservation, and viewer/game cost parity', () => {
+  function extractTextureBlock(text) {
+    const lines = text.split('\n');
+    const start = lines.findIndex((l) => /^Textures \(\d+\):$/.test(l));
+    assert(start >= 0, 'Expected Textures (N): section in viewer report');
+    const block = [lines[start]];
+    for (let i = start + 1; i < lines.length; ++i) {
+      if (lines[i].startsWith('  Total:')) {
+        block.push(lines[i]);
+        break;
+      }
+      block.push(lines[i]);
+    }
+    return block;
+  }
+
+  function makeKtx2TriangleGlb(ktxBytes, imageName = 'albedo') {
+    const bin = new BinaryBuilder();
+    const pos = bin.append(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+    const norm = bin.append(new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]));
+    const uv = bin.append(new Float32Array([0, 0, 1, 0, 0, 1]));
+    const idx = bin.append(new Uint16Array([0, 1, 2]));
+    const img = bin.append(ktxBytes);
+    const buf = bin.finish();
+
+    const json = {
+      asset: { version: '2.0', generator: 't1-test' },
+      extensionsUsed: ['KHR_texture_basisu'],
+      extensionsRequired: ['KHR_texture_basisu'],
+      scene: 0,
+      scenes: [{ nodes: [0] }],
+      nodes: [{ name: 'TriNode', mesh: 0 }],
+      images: [{ name: imageName, bufferView: 4, mimeType: 'image/ktx2' }],
+      textures: [{ extensions: { KHR_texture_basisu: { source: 0 } } }],
+      materials: [
+        {
+          name: 'Clay',
+          pbrMetallicRoughness: {
+            baseColorFactor: [1, 1, 1, 1],
+            baseColorTexture: { index: 0 },
+            roughnessFactor: 0.6,
+            metallicFactor: 0.0,
+          },
+        },
+      ],
+      meshes: [
+        {
+          name: 'TriMesh',
+          primitives: [
+            { attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2 }, indices: 3, material: 0 },
+          ],
+        },
+      ],
+      buffers: [{ byteLength: buf.byteLength }],
+      bufferViews: [
+        { buffer: 0, ...pos },
+        { buffer: 0, ...norm },
+        { buffer: 0, ...uv },
+        { buffer: 0, ...idx },
+        { buffer: 0, ...img },
+      ],
+      accessors: [
+        { bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' },
+        { bufferView: 1, componentType: 5126, count: 3, type: 'VEC3' },
+        { bufferView: 2, componentType: 5126, count: 3, type: 'VEC2' },
+        { bufferView: 3, componentType: 5123, count: 3, type: 'SCALAR' },
+      ],
+    };
+    return buildGlb(json, buf);
+  }
+
+  test('accepts KHR_texture_basisu KTX2 GLB, decodes exact dimensions and reports packaged cost', async (t) => {
+    const skip = basisTestSkipReason('all');
+    if (skip) return t.skip(skip);
+    const enc = await ensureBasisEncoder();
+    const pixels = new Uint8Array(16 * 16 * 4);
+    for (let i = 0; i < pixels.length; i += 4) {
+      pixels[i] = 180;
+      pixels[i + 1] = 90;
+      pixels[i + 2] = 40;
+      pixels[i + 3] = 255;
+    }
+    const ktxBytes = encodeKtx2(enc, pixels, 16, 16, { uastc: true, srgb: true, mipGen: true });
+    const glb = makeKtx2TriangleGlb(ktxBytes, 'albedo');
+
+    const pre = inspectGlb(glb);
+    assert.equal(pre.status, 'compatible');
+    assert.equal(pre.textures.length, 1);
+    assert.equal(pre.textures[0].width, 16);
+    assert.equal(pre.textures[0].height, 16);
+    assert.equal(pre.textures[0].levels, 5);
+    assert.equal(pre.textures[0].sourceFormat, 'ktx2 (uastc)');
+    assert.equal(pre.textures[0].storedBytes, 1364); // 16x16 full RGBA8 mip chain
+    assert.equal(pre.textures[0].compressedGpuBytes, 368); // 16x16 full 4x4-block chain (256+64+16+16+16)
+
+    const packedFast = await packGlb(glb, { textures: 'fast' });
+    assert.equal(packedFast.report.status, 'compatible');
+    assert.equal(packedFast.report.textures.length, 1);
+    assert.equal(packedFast.report.textures[0].storedBytes, 1364);
+    assert.match(formatImportReportText(packedFast.report), /Packaged \(--textures compressed\): stored=368 B, GPU BC=368 B, ASTC=368 B, uncompressed=1\.3 KiB/);
+
+    // I5: Exact line-by-line parity between browser viewer and game model importer in both fast and compressed modes.
+    const dir = mkdtempSync(join(tmpdir(), 'raysynapse-viewer-parity-'));
+    try {
+      const glbPath = join(dir, 'ktx2.glb');
+      writeFileSync(glbPath, new Uint8Array(glb));
+      for (const mode of ['fast', 'compressed']) {
+        const viewerPacked = await packGlb(glb, { textures: mode });
+        const gameImported = await importModel(glbPath, join(dir, `game-${mode}.pack`), { textures: mode });
+        const viewerLines = extractTextureBlock(formatImportReportText(viewerPacked.report));
+        const gameLines = formatTextureCosts(gameImported.textures);
+        assert.deepEqual(viewerLines, gameLines, `Viewer and game texture cost lines must match exactly in ${mode} mode`);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('preserves authored KTX2 mip levels instead of regenerating from mip 0 (M6)', async () => {
+    // Use custom decodeKtx2 returning distinct authored colours per mip level (mip0=red, mip1=green, mip2=blue)
+    // and verify the packed SCENE001 payload keeps the authored mip1/mip2 bytes verbatim.
+    const ktxStub = new Uint8Array(160);
+    const dv = new DataView(ktxStub.buffer);
+    const magic = [0xab, 0x4b, 0x54, 0x58, 0x20, 0x32, 0x30, 0xbb, 0x0d, 0x0a, 0x1a, 0x0a];
+    magic.forEach((b, i) => { ktxStub[i] = b; });
+    dv.setUint32(20, 4, true); // width = 4
+    dv.setUint32(24, 4, true); // height = 4
+    dv.setUint32(40, 3, true); // levelCount = 3 (4x4, 2x2, 1x1)
+    dv.setUint32(48, 104, true); // dfdOffset
+    dv.setUint32(52, 44, true); // dfdSize
+    ktxStub[104 + 12] = 166; // KHR_DF_MODEL_UASTC
+
+    const fill = (n, r, g, b) => {
+      const a = new Uint8Array(n * 4);
+      for (let i = 0; i < a.length; i += 4) { a[i] = r; a[i + 1] = g; a[i + 2] = b; a[i + 3] = 255; }
+      return a;
+    };
+    const mip0 = fill(16, 250, 10, 10);
+    const mip1 = fill(4, 10, 240, 10);
+    const mip2 = fill(1, 10, 10, 250);
+    const glb = makeKtx2TriangleGlb(ktxStub, 'authored');
+
+    const packed = await packGlb(glb, {
+      decodeKtx2: async () => ({ width: 4, height: 4, data: mip0, mips: [mip0, mip1, mip2] }),
+    });
+    // The serialized SCENE001 ends with the raw texture mip bytes (mip0: 64B, mip1: 16B, mip2: 4B).
+    const tail = packed.bytes.subarray(packed.bytes.byteLength - (64 + 16 + 4));
+    assert.deepEqual(tail.subarray(0, 64), mip0, 'mip 0 should match authored red');
+    assert.deepEqual(tail.subarray(64, 80), mip1, 'mip 1 should preserve authored green (not regenerated red)');
+    assert.deepEqual(tail.subarray(80, 84), mip2, 'mip 2 should preserve authored blue (not regenerated red)');
   });
 });

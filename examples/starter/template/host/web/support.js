@@ -60,13 +60,21 @@ export async function check(env) {
   if (!adapter)
     return stop('The browser has WebGPU, but no graphics adapter is available.', 'Turn on graphics acceleration in the browser settings and restart it.',
       'Update the graphics driver.', 'On a remote desktop or virtual machine, open the page on the computer itself.');
-  // The renderer asks for nothing beyond what every WebGPU device provides, so a device that
-  // starts is enough. One that does not start is reported here, before the game downloads.
+  // Request whichever compressed texture formats the adapter supports without requiring any.
+  // A device with none still starts and transcodes universal textures to RGBA8.
+  const optionalFeatures = ['texture-compression-bc', 'texture-compression-astc', 'texture-compression-etc2']
+    .filter((feature) => adapter.features?.has?.(feature));
   let device = null;
   try {
-    device = await adapter.requestDevice();
+    device = optionalFeatures.length ? await adapter.requestDevice({ requiredFeatures: optionalFeatures }) : await adapter.requestDevice();
   } catch {
-    // Treated as no device.
+    if (optionalFeatures.length) {
+      try {
+        device = await adapter.requestDevice();
+      } catch {
+        // Treated as no device.
+      }
+    }
   }
   if (!device)
     return stop('The browser has WebGPU, but its graphics device did not start.', 'Close other tabs and programs that use the graphics card, then reload this page.',

@@ -56,6 +56,7 @@ struct Model {
     float scale = 1;     // Metres in the world for each unit in the file.
     glm::vec3 at{0};     // Where game.json puts scenery. The player moves itself.
     float turn = 0;      // Radians around the vertical.
+    glm::vec3 foot{0};   // Resting foot origin in model units, used to recover world placement.
     glm::mat4 fit{1};    // From the file's units to metres, standing on the origin.
     bool animated = false;
     // The actions game.json gives the player, each with its clip number. The build checked them.
@@ -311,6 +312,7 @@ struct World {
                     space = {now.foot, i == 7 ? now.size : std::max(space.size, now.size)};
                 }
                 model.scale = model.size / std::max(space.size, 1e-6f);
+                model.foot = space.foot;
                 model.fit = glm::translate(glm::scale(glm::mat4(1), glm::vec3(model.scale)), -space.foot);
                 if (!stage.alive(model.object)) {
                     model.object = stage.spawn(model.model, model.fit);

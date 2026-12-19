@@ -61,10 +61,14 @@ This copies the [starter template](../examples/starter/README.md) into a new fol
 | --- | --- |
 | `./dev` | Build and play on Windows. Add `--web` for the browser. It keeps running and [puts each file you save into the running game](../examples/starter/README.md#change-it-while-it-runs) |
 | `./dev build` | Build without starting. Add `--clean` to rebuild everything |
+| `./dev check` | Build and verify headless (`--windows`, `--web`, `--all`, `--json`). See [Build a game with an AI agent](agents.md) |
+| `./dev shot` | Play a JSON input script and capture named PNGs and states (`--input`, `--json`) |
+| `./dev compare` | Compare two PNG frames and report pixel diffs (`--out`, `--max-percent`, `--json`) |
 | `./dev package` | Write `dist/windows`, `dist/web` and an archive of each |
 | `./dev serve` | Serve `dist/web` from a subfolder to test hosting |
-| `./dev upgrade` | Move the pinned renderer to a newer commit |
-| `./dev doctor` | Show the renderer and tools in use |
+| `./dev upgrade` | Move the pinned renderer to a newer commit (updates managed `AGENTS.md` without clobbering your notes) |
+| `./dev doctor` | Check Node, git, compilers, Emscripten, Slang, Playwright/Chromium and GPU (`--json`) |
+| `./dev list` | List commands and built player artifacts (`--json`) |
 
 The project records this checkout in `raysynapse.local.json` and the commit to share in `raysynapse.json`. See [the renderer is pinned](../examples/starter/README.md#the-renderer-is-pinned). `make starter-web` builds the unchanged template for the site.
 
@@ -101,6 +105,16 @@ The first build of `night-line`, `game` or `relay` needs Blender 5.1 and one `pn
 ```
 
 Night Line and Night Shift share `out/night-line/night-line.pack`. Relay keeps two rigs in `out/relay-models`. Later builds reuse matching files without Blender.
+
+### Offline builds and the Basis Universal cache
+
+Default builds (`make check`, `make portable`, and starter `./dev` with `--textures fast`) perform no Basis Universal network fetch once Slang and `pnpm install --frozen-lockfile` are present. Note that configuring a brand-new build directory still fetches GLM (and `stb_truetype` when `ENGINE_BUILD_TEXT=ON`) via CMake `FetchContent` unless `FETCHCONTENT_SOURCE_DIR_GLM` and `FETCHCONTENT_SOURCE_DIR_STB_TRUETYPE` point at local copies (that predates compressed textures).
+
+Compressed texture packaging (`--textures compressed` / `./dev package`) and KTX2 decoding (`KHR_texture_basisu`) use pinned **Basis Universal `v1_50_0_2`** files (Apache-2.0, ~3.98 MB total across 4 Wasm files, 14 C++ transcoder files and `LICENSE`, each verified by SHA-256) in one shared cache folder: `out/tools/basis-1.50.0.2/` (override with `RAYSYNAPSE_BASIS_DIR` or CMake `-DENGINE_BASIS_CACHE_DIR=...`).
+
+- **Pre-fetch while online:** run `node engine/assets/basis.mjs --fetch` (or `--fetch <dir>`). Both the Node.js Wasm tools and CMake (`-DENGINE_BASIS_TRANSCODER=ON`) read from that same folder.
+- **When downloads happen:** `./dev package` populates the unified cache on first run if files are missing (and stops with the cache path and `--fetch` command if offline, never writing a mismatched package). A default starter `./dev` build keeps `ENGINE_BASIS_TRANSCODER` off unless the cache already holds `transcoder/basisu_transcoder.cpp` or `--textures compressed` is requested; switching between `./dev` and `./dev package` in the same build folder updates `ENGINE_BASIS_TRANSCODER` automatically and CMake fails configuration if `GAME_TEXTURES=compressed` is paired with `ENGINE_BASIS_TRANSCODER=OFF`.
+- **Offline tests:** when the cache is absent locally, Basis-dependent Node tests and the KTX2 checks inside `make portable` (`ENGINE_TEST_GLTF=ON`) skip with a printed reason (`pre-fetch with: node engine/assets/basis.mjs --fetch`). Under `CI`, missing cache files fail the test instead of skipping. Set `RAYSYNAPSE_OFFLINE=1` to forbid any Basis network fetch.
 
 ## Options
 

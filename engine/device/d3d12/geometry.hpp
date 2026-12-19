@@ -72,9 +72,40 @@ struct Geometry {
     D3D12_INDEX_BUFFER_VIEW ibv{};
     std::vector<render::Draw> draws;
     std::vector<Resource> textures;
+    struct TextureSlot {
+        std::uint64_t sourceBytes = 0;
+        std::uint64_t gpuBytes = 0;
+        render::Format sourceFormat = render::Format::rgba8;
+        render::Format gpuFormat = render::Format::rgba8;
+        bool compressed = false;
+        bool transcoded = false;
+    };
+    render::CompressionSupport compression{.bc = true};
+    std::vector<TextureSlot> textureInfo;
+    std::vector<render::Format> sourceFormatList;
     std::vector<UINT> materialOffset;
     std::vector<bool> twoSided;
     bool instanceRuns = false;
+
+    [[nodiscard]] std::span<const render::Format> sourceFormats() const noexcept { return sourceFormatList; }
+
+    [[nodiscard]] TextureStats textureStats() const noexcept {
+        TextureStats out;
+        out.count = static_cast<std::uint32_t>(textureInfo.size());
+        out.support = compression;
+        out.preferredFormat = render::selectCompressionFormat(compression, false);
+        out.fallbackReason = render::compressionFallbackReason(compression);
+        for (const auto& info : textureInfo) {
+            out.sourceBytes += info.sourceBytes;
+            out.gpuBytes += info.gpuBytes;
+            out.compressedCount += info.compressed ? 1u : 0u;
+            out.transcodedCount += info.transcoded ? 1u : 0u;
+            const auto bit = static_cast<std::uint32_t>(info.gpuFormat);
+            if (bit < 32u)
+                out.uploadedMask |= (1u << bit);
+        }
+        return out;
+    }
 
     void upload(Context& context, Descriptors& heap, const render::Scene& scene,
                 std::span<const std::array<unsigned, 3>> materials, Layout layout = {});

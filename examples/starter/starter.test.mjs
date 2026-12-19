@@ -14,6 +14,8 @@ import { builtProgram, describe, knownToWindows, fileName, foreign, imports, pac
 import { SLANG, parse } from './run.mjs';
 import { describeScene, gameList, publishModels, refreshModels, requireActions } from './publish.mjs';
 import { check, suggest, tuner } from './template/host/web/support.js';
+import { basisTestSkipReason } from '../../engine/assets/basis.mjs';
+import { bundledTools, findVisualStudio, which } from '../../tools/toolchain.mjs';
 
 const template = join(import.meta.dirname, 'template');
 const temporary = (t) => {
@@ -379,7 +381,7 @@ test('every package carries the licences of what is built into it', (t) => {
   assert.deepEqual(readFileSync(join(licenses, 'RaySynapse.txt')), readFileSync(join(renderer, 'LICENSE')));
   assert.match(readFileSync(join(licenses, 'RaySynapse.txt'), 'utf8'), /^MIT License[^]*Permission is hereby granted/);
   assert.deepEqual(readFileSync(join(licenses, 'fonts-OFL.txt')), readFileSync(join(template, 'fonts/OFL.txt')));
-  assert.deepEqual(bare.unlisted, ['GLM', 'stb_truetype', 'Emscripten runtime with musl, libc++ and compiler-rt', 'Emdawnwebgpu, the WebGPU bindings of Dawn']);
+  assert.deepEqual(bare.unlisted, ['GLM', 'stb_truetype', 'Basis Universal', 'Emscripten runtime with musl, libc++ and compiler-rt', 'Emdawnwebgpu, the WebGPU bindings of Dawn']);
   let notices = readFileSync(join(licenses, 'NOTICES.txt'), 'utf8');
   assert.match(notices, /^Notices for Tidal Relay 2\n[^]*RaySynapse renderer\. MIT\. RaySynapse\.txt\nGLM\. MIT\. Its text was not found on this computer\. Copy it from https:\/\/github\.com\/g-truc\/glm/);
   assert.match(notices, /Fonts in fonts\/\. fonts-OFL\.txt\n[^]*does not cover the game itself/);
@@ -391,6 +393,8 @@ test('every package carries the licences of what is built into it', (t) => {
   const emscripten = join(project, 'emsdk/upstream/emscripten');
   for (const [file, text] of [['out/web/_deps/glm-src/copying.txt', 'The MIT License, GLM'], ['out/windows/_deps/glm-src/copying.txt', 'The MIT License, GLM'],
     ['out/web/_deps/stb_truetype-src/stb_truetype.h', 'int code;\n/*\n---\nThis software is available under 2 licenses -- choose whichever you prefer.\nALTERNATIVE A - MIT License\nALTERNATIVE B - Public Domain\n---\n*/\n'],
+    ['out/web/engine/device/basis-v1_50_0_2/LICENSE', 'Apache License 2.0 Basis Universal'],
+    ['out/windows/engine/device/basis-v1_50_0_2/LICENSE', 'Apache License 2.0 Basis Universal'],
     ['emsdk/upstream/emscripten/LICENSE', 'Emscripten is available under 2 licenses'], ['emsdk/upstream/emscripten/cache/ports/emdawnwebgpu/emdawnwebgpu_pkg/LICENSE', 'Copyright The Dawn Authors'],
     ['out/web/CMakeCache.txt', `CMAKE_BUILD_TYPE:STRING=Release\nCMAKE_TOOLCHAIN_FILE:UNINITIALIZED=${join(emscripten, 'cmake/Modules/Platform/Emscripten.cmake').replaceAll('\\', '/')}\n`]]) {
     mkdirSync(join(project, file, '..'), { recursive: true });
@@ -398,7 +402,7 @@ test('every package carries the licences of what is built into it', (t) => {
   }
   const web = packageWeb(project, 'Tidal Relay 2');
   assert.deepEqual(web.unlisted, []);
-  assert.deepEqual(readdirSync(licenses).sort(), ['Emdawnwebgpu.txt', 'Emscripten.txt', 'GLM.txt', 'NOTICES.txt', 'RaySynapse.txt', 'fonts-OFL.txt', 'stb_truetype.txt']);
+  assert.deepEqual(readdirSync(licenses).sort(), ['BasisUniversal.txt', 'Emdawnwebgpu.txt', 'Emscripten.txt', 'GLM.txt', 'NOTICES.txt', 'RaySynapse.txt', 'fonts-OFL.txt', 'stb_truetype.txt']);
   assert.equal(readFileSync(join(licenses, 'stb_truetype.txt'), 'utf8'), 'This software is available under 2 licenses -- choose whichever you prefer.\nALTERNATIVE A - MIT License\nALTERNATIVE B - Public Domain\n---\n');
   assert.equal(readFileSync(join(licenses, 'Emdawnwebgpu.txt'), 'utf8'), 'Copyright The Dawn Authors');
   assert.doesNotMatch(describe(web), /licence/i);
@@ -411,7 +415,7 @@ test('every package carries the licences of what is built into it', (t) => {
   assert.equal(readFileSync(join(licenses, 'Emdawnwebgpu.txt'), 'utf8'), 'Copyright The Dawn Authors\n\nEmscripten bindings');
   // The Windows program has no browser runtime in it and names the C++ runtime it carries.
   const windows = packageWindows(project, 'Tidal Relay 2');
-  assert.deepEqual(readdirSync(join(windows.folder, 'licenses')).sort(), ['GLM.txt', 'NOTICES.txt', 'RaySynapse.txt', 'fonts-OFL.txt']);
+  assert.deepEqual(readdirSync(join(windows.folder, 'licenses')).sort(), ['BasisUniversal.txt', 'GLM.txt', 'NOTICES.txt', 'RaySynapse.txt', 'fonts-OFL.txt']);
   assert.deepEqual(windows.unlisted, ['stb_truetype']);
   notices = readFileSync(join(windows.folder, 'licenses/NOTICES.txt'), 'utf8');
   assert.match(notices, /GLM\. MIT\. GLM\.txt\nstb_truetype\. MIT or public domain\. Its text was not found[^]*Microsoft C\+\+ runtime/);
@@ -1131,14 +1135,14 @@ test('the same words say what an import will do before it runs', converter, asyn
   assert.deepEqual(foresee(json), { clips: [], refused: [], notes: ['skeleton', 'shapes'], leftOut: ['see-through glass', 'lights'] });
   assert.deepEqual(foreseeLines('vase.glb', json).slice(-2), ['vase.glb: Its glow texture is kept as a pattern in one colour.',
     'vase.glb: It also asks for see-through glass, lights. Those are not shown.']);
-  // A refusal is the first line the importer would print, with the same advice.
+  // KTX2 without a PNG or JPEG copy is now accepted out of the box.
   const squeezed = { textures: [{ extensions: { KHR_texture_basisu: { source: 0 } } }], images: [{ mimeType: 'image/ktx2' }] };
-  assert.deepEqual(foreseeLines('crate.glb', squeezed), ['crate.glb cannot be imported. It has KTX2 textures without a PNG or JPEG copy.',
-    'KTX2 textures need a PNG or JPEG copy in the file. Export textures as PNG, JPEG or WebP.']);
-  // The import refuses the same file with the same first line.
+  assert.deepEqual(foreseeLines('crate.glb', squeezed), ['crate.glb stands still']);
+  // A refusal is the first line the importer would print, with the same advice.
+  const unsupported = { extensionsRequired: ['VENDOR_shiny'] };
+  assert.match(foresee(unsupported).refused[0], /requires VENDOR_shiny/);
   const source = readFileSync(join(template, 'models/robot.glb')), length = source.readUInt32LE(12);
-  const edited = { ...robot, extensionsUsed: ['KHR_texture_basisu'], images: [{ mimeType: 'image/ktx2', bufferView: 0 }],
-    textures: [{ extensions: { KHR_texture_basisu: { source: 0 } } }] };
+  const edited = { ...robot, extensionsUsed: ['VENDOR_shiny'], extensionsRequired: ['VENDOR_shiny'] };
   const text = Buffer.from(JSON.stringify(edited).padEnd(Math.ceil(JSON.stringify(edited).length / 4) * 4));
   const head = Buffer.alloc(20), rest = source.subarray(20 + length);
   head.writeUInt32LE(0x46546c67, 0);
@@ -1149,10 +1153,9 @@ test('the same words say what an import will do before it runs', converter, asyn
   writeFileSync(join(folder, 'crate.glb'), Buffer.concat([head, text, rest]));
   const refusal = await importModel(join(folder, 'crate.glb'), join(folder, 'crate.pack')).then(() => null, (error) => error);
   assert.deepEqual(failure('crate.glb', refusal).map((line) => line.replace('could not be', 'cannot be')), foreseeLines('crate.glb', edited));
-  assert.match(foresee({ extensionsRequired: ['VENDOR_shiny'] }).refused[0], /requires VENDOR_shiny/);
   assert.match(foresee({ meshes: [{ primitives: [{ mode: 1 }] }] }).refused[0], /TRIANGLES/);
-  assert.deepEqual(failure('crate.glb', Error(foresee(squeezed).refused[0])).slice(0, 2).map((line) => line.replace('could not be', 'cannot be')),
-    foreseeLines('crate.glb', squeezed));
+  assert.deepEqual(failure('crate.glb', Error(foresee(unsupported).refused[0])).slice(0, 2).map((line) => line.replace('could not be', 'cannot be')),
+    foreseeLines('crate.glb', unsupported));
 });
 
 test('a page foresees a skipped glow texture exactly when the import skips it', converter, async (t) => {
@@ -1490,4 +1493,113 @@ test('a live HUD edit does not touch any installed pack and a rejected batch ret
   assert.equal(recovered.copiedPacks, 1);
   assert.deepEqual(readFileSync(installed), good);
   assert.deepEqual(id('robot.pack'), original[packs.indexOf('robot.pack')]);
+});
+
+test('starter CMake switches transcoder cleanly in both orders, rejects mismatch, and packs match mode (C-new-1)', converter, async (t) => {
+  const studio = process.platform === 'win32' ? findVisualStudio(process.env) : null;
+  const bundled = studio ? bundledTools(studio) : {};
+  const cmake = which('cmake', process.env) ?? (bundled.cmake && existsSync(bundled.cmake) ? bundled.cmake : null);
+  if (!cmake) return t.skip('CMake not found on PATH or Visual Studio');
+
+  const work = temporary(t);
+  // Minimal stub renderer so the real template CMakeLists.txt configures offline with zero FetchContent.
+  const fakeRenderer = join(work, 'renderer');
+  mkdirSync(join(fakeRenderer, 'engine'), { recursive: true });
+  mkdirSync(join(fakeRenderer, 'examples/starter'), { recursive: true });
+  writeFileSync(join(fakeRenderer, 'engine/CMakeLists.txt'), [
+    'option(ENGINE_BASIS_TRANSCODER "transcoder" OFF)',
+    'add_library(engine_device INTERFACE)',
+    'add_library(engine::device ALIAS engine_device)',
+    'add_library(engine_stage INTERFACE)',
+    'add_library(engine::stage ALIAS engine_stage)',
+    'add_library(engine_text INTERFACE)',
+    'add_library(engine::text ALIAS engine_text)',
+    // Every staging function the template calls, so a new one cannot break this stub.
+    ...[...new Set(readFileSync(join(template, 'CMakeLists.txt'), 'utf8').match(/\bengine_stage_\w+/g))]
+      .map((name) => `function(${name} target)\nendfunction()`),
+  ].join('\n'));
+  writeFileSync(join(fakeRenderer, 'examples/starter/import.mjs'), '');
+  writeFileSync(join(fakeRenderer, 'examples/starter/publish.mjs'), '');
+
+  const project = join(work, 'proj');
+  cpSync(template, project, { recursive: true });
+  writeFileSync(join(project, 'raysynapse.json'), JSON.stringify({ title: 'CacheCheck', renderer: pin }));
+
+  const emptyCache = join(work, 'empty-cache');
+  const fullCache = join(work, 'full-cache');
+  mkdirSync(emptyCache, { recursive: true });
+  mkdirSync(join(fullCache, 'transcoder'), { recursive: true });
+  writeFileSync(join(fullCache, 'transcoder/basisu_transcoder.cpp'), '// stub\n');
+
+  const configure = (buildDir, extraArgs, basisEnvDir) =>
+    spawnSync(cmake, [
+      '-S', project, '-B', buildDir,
+      `-DRAYSYNAPSE_ROOT=${fakeRenderer.replaceAll('\\', '/')}`,
+      `-DNODE_EXECUTABLE=${process.execPath.replaceAll('\\', '/')}`,
+      ...extraArgs,
+    ], {
+      encoding: 'utf8',
+      env: { ...process.env, RAYSYNAPSE_BASIS_DIR: basisEnvDir },
+    });
+  const cacheValue = (buildDir, key) => {
+    const text = readFileSync(join(buildDir, 'CMakeCache.txt'), 'utf8');
+    const m = new RegExp(`^${key}:[^=]+=([^\\r\\n]+)$`, 'm').exec(text);
+    return m ? m[1].trim() : null;
+  };
+
+  // Order 1: fast (empty cache -> OFF), then compressed (full cache -> ON) in the SAME folder.
+  const b1 = join(work, 'build-fast-then-comp');
+  let r = configure(b1, ['-DGAME_TEXTURES=fast', '-DENGINE_BASIS_CACHE_DIR='], emptyCache);
+  assert.equal(r.status, 0, r.stderr || r.stdout);
+  assert.equal(cacheValue(b1, 'GAME_TEXTURES'), 'fast');
+  assert.equal(cacheValue(b1, 'ENGINE_BASIS_TRANSCODER'), 'OFF');
+
+  r = configure(b1, ['-DGAME_TEXTURES=compressed', `-DENGINE_BASIS_CACHE_DIR=${fullCache.replaceAll('\\', '/')}`], fullCache);
+  assert.equal(r.status, 0, r.stderr || r.stdout);
+  assert.equal(cacheValue(b1, 'GAME_TEXTURES'), 'compressed');
+  assert.equal(cacheValue(b1, 'ENGINE_BASIS_TRANSCODER'), 'ON');
+
+  // Order 2: compressed (full cache -> ON), then fast (empty cache -> OFF) in the SAME folder.
+  const b2 = join(work, 'build-comp-then-fast');
+  r = configure(b2, ['-DGAME_TEXTURES=compressed', `-DENGINE_BASIS_CACHE_DIR=${fullCache.replaceAll('\\', '/')}`], fullCache);
+  assert.equal(r.status, 0, r.stderr || r.stdout);
+  assert.equal(cacheValue(b2, 'GAME_TEXTURES'), 'compressed');
+  assert.equal(cacheValue(b2, 'ENGINE_BASIS_TRANSCODER'), 'ON');
+
+  r = configure(b2, ['-DGAME_TEXTURES=fast', '-DENGINE_BASIS_CACHE_DIR='], emptyCache);
+  assert.equal(r.status, 0, r.stderr || r.stdout);
+  assert.equal(cacheValue(b2, 'GAME_TEXTURES'), 'fast');
+  assert.equal(cacheValue(b2, 'ENGINE_BASIS_TRANSCODER'), 'OFF');
+
+  // Explicit mismatch (GAME_TEXTURES=compressed with ENGINE_BASIS_TRANSCODER=OFF) must fail configure.
+  const b3 = join(work, 'build-mismatch');
+  r = configure(b3, ['-DGAME_TEXTURES=compressed', '-DENGINE_BASIS_TRANSCODER=OFF'], fullCache);
+  assert.notEqual(r.status, 0, 'CMake must reject GAME_TEXTURES=compressed when ENGINE_BASIS_TRANSCODER=OFF');
+  assert.match(r.stderr + r.stdout, /GAME_TEXTURES=compressed requires ENGINE_BASIS_TRANSCODER=ON/);
+
+  // Packager belt-and-suspenders guard refuses to package a mismatched cache.
+  const badPkgProj = join(work, 'bad-pkg');
+  mkdirSync(join(badPkgProj, 'out/windows/player'), { recursive: true });
+  writeFileSync(join(badPkgProj, 'out/windows/CMakeCache.txt'), 'GAME_TEXTURES:STRING=compressed\nENGINE_BASIS_TRANSCODER:BOOL=OFF\n');
+  assert.throws(() => packageWindows(badPkgProj, 'BadPkg'), /GAME_TEXTURES=compressed but ENGINE_BASIS_TRANSCODER is OFF/);
+
+  // Inspect actual packs produced by fast vs compressed mode on a textured GLB.
+  const doc = new gltf.Document(), buf = doc.createBuffer();
+  const img = doc.createTexture('albedo').setMimeType('image/png')
+    .setImage(png.sync.write({ width: 16, height: 16, data: Buffer.alloc(16 * 16 * 4, 200) }));
+  const mat = doc.createMaterial('M').setBaseColorTexture(img);
+  const pos = doc.createAccessor().setType('VEC3').setArray(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0])).setBuffer(buf);
+  const nrm = doc.createAccessor().setType('VEC3').setArray(new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1])).setBuffer(buf);
+  const uv = doc.createAccessor().setType('VEC2').setArray(new Float32Array([0, 0, 1, 0, 0, 1])).setBuffer(buf);
+  const prim = doc.createPrimitive().setMaterial(mat).setAttribute('POSITION', pos).setAttribute('NORMAL', nrm).setAttribute('TEXCOORD_0', uv);
+  doc.createScene('S').addChild(doc.createNode('N').setMesh(doc.createMesh('M').addPrimitive(prim)));
+  const texGlb = join(project, 'models/tex.glb');
+  await new gltf.NodeIO().write(texGlb, doc);
+
+  const fastInfo = await importForGame(texGlb, join(work, 'tex-fast.pack'), project, { textures: 'fast' });
+  assert.equal(fastInfo.textures[0].storedFormat, 'srgb8');
+  if (!basisTestSkipReason('all')) {
+    const compInfo = await importForGame(texGlb, join(work, 'tex-comp.pack'), project, { textures: 'compressed' });
+    assert.equal(compInfo.textures[0].storedFormat, 'uastcsrgb');
+  }
 });

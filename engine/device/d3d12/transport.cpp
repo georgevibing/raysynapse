@@ -476,6 +476,7 @@ struct Pipeline::Impl {
             }
         }
         auto bindings = render::bindMaterials(scene);
+        geometry.compression.forceUncompressed = config.forceUncompressedTextures;
         geometry.upload(context, heap, scene, bindings, {.reserved = firstMaterial, .hitRecords = trace});
         if (quality.materialMaps) {
             sets = std::make_unique<MapSets>();
@@ -759,7 +760,7 @@ struct Pipeline::Impl {
         static_assert(d3d12::StudioTimestamps::FRAME_START == 0);
         start = timestamps[cursor].queries.Get();
 #endif
-        const auto charge = d3d12::measureMaps(*context.gpu.Get(), plan, firstMaterial);
+        const auto charge = d3d12::measureMaps(*context.gpu.Get(), plan, firstMaterial, geometry.compression);
         sets->budget.replace(charge, [&](auto spare) {
             auto next = geometry.replacePlanned(context, sets->originals, plan, firstMaterial,
                                                 std::move(spare), start);
@@ -928,7 +929,7 @@ struct Pipeline::Impl {
         // Validation failures record nothing, so the caller can correct the input and retry.
         validateLighting({.clear = clear});
         auto& v = ensureViews();
-        detail::checkHud(hud.quads(), v.hud.modes(), v.drawn);
+        detail::checkHud(hud.quads(), v.hud.modes(), v.drawn, v.hud.formats(), geometry.sourceFormats());
         v.failed = true;
         auto& slot = v.slots[v.cursor];
         auto& list = openCommands(context, slot);
@@ -1367,6 +1368,9 @@ Pipeline::~Pipeline() = default;
 std::string Pipeline::adapter() const {
     return impl_->context.name;
 }
+TextureStats Pipeline::textureStats() const {
+    return impl_->geometry.textureStats();
+}
 std::optional<std::uint64_t> Pipeline::localMemoryHeadroom() const noexcept {
     DXGI_QUERY_VIDEO_MEMORY_INFO info{};
     if (FAILED(impl_->context.adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info)))
@@ -1417,7 +1421,8 @@ void Pipeline::setHud(const Hud& hud) {
         impl.overlay = std::move(next);
     }
     // The direct window path cannot show render targets. Sprites, text and rectangles only.
-    detail::checkHud(hud.quads(), impl.overlay->pass.modes(), {});
+    detail::checkHud(hud.quads(), impl.overlay->pass.modes(), {}, impl.overlay->pass.formats(),
+                     impl.geometry.sourceFormats());
     impl.overlay->quads.assign(hud.quads().begin(), hud.quads().end());
     impl.overlay->sheet = hud.glyphSheet();
 }
