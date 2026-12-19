@@ -130,10 +130,10 @@ Web hosts request whichever of `texture-compression-bc`, `texture-compression-as
 
 ### Transcoding cost and threading
 
-Transcoding runs on the CPU via Basis Universal `v1_50_0_2` and allocates one temporary buffer of the resolved GPU format size per mip before upload. Measured in Release on one desktop CPU (`engine-transcode-tests`, 1024×1024 single mip): **4.37 ms/MP** to BC7, **1.07 ms/MP** to ASTC 4×4 and **1.80 ms/MP** to RGBA8.
+Transcoding runs on the CPU via Basis Universal `v1_50_0_2` and allocates one temporary buffer of the resolved GPU format size per mip before upload. Measured in Release on one desktop CPU (`engine-transcode-tests`, varied multi-mode UASTC 4×4 blocks covering modes 12, 19, 27, 28, 31): **16.79 ms** on first use (includes one-time `basisu_transcoder_init`), then steady-state **11.25 ms/MP** to BC7, **5.17 ms/MP** to ASTC 4×4 and **6.56 ms/MP** to RGBA8.
 
 - **Synchronous upload paths** (initial `Device`/`Pipeline` construction, `Pipeline::edit`, `stage.retexture`, `MeshStream` map batches, `setMaterialMaps`) transcode on the caller's thread if the texture is still `Format::uastc`/`uastcsrgb`.
-- **Off-thread preparation:** call `engine::gpu::prepareTexture(texture, support)` or `engine::gpu::prepareSceneTextures(scene, support)` (from `engine/device/transcode.hpp`) on a worker thread before submitting the scene or edit; the upload then sees the resolved GPU format directly and does zero transcoding on the render thread. [District](../../examples/district/main.cpp) uses this inside its `assets::Stream` worker.
+- **Off-thread preparation:** call `engine::gpu::prepareTexture(texture, support)` or `engine::gpu::prepareSceneTextures(scene, support)` (from `engine/device/transcode.hpp`) on a worker thread before submitting the scene or edit; the upload then sees the resolved GPU format directly and does zero transcoding on the render thread. [District](../../examples/district/main.cpp) uses this inside its `assets::Stream` worker (in default browser builds without `-pthread`, `assets::Stream` runs cooperatively on the main thread).
 
 ### Design choice: universal UASTC 4×4 vs precompressed variants
 
@@ -153,7 +153,7 @@ Design (a) was chosen for four reasons grounded in the [Khronos KTX 2.0 specific
 
 - Base dimensions must be multiples of 4 to store UASTC 4×4 blocks (D3D12 and WebGPU block-alignment requirement). Non-4-aligned textures (such as `13×19` or `1×1`) stay uncompressed (`rgba8`/`srgb8`) automatically.
 - Complete mip chains down to `1×1` are encoded per level (level 3 no-RDO for linear normal/ORM maps, level 2 for sRGB colour); encoding is deterministic for identical inputs and options. Tail mips at or below 16×16 on 2D normal spheres and 4-channel ORM maps remain slightly outside the frozen per-mip gates (see the [expected-miss table](../../docs/progress.md#compressed-textures-for-every-webgpu-device) and [parked issues](../../docs/roadmap.md#parked-issues)).
-- HUD sprites require uncompressed `rgba8` / `srgb8` textures and refuse block-compressed or universal (`uastc`/`uastcsrgb`) source formats even under forced uncompressed fallback, naming the format and `"HUD sprite"`. Pass `uncompressedTextures: ['name']` (or `--uncompressed-texture name`) to keep HUD-targeted textures uncompressed under `--textures compressed`. See [feature compatibility](../../docs/game-api.md#which-features-work-together).
+- HUD sprites sample resolved 8-bit UNORM and block-compressed (`bc7`, `astc4x4`, `etc2`, and transcoded `uastc`) scene textures natively on both D3D12 and WebGPU, so dev and packaged starter builds behave identically. HDR `rgba16f` and unresolved `uastc` formats are still refused naming the format and `"HUD sprite"`. Pass `uncompressedTextures: ['name']` (or `--uncompressed-texture name`) if a host chooses to keep specific maps uncompressed under `--textures compressed`. See [feature compatibility](../../docs/game-api.md#which-features-work-together).
 - On ETC2-only devices without ASTC or BC, UASTC→ETC2 RGBA8 misses the quality gates on mips 1+ across all four map kinds (colour down to 14.81 dB, normal up to 13.68°, ORM down to 10.40 dB, cutout 2.34%). Universal UASTC textures therefore fall back to uncompressed RGBA8/sRGB8 and report the reason in `TextureStats::fallbackReason`.
 
 ## Write a scene in code
