@@ -4,6 +4,7 @@
 #include "renderer.hpp"
 #include "terrain.hpp"
 
+#include <array>
 #include <chrono>
 #include <cstring>
 #include <cstdio>
@@ -698,6 +699,118 @@ void checkInputs() {
     rejects([&] { Terrain t(Heights{65, 65, 1, {}, {}, raw, -1}); }, "Heights::metresPerCode");
 }
 
+// Layer weights: the finest level carries the caller's map exactly, coarser levels a filtered
+// map, paint() marks every chunk whose colours change, and a wrong-size map is refused.
+void checkWeights() {
+    const auto grid = hills(129, 1);
+    const std::size_t n = std::size_t(grid.columns) * grid.rows;
+    std::vector<std::uint8_t> map(4 * n);
+    for (std::size_t i = 0; i < n; ++i) {
+        const auto c = i % grid.columns, r = i / grid.columns;
+        map[4 * i + 0] = std::uint8_t(c * 2);
+        map[4 * i + 1] = std::uint8_t(r * 2);
+        map[4 * i + 2] = std::uint8_t((c * 37 + r * 11) % 256);
+        map[4 * i + 3] = 255;
+    }
+    auto view = grid.view();
+    view.weights = map;
+    Terrain t(view, {.chunk = 8, .pixelError = .05f, .chunks = 4096});
+    check(t.weighted() && t.weightBytes() > n * 8, "Weights were not kept");
+    // Level 0 is exact.
+    float worst = 0;
+    for (const auto c : chunks(t, 0)) {
+        const auto m = mesh(t, c);
+        for (std::uint32_t z = 0; z <= 8; ++z)
+            for (std::uint32_t x = 0; x <= 8; ++x) {
+                const auto i = std::size_t(c.row * 8 + z) * grid.columns + c.column * 8 + x;
+                for (int k = 0; k < 4; ++k)
+                    worst = std::max(worst, std::abs(m.first[z * 9 + x].color[k] * 255 - map[4 * i + k]));
+            }
+    }
+    // A coarse level of a constant map is the constant; of a linear ramp, the ramp (the tent is
+    // symmetric) away from the border.
+    float ramp = 0;
+    for (const auto c : chunks(t, 3)) {
+        const auto m = mesh(t, c);
+        for (std::uint32_t z = 1; z < 8; ++z)
+            for (std::uint32_t x = 1; x < 8; ++x) {
+                const auto col = (c.column * 8 + x) * 8, row = (c.row * 8 + z) * 8;
+                if (col + 8 >= grid.columns || row + 8 >= grid.rows)
+                    continue;
+                ramp = std::max({ramp, std::abs(m.first[z * 9 + x].color.r * 255 - float(col * 2)),
+                                 std::abs(m.first[z * 9 + x].color.a * 255 - 255)});
+            }
+    }
+    // Without weights every vertex is white, as before.
+    Terrain plain(grid.view(), {.chunk = 8});
+    const auto white = mesh(plain, chunks(plain, 1)[3]);
+    check(std::ranges::all_of(white.first, [](const Vertex& v) { return v.color == glm::vec4(1); }),
+          "A terrain without weights has coloured vertices");
+    // paint() marks every chunk it changes. Show every finest chunk first.
+    Perspective camera{t.position(64, 64) + glm::vec3(0, .5f, 0), {0, -1, 0}, 1.2f, 1, .1f, 1e4f};
+    camera.up = {0, 0, 1};
+    std::uint32_t changed = 0, missed = 0, naiveMissed = 0, marked = 0, shown = 0;
+    std::array<std::uint32_t, 8> levels{};
+    for (const float above : {.5f, 30.f, 120.f}) {
+        // Higher cameras draw coarser chunks, whose filtered colours reach further.
+        auto cam = camera;
+        cam.eye = t.position(30, 41) + glm::vec3(0, above, 0);
+        Terrain painted(view, {.chunk = 8, .pixelError = above < 1 ? .05f : 1.f, .chunks = 4096});
+        (void)painted.update(cam, above < 1 ? 100000 : 400);
+        painted.written();
+        std::vector<std::vector<Vertex>> before(painted.slots());
+        for (std::uint32_t s = 0; s < painted.slots(); ++s)
+            if (painted.shown(s)) {
+                before[s].resize(painted.chunkVertices());
+                (void)painted.write(s, before[s]);
+                ++shown;
+            }
+        const std::uint32_t c0 = 29, r0 = 41, w = 3, h = 2; // Ends one sample before a border at 32.
+        std::vector<std::uint8_t> patch(4 * w * h, 200);
+        marked += painted.paint(c0, r0, w, h, patch);
+        std::vector<bool> isPending(painted.slots());
+        for (const auto s : painted.pending())
+            isPending[s] = true;
+        for (std::uint32_t s = 0; s < painted.slots(); ++s) {
+            if (!painted.shown(s))
+                continue;
+            std::vector<Vertex> after(painted.chunkVertices());
+            (void)painted.write(s, after);
+            const bool differs = std::memcmp(after.data(), before[s].data(), after.size() * sizeof(Vertex)) != 0;
+            changed += differs;
+            missed += differs && !isPending[s];
+            // Negative control: mark only chunks holding a painted sample.
+            const auto c = *painted.chunk(s);
+            levels[c.level] += differs;
+            const std::uint32_t span = 8u << c.level;
+            const bool holds = c.column * span <= c0 + w - 1 && (c.column + 1) * span >= c0 &&
+                               c.row * span <= r0 + h - 1 && (c.row + 1) * span >= r0;
+            naiveMissed += differs && !holds;
+        }
+        // A refused paint changes nothing.
+        const auto pendingBefore = painted.pending().size();
+        rejects([&] { (void)painted.paint(c0, r0, w, h, std::span(patch).first(7)); }, "Terrain paint rgba");
+        rejects([&] { (void)painted.paint(128, r0, w, h, patch); }, "Terrain paint region");
+        check(pendingBefore == painted.pending().size(), "A refused paint marked chunks");
+    }
+    std::printf("weights: level 0 within %.4f codes of the map, level 3 within %.4f codes of a ramp; paint from three "
+                "heights marked %u, changed %u (levels 0 to 3: %u %u %u %u), %u changed but unmarked; marking only "
+                "chunks holding a sample would miss %u\n",
+                worst, ramp, marked, changed, levels[0], levels[1], levels[2], levels[3], missed, naiveMissed);
+    check(worst <= 1e-3f, "Level 0 weights differ from the map");
+    check(ramp <= .51f, "Level 3 weights do not keep a ramp");
+    check(changed > 0 && missed == 0, "paint changed a chunk it did not mark");
+    check(naiveMissed > 0, "The paint check cannot see a too-narrow marking");
+    // Inputs.
+    auto shortMap = view;
+    shortMap.weights = std::span(map).first(4 * n - 4);
+    rejects([&] { Terrain bad(shortMap); }, "Heights::weights");
+    rejects([&] { (void)plain.paint(0, 0, 1, 1, std::span(map).first(4)); }, "Heights::weights");
+    // Negative control: the full map is accepted.
+    Terrain good(view);
+    check(good.weighted(), "A valid weight map was refused");
+}
+
 void checkEmpty() {
     Terrain empty(Heights{});
     check(empty.empty() && empty.slots() == 0 && !empty.height(0, 0) && !empty.raycast({{0, 5, 0}, {0, -1, 0}, 10}),
@@ -727,6 +840,7 @@ void checkOneChunk() {
 
 int main() try {
     checkInputs();
+    checkWeights();
     checkEmpty();
     checkOneChunk();
     for (const auto chunk : {8u, 32u}) {

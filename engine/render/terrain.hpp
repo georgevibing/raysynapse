@@ -20,6 +20,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace engine::render {
@@ -34,6 +35,10 @@ struct Heights {
     std::span<const float> metres{};     // Heights in metres.
     std::span<const std::uint16_t> codes{}; // Or 16-bit heights: code * metresPerCode metres.
     float metresPerCode = 1;
+    // Optional layer weights: RGBA8, one texel a sample, 4 bytes each in the same order, or empty.
+    // Vertex::color carries them, divided by 255, for a host surface shader to blend layers. A
+    // coarser level carries them filtered over its cell. Empty: every vertex colour is white.
+    std::span<const std::uint8_t> weights{};
 };
 
 struct TerrainSettings {
@@ -85,6 +90,12 @@ class Terrain {
         Q_ = settings.chunk;
         if (empty())
             return;
+        if (!heights.weights.empty()) {
+            weight_.emplace_back(height_.size());
+            for (std::size_t i = 0; i < height_.size(); ++i)
+                for (int k = 0; k < 4; ++k)
+                    weight_[0][i][k] = std::uint16_t(heights.weights[4 * i + std::size_t(k)] * 257u);
+        }
         tilesX_ = (columns_ - 2) / Q_ + 1;
         tilesZ_ = (rows_ - 2) / Q_ + 1;
         top_ = std::uint32_t(std::bit_width(std::bit_ceil(std::max(tilesX_, tilesZ_)) - 1));
@@ -98,6 +109,11 @@ class Terrain {
         nodes_.resize(offset);
         tileError_.assign(std::size_t(top_ + 1) * tilesX_ * tilesZ_, 0.f);
         refresh(0, 0, columns_ - 1, rows_ - 1);
+        if (!weight_.empty()) {
+            for (std::uint32_t level = 1; level <= top_; ++level)
+                weight_.emplace_back(std::size_t(((columns_ - 1) >> level) + 1) * (((rows_ - 1) >> level) + 1));
+            filter(0, 0, columns_ - 1, rows_ - 1);
+        }
         const auto capacity = std::min<std::uint64_t>(settings.chunks, nodes_.size());
         slots_.assign(capacity, Slot{});
         selected_.reserve(capacity);
@@ -116,6 +132,26 @@ class Terrain {
     [[nodiscard]] std::uint32_t levels() const noexcept { return empty() ? 0 : top_ + 1; }
     // Caller heights in metres, relative to origin.y, row-major.
     [[nodiscard]] std::span<const float> heights() const noexcept { return height_; }
+    [[nodiscard]] std::uint64_t weightBytes() const noexcept {
+        std::uint64_t bytes = 0;
+        for (const auto& w : weight_)
+            bytes += w.size() * sizeof(glm::u16vec4);
+        return bytes;
+    }
+    // Whether Heights::weights was given: vertex colours carry layer weights.
+    [[nodiscard]] bool weighted() const noexcept { return !weight_.empty(); }
+    // Layer weights a chunk of `level` carries at sample (c, r), 0 to 1. Level 0 is the caller's map;
+    // each level up filters the one below with a 1-2-1 tent around its own samples.
+    [[nodiscard]] glm::vec4 weight(std::uint32_t level, std::uint32_t c, std::uint32_t r) const {
+        if (weight_.empty())
+            return glm::vec4(1);
+        const std::uint32_t s = 1u << level;
+        if (level > top_ || c % s || r % s) // The clamped last row or column of a chunk.
+            level = 0;
+        const auto& w = weight_[level];
+        const std::uint32_t wide = ((columns_ - 1) >> level) + 1;
+        return glm::vec4(w[std::size_t(r >> level) * wide + (c >> level)]) / 65535.f;
+    }
 
     // Fixed storage: every slot has the same vertex and index count.
     [[nodiscard]] std::uint32_t chunkVertices() const noexcept { return (Q_ + 1) * (Q_ + 1) + 4 * (Q_ + 1); }
@@ -133,7 +169,7 @@ class Terrain {
     [[nodiscard]] std::uint64_t cpuBytes() const noexcept {
         return height_.size() * sizeof(float) + tileError_.size() * sizeof(float) + nodes_.size() * sizeof(Node) +
                slots_.size() * sizeof(Slot) + heap_.capacity() * sizeof(Entry) +
-               (selected_.capacity() + pending_.capacity()) * sizeof(std::uint32_t);
+               (selected_.capacity() + pending_.capacity()) * sizeof(std::uint32_t) + weightBytes();
     }
 
     // Indices of one slot, for vertices starting at `base` in the scene's vertex array.
@@ -417,12 +453,7 @@ class Terrain {
     // Throws std::invalid_argument naming the field before anything changes.
     std::uint32_t edit(std::uint32_t column, std::uint32_t row, std::uint32_t columns, std::uint32_t rows,
                        std::span<const float> metres) {
-        if (empty() || columns == 0 || rows == 0 || column >= columns_ || row >= rows_ ||
-            columns > columns_ - column || rows > rows_ - row)
-            throw std::invalid_argument("Terrain edit region (column " + std::to_string(column) + ", row " +
-                                        std::to_string(row) + ", " + std::to_string(columns) + " by " +
-                                        std::to_string(rows) + ") lies outside the " + std::to_string(columns_) +
-                                        " by " + std::to_string(rows_) + " grid");
+        region(column, row, columns, rows, "edit");
         if (metres.size() != std::size_t(columns) * rows)
             throw std::invalid_argument("Terrain edit metres has " + std::to_string(metres.size()) +
                                         " values for a region of " + std::to_string(std::size_t(columns) * rows));
@@ -432,13 +463,31 @@ class Terrain {
             std::ranges::copy(metres.subspan(std::size_t(r) * columns, columns),
                               height_.begin() + std::ptrdiff_t(std::size_t(row + r) * columns_ + column));
         refresh(column, row, column + columns - 1, row + rows - 1);
+        // Normals read one level step around, skirts the coarsest level's cell.
+        const std::int64_t far = std::int64_t(1) << top_;
+        return mark(column, row, columns, rows, [far](std::uint32_t) { return far; });
+    }
+
+  private:
+    void region(std::uint32_t column, std::uint32_t row, std::uint32_t columns, std::uint32_t rows,
+                const char* what) const {
+        if (empty() || columns == 0 || rows == 0 || column >= columns_ || row >= rows_ ||
+            columns > columns_ - column || rows > rows_ - row)
+            throw std::invalid_argument(std::string("Terrain ") + what + " region (column " + std::to_string(column) +
+                                        ", row " + std::to_string(row) + ", " + std::to_string(columns) + " by " +
+                                        std::to_string(rows) + ") lies outside the " + std::to_string(columns_) +
+                                        " by " + std::to_string(rows_) + " grid");
+    }
+    // Mark drawn chunks within `reach(level)` samples of a rectangle for rewriting.
+    template <class Reach>
+    std::uint32_t mark(std::uint32_t column, std::uint32_t row, std::uint32_t columns, std::uint32_t rows,
+                       Reach&& reachOf) {
         std::uint32_t marked = 0;
         for (auto& slot : slots_) {
             if (slot.node == none)
                 continue;
             const auto c = describe(slot.node);
-            // Normals read one level step around, skirts the coarsest level's cell.
-            const std::int64_t span = std::int64_t(Q_) << c.level, reach = std::int64_t(1) << top_;
+            const std::int64_t span = std::int64_t(Q_) << c.level, reach = reachOf(c.level);
             const std::int64_t x0 = c.column * span - reach, x1 = (c.column + 1) * span + reach;
             const std::int64_t z0 = c.row * span - reach, z1 = (c.row + 1) * span + reach;
             if (x1 >= column && x0 <= std::int64_t(column + columns - 1) && z1 >= row &&
@@ -452,6 +501,60 @@ class Terrain {
             if (slots_[s].node != none && slots_[s].dirty)
                 pending_.push_back(s);
         return marked;
+    }
+    // Rebuild the coarser weight levels over a rectangle of finest samples changed.
+    void filter(std::uint32_t c0, std::uint32_t r0, std::uint32_t c1, std::uint32_t r1) {
+        for (std::uint32_t level = 1; level < weight_.size(); ++level) {
+            const std::uint32_t wide = ((columns_ - 1) >> level) + 1, tall = ((rows_ - 1) >> level) + 1;
+            const std::uint32_t below = ((columns_ - 1) >> (level - 1)) + 1, belowTall = ((rows_ - 1) >> (level - 1)) + 1;
+            // Entries of the level below c0..c1 changed; this level's i reads 2i - 1 to 2i + 1.
+            c0 = c0 / 2;
+            r0 = r0 / 2;
+            c1 = std::min((c1 + 1) / 2, wide - 1);
+            r1 = std::min((r1 + 1) / 2, tall - 1);
+            const auto& from = weight_[level - 1];
+            auto& to = weight_[level];
+            for (std::uint32_t j = r0; j <= r1; ++j)
+                for (std::uint32_t i = c0; i <= c1; ++i) {
+                    glm::vec4 sum(0);
+                    float total = 0;
+                    for (int dj = -1; dj <= 1; ++dj)
+                        for (int di = -1; di <= 1; ++di) {
+                            const std::int64_t x = std::int64_t(2 * i) + di, z = std::int64_t(2 * j) + dj;
+                            if (x < 0 || z < 0 || x >= below || z >= belowTall)
+                                continue;
+                            const float k = float((2 - std::abs(di)) * (2 - std::abs(dj)));
+                            sum += k * glm::vec4(from[std::size_t(z) * below + std::size_t(x)]);
+                            total += k;
+                        }
+                    to[std::size_t(j) * wide + i] = glm::u16vec4(glm::round(sum / total));
+                }
+        }
+    }
+
+  public:
+
+    // Replace layer weights over a rectangle of samples: RGBA8, 4 bytes a sample, row-major in the
+    // rectangle. Checks everything first and changes nothing on failure. Marks the drawn chunks
+    // whose colours change, like edit(). Returns how many it marked.
+    std::uint32_t paint(std::uint32_t column, std::uint32_t row, std::uint32_t columns, std::uint32_t rows,
+                        std::span<const std::uint8_t> rgba) {
+        if (weight_.empty())
+            throw std::invalid_argument("Terrain paint needs a terrain built with Heights::weights");
+        region(column, row, columns, rows, "paint");
+        if (rgba.size() != 4 * std::size_t(columns) * rows)
+            throw std::invalid_argument("Terrain paint rgba has " + std::to_string(rgba.size()) +
+                                        " bytes for a region of " + std::to_string(std::size_t(columns) * rows) +
+                                        " samples; RGBA8 needs 4 a sample");
+        for (std::uint32_t r = 0; r < rows; ++r)
+            for (std::uint32_t c = 0; c < columns; ++c)
+                for (int k = 0; k < 4; ++k)
+                    weight_[0][std::size_t(row + r) * columns_ + column + c][k] =
+                        std::uint16_t(rgba[4 * (std::size_t(r) * columns + c) + std::size_t(k)] * 257u);
+        filter(column, row, column + columns - 1, row + rows - 1);
+        // A level-L weight reads the level below one of its samples each way, and so on down:
+        // 2^(L-1) + ... + 1 = 2^L - 1 finest samples.
+        return mark(column, row, columns, rows, [](std::uint32_t level) { return (std::int64_t(1) << level) - 1; });
     }
 
     // Largest vertical distance in metres between a chunk's mesh and the finest surface over
@@ -502,6 +605,7 @@ class Terrain {
     float spacing_ = 1, lowest_ = 0, highest_ = 0;
     glm::vec3 origin_{0};
     std::vector<float> height_;
+    std::vector<std::vector<glm::u16vec4>> weight_; // [level][sample of the level], 65535 = 1.
     std::vector<float> tileError_; // [level][tile]: the level's mesh against the finest, over one leaf tile.
     std::vector<Level> levels_;
     std::vector<Node> nodes_;
@@ -549,6 +653,10 @@ class Terrain {
         if (!g.metres.empty())
             for (std::size_t i = 0; i < n; ++i)
                 checkHeight(g.metres[i], "Terrain Heights::metres", i);
+        if (!g.weights.empty() && g.weights.size() != 4 * n)
+            throw std::invalid_argument("Terrain Heights::weights has " + std::to_string(g.weights.size()) +
+                                        " bytes; RGBA8 at one texel a sample needs 4 * columns * rows = " +
+                                        std::to_string(4 * n));
         if (n && (float(g.columns - 1) * g.spacing > 2e7f || float(g.rows - 1) * g.spacing > 2e7f))
             throw std::invalid_argument("Terrain Heights::spacing times the grid size must stay within 20000 km");
     }
@@ -633,7 +741,7 @@ class Terrain {
         t = glm::normalize(t);
         const auto p = position(c, r);
         const glm::vec2 uv(float(c) * spacing_ / settings_.tiling, float(r) * spacing_ / settings_.tiling);
-        return {p, n, uv, glm::vec4(t, -1), glm::vec4(1)};
+        return {p, n, uv, glm::vec4(t, -1), weight(std::uint32_t(std::countr_zero(step)), c, r)};
     }
 
     [[nodiscard]] std::optional<Cell> locate(float x, float z) const {
@@ -645,7 +753,8 @@ class Terrain {
         const auto c = std::min(std::uint32_t(fx), columns_ - 2), r = std::min(std::uint32_t(fz), rows_ - 2);
         return Cell{c, r, float(fx - c), float(fz - r)};
     }
-    template <class F> [[nodiscard]] auto interpolate(const Cell& cell, F&& f) const {
+    template <class F>
+    [[nodiscard]] auto interpolate(const Cell& cell, F&& f) const -> std::invoke_result_t<F&, std::uint32_t, std::uint32_t> {
         const auto c = cell.c, r = cell.r;
         const float u = cell.u, v = cell.v;
         if (u >= v) // Triangle (00, 11, 10)
