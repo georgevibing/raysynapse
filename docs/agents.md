@@ -186,6 +186,20 @@ Checks Node.js, git, the pinned or local renderer, Visual Studio C++ (on Windows
 }
 ```
 
+### `./dev docs [topic] [--json]`
+
+Reads the pinned, header-generated API digest (`.raysynapse/api/`) and compiled starter recipes (`.raysynapse/recipes/`) completely offline — even in a standalone game created from `create-raysynapse` before any renderer checkout is fetched:
+
+- `./dev docs` — prints the combined API digest module table and recipe index.
+- `./dev docs <module>` (for example `./dev docs stage`, `./dev docs pipeline`, `./dev docs animation`) — prints that module's digest (~40–200 lines) instead of multi-thousand-line headers.
+- `./dev docs <recipe>` (for example `./dev docs animation-graph`, `./dev docs sun-shadow-cascades`) — prints a compiled <= 60-line copy-paste recipe.
+- `./dev docs <symbol>` (for example `./dev docs setSunCascades` or `./dev docs Stage::spawn`) — looks up the matching module and line(s).
+- Unknown topics exit `1` with `RS-DOCS-NOT-FOUND` and list available modules.
+
+The digest is generated directly from public headers by `node tools/digest.mjs` into [docs/api/index.md](api/index.md) and refreshed in `.raysynapse/api/` and `.raysynapse/recipes/` by `./dev new`, `create-raysynapse`, and `./dev upgrade`. Every recipe in [docs/recipes/index.md](recipes/index.md) is extracted and compiled against the starter template on Windows (MSVC) and Emscripten (WebGPU) in `examples/starter/recipes.test.mjs`.
+
+For browsing agents, `make site` writes `llms.txt`, `llms-full.txt` (all API digests and recipes concatenated), and a plain Markdown copy (`index.md`) beside every HTML guide.
+
 ### Existing commands with `--json`
 
 Every existing command also supports `--json`:
@@ -300,11 +314,17 @@ void state(host::StateWriter& out) const override {
 - **Codex, Gemini CLI, Cursor and other AGENTS-aware tools** read `AGENTS.md` automatically at the project root.
 - **Playwright for headless browser checks**: install `playwright-core` and Chromium into `out/tools/playwright` (`npm --prefix out/tools/playwright install --no-save playwright-core && npx --prefix out/tools/playwright playwright-core install chromium`) or set `PLAYWRIGHT_PATH` to an existing `playwright-core` folder matching the installed Chromium build (for example `playwright-core@1.66.0` for `chromium-1259`). `./dev doctor --json` detects installed `ms-playwright/chromium-*` folders and prints exact platform-specific commands.
 
+## Linux containers without a GPU (software WebGPU)
+
+Browser rendering stays **WebGPU-only** everywhere. On Linux hosts and cloud CI containers where `/dev/dri/renderD*` is absent or inaccessible (or when `RAYSYNAPSE_SOFTWARE_GPU=1` is set), `./dev doctor`, `./dev check --web --json` and `./dev shot --web` automatically launch headless Chromium with Dawn's Vulkan SwiftShader software WebGPU adapter (`--enable-unsafe-webgpu --enable-features=Vulkan --use-vulkan=swiftshader --enable-unsafe-swiftshader --ignore-gpu-blocklist --disable-gpu-sandbox`), and `support.js` retries `requestAdapter({ forceFallbackAdapter: true })` only when the hardware adapter request returns `null`.
+
+Whenever Chromium runs on a software WebGPU adapter, JSON output sets `softwareAdapter: true` (in `players.web.softwareAdapter` for `check`, top-level `softwareAdapter` for `shot`, and `checks.gpu.softwareAdapter` for `doctor`) and text output adds `[software WebGPU; timings not hardware-representative]` so nobody mistakes CPU-emulated frame times for real GPU performance. Use `--frames 10 --timeout 180` on slow CI CPUs.
+
 ## Limits
 
-- Browser rendering is WebGPU-only and requires desktop Chromium with a hardware WebGPU adapter.
+- Browser rendering is WebGPU-only and requires desktop Chromium with a hardware or Linux SwiftShader software WebGPU adapter.
 - Headless browser runs require Playwright (`PLAYWRIGHT_PATH` or installed in `out/tools/playwright` or `node_modules`).
 - `./dev check --windows` enables the D3D12 debug layer by default, which requires the Windows Graphics Tools optional feature (`--no-debug` skips it on machines without Graphics Tools).
 - Runtime C++ exceptions report the phase (`createGame`, `Game::update`, `Game::draw`, `capture`), frame reached and exception message; exact source file and line are included only when debug symbols provide them, otherwise the message states plainly that the source location is unavailable.
-- Frame timings reported by `check` and `shot` are indicative single-run measurements; do not treat them as serial GPU benchmarks while other builds share the GPU.
+- Frame timings reported by `check` and `shot` are indicative single-run measurements (and software WebGPU timings on Linux containers are not hardware-representative); do not treat them as serial GPU benchmarks while other builds share the GPU.
 - `docs/errors.md` and `game.schema.json` cover starter tools and `game.json`; custom CMake targets or third-party tools report generic `RS-BUILD-FAILED` until parsed.
