@@ -98,9 +98,10 @@ class Player {
     bool advance(double dt);
     // Show a pose computed elsewhere, for example by an Animator, instead of clip playback.
     // locals holds one transform per bone and weights one value per morph, or none to keep the
-    // rest weights. Until the next play, seek, resumeFrom or bind, advance only checks its time
-    // and keeps this pose, so Stage::update skins it. Layers, rotate, aim, reach and morph still
-    // apply on top. A wrong count or a nonfinite value returns false and changes nothing.
+    // rest weights. Until the next play, seek, resumeFrom or bind, advance keeps showing this
+    // pose instead of a clip, so Stage::update skins it. Layers, rotate, aim, reach and morph
+    // apply on top and expire at the next advance, as with clip playback: with Stage, put IK in
+    // the Animator before drive. A wrong count or a nonfinite value returns false and changes nothing.
     bool drive(std::span<const Transform> locals, std::span<const float> weights = {});
     [[nodiscard]] bool driven() const { return bound() && held; }
     // Sample a clip absolutely, discarding fades. Looping samples wrap at the end.
