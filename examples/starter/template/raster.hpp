@@ -20,8 +20,13 @@ struct Level {
     // See docs/sun-shadows.md in the RaySynapse repository.
     unsigned cascades = 0, pageSize = 512;
     float sunDistance = 0;
+    // Darkens sky and bounce light in creases and under feet. Off skips the pass and its
+    // buffers. See docs/ambient-occlusion.md in the RaySynapse repository.
+    engine::gpu::AmbientOcclusion occlusion{};
 };
-inline constexpr Level levels[]{{512, 0, false}, {1024, .15f, true, 3, 512, 40}, {2048, .15f, true, 4, 1024, 80}};
+inline constexpr Level levels[]{{512, 0, false},
+                                {1024, .15f, true, 3, 512, 40, {.enabled = true}},
+                                {2048, .15f, true, 4, 1024, 80, {.enabled = true, .quality = engine::gpu::OcclusionQuality::high}}};
 inline const Level& level() {
     return levels[unsigned(host::preset)];
 }
@@ -45,7 +50,15 @@ inline engine::gpu::Quality quality(const engine::materials::Environment& sky) {
         q.shadowPages = level().cascades;
         q.pageSize = level().pageSize;
     }
+    q.ambientOcclusion = !switchQuality && level().occlusion.enabled; // Refuses a second raster profile.
     return q;
+}
+// The effects of the preset. main.cpp sets the rest every frame.
+inline engine::gpu::Effects effects() {
+    engine::gpu::Effects e;
+    e.ambientOcclusion = level().occlusion;
+    e.ambientOcclusion.enabled = e.ambientOcclusion.enabled && !switchQuality;
+    return e;
 }
 // Call after every new pipeline. Without cascades the sun map follows effects.center.
 inline void shadows(engine::gpu::Pipeline& pipeline) {

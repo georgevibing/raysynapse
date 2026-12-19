@@ -144,7 +144,7 @@ class MyGame final : public host::Game {
         light.clear = vec4(world->sky, 1);
         light.direction = glm::normalize(world->sunToward);
         light.radiance = world->sunLight;
-        gpu::Effects effects;
+        auto effects = raster::effects();
         effects.center = position; // The sun map follows the player. Cascades follow the camera.
         effects.extent = 12;
         effects.bias = .01f;
