@@ -160,15 +160,20 @@ for await (const { extension, mime, mode, glb: bytes } of alternateTextureGlbs(d
     // Rig packs include bound maps only. An unused texture may still refer to the alternative.
     if (mode === 'optional' || mode === 'shared') {
       assert.equal((await compileRig(source, packed)).maps, 1);
+    } else if (mime === 'image/ktx2') {
+      // KTX2 imports out of the box, including when KHR_texture_basisu is required without a PNG fallback.
+      const ktxPack = join(output, `${extension}-${mode}.rig`);
+      assert((await compileRig(source, ktxPack)).maps >= 1);
     } else {
-      await assert.rejects(compileRig(source, packed), /PNG|Basis/);
+      await assert.rejects(compileRig(source, packed), /PNG|Basis|WebP/);
     }
     assert.deepEqual(readFileSync(packed), binary);
   }
   if (mode !== 'optional') continue;
   if (mime === 'image/ktx2') {
-    // A pass-through hook selected the compressed map. It still needs a decoder.
-    await assert.rejects(compileRig(file, packed, { encodeImage: ({ image }) => image }), /Basis/);
+    // A pass-through hook selects the KTX2 map; the built-in Basis transcoder decodes it cleanly.
+    const ktxPack = join(output, `${extension}-passthrough.rig`);
+    assert.equal((await compileRig(file, ktxPack, { encodeImage: ({ image }) => image })).maps, 1);
     assert.deepEqual(readFileSync(packed), binary);
   }
   const names = [];

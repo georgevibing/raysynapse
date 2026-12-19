@@ -74,15 +74,20 @@ export function bakeTransforms(doc) {
 // pattern of a glow texture there and its colour in the emission factor. Run after
 // packOcclusion. Returns 'glow' for a texture that had to be skipped and 'glowColour' for one
 // whose colours were averaged.
-export async function packGlow(doc, { PNG, decodeJPEG }) {
+export async function packGlow(doc, { PNG, decodeJPEG, decodeKTX2 }) {
   const notes = new Set(), done = new Map(), decoded = new Map();
   const linear = Float64Array.from({ length: 256 }, (_, i) => (i <= 10 ? i / 3294.6 : ((i / 255 + 0.055) / 1.055) ** 2.4));
   const pixels = async (texture) => {
     if (!decoded.has(texture)) {
-      const copy = doc.createTexture().setImage(texture.getImage()).setMimeType(texture.getMimeType());
-      await decodeJPEG(copy);
-      decoded.set(texture, copy.getMimeType() === 'image/png' ? PNG.sync.read(Buffer.from(copy.getImage())) : null);
-      copy.dispose();
+      if (texture.getMimeType() === 'image/ktx2' && decodeKTX2) {
+        const rgba = await decodeKTX2(texture);
+        decoded.set(texture, rgba ? { width: rgba.width, height: rgba.height, data: rgba.mips[0] } : null);
+      } else {
+        const copy = doc.createTexture().setImage(texture.getImage()).setMimeType(texture.getMimeType());
+        await decodeJPEG(copy);
+        decoded.set(texture, copy.getMimeType() === 'image/png' ? PNG.sync.read(Buffer.from(copy.getImage())) : null);
+        copy.dispose();
+      }
     }
     return decoded.get(texture);
   };
@@ -259,7 +264,7 @@ export function settle(doc) {
 // The pack reads occlusion from the red channel of the metallic-roughness map. glTF keeps it
 // in its own image and ignores that red channel. Combine them, or write white without one.
 // Returns true after skipping occlusion that uses another UV map.
-export async function packOcclusion(doc, { PNG, decodeJPEG }) {
+export async function packOcclusion(doc, { PNG, decodeJPEG, decodeKTX2 }) {
   const done = new Map(), decoded = new Map();
   let skipped = false;
   // Bilinear and repeating. Exact when the sizes match.
@@ -273,10 +278,15 @@ export async function packOcclusion(doc, { PNG, decodeJPEG }) {
   const pixels = async (texture) => {
     if (!texture) return null;
     if (!decoded.has(texture)) {
-      const copy = doc.createTexture().setImage(texture.getImage()).setMimeType(texture.getMimeType());
-      await decodeJPEG(copy);
-      decoded.set(texture, copy.getMimeType() === 'image/png' ? PNG.sync.read(Buffer.from(copy.getImage())) : null);
-      copy.dispose();
+      if (texture.getMimeType() === 'image/ktx2' && decodeKTX2) {
+        const rgba = await decodeKTX2(texture);
+        decoded.set(texture, rgba ? { width: rgba.width, height: rgba.height, data: rgba.mips[0] } : null);
+      } else {
+        const copy = doc.createTexture().setImage(texture.getImage()).setMimeType(texture.getMimeType());
+        await decodeJPEG(copy);
+        decoded.set(texture, copy.getMimeType() === 'image/png' ? PNG.sync.read(Buffer.from(copy.getImage())) : null);
+        copy.dispose();
+      }
     }
     return decoded.get(texture);
   };
@@ -327,7 +337,7 @@ export async function packOcclusion(doc, { PNG, decodeJPEG }) {
 const mirrored = (m) =>
   m[0] * (m[5] * m[10] - m[6] * m[9]) - m[4] * (m[1] * m[10] - m[2] * m[9]) + m[8] * (m[1] * m[6] - m[2] * m[5]) < 0;
 
-export async function importModel(input, output) {
+export async function importModel(input, output, options = {}) {
   const { NodeIO } = await import('@gltf-transform/core');
   const { ALL_EXTENSIONS } = await import('@gltf-transform/extensions');
   const { compressTexture, dequantize, normals } = await import('@gltf-transform/functions');
@@ -336,6 +346,12 @@ export async function importModel(input, output) {
   const { compileScene } = await import('../assets/gltf.mjs');
   const { compileRig } = await import('./gltf.mjs');
   const { decodeJPEG, readWithImageFallbacks } = await import('../assets/geometry.mjs');
+  const { decodeKtx2ToRgba, transcoder, validateTextureMode } = await import('../assets/textures.mjs');
+  const textureMode = validateTextureMode(options.textures ?? 'fast');
+  const compileOptions = {
+    textures: textureMode,
+    ...(options.basisDirectory ? { basisDirectory: options.basisDirectory } : {}),
+  };
   await MeshoptDecoder.ready;
   mkdirSync(dirname(output), { recursive: true });
   const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.decoder': MeshoptDecoder });
@@ -351,13 +367,18 @@ export async function importModel(input, output) {
     material.pbrMetallicRoughness?.metallicRoughnessTexture?.index !== material.occlusionTexture?.index) ||
     json.meshes?.some((mesh) => mesh.primitives.some((primitive) => primitive.targets?.length)) ||
     ['KHR_draco_mesh_compression', 'KHR_texture_transform', 'EXT_texture_webp'].some(uses);
-  if (!adjust) return { ...(await compileScene(input, output)), dropped: [], clips: [], leftOut, materials };
+  if (!adjust) return { ...(await compileScene(input, output, compileOptions)), dropped: [], clips: [], leftOut, materials };
   if (uses('KHR_draco_mesh_compression')) {
     const draco = (await import('draco3dgltf')).default;
     io.registerDependencies({ 'draco3d.decoder': await draco.createDecoderModule() });
   }
+  let basis;
+  const decodeKTX2 = async (texture) => {
+    basis ??= await transcoder(options.basisDirectory);
+    return decodeKtx2ToRgba(basis, texture.getImage(), false);
+  };
   const read = async () => {
-    const doc = await readWithImageFallbacks(io, input, 'png');
+    const doc = await readWithImageFallbacks(io, input, options.basisDirectory ? 'ktx2' : 'png');
     await doc.transform(dequantize());
     // Already decoded, and no encoder is loaded.
     for (const used of doc.getRoot().listExtensionsUsed())
@@ -371,8 +392,8 @@ export async function importModel(input, output) {
   // What both kinds of model share. The notes say what was skipped.
   const maps = async (doc) => {
     const dropped = bakeTransforms(doc);
-    if (await packOcclusion(doc, { PNG, decodeJPEG })) dropped.push('occlusion');
-    return [...new Set([...dropped, ...(await packGlow(doc, { PNG, decodeJPEG }))])];
+    if (await packOcclusion(doc, { PNG, decodeJPEG, decodeKTX2 })) dropped.push('occlusion');
+    return [...new Set([...dropped, ...(await packGlow(doc, { PNG, decodeJPEG, decodeKTX2 }))])];
   };
   let frozen;
   if (json.animations?.length) {
@@ -383,7 +404,7 @@ export async function importModel(input, output) {
           if (node.getMesh() && !node.getSkin() && mirrored(node.getWorldMatrix())) throw new Error(`Bake mirrored transforms on ${node.getName()}`);
         const dropped = await maps(doc);
         if (doc.getRoot().listMeshes().some((mesh) => mesh.listPrimitives().some((p) => !p.getAttribute('NORMAL')))) await doc.transform(normals());
-        return { ...(await compileRig(await io.writeBinary(doc), output)), dropped, clips, leftOut, materials };
+        return { ...(await compileRig(await io.writeBinary(doc), output, compileOptions)), dropped, clips, leftOut, materials };
       } catch (error) {
         frozen = String(error.message || error).split('\n')[0]; // Show the model anyway and say why it stands still.
       }
@@ -393,7 +414,7 @@ export async function importModel(input, output) {
     const doc = await read();
     const dropped = [...settle(doc), ...(await maps(doc))];
     await io.write(still, doc);
-    return { ...(await compileScene(still, output)), dropped, clips: [], frozen, leftOut, materials };
+    return { ...(await compileScene(still, output, compileOptions)), dropped, clips: [], frozen, leftOut, materials };
   } finally {
     rmSync(still, { force: true });
   }
@@ -401,13 +422,22 @@ export async function importModel(input, output) {
 
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [input, output] = process.argv.slice(2);
-  if (!input || !output) {
-    console.error('Usage: node engine/animation/model.mjs model.glb out/model');
+  const args = process.argv.slice(2);
+  let textures = 'fast', basisDirectory;
+  const positional = [];
+  for (let i = 0; i < args.length; ++i) {
+    if (args[i] === '--textures') textures = args[++i];
+    else if (args[i].startsWith('--textures=')) textures = args[i].slice('--textures='.length);
+    else if (args[i] === '--basis') basisDirectory = args[++i];
+    else positional.push(args[i]);
+  }
+  const [input, output, ...extra] = positional;
+  if (!input || !output || extra.length) {
+    console.error('Usage: node engine/animation/model.mjs model.glb out/model [--textures fast|compressed]');
     process.exit(2);
   }
   try {
-    const named = extname(output) !== '', result = await importModel(input, named ? output : output + '.pack');
+    const named = extname(output) !== '', result = await importModel(input, named ? output : output + '.pack', { textures, basisDirectory });
     const file = named || !result.clips.length ? (named ? output : output + '.pack') : output + '.rig';
     if (!named && result.clips.length) renameSync(output + '.pack', file);
     for (const line of report(input, result)) console.log(line);
