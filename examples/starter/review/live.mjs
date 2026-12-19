@@ -140,9 +140,7 @@ try {
     await page.goto(`http://127.0.0.1:${options.port}/`);
     await page.waitForFunction(() => globalThis.game?.state === 'playing', null, { timeout: 120000 });
   }
-  // On the test computer another program sometimes takes the foreground from a new game window
-  // and the window stops presenting for up to 12 seconds. Saves are timed after that.
-  await sleep(options.web ? 1500 : 14000);
+  await sleep(1500);
   await picture('00-start');
   for (const [index, [label, expect, save]] of steps.entries()) {
     const mark = text.length;

@@ -74,7 +74,9 @@ function project({ title, folder, name, trusted, entry = 'run.mjs' }, host) {
     hint: 'WASD  Move    1 2 3  Look    `  Free flight',
     plan(values) {
       const web = values.player === 'web';
-      const out = host.path.join(folder, 'out', web ? 'web/player/index.html' : 'windows/player/game.exe');
+      // A project made before the program was called playtest.exe builds game.exe.
+      const built = (name) => host.path.join(folder, 'out', web ? 'web/player/index.html' : 'windows/player/' + name);
+      const out = web || host.isFile(built('playtest.exe')) ? built('playtest.exe') : built('game.exe');
       const command = [host.execPath, host.path.join(folder, entry), ...(web ? ['--web'] : [])];
       return {
         state: host.isFile(out) ? 'ready' : 'build', windowed: !web, missing: [], advice: [], confirm: !trusted,

@@ -10,7 +10,7 @@ import { inflateRawSync } from 'node:zlib';
 import { checkout, createProject, repositoryUrl, revisionOf } from './create.mjs';
 import { ImportError, advise, bakeTransforms, bindActions, failure, foresee, foreseeLines, glbJson, importForGame, importModel, packGlow, packOcclusion, readGame, report, settle } from './import.mjs';
 import { changedFiles, classify, devServer, message, problemFrom, snapshot } from './live.mjs';
-import { fileName, foreign, imports, packageWeb, packageWindows, serveFolder, zip } from './package.mjs';
+import { builtProgram, fileName, foreign, imports, knownToWindows, packageWeb, packageWindows, serveFolder, zip } from './package.mjs';
 import { SLANG, parse } from './run.mjs';
 import { describeScene, gameList, publishModels } from './publish.mjs';
 import { check } from './template/host/web/support.js';
@@ -217,6 +217,18 @@ test('a Windows package refuses a program that needs an installed runtime', (t) 
   rmSync(join(player, 'shaders/scene-ps.dxil'));
   packageWindows(project, 'My game');
   assert(!existsSync(join(project, 'dist/windows/shaders/scene-ps.dxil')));
+
+  // New projects build playtest.exe. A game.exe left by an earlier build stays out of the package.
+  assert.equal(builtProgram(player), join(player, 'game.exe'));
+  writeFileSync(join(player, 'playtest.exe'), program(['KERNEL32.dll', 'USER32.dll']));
+  writeFileSync(join(player, 'playtest.previous.exe'), 'running');
+  assert.equal(builtProgram(player), join(player, 'playtest.exe'));
+  packageWindows(project, 'My game');
+  assert.deepEqual(readdirSync(join(project, 'dist/windows'), { recursive: true }).map((name) => name.replaceAll('\\', '/')).sort(),
+    ['MyGame.exe', 'content', 'content/models', 'content/models/a.pack', 'shaders']);
+  assert.deepEqual(imports(readFileSync(join(project, 'dist/windows/MyGame.exe'))), ['KERNEL32.dll', 'USER32.dll']);
+  assert.equal(builtProgram(join(project, 'nothing')), join(project, 'nothing', 'playtest.exe'));
+  assert(knownToWindows('Game') && knownToWindows('game') && !knownToWindows('MyGame'));
 });
 
 // Read an archive back with the layout every zip tool expects.

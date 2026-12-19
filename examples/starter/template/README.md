@@ -148,6 +148,7 @@ Both settings use the same device and reserve extra GPU memory at startup. If th
 - **A model is rejected.** A failed model import keeps the last working player. Fix the file named in the message or move it outside `models/` and run again.
 - **A clip or the player's file is not found.** The message lists the clips or files that exist. Change the name in Blender or in `game.json`.
 - **A save does not reach the running game.** Read the last lines `./dev` printed. A yellow message in the game means the save was refused. In the browser, use the tab opened from the printed address. A project made before live editing has no `host/live.hpp`. It still builds and plays, and needs the newer [host](host) files to follow saves.
+- **The Windows window stops for several seconds right after it opens.** Windows starts its Game Bar for a program called `game.exe`, and on the test computer that held up about every second start for 12 seconds. This project builds `out/windows/player/playtest.exe` and `./dev package` names the program after your game, so do not rename either to `game.exe` and do not call the game "Game".
 - **An edit does not show up after a build.** Files restored from an archive can carry old dates, and the build then skips them. Run `./dev build --clean`.
 - **A build is interrupted.** Keep the last working player. If the error names a backup folder, recover those files first. Retry with one build at a time per target.
 - **The folders moved.** Correct or delete `raysynapse.local.json`.

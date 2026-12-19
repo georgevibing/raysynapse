@@ -228,6 +228,7 @@ blender -b --factory-startup --python-exit-code 1 --python examples/game/author/
 ## Troubleshooting
 
 - **Configure stops at STATION_PACK.** Build the pack with `node examples/night-line/build.mjs --out out/night-line` and pass its absolute path.
+- **The Windows window stops for several seconds right after it opens.** Windows starts its Game Bar for a program called `game.exe`. On the test computer the window then stopped for about 12 s in two of six starts, and in none of six after `game.exe` was copied to `night-shift.exe` in the same folder. Start the copy to avoid it. See the [measurements](../../docs/progress.md#start-without-a-twelve-second-pause).
 - **Missing station pack or shader folder at startup.** Rebuild the `game` target. It stages both beside the executable. Running a copied `game.exe` needs the `shaders` folder and pack next to it, or `--pack`.
 - **A Night Shift warning appears at startup.** The station loaded with a fallback, such as a clock hand that stays still. The game remains playable. Rebuild the Night Line pack if the warning is unexpected. The browser also lists these in `window.nightShift.notes`.
 - **The scripted shift was not cleared.** Repeat with `--visible` to watch the run, or add `--capture` to save its last frame. A custom `--pack` can block the view of the key or lever.
