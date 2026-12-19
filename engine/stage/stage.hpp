@@ -1035,6 +1035,12 @@ class Stage {
         auto* thing = find(object);
         return thing && thing->pose ? &thing->pose->player : nullptr;
     }
+    // Skeleton and clips of an animated model, for building an animation::Graph. Null for
+    // other models. The address stays valid until the model is unloaded or replaced by a reload.
+    [[nodiscard]] const animation::Rig* rig(Model model) const {
+        const auto* asset = find(model);
+        return asset && asset->rig ? asset->rig.get() : nullptr;
+    }
     [[nodiscard]] bool animated(Model model) const {
         const auto* asset = find(model);
         return asset && asset->rig;
