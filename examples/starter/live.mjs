@@ -358,10 +358,12 @@ export async function develop({ project, folder, player, web, port, extra, make,
   const interrupt = () => end(0);
   process.once('SIGINT', interrupt);
   process.once('SIGTERM', interrupt);
+  if (process.platform === 'win32') process.once('SIGBREAK', interrupt);
   signal?.addEventListener('abort', interrupt, { once: true });
   const exit = await ended;
   process.off('SIGINT', interrupt);
   process.off('SIGTERM', interrupt);
+  if (process.platform === 'win32') process.off('SIGBREAK', interrupt);
   stopping = true;
   unwatch();
   if (child) {

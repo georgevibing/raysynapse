@@ -194,21 +194,33 @@ function origin(project, context) {
 }
 
 // Install SIGINT/SIGTERM cleanup around bounded commands so Ctrl-C kills child trees,
-// closes browsers/servers, releases locks and exits cleanly (C1).
+// closes browsers/servers, releases locks and exits cleanly with 130 (C1).
 async function withSignalCleanup(fn) {
-  let shuttingDown = false;
+  let cleanupPromise = null;
   const onSignal = () => {
-    if (shuttingDown) return;
-    shuttingDown = true;
-    void runAllCleanups().finally(() => process.exit(130));
+    if (cleanupPromise) return;
+    cleanupPromise = runAllCleanups().catch(() => {});
   };
   process.on('SIGINT', onSignal);
   process.on('SIGTERM', onSignal);
+  if (windows) process.on('SIGBREAK', onSignal);
   try {
-    return await fn();
+    const result = await fn();
+    if (cleanupPromise) {
+      await cleanupPromise;
+      return 130;
+    }
+    return result;
+  } catch (error) {
+    if (cleanupPromise) {
+      await cleanupPromise;
+      return 130;
+    }
+    throw error;
   } finally {
     process.off('SIGINT', onSignal);
     process.off('SIGTERM', onSignal);
+    if (windows) process.off('SIGBREAK', onSignal);
   }
 }
 
@@ -423,6 +435,7 @@ async function run(project, options, context) {
     timeoutMs: (options.timeout ?? 300) * 1000,
     json: options.json,
   }));
+  if (typeof built === 'number') return built;
   const { player } = built;
   // A scripted native run draws its frames and leaves. Nothing to follow.
   if (!options.web && options.extra.some((arg) => ['--smoke', '--tour', '--capture', '--script', '--help', '-h'].includes(arg))) {
