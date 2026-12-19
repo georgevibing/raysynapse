@@ -59,10 +59,15 @@ render::ViewInput camera() {
             .width = width, .height = height, .sampling = render::Sampling::single, .jitter = false};
 }
 
+// The sun map, nested shadow pages or camera-fitted sun cascades.
+enum class Sun { map, pages, cascades };
+constexpr std::array suns{"sun", "pages", "cascades"};
+
 struct Check {
     int ball = 0, knot = 0;
     render::Scene scene = makeScene(ball, knot);
     bool pages;
+    Sun sun;
     text::Fonts fonts{512};
     text::Fonts::Id font{};
     gpu::Hud hud;
@@ -71,7 +76,7 @@ struct Check {
     std::unique_ptr<render::Renderer<>> renderer;
     gpu::Config config;
 
-    Check(const fs::path& root, bool pages, bool debug) : pages(pages) {
+    Check(const fs::path& root, Sun sun, bool debug) : pages(sun != Sun::map), sun(sun) {
         config = {.width = width, .height = height, .shaderDirectory = root / "shaders", .canvas = "#view"};
         config.debug = debug;
         font = fonts.add(read(root / "fonts/NotoSans.ttf"));
@@ -90,6 +95,10 @@ struct Check {
             options.lights = {0};
             options.directional = true;
             options.bias = .01f;
+            if (sun == Sun::cascades) {
+                options.cascades = 3; // Fitted to the camera out to 30 m.
+                options.sunDistance = 30;
+            }
             pipeline->setShadowPages(options);
         }
     }
@@ -477,6 +486,198 @@ struct ExposureCheck {
         return step.kind == targetSwap ? reading(0) : reading();
     }
 };
+
+// Sun shadows out to 160 m in four cascades fitted to the camera. A 480 m ground holds four
+// identical posts 2, 10, 40 and 120 m from the camera and a raised beam whose shadow runs
+// across every cascade boundary. check.mjs measures the frames against the analytic shadows
+// that describe() lists. The sun stands 35 degrees above the ground.
+struct Reach {
+    enum Set { coverage, motion };
+    static constexpr std::array sets{"reach", "motion"};
+    static constexpr glm::vec3 toSun{.52652f, .57358f, .62748f};
+    static constexpr float distance = 160, height = 3, pitch = .17453f; // 10 degrees down.
+    static constexpr unsigned cascades = 4, pageSize = 1024, steps = 120, settle = 30;
+    static constexpr std::array<float, 4> post{2, 10, 40, 120}, bearing{35, -15, 8, -4}; // Metres, degrees.
+    static constexpr glm::vec3 postSize{2, 10, 2}, beamCentre{85, 6.5f, 6}, beamSize{160, 1, 3};
+
+    // 4K, so a pixel is finer than a texel of the cascade it is shaded with up to 120 m.
+    static glm::uvec2 size(Set) { return {3840, 2160}; }
+    static glm::vec3 postAt(unsigned i) {
+        const float b = glm::radians(bearing[i]);
+        return {post[i] * std::sin(b), 0, -post[i] * std::cos(b)};
+    }
+    // Yaw in radians from -z toward +x.
+    static render::Perspective look(glm::vec3 eye, float yaw, float aspect, float down = pitch) {
+        const glm::vec3 forward(std::sin(yaw) * std::cos(down), -std::sin(down), -std::cos(yaw) * std::cos(down));
+        return {eye, forward, .9f, aspect, .1f, 500};
+    }
+    static std::vector<std::string> frames(Set set) {
+        if (set == coverage)
+            return {"reach", "reach-half", "reach-gone", "reach-hidden", "reach-ortho", "reach-feed", "reach-msaa"};
+        std::vector<std::string> names;
+        for (const char* kind : {"yaw", "dolly", "eye-yaw", "eye-dolly"})
+            for (unsigned i = 0; i <= steps; ++i) {
+                char name[16];
+                std::snprintf(name, sizeof name, "%s-%03u", kind, i);
+                names.emplace_back(name);
+            }
+        for (const char* name : {"seam", "seam-270", "seam-315", "seam-gone", "seam-hidden", "settled", "cut", "fresh"})
+            names.emplace_back(name);
+        return names;
+    }
+    // The camera of each frame. Coverage frames share one view except the parallel one.
+    static render::Perspective camera(Set set, unsigned frame) {
+        const auto s = size(set);
+        const float aspect = float(s.x) / float(s.y);
+        const glm::vec3 eye(0, height, 0);
+        if (set == coverage) {
+            if (frame != 4)
+                return look(eye, 0, aspect);
+            // Every post within the fitted distance along this view.
+            const glm::vec3 from(-20, 50, -20);
+            auto parallel = look(from, 0, aspect);
+            parallel.forward = glm::normalize(glm::vec3(0, 0, -70) - from);
+            parallel.nearClip = 1;
+            parallel.farClip = 600;
+            parallel.orthoHeight = 120;
+            return parallel;
+        }
+        const auto name = frames(set)[frame];
+        const float t = float(frame % (steps + 1)) / steps, toward = glm::radians(140.f);
+        // Raised views from the shadowed side, looking down 35 degrees: turn 90 degrees from 30 m
+        // up across the beam's shadow, then move 20 m at 8 m up toward the near posts.
+        if (name.starts_with("yaw-"))
+            return look({-10, 30, -30}, glm::radians(45.f + 90.f * t), aspect, glm::radians(35.f));
+        if (name.starts_with("dolly-"))
+            return look(glm::vec3(-20, 8, -31) + glm::vec3(std::sin(toward), 0, -std::cos(toward)) * (20.f * t), toward,
+                        aspect, glm::radians(35.f));
+        // A player's eye, 1.7 m up, beside the far end of the beam's shadow: turn 90 degrees
+        // away from the sun across it, then walk 20 m along it.
+        if (name.starts_with("eye-yaw-"))
+            return look({170, 1.7f, -10}, glm::radians(225.f + 90.f * t), aspect);
+        if (name.starts_with("eye-dolly-"))
+            return look(glm::vec3(170 - 20 * t, 1.7f, -10), glm::radians(270.f), aspect);
+        // Along the beam's shadow across the sun, and twice facing away from it.
+        if (name == "seam-270")
+            return look({165, height, -1.1f}, glm::radians(270.f), aspect);
+        if (name == "seam-315")
+            return look({163, height, 3}, glm::radians(315.f), aspect);
+        if (name.starts_with("seam"))
+            return look(eye, glm::radians(90.f), aspect);
+        if (name == "settled")
+            return look(eye, 0, aspect);
+        return look({8, height, -25}, glm::radians(-15.f), aspect); // After the cut.
+    }
+    static std::string describe(Set set) {
+        const auto vec = [](glm::vec3 v) {
+            char text[96];
+            std::snprintf(text, sizeof text, "[%.9g,%.9g,%.9g]", v.x, v.y, v.z);
+            return std::string(text);
+        };
+        const auto s = size(set);
+        std::string json = "{\"width\":" + std::to_string(s.x) + ",\"height\":" + std::to_string(s.y) +
+                           ",\"toSun\":" + vec(glm::normalize(toSun)) + ",\"distance\":" + std::to_string(distance) +
+                           ",\"cascades\":" + std::to_string(cascades) + ",\"split\":" +
+                           std::to_string(render::shadows::Options{}.sunSplit) + ",\"interior\":" +
+                           std::to_string(pageSize - 2 * render::shadows::GUARD) + ",\"boxes\":[";
+        for (unsigned i = 0; i < post.size(); ++i)
+            json += "{\"post\":" + std::to_string(i) + ",\"min\":" + vec(postAt(i) - postSize * glm::vec3(.5f, 0, .5f)) +
+                    ",\"max\":" + vec(postAt(i) + postSize * glm::vec3(.5f, 1, .5f)) + "},";
+        json += "{\"min\":" + vec(beamCentre - beamSize * .5f) + ",\"max\":" + vec(beamCentre + beamSize * .5f) + "}]";
+        json += ",\"ground\":{\"min\":" + vec({-240, 0, -240}) + ",\"max\":" + vec({240, 0, 240}) + "}";
+        json += ",\"frames\":[";
+        const auto names = frames(set);
+        for (unsigned i = 0; i < names.size(); ++i) {
+            const auto c = camera(set, i);
+            json += std::string(i ? "," : "") + "{\"name\":\"" + names[i] + "\",\"eye\":" + vec(c.eye) +
+                    ",\"forward\":" + vec(c.forward) + ",\"fovY\":" + std::to_string(c.fovY) +
+                    ",\"near\":" + std::to_string(c.nearClip) + ",\"far\":" + std::to_string(c.farClip) +
+                    ",\"ortho\":" + std::to_string(c.orthoHeight) + "}";
+        }
+        return json + "]}";
+    }
+
+    Set set;
+    render::Scene scene;
+    std::vector<unsigned> posts; // Node indices of the posts and the beam, which share one material.
+    gpu::Config config;
+    std::unique_ptr<gpu::Pipeline> pipeline;
+    unsigned samples = 0;
+
+    Reach(const fs::path& root, Set set, bool debug) : set(set) {
+        render::MeshBuilder b;
+        auto ground = b.material({.name = "Ground", .base = {.5f, .5f, .5f, 1}, .roughness = .9f});
+        auto pillar = b.material({.name = "Post", .base = {.7f, .62f, .5f, 1}, .roughness = .7f});
+        b.mesh(b.geometry(render::plane(480, 480)), ground, glm::rotate(glm::mat4(1), -glm::half_pi<float>(), {1, 0, 0}));
+        const auto shape = b.geometry(render::box(postSize.x, postSize.y, postSize.z));
+        for (unsigned i = 0; i < post.size(); ++i)
+            posts.push_back(b.mesh(shape, pillar, glm::translate(glm::mat4(1), postAt(i) + glm::vec3(0, postSize.y / 2, 0)))
+                                .index());
+        posts.push_back(
+            b.mesh(b.geometry(render::box(beamSize.x, beamSize.y, beamSize.z)), pillar, glm::translate(glm::mat4(1), beamCentre))
+                .index());
+        scene = b.finish();
+        const auto s = size(set);
+        config = {.width = s.x, .height = s.y, .shaderDirectory = root / "shaders", .canvas = "#view"};
+        config.debug = debug;
+        make(1);
+    }
+    void make(unsigned sceneSamples) {
+        if (samples == sceneSamples)
+            return;
+        pipeline.reset(); // One canvas, one owner.
+        gpu::Quality quality{.sceneSamples = sceneSamples, .photometric = true, .shadowPages = cascades,
+                             .pageSize = pageSize};
+        quality.shaders = {"toon", "dissolve"};
+        pipeline = std::make_unique<gpu::Pipeline>(scene, config, quality);
+        pipeline->setSunCascades(cascades, distance);
+        samples = sceneSamples;
+    }
+    void draw(unsigned frame) {
+        const auto names = frames(set);
+        const auto& name = names.at(frame);
+        auto& material = scene.materials[scene.draws[1].material];
+        material.shader = -1;
+        material.parameters = {0, 1.5f, 0, 0};
+        if (name == "reach-half" || name.ends_with("-gone")) {
+            material.shader = 1;
+            material.parameters.x = name == "reach-half" ? .5f : 1.f;
+        }
+        for (auto node : posts)
+            scene.nodes[node].visible = !name.ends_with("-hidden");
+        if (name == "fresh")
+            samples = 0; // A new pipeline that has never seen another view.
+        make(name == "reach-msaa" ? 4 : 1);
+        gpu::Lighting light;
+        light.direction = toSun;
+        // A clear day: sky light a small share of the sun, so full shadow reads well below lit ground.
+        light.radiance = glm::vec3(3);
+        light.ambient = glm::vec3(.1f);
+        gpu::Effects effects{.indirect = 0, .feedback = 0, .reflections = 0, .samples = 1};
+        const auto s = size(set);
+        const bool temporal = name == "settled" || name == "cut" || name == "fresh";
+        render::ViewInput view{.camera = camera(set, frame), .width = s.x, .height = s.y,
+                               .sampling = temporal ? render::Sampling::temporal : render::Sampling::single,
+                               .jitter = false};
+        if (temporal)
+            effects.feedback = .9f;
+        if (name == "reach-feed") {
+            const gpu::RenderTarget target{s.x, s.y};
+            gpu::Hud hud;
+            hud.target(0, {0, 0, float(s.x), float(s.y)});
+            pipeline->setTargets(std::span(&target, 1));
+            pipeline->renderTo(0, view, light, effects);
+            pipeline->present(hud);
+            pipeline->setTargets({});
+            return;
+        }
+        if (name == "settled")
+            for (unsigned i = 1; i < settle; ++i)
+                pipeline->draw(view, light, effects);
+        view.cut = name == "cut";
+        pipeline->draw(view, light, effects);
+    }
+};
 } // namespace
 
 #ifdef __EMSCRIPTEN__
@@ -539,13 +740,27 @@ extern "C" EMSCRIPTEN_KEEPALIVE int bloomStepFrames(int step) {
 extern "C" EMSCRIPTEN_KEEPALIVE int bloomStepTrace(int) {
     return 1;
 }
-extern "C" EMSCRIPTEN_KEEPALIVE int drawFrame(int pages, int frame) try {
-    static Check check("/", pages != 0, false);
+extern "C" EMSCRIPTEN_KEEPALIVE int drawFrame(int sun, int frame) try {
+    static Check check("/", Sun(sun), false);
     check.draw(Frame(frame));
     return 1;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
     return 0;
+}
+// One reach pipeline per page: 0 is the coverage set and 1 the motion set, both 4K.
+extern "C" EMSCRIPTEN_KEEPALIVE int drawReach(int set, int frame) try {
+    static Reach reach("/", Reach::Set(set), false);
+    reach.draw(unsigned(frame));
+    return 1;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 0;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE const char* reachFrames(int set) {
+    static std::string json;
+    json = Reach::describe(Reach::Set(set));
+    return json.c_str();
 }
 #else
 int exposureMain(const fs::path& root, const fs::path& out, bool debug) {
@@ -601,17 +816,29 @@ int main(int argc, char** argv) try {
     const fs::path out(argv[1]);
     if (!fs::create_directories(out))
         throw std::runtime_error("Choose a fresh capture directory");
+    const auto root = fs::absolute(argv[0]).parent_path();
     if (exposure)
-        return exposureMain(fs::absolute(argv[0]).parent_path(), out, debug);
+        return exposureMain(root, out, debug);
     if (bloom)
-        return bloomMain(fs::absolute(argv[0]).parent_path(), out, debug);
-    for (bool pages : {false, true}) {
-        Check check(fs::absolute(argv[0]).parent_path(), pages, debug);
-        std::cout << (pages ? "shadow pages " : "sun map ") << check.pipeline->adapter() << '\n';
+        return bloomMain(root, out, debug);
+    for (auto sun : {Sun::map, Sun::pages, Sun::cascades}) {
+        Check check(root, sun, debug);
+        std::cout << suns[size_t(sun)] << ' ' << check.pipeline->adapter() << '\n';
         for (std::size_t i = 0; i < frames.size(); ++i) {
             check.draw(Frame(i));
-            const auto file = out / ((pages ? "pages-" : "sun-") + std::string(frames[i]) + ".png");
+            const auto file = out / (std::string(suns[size_t(sun)]) + "-" + frames[i] + ".png");
             check.pipeline ? check.pipeline->capture(file) : check.device->capture(file);
+        }
+    }
+    // Fitted sun cascades over a long ground: coverage, then turning and moving, at 4K.
+    for (auto set : {Reach::coverage, Reach::motion}) {
+        std::ofstream(out / (std::string(Reach::sets[set]) + ".json")) << Reach::describe(set);
+        Reach reach(root, set, debug);
+        std::cout << "reach " << Reach::sets[set] << '\n';
+        const auto names = Reach::frames(set);
+        for (unsigned i = 0; i < names.size(); ++i) {
+            reach.draw(i);
+            reach.pipeline->capture(out / (names[i] + ".png"));
         }
     }
     return 0;

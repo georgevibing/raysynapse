@@ -40,6 +40,8 @@ The line under the title shows how many blocks are loaded, how many robots are p
 
 Each frame draws the monitor first and the main view second, then presents both. The robots are posed once and both views use that pose.
 
+The sun shadows the streets in three [cascades](../../docs/sun-shadows.md) of 1024 out to 90 m. The monitor and the main view each fit their own in a pool of six pages, 24 MiB. A still camera with still casters redraws none of its three. A walking robot inside a cascade redraws the cascades it reaches, which near the camera is all three, every frame. While a camera moves its view redraws all three. So a frame redraws between 0 and 6 pages.
+
 ## Check it
 
 ```sh
