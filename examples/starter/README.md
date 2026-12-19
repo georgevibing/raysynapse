@@ -53,7 +53,7 @@ These are save-to-screen observations from [one 23-save check](../../docs/progre
 
 **How it works.** `./dev` watches the project folder. On model and JSON saves, new projects run the same importer and action checks that the build uses, without reconfiguring CMake. Shader edits and earlier projects use the build targets. It then writes a short command file that the running game reads, described in [host/live.hpp](template/host/live.hpp). The game answers once the frame with the change is on screen, which is where the printed time ends. In the browser the page fetches the changed files into the running program. A page that opens or reloads later first fetches every file that changed since the game was last built as a whole, so it shows the same game as the tab beside it. A model you removed since then is not among them. `Game::reload` in [main.cpp](template/main.cpp) decides what a reload does in your game. It is told whether values, models or shaders were saved. The same idea drives [reloading a scene in the viewer](../../docs/playback.md#reload-a-running-scene).
 
-A packaged game has no watcher and no command file. Start `game.exe` yourself and it never looks for one.
+A packaged game has no watcher and no command file. Start the program yourself and it never looks for one.
 
 To repeat the live check, run this from the checkout, then again with `--web`. It creates a project, performs 23 saves including deliberate mistakes and fails when a save ends another way or takes more than 2 s to reach the screen. The browser run needs Playwright. Set `STARTER_PLAYWRIGHT` to its folder if it is installed elsewhere.
 
@@ -231,6 +231,8 @@ Run the game, move with WASD, then try 2, 3 and 1 while narrowing the window. Po
 Use `./dev build` or `./dev build --web` to check a replacement without launching. The build hashes the GLBs, imports changed models under the build folder and waits for the full set before installing it. A rejected import leaves the last successful player usable. Correct the named GLB or move it outside `models/`, then run again. A successful export without a usable clip can still replace motion with a static pose. Check the printed clip names.
 
 If an edit does not show up after restoring files from an archive or a backup, their dates are older than the last build. Run `./dev build --clean`.
+
+If the Windows window stops for several seconds right after it opens, look at the program's file name. Windows starts its Game Bar for a program called `game.exe`. On the test computer the window then stopped for about 12 s in every second start, with any renderer. Under another name the same file never did. New projects build `out/windows/player/playtest.exe` for this reason and `./dev package` names the program after your game. In a project made earlier, add `set_target_properties(game PROPERTIES OUTPUT_NAME playtest)` after `add_executable` in `CMakeLists.txt`. Do not call a game "Game". See the [measurements](../../docs/progress.md#start-without-a-twelve-second-pause).
 
 Run one build at a time per output directory. `./dev` does this for you while it follows your saves. A second `./dev` in the same project and for the same player would build into the same folder, so stop the first one before starting it. This protects against rejected imports. It does not provide crash-safe deployment.
 

@@ -195,7 +195,7 @@ test("--plain drops presets and extra arguments follow them", () => {
 test("forwarded arguments keep their order after fixed and preset arguments", () => {
   const host = fakeHost({tools: [...WEB, ...NATIVE, "emcmake.bat"], env: devShell, files: [STATION, ...RIGS]});
   const smoke = ["--smoke", "600", "--size", "1600x900", "--fps", "--", "--web"];
-  assert.deepEqual(plan(host, "night-shift", "--", ...smoke).run.command, ["C:\\rs\\out\\game\\player\\game.exe", ...smoke]);
+  assert.deepEqual(plan(host, "night-shift", "--", ...smoke).run.command, ["C:\\rs\\out\\game\\player\\night-shift.exe", ...smoke]);
   assert.deepEqual(plan(host, "cosmos", "--", "--single-draws", "--studio").run.command.slice(1), ["--orrery", "--single-draws", "--studio"]);
   assert.deepEqual(plan(host, "night-line", "--", "--shot-frame", "97").run.command.slice(-3), ["--studio", "--shot-frame", "97"]);
   assert.deepEqual(plan(host, "fire", "--web", "--", "particles=64", "dense").run.query.slice(-3), ["shore", "particles=64", "dense"]);
@@ -227,7 +227,7 @@ test("prepared packs need no Blender and a first export is announced", () => {
 });
 
 test("an existing game still opens when Blender is missing", () => {
-  const host = fakeHost({tools: NATIVE, env: devShell, files: ["out/game/player/game.exe"]});
+  const host = fakeHost({tools: NATIVE, env: devShell, files: ["out/game/player/night-shift.exe"]});
   const p = plan(host, "game");
   assert.equal(p.steps[0].status, "reuse");
   assert.match(p.notes[0], /missing Blender/);
@@ -243,7 +243,7 @@ test("viewer, cosmos, game and relay use their documented executables", () => {
   assert.equal(plan(host, "orbit").run.command[0], "C:\\rs\\out\\orbit\\player\\orbit.exe");
   assert.equal(plan(fakeHost({tools: [...WEB, "emcmake.bat"]}), "orbit", "--web").steps[0].target, "orbit-web");
   assert.equal(plan(host, "game").steps[0].target, "game");
-  assert.equal(plan(host, "game").run.command[0], "C:\\rs\\out\\game\\player\\game.exe");
+  assert.equal(plan(host, "game").run.command[0], "C:\\rs\\out\\game\\player\\night-shift.exe");
   assert.equal(plan(host, "relay").run.command[0], "C:\\rs\\out\\relay\\player\\relay.exe");
 });
 
@@ -492,7 +492,7 @@ test("--dry-run shows the commands and the missing tools without any toolchain",
   for (const label of ["GNU Make", "CMake", "Ninja", "MSVC x64 compiler", "Slang compiler", "Blender"])
     assert.match(text, new RegExp(`needs  ${label}`));
   assert.match(text, /build {2}make game BUILD=out/);
-  assert.match(text, /run +out\\game\\player\\game\.exe --fps --size 1600x900/);
+  assert.match(text, /run +out\\game\\player\\night-shift\.exe --fps --size 1600x900/);
   assert.deepEqual(host.errors, []);
 });
 
@@ -506,7 +506,7 @@ test("--json lists missing tools beside the exact commands", async () => {
   assert.ok(parsed.missing.every(m => m.label && m.hint.length));
   assert.equal(parsed.steps[0].status, "blocked");
   assert.deepEqual(parsed.steps[0].command, ["make", "game", "BUILD=out"]);
-  assert.deepEqual(parsed.run.command, ["C:\\rs\\out\\game\\player\\game.exe", "--fps"]);
+  assert.deepEqual(parsed.run.command, ["C:\\rs\\out\\game\\player\\night-shift.exe", "--fps"]);
 });
 
 test("web previews work on every platform without tools", async () => {

@@ -3,7 +3,7 @@
 import {strict as assert} from "node:assert"
 import {execFileSync, spawnSync} from "node:child_process"
 import {createHash} from "node:crypto"
-import {createReadStream, mkdirSync, readFileSync, readdirSync, writeFileSync} from "node:fs"
+import {createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync} from "node:fs"
 import {cpus, platform, release} from "node:os"
 import {dirname, join, resolve} from "node:path"
 import {parseArgs} from "node:util"
@@ -103,6 +103,11 @@ export function parse(args = process.argv.slice(2)) {
     }
 }
 
+// Players built before December 2026 are called game.exe. They stay usable as a baseline.
+export function nativeProgram(root) {
+    return existsSync(join(root, "night-shift.exe")) ? "night-shift.exe" : "game.exe"
+}
+
 async function inventory(root, native) {
     // Limit the server to known staged content. Fingerprint again after the
     // batch to catch a player rebuilt in place during comparison.
@@ -114,7 +119,7 @@ async function inventory(root, native) {
         assert(bytes > 0, "Empty player file " + name)
         files[name] = {bytes, sha256: hash.digest("hex")}
     }
-    const names = native ? ["game.exe", "night-line.pack"] :
+    const names = native ? [nativeProgram(root), "night-line.pack"] :
         ["index.html", "game.mjs", "input.mjs", "station.mjs", "game.js", "game.wasm", "game.data"]
     for (const name of names) await add(name)
     if (native) {
@@ -156,7 +161,7 @@ export function nativeLayers(stdout) {
 function nativeRun(root, options) {
     const {renderer, timeout, adapter, grade} = options
     const args = nativeArgs(options)
-    const {status, stdout, stderr, error} = spawnSync(join(root, "game.exe"), args, {
+    const {status, stdout, stderr, error} = spawnSync(join(root, nativeProgram(root)), args, {
         encoding: "utf8", windowsHide: true, timeout, maxBuffer: 2 ** 22
     })
     if (error) throw error

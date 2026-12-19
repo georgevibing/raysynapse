@@ -39,6 +39,12 @@ target_compile_features(game PRIVATE cxx_std_23)
 target_compile_definitions(game PRIVATE GAME_TITLE="${GAME_TITLE}")
 target_link_libraries(game PRIVATE engine::device engine::stage engine::text)
 set_target_properties(game PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${player}")
+# Windows takes a program called game.exe for a known game and starts its Game Bar, which
+# held up the first seconds of play on the test computer. ./dev package names the program
+# after your game.
+if(WIN32)
+    set_target_properties(game PROPERTIES OUTPUT_NAME playtest)
+endif()
 engine_stage_pipeline(game)
 engine_stage_photometric(game)
 engine_stage_hud(game)

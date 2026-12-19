@@ -117,7 +117,7 @@ The player steps exactly 1/60 s per tick. The first 191 ticks visit the counter,
 | 282–342 | Turn toward the platform |
 | 343–719 | Train exit and the revealed skyline |
 
-Use `game.exe --pipeline --measure --size 1920x1080` or `?pipeline&measure` to run a player directly. Use `--forward` or `?forward&measure` for the control. Append `--smoke 252` or `&smoke=252` for the same warm split prefix. A prefix can have 1–912 ticks. The win check restarts with the game. Ordinary smoke commands retain their original route and length limits.
+Use `night-shift.exe --pipeline --measure --size 1920x1080` or `?pipeline&measure` to run a player directly. Use `--forward` or `?forward&measure` for the control. Append `--smoke 252` or `&smoke=252` for the same warm split prefix. A prefix can have 1–912 ticks. The win check restarts with the game. Ordinary smoke commands retain their original route and length limits.
 
 ## Compare spotlight shadows
 

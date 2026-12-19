@@ -12,6 +12,13 @@ export function fileName(title) {
   return words.map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join('').slice(0, 48) || 'Game';
 }
 
+// The Windows program a build wrote into its player folder. A project made before the
+// program was called playtest.exe still builds game.exe.
+export const builtProgram = (player) => ['playtest.exe', 'game.exe'].map((name) => join(player, name)).find((file) => existsSync(file)) ?? join(player, 'playtest.exe');
+// Windows starts its Game Bar for a program with this name. On the test computer the window
+// then stopped for up to 12 seconds right after it opened, in about every second start.
+export const knownToWindows = (name) => name.toLowerCase() === 'game';
+
 // Names of the DLLs a 64-bit Windows program loads at startup.
 export function imports(exe) {
   const fail = () => { throw Error('Not a 64-bit Windows program'); };
@@ -227,18 +234,19 @@ function named(player, files) {
 export function packageWindows(project, title) {
   const player = join(project, 'out/windows/player'), name = fileName(title), dist = join(project, 'dist');
   checkDestination(join(dist, 'windows'));
-  if (!existsSync(join(player, 'game.exe'))) throw Error(`${join(player, 'game.exe')} is missing. Build the Windows player first.`);
-  const exe = readFileSync(join(player, 'game.exe'));
+  const built = builtProgram(player), exe = readFileSync(built);
   const missing = foreign(imports(exe));
   if (missing.length)
-    throw Error(`game.exe needs ${missing.join(', ')}, which a player's computer may not have.\n` +
+    throw Error(`${basename(built)} needs ${missing.join(', ')}, which a player's computer may not have.\n` +
       '  Keep CMAKE_MSVC_RUNTIME_LIBRARY in CMakeLists.txt and ship any other DLL beside the program.');
   const file = join(dist, `${name}-windows.zip`);
   let unlisted;
   replace(join(dist, 'windows'), file, name, (folder) => {
     // Leftovers of an interrupted model install or of a restart by ./dev are not part of the game.
-    cpSync(player, folder, { recursive: true, filter: (source) => !/[\\/]\.pending-|[\\/]game\.previous\.exe$/.test(source) });
-    renameSync(join(folder, 'game.exe'), join(folder, name + '.exe'));
+    // Nor is a program an earlier build left under the other name.
+    const others = ['playtest.exe', 'game.exe'].map((file) => join(player, file)).filter((file) => file !== built);
+    cpSync(player, folder, { recursive: true, filter: (source) => !/[\\/]\.pending-|[\\/](?:game|playtest)\.previous\.exe$/.test(source) && !others.includes(source) });
+    renameSync(join(folder, basename(built)), join(folder, name + '.exe'));
     unlisted = writeNotices(folder, { project, title, web: false });
   });
   return { folder: join(dist, 'windows'), program: join(dist, 'windows', name + '.exe'), archive: file, bytes: sizeOf(join(dist, 'windows')), unlisted };

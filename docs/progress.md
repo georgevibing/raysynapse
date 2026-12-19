@@ -27,6 +27,39 @@
 | [Run Night Shift](night-shift.md) with `./dev.cmd game -- --pipeline`. Change resolution, press V and return. | [Six Windows switches](#keep-the-camera-switch-under-one-frame) took 3.16–3.43 ms with prepared layouts. The [filtered sphere](#keep-the-route-signal-visible) stayed visible in all 153 browser frames at quarter scale. The [moving lantern](#read-the-lantern-in-motion) changed colour without a trail. | [Rebuilding stalled both players](#change-coverage-during-play). [Prepared coverage and shadows](#keep-the-quality-switch-on-one-device) passed. Compare complete presets on a moving route. Measure the halo separately from source visibility, retain the first frames after a cut and include the cost of the spare layout. |
 | [Bend the ticket](../examples/night-line/README.md#bend-the-ticket) and [play effects beside a rig](fx-runtime.md#repeat-the-range-check). | All 452 corners of the [print](#keep-the-ink-on-the-paper) followed the paper for 121 ticks. [Tidal Relay](#animate-a-surface-while-the-world-streams) adds overlapping marks during live streaming. [Live replacement](#live-asset-replacement) rejected a bad import while keeping the previous scene. | [The stamped take survived an edit](#edit-a-blender-take-without-losing-the-frame). Combine imported motion, decals, particles and camera edits. Repeat in an unrelated application, including motion vectors, shadow checks and off controls. |
 
+## Start without a twelve second pause
+
+**19 December 2026 · Adoption · Fixed for the starter and Night Shift on the RTX 4090 workstation.** A new starter window on this computer often stopped right after it opened, [seen during the live editing work](#change-a-running-game-by-saving-a-file). It is the first thing a new developer sees.
+
+**Where the time went.** Temporary timers around the fence wait, the submit and `Present` in the D3D12 backend showed the same sequence in every stalled start. About 0.2 s after the first frame, three calls to `Present` blocked for 2.0 s each. The next frame then waited 5.4 to 6.3 s for the GPU to finish its earlier frame. After about 12 s the game ran normally. Nothing in frame preparation, pipeline creation or uploads took part. The timers were removed again.
+
+**What decides it.** The file name of the program.
+
+| Program, started the same way | Starts that stalled |
+|---|---|
+| Starter as `game.exe`, started with its live channel as `./dev` does | 7 of 8 |
+| The same file as `playtest.exe` | 0 of 8 |
+| Starter as `game.exe`, started from a script | 3 of 6, every second start |
+| The same file as `walkabout.exe` | 0 of 14 |
+| Tidal Relay as `orbit.exe` | 0 of 17 |
+| The same file as `game.exe` | 2 of 6 |
+| Night Shift as `game.exe` | 2 of 6, and 2 of 4 with `--pipeline` |
+| The same file as `night-shift.exe` | 0 of 6 |
+| Packaged starter `P11.exe`, started as a double click does | 0 of 6 |
+| The same file as `Game.exe`, started the same way | 3 of 6 |
+
+Windows takes a program called `game.exe` for a known game. Only under that name did the process load `windows.system.launcher.dll`, and `GameBarPresenceWriter` started beside it. Without vertical sync the stall still happened. So the cause is outside the renderer, and a program with any other name is not affected. Whether other computers stall the same way was not tested. One workstation with Game Bar turned on, as Windows ships it.
+
+**What changed.** A new project builds `out/windows/player/playtest.exe`. `./dev`, `./dev package` and the launcher find it, and still find `game.exe` in a project made earlier. A packaged game was already named after its title. `./dev package` now says so when that title makes the file `Game.exe`. The live editing check no longer waits 14 s before its first save.
+
+**Replay.** Create a game, run `./dev` and watch the first seconds. Then copy `out/windows/player/playtest.exe` to `game.exe` beside it and start that a few times.
+
+**Night Shift.** It builds `out/game/player/night-shift.exe` now. The measurement tool takes that name and still reads an older folder with `game.exe`, so earlier players stay usable as a baseline. Earlier entries in this log keep the old name.
+
+**A second check.** A separate new project timed every frame from inside the player. `playtest.exe` drew its first 3 s without a gap over 0.15 s in 39 of 39 starts, also after a forced close, after a `game.exe` run and when started from PowerShell. The same file as `game.exe` stalled in 2 of 16 starts, with the same three waits of 2.0 s and one of about 6 s. Sampling processor time from outside is not a usable test here. Windows reported none for whole seconds while the player drew at 144 Hz.
+
+**Limits.** A project made earlier keeps `game.exe` until its `CMakeLists.txt` [sets another name](../examples/starter/README.md#resize-and-recover).
+
 ## Spawn and remove models without a pause
 
 **19 December 2026 · Adoption P1.1 · Passed on the RTX 4090.** The [adoption review](roadmap.md#make-it-easy-to-adopt) found that a game had to describe its whole scene before the renderer was created. Adding a model meant a new pipeline, and each object that moved alone cost its own draw.
@@ -89,7 +122,7 @@ Times run from the save to the first frame that shows it, as `./dev` prints them
 
 **Limits.** A model save replaces the whole scene and rebuilds the renderer, so its cost grows with the game. The player's clip starts again after that. A new shader name or font still needs a restart, which `./dev` does. Values that live only in C++ are kept across a restart when `save()` lists them. The fly camera is not. The browser follows saves only in a tab opened from `./dev --web`. A tab opened later first receives what changed since the last full build. Pictures of the Windows window taken with `PrintWindow` came out washed out on this HDR desktop, so colour was checked on Chromium and on an offscreen Windows capture of the same files. One workstation, one GPU.
 
-**Seen on the way.** On this workstation a starter window sometimes stopped presenting right after it opened. Three frames took 2 s, 2 s and about 6 s inside `Pipeline::draw` while another program held the foreground, and then it ran normally. It happened in most starts, with the host files from before this change as well, and never in Chromium. A save made in those first 12 s waits for it, so the check starts saving after 14 s. It was not investigated further.
+**Seen on the way.** On this workstation a starter window sometimes stopped presenting right after it opened. Three frames took 2 s, 2 s and about 6 s inside `Pipeline::draw` while another program held the foreground, and then it ran normally. It happened in most starts, with the host files from before this change as well, and never in Chromium. A save made in those first 12 s waits for it, so the check started saving after 14 s. It was [traced to the program's file name](#start-without-a-twelve-second-pause) later.
 
 ## Name the player and trust the import
 

@@ -414,7 +414,7 @@ function frame(now) {
     requestAnimationFrame(frame)
 }
 
-// ?smoke=N plays the same scripted frames as game.exe --smoke N at the current
+// ?smoke=N plays the same scripted frames as night-shift.exe --smoke N at the current
 // canvas size, then publishes the result on window.nightShift. smokeGame fails
 // the last frame when a run of 180 or more has not cleared the shift. ?measure
 // restarts on tick 191 and repeats the scripted shift from tick 192.

@@ -8,7 +8,7 @@ import { createServer } from 'node:net';
 import { delimiter, dirname, join, relative, resolve } from 'node:path';
 import { SLANG, ToolError as Stop, bundledTools, fetchSlang, findEmscripten, findSlang, findVisualStudio, studioEnvironment, which } from '../../tools/toolchain.mjs';
 import { develop } from './live.mjs';
-import { describe, fileName, packageWeb, packageWindows, serveFolder } from './package.mjs';
+import { describe, fileName, knownToWindows, packageWeb, packageWindows, builtProgram, serveFolder } from './package.mjs';
 
 export { SLANG };
 const windows = process.platform === 'win32';
@@ -179,7 +179,12 @@ async function packageGame(project, options, context) {
   }
   console.log(`\nPackaged ${title} with ${origin(project, context)}`);
   for (const [target, result] of made) console.log(`\n${target === 'web' ? 'Browser' : 'Windows'}  ${describe(result)}`);
-  if (made.some(([target]) => target === 'windows')) console.log(`\nSend the Windows archive. Players unpack it and start ${fileName(title)}.exe.`);
+  if (made.some(([target]) => target === 'windows')) {
+    console.log(`\nSend the Windows archive. Players unpack it and start ${fileName(title)}.exe.`);
+    if (knownToWindows(fileName(title)))
+      console.log('  Windows starts its Game Bar for a program called Game.exe, which can hold up the first seconds of play.\n' +
+        '  Give the game its own name under "title" in raysynapse.json and package again.');
+  }
   if (made.some(([target]) => target === 'web'))
     console.log('\nUpload the contents of dist/web to any static web host. It must be served over HTTPS.\nTry it first with ./dev serve. README.md lists hosts and their settings.');
   if (!context.pinned && context.revision)
@@ -226,10 +231,10 @@ async function run(project, options, context) {
   }
   // A scripted run draws its frames and leaves. Nothing to follow.
   if (!options.web && options.extra.some((arg) => ['--smoke', '--capture', '--help', '-h'].includes(arg)))
-    return wait(spawn(join(player, 'game.exe'), options.extra, { cwd: project, stdio: 'inherit' }));
+    return wait(spawn(builtProgram(player), options.extra, { cwd: project, stdio: 'inherit' }));
   // A project made before live editing has no channel to its game. It plays as before.
   if (!existsSync(join(project, 'host/live.hpp'))) {
-    if (!options.web) return wait(spawn(join(player, 'game.exe'), options.extra, { cwd: project, stdio: 'inherit' }));
+    if (!options.web) return wait(spawn(builtProgram(player), options.extra, { cwd: project, stdio: 'inherit' }));
     const port = await openPort(options.port);
     console.log(`\nOpen http://127.0.0.1:${port}/ in desktop Chrome or Edge. Press Ctrl+C to stop.`);
     process.once('SIGINT', () => {}); // The server shares the terminal and stops itself.

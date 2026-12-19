@@ -9,6 +9,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameS
 import { createServer } from 'node:http';
 import { basename, extname, join, relative } from 'node:path';
 import { refreshModels } from './publish.mjs';
+import { builtProgram } from './package.mjs';
 
 // What a saved file asks for. path is relative to the project, with forward slashes.
 //   'content'  the running game can take it
@@ -204,12 +205,14 @@ export async function develop({ project, folder, player, web, port, extra, make,
     }, 15);
     const timeout = setTimeout(() => finish(null), limit);
   });
+  // Named once, while the first build is in place. A rebuild moves the running program aside.
+  const exe = builtProgram(player), previous = exe.replace(/\.exe$/, '.previous.exe');
   const start = (more = []) => {
     if (web) return;
     // A new game starts counting again and must not read what the last one was told.
     rmSync(commands, { force: true });
     rmSync(commands + '.shown', { force: true });
-    const mine = child = spawn(join(player, 'game.exe'), [...extra, '--live', commands, ...more], { cwd: project, stdio: 'inherit' });
+    const mine = child = spawn(exe, [...extra, '--live', commands, ...more], { cwd: project, stdio: 'inherit' });
     closed = new Promise((done) => mine.once('exit', (code) => done(code ?? 0)).once('error', () => done(1)));
     closed.then((code) => {
       if (child === mine) child = null;
@@ -269,7 +272,7 @@ export async function develop({ project, folder, player, web, port, extra, make,
 
   let moved = false; // The running program was renamed to make room for a new one.
   async function code(batch) {
-    const saved = since(batch), exe = join(player, 'game.exe'), previous = join(player, 'game.previous.exe');
+    const saved = since(batch);
     log(`\nBuilding after ${names(batch)}`);
     // Windows cannot replace a program that is running, and can rename it.
     if (child && !moved) {

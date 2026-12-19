@@ -113,6 +113,9 @@ if(EMSCRIPTEN)
 else()
     target_compile_definitions(game PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
     target_link_libraries(game PRIVATE user32)
+    # Windows takes a program called game.exe for a known game and starts its Game Bar,
+    # which can hold up the window for its first twelve seconds.
+    set_target_properties(game PROPERTIES OUTPUT_NAME night-shift)
     if(MSVC)
         target_compile_options(game PRIVATE /W4 /permissive- /Zc:__cplusplus /utf-8 /EHsc)
     endif()

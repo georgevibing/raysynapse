@@ -92,7 +92,7 @@ export const TARGETS = Object.freeze({
     aliases: ["night-shift", "nightshift"],
     guide: "examples/game/README.md",
     choices: {renderer: {Pipeline: ["--pipeline"], Forward: []}},
-    native: {make: "game", exe: "out/game/player/game.exe", prepared: STATION},
+    native: {make: "game", exe: "out/game/player/night-shift.exe", prepared: STATION},
     web: {make: "game-web", player: "out/game-web/player", server: "site", prepared: STATION},
   },
   orbit: {
