@@ -166,6 +166,14 @@ void constantsMatchTheCamera() {
                "screen axes are perpendicular to forward despite jitter");
         const float scale = parallel ? 900 / 9.f : .5f * 900 / std::tan(.45f);
         expect(std::abs(f.up.w - scale) < 1e-2f * scale, "pixels per metre");
+        // The depth key is inverse axial depth (axial if parallel), affine in the depth value.
+        const float axial = glm::dot(world - eye, glm::vec3(f.forward));
+        const float key = f.depth.x * (clip.z / clip.w) + f.depth.y;
+        const float expected = parallel ? axial : 1 / axial;
+        expect(std::abs(key - expected) < 1e-3f * expected, "depth key");
+        expect(f.depth.z == 1, "clear depth");
+        expect(occlusionFrame(vp, eye, {}, 1600, 900, {.enabled = true}, true, true, 5, true).depth.z == 0,
+               "reversed clear depth");
     }
 }
 
@@ -185,6 +193,37 @@ void openPlane() {
                             worst = std::min(worst, filtered(image, x, y, .5, q, frame, frame > 0));
         expect(worst >= .99, "open plane at " + std::to_string(grazing) + " degrees: visibility " +
                                  std::to_string(worst));
+        // Each pixel alone, with any one noise cell: the filter loses cells at an edge or the sky.
+        double single = 1;
+        const auto tier = occlusionTier(OcclusionQuality::medium);
+        for (int y = 2; y < 178; y += 7)
+            for (int x = 2; x < 318; x += 7)
+                if (image.at(x, y))
+                    for (int cell = 0; cell < 16; cell += 3)
+                        single = std::min(single, occlusionKernel(image, x, y, .5, tier.slices, tier.steps,
+                                                                  occlusionNoise(cell % 4, cell / 4, 0, false),
+                                                                  occlusionReach * image.height));
+        expect(single >= .99, "open plane at " + std::to_string(grazing) + " degrees, one noise cell: visibility " +
+                                  std::to_string(single));
+        // The same floor cut by a far plane 80 m away: the last rows meet the sky.
+        const Scene cut = [&](glm::dvec3 o, glm::dvec3 d) -> std::optional<double> {
+            const auto t = floor(o, d);
+            return t && glm::dot(o + d * *t, forward) < 80 ? t : std::nullopt;
+        };
+        const auto far = render(cut, forward, 320, 180, .9, 0, true);
+        double edge = 1;
+        for (int y = 1; y < 179; ++y)
+            for (int x = 1; x < 319; x += 3)
+                if (far.at(x, y) && !far.at(x, y - 1))
+                    for (int row = 0; row < 3; ++row)
+                        for (int cell = 0; cell < 16; cell += 5)
+                            edge = std::min(edge, occlusionKernel(far, x, y + row, .5, tier.slices, tier.steps,
+                                                                  occlusionNoise(cell % 4, cell / 4, 0, false),
+                                                                  occlusionReach * far.height));
+        // Parked: the rows beside the sky darken at 5 degrees. Reported, not required.
+        // docs/ambient-occlusion.md, limits.
+        std::printf("ambient-occlusion: open plane at %.0f degrees, beside the sky: least visibility %.4f\n", grazing,
+                    edge);
     }
 }
 

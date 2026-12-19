@@ -61,13 +61,14 @@ struct alignas(16) OcclusionFrame {
     glm::vec4 size;      // Width, height and their reciprocals.
     glm::vec4 temporal;  // Jitter change since the last frame in UV (xy), history usable (z), accumulate (w).
     glm::vec4 control;   // Slices, steps, noise frame, farthest sample in pixels.
+    glm::vec4 depth;     // Inverse axial depth (axial if parallel) = x * depth value + y. Clear depth in z.
 };
-static_assert(sizeof(OcclusionFrame) == 160);
+static_assert(sizeof(OcclusionFrame) == 176);
 
-// viewProjection is the jittered matrix the depth was drawn with.
+// viewProjection is the jittered matrix the depth was drawn with, reversed or not.
 inline OcclusionFrame occlusionFrame(const glm::mat4& viewProjection, glm::vec3 eye, glm::vec2 jitterChange,
                                      unsigned width, unsigned height, const AmbientOcclusion& settings,
-                                     bool history, bool accumulate, unsigned frame) {
+                                     bool history, bool accumulate, unsigned frame, bool reverse = false) {
     const glm::dmat4 vp(viewProjection);
     const auto row = [&](int r) { return glm::dvec3(vp[0][r], vp[1][r], vp[2][r]); };
     const bool parallel = row(3) == glm::dvec3(0);
@@ -85,7 +86,50 @@ inline OcclusionFrame occlusionFrame(const glm::mat4& viewProjection, glm::vec3 
     f.size = {float(width), float(height), 1.f / float(width), 1.f / float(height)};
     f.temporal = {jitterChange.x, jitterChange.y, history ? 1.f : 0.f, accumulate ? 1.f : 0.f};
     f.control = {float(tier.slices), float(tier.steps), float(frame % 1024), float(occlusionReach * height)};
+    // The depth value is affine in the inverse axial depth (in the axial depth if parallel).
+    double z[2], key[2];
+    for (int i = 0; i < 2; ++i) {
+        const double axial = 1. + i;
+        const glm::dvec4 clip = relative * glm::dvec4(forward * axial, 1);
+        z[i] = clip.z / clip.w;
+        key[i] = parallel ? axial : 1 / axial;
+    }
+    const double scale = (key[1] - key[0]) / (z[1] - z[0]);
+    f.depth = {float(scale), float(key[0] - scale * z[0]), reverse ? 0.f : 1.f, 0};
     return f;
+}
+
+// Per view: whether last frame's field can be applied and its history reused.
+struct OcclusionTrack {
+    AmbientOcclusion settings{};
+    unsigned width = 0, height = 0, parity = 0;
+    std::uint64_t frames = 0;
+    bool valid = false;
+};
+struct OcclusionStep {
+    bool run = false;     // Record the passes this frame.
+    bool apply = false;   // The camera pass reads last frame's field.
+    bool history = false; // The filter blends last frame's field.
+    unsigned read = 0, write = 0;
+};
+// A cut, a new size or new settings start again: no occlusion for one frame, never stale.
+inline OcclusionStep occlusionStep(const OcclusionTrack& track, const AmbientOcclusion& settings, unsigned width,
+                                   unsigned height, bool reset, bool accumulate) {
+    if (!settings.enabled)
+        return {};
+    const bool same = track.valid && track.settings == settings && track.width == width &&
+                      track.height == height && !reset;
+    return {true, same, same && accumulate, track.parity, 1 - track.parity};
+}
+// After the passes are recorded.
+inline void occlusionRecorded(OcclusionTrack& track, const AmbientOcclusion& settings, unsigned width,
+                              unsigned height, const OcclusionStep& step) {
+    track = {settings, width, height, step.write, track.frames + 1, true};
+}
+// The camera pass constant: strength while last frame's field applies, field size.
+inline glm::vec4 occlusionConstant(const OcclusionStep& step, const AmbientOcclusion& settings, unsigned width,
+                                   unsigned height) {
+    return step.apply ? glm::vec4(settings.strength, 0, float(width), float(height)) : glm::vec4(0);
 }
 
 // Jimenez et al. 2016, equation 10: multiple bounces from surfaces of the same albedo.
@@ -149,7 +193,7 @@ inline Field unpackField(std::uint32_t packed) {
 inline bool coplanar(const double (&u)[4]) {
     const double residual = std::abs(u[0] + u[3] - u[1] - u[2]);
     const double lo = std::min({u[0], u[1], u[2], u[3]}), hi = std::max({u[0], u[1], u[2], u[3]});
-    return hi <= 1.5 * lo && residual <= .01 * (std::abs(u[0] - u[3]) + std::abs(u[1] - u[2])) + 1e-6 * lo;
+    return hi <= 1.5 * lo && residual <= .01 * (std::abs(u[0] - u[3]) + std::abs(u[1] - u[2])) + 1e-4 * lo;
 }
 
 struct OcclusionImage {
@@ -176,19 +220,23 @@ struct OcclusionImage {
     // Axial depth of the visible surface at continuous pixel coordinates. Within one plane
     // the inverse depth (or the depth, if parallel) is affine on the screen, so bilinear
     // interpolation is exact there. Where the four pixels around do not lie on one plane,
-    // at an edge or a crease, the nearest pixel decides.
+    // at an edge or a crease, the nearest pixel decides. Off its centre that depth puts the
+    // point above or below a grazing surface: see docs/ambient-occlusion.md, limits.
     [[nodiscard]] std::optional<double> surface(glm::dvec2 pixel) const {
         const glm::dvec2 t = pixel - .5, base = glm::floor(t), f = t - base;
         const auto& nearest = at(int(std::floor(pixel.x)), int(std::floor(pixel.y)));
+        const auto nearestDepth = [&]() -> std::optional<double> {
+            return nearest ? std::optional(axial(*nearest)) : std::nullopt;
+        };
         double value[4];
         for (int i = 0; i < 4; ++i) {
             const auto& q = at(int(base.x) + (i & 1), int(base.y) + (i >> 1));
             if (!q)
-                return nearest ? std::optional(axial(*nearest)) : std::nullopt;
+                return nearestDepth();
             value[i] = parallel ? axial(*q) : 1 / axial(*q);
         }
         if (!coplanar(value))
-            return nearest ? std::optional(axial(*nearest)) : std::nullopt;
+            return nearestDepth();
         const double v = glm::mix(glm::mix(value[0], value[1], f.x), glm::mix(value[2], value[3], f.x), f.y);
         return parallel ? v : 1 / v;
     }
@@ -269,7 +317,7 @@ inline double occlusionKernel(const OcclusionImage& image, int x, int y, double 
     // Slices turn evenly about the view vector, not about the screen normal, so the
     // estimate stays unbiased away from the centre of a wide view.
     const glm::dvec3 e1 = glm::normalize(image.right - glm::dot(image.right, v) * v), e2 = glm::cross(v, e1);
-    double total = 0;
+    double total = 0, open = 0;
     for (unsigned slice = 0; slice < slices; ++slice) {
         const double phi = (slice + noise.x) / slices * pi;
         const glm::dvec3 ortho = std::cos(phi) * e1 + std::sin(phi) * e2;
@@ -314,10 +362,12 @@ inline double occlusionKernel(const OcclusionImage& image, int x, int y, double 
         const double arc0 = (cosN + 2 * h0 * std::sin(angle) - std::cos(2 * h0 - angle)) / 4;
         const double arc1 = (cosN + 2 * h1 * std::sin(angle) - std::cos(2 * h1 - angle)) / 4;
         total += length * (arc0 + arc1);
+        // The same slice with nothing above the surface. A slice across a tilted plane exceeds 1,
+        // and only the average over every direction is exact. Dividing by the open value makes
+        // each pixel exact on a plane, so a filter cut short by an edge or the sky stays unbiased.
+        open += length * (cosN + angle * std::sin(angle));
     }
-    // Each slice is exact only on average over directions: a slice across a tilted plane can
-    // exceed 1. Keep that until the spatial filter has averaged the directions.
-    return std::clamp(total / slices, 0., 2.);
+    return open > 0 ? std::clamp(total / open, 0., 2.) : 1;
 }
 
 // Double-precision reference: cosine-weighted visibility over the hemisphere around the
