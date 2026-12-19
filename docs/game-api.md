@@ -40,6 +40,7 @@ Follow the [working starter loop](../examples/starter/template/main.cpp) for the
 | GPU visibility | [Direct forward culling](culling.md) | Pipeline and offscreen views take direct packets. Check the actual path and fallback counters. |
 | A character driven by game values | [Animation graph](animation-graph.md) with `Player::drive` | Works with Stage on CPU and GPU skinning, attachments and packed motion. The base layer takes no mask, additive blend or weight: these throw and name the layer. `Animator::bind` refuses a graph of another rig. |
 | Automatic exposure or an HDR display | [Exposure](exposure.md) and [HDR output](hdr-display.md) in a photometric Pipeline | Set `Quality::outputPass` and stage `engine_stage_output`. Photometric raster only: `Tracing::automatic` or `Tracing::required` throws naming both. `Effects::measurement` throws with either. Render targets stay SDR. |
+| Dark contact and corners from sky and bounce light | [Ambient occlusion](ambient-occlusion.md) in a photometric Pipeline | Set `Quality::ambientOcclusion` and stage `engine_stage_ambient_occlusion`, with `OCCLUSION` on each `engine_stage_material`. Photometric raster only. Ray tracing, `alternateRaster`, `differentialMotion`, `computeBend`, `jointFiltering`, `materialMaps`, `sampleCutouts`, `separateCoverage`, `directionalRefinement` and the compact or hard page filters throw naming both settings. Works with 4× samples, orthographic views, the atmosphere, sun cascades, render targets, surface shaders, cutouts and CPU or GPU skinning. |
 | Ray queries | [Windows DXR](../engine/device/README.md) | Check `tracing()`. Select raster for a shared Windows and browser baseline. |
 
 [Signal Crossing](../examples/stage-check/README.md#signal-crossing) exercises both rows together. Switch size using preallocated targets. For a single view, see [automatic resolution and touch](reach.md). Compare [coverage bloom and history rejection](lighting-motion.md) with key 4 in a new starter.
@@ -56,6 +57,7 @@ Validate combinations early in a small scene. A working example for each feature
 | Sun shadows out to a distance | [Sun cascades](sun-shadows.md) |
 | Impacts and atmosphere | [Decals](fx.md), [bursts](fx-runtime.md), [trails](trails.md), [weather](weather.md), [volume transport](medium.md) |
 | UI and cameras | [HUD text](text.md), [lenses](game-optics.md), [camera takes](optics.md), [automatic exposure](exposure.md), [HDR displays](hdr-display.md) |
+| Grounded characters and corners | [Ambient occlusion](ambient-occlusion.md) |
 | Larger scenes | [Loading](loading.md), [detail levels](lod.md), [local coordinates and residency](../engine/world/README.md) |
 | A frame that costs too much | [Draw counts](frame-stats.md), [game timings](../examples/game/measure/README.md), [qualification](qualification.md) |
 

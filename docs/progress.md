@@ -2,6 +2,22 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Darken corners and contact with ambient occlusion
+
+**20 December 2026 · rendering S2 · Opt-in.** Based on `8d917c0`. Set `Quality::ambientOcclusion` and `Effects::ambientOcclusion` to darken sky, probe and bounce light where nearby geometry hides it. See [ambient occlusion](ambient-occlusion.md). The starter turns it on in Medium and High, District with a 1 m radius.
+
+[Kit check](../examples/kit-check/README.md) ran on D3D12 with the debug layer and in Chromium 161 WebGPU, both on the RTX 4090, with the same numbers to within 3 pixels. A 90° crease was within 0.035 of the double-precision reference on average in perspective, 0.037 orthographic and 0.035 at 4×, and darkened steadily toward the crease. No wall pixel beside the thin post darkened. With sun light alone the image did not change by a byte. The atmosphere, sun cascades, a render target, a surface shader and 4× all darkened the crease, and five unsupported combinations threw naming both settings. An open floor stayed at 1.000 at 90° and 45°.
+
+With it off, kit check (535 frames), stage check (138), the starter's Low, Medium and High and District at frame 501 were byte-identical to `2a80cab` on D3D12. In Chromium, kit check and stage check were byte-identical too, the starter's Low smoke capture matched, and District with occlusion forced off matched `2a80cab` byte for byte in two runs with `manual` exposure and in one of two runs with automatic exposure. The other differed by 3 bytes, as two runs of `2a80cab` itself did: a browser can deliver an exposure reading a frame later.
+
+**Failures.** Against the frozen limits: at 15° and 5° the floor's rows next to the sky fell to 0.971 and 0.952 (522 and 759 pixels below 0.99). In a pan with a sideways move, 429 pixels over six checkpoints ended more than 2 codes darker than the same view held still, at most 5, next to the moving card and ball. A still view had one pixel at 1.13 codes against the limit of 1. Two variations on the sky edge and one on the pan did not close them; see the [parked issues](roadmap.md#parked-issues).
+
+**Found on the way.** District reset its colour and occlusion history every frame, because `Effects::center` follows the player and any change of `Effects` cuts history. Occlusion now keeps its field through lighting and effect changes. The colour history is unchanged.
+
+**Cost.** Two compute dispatches per view. At 1672 × 941 on the RTX 4090 under D3D12 the camera pass gained 0.45 ms on low, 0.82–0.85 ms on medium and 1.48–1.55 ms on high, from GPU timestamps with a wall and floor filling the view. Each view holds 12 bytes a pixel, 24.9 MB at 1080p.
+
+**Next check.** Measure the medium tier on the MacBook Air with the starter's Medium preset.
+
 ## Shadow a whole level from the sun
 
 **19 December 2026 · rendering S1 · Opt-in.** Based on `a3bb729`. Call `Pipeline::setSunCascades(cascades, metres)`, or set `shadows::Options::sunDistance` with 1 to 4 `cascades`, to fit the sun's shadow pages to each view's camera. See [sun shadows](sun-shadows.md). [District](../examples/district/README.md) uses three cascades of 1024 out to 90 m. The starter's Medium and High presets use three of 512 out to 40 m and four of 1024 out to 80 m. Low keeps one map.
