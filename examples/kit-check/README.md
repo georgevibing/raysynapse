@@ -22,6 +22,22 @@ The check passes when all of these hold with the sun map, with shadow pages and 
 - Toon and dissolve change the image.
 - The same text gives identical pixels through `Pipeline::setHud`, `Pipeline::present` and `Device::present`, also after new characters arrive and after the sheet overflows.
 
+## Moving surfaces
+
+[wave.slang](wave.slang) moves a strip with a travelling sine through `materialVertex`. [vertex.hpp](vertex.hpp) draws it in four modes: the sun map, shadow pages, 4 samples, and a GPU-skinned bar. [vertex.mjs](vertex.mjs) compares every frame with the analytic shape that kit-check writes to `vertex.jsonl`. These must hold on both backends.
+
+- The silhouette lies within 1 pixel of the curve, also in a display target and the layer view. The unmoved strip fails the same test.
+- The shadow edges on the ground lie within 2 texels of the moved strip's shadow. With shadow pages a texel is the finest page's. The unmoved strip's shadow fails.
+- A plate whose rest bounds lie outside the view is drawn when `Material::displacement` covers the move, and culled without it. Three copies under node scales of 0.1, 10 and (0.5, 2, 1) declare the same move in mesh units and are drawn the same.
+- A plate dropped from above the sun box casts its shadow when the move is declared, also under a node scale of 10. A plate dropped over ground 24 m from the origin, under a low sun, casts its shadow only when declared, with the sun map and under the shadow page tile that covers that ground. With shadow pages near the origin, an undeclared drop can still cast from a page its rest bounds reach. That is the documented failure of an under-declared reach.
+- With shadow pages, a wave whose time does not change redraws no page. When it moves, only the pages its padded bounds touch redraw: 4 of 10 with the camera 24 m away.
+- After 60 temporal frames at a constant speed, the image differs from a single-sample frame at the same time by at most 2 codes away from edges. The velocity view is nonzero on the strip and zero on the ground.
+- In a front view the velocity on the strip matches the analytic vertical speed within 0.25 px, and the horizontal velocity is zero. After 60 jittered temporal frames in front of a wall, pixels more than 1.5 px outside the analytic strip, edges included, match the wall within 2 codes. The sky keeps no history, so the wall is needed.
+- The vertex function moves the skinned bar after its pose.
+- The debug box of an under-declared reach lies at that reach, within 3 pixels, and the crests leave it.
+
+The frames from before the moving shader existed must stay byte-identical. Compare them with a build of the previous commit.
+
 ## Sun cascades over a long ground
 
 The same run draws a 480 m ground with four 2 × 10 × 2 m posts 2, 10, 40 and 120 m away and a 160 m beam, under a sun 35° up, with four cascades of 1024 out to 160 m. [reach.mjs](reach.mjs) re-fits the cascades from the camera to know which one shades each point, then checks at 4K:

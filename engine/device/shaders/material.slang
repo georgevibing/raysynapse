@@ -21,6 +21,7 @@ struct MaterialSurface {
     float occlusion; // [0, 1]. Scales indirect light only.
     float3 emissive; // Linear radiance.
 };
+#include "material-vertex.slang"
 #include <host-material.slang>
 
 MaterialInput hostInput(Instance a,float3 position,float3 normal,float2 uv,float4 color,bool front) {
