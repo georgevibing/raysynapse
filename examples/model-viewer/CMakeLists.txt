@@ -8,6 +8,7 @@ set(engine_root "${RAYSYNAPSE_ROOT}/engine")
 set(ENGINE_BUILD_ASSETS ON)
 set(ENGINE_BUILD_DEVICE ON)
 set(ENGINE_BUILD_ANIMATION ON)
+set(ENGINE_BASIS_TRANSCODER ON)
 set(_model_viewer_build_testing "${BUILD_TESTING}")
 set(BUILD_TESTING OFF)
 add_subdirectory("${engine_root}" renderer)
@@ -85,6 +86,16 @@ if(EMSCRIPTEN)
         DEPENDS "${engine_root}/animation/model-report.mjs"
         VERBATIM)
     list(APPEND staged_web "${player_dir}/model-report.mjs")
+    # Stage the pinned Basis Universal Wasm transcoder locally so dropped KTX2 GLBs decode offline.
+    add_custom_command(
+        OUTPUT "${player_dir}/basis_transcoder.js" "${player_dir}/basis_transcoder.wasm"
+        COMMAND "${MODEL_VIEWER_NODE}" --input-type=module -e
+            "import { copyFileSync, mkdirSync } from 'node:fs'; import { join } from 'node:path'; import { pathToFileURL } from 'node:url'; const { ensureBasisTranscoder, defaultBasisCacheDir } = await import(pathToFileURL(process.argv[1]).href); await ensureBasisTranscoder(); const src = defaultBasisCacheDir(); mkdirSync(process.argv[2], { recursive: true }); copyFileSync(join(src, 'basis_transcoder.js'), join(process.argv[2], 'basis_transcoder.js')); copyFileSync(join(src, 'basis_transcoder.wasm'), join(process.argv[2], 'basis_transcoder.wasm'));"
+            "${engine_root}/assets/basis.mjs" "${player_dir}"
+        DEPENDS "${engine_root}/assets/basis.mjs"
+        COMMENT "Staging Basis Universal Wasm transcoder for browser viewer"
+        VERBATIM)
+    list(APPEND staged_web "${player_dir}/basis_transcoder.js" "${player_dir}/basis_transcoder.wasm")
     if(staged_web)
         add_custom_target(model-viewer-web-assets DEPENDS ${staged_web})
         add_dependencies(model-viewer model-viewer-web-assets)

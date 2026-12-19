@@ -639,10 +639,11 @@ describe('import-report: rejected failure fixtures and author fixes', () => {
       );
 
     await withMockBrowserImageEnv(async ({ getDecodeCalls }) => {
+      // Truncated 12-byte KTX2 header is still rejected statically as corrupt.
       const ktxReport = inspectGlb(makeTexGlb(2, null));
       assert.equal(ktxReport.ok, false);
       assert(ktxReport.features.rejected.some((i) => i.code === 'texture.ktx2'));
-      assert(ktxReport.fixes.some((f) => f.id === 'convert-textures-png-jpeg'));
+      assert(ktxReport.fixes.some((f) => f.id === 'fix-image-payload'));
 
       const webpReport = inspectGlb(makeTexGlb(3, null));
       assert.equal(webpReport.ok, false);
@@ -896,25 +897,23 @@ describe('import-report: parity with the real packer', () => {
 
   test('distinguishes unsupported compressed textures from a valid uncompressed fallback', async () => {
     const png = makePng(1, 1, new Uint8Array([0, 100, 200, 255]));
-    for (const [ext, code] of [['KHR_texture_basisu','texture.ktx2'], ['EXT_texture_webp','texture.webp']]) {
-      const extra = {
-        extensionsUsed: [ext],
-        images: [{ uri:'data:image/png;base64,' + Buffer.from(png).toString('base64') }, { mimeType:'image/webp' }],
-        textures: [{ extensions: { [ext]: { source: 1 } } }],
-        materials: [{ pbrMetallicRoughness: { baseColorTexture: { index: 0 } } }],
-      };
-      const noFallback = makeSimpleTriangleGlb(extra);
-      assert(inspectGlb(noFallback).features.rejected.some(i => i.code === code));
-      await assert.rejects(packGlb(noFallback), err =>
-        err.report?.fixes?.some(f => f.id === 'convert-textures-png-jpeg'));
-      extra.textures[0].source = 0;
-      const fallback = makeSimpleTriangleGlb(extra);
-      assert.equal(inspectGlb(fallback).status, 'compatible_with_warnings');
-      await withMockBrowserImageEnv(async () => {
-        const {report} = await packGlb(fallback);
-        assert.equal(report.status, 'compatible_with_warnings');
-      });
-    }
+    const extra = {
+      extensionsUsed: ['EXT_texture_webp'],
+      images: [{ uri: 'data:image/png;base64,' + Buffer.from(png).toString('base64') }, { mimeType: 'image/webp' }],
+      textures: [{ extensions: { EXT_texture_webp: { source: 1 } } }],
+      materials: [{ pbrMetallicRoughness: { baseColorTexture: { index: 0 } } }],
+    };
+    const noFallback = makeSimpleTriangleGlb(extra);
+    assert(inspectGlb(noFallback).features.rejected.some(i => i.code === 'texture.webp'));
+    await assert.rejects(packGlb(noFallback), err =>
+      err.report?.fixes?.some(f => f.id === 'convert-textures-png-jpeg'));
+    extra.textures[0].source = 0;
+    const fallback = makeSimpleTriangleGlb(extra);
+    assert.equal(inspectGlb(fallback).status, 'compatible_with_warnings');
+    await withMockBrowserImageEnv(async () => {
+      const {report} = await packGlb(fallback);
+      assert.equal(report.status, 'compatible_with_warnings');
+    });
   });
 
   test('reports only reachable triangles and ignores unused optional compression declarations', async () => {

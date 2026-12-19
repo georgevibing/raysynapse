@@ -150,6 +150,9 @@ const PARTS = [
   // The header ends with its two licences.
   { name: 'stb_truetype', terms: 'MIT or public domain', file: 'stb_truetype.txt', from: (at) => join(at.build, '_deps/stb_truetype-src/stb_truetype.h'),
     cut: /This software is available under 2 licenses/, see: 'https://github.com/nothings/stb/blob/master/LICENSE' },
+  { name: 'Basis Universal', terms: 'Apache-2.0', file: 'BasisUniversal.txt',
+    from: (at) => [join(at.build, 'engine/device/basis-v1_50_0_2/LICENSE'), join(at.build, 'renderer/device/basis-v1_50_0_2/LICENSE')].find((file) => existsSync(file)),
+    see: 'https://github.com/BinomialLLC/basis_universal/blob/v1_50_0_2/LICENSE' },
   { name: 'Emscripten runtime with musl, libc++ and compiler-rt', terms: 'MIT, University of Illinois/NCSA and Apache 2.0 with LLVM exceptions', file: 'Emscripten.txt', web: true,
     from: (at) => join(at.emscripten, 'LICENSE'), see: 'https://github.com/emscripten-core/emscripten/blob/main/LICENSE' },
   { name: 'Emdawnwebgpu, the WebGPU bindings of Dawn', terms: 'BSD 3-Clause', file: 'Emdawnwebgpu.txt', web: true,

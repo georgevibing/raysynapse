@@ -6,8 +6,10 @@ set(ENGINE_BUILD_DEVICE ON)
 set(ENGINE_BUILD_ASSETS ON)
 set(ENGINE_BUILD_ANIMATION ON)
 set(ENGINE_BUILD_TEXT ON)
+set(ENGINE_BASIS_TRANSCODER ON)
 set(BUILD_TESTING OFF)
 add_subdirectory("${RAYSYNAPSE_ROOT}/engine" renderer)
+set(DISTRICT_TEXTURES "fast" CACHE STRING "Texture packing mode: fast or compressed")
 
 # The window, the keyboard and the web page are the starter's. Only main.cpp is this level.
 set(starter "${RAYSYNAPSE_ROOT}/examples/starter/template")
@@ -37,12 +39,12 @@ foreach(index RANGE ${last})
     list(APPEND blocks "${content}/blocks/block-${index}.pack")
 endforeach()
 add_custom_command(OUTPUT ${blocks}
-    COMMAND "${DISTRICT_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/blocks.mjs" "${content}/blocks" ${DISTRICT_BLOCKS}
+    COMMAND "${DISTRICT_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/blocks.mjs" "${content}/blocks" ${DISTRICT_BLOCKS} --textures "${DISTRICT_TEXTURES}"
     DEPENDS blocks.mjs "${RAYSYNAPSE_ROOT}/engine/assets/pack.mjs"
     COMMENT "Making the city blocks" VERBATIM)
 add_custom_command(OUTPUT "${content}/robot.rig"
     COMMAND "${DISTRICT_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/dress.mjs" "${starter}/models/robot.glb" "${made}/robot.glb"
-    COMMAND "${DISTRICT_NODE}" "${RAYSYNAPSE_ROOT}/engine/animation/model.mjs" "${made}/robot.glb" "${content}/robot"
+    COMMAND "${DISTRICT_NODE}" "${RAYSYNAPSE_ROOT}/engine/animation/model.mjs" "${made}/robot.glb" "${content}/robot" --textures "${DISTRICT_TEXTURES}"
     DEPENDS dress.mjs "${starter}/models/robot.glb" "${RAYSYNAPSE_ROOT}/engine/animation/model.mjs"
     COMMENT "Importing the robot" VERBATIM)
 add_custom_command(OUTPUT "${content}/fonts/NotoSans.ttf"

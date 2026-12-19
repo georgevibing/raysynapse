@@ -29,8 +29,10 @@ set(ENGINE_BUILD_DEVICE ON)
 set(ENGINE_BUILD_ASSETS ON)
 set(ENGINE_BUILD_ANIMATION ON)
 set(ENGINE_BUILD_TEXT ON)
+set(ENGINE_BASIS_TRANSCODER ON)
 set(BUILD_TESTING OFF)
 add_subdirectory("${engine}/engine" engine)
+set(GAME_TEXTURES "fast" CACHE STRING "Texture packing mode: fast or compressed")
 
 set(player "${CMAKE_BINARY_DIR}/player")
 set(content "${player}/content")
@@ -70,10 +72,10 @@ foreach(model IN LISTS models)
     set(source "${CMAKE_CURRENT_SOURCE_DIR}/models/${model}")
     # Replacing a GLB from an archive can move its modification time backwards.
     file(SHA256 "${source}" digest)
-    file(GENERATE OUTPUT "${stage}/${pack}.sha256" CONTENT "${digest}")
+    file(GENERATE OUTPUT "${stage}/${pack}.sha256" CONTENT "${digest}:${GAME_TEXTURES}")
     # game.json names the player and the clips its actions need. A missing clip stops here.
     add_custom_command(OUTPUT "${stage}/${pack}"
-        COMMAND "${NODE_EXECUTABLE}" "${importer}" "${source}" "${stage}/${pack}" --project "${CMAKE_CURRENT_SOURCE_DIR}"
+        COMMAND "${NODE_EXECUTABLE}" "${importer}" "${source}" "${stage}/${pack}" --project "${CMAKE_CURRENT_SOURCE_DIR}" --textures "${GAME_TEXTURES}"
         DEPENDS "${source}" "${stage}/${pack}.sha256" "${importer}" "${CMAKE_CURRENT_SOURCE_DIR}/game.json"
         COMMENT "Importing models/${model}" VERBATIM)
     list(APPEND packs "${stage}/${pack}")

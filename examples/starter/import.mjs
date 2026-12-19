@@ -120,11 +120,11 @@ export function bindActions(name, actions, clips, frozen) {
 
 // Import for a game. Checks the player's actions and writes model.pack.json beside the pack
 // for the step that installs the complete set.
-export async function importForGame(input, output, project) {
+export async function importForGame(input, output, project, options = {}) {
   const game = readGame(project), player = basename(input) === game.player.model;
   const name = 'models/' + basename(input);
   rmSync(output + '.json', { force: true });
-  const result = await importModel(input, output);
+  const result = await importModel(input, output, options);
   try {
     const actions = player ? bindActions(name, game.player.actions, result.clips, result.frozen) : undefined;
     writeFileSync(output + '.json', JSON.stringify({ clips: result.clips, actions: actions ?? null, materials: result.materials }) + '\n');
@@ -136,9 +136,16 @@ export async function importForGame(input, output, project) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const args = process.argv.slice(2), at = args.indexOf('--project');
-  const project = at < 0 ? null : args.splice(at, 2)[1];
-  const [input, output] = args;
+  const args = process.argv.slice(2);
+  let project = null, textures = 'fast';
+  const positional = [];
+  for (let i = 0; i < args.length; ++i) {
+    if (args[i] === '--project') project = args[++i] ?? null;
+    else if (args[i] === '--textures') textures = args[++i];
+    else if (args[i].startsWith('--textures=')) textures = args[i].slice('--textures='.length);
+    else positional.push(args[i]);
+  }
+  const [input, output] = positional;
   const name = 'models/' + basename(input ?? '');
   try {
     // A mistake in game.json is not the model's fault. Say so before any import starts.
@@ -148,7 +155,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     process.exit(1);
   }
   try {
-    const result = project ? await importForGame(input, output, project) : await importModel(input, output);
+    const result = project ? await importForGame(input, output, project, { textures }) : await importModel(input, output, { textures });
     for (const line of report(name, result)) console.log(line);
   } catch (error) {
     const lines = failure(name, error);

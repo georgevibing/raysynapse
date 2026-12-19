@@ -1,14 +1,24 @@
 // SPDX-License-Identifier: MIT
 // Make the city blocks the level streams: a pavement and a few buildings on a 12 m lot, each
 // block with its own facade image. No input files. The same numbers always give the same blocks.
-//   node blocks.mjs <output folder> <count>
+//   node blocks.mjs <output folder> <count> [--textures fast|compressed]
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { writePack } from '../../engine/assets/pack.mjs';
+import { compressMipsToUastc, encoder, FORMAT, validateTextureMode } from '../../engine/assets/textures.mjs';
 
-const [folder, wanted] = process.argv.slice(2);
+const args = process.argv.slice(2);
+let textureMode = 'fast';
+const positional = [];
+for (let i = 0; i < args.length; ++i) {
+  if (args[i] === '--textures') textureMode = validateTextureMode(args[++i]);
+  else if (args[i].startsWith('--textures=')) textureMode = validateTextureMode(args[i].slice('--textures='.length));
+  else positional.push(args[i]);
+}
+const [folder, wanted] = positional;
 const count = Number(wanted);
-assert(folder && count > 0, 'Usage: node blocks.mjs <output folder> <count>');
+assert(folder && count > 0, 'Usage: node blocks.mjs <output folder> <count> [--textures fast|compressed]');
+const basisEncoder = textureMode === 'compressed' ? await encoder() : null;
 const LOT = 12, STREET = 2.5, SIDE = 512;
 
 function random(seed) {
@@ -90,6 +100,11 @@ for (let index = 0; index < count; ++index) {
     return { min, max };
   };
   const roof = [0.22 + next() * 0.1, 0.22 + next() * 0.1, 0.25 + next() * 0.1];
+  const rawMips = facade(next);
+  const packedTexture =
+    textureMode === 'compressed'
+      ? compressMipsToUastc(basisEncoder, { width: SIDE, height: SIDE, mips: rawMips }, true)
+      : { width: SIDE, height: SIDE, format: FORMAT.srgb8, mips: rawMips };
   writePack(join(folder, `block-${index}.pack`), {
     nodes: [{ name: `Block${index}`, parent: -1, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] }],
     draws: [
@@ -103,6 +118,6 @@ for (let index = 0; index < count; ++index) {
     ],
     vertices: [vertices],
     indices: [indices],
-    textures: [{ name: `Facade${index}`, width: SIDE, height: SIDE, format: 1, mips: facade(next) }],
+    textures: [{ name: `Facade${index}`, ...packedTexture }],
   });
 }

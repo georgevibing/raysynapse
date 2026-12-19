@@ -127,7 +127,7 @@ const openPort = (port) => freePort(port).catch(() => {
 });
 
 // Configure and build one player. Returns its folder.
-async function build(project, context, web, clean) {
+async function build(project, context, web, clean, { textures = 'fast' } = {}) {
   const tool = await tools(web, process.env);
   const slangc = await fetchSlang(tool.env, console.log, context.tools);
   if (readdirSync(join(project, 'models')).some((name) => /\.glb$/i.test(name))) installImporter(context.root, process.env);
@@ -137,8 +137,11 @@ async function build(project, context, web, clean) {
   const library = process.platform === 'darwin' ? 'DYLD_LIBRARY_PATH' : 'LD_LIBRARY_PATH';
   const env = windows ? tool.env : { ...tool.env, [library]: [resolve(dirname(slangc), '../lib'), tool.env[library]].filter(Boolean).join(delimiter) };
   const environment = { env, cwd: project };
+  const basisCache = [process.env.RAYSYNAPSE_BASIS_DIR, join(context.root, 'out/tools/basis-1.50.0.2')].find((d) => d && existsSync(join(d, 'transcoder/basisu_transcoder.cpp')));
   step(tool.cmake, ['-S', project, '-B', folder, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', `-DCMAKE_MAKE_PROGRAM=${tool.ninja}`,
     `-DRAYSYNAPSE_ROOT=${context.root.replaceAll('\\', '/')}`, `-DSLANGC=${slangc}`, `-DNODE_EXECUTABLE=${process.execPath}`,
+    `-DGAME_TEXTURES=${textures}`,
+    ...(basisCache ? [`-DENGINE_BASIS_CACHE_DIR=${basisCache.replaceAll('\\', '/')}`] : []),
     ...(tool.toolchain ? [`-DCMAKE_TOOLCHAIN_FILE=${tool.toolchain}`] : [])],
   environment, new Stop('The project could not be configured. Read the first error above.', 'If tools or folders moved, run the same command with --clean.'));
   step(tool.cmake, ['--build', folder], environment, new Stop('The build failed. Fix the first error above and run again.',
@@ -170,7 +173,7 @@ async function packageGame(project, options, context) {
   const { title } = settingsOf(project);
   const made = [];
   for (const target of options.targets) {
-    await build(project, context, target === 'web', options.clean);
+    await build(project, context, target === 'web', options.clean, { textures: 'compressed' });
     try {
       made.push([target, target === 'web' ? packageWeb(project, title) : packageWindows(project, title)]);
     } catch (error) {

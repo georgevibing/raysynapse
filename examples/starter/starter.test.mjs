@@ -379,7 +379,7 @@ test('every package carries the licences of what is built into it', (t) => {
   assert.deepEqual(readFileSync(join(licenses, 'RaySynapse.txt')), readFileSync(join(renderer, 'LICENSE')));
   assert.match(readFileSync(join(licenses, 'RaySynapse.txt'), 'utf8'), /^MIT License[^]*Permission is hereby granted/);
   assert.deepEqual(readFileSync(join(licenses, 'fonts-OFL.txt')), readFileSync(join(template, 'fonts/OFL.txt')));
-  assert.deepEqual(bare.unlisted, ['GLM', 'stb_truetype', 'Emscripten runtime with musl, libc++ and compiler-rt', 'Emdawnwebgpu, the WebGPU bindings of Dawn']);
+  assert.deepEqual(bare.unlisted, ['GLM', 'stb_truetype', 'Basis Universal', 'Emscripten runtime with musl, libc++ and compiler-rt', 'Emdawnwebgpu, the WebGPU bindings of Dawn']);
   let notices = readFileSync(join(licenses, 'NOTICES.txt'), 'utf8');
   assert.match(notices, /^Notices for Tidal Relay 2\n[^]*RaySynapse renderer\. MIT\. RaySynapse\.txt\nGLM\. MIT\. Its text was not found on this computer\. Copy it from https:\/\/github\.com\/g-truc\/glm/);
   assert.match(notices, /Fonts in fonts\/\. fonts-OFL\.txt\n[^]*does not cover the game itself/);
@@ -391,6 +391,8 @@ test('every package carries the licences of what is built into it', (t) => {
   const emscripten = join(project, 'emsdk/upstream/emscripten');
   for (const [file, text] of [['out/web/_deps/glm-src/copying.txt', 'The MIT License, GLM'], ['out/windows/_deps/glm-src/copying.txt', 'The MIT License, GLM'],
     ['out/web/_deps/stb_truetype-src/stb_truetype.h', 'int code;\n/*\n---\nThis software is available under 2 licenses -- choose whichever you prefer.\nALTERNATIVE A - MIT License\nALTERNATIVE B - Public Domain\n---\n*/\n'],
+    ['out/web/engine/device/basis-v1_50_0_2/LICENSE', 'Apache License 2.0 Basis Universal'],
+    ['out/windows/engine/device/basis-v1_50_0_2/LICENSE', 'Apache License 2.0 Basis Universal'],
     ['emsdk/upstream/emscripten/LICENSE', 'Emscripten is available under 2 licenses'], ['emsdk/upstream/emscripten/cache/ports/emdawnwebgpu/emdawnwebgpu_pkg/LICENSE', 'Copyright The Dawn Authors'],
     ['out/web/CMakeCache.txt', `CMAKE_BUILD_TYPE:STRING=Release\nCMAKE_TOOLCHAIN_FILE:UNINITIALIZED=${join(emscripten, 'cmake/Modules/Platform/Emscripten.cmake').replaceAll('\\', '/')}\n`]]) {
     mkdirSync(join(project, file, '..'), { recursive: true });
@@ -398,7 +400,7 @@ test('every package carries the licences of what is built into it', (t) => {
   }
   const web = packageWeb(project, 'Tidal Relay 2');
   assert.deepEqual(web.unlisted, []);
-  assert.deepEqual(readdirSync(licenses).sort(), ['Emdawnwebgpu.txt', 'Emscripten.txt', 'GLM.txt', 'NOTICES.txt', 'RaySynapse.txt', 'fonts-OFL.txt', 'stb_truetype.txt']);
+  assert.deepEqual(readdirSync(licenses).sort(), ['BasisUniversal.txt', 'Emdawnwebgpu.txt', 'Emscripten.txt', 'GLM.txt', 'NOTICES.txt', 'RaySynapse.txt', 'fonts-OFL.txt', 'stb_truetype.txt']);
   assert.equal(readFileSync(join(licenses, 'stb_truetype.txt'), 'utf8'), 'This software is available under 2 licenses -- choose whichever you prefer.\nALTERNATIVE A - MIT License\nALTERNATIVE B - Public Domain\n---\n');
   assert.equal(readFileSync(join(licenses, 'Emdawnwebgpu.txt'), 'utf8'), 'Copyright The Dawn Authors');
   assert.doesNotMatch(describe(web), /licence/i);
@@ -411,7 +413,7 @@ test('every package carries the licences of what is built into it', (t) => {
   assert.equal(readFileSync(join(licenses, 'Emdawnwebgpu.txt'), 'utf8'), 'Copyright The Dawn Authors\n\nEmscripten bindings');
   // The Windows program has no browser runtime in it and names the C++ runtime it carries.
   const windows = packageWindows(project, 'Tidal Relay 2');
-  assert.deepEqual(readdirSync(join(windows.folder, 'licenses')).sort(), ['GLM.txt', 'NOTICES.txt', 'RaySynapse.txt', 'fonts-OFL.txt']);
+  assert.deepEqual(readdirSync(join(windows.folder, 'licenses')).sort(), ['BasisUniversal.txt', 'GLM.txt', 'NOTICES.txt', 'RaySynapse.txt', 'fonts-OFL.txt']);
   assert.deepEqual(windows.unlisted, ['stb_truetype']);
   notices = readFileSync(join(windows.folder, 'licenses/NOTICES.txt'), 'utf8');
   assert.match(notices, /GLM\. MIT\. GLM\.txt\nstb_truetype\. MIT or public domain\. Its text was not found[^]*Microsoft C\+\+ runtime/);
@@ -1131,14 +1133,14 @@ test('the same words say what an import will do before it runs', converter, asyn
   assert.deepEqual(foresee(json), { clips: [], refused: [], notes: ['skeleton', 'shapes'], leftOut: ['see-through glass', 'lights'] });
   assert.deepEqual(foreseeLines('vase.glb', json).slice(-2), ['vase.glb: Its glow texture is kept as a pattern in one colour.',
     'vase.glb: It also asks for see-through glass, lights. Those are not shown.']);
-  // A refusal is the first line the importer would print, with the same advice.
+  // KTX2 without a PNG or JPEG copy is now accepted out of the box.
   const squeezed = { textures: [{ extensions: { KHR_texture_basisu: { source: 0 } } }], images: [{ mimeType: 'image/ktx2' }] };
-  assert.deepEqual(foreseeLines('crate.glb', squeezed), ['crate.glb cannot be imported. It has KTX2 textures without a PNG or JPEG copy.',
-    'KTX2 textures need a PNG or JPEG copy in the file. Export textures as PNG, JPEG or WebP.']);
-  // The import refuses the same file with the same first line.
+  assert.deepEqual(foreseeLines('crate.glb', squeezed), ['crate.glb stands still']);
+  // A refusal is the first line the importer would print, with the same advice.
+  const unsupported = { extensionsRequired: ['VENDOR_shiny'] };
+  assert.match(foresee(unsupported).refused[0], /requires VENDOR_shiny/);
   const source = readFileSync(join(template, 'models/robot.glb')), length = source.readUInt32LE(12);
-  const edited = { ...robot, extensionsUsed: ['KHR_texture_basisu'], images: [{ mimeType: 'image/ktx2', bufferView: 0 }],
-    textures: [{ extensions: { KHR_texture_basisu: { source: 0 } } }] };
+  const edited = { ...robot, extensionsUsed: ['VENDOR_shiny'], extensionsRequired: ['VENDOR_shiny'] };
   const text = Buffer.from(JSON.stringify(edited).padEnd(Math.ceil(JSON.stringify(edited).length / 4) * 4));
   const head = Buffer.alloc(20), rest = source.subarray(20 + length);
   head.writeUInt32LE(0x46546c67, 0);
@@ -1149,10 +1151,9 @@ test('the same words say what an import will do before it runs', converter, asyn
   writeFileSync(join(folder, 'crate.glb'), Buffer.concat([head, text, rest]));
   const refusal = await importModel(join(folder, 'crate.glb'), join(folder, 'crate.pack')).then(() => null, (error) => error);
   assert.deepEqual(failure('crate.glb', refusal).map((line) => line.replace('could not be', 'cannot be')), foreseeLines('crate.glb', edited));
-  assert.match(foresee({ extensionsRequired: ['VENDOR_shiny'] }).refused[0], /requires VENDOR_shiny/);
   assert.match(foresee({ meshes: [{ primitives: [{ mode: 1 }] }] }).refused[0], /TRIANGLES/);
-  assert.deepEqual(failure('crate.glb', Error(foresee(squeezed).refused[0])).slice(0, 2).map((line) => line.replace('could not be', 'cannot be')),
-    foreseeLines('crate.glb', squeezed));
+  assert.deepEqual(failure('crate.glb', Error(foresee(unsupported).refused[0])).slice(0, 2).map((line) => line.replace('could not be', 'cannot be')),
+    foreseeLines('crate.glb', unsupported));
 });
 
 test('a page foresees a skipped glow texture exactly when the import skips it', converter, async (t) => {
