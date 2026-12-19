@@ -13,6 +13,7 @@ const sun = query.has('cascades') ? 2 : Number(query.has('pages'));
 const reach = query.has('reach') ? Number(query.get('reach')) : -1;
 if (reach >= 0) [canvas.width, canvas.height] = [3840, 2160];
 const vertex = query.has('vertex') ? Number(query.get('vertex')) : -1; // A mode of vertex.hpp.
+const ground = query.has('terrain') ? Number(query.get('terrain')) : -1; // A mode of terrain.hpp.
 window.errors = [];
 window.ready = (async () => {
     const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' });
@@ -25,8 +26,11 @@ window.ready = (async () => {
                                printErr: message => { console.error(message); window.errors.push(message); } });
     if (reach >= 0) window.frames = JSON.parse(mod.UTF8ToString(mod._reachFrames(reach)));
     window.vertexLog = () => mod.UTF8ToString(mod._vertexLog());
+    window.terrainFrames = () => mod.UTF8ToString(mod._terrainFrames(ground)).split(',');
+    window.terrainMask = () => mod.UTF8ToString(mod._terrainMask());
+    window.terrainLog = () => mod.UTF8ToString(mod._terrainLog());
     window.draw = async frame => {
-        const drawn = reach >= 0 ? mod._drawReach(reach, frame)
+        const drawn = ground >= 0 ? mod._drawTerrain(ground, frame) : reach >= 0 ? mod._drawReach(reach, frame)
                     : vertex >= 0 ? mod._drawVertex(vertex, frame) : mod._drawFrame(sun, frame);
         if (!drawn) throw Error('Frame ' + frame + ' failed. ' + window.errors.join('\n'));
         await gpu.queue.onSubmittedWorkDone();
@@ -66,7 +70,7 @@ window.ready = (async () => {
         const { vendor, architecture, description } = adapter.info;
         return { vendor, architecture, description };
     }
-    if (reach < 0 && vertex < 0) await window.draw(5);
+    if (reach < 0 && vertex < 0 && ground < 0) await window.draw(5);
     const { vendor, architecture, description } = adapter.info;
     return { vendor, architecture, description };
 })();
