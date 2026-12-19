@@ -6,6 +6,7 @@
 #include <engine/render/mesh.hpp>
 #include <engine/render/primitives.hpp>
 #include <engine/text/hud.hpp>
+#include "bloom.hpp"
 
 #include <array>
 #include <cmath>
@@ -510,6 +511,34 @@ extern "C" EMSCRIPTEN_KEEPALIVE int exposureStepFrames(int step) {
 extern "C" EMSCRIPTEN_KEEPALIVE int exposureStepTrace(int step) {
     return ExposureCheck::steps.at(std::size_t(step)).trace;
 }
+// The bloom pyramid check, one frame per call. step -1 - s polls after step s.
+extern "C" EMSCRIPTEN_KEEPALIVE const char* bloomFrame(int step, int frame) {
+    static std::unique_ptr<bloomcheck::Check> check;
+    static std::string result;
+    try {
+        if (!check)
+            check = std::make_unique<bloomcheck::Check>("/", false);
+        if (step >= 0)
+            check->draw(bloomcheck::Check::steps.at(std::size_t(step)), frame);
+        result = R"({"reading":null,"output":)" + check->output() + R"(,"refusals":)" + check->refusalJson() + "}";
+    } catch (const std::exception& e) {
+        std::cerr << e.what() << '\n';
+        result = "";
+    }
+    return result.c_str();
+}
+extern "C" EMSCRIPTEN_KEEPALIVE int bloomSteps() {
+    return int(bloomcheck::Check::steps.size());
+}
+extern "C" EMSCRIPTEN_KEEPALIVE const char* bloomStepName(int step) {
+    return bloomcheck::Check::steps.at(std::size_t(step)).name;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE int bloomStepFrames(int step) {
+    return bloomcheck::Check::steps.at(std::size_t(step)).frames;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE int bloomStepTrace(int) {
+    return 1;
+}
 extern "C" EMSCRIPTEN_KEEPALIVE int drawFrame(int pages, int frame) try {
     static Check check("/", pages != 0, false);
     check.draw(Frame(frame));
@@ -543,17 +572,39 @@ int exposureMain(const fs::path& root, const fs::path& out, bool debug) {
     return json ? 0 : 1;
 }
 
+int bloomMain(const fs::path& root, const fs::path& out, bool debug) {
+    bloomcheck::Check check(root, debug);
+    std::cout << "bloom " << check.pipeline->adapter() << '\n';
+    std::ofstream json(out / "bloom.json");
+    json << "{\"steps\":[";
+    for (std::size_t s = 0; s < bloomcheck::Check::steps.size(); ++s) {
+        const auto& step = bloomcheck::Check::steps[s];
+        for (int i = 0; i < step.frames; ++i) {
+            check.draw(step, i);
+            if (step.route != bloomcheck::refused)
+                check.pipeline->capture(out / (std::string(step.name) + "-" + std::to_string(i) + ".png"));
+        }
+        json << (s ? "," : "") << "\n{\"name\":\"" << step.name << "\",\"output\":" << check.output()
+             << ",\"refusals\":" << check.refusalJson() << "}";
+    }
+    json << "]}\n";
+    return json ? 0 : 1;
+}
+
 int main(int argc, char** argv) try {
     const std::vector<std::string_view> args(argv + 1, argv + argc);
     const bool debug = std::ranges::find(args, "--debug") != args.end();
     const bool exposure = std::ranges::find(args, "--exposure") != args.end();
-    if (args.empty() || args.size() != 1u + debug + exposure)
-        throw std::invalid_argument("Usage: kit-check <new directory> [--exposure] [--debug]");
+    const bool bloom = std::ranges::find(args, "--bloom") != args.end();
+    if (args.empty() || args.size() != 1u + debug + exposure + bloom || (exposure && bloom))
+        throw std::invalid_argument("Usage: kit-check <new directory> [--exposure | --bloom] [--debug]");
     const fs::path out(argv[1]);
     if (!fs::create_directories(out))
         throw std::runtime_error("Choose a fresh capture directory");
     if (exposure)
         return exposureMain(fs::absolute(argv[0]).parent_path(), out, debug);
+    if (bloom)
+        return bloomMain(fs::absolute(argv[0]).parent_path(), out, debug);
     for (bool pages : {false, true}) {
         Check check(fs::absolute(argv[0]).parent_path(), pages, debug);
         std::cout << (pages ? "shadow pages " : "sun map ") << check.pipeline->adapter() << '\n';
