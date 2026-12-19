@@ -158,9 +158,14 @@ std::uint64_t measureResolvedMapSet(const MapSet& plan, CompressionSupport suppo
         (void)resolvedLogical;
         const std::uint64_t padded =
             render::map_detail::chargeForFormat(image->width, image->height, image->levels, resolvedFormat);
-        if (padded > MapSet::limit - total)
-            throw std::invalid_argument(std::string(path) + ": resolved map set exceeds upload budget of " +
-                                        std::to_string(MapSet::limit) + " bytes");
+        if (padded > MapSet::limit - total) {
+            const auto over = (total <= std::numeric_limits<std::uint64_t>::max() - padded)
+                                  ? std::to_string(total + padded)
+                                  : std::string("overflow");
+            throw std::invalid_argument(std::string(path) + ": resolved map set (" +
+                                        std::to_string(plan.images.size()) + " image(s), at least " + over +
+                                        " bytes) exceeds upload budget of " + std::to_string(MapSet::limit) + " bytes");
+        }
         total += padded;
     }
     return total;

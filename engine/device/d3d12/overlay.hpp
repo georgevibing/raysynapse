@@ -155,9 +155,7 @@ class HudPass {
                            : info.Format == DXGI_FORMAT_BC7_UNORM_SRGB      ? render::Format::bc7srgb
                                                                             : render::Format::rgba16f;
         if (info.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D && info.DepthOrArraySize == 1)
-            sourceModes[i] = info.Format == DXGI_FORMAT_R8G8B8A8_UNORM        ? detail::hudLinear
-                             : info.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB ? detail::hudSrgb
-                                                                              : detail::hudUnsupported;
+            sourceModes[i] = detail::hudMode(sourceFormats[i]);
         if (sourceModes[i] != detail::hudUnsupported)
             context.gpu->CreateShaderResourceView(textures[i].Get(), nullptr, heap.cpu(1 + i));
         else

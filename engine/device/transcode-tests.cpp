@@ -58,6 +58,35 @@ Texture makeSolidUastc(Format fmt) {
 } // namespace
 
 int main() {
+    // Representative non-solid multi-mode UASTC 4x4 blocks (modes 12, 19, 27, 28, 31) for m4 throughput check.
+    constexpr std::array<std::array<std::uint8_t, 16>, 16> variedBlocks{{
+        {60, 137, 91, 170, 0, 2, 138, 88, 200, 229, 93, 110, 229, 246, 110, 127},
+        {60, 137, 123, 176, 224, 139, 170, 90, 200, 213, 92, 110, 229, 246, 110, 127},
+        {60, 137, 155, 145, 244, 25, 119, 91, 200, 213, 92, 109, 229, 246, 110, 127},
+        {127, 144, 21, 55, 58, 195, 213, 92, 119, 51, 222, 191, 40, 134, 45, 7},
+        {44, 138, 27, 178, 248, 242, 138, 88, 200, 213, 92, 109, 229, 246, 110, 127},
+        {44, 138, 123, 156, 228, 120, 86, 89, 200, 213, 92, 110, 229, 246, 110, 127},
+        {255, 56, 21, 119, 61, 135, 36, 44, 162, 38, 222, 255, 109, 215, 125, 7},
+        {127, 178, 24, 119, 186, 67, 247, 230, 198, 4, 222, 191, 44, 134, 45, 7},
+        {219, 37, 111, 138, 32, 32, 128, 128, 65, 217, 20, 173, 233, 114, 174, 55},
+        {219, 19, 239, 83, 32, 63, 177, 144, 67, 217, 20, 173, 233, 114, 174, 55},
+        {219, 147, 239, 9, 179, 155, 210, 191, 66, 217, 20, 173, 233, 114, 174, 55},
+        {19, 36, 173, 16, 53, 110, 119, 33, 27, 196, 94, 228, 53, 135, 7, 0},
+        {219, 164, 226, 115, 160, 180, 220, 144, 67, 217, 20, 173, 233, 114, 174, 55},
+        {219, 162, 39, 9, 192, 43, 190, 128, 65, 217, 20, 173, 233, 114, 174, 55},
+        {147, 147, 115, 64, 144, 235, 108, 121, 211, 206, 111, 228, 117, 215, 115, 0},
+        {147, 150, 157, 34, 117, 26, 17, 250, 250, 224, 255, 13, 34, 210, 116, 0},
+    }};
+    if (hasBasisTranscoder()) {
+        // Measure first-use cost (includes one-time basisu_transcoder_init) before any other transcode.
+        Texture firstTex{"first", 4, 4, 1, Format::uastc,
+                         std::vector<std::uint8_t>(variedBlocks[0].begin(), variedBlocks[0].end())};
+        const auto t0 = std::chrono::steady_clock::now();
+        const auto r0 = resolveTexture(firstTex, {.bc = true}, "first-use");
+        const auto firstMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        check(r0.transcoded, "First-use transcode ran");
+        std::cout << "First-use UASTC init + 1 block -> bc7: " << firstMs << " ms\n";
+    }
     const Texture bc{"bc", 4, 4, 1, Format::bc7, std::vector<std::uint8_t>(16, 0)};
     const Texture astc{"astc", 4, 4, 1, Format::astc4x4, std::vector<std::uint8_t>(16, 0)};
     const Texture etc2{"etc2", 4, 4, 1, Format::etc2, std::vector<std::uint8_t>(16, 0)};
@@ -143,19 +172,20 @@ int main() {
         check(bcResolved == 4ull * 8ull * 1024ull * 1024ull, "Resolved BC7 MapSet charges 32 MiB");
         // On an uncompressed fallback device, 4 x 32 MiB = 128 MiB exceeds the 96 MiB MapSet::limit!
         rejectsContaining([&] { (void)measureResolvedMapSet(bigPlan, {}, "WebGPU setMaterialMaps"); },
-                          "WebGPU setMaterialMaps", "map set", "Uncompressed UASTC MapSet over 96 MiB is rejected");
+                          "WebGPU setMaterialMaps", "4 image(s)", "Uncompressed UASTC MapSet over 96 MiB is rejected with image count");
 
-        // Measure single-threaded 1 MP (1024x1024) UASTC transcode throughput (indicative, I3).
-        constexpr std::array<std::uint8_t, 16> solidBlock{23, 153, 76, 230, 63, 181, 138, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+        // Measure steady-state single-threaded 1 MP (1024x1024) UASTC transcode throughput on varied multi-mode blocks (m4).
         Texture oneMp{"1mp", 1024, 1024, 1, Format::uastcsrgb, std::vector<std::uint8_t>(1024 * 1024, 0)};
-        for (size_t i = 0; i < oneMp.bytes.size(); i += 16)
-            std::copy(solidBlock.begin(), solidBlock.end(), oneMp.bytes.begin() + i);
+        for (size_t i = 0, b = 0; i < oneMp.bytes.size(); i += 16, ++b) {
+            const auto& blk = variedBlocks[b % variedBlocks.size()];
+            std::copy(blk.begin(), blk.end(), oneMp.bytes.begin() + i);
+        }
         const auto bench = [&](const char* label, CompressionSupport sup) {
             const auto t0 = std::chrono::steady_clock::now();
             const auto r = resolveTexture(oneMp, sup, "bench");
             const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
             check(r.transcoded, "1 MP transcode ran");
-            std::cout << "1 MP UASTC -> " << label << ": " << ms << " ms\n";
+            std::cout << "1 MP multi-mode UASTC -> " << label << ": " << ms << " ms\n";
         };
         bench("bc7", {.bc = true});
         bench("astc4x4", {.astc = true});

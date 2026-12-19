@@ -211,7 +211,11 @@ void clearHints() {
 void sources() {
     using namespace gpu::detail;
     check(hudMode(render::Format::rgba8) == hudLinear && hudMode(render::Format::srgb8) == hudSrgb &&
-              hudMode(render::Format::bc7) == hudUnsupported,
+              hudMode(render::Format::bc7) == hudLinear && hudMode(render::Format::bc7srgb) == hudSrgb &&
+              hudMode(render::Format::astc4x4) == hudLinear && hudMode(render::Format::astc4x4srgb) == hudSrgb &&
+              hudMode(render::Format::etc2) == hudLinear && hudMode(render::Format::etc2srgb) == hudSrgb &&
+              hudMode(render::Format::rgba16f) == hudUnsupported &&
+              hudMode(render::Format::uastc) == hudUnsupported,
           "format modes");
     const std::vector<uint8_t> textures{hudLinear, hudSrgb, hudUnsupported};
     const glm::vec4 box{0, 0, 4, 4};

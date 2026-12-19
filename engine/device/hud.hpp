@@ -234,9 +234,20 @@ namespace detail {
 inline constexpr uint8_t hudUnsupported = 0, hudLinear = 1, hudSrgb = 2;
 
 inline uint8_t hudMode(render::Format format) {
-    return format == render::Format::rgba8   ? hudLinear
-           : format == render::Format::srgb8 ? hudSrgb
-                                             : hudUnsupported;
+    switch (format) {
+    case render::Format::rgba8:
+    case render::Format::bc7:
+    case render::Format::astc4x4:
+    case render::Format::etc2:
+        return hudLinear;
+    case render::Format::srgb8:
+    case render::Format::bc7srgb:
+    case render::Format::astc4x4srgb:
+    case render::Format::etc2srgb:
+        return hudSrgb;
+    default:
+        return hudUnsupported; // rgba16f (HDR) and unresolved universal formats
+    }
 }
 
 inline void validateTargets(std::span<const RenderTarget> targets, size_t materials, unsigned maxExtent) {
@@ -265,12 +276,14 @@ inline void validateTargets(std::span<const RenderTarget> targets, size_t materi
 }
 
 // textures: hudMode per scene texture. targets: nonzero once rendered.
-// formats: uploaded GPU formats (optional). sourceFormats: original scene formats before transcode (optional).
-// Universal (UASTC) and block-compressed textures are always refused as HUD sprites, even when
-// forced uncompressed fallback transcoded them to RGBA8 on upload.
+// formats: uploaded GPU formats (optional). sourceFormats: kept for call-site compatibility.
+// Resolved 8-bit UNORM and block-compressed textures (rgba8, srgb8, bc7, astc4x4, etc2) are
+// sampled natively by the HUD pass on both D3D12 and WebGPU; HDR float (rgba16f) and unresolved
+// universal formats are rejected naming the format and "HUD sprite".
 inline void checkHud(std::span<const HudQuad> quads, std::span<const uint8_t> textures,
                      std::span<const uint8_t> targets, std::span<const render::Format> formats = {},
                      std::span<const render::Format> sourceFormats = {}) {
+    (void)sourceFormats;
     Hud::forEachBatch(quads, [&](size_t, size_t, uint32_t source) {
         if (source == HudQuad::none || source == HudQuad::glyphs)
             return; // Hud::glyphs accepts only a valid sheet.
@@ -281,17 +294,12 @@ inline void checkHud(std::span<const HudQuad> quads, std::span<const uint8_t> te
             if (!targets[id])
                 throw std::logic_error("HUD references a render target with no rendered content");
         } else {
-            if (source < sourceFormats.size() && render::isBlockFormat(sourceFormats[source])) {
-                throw std::invalid_argument("HUD sprite cannot sample texture format " +
-                                            render::formatName(sourceFormats[source]) +
-                                            "; HUD sprites need an rgba8 or srgb8 scene texture");
-            }
             if (source >= textures.size() || textures[source] == hudUnsupported) {
                 if (source < formats.size())
                     throw std::invalid_argument("HUD sprite cannot sample texture format " +
                                                 render::formatName(formats[source]) +
-                                                "; HUD sprites need an rgba8 or srgb8 scene texture");
-                throw std::invalid_argument("HUD sprites need an RGBA8 or sRGB8 scene texture");
+                                                "; HUD sprites need an 8-bit UNORM or block-compressed scene texture");
+                throw std::invalid_argument("HUD sprites need an 8-bit UNORM or block-compressed scene texture");
             }
         }
     });

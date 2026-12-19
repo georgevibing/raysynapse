@@ -133,30 +133,40 @@ void testSizesAndCharges() {
 }
 
 void testPaths() {
-    // HUD refuses every compressed format by name, AND refuses UASTC source format even when
-    // forced uncompressed fallback transcoded the GPU texture to rgba8/srgb8 (I1).
-    for (const auto fmt : {Format::bc7, Format::bc7srgb, Format::astc4x4, Format::astc4x4srgb, Format::etc2,
-                           Format::etc2srgb, Format::uastc, Format::uastcsrgb}) {
+    // HUD sprites accept resolved linear and sRGB block-compressed formats (so dev and packaged
+    // builds behave identically on both D3D12 and WebGPU), while rejecting HDR float and unresolved
+    // universal formats by name.
+    for (const auto [linearFmt, srgbFmt] : std::array<std::pair<Format, Format>, 4>{
+             {{Format::rgba8, Format::srgb8},
+              {Format::bc7, Format::bc7srgb},
+              {Format::astc4x4, Format::astc4x4srgb},
+              {Format::etc2, Format::etc2srgb}}}) {
+        check(engine::gpu::detail::hudMode(linearFmt) == engine::gpu::detail::hudLinear,
+              "HUD marks linear UNORM/block format as hudLinear");
+        check(engine::gpu::detail::hudMode(srgbFmt) == engine::gpu::detail::hudSrgb,
+              "HUD marks sRGB UNORM/block format as hudSrgb");
+        Hud hud;
+        hud.sprite(0, {0, 0, 16, 16}).sprite(1, {16, 0, 16, 16});
+        const std::vector<std::uint8_t> modes{engine::gpu::detail::hudMode(linearFmt),
+                                              engine::gpu::detail::hudMode(srgbFmt)};
+        const std::vector<Format> formats{linearFmt, srgbFmt};
+        engine::gpu::detail::checkHud(hud.quads(), modes, {}, formats);
+        std::vector<engine::gpu::HudQuad> encoded(hud.size());
+        engine::gpu::detail::encodeHud(hud.quads(), encoded.data(), modes);
+        check(!(encoded[0].mode & engine::gpu::HudQuad::encoded) &&
+                  (encoded[1].mode & engine::gpu::HudQuad::encoded),
+              "HUD sRGB compressed sprite re-encodes linear sample to sRGB");
+    }
+    for (const auto fmt : {Format::rgba16f, Format::uastc, Format::uastcsrgb}) {
         check(engine::gpu::detail::hudMode(fmt) == engine::gpu::detail::hudUnsupported,
-              "HUD marks compressed unsupported");
+              "HUD marks HDR float / unresolved UASTC unsupported");
         Hud hud;
         hud.sprite(0, {0, 0, 16, 16});
         const std::vector<std::uint8_t> modes{engine::gpu::detail::hudMode(fmt)};
         const std::vector<Format> formats{fmt};
         rejectsContaining<std::invalid_argument>(
             [&] { engine::gpu::detail::checkHud(hud.quads(), modes, {}, formats); }, "HUD sprite", formatName(fmt),
-            "HUD rejects compressed format by name");
-    }
-    {
-        Hud hud;
-        hud.sprite(0, {0, 0, 16, 16});
-        // Simulated forced-uncompressed upload: GPU texture is srgb8 (hudSrgb), but source was uastcsrgb.
-        const std::vector<std::uint8_t> modes{engine::gpu::detail::hudSrgb};
-        const std::vector<Format> gpuFormats{Format::srgb8};
-        const std::vector<Format> srcFormats{Format::uastcsrgb};
-        rejectsContaining<std::invalid_argument>(
-            [&] { engine::gpu::detail::checkHud(hud.quads(), modes, {}, gpuFormats, srcFormats); }, "HUD sprite",
-            "uastcsrgb", "HUD rejects uastcsrgb source even under forced uncompressed fallback");
+            "HUD rejects unsupported format by name");
     }
 
     // MeshStream accepts each compressed format only when its Limit flag is enabled, and names both format and path.
