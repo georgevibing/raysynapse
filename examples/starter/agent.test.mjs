@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { deflateSync } from 'node:zlib';
-import { acquireProjectLock, buildPlayer, pruneRunDirs } from './agent.mjs';
+import { AUTO_RUN_SENTINEL, absoluteBasisMessage, acquireProjectLock, buildPlayer, pruneRunDirs } from './agent.mjs';
 import { detectSoftwareAdapter, launchArgs, runWebScript, runWebSmoke } from './browser.mjs';
 import { check as checkWebSupport } from './template/host/web/support.js';
 import { comparePngFiles, decodePng, encodePng } from './compare.mjs';
@@ -590,13 +590,13 @@ function generateGameMutations() {
   return cases;
 }
 
-function checkSchemaValidatorAgreement(dir, schema, cases) {
+function checkSchemaValidatorAgreement(dir, schema, cases, rules = GAME_RULES) {
   const mismatches = [];
   for (const [label, doc] of cases) {
     const schemaOk = validateSchema(doc, schema).length === 0;
     writeFileSync(join(dir, 'game.json'), JSON.stringify(doc));
     let validatorOk = true;
-    try { readGame(dir); } catch { validatorOk = false; }
+    try { readGame(dir, rules); } catch { validatorOk = false; }
     if (schemaOk !== validatorOk) {
       mismatches.push(`${label}: schema=${schemaOk}, validator=${validatorOk}`);
     }
@@ -604,11 +604,18 @@ function checkSchemaValidatorAgreement(dir, schema, cases) {
   return mismatches;
 }
 
-test('game.schema.json and readGame() agree on 250+ generated mutations, and drift is caught (I6)', (t) => {
+test('game.schema.json and readGame() agree on 250+ generated mutations, and drift is caught in both directions (I5/I6)', (t) => {
   assert.deepEqual(gameSchema, buildGameSchema(), 'template/game.schema.json drifted from buildGameSchema()');
   const templateGame = JSON.parse(readFileSync(join(template, 'game.json'), 'utf8'));
   assert.equal(templateGame.$schema, './game.schema.json');
   assert.deepEqual(validateSchema(templateGame, gameSchema), []);
+
+  // Verify import.mjs draws every key allow-list directly from GAME_RULES (no duplicated literal lists).
+  const importSrc = readFileSync(join(here, 'import.mjs'), 'utf8');
+  for (const listName of ['topKeys', 'playerKeys', 'sceneKeys', 'sunKeys', 'objectKeys', 'materialKeys', 'textKeys']) {
+    assert(importSrc.includes(`R.${listName}`), `import.mjs must read ${listName} from GAME_RULES`);
+  }
+  assert(!/only\([^,]+,\s*[^,]+,\s*\[/.test(importSrc), 'import.mjs must not hardcode literal key arrays in only()');
 
   const dir = temporary(t);
   const cases = generateGameMutations();
@@ -616,18 +623,19 @@ test('game.schema.json and readGame() agree on 250+ generated mutations, and dri
   const mismatches = checkSchemaValidatorAgreement(dir, gameSchema, cases);
   assert.deepEqual(mismatches, [], `Schema vs validator drift:\n${mismatches.join('\n')}`);
 
-  // Negative meta-test direction 1 (I6): adding a key to only the schema MUST make the agreement check fail!
+  // Negative meta-test direction 1: adding a key to only the schema MUST make the agreement check fail.
   const driftedSchema = structuredClone(gameSchema);
   driftedSchema.properties.driftOnly = { type: 'number' };
   const driftCases = [...cases, ['drift-only key', { player: { model: 'robot.glb' }, driftOnly: 1 }]];
   const driftMismatches = checkSchemaValidatorAgreement(dir, driftedSchema, driftCases);
   assert(driftMismatches.length > 0, 'Agreement test must FAIL when a key is added to only the schema');
 
-  // Negative meta-test direction 2: accepting a key only in the validator MUST also make the agreement check fail!
-  const extraValidatorKey = { player: { model: 'robot.glb' }, scene: { fog: 1 } };
-  const schemaAcceptsFog = validateSchema(extraValidatorKey, gameSchema).length === 0;
-  const driftedValidatorAcceptsFog = true; // Simulates a validator accepting a key not in GAME_RULES/schema.
-  assert.notEqual(schemaAcceptsFog, driftedValidatorAcceptsFog, 'Agreement check must detect validator-only key drift');
+  // Negative meta-test direction 2 (I5): running readGame() with a drifted copy of GAME_RULES
+  // that accepts scene.fog MUST fail the agreement check against the unmodified schema!
+  const driftedRules = { ...GAME_RULES, sceneKeys: [...GAME_RULES.sceneKeys, 'fog'] };
+  const validatorDriftCases = [['validator-only fog key', { player: { model: 'robot.glb' }, scene: { fog: 1 } }]];
+  const validatorDriftMismatches = checkSchemaValidatorAgreement(dir, gameSchema, validatorDriftCases, driftedRules);
+  assert.deepEqual(validatorDriftMismatches, ['validator-only fog key: schema=false, validator=true']);
 });
 
 // ---------- Problem codes, M5 (RS_PROBLEM), M6 (Slang caret identifier) ----------
@@ -904,7 +912,7 @@ test('CLI commands emit valid JSON on all paths including RS-INTERNAL (I2), RS-C
   const recovered = acquireProjectLock(project, 'check');
   recovered.release();
 
-  // 7. ./dev build --json with bad game.json -> stage='import'
+  // 7. ./dev build --json and single-player ./dev check --json with bad game.json -> stage='import', no duplicate top-level problems (M6)
   const origGame = readFileSync(join(project, 'game.json'), 'utf8');
   writeFileSync(join(project, 'game.json'), JSON.stringify({ player: { model: 'robot.glb' }, badKey: 1 }));
   const badBuild = dev(['build', '--json']);
@@ -913,6 +921,12 @@ test('CLI commands emit valid JSON on all paths including RS-INTERNAL (I2), RS-C
   assertCliSchema(badBuildJson, 'build bad game.json --json');
   assert.equal(badBuildJson.stage, 'import');
   assert.equal(badBuildJson.problems[0].code, 'RS-IMPORT-GAME-KEY');
+  const badCheckSingle = dev(['check', '--windows', '--json']);
+  assert.equal(badCheckSingle.status, 1);
+  const badCheckSingleJson = JSON.parse(badCheckSingle.stdout);
+  assertCliSchema(badCheckSingleJson, 'single-player check bad game.json --json');
+  assert.equal(badCheckSingleJson.players.windows.problems[0].code, 'RS-IMPORT-GAME-KEY');
+  assert.deepEqual(badCheckSingleJson.problems, [], 'M6: single-player check must not duplicate player problems at top level');
   writeFileSync(join(project, 'game.json'), origGame);
 
   // 8. ./dev serve --json (missing dist/web -> error; then ready NDJSON line)
@@ -950,7 +964,7 @@ test('CLI commands emit valid JSON on all paths including RS-INTERNAL (I2), RS-C
   assertCliSchema(badOptJson, 'unknown option --json');
   assert.equal(badOptJson.problems[0].code, 'RS-CLI-OPTION');
 
-  // 10. buildPlayer with textures='compressed' and hidden/empty Basis cache reports RS-BUILD-BASIS-CACHE with runnable path
+  // 10. buildPlayer with textures='compressed' and hidden/empty Basis cache reports RS-BUILD-BASIS-CACHE with absolute path (M7)
   const emptyBasis = join(work, 'empty-basis');
   mkdirSync(emptyBasis, { recursive: true });
   const missingBasis = await buildPlayer(project, { root, pinned: false }, 'windows', {
@@ -962,6 +976,8 @@ test('CLI commands emit valid JSON on all paths including RS-INTERNAL (I2), RS-C
   assert.equal(missingBasis.stage, 'setup');
   assert.equal(missingBasis.problems[0].code, 'RS-BUILD-BASIS-CACHE');
   assert(missingBasis.problems[0].fix.includes(resolve(root, 'engine/assets/basis.mjs')));
+  const absMsg = absoluteBasisMessage('Run "node engine/assets/basis.mjs --fetch" first.', root);
+  assert(absMsg.includes(resolve(root, 'engine/assets/basis.mjs')) && !absMsg.includes('node engine/assets/basis.mjs'));
 
   // 11. ./dev shot --all is refused cleanly with RS-CLI-TARGET (never silently runs Windows only)
   const shotAll = dev(['shot', '--all', '--input', '[{"shot":"a"}]', '--json']);
@@ -970,14 +986,20 @@ test('CLI commands emit valid JSON on all paths including RS-INTERNAL (I2), RS-C
   assertCliSchema(shotAllJson, 'shot --all refused --json');
   assert.equal(shotAllJson.problems[0].code, 'RS-CLI-TARGET');
 
-  // 12. N2: pruneRunDirs keeps newest 5 auto-created folders and never touches explicit --out folders
+  // 12. N2/M5: pruneRunDirs keeps newest 5 sentinel-marked auto folders and NEVER touches explicit --out folders even with matching prefix
   const pruneBase = join(work, 'prune-check');
   mkdirSync(join(pruneBase, 'explicit-user-out'), { recursive: true });
-  for (let i = 1; i <= 8; ++i) mkdirSync(join(pruneBase, `run-100000000${i}-123`), { recursive: true });
+  mkdirSync(join(pruneBase, 'run-0001-mine'), { recursive: true }); // Matches prefix 'run-' but has NO sentinel!
+  for (let i = 1; i <= 8; ++i) {
+    const autoDir = join(pruneBase, `run-100000000${i}-123`);
+    mkdirSync(autoDir, { recursive: true });
+    writeFileSync(join(autoDir, AUTO_RUN_SENTINEL), '');
+  }
   pruneRunDirs(pruneBase, 'run-', 5);
   const remaining = readdirSync(pruneBase).sort();
   assert(remaining.includes('explicit-user-out'), 'explicit --out directory must never be pruned');
-  assert.equal(remaining.filter((n) => n.startsWith('run-')).length, 5);
+  assert(remaining.includes('run-0001-mine'), 'M5: explicit --out matching run- prefix without sentinel must never be pruned');
+  assert.equal(remaining.filter((n) => n.startsWith('run-10000000')).length, 5);
   assert(remaining.includes('run-1000000008-123') && !remaining.includes('run-1000000001-123'));
 
   // 13. --locale option parsing & validation

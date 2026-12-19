@@ -37,13 +37,15 @@ import { compileScript, loadScript } from './script.mjs';
 const windows = process.platform === 'win32';
 const MAX_JSON_BYTES = 15500; // Strict margin under 16 KB (16384 bytes) for failed checks.
 export const MAX_KEPT_RUNS = 5;
+export const AUTO_RUN_SENTINEL = '.raysynapse-auto-run';
 
-// Prune old auto-created per-run output directories (N2). Never touches an explicit --out folder.
+// Prune old auto-created per-run output directories (N2/M5). Only touches directories
+// carrying AUTO_RUN_SENTINEL so an explicit --out folder is never deleted even if its name starts with prefix.
 export function pruneRunDirs(parentDir, prefix, keep = MAX_KEPT_RUNS) {
   if (!existsSync(parentDir)) return;
   try {
     const dirs = readdirSync(parentDir, { withFileTypes: true })
-      .filter((e) => e.isDirectory() && e.name.startsWith(prefix))
+      .filter((e) => e.isDirectory() && e.name.startsWith(prefix) && existsSync(join(parentDir, e.name, AUTO_RUN_SENTINEL)))
       .map((e) => e.name)
       .sort()
       .reverse();
@@ -55,6 +57,11 @@ export function pruneRunDirs(parentDir, prefix, keep = MAX_KEPT_RUNS) {
   }
 }
 
+function markAutoRunDir(dir) {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, AUTO_RUN_SENTINEL), '');
+}
+
 export function resolveBasisDir(env = process.env) {
   return env.RAYSYNAPSE_BASIS_DIR ? resolve(process.cwd(), env.RAYSYNAPSE_BASIS_DIR) : defaultBasisCacheDir();
 }
@@ -62,6 +69,12 @@ export function resolveBasisDir(env = process.env) {
 export function basisFetchFix(rendererRoot) {
   const script = rendererRoot ? resolve(rendererRoot, 'engine/assets/basis.mjs') : 'engine/assets/basis.mjs';
   return `Run: node "${script}" --fetch (or set RAYSYNAPSE_BASIS_DIR to a populated Basis cache folder).`;
+}
+
+export function absoluteBasisMessage(message, rendererRoot) {
+  if (!rendererRoot) return message;
+  const script = resolve(rendererRoot, 'engine/assets/basis.mjs');
+  return String(message).replace(/node\s+engine\/assets\/basis\.mjs/g, `node "${script}"`);
 }
 
 // ---------- Project lock (I5) ----------
@@ -788,7 +801,10 @@ export async function runCheck(project, context, options = {}) {
 
   const lock = acquireProjectLock(projectDir, 'check');
   try {
-    if (autoOut) pruneRunDirs(resolve(projectDir, 'out/check'), 'run-', MAX_KEPT_RUNS - 1);
+    if (autoOut) {
+      pruneRunDirs(resolve(projectDir, 'out/check'), 'run-', MAX_KEPT_RUNS - 1);
+      markAutoRunDir(outDir);
+    }
     const doctorReport = await runDoctor(projectDir, context);
     let targets;
     if (options.all) targets = windows ? ['windows', 'web'] : ['web'];
@@ -949,8 +965,11 @@ export async function runCheck(project, context, options = {}) {
       if (!cmp.ok && cmp.problems.length) topSummaryProblems.push(cmp.problems[0]);
     }
 
-    // Keep top-level problems concise (summary per failing player/comparison; full per-player lists live in players[t].problems).
-    const topBounded = boundProblems(topSummaryProblems, { maxProblems: MAX_PROBLEMS });
+    // M6: For single-player check, all problems live under players[target].problems (no duplicate top-level copy).
+    // For --all, top-level problems holds a deduplicated cross-player / comparison summary.
+    const topBounded = targets.length > 1
+      ? boundProblems(topSummaryProblems, { maxProblems: MAX_PROBLEMS })
+      : { problems: [], dropped: 0 };
     const totalDropped = topBounded.dropped + extraDropped;
     const ok = targets.every((t) => players[t]?.ok) && (!comparison || comparison.ok);
     const report = {
@@ -1007,7 +1026,10 @@ export async function runShot(project, context, options = {}) {
 
   const lock = acquireProjectLock(projectDir, 'shot');
   try {
-    if (autoOut) pruneRunDirs(resolve(projectDir, 'out/shots'), `${target}-`, MAX_KEPT_RUNS - 1);
+    if (autoOut) {
+      pruneRunDirs(resolve(projectDir, 'out/shots'), `${target}-`, MAX_KEPT_RUNS - 1);
+      markAutoRunDir(outDir);
+    }
     const doctorReport = await runDoctor(projectDir, context);
     const setupProblems = setupProblemsFor(doctorReport, target);
     if (setupProblems.length) {

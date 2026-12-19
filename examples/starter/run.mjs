@@ -9,6 +9,7 @@ import { join, relative, resolve } from 'node:path';
 import { SLANG, ToolError as Stop } from '../../tools/toolchain.mjs';
 import { fetchAllBasis, hasCachedBasis } from '../../engine/assets/basis.mjs';
 import {
+  absoluteBasisMessage,
   acquireProjectLock,
   basisFetchFix,
   buildPlayer,
@@ -259,7 +260,7 @@ async function packageGame(project, options, context) {
     } catch (error) {
       throw new ProblemError(
         'RS-BUILD-BASIS-CACHE',
-        `Cannot package compressed textures: ${error.message}`,
+        `Cannot package compressed textures: ${absoluteBasisMessage(error.message, context.root)}`,
         {
           stage: 'setup',
           file: basisDir,
