@@ -18,6 +18,13 @@ enum class Key : unsigned {
     w, a, s, d, up, left, down, right, q, e, space, enter, shift, backtick, digit1, digit2, digit3
 };
 
+// How much the game asks of the computer. The web page picks one from what the browser
+// reports about the device and lets the player choose another. On Windows it is --quality.
+// raster.hpp says what each one means for the renderer.
+enum class Preset : unsigned { low, medium, high };
+// The quality in use. The platform file sets it before createGame and before Game::choose.
+inline Preset preset = Preset::high;
+
 struct Input {
     std::uint32_t held = 0, edges = 0; // One bit for each Key.
     glm::vec2 look{0};                 // Radians dragged since the last frame. Right and up are positive.
@@ -57,6 +64,9 @@ class Game {
     // Input for automated runs: --smoke and --tour on Windows, ?smoke=N in the browser.
     // Override it to play your own game the same way every time, for a test.
     virtual Input script(unsigned frame);
+    // The player chose another quality in the browser and host::preset changed. Rebuild what
+    // depends on it. A game that does not override this keeps the quality it started with.
+    virtual void choose() {}
 
     // Used by ./dev while the game runs. A packaged game never calls these.
     // A model, a shader or game.json was saved.

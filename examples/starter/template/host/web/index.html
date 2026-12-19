@@ -8,12 +8,18 @@
   <style>
     html, body { margin: 0; height: 100%; overflow: hidden; background: #243447; color: #fff; font: 16px/1.5 system-ui, sans-serif; }
     #view { display: block; width: 100%; height: 100%; touch-action: none; outline: none; }
-    #cover { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 12px; padding: 24px; background: #243447; text-align: center; }
+    #cover { position: fixed; inset: 0; z-index: 1; display: grid; place-content: center; justify-items: center; gap: 12px; padding: 24px; background: #243447; text-align: center; }
     #cover[hidden], #cover [hidden] { display: none; }
     #message { margin: 0; max-width: 34em; font-size: 20px; }
     #steps { margin: 0; padding: 0; max-width: 34em; list-style: none; color: #c9d6e3; }
     #bar { width: min(280px, 70vw); }
     #download { color: #fff; }
+    #quality { position: fixed; top: 8px; right: 8px; padding: 4px 8px; border-radius: 6px; background: #0008; font-size: 14px; }
+    #quality[hidden], #hint[hidden], #stick[hidden] { display: none; }
+    #quality select { font: inherit; color: #fff; background: #243447; border: 1px solid #fff6; border-radius: 4px; }
+    #hint { position: fixed; left: 0; right: 0; bottom: 12vh; margin: 0; text-align: center; pointer-events: none; text-shadow: 0 1px 3px #000; }
+    #stick { position: fixed; width: 96px; height: 96px; margin: -48px 0 0 -48px; border: 2px solid #fff8; border-radius: 50%; pointer-events: none; }
+    #stick i { position: absolute; left: 28px; top: 28px; width: 40px; height: 40px; border-radius: 50%; background: #fffa; }
     h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   </style>
 </head>
@@ -26,6 +32,16 @@
     <ul id="steps" hidden></ul>
     <a id="download" href="@GAME_DOWNLOAD@" hidden>Download the game for Windows</a>
   </div>
+  <label id="quality" hidden>Quality
+    <select aria-describedby="why">
+      <option value="low">Low</option>
+      <option value="medium">Medium</option>
+      <option value="high">High</option>
+    </select>
+    <span id="why" hidden></span>
+  </label>
+  <p id="hint" hidden>Drag on the left to move. Drag on the right to look. Tap to act.</p>
+  <div id="stick" hidden><i></i></div>
   <script type="module" src="./host.js"></script>
 </body>
 </html>

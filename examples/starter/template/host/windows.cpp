@@ -24,6 +24,7 @@ constexpr const char* usage = R"(Options
   --smoke N       Draw N scripted frames without a window, then exit
   --tour N        Play N scripted frames in the window at its own pace, then exit
   --capture FILE  Save the last scripted frame as PNG. Uses --smoke 180 if absent
+  --quality NAME  low, medium or high. Default high
   --no-vsync      Do not wait for the display
   --debug         Enable the D3D12 debug layer from Windows Graphics Tools
 )";
@@ -51,6 +52,7 @@ struct Options {
     fs::path capture;
     fs::path live, resume; // Given by ./dev. See live.hpp.
     bool vsync = true, debug = false, help = false;
+    host::Preset quality = host::Preset::high;
 };
 unsigned number(std::wstring_view text) {
     const auto digits = narrow(text);
@@ -77,7 +79,12 @@ Options parse(int argc, wchar_t** argv) {
             out.debug = true;
         else if (arg == L"--smoke")
             out.smoke = number(next());
-        else if (arg == L"--tour")
+        else if (arg == L"--quality") {
+            const auto name = next();
+            if (name != L"low" && name != L"medium" && name != L"high")
+                throw std::invalid_argument("--quality takes low, medium or high, received " + narrow(name));
+            out.quality = name == L"low" ? host::Preset::low : name == L"medium" ? host::Preset::medium : host::Preset::high;
+        } else if (arg == L"--tour")
             out.tour = number(next());
         else if (arg == L"--capture")
             out.capture = fs::path(next());
@@ -109,6 +116,7 @@ std::unique_ptr<host::Game> start(const Options& options, HWND window) {
                                .window = window};
     config.vsync = options.vsync;
     config.debug = options.debug;
+    host::preset = options.quality;
     auto game = host::createGame(config, folder / "content");
     if (!options.resume.empty())
         game->restore(host::Live::saved(options.resume));

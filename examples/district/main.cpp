@@ -31,7 +31,7 @@ using glm::vec2, glm::vec3, glm::vec4, glm::mat4;
 namespace {
 constexpr int side = 8;        // Lots along each edge of the district.
 constexpr float lot = 12;      // Metres. blocks.mjs builds each block on a lot of this size.
-constexpr int packs = 10;      // Block files made by the build.
+constexpr int packs = DISTRICT_BLOCKS; // Block files made by the build.
 constexpr float loadWithin = 34, dropBeyond = 42; // Metres from the player to the middle of a block.
 constexpr unsigned decodeFrames = 3; // What a scripted run gives each block, so every run shows the same frames.
 // The scripted walk: a square of streets with rounded corners, once every `lap` frames.
@@ -191,6 +191,8 @@ class District final : public host::Game {
     const bool onlyMain = asked.contains("main"), onlyMonitor = asked.contains("monitor");
     stage::Stage stage{{}, onCpu ? stage::Skin::cpu : stage::Skin::gpu};
     assets::Stream<render::Scene> loads;
+    // The main view at two thirds of the size and without bloom. Enter switches.
+    bool fast = host::preset != host::Preset::high;
     std::array<Block, side * side> blocks;
     int pending = -1;       // The block being decoded.
     unsigned due = 0;       // The frame a scripted run shows it.
@@ -213,7 +215,7 @@ class District final : public host::Game {
     std::unique_ptr<gpu::Pipeline> pipeline;
     unsigned screen = 0;    // The scene material that shows the feed.
     std::array<gpu::RenderTarget, 3> targets{}; // The feed, the main view, and the main view at two thirds.
-    bool fast = false, cut = true;
+    bool cut = true;
     gpu::SceneStorage storage; // What the renderer last reported for the scene.
 
     vec3 position = track(0).at;
@@ -399,6 +401,11 @@ class District final : public host::Game {
         note("start");
     }
     gpu::Pipeline& renderer() override { return *pipeline; }
+    // The quality the web page offers. Both sizes of the main view exist, so nothing restarts.
+    void choose() override {
+        fast = host::preset != host::Preset::high;
+        cut = true;
+    }
 
     // The same walk every time: around the block, with the crowd, the clothes and the quality
     // changing on the way. check.mjs plays it on both players.

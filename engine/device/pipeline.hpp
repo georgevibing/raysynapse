@@ -184,6 +184,12 @@ class Pipeline final {
     Pipeline& operator=(const Pipeline&) = delete;
 
     [[nodiscard]] std::string adapter() const;
+    // Render pipelines the browser is still compiling in the background. Zero on Windows,
+    // where they are ready when the constructor returns. Drawing while this is not zero is
+    // correct, and compiles what the frame needs at that moment, which can hold the page for
+    // a second. To avoid that, skip drawing until it is zero. It can rise again after a
+    // quality or shader change that makes new pipelines.
+    [[nodiscard]] unsigned compiling() const noexcept;
     [[nodiscard]] bool tracing() const;
     void resize(unsigned width, unsigned height);
     [[nodiscard]] RasterProfile rasterProfile() const noexcept { return activeRaster; }

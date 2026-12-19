@@ -152,7 +152,7 @@ starter-web: ## Build the unchanged starter template for WebGPU, as the site hos
 particle-lab-web: ## Build the particle editor with Emscripten and Slang
 	$(call build,particle-lab,examples/particle-lab,,emcmake)
 
-site: coal-web particle-lab-web game-web orbit-web viewer-web starter-web ## Build the WebGPU games, Studio, flights and searchable documentation
+site: coal-web particle-lab-web game-web orbit-web viewer-web starter-web district-web ## Build the WebGPU games, Studio, flights and searchable documentation
 	emcmake cmake -S examples/worlds -B out/flight -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel
 	cmake --build out/flight
 	node website/build.mjs

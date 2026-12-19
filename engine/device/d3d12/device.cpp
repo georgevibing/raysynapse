@@ -436,6 +436,9 @@ Device::~Device() = default;
 std::string Device::adapter() const {
     return impl_->context.name;
 }
+unsigned Device::compiling() const noexcept {
+    return 0; // Pipelines are compiled before the constructor returns.
+}
 void Device::resize(unsigned width, unsigned height) {
     impl_->resize(width, height, impl_->offscreenClear);
 }

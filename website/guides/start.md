@@ -16,7 +16,7 @@ In PowerShell type `./dev.cmd`. A robot appears and drives with **W A S D**. To 
 
 Leave `./dev` running while you work. Save `game.json`, a model, a shader or `main.cpp` and [the running game changes](../../examples/starter/README.md#change-it-while-it-runs), keeping your place. A save that cannot be used leaves the game as it was and shows why.
 
-Add `--web` for the browser player, or [play the unchanged starter](https://georgevibing.github.io/raysynapse/starter/) first.
+Add `--web` for the browser player, or [play the unchanged starter](https://georgevibing.github.io/raysynapse/starter/) first. The page picks a quality for the device and takes touch. See [which devices and browsers were run](../../docs/devices.md).
 
 ```sh
 ./dev package

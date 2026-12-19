@@ -115,7 +115,7 @@ Run `./dev serve` and open the address it prints. It serves `dist/web` from a su
 
 On GitHub Pages, publish the contents of `dist/web` in any folder of the site. It needs no configuration.
 
-Players need a browser with WebGPU. The game is tested in desktop Chrome and Edge. Any other browser gets a short explanation before anything large downloads. To offer those players the Windows build, add its address to `raysynapse.json`.
+Players need a browser with WebGPU. The game was run in desktop Chrome, Edge and Firefox on Windows. Any other browser gets a short explanation before anything large downloads. To offer those players the Windows build, add its address to `raysynapse.json`.
 
 ```json
 "download": "https://example.org/MyGame-windows.zip"
@@ -134,6 +134,17 @@ Players need a browser with WebGPU. The game is tested in desktop Chrome and Edg
 An upgrade changes only the pin. It lists the template files that differ in the new renderer, so you can copy what you want into your own. It also prints the command that goes back. `.raysynapse/` holds about 270 MB and can be deleted at any time. `./dev` restores what the pin needs.
 
 If `raysynapse.local.json` exists, it names a RaySynapse folder on this computer to build with instead. `./dev new` writes it when you create the game from a checkout. It is not committed. Add `--pinned` to any command to ignore it, and do that once before you share a build.
+
+## Quality, touch and other devices
+
+The game has three presets, low, medium and high. [raster.hpp](raster.hpp) says what each asks of the renderer in `levels`, and the top of [host/web/host.js](host/web/host.js) says how many pixels the page draws for each in `PIXELS`. Change both for your game. `host::preset` is the one in use.
+
+- **In the browser** the page picks one. It takes `?quality=low` from the address, then what the player chose before, then a guess from the graphics card and kind of device the browser reports. It measures a guess for the first seconds and goes one step lower when the middle frame takes more than 25 ms. It never goes up by itself. The box at the top right lets the player choose, and `Game::choose` in `main.cpp` then starts the renderer again with the new preset.
+- **On Windows** start the program with `--quality low`, `medium` or `high`. Without it the game starts at high.
+- **Touch.** A finger on the left half of the screen holds W, A, S and D like a stick. A short tap anywhere else presses Space. This was tried with emulated touch on a desktop only.
+- **A browser without WebGPU**, or one whose graphics device does not start, gets a message before anything large downloads.
+
+The game ran in Chromium, Edge and Firefox on one Windows computer. [Devices and browsers](https://github.com/georgevibing/raysynapse/blob/main/docs/devices.md) lists what was run and gives the steps to check another device. Type `JSON.stringify(game)` in the browser console to read the quality in use, the graphics card and the middle frame time.
 
 ## Switch quality during play
 

@@ -2,7 +2,7 @@
 
 Create a small project with your own animated model moving on screen. It includes a sun with shadows, text in several scripts and two custom surface shaders. The same code builds a Windows program and a web page, and one command packages both to share.
 
-[Play the unchanged starter in your browser](https://georgevibing.github.io/raysynapse/starter/) with desktop Chrome or Edge.
+[Play the unchanged starter in your browser](https://georgevibing.github.io/raysynapse/starter/) with desktop Chrome or Edge. It picks a quality for your device and takes touch. See [which devices and browsers were run](../../docs/devices.md).
 
 ![A robot on a tiled floor under a blue sky, with a greeting and the key list in the corner. Captured from the Windows player.](starter.png)
 
@@ -86,7 +86,9 @@ Try the web folder with `./dev serve`. It serves `dist/web` from a subfolder wit
 
 This was checked in Chromium from a subfolder of a plain local server, with `.wasm` sent as `application/octet-stream`, and on GitHub Pages, where [the starter above](https://georgevibing.github.io/raysynapse/starter/) is hosted. Other hosts and game portals follow the same rules but were not tried.
 
-A browser without WebGPU gets an explanation before anything large downloads. It names what to do in that browser. Add `"download": "https://…"` to `raysynapse.json` to show a link to your Windows build there. The game is tested in desktop Chrome and Edge.
+A browser without WebGPU gets an explanation before anything large downloads. It names what to do in that browser. Add `"download": "https://…"` to `raysynapse.json` to show a link to your Windows build there.
+
+The page [starts with a quality that fits the device](../../docs/devices.md#what-the-page-does-on-any-device), lowers it when the first seconds are slow and lets the player choose in a box at the top right. On a touch screen a finger on the left half moves the character and a tap presses Space. It ran in Chromium, Edge and Firefox on one Windows computer, and touch was emulated. [Devices and browsers](../../docs/devices.md) has the list and the steps to check another device.
 
 ## The renderer is pinned
 
@@ -211,7 +213,7 @@ Run one build at a time per output directory. `./dev` does this for you while it
 | Player | Install |
 | --- | --- |
 | Windows | Node.js 24, git and Visual Studio 2022 or newer with **Desktop development with C++**. It includes CMake and Ninja |
-| Browser | Node.js 24, git, CMake 3.28, Ninja and Emscripten 7.0.5. Open it in desktop Chrome or Edge with WebGPU |
+| Browser | Node.js 24, git, CMake 3.28, Ninja and Emscripten 7.0.5. Open it in desktop Chrome or Edge with WebGPU. See [what was run](../../docs/devices.md) |
 
 `./dev` finds Visual Studio on its own, so any terminal works. It finds Emscripten when `EMSDK` names its folder, or when an `emsdk` folder sits in your home folder. If something is missing it prints the install step. `./dev doctor` lists everything it found.
 
@@ -235,4 +237,4 @@ Assemble it from a commit that is on the public repository. A game cannot fetch 
 
 ## Limits
 
-There is no physics or sound in the template. Clips play in place, so export walks without forward movement. Animated vertices are computed on the CPU each frame. For a crowd [let the stage pose them on the GPU](../../docs/stage.md#pose-crowds-on-the-gpu). Live editing replaces whole models. A saved shader rebuilds the renderer, which took about 0.25 s here. A new shader name still needs `CMakeLists.txt` and `Quality::shaders`, which is a restart. The browser player needs WebGPU. The Windows package has no installer, icon or code signature, so Windows may ask before the first start.
+There is no physics or sound in the template. Clips play in place, so export walks without forward movement. Animated vertices are computed on the CPU each frame. For a crowd [let the stage pose them on the GPU](../../docs/stage.md#pose-crowds-on-the-gpu). Live editing replaces whole models. A saved shader rebuilds the renderer, which took about 0.25 s here. A new shader name still needs `CMakeLists.txt` and `Quality::shaders`, which is a restart. The browser player needs WebGPU. Touch has one stick and one tap, and no phone or tablet was tried. The Windows package has no installer, icon or code signature, so Windows may ask before the first start.

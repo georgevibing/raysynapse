@@ -6,6 +6,8 @@ The window, keyboard and web page are the [starter](../starter/README.md)'s host
 
 ## Play it
 
+[Play it in your browser](https://georgevibing.github.io/raysynapse/district/). The download is about 9 MB. Or build it.
+
 ```sh
 ./dev district          # Windows
 ./dev district --web    # Chromium, Edge or another browser with WebGPU
@@ -20,6 +22,8 @@ The window, keyboard and web page are the [starter](../starter/README.md)'s host
 | **2** | Thirty of the crowd leave and thirty others take their places |
 | **Enter** | Switch between fine and fast quality |
 | **`** | Fly the camera with WASD, Q, E and the mouse. Press it again to return |
+
+In the browser the **Quality** box at the top right does what Enter does. Low and medium are the fast setting and high is the fine one. On a touch screen a finger on the left half walks and turns, and a tap changes the clothes.
 
 The line under the title shows how many blocks are loaded, how many robots are posed and the quality in use. A block that cannot be read is named in yellow and the level plays on without it.
 
@@ -83,11 +87,11 @@ On an RTX 4090 at 1280 by 720, with 127 robots of about 6,400 vertices each and 
 - **Add what is large over several frames.** A block a frame, six robots a frame. All 26 blocks in one frame sent 40 MiB and took 50 ms on Windows.
 - **Reserve room for scenery before a crowd.** Without `stage.reserve` a block that arrived beside 114 robots took 56 ms on Windows, because the stage first moved every robot's vertices to make room.
 - **Memory.** Twenty laps on Windows held the same 331.75 MiB and the program's own memory did not climb.
-- **The start in a browser.** The third frame took 0.65 s in Chromium although the program worked for 0.7 ms of it. The browser prepares the renderer's programs then. The starter's page keeps its cover up for the first six frames, so a player does not see it.
+- **The start in a browser.** The browser compiles the renderer's programs when they are created. It used to do that one after another while the page stood still, for 0.65 s here. The renderer now asks for them [in the background](../../engine/device/webgpu/README.md#browser-startup-and-lifetime) and the page waits under its cover. The cover lifts 0.4 s after the renderer starts and the page never stands still for more than 56 ms.
 
 ## Limits
 
-- Only this computer and Chromium were run. Other graphics cards and browsers are not measured.
+- Only this computer and Chromium were run. Other graphics cards and browsers are not measured. [Devices and browsers](../../docs/devices.md) has the steps to check another one.
 - The quality switch changes the size of the main view and its bloom. The prepared switch of antialiasing and shadow map size, `Pipeline::selectRaster`, cannot be combined with render targets yet, so this level does not use it. See the [parked issue](../../docs/roadmap.md#parked-issues).
 - All copies of one model wear the same clothes. Load the model twice for two groups.
 - The robots walk faster than their walking clip, so their feet slide.

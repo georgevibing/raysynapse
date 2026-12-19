@@ -77,6 +77,11 @@ class Device final {
     Device& operator=(const Device&) = delete;
 
     [[nodiscard]] std::string adapter() const;
+    // Render pipelines the browser is still compiling in the background. Zero on Windows,
+    // where they are ready when the constructor returns. Drawing while this is not zero is
+    // correct, and compiles what the frame needs at that moment, which can hold the page for
+    // a second. To avoid that, skip drawing until it is zero.
+    [[nodiscard]] unsigned compiling() const noexcept;
     void resize(unsigned width, unsigned height);
     // Replace the hint when changing extent. Same-size requests keep the current surface.
     void resize(unsigned width, unsigned height, glm::vec4 offscreenClear);

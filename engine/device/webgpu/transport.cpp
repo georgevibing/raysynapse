@@ -50,7 +50,7 @@ struct Pipeline::Impl final : MapScene {
         unsigned samples;
         ViewImages window; // Direct path. Active depth is shared with ScenePass.
         wgpu::BindGroupLayout postLayout;
-        wgpu::RenderPipeline post;
+        Prepared post;
         Sides solids, blends;
         struct Surface {
             Sides opaque, blended;
@@ -715,6 +715,9 @@ Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
 Pipeline::~Pipeline() = default;
 std::string Pipeline::adapter() const {
     return impl_->adapterName();
+}
+unsigned Pipeline::compiling() const noexcept {
+    return impl_->compiling();
 }
 bool Pipeline::tracing() const {
     return false;

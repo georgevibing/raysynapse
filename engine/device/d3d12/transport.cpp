@@ -1233,6 +1233,9 @@ Pipeline::~Pipeline() = default;
 std::string Pipeline::adapter() const {
     return impl_->context.name;
 }
+unsigned Pipeline::compiling() const noexcept {
+    return 0; // Pipelines are compiled before the constructor returns.
+}
 bool Pipeline::tracing() const {
     return bool(impl_->rays);
 }

@@ -12,6 +12,37 @@
 | [Run Night Shift](night-shift.md) with `./dev.cmd game -- --pipeline`. Change resolution, press V and return. | [Six Windows switches](#keep-the-camera-switch-under-one-frame) took 3.16–3.43 ms with prepared layouts. The [filtered sphere](#keep-the-route-signal-visible) stayed visible in all 153 browser frames at quarter scale. The [moving lantern](#read-the-lantern-in-motion) changed colour without a trail. | [Rebuilding stalled both players](#change-coverage-during-play). [Prepared coverage and shadows](#keep-the-quality-switch-on-one-device) passed. Compare complete presets on a moving route. Measure the halo separately from source visibility, retain the first frames after a cut and include the cost of the spare layout. |
 | [Bend the ticket](../examples/night-line/README.md#bend-the-ticket) and [play effects beside a rig](fx-runtime.md#repeat-the-range-check). | All 452 corners of the [print](#keep-the-ink-on-the-paper) followed the paper for 121 ticks. [Tidal Relay](#animate-a-surface-while-the-world-streams) adds overlapping marks during live streaming. [Live replacement](#live-asset-replacement) rejected a bad import while keeping the previous scene. | [The stamped take survived an edit](#edit-a-blender-take-without-losing-the-frame). Combine imported motion, decals, particles and camera edits. Repeat in an unrelated application, including motion vectors, shadow checks and off controls. |
 
+## Reach other devices and browsers
+
+**Try it.** Open the [hosted starter](https://georgevibing.github.io/raysynapse/starter/) or run `./dev --web` in a new project. The **Quality** box at the top right names the preset the page picked. Choose another, or add `?quality=low` to the address. In the browser's device toolbar turn on touch, drag on the left half of the picture and tap on the right. On Windows start the program with `--quality low`. [Devices and browsers](devices.md) has the list of what was run and the steps for another device.
+
+**What changed.** The starter's page asks for the graphics device before the download and stops with steps when WebGPU, the adapter or the device is missing. It starts at a quality guessed from what the browser reports, measures the first seconds and goes one step lower when the middle frame takes over 25 ms. It never goes up by itself. The player's choice in the box, or a quality in the address, is never changed. A finger on the left half of the screen is a stick and a tap is Space. The WebGPU backend now asks the browser to compile render pipelines in the background, and `Pipeline::compiling()` tells a host when they are ready. The [District](https://georgevibing.github.io/raysynapse/district/) is hosted beside the starter.
+
+**Result on the RTX 4090**, Windows 11, 1280 by 720, three runs each unless said.
+
+| Check | Before | After |
+|---|---|---|
+| Starter in Chromium 160, first pipeline to cover lifted | 1,594, 1,602 and 1,585 ms | 491, 505 and 502 ms |
+| Longest time the page stood still under the cover | 1,563, 1,570 and 1,556 ms | 56 ms |
+| Longest time it stood still after the cover | 7 ms | 49 ms, once, as the cover lifts |
+| District in Chromium, first pipeline to cover lifted | A frame of 0.65 to 0.69 s at the start | 397 and 396 ms, no frame over 33 ms |
+| Night Shift, page unchanged, pause after its first pipeline | 174 and 90 ms | 62 and 55 ms |
+| Tidal Relay, page unchanged | 660 and 632 ms | 326 and 320 ms |
+| Model viewer, page unchanged | 188 and 194 ms | 97 and 104 ms |
+| Picture held when the player picks another quality | 7 ms | 21 ms |
+
+- **Where the start went.** Chromium compiled the starter's twenty render pipelines one after another when they were created, and nothing on the page moved meanwhile. The six pipelines of the three surface shaders took 203 to 255 ms each, the resolve 89 ms and the rest under 55 ms. The same twenty created with the asynchronous call were ready in 461 and 484 ms with no pause over 62 ms. A second visit with the same browser profile took 35 ms in all, from the browser's own cache.
+- **Automatic quality with simulated frame times.** The [test](../examples/starter/starter.test.mjs) plays recorded sequences: steady 7 ms keeps high, steady 40 ms steps to medium after 135 frames and to low after 135 more and then stops, a preset that holds ends the measuring whatever follows, long frames among fast ones change nothing, a hidden tab restarts the count and a choice by hand ends it.
+- **Automatic quality with a heavy preset.** A copy of the starter had its high preset changed to an 8192 shadow map, four samples a pixel, 64 light samples, bounce light and reflections on a 7680 by 4320 picture. Its middle frame took 27.7 ms. The page went to medium once, said "Quality lowered to medium, because frames took 28 ms", then drew at 6.9 ms and stayed there for the 700 frames watched. Chosen back to high by hand it stayed at high and 27.8 ms, and a reload kept high. A second visit without a choice started at medium.
+- **Browsers.** Chromium 160 and Edge 159 play and start at high. Firefox 162 from Playwright plays in a window and starts at medium, because it does not name the graphics card. Without a window it has no adapter and the page says so before the download. WebKit 27.2 from Playwright has no WebGPU and gets the message. With WebGPU removed, Chromium, Edge and Firefox show the message and fetch neither the program nor its data.
+- **Presets.** In a 1920 by 1080 window at two pixels a point, low draws 921,600 pixels, medium 2,073,600 and high 3,686,400. On Windows the three captures differ at the shadow's edge, in 10,697 pixels between low and medium and 6,658 between medium and high.
+- **Touch, emulated in Chromium and Edge.** Pushing up holds W, up and right W and D, left A, down S, the centre nothing, and lifting the finger stops. A tap pressed Space once. A corner of the floor changed by 0.00 levels at rest and by 8.6 while the finger pushed up in the starter, and by 0.06 and 31.8 in the District.
+- **Downloads.** The District is 8.4 MB of content, 0.78 MB of program and 0.13 MB of script.
+
+**Limits.** One computer. No Mac, phone, tablet, Linux or laptop graphics was run, and no real touch screen. The 49 ms pause as the cover lifts comes from the browser drawing the quality box over the picture for the first time. It was 7 ms with the box hidden and it was left alone. The guess goes by the graphics maker's name, so a weak NVIDIA or AMD card starts at high for two seconds. A display slower than 40 Hz reads as a slow device. The other web players do not wait for `compiling()` and keep a shorter pause.
+
+**Next decision.** Run the [one-page check](devices.md#check-another-device) on the MacBook Air and add what it reports to the list. If the page lands on low there with the picture still slow, look at the starter's cost on that device before adding presets.
+
 ## One level with everything at once
 
 **Try it.** Run `./dev district` or `./dev district --web`. Walk with W and S, turn with A and D, press 1 for the crowd, Space for other clothes and Enter for the other quality. The [District guide](../examples/district/README.md) lists the keys, the code behind each part and the check.

@@ -62,7 +62,7 @@ async function play(frames, { options = '', capture, paced = false, vsync = true
   page.on('pageerror', (error) => lines.push(`page error ${error.message}`));
   for (let tries = 0; ; ++tries) {
     try {
-      await page.goto(`http://127.0.0.1:${port}/?smoke=${frames}&district=${options}`);
+      await page.goto(`http://127.0.0.1:${port}/?smoke=${frames}&quality=high&district=${options}`);
       break;
     } catch (error) {
       if (tries === 20) throw error;

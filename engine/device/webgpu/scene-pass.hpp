@@ -6,7 +6,9 @@
 #include <webgpu/webgpu_cpp.h>
 #include <array>
 #include <filesystem>
+#include <functional>
 #include <initializer_list>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -28,7 +30,28 @@ struct SurfaceMaterial {
     wgpu::BindGroup maps;
     bool doubleSided;
 };
-using Sides = std::array<wgpu::RenderPipeline, 2>;
+// A render pipeline the browser compiles in the background, so the page keeps running and
+// several compile at once. Reading one that is not ready compiles it at that moment, which
+// holds the page until it is done. ScenePass::compiling() counts those still on their way.
+class Prepared {
+  public:
+    Prepared() = default;
+    explicit operator bool() const { return bool(state); }
+    operator const wgpu::RenderPipeline&() const {
+        if (!state->pipeline)
+            state->pipeline = state->now();
+        return state->pipeline;
+    }
+
+  private:
+    friend class ScenePass;
+    struct State {
+        wgpu::RenderPipeline pipeline;
+        std::function<wgpu::RenderPipeline()> now;
+    };
+    std::shared_ptr<State> state;
+};
+using Sides = std::array<Prepared, 2>;
 using render::MaterialMaps;
 
 struct DepthBias {
@@ -68,6 +91,8 @@ wgpu::RenderPassColorAttachment attachment(const wgpu::TextureView& view, bool l
 // surface, scene resources and draw encoder. Scene topology is borrowed.
 class ScenePass {
   public:
+    // Render pipelines the browser has not finished compiling.
+    unsigned compiling() const { return *pending; }
     std::string adapterName() const {
         wgpu::AdapterInfo info;
         if (gpu.GetAdapterInfo(&info) != wgpu::Status::Success)
@@ -112,8 +137,7 @@ class ScenePass {
                           std::initializer_list<wgpu::BindGroupEntry> entries) const;
 
     wgpu::ShaderModule shader(const std::filesystem::path& directory, const char* name) const;
-    wgpu::RenderPipeline pipeline(const Program& program, bool blend = false, bool bothSides = false,
-                                  bool lines = false) const;
+    Prepared pipeline(const Program& program, bool blend = false, bool bothSides = false, bool lines = false) const;
     Sides pipelines(const Program& program, bool blend = false) const;
 
     // An array is a list of compatible source texture IDs. The first ID
@@ -136,9 +160,10 @@ class ScenePass {
     void writeFrame(std::span<const std::byte> uniforms, std::span<const render::Instance> items);
     void updateWires(const std::vector<bool>& selected);
     void draw(const wgpu::RenderPassEncoder& pass, std::span<const unsigned> ids, const Sides& pipelineSet,
-              const wgpu::RenderPipeline* wire = nullptr, gpu::FrameStats::Pass* stats = nullptr) const;
+              const Prepared* wire = nullptr, gpu::FrameStats::Pass* stats = nullptr) const;
 
   private:
+    std::shared_ptr<unsigned> pending = std::make_shared<unsigned>(0);
     wgpu::Limits limits;
     std::span<const uint32_t> triangles;
     size_t uniformSize, instanceCapacity, spareInstances, vertexCount = 0;

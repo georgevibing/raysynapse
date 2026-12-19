@@ -11,13 +11,14 @@ add_subdirectory("${RAYSYNAPSE_ROOT}/engine" renderer)
 
 # The window, the keyboard and the web page are the starter's. Only main.cpp is this level.
 set(starter "${RAYSYNAPSE_ROOT}/examples/starter/template")
+set(DISTRICT_BLOCKS 5) # Different blocks. The level repeats them, and loads each lot on its own.
 set(GAME_TITLE "District")
 set(GAME_DOWNLOAD "")
 set(player "${CMAKE_CURRENT_BINARY_DIR}/player")
 set(content "${player}/content")
 add_executable(district main.cpp)
 target_compile_features(district PRIVATE cxx_std_23)
-target_compile_definitions(district PRIVATE GAME_TITLE="${GAME_TITLE}")
+target_compile_definitions(district PRIVATE GAME_TITLE="${GAME_TITLE}" DISTRICT_BLOCKS=${DISTRICT_BLOCKS})
 target_include_directories(district PRIVATE "${starter}")
 target_link_libraries(district PRIVATE engine::device engine::stage engine::text engine::assets-stream)
 set_target_properties(district PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${player}")
@@ -28,7 +29,6 @@ engine_stage_skinning(district)
 
 # Content is made by the build: city blocks, and the starter's robot with texture coordinates.
 find_program(DISTRICT_NODE node REQUIRED NO_CMAKE_FIND_ROOT_PATH)
-set(DISTRICT_BLOCKS 10)
 set(made "${CMAKE_CURRENT_BINARY_DIR}/made")
 set(files "${content}/robot.rig" "${content}/fonts/NotoSans.ttf")
 set(blocks)
