@@ -73,7 +73,7 @@ render::MaterialLobes lobes(const Surface& s) {
     return {.transmission = s.transmission, .ior = s.ior, .thickness = s.thickness,
             .attenuationColour = s.attenuationColour, .attenuationDistance = s.attenuationDistance,
             .sheenColour = s.sheenColour, .sheenRoughness = s.sheenRoughness, .specular = s.specular,
-            .specularColour = s.specularColour, .anisotropy = s.anisotropy, .anisotropyRotation = s.rotation};
+            .specularColour = s.specularColour};
 }
 
 bool Patch::hasLobes() const {
@@ -222,7 +222,15 @@ struct Policy::Prepared {
         slot.albedo = albedo;
         slot.normal = normal;
         slot.orm = orm;
+        // The brush is the stock anisotropy in Material detail, drawn the same with and
+        // without Quality::lobes. glTF anisotropy stays in Material::lobes unless the brush
+        // replaces it.
+        const auto gltf = slot.lobes;
         slot.lobes = lobes(surface);
+        if (!(surface.anisotropy > 0)) {
+            slot.lobes.anisotropy = gltf.anisotropy;
+            slot.lobes.anisotropyRotation = gltf.anisotropyRotation;
+        }
         extension = {surface.anisotropy * glm::vec2(std::cos(surface.rotation), std::sin(surface.rotation)),
                      surface.anisotropy,
                      surface.rotation,
@@ -253,17 +261,17 @@ Surface Policy::read(size_t slot) const {
             throw std::invalid_argument("Invalid texture assignment");
         return source.textures[static_cast<size_t>(id)].name;
     };
-    // The brush and glTF anisotropy are one setting: Material::lobes holds it after any apply.
+    // Surface::anisotropy is the brush only. glTF anisotropy in Material::lobes is not a
+    // library setting and survives an apply that leaves the brush at 0.
     const auto& l = s.lobes;
-    const bool brushed = ext.axis != glm::vec2(0) || !(l.anisotropy > 0);
     Surface value{s.base,
             s.emissive,
             s.roughness,
             s.metallic,
             s.normalScale,
             s.coat < 0 ? 0.f : s.coat,
-            brushed ? ext.strength : l.anisotropy,
-            brushed ? ext.rotation : l.anisotropyRotation,
+            ext.strength,
+            ext.rotation,
             s.blend                        ? Alpha::blend
             : (s.cutoff > 0 || ext.masked) ? Alpha::mask
                                            : Alpha::opaque,

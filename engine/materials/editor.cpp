@@ -39,7 +39,7 @@ Json fields(const Policy& policy, bool allowRebind) {
     add("Finish", "anisotropy", "Anisotropy");
     add("Finish", "rotation", "Brush angle (rad)", -3.141593f, 3.141593f, .001f);
     add("Finish", "normalScale", "Normal strength", 0, 8);
-    // render::MaterialLobes. Drawn with gpu::Quality::lobes. The brush above is glTF anisotropy.
+    // render::MaterialLobes. Drawn with gpu::Quality::lobes. The brush above is the stock one.
     add("Glass, cloth and tint", "transmission", "Transmission");
     add("Glass, cloth and tint", "ior", "Index of refraction", 1, 5);
     add("Glass, cloth and tint", "thickness", "Thickness (mesh units, 0 thin)", 0, 1000);

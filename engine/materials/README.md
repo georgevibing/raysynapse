@@ -63,7 +63,7 @@ void example(engine::render::Scene& scene, const engine::render::ViewInput& view
 | `roughness`, `metallic` | `1`, `0` | Factors in 0–1 multiplying ORM green and blue. |
 | `normalScale` | `1` | Tangent normal XY multiplier, 0–8. |
 | `coat` | `0` | Strength in 0–1 of the secondary clear coat lobe. Film width follows roughness. |
-| `anisotropy`, `rotation` | `0`, `0` | Strength in 0–1 and finite radians from the tangent toward the signed bitangent. Stored in `Material::lobes`, so it is the same brush as glTF `KHR_materials_anisotropy`. |
+| `anisotropy`, `rotation` | `0`, `0` | Strength in 0–1 and finite radians from the tangent toward the signed bitangent. The stock brush in `Instance.detail.xy`, drawn the same with and without `Quality::lobes`. It is not glTF `KHR_materials_anisotropy`, which a pack stores in `Material::lobes`. A brush above 0 replaces that glTF anisotropy. At 0 an apply keeps it. |
 | `transmission`, `ior` | `0`, `1.5` | Fraction 0–1 of the dielectric base that lets light through, and index of refraction 1–5. |
 | `thickness`, `attenuationColour`, `attenuationDistance` | `0`, `[1,1,1]`, `0` | Volume in mesh units 0–1000, linear colour 0–1 reached after the distance in metres. A distance of 0 in JSON means infinite. |
 | `sheenColour`, `sheenRoughness` | `[0,0,0]`, `0` | Linear cloth rim colour and its roughness, each 0–1. |

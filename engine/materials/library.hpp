@@ -17,7 +17,9 @@ struct Surface {
     glm::vec4 base{1};     // Linear reflectance and opacity.
     glm::vec3 emissive{0}; // Linear radiance.
     float roughness = 1, metallic = 0, normalScale = 1, coat = 0;
-    // The brush: render::MaterialLobes::anisotropy and anisotropyRotation (KHR_materials_anisotropy).
+    // The stock brush, drawn the same with and without gpu::Quality::lobes. A brush above 0
+    // replaces glTF anisotropy (render::MaterialLobes::anisotropy), which is not a library
+    // setting and otherwise stays as imported.
     float anisotropy = 0, rotation = 0; // Radians about the shading normal.
     Alpha alpha = Alpha::opaque;
     float cutoff = .5f;
