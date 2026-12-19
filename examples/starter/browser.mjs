@@ -532,15 +532,24 @@ export async function runWebScript({
       for (let i = 0; i < compiled.frames.length; ++i) {
         const f = compiled.frames[i];
         const wantState = f.shots.length > 0;
-        const ms = await page.evaluate(
-          ([s, held, edges, lx, ly, want]) => window.game.step(s, held, edges, lx, ly, want),
-          [dt, f.held, f.edges, f.look[0], f.look[1], wantState],
-        );
-        if (ms < 0 || pageErrors.length) {
-          info = await readInfo();
+        let ms = -1;
+        let evalErr = null;
+        try {
+          ms = await page.evaluate(
+            ([s, held, edges, lx, ly, want]) => window.game.step(s, held, edges, lx, ly, want),
+            [dt, f.held, f.edges, f.look[0], f.look[1], wantState],
+          );
+        } catch (err) {
+          if (ctx.timedOut || err?.isTimeout) throw err;
+          evalErr = String(err?.message ?? err);
+          logLines.push(`[evaluate] ${evalErr}`);
+        }
+        if (ms < 0 || evalErr || pageErrors.length) {
+          info = await readInfo().catch(() => info);
           lastFrame = Math.max(lastFrame, info.frames ?? i);
+          if (evalErr && !info.error) info = { ...info, error: evalErr };
           const failed = classifyWebFailure(info, consoleErrors, pageErrors);
-          return { ok: false, stage: failed.stage, frames: lastFrame, medianMs: 0, worstMs: 0, adapter: adapterName, shots, rawLog: logLines.join('\n'), problems: failed.problems };
+          return { ok: false, stage: failed.stage, frames: lastFrame, medianMs: 0, worstMs: 0, adapter: adapterName, softwareAdapter, shots, rawLog: logLines.join('\n'), problems: failed.problems };
         }
         lastFrame = i + 1;
         times.push(ms);
