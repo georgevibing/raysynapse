@@ -73,7 +73,10 @@ Note: Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `We
 - `bool unlit = false` — Display base colour plus emission through the same exposure and finish.
 - `int shader = -1` — Index into gpu::Quality::shaders, or -1 for the stock surface.
 - `glm::vec4 parameters{0}` — Four host-defined floats passed to custom surface shaders.
+- `float displacement = 0` — Farthest a host shader's materialVertex moves any vertex of this material, in mesh units: the space the function works in, before the draw's world transform. 0 means it does not move. At most maxDisplacement.
+- `static constexpr float maxDisplacement = 1.e4f`
 - `glm::vec4 surfaceFactors() const`
+- `void checkDisplacement() const` — Throws std::invalid_argument naming the material when displacement is negative, not finite or above maxDisplacement.
 
 ### `engine::render::ViewInput`
 - `Perspective camera` — Right-handed camera lens and pose.
