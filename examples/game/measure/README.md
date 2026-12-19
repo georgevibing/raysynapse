@@ -66,6 +66,8 @@ node examples/game/measure/run.mjs --adapter 4090 --mode probe --out out/game-me
 - Use `--backend native` or `--backend web` to isolate one API. Select `--renderer pipeline` or `--renderer forward` for one path. For a nondefault build, point `--native` or `--web` at its **player** directory. Use a fresh `--out` for every command.
 - `--strict` sets exit code 3 when measured thresholds are missed. Otherwise a completed measurement exits with 0 even on a miss. Setup, rendering and validation failures exit with 1. `--json` prints the report on stdout. Run `node examples/game/measure/run.mjs --help` for all options.
 
+To compare the route signal, repeat a `--renderer pipeline` run with `--no-emitter-filter` in a fresh folder. Check `trials[].emitterFilter` for the configured setting. It does not indicate whether the lamp was small enough to filter on a given frame. Older players omit the field and cannot verify an explicit bypass.
+
 ## Inspect camera layers
 
 Compare the same split frame on D3D12 and WebGPU. The second run counts surfaces covering each sample after cutouts and before depth testing. The monitor feed keeps its ordinary shading.

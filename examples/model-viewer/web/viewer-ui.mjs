@@ -366,8 +366,8 @@ function syncSceneUI() {
       const mod = state.module;
       const count = mod._rs_clip_count();
       if (count) {
-        const name = mod.UTF8ToString(mod._rs_clip_name());
-        el.sceneTitle.textContent = name || scene.name;
+        const name = mod.UTF8ToString(mod._rs_clip_name()).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ');
+        el.sceneTitle.textContent = name.trim() ? name : '(unnamed)';
         parts.push(`Clip ${mod._rs_clip_index() + 1}/${count}`);
         if (!scene.take) {
           parts.push(!scene.paused && mod._rs_clip_playing() ? 'Playing' : `Paused at ${mod._rs_clip_time().toFixed(2)} s`);
@@ -400,6 +400,7 @@ function syncSceneUI() {
       detail.push('N cut', 'M blend (250 ms)', 'Shift for previous');
     }
     if (scene.demo) detail.push('U reload files');
+    if (scene.demo && scene.rig && state.module._rs_clip_count()) detail.push('Shift+U keep action');
     if (scene.stats) {
       if (Number.isFinite(scene.stats.vertices)) {
         detail.push(`${formatCount(scene.stats.vertices)} vertices`);
@@ -1385,9 +1386,9 @@ function wireKeyboardControls() {
       if (!e.repeat) handleResetView();
       return;
     }
-    if (e.code === 'KeyU' && !e.shiftKey && state.scene.demo && !isTextOrSelectTarget(e.target)) {
+    if (e.code === 'KeyU' && (state.scene.demo || e.shiftKey) && !isTextOrSelectTarget(e.target)) {
       e.preventDefault();
-      if (!e.repeat) void reloadDemo();
+      if (!e.repeat) void reloadDemo(e.shiftKey);
       return;
     }
 
@@ -1757,7 +1758,7 @@ function wireResizeAndPreferences() {
 }
 
 // Explicit opt-in to fixed adjacent demo files. Query values never become paths.
-async function loadDemo(mod, still, staged, rig, reload = false) {
+async function loadDemo(mod, still, staged, rig, reload = false, keepClip = false) {
   const local = async (name, limit) => {
     const response = await fetch('./' + name, { redirect: 'error', cache: reload ? 'no-store' : 'default' });
     if (!response.ok || Number(response.headers.get('content-length')) > limit)
@@ -1778,8 +1779,11 @@ async function loadDemo(mod, still, staged, rig, reload = false) {
       copied.push('/' + file);
       size += bytes.length;
     }
+    const varnish = Number(staged && new URLSearchParams(location.search).has('varnish'));
+    const loaded = keepClip ? mod._rs_reload_clip(Number(staged), varnish)
+      : mod._rs_load(staged ? (rig ? 4 : 2) : 3, varnish);
+    if (!loaded) throw new Error(readModuleError(mod) || (staged ? 'Invalid staged scene.' : 'Invalid rig.'));
     if (!staged) {
-      if (!mod._rs_load(3, 0)) throw new Error(readModuleError(mod) || 'Invalid rig.');
       if (still && mod._rs_clip_count() && !mod._rs_clip_seek(0)) throw new Error('Cannot pause clip.');
       state.scene = {
         isExample: false, name: 'Animation', fileName: 'demo.rig', fileBytes: size,
@@ -1787,8 +1791,9 @@ async function loadDemo(mod, still, staged, rig, reload = false) {
       };
       return;
     }
-    const varnish = new URLSearchParams(location.search).has('varnish');
-    if (!mod._rs_load(rig ? 4 : 2, Number(varnish))) throw new Error(readModuleError(mod) || 'Invalid staged scene.');
+    // ?stage&rig&still can hold the stage clock while the rig itself is playing.
+    // Carry that pause onto the new actor only after the replacement succeeded.
+    if (keepClip && !state.scene.take && state.scene.paused && mod._rs_clip_playing()) mod._rs_clip_key(80, 0);
     const stagePose = {
       yaw: mod._rs_view(0),
       pitch: mod._rs_view(1),
@@ -1797,7 +1802,8 @@ async function loadDemo(mod, still, staged, rig, reload = false) {
     };
     state.scene = {
       isExample: false, name: 'Night Line', fileName: 'demo.pack', fileBytes: size,
-      warnings: [], stagePose, rig, seconds: 0, paused: still, hasTake: Boolean(mod._rs_has_take()),
+      warnings: [], stagePose, rig, seconds: 0, paused: keepClip ? !mod._rs_clip_playing() : still,
+      hasTake: Boolean(mod._rs_has_take()),
       demo: { staged, rig },
     };
     if (reload) return;
@@ -1832,10 +1838,16 @@ async function loadDemo(mod, still, staged, rig, reload = false) {
 }
 
 // U: reread the same fixed demo files after a Blender re-export, without a page reload.
-async function reloadDemo() {
+async function reloadDemo(keepClip = false) {
   const demo = state.scene.demo;
-  if (!demo || state.loadingScene || state.fatal || !state.module || !el.curtain.hidden) return;
-  if (typeof state.module._rs_recoveries !== 'function' || typeof state.module._rs_has_scene !== 'function') {
+  if (state.loadingScene || state.fatal || !state.module || !el.curtain.hidden) return;
+  if (keepClip && (!demo?.rig || !state.module._rs_clip_count())) {
+    showToast('Open an animated demo.rig with ?rig before pressing Shift+U.', 'error');
+    return;
+  }
+  if (!demo) return;
+  if (typeof state.module._rs_recoveries !== 'function' || typeof state.module._rs_has_scene !== 'function' ||
+      (keepClip && typeof state.module._rs_reload_clip !== 'function')) {
     showToast('Reload needs a matching viewer build. Update all player files together and refresh the page.', 'error');
     return;
   }
@@ -1845,7 +1857,7 @@ async function reloadDemo() {
   syncSceneUI();
   showToast(`Reloading ${files}…`, 'busy');
   try {
-    await loadDemo(state.module, false, demo.staged, demo.rig, true);
+    await loadDemo(state.module, false, demo.staged, demo.rig, true, keepClip);
   } catch (error) {
     const message = String(error instanceof Error ? error.message : error).replace(/\.*$/, '');
     // A failed upload rebuilds the previous pipeline; C++ reports when that also failed.
@@ -1855,7 +1867,7 @@ async function reloadDemo() {
         'Re-export valid demo files beside index.html, then reload the page.',
       ]);
     } else {
-      const notice = `Reload refused. ${message}. Fix the files and press U again.`;
+      const notice = `Reload refused. ${message}. Fix the files and press ${keepClip ? 'Shift+U' : 'U'} again.`;
       showToast(notice, 'error');
       announce(notice);
       // A paused image must survive a rejected edit without advancing temporal samples.
@@ -1878,7 +1890,7 @@ async function reloadDemo() {
   state.activePlan = readQualityPlan(state.module);
   syncQualityUI();
   syncCameraUI();
-  const done = `Reloaded ${files} · U reloads again`;
+  const done = `Reloaded ${files} · ${keepClip ? 'Shift+U keeps this action' : 'U reloads again'}`;
   showToast(done, 'info');
   announce(done);
   setTimeout(() => {

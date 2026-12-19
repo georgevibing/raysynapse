@@ -14,7 +14,7 @@ Build [Relay](../../examples/relay/README.md) for a small application that owns 
 
 Try the [Night Line tutorial](../../examples/night-line/README.md) to build a Blender scene, play a ten-second camera take with **T** and compare Studio with the standard viewer. Try [blending actions on the ticket counter](../../examples/night-line/README.md#flip-the-counter-sign) with **M**. Requires a source build.
 
-For an edited animation, [compile with `--require-clip` and reload with U](../../docs/playback.md#reload-a-running-scene). A missing clip leaves the running file intact.
+For a Blender edit, [compile with `--require-clip`](../../docs/playback.md#reload-a-running-scene). Press **Shift+U** to keep your named action and its position, or **U** to start the first clip. If the action is missing, the running preview stays open.
 
 ## Play Night Shift
 

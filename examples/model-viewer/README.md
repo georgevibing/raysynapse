@@ -49,7 +49,7 @@ In [Night Line](../night-line/README.md#play-the-ten-second-take), add `--varnis
 
 Pass a compiled `.rig` alone or add `--rig actor.rig` to a staged pack. Try the [animated counter](../night-line/README.md#flip-the-counter-sign) for **M** to blend and **N** to cut. Use `?stage&rig` in the browser for the mixed scene. The browser uses a locally installed `demo.rig` with `?rig`. See [play a skeletal animation](../../docs/playback.md) for the two-second test, shortcuts and limitations. Dropped GLBs still use the static importer.
 
-Press **U** to [reload the local scene](../../docs/playback.md#reload-a-running-scene) after recompiling a rig. A rejected file leaves the current scene available. A successful reload starts from the new orbit and retains quality and colour settings. See [match a graded capture](../../docs/controls.md#match-a-graded-capture) for the Windows flags.
+After recompiling, press **Shift+U** to [reload the same named action](../../docs/playback.md#reload-a-running-scene) at the same percentage through its motion, even if the clip order changed. The window title or browser inspector shows the selected action. Give it a unique name. Press **U** to start the first clip instead. A rejected file leaves the current scene available. Success returns to orbit and retains quality and colour settings. See [match a graded capture](../../docs/controls.md#match-a-graded-capture) for the Windows flags.
 
 ## Controls
 

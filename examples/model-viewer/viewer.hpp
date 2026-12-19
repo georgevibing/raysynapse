@@ -286,7 +286,7 @@ class Viewer {
 
     bool load(const std::filesystem::path& packPath, const std::filesystem::path& stagePath = {},
               const std::filesystem::path& stageRig = {},
-              std::optional<engine::render::Scene> generated = {}, bool varnish = false) {
+              std::optional<engine::render::Scene> generated = {}, bool varnish = false, bool keepClip = false) {
         try {
             if (generated && (!packPath.empty() || !stagePath.empty() || !stageRig.empty()))
                 throw std::invalid_argument("Choose one model source");
@@ -295,13 +295,18 @@ class Viewer {
             for (auto& ch : extension)
                 if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
             const bool rig = extension == ".rig";
+            auto options = keepClip ? clips.reloadOptions() : ClipOptions{};
+            if (keepClip && !rig && stageRig.empty())
+                throw std::invalid_argument("Load a rig or press U to reload normally");
+            if (keepClip && shotPlayer.active())
+                options.autoplay = shotPlayer.playing() && !camera.isFlying();
             if (!stageRig.empty() && (stagePath.empty() || rig))
                 throw std::invalid_argument("A second rig input requires a static pack and its stage");
             if (rig && !stagePath.empty())
                 throw std::invalid_argument("A stage requires its matching static pack");
             auto nextScene = std::make_unique<engine::render::Scene>(
                 generated ? std::move(*generated) :
-                rig ? nextClips.loadRig(packPath) : engine::assets::loadScene(packPath, {.validateSurface = true}));
+                rig ? nextClips.loadRig(packPath, options) : engine::assets::loadScene(packPath, {.validateSurface = true}));
             nextScene->updateWorld();
             auto nextStage = Stage::read(stagePath, *nextScene);
             auto nextBounds = rig ? motionBounds(nextClips, *nextScene) : computeModelBounds(*nextScene);
@@ -316,8 +321,9 @@ class Viewer {
                 // This entire scene is still private to the pending load.
                 auto actor = engine::animation::appendActor(*nextScene, stageRig);
                 nextScene->nodes.at(actor.node).local[3] += glm::vec4(nextStage.rigOrigin, 0);
-                nextClips.attachActor(*nextScene, std::move(actor), {.prefix = nextEffects.range(),
-                                                                  .surfaceDraw = nextStage.surfaceDraw});
+                options.prefix = nextEffects.range();
+                options.surfaceDraw = nextStage.surfaceDraw;
+                nextClips.attachActor(*nextScene, std::move(actor), options);
                 nextBounds = motionBounds(nextClips, *nextScene);
             }
             const SceneDrawCounts nextCounts = computeSceneDrawCounts(*nextScene);

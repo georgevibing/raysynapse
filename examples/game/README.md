@@ -160,6 +160,7 @@ In interactive play, `window.nightShift.frozen` and `window.nightShift.stats` re
 | `--pack PATH` | Station pack. Defaults to `night-line.pack` beside the executable |
 | `--size WxH` | Initial client or smoke size, 16 to 8192 pixels per side. Defaults to 1280x720 |
 | `--layers` | Start the camera coverage view with Pipeline. Use `?pipeline&layers` in Chromium. Press I to restore shading. Omit the option for regular play. |
+| `--no-emitter-filter` | Compare the distant red or green route signal with its original mesh. Use `?pipeline&no-emitter-filter` in Chromium. Pipeline filters the tiny lamp by default in the main and split views. The monitor feed, layer inspection and forward renderer always use the mesh. |
 | `--varnish` | Change roughness over printed ink only. Works with either renderer. |
 | `--ticket-run` | Start a smoke test with a [parcel inspection](measure/README.md#compare-printed-finishes). |
 | `--scale S` | Render the 3D views at 0.25 to 2 times the window size, in play and smoke runs. Defaults to 1 |

@@ -2,6 +2,47 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Keep the route signal visible
+
+**19 December 2026 · P1.2 · Experimental.** From `9b57d99`. Tested engine tree `ba1d7fb3f893`, [Night Shift](night-shift.md#keep-the-signal-visible-at-a-distance) `4d03b3fb3bc6`. The route lamp can fall between raster samples before bloom sees it. Only the photometric game view opts into [the sphere filter](../engine/render/emitter.hpp). Leave it off for other shapes.
+
+**Why here?** [Reconstruction](https://pbr-book.org/4ed/Sampling_and_Reconstruction/Image_Reconstruction) and [analytic coverage](https://josiahmanson.com/research/scanline_rasterization/) suggest integrating across a pixel footprint. [Sizing a point by distance](https://github.com/mrdoob/three.js/blob/r181/src/renderers/shaders/ShaderLib/points.glsl.js#L32-L38) still leaves a sampling decision. [Filtering a bright image](https://github.com/google/filament/blob/30c80ec479abd3e693c33a5ea095ccc7b0b44ee4/filament/src/materials/bloom/bloomDownsample.mat#L35-L67) cannot recover a missed input. Approximate a uniform sphere by an equal-area square and integrate a tent before exposure. Use the stable pixel grid, expanded mesh and existing depth test. The mesh remains unchanged above 1.5 pixels of projected radius.
+
+**Did the light reach the picture?** Repeat the same take with only the lamp's RGB channels rotated to BRG. Count frames in which the image cannot distinguish the two colours. The energy of the halo needs a separate check.
+
+| RTX 4090, 0.25 scale | Original mesh | Filtered | Weakest filtered peak RGB change |
+| --- | ---: | ---: | ---: |
+| Chromium WebGPU, 960 × 540 | 71 of 153 missing | 0 of 153 | 15 codes |
+| D3D12, 640 × 360 | 5 of 21 missing | 0 of 21 | 5 codes |
+
+- Browser `?play&drag&pipeline&scale=0.25`, with and without `&no-emitter-filter`. At 60 Hz press and release S at ticks 7 and 61, D at 70 and 99, A at 106 and 136. Check ticks 0, 4, 8, 12 and 16–164 in the region [375,720) × [88,178). On Windows use `--pipeline --size 640x360 --scale 0.25 --smoke N --capture frame.png`, with and without `--no-emitter-filter`. Use N = 1, 6, 9–12, 23–26, 30, 34–37, 48, 60, 74, 90, 114, 155.
+- Independent review found dips at ticks 131 and 163 and surrounding shimmer. Hiding only the brass arm raised the two filtered colour differences from 33 and 15 to 61 each. Keep the obstruction. The filter approximates edge depth. A close crossing, dense groups and a fresh independent route still need review.
+- The [CPU contract](../engine/render/tests.cpp) checks 352 footprints and 32 jitter phases. This leaves the [other emitters](#measure-real-emitter-coverage) and full linear bloom checks open. An early fragment return broke browser derivatives. A pixel-only shader define failed to expand the mesh. Keep texture reads in uniform flow and test both shader stages.
+
+**Cost and rejected versions.** [Existing game measurements](../examples/game/measure/README.md), RTX 4090, 616.92, Release, 1920 × 1080, 192 warmup and 720 measured ticks, three alternating trials per variant. Preflight both paths at tick 252. Use the same harness with scale 0.25 and matching target sizes to exercise the small lamp. Separate uninstrumented timing from GPU probes. Each range is the spread of trial p95 in ms.
+
+| Path | D3D12 GPU | Chromium GPU |
+| --- | ---: | ---: |
+| Full scale, previous game | 2.398–2.408 | 2.460–2.511 |
+| Full scale, current | 2.408–2.421 | 2.494–2.512 |
+| Quarter scale, filter off | 0.797–0.897 | 1.505–1.542 |
+| Quarter scale, filter on | 0.769–0.904 | 1.478–1.524 |
+
+The common fragment branch raised browser p95 from 2.53–2.54 to 2.90 ms. Moving it after the material read still cost 2.83 ms. [Specialize the existing transparent pipelines](../engine/device/webgpu/scene-pass.cpp) at creation instead. The full-scale control frame matched on each API. Treat the small remaining differences as costs or noise. Current full-scale GPU p99 stayed at or below 2.489 and 2.541 ms respectively. First submissions were 476–486 and 781–807 ms. No new targets. The native local video peak was 308,170,752 bytes. Browser allocation totals are unavailable.
+
+At quarter scale with filtering, CPU p95 was 3.32–3.42 ms native and 1.80 ms web. In the native **off** run with five layout allocations, returning from split at tick 72 took 52.489 ms once. A [retained-layout](night-shift.md#switch-cameras-without-rebuilding-targets) control used 6,029,312 more target bytes, one layout and 2.96 ms at that tick. One sample cannot establish the cause. Check repeated ordinary switches with resident targets before changing defaults. These game timings leave [the release gate](qualification.md#the-shared-release-gate) open.
+
+**Integration with [spotlight shadows](#cast-spotlight-shadows-in-every-view).** Retested with `5f2a8cd` using engine `7377af05b70b`, game `aee798a43485` and the same viewer. Keep the lamp bypass and shadow choice independent. Both branches had assigned bit 7 and a positional test set the wrong option after integration. The bypass now uses bit 10 and the fifth configuration argument. Test both switches together with [the game runner](../examples/game/measure/README.md), `--adapter 4090 --renderer pipeline --mode check --hard-shadows --no-emitter-filter`, then remove each switch separately. The lamp changed in the expected area on both players with shadows on and off.
+
+The 84 native and 612 browser signal images, including both colour controls, matched the pre-merge set exactly in RGB. The [named reload](#keep-an-action-through-a-blender-edit) passed again. At quarter scale in three new alternating pairs the off → on GPU p95 ranges were 0.811–0.845 → 0.761–0.861 ms native and 1.312–1.758 → 1.645–1.842 ms web. Browser spread prevents a precise cost claim. With the filter enabled, CPU p95 topped out at 3.376 and 1.9 ms respectively. None of the native switch trials exceeded 16.692 ms. This keeps the earlier 52.489 ms outlier unexplained.
+
+At full scale, three paired GPU p95 ranges against `9b57d99` were 2.387–2.402 → 2.403–2.483 ms native and 2.522–2.527 → 2.528–2.536 ms web. Count the small increase against the integration. It includes both changes with spotlight shadows disabled. The worst candidate p99 was 2.498 and 2.585 ms respectively. First submissions were 481–506 and 771–773 ms. The prior browser player had one 1,083 ms first submission. These results cover the game route, leaving the full combined gate open.
+
+## Keep an action through a Blender edit
+
+**19 December 2026 · P2.4, P2.5 · Experimental.** [Viewer](playback.md#reload-a-running-scene) tree `368178084a9f`, same engine. In the [existing animated export](#keep-the-last-animated-export), pause Close at 0.90 s and swap the first two actions before recompiling. **U** intentionally starts Open now. At 0.90 s the change exceeded two codes at 31,192 pixels. **Shift+U** selected Close at its new index and kept the browser frame identical. Give clips unique stable names. Unlike a [first-match lookup](https://github.com/mrdoob/three.js/blob/r181/src/animation/AnimationClip.js#L202), ambiguous replacements fail without changing the playing scene.
+
+Both Windows and Chromium retained the active action after a missing-name replacement, accepted the two-second bending ticket when its action was deliberately named Close and returned to the three-second original. Chromium reported 0.90 → 0.60 → 0.90 s while paused. The native window confirmed the action and transport state. Unit checks cover phase, half speed, looping, duplicate and empty names. A matching name cannot prove the actions have the same meaning. Reload is synchronous. Verify previous positions through a moving edit in a second game before qualifying continuity.
 ## Cast spotlight shadows in every view
 
 **19 December 2026 · P1.5, P2.1, P3.1 · Experimental.** From `c852a22`. `Pipeline::setTargets` used to reject a shadow page pool, so a game with a monitor or split view had no spotlight shadows. Now the window and all targets share one pool. Try `--pipeline --local-shadows` or `?pipeline&local-shadows` in [Night Shift](night-shift.md#turn-on-the-station-lights). The option is off by default.
@@ -295,7 +336,7 @@ No intervals exceeded 33.33 ms. 41,709 exceeded 16.67 ms without skipping a sche
 
 **18 December 2026 · P1.3 and P1.4 · Experimental.** [Repeat a pose](../examples/game/review.md#compare-the-departing-train) with `--smoke-scale`. Game tree `2f011d36` keeps the player from `abd5424`. The review reports actual dimensions and rejects missing or mismatched targets. At 1280 × 720, 610 frames at 1× and 2× and 60 frames at 0.75× in split view reached 1280 × 720, 2560 × 1440 and 480 × 540 main targets respectively. Interactive checks passed after each run.
 
-- **Motion.** RTX 4090, driver 32.0.16.1692, D3D12 and Chromium 160.0.8195.19 WebGPU. Read back frames 360 and 550–610 in separate untimed runs, 248 images. Use one-based counts. In x 350–929, y 395–561 track the rightmost column with at least 24 red body pixels (R > 55, R > 1.8G and R > 1.35B). The tail moves from x 630 to 386 with no reversal and stays within two pixels of 2× on both players. Independent review identified post occlusion at 597. Lettering at 551 and the moving door lamp at 586 still alias. No missing carriage. Keep 1× and offer higher scale where affordable.
+- **Motion.** RTX 4090, driver 32.0.16.1692, D3D12 and Chromium 160.0.8195.19 WebGPU. Read back frames 360 and 550–610 in separate untimed runs, 248 images. Use one-based counts. In x 350–929, y 395–561 track the rightmost column with at least 24 red body pixels (R > 55, R > 1.8G and R > 1.35B). The tail moves from x 630 to 386 with no reversal and stays within two pixels of 2× on both players. Independent review identified post occlusion at 597. Lettering at 551 and the moving door lamp at 586 still alias. No missing carriage. Keep 1× and offer higher scale where affordable. A second review on 19 December found the lettering legible and the light still present at 586 on both players. The foreground post crosses this light at 587. Leave this case parked unless an important cue drops out or a new coverage method becomes available.
 - **Cost.** After a warmup per scale, run three pairs of 610-frame shifts in 1/2, 2/1, 1/2 order without screenshots. Median of run-mean CPU steps at 1× and 2× was 2.62 and 2.69 ms on native, 1.26 and 1.26 ms in Chromium. Separate interactive browser CPU p95 was 1.6 ms and frame interval p95 7.1 ms. These are smoke observations. GPU timestamps, production AA and the release matrix remain open.
 
 ## Mirrored normal maps

@@ -52,6 +52,7 @@ struct Program {
     bool reversed = false;
     unsigned mask = ~0u;
     bool countLayers = false;
+    bool emitterPass = false;
 };
 
 wgpu::BindGroupLayoutEntry uniform(unsigned id, wgpu::ShaderStage stage);

@@ -1,5 +1,6 @@
 #include "camera.hpp"
 #include "draw-queue.hpp"
+#include "emitter.hpp"
 #include "encode.hpp"
 #include "scene.hpp"
 #include "visibility.hpp"
@@ -8,6 +9,7 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <numbers>
 #include <stdexcept>
 
 namespace {
@@ -39,6 +41,107 @@ void checkLens() {
     lens.up = lens.forward;
     check(!lens.ray(.5f, .5f), "Reject degenerate view");
     check(glm::distance(haltonJitter(2), glm::vec2(-.25f, 1.f / 6)) < 1e-6f, "Pixel jitter");
+}
+
+void checkEmitterProjection() {
+    Scene scene;
+    Renderer<> renderer(scene);
+    ViewInput view{.camera = {{0, 0, 0}, {0, 0, -1}, glm::radians(90.f), 2, .125f, 20},
+                   .width = 1024, .height = 512};
+    const auto frame = renderer.prepare(view).view;
+    const DrawStyle source{{.1f, .2f, .3f, .5f}, {8, 3, 0}};
+    auto active = [&](const FrameView& f, glm::vec3 center, float radius, glm::vec2 pixel, float radiusPx) {
+        auto style = source;
+        check(filterEmissiveSphere(style, f, center, radius), "Small emissive sphere was skipped");
+        check(style.blend && !style.castsShadow && !style.indirect && style.detail.w == 2,
+              "Emitter draw routing");
+        check(style.base.a == source.base.a && style.emissive == source.emissive, "Straight-alpha emission");
+        check(glm::distance(glm::vec2(style.detail), pixel) < .001f, "Emitter pixel centre");
+        check(std::abs(style.detail.z - radiusPx * std::sqrt(std::numbers::pi_v<float>)) < .001f,
+              "Projected disk and filtered square must have equal area");
+    };
+    // Both lenses see 64 pixels per unit at depth 4. Roll the parallel lens
+    // and change the depth to catch assumptions about the world axes or W.
+    constexpr float unit = 1.f / 64;
+    active(frame, {0, 0, -4}, unit, {512, 256}, 1);
+    active(frame, {0, 0, -8}, unit, {512, 256}, .5f);
+    view.sampling = Sampling::temporal;
+    for (unsigned sample = 0; sample < view.period; ++sample)
+        active(renderer.prepare(view).view, {1, .5f, -4}, unit, {576, 224}, 1);
+    view.sampling = Sampling::single;
+    view.camera.orthoHeight = 8;
+    view.camera.up = {1, 0, 0};
+    const auto parallel = renderer.prepare(view).view;
+    active(parallel, {2, -1, -8}, 1.5f * unit, {576, 128}, 1.5f);
+
+    auto reject = [&](const FrameView& f, glm::vec3 center, float radius, DrawStyle style) {
+        style.detail = {.1f, .2f, .6f, 1};
+        const auto old = style;
+        check(!filterEmissiveSphere(style, f, center, radius), "Ineligible emissive sphere accepted");
+        check(style.base == old.base && style.emissive == old.emissive && style.detail == old.detail &&
+                  style.visible == old.visible && style.castsShadow == old.castsShadow &&
+                  style.indirect == old.indirect && style.padding == old.padding &&
+                  style.castsShadowMap == old.castsShadowMap && style.blend == old.blend &&
+                  style.cutoffScale == old.cutoffScale,
+              "Emitter fallback changed the original draw");
+    };
+    const glm::vec3 center{0, 0, -4};
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    for (float r : {0.f, -unit, nan, std::numeric_limits<float>::infinity(), 1.51f * unit})
+        reject(frame, center, r, source);
+    reject(parallel, center, 1.51f * unit, source);
+    reject(frame, {nan, 0, -4}, unit, source);
+    reject(frame, {0, 0, 1}, unit, source);
+    reject(parallel, {0, 0, 1}, unit, source);
+    reject(frame, {0, 0, -.05f}, .0001f, source);
+    reject(frame, {0, 0, -24}, unit, source);
+    reject(frame, {12, 0, -4}, unit, source);
+    reject({}, center, unit, source);
+    reject(frame, center, unit, DrawStyle{source.base, glm::vec3(0)});
+    auto hidden = source;
+    hidden.visible = false;
+    reject(frame, center, unit, hidden);
+    hidden.visible = true;
+    hidden.base.a = 0;
+    reject(frame, center, unit, hidden);
+}
+
+void checkEmitterCoverage() {
+    // Integrate the unit tent directly at its peak and at the edge of its support.
+    check(std::abs(emitterCoverage(0, .375f) - .33984375f) < 1e-6f &&
+              std::abs(emitterCoverage(1, .375f) - .017578125f) < 1e-6f &&
+              emitterCoverage(2, .375f) == 0,
+          "Integrated emitter footprint");
+    check(emitterCoverage(0, 0) == 0 && emitterCoverage(0, -1) == 0 &&
+              emitterCoverage(std::numeric_limits<float>::quiet_NaN(), 1) == 0,
+          "Invalid emitter footprint");
+    // Match the source positions of the area probe. This tests the linear
+    // emitter before bloom extraction, with integer coordinates at pixel centres.
+    auto measure = [](float cx, float cy, float side, float opacity) {
+        double energy = 0, momentX = 0, momentY = 0;
+        for (int y = 0; y < 16; ++y)
+            for (int x = 0; x < 21; ++x) {
+                const double a = emitterCoverage(float(x) - cx, side) * emitterCoverage(float(y) - cy, side);
+                check(a >= 0 && a <= 1, "Invalid emitter coverage");
+                const double radiance = 8 * opacity * a;
+                energy += radiance;
+                momentX += x * radiance;
+                momentY += y * radiance;
+            }
+        const double reference = 8.0 * opacity * side * side;
+        check(std::abs(energy - reference) <= .03 * reference, "Emitter energy drift exceeds 3 percent");
+        check(std::hypot(momentX / energy - cx, momentY / energy - cy) <= .5, "Emitter centroid drift");
+    };
+    for (int i = 0; i < 32; ++i) {
+        for (float side : {.375f, 1.f, 2.f})
+            for (float opacity : {1.f, .5f})
+                measure(6 + i / 32.f, 8, side, opacity);
+        for (float side : {std::sqrt(.13f), .817f, 2.45f})
+            measure(6 + (i + .37f) / 32, 8 + (31.7f - i) / 32, side, .65f);
+    }
+    for (int x = 0; x < 8; ++x)
+        for (int y = 0; y < 8; ++y)
+            measure(6 + x / 8.f, 8 + y / 8.f, .375f, 1);
 }
 
 void checkScene() {
@@ -142,6 +245,8 @@ void checkEncoding() {
 int main() {
     try {
         checkLens();
+        checkEmitterProjection();
+        checkEmitterCoverage();
         checkScene();
         checkQueue();
         checkEncoding();

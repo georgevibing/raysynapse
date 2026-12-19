@@ -829,7 +829,11 @@ void keepPreference(shift::Game& game) {
     game.step(press(&shift::Input::layers), tick);
     check(!game.layersEnabled(), "I must not enable layer inspection on forward");
     check(!game.setGrade({1, 0, 1, 1}) && !game.toggleGrade(), "Forward must not accept a grade");
+    check(!game.emitterFilter(), "Forward must use the unfiltered signal mesh");
+    game.configureLighting(false, false, false, /*spotShadows=*/true, /*filter=*/false);
+    check(!game.emitterFilter(), "Pipeline must honor the signal filter bypass");
     game.configureLighting(false, false);
+    check(game.emitterFilter(), "Pipeline must resolve the signal lamp draw by default");
     game.setKeepSplit(false);
     game.step(press(&shift::Input::freeze), tick);
     const auto ticks = game.status().ticks;

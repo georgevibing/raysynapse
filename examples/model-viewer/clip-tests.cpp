@@ -465,6 +465,50 @@ void testValidationAndErrorRecovery(const std::filesystem::path& ribbon) {
     require(!moved.active() && moved.clipCount() == 0, "clear() did not reset ClipPlayer");
 }
 
+void testNamedReload(const std::filesystem::path& ribbon) {
+    ClipPlayer player;
+    requireThrows([&] { (void)player.reloadOptions(); }, "Inactive player accepted named reload");
+    auto original = player.loadRig(ribbon, {.speed = .5});
+    require(player.seek(.5) && player.setPlaying(false) && player.publish(original), "Cannot pause at 25%");
+    const auto keep = player.reloadOptions();
+    auto stage = makeStaticTriangleScene();
+    auto next = engine::animation::appendActor(stage, ribbon);
+    next.rig.clips.front().name = "Bend";
+    requireThrows([&] { player.attachActor(stage, next, keep); }, "Case-insensitive match accepted");
+    next.rig.clips.front().name = "bend";
+    next.rig.clips.push_back(next.rig.clips.front());
+    requireThrows([&] { player.attachActor(stage, next, keep); }, "Ambiguous replacement accepted");
+    require(!player.playing() && player.time() == .5 && player.clipName() == "bend" && player.matches(original),
+            "Rejected action replaced the working playback");
+
+    // Plain reload accepts index zero even when names do not identify a unique source.
+    for (const char* name : {"bend", "", "  "}) {
+        auto copy = stage;
+        auto actor = next;
+        actor.rig.clips[0].name = name;
+        ClipPlayer plain;
+        plain.attachActor(copy, std::move(actor));
+        require(plain.playing() && plain.clipIndex() == 0 && plain.time() == 0, "Plain reload changed");
+        requireThrows([&] { (void)plain.reloadOptions(); }, "Ambiguous or blank source action accepted");
+    }
+
+    next.rig.clips[0].name = "other";
+    auto& longer = next.rig.clips[1];
+    longer.duration *= 2;
+    for (auto& track : longer.tracks)
+        for (auto& t : track.times) t *= 2;
+    player.attachActor(stage, std::move(next), keep);
+    require(player.clipIndex() == 1 && player.clipName() == "bend" && !player.playing() && player.time() == 1,
+            "Named reload lost phase, name or pause");
+    requireNearVec3(stage.vertices.back().position, original.vertices.back().position, 1e-5f,
+                    "Retimed action did not publish the same first pose");
+    require(player.setPlaying(true), "Cannot resume reloaded clip");
+    auto restored = player.loadRig(ribbon, player.reloadOptions());
+    require(player.playing() && player.time() == .5 && player.speed() == .5 &&
+                player.step(restored, .25) && player.time() == .625,
+            "Playing action did not resume after reload");
+}
+
 void testRestOnlyAndPackedLimits(const std::filesystem::path& ribbon) {
     engine::render::Scene scene;
     auto actor = engine::animation::appendActor(scene, ribbon);
@@ -476,6 +520,7 @@ void testRestOnlyAndPackedLimits(const std::filesystem::path& ribbon) {
     requireThrows([&] { player.attachActor(scene, actor, {.packedMotion = true}); },
                   "Initial motion packing silently dropped alpha");
     player.attachActor(scene, std::move(actor));
+    requireThrows([&] { (void)player.reloadOptions(); }, "Rest-only actor accepted named reload");
     require(player.active() && !player.playing() && !player.setPlaying(true) && !player.seek(1.0) &&
                 player.clipIndex() == -1 && player.clipCount() == 0 && player.duration() == 0.0,
             "Rest-only rig should stay at the bind pose");
@@ -858,6 +903,7 @@ int main(int argc, char** argv) try {
     testClipSwitchesAndScrub(argv[1]);
     testCutAndSeekMotionResetThroughPipeline(argv[1]);
     testValidationAndErrorRecovery(argv[1]);
+    testNamedReload(argv[1]);
     testRestOnlyAndPackedLimits(argv[1]);
     testMixedRanges(argv[1]);
     testSurfaceFrames(argv[1]);

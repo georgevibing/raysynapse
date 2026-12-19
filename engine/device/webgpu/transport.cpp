@@ -206,6 +206,7 @@ struct Pipeline::Impl final : MapScene {
             }
         }
         program.invalidateMotion = true;
+        program.emitterPass = quality.photometric;
         if (quality.separateCoverage) {
             program.mask = 0xau;
             alternate = pipelines(program, true);

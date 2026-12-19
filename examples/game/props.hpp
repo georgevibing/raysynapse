@@ -224,6 +224,7 @@ inline constexpr float keyCentre = .045f; // Along +X, for turning the key in fr
 // The route lever frame stands on the counter. Its local origin is on the
 // counter surface below the plinth centre. These pivots are in that frame.
 namespace lever {
+inline constexpr float lampRadius = .011f;
 inline constexpr glm::vec3 pivot{0, .078f, 0}, keyhole{0, .035f, .128f}, signalPivot{.075f, .55f, -.073f};
 inline constexpr float rest = -.5f, thrown = .52f, handle = .33f, signalClear = .7f;
 } // namespace lever
@@ -266,7 +267,7 @@ inline constexpr float rest = -.5f, thrown = .52f, handle = .33f, signalClear = 
 
 [[nodiscard]] inline Shape signalLamp(const Finishes& f) {
     Shape s;
-    s.add(f.lamp, render::sphere(.011f, 16, 8));
+    s.add(f.lamp, render::sphere(lever::lampRadius, 16, 8));
     return s;
 }
 

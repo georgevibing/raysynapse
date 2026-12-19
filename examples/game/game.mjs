@@ -19,7 +19,7 @@ const modeButtons = BUTTONS.freeze | BUTTONS.stats | BUTTONS.fly | BUTTONS.reset
 const status = window.nightShift = {
     state: "loading", adapter: "", error: "", notes: [], won: false, frames: 0,
     scale: 1, effectiveScale: 1, varnish: false, viewWidth: 0, viewHeight: 0, zoom: 1, frozen: false, stats: false,
-    keepSplit: false, splitReady: false, layers: false
+    keepSplit: false, splitReady: false, layers: false, emitterFilter: false
 }
 
 class PlayerError extends Error {
@@ -476,6 +476,7 @@ async function boot() {
         | Number(params.has("lines")) << 3 | Number(status.varnish) << 4 | Number(params.has("ticket-run")) << 5
         | Number(inspectLayers) << 6
         | Number(localShadows) << 7 | Number(shadows === "compact") << 8 | Number(shadows === "hard") << 9
+        | Number(params.has("no-emitter-filter")) << 10
     status.scale = scale
     const opened = await openDevice()
     limit = Math.min(8192, opened.limit)
@@ -484,6 +485,7 @@ async function boot() {
     fitCanvas()
     if (runtime._startGame(canvas.width, canvas.height, scale, flags) < 0)
         throw new PlayerError("The station failed to load", message(runtime._gameFailure()))
+    status.emitterFilter = pipeline && Boolean(runtime._gameEmitterFilter())
     if (inspectLayers) {
         status.layers = Boolean(runtime._gameLayers())
         $("#layers").hidden = false

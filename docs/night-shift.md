@@ -2,6 +2,12 @@
 
 Night Shift is a short first-person game at a railway ticket counter. Finish one shift, change a prop, then drive the game from your own program. The rules and drawing live in [`game.hpp`](../examples/game/game.hpp). A host supplies the window, input and a [Pipeline or Device](../engine/device/README.md).
 
+## Keep the signal visible at a distance
+
+[Play with Pipeline](https://georgevibing.github.io/raysynapse/night-shift/?pipeline) or run `./dev.cmd game -- --pipeline`. Look for the small red light by the lever. Walk backward with **S**, then move sideways. The glass turns green when you set the route. At a distance the player spreads its emission over the pixels it covers, even if the original sphere fits between sample locations.
+
+For a deliberately small image use `?pipeline&scale=0.25` or add `--scale 0.25`. Compare with `&no-emitter-filter` in the browser or `--no-emitter-filter` on Windows. The brass arm can still cover the light. The original mesh remains in close views, the security feed and the forward renderer. See [the motion comparison](progress.md#keep-the-route-signal-visible).
+
 ## Finish a shift
 
 Install the tools listed in the [player guide](../examples/game/README.md#build-and-play), then run this from the repository root.

@@ -15,6 +15,7 @@
 #include <engine/animation/attachments.hpp>
 #include <engine/device/device.hpp>
 #include <engine/device/pacing.hpp>
+#include <engine/render/emitter.hpp>
 #include <engine/render/gameplay.hpp>
 #include <engine/render/renderer.hpp>
 
@@ -80,6 +81,34 @@ struct Status {
     std::string_view message; // Current toast, empty once it fades.
 };
 
+// The route signal has one centered sphere under its actor root. Keep the
+// original mesh for picking and let each camera decide its own footprint.
+struct SignalPolicy : Cutaway::Policy {
+    unsigned lampDraw;
+    mutable const render::FrameView* camera = nullptr;
+
+    static unsigned findLamp(const Station& station) {
+        const auto& scene = station.scene;
+        for (unsigned id = 0; id < scene.draws.size(); ++id)
+            if (std::cmp_equal(scene.nodes[scene.draws[id].node].parent, station.props.signalLamp))
+                return id;
+        return UINT32_MAX;
+    }
+
+    void begin(const render::FrameView& view, const render::Frustum& frustum) const {
+        Cutaway::Policy::begin(view, frustum);
+        camera = &view;
+    }
+    void configure(unsigned id, const render::Material& material, render::DrawStyle& style) const {
+        Cutaway::Policy::configure(id, material, style); // Applies the current red or green emission.
+        if (id == lampDraw && camera) {
+            const auto& scene = world().scene();
+            const auto center = glm::vec3(scene.nodes[scene.draws[id].node].world[3]);
+            render::filterEmissiveSphere(style, *camera, center, props::lever::lampRadius);
+        }
+    }
+};
+
 class Game {
   public:
     explicit Game(const std::filesystem::path& stationPack, bool varnish = false)
@@ -139,9 +168,10 @@ class Game {
     // the same pages, so cameras reuse them and redraw only where casters differ.
     static constexpr unsigned shadowPages = 3, shadowPageSize = 512;
     void configureLighting(bool room, bool lens, bool layerInspection = false,
-                           bool spotShadows = false) {
+                           bool spotShadows = false, bool filter = true) {
         localShadows = spotShadows;
         pipelineView = true; // Session selects Pipeline before the first input frame.
+        lampDraw = filter ? SignalPolicy::findLamp(station) : UINT32_MAX;
         allowLayers = showLayers = layerInspection;
         effects.probes = room ? night_probe::volume() : engine::materials::Probes{};
         effects.center = {0, 1.15f, 2.4f};
@@ -161,6 +191,7 @@ class Game {
     }
     [[nodiscard]] bool won() const { return status_.step == Step::clear; }
     [[nodiscard]] bool layersEnabled() const { return pipelineView && showLayers; }
+    [[nodiscard]] bool emitterFilter() const { return lampDraw != UINT32_MAX; }
 
     // Select all four values atomically, even while paused. R preserves this
     // session preference. J has no effect until a grade has been supplied.
@@ -324,6 +355,7 @@ class Game {
     std::optional<Grade> selectedGrade;
     bool useGrade = false;
     bool allowLayers = false, showLayers = false;
+    unsigned lampDraw = UINT32_MAX;
     float pipelineExposure = Grade{}.exposure();
     void applyGrade() {
         // All three cameras consume the same settings. Pipeline detects an
@@ -1411,11 +1443,12 @@ inline void Game::draw(Display& device, unsigned width, unsigned height, float r
         render::ViewInput view{
             .camera = lens, .width = viewWidth, .height = viewHeight, .time = time, .cut = cut};
         auto visible = station.cutaway.policy(actors.policy(mask), clerkMotion.anchor, target == sideTarget);
-        const auto policy = render::weather::Policy(station.scene, visible, nullptr, &station.dust.quads());
         const auto index = target == playerTarget ? 0u : target == feedTarget ? 1u : 2u;
         auto* report = showCounts ? &counts[index] : nullptr;
         if constexpr (physical) {
             const bool inspect = showLayers && target != feedTarget;
+            const SignalPolicy signal{visible, target != feedTarget && !inspect ? lampDraw : UINT32_MAX};
+            const auto policy = render::weather::Policy(station.scene, signal, nullptr, &station.dust.quads());
             view.sampling = target == feedTarget || inspect ? render::Sampling::single : render::Sampling::temporal;
             auto grading = effects;
             if (inspect)
@@ -1426,6 +1459,7 @@ inline void Game::draw(Display& device, unsigned width, unsigned height, float r
                 grading.finish.focusDistance = focusDistance();
             device.renderTo(target, view, light, grading, policy, report);
         } else {
+            const auto policy = render::weather::Policy(station.scene, visible, nullptr, &station.dust.quads());
             const auto& packet = renderer.prepare(view, {}, policy);
             device.renderTo(target, packet, light);
             if (report) {

@@ -29,15 +29,15 @@ model_viewer::Viewer& webViewer() {
 
 extern "C" {
 
-EMSCRIPTEN_KEEPALIVE int rs_load(int useExample, int varnish) {
+static int loadModel(int useExample, int varnish, bool keepClip) {
     try {
         g_fallbackError.clear();
         if (useExample == 5 || useExample == 6)
             return webViewer().load({}, {}, {}, model_viewer::orrery(useExample == 5)) ? 1 : 0;
         if (useExample == 2) return webViewer().load("/demo.pack", "/demo.stage", {}, {}, varnish != 0) ? 1 : 0;
-        if (useExample == 3) return webViewer().load("/demo.rig") ? 1 : 0;
+        if (useExample == 3) return webViewer().load("/demo.rig", {}, {}, {}, false, keepClip) ? 1 : 0;
         if (useExample == 4)
-            return webViewer().load("/demo.pack", "/demo.stage", "/demo.rig", {}, varnish != 0) ? 1 : 0;
+            return webViewer().load("/demo.pack", "/demo.stage", "/demo.rig", {}, varnish != 0, keepClip) ? 1 : 0;
         const char* path = useExample != 0 ? "/example.pack" : "/input.pack";
         return webViewer().load(path) ? 1 : 0;
     } catch (const std::exception& e) {
@@ -49,6 +49,10 @@ EMSCRIPTEN_KEEPALIVE int rs_load(int useExample, int varnish) {
     }
 }
 
+EMSCRIPTEN_KEEPALIVE int rs_load(int useExample, int varnish) { return loadModel(useExample, varnish, false); }
+EMSCRIPTEN_KEEPALIVE int rs_reload_clip(int staged, int varnish) {
+    return loadModel(staged ? 4 : 3, varnish, true);
+}
 EMSCRIPTEN_KEEPALIVE unsigned rs_recoveries() { return webViewer().recoveryCount(); }
 EMSCRIPTEN_KEEPALIVE int rs_has_scene() { return webViewer().hasScene(); }
 
@@ -323,6 +327,24 @@ struct StudioControlState {
     for (unsigned char ch : text)
         out.push_back(ch < 128 ? static_cast<wchar_t>(ch) : L'?');
     return out;
+}
+
+[[nodiscard]] std::wstring clipLabel(std::string_view name) {
+    // Keep comparisons on the original UTF-8. Only the title is bounded and sanitised.
+    std::wstring label(name.size(), L' ');
+    const int size = static_cast<int>(name.size());
+    const int n = MultiByteToWideChar(CP_UTF8, 0, name.data(), size, label.data(), size);
+    label.resize(static_cast<size_t>(n));
+    for (auto& ch : label)
+        if (ch < 32 || (ch >= 127 && ch <= 159) || ch == 0x061c || (ch >= 0x200b && ch <= 0x200f) ||
+            (ch >= 0x2028 && ch <= 0x202e) || (ch >= 0x2060 && ch <= 0x206f))
+            ch = L' ';
+    if (label.size() > 48) {
+        label.resize(48);
+        if (label.back() >= 0xd800 && label.back() <= 0xdbff) label.pop_back();
+        label += L"...";
+    }
+    return label.empty() ? L"(unnamed)" : label;
 }
 
 [[nodiscard]] std::string formatQualitySummary(const model_viewer::QualityPlan& plan) {
@@ -603,6 +625,7 @@ void printUsage() {
         "  K               Rewind the clip\n"
         "  R               Reset camera and light\n"
         "  U               Reload source inputs from disk (not available for --orrery)\n"
+        "  Shift+U         Reload the same named action at its current phase and play state\n"
         "  Y               Toggle Studio look (keeps tone and bloom settings)\n"
         "  F               Toggle Studio tone curve (filmic / neutral)\n"
         "  I / Shift+I     Next / previous debug view\n"
@@ -660,7 +683,7 @@ class NativeWindow {
     }
 
     void run(model_viewer::Viewer& targetViewer, StudioControlState initialStudio = {},
-             std::function<bool(model_viewer::Viewer&)> reloadSource = {}) {
+             std::function<bool(model_viewer::Viewer&, bool)> reloadSource = {}) {
         struct RunScope {
             NativeWindow& self;
             ~RunScope() {
@@ -709,11 +732,12 @@ class NativeWindow {
             if (reloadRequested && reloadSource) {
                 reloadRequested = false;
                 const auto before = Clock::now();
-                if (reloadSource(*viewer)) {
+                if (reloadSource(*viewer, keepClipRequested)) {
                     cursorReleased = false;
                     clearInput();
                     releaseFlightCursor();
-                    stagePaused = false;
+                    stagePaused = viewer->presentation().enabled && viewer->playback().clipCount() &&
+                                  !viewer->playback().playing();
                     animationSeconds = 0.0;
                     startTime = Clock::now();
                     resizeFailed = false;
@@ -799,6 +823,7 @@ class NativeWindow {
     bool stagePaused = false;
     bool canReload = false;
     bool reloadRequested = false;
+    bool keepClipRequested = false;
     model_viewer::RenderExtent lastTitleExtent{0u, 0u};
     std::wstring qualityNotice;
     std::wstring reloadNotice;
@@ -823,6 +848,11 @@ class NativeWindow {
         if (!handle || !viewer)
             return;
         std::wstring status;
+        const auto& clips = viewer->playback();
+        if (!reloadNotice.empty()) status += L"  |  " + reloadNotice;
+        if (clips.clipCount())
+            status += std::format(L"  |  Clip {}/{} {}", clips.clipIndex() + 1, clips.clipCount(),
+                                  clipLabel(clips.clipName()));
         const bool mip = studioState.studio && studioState.debug == model_viewer::kAlbedoMipDebug;
         if (mip) {
             status += std::format(L"  |  {}  |  Cyan 0, green 2, yellow 4, red 6, magenta 8+, grey no chain  |  0 clear",
@@ -833,10 +863,8 @@ class NativeWindow {
             status += L"  |  " + qualityNotice;
         }
         if (canReload) status += L"  |  U reload";
-        if (!reloadNotice.empty()) status += L"  |  " + reloadNotice;
-        const auto& clips = viewer->playback();
         if (clips.clipCount()) {
-            status += std::format(L"  |  Clip {}/{}", clips.clipIndex() + 1, clips.clipCount());
+            if (canReload) status += L", Shift+U keep action";
             if (clips.clipCount() > 1) status += L"  N cut, M blend, Shift previous";
             if (!viewer->take().active()) {
                 status += clips.playing() ? L"  P pause" : L"  P play";
@@ -1021,12 +1049,20 @@ class NativeWindow {
             return;
         }
         if (key == 'U') {
-            if (!canReload || repeated || (GetKeyState(VK_SHIFT) & 0x8000) != 0 ||
+            if (repeated ||
                 (GetKeyState(VK_CONTROL) & 0x8000) != 0 ||
                 (GetKeyState(VK_MENU) & 0x8000) != 0 ||
                 (GetKeyState(VK_LWIN) & 0x8000) != 0 ||
                 (GetKeyState(VK_RWIN) & 0x8000) != 0)
                 return;
+            keepClipRequested = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+            if (!canReload) {
+                if (keepClipRequested) {
+                    reloadNotice = L"Load an animated .rig to reload an action";
+                    updateTitle();
+                }
+                return;
+            }
             reloadRequested = true;
             return;
         }
@@ -1264,10 +1300,10 @@ int main(int argc, char** argv) try {
     const auto exeDir = executableDirectory();
     const auto packPath = opts.packPath.empty() ? (exeDir / "example.pack") : opts.packPath;
     const auto shaderDir = exeDir / "shaders";
-    const auto load = [&](model_viewer::Viewer& target) {
+    const auto load = [&](model_viewer::Viewer& target, bool keepClip = false) {
         if (cli.orrery)
             return target.load({}, {}, {}, model_viewer::orrery(!cli.singleDraws));
-        return target.load(packPath, cli.stage, cli.stageRig, {}, cli.varnish);
+        return target.load(packPath, cli.stage, cli.stageRig, {}, cli.varnish, keepClip);
     };
 
     if (!opts.capturePath.empty()) {
@@ -1351,7 +1387,7 @@ int main(int argc, char** argv) try {
     std::cout << "Adapter: " << viewer.adapter() << '\n';
     std::cout << "Quality: " << formatQualitySummary(viewer.qualityPlan()) << '\n';
     cli.applyPose(viewer);
-    std::function<bool(model_viewer::Viewer&)> reloadSource;
+    std::function<bool(model_viewer::Viewer&, bool)> reloadSource;
     if (!cli.orrery)
         reloadSource = load;
     window.run(viewer, cli.studio, std::move(reloadSource));
