@@ -1,6 +1,6 @@
 # Choose a rendering path
 
-Want to play something first? [Create a game](../examples/starter/README.md) and open [main.cpp](../examples/starter/template/main.cpp). Want to draw in a game you already own? Start with [CMake](build.md#integrate-with-cmake) and choose one row below. A game can use either graphics backend without changing its scene code.
+Want to play something first? [Create a game](../examples/starter/README.md) and open [main.cpp](../examples/starter/template/main.cpp). Want to draw in a game you already own? Start with [CMake](build.md#integrate-with-cmake) and pick the draw call that fits your loop. A game can use either graphics backend without changing its scene code.
 
 ## Which draw call should I use?
 
