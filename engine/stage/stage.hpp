@@ -103,6 +103,21 @@ struct Stats {
     std::uint32_t moves = 0; // Times animated storage moved up to make room for other models.
 };
 
+// Read-only snapshot of one live object on a stage. String views borrow from the stage until
+// the owning model is unloaded.
+struct ObjectInfo {
+    Object object{};
+    Model model{};
+    std::string_view modelName;
+    glm::mat4 world{1};
+    bool visible = true;
+    bool animated = false;
+    bool driven = false;
+    int clip = -1;
+    std::string_view clipName;
+    double clipTime = 0;
+};
+
 class Stage;
 
 // Pass stage.policy() to the device's draw call. It places and colours every copy.
@@ -883,6 +898,51 @@ class Stage {
     }
     [[nodiscard]] bool alive(Object object) const noexcept { return find(object) != nullptr; }
     [[nodiscard]] bool loaded(Model model) const noexcept { return find(model) != nullptr; }
+    [[nodiscard]] bool visible(Object object) const noexcept {
+        const auto* thing = find(object);
+        return thing != nullptr && thing->look.visible && thing->look.opacity > 0;
+    }
+    [[nodiscard]] Model modelOf(Object object) const noexcept {
+        const auto* thing = find(object);
+        return thing ? Model{thing->model, assets[thing->model].version, owner} : Model{};
+    }
+    [[nodiscard]] std::string_view modelName(Model model) const noexcept {
+        const auto* asset = find(model);
+        return asset ? std::string_view(asset->name) : std::string_view{};
+    }
+    [[nodiscard]] std::string_view clipName(Model model, int clip) const noexcept {
+        const auto* asset = find(model);
+        if (asset && asset->rig && clip >= 0 && std::size_t(clip) < asset->rig->clips.size())
+            return asset->rig->clips[std::size_t(clip)].name;
+        return {};
+    }
+    // Snapshot every live object on the stage in slot order. Allocates only when called.
+    [[nodiscard]] std::vector<ObjectInfo> objects() const {
+        std::vector<ObjectInfo> out;
+        out.reserve(liveObjects);
+        for (std::uint32_t slot = 0; slot < things.size(); ++slot) {
+            const auto& thing = things[slot];
+            if (!thing.alive)
+                continue;
+            const auto& asset = assets[thing.model];
+            ObjectInfo info;
+            info.object = {slot, thing.version, owner};
+            info.model = {thing.model, asset.version, owner};
+            info.modelName = asset.name;
+            info.world = thing.at;
+            info.visible = thing.look.visible && thing.look.opacity > 0;
+            if (thing.pose) {
+                info.animated = true;
+                info.driven = thing.pose->player.driven();
+                info.clip = thing.pose->player.clip();
+                info.clipTime = thing.pose->player.time();
+                if (asset.rig && info.clip >= 0 && std::size_t(info.clip) < asset.rig->clips.size())
+                    info.clipName = asset.rig->clips[std::size_t(info.clip)].name;
+            }
+            out.push_back(info);
+        }
+        return out;
+    }
 
     // A teleport draws no motion blur or reprojection across the jump.
     bool move(Object object, const glm::mat4& at, Motion motion = Motion::continuous) {
