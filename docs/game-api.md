@@ -35,7 +35,8 @@ Follow the [working starter loop](../examples/starter/template/main.cpp) for the
 | HDR and temporal resolve | Photometric raster in [Pipeline](../engine/device/README.md) | Set `Quality::photometric` and stage the photometric shaders in addition to the base shaders. The default is off. |
 | Changing the scene while playing | [Stage and Pipeline edits](stage.md) | Use raster, CPU or GPU skinning and fixed map bindings. Updating authored model data differs from live texture overrides. |
 | A monitor or split view | [Photometric display targets](display.md) | Share one pose, CPU or GPU, with fixed maps. Prepared raster profile switching requires direct rendering. |
-| Changing coverage and shadow resolution | [Prepared raster profiles](quality-plan.md#change-coverage-during-gameplay) | Prepare a supported pair during setup. Check the return value before changing the settings menu. |
+| Changing coverage and shadow resolution | [Prepared raster profiles](quality-plan.md#change-coverage-during-gameplay) | Prepare a supported pair during setup. Check the return value before changing the settings menu. `Quality::alternateRaster` refuses `Quality::shadowPages`, so it cannot have sun cascades. |
+| Sun shadows over a whole level | [Sun cascades](sun-shadows.md) in shadow pages | Photometric raster only. Works with Stage and edits, CPU and GPU skinning, surface shaders, render targets, 4× samples and local pages in the same pool. `sunDistance` refuses `refineDirectional`, and `Effects::extendSunReceivers` refuses directional pages. A still view keeps its cascades when the pool has `cascades` pages per view. An animated caster redraws the cascades it reaches every frame. |
 | GPU visibility | [Direct forward culling](culling.md) | Pipeline and offscreen views take direct packets. Check the actual path and fallback counters. |
 | A character driven by game values | [Animation graph](animation-graph.md) with `Player::drive` | Works with Stage on CPU and GPU skinning, attachments and packed motion. The base layer takes no mask, additive blend or weight: these throw and name the layer. `Animator::bind` refuses a graph of another rig. |
 | Automatic exposure or an HDR display | [Exposure](exposure.md) and [HDR output](hdr-display.md) in a photometric Pipeline | Set `Quality::outputPass` and stage `engine_stage_output`. Photometric raster only: `Tracing::automatic` or `Tracing::required` throws naming both. `Effects::measurement` throws with either. Render targets stay SDR. |
@@ -51,6 +52,8 @@ Validate combinations early in a small scene. A working example for each feature
 |---|---|
 | Material variations and world lighting | [Surface shaders](shaders.md), [PBR libraries](../engine/materials/README.md), [room probes](local-probes.md), [local lights](many-lights.md) |
 | Animation and contacts | [Animation graph](animation-graph.md), [clips and blends](playback.md), [attachments and picking](gameplay.md), [deformation uploads](skin-ranges.md), [device skinning](skinning.md) |
+| Animation and contacts | [Clips and blends](playback.md), [attachments and picking](gameplay.md), [deformation uploads](skin-ranges.md), [device skinning](skinning.md) |
+| Sun shadows out to a distance | [Sun cascades](sun-shadows.md) |
 | Impacts and atmosphere | [Decals](fx.md), [bursts](fx-runtime.md), [trails](trails.md), [weather](weather.md), [volume transport](medium.md) |
 | UI and cameras | [HUD text](text.md), [lenses](game-optics.md), [camera takes](optics.md), [automatic exposure](exposure.md), [HDR displays](hdr-display.md) |
 | Larger scenes | [Loading](loading.md), [detail levels](lod.md), [local coordinates and residency](../engine/world/README.md) |

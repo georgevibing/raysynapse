@@ -111,6 +111,7 @@ struct Wanted {
 
 struct Check {
     bool pages, skinned; // Shadow pages instead of the sun map. Animated copies posed on the GPU.
+    bool fitted;         // With pages, the sun in cascades fitted to the camera.
     fs::path root;
     gpu::Config config;
     std::vector<std::byte> rig;
@@ -125,8 +126,8 @@ struct Check {
     std::vector<Live> live;
     double worst = 0;
 
-    Check(const fs::path& root, bool pages, bool skinned, bool debug, void* window = nullptr)
-        : pages(pages), skinned(skinned), root(root) {
+    Check(const fs::path& root, bool pages, bool skinned, bool debug, void* window = nullptr, bool fitted = false)
+        : pages(pages), skinned(skinned), fitted(fitted), root(root) {
         config = {.width = width, .height = height, .shaderDirectory = root / "shaders", .canvas = "#view"};
         config.debug = debug;
         config.window = window;
@@ -166,6 +167,8 @@ struct Check {
             options.directional = true;
             options.bias = .01f;
             pipeline->setShadowPages(options);
+            if (fitted)
+                pipeline->setSunCascades(3, 40); // Keeps the spot light's page.
         }
     }
     stage::Model model(int kind) {
@@ -320,6 +323,8 @@ struct Check {
         const auto create = [&] {
             gpu::Quality quality{.photometric = true, .shadowPages = pages ? 24u : 0u};
             pipeline = std::make_unique<gpu::Pipeline>(plain, config, quality);
+            if (fitted)
+                pipeline->setShadowPages({.directional = true, .cascades = 3, .sunDistance = 40});
         };
         gpu::Lighting light;
         light.direction = glm::normalize(glm::vec3(.5f, 1, .35f));
@@ -484,9 +489,9 @@ struct Check {
 
 #ifdef __EMSCRIPTEN__
 namespace {
-// Bit 0 of the mode chooses shadow pages and bit 1 skinning on the GPU.
+// Bit 0 of the mode chooses shadow pages, bit 1 skinning on the GPU and bit 2 fitted sun cascades.
 Check& shared(int mode) {
-    static Check check("/", (mode & 1) != 0, (mode & 2) != 0, false);
+    static Check check("/", (mode & 1) != 0, (mode & 2) != 0, false, nullptr, (mode & 4) != 0);
     return check;
 }
 template <class F> int guarded(F&& body) try {
@@ -640,12 +645,13 @@ int main(int argc, char** argv) try {
     const fs::path out(args[0]);
     if (!fs::create_directories(out))
         throw std::runtime_error("Choose a fresh capture directory");
-    for (const int mode : {0, 1, 2, 3}) {
-        const bool pages = mode & 1, skinned = mode & 2;
-        Check check(root, pages, skinned, debug);
-        std::cout << (pages ? "shadow pages " : "sun map ") << (skinned ? "skinned on the GPU " : "")
+    for (const int mode : {0, 1, 2, 3, 5, 7}) {
+        const bool pages = mode & 1, skinned = mode & 2, fitted = mode & 4;
+        Check check(root, pages, skinned, debug, nullptr, fitted);
+        std::cout << (fitted ? "sun cascades " : pages ? "shadow pages " : "sun map ") << (skinned ? "skinned on the GPU " : "")
                   << check.pipeline->adapter() << '\n';
-        const std::string prefix = std::string(pages ? "pages-" : "sun-") + (skinned ? "gpu-" : "");
+        const std::string prefix =
+            std::string(fitted ? "cascades-" : pages ? "pages-" : "sun-") + (skinned ? "gpu-" : "");
         for (std::size_t i = 0; i < phases.size(); ++i) {
             check.run(Phase(i));
             check.pipeline->capture(out / (prefix + std::string(phases[i]) + ".png"));

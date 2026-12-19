@@ -398,7 +398,13 @@ class District final : public host::Game {
         // The output pass adapts the exposure of the street and the screen's camera separately.
         gpu::Quality quality{.shadowResolution = 2048, .photometric = true, .environment = &sky, .outputPass = true};
         quality.skinning = stage.skinning();
+        // Sun shadows over the streets in three cascades fitted to each view, out to 90 m. The
+        // feed and the main view fit their own: six pages keep both sets, so a still camera
+        // redraws only the cascades a walking robot can reach.
+        quality.shadowPages = 6;
+        quality.pageSize = 1024;
         pipeline = std::make_unique<gpu::Pipeline>(stage.scene(), config, quality);
+        pipeline->setSunCascades(3, 90);
         std::cout << "district posing=" << (onCpu ? "cpu" : "gpu") << " loading="
                   << (loads.threaded() ? "worker" : "steps") << (burst ? " burst" : "") << std::endl;
         if (!loads.fallback().empty())

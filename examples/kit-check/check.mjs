@@ -15,9 +15,13 @@ import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import { PNG } from 'pngjs';
+import { reach } from './reach.mjs';
 
 const FRAMES = ['whole', 'half', 'gone', 'hidden', 'stock', 'toon', 'text', 'late', 'flood', 'after', 'feed', 'device'];
 const PANEL = [10, 10, 440, 310]; // Opaque HUD panel that holds the multilingual text.
+// The sun map, nested shadow pages and camera-fitted sun cascades.
+const MODES = ['sun', 'pages', 'cascades'];
+const REACH = ['reach', 'motion']; // Cascade reach sets, drawn by reach.mjs's rules.
 
 async function serve(player) {
   const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright');
@@ -51,13 +55,28 @@ async function capture(player, out) {
   mkdirSync(out);
   const { browser, open, close } = await serve(player);
   try {
-    for (const mode of ['sun', 'pages']) {
-      const page = await browser.newPage({ viewport: { width: 960, height: 540 }, deviceScaleFactor: 1 });
-      await open(page, mode === 'pages' ? '?pages' : '');
+    const load = async (query, width, height) => {
+      const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
+      await open(page, query);
+      return page;
+    };
+    for (const mode of MODES) {
+      const page = await load(mode === 'sun' ? '' : `?${mode}`, 960, 540);
       console.log(mode, JSON.stringify(await page.evaluate(() => window.ready)));
       for (const [i, name] of FRAMES.entries()) {
         await page.evaluate((frame) => window.draw(frame), i);
         writeFileSync(join(out, `${mode}-${name}.png`), await page.locator('#view').screenshot());
+      }
+      await page.close();
+    }
+    for (const [set, name] of REACH.entries()) {
+      const page = await load(`?reach=${set}`, 3840, 2160);
+      console.log(name, JSON.stringify(await page.evaluate(() => window.ready)));
+      const meta = await page.evaluate(() => window.frames);
+      writeFileSync(join(out, `${name}.json`), JSON.stringify(meta));
+      for (const [i, frame] of meta.frames.entries()) {
+        await page.evaluate((index) => window.draw(index), i);
+        writeFileSync(join(out, `${frame.name}.png`), await page.locator('#view').screenshot());
       }
       await page.close();
     }
@@ -322,7 +341,7 @@ function agree(a, b) {
 }
 
 function check(dir) {
-  for (const mode of ['sun', 'pages']) {
+  for (const mode of MODES) {
     const image = Object.fromEntries(FRAMES.map((name) => {
       const png = PNG.sync.read(readFileSync(join(dir, `${mode}-${name}.png`)));
       assert.deepEqual([png.width, png.height], [960, 540]);
@@ -350,6 +369,7 @@ function check(dir) {
     assert(lit > 3000 && lit < 20000, `${mode}: ${lit} text pixels`);
     console.log(`${mode}: dissolve, toon and text passed (${lit} text pixels)`);
   }
+  reach(dir);
 }
 
 const args = process.argv.slice(2);
