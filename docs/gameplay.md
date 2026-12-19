@@ -141,6 +141,8 @@ const auto hit = picker.raycast(ray, mask, [&](std::size_t draw) {
 
 Picking tests the CPU triangles in `Scene` and skips any draw whose bounds the ray misses. Each draw’s local `minimum` and `maximum` must therefore enclose every vertex, including deformed ones. Equal distances resolve to the lowest draw, then the lowest triangle.
 
+A surface shader that [moves vertices on the GPU](shaders.md#move-the-surface) does not change what the picker sees. Rays meet the rest shape, after CPU skinning and morphs. Widen the hit test by the material's `displacement`, or move a separate collision mesh on the CPU when a hit must land on the moved surface.
+
 Choose the query by how many rays share one committed update.
 
 | Situation | Use |

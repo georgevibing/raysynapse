@@ -2,7 +2,7 @@
 
 Change how a mesh looks with one Slang file. The stock lights, shadows, fog and display stay in place. A hole you cut in the surface also appears in its shadow. This works in the photometric raster [Pipeline](../engine/device/README.md) on Direct3D 12 and WebGPU without changes to the engine.
 
-The [starter project](../examples/starter/README.md) has a [toon](../examples/starter/template/shaders/toon.slang) and a [dissolve](../examples/starter/template/shaders/dissolve.slang) shader running on your own model.
+The [starter project](../examples/starter/README.md) has a [toon](../examples/starter/template/shaders/toon.slang), a [dissolve](../examples/starter/template/shaders/dissolve.slang) and a [wobble](../examples/starter/template/shaders/wobble.slang) shader running on your own model. The wobble moves the vertices, as described in [Move the surface](#move-the-surface).
 
 ## Draw stripes
 
@@ -71,7 +71,54 @@ Set `DrawStyle::parameters` in the draw policy instead to give two objects with 
 - Use up to 16 shaders. Names take lowercase letters, digits and underscores, up to 32 characters.
 - Every shader adds its own GPU programs. With `shadowPages`, `engine_stage_material` compiles the soft filter. If you set `Quality::pageFilter` to another one, name it, for example `FILTERS compact` or `FILTERS soft compact hard`, and also call `engine_stage_page_filters(my_player)` for the stock surfaces.
 - `Effects::filterNormals` still softens fine normal maps, but the extra pass that averages sun highlights inside a pixel runs only on the stock surface. Very fine maps can sparkle more.
-- Vertices do not move. Deform a mesh with [skinning](skinning.md) or [edit its vertices](streaming.md).
+- Vertices move only in a shader staged with `VERTEX`. See [Move the surface](#move-the-surface).
+
+## Move the surface
+
+Add a third function to move vertices on the GPU, for water, cloth in the wind, a pulse or a squash. It is optional. A file without it compiles exactly as before.
+
+```hlsl
+// parameters: x = height in metres, y = radians per metre, z = radians per second, w = phase.
+void materialVertex(MaterialVertexInput i, inout MaterialVertex v) {
+    v.position.y += i.parameters.x * sin(i.parameters.y * i.position.x - i.parameters.z * i.time + i.parameters.w);
+}
+```
+
+Stage it with `VERTEX`, and declare how far it can move a vertex on the material.
+
+```cmake
+engine_stage_material(my_player NAME waves SOURCE shaders/waves.slang VERTEX)
+```
+
+```cpp
+material.shader = 0;
+material.parameters = {.25f, 3.1416f, 3, 0};
+material.displacement = .25f; // Metres. Culling and shadow casters grow by this much.
+```
+
+| `MaterialVertexInput` | Meaning |
+| --- | --- |
+| `position`, `normal`, `tangent` | Mesh space, after skinning, morphs and the posed GPU skin. `tangent.w` is the handedness |
+| `uv`, `color` | Texture coordinate and vertex colour. The colour is the authored one even when motion is packed into it |
+| `parameters` | Your four numbers, as in the other two functions |
+| `time` | `ViewInput::time` in seconds |
+| `origin` | World position of the draw's origin, to vary the motion between copies |
+
+`MaterialVertex` starts with the posed `position`, `normal` and `tangent`. Change them in mesh space. Keep the normal of a moved surface yourself, as in [wobble.slang](../examples/starter/template/shaders/wobble.slang). The engine does not recompute it.
+
+**Every pass sees the same shape.** The camera pass (`material-<name>-scene-vs`), the sun map (`-light-vs`) and the shadow pages (`-page-vs`) run the function, so the sun and local shadows follow the moved surface. The same programs serve 1 and 4 samples, display targets and the layer view. The forward `Device` draws the rest shape.
+
+**Motion vectors.** For temporal resolve, the vertex programs run the function twice: with this frame's time and parameters, and with the previous frame's. The Pipeline keeps the last parameters of each draw per view. A cut (`ViewInput::cut`), a restart, a reloaded scene or a draw added by an edit has no previous frame, so it moves with this frame's values and leaves no trail. Set `cut` when you teleport the camera or jump the time. A shader that reads only `time` and `parameters` gets exact velocity. Anything else, such as a value from a texture you replace, moves without history.
+
+**Bounds.** Culling and the shadow caster lists use the mesh bounds grown by `Material::displacement` in every direction. It must be finite and 0 or more. `MeshBuilder::material` and `prepare` reject anything else and name the material. A policy can add to `DrawStyle::padding`, which starts at the material value. Moving a vertex further than you declared is a host error. The draw or its shadow then vanishes near the edge of the view. To see it, draw the padded bounds with [debug lines](draw-tools.md): `lines.box(draw.minimum - reach, draw.maximum + reach, node.world, colour, 2)`. A surface that leaves the box has a reach that is too small.
+
+**Order.** CPU skinning, morphs and GPU skinning come first. The function then moves the posed vertex. `Quality::computeBend` cannot be combined with a moving shader. The Pipeline refuses it and names both settings.
+
+**Cost.** A moving draw runs the function twice in the camera pass and once in each shadow pass. Its shadow pages redraw every frame, like other dynamic casters. A Pipeline without moving shaders keeps its stock programs and output.
+
+**Picking** with [`game::Picker`](gameplay.md) and the CPU bounds use the rest shape. Make hit tests with a moving surface generous, or move a separate collision shape on the CPU.
+
+kit-check [compares a travelling wave](../examples/kit-check/README.md#moving-surfaces) with the analytic curve on both GPU backends.
 
 ## Where it does not apply
 
@@ -83,5 +130,8 @@ The forward `Device` draws the stock surface and ignores `shader`. The Pipeline 
 | A shader file is missing at startup | Add `engine_stage_material` with the same name and rebuild. For compact or hard shadow pages also list the filter and call `engine_stage_page_filters` |
 | "Use at most 16 host shaders" | Merge related looks and choose between them with a parameter |
 | "Material shader index is outside Quality::shaders" | Use -1 or an index into `Quality::shaders` |
+| "Material::displacement of ... must be a finite number of metres, 0 or more" | Declare the reach of `materialVertex` as 0 or a positive number |
+| "Quality::computeBend cannot be combined with host shader ..." | Turn off `computeBend` or stage the shader without `VERTEX` |
+| A CMake warning that the source defines `materialVertex` | Add `VERTEX` to `engine_stage_material`. Without it the function is not run |
 
 [kit-check](../examples/kit-check/README.md) compares these paths on both GPU backends.
