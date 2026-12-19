@@ -942,6 +942,26 @@ void inspectObjects(const std::vector<std::byte>& rig) {
     // Foreign stage rejects handles cleanly.
     check(!empty.visible(a) && empty.modelOf(a) == stage::Model{} && empty.modelName(cube).empty(), "Foreign handle rejected");
     check(stage.remove(a) && stage.objects().size() == 1 && !stage.visible(a), "Removed object omitted");
+
+    // Borrowed string_views (both SSO short names and long heap names) remain valid across
+    // repeated load() calls that reallocate Stage::assets.
+    stage::Stage growth;
+    const auto shortModel = growth.load(strip(1, 1, 0, 0), "s");
+    const std::string longText = "very-long-model-name-exceeding-small-string-optimisation-buffer-64-bytes";
+    const auto longModel = growth.load(strip(1, 1, 0, 0), longText);
+    const auto shortObj = growth.spawn(shortModel);
+    const auto longObj = growth.spawn(longModel);
+    const std::string_view shortView = growth.modelName(shortModel);
+    const std::string_view longView = growth.modelName(longModel);
+    const auto snapBefore = growth.objects();
+    const std::string_view snapShort = snapBefore[0].modelName;
+    const std::string_view snapLong = snapBefore[1].modelName;
+    for (int i = 0; i < 64; ++i)
+        (void)growth.load(strip(1, 1, 0, 0), "extra-" + std::to_string(i));
+    check(shortView == "s" && snapShort == "s", "Short SSO modelName view survived assets reallocation");
+    check(longView == longText && snapLong == longText, "Long modelName view survived assets reallocation");
+    check(growth.remove(shortObj) && growth.remove(longObj), "Cleanup objects");
+    check(growth.unload(shortModel) && growth.modelName(shortModel).empty(), "Unloaded model returns empty view");
 }
 } // namespace
 

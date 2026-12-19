@@ -103,8 +103,9 @@ struct Stats {
     std::uint32_t moves = 0; // Times animated storage moved up to make room for other models.
 };
 
-// Read-only snapshot of one live object on a stage. String views borrow from the stage until
-// the owning model is unloaded.
+// Read-only snapshot of one live object on a stage. Borrowed string_views (modelName,
+// clipName) remain valid across other load(), spawn(), move() and remove() calls until the
+// owning model is unloaded or the stage is destroyed.
 struct ObjectInfo {
     Object object{};
     Model model{};
@@ -190,7 +191,7 @@ class Stage {
     struct Asset {
         std::uint32_t version = 0;
         bool alive = false;
-        std::string name;
+        std::unique_ptr<std::string> name; // Heap-stable so modelName() views survive assets vector growth.
         std::vector<Part> parts;
         Range vertices, indices, materials, textures; // Static models own vertices and indices.
         std::uint64_t textureBytes = 0;
@@ -638,7 +639,7 @@ class Stage {
     Model admit(render::Scene&& source, std::unique_ptr<animation::Rig> rig, std::string name) {
         const bool animated = rig != nullptr;
         Asset next;
-        next.name = std::move(name);
+        next.name = std::make_unique<std::string>(std::move(name));
         next.rig = std::move(rig);
         if (!animated)
             source.updateWorld();
@@ -796,7 +797,7 @@ class Stage {
             }
             auto pose = std::make_unique<Pose>();
             if (!pose->player.bind(*asset->rig))
-                throw std::runtime_error("The skeleton of " + asset->name + " cannot be played");
+                throw std::runtime_error("The skeleton of " + *asset->name + " cannot be played");
             if (!asset->rig->clips.empty())
                 (void)pose->player.play(0);
             if (gpu_) {
@@ -837,13 +838,13 @@ class Stage {
                 // A new actor has no earlier pose, so it starts without motion.
                 if (!skinOnDevice(*asset, *pose)) {
                     releasePose(*pose);
-                    throw std::runtime_error("The animation of " + asset->name + " cannot be played");
+                    throw std::runtime_error("The animation of " + *asset->name + " cannot be played");
                 }
                 // The device reads both streams at draw time. Charge them to the spawn batch.
                 spawnedSkinBytes += vertexBytes + std::uint64_t(vertices) * sizeof(render::SkinInfluence);
             } else if (!skin(*pose, true)) {
                 releasePose(*pose);
-                throw std::runtime_error("The animation of " + asset->name + " cannot be played");
+                throw std::runtime_error("The animation of " + *asset->name + " cannot be played");
             } else {
                 editVertices.push_back(pose->vertices);
             }
@@ -906,9 +907,12 @@ class Stage {
         const auto* thing = find(object);
         return thing ? Model{thing->model, assets[thing->model].version, owner} : Model{};
     }
+    // Returned string_views remain valid across other load(), spawn(), move() and remove()
+    // calls until the owning model is unloaded or this stage is destroyed. Empty on stale or
+    // foreign handles.
     [[nodiscard]] std::string_view modelName(Model model) const noexcept {
         const auto* asset = find(model);
-        return asset ? std::string_view(asset->name) : std::string_view{};
+        return asset && asset->name ? std::string_view(*asset->name) : std::string_view{};
     }
     [[nodiscard]] std::string_view clipName(Model model, int clip) const noexcept {
         const auto* asset = find(model);
@@ -917,6 +921,8 @@ class Stage {
         return {};
     }
     // Snapshot every live object on the stage in slot order. Allocates only when called.
+    // Borrowed string_views stay valid until each object's owning model is unloaded or the stage
+    // is destroyed.
     [[nodiscard]] std::vector<ObjectInfo> objects() const {
         std::vector<ObjectInfo> out;
         out.reserve(liveObjects);
@@ -928,7 +934,7 @@ class Stage {
             ObjectInfo info;
             info.object = {slot, thing.version, owner};
             info.model = {thing.model, asset.version, owner};
-            info.modelName = asset.name;
+            info.modelName = asset.name ? std::string_view(*asset.name) : std::string_view{};
             info.world = thing.at;
             info.visible = thing.look.visible && thing.look.opacity > 0;
             if (thing.pose) {
