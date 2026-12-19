@@ -161,6 +161,10 @@ class Pipeline final {
     // Declare persistent offscreen views before recording a batch. Each target has
     // independent camera cuts and linear history. Present consumes the batch.
     void setTargets(std::span<const RenderTarget> targets);
+    // Bytes charged for this configured target's images, or zero for an absent index.
+    // D3D12 includes allocation padding. WebGPU reports logical texel storage.
+    // Excludes shared resources, transient replacements and driver overhead.
+    [[nodiscard]] std::uint64_t targetStorage(unsigned index) const noexcept;
     void present(const Hud& hud, glm::vec4 clear = {0, 0, 0, 1});
     // Copy a HUD composited after the display resolve on every later draw.
     // Sprites and text only. An empty Hud removes it. Stage engine_stage_hud.

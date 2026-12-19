@@ -146,6 +146,8 @@ Expect the torch cone in all three views, sun shadows under your casters and a m
 
 ### Memory and speed
 
+Call [`pipeline.targetStorage(index)`](frame-stats.md#read-target-storage) to track the active set and any images reserved for future views. During replacement both sets may be alive. WebGPU can report a device error asynchronously. Leave headroom for the previous set and other GPU resources.
+
 Each set of targets may use up to **768 MiB**, on top of the limits of 16 targets and 33,554,432 pixels. Every pixel needs 40 bytes with one scene sample and 100 bytes with four. Three 1920 × 1080 targets at four samples take about 593 MiB.
 
 | | Direct3D 12 | WebGPU |

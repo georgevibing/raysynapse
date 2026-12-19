@@ -19,15 +19,16 @@ The [Chromium download rule](https://chromedevtools.github.io/devtools-protocol/
 
 ## Keep both camera layouts ready
 
-For a station with frequent counter-camera switches, try `-DGAME_KEEP_SPLIT_TARGETS=ON` on the Pipeline build. It spends memory to avoid reconfiguring targets during play. The default is off. Keep the forward player as a control.
+Compare a camera switch with and without a ready set of images. Use the same Pipeline player for both runs. Build with the standard settings below. `GAME_KEEP_SPLIT_TARGETS` now controls the starting preference only and defaults to off.
 
 ```powershell
-cmake -S examples/game -B out/game -DGAME_KEEP_SPLIT_TARGETS=ON
-cmake --build out/game --config Release --target game
-node examples/game/measure/run.mjs --adapter 4090 --backend native --renderer pipeline --mode check --out out/game-measure/keep
+node examples/game/measure/run.mjs --adapter 4090 --renderer pipeline --mode check --out out/game-measure/active
+node examples/game/measure/run.mjs --adapter 4090 --renderer pipeline --mode check --keep-split --out out/game-measure/keep
 ```
 
-Start from the builds below. For WebGPU reconfigure `out/game-web` instead and pass `--backend web`. Check the image and the `layouts` count in `report.json`. The count measures successful target requests, including possible unchanged layouts. A 1080p run should configure one set with reuse enabled and four for the short check with it disabled. During the full route expect one or five. Compare ticks 36 and 72 using `--mode time` in a fresh folder. Keep the same warmup, sample count, adapter and camera.
+The two split images should match on each API. Compare `trials[].targets` in `report.json`. Look for `requested` and `ready` both true in the second run. The three entries in `bytes` are active, spare and total target image storage, in that order, on the last tick. D3D12 includes allocation padding. WebGPU uses 40 bytes per pixel in this single-sample player. Shared textures, the window and overlap during replacement are separate.
+
+At 1080p expect one layout request with reuse enabled and four for the short check with it disabled. During the full route expect one or five. The runner rejects `--keep-split` if reuse did not take effect. For timing, use `--mode time` with new folders and compare ticks 36 and 72. Choose `--backend web` or `--backend native` to isolate one player.
 
 To change resolution on the same tick as the camera switch, add `--switch-scale` to the measurement command. The scripted route presses **V + 1** at tick 36 and **V + 2** at 72. At 1080p the player view changes from 1920 × 1080 to 720 × 810 per half and back. The HUD stays at the window size. The native player accepts `--measure-switch` and the browser accepts `?pipeline&measure=switch` for direct runs. The ordinary route still uses scale 1 throughout.
 

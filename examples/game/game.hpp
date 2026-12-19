@@ -49,6 +49,7 @@ struct Input {
     bool interact{}, flashlight{}, spawn{}, remove{}, fly{}, reset{}, split{}, weather{}, zoom{}, portrait{};
     bool stats{};  // Toggle per-camera CPU command counts.
     bool freeze{}; // Pause the shift and fly from this view. Freeze or fly returns.
+    bool keep{};   // Toggle Pipeline's spare camera layout, including during a pause.
     Resolution resolution{}; // Host command. Session passes the selected scale to draw().
 };
 
@@ -130,6 +131,7 @@ class Game {
     }
     void showVolumes(bool enabled) { volumes = enabled; }
     void configureLighting(bool room, bool lens) {
+        pipelineView = true; // Session selects Pipeline before the first input frame.
         effects.probes = room ? night_probe::volume() : engine::materials::Probes{};
         effects.center = {0, 1.15f, 2.4f};
         effects.extent = 6.6f;
@@ -173,6 +175,26 @@ class Game {
         return glm::mix(counter, std::max(.1f, depth - .105f), alignment);
     }
     [[nodiscard]] unsigned layoutChanges() const { return changedLayouts; }
+    // The preference survives a restart. An oversized layout can leave it on
+    // while only the active views fit. Inspect the result after draw().
+    void setKeepSplit(bool enabled) { keepRequested = enabled; }
+    [[nodiscard]] bool keepSplit() const { return keepRequested; }
+    [[nodiscard]] bool splitReady() const { return keptScales.has_value(); }
+    // Active (including the monitor), idle, total. Forward has no charge report.
+    [[nodiscard]] double targetBytes(unsigned index) const {
+        return index < charges.size() && charges[0] ? double(charges[index]) : -1.;
+    }
+    // In a retained split the left half moves to slot 3. Slot 1 is then idle.
+    [[nodiscard]] static std::array<std::uint64_t, 3> targetCharges(
+        const std::array<std::uint64_t, 4>& bytes, bool split, bool retained) {
+        if (!bytes[feedTarget] || !bytes[mainTarget] || ((split || retained) && !bytes[sideTarget]) ||
+            (retained && !bytes[splitPlayerTarget]))
+            return {};
+        const auto player = split && retained ? splitPlayerTarget : mainTarget;
+        const auto active = bytes[feedTarget] + bytes[player] + (split ? bytes[sideTarget] : 0);
+        const auto idle = !retained ? 0 : split ? bytes[mainTarget] : bytes[sideTarget] + bytes[splitPlayerTarget];
+        return {active, idle, active + idle};
+    }
     [[nodiscard]] unsigned viewWidth() const { return renderedWidth; }
     [[nodiscard]] unsigned viewHeight() const { return renderedHeight; }
     // Current magnification of the player view, 1 to 2. Other views never zoom.
@@ -240,7 +262,7 @@ class Game {
     Clips clips;
 
     Status status_;
-    bool showCounts = false;
+    bool showCounts = false, reportKeep = false;
     std::array<engine::gpu::FrameStats::Totals, 3> counts{};
     Pose pose, walkPose;
     // Keep the walk bookmark independent. A freeze can interrupt ordinary flight.
@@ -275,6 +297,14 @@ class Game {
     unsigned renderedWidth = 0, renderedHeight = 0;
     float shownScale = 0;
     bool shownSplit = false;
+#ifdef SHIFT_KEEP_SPLIT_TARGETS
+    bool keepRequested = true;
+#else
+    bool keepRequested = false;
+#endif
+    bool pipelineView = false, shownKeep = false;
+    std::array<std::uint64_t, 4> storage{};
+    std::array<std::uint64_t, 3> charges{};
     std::optional<Scales> keptScales;
     unsigned changedLayouts = 0;
     float viewAspect = 16.f / 9; // First-person view. Keeps the key in frame.
@@ -463,7 +493,7 @@ inline void Game::step(const Input& raw, float dt) {
     dt = std::isfinite(dt) ? std::clamp(dt, 0.f, .1f) : 0.f;
 
     if (in.reset) {
-        showCounts = false;
+        showCounts = reportKeep = false;
         restart();
         say("NEW SHIFT");
         return;
@@ -471,6 +501,10 @@ inline void Game::step(const Input& raw, float dt) {
     if (in.stats) {
         showCounts = !showCounts;
         counts = {};
+    }
+    if (in.keep && pipelineView) {
+        setKeepSplit(!keepSplit());
+        reportKeep = !showCounts && !status_.frozen && !in.freeze;
     }
     if (in.freeze || status_.frozen) {
         freezeStep(in, dt);
@@ -1219,19 +1253,27 @@ inline void Game::lightRoom(engine::gpu::Pipeline& pipeline, engine::gpu::Lighti
 
 template<class Display>
 inline void Game::draw(Display& device, unsigned width, unsigned height, float renderScale) {
-    if (!width || !height)
+    if (!width || !height) {
+        display = nullptr;
+        keptScales.reset();
+        charges = {};
+        counts = {};
         return;
+    }
+    constexpr bool physical = std::is_same_v<Display, engine::gpu::Pipeline>;
+    const bool retain = physical && keepRequested;
     const bool split = status_.split && width >= 64;
     const unsigned mainWidth = split ? width / 2 : width;
     const auto mainImage = viewImage<Display>(mainWidth, height, renderScale, split);
     const auto sideImage = split ? viewImage<Display>(width - mainWidth, height, renderScale, true)
                                  : engine::gpu::RenderTarget{};
-    const bool resize = display != &device || shownWidth != width || shownHeight != height;
-    if (resize || shownScale != renderScale || shownSplit != split) {
+    const bool resize = display != &device || pipelineView != physical || shownWidth != width || shownHeight != height;
+    const bool viewChanged = resize || shownScale != renderScale || shownSplit != split;
+    if (viewChanged || shownKeep != retain) {
         const auto clear = lighting().clear;
+        const auto previous = changedLayouts;
         std::optional<Scales> next;
-#ifdef SHIFT_KEEP_SPLIT_TARGETS
-        if constexpr (std::is_same_v<Display, engine::gpu::Pipeline>) {
+        if (retain) {
             if (!resize && keptScales && keptScales->forView(split) == renderScale) {
                 next = keptScales;
             } else {
@@ -1254,8 +1296,9 @@ inline void Game::draw(Display& device, unsigned width, unsigned height, float r
                 }
             }
         }
-#endif
-        if (!next) {
+        // A rejected K request leaves a matching active-only set intact.
+        // Do not retry every frame, reset its history or reallocate on K off.
+        if (!next && (viewChanged || keptScales)) {
             const std::array views{
                 engine::gpu::RenderTarget{feedWidth, feedHeight, station.props.feedMaterial, clear},
                 engine::gpu::RenderTarget{mainImage.width, mainImage.height, UINT32_MAX, clear},
@@ -1263,7 +1306,21 @@ inline void Game::draw(Display& device, unsigned width, unsigned height, float r
             device.setTargets(std::span(views).first(split ? 3u : 2u));
             ++changedLayouts;
         }
+        if constexpr (physical) {
+            if (previous != changedLayouts) {
+                storage = {};
+                const unsigned views = next ? 4u : split ? 3u : 2u;
+                for (unsigned i = 0; i < views; ++i)
+                    storage[i] = device.targetStorage(i);
+            }
+            charges = targetCharges(storage, split, next.has_value());
+        } else {
+            storage = {};
+            charges = {};
+        }
         keptScales = next;
+        pipelineView = physical;
+        shownKeep = retain;
         display = &device;
         shownWidth = width;
         shownHeight = height;
@@ -1271,7 +1328,11 @@ inline void Game::draw(Display& device, unsigned width, unsigned height, float r
         shownScale = renderScale;
         renderedWidth = mainImage.width;
         renderedHeight = mainImage.height;
-        cut = true;
+        cut = cut || viewChanged || previous != changedLayouts;
+    }
+    if (reportKeep) {
+        say(!retain ? "SPARE VIEWS OFF" : keptScales ? "BOTH VIEWS READY" : "ACTIVE VIEWS ONLY");
+        reportKeep = false;
     }
     const View playerTarget = keptScales && split ? splitPlayerTarget : mainTarget;
     // Match the carried key and dust exclusion to the new lenses.
@@ -1282,7 +1343,6 @@ inline void Game::draw(Display& device, unsigned width, unsigned height, float r
         place();
 
     auto light = lighting();
-    constexpr bool physical = std::is_same_v<Display, engine::gpu::Pipeline>;
     if constexpr (physical)
         lightRoom(device, light);
     if (showCounts)
@@ -1385,25 +1445,67 @@ inline void Game::overlay(const render::Perspective& lens, float width, float he
     };
 
     // The inspection card replaces the objective. Keep the centre clear in flight.
+    float headerBottom = pad + 2 * row + 10 * s;
     if (showCounts || status_.frozen) {
         const auto title = status_.frozen ? "FROZEN   P RESUME"sv : "CAMERAS   G HIDE"sv;
         const unsigned n = showCounts ? (counts[2].views ? 3u : 2u) : 0u;
-        const float k = fit("MONITOR  12345 DRAWS  12345678 PX"sv, s, 5 * s);
-        const float span = font::width(n ? "MONITOR  12345 DRAWS  12345678 PX"sv : title, k);
-        plate(pad, pad, span + 10 * s, (n + 1) * 10 * k + 6 * s, 1.15f);
+        const float room = width - 2 * pad - 11 * s;
+        const bool compact = n && room < font::width("123.4 ACTIVE 123.4 IDLE 123.4 TOTAL", 1);
+        const auto widest = compact ? "SPLIT 123 DRAWS 123456 PX"sv
+                          : n ? "123.4 ACTIVE 123.4 IDLE 123.4 TOTAL"sv : title;
+        const unsigned rows = 1 + n + (n ? (charges[0] ? 2 : 1) : 0);
+        const auto mode = !pipelineView ? "K N/A"sv : !keepRequested ? "K OFF"sv :
+                          splitReady() ? "K ON"sv : "K ACTIVE ONLY"sv;
+        // Avoid crossing the split or the bottom edge in a tiny window.
+        const float k = std::min({s, room / font::width(widest, 1), (height - 2 * pad - 7 * s) / (10 * rows)});
+        if (k < .5f) {
+            const auto shortText = status_.frozen ? "P RESUME"sv : mode;
+            if (width > 10 && height >= 14)
+                label(shortText, 3, 2, std::min(1.f, (width - 7) / font::width(shortText, 1)), gold);
+            return;
+        }
+        const float span = font::width(widest, k);
+        headerBottom = pad + rows * 10 * k + 6 * s;
+        plate(pad, pad, span + 10 * s, headerBottom - pad, 1.15f);
         label(title, pad + 5 * s, pad + 4 * s, k, gold);
         constexpr std::array names{"MAIN"sv, "MONITOR"sv, "SPLIT"sv};
         for (unsigned i = 0; i < n; ++i) {
             const auto& t = counts[i];
             std::array<char, 80> line{};
-            const auto written = t.views
+            const auto written = t.views && compact
+                ? std::format_to_n(line.begin(), line.size(), "{} {} DRAWS {} PX", i == 1 ? "FEED"sv : names[i],
+                                   t.opaque.calls + t.transparent.calls, t.pixels).out
+                : t.views
                 ? std::format_to_n(line.begin(), line.size(), "{:7}  {:5} DRAWS  {:8} PX", names[i],
                                    t.opaque.calls + t.transparent.calls, t.pixels).out
                 : std::format_to_n(line.begin(), line.size(), "{}  UNAVAILABLE", names[i]).out;
             const std::string_view text(line.data(), std::size_t(written - line.begin()));
-            label(text, pad + 5 * s, pad + 4 * s + (i + 1) * 10 * k, k, ivory);
+            const float size = std::min(k, span / font::width(text, 1));
+            label(text, pad + 5 * s, pad + 4 * s + (i + 1) * 10 * k, size, ivory);
         }
-        if (status_.frozen)
+        if (n) {
+            const float x = pad + 5 * s, y = pad + 4 * s + (n + 1) * 10 * k;
+            if (charges[0]) {
+#ifdef __EMSCRIPTEN__
+                const auto unit = compact ? "WEB MIB"sv : "WEB PAYLOAD MIB"sv;
+#else
+                const auto unit = compact ? "D3D MIB"sv : "D3D12 ALLOC MIB"sv;
+#endif
+                label(mode, x, y, k, gold);
+                label(unit, x + span - font::width(unit, k), y, k, dim);
+                constexpr double mib = 1024. * 1024.;
+                std::array<char, 64> line{};
+                const auto end = compact
+                    ? std::format_to_n(line.begin(), line.size(), "{:.1f} ACTIVE {:.1f} IDLE",
+                                       targetBytes(0) / mib, targetBytes(1) / mib).out
+                    : std::format_to_n(line.begin(), line.size(), "{:.1f} ACTIVE {:.1f} IDLE {:.1f} TOTAL",
+                                                  targetBytes(0) / mib, targetBytes(1) / mib, targetBytes(2) / mib).out;
+                label({line.data(), std::size_t(end - line.begin())}, x, y + 10 * k, k, ivory);
+            } else {
+                label(pipelineView ? "TARGET BYTES UNAVAILABLE"sv : "FORWARD   K UNAVAILABLE"sv, x, y, k, dim);
+            }
+        }
+        if (status_.frozen || height < 180)
             return;
     }
 
@@ -1422,10 +1524,7 @@ inline void Game::overlay(const render::Perspective& lens, float width, float he
                                                     : "NIGHT SHIFT  2/2"sv;
     const float goalScale = fit(goal, s, pad), partScale = fit(part, s, pad);
     const float card = std::max(font::width(goal, goalScale), font::width(part, partScale)) + 2 * pad;
-    float headerBottom = pad + 2 * row + 10 * s;
-    if (showCounts)
-        headerBottom = pad + 6 * s + (counts[2].views ? 4 : 3) * row;
-    else {
+    if (!showCounts) {
         plate(pad, pad, card, 2 * row + 10 * s, 1);
         hud.rect({pad, pad, 2 * s, 2 * row + 10 * s}, gold);
         const auto signal = won() ? glm::vec4(.34f, .96f, .76f, 1) : gold;
@@ -1568,8 +1667,9 @@ inline void Game::overlay(const render::Perspective& lens, float width, float he
     }
 
     // Controls for the first moments of a shift.
-    constexpr auto first = "WASD MOVE  MOUSE LOOK  E USE  F LIGHT  ` FLY  C CLERK"sv;
-    const auto second = weatherHook ? "N PARCEL  X REMOVE  V SPLIT  T WEATHER  R RESET"sv
+    const auto brief = showCounts && width < 345;
+    const auto first = brief ? "WASD MOVE E USE F LIGHT"sv : "WASD MOVE  MOUSE LOOK  E USE  F LIGHT  ` FLY  C CLERK"sv;
+    const auto second = brief ? "K KEEP V SPLIT P FREEZE"sv : weatherHook ? "N PARCEL  X REMOVE  V SPLIT  T WEATHER  R RESET"sv
                                     : "N PARCEL  X REMOVE  V SPLIT  T DUST  R RESET"sv;
     const float fade = std::clamp((14 - time) / 2, 0.f, 1.f);
     if (fade > 0) {

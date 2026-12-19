@@ -549,6 +549,10 @@ void Pipeline::setHud(const Hud& hud) {
 void Pipeline::configureTargets(std::span<const RenderTarget> list) {
     impl_->configureTargets(list);
 }
+std::uint64_t Pipeline::targetStorage(unsigned index) const noexcept {
+    const auto& items = impl_->display.items;
+    return index < items.size() ? webgpu::targetBytes(items[index].shape, impl_->samples) : 0;
+}
 void Pipeline::presentTargets(const Hud& hud, glm::vec4 clear) {
     impl_->presentTargets(hud, clear);
 }

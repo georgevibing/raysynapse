@@ -13,10 +13,12 @@ const MAX_PIXELS = 3840 * 2160
 // Public status for automated checks. state is loading, ready, playing,
 // smoke, smoke-done or failed. notes lists fallbacks taken while loading. scale,
 // viewWidth, viewHeight and zoom track the active main render target and lens.
+// keepSplit is the request. splitReady reports actual reuse after drawing.
 // The canvas and HUD keep their own resolution.
 const status = window.nightShift = {
     state: "loading", adapter: "", error: "", notes: [], won: false, frames: 0,
-    scale: 1, viewWidth: 0, viewHeight: 0, zoom: 1, frozen: false, stats: false
+    scale: 1, viewWidth: 0, viewHeight: 0, zoom: 1, frozen: false, stats: false,
+    keepSplit: false, splitReady: false
 }
 
 class PlayerError extends Error {
@@ -268,12 +270,21 @@ function setWon(won) {
 
 const formatFactor = value => Number(value.toFixed(3)) + "×"
 let canvasWidth = 0, canvasHeight = 0
-function syncView() {
+function syncView(buttons = 0) {
     const scale = runtime._gameRenderScale(), zoom = runtime._gameZoom()
     const viewWidth = runtime._gameViewWidth(), viewHeight = runtime._gameViewHeight()
-    if (viewWidth === status.viewWidth && viewHeight === status.viewHeight &&
-        scale === status.scale && zoom === status.zoom &&
-        canvasWidth === canvas.width && canvasHeight === canvas.height) return
+    const layout = viewWidth !== status.viewWidth || viewHeight !== status.viewHeight ||
+        scale !== status.scale || canvasWidth !== canvas.width || canvasHeight !== canvas.height
+    // K can change the allocation without changing the displayed view.
+    // Leave steady frames and lens-only updates free of extra WASM reads.
+    if (viewWidth && status.renderer === "pipeline" && (layout || (buttons & (BUTTONS.keep | BUTTONS.reset)))) {
+        status.keepSplit = Boolean(runtime._gameKeepSplit())
+        status.splitReady = status.keepSplit && Boolean(runtime._gameSplitReady())
+        $("#keep").textContent = !status.keepSplit ? "Keep both camera layouts ready. Uses extra memory"
+            : status.splitReady ? "Both layouts ready. Press K to free idle targets"
+                : "Requested. The spare layout is unavailable"
+    }
+    if (!layout && zoom === status.zoom) return
     Object.assign(status, {scale, zoom, viewWidth, viewHeight})
     canvasWidth = canvas.width
     canvasHeight = canvas.height
@@ -303,13 +314,17 @@ function frame(now) {
     // Per-camera counters stay in the game's HUD.
     if (step.buttons & modeButtons) {
         const frozen = Boolean(runtime._gameFrozen())
-        status.stats = Boolean(runtime._gameStats())
+        const stats = Boolean(runtime._gameStats())
+        if (status.stats !== stats) {
+            status.stats = stats
+            document.body.classList.toggle("counting", stats)
+        }
         if (status.frozen !== frozen) {
             status.frozen = frozen
             updateHint()
         }
     }
-    syncView()
+    syncView(step.buttons)
     setWon(code === 1)
     status.frames++
     cpu += end - start
@@ -383,9 +398,13 @@ async function boot() {
     fitCanvas()
     if (runtime._startGame(canvas.width, canvas.height, scale, flags) < 0)
         throw new PlayerError("The station failed to load", message(runtime._gameFailure()))
+    if (pipeline && params.has("keep-split")) runtime._setKeepSplit(1)
+    if (!pipeline) $("#keep").textContent = "Unavailable in forward. Open with ?pipeline"
     syncView()
     status.adapter = message(runtime._gameAdapter())
     status.notes = message(runtime._gameNotes()).split("\n").filter(Boolean)
+    if (!pipeline && params.has("keep-split"))
+        status.notes.push("Ignoring keep-split in forward. Use ?pipeline&keep-split.")
     for (const note of status.notes) console.warn("Night Shift warning. " + note)
     $("#progress").textContent = ""
     updateHint()

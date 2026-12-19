@@ -39,7 +39,7 @@ set(player "${CMAKE_CURRENT_BINARY_DIR}/player")
 # change to the Night Line pack. Regenerate the initializer only on changes.
 option(GAME_SURFACES "Use the generated Night Shift surface swatches" ON)
 option(GAME_BAKE_WEB_SURFACES "Stage finished colour maps before web linking" ON)
-option(GAME_KEEP_SPLIT_TARGETS "Keep both Pipeline camera layouts when they fit" OFF)
+option(GAME_KEEP_SPLIT_TARGETS "Start with both Pipeline camera layouts when they fit. K toggles reuse at runtime" OFF)
 add_library(game-surfaces INTERFACE)
 if(GAME_KEEP_SPLIT_TARGETS)
     target_compile_definitions(game-surfaces INTERFACE SHIFT_KEEP_SPLIT_TARGETS=1)

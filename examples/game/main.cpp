@@ -66,6 +66,7 @@ enum Press : unsigned {
     pressPortrait = 1u << 13,
     pressFreeze = 1u << 14,
     pressStats = 1u << 15,
+    pressKeep = 1u << 16,
 };
 constexpr unsigned scaleMask = pressLow | pressNative | pressHigh | pressStartup;
 
@@ -93,6 +94,7 @@ shift::Input makeInput(float forward, float right, float up, float yaw, float pi
     input.portrait = (buttons & pressPortrait) != 0;
     input.freeze = (buttons & pressFreeze) != 0;
     input.stats = (buttons & pressStats) != 0;
+    input.keep = (buttons & pressKeep) != 0;
     if (buttons & pressLow)
         input.resolution = shift::Resolution::low;
     else if (buttons & pressNative)
@@ -174,7 +176,7 @@ gpu::Config makeConfig(unsigned width, unsigned height, fs::path shaders, void* 
 // Owns one game and its device. The game holds the scene, so it is declared
 // first and destroyed last. Neither object moves after construction.
 struct Display {
-    bool pipeline = false, probes = true, lens = false, volumes = false;
+    bool pipeline = false, probes = true, lens = false, volumes = false, keepSplit = false;
 };
 class Session {
   public:
@@ -196,6 +198,8 @@ class Session {
             quality.environment = &atlas;
         }
         game_.configureLighting(display.probes, display.lens);
+        if (display.keepSplit)
+            game_.setKeepSplit(true);
         pipeline_ = std::make_unique<gpu::Pipeline>(game_.scene(), config, quality);
     }
     const char* renderer() const { return pipeline_ ? "pipeline" : "forward"; }
@@ -253,6 +257,13 @@ class Session {
     }
     [[nodiscard]] std::string adapter() const { return pipeline_ ? pipeline_->adapter() : device_->adapter(); }
     [[nodiscard]] float scale() const { return scale_; }
+    void setKeepSplit(bool enabled) {
+        if (pipeline_)
+            game_.setKeepSplit(enabled);
+    }
+    [[nodiscard]] bool keepSplit() const { return pipeline_ && game_.keepSplit(); }
+    [[nodiscard]] bool splitReady() const { return pipeline_ && game_.splitReady(); }
+    [[nodiscard]] double targetBytes(unsigned index) const { return game_.targetBytes(index); }
     [[nodiscard]] unsigned layoutChanges() const { return game_.layoutChanges(); }
     [[nodiscard]] unsigned viewWidth() const { return game_.viewWidth(); }
     [[nodiscard]] unsigned viewHeight() const { return game_.viewHeight(); }
@@ -357,6 +368,15 @@ EMSCRIPTEN_KEEPALIVE unsigned gameViewWidth() {
 EMSCRIPTEN_KEEPALIVE unsigned gameViewHeight() {
     return session ? session->viewHeight() : 0;
 }
+EMSCRIPTEN_KEEPALIVE void setKeepSplit(int enabled) {
+    if (session)
+        session->setKeepSplit(enabled != 0);
+}
+EMSCRIPTEN_KEEPALIVE int gameKeepSplit() { return session && session->keepSplit(); }
+EMSCRIPTEN_KEEPALIVE int gameSplitReady() { return session && session->splitReady(); }
+EMSCRIPTEN_KEEPALIVE double gameTargetBytes(unsigned index) {
+    return session ? session->targetBytes(index) : -1;
+}
 EMSCRIPTEN_KEEPALIVE int gameFrozen() { return session && session->frozen(); }
 EMSCRIPTEN_KEEPALIVE int gameStats() { return session && session->counting(); }
 EMSCRIPTEN_KEEPALIVE double gameCounter(unsigned view, unsigned metric) {
@@ -436,6 +456,7 @@ enum Scan : unsigned {
     scanD = 0x20,
     scanF = 0x21,
     scanG = 0x22,
+    scanK = 0x25,
     scanBacktick = 0x29,
     scanZ = 0x2C,
     scanX = 0x2D,
@@ -477,6 +498,8 @@ unsigned edgeFor(unsigned code) {
         return pressFreeze;
     case scanG:
         return pressStats;
+    case scanK:
+        return pressKeep;
     case scanV:
         return pressSplit;
     case scanT:
@@ -540,6 +563,7 @@ Usage
 
 Options
   --pipeline       Photometric lights, shadows, probes and temporal anti-aliasing
+  --keep-split     Reserve both camera layouts at startup with --pipeline
   --low-power      Prefer a low-power GPU. Check the printed adapter name
   --forward        Simple forward rendering (default)
   --no-probes      Disable the room bake with --pipeline
@@ -569,7 +593,8 @@ Controls
   WASD move, mouse or arrow keys look, Space up, Q down
   E interact, F flashlight, N spawn, X remove, backtick fly, C face the clerk or return
   R reset, V overhead counter camera, T evening dust
-  P freeze and fly or resume, G camera draw and pixel counts
+  P freeze and fly or resume, G camera counts and storage
+  K keep or release the spare camera layout with --pipeline
   Hold Z for 2x zoom. Keys 1/2/3 select 0.75x/1x/1.5x render scale
   0 restores the startup scale without restarting the shift
   Click locks the mouse. Right-drag looks without locking
@@ -607,6 +632,8 @@ Options parse(const std::vector<std::wstring>& args) {
         };
         if (arg == L"--help" || arg == L"-h" || arg == L"/?")
             options.help = true;
+        else if (arg == L"--keep-split")
+            options.display.keepSplit = true;
         else if (arg == L"--pipeline")
             options.display.pipeline = true;
         else if (arg == L"--low-power")
@@ -691,6 +718,8 @@ Options parse(const std::vector<std::wstring>& args) {
         throw std::invalid_argument("--visible only applies to --smoke");
     if (forward && options.display.pipeline)
         throw std::invalid_argument("Choose either --forward or --pipeline");
+    if (!options.display.pipeline && options.display.keepSplit)
+        throw std::invalid_argument("Add --pipeline to select --keep-split");
     if (!options.display.pipeline && (!options.display.probes || options.display.lens))
         throw std::invalid_argument("Add --pipeline to select --lens or --no-probes");
     return options;
@@ -1036,8 +1065,12 @@ int runSmoke(const Options& options) {
 #endif
             }
         }
-        if (options.measure)
+        if (options.measure) {
             std::cout << "Layouts " << session.layoutChanges() << '\n';
+            std::cout << "KeepSplit " << int(session.keepSplit()) << ' ' << int(session.splitReady()) << ' '
+                      << std::int64_t(session.targetBytes(0)) << ' ' << std::int64_t(session.targetBytes(1)) << ' '
+                      << std::int64_t(session.targetBytes(2)) << '\n';
+        }
         samples.write(std::cout);
         if (!options.capture.empty())
             session.capture(options.capture);

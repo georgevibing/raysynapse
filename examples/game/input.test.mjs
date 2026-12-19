@@ -84,6 +84,17 @@ test("P and G toggle independently without interrupting flight or held zoom", ()
     assert.equal(input.take(1 / 60).buttons, BUTTONS.stats | BUTTONS.fly | BUTTONS.zoom)
 })
 
+test("K retains its high bit alongside split, stats and render scale", () => {
+    assert.equal(BUTTONS.keep, 65536)
+    assert.equal(EDGE_KEYS.KeyK, "keep")
+    const input = createInput()
+    for (const code of ["KeyK", "KeyV", "KeyG", "Digit1", "Digit2"])
+        assert.equal(input.keyDown(code), true)
+    assert.equal(input.take(1 / 60).buttons, BUTTONS.keep | BUTTONS.split | BUTTONS.stats | BUTTONS.scaleNative)
+    input.keyDown("KeyK", true)
+    assert.equal(input.take(1 / 60).buttons, 0)
+})
+
 test("mouse and arrows produce radian deltas positive right and up", () => {
     const input = createInput({mouseSensitivity: 0.01, turnRate: 2})
     input.look(10, -20)
@@ -163,11 +174,18 @@ function runReview(args) {
     return result
 }
 
-test("--help documents --smoke-scale for scripted mode", () => {
+test("--help documents --smoke-scale and --keep-split for scripted mode", () => {
     const result = runReview(["--help"])
     assert.equal(result.status, 0)
     assert.match(result.stdout, /--smoke-scale/)
+    assert.match(result.stdout, /--keep-split.*--pipeline/)
     assert.match(result.stdout, /scripted/i)
+})
+
+test("the scripted retention check requires Pipeline", () => {
+    const result = runReview(["--keep-split"])
+    assert.equal(result.status, 2)
+    assert.match(result.stderr, /--keep-split with --pipeline/)
 })
 
 for (const value of ["0", "2.1", "NaN", "Infinity", "abc", "1.5x", ""]) {

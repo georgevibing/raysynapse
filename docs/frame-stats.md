@@ -19,6 +19,19 @@ For the window use `pipeline.draw(view, lights, effects, engine::render::ScenePo
 
 The instrumented encoder observes the actual opaque and transparent camera draws on D3D12 and WebGPU, including material splits and repeated transparency draws. A placement drawn twice contributes twice. Shadow passes, post-processing, indirect work and HUD are outside the report. A submitted view can still fail to reach the screen. Keep [GPU and pacing measurements](../examples/game/measure/README.md) separate.
 
+## Read target storage
+
+After `setTargets`, query the image bytes charged to each configured index. For example, with the three targets from [the HDR camera example](display.md#draw-several-hdr-views), a host that renders the feed and eye while keeping the map ready can report
+
+```cpp
+const auto active = pipeline.targetStorage(feed) + pipeline.targetStorage(eye);
+const auto idle = pipeline.targetStorage(map);
+```
+
+The host knows which views are active. A configured target still costs memory when you skip drawing it. Missing indices return zero. A synchronous limit rejection keeps the previous values. `setTargets({})` releases the set. These queries use existing layout data and do not read back a frame.
+
+D3D12 charges the adapter's allocation sizes for each target's six images. WebGPU charges their logical texel payload. Neither figure includes the window, shared scene resources, descriptors, transient replacement sets or other driver costs. See [limits and recovery](display.md#memory-and-speed). In [Night Shift](night-shift.md#switch-cameras-without-rebuilding-targets) the monitor is charged once. **G** shows active and idle MiB rounded individually. Narrow views omit the total.
+
 ## Predict a direct packet
 
 `engine::gpu::FrameStats` is an opt-in, header-only counter for the direct forward path, where a `render::Renderer<>` prepares a packet and `gpu::Device::render` or `gpu::Device::renderTo` draws it. It reads your scene and the prepared packet. It never touches the GPU, allocates or adds a pass. Include [frame-stats.hpp](../engine/device/frame-stats.hpp). It depends only on the `engine/render` headers, GLM and the standard library, so linking `engine::render` is enough.

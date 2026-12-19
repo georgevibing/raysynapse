@@ -22,6 +22,7 @@ struct TargetView {
         Resource lights;
     };
     RenderTarget shape;
+    UINT64 imageBytes = 0;
     std::array<Resource, IMAGES> images;
     Descriptors rtvs, dsv, heap;
     // Separate from the window path, so several views in one frame do not wait on each other.
@@ -54,17 +55,21 @@ inline D3D12_RESOURCE_DESC targetDesc(const RenderTarget& shape, UINT image, UIN
 }
 
 // Uses the adapter's own allocation sizes. Call before creating anything.
-inline void checkTargetMemory(Context& context, std::span<const RenderTarget> list, UINT samples) {
+inline std::array<UINT64, maxTargets> checkTargetMemory(Context& context, std::span<const RenderTarget> list,
+                                                       UINT samples) {
+    std::array<UINT64, maxTargets> bytes{};
     UINT64 total = 0;
-    for (const auto& shape : list)
+    for (size_t t = 0; t < list.size(); ++t)
         for (UINT i = 0; i < TargetView::IMAGES; ++i) {
-            const auto desc = targetDesc(shape, i, samples);
+            const auto desc = targetDesc(list[t], i, samples);
             const auto info = context.gpu->GetResourceAllocationInfo(0, 1, &desc);
             if (info.SizeInBytes > targetMemoryLimit - total)
                 throw std::length_error("Pipeline render targets exceed 768 MiB. Use fewer or smaller targets, "
                                         "or one scene sample");
             total += info.SizeInBytes;
+            bytes[t] += info.SizeInBytes;
         }
+    return bytes;
 }
 
 // The descriptor table is left empty. Its layout belongs to the pipeline.

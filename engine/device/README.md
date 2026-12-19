@@ -128,7 +128,7 @@ hud.target(1, {960, 0, 960, 1080});
 pipeline.present(hud);
 ```
 
-- One set can use up to 768 MiB. Replacing it briefly needs room for both sets.
+- One set can use up to 768 MiB. Replacing it briefly needs room for both sets. [`targetStorage(index)`](../../docs/frame-stats.md#read-target-storage) reports the image bytes charged to that index in the current set or zero if absent. D3D12 includes adapter padding. WebGPU reports logical payload. This excludes the window, shared resources and pending releases.
 - Every view repeats the directional light pass, scene and resolve.
 - Targets need raster rendering, CPU deformation and fixed material maps, without shadow pages. Directional shadows, fog and unshadowed spots from `setLights` work in every view.
 - If `setTargets` reports a limit, the old set still works. If `present` rejects the HUD, correct it and call `present` again. If Direct3D 12 reports a failed submission, recreate the pipeline.

@@ -52,6 +52,16 @@ Take the key, tilt up to the grille and hold **Z**. The scene magnifies to 2× w
 
 The [player guide](../examples/game/README.md#controls) lists every control and [render scale limit](../examples/game/README.md#render-scale).
 
+### Switch cameras without rebuilding targets
+
+If you use **V** often, start Night Shift with `--pipeline --keep-split` on Windows or `?pipeline&keep-split` in the browser. Or press **K** once in Pipeline before you need the second view. This reserves both layouts at the current resolution. The extra cameras render only when visible.
+
+1. Press **G**. Look for **K ON** and a nonzero idle size. Toggle **V** twice. A matching layout stays ready through the switch.
+2. Press **K** again to free the spare images. Idle falls to zero. Resetting the shift keeps your choice.
+3. If you see **K ACTIVE ONLY**, the extra layout did not fit. Play continues with just the current views. Press **1** to reduce internal resolution or shrink the window. The game retries on the next layout change.
+
+The first reservation, a resize or an unmatched resolution can still pause the game while images change. Choose the startup option when the first switch matters. **K** has no effect on the forward player. [Compare storage and switch time](../examples/game/measure/README.md#keep-both-camera-layouts-ready).
+
 ### Pause and inspect a frame
 
 1. Press **G** for per-camera counts. Tap **N**, then **P** while the parcel is falling. Use **WASD**, **Space** and **Q** to fly around it. Look with the mouse or arrows and hold **Z** to zoom. The clerk, train, particles and parcel stay at the same simulation time. Camera-facing dust still turns toward you.

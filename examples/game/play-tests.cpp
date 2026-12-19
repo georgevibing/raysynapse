@@ -40,6 +40,19 @@ void renderScale() {
     using shift::Game;
     using engine::gpu::Device;
     using engine::gpu::Pipeline;
+    // Different sizes expose accidental inclusion of the dormant full view
+    // or counting the monitor twice while toggling a retained pair.
+    using Charge = std::array<std::uint64_t, 3>;
+    constexpr std::array<std::uint64_t, 4> kept{11, 222, 130, 110};
+    check(Game::targetCharges(kept, false, true) == Charge{233, 240, 473} &&
+              Game::targetCharges(kept, true, true) == Charge{251, 222, 473},
+          "A retained switch should only move bytes between active and idle");
+    check(Game::targetCharges({11, 110, 130, 0}, true, false) == Charge{251, 0, 251} &&
+              Game::targetCharges({11, 222, 0, 0}, false, false) == Charge{233, 0, 233},
+          "Active-only layouts should charge the monitor once and report zero idle");
+    check(Game::targetCharges({11, 222, 130, 0}, true, true) == Charge{} &&
+              Game::targetCharges({}, false, false) == Charge{},
+          "A missing configured target must invalidate the report");
     constexpr std::uint64_t feedPixels = 320 * 240;
     constexpr std::uint64_t safeBytes = std::uint64_t(720) << 20;
     const auto full = Game::splitTargets(1920, 1080, {1, 1});
@@ -672,6 +685,33 @@ void freezeDust(shift::Game& game) {
         check(centre(q) == before[q], "The original dust order and positions must return exactly");
 }
 
+void keepPreference(shift::Game& game) {
+    const auto toggle = press(&shift::Input::keep);
+    const auto reset = press(&shift::Input::reset);
+#ifdef SHIFT_KEEP_SPLIT_TARGETS
+    constexpr bool startup = true;
+#else
+    constexpr bool startup = false;
+#endif
+    check(game.keepSplit() == startup, "The build option should only set the starting preference");
+    game.step(toggle, tick);
+    check(game.keepSplit() == startup, "K must not change a forward session");
+    game.configureLighting(false, false);
+    game.setKeepSplit(false);
+    game.step(press(&shift::Input::freeze), tick);
+    const auto ticks = game.status().ticks;
+    game.step(toggle, tick);
+    check(game.keepSplit() && game.status().frozen && game.status().ticks == ticks,
+          "K must change the layout preference without leaving a frozen view");
+    check(!game.splitReady() && game.targetBytes(0) == -1 && game.targetBytes(1) == -1 &&
+              game.targetBytes(2) == -1 && game.targetBytes(3) == -1,
+          "A request without a device cannot report allocated targets");
+    game.step(reset, tick);
+    check(game.keepSplit() && !game.status().frozen, "R should preserve the player's target preference");
+    game.step(toggle, tick);
+    check(!game.keepSplit(), "K should release a retained layout on the next draw");
+}
+
 void modes(shift::Game& game) {
     const auto& status = game.status();
     game.step(press(&shift::Input::reset), tick);
@@ -728,6 +768,7 @@ void play(const char* name, render::Scene hall, bool projected) {
     inspectAndFly(game);
     zoom(game);
     modes(game);
+    keepPreference(game);
 }
 } // namespace
 
@@ -754,6 +795,7 @@ int main(int argc, char** argv) {
             inspectAndFly(game);
             zoom(game);
             modes(game);
+            keepPreference(game);
         }
     } catch (const std::exception& error) {
         std::cerr << "Night Shift play failed. " << error.what() << '\n';

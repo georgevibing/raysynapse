@@ -26,6 +26,8 @@ The script serves the folder on a free `127.0.0.1` port and stops the server at 
 
 | Option | Effect |
 |---|---|
+| `--pipeline` | Run both stages on the HDR Pipeline |
+| `--keep-split` | With `--pipeline`, request both camera layouts on the first scripted frame |
 | `--out FOLDER` | New folder for the evidence. Defaults to a timestamp under `out/game-review` |
 | `--smoke N` | Scripted frames, 1 to 100000. Defaults to 180. From 180 on the shift must be won |
 | `--smoke-scale S` | Scripted render scale from 0.25 to 2. Defaults to 1. The interactive stage is independent. |
@@ -49,6 +51,8 @@ node examples/game/review.mjs out/game-web/player --smoke 610 --smoke-scale 2 --
 Compare `scripted-final.png` in the two folders. Substitute the earlier frame count and fresh folders for another pose. In `report.json`, check `stages[0].view` for the actual scale and main target. At 1280 × 720, the 2× run draws at 2560 × 1440. Both screenshots and the HUD stay at 1280 × 720. A split view uses half the canvas width before scaling. The interactive test starts at 1× in both runs. Rebuild the player if these values are missing.
 
 ## What it checks
+
+The interactive Pipeline stage also toggles **K** and checks target storage at 1280 × 720 and 1279 × 719. Inspect `interactive-kept.png` and the `targets` samples. A retained camera switch must leave the layout counter unchanged. Disabling reuse must release the spare charge. The forward run checks that K leaves the mode off.
 
 1. **Scripted.** Opens `?smoke=N&scale=S`, waits for every frame and checks the count, canvas size, scale and main target dimensions. With 180 frames or more both `window.nightShift.smoke.won` and `window.nightShift.won` must be true. Shorter runs record the win state without requiring it.
 2. **Interactive.** Presses **Start shift**, samples 120 frames for timing, then takes the key and turns on the flashlight. It holds Z, tries 1 and 3, opens V, releases Z and selects 2. G and P must expose three camera reports with the expected target areas in `interactive-frozen.png`. Backtick resumes, V hides the split camera and G clears all reports. It then uses 1 and 0 to return. Check the edges of the bars and the key in `interactive-low.png` and `interactive-high.png`. It then uses T twice, backtick, W with Space and the right arrow, backtick, C twice, N, X and R. Look for the clerk against the platform in `interactive-clerk.png`. It saves `interactive-split.png` with the split view open and `interactive-weather.png` after T switches the weather on. It then narrows the view to 390x844 and restores it.

@@ -584,7 +584,7 @@ struct Pipeline::Impl {
         const UINT descriptors = offsets.back() + 3;
         if (descriptors > D3D12_MAX_SHADER_VISIBLE_DESCRIPTOR_HEAP_SIZE_TIER_1 / list.size())
             throw std::length_error("Too many materials for this number of pipeline render targets");
-        checkTargetMemory(context, list, samples);
+        const auto bytes = checkTargetMemory(context, list, samples);
 
         // Build the whole replacement first. A failure here leaves the current set intact.
         std::vector<UINT> feeds(offsets.size(), UINT32_MAX);
@@ -593,8 +593,10 @@ struct Pipeline::Impl {
                 feeds[list[i].material] = i;
         std::vector<TargetView> next;
         next.reserve(list.size());
-        for (const auto& shape : list)
-            next.push_back(createTarget(context, shape, samples, reverse, descriptors));
+        for (size_t i = 0; i < list.size(); ++i) {
+            next.push_back(createTarget(context, list[i], samples, reverse, descriptors));
+            next.back().imageBytes = bytes[i];
+        }
         const auto albedo = feedView(true);
         for (auto& target : next) {
             reservedViews(target.heap, &target);
@@ -997,6 +999,10 @@ void Pipeline::setHud(const Hud& hud) {
 }
 void Pipeline::configureTargets(std::span<const RenderTarget> list) {
     impl_->configureTargets(list);
+}
+std::uint64_t Pipeline::targetStorage(unsigned index) const noexcept {
+    const auto& configured = impl_->views;
+    return configured && index < configured->targets.size() ? configured->targets[index].imageBytes : 0;
 }
 void Pipeline::presentTargets(const Hud& hud, glm::vec4 clear) {
     impl_->presentTargets(hud, clear);

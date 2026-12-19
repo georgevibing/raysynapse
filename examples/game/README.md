@@ -79,7 +79,8 @@ cmake --build out/game
 | C | Enter free flight facing the clerk, or return to your walking view |
 | Backtick | Fly while the game runs, or return to the previous camera |
 | P | Freeze the action and fly. Press P or backtick to resume |
-| G | Show or hide draw and pixel counts for each camera |
+| G | Show camera counts and Pipeline target storage, or hide the panel |
+| K | Keep both camera layouts ready or release the spare images in Pipeline |
 | V | Follow the clerk in an overhead split view, or close the split |
 | T | Evening dust on and off |
 | R | Reset the shift |
@@ -91,6 +92,8 @@ Keys follow physical positions, so WASD works on other layouts too. Click the vi
 ## Freeze a moment
 
 Press **N** and tap **P** as the parcel falls. Fly around the suspended ticket with **WASD**, **Space** and **Q**. Look with the mouse or arrow keys and hold **Z** to zoom. The game ignores interactions while frozen. Press **P** or **backtick** to restore your previous camera and zoom and continue the drop. This also works from live free flight. **R** resets the shift.
+
+With Pipeline, press **K** before switching views often. Start with `--pipeline --keep-split` on Windows or `?pipeline&keep-split` on the web to move the reservation to startup. The default is off. [Check available layouts and recover](../../docs/night-shift.md#switch-cameras-without-rebuilding-targets) if the status says **K ACTIVE ONLY**. Use **K** again to give back the extra memory.
 
 Press **G** to see draws and target pixels for the main camera and the counter monitor. During play, press **V** to add the overhead camera. Compare **2** at native resolution with **1** at 0.75×. The main and overhead pixel counts fall while the monitor stays at 320 × 240. **0** restores the starting scale. Pixel counts measure target area, so they cannot tell you how many times a pixel was shaded or how long a frame took. Press **G** again to stop counting.
 
@@ -137,7 +140,7 @@ Each run prints the adapter and one summary line with frames, size, win state an
 
 In the browser `?smoke=N` plays the same script at the current canvas size. Run `./dev game --web -- smoke=180` to open with it. Read `window.nightShift` for `state`, `adapter`, `error`, `notes`, `won`, `frames`, `scale`, `viewWidth`, `viewHeight`, `zoom` and the `smoke` result. The state ends as `smoke-done`, or `failed` with a message when a run of 180 frames or more does not win.
 
-In interactive play, `window.nightShift.frozen` and `window.nightShift.stats` report whether the action is paused for inspection and whether the per-camera counters are enabled. Both start as `false`.
+In interactive play, `window.nightShift.frozen` and `window.nightShift.stats` report whether the action is paused for inspection and whether the per-camera counters are enabled. Both start as `false`. `window.nightShift.keepSplit` is the Pipeline request and `window.nightShift.splitReady` tells you whether both layouts are available.
 
 `make game` also runs the native play tests. Run `node --test examples/game/input.test.mjs` for the browser key and mouse mapping. It needs no GPU.
 

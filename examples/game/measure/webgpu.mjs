@@ -188,7 +188,7 @@ export async function browserRun(root, files, options) {
         })
         page.on("requestfailed", req => errors.push(req.url() + " failed"))
         await page.addInitScript(observe, {probe, check: mode === "check", count})
-        await page.goto("http://127.0.0.1:" + server.address().port + "/?measure" + (options.switchScale ? "=switch" : "") + "&smoke=" + count + "&" + renderer + (options.lowPower ? "&low-power" : ""),
+        await page.goto("http://127.0.0.1:" + server.address().port + "/?measure" + (options.switchScale ? "=switch" : "") + "&smoke=" + count + "&" + renderer + (options.keepSplit ? "&keep-split" : "") + (options.lowPower ? "&low-power" : ""),
             {waitUntil: "domcontentloaded"})
         await page.waitForFunction(() => ["smoke-done", "failed"].includes(window.nightShift?.state),
             null, {polling: 250})
@@ -203,7 +203,10 @@ export async function browserRun(root, files, options) {
                 file: new URL(e.name).pathname.slice(1) || "index.html", startMs: e.startTime, endMs: e.responseEnd,
                 bytes: e.encodedBodySize, decodedBytes: e.decodedBodySize, transferSize: e.transferSize
             }))
-            return {status, info: qa.info, resources, passes, lastPasses: qa.lastPasses}
+            const m = window.Module
+            const targets = m?._gameTargetBytes ? {requested: Boolean(m._gameKeepSplit()),
+                ready: Boolean(m._gameSplitReady()), bytes: [0, 1, 2].map(i => m._gameTargetBytes(i))} : null
+            return {status, targets, info: qa.info, resources, passes, lastPasses: qa.lastPasses}
         })
         const {status, info, resources, passes} = result
         const card = confirmAdapter(gpu, info, adapter)
@@ -227,7 +230,7 @@ export async function browserRun(root, files, options) {
         }
         assert.deepEqual(errors, [], "Browser errors: " + errors.join(" | "))
         return {
-            card, layouts: status.smoke.layouts ?? null, browser: browser.version(), notes: status.notes, warnings, lastPasses: result.lastPasses,
+            card, targets: result.targets, layouts: status.smoke.layouts ?? null, browser: browser.version(), notes: status.notes, warnings, lastPasses: result.lastPasses,
             startupBodyBytes: loaded.reduce((n, item) => n + item.bytes, 0), resources, samples, passes
         }
     } finally {

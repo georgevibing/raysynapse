@@ -21,6 +21,8 @@ body.locked canvas{cursor:none}
 /* Reserve space for the canvas HUD even when the modes wrap below the objective.
    The header then reaches 55 units and the two control lines use 31 per 300. */
 :root{--high:max(84px,19dvh);--low:max(72px,11dvh);--tap:30px}
+/* Six camera and memory rows plus wrapped modes can reach 91 per 300. */
+body.counting{--high:max(94px,31dvh)}
 header{position:fixed;z-index:1;bottom:var(--low);left:max(14px,env(safe-area-inset-left));right:max(14px,env(safe-area-inset-right));display:flex;flex-direction:row-reverse;gap:8px;align-items:flex-end;pointer-events:none}
 #help{position:relative;flex:none;pointer-events:auto}
 summary{display:flex;align-items:center;gap:8px;min-height:var(--tap);cursor:pointer;list-style:none;user-select:none;color:var(--ink);transition:opacity .15s ease}
@@ -88,6 +90,7 @@ body:is([data-state="loading"],[data-state="failed"],[data-state="ready"]){--hig
 <dt>`</dt><dd>Fly while time runs or return</dd>
 <dt>P</dt><dd>Freeze and fly. Press P or backtick to resume</dd>
 <dt>G</dt><dd>Toggle draw and pixel counts for each camera</dd>
+<dt>K</dt><dd id="keep">Keep both camera layouts ready. Pipeline only</dd>
 <dt>C</dt><dd>Face the clerk in free flight or return</dd>
 <dt>V</dt><dd>Split view</dd>
 <dt>T</dt><dd>Weather</dd>

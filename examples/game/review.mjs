@@ -49,6 +49,7 @@ Options
   --smoke N          Scripted frames, 1 to 100000. Default ${WIN_FRAMES}
                      From ${WIN_FRAMES} on the shift must be won
   --pipeline         Require the photometric Pipeline on both routes
+  --keep-split       Request both layouts from the first scripted frame with --pipeline
   --smoke-scale S    Scripted render scale, 0.25 to 2. Default 1. Interactive starts at 1
   --size WxH         Browser viewport, 640x360 to 3840x2160. Default 1280x720
   --timeout SECONDS  Limit for each load and each step, 5 to 1800. Default 120
@@ -92,7 +93,7 @@ function readOptions(argv) {
     try {
         parsed = parseArgs({args: argv, allowPositionals: true, options: {
             out: {type: "string"}, smoke: {type: "string", default: String(WIN_FRAMES)},
-            pipeline: {type: "boolean", default: false},
+            pipeline: {type: "boolean", default: false}, "keep-split": {type: "boolean", default: false},
             "smoke-scale": {type: "string", default: "1"},
             size: {type: "string", default: "1280x720"}, timeout: {type: "string", default: "120"},
             channel: {type: "string", default: "chromium"}, json: {type: "boolean", default: false},
@@ -103,6 +104,7 @@ function readOptions(argv) {
     }
     const {values, positionals} = parsed
     if (values.help) return {help: true}
+    if (values["keep-split"] && !values.pipeline) throw new UsageError("Use --keep-split with --pipeline")
     if (positionals.length > 1) throw new UsageError("Pass one player folder. Received " + positionals.join(" "))
     const size = /^(\d{1,4})x(\d{1,4})$/i.exec(values.size)
     if (!size) throw new UsageError("Use --size WIDTHxHEIGHT, for example 1280x720")
@@ -113,7 +115,7 @@ function readOptions(argv) {
         throw new UsageError(`Use --smoke-scale with a number from 0.25 to 2. Received ${values["smoke-scale"] || "nothing"}`)
     if (values.out === "") throw new UsageError("Use --out with a folder name")
     return {
-        pipeline: values.pipeline,
+        pipeline: values.pipeline, keepSplit: values["keep-split"],
         player: positionals[0] ?? DEFAULT_PLAYER,
         out: values.out ?? join("out", "game-review", new Date().toISOString().replace(/\D/g, "").slice(0, 17)),
         smokeScale,
@@ -481,7 +483,7 @@ function checkNotes(notes) {
     check(!notes.length, "The station loaded with fallbacks. " + notes.join(". "))
 }
 
-function scripted({smoke: frames, smokeScale, viewport, limit}) {
+function scripted({smoke: frames, smokeScale, viewport, limit, keepSplit}) {
     return async ({stage, wait, evaluate, inspect}) => {
         const start = performance.now()
         await wait(() => ["smoke", "smoke-done"].includes(window.nightShift?.state), undefined, "Loading the smoke page")
@@ -491,6 +493,10 @@ function scripted({smoke: frames, smokeScale, viewport, limit}) {
         const status = await evaluate(() => JSON.parse(JSON.stringify(window.nightShift)))
         stage.engineAdapter = status.adapter
         stage.result = status.smoke
+        stage.keepSplit = {requested: status.keepSplit, ready: status.splitReady}
+        if (keepSplit) check(status.keepSplit, "The scripted run lost the request to keep both layouts")
+        if (keepSplit && viewport.width <= 1280 && viewport.height <= 720)
+            check(status.splitReady, "The small scripted run did not retain both layouts")
         stage.notes = status.notes
         stage.win = {required: frames >= WIN_FRAMES, smokeWon: status.smoke?.won ?? null, statusWon: status.won ?? null}
         check(status.frames === frames && status.smoke?.frames === frames,
@@ -518,7 +524,7 @@ function scripted({smoke: frames, smokeScale, viewport, limit}) {
     }
 }
 
-function interactive({viewport}) {
+function interactive({viewport, pipeline}) {
     const codes = Object.fromEntries(Object.entries(EDGE_KEYS).map(([code, name]) => [name, code]))
     return async ({stage, page, guard, wait, evaluate, inspect}) => {
         stage.controls = []
@@ -629,16 +635,64 @@ function interactive({viewport}) {
         await press("reset")
         await inspect("controls")
 
-        stage.resizes = []
-        for (const [label, size] of [["narrow", NARROW], ["restored", viewport]]) {
+        const resize = async (size, tolerance = 0) => {
             await guard(page.setViewportSize(size), "Changing the viewport")
-            await wait(({width, height}) => {
+            await wait(({width, height, tolerance}) => {
                 const seen = window.reviewSteps
-                return Math.abs(seen.width - width) <= 1 && Math.abs(seen.height - height) <= 1
-            }, size, `Resizing to ${size.width}x${size.height}`)
+                return Math.abs(seen.width - width) <= tolerance && Math.abs(seen.height - height) <= tolerance
+            }, {...size, tolerance}, `Resizing to ${size.width}x${size.height}`)
             const from = await evaluate(() => window.reviewSteps.frames)
             await wait(([first, frames]) => window.reviewSteps.frames - first >= frames,
                 [from, SETTLE_FRAMES], "Drawing after the resize")
+        }
+        if (pipeline) {
+            // Both layouts fit at 1×. Check the real target sizes, including
+            // the extra pixel in the right camera after an odd resize.
+            stage.targets = []
+            const targets = async (label, keep, split) => {
+                const sample = await evaluate(() => ({
+                    requested: window.nightShift.keepSplit, ready: window.nightShift.splitReady,
+                    bytes: [0, 1, 2].map(i => window.Module._gameTargetBytes(i)),
+                    layouts: window.Module._gameLayoutChanges()
+                }))
+                const {enabled, size: [main, h, w], views} = await counters()
+                stage.targets.push({label, width: w, height: h, ...sample})
+                const active = 40 * (w * h + 320 * 240), idle = keep ? 40 * w * h : 0
+                const [used, spare, total] = sample.bytes
+                check(sample.layouts > 0 && sample.requested === keep && sample.ready === keep &&
+                    used === active && spare === idle && total === active + idle,
+                    "Wrong layout or target bytes at " + label + ". Got " + JSON.stringify(sample))
+                check(enabled && main === (split ? Math.floor(w / 2) : w) && views[0][0] === main * h &&
+                    views[1][0] === 320 * 240 && views[2][0] === (split ? (w - main) * h : -1),
+                    "Wrong active camera areas at " + label)
+                return sample.layouts
+            }
+            await resize({width: 1280, height: 720})
+            const initial = await evaluate(() => window.nightShift.keepSplit)
+            await press("stats")
+            if (!initial) await press("keep")
+            const layouts = await targets("ready", true, false)
+            await press("split")
+            check(await targets("switch", true, true) === layouts, "Opening a retained split rebuilt the layout")
+            await inspect("kept")
+            await press("keep")
+            await targets("released", false, true)
+            await resize({width: 1279, height: 719})
+            await targets("odd", false, true)
+            await press("keep")
+            const odd = await targets("recovered", true, true)
+            await press("split")
+            check(await targets("return", true, false) === odd, "Returning to the main view rebuilt the layout")
+            if (!initial) await press("keep")
+            await press("stats")
+        } else {
+            await press("keep")
+            check(await evaluate(() => !window.nightShift.keepSplit && !window.nightShift.splitReady &&
+                [0, 1, 2].every(i => window.Module._gameTargetBytes(i) === -1)), "Forward reported Pipeline targets")
+        }
+        stage.resizes = []
+        for (const [label, size] of [["narrow", NARROW], ["restored", viewport]]) {
+            await resize(size, 1)
             await view(label, 1, 1)
             stage.resizes.push({label, ...size})
             await inspect(label)
@@ -776,6 +830,7 @@ async function review(chromium, root, folder, options, report, log) {
         const judge = await bounded(browser.newPage(), options.limit, "Image page")
         const env = {browser, judge, origin: server.origin, options, folder, report, log}
         const query = new URLSearchParams({smoke: options.smoke, scale: options.smokeScale})
+        if (options.keepSplit) query.set("keep-split", "1")
         await runStage(env, "scripted", query.toString(), scripted(options))
         // ?drag keeps pointer lock out of a run that has no visible window.
         await runStage(env, "interactive", "drag", interactive(options))
