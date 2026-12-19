@@ -70,11 +70,51 @@ test('every rejection ends with something to do', () => {
 
 test('imports the sample model and rejects a damaged one with advice', converter, async (t) => {
   const folder = temporary(t), robot = join(template, 'models/robot.glb');
-  await importModel(robot, join(folder, 'robot.pack'));
-  assert(readFileSync(join(folder, 'robot.pack')).length > 1000);
+  const { clips } = await importModel(robot, join(folder, 'robot.pack'));
+  assert.deepEqual(clips, ['Idle', 'Walk']); // main.cpp asks for these words.
+  assert.equal(readFileSync(join(folder, 'robot.pack')).toString('latin1', 0, 8), 'SKIN0001');
   writeFileSync(join(folder, 'cut.glb'), readFileSync(robot).subarray(0, 3000));
   await assert.rejects(importModel(join(folder, 'cut.glb'), join(folder, 'cut.pack')));
   assert(!existsSync(join(folder, 'cut.pack')));
+});
+
+// A triangle without normals on one joint, in a file with awkward but common animation data.
+function swinging(sets = 1) {
+  const doc = new gltf.Document(), buffer = doc.createBuffer();
+  const accessor = (type, array) => doc.createAccessor().setType(type).setArray(array).setBuffer(buffer);
+  const primitive = doc.createPrimitive().setAttribute('POSITION', accessor('VEC3', new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0])));
+  for (let i = 0; i < sets; ++i)
+    primitive.setAttribute('JOINTS_' + i, accessor('VEC4', new Uint8Array(12)))
+      .setAttribute('WEIGHTS_' + i, accessor('VEC4', new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0])));
+  const joint = doc.createNode('Hip'), hidden = doc.createNode('Hidden');
+  const body = doc.createNode('Body').setMesh(doc.createMesh().addPrimitive(primitive)).setSkin(doc.createSkin().addJoint(joint));
+  doc.getRoot().setDefaultScene(doc.createScene().addChild(joint).addChild(body));
+  doc.createScene().addChild(hidden);
+  const times = accessor('SCALAR', new Float32Array([0, 1])), moves = accessor('VEC3', new Float32Array([0, 0, 0, 0, 2, 0]));
+  for (const [name, node] of [['Wave', joint], ['Wave', joint], ['', joint], ['Elsewhere', hidden]]) {
+    const sampler = doc.createAnimationSampler().setInput(times).setOutput(moves);
+    doc.createAnimation(name).addSampler(sampler)
+      .addChannel(doc.createAnimationChannel().setTargetNode(node).setTargetPath('translation').setSampler(sampler));
+  }
+  return doc;
+}
+
+test('clips of the imported scene play under unique names', converter, async (t) => {
+  const folder = temporary(t), input = join(folder, 'wave.glb'), output = join(folder, 'wave.pack');
+  await new gltf.NodeIO().write(input, swinging());
+  const { clips, frozen } = await importModel(input, output);
+  assert.equal(frozen, undefined);
+  assert.deepEqual(clips, ['Wave', 'Wave 2', 'Clip']);
+  assert.equal(readFileSync(output).toString('latin1', 0, 8), 'SKIN0001');
+});
+
+test('a model whose animation cannot be used still arrives and says why', converter, async (t) => {
+  const folder = temporary(t), input = join(folder, 'wave.glb'), output = join(folder, 'wave.pack');
+  await new gltf.NodeIO().write(input, swinging(3));
+  const { clips, frozen } = await importModel(input, output);
+  assert.match(frozen, /eight influences/);
+  assert.deepEqual(clips, []);
+  assert.equal(readFileSync(output).toString('latin1', 0, 8), 'SCENE001');
 });
 
 test('a skinned character lands in its posed position', converter, () => {

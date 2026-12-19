@@ -8,9 +8,19 @@
 
 | Try it | Evidence so far | Next decision |
 |---|---|---|
-| [Create a game](../examples/starter/README.md) with `./dev.cmd new ../my-game`. Run `cd ../my-game`, replace `models/robot.glb` with your GLB and run `node run.mjs` or `node run.mjs --web`. Press 1, 2 and 3. | [Stock, toon and dissolve](#start-a-game-shade-it-and-label-it) work with text on Windows and the web. [Relay](#reload-both-sides-of-a-blend) preserved ten poses through a live blend on each backend. | The starter imports the rest pose. Verify a playing rig, matching shadows, fallback fonts and a rejected edit in the same project. |
+| [Create a game](../examples/starter/README.md) with `./dev.cmd new ../my-game`. Run `cd ../my-game`, replace `models/robot.glb` with your GLB and run `node run.mjs` or `node run.mjs --web`. Press 1, 2 and 3. | [Stock, toon and dissolve](#start-a-game-shade-it-and-label-it) work with text on Windows and the web. [Relay](#reload-both-sides-of-a-blend) preserved ten poses through a live blend on each backend. | [Imported clips play](#play-an-imported-character-in-the-starter) with matching shadows. Verify fallback fonts after a resize and a rejected edit in the same project. |
 | [Run Night Shift](night-shift.md) with `./dev.cmd game -- --pipeline`. Change resolution, press V and return. | [Six Windows switches](#keep-the-camera-switch-under-one-frame) took 3.16–3.43 ms with prepared layouts. The [filtered sphere](#keep-the-route-signal-visible) stayed visible in all 153 browser frames at quarter scale. The [moving lantern](#read-the-lantern-in-motion) changed colour without a trail. | Compare complete presets on a moving route. Measure the halo separately from source visibility, retain the first frames after a cut and include the cost of the spare layout. |
 | [Bend the ticket](../examples/night-line/README.md#bend-the-ticket) and [play effects beside a rig](fx-runtime.md#repeat-the-range-check). | All 452 corners of the [print](#keep-the-ink-on-the-paper) followed the paper for 121 ticks. [Live replacement](#live-asset-replacement) rejected a bad import while keeping the previous scene. | Record one continuous take with imported motion, decals, particles and camera edits. Repeat in an unrelated application, including motion vectors, shadow checks and off controls. |
+
+## Play an imported character in the starter
+
+**19 December 2026 · P2.4, P2.5 · Usable in the starter.** An animated GLB in `models/` now plays. Before this the [starter](../examples/starter/README.md#use-your-own-model) froze it in the rest pose, although `engine::animation` could already play it. No engine code changed.
+
+- **What works.** The importer sends a model with clips to the rig compiler. The player blends between a walking and a resting clip by name. The sample robot has both.
+- **Models.** Fox, Cesium Man, BrainStem and Animated Morph Cube from the [Khronos samples](https://github.com/KhronosGroup/glTF-Sample-Assets) play beside a static Box Textured in one scene. They cover several clips, missing normals, 59 draws, shape keys and a model about 100 units long.
+- **Same picture.** On the RTX 4090, Direct3D 12 and Chromium WebGPU agree at frames 24 and 240 in both projects. No pixel differs by more than 16 of 255. The toon and dissolve shaders apply during motion and the dissolved shadow loses the same pieces.
+- **Cost.** One CPU thread of a Ryzen 9 7900X, 2,000 updates per model, GCC 13 at `-O2`. Posing and skinning took p95 0.13 ms for the robot with 11,470 vertices, 0.03 ms for Fox and 0.44 ms for BrainStem with 34,159 vertices. GPU upload is not included.
+- **Limits.** Skinning runs on the CPU. Clips play in place without root motion. A pattern based on `local` slides over a bending surface. Not run on a Mac.
 
 ## Start a game, shade it and label it
 

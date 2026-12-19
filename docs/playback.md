@@ -1,6 +1,6 @@
 # Play a skeletal animation
 
-Use a compiled `.rig` to play joint and morph tracks. A `.pack` stores static geometry. The [browser viewer](../examples/model-viewer/README.md) static GLB importer shows the rest pose.
+Use a compiled `.rig` to play joint and morph tracks. A `.pack` stores static geometry. The [browser viewer](../examples/model-viewer/README.md) static GLB importer shows the rest pose. The [game starter](../examples/starter/README.md#use-your-own-model) imports a `.glb` with its clips and blends between them.
 
 ## Try a second application
 

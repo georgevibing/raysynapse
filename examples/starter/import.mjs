@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Import one GLB for a starter project. Characters arrive in their rest pose.
+// Import one GLB for a starter project. A model with animation keeps its skeleton and clips.
 //   node import.mjs model.glb model.pack
 import { mkdirSync, rmSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
@@ -18,21 +18,55 @@ export const advise = (message) =>
   HELP.find(([pattern]) => pattern.test(message))?.[1] ?? 'Export a plain triangle mesh as glTF Binary (.glb) and try again.';
 
 const NOTES = {
-  skeleton: 'It stands in its rest pose. Playing a skeleton needs engine/animation.',
-  animation: 'Its animation was skipped. Playing it needs engine/animation.',
-  shapes: 'Its shape keys were skipped.',
+  skeleton: 'It has no animation, so it stands in its rest pose. Export its actions with it to play them.',
+  animation: 'Its animation was skipped.',
+  shapes: 'Its shape keys were skipped. They need an animation that moves them.',
   occlusion: 'Its occlusion map was skipped. Put it on the same UV map as the other textures, without a texture offset or scale.',
   glow: 'Its glow texture was skipped. Give glowing parts their own material with a plain emission colour.',
 };
 
-// The pack format is static with one emission colour per material. Move skinned vertices to
-// the rest pose and drop what cannot be shown.
+// Nodes of the one scene that is imported.
+function shownNodes(doc) {
+  const root = doc.getRoot(), shown = new Set();
+  (root.getDefaultScene() ?? root.listScenes()[0])?.traverse((node) => shown.add(node));
+  return shown;
+}
+
+// Without its texture a glow would cover the whole surface. Returns true after removing one.
+function dropGlow(doc) {
+  let found = false;
+  for (const material of doc.getRoot().listMaterials())
+    if (material.getEmissiveTexture()) {
+      found = true;
+      material.setEmissiveTexture(null).setEmissiveFactor([0, 0, 0]);
+    }
+  return found;
+}
+
+// Keep the clips that move the imported scene, each with its own name. Returns the names.
+export function keepClips(doc) {
+  const shown = shownNodes(doc), names = [];
+  for (const animation of doc.getRoot().listAnimations()) {
+    if (!animation.listChannels().some((channel) => shown.has(channel.getTargetNode()))) {
+      animation.dispose();
+      continue;
+    }
+    const base = animation.getName() || 'Clip';
+    let name = base;
+    for (let i = 2; names.includes(name); ++i) name = `${base} ${i}`;
+    animation.setName(name);
+    names.push(name);
+  }
+  return names;
+}
+
+// Turn the model into a still. Move skinned vertices to the rest pose and drop what a static
+// pack cannot hold.
 export function settle(doc) {
   const root = doc.getRoot();
   const dropped = new Set();
   const scene = root.getDefaultScene() ?? root.listScenes()[0];
-  const shown = new Set();
-  scene?.traverse((node) => shown.add(node));
+  const shown = shownNodes(doc);
   for (const node of root.listNodes()) {
     if (!shown.has(node)) {
       node.setSkin(null); // Belongs to a scene that is not imported.
@@ -102,12 +136,7 @@ export function settle(doc) {
         dropped.add('shapes');
         primitive.removeTarget(target);
       }
-  // Without its texture a glow would cover the whole surface.
-  for (const material of root.listMaterials())
-    if (material.getEmissiveTexture()) {
-      dropped.add('glow');
-      material.setEmissiveTexture(null).setEmissiveFactor([0, 0, 0]);
-    }
+  if (dropGlow(doc)) dropped.add('glow');
   return [...dropped];
 }
 
@@ -179,13 +208,17 @@ export async function packOcclusion(doc, { PNG, decodeJPEG }) {
   return skipped;
 }
 
+const mirrored = (m) =>
+  m[0] * (m[5] * m[10] - m[6] * m[9]) - m[4] * (m[1] * m[10] - m[2] * m[9]) + m[8] * (m[1] * m[6] - m[2] * m[5]) < 0;
+
 export async function importModel(input, output) {
   const { NodeIO } = await import('@gltf-transform/core');
   const { ALL_EXTENSIONS } = await import('@gltf-transform/extensions');
-  const { dequantize } = await import('@gltf-transform/functions');
+  const { dequantize, normals } = await import('@gltf-transform/functions');
   const { MeshoptDecoder } = await import('meshoptimizer');
   const { PNG } = (await import('pngjs')).default;
   const { compileScene } = await import('../../engine/assets/gltf.mjs');
+  const { compileRig } = await import('../../engine/animation/gltf.mjs');
   const { decodeJPEG, readWithImageFallbacks } = await import('../../engine/assets/geometry.mjs');
   await MeshoptDecoder.ready;
   mkdirSync(dirname(output), { recursive: true });
@@ -196,17 +229,36 @@ export async function importModel(input, output) {
     (material.occlusionTexture?.texCoord ?? 0) !== (material.pbrMetallicRoughness?.metallicRoughnessTexture?.texCoord ?? 0) ||
     material.pbrMetallicRoughness?.metallicRoughnessTexture?.index !== material.occlusionTexture?.index) ||
     json.meshes?.some((mesh) => mesh.primitives.some((primitive) => primitive.targets?.length));
-  if (!adjust) return { ...(await compileScene(input, output)), dropped: [] };
-  const still = output + '.still.glb';
-  try {
+  if (!adjust) return { ...(await compileScene(input, output)), dropped: [], clips: [] };
+  const read = async () => {
     const doc = await readWithImageFallbacks(io, input, 'png');
     await doc.transform(dequantize());
     // Already decoded, and no encoder is loaded.
     for (const used of doc.getRoot().listExtensionsUsed()) if (used.extensionName === 'EXT_meshopt_compression') used.dispose();
+    return doc;
+  };
+  let frozen;
+  if (json.animations?.length) {
+    const doc = await read(), clips = keepClips(doc);
+    if (clips.length)
+      try {
+        for (const node of shownNodes(doc))
+          if (node.getMesh() && !node.getSkin() && mirrored(node.getWorldMatrix())) throw new Error(`Bake mirrored transforms on ${node.getName()}`);
+        const dropped = dropGlow(doc) ? ['glow'] : [];
+        if (await packOcclusion(doc, { PNG, decodeJPEG })) dropped.push('occlusion');
+        if (doc.getRoot().listMeshes().some((mesh) => mesh.listPrimitives().some((p) => !p.getAttribute('NORMAL')))) await doc.transform(normals());
+        return { ...(await compileRig(await io.writeBinary(doc), output)), dropped, clips };
+      } catch (error) {
+        frozen = String(error.message || error).split('\n')[0]; // Show the model anyway and say why it stands still.
+      }
+  }
+  const still = output + '.still.glb';
+  try {
+    const doc = await read();
     const dropped = settle(doc);
     if (await packOcclusion(doc, { PNG, decodeJPEG })) dropped.push('occlusion');
     await io.write(still, doc);
-    return { ...(await compileScene(still, output)), dropped };
+    return { ...(await compileScene(still, output)), dropped, clips: [], frozen };
   } finally {
     rmSync(still, { force: true });
   }
@@ -216,8 +268,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const [input, output] = process.argv.slice(2);
   const name = 'models/' + basename(input ?? '');
   try {
-    const { draws, dropped } = await importModel(input, output);
-    console.log(`${name} imported, ${draws} ${draws === 1 ? 'draw' : 'draws'}`);
+    const { draws, dropped, clips, frozen } = await importModel(input, output);
+    const plays = clips.length ? `, plays ${clips.join(', ')}` : '';
+    console.log(`${name} imported, ${draws} ${draws === 1 ? 'draw' : 'draws'}${plays}`);
+    if (frozen) console.log(`${name}: It stands still because its animation could not be used. ${frozen}`);
     for (const note of dropped) console.log(`${name}: ${NOTES[note]}`);
   } catch (error) {
     const missing = error.code === 'ERR_MODULE_NOT_FOUND';

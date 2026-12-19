@@ -14,13 +14,14 @@ Move with WASD or the arrow keys. Press 1, 2 or 3 for the standard, toon and dis
 | Change | Where |
 | --- | --- |
 | Rules, camera, light and text | [main.cpp](main.cpp) |
+| Animation | `model.play("walk")` in [main.cpp](main.cpp) loops the first clip whose name contains that word |
 | Models | Put `.glb` files in [models](models), delete `robot.glb` and run again. The first by name is the player |
 | Surface shaders | [shaders](shaders), then the name in `CMakeLists.txt` and in `Quality::shaders` |
 | Fonts | [fonts](fonts), then the file name in `main.cpp` |
 | Keys, window and loading | [host](host) |
 | Title and the path to RaySynapse | `raysynapse.json` |
 
-Each model is scaled so its longest side is 1.6 m. Characters arrive in their rest pose and stand still. Playing their animation needs the engine's animation module.
+Each model is scaled so its longest side is 1.6 m. The player uses clips named like `Walk` and `Idle`, or the first clip in the file. The build prints the names it found. Export walks in place, without forward movement.
 
 `NotoSansCJK-sample.ttf` holds only the characters of the sample greetings. Replace it with a full font before writing your own Japanese, Chinese or Korean text. Missing characters show as a box.
 

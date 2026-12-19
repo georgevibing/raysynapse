@@ -3,18 +3,22 @@
 
 #include "game.hpp"
 
+#include <engine/animation/skin-range.hpp>
 #include <engine/assets/pack.hpp>
 #include <engine/render/append.hpp>
 #include <engine/materials/environment.hpp>
 #include <engine/render/mesh.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <memory>
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace host {
@@ -27,10 +31,39 @@ inline std::vector<std::byte> readFile(const std::filesystem::path& path) {
     return {bytes.begin(), bytes.end()};
 }
 
+// Skeleton, shape keys and clips of one model. The player can also layer clips, aim bones and
+// reach for targets. See engine/animation/README.md in the RaySynapse checkout.
+struct Motion {
+    engine::animation::Actor actor;
+    engine::animation::Player player;
+
+    // The first clip whose name contains the word in any case, or the first clip in the file.
+    [[nodiscard]] int find(std::string_view word) const {
+        const auto same = [](char a, char b) {
+            const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? char(c + 32) : c; };
+            return lower(a) == lower(b);
+        };
+        const auto& clips = actor.rig.clips;
+        const auto found = std::ranges::find_if(
+            clips, [&](const auto& clip) { return !std::ranges::search(clip.name, word, same).empty(); });
+        return found == clips.end() ? 0 : int(found - clips.begin());
+    }
+};
+
 struct Model {
     std::string name;
     std::uint32_t node = 0; // Move this node. The model stands on it, scaled so its longest side is 1.6 m.
     std::uint32_t firstMaterial = 0, materialCount = 0;
+    float scale = 1; // Metres in the world for each unit in the file.
+    std::unique_ptr<Motion> motion; // Empty for a model without animation.
+
+    // Loop a clip and blend into it. Call every frame with the clip you want. Only a change has an effect.
+    void play(std::string_view word, float fadeSeconds = .2f) {
+        if (!motion)
+            return;
+        if (const int clip = motion->find(word); clip != motion->player.clip())
+            motion->player.play(clip, true, fadeSeconds);
+    }
 };
 
 struct World {
@@ -40,6 +73,13 @@ struct World {
     void place(const Model& model, glm::vec3 position, float heading) {
         scene.nodes[model.node].local =
             glm::rotate(glm::translate(glm::mat4(1), position), heading, glm::vec3(0, 1, 0));
+    }
+    // Move every animated model forward. Draw with Effects::packedMotion so they leave no trail.
+    void animate(float seconds) {
+        for (auto& model : models)
+            if (model.motion && !(model.motion->player.advance(seconds) &&
+                                  engine::animation::skinRange(scene, model.motion->actor, model.motion->player, true)))
+                throw std::runtime_error("Cannot animate " + model.name);
     }
     std::span<engine::render::Material> materials(const Model& model) {
         return std::span(scene.materials).subspan(model.firstMaterial, model.materialCount);
@@ -89,43 +129,97 @@ inline engine::render::Scene makeGround() {
     return builder.finish();
 }
 
+struct Fit {
+    glm::vec3 foot;
+    float size;
+};
+inline Fit fit(glm::vec3 low, glm::vec3 high) {
+    const auto size = high - low;
+    return {{(low.x + high.x) / 2, low.y, (low.z + high.z) / 2}, std::max({size.x, size.y, size.z})};
+}
+
+inline Fit fit(engine::render::Scene& model) {
+    model.updateWorld();
+    glm::vec3 low(std::numeric_limits<float>::max()), high(-low);
+    for (const auto& draw : model.draws)
+        for (int corner = 0; corner < 8; ++corner) {
+            const glm::vec3 p(corner & 1 ? draw.maximum.x : draw.minimum.x,
+                              corner & 2 ? draw.maximum.y : draw.minimum.y,
+                              corner & 4 ? draw.maximum.z : draw.minimum.z);
+            const auto q = glm::vec3(model.nodes[draw.node].world * glm::vec4(p, 1));
+            low = glm::min(low, q);
+            high = glm::max(high, q);
+        }
+    return fit(low, high);
+}
+
+// Stand on the first frame of the resting clip. Take the largest pose, so a model that grows still fits.
+inline Fit fit(Motion& motion) {
+    auto& player = motion.player;
+    const auto clip = motion.find("idle");
+    bool ready = player.bind(motion.actor.rig) && player.play(clip);
+    auto pose = motion.actor.rig.vertices;
+    Fit result{};
+    for (int i = 7; i >= 0 && ready; --i) {
+        ready = player.seek(motion.actor.rig.clips[std::size_t(clip)].duration * i / 8) && player.skin(pose);
+        const auto now = fit(player.minimum(), player.maximum());
+        result = {now.foot, std::max(result.size, now.size)};
+    }
+    if (!ready)
+        throw std::runtime_error("The animation cannot be played");
+    return result;
+}
+
 // CMake imports models/*.glb and lists the results in content/models/list.txt.
 inline World loadWorld(const std::filesystem::path& content) {
     using namespace engine::render;
     World world{makeGround(), {}};
+    auto& scene = world.scene;
     std::ifstream list(content / "models/list.txt");
     if (!list)
         throw std::runtime_error("Cannot read the model list. Build the project again.");
+    std::vector<std::vector<std::byte>> files;
     for (std::string name; std::getline(list, name);) {
         if (!name.empty() && name.back() == '\r')
             name.pop_back();
         if (name.empty())
             continue;
-        auto model = engine::assets::loadScene(content / "models" /
-                                               std::filesystem::path(std::u8string(name.begin(), name.end())));
-        model.updateWorld();
-        glm::vec3 low(std::numeric_limits<float>::max()), high(-low);
-        for (const auto& draw : model.draws)
-            for (int corner = 0; corner < 8; ++corner) {
-                const glm::vec3 p(corner & 1 ? draw.maximum.x : draw.minimum.x,
-                                  corner & 2 ? draw.maximum.y : draw.minimum.y,
-                                  corner & 4 ? draw.maximum.z : draw.minimum.z);
-                const auto q = glm::vec3(model.nodes[draw.node].world * glm::vec4(p, 1));
-                low = glm::min(low, q);
-                high = glm::max(high, q);
-            }
-        const auto size = high - low;
-        const float scale = 1.6f / std::max({size.x, size.y, size.z, 1e-6f});
-        const glm::vec3 foot((low.x + high.x) / 2, low.y, (low.z + high.z) / 2);
-        auto& nodes = world.scene.nodes;
-        const auto pivot = std::uint32_t(nodes.size());
-        nodes.push_back({name, -1});
-        nodes.push_back({name + " fit", int(pivot),
-                         glm::translate(glm::scale(glm::mat4(1), glm::vec3(scale)), -foot)});
-        const auto range = appendStatic(world.scene, std::move(model), int(pivot + 1));
-        world.models.push_back({name, pivot, range.firstMaterial, range.materialCount});
+        files.push_back(readFile(content / "models" / std::filesystem::path(std::u8string(name.begin(), name.end()))));
+        world.models.push_back({.name = name});
     }
-    world.scene.updateWorld();
+    // Animated vertices are uploaded every frame and must follow all the fixed ones.
+    for (const bool animated : {false, true})
+        for (std::size_t i = 0; i < files.size(); ++i) {
+            constexpr std::string_view signature = "SKIN0001";
+            const auto& bytes = files[i];
+            auto& model = world.models[i];
+            if (std::ranges::equal(std::span(bytes).first(std::min(bytes.size(), signature.size())),
+                                   std::as_bytes(std::span(signature))) != animated)
+                continue;
+            model.node = std::uint32_t(scene.nodes.size());
+            scene.nodes.push_back({model.name, -1});
+            scene.nodes.push_back({model.name + " fit", int(model.node)});
+            model.firstMaterial = std::uint32_t(scene.materials.size());
+            Fit space{};
+            if (animated) {
+                model.motion = std::make_unique<Motion>();
+                auto& actor = model.motion->actor = engine::animation::appendActor(scene, bytes);
+                scene.nodes[actor.node].parent = int(model.node + 1);
+                space = fit(*model.motion);
+            } else {
+                auto still = engine::assets::loadScene(bytes);
+                space = fit(still);
+                (void)appendStatic(scene, std::move(still), int(model.node + 1));
+            }
+            model.scale = 1.6f / std::max(space.size, 1e-6f);
+            scene.nodes[model.node + 1].local =
+                glm::translate(glm::scale(glm::mat4(1), glm::vec3(model.scale)), -space.foot);
+            model.materialCount = std::uint32_t(scene.materials.size()) - model.firstMaterial;
+        }
+    // The second pass gives every vertex a previous position equal to its first one.
+    world.animate(0);
+    world.animate(0);
+    scene.updateWorld();
     return world;
 }
 

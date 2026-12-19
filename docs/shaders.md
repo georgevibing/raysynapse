@@ -50,7 +50,7 @@ Set `DrawStyle::parameters` in the draw policy instead to give two objects with 
 | `MaterialInput` | Meaning |
 | --- | --- |
 | `position` | World position in metres |
-| `local` | Position in the mesh's own space. Patterns stay attached when it moves |
+| `local` | Position in the mesh's own space. Patterns stay attached when it moves. On a skinned mesh this is the posed position, so a pattern slides as the pose changes. Use `uv` to keep it fixed |
 | `normal` | World normal on the visible side, before the normal map |
 | `uv`, `color` | Texture coordinate and vertex colour |
 | `parameters` | Your four numbers |

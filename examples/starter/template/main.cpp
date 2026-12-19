@@ -74,16 +74,19 @@ class MyGame final : public host::Game {
             heading += .6f * seconds; // Show every side while nobody plays.
         }
         for (std::size_t i = 0; i < world.models.size(); ++i) {
-            const auto& model = world.models[i];
-            const float hop = std::abs(std::sin(time * 9)) * .08f * speed;
+            auto& model = world.models[i];
+            // Any clip name works here. A model without animation hops instead.
+            model.play(i == 0 && speed > 0 ? "walk" : "idle");
+            const float hop = model.motion ? 0 : std::abs(std::sin(time * 9)) * .08f * speed;
             // The first model plays. The others stand behind it, left and right.
             const vec3 seat(float((i + 1) / 2) * (i % 2 ? 2.4f : -2.4f), 0, -2);
             world.place(model, i ? seat : position + vec3(0, hop, 0), i ? time * .5f + float(i) : heading);
             for (auto& material : world.materials(model)) {
                 material.shader = look;
-                material.parameters = look == toon ? vec4(4, .6f, 0, 0) : vec4(burn(), 2.2f, 4, 0);
+                material.parameters = look == toon ? vec4(4, .6f, 0, 0) : vec4(burn(), 2.8f * model.scale, 4, 0);
             }
         }
+        world.animate(seconds);
     }
 
     void draw(unsigned width, unsigned height) override {
@@ -114,6 +117,7 @@ class MyGame final : public host::Game {
         effects.bias = .01f;
         effects.indirect = effects.bounceRadius = effects.reflections = 0;
         effects.samples = 1;
+        effects.packedMotion = true; // Animated models report how they moved, so they leave no trail.
         effects.environmentScale = .6f;
         effects.finish = {.filmic = true, .contrast = 1.05f, .saturation = 1.1f, .bloom = .15f};
         const float aspect = float(width) / float(height);
