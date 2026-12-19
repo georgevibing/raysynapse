@@ -435,7 +435,8 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #ifdef LOBES
     // Add the copied opaque scene through the surface. It is exposed and fogged already.
     [branch] if(s.lobe.transmission>0 && a.detail.w==0 && !meter)
-        o.hdr.rgb=min(o.hdr.rgb+lobeTransmission(s.lobe,a,s.base.rgb,s.rough,s.metal,s.n,v,i.position,i.clip.xy),65000);
+        o.hdr.rgb=min(o.hdr.rgb+lobeTransmission(s.lobe,a,s.base.rgb,s.rough,s.metal,s.n,v,i.position,i.clip.xy,
+                                                       axialDepth),65000);
 #endif
     // The resolved history lives at pixel centers, independent of the sampling jitter.
     float previousW=parallel?1.:i.previous.w;

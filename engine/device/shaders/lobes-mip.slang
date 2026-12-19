@@ -1,5 +1,7 @@
 // Opaque scene colour for transmission (Quality::lobes). psCopy writes level 0 from the HDR
-// target with the clear colour where nothing was drawn, exactly as the resolve composites it.
+// target with the clear colour where nothing was drawn, exactly as the resolve composites it,
+// and the view depth from the motion target in alpha (0 where nothing was drawn, the nearest
+// sample at 4x). Further levels average it and are read for colour only.
 // Compile with MULTISAMPLED to average the samples of a 4x target. psMip box-filters each
 // further level. One fullscreen triangle per level. Reads stay inside the valid rectangle.
 #include "types.slang"
@@ -44,16 +46,20 @@ float4 psCopy(float4 position : SV_Position) : SV_Target0 {
     uint width,height,samples;
     source.GetDimensions(width,height,samples);
     float3 sum=0;
+    float nearest=0;
     for(uint k=0;k<samples;++k) {
         float4 c=source.Load(p,int(k));
-        if(motion.Load(p,int(k)).w==0) c.rgb+=storedClear()*(1-c.a);
+        float depth=motion.Load(p,int(k)).w;
+        if(depth==0) c.rgb+=storedClear()*(1-c.a);
+        else nearest=nearest==0 ? depth : min(nearest,depth);
         sum+=c.rgb;
     }
-    return float4(sum/float(samples),1);
+    return float4(sum/float(samples),nearest);
 #else
     float4 c=source.Load(int3(p,0));
-    if(motion.Load(int3(p,0)).w==0) c.rgb+=storedClear()*(1-c.a);
-    return float4(c.rgb,1);
+    float depth=motion.Load(int3(p,0)).w;
+    if(depth==0) c.rgb+=storedClear()*(1-c.a);
+    return float4(c.rgb,depth);
 #endif
 }
 

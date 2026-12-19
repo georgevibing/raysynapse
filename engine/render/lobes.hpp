@@ -305,6 +305,9 @@ inline glm::dvec3 refract(glm::dvec3 incident, glm::dvec3 n, double eta) {
     const double c = glm::dot(n, incident), k = 1 - eta * eta * (1 - c * c);
     return k < 0 ? glm::dvec3(0) : eta * incident - (eta * c + std::sqrt(k)) * n;
 }
+// The shader moves the scene-colour lookup at most this fraction of the shorter view side, and
+// keeps the unrefracted pixel when the lookup leaves the view or lands on a nearer surface.
+constexpr double maxScreenOffset = .125;
 // Offset from the surface to the point seen through a volume: the refracted view ray, long
 // enough to cross `thickness` (world units) along the normal, as lobes.slang.
 inline glm::dvec3 volumePath(glm::dvec3 v, glm::dvec3 n, double ior, double thickness) {

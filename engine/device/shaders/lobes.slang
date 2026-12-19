@@ -136,9 +136,10 @@ float3 lobeSheenAmbient(Lobes l,float nv) {
 [[vk::binding(0,2)]] Texture2D<float4> sceneColour : register(t10);
 
 // Scene colour seen through the surface, already exposed like the HDR target. Thin walls
-// pass straight through. A volume refracts the view ray by thickness in world units.
+// pass straight through. A volume refracts the view ray by thickness in world units. `depth`
+// is the surface's view depth, as the motion target stores it.
 float3 lobeTransmission(Lobes l,Instance a,float3 pigment,float rough,float metal,float3 n,float3 v,
-                        float3 position,float2 pixel) {
+                        float3 position,float2 pixel,float depth) {
     float nv=max(dot(n,v),.001);
     float alpha=square(max(.072,rough));
     float weight=l.transmission*(1-metal)*dielectricRemainder(l,nv,alpha)
@@ -157,7 +158,17 @@ float3 lobeTransmission(Lobes l,Instance a,float3 pigment,float rough,float meta
         float3 into=unit(refract(-v,n,1/l.ior));
         ray=into*(l.thickness/max(dot(-n,into),.2))*scale;
         float4 clip=frame.vp.apply(float4(position+ray,1));
+        float2 origin=pixel;
         if(clip.w>1e-6) pixel=(clip.xy/clip.w*float2(.5,-.5)+.5)*frame.screen.xy;
+        // At most an eighth of the shorter view side away (render::lobes::maxScreenOffset).
+        float2 shift=pixel-origin;
+        float reach=.125*min(frame.screen.x,frame.screen.y), span=length(shift);
+        if(span>reach) pixel=origin+shift*(reach/span);
+        // A lookup outside the view, or onto a surface in front of this one, keeps the
+        // unrefracted pixel. Level 0 alpha holds the copied view depth, 0 where nothing drew.
+        bool outside=any(pixel<0) || any(pixel>=frame.screen.xy);
+        float nearer=outside ? 0 : sceneColour.Load(int3(int2(pixel),0)).a;
+        if(outside || (nearer>0 && nearer<depth*.998)) pixel=origin;
     }
     uint width,height,levels;
     sceneColour.GetDimensions(0,width,height,levels);
