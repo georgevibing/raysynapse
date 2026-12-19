@@ -64,6 +64,12 @@ Transform pageMatrix(uint face) {
     return m;
 }
 
+// Compiling a filter slows every page receiver, even where the spread is zero.
+// Select one per program. 0 is the full disk, 1 the compact tent and 2 bilinear.
+#ifndef PAGE_FILTER
+#define PAGE_FILTER 0
+#endif
+#if PAGE_FILTER==0
 // Contact-hardening filter. Nine gathers provide the blocker search and
 // filter samples together. Bilinear weights reproduce the hard path at
 // contact. A continuous disk footprint is bounded by the four-texel guard.
@@ -106,12 +112,42 @@ float pageSoft(float2 at,uint layer,float refDepth,float2 slope,float spread) {
     }
     return lerp(hard,lit/max(area,1.e-6),smoothstep(.25,.95,radius));
 }
+#elif PAGE_FILTER==1
+// Four gathers estimate the blocker distance, the bilinear edge at contact and
+// a 4x4 tent in one pass, so no sample stays live for a second loop.
+float pageCompact(float2 at,uint layer,float refDepth,float2 slope,float spread) {
+    float2 pixel=at-.5;
+    float2 f=frac(pixel);
+    uint2 base=uint2(floor(pixel))-1u;
+    float hard=0.,wide=0.,sum=0.,blocked=0.;
+    [unroll] for(uint j=0;j<2;++j) [unroll] for(uint i=0;i<2;++i) {
+        uint2 ij=uint2(i,j)*2u;
+        float4 texels=pageGather(base+ij,layer);
+        float4 x=float4(0,1,1,0)+float(ij.x)-1.-f.x;
+        float4 y=float4(1,1,0,0)+float(ij.y)-1.-f.y;
+        PAGE_PRECISE float4 reference=refDepth+x*slope.x+y*slope.y;
+        float4 gap=max(0.,texels-saturate(reference));
+        float4 lit=step(gap,0.);
+        float4 tent=(2.-abs(x))*(2.-abs(y));
+        hard+=dot(saturate(1.-abs(x))*saturate(1.-abs(y)),lit);
+        wide+=dot(tent,lit);
+        sum+=dot(tent,gap);
+        blocked+=dot(tent,1.-lit);
+    }
+    if(blocked<=0.) return 1.;
+    return lerp(hard,wide/16.,smoothstep(.25,1.5,spread*sum/blocked));
+}
+#endif
 // The page index is one-based. Neighbouring projections render a common
 // four-texel guard band so the hardware comparison never clamps at a seam.
 float pageRead(uint slot,float2 coord,float refDepth,float2 slope,float tolerance,float spread) {
     float2 at=coord*float(shadowTable[3])+4.;
     uint layer=slot-1u;
+#if PAGE_FILTER==0
     if(spread>0.) return pageSoft(at,layer,refDepth,slope,spread);
+#elif PAGE_FILTER==1
+    if(spread>0.) return pageCompact(at,layer,refDepth,slope,spread);
+#endif
     if(abs(slope.x)+abs(slope.y)<=tolerance)
         return pageCompare(at/float(shadowTable[0]),layer,refDepth);
     // Compare each depth against its own receiver-plane intersection.
@@ -167,11 +203,13 @@ float pageFilter(uint face,Transform transform,float4 clip,float3 geometricNorma
     // depth equals (z_receiver - z_blocker) / z_blocker. For an orthographic
     // source convert depth back to metres and apply its angular radius.
     float spread=0.;
+#if PAGE_FILTER!=2
     if(frame.filterData.w>0.) {
         float emitter=asfloat(shadowTable[face+18]);
         float world=emitter<0.?frame.filterData.w/(frame.filterData.x*derivative):emitter/depth;
         spread=world*float(shadowTable[3])/(clip.w*width);
     }
+#endif
     uint n=shadowTable[face+19];
     float weight=0.,fine=0.;
     // Keep a single filter body after driver inlining. A resident child

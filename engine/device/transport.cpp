@@ -120,6 +120,8 @@ void Pipeline::setShadowPages(const render::shadows::Options& options) {
         throw std::logic_error("Reserve a shadow page pool on the photometric raster pipeline");
     detail::validatePages(pageCount, pageSize, directionalRefinement, options);
     if (options != shadowOptions) {
+        if (batch || preparing)
+            throw std::logic_error("Present offscreen views before changing shadow pages");
         shadowOptions = options;
         reset();
     }
@@ -142,18 +144,18 @@ void Pipeline::setTriangleOrder(std::optional<render::TriangleOrderLimits> limit
 }
 
 void Pipeline::setTargets(std::span<const RenderTarget> list) {
-    if (batch)
+    if (batch || preparing)
         throw std::logic_error("Present the active batch before changing render targets");
     detail::validateTargets(list, shadowScene->materials.size(), 16384);
     if (std::ranges::equal(list, targets))
         return;
-    if (!list.empty() && (!photometric || tracing() || shadowSet || !mapState.empty() || bendSize))
-        throw std::logic_error("Use photometric raster with CPU deformation, fixed maps and no shadow pages for render targets");
+    if (!list.empty() && (!photometric || tracing() || !mapState.empty() || bendSize))
+        throw std::logic_error("Use photometric raster with CPU deformation and fixed maps for render targets");
     std::vector<RenderTarget> specs(list.begin(), list.end());
     std::vector<std::unique_ptr<View>> next;
     next.reserve(list.size());
     for (size_t i = 0; i < list.size(); ++i)
-        next.emplace_back(std::make_unique<View>(*shadowScene));
+        next.emplace_back(std::make_unique<View>(*shadowScene, shadowSet != nullptr));
     configureTargets(list);
     targets.swap(specs);
     views.swap(next);
@@ -322,6 +324,11 @@ void validateQuality(const Quality& quality) {
         throw std::invalid_argument("Live material maps require photometry");
     if (quality.directionalRefinement && !quality.shadowPages)
         throw std::invalid_argument("Directional refinement requires shadow pages");
+    if (quality.pageFilter != PageFilter::soft &&
+        (!quality.photometric || !quality.shadowPages || quality.atmosphere || quality.sampleCutouts ||
+         quality.directionalRefinement))
+        throw std::invalid_argument("Compact and hard page filters require a photometric page pool without atmosphere, "
+                                    "cutout coverage or directional refinement");
     if (quality.separateCoverage && (!quality.photometric || quality.sceneSamples != 4))
         throw std::invalid_argument("Separate transparent coverage requires four photometric scene samples");
     if (quality.sampleCutouts && (!quality.photometric || quality.sceneSamples != 4))

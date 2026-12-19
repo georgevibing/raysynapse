@@ -32,6 +32,8 @@ Try the photometric Pipeline in [Night Shift](night-shift.md) with `./dev.cmd ga
 
 **Night Shift.** [Meet the crew](night-shift.md#meet-the-crew) with **C**, use **V** to follow the clerk on foot and turn to watch the 23:07 leave. The [station and motion checks](progress.md#the-last-train) cover the game example.
 
+**Spotlight shadows.** [Shadow pages now work with render targets](progress.md#cast-spotlight-shadows-in-every-view). Try Night Shift with `--pipeline --local-shadows`. This closes the parked parcel contact issue when the option is on. Choose the default filter from one MacBook Air run at 1080p. Take the best looking option with GPU p95 at or below 16.67 ms and frame p95 below 20 ms. If the game misses that with shadows off, leave the filters alone and work on base scene cost, with at most two attempts before parking it.
+
 **Game API follow-up.** [Night Shift](progress.md#night-shift-and-game-apis) now supports [live resolution changes and zoom](progress.md#zoom-and-change-resolution-in-play). Preserve the new near-miss test when changing interaction prompts. [Tidal Relay](../examples/orbit/README.md) exercises spawning, an overhead camera and streamed geometry. Measure culling, deformation and uploads at the same camera and resolution before enabling them by default.
 
 **Completed in the viewer.** [Reload an animated prop](progress.md#live-asset-replacement) on both players, keep the old scene after a rejected import and [match a grade](controls.md#match-a-graded-capture) across tools. The sign and ticket exercise one viewer and one environment. Reload pauses rendering.
@@ -56,7 +58,7 @@ These investigations retain their original failures and still count against the 
 | Issue | Keep for reproduction | Reopen when |
 |---|---|---|
 | P1.3 · Split allocation | [43.15 ms once at tick 36](progress.md#fit-the-camera) with the spare layout disabled. Use K before V if memory permits. | A ready switch exceeds 33 ms or the unretained delay recurs in ordinary play. Record allocation and scheduling together. |
-| P2.1 · Parcel contact | [The wrapper meets the floor](progress.md#inspect-a-live-camera) under the station roof. Use paused side views to check placement. Leave the geometry and directional bias alone. | A supported local shadow path can compare the grille spotlight on both views, or a typical drop shows a physical gap. |
+| P1.5 / P3.1 · Shadow page shading cost | [Three filters](progress.md#cast-spotlight-shadows-in-every-view) add 2.5, 1.7 or 1.0 ms GPU p95 to Night Shift on an RTX 4090. One page per light and packed filter samples did not help. Keep shadows opt-in. | A MacBook Air run sets the low-end budget and the default filter. |
 | P1.5 · Native scene cost | [Studio](progress.md#estimate-albedo-detail) rose 0.04–0.09 ms at median trial p95 with mip inspection off. Use the existing raster path within its budget. | A game shows a meaningful loss or a separately compiled inspector can isolate the cost without a startup regression. |
 | P1.3 / P2.3 · First mixed switch | [First use](progress.md#switch-resolution-with-the-camera) can miss 60 Hz. Keep one scale for both views when the first cut is critical. | The host knows both sizes before play or can prepare a replacement off the critical path. |
 | P1.5 · Studio repeatability | [Two single-code differences](progress.md#inspect-a-shading-normal) on the D3D12 rangefinder. Use default mode for exact comparisons. | A change is visible, the difference grows, a deterministic Studio capture is required or draw-level evidence identifies a cause. |

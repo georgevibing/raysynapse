@@ -49,7 +49,7 @@ $env:PLAYWRIGHT_PATH = "C:\tools\qa\node_modules\playwright"
 node examples/game/measure/run.mjs --adapter 4090 --mode check --out out/game-measure/views
 ```
 
-Replace `4090` with part of the actual adapter name. The check rejects an unexpected adapter or a software fallback. Add `--low-power` to request the other adapter, for example `--adapter Radeon --low-power --backend native`. The OS or browser may ignore that preference. A mismatch fails the run. On Windows choose the high-performance device for the two applications in Graphics settings before testing if necessary. See the [Playwright setup](../review.md#run-it). The native-only run has no Playwright dependency.
+Replace `4090` with part of the actual adapter name. The check rejects an unexpected adapter or a software fallback. Add `--low-power` to request the other adapter, for example `--adapter NAME --low-power --backend native`. The OS or browser may ignore that preference. A mismatch fails the run. On Windows choose the high-performance device for the two applications in Graphics settings before testing if necessary. See the [Playwright setup](../review.md#run-it). The native-only run has no Playwright dependency.
 
 Check the saved split images at tick 251. Look for the key, monitor, clerk, HUD and counter camera. Verify that lighting and shadows actually change between renderers. The check verifies the renderer, split dimensions and win/reset sequence, records PNG hashes and rejects identical controls. The web check also validates the final render pass labels. Inspect the images before spending GPU time. A difference in hashes alone cannot tell you whether the image improved.
 
@@ -116,6 +116,10 @@ The player steps exactly 1/60 s per tick. The first 191 ticks visit the counter,
 | 343–719 | Train exit and the revealed skyline |
 
 Use `game.exe --pipeline --measure --size 1920x1080` or `?pipeline&measure` to run a player directly. Use `--forward` or `?forward&measure` for the control. Append `--smoke 252` or `&smoke=252` for the same warm split prefix. A prefix can have 1–912 ticks. The win check restarts with the game. Ordinary smoke commands retain their original route and length limits.
+
+## Compare spotlight shadows
+
+Add `--local-shadows`, `--compact-shadows` or `--hard-shadows` to a `--renderer pipeline` run and leave it off for the control. Use a new output folder for each run. The runner fails if the player reports no resident shadow pages and records the count in `trials[].shadowPages`.
 
 ## Budget for this route
 

@@ -70,6 +70,7 @@ set_target_properties(game PROPERTIES
 engine_stage_forward(game)
 engine_stage_pipeline(game)
 engine_stage_photometric(game)
+engine_stage_page_filters(game)
 
 if(EMSCRIPTEN)
     find_program(GAME_NODE node REQUIRED NO_CMAKE_FIND_ROOT_PATH)

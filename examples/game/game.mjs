@@ -457,21 +457,25 @@ async function boot() {
     if (!(scale >= 0.25 && scale <= 2))
         throw new PlayerError("Invalid render scale", "Use ?scale=S with S from 0.25 to 2, for example ?scale=0.75.")
     const pipeline = params.has("pipeline"), probes = !params.has("no-probes"), lens = params.has("lens")
+    const shadows = ["hard", "compact", "local"].find(name => params.has(name + "-shadows")), localShadows = Boolean(shadows)
     if (pipeline && params.has("forward"))
         throw new PlayerError("Conflicting renderers", "Choose ?pipeline or ?forward.")
     if (!pipeline && inspectLayers)
         throw new PlayerError("Pipeline required", "Use ?pipeline&layers to inspect camera coverage.")
-    if (!pipeline && (!probes || lens))
-        throw new PlayerError("Pipeline required", "Use ?pipeline&lens or ?pipeline&no-probes.")
+    if (!pipeline && (!probes || lens || localShadows))
+        throw new PlayerError("Pipeline required", "Use ?pipeline&lens, ?pipeline&local-shadows or ?pipeline&no-probes.")
     status.renderer = pipeline ? "pipeline" : "forward"
     status.probes = pipeline && probes
     status.lens = lens
+    status.localShadows = localShadows
+    status.shadowFilter = shadows === "local" ? "soft" : shadows
     if (params.has("ticket-run") && !smokeFrames)
         throw new PlayerError("Scripted parcel requires a smoke run", "Use ?varnish to play or add &smoke=60.")
     status.varnish = params.has("varnish")
     const flags = Number(pipeline) | Number(!probes) << 1 | Number(lens) << 2
         | Number(params.has("lines")) << 3 | Number(status.varnish) << 4 | Number(params.has("ticket-run")) << 5
         | Number(inspectLayers) << 6
+        | Number(localShadows) << 7 | Number(shadows === "compact") << 8 | Number(shadows === "hard") << 9
     status.scale = scale
     const opened = await openDevice()
     limit = Math.min(8192, opened.limit)

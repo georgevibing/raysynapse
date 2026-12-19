@@ -448,6 +448,27 @@ void options() {
     require(!gpu::Quality{}.directionalRefinement, "Unexpected directional refinement default");
     rejects([] { gpu::detail::validateQuality({.photometric = true, .directionalRefinement = true}); });
     gpu::detail::validateQuality({.photometric = true, .shadowPages = 1, .directionalRefinement = true});
+    const gpu::Quality hard{.photometric = true, .shadowPages = 1, .pageFilter = gpu::PageFilter::hard};
+    gpu::detail::validateQuality(hard);
+    auto compact = hard;
+    compact.pageFilter = gpu::PageFilter::compact;
+    gpu::detail::validateQuality(compact);
+    require(std::string_view(gpu::detail::pageProgram(hard)) == "hard-pages" &&
+                std::string_view(gpu::detail::pageProgram(compact)) == "compact-pages" &&
+                std::string_view(gpu::detail::pageProgram({})) == "center-pages",
+            "Unexpected page receiver program");
+    rejects([] { gpu::detail::validateQuality({.photometric = true, .pageFilter = gpu::PageFilter::hard}); });
+    rejects([&] {
+        auto refined = hard;
+        refined.directionalRefinement = true;
+        gpu::detail::validateQuality(refined);
+    });
+    rejects([&] {
+        auto cutouts = hard;
+        cutouts.sceneSamples = 4;
+        cutouts.sampleCutouts = true;
+        gpu::detail::validateQuality(cutouts);
+    });
     render::shadows::Options pages;
     pages.directional = true;
     pages.cascades = 1;

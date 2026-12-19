@@ -73,6 +73,23 @@ test("the same Pipeline grade reaches both players for check, time and probe", (
     }
 })
 
+test("local shadows reach both players only when requested with Pipeline", () => {
+    const args = ["--adapter", "4090", "--renderer", "pipeline"]
+    const base = {...parse(args), count: prefix}, request = {...parse([...args, "--local-shadows"]), count: prefix}
+    assert.equal(base.localShadows, undefined)
+    assert.doesNotMatch(playerQuery(base), /local-shadows/)
+    assert.equal(playerQuery(request), playerQuery(base) + "&local-shadows")
+    assert.deepEqual(nativeArgs(request), [...nativeArgs(base), "--local-shadows"])
+    for (const name of ["compact-shadows", "hard-shadows"]) {
+        const other = {...parse([...args, "--" + name]), count: prefix}
+        assert.equal(playerQuery(other), playerQuery(base) + "&" + name)
+        assert.deepEqual(nativeArgs(other), [...nativeArgs(base), "--" + name])
+        assert.throws(() => parse([...args, "--local-shadows", "--" + name]), /Choose one/)
+    }
+    for (const renderer of ["both", "forward"])
+        assert.throws(() => parse(["--adapter", "4090", "--renderer", renderer, "--local-shadows"]), /--renderer pipeline/)
+})
+
 test("a grade requires Pipeline and a single bounded decimal per control", () => {
     for (const renderer of ["both", "forward"])
         assert.throws(() => parse(["--adapter", "4090", "--renderer", renderer, "--contrast", "1"]), /--renderer pipeline/)

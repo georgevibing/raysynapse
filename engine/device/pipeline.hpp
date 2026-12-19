@@ -20,6 +20,9 @@ struct Environment;
 namespace engine::gpu {
 // Automatic chooses hardware queries if available. Required fails explicitly.
 enum class Tracing { raster, automatic, required };
+// Edge filter for shadow pages, from best looking to cheapest. Fixed when the pipeline
+// is created. Hard ignores emitter radius and penumbra on pages only.
+enum class PageFilter { soft, compact, hard };
 struct Quality {
     unsigned shadowResolution = 1024;
     Tracing tracing = Tracing::raster;
@@ -37,6 +40,9 @@ struct Quality {
     // Reserve the centroid-capable program at creation. setShadowPages
     // can then toggle Options::refineDirectional without rebuilding a pipeline.
     bool directionalRefinement = false;
+    // Compact and hard require engine_stage_page_filters and photometric raster
+    // without atmosphere, cutout coverage or directional refinement.
+    PageFilter pageFilter = PageFilter::soft;
     // Stage physical-joint-ps to make the alternate opaque pass available.
     bool jointFiltering = false;
     bool materialMaps = false; // Opt into render-thread overlays on photometric pipelines.
@@ -190,6 +196,7 @@ class Pipeline final {
 
     // Only the selected sources use the page pool. The sun retains the
     // reflective-map fallback when it is not selected. See shadows::Options.
+    // Window and target views share one pool. Change options between frames.
     void setShadowPages(const render::shadows::Options& options);
     [[nodiscard]] render::shadows::Stats shadowStats() const {
         return shadowSet ? shadowSet->stats() : render::shadows::Stats{};
@@ -299,8 +306,10 @@ class Pipeline final {
         bool reconstruction = false;
     } direct;
     struct View {
-        explicit View(const render::Scene& scene) : renderer(scene) {
+        View(const render::Scene& scene, bool pages) : renderer(scene) {
             renderer.output().firstDynamic = scene.deform.firstDraw;
+            if (pages)
+                renderer.output().casters.resize(scene.draws.size());
         }
         render::Renderer<1, Packet> renderer;
         History history;
@@ -309,7 +318,14 @@ class Pipeline final {
     std::unique_ptr<render::TriangleOrder> order;
     render::TriangleOrderStats lastOrder;
     bool gpuDeformation = false;
-    bool batch = false;
+    bool batch = false, preparing = false;
+    struct Preparing {
+        explicit Preparing(bool& value) : flag(value) { flag = true; }
+        ~Preparing() { flag = false; }
+        Preparing(const Preparing&) = delete;
+        Preparing& operator=(const Preparing&) = delete;
+        bool& flag;
+    };
     std::vector<RenderTarget> targets;
     std::vector<std::unique_ptr<View>> views;
     void configureTargets(std::span<const RenderTarget> list);
@@ -336,7 +352,12 @@ class Pipeline final {
         input.cut |= !effects.sharesHistory(history.effects) || lighting.exposure != history.light.exposure ||
                      selection.reconstructSpots != history.reconstruction ||
                      (!effects.continuousLighting && (lighting != history.light || history.lightsChanged));
-        const auto& packet = active.prepare(input, {sun}, std::forward<Policy>(policy));
+        // The policy is caller code. Replacing targets or shadow options from it
+        // would destroy or desynchronize the view being prepared.
+        const auto& packet = [&]() -> decltype(auto) {
+            const Preparing guard(preparing);
+            return active.prepare(input, {sun}, std::forward<Policy>(policy));
+        }();
         if (bend)
             active.output().bend = render::BendProfile::pose(*bend, lastBend, bendSize, packet.view.reset);
         try {

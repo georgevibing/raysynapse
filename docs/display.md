@@ -136,13 +136,33 @@ void drawViews(gpu::Pipeline& pipeline, const std::array<render::Perspective, 3>
 }
 ```
 
-Expect the torch cone in all three views, sun shadows under your casters and a map without perspective. The torch itself casts no shadow in this mode. [Night Shift](../examples/game/game.hpp) uses the same calls in `Game::draw`, with its room lamps and flashlight in `Game::lightRoom` and its shadow volume in `Game::configureLighting`.
+Expect the torch cone in all three views, sun shadows under your casters and a map without perspective. The torch casts no shadow until you [reserve shadow pages](#cast-spotlight-shadows-in-every-view). [Night Shift](../examples/game/game.hpp) uses the same calls in `Game::draw`, with its room lamps and flashlight in `Game::lightRoom` and its shadow volume in `Game::configureLighting`.
 
 - **Order and persistence.** Draw feeds first, as with the Device. A target that you skip keeps its image and starts fresh history on its next draw. Passing the same set again does nothing. A changed set starts every target black, undrawn and without history.
 - **Cuts and resets.** Set `ViewInput::cut` for a jump in that camera. Changing `Effects` other than `finish`, or the exposure, restarts history for the view that uses it. Without `continuousLighting`, a changed light set restarts every view. `reset()` also restarts them all.
 - **Resize.** `Pipeline::resize` changes only the window images and restarts all history. Call `setTargets` too if your targets follow the window.
 - **Per-view settings.** Lights stay set until the next `setLights`. `Lighting`, `Effects` and the draw policy belong to each `renderTo`, so you can keep [depth of field and motion blur](game-optics.md) on the player alone. [Local probes](local-probes.md) are also passed in `Effects` and need a baked environment.
 - **Cameras.** Perspective and [parallel](cameras.md#light-a-parallel-view) views can share a frame. A parallel view rejects `Quality::reversedDepth`, an atmosphere and active ray tracing.
+
+### Cast spotlight shadows in every view
+
+Reserve a page pool when you create the pipeline, then choose lights by their position in the list passed to `setLights`:
+
+```cpp
+engine::gpu::Quality quality{.photometric = true, .shadowPages = 8, .pageSize = 512};
+// After setLights and before the first renderTo of the frame:
+pipeline.setShadowPages({.lights = {0}, .divisions = 1});
+```
+
+- All views and the window share one pool. A page is reused while its light, resolution and casters match the previous view. Moving casters or lights redraw the pages they touch, and hiding the player's body in first person does not leak into the map.
+- Choose the lights once per frame. Changing the selection after `renderTo` throws `std::logic_error` until you call `present`.
+- With `divisions = 1`, a spot up to 60° half-angle needs one page. A wider spot or a point light needs six. A 512 px page is 1 MiB of depth.
+- A light inside an opaque lamp mesh is blocked by it. Leave that light out of the list or clear `castsShadow` on the mesh.
+- Pick the edge filter with `Quality::pageFilter`. `soft` is the default and looks best. `compact` keeps soft edges with fewer samples. `hard` has sharp, slightly stepped edges and costs least. Compact and hard need `engine_stage_page_filters(my_player)` in CMake.
+- On Direct3D 12 each target keeps up to three upload buffers of about 0.3 MB for the page table.
+- Reserving a pool selects a larger surface shader for every view, even with no light chosen. [Night Shift's measured cost](progress.md#cast-spotlight-shadows-in-every-view) added 1.0 ms with hard edges and 2.5 ms with soft edges on an RTX 4090. Leave `shadowPages` at zero when you do not need it.
+
+Call `setShadowPages({})` to remove the shadows. Recreate the pipeline with `shadowPages = 0` to recover the cost as well.
 
 ### Memory and speed
 
@@ -166,9 +186,10 @@ Each set of targets may use up to **768 MiB**, on top of the limits of 16 target
 | What happens | What to do |
 |---|---|
 | `setTargets` throws `std::length_error` | This synchronous rejection keeps the old set. Use fewer or smaller targets, or recreate the pipeline with `sceneSamples = 1` |
-| `setTargets` asks for photometric raster with CPU deformation, fixed maps and no shadow pages | Recreate the pipeline without ray tracing, `shadowPages`, `materialMaps`, `computeBend` or `skinning`, or draw one view with `draw` |
+| `setTargets` asks for photometric raster with CPU deformation and fixed maps | Recreate the pipeline without ray tracing, `materialMaps`, `computeBend` or `skinning`, or draw one view with `draw` |
 | `renderTo` throws `std::invalid_argument` | Correct the target, size, camera, lighting or effects and repeat that view. Earlier views stay recorded |
 | `present` rejects the HUD | The views stay recorded. Correct the `Hud` or pass an empty one and call `present` again |
+| `setShadowPages` asks you to present offscreen views | Choose shadowed lights before the first `renderTo` of a frame |
 | `present` reports no views | Call `renderTo` at least once first |
 | `draw` or `setTargets` asks you to present | Finish the recorded views with `present` |
 | A `hud-vs` or `hud-ps` file is missing | Add `engine_stage_hud(my_player)` and rebuild |

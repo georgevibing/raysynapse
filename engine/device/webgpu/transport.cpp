@@ -170,7 +170,7 @@ struct Pipeline::Impl final : MapScene {
                                  load("light-ps"), outputs, "vsLight", "psLight"});
         const auto shaders = pipelineLayout({sceneLayout, materialLayout});
         const std::string scenePass =
-            quality.shadowPages ? std::string(detail::pageProgram(quality.directionalRefinement)) + "-ps"
+            quality.shadowPages ? std::string(detail::pageProgram(quality)) + "-ps"
                                 : "scene-ps";
         // load adds the physical prefix only for fragment programs.
         const auto vertex = quality.differentialMotion      ? "physical-motion-scene-vs"

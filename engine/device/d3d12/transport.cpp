@@ -149,7 +149,7 @@ struct TransportStates {
             return dir / ((sky ? "atmosphere-" : physical ? "physical-" : "") + name + "-ps.dxil");
         };
         const std::string scene = trace   ? "ray"
-                                  : pages ? detail::pageProgram(quality.directionalRefinement)
+                                  : pages ? detail::pageProgram(quality)
                                           : "scene";
         const auto vertex = quality.differentialMotion      ? "physical-motion-scene-vs.dxil"
                             : quality.directionalRefinement ? "pages-scene-vs.dxil"
@@ -448,9 +448,11 @@ struct Pipeline::Impl {
             context.gpu->CreateDepthStencilView(shadowDepth.Get(), &slice, dsv.cpu(i + 2));
         }
         for (auto& upload : shadowUpload)
-            upload =
-                context.buffer(render::shadows::MAX_BYTES + layers * sizeof(detail::PageFrame),
-                               D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD, L"Shadow updates");
+            upload = pageUpload(layers);
+    }
+    d3d12::Resource pageUpload(UINT layers) {
+        return context.buffer(render::shadows::MAX_BYTES + layers * sizeof(detail::PageFrame),
+                              D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD, L"Shadow updates");
     }
     ~Impl() {
         try {
@@ -568,8 +570,6 @@ struct Pipeline::Impl {
             throw std::logic_error("Pipeline render targets require Tracing::raster");
         if (sets)
             throw std::logic_error("Pipeline render targets require Quality::materialMaps = false");
-        if (shadowDepth)
-            throw std::logic_error("Pipeline render targets do not support shadow pages");
         if (gpuDeformation)
             throw std::logic_error("Pipeline render targets require CPU deformation");
         auto next = std::make_unique<d3d12::TargetSet>();
@@ -750,6 +750,11 @@ struct Pipeline::Impl {
             lightStage = context.buffer(std::bit_ceil(lightBytes), D3D12_RESOURCE_STATE_GENERIC_READ,
                                         D3D12_HEAP_TYPE_UPLOAD, L"Light changes");
         }
+        // A view may be recorded several times before the window path advances,
+        // so each flight stages its own table. slot.begin() waits for its last use.
+        auto& pageStage = flight ? flight->shadows : shadowUpload[cursor];
+        if (shadowDepth && !pageStage)
+            pageStage = pageUpload(shadowDepth->GetDesc().DepthOrArraySize);
         if (offscreen) {
             // A fresh target has no history, whatever the caller's renderer remembers.
             if (!views->drawn[packet.target])
@@ -777,7 +782,7 @@ struct Pipeline::Impl {
             // to COMMON between executions. The first copy promotes it to COPY_DEST.
             list.CopyBufferRegion(localData.Get(), 0, stage.Get(), 0, bytes);
             if (shadowDepth) {
-                auto& upload = *shadowUpload[cursor].Get();
+                auto& upload = *pageStage.Get();
                 const Mapping data(upload);
                 std::memcpy(data.data(), packet.shadowWords.data(), packet.shadowWords.size_bytes());
                 auto* transforms = static_cast<std::byte*>(data.data()) + render::shadows::MAX_BYTES;
@@ -827,14 +832,29 @@ struct Pipeline::Impl {
         if (atmosphere)
             list.SetGraphicsRootDescriptorTable(ATMOSPHERE, active.gpu(firstMaterial - 1));
         geometry.bind(list);
-        const auto draw = [&](const auto& ids, const auto& pipelines, FrameStats::Pass* counts = nullptr) {
-            geometry.draw(list, active, ids, DRAW, MATERIAL,
+        const auto drawWith = [&](const d3d12::Descriptors& maps, const auto& ids, const auto& pipelines,
+                                  FrameStats::Pass* counts = nullptr) {
+            geometry.draw(list, maps, ids, DRAW, MATERIAL,
                           [&](unsigned, unsigned, unsigned side) { return Binding{pipelines[side].Get()}; }, counts);
+        };
+        const auto draw = [&](const auto& ids, const auto& pipelines, FrameStats::Pass* counts = nullptr) {
+            drawWith(active, ids, pipelines, counts);
         };
         if (shadowDepth) {
             if (!packet.changes.empty()) {
-                const auto matrices =
-                    shadowUpload[cursor]->GetGPUVirtualAddress() + render::shadows::MAX_BYTES;
+                const auto matrices = pageStage->GetGPUVirtualAddress() + render::shadows::MAX_BYTES;
+                // Pages outlive this view. Cut masks with the original maps so a
+                // monitor feed bound for one target never reaches the shared pool.
+                const auto& maps = offscreen ? heap : active;
+                const auto select = [&](const d3d12::Descriptors& table) {
+                    ID3D12DescriptorHeap* bindings[] = {table.get()};
+                    list.SetDescriptorHeaps(1, bindings);
+                    list.SetGraphicsRootDescriptorTable(ATLAS, table.gpu(RESERVED));
+                    if (atmosphere)
+                        list.SetGraphicsRootDescriptorTable(ATMOSPHERE, table.gpu(firstMaterial - 1));
+                };
+                if (offscreen)
+                    select(maps);
                 viewport(list, shadowSize, shadowSize);
                 transition(list, *shadowDepth.Get(), READ, D3D12_RESOURCE_STATE_DEPTH_WRITE);
                 for (const auto& update : packet.changes) {
@@ -843,10 +863,12 @@ struct Pipeline::Impl {
                     list.ClearDepthStencilView(layer, D3D12_CLEAR_FLAG_DEPTH, 0, 0, 0, nullptr);
                     list.SetGraphicsRootConstantBufferView(FRAME, matrices + update.slot *
                                                                                  sizeof(detail::PageFrame));
-                    draw(update.draws, states.caster);
+                    drawWith(maps, update.draws, states.caster);
                 }
                 transition(list, *shadowDepth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, READ);
                 list.SetGraphicsRootConstantBufferView(FRAME, base);
+                if (offscreen)
+                    select(active);
             }
             list.SetGraphicsRootShaderResourceView(PAGE_TABLE, localData->GetGPUVirtualAddress() +
                                                                    render::lights::MAX_BYTES);

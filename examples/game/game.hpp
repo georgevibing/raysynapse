@@ -135,7 +135,12 @@ class Game {
         return views;
     }
     void showVolumes(bool enabled) { volumes = enabled; }
-    void configureLighting(bool room, bool lens, bool layerInspection = false) {
+    // One page each for the marquee, ticket grille and flashlight. Every view needs
+    // the same pages, so cameras reuse them and redraw only where casters differ.
+    static constexpr unsigned shadowPages = 3, shadowPageSize = 512;
+    void configureLighting(bool room, bool lens, bool layerInspection = false,
+                           bool spotShadows = false) {
+        localShadows = spotShadows;
         pipelineView = true; // Session selects Pipeline before the first input frame.
         allowLayers = showLayers = layerInspection;
         effects.probes = room ? night_probe::volume() : engine::materials::Probes{};
@@ -313,7 +318,7 @@ class Game {
     std::function<bool(bool)> weatherHook;
 
     engine::gpu::Hud hud;
-    bool volumes = false;
+    bool volumes = false, localShadows = false;
     render::DebugLines outlines;
     engine::gpu::Effects effects;
     std::optional<Grade> selectedGrade;
@@ -1270,10 +1275,17 @@ inline void Game::lightRoom(engine::gpu::Pipeline& pipeline, engine::gpu::Lighti
         point({x, 4.1f, 3.5f}, {6.5f, 4.4f, 2.6f}, 5.4f, .32f);
         point({x, 2.65f, 5.18f}, {2.4f, 6.6f, 11.6f}, 5.6f, .32f);
     }
+    // Pendants sit inside their opaque globes, so only free-standing spots cast.
+    render::shadows::Options casting{.divisions = 1};
+    const auto cast = [&] { casting.lights.push_back(static_cast<std::uint32_t>(count)); };
     // A downward wash from the marquee picks out the clerk and the key.
+    // A cone past 60 degrees needs six cube faces, so trim its faint rim when casting.
+    cast();
+    const float wash = glm::radians(localShadows ? 59.5f : 61.f);
     bulbs.at(count++) = {{-.85f, 2.9f, .64f}, 4.2f, {10.5f, 7.3f, 4.4f}, .16f,
-                         {.36f, -.86f, .62f}, glm::radians(61.f), glm::radians(26.f)};
+                         {.36f, -.86f, .62f}, wash, glm::radians(26.f)};
     // Cool spill from the ticket grille crosses the amber pendant wash.
+    cast();
     bulbs.at(count++) = {{1.02f, 2.24f, .42f}, 3.6f, {.86f, 2.7f, 5.2f}, .27f,
                          {-.52f, -.34f, 1.f}, glm::radians(41.f), glm::radians(19.f)};
     point({1.9f, 2.18f, 3.85f}, {.62f, 2.3f, 4.35f}, 3.7f, .28f);
@@ -1283,15 +1295,19 @@ inline void Game::lightRoom(engine::gpu::Pipeline& pipeline, engine::gpu::Lighti
     point(layout::lever + glm::vec3(.03f, .21f, .07f), .026f * signal, .54f, .065f);
     const float t = std::clamp(routing - 2.6f, 0.f, 11.f);
     point({.34f * t * t, 1.9f, skyline::trackCentre - .9f}, {6, 3.1f, 1.4f}, 5.f, .52f);
-    if (status_.flashlight)
+    if (status_.flashlight) {
+        cast();
         bulbs.at(count++) = {light.pointPosition, 13.f, light.pointIntensity, .08f, light.spotDirection,
                              glm::radians(25.f), glm::radians(13.f)};
+    }
     light.pointIntensity = glm::vec3(0);
     light.spotOuterCos = -1;
     light.spotInnerCos = -1;
     light.radiance = glm::vec3(1.34f, 2.12f, 3.74f);
     light.exposure = pipelineExposure;
     pipeline.setLights(std::span(bulbs).first(count));
+    if (localShadows)
+        pipeline.setShadowPages(casting);
 }
 
 template<class Display>

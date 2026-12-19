@@ -2,6 +2,33 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Cast spotlight shadows in every view
+
+**19 December 2026 · P1.5, P2.1, P3.1 · Experimental.** From `c852a22`. `Pipeline::setTargets` used to reject a shadow page pool, so a game with a monitor or split view had no spotlight shadows. Now the window and all targets share one pool. Try `--pipeline --local-shadows` or `?pipeline&local-shadows` in [Night Shift](night-shift.md#turn-on-the-station-lights). The option is off by default.
+
+- **In play.** The marquee, ticket grille and flashlight cast. A dropped parcel gets a contact shadow in the player view and the counter camera, which resolves the parked parcel contact issue when the option is on. The held key casts a small shadow with the flashlight. Pendant lights sit inside opaque globes and stay unshadowed. Casting trims the marquee cone from 61° to 59.5° so that it fits one page. This changed at most 0.38% of pixels by more than eight codes in five frames.
+- **Correctness.** Views are submitted in order on one queue, so each one redraws only the pages whose casters differ from the last view. A [unit test](../engine/render/shadow-pages-tests.cpp) alternates three cameras with different hidden casters for 120 frames at one and two divisions. All 20,880 compared pages matched an independent full redraw. On D3D12, five captures matched a build with caching disabled exactly, including a split view. With the option off, three captures matched `c852a22` exactly. The D3D12 debug layer run completed 200 frames. Both APIs passed the resolution and split switch check. On WebGPU, two split captures matched an uncached build exactly. `setTargets` and `setShadowPages` now refuse a call from inside a draw policy, which could free the view being prepared. There is no automated GPU test of cached pages across targets. Night Shift is the only multi-view scene tested on hardware. The single-camera path still matches `c852a22` exactly in Studio on D3D12, in four Night Line stage frames with five shadowed point lights and in the default model without a pool.
+- **Cost.** RTX 4090, driver 616.92, 1920 × 1080 at 1×, three alternating pairs of the 912-frame route per mode. Ranges are per-run p95 in ms.
+
+| | D3D12 off | D3D12 on | WebGPU off | WebGPU on |
+|---|---:|---:|---:|---:|
+| Whole GPU | 2.39–2.54 | 4.97–4.98 | 2.50–2.98 | 5.50–5.67 |
+| Scene | 1.93–2.05 | 4.39–4.40 | 2.05 | 4.80–4.99 |
+| Light | 0.28–0.38 | 0.51 | 0.35–2.07 | 0.64 |
+| CPU submission | 3.89–4.41 | 5.23–11.88 | 1.8–2.1 | 2.0–2.7 |
+
+GPU time stays within the [16.67 ms route budget](../examples/game/measure/README.md#budget-for-this-route) on this card. Native CPU submission missed its 4 ms goal in all three runs with the option and in two of three without it. The 11.88 ms run did not repeat. No mid-range card was tested.
+
+- **Where the time goes.** Reserving a pool without choosing a light already raised scene p95 from 1.94 to about 3.3 ms. Compiling out the soft filter brought that to 2.1 ms and the three spots to 2.8 ms, or 3.4 ms for the whole GPU. Setting `penumbra = 0` at run time did not help. The cost comes from having the soft filter in the program. Other GPU work was running during these diagnostic runs, so use them to rank causes and not as budgets.
+- **Cheaper filters.** `Quality::pageFilter` now offers two more programs. Compact uses four gathers and one pass. It stays close to the soft look on the dropped parcel. Hard shows small steps along the same edge. Three alternating probe runs per mode on an idle machine, RTX 4090, GPU p95 in ms:
+
+| | Off | Soft | Compact | Hard |
+|---|---:|---:|---:|---:|
+| D3D12 | 2.42–2.49 | 4.94–4.99 | 4.07–4.13 | 3.36–3.44 |
+| WebGPU | 2.51–2.53 | 5.45–5.66 | 4.58–4.62 | 4.00–4.01 |
+
+- **Failed trials.** Reducing the marquee from six pages to one lowered the light pass from 0.61 to 0.51 ms and left the scene unchanged. Keep it for the smaller pool. Removing the unused sun and point lookups changed nothing. Packing the 36 filter samples into bits gave identical images and no gain, so it was reverted. Stop here until the [parked entry](roadmap.md#parked-issues) is triggered.
+
 ## Inspect overlapping draws
 
 **19 December 2026 · P1.5 · Experimental.** From `c852a22`. Tested source trees for [engine](../engine/device/pipeline.hpp) `ff1cd02b510f9f110a49c6a801bd3e2a54cbab86`, [game](../examples/game/game.hpp) `72e17d02bbabb73b0fea777cff2a8af70aef15a7` and [control](../examples/layer-check/README.md) `a2dd4d56f8eac714012cc0920558c6972b4a04b6`.

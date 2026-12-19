@@ -198,6 +198,8 @@ struct Display {
     bool pipeline = false, probes = true, lens = false, volumes = false, keepSplit = false;
     std::optional<shift::Grade> grade{};
     bool varnish = false, ticketRun = false, layers = false;
+    bool localShadows = false;
+    gpu::PageFilter shadowFilter = gpu::PageFilter::soft;
 };
 class Session {
   public:
@@ -216,6 +218,11 @@ class Session {
         }
         gpu::Quality quality{.shadowResolution = 1024, .photometric = true};
         quality.layerInspection = display.layers;
+        if (display.localShadows) {
+            quality.shadowPages = shift::Game::shadowPages;
+            quality.pageSize = shift::Game::shadowPageSize;
+            quality.pageFilter = display.shadowFilter;
+        }
 #if defined(ENGINE_STUDIO_BENCHMARK) && !defined(__EMSCRIPTEN__)
         quality.benchmark = gpuProbe;
 #endif
@@ -224,7 +231,7 @@ class Session {
             atlas = night_probe::bake();
             quality.environment = &atlas;
         }
-        game_.configureLighting(display.probes, display.lens, display.layers);
+        game_.configureLighting(display.probes, display.lens, display.layers, display.localShadows);
         if (display.grade && !game_.setGrade(*display.grade))
             throw std::invalid_argument("Invalid colour grade. See game.exe --help for ranges");
         if (display.keepSplit)
@@ -307,6 +314,8 @@ class Session {
     }
     [[nodiscard]] bool gradeEnabled() const { return game_.gradeEnabled(); }
     [[nodiscard]] bool layersEnabled() const { return game_.layersEnabled(); }
+    // Resident local shadow pages after the last view. Zero with the option off.
+    [[nodiscard]] unsigned shadowPages() const { return pipeline_ ? pipeline_->shadowStats().pages : 0; }
     bool toggleGrade() { return game_.toggleGrade(); }
     [[nodiscard]] bool splitReady() const { return pipeline_ && game_.splitReady(); }
     [[nodiscard]] double targetBytes(unsigned index) const { return game_.targetBytes(index); }
@@ -408,7 +417,11 @@ EMSCRIPTEN_KEEPALIVE int startGame(unsigned width, unsigned height, double scale
             pack, host::makeConfig(width, height, "/shaders", nullptr, true, false), renderScale,
             host::Display{.pipeline = bool(flags & 1), .probes = !(flags & 2), .lens = bool(flags & 4),
                           .volumes = bool(flags & 8), .varnish = bool(flags & 16), .ticketRun = bool(flags & 32),
-                          .layers = bool(flags & 64)});
+                          .layers = bool(flags & 64),
+                          .localShadows = bool(flags & (128 | 256 | 512)),
+                          .shadowFilter = flags & 512   ? engine::gpu::PageFilter::hard
+                                          : flags & 256 ? engine::gpu::PageFilter::compact
+                                                        : engine::gpu::PageFilter::soft});
         adapterText = session->adapter();
         for (const auto& note : session->notes())
             notesText += (notesText.empty() ? "" : "\n") + note;
@@ -439,6 +452,7 @@ EMSCRIPTEN_KEEPALIVE int gameSetGrade(float ev, float temperature, float contras
     return session && session->setGrade({ev, temperature, contrast, saturation});
 }
 EMSCRIPTEN_KEEPALIVE int gameTicketSurface() { return session ? session->ticketSurface() : 0; }
+EMSCRIPTEN_KEEPALIVE unsigned gameShadowPages() { return session ? session->shadowPages() : 0; }
 EMSCRIPTEN_KEEPALIVE int gameGradeEnabled() { return session && session->gradeEnabled(); }
 EMSCRIPTEN_KEEPALIVE int gameLayers() { return session && session->layersEnabled(); }
 EMSCRIPTEN_KEEPALIVE int gameToggleGrade() { return session && session->toggleGrade(); }
@@ -650,6 +664,10 @@ Options
   --varnish        Give the printed ink on spawned tickets a glossy finish
   --lines          Show debug bounds, axes and Tally’s lantern
   --lens           Focus falloff and shutter blur with --pipeline
+  --local-shadows  Cast shadows from the marquee, ticket grille and flashlight
+                   with --pipeline
+  --compact-shadows, --hard-shadows
+                   The same shadows with cheaper edges. Hard costs least
   --pack PATH      Station pack compiled by examples/night-line/build.mjs
                    Default <executable folder>/night-line.pack
   --size WxH       Initial client or smoke size in pixels. Default 1280x720
@@ -734,7 +752,13 @@ Options parse(const std::vector<std::wstring>& args) {
             options.display.volumes = true;
         else if (arg == L"--lens")
             options.display.lens = true;
-        else if (arg == L"--no-probes")
+        else if (arg == L"--local-shadows")
+            options.display.localShadows = true;
+        else if (arg == L"--compact-shadows" || arg == L"--hard-shadows") {
+            options.display.localShadows = true;
+            options.display.shadowFilter =
+                arg == L"--hard-shadows" ? gpu::PageFilter::hard : gpu::PageFilter::compact;
+        } else if (arg == L"--no-probes")
             options.display.probes = false;
         else if (arg == L"--pack")
             options.pack = fs::path(next());
@@ -824,8 +848,9 @@ Options parse(const std::vector<std::wstring>& args) {
         throw std::invalid_argument("Add --pipeline to select --layers");
     if (!options.display.pipeline && options.display.grade)
         throw std::invalid_argument("Add --pipeline to apply a colour grade");
-    if (!options.display.pipeline && (!options.display.probes || options.display.lens))
-        throw std::invalid_argument("Add --pipeline to select --lens or --no-probes");
+    if (!options.display.pipeline &&
+        (!options.display.probes || options.display.lens || options.display.localShadows))
+        throw std::invalid_argument("Add --pipeline to select --lens, a shadow option or --no-probes");
     return options;
 }
 
@@ -1191,6 +1216,8 @@ int runSmoke(const Options& options) {
                 const auto surface = session.ticketSurface();
                 std::cout << "TicketSurface " << (surface == 2 ? "gloss" : surface == 1 ? "matte" : "missing") << '\n';
             }
+            if (options.display.localShadows)
+                std::cout << "LocalShadows " << session.shadowPages() << '\n';
             if (options.display.grade)
                 std::cout << "GradeEnabled " << int(session.gradeEnabled()) << '\n';
             std::cout << "Layouts " << session.layoutChanges() << '\n';

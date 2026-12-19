@@ -88,7 +88,7 @@ pipeline.draw({.camera = camera, .width = width, .height = height,
 ```
 
 - **Spots.** `outer` and `inner` are half-angles in radians, up to 90°, and `inner` must be smaller. The Device fields are cosines. The Pipeline also shapes the edge differently and fades the light to zero at a nonzero `range`, so adjust the look when you move a torch across. Up to 4,096 [local lights](../engine/device/README.md#local-lights-and-shadow-pages) share the list. Send an empty list to remove them.
-- **Shadows.** The directional shadow map works together with fog, spots and parallel cameras. Spots cast shadows only with [shadow pages](../engine/device/README.md#local-lights-and-shadow-pages) or DXR local shadows. Neither works with [render targets](display.md#draw-several-hdr-views).
+- **Shadows.** The directional shadow map works together with fog, spots and parallel cameras. Spots cast shadows only with [shadow pages](../engine/device/README.md#local-lights-and-shadow-pages) or DXR local shadows. Shadow pages also work with [render targets](display.md#cast-spotlight-shadows-in-every-view). DXR does not.
 - **Fog.** Surfaces blend with the same exponential formula, before exposure. `clear` must stay in [0, 1], so a brighter fog colour cannot match the background exactly. Fog does not change an illuminance measurement. Objects seen in DXR reflections have no fog of their own.
 - **History.** Set `ViewInput::cut` when lighting jumps. Without `continuousLighting`, any change to `Lighting` or the light list restarts history.
 - **Several cameras.** Pass the same values to `renderTo`. [Night Shift](../examples/game/game.hpp) does this in `Game::draw`, with the flashlight added in `Game::lightRoom`.

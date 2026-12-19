@@ -481,6 +481,72 @@ void motion() {
               << misses << " detail fallbacks\n";
 }
 
+// Several cameras render one after another into the same pool. Each can hide
+// different casters and look elsewhere. After every build the retained pages
+// must equal a full redraw made for that camera alone.
+void sharedViews() {
+    for (uint32_t divisions : {1u, 2u}) {
+        Fixture live;
+        live.add({-.2f, -.2f, .7f}, {.2f, .2f, .8f});
+        live.options.divisions = divisions;
+        // Room for every request. Under pressure the choice of detail pages
+        // depends on residency, so independent sets can differ without error.
+        live.count = 75;
+        Fixture fresh = live;
+        using Content = std::pair<glm::mat4, std::vector<std::pair<unsigned, glm::mat4>>>;
+        std::array<Content, 75> atlas, control;
+        const auto contents = [&](const Update& page) {
+            Content result{page.matrix, {}};
+            for (auto id : page.draws)
+                result.second.emplace_back(id, live.instances[id].world);
+            return result;
+        };
+        unsigned hits = 0, updates = 0, compared = 0;
+        for (unsigned frame = 0; frame < 120; ++frame) {
+            if (frame >= 60)
+                live.instances[1].world[3].x = std::sin(float(frame) * .13f);
+            for (unsigned view = 0; view < 3; ++view) {
+                // Shared props, a body hidden from its own camera, then a cutaway.
+                live.states[1].visible = view != 2;
+                live.states[2].visible = view != 0;
+                live.view.viewProjection = fresh.view.viewProjection;
+                live.view.viewProjection[3].x += float(view) * .4f;
+                const auto stat = live.build();
+                fresh.set.reset();
+                fresh.set.build(live.count, live.size, live.options, live.scene, live.instances, live.states,
+                                live.sources, live.sun, live.point, live.focus, live.extent, live.view);
+                for (const auto& page : live.set.updates())
+                    atlas[page.slot] = contents(page);
+                for (const auto& page : fresh.set.updates())
+                    control[page.slot] = contents(page);
+                // Follow the same receiver address through both tables.
+                const auto table = live.set.words(), expected = fresh.set.words();
+                require(!stat.fallbacks && table.size() == expected.size(), "Shared view changed the table");
+                for (const uint32_t entry : {4u, 5u, 8u, 9u}) {
+                    const auto base = expected[entry];
+                    require(base && table[entry] == base, "Shared view moved a source");
+                    for (uint32_t face = base + 4; face < base + 4 + expected[base + 1] * expected[7];
+                         face += expected[7])
+                        for (uint32_t at = face + 16; at < face + expected[7];
+                             at = at == face + 16 ? face + 20 : at + 1) {
+                            require(!table[at] == !expected[at], "Shared view changed page selection");
+                            if (!table[at])
+                                continue;
+                            require(atlas[table[at] - 1] == control[expected[at] - 1],
+                                    "A view sampled another camera's shadow casters");
+                            ++compared;
+                        }
+                }
+                hits += stat.hits;
+                updates += stat.updates;
+            }
+        }
+        require(hits && updates, "Shared views never exercised both reuse and redraw");
+        std::cout << "shared views, " << divisions << " divisions, " << hits << " hits, " << updates
+                  << " updates, " << compared << " pages compared\n";
+    }
+}
+
 // With cache=false both coverage counts and depth lists are rebuilt in full.
 // Change one or two of the 64 receivers per frame to stress incremental marks.
 void movingCoverage(bool local, bool refine) {
@@ -592,6 +658,7 @@ int main(int argc, char** argv) try {
     orientedDemand();
     offscreen();
     motion();
+    sharedViews();
     for (bool refine : {false, true}) {
         movingCoverage(false, refine);
         movingCoverage(true, refine);

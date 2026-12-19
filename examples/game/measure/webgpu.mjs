@@ -137,9 +137,9 @@ export function passTimes(passes, renderer, split) {
     return [light, scene, resolve, gpu, null]
 }
 
-export function playerQuery({count, renderer, switchScale, keepSplit, lowPower, grade, ticket, layers}) {
+export function playerQuery({count, renderer, switchScale, keepSplit, localShadows, lowPower, grade, ticket, layers}) {
     return "?measure" + (switchScale ? "=switch" : "") + "&smoke=" + count + "&" + renderer +
-        (keepSplit ? "&keep-split" : "") + (lowPower ? "&low-power" : "") +
+        (keepSplit ? "&keep-split" : "") + (localShadows ? "&" + localShadows + "-shadows" : "") + (lowPower ? "&low-power" : "") +
         (grade ? "&" + new URLSearchParams(grade) : "") +
         (ticket ? "&ticket-run" : "") + (ticket === "gloss" ? "&varnish" : "") + (layers ? "&layers" : "")
 }
@@ -217,11 +217,12 @@ export async function browserRun(root, files, options) {
             const m = window.Module
             const targets = m?._gameTargetBytes ? {requested: Boolean(m._gameKeepSplit()),
                 ready: Boolean(m._gameSplitReady()), bytes: [0, 1, 2].map(i => m._gameTargetBytes(i))} : null
+            const shadowPages = m?._gameShadowPages?.() || undefined
             const gradeEnabled = graded ? m?._gameGradeEnabled?.() === 1 : undefined
             const surface = ticket ? m?._gameTicketSurface?.() : undefined
             const ticketSurface = ticket ? (surface === 1 ? "matte" : surface === 2 ? "gloss" : null) : undefined
             const layerState = layers ? m?._gameLayers?.() : undefined
-            return {status, targets, gradeEnabled, ticketSurface, layerState, info: qa.info, resources, passes, lastPasses: qa.lastPasses}
+            return {status, targets, shadowPages, gradeEnabled, ticketSurface, layerState, info: qa.info, resources, passes, lastPasses: qa.lastPasses}
         }, {graded: Boolean(options.grade), ticket: Boolean(options.ticket), layers: options.layers})
         const {status, info, resources, passes} = result
         const card = confirmAdapter(gpu, info, adapter)
@@ -246,7 +247,7 @@ export async function browserRun(root, files, options) {
         }
         assert.deepEqual(errors, [], "Browser errors: " + errors.join(" | "))
         return {
-            card, targets: result.targets, gradeEnabled: result.gradeEnabled, ticketSurface: result.ticketSurface,
+            card, targets: result.targets, shadowPages: result.shadowPages, gradeEnabled: result.gradeEnabled, ticketSurface: result.ticketSurface,
             layersEnabled: options.layers ? browserLayers(status, result.layerState) : undefined,
             layouts: status.smoke.layouts ?? null,
             browser: browser.version(), notes: status.notes, warnings, lastPasses: result.lastPasses,

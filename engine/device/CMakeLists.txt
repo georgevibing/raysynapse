@@ -107,6 +107,13 @@ engine_shader(receiver "${dir}" physical-pages-ps "${advanced}" psScene fragment
 engine_shader(center "${dir}" physical-center-pages-ps "${advanced}" psScene fragment
               -DPHOTOMETRIC=1 -DSHADOW_PAGES=1 -DCENTER_PAGES=1)
 list(APPEND physical "${ms}" "${pageVS}" "${pagePS}" "${center}")
+# The same centre receiver with cheaper filters. See PageFilter in pipeline.hpp.
+engine_shader(compact "${dir}" physical-compact-pages-ps "${advanced}" psScene fragment
+              -DPHOTOMETRIC=1 -DSHADOW_PAGES=1 -DCENTER_PAGES=1 -DPAGE_FILTER=1)
+engine_shader(hard "${dir}" physical-hard-pages-ps "${advanced}" psScene fragment
+              -DPHOTOMETRIC=1 -DSHADOW_PAGES=1 -DCENTER_PAGES=1 -DPAGE_FILTER=2)
+add_custom_target(engine-page-filter-shaders DEPENDS "${compact}" "${hard}")
+set_property(TARGET engine-page-filter-shaders PROPERTY FILES "${compact}" "${hard}")
 # Keep optional shader files out of ordinary native and browser packages.
 function(engine_refinement_shaders target)
     add_custom_target(${target}-refinement DEPENDS ${ARGN})
@@ -241,6 +248,10 @@ endfunction()
 
 function(engine_stage_joint_filtering target)
     engine_stage_shaders(${target} engine-joint-filtering-shaders)
+endfunction()
+
+function(engine_stage_page_filters target)
+    engine_stage_shaders(${target} engine-page-filter-shaders)
 endfunction()
 
 function(engine_stage_differential_motion target)

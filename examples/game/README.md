@@ -15,6 +15,8 @@ A short first-person game at the Night Line ticket counter. The same [gameplay h
 | Photometric lights, shadows, temporal AA and a baked room | `--pipeline` | `?pipeline` |
 | Same direct lights with ambient fill | `--pipeline --no-probes` | `?pipeline&no-probes` |
 | Focus on the key during inspection or the clerk with C, with shutter blur on the main camera | `--pipeline --lens` | `?pipeline&lens` |
+| Shadows from the marquee, ticket grille and flashlight in every view | `--pipeline --local-shadows` | `?pipeline&local-shadows` |
+| The same shadows with cheaper edges | `--pipeline --compact-shadows` or `--hard-shadows` | `?pipeline&compact-shadows` or `&hard-shadows` |
 | Outline the counter, lever axes and lantern | `--pipeline --lines` | `?pipeline&lines` |
 | Simple renderer, also the local default | `--forward` | `?forward` |
 

@@ -20,6 +20,7 @@ struct TargetView {
     struct Flight {
         Slot slot;
         Resource lights;
+        Resource shadows; // Page table and transforms. Created on first use with a page pool.
     };
     RenderTarget shape;
     UINT64 imageBytes = 0;

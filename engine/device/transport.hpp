@@ -26,8 +26,10 @@ Constants constants(const render::FramePacket<1>& packet, const Lighting& lighti
 void validateQuality(const Quality& quality);
 void validatePages(unsigned count, unsigned size, bool directionalRefinement,
                    const render::shadows::Options& options);
-inline const char* pageProgram(bool directionalRefinement) {
-    return directionalRefinement ? "pages" : "center-pages";
+inline const char* pageProgram(const Quality& quality) {
+    return quality.pageFilter == PageFilter::compact ? "compact-pages"
+           : quality.pageFilter == PageFilter::hard  ? "hard-pages"
+           : quality.directionalRefinement ? "pages" : "center-pages";
 }
 void reverseDepth(Constants& frame, glm::vec2 planes);
 void configureAtmosphere(Constants& frame, const Effects& effects);
