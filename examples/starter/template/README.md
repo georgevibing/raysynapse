@@ -11,7 +11,7 @@ Keep `RAYSYNAPSE.md` with the starter code and robot. It records their MIT licen
 
 In PowerShell type `./dev.cmd`. Anywhere, `node dev.mjs` does the same.
 
-Move with WASD or the arrow keys. Space leaves a blue copy of the player behind, up to eight. Press 1, 2 or 3 for the standard, toon and dissolve looks. Backtick flies the camera with WASD, Q, E and dragging. Press it again to return. Escape closes the Windows player. Press 4 to compare coverage bloom and temporal history filtering. Both start off.
+Move with WASD or the arrow keys. Space leaves a blue copy of the player behind, up to eight. Press 1, 2, 3 or 5 for the standard, toon, dissolve and wobble looks. The wobble pushes the surface in and out from shaders/wobble.slang. Backtick flies the camera with WASD, Q, E and dragging. Press it again to return. Escape closes the Windows player. Press 4 to compare coverage bloom and temporal history filtering. Both start off.
 
 The game picks a starting quality. On Windows press F5 for Auto, F6 for Low, F7 for Medium or F8 for High. In the browser use the quality list. Its selection survives a reload. On a touchscreen the left stick moves and the right button copies. A missing WebGPU adapter stops startup before the game downloads.
 

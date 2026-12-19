@@ -20,7 +20,7 @@ cd ../my-game
 
 In PowerShell use `./dev.cmd`. The first run downloads a pinned [Slang](https://github.com/shader-slang/slang) compiler and installs the model importer with pnpm. Later runs rebuild only what changed.
 
-A robot drives with WASD. Its [animation graph](template/moves.hpp) blends Idle into Walk by speed, plays Turn when it spins on the spot and turns its head toward the camera. See [Drive a character with an animation graph](../../docs/animation-graph.md). Press Space to leave a blue copy of it behind. Press 1, 2 or 3 for the standard, toon and dissolve looks. Press backtick to fly and again to return. Press 4 to try [coverage bloom and the history guard](../../docs/lighting-motion.md), then 4 again for the original filters.
+A robot drives with WASD. Its [animation graph](template/moves.hpp) blends Idle into Walk by speed, plays Turn when it spins on the spot and turns its head toward the camera. See [Drive a character with an animation graph](../../docs/animation-graph.md). Press Space to leave a blue copy of it behind. Press 1, 2, 3 or 5 for the standard, toon, dissolve and wobble looks. The wobble moves the vertices in a [vertex function](../../docs/shaders.md#move-the-surface). Press backtick to fly and again to return. Press 4 to try [coverage bloom and the history guard](../../docs/lighting-motion.md), then 4 again for the original filters.
 
 A new player chooses its initial quality. On Windows, **F5–F8** select Auto, Low, Medium and High. In the browser use the list in the upper right. On a touchscreen steer with the stick and tap Space with your other thumb. See [resolution and touch](../../docs/reach.md) for the exact limits and tests.
 
@@ -57,7 +57,7 @@ These are save-to-screen observations from [one 23-save check](../../docs/progre
 
 A packaged game has no watcher and no command file. Start the program yourself and it never looks for one.
 
-To repeat the live check, run this from the checkout, then again with `--web`. It creates a project, performs 23 saves including deliberate mistakes and fails when a save ends another way or takes more than 2 s to reach the screen. The browser run needs Playwright. Set `STARTER_PLAYWRIGHT` to its folder if it is installed elsewhere.
+To repeat the live check, run this from the checkout, then again with `--web`. It creates a project, performs 24 saves including deliberate mistakes and fails when a save ends another way or takes more than 2 s to reach the screen. The browser run needs Playwright. Set `STARTER_PLAYWRIGHT` to its folder if it is installed elsewhere.
 
 ```sh
 node examples/starter/review/live.mjs ../live-check

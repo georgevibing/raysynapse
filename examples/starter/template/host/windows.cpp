@@ -125,9 +125,9 @@ std::unique_ptr<host::Game> start(const Options& options, HWND window) {
 }
 
 // Physical scan codes in the order of host::Key. Extended keys are offset by 0x100.
-constexpr std::array<unsigned, 18> scans{0x11, 0x1E, 0x1F, 0x20, 0x148, 0x14B, 0x150, 0x14D, 0x10,
-                                         0x12, 0x39, 0x1C, 0x2A, 0x29,  0x02,  0x03,  0x04, 0x05};
-static_assert(scans.size() == unsigned(host::Key::digit4) + 1);
+constexpr std::array<unsigned, 19> scans{0x11, 0x1E, 0x1F, 0x20, 0x148, 0x14B, 0x150, 0x14D, 0x10, 0x12,
+                                         0x39, 0x1C, 0x2A, 0x29,  0x02,  0x03,  0x04,  0x05,  0x06};
+static_assert(scans.size() == unsigned(host::Key::digit5) + 1);
 
 struct Window {
     std::optional<host::Preset> quality;
