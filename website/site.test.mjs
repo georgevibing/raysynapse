@@ -47,6 +47,14 @@ test("Night Shift guides show local player captures and link to the motion recip
   }
   assert.ok(readFileSync(output+"search.json","utf8").includes("docs/clerk-motion/"));
 });
+test("the start guide links the game API and search finds its frame and compatibility guides", () => {
+  const start = readFileSync(output+"docs/index.html", "utf8");
+  assert.match(start, /href="[^"]*game-api\/"/);
+  const links = new Set(JSON.parse(readFileSync(output+"search.json", "utf8")).map(entry => entry[2]));
+  for (const anchor of ["what-happens-every-frame", "which-features-work-together"])
+    assert.ok(links.has("docs/game-api/#" + anchor), anchor);
+});
+
 test("drawing guides are searchable and the viewer ships all its modules", () => {
   const index = readFileSync(output+"search.json","utf8");
   for (const id of ["drawing","meshes","primitives","paths"])

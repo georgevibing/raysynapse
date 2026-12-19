@@ -7,7 +7,7 @@
 // its folder if it is not installed here. With --out the browser run saves a picture per step.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -87,6 +87,9 @@ const steps = [
     game.scene.objekts = [];
   })],
   ['game.json corrected', updated, () => json((game) => { delete game.scene.objekts; })],
+  // The clip exists, so the import passes. The game would stop at the first step without the check.
+  ['An action name with a typing mistake', refused('plays "walk" on robot\\.glb'), () => json((game) => { game.player.actions = { idle: 'Idle', walkk: 'Walk' }; })],
+  ['The action name corrected', updated, () => json((game) => { game.player.actions = { idle: 'Idle', walk: 'Walk' }; })],
   ['The player model with another colour', updated, () => robot((file) => file.listMaterials().find((material) => material.getName() === 'Cream').setBaseColorFactor([0.8, 0.1, 0.5, 1]))],
   ['A damaged model', refused('could not be imported'), () => writeFileSync(join(project, 'models/robot.glb'), original.subarray(0, 3000))],
   ['The Walk clip renamed to Pace', refused('no clip named "Walk"'), () => robot((file) => file.listAnimations().find((clip) => clip.getName() === 'Walk').setName('Pace'))],
@@ -98,6 +101,11 @@ const steps = [
   ['Its texture repainted', updated, () => crate(join(project, 'models/crate.glb'), { light: [230, 60, 60], dark: [250, 240, 200] })],
   ['Its clip lifted higher', updated, () => crate(join(project, 'models/crate.glb'), { light: [230, 60, 60], dark: [250, 240, 200], lift: 1.2 })],
   ['One crate moved', updated, () => json((game) => { game.scene.objects[0].at = [-3.5, 0, 0.5]; })],
+  ['The crates removed', updated, () => {
+    json((game) => { game.scene.objects = []; });
+    unlinkSync(join(project, 'models/crate.glb'));
+  }],
+  ['A new greeting after removal', updated, () => json((game) => { game.text[0].words = 'Clear path'; })],
   ['A surface shader', updated, () => edit('shaders/toon.slang', (text) => text.replace('return s.color * (stepped', 'return float3(0.2, 1.0, 0.3) * (stepped'))],
   ['A shader that does not compile', refused('toon\\.slang'), () => edit('shaders/toon.slang', (text) => text + '\nthis is not slang;\n')],
   ['The shader corrected', updated, () => edit('shaders/toon.slang', (text) => text.replace('\nthis is not slang;\n', ''))],
@@ -137,6 +145,12 @@ try {
     browser = await playwright.chromium.launch({ channel: 'chromium', args: ['--enable-unsafe-webgpu', '--force-high-performance-gpu'] });
     page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
     page.on('pageerror', (error) => { console.log('The page reported', error.message); ++failed; });
+    page.on('response', (response) => {
+      if (response.status() >= 400 && response.url().includes('.pack')) {
+        console.error('Could not reload a pack', response.url(), response.status());
+        ++failed;
+      }
+    });
     await page.goto(`http://127.0.0.1:${options.port}/`);
     await page.waitForFunction(() => globalThis.game?.state === 'playing', null, { timeout: 120000 });
   }
@@ -145,6 +159,15 @@ try {
   await sleep(options.web ? 1500 : 14000);
   await picture('00-start');
   for (const [index, [label, expect, save]] of steps.entries()) {
+    if (page && label.startsWith('A new model')) {
+      await page.keyboard.down('Space');
+      await page.waitForTimeout(100);
+      await page.keyboard.up('Space');
+      await page.keyboard.down('KeyD');
+      await page.waitForTimeout(500);
+      await page.keyboard.up('KeyD');
+      await picture('spawn');
+    }
     const mark = text.length;
     await save();
     let outcome = 'as expected', time = null;
@@ -164,6 +187,12 @@ try {
     if (outcome !== 'as expected') ++failed;
     rows.push({ label, time, outcome });
     await picture(String(index + 1).padStart(2, '0'));
+    if (page && label.startsWith('A new greeting')) {
+      // A new document must replay the current scene without requesting the deleted pack.
+      await page.reload();
+      await page.waitForFunction(() => globalThis.game?.state === 'playing', null, { timeout: 30000 });
+      await picture('reopen');
+    }
   }
 } finally {
   await browser?.close();

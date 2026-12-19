@@ -76,8 +76,16 @@ foreach(model IN LISTS models)
 endforeach()
 file(GENERATE OUTPUT "${stage}/list.txt" CONTENT "${names}")
 set(publisher "${engine}/examples/starter/publish.mjs")
+# The actions main.cpp plays on the player. An animated player needs each of them under
+# player.actions in game.json, and the build says so before the game can stop on a missing one.
+# Change this list together with main.cpp. game.json can hold more actions than these, and a
+# player without clips needs none.
+set(GAME_ACTIONS idle walk)
+list(JOIN GAME_ACTIONS "," actions)
+# Let the live editor run the same importer without reconfiguring the graphics toolchain.
+file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/live-actions.txt" CONTENT "${actions}")
 add_custom_command(OUTPUT ${files}
-    COMMAND "${NODE_EXECUTABLE}" "${publisher}" "${stage}" "${content}/models" "${CMAKE_CURRENT_SOURCE_DIR}"
+    COMMAND "${NODE_EXECUTABLE}" "${publisher}" "${stage}" "${content}/models" "${CMAKE_CURRENT_SOURCE_DIR}" --actions "${actions}"
     DEPENDS ${packs} "${stage}/list.txt" "${publisher}" "${CMAKE_CURRENT_SOURCE_DIR}/game.json"
     COMMENT "Installing the complete model set" VERBATIM)
 foreach(font IN LISTS fonts)

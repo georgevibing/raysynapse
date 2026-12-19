@@ -113,7 +113,7 @@ From a script, call `importModel(input, output)` and print `report(name, result)
 - Before compiling, it decodes Draco and Meshopt geometry and WebP images, moves a texture transform shared by a material's maps into the UVs, packs separate occlusion into the surface map and keeps the pattern of a glow texture in that map's alpha, which [scales emission](../../docs/meshes.md#paint-and-texture).
 - A glow texture with several colours glows in their average colour, and the report says so. A glow or occlusion map on another UV map is skipped with a note.
 - KTX2 images are used only through a PNG or JPEG copy in the file. Extensions the renderer does not draw, such as transmission and sheen, are listed as left out. A required extension it cannot read stops the import.
-- [model-report.mjs](model-report.mjs) has no dependencies. `foresee(json)` gives the clips, refusals and notes from the glTF JSON alone, and `foreseeLines` words them the same way for a page.
+- [model-report.mjs](model-report.mjs) has no dependencies. `foresee(json)` gives the clips, refusals and notes from the glTF JSON alone, including a glow texture the import will skip for its UV map or texture transform, and `foreseeLines` words them the same way for a page.
 
 The [starter importer](../../examples/starter/import.mjs) adds the game's own rule on top, the player and the clip of each action from `game.json`.
 

@@ -142,3 +142,12 @@ test("allow neutral primitives, opt-in samples and isolated test inputs", () => 
     ["engine/assets/compile.mjs", 'const usage = "node compile.mjs source.glb scene.pack";'],
   ]) assert.deepEqual(violations(file, text), []);
 });
+
+test("the module guide lists every engine target once", () => {
+  const aliases = engineFiles().filter(path => path.endsWith("/CMakeLists.txt"))
+    .flatMap(file => [...readFileSync(resolve(root, file), "utf8").matchAll(/add_library\(\s*(engine::[\w-]+)\s+ALIAS\s+/gi)].map(match => match[1]));
+  const guide = readFileSync(resolve(root, "engine/README.md"), "utf8");
+  const documented = [...guide.matchAll(/^\| \[`(engine::[\w-]+)`\]/gm)].map(match => match[1]);
+  assert.ok(aliases.includes("engine::render"));
+  assert.deepEqual(documented.sort(), aliases.sort(), "Update the module table in engine/README.md");
+});

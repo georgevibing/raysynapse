@@ -13,6 +13,7 @@
 #include "../render/renderer.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -26,12 +27,16 @@
 #include <vector>
 
 namespace engine::stage {
+// A slot and its version identify a handle only inside the stage that issued it.
+// Keep the full handle. Another stage can reuse both numbers, even at the same address.
 struct Model {
     std::uint32_t slot = UINT32_MAX, version = 0;
+    std::uint64_t owner = 0;
     bool operator==(const Model&) const = default;
 };
 struct Object {
     std::uint32_t slot = UINT32_MAX, version = 0;
+    std::uint64_t owner = 0;
     bool operator==(const Object&) const = default;
 };
 
@@ -166,6 +171,12 @@ class Stage {
         std::uint32_t on = 0;
     };
 
+    // Like game::World, issue one identity at construction. Zero is reserved for empty handles.
+    static std::uint64_t nextOwner() noexcept {
+        static std::atomic<std::uint64_t> counter{0};
+        return counter.fetch_add(1, std::memory_order_relaxed) + 1;
+    }
+    const std::uint64_t owner = nextOwner();
     render::Scene scene_;
     Budget budget_;
     std::vector<Asset> assets;
@@ -211,13 +222,13 @@ class Stage {
     static render::Texture blank() { return {"free", 1, 1, 1, render::Format::rgba8, {255, 255, 255, 255}}; }
 
     [[nodiscard]] Asset* find(Model m) {
-        return m.slot < assets.size() && assets[m.slot].alive && assets[m.slot].version == m.version
+        return m.owner == owner && m.slot < assets.size() && assets[m.slot].alive && assets[m.slot].version == m.version
                    ? &assets[m.slot]
                    : nullptr;
     }
     [[nodiscard]] const Asset* find(Model m) const { return const_cast<Stage*>(this)->find(m); }
     [[nodiscard]] Thing* find(Object o) {
-        return o.slot < things.size() && things[o.slot].alive && things[o.slot].version == o.version
+        return o.owner == owner && o.slot < things.size() && things[o.slot].alive && things[o.slot].version == o.version
                    ? &things[o.slot]
                    : nullptr;
     }
@@ -541,7 +552,7 @@ class Stage {
         next.alive = true;
         assets[slot] = std::move(next);
         ++liveModels;
-        return {slot, assets[slot].version};
+        return {slot, assets[slot].version, owner};
     }
 
   public:
@@ -586,7 +597,7 @@ class Stage {
     [[nodiscard]] Object spawn(Model model, const glm::mat4& at = glm::mat4(1)) {
         auto* asset = find(model);
         if (!asset)
-            throw std::invalid_argument("This model was unloaded. Load it again before spawning");
+            throw std::invalid_argument("Load the model on this stage before spawning it");
         checkPlace(at);
         const auto parts = std::uint32_t(asset->parts.size());
         fits("draws", "draw", budget_.draws, usedDraws, parts, "draws");
@@ -669,7 +680,7 @@ class Stage {
         restyle(things[slot]);
         ++asset->objects;
         ++liveObjects;
-        return {slot, things[slot].version};
+        return {slot, things[slot].version, owner};
     }
 
     // Every call below returns false, and does nothing, for an object that was removed.
@@ -773,7 +784,8 @@ class Stage {
     }
     bool play(Object object, std::string_view name, bool loop = true, float fadeSeconds = .2f) {
         const auto* thing = find(object);
-        return thing && play(object, clip({thing->model, assets[thing->model].version}, name), loop, fadeSeconds);
+        return thing &&
+               play(object, clip({thing->model, assets[thing->model].version, owner}, name), loop, fadeSeconds);
     }
     // The player of an animated copy, for layers, aiming and reaching. Null for others.
     [[nodiscard]] animation::Player* player(Object object) {

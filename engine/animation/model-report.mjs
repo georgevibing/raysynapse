@@ -64,6 +64,22 @@ export function glbJson(bytes) {
   }
 }
 
+// Whether the import keeps the glow texture of a material, by the rules of bakeTransforms,
+// packOcclusion and packGlow in model.mjs. A pack has one UV map per material. With a texture
+// transform in the material the glow needs the mapping of the first map. Without one it needs
+// the UV map of the colour, normal and surface maps, or of an occlusion map that stands alone.
+function keepsGlow(material) {
+  const surface = material.pbrMetallicRoughness ?? {}, glow = material.emissiveTexture, shade = material.occlusionTexture;
+  const main = [surface.baseColorTexture, material.normalTexture, surface.metallicRoughnessTexture].filter(Boolean);
+  const moved = (slot) => slot.extensions?.KHR_texture_transform;
+  const set = (slot) => moved(slot)?.texCoord ?? slot.texCoord ?? 0;
+  const mapping = (slot) => [...(moved(slot)?.offset ?? [0, 0]), moved(slot)?.rotation ?? 0, ...(moved(slot)?.scale ?? [1, 1]), set(slot)];
+  if ([...main, glow, shade].some((slot) => slot && moved(slot)))
+    return mapping(glow).every((x, i) => Math.abs(x - mapping(main[0] ?? glow)[i]) < 1e-6);
+  return [...main, ...(shade && !main.length ? [shade] : [])].every((slot) => set(slot) === set(glow));
+}
+const glows = (json) => (json.materials ?? []).filter((material) => material.emissiveTexture);
+
 // What an import will do with this glTF JSON. The pixels and vertices are not read, so the
 // import itself can still add a note or refuse.
 //   clips    names it will play, as the import names them
@@ -100,6 +116,7 @@ export function foresee(json) {
     if ((json.animations ?? []).length) notes.push('animation');
     if (primitives.some((primitive) => primitive.targets?.length)) notes.push('shapes');
   }
+  if (glows(json).some((material) => !keepsGlow(material))) notes.push('glow');
   const leftOut = used.filter((name) => LEFT_OUT[name]).map((name) => LEFT_OUT[name]);
   if (meshes.length && [...shown].some((index) => Number.isInteger(nodes[index].camera))) leftOut.push('cameras');
   return { clips, refused, notes, leftOut };
@@ -113,7 +130,7 @@ export function foreseeLines(name, json) {
   if (refused.length) return [`${name} cannot be imported. ${refused[0]}.`, advise(refused[0])];
   const lines = [clips.length ? `${name} plays ${clips.join(', ')}` : `${name} stands still`];
   for (const note of notes) lines.push(`${name}: ${NOTES[note]}`);
-  if ((json.materials ?? []).some((material) => material.emissiveTexture))
+  if (glows(json).some(keepsGlow))
     lines.push(`${name}: Its glow texture is kept as a pattern in one colour.`);
   if (leftOut.length) lines.push(`${name}: ${leftOutLine(leftOut)}`);
   return lines;

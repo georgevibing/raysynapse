@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Turn the built players of a starter project into folders and archives to share.
 // ./dev package and ./dev serve in a project call this.
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { extname, join, relative, resolve, sep } from 'node:path';
+import { dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { crc32, deflateRawSync } from 'node:zlib';
 
 // "My first game!" becomes MyFirstGame. Letters and digits of any script stay.
@@ -89,59 +89,183 @@ const archive = (folder, top) => zip(listFiles(folder).map((name) => ({ name: to
 const megabytes = (bytes) => (bytes / 1048576).toFixed(1) + ' MB';
 const sizeOf = (folder) => listFiles(folder).reduce((sum, name) => sum + statSync(join(folder, name)).size, 0);
 
-// Build into a sibling and swap, so a failure leaves the previous package whole.
-function replace(folder, fill) {
-  const pending = folder + '.pending';
-  rmSync(pending, { recursive: true, force: true });
-  mkdirSync(pending, { recursive: true });
-  try {
-    fill(pending);
-  } catch (error) {
-    rmSync(pending, { recursive: true, force: true });
-    throw error;
+// dist/windows and dist/web are generated outputs. Never take over a link or a
+// possible backup from an interrupted run of the earlier packager.
+const checkDestination = (folder) => {
+  for (const path of [dirname(folder), folder]) {
+    const info = lstatSync(path, { throwIfNoEntry: false });
+    if (info && !info.isDirectory()) throw Error(`${path} is a file or link. Move it away before packaging.`);
   }
-  rmSync(folder, { recursive: true, force: true });
-  renameSync(pending, folder);
+  if (!existsSync(folder) && lstatSync(folder + '.previous', { throwIfNoEntry: false }))
+    throw Error(`${folder}.previous may hold an earlier package. Restore it or move it away before packaging.`);
+};
+function replace(folder, file, top, fill) {
+  mkdirSync(dirname(folder), { recursive: true });
+  const work = mkdtempSync(folder + '.staging-');
+  const pending = join(work, 'next'), previous = join(work, 'previous'), packed = join(work, 'next.zip');
+  let moved = false;
+  try {
+    mkdirSync(pending);
+    fill(pending);
+    writeFileSync(packed, archive(pending, top));
+    if (existsSync(folder)) {
+      renameSync(folder, previous);
+      moved = true;
+    }
+    renameSync(pending, folder);
+    try {
+      renameSync(packed, file);
+    } catch (error) {
+      renameSync(folder, pending); // The archive is open in another program. Keep folder and archive a pair.
+      throw error;
+    }
+    moved = false; // Both outputs installed. The old generated folder can go.
+  } catch (error) {
+    if (moved) {
+      try {
+        renameSync(previous, folder);
+        moved = false;
+      } catch (rollback) {
+        throw new AggregateError([error, rollback], `Cannot restore the last package. Recover it from ${previous}.`);
+      }
+    }
+    throw error;
+  } finally {
+    if (!moved) rmSync(work, { recursive: true, force: true, maxRetries: 5 });
+  }
+}
+
+// What RaySynapse builds into every game, and where each licence is on this computer.
+// build is the folder the player was built in.
+const PARTS = [
+  { name: 'RaySynapse renderer', terms: 'MIT', file: 'RaySynapse.txt', from: (at) => join(at.renderer, 'LICENSE'), see: 'https://github.com/georgevibing/raysynapse/blob/main/LICENSE' },
+  { name: 'GLM', terms: 'MIT', file: 'GLM.txt', from: (at) => join(at.build, '_deps/glm-src/copying.txt'), see: 'https://github.com/g-truc/glm/blob/master/copying.txt' },
+  // The header ends with its two licences.
+  { name: 'stb_truetype', terms: 'MIT or public domain', file: 'stb_truetype.txt', from: (at) => join(at.build, '_deps/stb_truetype-src/stb_truetype.h'),
+    cut: /This software is available under 2 licenses/, see: 'https://github.com/nothings/stb/blob/master/LICENSE' },
+  { name: 'Emscripten runtime with musl, libc++ and compiler-rt', terms: 'MIT, University of Illinois/NCSA and Apache 2.0 with LLVM exceptions', file: 'Emscripten.txt', web: true,
+    from: (at) => join(at.emscripten, 'LICENSE'), see: 'https://github.com/emscripten-core/emscripten/blob/main/LICENSE' },
+  { name: 'Emdawnwebgpu, the WebGPU bindings of Dawn', terms: 'BSD 3-Clause', file: 'Emdawnwebgpu.txt', web: true,
+    // Emscripten unpacks the port into its cache on the first build. The folder inside is named by the port.
+    from: (at) => {
+      const port = join(at.emscripten, 'cache/ports/emdawnwebgpu');
+      return [port, ...readdirSync(port, { withFileTypes: true }).filter((item) => item.isDirectory()).map((item) => join(port, item.name))]
+        .map((folder) => join(folder, 'LICENSE')).find((file) => existsSync(file));
+    },
+    see: 'https://dawn.googlesource.com/dawn/+/refs/heads/main/LICENSE' },
+];
+
+// Write licenses/ into a package: the licence of the renderer and of each library built
+// into the player, the licence files kept beside the project's fonts, and NOTICES.txt, which
+// lists them all. A text that is not on this computer is listed with its address instead.
+// Returns the names of those. options.renderer is the renderer folder, this one by default.
+export function writeNotices(folder, { project, title, web, renderer = resolve(import.meta.dirname, '../..') }) {
+  const build = join(project, 'out', web ? 'web' : 'windows'), out = join(folder, 'licenses');
+  let emscripten = null;
+  try {
+    const toolchain = /^CMAKE_TOOLCHAIN_FILE:[^=]*=(.+)$/m.exec(readFileSync(join(build, 'CMakeCache.txt'), 'utf8'))?.[1].trim();
+    if (toolchain) emscripten = resolve(dirname(toolchain), '../../..');
+  } catch { /* Not configured here. The address is listed. */ }
+  mkdirSync(out, { recursive: true });
+  const lines = [], missing = [];
+  for (const part of PARTS.filter((part) => !part.web || web)) {
+    let text = null;
+    try {
+      text = readFileSync(part.from({ renderer, build, emscripten }), 'utf8');
+      if (part.cut) text = part.cut.test(text) ? text.slice(text.search(part.cut)).replace(/\*\/\s*$/, '').trimEnd() + '\n' : null;
+    } catch { /* Listed with its address below. */ }
+    if (text) writeFileSync(join(out, part.file), text);
+    else missing.push(part.name);
+    lines.push(`${part.name}. ${part.terms}. ${text ? part.file : `Its text was not found on this computer. Copy it from ${part.see}`}`);
+  }
+  if (!web) lines.push('Microsoft C++ runtime, linked into the program. Covered by the licence of the Visual Studio that built it.');
+  // The fonts are the project's. Whatever licence text sits beside them goes along.
+  const fonts = join(project, 'fonts');
+  const texts = existsSync(fonts) ? readdirSync(fonts).filter((name) => /\.(?:txt|md)$|^(?:LICEN[CS]E|COPYING|OFL)/i.test(name)).sort() : [];
+  for (const name of texts) {
+    cpSync(join(fonts, name), join(out, 'fonts-' + name));
+    lines.push(`Fonts in fonts/. fonts-${name}`);
+  }
+  writeFileSync(join(out, 'NOTICES.txt'), [`Notices for ${title}`, '',
+    'This game is drawn by the RaySynapse renderer. This folder holds the licences of what',
+    'RaySynapse builds into it. Keep the folder with the game when you share it.', '',
+    ...lines, '',
+    'The list does not cover the game itself. Add the licence of every model, font, sound and',
+    'library that ships with it and is not named above.', ''].join('\n'));
+  return missing;
+}
+
+// Every file a page names beside itself: scripts and links in the HTML, and the modules and
+// downloads of its scripts. One missing file is a page that never starts.
+function named(player, files) {
+  const found = new Map([['index.html', ''], ['game.js', ''], ['game.wasm', '']]);
+  // A link to another page or to a download is not something the page loads.
+  const patterns = [
+    /\b(?:src|href)\s*=\s*["']([^"'?#:]+\.(?:m?js|css|wasm|data|json|png|jpe?g|webp|svg|ico))(?=[?#"'])/g,
+    /(?:\bfrom|\bimport(?:\s*\()?|\b(?:fetch|download)\s*\()\s*["'\x60]([^"'\x60?#:$]+\.\w+)(?=[?#"'\x60])/g,
+  ];
+  for (const name of files.filter((name) => /\.(?:html|js|mjs)$/.test(name) && name !== 'game.js')) {
+    const text = readFileSync(join(player, name), 'utf8');
+    for (const pattern of patterns) for (const match of text.matchAll(pattern)) {
+      if (match[1].startsWith('//')) continue;
+      if (match[1].startsWith('/')) throw Error(name + ' loads ' + match[1] + ' from the site root. Use a relative address.');
+      // The folders of unbundled inputs in the build are already embedded in game.data.
+      const dep = match[1].replace(/^\.\//, '');
+      if (/[\\/]/.test(dep)) throw Error(name + ' loads ' + match[1] + '. Put runtime files beside index.html and update this reference.');
+      if (!found.has(dep)) found.set(dep, name);
+    }
+  }
+  return found;
 }
 
 // dist/windows/<Name>.exe with shaders/ and content/, and dist/<Name>-windows.zip.
 export function packageWindows(project, title) {
   const player = join(project, 'out/windows/player'), name = fileName(title), dist = join(project, 'dist');
+  checkDestination(join(dist, 'windows'));
+  if (!existsSync(join(player, 'game.exe'))) throw Error(`${join(player, 'game.exe')} is missing. Build the Windows player first.`);
   const exe = readFileSync(join(player, 'game.exe'));
   const missing = foreign(imports(exe));
   if (missing.length)
     throw Error(`game.exe needs ${missing.join(', ')}, which a player's computer may not have.\n` +
       '  Keep CMAKE_MSVC_RUNTIME_LIBRARY in CMakeLists.txt and ship any other DLL beside the program.');
-  replace(join(dist, 'windows'), (folder) => {
+  const file = join(dist, `${name}-windows.zip`);
+  let unlisted;
+  replace(join(dist, 'windows'), file, name, (folder) => {
     // Leftovers of an interrupted model install or of a restart by ./dev are not part of the game.
     cpSync(player, folder, { recursive: true, filter: (source) => !/[\\/]\.pending-|[\\/]game\.previous\.exe$/.test(source) });
     renameSync(join(folder, 'game.exe'), join(folder, name + '.exe'));
+    unlisted = writeNotices(folder, { project, title, web: false });
   });
-  const file = join(dist, `${name}-windows.zip`);
-  writeFileSync(file, archive(join(dist, 'windows'), name));
-  return { folder: join(dist, 'windows'), program: join(dist, 'windows', name + '.exe'), archive: file, bytes: sizeOf(join(dist, 'windows')) };
+  return { folder: join(dist, 'windows'), program: join(dist, 'windows', name + '.exe'), archive: file, bytes: sizeOf(join(dist, 'windows')), unlisted };
 }
 
 // dist/web with index.html beside everything it loads, and dist/<Name>-web.zip.
 export function packageWeb(project, title) {
   const player = join(project, 'out/web/player'), name = fileName(title), dist = join(project, 'dist');
+  checkDestination(join(dist, 'web'));
   const files = readdirSync(player, { withFileTypes: true }).filter((item) => item.isFile()).map((item) => item.name);
-  for (const needed of ['index.html', 'game.js', 'game.wasm'])
-    if (!files.includes(needed)) throw Error(`${join(player, needed)} is missing. Build the browser player first.`);
+  if (!files.includes('index.html')) throw Error(`${join(player, 'index.html')} is missing. Build the browser player first.`);
+  // A package without one of these uploads fine and then shows a page that never starts.
+  for (const [needed, by] of named(player, files))
+    if (!files.includes(needed))
+      throw Error(`${join(player, needed)} is missing${by ? `, and ${by} loads it` : ''}. The game cannot start without it.\n` +
+        '  Build the browser player again with ./dev build --web. If the file stays missing, add --clean.\n  The last package was kept.');
   // A page that reaches outside its own folder breaks when hosted under a path.
   for (const name of files.filter((file) => /\.(?:html|js|mjs)$/.test(file) && file !== 'game.js')) {
     const rooted = /(?:src|href)=["']\/(?!\/)|(?:fetch|import)\(\s*["'`]\/(?!\/)/.exec(readFileSync(join(player, name), 'utf8'));
     if (rooted) throw Error(`${name} loads a file from the site root (${rooted[0]}). Use a relative address so the game works in a subfolder.`);
   }
-  replace(join(dist, 'web'), (folder) => {
-    for (const file of files) cpSync(join(player, file), join(folder, file));
-  });
   const file = join(dist, `${name}-web.zip`);
-  writeFileSync(file, archive(join(dist, 'web'), '')); // index.html at the top, as itch.io expects.
-  return { folder: join(dist, 'web'), archive: file, bytes: sizeOf(join(dist, 'web')) };
+  let unlisted;
+  replace(join(dist, 'web'), file, '', (folder) => { // index.html at the top of the archive, as itch.io expects.
+    for (const file of files) cpSync(join(player, file), join(folder, file));
+    unlisted = writeNotices(folder, { project, title, web: true });
+  });
+  return { folder: join(dist, 'web'), archive: file, bytes: sizeOf(join(dist, 'web')), unlisted };
 }
 
-export const describe = (result) => `${megabytes(result.bytes)} in ${result.folder}\n  Archive ${result.archive}`;
+export const describe = (result) => `${megabytes(result.bytes)} in ${result.folder}\n  Archive ${result.archive}` +
+  (result.unlisted?.length ? `\n  No licence text on this computer for ${result.unlisted.join(', ')}. licenses/NOTICES.txt says where to copy each from.` : '');
 
 // Serve a folder under /<prefix>/ the way a plain static host does. Only the three types a
 // browser insists on are named. Everything else is sent as bytes.

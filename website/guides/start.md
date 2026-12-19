@@ -1,6 +1,8 @@
 # Get started
 
-RaySynapse is a modular C++23 renderer for Windows and the web. Start with an empty scene and load your own models and materials. The examples below supply their own content.
+RaySynapse is a C++23 renderer for real-time 3D games. The same game code and shaders run on Windows with Direct3D 12 and in desktop Chromium with WebGPU. The library starts empty. The starter below supplies a character, input, lights and a working frame loop.
+
+Use the current source for the starter. Already have a game loop? [Choose a rendering path](../../docs/game-api.md) or [add RaySynapse to CMake](../../docs/build.md#integrate-with-cmake).
 
 ## Start your own game
 
@@ -22,7 +24,7 @@ Add `--web` for the browser player, or [play the unchanged starter](https://geor
 ./dev package
 ```
 
-This writes `dist/windows/MyGame.exe` with its files and a `dist/web` folder for any HTTPS web host. The game names the exact renderer commit it builds with, so a clone of the game alone rebuilds the same players. The [starter guide](../../examples/starter/README.md) lists the tools to install first and explains sharing, hosting and upgrades. Then [spawn and remove models during play](../../docs/stage.md), [write a surface shader](../../docs/shaders.md) or [add text in your own font](../../docs/text.md).
+With both toolchains on Windows this writes `dist/windows/MyGame.exe` with its files and a `dist/web` folder for any HTTPS web host. On other systems it builds the web package. Keep the renderer revision in `raysynapse.json` with the game. The [starter guide](../../examples/starter/README.md) covers hosting and upgrades. Then [spawn and remove models during play](../../docs/stage.md), [write a surface shader](../../docs/shaders.md) or [add text in your own font](../../docs/text.md).
 
 ## See what it can do
 

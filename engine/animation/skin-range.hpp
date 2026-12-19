@@ -6,8 +6,9 @@
 
 namespace engine::animation {
 // Publish one actor's pose and record only its vertex range for incremental device
-// uploads. Behaves exactly like actor.skin(): on failure the scene, its revision and
-// history are unchanged. Hosts that write vertices directly should increment
+// uploads. A failed skin does not publish a revision or a range. A late error can
+// leave partial vertex writes. Restore a valid pose before drawing or uploading.
+// Hosts that write vertices directly should increment
 // scene.deform.revision once and call scene.deform.record(first, count) per range;
 // an unrecorded increment remains valid and uploads the whole deformation tail.
 template <std::derived_from<Rig> Skeleton>

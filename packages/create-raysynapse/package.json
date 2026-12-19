@@ -14,6 +14,7 @@
     "index.mjs",
     "create.mjs",
     "pin.json",
+    "NOTICES.md",
     "template/"
   ],
   "engines": {

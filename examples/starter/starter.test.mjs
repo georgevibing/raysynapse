@@ -2,17 +2,17 @@
 // Project creation, pinning, packaging, options, messages and model import. No compiler, browser or GPU starts.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { inflateRawSync } from 'node:zlib';
 import { checkout, createProject, repositoryUrl, revisionOf } from './create.mjs';
 import { ImportError, advise, bakeTransforms, bindActions, failure, foresee, foreseeLines, glbJson, importForGame, importModel, packGlow, packOcclusion, readGame, report, settle } from './import.mjs';
-import { changedFiles, classify, devServer, message, problemFrom, snapshot } from './live.mjs';
-import { fileName, foreign, imports, packageWeb, packageWindows, serveFolder, zip } from './package.mjs';
+import { changedFiles, classify, devServer, develop, message, problemFrom, removedFiles, snapshot } from './live.mjs';
+import { describe, fileName, foreign, imports, packageWeb, packageWindows, serveFolder, writeNotices, zip } from './package.mjs';
 import { SLANG, parse } from './run.mjs';
-import { describeScene, gameList, publishModels } from './publish.mjs';
+import { describeScene, gameList, publishModels, refreshModels, requireActions } from './publish.mjs';
 import { check } from './template/host/web/support.js';
 
 const template = join(import.meta.dirname, 'template');
@@ -210,7 +210,7 @@ test('a Windows package refuses a program that needs an installed runtime', (t) 
   writeFileSync(join(player, 'game.exe'), program(['KERNEL32.dll', 'd3d12.dll']));
   const made = packageWindows(project, 'My game');
   assert.deepEqual(readdirSync(join(project, 'dist/windows'), { recursive: true }).map((name) => name.replaceAll('\\', '/')).sort(),
-    ['MyGame.exe', 'content', 'content/models', 'content/models/a.pack', 'shaders', 'shaders/scene-ps.dxil']);
+    ['MyGame.exe', 'content', 'content/models', 'content/models/a.pack', 'licenses', 'licenses/NOTICES.txt', 'licenses/RaySynapse.txt', 'shaders', 'shaders/scene-ps.dxil']);
   assert.equal(made.program, join(project, 'dist/windows/MyGame.exe'));
   assert(existsSync(join(project, 'dist/MyGame-windows.zip')));
   // A second run replaces the first completely.
@@ -235,6 +235,9 @@ function unzip(bytes) {
   return files;
 }
 
+const filesIn = (folder) => readdirSync(folder, { recursive: true, withFileTypes: true }).filter((item) => item.isFile())
+  .map((item) => join(item.parentPath, item.name).slice(folder.length + 1).replaceAll('\\', '/')).sort();
+
 test('archives unpack to the same bytes', () => {
   const noise = Buffer.from(Array.from({ length: 300 }, (_, i) => (i * 7919) % 251));
   const files = unzip(zip([{ name: 'index.html', data: Buffer.from('<p>hello hello hello hello hello hello</p>') }, { name: 'content/音.bin', data: noise }, { name: 'empty', data: Buffer.alloc(0) }]));
@@ -251,8 +254,8 @@ test('a web package works from a subfolder of any plain host', async (t) => {
   for (const name of ['game.js', 'game.wasm', 'game.data']) writeFileSync(join(player, name), name);
   writeFileSync(join(player, 'content/loose.txt'), 'already inside game.data');
   const made = packageWeb(project, 'My game');
-  assert.deepEqual(readdirSync(made.folder).sort(), ['game.data', 'game.js', 'game.wasm', 'host.js', 'index.html', 'support.js']);
-  assert.deepEqual(Object.keys(unzip(readFileSync(made.archive))).sort(), readdirSync(made.folder).sort());
+  assert.deepEqual(readdirSync(made.folder).sort(), ['game.data', 'game.js', 'game.wasm', 'host.js', 'index.html', 'licenses', 'support.js']);
+  assert.deepEqual(Object.keys(unzip(readFileSync(made.archive))).sort(), filesIn(made.folder));
   // The template itself never reaches for the site root.
   writeFileSync(join(player, 'host.js'), "fetch('/game.data')");
   assert.throws(() => packageWeb(project, 'My game'), /site root/);
@@ -269,6 +272,134 @@ test('a web package works from a subfolder of any plain host', async (t) => {
   assert.equal((await get('/games/mygame/game.data')).headers.get('content-length'), '9');
   assert.equal((await get('/game.js')).status, 404);
   assert.equal((await get('/games/mygame/%2e%2e/%2e%2e/secret')).status, 404);
+});
+
+test('a web package needs every file its page loads, and a refusal keeps the last package', (t) => {
+  const project = temporary(t), player = join(project, 'out/web/player'), dist = join(project, 'dist');
+  const fill = () => {
+    rmSync(player, { recursive: true, force: true });
+    mkdirSync(player, { recursive: true });
+    cpSync(join(template, 'host/web'), player, { recursive: true });
+    for (const name of ['game.js', 'game.wasm', 'game.data']) writeFileSync(join(player, name), 'first ' + name);
+  };
+  fill();
+  assert.throws(() => (rmSync(join(player, 'index.html')), packageWeb(project, 'My game')), /index\.html is missing\. Build the browser player first/);
+  assert(!existsSync(dist), 'nothing is written for a player that was never whole');
+  fill();
+  const made = packageWeb(project, 'My game'), archive = readFileSync(made.archive);
+  // Each of these is fetched by the page. Without it the upload shows a page that never starts.
+  for (const [name, by] of [['game.data', 'host.js loads it'], ['host.js', 'index.html loads it'], ['support.js', 'host.js loads it'], ['game.js', 'cannot start'], ['game.wasm', 'cannot start']]) {
+    fill();
+    for (const file of ['game.js', 'game.wasm', 'game.data']) writeFileSync(join(player, file), 'second ' + file);
+    rmSync(join(player, name));
+    assert.throws(() => packageWeb(project, 'My game'), (error) => error.message.includes(join(player, name) + ' is missing') && error.message.includes(by) &&
+      /dev build --web[^]*last package was kept/.test(error.message), name);
+    assert.deepEqual(filesIn(made.folder), ['game.data', 'game.js', 'game.wasm', 'host.js', 'index.html', 'licenses/NOTICES.txt', 'licenses/RaySynapse.txt', 'support.js'], name);
+    assert.equal(readFileSync(join(made.folder, 'game.wasm'), 'utf8'), 'first game.wasm', name);
+    assert.deepEqual(readFileSync(made.archive), archive, name);
+    assert.deepEqual(readdirSync(dist).sort(), ['MyGame-web.zip', 'web'], 'no half package is left behind');
+  }
+  // A page of the project's own is held to what it names, and a link to a download is not a file it loads.
+  fill();
+  writeFileSync(join(player, 'index.html'), '<a href="MyGame-windows.zip">Windows</a><link rel="stylesheet" href="look.css"><script type="module" src="./start.js"></script>');
+  writeFileSync(join(player, 'start.js'), "import('./game.js'); fetch(`levels.json`);");
+  assert.throws(() => packageWeb(project, 'My game'), /look\.css is missing, and index\.html loads it/);
+  writeFileSync(join(player, 'look.css'), 'body {}');
+  assert.throws(() => packageWeb(project, 'My game'), /levels\.json is missing, and start\.js loads it/);
+  writeFileSync(join(player, 'levels.json'), '[]');
+  assert.equal(readFileSync(join(packageWeb(project, 'My game').folder, 'game.wasm'), 'utf8'), 'first game.wasm');
+  // An old interrupted swap may have left the only working copy here. Never adopt it blindly.
+  renameSync(join(dist, 'web'), join(dist, 'web.previous'));
+  assert.throws(() => packageWeb(project, 'My game'), /web\.previous.*[Rr]estore/);
+  assert(existsSync(join(dist, 'web.previous/look.css')) && !existsSync(join(dist, 'web')));
+});
+
+test('packaging leaves previous and pending names alone and rolls back an unsuccessful swap', (t) => {
+  const project = temporary(t), player = join(project, 'out/web/player'), dist = join(project, 'dist');
+  cpSync(join(template, 'host/web'), player, { recursive: true });
+  for (const name of ['game.js', 'game.wasm', 'game.data']) writeFileSync(join(player, name), 'first');
+  const made = packageWeb(project, 'My game');
+  const keep = ['web.pending', 'web.previous', 'MyGame-web.zip.pending'];
+  for (const name of keep) {
+    mkdirSync(join(dist, name));
+    writeFileSync(join(dist, name, 'save.txt'), 'mine');
+  }
+  writeFileSync(join(player, 'game.data'), 'second');
+  packageWeb(project, 'My game');
+  for (const name of keep) assert.equal(readFileSync(join(dist, name, 'save.txt'), 'utf8'), 'mine');
+  // A directory at the destination prevents the archive rename, after the folder swap.
+  renameSync(made.archive, made.archive + '.saved');
+  mkdirSync(made.archive);
+  writeFileSync(join(player, 'game.data'), 'third');
+  assert.throws(() => packageWeb(project, 'My game'), /rename/);
+  assert.equal(readFileSync(join(made.folder, 'game.data'), 'utf8'), 'second');
+  assert(!readdirSync(dist).some((entry) => entry.includes('.staging-')));
+});
+
+test('a nested runtime dependency cannot disappear from a web package', (t) => {
+  const project = temporary(t), player = join(project, 'out/web/player');
+  cpSync(join(template, 'host/web'), player, { recursive: true });
+  for (const name of ['game.js', 'game.wasm', 'game.data']) writeFileSync(join(player, name), 'first');
+  mkdirSync(join(player, 'assets'));
+  writeFileSync(join(player, 'assets/levels.json'), '[]');
+  for (const script of ["fetch('./assets/levels.json')", "import './scripts/game.js'", "import('../outside.js')"]) {
+    writeFileSync(join(player, 'host.js'), script);
+    assert.throws(() => packageWeb(project, 'My game'), /host\.js.*beside index\.html/);
+  }
+  writeFileSync(join(player, 'host.js'), "import './game.js'");
+  writeFileSync(join(player, 'index.html'), '<script src="scripts/start.js"></script>');
+  assert.throws(() => packageWeb(project, 'My game'), /index\.html.*beside index\.html/);
+  assert(!existsSync(join(project, 'dist')));
+});
+
+test('every package carries the licences of what is built into it', (t) => {
+  const project = temporary(t), renderer = resolve(import.meta.dirname, '../..');
+  for (const target of ['web', 'windows']) mkdirSync(join(project, 'out', target, 'player/shaders'), { recursive: true });
+  cpSync(join(template, 'host/web'), join(project, 'out/web/player'), { recursive: true });
+  for (const name of ['game.js', 'game.wasm', 'game.data']) writeFileSync(join(project, 'out/web/player', name), name);
+  writeFileSync(join(project, 'out/windows/player/game.exe'), program(['KERNEL32.dll']));
+  mkdirSync(join(project, 'fonts'));
+  cpSync(join(template, 'fonts/OFL.txt'), join(project, 'fonts/OFL.txt'));
+  writeFileSync(join(project, 'fonts/Mine.ttf'), 'font');
+  // On a computer that never built the player only the renderer's own licence is at hand.
+  const bare = packageWeb(project, 'Tidal Relay 2'), licenses = join(bare.folder, 'licenses');
+  assert.deepEqual(readdirSync(licenses).sort(), ['NOTICES.txt', 'RaySynapse.txt', 'fonts-OFL.txt']);
+  assert.deepEqual(readFileSync(join(licenses, 'RaySynapse.txt')), readFileSync(join(renderer, 'LICENSE')));
+  assert.match(readFileSync(join(licenses, 'RaySynapse.txt'), 'utf8'), /^MIT License[^]*Permission is hereby granted/);
+  assert.deepEqual(readFileSync(join(licenses, 'fonts-OFL.txt')), readFileSync(join(template, 'fonts/OFL.txt')));
+  assert.deepEqual(bare.unlisted, ['GLM', 'stb_truetype', 'Emscripten runtime with musl, libc++ and compiler-rt', 'Emdawnwebgpu, the WebGPU bindings of Dawn']);
+  let notices = readFileSync(join(licenses, 'NOTICES.txt'), 'utf8');
+  assert.match(notices, /^Notices for Tidal Relay 2\n[^]*RaySynapse renderer\. MIT\. RaySynapse\.txt\nGLM\. MIT\. Its text was not found on this computer\. Copy it from https:\/\/github\.com\/g-truc\/glm/);
+  assert.match(notices, /Fonts in fonts\/\. fonts-OFL\.txt\n[^]*does not cover the game itself/);
+  assert.doesNotMatch(notices, /Microsoft/);
+  assert.match(describe(bare), /No licence text on this computer for GLM, stb_truetype[^]*NOTICES\.txt/);
+  assert(Object.keys(unzip(readFileSync(bare.archive))).includes('licenses/RaySynapse.txt'));
+
+  // After a build the fetched libraries and the Emscripten that linked the page are found.
+  const emscripten = join(project, 'emsdk/upstream/emscripten');
+  for (const [file, text] of [['out/web/_deps/glm-src/copying.txt', 'The MIT License, GLM'], ['out/windows/_deps/glm-src/copying.txt', 'The MIT License, GLM'],
+    ['out/web/_deps/stb_truetype-src/stb_truetype.h', 'int code;\n/*\n---\nThis software is available under 2 licenses -- choose whichever you prefer.\nALTERNATIVE A - MIT License\nALTERNATIVE B - Public Domain\n---\n*/\n'],
+    ['emsdk/upstream/emscripten/LICENSE', 'Emscripten is available under 2 licenses'], ['emsdk/upstream/emscripten/cache/ports/emdawnwebgpu/emdawnwebgpu_pkg/LICENSE', 'Copyright The Dawn Authors'],
+    ['out/web/CMakeCache.txt', `CMAKE_BUILD_TYPE:STRING=Release\nCMAKE_TOOLCHAIN_FILE:UNINITIALIZED=${join(emscripten, 'cmake/Modules/Platform/Emscripten.cmake').replaceAll('\\', '/')}\n`]]) {
+    mkdirSync(join(project, file, '..'), { recursive: true });
+    writeFileSync(join(project, file), text);
+  }
+  const web = packageWeb(project, 'Tidal Relay 2');
+  assert.deepEqual(web.unlisted, []);
+  assert.deepEqual(readdirSync(licenses).sort(), ['Emdawnwebgpu.txt', 'Emscripten.txt', 'GLM.txt', 'NOTICES.txt', 'RaySynapse.txt', 'fonts-OFL.txt', 'stb_truetype.txt']);
+  assert.equal(readFileSync(join(licenses, 'stb_truetype.txt'), 'utf8'), 'This software is available under 2 licenses -- choose whichever you prefer.\nALTERNATIVE A - MIT License\nALTERNATIVE B - Public Domain\n---\n');
+  assert.equal(readFileSync(join(licenses, 'Emdawnwebgpu.txt'), 'utf8'), 'Copyright The Dawn Authors');
+  assert.doesNotMatch(describe(web), /licence/i);
+  // The Windows program has no browser runtime in it and names the C++ runtime it carries.
+  const windows = packageWindows(project, 'Tidal Relay 2');
+  assert.deepEqual(readdirSync(join(windows.folder, 'licenses')).sort(), ['GLM.txt', 'NOTICES.txt', 'RaySynapse.txt', 'fonts-OFL.txt']);
+  assert.deepEqual(windows.unlisted, ['stb_truetype']);
+  notices = readFileSync(join(windows.folder, 'licenses/NOTICES.txt'), 'utf8');
+  assert.match(notices, /GLM\. MIT\. GLM\.txt\nstb_truetype\. MIT or public domain\. Its text was not found[^]*Microsoft C\+\+ runtime/);
+  assert.doesNotMatch(notices, /Emscripten|Dawn/);
+  assert(Object.keys(unzip(readFileSync(windows.archive))).includes('TidalRelay2/licenses/NOTICES.txt'));
+  // A renderer folder without its licence is said, not hidden.
+  assert.deepEqual(writeNotices(join(project, 'elsewhere'), { project, title: 'x', web: false, renderer: join(project, 'no-renderer') }), ['RaySynapse renderer', 'stb_truetype']);
 });
 
 test('an unsupported browser is told what to do before anything downloads', async () => {
@@ -513,6 +644,73 @@ test('adding a model never changes the player, and a wrong name lists the files'
   writeFileSync(join(stage, 'list.txt'), 'robot.pack\n');
   publishModels(stage, output, project);
   assert(!existsSync(join(output, 'a-barrel.pack')));
+});
+
+test('a mistyped action the game plays stops the build and keeps the last game', (t) => {
+  const stage = temporary(t), project = temporary(t), output = join(project, 'player-models');
+  const robot = (actions, clips = ['Idle', 'Walk']) => {
+    writeFileSync(join(project, 'game.json'), JSON.stringify({ player: { model: 'robot.glb', actions: Object.fromEntries(Object.keys(actions).map((action) => [action, 'Idle'])) } }));
+    writeFileSync(join(stage, 'robot.pack.json'), JSON.stringify({ clips, actions: clips.length ? actions : null, materials: [] }));
+  };
+  writeFileSync(join(stage, 'list.txt'), 'robot.pack\n');
+  writeFileSync(join(stage, 'robot.pack'), 'actor');
+  const game = ['idle', 'walk'], list = () => readFileSync(join(output, 'list.txt'), 'utf8'), scene = () => readFileSync(join(output, 'scene.txt'), 'utf8');
+  robot({ idle: 0, walk: 1 });
+  publishModels(stage, output, project, game);
+  const good = [list(), scene()];
+  assert.equal(good[0], 'robot.pack\tidle=0\twalk=1\n');
+
+  // The clip exists, so the import passed. Only the action name is wrong.
+  robot({ idle: 0, walkk: 1 });
+  const typo = (() => { try { publishModels(stage, output, project, game); } catch (error) { return error; } })();
+  assert(typo instanceof ImportError);
+  assert.equal(typo.message, 'The game plays "walk" on robot.glb, but "player.actions" in game.json has only "idle", "walkk".');
+  assert.deepEqual(typo.steps, ['"walkk" looks like a typing mistake. Rename it to "walk".',
+    'The actions the game needs are listed as GAME_ACTIONS in CMakeLists.txt. Change that list together with main.cpp.']);
+  assert.deepEqual([list(), scene()], good);
+  assert.deepEqual(readdirSync(output).sort(), ['list.txt', 'robot.pack', 'scene.txt']); // Nothing half installed.
+
+  // An action that is simply absent names the clips to choose from. Case counts.
+  assert.throws(() => requireActions({ player: { model: 'robot.glb' } }, { clips: ['Idle', 'Walk'], actions: { idle: 0 } }, game),
+    (error) => /has only "idle"\.$/.test(error.message) && error.steps[0] === 'Add "walk": "<clip>" with one of its clips, "Idle", "Walk".');
+  assert.throws(() => requireActions({ player: { model: 'robot.glb' } }, { clips: ['Idle'], actions: null }, game),
+    (error) => /plays "idle", "walk" on robot\.glb[^]*has no actions\.$/.test(error.message) && error.steps.length === 3);
+  assert.throws(() => requireActions({ player: { model: 'robot.glb' } }, { clips: ['Idle'], actions: { idle: 0, Walk: 0 } }, game), (error) => error.steps[0] === '"Walk" looks like a typing mistake. Rename it to "walk".');
+  // Another word is not taken for a typing mistake.
+  assert.throws(() => requireActions({ player: { model: 'robot.glb' } }, { clips: ['Idle'], actions: { idle: 0, jump: 0 } }, game), (error) => /^Add "walk"/.test(error.steps[0]));
+
+  // More actions than the game's own are welcome, and the corrected file is installed.
+  robot({ idle: 0, walk: 1, wave: 0, walkk: 1 });
+  publishModels(stage, output, project, game);
+  assert.equal(list(), 'robot.pack\tidle=0\twalk=1\twave=0\twalkk=1\n');
+  // A player without clips stands still, whatever the game plays.
+  robot({}, []);
+  publishModels(stage, output, project, game);
+  assert.equal(list(), 'robot.pack\n');
+  // A game that plays other actions lists them. A project made before the list is not checked.
+  robot({ idle: 0, walkk: 1 });
+  assert.throws(() => publishModels(stage, output, project, ['idle', 'fly']), (error) => error.steps[0] === 'Add "fly": "<clip>" with one of its clips, "Idle", "Walk".');
+  publishModels(stage, output, project, ['idle']);
+  publishModels(stage, output, project, []);
+  publishModels(stage, output, project);
+  assert.equal(list(), 'robot.pack\tidle=0\twalkk=1\n');
+
+  // The build passes the list on the command line and prints the reason without a stack.
+  const run = (...more) => spawnSync(process.execPath, [join(import.meta.dirname, 'publish.mjs'), stage, output, project, ...more], { encoding: 'utf8' });
+  const refused = run('--actions', 'idle,walk');
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /game\.json cannot be used\. The game plays "walk" on robot\.glb[^]*Rename it to "walk"\.[^]*The last working player was kept\./);
+  assert.doesNotMatch(refused.stderr, /\n\s+at /);
+  assert.equal(list(), 'robot.pack\tidle=0\twalkk=1\n');
+  assert.match(run('--actions', 'idle,wa lk').stderr, /GAME_ACTIONS in CMakeLists\.txt holds "wa lk"/);
+  assert.equal(run('--actions', '').status, 0);
+  robot({ idle: 0, walk: 1 });
+  assert.equal(run('--actions', 'idle,walk').status, 0);
+  assert.equal(list(), 'robot.pack\tidle=0\twalk=1\n');
+  // The template asks for exactly what its main.cpp plays.
+  const cmake = readFileSync(join(template, 'CMakeLists.txt'), 'utf8'), played = [...readFileSync(join(template, 'main.cpp'), 'utf8').matchAll(/(?:\.|->)play\(([^)]*)\)/g)].flatMap((call) => [...call[1].matchAll(/"([\w-]+)"/g)].map((name) => name[1]));
+  assert.deepEqual(/set\(GAME_ACTIONS ([^)]*)\)/.exec(cmake)[1].split(' ').sort(), [...new Set(played)].sort());
+  assert.match(cmake, /--actions "\$\{actions\}"/);
 });
 
 test('the game import binds the sample robot and refuses it after a rename', converter, async (t) => {
@@ -874,6 +1072,52 @@ test('the same words say what an import will do before it runs', converter, asyn
     foreseeLines('crate.glb', squeezed));
 });
 
+test('a page foresees a skipped glow texture exactly when the import skips it', converter, async (t) => {
+  const extensions = await import('@gltf-transform/extensions');
+  const folder = temporary(t), io = new gltf.NodeIO().registerExtensions(extensions.ALL_EXTENSIONS);
+  const kept = 'Its glow texture is kept as a pattern in one colour.', skipped = report('', { draws: 1, dropped: ['glow'] })[1].slice(2);
+  // Each file is imported for real, and the page reads only its JSON.
+  const cases = {
+    'same map': [glowing({ move: null }), false],
+    'other map': [glowing({ move: null, second: true }), true, (made) => made.material.getEmissiveTextureInfo().setTexCoord(1)],
+    'colour on the other map': [glowing({ move: null, second: true }), true, (made) => made.material.getBaseColorTextureInfo().setTexCoord(1)],
+    'both on the other map': [glowing({ move: null, second: true }), false, (made) => {
+      made.material.getBaseColorTextureInfo().setTexCoord(1);
+      made.material.getEmissiveTextureInfo().setTexCoord(1);
+    }],
+    'occlusion on the other map': [glowing({ move: null, second: true }), false, (made) =>
+      made.material.setOcclusionTexture(made.texture('shade', () => [128, 128, 128, 255])).getOcclusionTextureInfo().setTexCoord(1)],
+    'same transform': [glowing(), false, (made) => made.transform(extensions)],
+    'own transform': [glowing({ glowMove: [0, 0, 0, 3, 3] }), true, (made) => made.transform(extensions)],
+    'transform on the glow alone': [glowing({ move: null, glowMove: [0.5, 0, 0, 1, 1] }), true, (made) => made.transform(extensions)],
+    'transform on the colour alone': [glowing({ glowMove: null }), true, (made) => made.transform(extensions)],
+  };
+  for (const [name, [made, skips, change]] of Object.entries(cases)) {
+    await change?.(made);
+    const file = join(folder, name.replaceAll(' ', '-') + '.glb');
+    await made.finish(io, file).write();
+    const json = glbJson(readFileSync(file)), result = await importModel(file, file.replace('.glb', '.pack'));
+    assert.equal(result.dropped.includes('glow'), skips, name);
+    assert.equal(foresee(json).notes.includes('glow'), skips, name);
+    // The page shows the sentence the import prints, and never both.
+    const lines = foreseeLines('panel.glb', json).map((line) => line.replace('panel.glb: ', ''));
+    assert.deepEqual([lines.includes(skipped), lines.includes(kept)], [skips, !skips], name);
+    assert.equal(report('panel.glb', result).includes('panel.glb: ' + skipped), skips, name);
+  }
+  // From the JSON alone: a transform can name the UV map, and an occlusion map that stands alone decides it.
+  const slot = (texCoord, moved) => ({ index: 0, texCoord, ...(moved ? { extensions: { KHR_texture_transform: moved } } : {}) });
+  const notes = (material) => foresee({ materials: [material] }).notes;
+  assert.deepEqual(notes({ pbrMetallicRoughness: { baseColorTexture: slot(0) }, emissiveTexture: slot(0, { texCoord: 1 }) }), ['glow']);
+  assert.deepEqual(notes({ pbrMetallicRoughness: { baseColorTexture: slot(1) }, emissiveTexture: slot(0, { texCoord: 1 }) }), []);
+  assert.deepEqual(notes({ normalTexture: slot(1), emissiveTexture: slot() }), ['glow']);
+  assert.deepEqual(notes({ pbrMetallicRoughness: { metallicRoughnessTexture: slot(2) }, emissiveTexture: slot(2) }), []);
+  assert.deepEqual(notes({ occlusionTexture: slot(1), emissiveTexture: slot(0) }), ['glow']);
+  assert.deepEqual(notes({ emissiveTexture: slot(3) }), []);
+  // One material that keeps its glow and one that loses it show both sentences.
+  const mixed = foreseeLines('lamp.glb', { materials: [{ emissiveTexture: slot(0) }, { normalTexture: slot(0), emissiveTexture: slot(1) }, { name: 'Plain' }] });
+  assert.deepEqual(mixed, ['lamp.glb stands still', 'lamp.glb: ' + skipped, 'lamp.glb: ' + kept]);
+});
+
 test('a saved file is taken by the running game, restarts it or is ignored', () => {
   for (const path of ['game.json', 'models/robot.glb', 'models/Hero.GLB', 'shaders/toon.slang'])
     assert.equal(classify(path), 'content', path);
@@ -985,4 +1229,140 @@ test('the development server adds its script to the page and nothing to a packag
   while (!text.includes('data: ')) text += new TextDecoder().decode((await late.read()).value);
   assert.deepEqual(JSON.parse(text.slice(text.indexOf('data: ') + 6)), missed);
   await late.cancel();
+});
+
+test('a page that reloads after a model was removed gets the files that exist and the newest scene', async (t) => {
+  const project = temporary(t), folder = temporary(t), stage = join(folder, 'imports'), player = join(folder, 'player'), installed = join(player, 'content/models');
+  mkdirSync(join(project, 'models'));
+  mkdirSync(stage);
+  writeFileSync(join(project, 'models/robot.glb'), 'robot');
+  const words = (text) => writeFileSync(join(project, 'game.json'), JSON.stringify({ player: { model: 'robot.glb' }, text: [{ words: text, at: [20, 30] }] }));
+  words('Hello');
+  // What a build does: import every model that is there, then install the complete set.
+  const make = async () => {
+    const packs = readdirSync(join(project, 'models')).sort().map((name) => name.replace('.glb', '.pack'));
+    for (const pack of packs) {
+      cpSync(join(project, 'models', pack.replace('.pack', '.glb')), join(stage, pack));
+      writeFileSync(join(stage, pack + '.json'), JSON.stringify({ clips: [], actions: null, materials: [] }));
+    }
+    writeFileSync(join(stage, 'list.txt'), packs.join('\n') + '\n');
+    publishModels(stage, installed, project, ['idle', 'walk']);
+    return { ok: true, output: '' };
+  };
+  await make();
+
+  const logs = [], stop = new AbortController();
+  let push;
+  const running = develop({ project, folder, player, web: true, port: 0, extra: [], make, targets: ['content'], log: (line) => logs.push(line), signal: stop.signal,
+    follow: (_, onBatch) => { push = onBatch; return () => {}; } });
+  const logged = async (pattern, from = 0) => {
+    for (let tries = 0; tries < 2000 && !logs.slice(from).some((line) => pattern.test(line)); ++tries) await new Promise((done) => setTimeout(done, 5));
+    const line = logs.slice(from).find((entry) => pattern.test(entry));
+    assert(line, `No ${pattern} in\n${logs.join('\n')}`);
+    return line;
+  };
+  const base = /http:\/\/127\.0\.0\.1:\d+/.exec(await logged(/Open http/))[0];
+  // A page: every message it is sent, in order.
+  const open = async () => {
+    const reader = (await fetch(base + '/__dev/events')).body.getReader();
+    let text = '';
+    return { close: () => reader.cancel(), async next() {
+      while (!/data: .*\n\n/.test(text)) text += new TextDecoder().decode((await reader.read()).value);
+      const [whole, data] = /data: (.*)\n\n/.exec(text);
+      text = text.slice(text.indexOf(whole) + whole.length);
+      return JSON.parse(data);
+    } };
+  };
+  // What live-client.js does with a message: fetch every file, or give up on all of them.
+  const take = async (change) => {
+    const got = {};
+    for (const file of change.files) {
+      const response = await fetch(`${base}/__dev/file/${file.from}?v=${change.serial}`);
+      assert.equal(response.status, 200, `${file.from} is sent to the page and cannot be fetched`);
+      got[file.to] = await response.text();
+    }
+    return got;
+  };
+  const first = await open();
+  t.after(async () => {
+    await first.close();
+    stop.abort();
+    await running;
+  });
+  const save = async (path, change) => {
+    const from = logs.length;
+    change();
+    push(new Map([[path, { kind: 'content', seen: Date.now() }]]));
+    const told = await first.next(), got = await take(told);
+    await fetch(base + '/__dev/shown', { method: 'POST', body: `${told.serial} ok` });
+    await logged(/^Updated /, from);
+    return { command: told.commands.split('\n')[1], files: Object.keys(got).sort() };
+  };
+  const crate = join(project, 'models/crate.glb');
+  assert.deepEqual(await save('models/crate.glb', () => writeFileSync(crate, 'crate')),
+    { command: 'reload models', files: ['/content/models/crate.pack', '/content/models/list.txt', '/content/models/scene.txt'] });
+  assert.deepEqual(await save('models/crate.glb', () => rmSync(crate)), { command: 'reload models', files: ['/content/models/list.txt', '/content/models/scene.txt'] });
+  assert(!existsSync(join(installed, 'crate.pack')));
+  // Text alone changes the look only, and the open page gets one small file.
+  assert.deepEqual(await save('game.json', () => words('Score 7')), { command: 'reload look', files: ['/content/models/scene.txt'] });
+
+  // The page is reloaded. Its download is the game as linked, so it is sent what changed since.
+  const again = await open(), missed = await again.next(), got = await take(missed);
+  await again.close();
+  assert.equal(missed.commands.split('\n')[1], 'reload all');
+  assert.deepEqual(Object.keys(got).sort(), ['/content/models/list.txt', '/content/models/scene.txt']);
+  assert.equal(got['/content/models/list.txt'], 'robot.pack\n');
+  assert.match(got['/content/models/scene.txt'], /^text\t0 20 30 20\tScore 7$/m);
+  assert.doesNotMatch(got['/content/models/scene.txt'], /crate|Hello/);
+
+  // A model that comes back is sent again, with the bytes it has now.
+  await save('models/crate.glb', () => writeFileSync(crate, 'crate two'));
+  const third = await open(), back = await take(await third.next());
+  await third.close();
+  assert.equal(back['/content/models/crate.pack'], 'crate two');
+  // A file that vanished without a build is left out, and the rest still arrives.
+  rmSync(join(installed, 'crate.pack'));
+  const fourth = await open(), rest = await take(await fourth.next());
+  await fourth.close();
+  assert.deepEqual(Object.keys(rest).sort(), ['/content/models/list.txt', '/content/models/scene.txt']);
+  assert.deepEqual(removedFiles(new Map([['a', {}], ['b', {}]]), new Map([['b', {}], ['c', {}]])), ['a']);
+});
+
+test('live saves and full builds use the same clips, validation and installed files', converter, async (t) => {
+  const project = temporary(t), models = join(project, 'models'), stage = join(project, 'imports');
+  const output = join(project, 'output'), cache = new Map(), messages = [];
+  cpSync(join(template, 'models'), models, { recursive: true });
+  const game = JSON.parse(readFileSync(join(template, 'game.json')));
+  const save = () => {
+    writeFileSync(join(project, 'game.json'), JSON.stringify(game));
+    return refreshModels(project, stage, output, 'idle,walk', cache, (line) => messages.push(line));
+  };
+  assert.ok((await save()).ok);
+  const scene = () => readFileSync(join(output, 'scene.txt'), 'utf8');
+  const first = scene();
+  assert.match(first, /robot\.pack\tidle=0\twalk=1/);
+  const prop = join(models, 'prop.glb');
+  cpSync(join(models, 'robot.glb'), prop);
+  messages.length = 0;
+  assert.ok((await save()).ok);
+  assert.match(scene(), /prop\.pack/);
+  assert(!messages.some(line => line.includes('robot.glb')));
+  const second = scene();
+  game.player.actions = { idle: 'Idle', walkk: 'Walk' };
+  assert.match((await save()).output, /Rename it to "walk"/);
+  assert.equal(scene(), second);
+  game.player.actions = { idle: 'Idle', walk: 'Walk' };
+  writeFileSync(prop, 'broken');
+  assert.match((await save()).output, /prop.glb/);
+  assert.equal(scene(), second);
+  rmSync(prop);
+  assert.ok((await save()).ok);
+  assert.equal(scene(), first);
+  assert(!existsSync(join(output, 'prop.pack')));
+  const full = join(project, 'build');
+  await importForGame(join(models, 'robot.glb'), join(full, 'robot.pack'), project);
+  writeFileSync(join(full, 'list.txt'), 'robot.pack\n');
+  publishModels(full, join(project, 'built'), project, ['idle', 'walk']);
+  for (const name of ['list.txt', 'scene.txt', 'robot.pack'])
+    assert.deepEqual(readFileSync(join(output, name)), readFileSync(join(project, 'built', name)));
 });

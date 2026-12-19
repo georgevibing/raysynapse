@@ -1,0 +1,57 @@
+# Choose a rendering path
+
+Want to play something first? [Create a game](../examples/starter/README.md) and open [main.cpp](../examples/starter/template/main.cpp). Want to draw in a game you already own? Start with [CMake](build.md#integrate-with-cmake) and choose one row below. A game can use either graphics backend without changing its scene code.
+
+## Which draw call should I use?
+
+| Your goal | Start here | What you supply |
+|---|---|---|
+| A lit 3D game with moving characters | [`gpu::Pipeline::draw`](../engine/device/pipeline.hpp) and [Stage](stage.md) | A view, lights, effects and the stage policy. The pipeline prepares the frame and renders it. |
+| A small forward renderer or a custom draw policy | [`gpu::Device::render`](../engine/device/device.hpp) | A packet from `render::Renderer<>::prepare`. You control preparation and submission. |
+| Your own passes, a simulation or a CPU test | [`render::Renderer<>::prepare`](../engine/render/README.md) | A scene and view. Read the draw lists or send them to your own encoder. No window or GPU required. |
+
+The names above live under `engine`. Stage manages models and copies. It works with a Pipeline and does no rendering on its own. You can also give a fixed scene directly to a Pipeline. See [all CMake targets](../engine/README.md#choose-modules).
+
+## How do I change the world?
+
+- **Make a mesh.** [MeshBuilder](meshes.md) accepts [primitives](primitives.md), [paths](paths.md) or indexed triangles. Add a material, place a mesh, then call `finish()`. [Pocket Cosmos](drawing.md) shares one geometry across 144 marks.
+- **Bring a character from Blender.** Put the GLB in the starter’s `models/` directory and bind its actions in [game.json](../examples/starter/template/game.json). For your own importer use the [model compiler](../engine/animation/README.md#import-a-model-for-play). Check the [clip and material report](import-report.md) before relying on a particular texture or animation.
+- **Spawn and remove objects during play.** Use [Stage](stage.md). Load a model once, keep its handle, and spawn a copy for each placement. Tint the object for a single hit flash. Editing the model’s material affects all of its copies.
+- **Reuse known slots or stream into a fixed budget.** Use [game::World](gameplay.md) for a prebuilt pool with CPU picking. Use [MeshStream](streaming.md) for a bounded set of replaceable geometry pages. [Tidal Relay](../examples/orbit/README.md) uses both. Pick one owner for each scene’s geometry and revisions.
+
+## What happens every frame?
+
+Follow the [working starter loop](../examples/starter/template/main.cpp) for the full setup.
+
+1. Apply input and simulation. Move the character or start a clip. Pass elapsed **seconds** to playback. A teleport should reset motion for that object.
+2. Update the world once. For Stage, call `stage.update(seconds)`, then `stage.sync(pipeline)` before drawing. For Stage animation set `effects.packedMotion = true` so the shader reads previous positions correctly. For a pool, call `world.update()`, then refit a stale picker. For raw scene nodes, call `scene.updateWorld()` after changing local transforms.
+3. Build the [camera](cameras.md) and view for the actual render size. Vertical field of view is in radians. A positive `Perspective::orthoHeight` selects a parallel lens. Use the same camera for picks and projected labels.
+4. Draw each view of the same pose. For a single view pass `stage.policy()` to `draw`. For [several views](display.md), call `renderTo` for each target, then `present` once. Each view needs its own history. Keep pose data unchanged through presentation.
+
+**Lifetimes.** Keep the scene or Stage alive and at the same address for as long as its rendering objects use it. Treat `prepare` results as borrowed until the next preparation on that renderer. Keep handles instead of pointers into growing arrays. Reacquire borrowed material views after edits. Use handles only on the owner that issued them.
+
+## Which features work together?
+
+| If you need | Choose | Watch for |
+|---|---|---|
+| HDR and temporal resolve | Photometric raster in [Pipeline](../engine/device/README.md) | Set `Quality::photometric` and stage the photometric shaders in addition to the base shaders. The default is off. |
+| Changing the scene while playing | [Stage and Pipeline edits](stage.md) | Use raster, CPU poses and fixed map bindings. Updating authored model data differs from live texture overrides. |
+| A monitor or split view | [Photometric display targets](display.md) | Use CPU deformation and fixed maps. Prepared raster profile switching requires direct rendering. |
+| Changing coverage and shadow resolution | [Prepared raster profiles](quality-plan.md#change-coverage-during-gameplay) | Prepare a supported pair during setup. Check the return value before changing the settings menu. |
+| GPU visibility | [Direct forward culling](culling.md) | Pipeline and offscreen views take direct packets. Check the actual path and fallback counters. |
+| Ray queries | [Windows DXR](../engine/device/README.md) | Check `tracing()`. Select raster for a shared Windows and browser baseline. |
+
+Validate combinations early in a small scene. A working example for each feature separately does not establish that they can share one frame.
+
+## What can I add later?
+
+| Game need | Entry points |
+|---|---|
+| Material variations and world lighting | [Surface shaders](shaders.md), [PBR libraries](../engine/materials/README.md), [room probes](local-probes.md), [local lights](many-lights.md) |
+| Animation and contacts | [Clips and blends](playback.md), [attachments and picking](gameplay.md), [deformation uploads](skin-ranges.md), [device skinning](skinning.md) |
+| Impacts and atmosphere | [Decals](fx.md), [bursts](fx-runtime.md), [trails](trails.md), [weather](weather.md), [volume transport](medium.md) |
+| UI and cameras | [HUD text](text.md), [lenses](game-optics.md), [camera takes](optics.md) |
+| Larger scenes | [Loading](loading.md), [detail levels](lod.md), [local coordinates and residency](../engine/world/README.md) |
+| A frame that costs too much | [Draw counts](frame-stats.md), [game timings](../examples/game/measure/README.md), [qualification](qualification.md) |
+
+Use [Night Shift](night-shift.md) to study a first-person camera and an animated character in a lit room. Use [Tidal Relay](../examples/orbit/README.md) to study a top-down game that replaces geometry during play. The [roadmap](roadmap.md#building-a-game) records which uses are limited and which tests are still open.

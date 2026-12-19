@@ -6,13 +6,14 @@ The stage is optional and lives in one header, [engine/stage/stage.hpp](../engin
 
 ## Try it
 
-Create a game with `./dev new ../my-game` and run `./dev` in it. [The starter](../examples/starter/README.md) is built on the stage. Press Space to put a copy of the player behind it. The ninth copy removes the oldest. Save another `.glb` into `models/` while it runs and the model appears without a pause.
+Create a game with `./dev new ../my-game` and run `./dev` in it. [The starter](../examples/starter/README.md) is built on the stage. Press Space to put a copy of the player behind it. The ninth copy removes the oldest. Save another `.glb` into `models/` while it runs and the model appears. The starter keeps existing copies when an unrelated model changes. Replacing the source of a copy retires that copy.
 
 ## Put a mesh on the stage
 
-Start with a mesh you build yourself. The stage takes any static `render::Scene`, for example one made with [MeshBuilder](meshes.md).
+The following excerpt assumes your host provides a window or canvas and its `gpu::Config config`, a `render::ViewInput view`, `gpu::Lighting light`, elapsed `seconds` and a height in metres. See [the complete starter](../examples/starter/template/main.cpp). Start with a mesh you build yourself. The stage takes any static `render::Scene`, for example one made with [MeshBuilder](meshes.md).
 
 ```cpp
+#include <engine/device/pipeline.hpp>
 #include <engine/render/mesh.hpp>
 #include <engine/render/primitives.hpp>
 #include <engine/stage/stage.hpp>
@@ -35,6 +36,8 @@ const stage::Object second = stage.spawn(crate, glm::translate(glm::mat4(1), glm
 (void)stage.move(first, glm::translate(glm::mat4(1), glm::vec3(2, .5f + height, 0)));
 stage.update(seconds);                                 // Advances animated copies.
 (void)stage.sync(pipeline);                            // Sends what was loaded, spawned or removed.
+gpu::Effects effects;
+effects.packedMotion = true; // Stage stores previous positions for its animated vertices.
 pipeline.draw(view, light, effects, stage.policy());   // The policy places and colours every copy.
 ```
 
@@ -46,9 +49,11 @@ set(ENGINE_BUILD_ASSETS ON)
 set(ENGINE_BUILD_ANIMATION ON)
 add_subdirectory(path/to/raysynapse/engine engine)
 target_link_libraries(my-game PRIVATE engine::device engine::stage)
+engine_stage_pipeline(my-game)
+engine_stage_photometric(my-game)
 ```
 
-Create the pipeline with ordinary raster settings. Scene edits need `Tracing::raster`, CPU animation and `Quality::materialMaps = false`. Shadow pages, [surface shaders](shaders.md), render targets and a [second raster profile](../engine/device/README.md#prepare-a-second-raster-profile) all work with them.
+Create the pipeline with ordinary raster settings. Scene edits need `Tracing::raster`, CPU animation and `Quality::materialMaps = false`. You can add shadow pages and [surface shaders](shaders.md). Choose either offscreen targets or a [second raster profile](../engine/device/README.md#prepare-a-second-raster-profile) on a given pipeline. Keep `effects.packedMotion` enabled for animated objects. Packed motion uses the vertex alpha channel, so keep authored vertex alpha opaque or use a [different skinning path](playback.md).
 
 ## Load a model file
 
@@ -87,7 +92,11 @@ Copies of a static model share one mesh. The stage keeps them next to each other
 | `materials(model)`, `material(model, "Name")` | The model's materials, shared by all its copies. Change colours, roughness, `shader` and `parameters` freely. Keep the three map numbers |
 | `bounds(model, low, high)` | The model's size in its own units, to scale and stand it. With a clip and a time it gives the bounds of that pose |
 
-A handle to a removed copy or an unloaded model is stale. Every call above returns `false` for it and changes nothing, also after its slot was given to something new. `alive(object)` and `loaded(model)` ask directly. Only `spawn` with an unloaded model throws, because it has no handle to return.
+Keep the handle, then look up the object or material when needed. A model or object belongs to the stage that issued it. A different stage rejects it even if the slot matches or a new stage uses the old address. Rebuild consumers after updating from the original two-field handles. Keep the whole value in memory and use your own IDs for saved games. After `remove` or `unload`, `alive` and `loaded` report false, even when the slot is reused. Mutations with a stale handle return false. Spawning from an unloaded model throws.
+
+- `player` and `material` can return null. `materials` can return an empty span. `where` returns the identity transform on a miss. Check `alive` if identity is also a valid placement.
+- A material pointer or span borrows the scene’s storage. Loading another model can reallocate it. Reacquire after edits and discard player pointers when their copy is removed.
+- `sync` returns an empty optional if there are no edits. A device rejection throws and retains the pending changes for retry. Resolve it before drawing.
 
 ## Budgets
 

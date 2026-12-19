@@ -2,6 +2,8 @@
 
 **Research and qualification plan · 18 December 2026**
 
+This plan records the fire experiment. The [current work order](roadmap.md#work-order) determines when development on it resumes. The demo uses custom WebGPU passes. For reusable game effects, start with the [effect APIs](game-api.md#what-can-i-add-later).
+
 [Project gates](qualification.md) · [Roadmap](roadmap.md) · [Current evidence](progress.md)
 
 A gust pushes a flame sideways through a gap in two split logs. One side of the iron bowl falls into shadow. A flake lifts, turns once, glows at its broken edge and lands on wet stone. The flame straightens before the smoke does. You can walk behind the fire, repeat the gust or cut the fuel. All three views have to tell the same story.

@@ -1,12 +1,31 @@
 # RaySynapse contributor guidance
 
+## Browser rendering stays WebGPU-only
+
+**Owner decision · 19 December 2026.** Use WebGPU for every browser player, example and starter. Do not add or propose a WebGL or WebGL 2 backend, compatibility layer or fallback. This also applies to the P1.3 adoption work. Improve reach through WebGPU capability checks, scalable quality settings and testing on real devices.
+
+When WebGPU or an adapter is unavailable, explain what the player can do before downloading the game payload. Test both a working WebGPU device and the unavailable path. An unsupported browser that gets clear guidance is an expected result.
+
+## What we are building
+
+RaySynapse is a C++23 renderer for real-time 3D games. A team should be able to light an original scene, animate its characters and ship the same game code and shaders on Windows D3D12 and browser WebGPU. Keep the underlying library useful for applications with their own passes, simulations and offline tools. The game owns its loop, rules, input, physics and content.
+
+**Judge quality in a moving game.** Look for readable silhouettes in changing light, stable fine detail while turning, contact between moving characters and the world, responsive controls and predictable frame cost. A showcase with custom passes can establish an art direction. Verify reusable quality on the stock path with unrelated content. Point contributors to [the rendering paths](docs/game-api.md), [the work order](docs/roadmap.md#work-order) and [the acceptance criteria](docs/qualification.md).
+
+## Keep one way to start
+
+- **Choose the caller first.** For a new game, begin at the [starter](examples/starter/README.md). For an existing loop, use Stage with Pipeline for changing scenes, Device for a submitted forward packet, or the render core for a custom encoder. Extend the existing entry point before adding a second wrapper or a new option. Keep setup separate from per-frame work.
+- **Review a public call as a user.** Show the minimum includes, CMake targets, shader staging, caller-owned data and an observable result. State units, defaults, lifetime of every borrowed view, invalidation, update order and how failure is reported. Handle edits must reject stale or foreign objects. Name the affected asset or setting on input errors. Test one ordinary mistake and recovery, including whether the last good frame can still be drawn.
+- **Make cost visible.** State what allocates, uploads, recompiles or synchronizes. Keep optional work off the default path. Document unsupported combinations in the [compatibility table](docs/game-api.md#which-features-work-together). Measure first use separately from steady play. A faster isolated pass does not excuse a hitch during an edit or a camera turn.
+- **Maintain one contract.** The [module table](engine/README.md#choose-modules) owns target selection. Keep the [starter source](examples/starter/template/main.cpp) and owning guide in sync. For API changes run the smallest example from a separate CMake parent using only the engine directory. Update the table and test when a target changes. Avoid needless renames. Explain any migration and keep the old path working where possible.
+
 ## Prioritize playable games
 
 Start with [what works and the work order](docs/roadmap.md#building-a-game), then read the relevant [result](docs/progress.md). Pick one task a developer or player will be able to do. Name the affected project, public entry point and the smallest test that will decide it. Prefer fixing a broken game workflow, missing content, obvious defects in normal play or a repeatable frame budget miss over polishing a single close-up. Reuse existing scenes.
 
 - **Get it into a player early.** Keep a working fallback. Show the change in ordinary motion, check its cost and exercise the off path. Use the existing controls and focused regression tests to fix a visible defect or close a documented qualification gap each cycle. Do not start new diagnostic tools or inspector modes. Stop when the result changes the decision.
 - **Stop a stalled approach.** After two failed variations on the same defect, or at the first checkpoint with no new decision, stop tuning. Count attempts across agents and sessions. Check the earliest divergence, the reference and an actual implementation. Do not restart the same sweep with more samples, a new weight or a different scene.
-- **Move on in the same session.** As soon as an issue proves narrow, save one [parked entry](docs/roadmap.md#parked-issues) with scope, evidence, workaround and a concrete reason to reopen. Put numbers, repro and failed approaches in the test log. Take the next independent task immediately. Elapsed time or a new session alone never reopens an issue. For crashes, data loss, missing geometry, unsafe fallback or a serious gameplay regression, protect users first. Disable or revert the affected change, keep the blocker visible and change approach or get a focused review.
+- **Move on in the same session.** As soon as an issue proves narrow, save one [parked entry](docs/roadmap.md#parked-issues) with scope, evidence, workaround and a concrete reason to reopen. Put numbers, repro and failed approaches in the test log. Within the assigned scope, take the next independent task in the work order. Elapsed time or a new session alone never reopens an issue. For crashes, data loss, missing geometry, unsafe fallback or a serious gameplay regression, protect users first. Disable or revert the affected change, keep the blocker visible and change approach or get a focused review.
 - **Delegate outcomes.** Give each agent a distinct path, test, stop condition and handoff. Check the implementation, reproduce the deciding result and redirect stalled work. Reuse matching evidence by revision and inputs. Do not schedule duplicate benchmarks or overlapping GPU measurements.
 - **Report game use and qualification separately.** Say what changed in a player, how to try it, remaining limits and the next decision. Reserve the full matrix for a viable candidate or a release. Keep the [production gates](docs/qualification.md) intact. A parked failure still blocks the claim it contradicts.
 
@@ -22,6 +41,8 @@ RaySynapse renders content supplied by the caller. A new scene, model, material 
 - Run `node --test tools/boundary.test.mjs`, `make check`, `pnpm lint` and the relevant host checks. The [boundary check](tools/boundary.test.mjs) catches known leaks. Review semantics as well. If a new leak is found, remove it and add a failing example to the check.
 
 ## Contribution checks
+
+Use **adoption P1.1** for the game workflow and **rendering P1.1** for colour, for example. Always qualify overlapping IDs in reviews and handoffs. A local experiment, an example passing and a production phase passing are different claims.
 
 Run `make start` for the menu, or `./dev list` (`dev.cmd list` on Windows) in a script to find the runnable tasks. Players are declared once in [dev.mjs](tools/dev.mjs). Add `--dry-run` to a task to print its commands without running them. See [developer commands](docs/dev.md).
 

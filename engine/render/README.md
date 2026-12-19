@@ -1,10 +1,12 @@
 # Render a scene from C++
 
-Start with an empty [Scene](scene.hpp) and supply your own meshes and materials. Use [surface bindings](../../docs/fx.md#print-on-a-bending-mesh) for projected geometry on a deforming triangle mesh. Use [decals and billboards](../../docs/fx.md) for stateless geometry or the [emitter pool](../../docs/fx-runtime.md) for fixed-tick positions, lifetimes and motion. The pool produces particle state. Your host chooses what to draw. Add [static and moving mesh contacts, event chains or lifetime curves](../../docs/fx-events.md), turn paths into [indexed ribbons](../../docs/trails.md) or compute [diffuse scattering and curved rays](../../docs/medium.md) for a custom volume pass.
+Build a [mesh](#draw-meshes), keep the resulting `Scene` alive and prepare one frame per camera. For objects that appear and disappear during play, start with [Stage](../../docs/stage.md). For CPU-only picking and known pool sizes, use [gameplay helpers](../../docs/gameplay.md).
 
 Link [engine::render](../README.md#use-it-in-another-cmake-project). This header-only C++23 library takes a scene and a camera, prepares a frame and emits ordered indexed draws through your command encoder. It requires GLM. Pair it with [the optional hardware device](../device/README.md) for a complete forward pass, or supply your own command sink as shown below. [The asset reader](../assets/README.md) can populate a scene from a pack.
 
 For a game, set a positive `Perspective::orthoHeight` for an [orthographic camera](../../docs/cameras.md) or project points to the screen. [Pool, pick and attach objects](../../docs/gameplay.md), [cull](../../docs/culling.md) and [swap levels of detail](../../docs/lod.md). [Skinning setup](../../docs/skinning.md) copies caller-owned rest vertices and weights. [Night Shift](../../examples/game/README.md) uses the camera, picking and attachment APIs in a player.
+
+The renderer borrows the scene. The packet returned by `prepare` belongs to the renderer and is reused. Submit it or copy the data you need before preparing another view. See [the frame loop](../../docs/game-api.md#what-happens-every-frame) for update order.
 
 ## Draw meshes
 
@@ -252,3 +254,7 @@ auto keyLight(glm::vec3 centre, glm::vec3 toSun) {
 - [Column length](../device/shaders/air.slang) integrates a vertical exponential density along a segment. Give it a positive scale height, then use measured extinction coefficients per distance. [Local obscurance](../device/shaders/obscurance.slang) expects normalised radial distance in alpha and a scaled pinhole basis. Apply only where the depth representation is meaningful. It cannot see surfaces behind the first layer or outside the view.
 
 To audit the contract, run the outdoor core tests. A device consumer can disable the passes entirely. When changing depth format, clip conventions, bias or layer resolution, compare to an unshadowed draw and a known occluder, then inspect silhouettes and contact in motion.
+
+## Effects and contact
+
+Use [surface bindings](../../docs/fx.md#print-on-a-bending-mesh) for projected geometry on a deforming triangle mesh. Use [decals and billboards](../../docs/fx.md) for stateless geometry or the [emitter pool](../../docs/fx-runtime.md) for fixed-tick positions, lifetimes and motion. The pool produces particle state. Your host chooses what to draw. Add [static and moving mesh contacts, event chains or lifetime curves](../../docs/fx-events.md), turn paths into [indexed ribbons](../../docs/trails.md) or compute [diffuse scattering and curved rays](../../docs/medium.md) for a custom volume pass.

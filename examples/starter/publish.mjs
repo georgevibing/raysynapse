@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Called by the generated project's build after all model imports succeed.
-import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { ImportError, readGame } from './import.mjs';
+import { failure, ImportError, importForGame, readGame, report } from './import.mjs';
 
 // Each line names a pack. The installed list can add the player's actions after tabs.
 function roster(folder) {
@@ -71,11 +72,73 @@ export function gameList(names, stage, game) {
   return [first, ...names.filter((name) => name !== wanted)].join('\n') + '\n';
 }
 
+// How many letters differ, to tell a typing mistake from another word.
+function distance(a, b) {
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; ++i) {
+    const next = [i];
+    for (let j = 1; j <= b.length; ++j)
+      next.push(Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] !== b[j - 1])));
+    row = next;
+  }
+  return row[b.length];
+}
+
+// The game's code plays some actions on the player by name. GAME_ACTIONS in the project's
+// CMakeLists.txt lists them. An animated player needs every one of them in game.json, or the
+// game would stop the first time it asked. A player without clips stands still and needs none.
+// game.json can hold more actions than the list. sidecar is model.pack.json of the player.
+export function requireActions(game, sidecar, required = []) {
+  const have = Object.keys(sidecar.actions ?? {}), missing = required.filter((action) => !have.includes(action));
+  if (!sidecar.clips?.length || !missing.length) return;
+  const quoted = (names) => names.map((name) => `"${name}"`).join(', ');
+  const spare = have.filter((action) => !required.includes(action));
+  const steps = missing.map((action) => {
+    const near = spare.find((other) => Math.abs(other.length - action.length) <= 2 && distance(other.toLowerCase(), action.toLowerCase()) <= Math.min(2, action.length - 1));
+    return near ? `"${near}" looks like a typing mistake. Rename it to "${action}".` : `Add "${action}": "<clip>" with one of its clips, ${quoted(sidecar.clips)}.`;
+  });
+  throw new ImportError(`The game plays ${quoted(missing)} on ${game.player.model}, but "player.actions" in game.json has ${have.length ? `only ${quoted(have)}` : 'no actions'}.`,
+    ...steps, 'The actions the game needs are listed as GAME_ACTIONS in CMakeLists.txt. Change that list together with main.cpp.');
+}
+
+// Used only for live saves in a generated project. Leave the build's inputs and link
+// dependencies alone. A later build or package still performs the normal CMake checks.
+export async function refreshModels(project, stage, output, actions, cache, log) {
+  let importing = '';
+  try {
+    const { player } = readGame(project);
+    const models = join(project, 'models');
+    const names = readdirSync(models).filter((name) => /\.glb$/i.test(name)).sort();
+    mkdirSync(stage, { recursive: true });
+    for (const name of names) {
+      importing = 'models/' + name;
+      const source = join(models, name), pack = join(stage, packOf(name));
+      // A file restored from version control may have the same size and timestamp.
+      const hash = createHash('sha256').update(readFileSync(source)).digest('hex');
+      const key = hash + (name === player.model ? JSON.stringify(player.actions) : '');
+      if (cache.get(name) === key && existsSync(pack) && existsSync(pack + '.json')) continue;
+      cache.delete(name);
+      const result = await importForGame(source, pack, project);
+      for (const line of report(importing, result)) log(line);
+      cache.set(name, key);
+    }
+    importing = '';
+    writeFileSync(join(stage, 'list.txt'), names.map(packOf).join('\n') + '\n');
+    publishModels(stage, output, project, actions.split(',').filter(Boolean));
+    return { ok: true };
+  } catch (error) {
+    const lines = importing ? failure(importing, error) : [`game.json cannot be used. ${error.message}`, ...(error.steps ?? [])];
+    return { ok: false, output: lines.join('\n') };
+  }
+}
+
 // project is the game folder. Projects made before game.json pass none and keep name order.
-export function publishModels(stage, output, project) {
+// required is what GAME_ACTIONS holds. Projects made before it pass none and are not checked.
+export function publishModels(stage, output, project, required) {
   const names = roster(stage);
   const game = project && readGame(project);
   const list = game ? gameList(names, stage, game) : readFileSync(join(stage, 'list.txt'));
+  if (game && required?.length) requireActions(game, JSON.parse(readFileSync(join(stage, packOf(game.player.model) + '.json'), 'utf8')), required);
   const extra = game ? { 'scene.txt': describeScene(names, stage, game) } : {};
   const old = existsSync(join(output, 'list.txt')) ? roster(output) : [];
   mkdirSync(output, { recursive: true });
@@ -121,7 +184,12 @@ export function publishModels(stage, output, project) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    publishModels(process.argv[2], process.argv[3], process.argv[4]);
+    // node publish.mjs <imports> <player models> [project] [--actions idle,walk]
+    const args = process.argv.slice(2), at = args.indexOf('--actions');
+    const required = at < 0 ? undefined : args.splice(at, 2)[1]?.split(',').filter(Boolean) ?? [];
+    const odd = required?.find((action) => !/^[\w-]{1,32}$/.test(action));
+    if (odd !== undefined) throw new ImportError(`GAME_ACTIONS in CMakeLists.txt holds "${odd}". Actions use letters, digits, - and _.`);
+    publishModels(args[0], args[1], args[2], required);
   } catch (error) {
     if (!(error instanceof ImportError)) throw error;
     console.error('\n' + [`game.json cannot be used. ${error.message}`, ...error.steps].join('\n') + '\nThe last working player was kept.\n');

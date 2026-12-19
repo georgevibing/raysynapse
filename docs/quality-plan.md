@@ -1,5 +1,7 @@
 # Choose a viewer preset
 
+These presets belong to the viewer. A game chooses its own settings. For the starter, see [two raster profiles](#change-coverage-during-gameplay). For production targets and open checks, see the [work order](roadmap.md#work-order).
+
 Build the [viewer](../examples/model-viewer/README.md) from source. Start with the camera. Press **3**, then **4** and watch the lens rings. Open **Controls** in Chromium or read the Windows title for the applied shadow size, render size and sample count. **2** returns to the default. These settings last for the session.
 
 | Key | Preset | Native `--quality` | Longest edge | Shadow edge | Regular scene |

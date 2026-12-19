@@ -1,8 +1,6 @@
 # Render a frame on hardware
 
-For an optional collision mesh and child rules, start with [the interaction plan](particle-interactions.hpp). Use [managed particle batches](../../docs/particle-batch.md) for D3D12 and WebGPU or [scattering and refraction](../../docs/medium.md) in a custom pass. For lower-level compute, start with [GPU particle buffers and sorting](../../docs/gpu-particles.md) or [grid transport and pressure projection](../../docs/flow.md). Both operate on host-supplied data. The forward pipeline never adds a particle draw or volume on its own.
-
-Opt into [indexed instancing](../render/README.md#draw-meshes) for repeated meshes. Recompile both players and their shaders together. Direct3D 12 adds the local instance ordinal to the first scene draw ID in the root constant. WebGPU passes that ID as the first instance. The switch leaves indirect dispatch and per-object history storage intact. Try [Pocket Cosmos](../../docs/drawing.md) with and without batching.
+Start with [the starter frame loop](../../examples/starter/template/main.cpp) for a lit game. If you already have a renderer, [choose how much of the frame RaySynapse owns](../../docs/game-api.md#which-draw-call-should-i-use).
 
 Link `engine::device` for [Direct3D 12](d3d12/README.md) on Windows or [WebGPU](webgpu/README.md) with Emscripten. Choose the API that fits your frame loop.
 
@@ -20,6 +18,12 @@ With a photometric Pipeline you can also light a room with [local probes](../../
 Try [debug lines or per-view triangle ordering](../../docs/draw-tools.md) with the same camera. See [live mesh changes](../../docs/streaming.md) for staging limits and map ownership. Target views use fixed texture bindings. Use a single direct draw for live texture overrides.
 
 On Windows `Config::preferLowPower` asks DXGI to try power-saving adapters first. The default prefers high performance. On WebGPU the host requests the adapter before device creation. Pass `powerPreference: "low-power"` to `requestAdapter` there. Verify the selected hardware in either case. See the [two-player timing guide](../../examples/game/measure/README.md).
+
+## Add effects and batching
+
+For particle collisions and child rules, use the [interaction plan](particle-interactions.hpp). Choose [managed particle batches](../../docs/particle-batch.md), [lower-level GPU buffers](../../docs/gpu-particles.md), [grid transport](../../docs/flow.md) or [volume scattering](../../docs/medium.md) for your data. The host chooses how to composite the result.
+
+For repeated meshes try [indexed instancing](../render/README.md#draw-meshes) in [Pocket Cosmos](../../docs/drawing.md). Recompile both players and their shaders together. D3D12 adds the local instance ordinal to the first scene draw ID in the root constant. WebGPU passes that ID as the first instance. The switch leaves indirect dispatch and per-object history storage intact.
 
 ## Build the studio
 

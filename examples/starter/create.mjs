@@ -51,6 +51,21 @@ export function checkout() {
   return { root, repository: repositoryUrl(repository), revision: revisionOf(root) };
 }
 
+// Keep the template credits identical in a checkout, the npm archive and a standalone game.
+export function starterCredits(root) {
+  const all = readFileSync(join(root, 'NOTICES.md'), 'utf8').replaceAll('\r\n', '\n');
+  const section = /^## Starter template\n+([^]*?)(?=^## |(?![^]))/m.exec(all)?.[1].trim();
+  if (!section) throw Error('NOTICES.md has no "## Starter template" section.');
+  return section.replaceAll('examples/starter/template/', 'template/');
+}
+
+function gameCredits(from) {
+  const license = readFileSync(join(from?.root ?? here, 'LICENSE'), 'utf8').trim();
+  const credits = starterCredits(from?.root ?? here);
+  return ['# RaySynapse starter credits', '', credits.replaceAll('template/', '').replace('[`LICENSE`](LICENSE)', 'the MIT license below'),
+    '', '## License for the starter code and robot', '', license, ''].join('\n');
+}
+
 // options.template  Folder to copy. Default is the template beside this file.
 // options.renderer  { repository, revision } to pin. Default is this checkout.
 // options.local     Renderer folder to build with on this computer. Default is this checkout.
@@ -71,8 +86,10 @@ export function createProject(target, options = {}) {
   if (!pin.repository) fail('No renderer repository is known. Pass one with --repository.');
   if (!full(pin.revision) && !local)
     fail('The renderer revision is unknown. Pass --revision with a full 40-character commit, or create the project from a git clone.');
+  const credits = gameCredits(from);
   mkdirSync(folder, { recursive: true });
   cpSync(template, folder, { recursive: true });
+  writeFileSync(join(folder, 'RAYSYNAPSE.md'), credits);
   // Stored without the dot, so they do not affect this repository or an npm package.
   for (const name of ['gitignore', 'gitattributes']) renameSync(join(folder, name), join(folder, '.' + name));
   chmodSync(join(folder, 'dev'), 0o755); // Packages and Windows checkouts lose the executable bit.

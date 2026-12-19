@@ -4,29 +4,37 @@
 [![Alpha 3](https://img.shields.io/badge/v0.1.0--alpha.3-preview-ff854e)](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.3)
 [![License: MIT](https://img.shields.io/badge/license-MIT-39826e)](LICENSE)
 
-**RaySynapse is an open-source C++23 renderer for real-time 3D games.** Use the same meshes, materials and Slang shaders on Windows with **Direct3D 12** and in the browser with **WebGPU**.
+**RaySynapse is a C++23 renderer for real-time 3D games.** Build a Windows game with **Direct3D 12** and a playable browser version with **WebGPU** from the same C++ code, meshes, animations and Slang shaders.
 
-You keep your game loop, input and physics. Give RaySynapse a scene, update the camera and move your objects. It handles culling, drawing, lighting, shadows and post-processing.
+You own the game loop, input, physics and art direction. Give RaySynapse a scene, move the camera and update your objects. It handles culling, drawing, lighting, shadows and post-processing.
 
-[**Try the model viewer**](https://georgevibing.github.io/raysynapse/viewer/) · [Watch the reel](https://georgevibing.github.io/raysynapse/media/raysynapse.mp4) · [Documentation](https://georgevibing.github.io/raysynapse/docs/) · [Add to CMake](docs/build.md#integrate-with-cmake) · [Download](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.3)
+[**Play Night Shift**](https://georgevibing.github.io/raysynapse/night-shift/?pipeline) · [Start a game](#start-a-game) · [Choose an API](docs/game-api.md) · [Try your model](https://georgevibing.github.io/raysynapse/studio/) · [Watch the reel](https://georgevibing.github.io/raysynapse/media/raysynapse.mp4) · [Docs](https://georgevibing.github.io/raysynapse/docs/)
+
+[![Night Shift in Direct3D 12. The clockwork clerk salutes as the 23:07 leaves Platform 7.](examples/game/salute.png)](https://georgevibing.github.io/raysynapse/night-shift/?pipeline)
+
+In [Night Shift](#play-night-shift), follow the moving lantern and press **V** to see a second camera. The [game source](examples/game/README.md) shows how the lights, animated clerk and live monitor share one scene.
 
 ## Start a game
+
+Use **main** for the game starter. The [Alpha 3 download](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.3) predates it. Already have a game loop? [Add the renderer to CMake](docs/build.md#integrate-with-cmake).
+
+Install Node.js 24 and Git. For Windows use Visual Studio 2022 or newer with Desktop development with C++. For the browser use [the web toolchain](examples/starter/README.md#what-you-need) and desktop Chromium with WebGPU.
 
 ```sh
 git clone https://github.com/georgevibing/raysynapse.git
 cd raysynapse
-./dev new ../my-game      # PowerShell: ./dev.cmd
+node tools/dev.mjs new ../my-game
 cd ../my-game
-./dev                     # Play on Windows with Direct3D 12
-./dev --web               # Play in the browser with WebGPU
-./dev package             # dist/windows/MyGame.exe and a dist/web folder to upload
+node dev.mjs                 # Windows
 ```
+
+In PowerShell you can also use `./dev.cmd`. For the browser use `node dev.mjs --web` instead. Stop the development session before running `node dev.mjs package`. With both toolchains on Windows this writes `dist/windows` and `dist/web`. Elsewhere the default package is web only.
 
 [![The starter game. A robot on a tiled floor under a blue sky with a greeting in the corner. Captured from the Windows player.](examples/starter/starter.png)](https://georgevibing.github.io/raysynapse/starter/)
 
 One command creates a character you steer with **W A S D**, blending between its walk and idle clips under a sun with shadows. It comes with text in six scripts and two surface shaders written in Slang. Put your own `.glb` in `models/`, name it in `game.json` and edit `main.cpp`. While `./dev` runs, [each save shows up in the running game](examples/starter/README.md#change-it-while-it-runs) on Windows and in the browser. Press **Space** to leave a copy of the character behind. Models are [loaded, spawned and removed during play](docs/stage.md) with nothing sized ahead. [Play it in your browser](https://georgevibing.github.io/raysynapse/starter/) or read the [starter guide](examples/starter/README.md).
 
-The game names the exact renderer commit it builds with, so a teammate who clones only the game gets the same result. `./dev package` writes a Windows folder that needs nothing installed and a static web folder for any HTTPS host. You need Node.js 24, git and Visual Studio 2022 with C++ for Windows, or Emscripten for the browser.
+The game pins a renderer revision in `raysynapse.json`. Commit it with your game so a teammate can restore the same version. [Learn how to share a build](examples/starter/README.md) or [compare rendering paths](docs/game-api.md#which-draw-call-should-i-use).
 
 ## See what it can do
 
@@ -65,8 +73,6 @@ Drop a self-contained `.glb` up to 32 MiB into the viewer to inspect your own mo
 ## Play Night Shift
 
 [Play in your browser](https://georgevibing.github.io/raysynapse/night-shift/?pipeline) · [Use the lighter renderer](https://georgevibing.github.io/raysynapse/night-shift/) · Desktop WebGPU, about 17 MB to load
-
-[![Night Shift in Direct3D 12. The clockwork clerk salutes as the 23:07 leaves Platform 7.](examples/game/salute.png)](docs/night-shift.md)
 
 The 23:07 is waiting. Press **C** to meet the clockwork clerk, then **C** again to step into his shoes. Take the brass key with **E**, unlock the route lever and turn around. The sleeper rolls past the arched windows on its way to North End.
 

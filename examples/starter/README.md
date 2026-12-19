@@ -38,30 +38,32 @@ With `./dev` or `./dev --web` running, edit the project and save. Nothing else i
 
 `./dev` prints one line for each save, for example `Updated game.json. On screen 0.4 s after the save.`
 
-| Save | Path into the game | Time on the test computer, Windows and Chromium |
-| --- | --- | --- |
-| `game.json` values | Written to the scene file and applied in place | 0.4 to 0.5 s and 0.4 s |
-| A `.glb` | Imported, then loaded into the running scene beside what is already there. The renderer is not rebuilt | 0.4 to 0.7 s and 0.4 s for the robot. 1.1 to 1.2 s and 1.7 s when the file is new to the project |
-| A `.slang` surface shader | Compiled, then the renderer is built again | 1.1 to 1.9 s and 0.8 to 0.9 s |
-| C++, `host/`, `CMakeLists.txt`, fonts | Built, then the game restarts and `restore()` receives what `save()` returned | 5.0 to 7.5 s and 6.2 to 6.4 s until the game plays again |
+| Saved file | What happens | Windows | Chromium |
+|---|---|---|---|
+| `game.json` | Apply the new values in place | 0.1–0.3 s | 0.1–0.3 s |
+| `.glb` | Import a changed model or add and remove a small prop | 0.1 s | 0.1 s |
+| `.slang` | Recompile a surface shader and reload it | 1.5–1.8 s | 1.0–1.2 s |
+| C++ | Rebuild, restart and restore the saved game state | 6.3–8.3 s | 9.2–11.0 s |
 
-The times were measured with the unchanged starter on one computer with an RTX 4090 and are not a promise for other content. A larger model takes longer to import. Most of a model's time is the import and the wait for the file to settle. Inside the Windows game the new model was loaded and on screen 16 to 31 ms after the game was told.
+These are save-to-screen observations from [one 23-save check](../../docs/progress.md#game-developer-interface-review) per player on an RTX 4090, rounded to tenths of a second. Larger scenes take longer. The editor reads the model files on each content save to detect changes and installs the complete set of packs together. It caches the imports while you work. The packaged game has no editor.
 
 **When a save is wrong** the game keeps running with what it had and shows the reason in yellow. Try it. Rename the Walk action in Blender, or put a typing mistake into `game.json`. The message names the file and what to change. Save a good version and it clears.
 
-**What stays.** Position, heading, the chosen look and the clock survive every kind of save, including the restart. The fly camera returns to the player after a restart. Animation starts its clip again when a model is replaced, and copies made with Space go when their model is replaced.
+**What stays.** Position, heading, the chosen look and the clock survive every kind of save, including the restart. The fly camera returns to the player after a restart. Press Space, then save a shader or add a different model. The blue copy stays in place and the player keeps animating. Replacing the player's own model with changed pack contents restarts its animation and removes its copies. The [reload regression](review/README.md) checks these transitions without a graphics device.
 
-**How it works.** `./dev` watches the project folder and builds only the content or shader targets. It then writes a short command file that the running game reads, described in [host/live.hpp](template/host/live.hpp). The game answers once the frame with the change is on screen, which is where the printed time ends. In the browser the page fetches the changed files into the running program. `Game::reload` in [main.cpp](template/main.cpp) decides what a reload does in your game. It is told whether values, models or shaders were saved. The same idea drives [reloading a scene in the viewer](../../docs/playback.md#reload-a-running-scene).
+**How it works.** `./dev` watches the project folder. On model and JSON saves, new projects run the same importer and action checks that the build uses, without reconfiguring CMake. Shader edits and earlier projects use the build targets. It then writes a short command file that the running game reads, described in [host/live.hpp](template/host/live.hpp). The game answers once the frame with the change is on screen, which is where the printed time ends. In the browser the page fetches the changed files into the running program. A page that opens or reloads later first fetches every file that changed since the game was last built as a whole, so it shows the same game as the tab beside it. A model you removed since then is not among them. `Game::reload` in [main.cpp](template/main.cpp) decides what a reload does in your game. It is told whether values, models or shaders were saved. The same idea drives [reloading a scene in the viewer](../../docs/playback.md#reload-a-running-scene).
 
 A packaged game has no watcher and no command file. Start `game.exe` yourself and it never looks for one.
 
-To repeat the check, run this from the checkout, then again with `--web`. It creates a project, saves nineteen good and broken files and fails when a save ends another way or takes more than 2 s to reach the screen. The browser run needs Playwright. Set `STARTER_PLAYWRIGHT` to its folder if it is installed elsewhere.
+To repeat the live check, run this from the checkout, then again with `--web`. It creates a project, performs 23 saves including deliberate mistakes and fails when a save ends another way or takes more than 2 s to reach the screen. The browser run needs Playwright. Set `STARTER_PLAYWRIGHT` to its folder if it is installed elsewhere.
 
 ```sh
 node examples/starter/review/live.mjs ../live-check
 ```
 
 ## Share it
+
+Keep your own files outside `dist/windows`, `dist/web` and the generated ZIPs. Packaging replaces those outputs. If the command reports a previous backup, recover or move it first. Keep browser runtime files next to `index.html`. The starter packages top-level files and checks literal script and asset references. Test any dynamic URLs yourself from a subdirectory.
 
 `./dev package` builds both players and writes four things into `dist/`.
 
@@ -73,6 +75,15 @@ node examples/starter/review/live.mjs ../live-check
 | `dist/MyGame-web.zip` | The same files with `index.html` at the top |
 
 The Windows program carries the C++ runtime and opens without a console window. A computer with Windows 10 or 11 and a Direct3D 12 graphics card needs nothing installed. Packaging stops if the program would need a DLL that Windows does not include.
+
+The project keeps the starter code and asset credits in `RAYSYNAPSE.md`. Every package holds a `licenses/` folder. `NOTICES.txt` in it lists what is built into the game. Beside it are the licence texts of the RaySynapse renderer, GLM and stb_truetype, of Emscripten and its WebGPU port in the web package, and any licence file from your `fonts/` folder. The texts are copied from the renderer and the build on your computer. When one is not found, `./dev package` names it after the list of outputs, and `NOTICES.txt` gives its address instead. Add your own notices for models, fonts and code you bring.
+
+A package is written only when it is complete. The web package needs every file its page loads, which is `host.js`, `support.js`, `game.js`, `game.wasm` and `game.data` for the template. If one is missing, the command names it and the file that loads it, and `dist/` keeps the last package, folder and zip together. To recover, build the player again and package once more.
+
+```sh
+./dev build --web          # Add --clean if the file stays missing
+./dev package --web
+```
 
 Try the web folder with `./dev serve`. It serves `dist/web` from a subfolder with only basic file types, like a plain web host. Then upload it. The rules for a host are short.
 
@@ -137,8 +148,8 @@ models/hero.glb: The player. idle plays Breathe, walk plays Stride
 ```
 
 - Every other `.glb` in `models/` is scenery. Adding `barrel.glb` never changes the player, whatever its name.
-- Clip names are the action names from Blender, matched exactly. To add an action, add a line such as `"jump": "Hop"` and ask for it in [main.cpp](template/main.cpp).
-- A player with no animation needs `"actions": {}`. It hops instead of walking.
+- Clip names are the action names from Blender, matched exactly. To add an action, add a line such as `"jump": "Hop"`, ask for it in [main.cpp](template/main.cpp) and add `jump` to `GAME_ACTIONS` in [CMakeLists.txt](template/CMakeLists.txt).
+- A player with no animation needs `"actions": {}`. It hops instead of walking, whatever `GAME_ACTIONS` lists.
 
 ```cpp
 world->play(model, jumping ? "jump" : speed > 0 ? "walk" : "idle"); // Blends for 0.2 s when the action changes.
@@ -171,6 +182,25 @@ Fix the action name in Blender and export again, or change "player.actions" in g
 ```
 
 The game you built last still runs with the old model. Fix either side and run `./dev` again. The same happens when `game.json` names a file that is not in `models/`. The message lists the files that are.
+
+### When an action is mistyped
+
+`GAME_ACTIONS` in `CMakeLists.txt` lists the actions `main.cpp` plays on the player. The template plays `idle` and `walk`.
+
+```cmake
+set(GAME_ACTIONS idle walk)
+```
+
+An animated player needs each of them under `player.actions`. With `"walkk": "Walk"` in `game.json` the clip exists, so the import passes. The build then stops before it installs anything.
+
+```text
+game.json cannot be used. The game plays "walk" on robot.glb, but "player.actions" in game.json has only "idle", "walkk".
+"walkk" looks like a typing mistake. Rename it to "walk".
+The actions the game needs are listed as GAME_ACTIONS in CMakeLists.txt. Change that list together with main.cpp.
+The last working player was kept.
+```
+
+Correct the name and run `./dev build`, or save `game.json` while `./dev` runs. The running game shows the same message in yellow and keeps what it had. `game.json` can hold more actions than the list. An action `main.cpp` plays that is in neither place is not checked by the build and still stops the game with a message that names it, so keep the list in step with the code. A project created before this list has none in its `CMakeLists.txt` and is not checked. Add the `set(GAME_ACTIONS …)` and `list(JOIN …)` lines and the `--actions` argument from the [template](template/CMakeLists.txt) to get the check.
 
 ### What an export can contain
 
@@ -219,6 +249,15 @@ Run one build at a time per output directory. `./dev` does this for you while it
 
 See [surface shaders](../../docs/shaders.md), [text](../../docs/text.md) and [drawing meshes from code](../../docs/meshes.md) for the next step. [author.mjs](author.mjs) generates the sample robot.
 
+## Run the launcher after a clone
+
+On macOS or Linux, `./dev` can answer `Permission denied` in a game that was cloned. This happens when the game was first committed on Windows, where git records `dev` as an ordinary file with mode 100644. Run `sh ./dev` or `node dev.mjs` to carry on. To fix it for everyone who clones the game, run this once on any system, Windows included, and push the commit.
+
+```sh
+git update-index --chmod=+x dev
+git commit -m "Make dev executable"
+```
+
 ## Check the package
 
 `create-raysynapse` creates the same project without a checkout and pins the commit it was assembled from.
@@ -230,6 +269,10 @@ npm exec --package=./raysynapse/out/create-raysynapse/create-raysynapse-0.1.0-al
 ```
 
 Assemble it from a commit that is on the public repository. A game cannot fetch a pin that exists only on your computer.
+
+Choose a fresh or empty directory. Inside a checkout, use a subdirectory of `out/`. To refresh an existing assembly, repeat the command including `--pack`. It verifies the files against `.raysynapse-assembly.json`, builds the new package beside them and replaces the old one only after packing succeeds. The receipt stays out of the npm archive.
+
+If you changed a file or have an older folder without a receipt, keep it and choose a new directory. The archive includes the MIT license and template credits. Each generated project carries them in `RAYSYNAPSE.md`.
 
 ## Limits
 

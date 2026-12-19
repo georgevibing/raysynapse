@@ -9,6 +9,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <fstream>
 #include <iterator>
 #include <limits>
@@ -18,6 +20,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace host {
@@ -30,9 +33,23 @@ inline std::vector<std::byte> readFile(const std::filesystem::path& path) {
     return {bytes.begin(), bytes.end()};
 }
 
+// A build may rewrite every pack, even if only one file changed. Remember the length and
+// an FNV-1a fingerprint of the content without keeping a second copy of the pack in RAM.
+struct PackStamp {
+    std::size_t bytes = 0;
+    std::uint64_t hash = 14695981039346656037ull;
+    PackStamp() = default;
+    explicit PackStamp(std::span<const std::byte> data) : bytes(data.size()) {
+        for (auto b : data)
+            hash = (hash ^ std::to_integer<unsigned char>(b)) * 1099511628211ull;
+    }
+    bool operator==(const PackStamp&) const = default;
+};
+
 // One model of game.json and the copy of it the game shows.
 struct Model {
     std::string name;
+    PackStamp stamp;
     engine::stage::Model model;   // The file. world.stage.spawn(model.model) adds another copy at any time.
     engine::stage::Object object; // The copy game.json placed. Move, tint, hide or remove it through world.stage.
     float size = 1.6f;   // Metres along its longest side.
@@ -234,23 +251,50 @@ struct World {
         const auto description = readDescription(content);
         if (!files && restyle(description))
             return;
-        auto next = admit(content, description);
-        for (const auto& old : models)
-            (void)stage.unload(old.model);
+        std::vector<bool> kept(models.size());
+        auto next = admit(content, description, kept);
+        for (std::size_t i = 0; i < models.size(); ++i)
+            if (!kept[i])
+                (void)stage.unload(models[i].model);
         models = std::move(next);
         (void)restyle(description);
     }
 
   private:
-    std::vector<Model> admit(const std::filesystem::path& content, const Description& description) {
+    std::vector<Model> admit(const std::filesystem::path& content, const Description& description,
+                             std::vector<bool>& kept) {
+        // Match repeated placements of a file in order. Never give two placements the same object.
+        std::unordered_map<std::string_view, std::vector<std::size_t>> previous;
+        for (std::size_t i = models.size(); i-- > 0;)
+            previous[models[i].name].push_back(i);
         std::vector<Model> next;
+        next.reserve(description.models.size());
+        std::vector<engine::stage::Model> added;
+        added.reserve(description.models.size());
         try {
             for (const auto& placed : description.models) {
+                const auto file = std::filesystem::path(std::u8string(placed.name.begin(), placed.name.end()));
+                const auto bytes = readFile(content / "models" / file);
+                const PackStamp stamp(bytes);
                 auto& model = next.emplace_back();
+                auto& indices = previous[placed.name];
+                if (!indices.empty()) {
+                    const auto i = indices.back();
+                    indices.pop_back();
+                    if (models[i].stamp == stamp && stage.alive(models[i].object)) {
+                        model = models[i]; // Retain playback, the Space copies and their handles.
+                        kept[i] = true;
+                        if (model.size == placed.size && model.actions == placed.actions)
+                            continue;
+                    }
+                }
                 model.name = placed.name, model.size = placed.size, model.actions = placed.actions;
-                const auto file = std::filesystem::path(std::u8string(model.name.begin(), model.name.end()));
-                model.model = stage.load(readFile(content / "models" / file), model.name);
-                model.animated = stage.animated(model.model);
+                if (!stage.loaded(model.model)) {
+                    model.stamp = stamp;
+                    model.model = stage.load(bytes, model.name);
+                    added.push_back(model.model);
+                    model.animated = stage.animated(model.model);
+                }
                 const int clips = int(stage.clips(model.model));
                 for (const auto& [action, clip] : model.actions)
                     if (clip < 0 || clip >= clips)
@@ -268,13 +312,15 @@ struct World {
                 }
                 model.scale = model.size / std::max(space.size, 1e-6f);
                 model.fit = glm::translate(glm::scale(glm::mat4(1), glm::vec3(model.scale)), -space.foot);
-                model.object = stage.spawn(model.model, model.fit);
-                const auto materials = stage.materials(model.model);
-                model.authored.assign(materials.begin(), materials.end());
+                if (!stage.alive(model.object)) {
+                    model.object = stage.spawn(model.model, model.fit);
+                    const auto materials = stage.materials(model.model);
+                    model.authored.assign(materials.begin(), materials.end());
+                }
             }
         } catch (...) {
-            for (const auto& model : next)
-                (void)stage.unload(model.model);
+            for (const auto model : added)
+                (void)stage.unload(model);
             throw;
         }
         return next;

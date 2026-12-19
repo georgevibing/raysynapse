@@ -7,6 +7,8 @@
 ./dev help        # Every command
 ```
 
+Keep `RAYSYNAPSE.md` with the starter code and robot. It records their MIT license and the included font credits. The `dist/windows` and `dist/web` directories and ZIPs are generated outputs. Store your own files outside them.
+
 In PowerShell type `./dev.cmd`. Anywhere, `node dev.mjs` does the same.
 
 Move with WASD or the arrow keys. Space leaves a blue copy of the player behind, up to eight. Press 1, 2 or 3 for the standard, toon and dissolve looks. Backtick flies the camera with WASD, Q, E and dragging. Press it again to return. Escape closes the Windows player.
@@ -18,17 +20,17 @@ Leave `./dev` or `./dev --web` running and save a file. The game on screen follo
 | Save | What happens |
 | --- | --- |
 | [game.json](game.json) | Sky, sun, text, where scenery stands and material values change in place, in well under a second |
-| A `.glb` in [models](models) | The model is imported again and replaced without a pause. That covers its mesh, textures, materials and clips |
+| A `.glb` in [models](models) | The running game loads the replacement after import. That covers its mesh, textures, materials and clips |
 | A `.slang` file in [shaders](shaders) | The shader is compiled again and used from the next frame |
 | `main.cpp`, anything in [host](host), `CMakeLists.txt` | The game is built again and restarts where it was |
 
-The player keeps its position and heading, the camera stays and the look you chose stays. `./dev` prints how long each save took to reach the screen.
+The player keeps its position and heading, the camera stays and the look you chose stays. Press Space and save a shader or another model. The blue copy stays. Replacing the player's own model removes its copies and starts its animation again. `./dev` prints how long each save took to reach the screen.
 
 When a save cannot be used, the game keeps what it had and shows the reason in yellow at the bottom of the window. The terminal has the full message. That covers a damaged model, a renamed clip, a mistake in `game.json`, a shader that does not compile and C++ that does not build. Save a corrected file and the message goes away.
 
 A restart after a C++ edit keeps what `save()` in [main.cpp](main.cpp) returns and hands it to `restore()`. Add the values your game must not lose, such as a score. Change `restore()` together with `save()`. When the number of values no longer matches, the sample ignores them and starts fresh.
 
-In the browser, open the address `./dev --web` prints and leave the tab open. Only that tab follows your saves. A packaged game contains none of this.
+In the browser, open the address `./dev --web` prints and leave the tab open. Only that tab follows your saves. If you reload it or open a second tab, the page first fetches what changed since the last full build and shows the same game. A packaged game contains none of this.
 
 ## Make it yours
 
@@ -46,6 +48,8 @@ In the browser, open the address `./dev --web` prints and leave the tab open. On
 | Title | `raysynapse.json` |
 
 The build prints the clips it found in each file. If `game.json` asks for a clip the file does not have, for example after an action was renamed in Blender, the build stops, lists the clips the file does have and keeps the game you built last. Export walks in place, without forward movement.
+
+`set(GAME_ACTIONS idle walk)` in `CMakeLists.txt` lists the actions `main.cpp` plays on the player. An animated player needs each of them under `player.actions`. If one is missing or mistyped, such as `"walkk"` for `"walk"`, the build stops, names the action and keeps the game you built last. When you play a new action in `main.cpp`, add it to that list and to `game.json`. `game.json` can hold more actions than the list, and a player without clips needs none.
 
 ### What game.json holds
 
@@ -104,6 +108,10 @@ This builds both players and writes
 
 `<Name>` is the title from `raysynapse.json` without spaces. Add `--windows` or `--web` to write one of them. On macOS and Linux only the web package is built.
 
+Each package holds a `licenses/` folder with the licence texts of the renderer and the libraries built into the game, any licence file from [fonts](fonts) and a `NOTICES.txt` that lists them. Keep it with the game. If a text was not found on your computer, the command says so and `NOTICES.txt` gives its address. Add the notices for your own models, fonts and code.
+
+A package is replaced only by a complete one. If the web player lacks a file its page loads, such as `game.data`, the command names it and keeps the last package. Run `./dev build --web`, with `--clean` if the file stays missing, then `./dev package` again.
+
 ### Put the web folder online
 
 Run `./dev serve` and open the address it prints. It serves `dist/web` from a subfolder with only basic file types, like a plain web host. If the game plays there, it plays on a host that follows these rules.
@@ -143,10 +151,13 @@ Both settings use the same device and reserve extra GPU memory at startup. If th
 
 ## If something stops
 
+- **`./dev` answers `Permission denied` on macOS or Linux.** The game was committed on Windows, where git records `dev` as an ordinary file. Run `sh ./dev` or `node dev.mjs`. To fix it for every clone, run `git update-index --chmod=+x dev` on any system, then commit and push. `git ls-files -s dev` shows 100755 once it is recorded.
 - **A tool is missing.** The message names it and how to install it. `./dev doctor` lists them all. Windows needs Node.js 24, git and Visual Studio 2022 or newer with Desktop development with C++. The browser build needs Node.js 24, git, CMake, Ninja and Emscripten.
 - **The renderer cannot be fetched.** Check the connection and that `renderer.revision` in `raysynapse.json` is a commit that exists at `renderer.repository`.
 - **A model is rejected.** A failed model import keeps the last working player. Fix the file named in the message or move it outside `models/` and run again.
 - **A clip or the player's file is not found.** The message lists the clips or files that exist. Change the name in Blender or in `game.json`.
+- **An action is missing or mistyped.** The message names the action the game plays and the ones `game.json` has. Rename or add it under `player.actions`. If `main.cpp` no longer plays it, take it out of `GAME_ACTIONS` in `CMakeLists.txt`.
+- **`./dev package` says a file is missing.** The last package in `dist/` was kept. Run `./dev build` or `./dev build --web`, with `--clean` if it happens again, then package again.
 - **A save does not reach the running game.** Read the last lines `./dev` printed. A yellow message in the game means the save was refused. In the browser, use the tab opened from the printed address. A project made before live editing has no `host/live.hpp`. It still builds and plays, and needs the newer [host](host) files to follow saves.
 - **An edit does not show up after a build.** Files restored from an archive can carry old dates, and the build then skips them. Run `./dev build --clean`.
 - **A build is interrupted.** Keep the last working player. If the error names a backup folder, recover those files first. Retry with one build at a time per target.

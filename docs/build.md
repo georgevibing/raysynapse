@@ -98,15 +98,7 @@ engine_stage_pipeline(my_player)
 
 For CPU-only frame preparation, omit both options and shader staging and link `engine::render` as shown in [examples/first-frame/CMakeLists.txt](../examples/first-frame/CMakeLists.txt).
 
-| Target | CMake option | Role |
-|---|---|---|
-| [`engine::render`](../engine/render/README.md) | Always on | Header-only C++23 scene, camera, culling, frame packets and [world utilities](../engine/world/README.md) |
-| [`engine::assets`](../engine/assets/README.md) | `ENGINE_BUILD_ASSETS` | `SCENE001` pack reader and optional offline Node glTF compiler |
-| [`engine::device`](../engine/device/README.md) | `ENGINE_BUILD_DEVICE` | [Direct3D 12](../engine/device/d3d12/README.md) (Windows) or [WebGPU](../engine/device/webgpu/README.md) (Emscripten) with `slangc` shaders |
-| [`engine::animation`](../engine/animation/README.md) | `ENGINE_BUILD_ANIMATION` | Skeletal playback, morphs, CPU skinning and optional `.rig` import |
-| [`engine::materials`](../engine/materials/README.md) | `ENGINE_BUILD_MATERIALS` | Inherited PBR surface definitions and optional JSON sidecars (`ENGINE_MATERIAL_JSON`) |
-| [`engine::editor`](../engine/README.md#register-edits-in-code) | `ENGINE_BUILD_EDITOR` | Development-only edit bindings using hash-pinned `nlohmann/json` `3.12.0` |
-| [`engine::upscale`](../engine/device/d3d12/upscale/README.md) | Windows device + `ENGINE_ENABLE_STREAMLINE` | Experimental D3D12 adapter (SDK-free default, proprietary NVIDIA DLLs excluded) |
+The [module list](../engine/README.md#choose-modules) covers every CMake target, its dependencies and the flags to set **before** `add_subdirectory`. Use the [starter build](../examples/starter/template/CMakeLists.txt) for a complete example with an animated character, text and photometric shaders. [Choose a rendering path](game-api.md) before combining features.
 
 ## Qualification and limitations
 

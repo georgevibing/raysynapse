@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <random>
 
 namespace {
@@ -142,6 +143,36 @@ struct View {
 
 glm::mat4 at(float x, float y = 0, float z = 0) {
     return glm::translate(glm::mat4(1), glm::vec3(x, y, z));
+}
+
+void owners() {
+    std::optional<stage::Stage> original(std::in_place);
+    const auto model = original->load(strip(1, 1, 0, 0));
+    const auto object = original->spawn(model);
+    const auto reject = [&](stage::Stage& other) {
+        const auto local = other.load(strip(1, 1, 0, 0));
+        const auto copy = other.spawn(local, at(7));
+        check(model.slot == local.slot && model.version == local.version && object.slot == copy.slot &&
+                  object.version == copy.version,
+              "The two stages reuse both slot numbers and versions");
+        check(!other.loaded(model) && !other.alive(object) && model != local && object != copy,
+              "Handles belong to their original stage");
+        check(!other.move(object, at(9)) && !other.remove(object) && !other.unload(model) &&
+                  other.materials(model).empty(),
+              "Foreign handles cannot edit a stage");
+        bool refused = false;
+        try {
+            (void)other.spawn(model);
+        } catch (const std::invalid_argument&) {
+            refused = true;
+        }
+        check(refused && other.stats().objects == 1 && other.loaded(local) && other.alive(copy) &&
+                  other.where(copy) == at(7),
+              "Rejecting foreign handles leaves the local copy intact");
+    };
+    stage::Stage second;
+    reject(second);
+    reject(original.emplace()); // A replacement in the same storage must also reject the old handles.
 }
 
 void statics() {
@@ -289,7 +320,8 @@ void animated(const std::vector<std::byte>& rig) {
           "Each copy has its own player");
     const auto revision = scene.deform.revision;
     const auto pose = scene.vertices[scene.deform.firstVertex].position;
-    check(stage.play(a, 0) && !stage.play(a, 99) && !stage.play(a, "no such clip"), "Play by number");
+    check(stage.play(a, 0) && stage.play(a, "bend") && !stage.play(a, 99) && !stage.play(a, "no such clip"),
+          "Play by number and name");
     for (int i = 0; i < 12; ++i)
         stage.update(.05f);
     check(scene.deform.revision == revision + 12 && scene.deform.recorded == scene.deform.revision,
@@ -395,6 +427,7 @@ int main(int argc, char** argv) {
     try {
         check(argc == 2, "Pass the rig fixture");
         const auto rig = readFile(argv[1]);
+        owners();
         statics();
         budgets();
         animated(rig);

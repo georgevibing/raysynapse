@@ -1,7 +1,7 @@
 import {head, icon, brand, repo, release, version, worlds} from './layout.mjs';
 
 export function home() {
- return head('RaySynapse — Open-source C++23 renderer', './', 'home', 'Fly through three WebGPU worlds. Build your own scene with a modular, MIT-licensed renderer for Direct3D 12 and the web.') + `
+ return head('RaySynapse — Open-source C++23 game renderer', './', 'home', 'Build a real-time 3D game for Windows and the browser from the same C++ code, assets and shaders. Try the MIT-licensed renderer in Night Shift.') + `
 <header class="top">${brand('./')}
 <nav id="links"><a href="#worlds">Worlds</a><a href="#engine">Renderer</a><a href="docs/">Docs</a><a href="${repo}">GitHub ${icon('external')}</a></nav>
 <a class="btn get" href="${release}">Get the alpha ${icon('external')}</a>
@@ -15,7 +15,7 @@ ${worlds.map(([id,,alt],i) => `<img data-id="${id}" class="back ${i?'':'shown'}"
 <div class="intro">
 <a href="${release}" class="micro eyebrow"><span class="dot"></span>Open source <span>/</span> v${version}</a>
 <h1>RaySynapse</h1>
-<p>A modular C++23 renderer for Windows and the web. <br>Build for Direct3D 12 and WebGPU.</p>
+<p>A C++23 renderer for real-time 3D games. <br>Direct3D 12 on Windows. WebGPU in the browser.</p>
 <div class="actions">
 <a href="docs/" class="btn orange">Get started ${icon('arrow')}</a>
 <button id="watch">${icon('play')} Watch reel <small>00:30</small></button>

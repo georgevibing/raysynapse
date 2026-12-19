@@ -1,4 +1,8 @@
-# Render core, devices, assets and editor
+# Use RaySynapse in your game
+
+For a playable character use the [starter](../examples/starter/README.md). To bring your own game loop, [choose a rendering path](../docs/game-api.md).
+
+## Choose modules
 
 This directory builds independently with CMake 3.28 and a C++23 compiler. It reuses existing dependency targets or fetches pinned GLM and, for editing, nlohmann/json. Start with the layers your host needs. Optional renderer modules and the diagnostic studio default to off. A top-level CMake build enables tests through CTest. Pass `-DBUILD_TESTING=OFF -DENGINE_BUILD_SAMPLE=OFF` for a library-only build without generated studio fixtures.
 
@@ -8,6 +12,7 @@ The host supplies all content. Use [particle emitters](../docs/fx-runtime.md), [
 |---|---|---|
 | [`engine::render`](render/README.md) | Always | Scene, camera, frame preparation and indexed passes with GLM only |
 | [`engine::assets`](assets/README.md) | `ENGINE_BUILD_ASSETS` | Read generated packs and static glTF converted offline |
+| [`engine::assets-stream`](../docs/loading.md) | Assets, link explicitly | Load packs in the background where threads are available. Cooperative decode can take a full frame |
 | [`engine::device`](device/README.md) | `ENGINE_BUILD_DEVICE` | Direct3D 12 or WebGPU, Slang shaders, lighting and presentation |
 | [`engine::text`](../docs/text.md) | `ENGINE_BUILD_TEXT` | TrueType and OpenType text for the HUD. Unicode, fallback fonts and line wrapping |
 | [`engine::animation`](animation/README.md) | `ENGINE_BUILD_ANIMATION` | Clip playback, blending, morphs, skinning, optional pack reader with assets |
@@ -38,7 +43,7 @@ cmake --build out/tools
 ctest --test-dir out/tools --output-on-failure
 ```
 
-Expect two render tests in the first build and three tests in the second. Both run without a game pack, physics, window or GPU. The [studio fixture](editor/tests.cpp) edits two surfaces, reverses the order of every list, changes display labels and reloads by ID into a second host.
+Expect all CTest cases to pass. The second build also exercises the editor and world editor. Both run without a game pack, physics, window or GPU. The [studio fixture](editor/tests.cpp) edits two surfaces, reverses the order of every list, changes display labels and reloads by ID into a second host.
 
 ## Outdoor workloads
 

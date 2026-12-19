@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, watch, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { basename, extname, join, relative } from 'node:path';
+import { refreshModels } from './publish.mjs';
 
 // What a saved file asks for. path is relative to the project, with forward slashes.
 //   'content'  the running game can take it
@@ -43,6 +44,7 @@ export function snapshot(folder, known = new Map(), into = new Map(), prefix = '
   return into;
 }
 export const changedFiles = (before, after) => [...after].filter(([name, file]) => before.get(name)?.hash !== file.hash).map(([name]) => name);
+export const removedFiles = (before, after) => [...before.keys()].filter((name) => !after.has(name));
 
 // The part of a failed build worth showing in the game: what the importer or compiler said
 // about the first thing that failed. project shortens the paths in it.
@@ -153,7 +155,8 @@ const seconds = (ms) => (ms / 1000).toFixed(ms < 9950 ? 1 : 0) + ' s';
 // Build, start the player and follow the project until the player closes or Ctrl+C.
 //   make(targets)   builds and resolves to { ok, output }. No targets builds everything
 //   targets         what a running game can take: content and the surface shaders
-export async function develop({ project, folder, player, web, port, extra, make, targets, log = console.log }) {
+//   follow, signal  for tests: another source of saved files, and a way to stop without Ctrl+C
+export async function develop({ project, folder, player, web, port, extra, make, targets, log = console.log, follow = watchProject, signal }) {
   const live = join(folder, 'live'), commands = join(live, 'commands.txt'), state = join(live, 'state.txt');
   rmSync(live, { recursive: true, force: true });
   mkdirSync(live, { recursive: true });
@@ -166,8 +169,13 @@ export async function develop({ project, folder, player, web, port, extra, make,
   };
   // The page downloads the game as it was last linked. Files changed since then are sent again
   // to a page that opens or reloads, so it never shows older content than the tab beside it.
+  // A file removed since then is not sent. The list and the scene that changed with it no
+  // longer name it, and one file the page cannot fetch would cost it all the others.
   const sinceLink = new Map();
-  const hello = () => (sinceLink.size ? { serial, commands: message(serial, ['reload all']), files: [...sinceLink].map(([to, from]) => ({ from, to })) } : null);
+  const hello = () => {
+    const files = [...sinceLink].filter(([, from]) => existsSync(join(folder, from))).map(([to, from]) => ({ from, to }));
+    return files.length ? { serial, commands: message(serial, ['reload all']), files } : null;
+  };
   let opened = null; // Called when the next page has started its game.
   const site = web ? await devServer({ player, folder, port, onShown: shown, hello, onPage: () => opened?.() }) : null;
 
@@ -226,10 +234,17 @@ export async function develop({ project, folder, player, web, port, extra, make,
 
   const built = join(folder, 'game-materials'), installed = join(player, 'content');
   let have = [snapshot(built), snapshot(installed)];
+  const actions = join(folder, 'live-actions.txt');
+  const imports = new Map();
 
   async function content(batch) {
     const saved = since(batch);
-    const result = await make(targets);
+    // Adding or removing a GLB changes CMake's glob. Reconfiguring the browser toolchain
+    // alone can take over a second. Keep shader edits and older templates on the build path.
+    const modelsOnly = [...batch.keys()].every((path) => path === 'game.json' || path.startsWith('models/'));
+    const result = modelsOnly && existsSync(actions)
+      ? await refreshModels(project, join(live, 'imports'), join(installed, 'models'), readFileSync(actions, 'utf8'), imports, log)
+      : await make(targets);
     if (!result.ok) {
       const why = problemFrom(result.output, project);
       log(`\n${why}\nThe game keeps what it had.`);
@@ -238,6 +253,9 @@ export async function develop({ project, folder, player, web, port, extra, make,
     }
     const after = [snapshot(built, have[0]), snapshot(installed, have[1])];
     const shaders = changedFiles(have[0], after[0]), files = changedFiles(have[1], after[1]);
+    // A new page must never fetch deleted models or shaders from an earlier save.
+    for (const name of removedFiles(have[0], after[0])) sinceLink.delete('/shaders/' + basename(name));
+    for (const name of removedFiles(have[1], after[1])) sinceLink.delete('/content/' + name);
     have = after;
     // The Windows player reads its shaders from a folder beside it.
     if (!web) for (const name of shaders) copyFileSync(join(built, name), join(player, 'shaders', basename(name)));
@@ -259,6 +277,7 @@ export async function develop({ project, folder, player, web, port, extra, make,
       renameSync(exe, previous);
       moved = true;
     }
+    imports.clear();
     const result = await make([]);
     if (!result.ok) {
       if (moved && !existsSync(exe)) {
@@ -321,7 +340,7 @@ export async function develop({ project, folder, player, web, port, extra, make,
       busy = false;
     }
   };
-  const unwatch = watchProject(project, (batch) => {
+  const unwatch = follow(project, (batch) => {
     for (const [path, file] of batch) queued.set(path, file);
     void work();
   });
@@ -329,8 +348,11 @@ export async function develop({ project, folder, player, web, port, extra, make,
   start();
   log(web ? `\nOpen http://127.0.0.1:${site.server.address().port}/ in desktop Chrome or Edge.` : '');
   log('Save a model, a shader or game.json and the running game shows it. Save C++ and it restarts where it was. Press Ctrl+C to stop.');
-  process.once('SIGINT', () => end(0));
+  const interrupt = () => end(0);
+  process.once('SIGINT', interrupt);
+  signal?.addEventListener('abort', interrupt, { once: true });
   const exit = await ended;
+  process.off('SIGINT', interrupt);
   stopping = true;
   unwatch();
   if (child) child.kill();
