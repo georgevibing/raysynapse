@@ -743,6 +743,15 @@ void finish() {
                 gpu::detail::constants(packet, light, layers, 512, UINT32_MAX).finishBloom.y == 8,
             "Layer counts must not enter colour history");
 
+    // A sun map that follows a walking player moves its footprint every frame. History must survive.
+    auto walked = base;
+    walked.center += glm::vec3(.07f, 0, -.03f);
+    walked.extent = 12;
+    require(walked.sharesHistory(base) && base.sharesHistory(walked),
+            "Moving the sun map's footprint must preserve linear temporal history");
+    walked.bias = .01f;
+    require(!walked.sharesHistory(base), "A shadow bias change with the footprint still invalidates history");
+
     auto stable = base;
     stable.recenter = true;
     const auto centred = gpu::detail::constants(packet, light, stable, 512, UINT32_MAX);

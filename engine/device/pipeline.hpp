@@ -179,6 +179,11 @@ struct Effects {
             return false;
         previous.finish = finish;
         previous.exposure = exposure; // The output pass rescales history as exposure adapts.
+        // The sun map's footprint follows the player or the camera every frame. Moving it
+        // shifts shadow texels, which the resolve's neighbourhood clamp absorbs like any
+        // shading change. It is not a lighting change and keeps colour history.
+        previous.center = center;
+        previous.extent = extent;
         return *this == previous;
     }
 };
