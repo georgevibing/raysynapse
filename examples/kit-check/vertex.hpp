@@ -29,15 +29,18 @@ constexpr unsigned steps = 60; // Temporal frames at 60 Hz.
 constexpr float lift = .8f, drop = 36.f, push = .5f; // Metres moved by the bounds and skinning checks.
 // The dropped plate rests high enough that its rest bounds miss the sun box and every shadow page.
 constexpr float high = 40;
+// The far plate drops from (26, high, 0) to 2 m above the far ground.
+constexpr float farDrop = high - 2;
 
 // Modes and frames in draw order. Names become file names.
 constexpr std::array modes{"sun", "pages", "msaa", "skin"};
 constexpr std::array frames{"front", "rest", "top", "top-rest", "drawn", "culled", "shadow", "unshadowed",
                             "noplate", "temporal", "velocity", "single", "feed", "layers", "lines",
                             "drawn-small", "drawn-large", "drawn-skew", "shadow-large", "cache", "velocity-front",
-                            "trail"};
+                            "trail", "far-shadow", "far-unshadowed", "far-noplate"};
 enum Frame { front, rest, top, topRest, drawn, culled, shadow, unshadowed, noplate, temporal, velocity, single,
-             feed, layers, lines, drawnSmall, drawnLarge, drawnSkew, shadowLarge, cache, velocityFront, trail };
+             feed, layers, lines, drawnSmall, drawnLarge, drawnSkew, shadowLarge, cache, velocityFront, trail,
+             farShadow, farUnshadowed, farNoplate };
 // Node scales of the lifted plate copies and of the large dropped plate. The mesh is scaled
 // inversely, so every copy has the same world size and the same world move.
 constexpr std::array plateScales{glm::vec3(.1f), glm::vec3(10), glm::vec3(.5f, 2, 1)};
@@ -69,7 +72,7 @@ inline render::Perspective sideCamera() {
 struct Check {
     int mode;
     render::Scene scene;
-    unsigned ground = 0, wave = 0, plateA = 0, plateB = 0, bar = 0, plateC = 0;
+    unsigned ground = 0, wave = 0, plateA = 0, plateB = 0, bar = 0, plateC = 0, far = 0, plateD = 0, wall = 0;
     std::array<unsigned, 3> scaled{}; // plateA at plateScales.
     float wavePhase = phase;          // The phase parameter of the latest moveWave.
     std::string extra;                // More fields for the next record.
@@ -134,6 +137,15 @@ struct Check {
             plateC = unsigned(b.mesh(b.geometry(render::box(1 / dropScale, .1f / dropScale, 1 / dropScale)), dropped,
                                      glm::scale(at({0, high, 0}), glm::vec3(dropScale)))
                                   .index());
+            // Ground 16 to 32 m from the wave, where the fine shadow pages cannot reach it.
+            far = unsigned(b.mesh(b.geometry(render::plane(16, 16)), grey,
+                                  glm::rotate(at({24, 0, 0}), -pi / 2, {1, 0, 0}))
+                               .index());
+            // Behind the wave in the front view, so history exists around its edges. The sky keeps none.
+            wall = unsigned(b.mesh(b.geometry(render::box(12, 8, .1f)), grey, at({0, 1, -3})).index());
+            // High above the far ground. Under a low sun its rest place lies outside the sun map
+            // and the shadow page tile that cover the ground where its dropped shadow falls.
+            plateD = unsigned(b.mesh(b.geometry(render::box(1, .1f, 1)), green, at({26, high, 0})).index());
             scene = b.finish();
         }
         gpu::Quality quality{.photometric = true, .shadowPages = mode == 1 ? 24u : 0u};
@@ -198,6 +210,9 @@ struct Check {
         const glm::vec3 dropped(0, high - drop, 0);
         log << ",\"shadowAt\":";
         px(dropped - toSun * (dropped.y / toSun.y));
+        const glm::vec3 farDropped(26, high - farDrop, 0);
+        log << ",\"farAt\":";
+        px(farDropped - toSun * (farDropped.y / toSun.y));
         log << extra << "}\n";
         extra.clear();
     }
@@ -254,10 +269,11 @@ struct Check {
             shift(plateC, -drop / dropScale, drop / dropScale);
             view.camera = sideCamera();
             break;
-        case cache: { // Shadow page reuse: the same time, then the next one, over ground beside the wave.
-            show({ground, wave});
+        case cache: { // Shadow page reuse: the same time, then the next one, over ground away from the wave.
+            show({wave, far});
             view.camera = topCamera();
-            view.camera.eye.x = 6;
+            view.camera.eye.x = 24;
+            fx.center = {24, 0, 0}; // The finer sun pages nest around it, away from the wave.
             moveWave(true, 0);
             pipeline->draw(view, light, fx);
             pipeline->draw(view, light, fx);
@@ -283,7 +299,8 @@ struct Check {
             fx.finish.debug = 2;
             break;
         case trail: { // 60 jittered temporal frames in the front view. Nothing may trail the edges.
-            show({ground, wave});
+            show({ground, wave, wall});
+            light.direction = glm::normalize(glm::vec3(0, 1, -1)); // Shadows fall toward the camera, off the wall.
             view.sampling = render::Sampling::temporal;
             view.jitter = true;
             for (unsigned i = 0; i < steps; ++i) {
@@ -295,6 +312,16 @@ struct Check {
             record("trail", view.camera, view.time, light.direction);
             return;
         }
+        case farShadow: // The drop over the far ground, where the finer sun pages nest.
+        case farUnshadowed:
+        case farNoplate:
+            show(frame == farNoplate ? std::initializer_list<unsigned>{far} : std::initializer_list<unsigned>{far, plateD});
+            shift(plateD, -farDrop, frame == farShadow ? farDrop : 0);
+            view.camera = topCamera();
+            view.camera.eye.x = 24;
+            fx.center = {24, 0, 0};
+            light.direction = glm::normalize(glm::vec3(1, .5f, 0));
+            break;
         case shadow:
         case unshadowed:
         case noplate:

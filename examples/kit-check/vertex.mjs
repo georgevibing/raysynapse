@@ -9,7 +9,7 @@ import { PNG } from 'pngjs';
 export const MODES = ['sun', 'pages', 'msaa', 'skin'];
 export const FRAMES = ['front', 'rest', 'top', 'top-rest', 'drawn', 'culled', 'shadow', 'unshadowed', 'noplate',
   'temporal', 'velocity', 'single', 'feed', 'layers', 'lines', 'drawn-small', 'drawn-large', 'drawn-skew',
-  'shadow-large', 'cache', 'velocity-front', 'trail'];
+  'shadow-large', 'cache', 'velocity-front', 'trail', 'far-shadow', 'far-unshadowed', 'far-noplate'];
 export const SKIN_FRAMES = ['skin-hook', 'skin-shift', 'skin-before'];
 const W = 960, H = 540, SCALE = 180; // Orthographic views: 3 m over 540 rows.
 const SILHOUETTE = 1, SHADOW_TEXELS = 2, GHOST = 2, EDGE = 2, SPEED = .25, TRAIL = 2;
@@ -83,21 +83,30 @@ export function shadowEdges(img, s) {
   return worst;
 }
 
-// The lines frame draws the padded bounds of the wave in yellow over the front view. Counts
-// box pixels, red pixels beyond the box rows and red pixels below its lower row's crest margin.
+// The lines frame draws the padded bounds of the wave in yellow over the front view. Finds the
+// box's top and bottom rows in the image and counts box pixels, red pixels beyond those rows
+// and red pixels beyond the strip's ends. `rows` must match the declared reach of 0.1 m.
 export function overshoot(img, s) {
-  const top = Math.round((s.eye[1] + 1.5 - (1.5 + .1)) * SCALE), bottom = Math.round((s.eye[1] + 1.5 - (.5 - .1)) * SCALE);
-  let box = 0, outside = 0, inside = 0;
+  const expected = [Math.round((s.eye[1] + 1.5 - (1.5 + .1)) * SCALE), Math.round((s.eye[1] + 1.5 - (.5 - .1)) * SCALE)];
+  const yellow = (x, y) => { const [r, g, b] = px(img, x, y); return r > 200 && g > 200 && b < 80; };
+  let box = 0;
+  const lined = [];
+  for (let y = 0; y < H; ++y) {
+    let n = 0;
+    for (let x = 0; x < W; ++x) n += yellow(x, y);
+    box += n;
+    if (n > W / 2) lined.push(y);
+  }
+  if (!lined.length) return { box, outside: 0, inside: 0, rows: null, expected };
+  const top = lined[0], bottom = lined[lined.length - 1];
+  let outside = 0, inside = 0;
   for (let y = 0; y < H; ++y)
     for (let x = 0; x < W; ++x) {
-      const [r, g, b] = px(img, x, y);
-      if (r > 200 && g > 200 && b < 80) ++box;
-      else if (red(img, x, y) > 30) {
-        if (y < top - 2 || y > bottom + 2) ++outside;
-        else if (Math.abs(x - W / 2) > 2.2 * SCALE) ++inside; // Red beyond the strip's ends.
-      }
+      if (yellow(x, y) || red(img, x, y) <= 30) continue;
+      if (y < top - 2 || y > bottom + 2) ++outside;
+      else if (Math.abs(x - W / 2) > 2.2 * SCALE) ++inside; // Red beyond the strip's ends.
     }
-  return { box, outside, inside };
+  return { box, outside, inside, rows: [top, bottom], expected };
 }
 
 // Velocity view in the front view: G = .5 + .5 * clamp(dy / 16 px), dy the move to the previous
@@ -126,7 +135,7 @@ export function speed(img, s) {
 // Jittered temporal front view after 60 moving frames: every pixel more than 1.5 px outside
 // the analytic strip, above the ground line, must still show the clear colour.
 export function trails(img, s) {
-  const background = px(img, 5, 5);
+  const background = px(img, 5, 5); // The wall behind the wave.
   let worst = 0, n = 0;
   for (let c = 0; c < W; ++c) {
     const x = -W / 2 / SCALE + (c + .5) / SCALE;
@@ -272,6 +281,10 @@ export function check(dir) {
     const at = shape(mode, 'shadow').shadowAt;
     results.shadowDrop = 1 - windowLuma(image.shadow, at) / windowLuma(image.noplate, at);
     results.unshadowedSame = sameWindow(image.unshadowed, image.noplate, at);
+    // The same drop over the far ground, under the finer sun pages that do not reach its rest place.
+    const far = shape(mode, 'far-shadow').farAt;
+    results.farDrop = 1 - windowLuma(image['far-shadow'], far) / windowLuma(image['far-noplate'], far);
+    results.farUnshadowedSame = sameWindow(image['far-unshadowed'], image['far-noplate'], far);
     results.largeDrop = 1 - windowLuma(image['shadow-large'], at) / windowLuma(image.noplate, at);
     results.ghost = ghost(image.temporal, image.single);
     results.motion = motion(image.velocity, image.single);
@@ -279,6 +292,8 @@ export function check(dir) {
     assert(results.front <= SILHOUETTE && results.feed <= SILHOUETTE && results.layers <= SILHOUETTE,
       `${mode}: silhouette is not the analytic wave`);
     assert(results.rest > SILHOUETTE, `${mode}: the silhouette check does not reject the flat strip`);
+    assert(results.lines.rows && results.lines.rows.every((row, i) => Math.abs(row - results.lines.expected[i]) <= 3),
+      `${mode}: the debug box is not at the declared reach`);
     assert(results.lines.box > 1000 && results.lines.outside > 500 && results.lines.inside === 0,
       `${mode}: the debug box does not show the crests leaving the declared bounds`);
     assert(results.shadow <= SHADOW_TEXELS, `${mode}: shadow edge is not the wave's`);
@@ -287,9 +302,13 @@ export function check(dir) {
     assert(results.scaled.every((n) => Math.abs(n - results.drawn) <= results.drawn * .05),
       `${mode}: a scaled plate's mesh-unit reach does not keep it drawn`);
     assert(results.shadowDrop > .2 && results.largeDrop > .2, `${mode}: the declared displacement casts no shadow`);
-    // A move past the declared reach is the host's error. Its shadow is then missing, with the
-    // sun map and with shadow pages alike.
-    assert(results.unshadowedSame, `${mode}: an undeclared move still casts a shadow`);
+    assert(results.farDrop > .1, `${mode}: the declared displacement casts no shadow under the finer pages`);
+    // A move past the declared reach is the host's error. Its shadow is then missing where the
+    // shadow comes from a map or page its rest bounds do not reach: always under the sun map,
+    // and under the finer shadow pages. The coarsest page holds every caster, so near the
+    // origin, where only that page covers the ground, a page shadow can remain.
+    if (mode !== 'pages') assert(results.unshadowedSame, `${mode}: an undeclared move still casts a shadow`);
+    assert(results.farUnshadowedSame, `${mode}: an undeclared move still casts a shadow under the finer pages`);
     if (mode === 'pages') {
       assert(results.cache.still[0] > 0 && results.cache.still[1] === 0, `${mode}: a still wave redraws shadow pages`);
       assert(results.cache.moved[1] > 0 && results.cache.moved[1] < results.cache.moved[0],
