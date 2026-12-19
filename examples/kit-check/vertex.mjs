@@ -8,10 +8,11 @@ import { PNG } from 'pngjs';
 
 export const MODES = ['sun', 'pages', 'msaa', 'skin'];
 export const FRAMES = ['front', 'rest', 'top', 'top-rest', 'drawn', 'culled', 'shadow', 'unshadowed', 'noplate',
-  'temporal', 'velocity', 'single', 'feed', 'layers', 'lines'];
+  'temporal', 'velocity', 'single', 'feed', 'layers', 'lines', 'drawn-small', 'drawn-large', 'drawn-skew',
+  'shadow-large', 'cache', 'velocity-front', 'trail'];
 export const SKIN_FRAMES = ['skin-hook', 'skin-shift', 'skin-before'];
 const W = 960, H = 540, SCALE = 180; // Orthographic views: 3 m over 540 rows.
-const SILHOUETTE = 1, SHADOW_TEXELS = 2, GHOST = 2, EDGE = 2;
+const SILHOUETTE = 1, SHADOW_TEXELS = 2, GHOST = 2, EDGE = 2, SPEED = .25, TRAIL = 2;
 
 const read = (dir, mode, frame) => {
   const png = PNG.sync.read(readFileSync(join(dir, `vertex-${mode}-${frame}.png`)));
@@ -49,8 +50,9 @@ export function silhouette(img, s, field = red, edges = ['top', 'bottom']) {
 // ground and the shadow of the analytic wave. The top view looks down, image up is -z.
 export function shadowEdges(img, s) {
   const toSun = s.toSun, slope = toSun[2] / toSun[1];
-  // Sun map texel, or for pages the root page of the finest cascade, which covers this area.
-  const texel = s.pages ? 2 * 1.02 * (s.extent / 2) / (256 - 8) : 2 * s.extent / s.resolution;
+  // Sun map texel, or for pages a texel of the finest cascade's pages: its root page split
+  // in two by the default Options::divisions.
+  const texel = s.pages ? 2 * 1.02 * (s.extent / 2) / (256 - 8) / 2 : 2 * s.extent / s.resolution;
   let worst = 0;
   const z = (row) => s.eye[2] - 1.5 + (row + .5) / SCALE;
   for (let c = 0; c < W; ++c) {
@@ -96,6 +98,49 @@ export function overshoot(img, s) {
       }
     }
   return { box, outside, inside };
+}
+
+// Velocity view in the front view: G = .5 + .5 * clamp(dy / 16 px), dy the move to the previous
+// frame in pixels, down positive. Each wave column moves straight up or down by the change of
+// the analytic curve over one step, in which time and the phase parameter each move by speed / 60.
+// Returns the largest error in pixels over the strip's inside, away from its edges.
+export function speed(img, s) {
+  let worst = 0, n = 0;
+  const step = s.speed / 60;
+  for (let c = 0; c < W; ++c) {
+    const x = -W / 2 / SCALE + (c + .5) / SCALE;
+    if (Math.abs(x) > 1.8) continue;
+    const now = wave(s, x), before = s.amplitude * Math.sin(s.wavenumber * x - s.speed * (s.time - 1 / 60) + s.phase + step);
+    const expected = (now - before) * SCALE;
+    const top = (s.eye[1] + 1.5 - (1.5 + now)) * SCALE, bottom = (s.eye[1] + 1.5 - (.5 + now)) * SCALE;
+    for (let r = Math.ceil(top + 3); r < bottom - 3; ++r) {
+      const [red, green] = px(img, c, r);
+      const measured = (green / 255 - .5) * 32, across = (red / 255 - .5) * 32;
+      worst = Math.max(worst, Math.abs(measured - expected), Math.abs(across));
+      ++n;
+    }
+  }
+  return n > 10000 ? worst : Infinity;
+}
+
+// Jittered temporal front view after 60 moving frames: every pixel more than 1.5 px outside
+// the analytic strip, above the ground line, must still show the clear colour.
+export function trails(img, s) {
+  const background = px(img, 5, 5);
+  let worst = 0, n = 0;
+  for (let c = 0; c < W; ++c) {
+    const x = -W / 2 / SCALE + (c + .5) / SCALE;
+    if (Math.abs(x) > 1.9) continue;
+    const now = wave(s, x);
+    const top = (s.eye[1] + 1.5 - (1.5 + now)) * SCALE - .5, bottom = (s.eye[1] + 1.5 - (.5 + now)) * SCALE - .5;
+    for (let r = 0; r < (s.eye[1] + 1.5 - .1) * SCALE; ++r) {
+      if (r > top - 1.5 && r < bottom + 1.5) continue;
+      const p = px(img, c, r);
+      worst = Math.max(worst, ...p.map((v, i) => Math.abs(v - background[i])));
+      ++n;
+    }
+  }
+  return n > 50000 ? worst : Infinity;
 }
 
 const count = (img, test) => {
@@ -218,9 +263,16 @@ export function check(dir) {
     results.shadowRest = shadowEdges(image['top-rest'], top); // Negative control.
     results.drawn = blue(image.drawn);
     results.culled = blue(image.culled);
+    // The same lift under node scales of 0.1, 10 and (0.5, 2, 1), declared in mesh units.
+    results.scaled = ['drawn-small', 'drawn-large', 'drawn-skew'].map((frame) => blue(image[frame]));
+    const cache = shape(mode, 'cache');
+    results.cache = { still: cache.still, moved: cache.moved };
+    results.speed = speed(image['velocity-front'], shape(mode, 'velocity-front'));
+    results.trail = trails(image.trail, shape(mode, 'trail'));
     const at = shape(mode, 'shadow').shadowAt;
     results.shadowDrop = 1 - windowLuma(image.shadow, at) / windowLuma(image.noplate, at);
     results.unshadowedSame = sameWindow(image.unshadowed, image.noplate, at);
+    results.largeDrop = 1 - windowLuma(image['shadow-large'], at) / windowLuma(image.noplate, at);
     results.ghost = ghost(image.temporal, image.single);
     results.motion = motion(image.velocity, image.single);
     console.log(`vertex ${mode}:`, JSON.stringify(results));
@@ -232,10 +284,19 @@ export function check(dir) {
     assert(results.shadow <= SHADOW_TEXELS, `${mode}: shadow edge is not the wave's`);
     assert(results.shadowRest > SHADOW_TEXELS, `${mode}: the shadow check does not reject the flat strip`);
     assert(results.drawn > 200 && results.culled === 0, `${mode}: declared displacement does not decide culling`);
-    assert(results.shadowDrop > .2, `${mode}: the declared displacement casts no shadow`);
-    // Shadow pages draw every caster into the root that covers it, so an undeclared move can
-    // still cast a coarse shadow there. Only the sun map culls the plate completely.
-    assert(results.unshadowedSame || mode === 'pages', `${mode}: an undeclared move still casts a shadow`);
+    assert(results.scaled.every((n) => Math.abs(n - results.drawn) <= results.drawn * .05),
+      `${mode}: a scaled plate's mesh-unit reach does not keep it drawn`);
+    assert(results.shadowDrop > .2 && results.largeDrop > .2, `${mode}: the declared displacement casts no shadow`);
+    // A move past the declared reach is the host's error. Its shadow is then missing, with the
+    // sun map and with shadow pages alike.
+    assert(results.unshadowedSame, `${mode}: an undeclared move still casts a shadow`);
+    if (mode === 'pages') {
+      assert(results.cache.still[0] > 0 && results.cache.still[1] === 0, `${mode}: a still wave redraws shadow pages`);
+      assert(results.cache.moved[1] > 0 && results.cache.moved[1] < results.cache.moved[0],
+        `${mode}: a moving wave must redraw only the pages its padded bounds touch`);
+    }
+    assert(results.speed <= SPEED, `${mode}: wave velocity is ${results.speed} px off the analytic speed`);
+    assert(results.trail <= TRAIL, `${mode}: the moving edge leaves a trail of ${results.trail} codes`);
     assert(results.ghost.worst <= GHOST, `${mode}: temporal ghost ${results.ghost.worst} codes`);
     const { wave, moving, ground, still } = results.motion;
     assert(wave > 5000 && moving >= .9 * wave, `${mode}: wave velocity ${moving} of ${wave}`);
