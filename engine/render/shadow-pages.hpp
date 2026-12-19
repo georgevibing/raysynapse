@@ -8,8 +8,12 @@ namespace engine::render::shadows {
 // array count and leave room for the table and constant buffer ring.
 constexpr uint32_t MAX_BYTES = 262144, GUARD = 4;
 constexpr uint32_t capacity(uint32_t size) {
-    return size == 128 ? 256 : size == 256 ? 224 : size == 512 ? 56 : 0;
+    return size == 128 ? 256 : size == 256 ? 224 : size == 512 ? 56 : size == 1024 ? 14 : 0;
 }
+// Camera-fitted sun cascades. Fade the shadow out over this last share of sunDistance.
+// Depth tolerance of fitted cascades in their own root texels, on top of Options::bias.
+constexpr uint32_t MAX_FITTED = 4;
+constexpr float FADE = .1f, TEXEL_BIAS = .5f;
 
 // One array, one live table, a staging table per frame and one 256-byte
 // draw constant per layer per frame. Excludes SDK allocator alignment.
@@ -19,7 +23,8 @@ constexpr uint64_t residentBytes(uint32_t count, uint32_t size, uint32_t inFligh
 }
 static_assert(residentBytes(capacity(128), 128) < (64ull << 20) &&
               residentBytes(capacity(256), 256) < (64ull << 20) &&
-              residentBytes(capacity(512), 512) < (64ull << 20));
+              residentBytes(capacity(512), 512) < (64ull << 20) &&
+              residentBytes(capacity(1024), 1024) < (64ull << 20));
 
 struct Options {
     std::vector<uint32_t> lights;            // Indices into the current local light set.
@@ -37,8 +42,60 @@ struct Options {
     // Experimental pressure relief. Receiver bounds must enclose shading
     // positions, including any extrapolation beyond triangle edges.
     bool refineDirectional = false;
+    // Sun shadows out to this view depth in metres, in `cascades` (1 to 4) maps fitted to
+    // each view's frustum every frame. The shadow fades out over the last tenth. Zero keeps
+    // the original cascades nested around Effects::center. See docs/sun-shadows.md.
+    float sunDistance = 0;
+    // Where fitted cascades split: 0 uniform, 1 logarithmic, between them a blend.
+    float sunSplit = .75f;
     bool operator==(const Options&) const = default;
 };
+
+// View depths in metres where fitted cascades 0..count-1 end. The first starts at
+// nearClip and the last ends at distance. Blend 0 is uniform, 1 logarithmic.
+inline std::array<float, MAX_FITTED> sunSplits(uint32_t count, float nearClip, float distance, float blend) {
+    if (!count || count > MAX_FITTED)
+        throw std::invalid_argument("shadows::Options::cascades must be 1 to 4 with sunDistance");
+    if (!(distance > 0) || !std::isfinite(distance))
+        throw std::invalid_argument("shadows::Options::sunDistance must be positive and finite");
+    if (!(nearClip > 0) || !std::isfinite(nearClip) || !(distance > nearClip))
+        throw std::invalid_argument("shadows::Options::sunDistance must exceed the camera near plane");
+    if (!(blend >= 0 && blend <= 1))
+        throw std::invalid_argument("shadows::Options::sunSplit must be in [0, 1]");
+    std::array<float, MAX_FITTED> split{};
+    for (uint32_t i = 1; i <= count; ++i) {
+        const double t = double(i) / count;
+        const double uniform = nearClip + (double(distance) - nearClip) * t;
+        const double log = nearClip * std::pow(double(distance) / nearClip, t);
+        split[i - 1] = float(blend * log + (1 - blend) * uniform);
+    }
+    split[count - 1] = distance;
+    return split;
+}
+
+// Smallest sphere around the part of the view between two view depths. It depends only
+// on the depths and the lens, so it keeps its size while the camera turns or moves.
+struct Slice {
+    glm::vec3 center;
+    float radius;
+};
+inline Slice sunSlice(const Perspective& camera, float from, float to) {
+    if (!(from >= 0 && to > from && std::isfinite(to)))
+        throw std::invalid_argument("Invalid cascade depth range");
+    const auto half = camera.halfExtent();
+    const float k2 = glm::dot(half, half); // Squared corner offset per unit depth or, parallel, in metres.
+    float along, radius;
+    if (camera.orthographic()) {
+        along = .5f * (from + to);
+        radius = std::sqrt(.25f * (to - from) * (to - from) + k2);
+    } else {
+        // Equidistant from the near and far corner rings, or the far cap centre if that is further.
+        along = std::min(to, .5f * (from + to) * (1 + k2));
+        radius = std::sqrt((along - from) * (along - from) + k2 * from * from);
+        radius = std::max(radius, std::sqrt((to - along) * (to - along) + k2 * to * to));
+    }
+    return {camera.eye + camera.forward * along, radius};
+}
 
 struct State {
     // All enabled draws, including off-screen casters. Padding bounds movement.
@@ -60,8 +117,23 @@ struct Update {
 };
 
 inline void validate(uint32_t slots, uint32_t size, const Options& options) {
+    if (options.sunDistance != 0) {
+        if (!(options.sunDistance > 0) || !std::isfinite(options.sunDistance))
+            throw std::invalid_argument("shadows::Options::sunDistance must be positive and finite, or zero");
+        if (!options.cascades || options.cascades > MAX_FITTED)
+            throw std::invalid_argument("shadows::Options::cascades must be 1 to 4 with sunDistance");
+        if (!(options.sunSplit >= 0 && options.sunSplit <= 1))
+            throw std::invalid_argument("shadows::Options::sunSplit must be in [0, 1]");
+        if (!options.directional)
+            throw std::invalid_argument("shadows::Options::sunDistance requires shadows::Options::directional");
+        if (options.refineDirectional)
+            throw std::invalid_argument(
+                "shadows::Options::sunDistance does not support shadows::Options::refineDirectional");
+    }
+    if (!options.cascades || options.cascades > 5)
+        throw std::invalid_argument("shadows::Options::cascades must be 1 to 5");
     if (!slots || slots > capacity(size) || !std::has_single_bit(options.divisions) ||
-        options.divisions > 8 || !options.cascades || options.cascades > 5 ||
+        options.divisions > 8 ||
         !(options.bias >= 0 && std::isfinite(options.bias)) ||
         !(options.pointRadius >= 0 && options.pointRadius <= 1.e15f) || options.lights.size() > slots)
         throw std::invalid_argument("Invalid shadow page capacity, resolution or options");
@@ -81,7 +153,10 @@ inline void validate(uint32_t slots, uint32_t size, const Options& options) {
 }
 
 namespace detail {
-constexpr uint32_t HEADER = 8, SOURCE = 4, FACE = 20, SUN = lights::MAX_LIGHTS, POINT = SUN + 1;
+// A source header holds kind, face count, guard band and centroid selection. For the sun
+// words 4 to 11 hold a fitted flag, the fade start and end view depths, the bias in root
+// texels and the view-depth plane. They stay zero for the nested cascades and local lights.
+constexpr uint32_t HEADER = 8, SOURCE = 12, FACE = 20, SUN = lights::MAX_LIGHTS, POINT = SUN + 1;
 constexpr uint32_t SPOT = 1, CUBE = 2, DIRECTIONAL = 3;
 
 struct Projection {
@@ -169,10 +244,11 @@ class Set {
 
     // Consume every update on one ordered queue. Call reset() after a failed
     // submission, device loss, texture replacement or external atlas write.
+    // With Options::sunDistance the camera is required. It is the unjittered lens of view.
     void build(uint32_t count, uint32_t pageSize, const Options& options, const Scene& scene,
                std::span<const Instance> instances, std::span<const State> states,
                std::span<const lights::Light> sources, glm::vec3 toSun, glm::vec3 point, glm::vec3 focus,
-               float extent, const FrameView& view);
+               float extent, const FrameView& view, const Perspective* camera = nullptr);
 };
 namespace detail {
 inline bool finite(glm::vec3 v) {
@@ -216,6 +292,21 @@ inline Projection sun(glm::vec3 center, glm::vec3 toSun, float radius, float dep
     const auto z = toSun / (2 * depth);
     const auto vz = glm::vec4(z, .5f - glm::dot(z, center));
     return {glm::transpose(glm::mat4(snapped(x), snapped(y), vz, glm::vec4(0, 0, 0, 1))), 2 * radius};
+}
+
+// A cascade around a view slice. The basis depends on the sun alone and the centre moves in
+// whole root texels along all three axes, so a camera turn or a move smaller than a texel
+// leaves the matrix bit for bit unchanged. Depth spans the sphere away from the sun and
+// `above` toward it, where casters outside the view can stand.
+inline Projection fitted(glm::vec3 center, glm::vec3 toSun, float radius, float above, uint32_t interior) {
+    const auto x = right(-toSun);
+    const auto y = glm::cross(x, -toSun);
+    const float step = 2 * radius / float(interior);
+    const auto snap = [&](glm::vec3 axis) { return std::round(glm::dot(axis, center) / step) * step; };
+    const auto row = [&](glm::vec3 axis) { return glm::vec4(axis, -snap(axis)) / radius; };
+    const float range = radius + above, bottom = snap(toSun) - radius;
+    const auto z = glm::vec4(toSun, -bottom) / range;
+    return {glm::transpose(glm::mat4(row(x), row(y), z, glm::vec4(0, 0, 0, 1))), 2 * radius};
 }
 
 inline glm::mat4 crop(const glm::mat4& projection, uint32_t size, uint32_t n, uint32_t x, uint32_t y) {
@@ -472,7 +563,7 @@ inline void Set::schedule(bool cache, bool all) {
 inline void Set::build(uint32_t count, uint32_t pageSize, const Options& options, const Scene& scene,
                        std::span<const Instance> instances, std::span<const State> states,
                        std::span<const lights::Light> sources, glm::vec3 toSun, glm::vec3 point,
-                       glm::vec3 focus, float extent, const FrameView& view) try {
+                       glm::vec3 focus, float extent, const FrameView& view, const Perspective* camera) try {
     using namespace detail;
     validate(count, pageSize, options);
     lights::validate(sources);
@@ -517,23 +608,68 @@ inline void Set::build(uint32_t count, uint32_t pageSize, const Options& options
             !(extent >= .001f && std::isfinite(extent)))
             throw std::invalid_argument("Invalid directional shadow region");
         toSun = glm::normalize(toSun);
-        float radius = extent;
-        for (const auto& obj : objects)
-            if (obj.caster || obj.receiver)
-                radius = std::max(radius, glm::length(glm::abs(obj.bounds.center - focus) + obj.bounds.half));
-        // A covering root also sees off-screen casters. Grow by a power of
-        // two so small bound changes do not continually rescale the map.
-        if (radius > extent)
-            radius = extent * std::exp2(std::ceil(std::log2(radius / extent)));
         std::array<Projection, 5> projections{};
-        for (uint32_t i = 0; i < options.cascades; ++i) {
-            const auto half = std::ldexp(radius, -int(options.cascades - 1 - i));
-            projections[i] = sun(focus, toSun, half * 1.02f, radius * 1.02f, table[3]);
+        if (options.sunDistance > 0) {
+            if (!camera || !camera->valid())
+                throw std::invalid_argument("Camera-fitted sun cascades need the view's valid camera");
+            (void)sunSplits(options.cascades, camera->nearClip, options.sunDistance, options.sunSplit);
+            const auto ends = sunSplits(options.cascades, camera->nearClip,
+                                        std::min(options.sunDistance, camera->farClip), options.sunSplit);
+            const auto x = right(-toSun), y = glm::cross(x, -toSun);
+            const auto ax = glm::abs(x), ay = glm::abs(y), az = glm::abs(toSun);
+            float from = camera->nearClip;
+            for (uint32_t i = 0; i < options.cascades; ++i) {
+                const auto slice = sunSlice(*camera, from, ends[i]);
+                const float radius = slice.radius * 1.02f, step = 2 * radius / float(table[3]);
+                const glm::vec3 middle(glm::dot(x, slice.center), glm::dot(y, slice.center),
+                                       glm::dot(toSun, slice.center));
+                // Every caster in the column toward the sun, including those outside the view.
+                float top = radius;
+                for (const auto& obj : objects) {
+                    if (!obj.caster)
+                        continue;
+                    const glm::vec3 at(glm::dot(x, obj.bounds.center), glm::dot(y, obj.bounds.center),
+                                       glm::dot(toSun, obj.bounds.center));
+                    const auto& h = obj.bounds.half;
+                    const glm::vec3 half(glm::dot(ax, h), glm::dot(ay, h), glm::dot(az, h));
+                    if (std::abs(at.x - middle.x) <= half.x + radius + step &&
+                        std::abs(at.y - middle.y) <= half.y + radius + step)
+                        top = std::max(top, at.z + half.z - middle.z);
+                }
+                // Powers of two, so a caster moving inside its column rarely rescales depth.
+                const float above = radius * std::exp2(std::ceil(std::log2((top + step) / radius)));
+                if (!std::isfinite(above))
+                    throw std::invalid_argument("Non-finite sun caster bounds");
+                projections[i] = fitted(slice.center, toSun, radius, above, table[3]);
+                from = ends[i];
+            }
+        } else {
+            float radius = extent;
+            for (const auto& obj : objects)
+                if (obj.caster || obj.receiver)
+                    radius = std::max(radius, glm::length(glm::abs(obj.bounds.center - focus) + obj.bounds.half));
+            // A covering root also sees off-screen casters. Grow by a power of
+            // two so small bound changes do not continually rescale the map.
+            if (radius > extent)
+                radius = extent * std::exp2(std::ceil(std::log2(radius / extent)));
+            for (uint32_t i = 0; i < options.cascades; ++i) {
+                const auto half = std::ldexp(radius, -int(options.cascades - 1 - i));
+                projections[i] = sun(focus, toSun, half * 1.02f, radius * 1.02f, table[3]);
+            }
         }
         source(SUN, DIRECTIONAL, {projections.data(), options.cascades}, options.allPages, -1.f, options);
         // Keep the receiver interpolation identical for fine controls,
         // under pressure and when the requested pages all fit.
-        table[table[4] + 3] = options.refineDirectional ? 1u : 0u;
+        const auto sunWords = table[4];
+        table[sunWords + 3] = options.refineDirectional ? 1u : 0u;
+        if (options.sunDistance > 0) {
+            const glm::vec4 plane(camera->forward, -glm::dot(camera->forward, camera->eye));
+            table[sunWords + 4] = 1;
+            table[sunWords + 5] = std::bit_cast<uint32_t>(options.sunDistance * (1 - FADE));
+            table[sunWords + 6] = std::bit_cast<uint32_t>(options.sunDistance);
+            table[sunWords + 7] = std::bit_cast<uint32_t>(TEXEL_BIAS);
+            std::memcpy(table.data() + sunWords + 8, &plane, sizeof plane);
+        }
     }
     if (options.point) {
         if (!finite(point))

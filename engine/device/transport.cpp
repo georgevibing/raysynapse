@@ -197,7 +197,8 @@ void Pipeline::present(const Hud& hud, glm::vec4 clear) {
     batch = false;
 }
 
-void Pipeline::prepareShadows(Packet& packet, const Lighting& light, const Effects& effects) {
+void Pipeline::prepareShadows(Packet& packet, const Lighting& light, const Effects& effects,
+                              const render::Perspective& camera) {
     if (pendingMasks) {
         for (auto& state : mapState) {
             state.revision += state.overrideAlpha || state.pendingAlpha;
@@ -214,7 +215,7 @@ void Pipeline::prepareShadows(Packet& packet, const Lighting& light, const Effec
     const bool active = effects.shadows && effects.measurement != Measurement::illuminance;
     shadowSet->build(pageCount, pageSize, active ? shadowOptions : render::shadows::Options{}, *shadowScene,
                      packet.instances, packet.casters, sources, light.direction, light.pointPosition,
-                     effects.center, effects.extent, packet.view);
+                     effects.center, effects.extent, packet.view, &camera);
     packet.shadowWords = shadowSet->words();
     packet.changes = shadowSet->updates();
 }
@@ -393,6 +394,9 @@ void validatePages(unsigned count, unsigned size, bool directionalRefinement,
 }
 void validateQuality(const Quality& quality) {
     if (const auto& other = quality.alternateRaster) {
+        if (quality.shadowPages)
+            throw std::invalid_argument("Quality::alternateRaster does not support Quality::shadowPages. Choose one "
+                                        "raster profile when shadow pages or fitted sun cascades are on");
         if (!quality.photometric || quality.tracing != Tracing::raster || quality.computeBend ||
             quality.shadowPages || quality.materialMaps || quality.atmosphere ||
             quality.sampleCutouts || quality.jointFiltering || quality.differentialMotion ||

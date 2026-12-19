@@ -190,7 +190,10 @@ float pageEdge(uint face,uint n,int2 cell,float2 coord) {
     return smoothstep(0.,2.,d);
 }
 
-float pageFilter(uint face,Transform transform,float4 clip,float3 geometricNormal,float3 toLight) {
+// texelBias is zero except on fitted sun cascades, where it adds that share of a root
+// texel to the depth tolerance, so a coarse cascade has no acne on curved receivers.
+float pageFilter(uint face,Transform transform,float4 clip,float3 geometricNormal,float3 toLight,
+                 float texelBias) {
     if(clip.w<=0 || clip.z<0 || clip.z>clip.w) return 0.;
     PAGE_PRECISE float2 uv=clip.xy/clip.w*float2(.5,-.5)+.5;
     // Projected depth is affine across a planar receiver, even on a
@@ -206,7 +209,8 @@ float pageFilter(uint face,Transform transform,float4 clip,float3 geometricNorma
     float divisor=abs(cosine)<1.e-6?(cosine<0?-1.e-6:1.e-6):cosine;
     PAGE_PRECISE float2 slope=float2(-dot(geometricNormal,right),dot(geometricNormal,up))*
                  (derivative*clip.w*width/(float(shadowTable[3])*divisor));
-    float tolerance=max(derivative*asfloat(shadowTable[2]),depth*2.e-6);
+    float tolerance=max(derivative*max(asfloat(shadowTable[2]),texelBias*width/float(shadowTable[3])),
+                        depth*2.e-6);
     PAGE_PRECISE float refDepth=min(1.,depth+tolerance);
     // For perspective depth the reversed-depth delta divided by receiver
     // depth equals (z_receiver - z_blocker) / z_blocker. For an orthographic
@@ -254,12 +258,16 @@ float pageVisibility(uint id,float3 p,float3 geometricNormal,float3 toLight,
 #else
     uint kind=shadowTable[source];
 #endif
-    uint first=source+4u, stride=shadowTable[7];
+    uint first=source+12u, stride=shadowTable[7];
     // A spot has one projection. A point evaluates the contributing cube
     // faces in axis order and a directional light walks its cascades.
     // A shared loop keeps the page filter at one call site for all three.
     float3 ray=-toLight;
     float3 w=0.;
+    // Cascades fitted to the view: pick by containment in depth as well, fade
+    // to lit toward sunDistance and leave anything beyond every cascade lit.
+    bool fitted=false;
+    float texelBias=0.,fade=0.;
     if(kind==2u) {
         float3 axis=abs(ray);
         float peak=max(axis.x,max(axis.y,axis.z));
@@ -269,9 +277,17 @@ float pageVisibility(uint id,float3 p,float3 geometricNormal,float3 toLight,
         w=smoothstep(1.-overlap,1.,axis/peak);
     } else if(kind==3u) {
         if(localOnly) return 1.;
+        fitted=shadowTable[source+4u]!=0u;
+        if(fitted) {
+            float4 plane=pageColumn(source+8u);
+            float viewDepth=dot(plane.xyz,p)+plane.w;
+            fade=smoothstep(asfloat(shadowTable[source+5u]),asfloat(shadowTable[source+6u]),viewDepth);
+            if(fade>=1.) return 1.;
+            texelBias=asfloat(shadowTable[source+7u]);
+        }
     }
     uint count=kind==1u?1u:(kind==2u?3u:shadowTable[source+1]);
-    float previous=0.,blend=0.,total=0.;
+    float previous=0.,blend=0.,total=0.,result=fitted?1.:0.;
     [loop] for(uint i=0u;i<count;++i) {
         uint index=i;
         if(kind==2u) {
@@ -288,20 +304,33 @@ float pageVisibility(uint id,float3 p,float3 geometricNormal,float3 toLight,
         }
         PAGE_PRECISE float4 clip=m.apply(float4(p,1));
         float edge=max(abs(clip.x),abs(clip.y));
+        if(fitted&&(clip.z<0.||clip.z>clip.w)) edge=2.;
+        if(fitted&&edge>1.&&blend>0.) {
+            // The next fitted cascade does not reach this point. Keep the finer one.
+            result=previous;
+            break;
+        }
         if(kind==3u&&edge>1.&&blend==0.) continue;
-        float value=pageFilter(face,m,clip,geometricNormal,toLight);
+        float value=pageFilter(face,m,clip,geometricNormal,toLight,texelBias);
         if(kind==1u) return value;
         if(kind==2u) total+=w[i]*value;
         else {
-            if(blend>0.) return lerp(previous,value,blend);
-            if(edge<=.85 || i+1u==count) return value;
+            if(blend>0.) {
+                result=lerp(previous,value,blend);
+                break;
+            }
+            if(edge<=.85 || i+1u==count) {
+                result=value;
+                break;
+            }
             previous=value;
             blend=smoothstep(.85,1.,edge);
         }
     }
     if(kind==2u) return total/(w.x+w.y+w.z);
     // A receiver beyond the conservative root violates the host's bounds.
-    return 0.;
+    // Beyond fitted cascades it is simply out of shadow range.
+    return lerp(result,1.,fade);
 }
 #undef PAGE_PRECISE
 #endif

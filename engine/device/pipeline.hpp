@@ -353,7 +353,7 @@ class Pipeline final {
     void prepareMaps(std::span<const MaterialMap> maps) const;
     void commitMaps(std::span<const MaterialMap> maps) noexcept;
     void initShadows(const render::Scene&, const Quality&);
-    void prepareShadows(Packet&, const Lighting&, const Effects&);
+    void prepareShadows(Packet&, const Lighting&, const Effects&, const render::Perspective&);
     void checkShaders(const render::Scene&) const;
     void checkProfile(const render::ViewInput&, const Lighting&, const Effects&) const;
     render::Bend lastBend{};
@@ -434,7 +434,7 @@ class Pipeline final {
                 active.output().plainSpots = reconstructedList && shadowOptions.lights.empty();
             }
             if (shadowSet)
-                prepareShadows(active.output(), lighting, effects);
+                prepareShadows(active.output(), lighting, effects, input.camera);
             if (submit(packet, lighting, effects, stats)) {
                 if (stats) {
                     const auto pixels = std::uint64_t(w) * h;

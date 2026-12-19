@@ -79,7 +79,7 @@ struct Fixture {
             require(table[base + 3] == uint32_t(entry == 4 && options.refineDirectional),
                     "Receiver interpolation changed with pressure or cache state");
             for (unsigned i = 0; i < table[base + 1]; ++i) {
-                unsigned face = base + 4 + i * table[7];
+                unsigned face = base + detail::SOURCE + i * table[7];
                 require(face + table[7] <= table.size(), "Invalid source packing");
                 consume(table[face + 16]);
                 for (unsigned j = 20; j < table[7]; ++j)
@@ -233,8 +233,8 @@ void mixedResolution() {
     const auto full = f.build();
     require(full.pages == 212 && !full.fallbacks, "Local grids inherited the largest cascade");
     const auto table = f.set.words();
-    const auto start = table[4] + 4;
-    require(table[start + 19] == 8 && table[start + 2 * table[7] + 19] == 4 && table[table[5] + 4 + 19] == 2,
+    const auto start = table[4] + detail::SOURCE;
+    require(table[start + 19] == 8 && table[start + 2 * table[7] + 19] == 4 && table[table[5] + detail::SOURCE + 19] == 2,
             "Incorrect per-face receiver scale");
     f.options.directionalDivisions[0] = 1;
     require(f.build().evictions == 64, "Fine depth survived demotion");
@@ -262,7 +262,7 @@ void localResolution() {
         const auto table = f.set.words();
         require(table[1] == largest && table[7] == 20 + largest * largest, "Wrong mixed face stride");
         auto faceScale = [&](unsigned entry, unsigned face) {
-            return table[table[entry] + 4 + face * table[7] + 19];
+            return table[table[entry] + detail::SOURCE + face * table[7] + 19];
         };
         require(faceScale(4, 0) == 4 && faceScale(4, 1) == 1 && faceScale(8, 0) == spot,
                 "Local selection changed cascade or spot subdivision");
@@ -318,7 +318,7 @@ void orientedDemand() {
             const auto w = f.set.words();
             uint64_t active = 0;
             for (unsigned j = 0; j < 64; ++j)
-                if (w[w[4] + 4 + 20 + j])
+                if (w[w[4] + detail::SOURCE + 20 + j])
                     active |= 1ull << j;
             require(!stats.fallbacks && active == wanted, "Incorrect oriented page coverage");
         };
@@ -525,7 +525,7 @@ void sharedViews() {
                 for (const uint32_t entry : {4u, 5u, 8u, 9u}) {
                     const auto base = expected[entry];
                     require(base && table[entry] == base, "Shared view moved a source");
-                    for (uint32_t face = base + 4; face < base + 4 + expected[base + 1] * expected[7];
+                    for (uint32_t face = base + detail::SOURCE; face < base + detail::SOURCE + expected[base + 1] * expected[7];
                          face += expected[7])
                         for (uint32_t at = face + 16; at < face + expected[7];
                              at = at == face + 16 ? face + 20 : at + 1) {
@@ -642,6 +642,221 @@ void profile(bool pressure, bool refine) {
             }
     }
 }
+// Camera-fitted sun cascades: a 400 m ground, a post in view and a tower behind the camera.
+struct Fitted {
+    Scene scene;
+    std::vector<Instance> instances;
+    std::vector<State> states;
+    Options options{.directional = true, .divisions = 1, .cascades = 4, .sunDistance = 150};
+    uint32_t count = 14, size = 1024;
+    vec3 sun = glm::normalize(vec3(.3f, .5736f, .76f)); // 35 degrees above the horizon.
+    Perspective camera{{3, 1.7f, 5}, glm::normalize(vec3(.2f, -.08f, -1)), .9f, 16.f / 9, .1f, 400};
+    FrameView view;
+    Set set;
+
+    unsigned add(vec3 lo, vec3 hi) {
+        auto id = uint32_t(instances.size());
+        scene.draws.push_back({id, 0, id * 36, 36, lo, hi});
+        auto& i = instances.emplace_back();
+        i.world = glm::mat4(1);
+        i.base = glm::vec4(1);
+        states.push_back({true, true});
+        return id;
+    }
+    Fitted() {
+        scene.materials.emplace_back();
+        add({-200, -.1f, -200}, {200, 0, 200});
+        add({2.5f, 0, -4}, {3.5f, 4, -3});
+    }
+    std::span<const uint32_t> build() {
+        view.viewProjection = camera.projection() * camera.view();
+        set.build(count, size, options, scene, instances, states, {}, sun, {}, {}, 1, view, &camera);
+        return set.words();
+    }
+    glm::mat4 face(uint32_t i) {
+        const auto table = set.words();
+        glm::mat4 m;
+        std::memcpy(&m, table.data() + table[4] + detail::SOURCE + i * table[7], sizeof m);
+        return m;
+    }
+    // Corners of the view between two depths along forward.
+    std::array<vec3, 8> corners(float from, float to) const {
+        const auto side = glm::normalize(glm::cross(camera.forward, camera.up));
+        const auto up = glm::cross(side, camera.forward);
+        const auto half = camera.halfExtent();
+        std::array<vec3, 8> out;
+        for (int i = 0; i < 8; ++i) {
+            const float depth = i < 4 ? from : to, scale = camera.orthographic() ? 1 : depth;
+            out[size_t(i)] = camera.eye + camera.forward * depth +
+                             side * (half.x * scale * (i & 1 ? 1.f : -1.f)) +
+                             up * (half.y * scale * (i & 2 ? 1.f : -1.f));
+        }
+        return out;
+    }
+};
+
+void requireNamed(auto action, std::string_view setting) {
+    try {
+        action();
+    } catch (const std::invalid_argument& e) {
+        require(std::string_view(e.what()).find(setting) != std::string_view::npos,
+                "Fitted cascade error does not name its setting");
+        return;
+    }
+    throw std::runtime_error("Invalid fitted cascade input accepted");
+}
+
+void fittedSplits() {
+    for (uint32_t n = 1; n <= MAX_FITTED; ++n) {
+        const auto split = sunSplits(n, .1f, 150, .75f);
+        require(split[n - 1] == 150, "The last cascade must end at sunDistance");
+        for (uint32_t i = 0; i < n; ++i) {
+            const float t = float(i + 1) / float(n);
+            const float uniform = .1f + 149.9f * t, log = .1f * std::pow(1500.f, t);
+            require(std::abs(split[i] - (.75f * log + .25f * uniform)) <= 1.e-3f * split[i], "Wrong practical split");
+            require(split[i] > (i ? split[i - 1] : .1f), "Splits must increase");
+        }
+        const auto even = sunSplits(n, 1, 101, 0), geometric = sunSplits(n, 1, 100, 1);
+        for (uint32_t i = 0; i + 1 < n; ++i) {
+            require(std::abs(even[i] - (1 + 100.f * float(i + 1) / float(n))) < 1.e-3f, "Wrong uniform split");
+            require(std::abs(geometric[i] - std::pow(100.f, float(i + 1) / float(n))) < 1.e-3f, "Wrong log split");
+        }
+    }
+    require(sunSplits(1, .1f, 80, .5f)[0] == 80, "One cascade spans the whole distance");
+}
+
+void fittedCoverage() {
+    for (bool parallel : {false, true})
+        for (uint32_t n = 1; n <= MAX_FITTED; ++n)
+            for (float yaw : {0.f, .7f, 2.3f, -1.4f}) {
+                Fitted f;
+                f.options.cascades = n;
+                if (parallel)
+                    f.camera.orthoHeight = 30;
+                f.camera.forward = glm::normalize(vec3(std::sin(yaw), -.15f, -std::cos(yaw)));
+                const auto table = f.build();
+                const auto base = table[4];
+                require(table[base + 4] == 1 && std::bit_cast<float>(table[base + 6]) == 150 &&
+                            std::bit_cast<float>(table[base + 5]) == 150 * (1 - FADE),
+                        "Missing fitted fade words");
+                const auto ends = sunSplits(n, f.camera.nearClip, 150, f.options.sunSplit);
+                float from = f.camera.nearClip;
+                for (uint32_t i = 0; i < n; ++i) {
+                    const auto m = f.face(i);
+                    for (const auto& corner : f.corners(from, ends[i])) {
+                        const auto clip = m * glm::vec4(corner, 1);
+                        require(std::abs(clip.x) <= 1 && std::abs(clip.y) <= 1 && clip.z >= 0 && clip.z <= 1,
+                                "A slice corner lies outside its cascade");
+                    }
+                    from = ends[i];
+                }
+                // The plane measures view depth.
+                glm::vec4 plane;
+                std::memcpy(&plane, table.data() + base + 8, sizeof plane);
+                const auto p = f.camera.eye + f.camera.forward * 42.f + vec3(0, 3, 0) - f.camera.up * 3.f;
+                require(std::abs(glm::dot(vec3(plane), p) + plane.w - 42) < 1.e-3f, "Wrong view-depth plane");
+            }
+}
+
+void fittedSnapping() {
+    Fitted f;
+    f.build();
+    std::array<glm::mat4, 4> before;
+    for (uint32_t i = 0; i < 4; ++i)
+        before[i] = f.face(i);
+    const auto interior = float(f.size - 2 * GUARD);
+    const vec3 probe(7, 0, -11);
+    // Turn, then move: the extent stays and the origin moves in whole texels only.
+    for (int step = 1; step <= 60; ++step) {
+        const float yaw = .02f * float(step);
+        f.camera.forward = glm::normalize(vec3(std::sin(yaw) + .2f, -.08f, -std::cos(yaw)));
+        f.camera.eye += vec3(.013f, 0, -.021f);
+        f.build();
+        for (uint32_t i = 0; i < 4; ++i) {
+            const auto m = f.face(i);
+            require(m[0][0] == before[i][0][0] && m[1][1] == before[i][1][1] && m[2][0] == before[i][2][0],
+                    "Cascade extent changed with camera orientation");
+            const auto shift = glm::vec2(m * glm::vec4(probe, 1)) - glm::vec2(before[i] * glm::vec4(probe, 1));
+            const auto texels = shift * (interior * .5f);
+            require(glm::all(glm::lessThan(glm::abs(texels - glm::round(texels)), glm::vec2(2.e-3f))),
+                    "Cascade origin moved by part of a texel");
+            before[i] = m;
+        }
+    }
+    // A camera that does not move keeps the same pages.
+    const auto again = f.set.stats();
+    f.build();
+    require(!f.set.stats().updates && f.set.stats().hits == again.pages, "A still camera redrew its cascades");
+}
+
+void fittedReach() {
+    // Sun low behind the camera: a tower behind it shadows the ground in view.
+    Fitted f;
+    f.sun = glm::normalize(vec3(0, .5736f, .8192f));
+    f.camera = {{0, 1.7f, 0}, glm::normalize(vec3(0, -.1f, -1)), .9f, 16.f / 9, .1f, 400};
+    const auto tower = f.add({-1, 0, 8}, {1, 20, 10});
+    f.build();
+    // Its shadow tip reaches 20 / tan(35 degrees) = 28.6 m toward -z from z = 8, inside the view.
+    const vec3 top(0, 20, 9);
+    bool drawn = false;
+    for (const auto& update : f.set.updates())
+        drawn |= std::ranges::find(update.draws, tower) != update.draws.end();
+    require(drawn, "A caster behind the camera was left out");
+    const auto ends = sunSplits(4, .1f, 150, f.options.sunSplit);
+    for (uint32_t i = 0; i < 4; ++i) {
+        const auto clip = f.face(i) * glm::vec4(top, 1);
+        if (std::abs(clip.x) <= 1 && std::abs(clip.y) <= 1)
+            require(clip.z >= 0 && clip.z <= 1, "A caster in the column is outside the cascade depth");
+    }
+    (void)ends;
+}
+
+void fittedErrors() {
+    const auto with = [](auto change) {
+        return [change] {
+            Fitted f;
+            change(f);
+            f.build();
+        };
+    };
+    requireNamed(with([](Fitted& f) { f.options.cascades = 0; }), "cascades");
+    requireNamed(with([](Fitted& f) { f.options.cascades = 5; }), "cascades");
+    requireNamed(with([](Fitted& f) { f.options.sunDistance = .1f; }), "sunDistance");
+    requireNamed(with([](Fitted& f) { f.options.sunDistance = .05f; }), "sunDistance");
+    requireNamed(with([](Fitted& f) { f.options.sunDistance = -3; }), "sunDistance");
+    requireNamed(with([](Fitted& f) { f.options.sunDistance = NAN; }), "sunDistance");
+    requireNamed(with([](Fitted& f) { f.options.sunDistance = INFINITY; }), "sunDistance");
+    requireNamed(with([](Fitted& f) { f.options.sunSplit = NAN; }), "sunSplit");
+    requireNamed(with([](Fitted& f) { f.options.sunSplit = 1.5f; }), "sunSplit");
+    requireNamed(with([](Fitted& f) { f.options.directional = false; }), "directional");
+    requireNamed(with([](Fitted& f) { f.options.refineDirectional = true; }), "refineDirectional");
+    requireNamed([] { (void)sunSplits(0, .1f, 10, .5f); }, "cascades");
+    requireNamed([] { (void)sunSplits(5, .1f, 10, .5f); }, "cascades");
+    requireNamed([] { (void)sunSplits(2, 10, 10, .5f); }, "sunDistance");
+    rejects([] {
+        Fitted f;
+        f.view.viewProjection = f.camera.projection() * f.camera.view();
+        f.set.build(f.count, f.size, f.options, f.scene, f.instances, f.states, {}, f.sun, {}, {}, 1, f.view);
+    });
+    // Too few pages for four roots.
+    rejects(with([](Fitted& f) { f.count = 3; }));
+    // A failed build leaves no stale table, then the next valid build recovers.
+    Fitted f;
+    f.build();
+    f.options.sunDistance = NAN;
+    rejects([&] { f.build(); });
+    require(f.set.words().empty(), "Stale table after a failed fitted build");
+    f.options.sunDistance = 150;
+    require(!f.build().empty() && f.set.stats().updates == 4, "Fitted cascades did not recover");
+    // The nested cascades leave the fitted words zero.
+    f.options.sunDistance = 0;
+    const auto table = f.build();
+    for (uint32_t w = 4; w < detail::SOURCE; ++w)
+        require(!table[table[4] + w], "Nested cascades wrote fitted words");
+    // A 1024 pool holds 14 pages within the budget.
+    require(capacity(1024) == 14 && residentBytes(14, 1024) < (64u << 20), "Wrong 1024 page capacity");
+    rejects([] { validate(15, 1024, {}); });
+}
 } // namespace
 
 int main(int argc, char** argv) try {
@@ -663,6 +878,11 @@ int main(int argc, char** argv) try {
         movingCoverage(false, refine);
         movingCoverage(true, refine);
     }
+    fittedSplits();
+    fittedCoverage();
+    fittedSnapping();
+    fittedReach();
+    fittedErrors();
     return 0;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
