@@ -116,8 +116,8 @@ From a script, call `importModel(input, output)` and print `report(name, result)
 
 - Before compiling, it decodes Draco and Meshopt geometry and WebP images, moves a texture transform shared by a material's maps into the UVs, packs separate occlusion into the surface map and keeps the pattern of a glow texture in that map's alpha, which [scales emission](../../docs/meshes.md#paint-and-texture).
 - A glow texture with several colours glows in their average colour, and the report says so. A glow or occlusion map on another UV map is skipped with a note.
-- KTX2 images are used only through a PNG or JPEG copy in the file. Extensions the renderer does not draw, such as transmission and sheen, are listed as left out. A required extension it cannot read stops the import.
-- [model-report.mjs](model-report.mjs) has no dependencies. `foresee(json)` gives the clips, refusals and notes from the glTF JSON alone, including a glow texture the import will skip for its UV map or texture transform, and `foreseeLines` words them the same way for a page.
+- KTX2 (`KHR_texture_basisu` ETC1S and UASTC) images import directly without a PNG or JPEG fallback. Extensions the renderer does not draw (such as clear coat, transmission, sheen, anisotropy, lights, cameras or unknown optional extensions) and extra unused UV maps are listed as left out—nothing is dropped silently. A required extension it cannot read or conflicting per-slot UV/transform mappings stops the import by name. See the [automated import support matrix](../../docs/import-support.md).
+- [model-report.mjs](model-report.mjs) has no dependencies. `foresee(json)` gives the clips, refusals, notes and left-out features from the glTF JSON alone, and `foreseeLines` words them the same way for the browser viewer and the game build.
 
 The [starter importer](../../examples/starter/import.mjs) adds the game's own rule on top, the player and the clip of each action from `game.json`.
 
@@ -147,13 +147,14 @@ For [live animation previews](../../docs/playback.md#reload-a-running-scene), pu
 
 ## Binary contract
 
-The default little-endian prefix starts with `SKIN0001` and counts for bones, bindings, vertices, morphs and clips. Each scalar is 32 bits. Names are length-prefixed UTF-8 bytes. Records are contiguous and unpadded.
+The default little-endian prefix starts with `SKIN0002` (v2): the eight-byte signature, three unsigned 32-bit header fields (`version = 2`, `requiredFeatures`, `headerFlags`), a length-prefixed UTF-8 `toolRevision` (`0–128` bytes), and counts for bones, bindings, vertices, morphs and clips. Each scalar is 32 bits. Names are length-prefixed UTF-8 bytes. Records are contiguous and unpadded.
 
 1. Bones store name, signed parent index (−1 for roots), translation, XYZW rotation and scale.
 2. Bindings store a bone index and a column-major inverse bind matrix. Each vertex then has eight binding indices followed by eight weights.
 3. Morphs store name, rest weight, delta count and sparse entries of vertex index plus float3 position, normal and tangent deltas.
 4. Clips store name, duration and track count. Tracks store channel, target, interpolation and key count, followed by scalar times and float4 samples. Channels 0–3 select translation, rotation, scale and weight. Interpolation 0–2 selects step, linear and cubic. Cubic samples store incoming derivative, value and outgoing derivative per key. A weight uses X and addresses a morph.
-5. The ordinary [scene pack](../assets/README.md) follows with signature `SCENE001`, a single identity root and the same vertex count. Hosts can supply their own eight-byte `signature` and `meshSignature` to the writer and [ReadOptions](import.hpp). Keep signatures in sync and version any incompatible layout change.
+5. A `SKIN0002` rig trailer holds `extensionCount` (`0–64`) tagged TLV extension chunks (`char tag[4]`, `uint32 flags`, `uint32 byteLength`, `payload`). Optional chunks are skipped cleanly by older v2 readers; required unknown chunks or unknown `requiredFeatures` bits are rejected by name with the file, version, reader version (`v1..v2`) and rebuild command.
+6. The ordinary [scene pack](../assets/README.md) follows with signature `SCENE002` (or `SCENE001` in legacy `SKIN0001` rigs), a single identity root and the same vertex count. `appendActor` reads both `SKIN0002` (v2) and `SKIN0001` (v1) transparently, and populates `RigPackInfo` when `ReadOptions::info` is supplied. Hosts can still supply custom eight-byte `signature` and `meshSignature` values in [ReadOptions](import.hpp). See [Compiled asset format stability](../../docs/releases.md#compiled-asset-format-stability-0x).
 
 The reader limits a pack to 16,384 nodes, 65,536 bindings, 2,000,000 vertices, 8,192 morphs, 8,000,000 sparse deltas, 4,096 clips, 250,000 tracks and 8,000,000 stored samples. Budget for rest and deformed vertices, pose buffers, textures and upload bandwidth separately.
 

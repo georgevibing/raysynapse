@@ -77,7 +77,10 @@ Enable `ENGINE_MATERIAL_JSON` and link `engine::material-io` for a runtime that 
 
 ```json
 {
-  "format": "engine.materials.v1",
+  "format": "engine.materials.v2",
+  "version": 2,
+  "requiredFeatures": [],
+  "toolRevision": "raysynapse 0.1.0-alpha.3",
   "project": "studio",
   "scene": "cards",
   "materials": {
@@ -93,12 +96,12 @@ Enable `ENGINE_MATERIAL_JSON` and link `engine::material-io` for a runtime that 
 
 bool load(engine::materials::Policy& finishes, std::string_view text) {
     using namespace engine::materials;
-    const auto library = parseLibrary(text, {"studio", "cards"});
+    const auto library = parseLibrary(text, {"studio", "cards"}, "cards.materials.json");
     return finishes.apply(resolveSlots(finishes, library));
 }
 ```
 
-`serializeLibrary(library, scope)` preserves inheritance. `serializeLibrary(capture(finishes), scope)` and the editor export fully resolved scene slots. Each import must define every current material by name. Additional definitions can serve as parents. Unspecified fields inherit the parent or surface defaults. Use `Patch::apply` for a partial edit to an existing slot.
+`serializeLibrary(library, scope)` writes `engine.materials.v2` (with `version`, `requiredFeatures` and `toolRevision`) and preserves inheritance. `parseLibrary` reads both `engine.materials.v2` and legacy `engine.materials.v1` files, skips optional per-material `"extensions"` objects on v2 documents, and rejects newer versions (`v3+`) or unknown `"requiredFeatures"` entries naming the file/scope, version, feature, reader version (`v1..v2`) and rebuild command. Pass `MaterialDocInfo*` to inspect decoded metadata. `serializeLibrary(capture(finishes), scope)` and the editor export fully resolved scene slots. Each import must define every current material by name. Additional definitions can serve as parents. Unspecified fields inherit the parent or surface defaults. Use `Patch::apply` for a partial edit to an existing slot.
 
 Files are UTF-8, at most 1 MiB, with up to 16,384 definitions. Project and scene IDs use 1–80 lowercase ASCII letters, digits, hyphens, underscores or dots, begin with a letter and cannot end in a dot. The parser rejects mismatched scope, malformed or duplicate keys, unknown fields, invalid types, invalid ranges and bad inheritance. Binding validates the actual scene textures.
 
@@ -128,7 +131,7 @@ void example(engine::render::Scene& first, engine::render::Scene& reopened) {
 ```
 
 - Supply one unique stable UTF-8 string per draw, in each pack's current order. Reorder the strings with the draws. A node name works only if it identifies one persistent primitive. Avoid generated indices and mutable display labels. Use a new scope when replacing the content behind stable IDs.
-- The `engine.material-snapshot.v1` document saves fully resolved surface values, original draw-to-material bindings and the ordered splits made through `Policy::instantiate`. It retains earlier clones of a repeatedly split draw. Material and texture references use names. Image pixels and geometry stay in the pack. Inheritance, editor history and application flags such as wireframe stay with the host.
+- The `engine.material-snapshot.v2` document (with backward compatibility for `engine.material-snapshot.v1`) carries `version`, `requiredFeatures`, `toolRevision`, fully resolved surface values, original draw-to-material bindings and the ordered splits made through `Policy::instantiate`. It retains earlier clones of a repeatedly split draw. Material and texture references use names. Image pixels and geometry stay in the pack. Inheritance, editor history and application flags such as wireframe stay with the host.
 - Restore on a freshly loaded, unsplit scene **before creating a renderer, device or editor**. This changes topology and can invalidate slot references. A live host should stage a separate scene and device, swap after successful construction and retain old resources until every outstanding frame completes. Rebuilding the policy around an already uploaded scene loses its split history and can expose fallback images.
 - Use at most 65,536 draws and 16,384 total material slots. The 1 MiB UTF-8 file and 4,096-byte ID limits may constrain smaller scenes. Split large assets into independently scoped files. Validate the file size before reading it. A rejected restore leaves the source layout and surfaces intact. Keep the last known good file until writing and validating the replacement has succeeded.
 - The panel's **Export JSON** and **Import** actions continue to handle surface libraries on existing slots. Use the snapshot functions between editing sessions when topology must survive a restart. To revert, reload the original pack without a snapshot.
@@ -196,7 +199,7 @@ void example(engine::render::Scene& scene, const engine::gpu::Config& config) {
 With direct and indirect sources off, a white conductor at unit exposure and ambient occlusion 1 should return linear RGB near `(2, 2, 2)` before display conversion. Use finite, nonnegative `Effects::environmentScale` for intensity. Zero removes illumination from this source and keeps the constant ambient term off. Recreate the pipeline without a bound environment to restore ambient lighting. A different environment also requires reconstruction.
 
 - [Baking](environment.hpp) accepts 1–16384 columns, 1–8192 rows and at most 33,554,432 pixels. Channels must be finite and in [0, 65504]. Budget offline memory for the original RGB buffer, its working copy, the area-weighted pyramid and the atlas. Use 32–4096 samples per direction and power-of-two tile sizes from 32 to 512. The defaults of 256 samples and tile size 128 give 512 × 384 RGBA16F texels, or 1.5 MiB. Higher resolutions better resolve narrow sources. Keep very small intense lights separate from the panorama.
-- RSE1 stores a 16-byte little-endian header with magic/version, width, height and payload CRC-32, followed by linear RGBA half floats. Use `decodeEnvironment` to validate before replacing the current asset or `validateEnvironment` for an in-memory atlas. On `std::invalid_argument`, keep the previous asset and rebake from the original source. Limit file reads to 24 MiB plus 16 bytes. The checksum detects corruption, it cannot authenticate a file.
+- `RSE2` stores a 32-byte little-endian header (`"RSE2"`, `version = 2`, `requiredFeatures`, `headerFlags`, `width`, `height`, payload CRC-32, `toolRevisionLength`) plus UTF-8 `toolRevision`, followed by linear RGBA half floats. `decodeEnvironment` reads both `RSE2` (v2) and legacy `RSE1` (v1, 16-byte header), populates optional `EnvironmentInfo`, and rejects newer versions (`RSE3+`), unknown feature bits, bad checksums or truncated bytes with `std::invalid_argument` naming the file (`sourceName`), version, reader version (`v1..v2`) and rebuild hint. On failure, keep the previous asset and rebake from the original source. Limit file reads to 24 MiB plus header. The checksum detects corruption; it cannot authenticate a file.
 - The [shader](../device/shaders/environment.slang) samples ten specular roughness levels, diffuse irradiance divided by π and a directional response table. The brush filter and recovery of energy scattered between microfacets are approximations. This is a global source with no local parallax, geometry visibility or automatic sky background. Check narrow glints, rough finishes, grazing views and both brush directions in the target scene.
 
 ## Checks
