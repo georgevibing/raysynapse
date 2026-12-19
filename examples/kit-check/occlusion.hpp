@@ -290,6 +290,9 @@ struct OcclusionCheck {
         q.differentialMotion = true;
         attempt("differentialMotion", q);
         q = on;
+        q.computeBend = true;
+        attempt("computeBend", q);
+        q = on;
         q.photometric = false;
         attempt("photometric", q);
         attempt("effects", {.photometric = true}, true);

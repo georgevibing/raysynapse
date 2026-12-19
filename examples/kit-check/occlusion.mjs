@@ -212,6 +212,7 @@ export function occlusion(dir) {
     const wanted = {
       alternateRaster: ['Quality::ambientOcclusion', 'Quality::alternateRaster'],
       differentialMotion: ['Quality::ambientOcclusion', 'Quality::differentialMotion'],
+      computeBend: ['Quality::ambientOcclusion', 'Quality::computeBend'],
       photometric: ['Quality::ambientOcclusion', 'Quality::photometric'],
       effects: ['Effects::ambientOcclusion', 'Quality::ambientOcclusion'],
     };
