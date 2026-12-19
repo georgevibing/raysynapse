@@ -36,6 +36,8 @@ One command creates a character you steer with **W A S D**, blending between its
 
 The game pins a renderer revision in `raysynapse.json`. Commit it with your game so a teammate can restore the same version. [Learn how to share a build](examples/starter/README.md) or [compare rendering paths](docs/game-api.md#which-draw-call-should-i-use).
 
+On a touch screen, steer with one thumb and tap **Space** with the other. The [resolution selector](docs/reach.md) starts at Auto. Run **`./dev crossing`** for a second game. [Signal Crossing](examples/stage-check/README.md#signal-crossing) shows how to stream small sections of a course, change a GPU-animated character's outfit and draw a live mirror in one frame.
+
 ## See what it can do
 
 [![Flames rising from the glowing grain of split logs in an iron bowl on wet cobblestones. Captured in Chromium with WebGPU.](examples/last-coal/hearth.png)](https://georgevibing.github.io/raysynapse/last-coal/?hearth&scatter&refraction&water&shore)

@@ -49,6 +49,10 @@ struct Budget {
     std::uint64_t textureBytes = 512ull << 20; // As stored in the model, mip levels included.
     std::uint32_t draws = 1u << 16;            // Parts on the stage: one for each material of each copy.
     std::uint32_t materials = 4096;
+    // Bulk bytes in one sync, including relocations. Refusal keeps the entire edit queued.
+    std::uint64_t editBytes = UINT64_MAX;
+    // GPU deformation tail, including gaps. Free ranges can be reused without growth.
+    std::uint32_t gpuVertices = std::uint32_t(render::Skinning::MAX_VERTICES);
 };
 
 class Full : public std::length_error {
@@ -58,6 +62,29 @@ class Full : public std::length_error {
 };
 
 enum class Motion { continuous, teleport };
+
+enum class UpdateError { none, invalidTime, invalidPlayer, invalidPose };
+
+// A bad copy keeps its last complete pose. Unrelated copies still advance.
+struct UpdateReport {
+    UpdateError error = UpdateError::none;
+    Object first{}; // First failing copy. Empty for an invalid frame time.
+    std::uint32_t failed = 0;
+    explicit operator bool() const noexcept { return error == UpdateError::none; }
+    [[nodiscard]] std::string_view message() const noexcept {
+        switch (error) {
+        case UpdateError::none:
+            return {};
+        case UpdateError::invalidTime:
+            return "Stage update needs finite, nonnegative seconds";
+        case UpdateError::invalidPlayer:
+            return "Restore this copy's original player or spawn it again";
+        case UpdateError::invalidPose:
+            return "The pose is invalid. Seek to a good key or play another clip";
+        }
+        return {};
+    }
+};
 
 // Where animated copies are posed. On the CPU every vertex is computed and sent each frame.
 // On the GPU only the skeleton is sent, which suits crowds. That needs the skinning shader
@@ -110,6 +137,9 @@ class Stage {
             }
             return false;
         }
+        [[nodiscard]] bool fits(std::uint32_t count) const {
+            return std::ranges::any_of(spare, [count](Range r) { return r.count >= count; });
+        }
         void give(Range r) {
             if (!r.count)
                 return;
@@ -161,6 +191,7 @@ class Stage {
     struct Pose {
         animation::Player player;
         Range vertices, indices, draws;
+        float restExtent = 1; // GPU only. Largest absolute rest coordinate, at least one.
         bool rested = false; // Time passed while it was hidden, so its last pose is old.
         std::uint32_t actor = none; // With GPU skinning.
         std::vector<float> shaped;  // Shape key weights its rest vertices were made with.
@@ -190,7 +221,7 @@ class Stage {
     render::Scene scene_;
     Budget budget_;
     std::optional<render::Skinning> gpu_;
-    std::vector<render::Vertex> reshaped;
+    std::vector<render::Vertex> scratch; // One pending CPU pose or GPU morph, shared across copies.
     std::vector<Asset> assets;
     std::vector<Thing> things;
     std::vector<std::uint32_t> spareAssets, spareThings, posed;
@@ -206,6 +237,7 @@ class Stage {
     // What devices have not been told yet.
     std::vector<Range> editVertices, editIndices, editDraws;
     std::vector<std::uint32_t> editTextures;
+    std::uint64_t spawnedSkinBytes = 0;
     bool grown = false;
     std::uint64_t usedVertices = 0, usedIndices = 0, usedTextures = 0;
     std::uint32_t usedDraws = 0, usedMaterials = 0, liveObjects = 0, liveModels = 0, shownDraws = 0, moves = 0;
@@ -246,6 +278,10 @@ class Stage {
     }
     [[nodiscard]] const Thing* find(Object o) const { return const_cast<Stage*>(this)->find(o); }
 
+    void uniqueTextures() {
+        std::ranges::sort(editTextures);
+        editTextures.erase(std::unique(editTextures.begin(), editTextures.end()), editTextures.end());
+    }
     void touchDraws(Range r) {
         if (r.count)
             editDraws.push_back(r);
@@ -389,26 +425,68 @@ class Stage {
         if (!std::isfinite(d) || std::abs(d) < 1e-30f || !std::isfinite(at[3].x + at[3].y + at[3].z))
             throw std::invalid_argument("An object needs a finite transform that keeps its volume");
     }
-    bool skin(Pose& pose) {
-        const auto out = std::span(scene_.vertices).subspan(pose.vertices.first, pose.vertices.count);
-        if (!pose.player.skin(out, true))
+    static bool finite(const glm::vec3& value) {
+        return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
+    }
+    bool skin(Pose& pose, bool restart) {
+        // A late overflow can leave a partly written span. Pose in scratch and publish once.
+        const auto candidate = std::span(scratch).first(pose.vertices.count);
+        if (!pose.player.skin(candidate, true))
             return false;
+        for (const auto& v : candidate)
+            if (!finite(v.position) || !finite(v.normal) || !finite(glm::vec3(v.tangent)))
+                return false;
+        auto out = scene_.vertices.begin() + pose.vertices.first;
+        for (auto& vertex : candidate) {
+            // Previous positions come from this copy, never the prior user of scratch.
+            vertex.color = glm::vec4(restart ? vertex.position : out->position, vertex.color.w);
+            *out++ = vertex;
+        }
         for (auto id = pose.draws.first; id < pose.draws.first + pose.draws.count; ++id) {
             scene_.draws[id].minimum = pose.player.minimum();
             scene_.draws[id].maximum = pose.player.maximum();
         }
         return true;
     }
-    // Send the skeleton, and the rest vertices again when a shape key changed.
-    bool skinOnDevice(const Asset& asset, Pose& pose) {
-        if (asset.shapes && !std::ranges::equal(pose.player.weights(), pose.shaped)) {
-            if (!animation::morphRest(*asset.rig, pose.player, reshaped))
-                return false;
-            (void)gpu_->reshape(pose.actor, reshaped);
-            const auto weights = pose.player.weights();
-            pose.shaped.assign(weights.begin(), weights.end());
+    static float extent(std::span<const render::Vertex> rest) {
+        float value = 1;
+        for (const auto& v : rest) {
+            const auto p = glm::abs(v.position);
+            value = std::max({value, p.x, p.y, p.z});
         }
-        if (!gpu_->writePalette(pose.actor, [&](std::span<glm::mat4> out) { return pose.player.writePalette(out); }))
+        return value;
+    }
+    // A changed rest mesh and its palette are one publication. Validate both before
+    // changing either. Skinning::writePalette commits only if the callback succeeds.
+    bool skinOnDevice(const Asset& asset, Pose& pose) {
+        const auto weights = pose.player.weights();
+        const bool changed = asset.shapes && !std::ranges::equal(weights, pose.shaped);
+        if (changed && !animation::morphRest(*asset.rig, pose.player, scratch))
+            return false;
+        const float reach = changed ? extent(scratch) : pose.restExtent;
+        const auto commit = [&](std::span<glm::mat4> out) {
+            if (!pose.player.writePalette(out))
+                return false;
+            // Each bound sums up to four affine terms. Leave room for the squared
+            // length of the three-axis rounding pad in Skinning::bounds.
+            const float limit = std::sqrt(std::numeric_limits<float>::max()) / (8.f * reach);
+            for (const auto& matrix : out)
+                for (int c = 0; c < 4; ++c)
+                    if (glm::any(glm::greaterThan(glm::abs(glm::vec3(matrix[c])), glm::vec3(limit))))
+                        return false;
+            if (changed) {
+                try {
+                    if (!gpu_->reshape(pose.actor, scratch))
+                        return false;
+                } catch (const std::invalid_argument&) {
+                    return false; // Non-finite rest attributes. reshape has not written anything.
+                }
+                std::ranges::copy(weights, pose.shaped.begin());
+                pose.restExtent = reach;
+            }
+            return true;
+        };
+        if (!gpu_->writePalette(pose.actor, commit))
             return false;
         const auto box = gpu_->bounds(pose.actor);
         for (auto id = pose.draws.first; id < pose.draws.first + pose.draws.count; ++id) {
@@ -656,16 +734,27 @@ class Stage {
             const std::uint64_t indexBytes = std::uint64_t(indices) * sizeof(std::uint32_t);
             fits("vertexBytes", "vertex", budget_.vertexBytes, usedVertices, vertexBytes, "MiB");
             fits("indexBytes", "index", budget_.indexBytes, usedIndices, indexBytes, "MiB");
-            if (gpu_ && firstMovingVertex != none &&
-                scene_.vertices.size() - firstMovingVertex + vertices > render::Skinning::MAX_VERTICES)
-                throw Full("vertexBytes", "GPU skinning poses at most " +
-                                              std::to_string(render::Skinning::MAX_VERTICES) +
-                                              " vertices at once. Remove animated copies, or pose on the CPU");
+            if (gpu_) {
+                const auto limit = std::min<std::size_t>(budget_.gpuVertices, render::Skinning::MAX_VERTICES);
+                const auto tail = firstMovingVertex == none ? 0 : scene_.vertices.size() - firstMovingVertex;
+                if (vertices > limit - std::min(limit, tail) && !movingVertices.fits(vertices))
+                    throw Full("gpuVertices", "The GPU skinning tail cannot grow past " +
+                                                  std::to_string(limit) + " vertices (Budget::gpuVertices, " +
+                                                  std::to_string(render::Skinning::MAX_VERTICES) +
+                                                  " maximum). Free a contiguous range or pose on the CPU");
+            }
             auto pose = std::make_unique<Pose>();
             if (!pose->player.bind(*asset->rig))
                 throw std::runtime_error("The skeleton of " + asset->name + " cannot be played");
             if (!asset->rig->clips.empty())
                 (void)pose->player.play(0);
+            if (gpu_) {
+                pose->restExtent = extent(asset->rig->vertices);
+                if (asset->shapes)
+                    scratch.reserve(vertices);
+            } else if (scratch.size() < vertices) {
+                scratch.resize(vertices);
+            }
             if (firstMovingVertex == none) {
                 firstMovingVertex = scene_.deform.firstVertex = std::uint32_t(scene_.vertices.size());
                 firstMovingDraw = scene_.deform.firstDraw = std::uint32_t(scene_.draws.size());
@@ -699,8 +788,9 @@ class Stage {
                     releasePose(*pose);
                     throw std::runtime_error("The animation of " + asset->name + " cannot be played");
                 }
-            } else if (!skin(*pose) || !skin(*pose)) {
-                // Twice, so every vertex starts with a previous position equal to its first one.
+                // The device reads both streams at draw time. Charge them to the spawn batch.
+                spawnedSkinBytes += vertexBytes + std::uint64_t(vertices) * sizeof(render::SkinInfluence);
+            } else if (!skin(*pose, true)) {
                 releasePose(*pose);
                 throw std::runtime_error("The animation of " + asset->name + " cannot be played");
             } else {
@@ -894,36 +984,85 @@ class Stage {
     }
 
     // Advance every animated copy and pose its vertices. Call once a frame before sync.
-    void update(float seconds) {
+    // Invalid time rejects the whole step. A bad copy is reported independently.
+    UpdateReport update(float seconds) {
+        const bool invalidTime = !std::isfinite(seconds) || seconds < 0;
+        UpdateReport report;
+        if (invalidTime)
+            report.error = UpdateError::invalidTime;
         bool published = false;
-        for (const auto id : posed) {
-            auto& pose = *things[id].pose;
-            (void)pose.player.advance(seconds);
-            if (!shown[pose.draws.first].on) {
-                pose.rested = true;
-                continue;
-            }
-            if (gpu_) {
-                if (skinOnDevice(assets[things[id].model], pose) && std::exchange(pose.rested, false)) {
-                    (void)gpu_->restart(pose.actor);
-                    for (auto draw = pose.draws.first; draw < pose.draws.first + pose.draws.count; ++draw)
-                        stamps[draw] = ++stamp;
-                }
-                continue;
-            }
-            if (!skin(pose))
-                continue;
-            if (std::exchange(pose.rested, false)) {
-                // Shown again after a pause: appear in the new pose without a streak from the old one.
-                (void)skin(pose);
-                for (auto draw = pose.draws.first; draw < pose.draws.first + pose.draws.count; ++draw)
-                    stamps[draw] = ++stamp;
-            }
+        const auto publish = [&](const Pose& pose) {
             if (!published)
                 ++scene_.deform.revision;
             published = true;
             (void)scene_.deform.record(pose.vertices.first, pose.vertices.count);
+        };
+        for (const auto id : posed) {
+            auto& thing = things[id];
+            auto& pose = *thing.pose;
+            auto& asset = assets[thing.model];
+            const auto fail = [&](UpdateError error) {
+                if (report.failed++ == 0 && !invalidTime) {
+                    report.first = {id, thing.version, owner};
+                    report.error = error;
+                }
+                // A failed copy holds still. Do not replay the previous frame's motion.
+                // GPU history uses the unchanged palette on the next draw automatically.
+                if (!gpu_ && shown[pose.draws.first].on) {
+                    bool changed = false;
+                    for (auto& vertex :
+                         std::span(scene_.vertices).subspan(pose.vertices.first, pose.vertices.count)) {
+                        if (glm::vec3(vertex.color) != vertex.position) {
+                            vertex.color = glm::vec4(vertex.position, vertex.color.w);
+                            changed = true;
+                        }
+                    }
+                    if (changed)
+                        publish(pose);
+                }
+                pose.rested = true;
+            };
+            if (invalidTime) {
+                fail(UpdateError::invalidTime);
+                continue;
+            }
+            if (!pose.player.boundTo(*asset.rig) || !pose.player.advance(seconds)) {
+                fail(UpdateError::invalidPlayer);
+                continue;
+            }
+            if (!shown[pose.draws.first].on) {
+                pose.rested = true;
+                continue;
+            }
+            if (!(gpu_ ? skinOnDevice(asset, pose) : skin(pose, pose.rested))) {
+                fail(UpdateError::invalidPose);
+                continue;
+            }
+            if (std::exchange(pose.rested, false)) {
+                if (gpu_)
+                    (void)gpu_->restart(pose.actor);
+                for (auto draw = pose.draws.first; draw < pose.draws.first + pose.draws.count; ++draw)
+                    stamps[draw] = ++stamp;
+            }
+            if (!gpu_)
+                publish(pose);
         }
+        return report;
+    }
+
+    // Bulk bytes in the next sync, including each GPU spawn's rest and influence data.
+    // Count texture slots once and geometry ranges as submitted. Excludes GPU alignment,
+    // buffer growth and per-frame posing (including shape edits).
+    [[nodiscard]] std::uint64_t pendingEditBytes() {
+        uniqueTextures();
+        std::uint64_t bytes = spawnedSkinBytes;
+        for (auto range : editVertices)
+            bytes += std::uint64_t(range.count) * sizeof(render::Vertex);
+        for (auto range : editIndices)
+            bytes += std::uint64_t(range.count) * sizeof(std::uint32_t);
+        for (auto slot : editTextures)
+            bytes += scene_.textures[slot].bytes.size();
+        return bytes;
     }
 
     // Tell the device that draws this scene what changed since the last sync. Call it before
@@ -935,13 +1074,22 @@ class Stage {
     auto sync(Device& device) -> std::optional<decltype(device.edit(render::SceneEdit{}))> {
         if (!grown && editVertices.empty() && editIndices.empty() && editDraws.empty() && editTextures.empty())
             return std::nullopt;
-        std::ranges::sort(editTextures);
-        editTextures.erase(std::unique(editTextures.begin(), editTextures.end()), editTextures.end());
+        if (budget_.editBytes != UINT64_MAX) {
+            const auto requested = pendingEditBytes();
+            if (requested > budget_.editBytes)
+                throw Full("editBytes", "The queued edit needs " + std::to_string(requested) +
+                                            " bytes. Raise Budget::editBytes from " +
+                                            std::to_string(budget_.editBytes) +
+                                            " and retry sync before drawing");
+        } else {
+            uniqueTextures();
+        }
         auto result = device.edit(render::SceneEdit{editVertices, editIndices, editTextures, editDraws});
         editVertices.clear();
         editIndices.clear();
         editDraws.clear();
         editTextures.clear();
+        spawnedSkinBytes = 0;
         grown = false;
         return result;
     }

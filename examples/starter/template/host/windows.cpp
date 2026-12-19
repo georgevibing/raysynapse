@@ -1,6 +1,7 @@
 // Window, keyboard, mouse and frame loop for Windows. Your game is in main.cpp.
 #include "game.hpp"
 #include "live.hpp"
+#include "resolution.hpp"
 
 #include <array>
 #include <charconv>
@@ -23,6 +24,7 @@ constexpr const char* usage = R"(Options
   --size WxH      Window size. Default 1280x720
   --smoke N       Draw N scripted frames without a window, then exit
   --capture FILE  Save the last scripted frame as PNG. Uses --smoke 180 if absent
+  --quality NAME  auto, low, balanced or full. F5 through F8 change it during play
   --no-vsync      Do not wait for the display
   --debug         Enable the D3D12 debug layer from Windows Graphics Tools
 )";
@@ -47,6 +49,7 @@ fs::path playerFolder() {
 
 struct Options {
     unsigned width = 1280, height = 720, smoke = 0;
+    std::optional<host::Resolution> resolution;
     fs::path capture;
     fs::path live, resume; // Given by ./dev. See live.hpp.
     bool vsync = true, debug = false, help = false;
@@ -70,7 +73,14 @@ Options parse(int argc, wchar_t** argv) {
         };
         if (arg == L"--help" || arg == L"-h")
             out.help = true;
-        else if (arg == L"--no-vsync")
+        else if (arg == L"--quality") {
+            const auto tier = next();
+            if (tier == L"auto") out.resolution = host::Resolution::automatic;
+            else if (tier == L"low") out.resolution = host::Resolution::low;
+            else if (tier == L"balanced") out.resolution = host::Resolution::balanced;
+            else if (tier == L"full") out.resolution = host::Resolution::full;
+            else throw std::invalid_argument("Use --quality auto, low, balanced or full");
+        } else if (arg == L"--no-vsync")
             out.vsync = false;
         else if (arg == L"--debug")
             out.debug = true;
@@ -114,11 +124,12 @@ std::unique_ptr<host::Game> start(const Options& options, HWND window) {
 }
 
 // Physical scan codes in the order of host::Key. Extended keys are offset by 0x100.
-constexpr std::array<unsigned, 17> scans{0x11, 0x1E, 0x1F, 0x20, 0x148, 0x14B, 0x150, 0x14D, 0x10,
-                                         0x12, 0x39, 0x1C, 0x2A, 0x29,  0x02,  0x03,  0x04};
-static_assert(scans.size() == unsigned(host::Key::digit3) + 1);
+constexpr std::array<unsigned, 18> scans{0x11, 0x1E, 0x1F, 0x20, 0x148, 0x14B, 0x150, 0x14D, 0x10,
+                                         0x12, 0x39, 0x1C, 0x2A, 0x29,  0x02,  0x03,  0x04, 0x05};
+static_assert(scans.size() == unsigned(host::Key::digit4) + 1);
 
 struct Window {
+    host::Resolution resolution = host::Resolution::automatic;
     HWND handle = nullptr;
     host::Input input;
     POINT last{};
@@ -151,6 +162,10 @@ LRESULT CALLBACK onMessage(HWND handle, UINT message, WPARAM key, LPARAM data) {
         return 0;
     case WM_KEYDOWN:
     case WM_KEYUP:
+        if (message == WM_KEYDOWN && key >= VK_F5 && key <= VK_F8) {
+            w->resolution = static_cast<host::Resolution>(key - VK_F5);
+            return 0;
+        }
         if (key == VK_ESCAPE)
             w->closing = true;
         w->key((unsigned(data >> 16) & 0xFF) | (data >> 24 & 1 ? 0x100u : 0u), message == WM_KEYDOWN, data >> 30 & 1);
@@ -180,6 +195,15 @@ LRESULT CALLBACK onMessage(HWND handle, UINT message, WPARAM key, LPARAM data) {
     return DefWindowProcW(handle, message, key, data);
 }
 
+const wchar_t* tierName(host::Resolution choice) {
+    switch (choice) {
+    case host::Resolution::low: return L"Low";
+    case host::Resolution::balanced: return L"Balanced";
+    case host::Resolution::full: return L"Full";
+    default: return L"Auto";
+    }
+}
+
 void play(const Options& options) {
     Window window;
     WNDCLASSW type{};
@@ -205,6 +229,10 @@ void play(const Options& options) {
     } guard{window.handle};
 
     const auto game = start(options, window.handle);
+    window.resolution = options.resolution.value_or(host::Resolution::automatic);
+    const auto suggested = host::chooseResolution(game->renderer().localMemoryHeadroom());
+    unsigned lastWidth = 0, lastHeight = 0;
+    auto lastChoice = window.resolution;
     host::Live live(options.live);
     // After a restart by ./dev the window returns to its place and leaves the editor in front.
     const auto placement = options.live.wstring() + L".window";
@@ -237,15 +265,35 @@ void play(const Options& options) {
             continue;
         }
         game->update(window.take(), std::min(seconds, .1f));
-        game->draw(std::min(width, host::maximumSize), std::min(height, host::maximumSize));
+        const bool automatic = window.resolution == host::Resolution::automatic;
+        const auto choice = automatic ? suggested : window.resolution;
+        const auto [w, h] = host::renderSize(width, height, choice);
+        if (w != lastWidth || h != lastHeight || window.resolution != lastChoice) {
+            const auto lastTitle = widen(GAME_TITLE) + (automatic ? L" | Auto " : L" | ") + tierName(choice) + L" " +
+                        std::to_wstring(w) + L"x" + std::to_wstring(h) + L" | F5-F8";
+            SetWindowTextW(window.handle, lastTitle.c_str());
+            lastWidth = w;
+            lastHeight = h;
+            lastChoice = window.resolution;
+        }
+        game->draw(w, h);
         live.drawn();
     }
 }
 void smoke(const Options& options) {
     const auto game = start(options, nullptr);
+    // Fixed captures preserve the requested dimensions unless a preset is explicitly tested.
+    auto size = std::pair{options.width, options.height};
+    if (options.resolution) {
+        const auto choice = *options.resolution == host::Resolution::automatic
+                                ? host::chooseResolution(game->renderer().localMemoryHeadroom())
+                                : *options.resolution;
+        size = host::renderSize(options.width, options.height, choice);
+        std::wcout << tierName(choice) << " " << size.first << "x" << size.second << std::endl;
+    }
     for (unsigned i = 0; i < options.smoke; ++i) {
         game->update(host::scripted(i), 1.f / 60);
-        game->draw(options.width, options.height);
+        game->draw(size.first, size.second);
     }
     if (!options.capture.empty())
         game->renderer().capture(options.capture);

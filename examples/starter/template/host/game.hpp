@@ -13,9 +13,9 @@
 #include <vector>
 
 namespace host {
-// Physical positions on a US keyboard. To add one, extend windows.cpp and web/host.mjs in the same order.
+// Physical positions on a US keyboard. To add one, extend windows.cpp and web/host.js in the same order.
 enum class Key : unsigned {
-    w, a, s, d, up, left, down, right, q, e, space, enter, shift, backtick, digit1, digit2, digit3
+    w, a, s, d, up, left, down, right, q, e, space, enter, shift, backtick, digit1, digit2, digit3, digit4
 };
 
 struct Input {

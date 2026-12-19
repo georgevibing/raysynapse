@@ -98,6 +98,12 @@ Keep the handle, then look up the object or material when needed. A model or obj
 - A material pointer or span borrows the scene’s storage. Loading another model can reallocate it. Reacquire after edits and discard player pointers when their copy is removed.
 - `sync` returns an empty optional if there are no edits. A device rejection throws and retains the pending changes for retry. Resolve it before drawing.
 
+## Share one GPU pose across cameras
+
+[Signal Crossing](../examples/stage-check/README.md#signal-crossing) replaces a runner's costume and streams short sections of track. Use the [GPU Stage setup](#pose-crowds-on-the-gpu) below. The Stage owns the skinning data for the pipeline's whole lifetime. Load and spawn the rig as usual. On each tick, check the [animation result](stage-recovery.md), then sync the Stage once. Use packed motion. Draw all [views](display.md) with the same pose before presenting. Load new parts between frames. Edits can grow rest, joint and output buffers. Check the returned storage report's `skinning` count separately from scene bytes. Device poses do not update CPU picking vertices.
+
+For the CPU control, use `Skin::cpu` and construct a fresh pipeline with the resulting null skinning pointer. Keep tracing, live map replacements and compute bends disabled in either configuration. The example recolours a model and changes its surface properties. It does not replace a texture binding in flight.
+
 ## Budgets
 
 A stage has upper bounds, so a bug that spawns for ever stops with a clear message before it fills the graphics memory. Pass your own to the constructor or change them later with `stage.budget(next)`.
@@ -109,6 +115,8 @@ A stage has upper bounds, so a bug that spawns for ever stops with a clear messa
 | `textureBytes` | 512 MiB | Texture data as stored in the models, mip levels included |
 | `draws` | 65,536 | One for each material of each copy |
 | `materials` | 4,096 | Across loaded models |
+| `gpuVertices` | `Skinning::MAX_VERTICES` | Growth of the GPU animation range including holes |
+| `editBytes` | Unlimited | [Bulk changes per sync](stage-recovery.md#limit-bulk-edits) including rest data for GPU spawns |
 
 Loading or spawning past a bound throws `stage::Full` and changes nothing. Its `budget` member is the name of the bound, and the message says how much is in use.
 
@@ -133,7 +141,7 @@ Measured on one RTX 4090 workstation with Windows D3D12 and Chromium WebGPU. See
 
 ## Pose crowds on the GPU
 
-By default the stage computes every animated vertex on the CPU and sends it each frame. That is the simplest setup and fine for a few characters. For a crowd, let the GPU pose them: the stage then sends only each skeleton, 48 bytes a joint.
+By default the stage computes every animated vertex on the CPU and sends it each frame. That is the simplest setup and fine for a few characters. For a crowd, the GPU can pose them from each skeleton. Each joint needs 48 bytes or 96 with packed motion.
 
 ```cpp
 stage::Stage stage({}, stage::Skin::gpu);
@@ -146,11 +154,11 @@ gpu::Pipeline pipeline(stage.scene(), config, quality);
 engine_stage_skinning(my-game) # The compute shader, next to the other shaders.
 ```
 
-Everything else stays the same: `load`, `spawn`, `play`, `player`, `remove`, `update` and `sync`. Expect the same picture. On the test computer the [stage check](../examples/stage-check/README.md) drew frames posed on the GPU and on the CPU without one differing pixel, on D3D12 and in Chromium, through the window, a render target and the second raster profile.
+You can keep the same calls to `load`, `spawn`, `play`, `player`, `remove`, `update` and `sync`. Expect the same picture. On the test computer the [stage check](../examples/stage-check/README.md) drew frames posed on the GPU and on the CPU without one differing pixel, on D3D12 and in Chromium, through the window, a render target and the second raster profile.
 
 - Shape keys work. When a copy's weights change the stage sends that copy's vertices again in their new shape. The change of shape itself leaves no motion blur.
 - A copy that was hidden appears in its new pose without a streak, as on the CPU.
-- At most 8,388,480 animated vertices are posed at once. A spawn past that throws `stage::Full` naming `vertexBytes`.
+- At most 8,388,480 animated vertices are posed at once. A spawn past that throws `stage::Full` naming `gpuVertices`.
 - The posed vertices exist only on the GPU. `stage.scene().vertices` holds the rest pose, so use `stage.player(object)` for hit tests.
 - Give `stage.skinning()` to every pipeline that draws this stage. A pipeline created without it shows the characters standing still in their rest pose.
 - [GPU skinning](skinning.md) is experimental. It has not passed [qualification](qualification.md).

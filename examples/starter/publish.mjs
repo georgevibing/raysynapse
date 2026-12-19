@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Called by the generated project's build after all model imports succeed.
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, createReadStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { failure, ImportError, importForGame, readGame, report } from './import.mjs';
@@ -101,31 +101,60 @@ export function requireActions(game, sidecar, required = []) {
     ...steps, 'The actions the game needs are listed as GAME_ACTIONS in CMakeLists.txt. Change that list together with main.cpp.');
 }
 
+// The watcher supplies the exact changed paths. Also notice files replaced between
+// batches, including backdated copies. Never retain the source bytes in the watcher.
+function stamp(path) {
+  const s = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+  if (s?.isFile()) return [s.dev, s.ino, s.size, s.ctimeNs, s.mtimeNs].join('/');
+  return null;
+}
+
 // Used only for live saves in a generated project. Leave the build's inputs and link
 // dependencies alone. A later build or package still performs the normal CMake checks.
-export async function refreshModels(project, stage, output, actions, cache, log) {
+export async function refreshModels(project, stage, output, actions, cache, log, dirty) {
   let importing = '';
   try {
     const { player } = readGame(project);
     const models = join(project, 'models');
     const names = readdirSync(models).filter((name) => /\.glb$/i.test(name)).sort();
     mkdirSync(stage, { recursive: true });
+    const retained = new Set(), next = new Map();
+    let readBytes = 0;
     for (const name of names) {
       importing = 'models/' + name;
-      const source = join(models, name), pack = join(stage, packOf(name));
-      // A file restored from version control may have the same size and timestamp.
-      const hash = createHash('sha256').update(readFileSync(source)).digest('hex');
-      const key = hash + (name === player.model ? JSON.stringify(player.actions) : '');
-      if (cache.get(name) === key && existsSync(pack) && existsSync(pack + '.json')) continue;
-      cache.delete(name);
-      const result = await importForGame(source, pack, project);
-      for (const line of report(importing, result)) log(line);
-      cache.set(name, key);
+      const source = join(models, name), file = packOf(name), pack = join(stage, file);
+      const old = cache.get(name), input = stamp(source);
+      const binding = name === player.model ? JSON.stringify(player.actions) : '';
+      let hash = old?.hash;
+      if (!input || input !== old?.input || !dirty || dirty.has(importing)) {
+        const digest = createHash('sha256');
+        for await (const chunk of createReadStream(source)) {
+          digest.update(chunk);
+          readBytes += chunk.length;
+        }
+        hash = digest.digest('hex');
+      }
+      const sidecar = pack + '.json';
+      if (hash === old?.hash && binding === old.binding && old.pack && old.pack === stamp(pack) &&
+          old.sidecar && old.sidecar === stamp(sidecar)) {
+        if (old.installed && old.installed === stamp(join(output, file))) retained.add(file);
+      } else {
+        const result = await importForGame(source, pack, project);
+        for (const line of report(importing, result)) log(line);
+      }
+      if (input !== stamp(source)) throw new ImportError('The source changed during import. Save it again.');
+      next.set(name, { input, hash, binding, pack: stamp(pack), sidecar: stamp(sidecar) });
     }
     importing = '';
     writeFileSync(join(stage, 'list.txt'), names.map(packOf).join('\n') + '\n');
-    publishModels(stage, output, project, actions.split(',').filter(Boolean));
-    return { ok: true };
+    publishModels(stage, output, project, actions.split(',').filter(Boolean), retained);
+    // Only the installed set is authoritative. Failed batches cannot bless partial imports.
+    cache.clear();
+    for (const [name, entry] of next) {
+      entry.installed = stamp(join(output, packOf(name)));
+      cache.set(name, entry);
+    }
+    return { ok: true, readBytes, copiedPacks: names.length - retained.size };
   } catch (error) {
     const lines = importing ? failure(importing, error) : [`game.json cannot be used. ${error.message}`, ...(error.steps ?? [])];
     return { ok: false, output: lines.join('\n') };
@@ -134,12 +163,13 @@ export async function refreshModels(project, stage, output, actions, cache, log)
 
 // project is the game folder. Projects made before game.json pass none and keep name order.
 // required is what GAME_ACTIONS holds. Projects made before it pass none and are not checked.
-export function publishModels(stage, output, project, required) {
+export function publishModels(stage, output, project, required, retained = new Set()) {
   const names = roster(stage);
   const game = project && readGame(project);
   const list = game ? gameList(names, stage, game) : readFileSync(join(stage, 'list.txt'));
   if (game && required?.length) requireActions(game, JSON.parse(readFileSync(join(stage, packOf(game.player.model) + '.json'), 'utf8')), required);
   const extra = game ? { 'scene.txt': describeScene(names, stage, game) } : {};
+  const updates = names.filter(name => !retained.has(name));
   const old = existsSync(join(output, 'list.txt')) ? roster(output) : [];
   mkdirSync(output, { recursive: true });
   const pending = mkdtempSync(join(output, '.pending-'));
@@ -150,13 +180,14 @@ export function publishModels(stage, output, project, required) {
     // Finish copying before touching the player. A missing pack or a full disk
     // must not install a mix of old and new models. Refresh the link dependency
     // even if only the contents of a model changed.
-    for (const name of names) copyFileSync(join(stage, name), join(pending, name));
+    for (const name of updates) copyFileSync(join(stage, name), join(pending, name));
     writeFileSync(join(pending, 'list.txt'), list);
     for (const [name, text] of Object.entries(extra)) writeFileSync(join(pending, name), text);
     mkdirSync(backup);
     // Keep the last working files until the list is installed. Ignore files
     // outside the old and new sets, including any user-created directories.
     for (const name of new Set([...old, ...names, 'list.txt', 'scene.txt'])) {
+      if (retained.has(name)) continue;
       const file = join(output, name);
       const info = lstatSync(file, { throwIfNoEntry: false });
       if (!info) continue;
@@ -164,7 +195,7 @@ export function publishModels(stage, output, project, required) {
       renameSync(file, join(backup, name));
       moved.push(name);
     }
-    for (const name of [...names, ...Object.keys(extra), 'list.txt']) {
+    for (const name of [...updates, ...Object.keys(extra), 'list.txt']) {
       renameSync(join(pending, name), join(output, name));
       installed.push(name);
     }

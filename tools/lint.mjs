@@ -29,6 +29,6 @@ for (const file of files.filter(file => file.endsWith(".md"))) {
 }
 console.log(`Checked ${scripts.length} JavaScript files and ${links} local Markdown links.`);
 
-const tests = spawnSync(process.execPath, ["--test", "website/release.test.mjs", "tools/boundary.test.mjs", "tools/dev.test.mjs", "tools/launcher/launcher.test.mjs", "examples/starter/starter.test.mjs", "packages/create-raysynapse/package.test.mjs", "examples/game/input.test.mjs", "examples/game/measure/metrics.test.mjs", "examples/game/measure/probe.test.mjs", "tools/particle-batch.test.mjs", "examples/particle-lab/preset.test.mjs", "examples/particle-lab/graph.test.mjs"], {stdio: "inherit"});
+const tests = spawnSync(process.execPath, ["--test", "website/release.test.mjs", "tools/boundary.test.mjs", "tools/dev.test.mjs", "tools/launcher/launcher.test.mjs", "examples/starter/starter.test.mjs", "examples/starter/reach.test.mjs", "packages/create-raysynapse/package.test.mjs", "examples/game/input.test.mjs", "examples/game/measure/metrics.test.mjs", "examples/game/measure/probe.test.mjs", "tools/particle-batch.test.mjs", "examples/particle-lab/preset.test.mjs", "examples/particle-lab/graph.test.mjs"], {stdio: "inherit"});
 if (tests.error) throw tests.error;
 process.exitCode = tests.status ?? 1;

@@ -12,8 +12,9 @@ const query = new URLSearchParams(location.search);
 const mode = Number(query.has('pages')) + 2 * Number(query.has('gpu'));
 window.errors = [];
 window.ready = (async () => {
-    const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' });
-    if (adapter?.info.isFallbackAdapter !== false) throw Error('Hardware WebGPU required');
+    if (!navigator.gpu) throw Error('Open this page over HTTPS or localhost in a WebGPU browser with hardware acceleration enabled.');
+    const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+    if (adapter?.info.isFallbackAdapter !== false) throw Error('No hardware WebGPU adapter. Enable hardware acceleration and restart your browser.');
     const gpu = await adapter.requestDevice();
     gpu.addEventListener('uncapturederror', e => window.errors.push(e.error.message));
     gpu.lost.then(info => window.errors.push(info.message));
@@ -39,6 +40,61 @@ window.ready = (async () => {
         };
         requestAnimationFrame(frame);
     });
+    if (query.has('crossing')) {
+        if (!mod._crossingFrame) throw Error('Build with -DSTAGE_CHECK_GAME=ON to play Signal Crossing.');
+        document.title = 'Signal Crossing';
+        canvas.setAttribute('aria-label', 'Signal Crossing. Match the gate colour and lane.');
+        const cpu = Number(query.has('cpu'));
+        const tick = (keys, scripted) => {
+            const more = mod._crossingFrame(keys, Number(scripted), cpu);
+            if (more < 0 || window.errors.length) throw Error('Crossing failed. ' + window.errors.join(' '));
+            return !!more;
+        };
+        if (query.has('route')) {
+            // Fixed ticks. For matched images pause before advancing the next tick.
+            window.route = () => new Promise((done, fail) => {
+                const advance = () => {
+                    try {
+                        if (tick(0, true)) requestAnimationFrame(advance);
+                        else settle().then(done, fail);
+                    } catch (error) { fail(error); }
+                };
+                requestAnimationFrame(advance);
+            });
+            let cursor = 0;
+            window.advance = async (last) => {
+                while (cursor <= last) {
+                    const more = tick(0, true);
+                    if (!more && cursor !== last) throw Error('Replay stopped early.');
+                    if (++cursor % 6 === 0) await gpu.queue.onSubmittedWorkDone();
+                }
+                await settle();
+            };
+        } else {
+            const controls = ['KeyA', 'KeyD', 'KeyW', 'KeyS', 'Space', 'Digit1', 'Digit2',
+              'ArrowLeft', 'ArrowRight', 'Backquote', 'ShiftLeft', 'ArrowUp', 'ArrowDown', 'KeyR'];
+            let keys = 0;
+            const key = (event) => {
+                const n = controls.indexOf(event.code);
+                if (n < 0) return;
+                event.preventDefault();
+                keys = event.type === 'keydown' ? keys | (1 << n) : keys & ~(1 << n);
+            };
+            addEventListener('keydown', key);
+            addEventListener('keyup', key);
+            addEventListener('blur', () => { keys = 0; });
+            document.body.style.cssText = 'background:#0b1521;color:#e3edf6;font:16px/1.6 system-ui;max-width:960px;margin:auto';
+            canvas.style.width = '100%';
+            const help = document.createElement('p');
+            help.textContent = 'Match the rings • A/D lane • Space suit • W/S speed • 1/2 scale • R reset • Arrows orbit • Backtick fly';
+            document.body.append(help);
+            const drive = () => {
+                try { tick(keys, false); requestAnimationFrame(drive); }
+                catch (error) { help.textContent = error.message; }
+            };
+            drive();
+        }
+    }
     const { vendor, architecture, description } = adapter.info;
     return { vendor, architecture, description };
 })();

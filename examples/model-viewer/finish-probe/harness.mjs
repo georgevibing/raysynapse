@@ -11,6 +11,8 @@ export function buildUniformBuffer({
   mode = MODE_COLOUR,
   finish,
   exposure = 1,
+  coverageBloom = false,
+  coverageInput = false,
 }) {
   if (!Number.isInteger(width) || width <= 0 || !Number.isInteger(height) || height <= 0) {
     throw new RangeError('width and height must be positive integers');
@@ -26,14 +28,14 @@ export function buildUniformBuffer({
     throw new RangeError('Expected finite finish controls, no debug view and unity exposure');
   const buffer = new ArrayBuffer(PARAMS_BYTE_LENGTH);
   const f32 = new Float32Array(buffer);
-  f32.set([width, height, mode, 0]);
+  f32.set([width, height, mode, mode === MODE_BLOOM && (coverageBloom || coverageInput) ? 1 : 0]);
   f32[4] = finish.filmic ? 1 : 0;
   f32[5] = finish.temperature;
   f32[6] = finish.contrast;
   f32[7] = finish.saturation;
   f32[8] = finish.bloom;
   f32[9] = finish.debug ?? 0;
-  f32[10] = 1;
+  f32[10] = coverageBloom ? 2 : 1;
   f32[15] = exposure;
   f32[27] = 1; // sceneUnits attachment scale
   return buffer;
@@ -50,6 +52,7 @@ export function buildSwatchField(inputLinear, width = PROBE_WIDTH, height = PROB
     data[o] = r;
     data[o + 1] = g;
     data[o + 2] = b;
+    data[o + 3] = 1;
   }
   return data;
 }
@@ -63,7 +66,8 @@ export function buildBloomField(caseDef, width = PROBE_WIDTH, height = PROBE_HEI
     data.set([...caseDef.coord, caseDef.size, caseDef.inputLinear[0]]);
     return data;
   }
-  if (caseDef.kind === 'constant' || caseDef.kind === 'empty') {
+  if (caseDef.kind === 'empty') return new Float32Array(width * height * 4);
+  if (caseDef.kind === 'constant') {
     return buildSwatchField(caseDef.inputLinear, width, height);
   }
   const [cx, cy] = caseDef.coord;
@@ -82,6 +86,7 @@ export function buildBloomField(caseDef, width = PROBE_WIDTH, height = PROBE_HEI
       data[o] += r * weight;
       data[o + 1] += g * weight;
       data[o + 2] += b * weight;
+      data[o + 3] = weight; // Actual covered area of this unit square, independent of RGB.
     }
   }
   return data;

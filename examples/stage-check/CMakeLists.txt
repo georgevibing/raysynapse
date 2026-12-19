@@ -40,3 +40,26 @@ else()
     add_custom_command(TARGET stage-check POST_BUILD COMMAND "${CMAKE_COMMAND}" -E copy_if_different
         "${rig}" "${folder}/ribbon.rig" VERBATIM)
 endif()
+
+option(STAGE_CHECK_GAME "Build Signal Crossing with the animated starter robot (requires pnpm install)" OFF)
+if(STAGE_CHECK_GAME)
+    target_compile_definitions(stage-check PRIVATE STAGE_CHECK_GAME=1)
+    set(courier "${CMAKE_CURRENT_BINARY_DIR}/courier.rig")
+    set(robot "${RAYSYNAPSE_ROOT}/examples/starter/template/models/robot.glb")
+    set(compiler "${RAYSYNAPSE_ROOT}/engine/animation/model.mjs")
+    add_custom_command(OUTPUT "${courier}"
+        COMMAND "${STAGE_CHECK_NODE}" "${compiler}" "${robot}" "${courier}"
+        DEPENDS "${robot}" "${compiler}" "${RAYSYNAPSE_ROOT}/engine/animation/pack.mjs"
+                "${RAYSYNAPSE_ROOT}/engine/animation/gltf.mjs" "${RAYSYNAPSE_ROOT}/engine/assets/pack.mjs"
+        COMMENT "Packing Signal Crossing's courier"
+        VERBATIM)
+    add_custom_target(stage-check-courier DEPENDS "${courier}")
+    add_dependencies(stage-check stage-check-courier)
+    if(EMSCRIPTEN)
+        target_link_options(stage-check PRIVATE "SHELL:--preload-file \"${courier}@/courier.rig\"")
+        set_property(TARGET stage-check APPEND PROPERTY LINK_DEPENDS "${courier}")
+    else()
+        add_custom_command(TARGET stage-check POST_BUILD COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "${courier}" "${folder}/courier.rig" VERBATIM)
+    endif()
+endif()

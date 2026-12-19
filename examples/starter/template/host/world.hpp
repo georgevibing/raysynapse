@@ -240,7 +240,7 @@ struct World {
             (void)player->play(0, true, 0);
     }
     // Move every animated model forward. Draw with Effects::packedMotion so they leave no trail.
-    void animate(float seconds) { stage.update(seconds); }
+    engine::stage::UpdateReport animate(float seconds) { return stage.update(seconds); }
     // Shared by every copy of the model.
     std::span<engine::render::Material> materials(const Model& model) { return stage.materials(model.model); }
 

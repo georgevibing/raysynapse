@@ -34,6 +34,8 @@ Options:
   --channel <name>          Playwright Chromium channel (e.g. chrome, msedge)
   --executable-path <path>  Explicit Chromium executable path
   --headed                  Launch Chromium with a visible window (default: headless)
+  --coverage-input    Provide geometric alpha, keep post-coverage extraction as control
+  --coverage-bloom    Provide geometric alpha and use production coverage extraction
   --geometry <mode>   Rasterize squares at nominal or dense scale (use nominal or dense)
   --eval                    Print numeric results and return 1 for a missed target
   --help, -h                Show this help`;
@@ -59,6 +61,8 @@ export function parseArgs(argv) {
       return argv[++i];
     };
     if (arg === '--help' || arg === '-h') options.help = true;
+    else if (arg === '--coverage-bloom') options.coverageBloom = true;
+    else if (arg === '--coverage-input') options.coverageInput = true;
     else if (arg === '--geometry') {
       options.geometry = next();
       if (!['nominal', 'dense'].includes(options.geometry)) throw new RangeError('Expected nominal or dense');
@@ -75,6 +79,10 @@ export function parseArgs(argv) {
     else if (arg === '--eval') options.evaluate = true;
     else throw new RangeError(`Unknown option "${arg}"`);
   }
+  if (options.geometry && (options.coverageBloom || options.coverageInput))
+    throw new RangeError('--geometry records both bloom paths with hardware sample coverage');
+  if (options.coverageBloom && options.coverageInput)
+    throw new RangeError('Choose one of --coverage-bloom or --coverage-input');
   return options;
 }
 
@@ -236,6 +244,7 @@ export async function captureWebGpuProbe(options) {
         dimensions: reference.dimensions,
         exposure: reference.exposure,
         finish: reference.finish,
+        coverageBloom: options.coverageBloom, coverageInput: options.coverageInput,
       },
     );
     if (pageErrors.length) {
@@ -263,6 +272,8 @@ export async function captureWebGpuProbe(options) {
         shaderSha256: compiled.shaderSha256,
         playerSha256: compiled.playerSha256,
         harness: 'msaa4-raster-compute',
+        bloomPath: options.geometry ? 'both' : options.coverageBloom ? 'sample' : 'resolved',
+        coverage: options.geometry ? 'raster' : options.coverageBloom || options.coverageInput ? 'area' : 'opaque',
         extractedSha256: compiled.extractedSha256,
       },
       colourReadbacks: gpuResult.colourReadbacks,

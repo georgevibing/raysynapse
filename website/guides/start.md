@@ -18,6 +18,8 @@ In PowerShell type `./dev.cmd`. A robot appears and drives with **W A S D**. To 
 
 Leave `./dev` running while you work. Save `game.json`, a model, a shader or `main.cpp` and [the running game changes](../../examples/starter/README.md#change-it-while-it-runs), keeping your place. A save that cannot be used leaves the game as it was and shows why.
 
+The starter picks a resolution once. Use **F5–F8** on Windows or the [browser selector](../../docs/reach.md) to change it. With touch, use the stick and Space together. For a second example try [Signal Crossing](../../examples/stage-check/README.md#signal-crossing) with a live camera, a changing course and GPU animation.
+
 Add `--web` for the browser player, or [play the unchanged starter](https://georgevibing.github.io/raysynapse/starter/) first.
 
 ```sh

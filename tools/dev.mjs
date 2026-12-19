@@ -95,6 +95,14 @@ export const TARGETS = Object.freeze({
     native: {make: "game", exe: "out/game/player/night-shift.exe", prepared: STATION},
     web: {make: "game-web", player: "out/game-web/player", server: "site", prepared: STATION},
   },
+  crossing: {
+    title: "Signal Crossing",
+    summary: "Steer a courier through matching rings with a live camera and GPU animation",
+    aliases: ["signal-crossing"],
+    guide: "examples/stage-check/README.md",
+    native: {make: "crossing", exe: "out/stage-check/player/stage-check.exe", args: ["--crossing"]},
+    web: {make: "crossing-web", player: "out/stage-web/player", server: "site", query: ["crossing"]},
+  },
   orbit: {
     title: "Tidal Relay",
     summary: "Top-down arcade game with live mesh and material updates",

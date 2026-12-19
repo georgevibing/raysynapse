@@ -59,6 +59,8 @@ Options:
   --driver <version>  Require this exact DXGI driver version (default: FINISH_DRIVER)
   --adapter <name>    Require this substring in the active DXGI adapter name
   --debug             Enable D3D12 debug layer validation inside native.exe
+  --coverage-input    Provide geometric alpha, keep post-coverage extraction as control
+  --coverage-bloom    Provide geometric alpha and use production coverage extraction
   --geometry <mode>   Rasterize squares at nominal or dense scale (use nominal or dense)
   --eval              Print numeric results and return 1 for a missed target
   --help, -h          Show this help`;
@@ -88,6 +90,8 @@ export function parseNativeArgs(argv) {
       return argv[++i];
     };
     if (arg === '--help' || arg === '-h') options.help = true;
+    else if (arg === '--coverage-bloom') options.coverageBloom = true;
+    else if (arg === '--coverage-input') options.coverageInput = true;
     else if (arg === '--geometry') {
       options.geometry = next();
       if (!['nominal', 'dense'].includes(options.geometry)) throw new RangeError('Expected nominal or dense');
@@ -105,6 +109,10 @@ export function parseNativeArgs(argv) {
   }
   if (options.compileOnly && (options.debug || options.evaluate))
     throw new RangeError('--compile-only cannot run a GPU evaluation or debug layer');
+  if (options.geometry && (options.coverageBloom || options.coverageInput))
+    throw new RangeError('--geometry records both bloom paths with hardware sample coverage');
+  if (options.coverageBloom && options.coverageInput)
+    throw new RangeError('Choose one of --coverage-bloom or --coverage-input');
   return options;
 }
 
@@ -489,9 +497,11 @@ export function captureNativeProbe(options) {
 
   const colourUniforms = buildUniformBuffer({
     width, height, mode: MODE_COLOUR, finish: reference.finish, exposure: reference.exposure,
+    coverageBloom: options.coverageBloom, coverageInput: options.coverageInput,
   });
   const bloomUniforms = buildUniformBuffer({
     width, height, mode: options.geometry ? MODE_AREA : MODE_BLOOM, finish: reference.finish, exposure: reference.exposure,
+    coverageBloom: options.coverageBloom, coverageInput: options.coverageInput,
   });
   const colourFields = colourCases.map((c) => buildSwatchField(c.inputLinear, width, height));
   const bloomFields = bloomCases.map((c) => buildBloomField(c, width, height));
@@ -545,6 +555,8 @@ export function captureNativeProbe(options) {
       shaderSha256: compiled.shaderSha256,
       playerSha256: compiled.playerSha256,
       harness: 'msaa4-raster-compute',
+      bloomPath: options.geometry ? 'both' : options.coverageBloom ? 'sample' : 'resolved',
+      coverage: options.geometry ? 'raster' : options.coverageBloom || options.coverageInput ? 'area' : 'opaque',
       extractedSha256: compiled.extractedSha256,
     },
     colourReadbacks: gpuResult.colourReadbacks,

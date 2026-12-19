@@ -77,6 +77,7 @@ The project records this checkout in `raysynapse.local.json` and the commit to s
 | `cosmos` | `make viewer` with `--orrery`, see [Pocket Cosmos](drawing.md) | `make viewer-web` with `?orrery` |
 | `night-line` | `make viewer`, then the [Night Line](../examples/night-line/README.md) pack | `make viewer-web` with `?stage` |
 | `particles` | None. `make lab-test` replays on the CPU | `make particle-lab-web`, [Particle Lab](../examples/particle-lab/README.md) |
+| `crossing` | `make crossing`, [Signal Crossing](../examples/stage-check/README.md#signal-crossing) with a live mirror | `make crossing-web` |
 | `game` | `make game`, [Night Shift](../examples/game/README.md) at the ticket counter | `make game-web` |
 | `orbit` | `make orbit`, [Tidal Relay](../examples/orbit/README.md) at the reef | `make orbit-web` |
 | `relay` | `make relay`, [Relay](../examples/relay/README.md) telegraph keys | `make relay-web` |

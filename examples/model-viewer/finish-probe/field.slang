@@ -35,6 +35,10 @@ RasterOutput psField(Source s, uint lane : SV_SampleIndex) {
     uint index = uint(s.position.y) * uint(raster.screen.x) + uint(s.position.x);
     RasterOutput o;
     o.colour = raster.screen.z == 2.f ? float4(s.intensity.xxx, 1.f) : float4(stimulus[index].rgb, 1.f);
-    o.motion = float4(0.f, 0.f, 0.f, float(lane + 1u));
+    // Fractional colour alone cannot tell an opaque dimmer from a partially
+    // covered emitter. Reproduce the production blend over a zero clear.
+    // The sample ID lives outside the coverage/depth lane.
+    if (raster.screen.w == 1.f) o.colour.a = stimulus[index].a;
+    o.motion = float4(0.f, 0.f, float(lane + 1u), o.colour.a == 1.f ? 1.f : 0.f);
     return o;
 }

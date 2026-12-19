@@ -142,7 +142,7 @@ pipeline.present(hud);
 
 - One set can use up to 768 MiB. Replacing it briefly needs room for both sets. [`targetStorage(index)`](../../docs/frame-stats.md#read-target-storage) reports the image bytes charged to that index in the current set or zero if absent. D3D12 includes adapter padding. WebGPU reports logical payload. This excludes the window, shared resources and pending releases.
 - Every view repeats the directional light pass, scene and resolve.
-- Targets need raster rendering, fixed material maps and no bend. [GPU skinning](../../docs/skinning.md) works: the first view of a present poses the characters for all of them. Directional shadows, fog and spots from `setLights` work in every view. Reserve `Quality::shadowPages` to [shadow selected lights](../../docs/display.md#cast-spotlight-shadows-in-every-view) in all of them.
+- Targets need photometric raster without compute bends and with fixed material maps. Share a CPU or [GPU pose](../../docs/stage.md#share-one-gpu-pose-across-cameras) between views. Directional shadows, fog and spots from `setLights` work in every view. Reserve `Quality::shadowPages` to [shadow selected lights](../../docs/display.md#cast-spotlight-shadows-in-every-view) in all of them.
 - If `setTargets` reports a limit, the old set still works. If `present` rejects the HUD, correct it and call `present` again. If Direct3D 12 reports a failed submission, recreate the pipeline.
 - Call `setTargets({})` to release the targets and return to `draw`.
 
@@ -468,6 +468,12 @@ pipe.draw(input, light, effects, engine::render::ScenePolicy{}, &field);
 
 The [field](../render/README.md#local-bend-field) is borrowed for this call. The pipeline remembers the prior parameters for motion vectors, computes the current vertices before lighting, and refits the moving ray geometry on DXR. Camera cuts and changes to the pivot, scale, reach, vertical gains or collar discard prior positions. A single pipeline uses one field for the whole tail. Keep its revision fixed and disable CPU skinning there. For mixed or independent streams, use the lower-level device passes and provide a separate field per range. Keep the CPU skinning path for poses driven by a skeleton.
 
+## Choose the size and filter
+
+`Pipeline::localMemoryHeadroom()` returns an optional byte count. D3D12 queries the active adapter's current DXGI local segment budget minus current usage, clamped to zero. A query failure or WebGPU returns `std::nullopt`. This is a snapshot, with no reservation or prediction of throughput. The [starter](../../docs/reach.md) checks once at startup and leaves the choice with the player.
+
+Two [experimental raster switches](../../docs/lighting-motion.md) default to false. `Finish::coverageBloom` uses partial coverage for bloom extraction. `Effects::guardHistory` softens the confidence boundary in photometric temporal resolve. Leave both disabled when tracing. Reset history between comparisons. Neither restores missing geometry samples.
+
 ## Edit a scene under its pipeline
 
 A pipeline follows a scene that grows. Append vertices, indices, textures, materials, nodes and draws to your `render::Scene`, or rewrite existing ones in place, then describe what changed in a `render::SceneEdit` and call `Pipeline::edit`. Only the listed ranges are sent. When a buffer is too small the pipeline allocates one of at least twice the size, copies the old contents on the GPU and releases the old buffer when no submitted frame reads it. Shaders, render targets, a [second raster profile](#prepare-a-second-raster-profile), temporal history and cached shadow pages stay as they are.
@@ -503,7 +509,7 @@ Materials, nodes and draws are read from the scene on every edit and need no ent
 - **Only grow.** Never erase or reorder elements. To take something away, hide its draw and give its vertices, indices and draw to the next mesh. Keep the white and flat textures the constructor appended.
 - **Between frames.** Call it after changing the arrays and before the next draw, and not between `renderTo` and `present`.
 - **Animation.** The [animated tail](#lifetime-and-inputs) may appear or start earlier with an edit. List the vertices it newly covers. Poses published before the edit are still sent.
-- **Settings.** Edits need `Tracing::raster`, `Quality::computeBend = false` and `Quality::materialMaps = false`. With ray tracing, a [bend](#bend-a-flexible-mesh) or live material maps the call throws `std::logic_error` and names them. With [GPU skinning](../../docs/skinning.md#add-and-remove-actors-while-the-game-runs) add or remove the actor in the same step.
+- **Settings.** Edits need `Tracing::raster`, `Quality::computeBend = false` and `Quality::materialMaps = false`. With ray tracing, a [bend](#bend-a-flexible-mesh) or live material maps the call throws `std::logic_error` and names them. With [GPU skinning](../../docs/skinning.md#add-and-remove-actors-while-the-game-runs) add or remove the actor in the same step. The [Stage](../../docs/stage.md) tracks the new range if a growing static mesh displaces the animated vertices.
 - **Errors.** An unusable edit throws `std::invalid_argument` before anything changes. On D3D12 a texture whose data does not match its size throws `std::runtime_error`, also before anything changes. A scene that outgrows the device throws `std::length_error` that names the limit: 4 GiB for one buffer on D3D12, the adapter's `maxBufferSize` and `maxStorageBufferBindingSize` on WebGPU.
 - **HUD.** On D3D12 a HUD sprite can show a scene texture only if the scene had it when the HUD was first used. WebGPU has no such limit.
 - **Your own renderer.** `render::Renderer::grow()` follows the same growth for a CPU renderer you keep yourself, and `restart(id)` marks a draw that shows another mesh.

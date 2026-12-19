@@ -749,6 +749,23 @@ void finish() {
     require(!base.sharesHistory(stable) && centred.finishBloom == glm::vec4(0, 0, 0, 1),
             "Centre correction is independent of grading and invalidates history");
 
+    auto guarded = stable;
+    guarded.guardHistory = true;
+    const auto both = gpu::detail::constants(packet, light, guarded, 512, UINT32_MAX);
+    require(!guarded.sharesHistory(stable) && both.finishBloom == glm::vec4(0, 0, 0, 3),
+            "Motion rejection must reset history and keep recentring independent");
+    guarded.recenter = false;
+    require(gpu::detail::constants(packet, light, guarded, 512, UINT32_MAX).finishBloom.w == 2,
+            "Motion rejection alone must not enable recentring");
+    auto covered = base;
+    covered.finish.coverageBloom = true;
+    require(!gpu::detail::finishEnabled(covered.finish) && covered.sharesHistory(base),
+            "Coverage extraction is dormant without bloom");
+    covered.finish.bloom = .25f;
+    require(covered.sharesHistory(base) &&
+                gpu::detail::constants(packet, light, covered, 512, UINT32_MAX).finishBloom.z == 2,
+            "Coverage extraction is a display-only option");
+
     const std::array<gpu::Finish, 8> singles{{{.filmic = true},
                                               {.temperature = .35f},
                                               {.contrast = 1.25f},
@@ -821,6 +838,19 @@ void bloomKernel() {
     require(bloomGain(0) == 0 && bloomGain(.5f) == 0 && bloomGain(1.f) > 0 &&
                 bloomGain(1e5f) * 1e5f < 8.f,
             "Bloom extraction knee and smooth upper bound");
+    // The knee is evaluated on covered radiance, regardless of footprint.
+    // Integrate a one-pixel emitter over two neighbours at every eighth-pixel offset.
+    for (int phase = 0; phase <= 8; ++phase) {
+        const float u = phase / 8.f;
+        const float energy = 8 * u * coveredGain(8 * u, u) + 8 * (1 - u) * coveredGain(8 * (1 - u), 1 - u);
+        require(std::abs(energy - 56.f / 15.f) < 1e-5f, "Coverage cannot change integrated light");
+    }
+    require(coveredGain(0, 0) == 0 && coveredGain(.125f, .25f) == 0 &&
+                coveredGain(4, 1) == bloomGain(4) && coveredGain(4, .5f) == bloomGain(8),
+            "Dark, translucent and opaque samples must remain distinguishable");
+    require(historySupport(0) == 1 && historySupport(.5f) == 1 && historySupport(.75f) == .5f &&
+                historySupport(1) == 0 && historySupport(2) == 0,
+            "Uncertain history must fade to zero before the hard discontinuity");
     // The full kernel is the product of two identical 1D convolutions.
     for (int width : {1, 2, 3, 11}) {
         for (int impulse = 0; impulse < width; ++impulse) {

@@ -1,6 +1,8 @@
 // Stage contracts on the CPU. Pass one valid rig pack for the animated cases.
 #include "stage.hpp"
 
+#include <array>
+#include <bit>
 #include <cstdio>
 #include <exception>
 #include <filesystem>
@@ -319,6 +321,176 @@ void budgets() {
     check(view.frame().size() == 5, "A raised budget is used");
 }
 
+// The ribbon's last vertex overflows in the middle of its clip. Its input floats and
+// the first and last poses are finite. A late failure must not publish the earlier vertices.
+std::vector<std::byte> overflowingRibbon(std::vector<std::byte> bytes) {
+    const auto replace = [&](const auto& pattern, std::size_t offset, float replacement) {
+        const auto key = std::as_bytes(std::span(pattern));
+        const auto at = std::search(bytes.begin(), bytes.end(), key.begin(), key.end());
+        check(at != bytes.end() && offset + sizeof(float) <= std::size_t(bytes.end() - at),
+              "Expected ribbon morph and keyframe");
+        std::memcpy(&*at + offset, &replacement, sizeof(float));
+    };
+    replace(std::array{5u, 0u, std::bit_cast<unsigned>(.12f)}, 8, std::numeric_limits<float>::max());
+    replace(std::array{3u, 0u, 1u, 3u, 0u, std::bit_cast<unsigned>(1.f), std::bit_cast<unsigned>(2.f)}, 44,
+            2.f);
+    return bytes;
+}
+
+void lateFailure(const std::vector<std::byte>& rig, stage::Skin mode) {
+    stage::Stage stage({}, mode);
+    const auto model = stage.load(overflowingRibbon(rig), "overflow");
+    const auto copy = stage.spawn(model);
+    check(stage.play(copy, 0, true, 0), "Play the malformed clip from its good first frame");
+    const auto& scene = stage.scene();
+    const auto before = scene.vertices;
+    const auto& draw = scene.draws[scene.deform.firstDraw];
+    const auto low = draw.minimum, high = draw.maximum;
+    const auto revision = scene.deform.revision;
+    const auto stamp = stage.policy().history(scene, scene.deform.firstDraw);
+    const auto* gpu = stage.skinning();
+    const auto layout = gpu ? gpu->layout() : 0;
+    const auto palette = gpu ? gpu->revision() : 0;
+    const auto born = gpu ? gpu->born(0) : 0;
+    for (const auto seconds :
+         {-1.f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()}) {
+        const auto report = stage.update(seconds);
+        check(!report && report.error == stage::UpdateError::invalidTime && report.failed == 1 &&
+                  report.first == stage::Object{} && stage.player(copy)->time() == 0,
+              "Invalid frame time never advances a player");
+    }
+    const auto playerMin = stage.player(copy)->minimum(), playerMax = stage.player(copy)->maximum();
+    const auto report = stage.update(1.f);
+    check(!report && report.error == stage::UpdateError::invalidPose && report.failed == 1 &&
+              report.first == copy && !report.message().empty(),
+          "Report the object whose pose overflowed");
+    check(scene.deform.revision == revision && draw.minimum == low && draw.maximum == high &&
+              std::memcmp(scene.vertices.data(), before.data(), before.size() * sizeof(render::Vertex)) == 0,
+          "Late pose failure preserves the whole previous pose");
+    check(stage.player(copy)->minimum() == playerMin && stage.player(copy)->maximum() == playerMax,
+          "The player's last successful skin bounds survive");
+    check(!gpu || (gpu->layout() == layout && gpu->revision() == palette),
+          "No partial rest shape or palette reaches a GPU actor");
+    check(stage.update(1.f) && stage.policy().history(scene, scene.deform.firstDraw) != stamp,
+          "The next valid frame recovers with fresh motion history");
+    if (gpu) {
+        const auto recovered = gpu->layout();
+        check(gpu->born(0) != born && stage.update(0) && gpu->layout() == recovered &&
+                  gpu->revision() == palette,
+              "A stationary recovered actor reuses GPU data");
+    } else {
+        for (auto v = scene.deform.firstVertex; v < scene.vertices.size(); ++v)
+            check(glm::vec3(scene.vertices[v].color) == scene.vertices[v].position,
+                  "Recovery clears stale packed motion");
+    }
+
+    const auto healthy = stage.spawn(stage.load(rig, "healthy"));
+    auto retained = std::move(*stage.player(copy));
+    *stage.player(copy) = {};
+    const auto invalid = stage.update(.125f);
+    check(invalid.error == stage::UpdateError::invalidPlayer && invalid.first == copy &&
+              invalid.failed == 1 && stage.player(healthy)->time() == .125,
+          "An invalid player cannot stop an unrelated copy");
+    *stage.player(copy) = std::move(retained);
+    check(stage.update(0) && stage.alive(copy), "Restore a borrowed player without replacing the object");
+    check(stage.remove(copy) && stage.update(.25f), "Move the surviving copy");
+    if (!gpu) {
+        const auto last = scene.deform.revision;
+        const auto moving =
+            std::span(scene.vertices).last((scene.vertices.size() - scene.deform.firstVertex) / 2);
+        const auto stale = [](const auto& v) { return glm::vec3(v.color) != v.position; };
+        check(std::ranges::any_of(moving, stale), "Fixture actually has motion to clear");
+        const auto clock = stage.player(healthy)->time();
+        check(!stage.update(-1.f) && stage.player(healthy)->time() == clock &&
+                  !std::ranges::any_of(moving, stale) && scene.deform.revision == last + 1,
+              "Rejected time clears motion without advancing the clock");
+        check(stage.update(.125f) && !std::ranges::any_of(moving, stale) && stage.update(.125f) &&
+                  std::ranges::any_of(moving, stale),
+              "The next valid step starts fresh and the one after it moves again");
+        const auto resumed = scene.deform.revision;
+        *stage.player(healthy) = {};
+        check(!stage.update(.25f) && !std::ranges::any_of(moving, stale) && scene.deform.revision == resumed + 1,
+              "The failed frame does not replay old motion");
+        check(!stage.update(.25f) && scene.deform.revision == resumed + 1,
+              "Another refused frame does not publish an identical frozen pose");
+    }
+}
+
+void gpuBudget(const std::vector<std::byte>& rig) {
+    stage::Budget budget;
+    budget.gpuVertices = 0;
+    stage::Stage stage(budget, stage::Skin::gpu);
+    Device device(stage.scene());
+    device.skinning = stage.skinning();
+    const auto model = stage.load(rig);
+    (void)stage.sync(device);
+    const auto refused = [&] {
+        const auto before = stage.scene().vertices.size();
+        try {
+            (void)stage.spawn(model);
+            check(false, "The skinning tail exceeded its limit");
+        } catch (const stage::Full& e) {
+            check(e.budget == "gpuVertices" && stage.scene().vertices.size() == before,
+                  "Refuse GPU growth before reserving any vertices");
+        }
+    };
+    refused();
+    budget.gpuVertices = std::uint32_t(render::Skinning::MAX_VERTICES);
+    stage.budget(budget);
+    const auto first = stage.spawn(model);
+    const auto count = stage.skinning()->vertices();
+    const auto bytes = count * (sizeof(render::Vertex) + sizeof(render::SkinInfluence)) + stage.stats().indexBytes;
+    check(bytes == stage.pendingEditBytes(), "GPU spawn counts rest vertices, influences and indices");
+    budget.editBytes = bytes - 1;
+    budget.gpuVertices = std::uint32_t(count);
+    stage.budget(budget);
+    refused();
+    try {
+        (void)stage.sync(device);
+        check(false, "GPU spawn ignored the batch limit");
+    } catch (const stage::Full& e) {
+        check(e.budget == "editBytes" && stage.pendingEditBytes() == bytes, "Keep the skin upload queued");
+    }
+    budget.editBytes = bytes;
+    stage.budget(budget);
+    check(stage.sync(device) && !stage.pendingEditBytes(), "Charge GPU spawn once at successful sync");
+    check(stage.remove(first), "Release a full GPU tail");
+    const auto replacement = stage.spawn(model);
+    check(stage.alive(replacement) && stage.skinning()->vertices() == count &&
+              stage.pendingEditBytes() == bytes && stage.sync(device),
+          "Reuse the hole at the GPU limit and charge the replacement's skin");
+}
+
+void editBudget() {
+    stage::Stage stage;
+    Device device(stage.scene());
+    auto budget = stage.budget();
+    budget.editBytes = 1;
+    stage.budget(budget);
+    const auto model = stage.load(strip(256, 1, 16, 1));
+    check(stage.unload(model), "Retire a texture before publishing it");
+    const auto next = stage.load(strip(256, 1, 16, 1));
+    const auto copy = stage.spawn(next);
+    const auto queued = stage.pendingEditBytes();
+    check(queued == 2 * 256 * (4 * sizeof(render::Vertex) + 6 * sizeof(std::uint32_t)) + 16 * 16 * 4,
+          "Count the submitted ranges and each replaced texture slot once");
+    try {
+        (void)stage.sync(device);
+        check(false, "An oversized edit must not reach the device");
+    } catch (const stage::Full& e) {
+        check(e.budget == "editBytes" &&
+                  std::string(e.what()).find(std::to_string(queued)) != std::string::npos,
+              "The upload error names the budget and required bytes");
+    }
+    check(!device.edits && stage.pendingEditBytes() == queued && stage.alive(copy),
+          "A rejected edit remains intact for retry");
+    budget.editBytes = queued;
+    stage.budget(budget);
+    check(stage.sync(device) && device.edits == 1 && device.uploaded == queued && !stage.pendingEditBytes() &&
+              !stage.sync(device),
+          "The exact byte allowance succeeds only once");
+}
+
 void animated(const std::vector<std::byte>& rig) {
     stage::Stage stage;
     View view(stage);
@@ -542,6 +714,10 @@ int main(int argc, char** argv) {
         owners();
         statics();
         budgets();
+        editBudget();
+        gpuBudget(rig);
+        lateFailure(rig, stage::Skin::cpu);
+        lateFailure(rig, stage::Skin::gpu);
         animated(rig);
         skinnedOnDevice(rig);
         churn(rig, stage::Skin::cpu);

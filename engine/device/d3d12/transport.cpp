@@ -1233,6 +1233,12 @@ Pipeline::~Pipeline() = default;
 std::string Pipeline::adapter() const {
     return impl_->context.name;
 }
+std::optional<std::uint64_t> Pipeline::localMemoryHeadroom() const noexcept {
+    DXGI_QUERY_VIDEO_MEMORY_INFO info{};
+    if (FAILED(impl_->context.adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info)))
+        return std::nullopt;
+    return info.Budget > info.CurrentUsage ? info.Budget - info.CurrentUsage : 0;
+}
 bool Pipeline::tracing() const {
     return bool(impl_->rays);
 }

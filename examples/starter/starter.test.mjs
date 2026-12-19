@@ -2,7 +2,7 @@
 // Project creation, pinning, packaging, options, messages and model import. No compiler, browser or GPU starts.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, statSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
@@ -33,7 +33,7 @@ test('a project is complete, named and pinned to one renderer revision', (t) => 
   const { folder, title } = createProject(join(temporary(t), 'my-first_game'), { renderer: pin });
   assert.equal(title, 'My first game');
   for (const file of ['main.cpp', 'raster.hpp', 'CMakeLists.txt', 'dev', 'dev.cmd', 'dev.mjs', 'README.md', '.gitignore', '.gitattributes', 'raysynapse.json', 'game.json',
-    'models/robot.glb', 'fonts/NotoSans.ttf', 'fonts/OFL.txt', 'shaders/toon.slang', 'shaders/dissolve.slang', 'host/web/host.js', 'host/web/support.js'])
+    'models/robot.glb', 'host/hud.hpp', 'host/resolution.hpp', 'fonts/NotoSans.ttf', 'fonts/OFL.txt', 'shaders/toon.slang', 'shaders/dissolve.slang', 'host/web/host.js', 'host/web/support.js'])
     assert(existsSync(join(folder, file)), file);
   assert.deepEqual(JSON.parse(readFileSync(join(folder, 'raysynapse.json'), 'utf8')), { title, renderer: pin });
   // The checkout that made it is used on this computer only and is never committed.
@@ -225,7 +225,7 @@ test('a Windows package refuses a program that needs an installed runtime', (t) 
   assert.equal(builtProgram(player), join(player, 'playtest.exe'));
   packageWindows(project, 'My game');
   assert.deepEqual(readdirSync(join(project, 'dist/windows'), { recursive: true }).map((name) => name.replaceAll('\\', '/')).sort(),
-    ['MyGame.exe', 'content', 'content/models', 'content/models/a.pack', 'shaders']);
+    ['MyGame.exe', 'content', 'content/models', 'content/models/a.pack', 'licenses', 'licenses/NOTICES.txt', 'licenses/RaySynapse.txt', 'shaders']);
   assert.deepEqual(imports(readFileSync(join(project, 'dist/windows/MyGame.exe'))), ['KERNEL32.dll', 'USER32.dll']);
   assert.equal(builtProgram(join(project, 'nothing')), join(project, 'nothing', 'playtest.exe'));
   assert(knownToWindows('Game') && knownToWindows('game') && !knownToWindows('MyGame'));
@@ -1384,4 +1384,46 @@ test('live saves and full builds use the same clips, validation and installed fi
   publishModels(full, join(project, 'built'), project, ['idle', 'walk']);
   for (const name of ['list.txt', 'scene.txt', 'robot.pack'])
     assert.deepEqual(readFileSync(join(output, name)), readFileSync(join(project, 'built', name)));
+});
+
+test('a live HUD edit does not touch any installed pack and a rejected batch retries only dirty inputs', converter, async (t) => {
+  const project = temporary(t), models = join(project, 'models'), output = join(project, 'output'), cache = new Map();
+  const messages = [], config = JSON.parse(readFileSync(join(template, 'game.json')));
+  cpSync(join(template, 'models'), models, { recursive: true });
+  const robot = join(models, 'robot.glb'), stock = readFileSync(robot);
+  for (let n = 0; n < 12; n++) writeFileSync(join(models, 'prop' + n + '.glb'), stock);
+  const save = async (...paths) => {
+    messages.length = 0;
+    writeFileSync(join(project, 'game.json'), JSON.stringify(config));
+    return refreshModels(project, join(project, 'stage'), output, 'idle,walk', cache, line => messages.push(line), new Set(paths));
+  };
+  const id = file => {
+    const s = statSync(join(output, file), { bigint: true });
+    return [s.ino, s.mtimeNs, s.ctimeNs];
+  };
+  assert.ok((await save()).ok);
+  const packs = readdirSync(output).filter(n => n.endsWith('.pack'));
+  assert.equal(packs.length, 13);
+  const original = packs.map(id);
+  config.text[0].words = 'Keep playing';
+  const hud = await save('game.json');
+  assert.equal(hud.ok, true);
+  assert.deepEqual(packs.map(id), original);
+  assert.equal(hud.readBytes, 0);
+  assert.equal(hud.copiedPacks, 0);
+  assert.equal(messages.length, 0);
+  const prop = join(models, 'prop1.glb');
+  const before = statSync(prop);
+  writeFileSync(prop, Buffer.alloc(stock.length));
+  utimesSync(prop, before.atime, before.mtime);
+  assert.equal((await save('models/prop1.glb')).ok, false);
+  assert.deepEqual(packs.map(id), original);
+  writeFileSync(prop, stock);
+  assert.equal((await save('models/prop1.glb')).ok, true);
+  const installed = join(output, 'prop5.pack'), good = readFileSync(installed);
+  writeFileSync(installed, Buffer.alloc(good.length));
+  const recovered = await save('game.json');
+  assert.equal(recovered.copiedPacks, 1);
+  assert.deepEqual(readFileSync(installed), good);
+  assert.deepEqual(id('robot.pack'), original[packs.indexOf('robot.pack')]);
 });

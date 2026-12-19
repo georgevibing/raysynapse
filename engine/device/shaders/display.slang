@@ -29,6 +29,16 @@ float bloomGain(float peak) {
     float excess=max(peak-1.f,.5f*soft*soft);
     return (excess/(1.f+excess*.125f))/max(peak,1e-6f);
 }
+// The input to the knee is the radiance of the covered portion. Multiply
+// the returned gain by the original premultiplied colour to retain area.
+float coveredGain(float premultipliedPeak,float coverage) {
+    return coverage>0.f ? bloomGain(premultipliedPeak/max(coverage,1e-8f)) : 0.f;
+}
+// Keep full history for good reprojections and reach zero at the existing cutoff.
+float historySupport(float relativeError) {
+    float x=clamp(2.f-2.f*relativeError,0.f,1.f);
+    return x*x*(3.f-2.f*x);
+}
 float bloomWeight(int offset) {
     int d=abs(offset);
     return (d==0 ? 6.f : d==1 ? 4.f : 1.f)/16.f;

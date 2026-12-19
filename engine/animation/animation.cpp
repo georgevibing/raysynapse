@@ -686,10 +686,10 @@ bool Player::skin(std::span<Vertex> output, bool motion) {
         }
     }
 
-    lower = glm::vec3(std::numeric_limits<float>::max());
-    upperBound = -lower;
+    glm::vec3 minimumCandidate(std::numeric_limits<float>::max());
+    glm::vec3 maximumCandidate = -minimumCandidate;
 #if defined(_M_X64) || defined(__SSE2__)
-    auto lo = _mm_set1_ps(lower.x), hi = _mm_set1_ps(upperBound.x);
+    auto lo = _mm_set1_ps(minimumCandidate.x), hi = _mm_set1_ps(maximumCandidate.x);
 #endif
     auto* influences = active.data();
     size_t i = 0;
@@ -731,8 +731,8 @@ bool Player::skin(std::span<Vertex> output, bool motion) {
             dst.tangent = glm::vec4(xyz(t), _mm_cvtss_f32(_mm_xor_ps(_mm_set1_ps(src.tangent.w), sign)));
 #else
             dst.position = glm::vec3(transform * glm::vec4(src.position, 1));
-            lower = glm::min(lower, dst.position);
-            upperBound = glm::max(upperBound, dst.position);
+            minimumCandidate = glm::min(minimumCandidate, dst.position);
+            maximumCandidate = glm::max(maximumCandidate, dst.position);
             dst.normal = unitOr(cofactor * src.normal * sign, src.normal);
             auto tangent = basis * glm::vec3(src.tangent);
             tangent -= glm::dot(dst.normal, tangent) * dst.normal;
@@ -741,9 +741,13 @@ bool Player::skin(std::span<Vertex> output, bool motion) {
         }
     }
 #if defined(_M_X64) || defined(__SSE2__)
-    lower = xyz(lo);
-    upperBound = xyz(hi);
+    minimumCandidate = xyz(lo);
+    maximumCandidate = xyz(hi);
 #endif
-    return finite(lower) && finite(upperBound);
+    if (!finite(minimumCandidate) || !finite(maximumCandidate))
+        return false;
+    lower = minimumCandidate;
+    upperBound = maximumCandidate;
+    return true;
 }
 } // namespace engine::animation

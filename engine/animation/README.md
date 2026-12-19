@@ -2,6 +2,8 @@
 
 Enable `ENGINE_BUILD_ANIMATION` to link `engine::animation`. A [Player](animation.hpp) samples a borrowed [Rig](animation.hpp) with C++23, GLM and the renderer's vertex type. The CPU path uses SIMD on x64 and Wasm with a scalar fallback. It needs no device, editor, importer or Node installation. Enable `ENGINE_BUILD_ASSETS` too for the [scene adapter](import.hpp). Both targets are optional.
 
+For actors managed by Stage, check [pose failures and recovery](../../docs/stage-recovery.md) after each update. A rejected copy keeps its previous complete pose. Scratch storage and the commit step belong to Stage. Direct skinning callers still own any partial output on failure.
+
 Call [skinRange](skin-range.hpp) instead of `actor.skin` to record only the actor's vertex range for the device upload. See [Skinned vertex ranges](../../docs/skin-ranges.md) and [Skinning](../../docs/skinning.md) for the device path.
 
 ## Try a moving mesh

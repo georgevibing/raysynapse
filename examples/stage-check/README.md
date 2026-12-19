@@ -1,6 +1,6 @@
 # Check scene edits and the stage on a GPU
 
-A test host for [scene edits](../../engine/device/README.md#edit-a-scene-under-its-pipeline) and the [stage](../../docs/stage.md). It is not a game. Over ten steps it loads models never seen before, spawns and moves copies, removes some and unloads older models, so the scene on the device has to grow again and again. Then it reads frames back and compares them.
+A test host for [scene edits](../../engine/device/README.md#edit-a-scene-under-its-pipeline) and the [stage](../../docs/stage.md). By default, over ten steps it loads models never seen before, spawns and moves copies, removes some and unloads older models, so the scene on the device has to grow again and again. Then it reads frames back and compares them.
 
 ```sh
 cmake -S examples/stage-check -B out/stage-check -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -20,6 +20,57 @@ Everything runs four times: with the sun map and with shadow pages, each with an
 - Temporal history gathered before an edit is still used after it.
 - A scene edited by hand, without the stage, matches the same scene uploaded at once. An empty edit sends nothing and an edit outside the scene is refused.
 - Frames posed on the GPU match the same frames posed on the CPU, pixel for pixel.
+
+## Signal Crossing
+
+After `pnpm install --frozen-lockfile`, run **`./dev crossing`** for Windows or **`./dev crossing --web`** for WebGPU. Use `./dev.cmd` in PowerShell. The manual steps below give you full control of the build directory.
+
+Steer a courier across the rooftops. Each ring is worth one point if the lane **and** suit colour match. Check the live mirror in the upper right for a front view of the suit. The bar under the mirror shows your current colour. You start in orange. The first ring is straight ahead, then switch to blue and move right.
+
+| Control | Action |
+| --- | --- |
+| A / D | Tap once per lane |
+| Space | Swap orange and blue suits |
+| W / S | Hold to speed up or slow down |
+| Left / right arrow | Orbit the courier |
+| 1 / 2 | Render at 640x360 / 960x540, with the HUD always at 960x540 |
+| R | Restart and clear the score |
+| Backtick | Pause play and fly freely. WASD moves, arrows turn, Space rises and left Shift descends. Press backtick again to resume. |
+
+Use the same developer shell as above and install the repository dependencies for the starter robot's model compiler. The game is opt-in. The original checks remain available in the same player.
+
+```sh
+pnpm install --frozen-lockfile
+cmake -S examples/stage-check -B out/check -G Ninja -DCMAKE_BUILD_TYPE=Release -DSTAGE_CHECK_GAME=ON
+cmake --build out/check
+out/check/player/stage-check.exe --crossing
+```
+
+With Emscripten activated, build for WebGPU and open [Signal Crossing on localhost](http://127.0.0.1:8080/?crossing). Use a browser with hardware acceleration. If the adapter is unavailable, the page stops before fetching the game and shows recovery instructions.
+
+```sh
+emcmake cmake -S examples/stage-check -B out/web -G Ninja -DCMAKE_BUILD_TYPE=Release -DSTAGE_CHECK_GAME=ON
+cmake --build out/web
+node website/serve.mjs 8080 out/web/player
+```
+
+Add `--cpu` or `&cpu` to pose the mesh on the CPU. Both options still require hardware raster rendering. To change the course, start in [crossing.hpp](crossing.hpp).
+
+1. Edit `lane` for the ring sequence. In `loadBlock`, a six-section queue discards the oldest model and its object before admitting a new six-metre section. Sections are built in memory, with no background file or network streaming.
+2. In `dress`, load a new instance of the starter rig, set shell roughness, metallic response, paint and eye emission, then seek the walk clip to the current time before unloading the old model. The same pose drives both views.
+3. In `frame`, sync the Stage once. Render the 256x144 front camera first so its texture is ready for the tracking monitor. Draw the chase view into one of two preallocated targets and present both views and the HUD together. This keeps both render sizes resident to avoid allocating at the switch.
+
+### Replay the crossing
+
+Use a fresh output directory and set `PLAYWRIGHT_PATH` to an installed Playwright package with Chromium available. Omit either backend flag to test just the other one. This hardware regression check expects an RTX 4090.
+
+```sh
+node examples/stage-check/crossing.mjs --native out/check/player/stage-check.exe --web out/web/player --out out/crossing
+```
+
+The [runner](crossing.mjs) simulates 300 ticks at 60 Hz. At ticks 60, 120, 180 and 240 it swaps the suit and replaces a section as the camera turns. At 60 and 180 it also switches render size. It expects five points, advancing animation, both camera submissions, scene uploads, nine live models and bounded storage. Each backend gets twelve matched CPU/GPU pose pairs and a check for change inside the mirror. Inspect the saved PNGs around each transition for shadows, alignment and monitor content.
+
+A separate GPU-pose run records start-to-start and CPU call durations in `timed.json`. These include presentation effects and scheduling. There are no GPU timestamps. After 30 warmup ticks the runner flags durations over 33 ms. Add `--strict` to fail on these too. Limits are 32 MiB for the scene, 96 MiB for reserved, retiring and skinning storage together, and 256 MiB for the prepared targets. These counts exclude other allocations and cannot establish total VRAM use. For D3D12 diagnostics, run `out/check/player/stage-check.exe --crossing --debug --capture out/crossing-shots` with a fresh folder.
 
 ## Time the steps
 

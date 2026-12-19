@@ -93,10 +93,13 @@ lab-test: ## Run the native particle replay without a GPU
 	$(call ctest,lab-test)
 
 ##@ Windows players. make start builds and opens them
-.PHONY: game orbit coal relay viewer viewer-capture station relay-models
+.PHONY: game crossing orbit coal relay viewer viewer-capture station relay-models
 game: station ## Pack Night Line and build the native game into BUILD/game/player
 	$(call build,game,examples/game,"-DSTATION_PACK:FILEPATH=$(station_pack)")
 	$(call ctest,game)
+
+crossing: ## Build Signal Crossing for Windows with GPU skinning and a live camera
+	$(call build,stage-check,examples/stage-check,-DSTAGE_CHECK_GAME=ON)
 
 orbit: ## Build Tidal Relay for D3D12 and test its spawn and collision rules
 	$(call build,orbit,examples/orbit)
@@ -124,9 +127,12 @@ relay-models: ## Generate Relay's editable Blender keys and compile both rigs
 	node examples/relay/build.mjs "$(BUILD)/relay-models"
 
 ##@ Browser players. Activate Emscripten first, or use make start
-.PHONY: game-web orbit-web coal-web relay-web viewer-web starter-web particle-lab-web site
+.PHONY: game-web crossing-web orbit-web coal-web relay-web viewer-web starter-web particle-lab-web site
 game-web: station ## Pack Night Line and build the WebGPU game into BUILD/game-web/player
 	$(call build,game-web,examples/game,"-DSTATION_PACK:FILEPATH=$(station_pack)",emcmake)
+
+crossing-web: ## Build Signal Crossing for WebGPU
+	$(call build,stage-web,examples/stage-check,-DSTAGE_CHECK_GAME=ON,emcmake)
 
 orbit-web: ## Build Tidal Relay for WebGPU
 	$(call build,orbit-web,examples/orbit,,emcmake)

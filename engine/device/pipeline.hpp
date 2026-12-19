@@ -92,6 +92,9 @@ struct Finish {
     float bloom = 0;       // Local HDR bloom in [0, 1].
     int debug = 0;         // 0=off, 1=luminance, 2=velocity, 3=depth, 4=history, 5=HDR headroom, 6=normals, 7=mip, 8=layers.
     float focusDistance = 1, defocus = 0, shutter = 0, maxBlurPixels = 12;
+    // Extract bloom before averaging raster samples. For transparency over clear,
+    // undo the accumulated coverage before the knee. Dormant when bloom is zero.
+    bool coverageBloom = false;
     [[nodiscard]] bool inspectsSurface() const { return debug == shadedNormals || debug == albedoMip || debug == layers; }
     bool operator==(const Finish&) const = default;
 };
@@ -138,6 +141,8 @@ struct Effects {
     // preserves whole-tail packing for clients with only a skinned mesh.
     unsigned firstPackedDraw = UINT32_MAX;
     materials::Probes probes{};
+    // Photometric raster only. Fade borderline reprojections before rejecting them.
+    bool guardHistory = false;
     bool operator==(const Effects&) const = default;
 
     [[nodiscard]] float motionStart(unsigned firstDynamic, std::size_t drawCount) const {
@@ -184,6 +189,9 @@ class Pipeline final {
     Pipeline& operator=(const Pipeline&) = delete;
 
     [[nodiscard]] std::string adapter() const;
+    // Local budget minus current usage, in bytes, on the selected adapter. A snapshot,
+    // not a reservation. Unavailable on WebGPU or when the driver cannot report it.
+    [[nodiscard]] std::optional<std::uint64_t> localMemoryHeadroom() const noexcept;
     [[nodiscard]] bool tracing() const;
     void resize(unsigned width, unsigned height);
     [[nodiscard]] RasterProfile rasterProfile() const noexcept { return activeRaster; }

@@ -35,7 +35,8 @@ float4 readScene(int2 p) {
     }
     return result*.25;
 }
-float4 readMotion(int2 p) {
+float4 readMotion(int2 p,out float confidence) {
+    confidence=1.;
     float4 mv=motion.Load(p,0);
     [unroll] for(int k=1;k<4;++k) {
         float4 next=motion.Load(p,k);
@@ -44,8 +45,14 @@ float4 readMotion(int2 p) {
         // one relative half step in both depths and 1/128 pixel in motion.
         if(any(next!=mv)) {
             if(min(min(mv.z,mv.w),min(next.z,next.w))<=0.) return 0;
-            if(any(abs(next.xy-mv.xy)*frame.screen.xy > 1./128.)) return 0;
-            if(any(abs(next.zw-mv.zw) > min(next.zw,mv.zw)*(1./1024.))) return 0;
+            float2 movement=abs(next.xy-mv.xy)*frame.screen.xy;
+            float2 depth=abs(next.zw-mv.zw);
+            float2 tolerance=min(next.zw,mv.zw)*(1./1024.);
+            if(any(movement > 1./128.) || any(depth > tolerance)) return 0;
+            if(frame.finishBloom.w>=2.) {
+                float2 uncertainty=max(movement*128.,depth/tolerance);
+                confidence=min(confidence,historySupport(max(uncertainty.x,uncertainty.y)));
+            }
         }
 #else
         if(any(next!=mv)) return 0;
@@ -91,7 +98,51 @@ float3 bloomPixel(int2 p) {
     return c;
 #endif
 }
+// Extract each MSAA sample before resolving it. A fractional material alpha
+// on an opaque/cutout sample is not coverage. Only the absence of opaque
+// depth identifies compositing over the zero-cleared scene attachment.
+float3 coveredBloom(int2 p,float3 clearGlow) {
+    float3 sum=0;
+#ifdef FOUR_SAMPLES
+    [unroll] for(int k=0;k<4;++k) {
+        float4 texel=sceneColor.Load(p,k);
+        float coverage=1.;
+        if(texel.a<1. && motion.Load(p,k).w==0.) coverage=saturate(texel.a);
+#else
+    {
+        float4 texel=sceneColor.Load(int3(p,0));
+        float coverage=1.;
+        if(texel.a<1. && motion.Load(int3(p,0)).w==0.) coverage=saturate(texel.a);
+#endif
+        float3 c=max(0,sceneUnits(texel.rgb)*frame.ambientExposure.w);
+        float peak=max(c.r,max(c.g,c.b));
+        sum+=c*coveredGain(peak,coverage)+clearGlow*(1.-coverage);
+    }
+#ifdef FOUR_SAMPLES
+    return sum*.25;
+#else
+    return sum;
+#endif
+}
 float3 opticalBloom(int2 pixel,float3 center) {
+    [branch] if(frame.finishBloom.z==2.) {
+        int2 size=int2(frame.screen.xy);
+#ifdef ATMOSPHERE
+        float3 clearGlow=0;
+#else
+        float3 background=max(0,frame.clear.rgb*frame.ambientExposure.w);
+        float3 clearGlow=background*bloomGain(max(background.r,max(background.g,background.b)));
+#endif
+        float3 sum=0;
+        // Keep the per-sample variant compact on both shader targets.
+        [loop] for(int y=-2;y<=2;++y) {
+            [loop] for(int x=-2;x<=2;++x) {
+                int2 p=int2(bloomIndex(pixel.x+x,size.x),bloomIndex(pixel.y+y,size.y));
+                sum+=coveredBloom(p,clearGlow)*(bloomWeight(x)*bloomWeight(y));
+            }
+        }
+        return sum;
+    }
     // Extract each individual pixel before spatial filtering. Even a single
     // bright subpixel should contribute to a contiguous halo on both paths.
     int2 size=int2(frame.screen.xy);
@@ -308,8 +359,10 @@ Resolved psResolve(float4 position:SV_Position) {
     }
 #ifdef FOUR_SAMPLES
     float4 current=readScene(pixel);
-    float4 mv=readMotion(pixel);
+    float confidence;
+    float4 mv=readMotion(pixel,confidence);
 #else
+    float confidence=1.;
     float4 current=sceneColor.Load(int3(pixel,0));
     current.rgb=sceneUnits(current.rgb);
     float4 mv=motion.Load(int3(pixel,0));
@@ -338,7 +391,7 @@ Resolved psResolve(float4 position:SV_Position) {
     // Projection moved the current image by jitter.xy. Gather at that offset
     // to return to the stable pixel grid, including at a cut or a mixed edge
     // with no reusable history. Motion already cancels the jitter delta.
-    [branch] if(frame.finishBloom.w>0.) {
+    [branch] if((uint(frame.finishBloom.w)&1u)!=0u) {
         float2 offset=frame.jitter.xy*frame.screen.xy;
         float2 f=abs(offset);
         int2 delta=int2(sign(offset));
@@ -376,7 +429,11 @@ Resolved psResolve(float4 position:SV_Position) {
             int2 p=clamp(start+offset,0,size-1);
             float4 c=previous.Load(int3(p,0));
             float2 w=1.-abs(float2(offset)-f);
-            float coeff=c.w>0 && abs(c.w-mv.z)<max(.005,.015*mv.z) ? w.x*w.y : 0.;
+            float error=abs(c.w-mv.z), tolerance=max(.005,.015*mv.z);
+            float coeff=c.w>0 && error<tolerance ? w.x*w.y : 0.;
+            // Soften only valid, contributing taps. Missing support still rejects the entire footprint.
+            if(frame.finishBloom.w>=2.)
+                confidence=min(confidence,1.-coeff*(1.-historySupport(error/tolerance)));
             reuse+=float4(c.rgb,1)*coeff;
         }
         // Require effectively the entire bilinear footprint. Allow for
@@ -408,6 +465,9 @@ Resolved psResolve(float4 position:SV_Position) {
             // Reduce history for fast motion and partially covered surfaces.
             float speed=length(mv.xy*frame.screen.xy);
             historyWeight=weight*saturate(current.a)/(1+.05*speed);
+#ifdef PHOTOMETRIC
+            historyWeight*=confidence;
+#endif
             value=lerp(value,max(0,history),historyWeight);
         }
     }

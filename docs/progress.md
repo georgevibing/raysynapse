@@ -2,6 +2,33 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Play through a changing district
+
+**19 December 2026 · adoption P0.3 and P1.1–P1.3 · rendering P1.1–P1.4, P2.3–P2.4 and P3.3.** Integration of `4fa4ec6` with the launcher fixes and the [interface review](#game-developer-interface-review). These are focused adoption checks. Production qualification stays open.
+
+### Signal Crossing
+
+Build the [playable course](../examples/stage-check/README.md#signal-crossing) and run its [replay](../examples/stage-check/README.md#replay-the-crossing) with `--strict`. Both players scored five points in 300 fixed ticks. Four changes of rig and section, two render size switches, one live mirror and nine models resident. The course generates sections in memory. It does not exercise network loading, texture override tables or simultaneous switching of MSAA profiles.
+
+| RTX 4090, Release | Median interval | p95 | p99 | Worst after 30 warmup ticks | Peak edit storage | Target bytes |
+|---|---|---|---|---|---|---|
+| D3D12 | 6.942 ms | 7.007 ms | 7.498 ms | 18.305 ms | 9,694,708 | 36,175,872 |
+| Chromium 160 WebGPU | 6.9 ms | 7.0 ms | 7.1 ms | 7.2 ms | 9,568,900 | 31,426,560 |
+
+One timed run per backend, start to start, including scheduling and presentation. No GPU timestamps. Scene bytes peaked at 1,776,356. These counts omit driver allocations. The replay rejects a missing pose, missing submission or fallback, storage over budget, a stale mirror and CPU/GPU image disagreement. Twelve matched pairs per player passed, with 12,274 changed mirror pixels. An independent still review spotted a monitor jump at 179–180 and overlap at 119 and 299. The tracking display and lower score panel cleared those defects on replay. The 360p edges still step. Require continuous motion review, repeated timing, a longer memory run and unrelated content before generalising this result.
+
+### Edit, fail and recover
+
+[Stage recovery](stage-recovery.md) covers an invalid clock, a failed pose alongside a good one and a rejected batch retried at its exact byte count. The initial review found that GPU spawns bypassed the byte count and a respawn at the vertex ceiling could reject reusable space. Tests now check first spawn, a free hole, repeated motion after recovery and an over-budget batch before device calls. This limits submitted data. It does not bound frame time.
+
+Run `node --test examples/starter/starter.test.mjs` for the 13-model edit. Before the fix a HUD save replaced every installed pack. A warm HUD save now hashes zero GLB bytes and recopies zero packs. A backdated save and damage to an installed pack still trigger checks. In the [23-save live check](../examples/starter/README.md#change-it-while-it-runs), both players rejected bad data, kept playing and recovered. Model and JSON edits took 0.1–0.3 s on this machine. A valid Windows shader edit rounded to 2.0 s at the limit. The browser took 1.2 s. Restart after corrected C++ took 6.3 s and 10.0 s respectively. Repeat under load before promising an edit deadline.
+
+### Small lights and browser reach
+
+The [known-area control](lighting-motion.md) failed 28 of 32 moving positions on each player with stock extraction. With analytic area in alpha, per-sample extraction passed all 35 colour and 41 glow fields on both RTX 4090 readbacks. Real square geometry still missed the numerical gates in 128 of 256 fields with per-sample extraction, versus 240 after resolve. Leave both new filters off by default. Resume on new coverage data or a different sampling method. The history guard needs independent moving-edge and GPU cost evidence.
+
+The [starter](reach.md) checks device capabilities once and offers manual overrides. The browser review injects touch on desktop. It leaves physical phones, MacBook Air and Safari open. The local web package can be served on localhost for that test. No fallback backend or new hardware class is qualified.
+
 ## Game developer interface review
 
 **19 December 2026 · Adoption P0.1–P1.3, rendering P1.1–P1.3, P1.6–P1.7, P2.4–P2.5 and P3.3.** Start with [the game API](game-api.md) and [module selection](../engine/README.md#choose-modules). The [work order](roadmap.md#work-order) owns current priorities. Earlier entries below preserve their original results.

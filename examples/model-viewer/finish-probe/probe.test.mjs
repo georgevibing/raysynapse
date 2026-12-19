@@ -36,7 +36,7 @@ import {
 test('resolve functions come verbatim from the selected engine, not a local equation', () => {
   const shader = readFileSync(resolve(REPO_ROOT, 'engine/device/shaders/resolve.slang'), 'utf8').replaceAll('\r\n', '\n');
   const generated = extractResolve(shader);
-  for (const fn of ['sceneUnits', 'readScene', 'bloomPixel', 'opticalBloom']) {
+  for (const fn of ['sceneUnits', 'readScene', 'bloomPixel', 'coveredBloom', 'opticalBloom']) {
     const start = shader.indexOf(' ' + fn + '(');
     assert.ok(start > 0);
     const body = shader.slice(shader.lastIndexOf('\n', start)+1, shader.indexOf('\n}',start)+2);
@@ -76,6 +76,28 @@ test('compile helpers produce deterministic shared shader hashes and WGSL slangc
   assert.ok(args.includes('-matrix-layout-column-major'));
   assert.ok(args.includes('-DWEB=1'));
   assert.ok(args.includes('-DFOUR_SAMPLES=1') && args.includes('-DPHOTOMETRIC=1'));
+});
+
+test('coverage carries area independently of colour and leaves the post-coverage control available', () => {
+  const ref = buildReferenceSuite(), mode = MODE_BLOOM, finish = ref.finish;
+  for (const item of [...ref.bloom.phases32, ...ref.bloom.centerEdge]) {
+    const field = buildBloomField(item);
+    const [x,y] = item.coord;
+    let area = 0;
+    for (let i=0; i<field.length; i+=4) {
+      const px = i/4 % PROBE_WIDTH, py = Math.floor(i/4 / PROBE_WIDTH);
+      const weight = Math.max(0, 1 - Math.abs(px - x)) * Math.max(0, 1 - Math.abs(py - y));
+      assert.ok(Math.abs(field[i+3] - weight) < 1e-6);
+      area += field[i+3];
+      for (let c=0; c<3; ++c) assert.ok(Math.abs(field[i+c] - item.inputLinear[c]*weight) < 1e-5);
+    }
+    assert.ok(Math.abs(area - 1) < 1e-6);
+  }
+  assert.equal(buildSwatchField([0,0,0])[3], 1);
+  assert.equal(new Float32Array(buildUniformBuffer({ mode, finish }))[10], 1);
+  assert.equal(new Float32Array(buildUniformBuffer({ mode, finish, coverageBloom: true }))[10], 2);
+  assert.equal(parseArgs(['--coverage-bloom']).coverageBloom, true);
+  assert.throws(() => parseArgs(['--geometry', 'nominal', '--coverage-bloom']), /geometry/);
 });
 
 test('uniform buffer and input field packing match shader layout and bilinear coverage', () => {

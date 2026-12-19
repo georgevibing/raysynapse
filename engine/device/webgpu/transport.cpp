@@ -716,6 +716,9 @@ Pipeline::~Pipeline() = default;
 std::string Pipeline::adapter() const {
     return impl_->adapterName();
 }
+std::optional<std::uint64_t> Pipeline::localMemoryHeadroom() const noexcept {
+    return std::nullopt;
+}
 bool Pipeline::tracing() const {
     return false;
 }

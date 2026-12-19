@@ -169,7 +169,7 @@ void Pipeline::setTargets(std::span<const RenderTarget> list) {
     if (!list.empty() && spareRaster)
         throw std::logic_error("Prepared raster profiles require direct rendering without offscreen targets");
     if (!list.empty() && (!photometric || tracing() || !mapState.empty() || bendSize))
-        throw std::logic_error("Use photometric raster with CPU deformation and fixed maps for render targets");
+        throw std::logic_error("Use photometric raster with fixed maps and no compute bend for render targets");
     std::vector<RenderTarget> specs(list.begin(), list.end());
     std::vector<std::unique_ptr<View>> next;
     next.reserve(list.size());
@@ -313,6 +313,10 @@ void Pipeline::checkProfile(const render::ViewInput& input, const Lighting& ligh
         throw std::invalid_argument("Use Pipeline::setLights to supply photometric spots");
     if (lighting.fogDensity > 0 && (!photometric || atmosphereHeight > 0))
         throw std::invalid_argument("Simple fog requires photometric rendering without atmosphere");
+    if (effects.guardHistory && (!photometric || tracing()))
+        throw std::invalid_argument("History guarding requires photometric raster");
+    if (effects.finish.coverageBloom && effects.finish.bloom > 0 && tracing())
+        throw std::invalid_argument("Coverage bloom requires raster sample data");
     if (effects.recenter && (!photometric || tracing() || atmosphereHeight > 0 ||
                              effects.measurement != Measurement::none ||
                              input.sampling != render::Sampling::temporal || !input.jitter))
@@ -522,6 +526,9 @@ Constants constants(const render::FramePacket<1>& packet, const Lighting& lighti
     const auto& sun = packet.shadowVP[0];
     const bool temporal = view.sampling == render::Sampling::temporal;
     const auto& f = effects.finish;
+    // Keep the frame ABI. z is 0 for disabled, 1 for stock, 2 for per-sample extraction.
+    const float finishMode = f.coverageBloom && f.bloom > 0 ? 2.f : finishEnabled(f) ? 1.f : 0.f;
+    const float temporalFlags = (effects.recenter ? 1.f : 0.f) + (effects.guardHistory ? 2.f : 0.f);
     return {view.viewProjection,
             view.previousVP,
             sun,
@@ -541,7 +548,7 @@ Constants constants(const render::FramePacket<1>& packet, const Lighting& lighti
             view.jitter,
             {},
             {f.filmic ? 1.f : 0.f, f.temperature, f.contrast, f.saturation},
-            {f.bloom, float(f.debug), finishEnabled(f) ? 1.f : 0.f, effects.recenter ? 1.f : 0.f},
+            {f.bloom, float(f.debug), finishMode, temporalFlags},
             {lighting.fogColor, lighting.fogDensity},
             {f.focusDistance, f.defocus, f.shutter, f.maxBlurPixels},
             effects.probes};

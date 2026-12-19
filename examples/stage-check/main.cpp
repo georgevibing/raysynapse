@@ -30,6 +30,10 @@
 #include <windows.h>
 #endif
 
+#ifdef STAGE_CHECK_GAME
+#include "crossing.hpp"
+#endif
+
 namespace {
 using namespace engine;
 namespace fs = std::filesystem;
@@ -493,8 +497,80 @@ extern "C" EMSCRIPTEN_KEEPALIVE int drawPhase(int mode, int phase) {
 extern "C" EMSCRIPTEN_KEEPALIVE int playFrame(int mode) {
     return guarded([&] { return int(shared(mode).play()); });
 }
+#ifdef STAGE_CHECK_GAME
+extern "C" EMSCRIPTEN_KEEPALIVE int crossingFrame(int keys, int scripted, int cpu) {
+    return guarded([&] {
+        static crossing::Game game(
+            read("/courier.rig"),
+            {.width = width, .height = height, .shaderDirectory = "/shaders", .canvas = "#view"}, !cpu);
+        return int(game.frame(unsigned(keys), scripted != 0));
+    });
+}
+#endif
 #else
 namespace {
+#ifdef STAGE_CHECK_GAME
+int drive(const fs::path& root, bool debug, bool cpu, bool scripted, const fs::path& out) {
+    HWND window = nullptr;
+    if (out.empty()) {
+        WNDCLASSW type{};
+        type.hInstance = GetModuleHandleW(nullptr);
+        type.lpfnWndProc = DefWindowProcW;
+        type.lpszClassName = L"SignalCrossing";
+        type.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
+        RegisterClassW(&type);
+        RECT rect{0, 0, LONG(width), LONG(height)};
+        const auto style = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+        AdjustWindowRect(&rect, style, FALSE);
+        window = CreateWindowW(type.lpszClassName,
+                               L"Signal Crossing   |   Match the gate   A/D lane   Space suit   W/S speed   "
+                               L"1/2 scale   R reset   ` fly",
+                               style, CW_USEDEFAULT, CW_USEDEFAULT, rect.right - rect.left,
+                               rect.bottom - rect.top, nullptr, nullptr, type.hInstance, nullptr);
+        if (!window)
+            throw std::runtime_error("Cannot create Signal Crossing window");
+        ShowWindow(window, scripted ? SW_SHOWNOACTIVATE : SW_SHOW);
+    } else if (!fs::create_directories(out)) {
+        throw std::runtime_error("Choose a fresh capture directory");
+    }
+    {
+        crossing::Game game(read(root / "courier.rig"),
+                            {.width = width,
+                             .height = height,
+                             .shaderDirectory = root / "shaders",
+                             .window = window,
+                             .debug = debug},
+                            !cpu);
+        constexpr std::array<int, 14> controls{'A',     'D',      'W',      'S',      VK_SPACE, '1',     '2',
+                                               VK_LEFT, VK_RIGHT, VK_OEM_3, VK_SHIFT, VK_UP,    VK_DOWN, 'R'};
+        int i = 0;
+        for (;;) {
+            for (MSG message; PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE);)
+                DispatchMessageW(&message);
+            if (window && !IsWindow(window))
+                break;
+            unsigned keys = 0;
+            if (!scripted && GetForegroundWindow() == window) {
+                if (GetAsyncKeyState(VK_ESCAPE) & 0x8000)
+                    break;
+                for (size_t j = 0; j < controls.size(); ++j)
+                    if (GetAsyncKeyState(controls[j]) & 0x8000)
+                        keys |= 1u << j;
+            }
+            const bool more = game.frame(keys, scripted);
+            if (!out.empty() && std::ranges::find(crossing::snapshots, i) != crossing::snapshots.end())
+                game.capture(out / (std::to_string(i) + ".png"));
+            if (!more)
+                break;
+            if (scripted)
+                ++i;
+        }
+    }
+    if (window && IsWindow(window))
+        DestroyWindow(window);
+    return 0;
+}
+#endif
 // A plain window, presented with vsync as a game would be.
 void play(const fs::path& root, bool debug) {
     WNDCLASSW type{};
@@ -530,6 +606,25 @@ int main(int argc, char** argv) try {
     const std::vector<std::string_view> args(argv + 1, argv + argc);
     const bool debug = std::ranges::find(args, "--debug") != args.end();
     const auto root = fs::absolute(argv[0]).parent_path();
+#ifdef STAGE_CHECK_GAME
+    if (!args.empty() && args[0] == "--crossing") {
+        bool cpu = false, scripted = false;
+        fs::path capture;
+        for (size_t i = 1; i < args.size(); ++i) {
+            if (args[i] == "--cpu")
+                cpu = true;
+            else if (args[i] == "--route")
+                scripted = true;
+            else if (args[i] == "--capture" && i + 1 < args.size()) {
+                scripted = true;
+                capture = args[++i];
+            } else if (args[i] != "--debug")
+                throw std::invalid_argument(
+                    "Usage: stage-check --crossing [--cpu] [--route | --capture <new folder>] [--debug]");
+        }
+        return drive(root, debug, cpu, scripted, capture);
+    }
+#endif
     if (args.size() == 1u + debug && args[0] == "--play")
         return play(root, debug), 0;
     if (args.size() != 1u + debug || args[0].starts_with("--"))

@@ -199,6 +199,8 @@ test("forwarded arguments keep their order after fixed and preset arguments", ()
   assert.deepEqual(plan(host, "cosmos", "--", "--single-draws", "--studio").run.command.slice(1), ["--orrery", "--single-draws", "--studio"]);
   assert.deepEqual(plan(host, "night-line", "--", "--shot-frame", "97").run.command.slice(-3), ["--studio", "--shot-frame", "97"]);
   assert.deepEqual(plan(host, "fire", "--web", "--", "particles=64", "dense").run.query.slice(-3), ["shore", "particles=64", "dense"]);
+  assert.deepEqual(plan(host, "signal-crossing", "--", "--cpu").run.command.slice(1), ["--crossing", "--cpu"]);
+  assert.equal(plan(host, "crossing", "--web", "--", "cpu").run.url, "http://127.0.0.1:8080/?crossing&cpu");
   assert.equal(plan(host, "game", "--web", "--", "play", "drag").run.url, "http://127.0.0.1:8080/?play&drag");
   assert.equal(plan(host, "relay", "--web", "--", "clean").run.url, "http://127.0.0.1:8080/?clean");
   throwsDev(() => plan(host, "relay", "--", "--fps"), /Relay player takes no arguments[^]*Remove --fps/, 2);

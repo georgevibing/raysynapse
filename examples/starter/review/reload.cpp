@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // A CPU regression for the starter. Pass the built robot.pack and an unused output folder.
 #include "host/world.hpp"
+#include "host/resolution.hpp"
 
 #include <filesystem>
 #include <fstream>
@@ -21,6 +22,14 @@ static void write(const fs::path& path, const std::string& bytes) {
     check(bool(out), "Could not write fixture");
 }
 int main(int argc, char** argv) try {
+    using R = host::Resolution;
+    static_assert(host::chooseResolution(std::nullopt) == R::balanced);
+    static_assert(host::chooseResolution(0) == R::low);
+    static_assert(host::chooseResolution(1ull << 30) == R::balanced);
+    static_assert(host::chooseResolution(4ull << 30) == R::full);
+    check(host::renderSize(3840, 2160, R::low) == std::pair{1280u, 720u}, "Low cap changed");
+    check(host::renderSize(2160, 3840, R::full) == std::pair{1440u, 2560u}, "Portrait cap changed");
+    check(host::renderSize(320, 180, R::balanced) == std::pair{320u, 180u}, "Small windows must stay small");
     check(argc == 3, "Usage: starter-reload <compiled robot.pack> <new directory>");
     const auto data = host::readFile(argv[1]);
     check(!data.empty(), "Use the starter's compiled robot.pack");

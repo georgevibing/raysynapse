@@ -11,7 +11,7 @@ const labels = { native: 'Windows · D3D12', web: 'Browser · WebGPU', full: 'Fu
 export const label = (value) => labels[value] ?? value;
 
 // Games first. Anything missing here follows in the order dev lists it.
-const order = ['game', 'orbit', 'fire', 'night-line', 'cosmos', 'particles', 'relay', 'viewer'];
+const order = ['game', 'crossing', 'orbit', 'fire', 'night-line', 'cosmos', 'particles', 'relay', 'viewer'];
 const tags = {
   game: 'First-person station game', orbit: 'Top-down reef rescue', fire: 'Wood fire, smoke and water',
   'night-line': 'Railway hall from Blender', cosmos: 'Planet built from C++ shapes', particles: 'Particle graph editor',
@@ -19,6 +19,7 @@ const tags = {
 };
 const keys = {
   game: 'WASD  Walk    E  Use    `  Free flight',
+  crossing: 'A/D  Lane    Space  Suit    1/2  Scale    `  Free flight',
   orbit: 'WASD  Steer    `  Free flight',
   fire: 'Drag  Orbit    `  Free flight',
 };

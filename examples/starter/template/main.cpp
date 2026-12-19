@@ -1,12 +1,10 @@
 // Your game. Change this file first. Window, input and loading code is in host/.
 #include "host/game.hpp"
+#include "host/hud.hpp"
 #include "host/world.hpp"
 #include "raster.hpp"
 
-#include <engine/text/hud.hpp>
-
 #include <algorithm>
-#include <array>
 #include <cmath>
 
 using namespace engine;
@@ -19,13 +17,13 @@ class MyGame final : public host::Game {
     std::filesystem::path content;
     std::unique_ptr<host::World> world; // The ground and every .glb in models/, as game.json arranges them.
     std::vector<stage::Object> copies; // Left behind with Space.
-    text::Fonts fonts;
-    text::Fonts::Id font;
-    gpu::Hud hud;
+    host::Overlay hud;
     host::FreeFlight flight;
     vec3 position{0}; // Of the player. WASD moves it.
     float heading = .5f, time = 0, resting = 0;
     Look look = standard;
+    bool motionFilter = false;
+    stage::UpdateReport animation;
     float lookTime = 0; // Seconds since the look changed.
     materials::Environment sky = host::makeSky(); // Lights the shadows. The renderer reads it while it draws.
     std::unique_ptr<gpu::Pipeline> pipeline;
@@ -45,17 +43,13 @@ class MyGame final : public host::Game {
   public:
     MyGame(const gpu::Config& config, const std::filesystem::path& content)
         : config(config), content(content), world(std::make_unique<host::World>(content)),
-          font(fonts.add(host::readFile(content / "fonts/NotoSans.ttf"))),
-          pipeline(std::make_unique<gpu::Pipeline>(world->stage.scene(), config, quality())) {
-        // Characters missing from the first font come from the next one.
-        fonts.fallback(font, fonts.add(host::readFile(content / "fonts/NotoSansCJK-sample.ttf")));
-    }
+          hud(content), pipeline(std::make_unique<gpu::Pipeline>(world->stage.scene(), config, quality())) {}
     gpu::Pipeline& renderer() override { return *pipeline; }
 
     // ./dev calls this when you save a model, a shader or game.json while the game runs.
     // Position, camera and look stay. A file that cannot be used throws and nothing changes.
     void reload(host::Saved saved) override {
-        world->reload(content, saved != host::Saved::values); // New models arrive without a pause.
+        world->reload(content, saved != host::Saved::values); // Unchanged models keep their copies.
         std::erase_if(copies, [&](auto copy) { return !world->stage.alive(copy); }); // Gone with the model they copied.
         if (saved == host::Saved::shaders)
             host::restartRenderer(pipeline, *world, config, [&] { return quality(); });
@@ -81,6 +75,10 @@ class MyGame final : public host::Game {
         choose(host::Key::digit1, standard);
         choose(host::Key::digit2, toon);
         choose(host::Key::digit3, dissolve);
+        if (input.pressed(host::Key::digit4)) {
+            motionFilter = !motionFilter;
+            pipeline->reset(); // A fair comparison starts without history from the other setting.
+        }
 
         // Backtick flies the camera. Press it again to return.
         const bool flying = flight.update(input, seconds, camera(1));
@@ -119,31 +117,10 @@ class MyGame final : public host::Game {
                 material.parameters = look == toon ? vec4(4, .6f, 0, 0) : vec4(burn(), 2.8f * model.scale, 4, 0);
             }
         }
-        world->animate(seconds);
+        animation = world->animate(seconds); // A rejected pose freezes only the affected copy.
     }
 
     void draw(unsigned width, unsigned height) override {
-        (void)fonts.beginFrame();
-        hud.clear();
-        // Keep each key beside its action and leave room for the longest greeting.
-        const bool narrow = width < height;
-        const float unit = std::min({float(height) / 720, float(width) / 400, 10.f});
-        const auto write = [&](std::u8string_view words, vec2 at, float size, vec4 colour = vec4(1)) {
-            const text::Style style{.size = size * unit, .width = float(width) - 2 * at.x * unit};
-            if (style.size < 4 || style.width <= 0)
-                return; // Too small to read.
-            text::draw(hud, fonts, font, words, (at + vec2(0, 2)) * unit, style, {0, 0, 0, .5f});
-            text::draw(hud, fonts, font, words, at * unit, style, colour);
-        };
-        constexpr std::array<std::u8string_view, 6> greetings{u8"Hello!",     u8"Γειά σου!", u8"Привет!",
-                                                              u8"こんにちは", u8"你好",      u8"안녕하세요"};
-        write(greetings[std::size_t(time / 2) % greetings.size()], {32, 22}, 44);
-        for (const auto& line : world->text) // The "text" lines of game.json.
-            if (line.shown(narrow))
-                write(line.words, line.at, line.size);
-        if (!problem.empty()) // ./dev could not use the last save. The game runs on with what it had.
-            write(std::u8string(problem.begin(), problem.end()), {34, 560}, 18, {1, .82f, .3f, 1});
-
         gpu::Lighting light; // Sky and sun come from "scene" in game.json.
         light.clear = vec4(world->sky, 1);
         light.direction = glm::normalize(world->sunToward);
@@ -157,6 +134,8 @@ class MyGame final : public host::Game {
         effects.packedMotion = true; // Animated models report how they moved, so they leave no trail.
         effects.environmentScale = .6f;
         effects.finish = {.filmic = true, .contrast = 1.05f, .saturation = 1.1f, .bloom = .15f};
+        effects.finish.coverageBloom = motionFilter;
+        effects.guardHistory = motionFilter;
         const float aspect = float(width) / float(height);
         auto shot = flight.active() ? flight.camera(aspect) : camera(aspect);
         // Keep at least the horizontal field of a 3:5 window as the player turns.
@@ -165,7 +144,7 @@ class MyGame final : public host::Game {
         const render::ViewInput view{.camera = shot, .width = width, .height = height, .time = time,
                                      .sampling = render::Sampling::temporal};
         pipeline->resize(width, height);
-        pipeline->setHud(hud);
+        pipeline->setHud(hud.draw(width, height, time, world->text, motionFilter, animation, problem));
         (void)world->stage.sync(*pipeline); // Send what was loaded, spawned or removed since the last frame.
         pipeline->draw(view, light, effects, world->stage.policy());
     }

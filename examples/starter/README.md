@@ -20,7 +20,9 @@ cd ../my-game
 
 In PowerShell use `./dev.cmd`. The first run downloads a pinned [Slang](https://github.com/shader-slang/slang) compiler and installs the model importer with pnpm. Later runs rebuild only what changed.
 
-A robot drives with WASD and blends between its Idle and Walk clips. Press Space to leave a blue copy of it behind. Press 1, 2 or 3 for the standard, toon and dissolve looks. Press backtick to fly and again to return.
+A robot drives with WASD and blends between its Idle and Walk clips. Press Space to leave a blue copy of it behind. Press 1, 2 or 3 for the standard, toon and dissolve looks. Press backtick to fly and again to return. Press 4 to try [coverage bloom and the history guard](../../docs/lighting-motion.md), then 4 again for the original filters.
+
+A new player chooses its initial resolution. On Windows, **F5–F8** select Auto, Low, Balanced and Full. In the browser use the list in the lower right. On a touchscreen steer with the stick and tap Space with your other thumb. See [resolution and touch](../../docs/reach.md) for the exact limits and tests.
 
 Leave `./dev` running while you work. [Saving a file changes the running game](#change-it-while-it-runs).
 
@@ -45,7 +47,7 @@ With `./dev` or `./dev --web` running, edit the project and save. Nothing else i
 | `.slang` | Recompile a surface shader and reload it | 1.5–1.8 s | 1.0–1.2 s |
 | C++ | Rebuild, restart and restore the saved game state | 6.3–8.3 s | 9.2–11.0 s |
 
-These are save-to-screen observations from [one 23-save check](../../docs/progress.md#game-developer-interface-review) per player on an RTX 4090, rounded to tenths of a second. Larger scenes take longer. The editor reads the model files on each content save to detect changes and installs the complete set of packs together. It caches the imports while you work. The packaged game has no editor.
+These are save-to-screen observations from [one 23-save check](../../docs/progress.md#game-developer-interface-review) per player on an RTX 4090, rounded to tenths of a second. Larger scenes take longer. The first live model or JSON edit warms an import cache. Later HUD saves check file metadata and reuse unchanged packs. A model save hashes that file again, even if its length and timestamp match. Changed packs and the scene list are installed together. Packaging still uses the normal build. The packaged game has no editor.
 
 **When a save is wrong** the game keeps running with what it had and shows the reason in yellow. Try it. Rename the Walk action in Blender, or put a typing mistake into `game.json`. The message names the file and what to change. Save a good version and it clears.
 
@@ -226,7 +228,7 @@ The [model viewer](../model-viewer/README.md#check-a-model-for-a-game) uses the 
 
 ## Resize and recover
 
-Run the game, move with WASD, then try 2, 3 and 1 while narrowing the window. Portrait mode puts movement and material controls on separate lines. Below a 3:5 aspect ratio the camera widens its vertical field so the turning character stays visible. Wait for the Japanese, Chinese and Korean greetings to check the second font. Very small windows and unusually wide poses can still crop content.
+[The starter HUD](template/host/hud.hpp) draws the labels from `game.json`, supplies fallback fonts and shows reload or animation errors. Run the game, move with WASD, then try 2, 3 and 1 while narrowing the window. Portrait mode puts movement and material controls on separate lines. Below a 3:5 aspect ratio the camera widens its vertical field so the turning character stays visible. Wait for the Japanese, Chinese and Korean greetings to check the second font. Very small windows and unusually wide poses can still crop content.
 
 Use `./dev build` or `./dev build --web` to check a replacement without launching. The build hashes the GLBs, imports changed models under the build folder and waits for the full set before installing it. A rejected import leaves the last successful player usable. Correct the named GLB or move it outside `models/`, then run again. A successful export without a usable clip can still replace motion with a static pose. Check the printed clip names.
 

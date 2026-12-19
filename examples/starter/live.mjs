@@ -246,7 +246,7 @@ export async function develop({ project, folder, player, web, port, extra, make,
     // alone can take over a second. Keep shader edits and older templates on the build path.
     const modelsOnly = [...batch.keys()].every((path) => path === 'game.json' || path.startsWith('models/'));
     const result = modelsOnly && existsSync(actions)
-      ? await refreshModels(project, join(live, 'imports'), join(installed, 'models'), readFileSync(actions, 'utf8'), imports, log)
+      ? await refreshModels(project, join(live, 'imports'), join(installed, 'models'), readFileSync(actions, 'utf8'), imports, log, batch)
       : await make(targets);
     if (!result.ok) {
       const why = problemFrom(result.output, project);

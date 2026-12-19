@@ -25,7 +25,7 @@ export async function runWebGpuProbe({
   bloomCases,
   dimensions,
   exposure,
-  finish,
+  finish, coverageBloom, coverageInput,
 }) {
   if (!navigator.gpu) {
     throw new Error('WebGPU (navigator.gpu) is unavailable in this browser context.');
@@ -127,7 +127,7 @@ export async function runWebGpuProbe({
       device.queue.submit([encoder.finish()]);
     }
 
-    const colourUniforms = buildUniformBuffer({ width, height, mode: MODE_COLOUR, finish, exposure });
+    const colourUniforms = buildUniformBuffer({ width, height, mode: MODE_COLOUR, finish, exposure, coverageBloom, coverageInput });
     const colourReadbacks = [];
     for (const swatch of colourCases) {
       const field = buildSwatchField(swatch.inputLinear, width, height);
@@ -153,7 +153,7 @@ export async function runWebGpuProbe({
     }
 
     const area = bloomCases[0].kind === 'area';
-    const bloomUniforms = buildUniformBuffer({ width, height, mode: area ? MODE_AREA : MODE_BLOOM, finish, exposure });
+    const bloomUniforms = buildUniformBuffer({ width, height, mode: area ? MODE_AREA : MODE_BLOOM, finish, exposure, coverageBloom, coverageInput });
     const bloomReadbacks = [];
     for (const item of bloomCases) {
       const field = buildBloomField(item, width, height);

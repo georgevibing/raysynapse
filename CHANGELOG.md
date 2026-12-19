@@ -6,8 +6,11 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Added
 
+- Play [Signal Crossing](examples/stage-check/README.md#signal-crossing) with `./dev crossing`. Match the rings while the district, suit, rear camera and resolution change together.
+- New games offer [automatic resolution and browser touch controls](docs/reach.md). Key 4 compares two [experimental motion filters](docs/lighting-motion.md).
+- [Stage reports rejected poses and limits bulk edit bytes](docs/stage-recovery.md). Live model and HUD saves reuse unchanged packs.
 - [Load, spawn and remove models while the game runs](docs/stage.md) with `engine::stage::Stage`. Handles move, tint, animate and remove each copy, nothing is sized ahead and a full budget throws an error that names it. Copies of one model draw in one call. 5,000 separately moving copies cost 0.8 ms of main-thread time a frame in Chromium on the test computer.
-- [`Pipeline::edit`](engine/device/README.md#edit-a-scene-under-its-pipeline) lets a scene grow under its pipeline on D3D12 and WebGPU. Appended or rewritten vertices, indices, textures, materials and draws are sent without a new pipeline. Shadow pages, temporal history, render targets and the second raster profile are kept. It needs raster rendering, CPU animation and no live material maps.
+- [`Pipeline::edit`](engine/device/README.md#edit-a-scene-under-its-pipeline) lets a scene grow under its pipeline on D3D12 and WebGPU. Appended or rewritten vertices, indices, textures, materials and draws are sent without a new pipeline. Shadow pages, temporal history, render targets and the second raster profile are kept. It needs raster rendering with compute bends and live material map overrides disabled.
 - [Pose crowds on the GPU](docs/stage.md#pose-crowds-on-the-gpu) with `stage::Stage({}, stage::Skin::gpu)` and `Quality::skinning = stage.skinning()`. Copies still arrive and leave at any time, and shape keys still play.
 - [GPU skinning](docs/skinning.md#add-and-remove-actors-while-the-game-runs) now works together with `Pipeline::edit`, with render targets and with a second raster profile. A `render::Skinning` built from the scene alone takes actors with `add` and gives them up with `remove` while a pipeline draws.
 - The starter keeps its models on a stage. Space leaves a copy of the player behind, and a saved model is loaded into the running game without rebuilding the renderer.
