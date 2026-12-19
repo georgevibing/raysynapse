@@ -25,6 +25,7 @@ constexpr const char* usage = R"(Options
   --smoke N       Draw N scripted frames without a window, then exit
   --tour N        Play N scripted frames in the window at its own pace, then exit
   --capture FILE  Save the last scripted frame as PNG. Uses --smoke 180 if absent
+  --frames DIR    With --smoke, also save every scripted frame as DIR/N.png
   --quality NAME  auto, low, medium or high. F5 through F8 change it during play
   --no-vsync      Do not wait for the display
   --debug         Enable the D3D12 debug layer from Windows Graphics Tools
@@ -53,7 +54,7 @@ fs::path playerFolder() {
 struct Options {
     unsigned width = 1280, height = 720, smoke = 0, tour = 0;
     bool hdrProbe = false; // The tour presses 5 twice and reports Pipeline::output().
-    fs::path capture;
+    fs::path capture, frames;
     fs::path live, resume; // Given by ./dev. See live.hpp.
     bool vsync = true, debug = false, help = false;
     std::optional<host::Preset> quality;
@@ -93,6 +94,8 @@ Options parse(int argc, wchar_t** argv) {
             out.tour = number(next()), out.hdrProbe = true;
         else if (arg == L"--capture")
             out.capture = fs::path(next());
+        else if (arg == L"--frames")
+            out.frames = fs::path(next());
         else if (arg == L"--live")
             out.live = fs::path(next());
         else if (arg == L"--resume")
@@ -325,6 +328,8 @@ void smoke(const Options& options) {
     for (unsigned i = 0; i < options.smoke; ++i) {
         game->update(game->script(i), 1.f / 60);
         game->draw(size.first, size.second);
+        if (!options.frames.empty())
+            game->renderer().capture(options.frames / (std::to_string(i) + ".png"));
     }
     if (!options.capture.empty())
         game->renderer().capture(options.capture);
