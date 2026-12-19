@@ -211,6 +211,10 @@ void Pipeline::prepareShadows(Packet& packet, const Lighting& light, const Effec
     }
     for (size_t i = 0; i < drawRevision.size(); ++i)
         packet.casters[i].revision += drawRevision[i];
+    // A surface that moves with time redraws the shadow pages its padded bounds touch.
+    for (unsigned i = 0; i < packet.casters.size(); ++i)
+        if (packet.motion.moved(i))
+            packet.casters[i].revision += detail::VertexMotion::revision(packet.view.eyeTime.w);
     const bool active = effects.shadows && effects.measurement != Measurement::illuminance;
     shadowSet->build(pageCount, pageSize, active ? shadowOptions : render::shadows::Options{}, *shadowScene,
                      packet.instances, packet.casters, sources, light.direction, light.pointPosition,

@@ -316,10 +316,10 @@ class Pipeline final {
         detail::VertexMotion motion;
         void classify(unsigned id, bool visible, const render::Material& material, const render::DrawStyle& style,
                       bool restart) {
-            // A moving surface can change with time alone, so its shadow pages are redrawn every frame.
-            const bool moves = motion.update(id, material, style, restart, instances[id]);
+            // A moving surface stays bounded by its padding. prepareShadows stamps it with the time.
+            (void)motion.update(id, material, style, restart, instances[id]);
             if (!casters.empty())
-                casters[id] = {visible, style.castsShadow, style.padding, id >= firstDynamic || moves};
+                casters[id] = {visible, style.castsShadow, style.padding, id >= firstDynamic};
             if (masks.empty())
                 return;
             // Keep occlusion and shading independent, even outside both view frusta.
