@@ -333,7 +333,7 @@ test("particles is web only and the default even on Windows", () => {
 });
 
 test("web builds require Emscripten and fall back to an existing player", () => {
-  throwsDev(() => plan(fakeHost({tools: WEB}), "fire", "--web"), /missing Emscripten[^]*emsdk_env/);
+  throwsDev(() => plan(fakeHost({tools: WEB}), "fire", "--web"), /missing Emscripten[^]*set EMSDK/);
   const p = plan(fakeHost({tools: WEB, files: ["out/coal-web/player/index.html"]}), "fire", "--web");
   assert.equal(p.steps[0].status, "reuse");
 });

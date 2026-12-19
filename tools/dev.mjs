@@ -1,4 +1,4 @@
-// RaySynapse developer launcher behind ./dev and dev.cmd. See docs/dev.md.
+// RaySynapse developer launcher behind ./dev, dev.cmd and make start. See docs/dev.md.
 // Builds a player with the documented make target, then launches the native
 // executable or serves the WebGPU folder on 127.0.0.1. Nothing runs through a
 // shell. Batch shims go through cmd.exe only with quoted, validated arguments.
@@ -7,6 +7,7 @@ import {accessSync, constants, readdirSync, readFileSync, realpathSync, statSync
 import {createServer} from "node:net";
 import path from "node:path";
 import {fileURLToPath} from "node:url";
+import {ToolError, activate, fetchSlang, which} from "./toolchain.mjs";
 
 export const MIN_NODE = 24;
 export const LOOPBACK = "127.0.0.1";
@@ -35,7 +36,7 @@ const INSTRUMENTS = {label: "Relay rigs", script: "examples/relay/build.mjs", fi
 
 // Each player names the make target that builds it and the file that proves
 // the build exists. Preset arguments are dropped by --plain. Fixed arguments
-// select the scene and always apply. Prepared files belong to the make target,
+// select the scene and always apply. The menu offers each choice. Prepared files belong to the make target,
 // or to the separate pack step when the player has one.
 export const TARGETS = Object.freeze({
   fire: {
@@ -90,6 +91,7 @@ export const TARGETS = Object.freeze({
     summary: "Short first-person game at the Night Line ticket counter",
     aliases: ["night-shift", "nightshift"],
     guide: "examples/game/README.md",
+    choices: {renderer: {Pipeline: ["--pipeline"], Forward: []}},
     native: {make: "game", exe: "out/game/player/game.exe", prepared: STATION},
     web: {make: "game-web", player: "out/game-web/player", server: "site", prepared: STATION},
   },
@@ -111,7 +113,7 @@ export const TARGETS = Object.freeze({
   },
 });
 
-const COMMANDS = ["new", "list", "doctor", "help"];
+const COMMANDS = ["start", "new", "list", "doctor", "help"];
 const SERVERS = {viewer: "examples/model-viewer/serve.mjs", relay: "examples/relay/serve.mjs", site: "website/serve.mjs"};
 
 const TOOLS = {
@@ -120,7 +122,7 @@ const TOOLS = {
   ctest: {label: "CTest", names: ["ctest"], hint: "CTest ships with CMake. Reinstall CMake or fix PATH."},
   ninja: {label: "Ninja", names: ["ninja"], hint: "Install Ninja and put it on PATH, or set GENERATOR to another CMake generator."},
   slangc: {label: "Slang compiler", names: ["slangc"], hint: "Put slangc from Slang 2026.24 on PATH."},
-  emcmake: {label: "Emscripten", names: ["emcmake"], hint: "Activate Emscripten 7.0.5 with emsdk_env in this terminal, then rerun."},
+  emcmake: {label: "Emscripten", names: ["emcmake"], hint: "Install Emscripten 7.0.5 from https://github.com/emscripten-core/emsdk beside this checkout, or set EMSDK to its folder."},
   msvc: {label: "MSVC x64 compiler"},
   blender: {label: "Blender", names: ["blender"], hint: "Install Blender 5.1, then set BLENDER to its executable or put blender on PATH.", optional: true},
 };
@@ -355,7 +357,10 @@ export function parseCommandLine(argv) {
 
   const [first, ...rest] = positionals;
   const word = first?.toLowerCase();
-  if (first === undefined) request.command = "help";
+  if (first === undefined) {
+    request.command = "help";
+    request.bare = !request.help && !request.given.length;
+  }
   else if (word === "new") {
     request.command = "new";
     request.folder = rest.shift();
@@ -364,7 +369,7 @@ export function parseCommandLine(argv) {
   else if (word === "help") {
     request.command = "help";
     if (rest.length) request.target = resolveTarget(rest.shift());
-  } else if (word === "list" || word === "doctor") request.command = word;
+  } else if (["start", "list", "doctor"].includes(word)) request.command = word;
   else {
     request.command = "run";
     request.target = resolveTarget(first);
@@ -378,7 +383,7 @@ export function parseCommandLine(argv) {
   }
   if (request.json) request.dryRun = true;
   if (request.command !== "run") {
-    const allowed = ["help", "new"].includes(request.command) ? [] : ["--json"];
+    const allowed = ["help", "new", "start"].includes(request.command) ? [] : ["--json"];
     const stray = request.given.find(f => !allowed.includes(f));
     if (stray) throw usageError(`${stray} only applies to player commands such as dev fire.`);
     if (request.extra.length) throw usageError("Arguments after -- need a player command such as dev fire.");
@@ -649,6 +654,7 @@ export async function execute(plan, host) {
     throw portError(error, plan.run.port);
   }
   const command = serverCommand(plan.run.server, plan.run.player, port, host);
+  host.serving?.(buildUrl(port, plan.run.query));
   host.out(paint(host, "dim", `> ${formatCommand(command, host)}`));
   host.out(`${paint(host, "green", "Open")} ${paint(host, "bold", buildUrl(port, plan.run.query))} in desktop Chromium with WebGPU. Press Ctrl+C to stop the server.`);
   const result = await launch(host, command);
@@ -702,6 +708,7 @@ export function usage(host) {
     "RaySynapse dev launcher",
     "",
     "Usage",
+    `  ${dev}                       Open the menu in a terminal, also make start`,
     `  ${dev} <player> [options] [-- player arguments]`,
     `  ${dev} new <folder>          Start your own game from a small template`,
     `  ${dev} list | doctor | help [player]`,
@@ -814,7 +821,7 @@ export async function doctor(host, ctx = createContext(host)) {
   return {ok: true, node: host.nodeVersion, platform: host.platform, root: host.root, tools, visualStudio, port: {number: DEFAULT_PORT, free: portFree}, players};
 }
 
-function formatDoctor(report, host) {
+export function formatDoctor(report, host) {
   const lines = [`RaySynapse dev doctor on ${report.platform} with Node ${report.node}`, "", "Tools"];
   for (const tool of report.tools) {
     const state = tool.ok ? paint(host, "green", "ok     ") : tool.optional ? paint(host, "yellow", "absent ") : paint(host, "red", "missing");
@@ -848,6 +855,8 @@ function reportError(error, host, json) {
   for (const hint of error.hint) host.err(`  ${hint}`);
 }
 
+const openMenu = async host => (await import("./launcher/app.mjs")).open(host);
+
 export async function main(argv, host = createHost()) {
   const json = argv.slice(0, argv.indexOf("--") < 0 ? argv.length : argv.indexOf("--")).includes("--json");
   try {
@@ -855,6 +864,7 @@ export async function main(argv, host = createHost()) {
     const request = parseCommandLine(argv);
     if (request.command === "help") {
       if (request.json) throw usageError("Help has no JSON form.", "Use dev list --json.");
+      if (request.bare && host.interactive) return await openMenu(host);
       let makeTargets = null;
       try {
         if (request.target) makeTargets = loadMakeTargets(host);
@@ -864,12 +874,19 @@ export async function main(argv, host = createHost()) {
       host.out(request.target ? targetHelp(request.target, host, makeTargets) : usage(host));
       return 0;
     }
+    if (request.command === "start") {
+      if (host.interactive) return await openMenu(host);
+      host.out(formatList(listTargets(host), host));
+      host.err("The menu needs an interactive terminal. Run one player directly, for example dev orbit.");
+      return 0;
+    }
     if (request.command === "list") {
       const rows = listTargets(host);
       host.out(request.json ? JSON.stringify({ok: true, players: rows}, null, 2) : formatList(rows, host));
       return 0;
     }
     if (request.command === "doctor") {
+      await host.prepare?.();
       const report = await doctor(host);
       host.out(request.json ? JSON.stringify(report, null, 2) : formatDoctor(report, host));
       return 0;
@@ -885,6 +902,7 @@ export async function main(argv, host = createHost()) {
         throw error.user ? new DevError(error.message) : error;
       }
     }
+    if (!request.noBuild) await host.prepare?.({download: !request.dryRun});
     const plan = planRun(request, host);
     if (request.json) {
       host.out(JSON.stringify(plan, null, 2));
@@ -894,6 +912,7 @@ export async function main(argv, host = createHost()) {
     if (request.dryRun) return 0;
     return await execute(plan, host);
   } catch (error) {
+    if (error instanceof ToolError) error = new DevError(error.summary, {hint: error.hints});
     if (error instanceof DevError) {
       reportError(error, host, json);
       return error.code;
@@ -907,7 +926,7 @@ export function createHost() {
   const platform = process.platform;
   const p = platform === "win32" ? path.win32 : path.posix;
   const root = p.resolve(fileURLToPath(new URL("..", import.meta.url)));
-  let visualStudio;
+  let visualStudio, active;
   // vswhere runs without a shell and only when a hint needs the install path.
   const locateVisualStudio = () => {
     if (platform !== "win32") return null;
@@ -923,7 +942,8 @@ export function createHost() {
     }
   };
   const host = {
-    platform, path: p, root, env: process.env,
+    platform, path: p, root, env: {...process.env},
+    interactive: Boolean(process.stdin.isTTY && process.stdout.isTTY) && process.env.TERM !== "dumb",
     execPath: process.execPath, nodeVersion: process.versions.node,
     color: Boolean(process.stdout.isTTY) && !("NO_COLOR" in process.env) && process.env.TERM !== "dumb",
     isFile(file) {
@@ -961,7 +981,7 @@ export function createHost() {
     run(spec) {
       return new Promise((resolve, reject) => {
         let interrupted = false, settled = false;
-        const child = spawn(spec.file, spec.args, {cwd: spec.cwd, stdio: "inherit", windowsVerbatimArguments: spec.verbatim, windowsHide: false});
+        const child = spawn(spec.file, spec.args, {cwd: spec.cwd, env: host.env, stdio: "inherit", windowsVerbatimArguments: spec.verbatim, windowsHide: false});
         // The terminal already delivers Ctrl+C to the child. Wait for it to
         // exit so the player's own status is reported.
         const onInterrupt = () => { interrupted = true; };
@@ -984,6 +1004,17 @@ export function createHost() {
           finish();
           resolve({code, signal, interrupted});
         });
+      });
+    },
+    // Put installed compilers on PATH once, so no developer shell is needed.
+    // A download only happens for a build.
+    prepare({download = false, log = host.out} = {}) {
+      active ??= activate(host.env).then(env => { host.env = env; });
+      return active.then(async () => {
+        if (!download || which("slangc", host.env)) return;
+        const folder = p.dirname(await fetchSlang(host.env, log));
+        const key = Object.keys(host.env).find(name => name.toUpperCase() === "PATH") ?? "PATH";
+        host.env[key] += p.delimiter + folder;
       });
     },
     out: text => process.stdout.write(text + "\n"),

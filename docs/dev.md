@@ -1,8 +1,31 @@
-# Launch players with dev
+# Build and play
 
-`./dev` builds a player with its make target and starts it. On Windows it opens the Direct3D 12 player. Elsewhere it serves the WebGPU build on 127.0.0.1. It needs Node.js 24 and installs nothing.
+```sh
+make start
+```
 
-## Light the fire
+This opens a menu of every game, demo and tool. Pick one with the arrow keys and press **Enter**. It builds what changed, then opens the Windows player or your browser. **Tab** changes the player and renderer. **I** shows the exact commands. **Esc** stops a page or a build. Projects you made with `new` beside this checkout are listed too.
+
+No developer shell is needed. The menu finds Visual Studio with its CMake and Ninja, and Emscripten when `EMSDK` is set or an `emsdk` folder sits beside the checkout or in your home folder. A missing Slang compiler is downloaded once into `out/tools` and checked. If something else is missing, the entry names it and how to install it.
+
+Without Make, run `./dev`, or `./dev.cmd` on Windows. It opens the same menu. Both need Node.js 24.
+
+| Command | Use |
+| --- | --- |
+| `make start` | Open the menu |
+| `make start GAME=orbit` | Skip the menu. Add `WEB=1` for the browser |
+| `make new DIR=../my-game` | [Start your own game](../examples/starter/README.md) |
+| `make check` | Build and test everything a contribution needs, without a GPU |
+| `make test` | Node tests only |
+| `make docs` | Build the site and serve it |
+
+`make` prints this list. `make help-all` adds the single builds used by CI. Run those from an x64 developer shell, with Emscripten active for the browser targets.
+
+## Launch one player
+
+`./dev` with a name builds a player with its make target and starts it. On Windows it opens the Direct3D 12 player. Elsewhere it serves the WebGPU build on 127.0.0.1.
+
+### Light the fire
 
 From the repository root run
 
@@ -12,9 +35,9 @@ From the repository root run
 
 In PowerShell use `./dev.cmd fire`. In cmd use `dev fire`.
 
-On Windows this runs `make coal`, then opens `out/coal-native/player/last-coal.exe --hearth --scatter --refraction --water --shore`. CMake only rebuilds what changed and the target repeats its CPU tests. The first build needs a Visual Studio 2022 x64 developer shell, CMake, Ninja and `slangc` as described in the [build guide](build.md).
+On Windows this runs `make coal`, then opens `out/coal-native/player/last-coal.exe --hearth --scatter --refraction --water --shore`. CMake only rebuilds what changed and the target repeats its CPU tests. The first build needs the tools in the [build guide](build.md).
 
-Outside a developer shell an existing build still opens. dev prints which tools are missing, the path and time of the build it reuses and how to open an x64 developer shell. Source changes since that build are not included.
+If a tool is missing, an existing build still opens. dev prints what is missing and the path and time of the build it reuses. Source changes since that build are not included.
 
 Try these next.
 
@@ -87,18 +110,19 @@ Exit status is 0 on success, 1 for a build or launch failure, 2 for a usage erro
 
 ## Recover from errors
 
-- **Missing tools.** Without an existing build a launch stops and names each missing tool and how to get it. Add `--dry-run` to see the commands it would run. Run `./dev doctor` for the full report. A missing MSVC compiler includes the exact `Launch-VsDevShell.ps1` and `vcvars64.bat` commands when Visual Studio is installed.
+- **Missing tools.** Without an existing build a launch stops and names each missing tool and how to get it. Add `--dry-run` to see the commands it would run. Run `./dev doctor` for the full report. On Windows install Visual Studio 2022 or newer with Desktop development with C++.
 - **Build failed.** Fix the first compiler error above the message. If an older build exists, dev suggests `--no-build` to open it.
 - **Port in use.** dev checks the port before starting the server. Rerun with `--port 8081` or `--port 0`.
 - **Blender missing.** dev stops before the build when a pack is absent and no player exists. Install Blender or set `BLENDER`, then rerun.
 - **Stale or partial pack.** The build script keeps your files and stops. Rename `out/night-line` or `out/relay-models` to preserve any edits, then rerun with Blender.
 - **Missing make target.** Update the checkout and run `make help` to see the targets. An existing build still opens.
-- **Wrong developer shell.** The default Developer Command Prompt targets x86. dev rejects it and asks for the x64 shell so it does not mix architectures in `out/coal-native`.
+- **Wrong developer shell.** The default Developer Command Prompt targets x86. dev rejects it so it does not mix architectures. Use an ordinary terminal or the x64 shell.
 - **Web page blank.** Use desktop Chromium with hardware WebGPU. Stop the server with Ctrl+C, rebuild and reload.
 
 ## Known limits
 
-- dev does not activate Visual Studio or Emscripten for you. Open the shell first, then run dev.
+- Loading the Visual Studio tools adds about a second to each launch from an ordinary terminal.
+- The menu needs a terminal of at least 40 × 12 characters. Without one, `make start` prints the list. Set `NO_COLOR` for plain text.
 - `--no-build` and the toolchain fallback do not check whether the build is older than the source.
 - dev checks that packs exist. The build scripts decide whether they match. Relay only searches for Blender 5.1 in Program Files, so set `BLENDER` for other versions.
 - Make recipes call `node` from PATH even when `NODE` selects another executable for dev.

@@ -52,7 +52,7 @@ If the player script or WebAssembly takes over 30 seconds after the station unpa
 |---|---|
 | `make game` | Builds `out/game/player/game.exe` and runs the play tests. It does not open the game |
 | `make game-web` | Builds the WebGPU page into `out/game-web/player` |
-| `make game-serve` | Serves the built page on 127.0.0.1. Set `PORT=8081` to change the default 8080 |
+| `make game-serve` | Builds the page if needed and serves it on 127.0.0.1. Set `PORT=8081` to change the default 8080 |
 
 Each player includes the station and both sets of shaders. The web player includes only the final colour maps. Rebuild after changing the pack. Pass `--pack PATH` to `game.exe` to try another compiled station without rebuilding.
 

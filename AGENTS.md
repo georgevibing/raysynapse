@@ -23,7 +23,7 @@ RaySynapse renders content supplied by the caller. A new scene, model, material 
 
 ## Contribution checks
 
-Run `./dev list` (`dev.cmd list` on Windows) to find the runnable tasks. Add `--dry-run` to a task to print its commands without running them. See [developer commands](docs/dev.md).
+Run `make start` for the menu, or `./dev list` (`dev.cmd list` on Windows) in a script to find the runnable tasks. Players are declared once in [dev.mjs](tools/dev.mjs). Add `--dry-run` to a task to print its commands without running them. See [developer commands](docs/dev.md).
 
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) and the affected module guide. Keep the render core usable with GLM alone. Put application-specific logic in an example or host.
 - With every feature or behavior change, update its public guide, example and tests in the same change. Explain how to try it, what to expect, limits and recovery. Update the [first steps](website/guides/start.md) and [documentation navigation](website/docs.mjs) when entry points change.

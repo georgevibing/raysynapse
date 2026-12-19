@@ -16,6 +16,8 @@ A robot appears and drives with **W A S D**. To play your own model, put its `.g
 
 ## See what it can do
 
+From the checkout run `make start`. It opens a menu that builds and launches [every game and demo](../../docs/dev.md), with no developer shell. Or try them in the browser first.
+
 [Build a ringed planet](../../docs/drawing.md) from a sphere and a torus, or [open Pocket Cosmos](https://georgevibing.github.io/raysynapse/viewer/?orrery) in the viewer. Use [MeshBuilder](../../docs/meshes.md) to place your own triangles, share materials and pick a face under the cursor.
 
 To create an effect, [emit particles from your own points or lines](../../docs/fx-runtime.md). Your application decides how to draw each particle. For compute work, see [GPU particles](../../docs/gpu-particles.md) and [grid transport](../../docs/flow.md).
@@ -32,7 +34,7 @@ For a Blender edit, [compile with `--require-clip`](../../docs/playback.md#reloa
 
 ## Play Night Shift
 
-[Night Shift](../../docs/night-shift.md) is a small game in the Night Line station. Press **C** to meet the clerk and **C** again to return. Take the brass key, unlock the route lever and turn to watch the train leave. Use **W A S D** to move, **E** to interact, **F** for the flashlight and **backtick** to fly freely. [Play in your browser](https://georgevibing.github.io/raysynapse/night-shift/?pipeline) or use `./dev game -- --pipeline` for the Windows player. Use `./dev game` to compare with the forward renderer. [Inspect hidden layers](../../docs/night-shift.md#find-overlapping-geometry) with `--pipeline --layers` and **I**. Run `./dev list` (`dev.cmd list` on Windows) to see the tasks, then follow [from clone to fire and game](../../docs/build.md#from-clone-to-fire-and-game).
+[Night Shift](../../docs/night-shift.md) is a small game in the Night Line station. Press **C** to meet the clerk and **C** again to return. Take the brass key, unlock the route lever and turn to watch the train leave. Use **W A S D** to move, **E** to interact, **F** for the flashlight and **backtick** to fly freely. [Play in your browser](https://georgevibing.github.io/raysynapse/night-shift/?pipeline) or use `./dev game -- --pipeline` for the Windows player. Use `./dev game` to compare with the forward renderer. [Inspect hidden layers](../../docs/night-shift.md#find-overlapping-geometry) with `--pipeline --layers` and **I**. Run `make start` to pick it from the menu, or follow [from clone to fire and game](../../docs/build.md#from-clone-to-fire-and-game).
 
 In Pipeline, [share a colour grade](../../docs/night-shift.md#share-a-colour-grade) with the browser controls and compare with **J**. The counter camera has its own [HDR render target](../../docs/display.md). See how the game [lights the room](../../docs/local-probes.md), adds [finish detail](../../examples/game/surfaces.md) and [measures a split frame](../../examples/game/measure/README.md).
 

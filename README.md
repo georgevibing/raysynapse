@@ -53,9 +53,8 @@ The 23:07 is waiting. Press **C** to meet the clockwork clerk, then **C** again 
 Walk with **W A S D**. Press **V** to watch the clerk walk in split view, **F** for the flashlight or **backtick** to fly around the hall.
 
 ```sh
-./dev list
-./dev fire
-./dev game -- --pipeline
+make start                      # menu of every game, demo and tool
+./dev game -- --pipeline        # or go straight to one
 ```
 
 The photometric Pipeline lights the hall with a moving lantern, spotlights and a [baked room](docs/local-probes.md). The monitor is another live camera. Try `./dev game --web -- pipeline` for WebGPU or `./dev game` for the forward fallback.

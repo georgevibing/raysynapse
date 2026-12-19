@@ -40,17 +40,17 @@ With GNU Make, run `make viewer-web` then `make serve` (`PORT=8081` changes the 
 
 The fire and game players build from source on `main`. They are not in the alpha release.
 
-1. **Install the tools.** On Windows use a Visual Studio x64 developer shell with the Windows SDK. Put Node 24, GNU Make, CMake 3.28+, Ninja and [`slangc`](https://github.com/shader-slang/slang/releases/tag/v2026.24) on `PATH`. For the browser builds add Emscripten (`emcmake` on `PATH`).
+1. **Install the tools.** Install Node 24 and GNU Make. On Windows add Visual Studio 2022 or newer with Desktop development with C++. It includes CMake and Ninja. For browser builds add Emscripten 7.0.5 and set `EMSDK`. Elsewhere install CMake 3.28+ and Ninja. The Slang compiler is downloaded once.
 2. **Add the game tools.** Install Blender 5.1. Set `BLENDER` to its executable if it is not on `PATH` or in the standard Windows folder. From the checkout run `pnpm install --frozen-lockfile` once.
-3. **Find the tasks.** Clone and list what you can run.
+3. **Open the menu.** Clone, start and pick something to play.
 
    ```sh
    git clone https://github.com/georgevibing/raysynapse.git
    cd raysynapse
-   ./dev list
+   make start
    ```
 
-   On Windows run `dev.cmd` with the same arguments. Add `--dry-run` to any task to print its commands without running them.
+   Press **I** on an entry to see its commands. Without Make run `./dev`, or `dev.cmd` on Windows.
 4. **Light the fire.** Run `./dev fire` for [The Last Coal](../examples/last-coal/README.md). The Make targets `make coal` and `make coal-serve` build the same example directly.
 5. **Play the game.** Run `./dev game`. The first run exports the Night Line station from Blender into a pack. Take the brass key, then unlock the route lever. Move with **W A S D**, press **E** to interact, **F** for the flashlight and **backtick** for free flight. `make game` and `make game-web` build the native and WebGPU players directly.
 

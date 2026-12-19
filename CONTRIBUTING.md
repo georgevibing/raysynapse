@@ -29,6 +29,6 @@ For a quick check with Node 24, run `pnpm lint` or `node tools/lint.mjs`. No pac
 | Code or examples | Run `make check` for the CPU core, first frame and viewer tests. Look for `Opaque draws: 1`. |
 | Assets, animation or materials | Also run `make portable` for the optional CPU modules. |
 | Guides or site | Follow [site setup](website/README.md), run `make site` and preview the page with `make docs`. |
-| Rendering | Build the [viewer](examples/model-viewer/README.md) with `make viewer` on Windows or `make viewer-web` and `make serve` for WebGPU. For a custom flight shader, use `make docs`. |
+| Rendering | Build the [viewer](examples/model-viewer/README.md) from the `make start` menu for Windows or WebGPU. For a custom flight shader, use `make docs`. |
 
 For visual changes, compare the same view in motion before and after the change. Include the backend, GPU, quality setting and any experimental options. Identify custom shaders and use actual renderer captures. If you lack the hardware, describe the check another contributor can run.
