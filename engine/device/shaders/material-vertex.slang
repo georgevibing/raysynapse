@@ -4,17 +4,17 @@
 // It moves each vertex in mesh space before the world transform, in the camera,
 // sun map and shadow page passes. See docs/shaders.md.
 struct MaterialVertexInput {
-    float3 position;   // Mesh space, metres, after skinning, morphs and vertex edits.
+    float3 position;   // Mesh space, in the mesh's own units, after skinning, morphs and vertex edits.
     float3 normal;     // Mesh space.
     float4 tangent;    // Mesh space. w is the handedness.
     float2 uv;
     float4 color;      // Vertex colour.
     float4 parameters; // DrawStyle::parameters of the frame being evaluated.
     float time;        // ViewInput::time of the frame being evaluated, in seconds.
-    float3 origin;     // World position of the mesh origin in that frame, metres.
+    float3 origin;     // World position of the mesh origin in that frame, in world units.
 };
 struct MaterialVertex {
-    float3 position; // Mesh space, metres. Starts as the input.
+    float3 position; // Mesh space, in the same units. Starts as the input.
     float3 normal;   // Mesh space. Normalized after the world transform.
     float3 tangent;  // Mesh space. The handedness stays.
 };
