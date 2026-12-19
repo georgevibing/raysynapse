@@ -39,6 +39,8 @@ The line under the title shows how many blocks are loaded, how many robots are p
 
 Each frame draws the monitor first and the main view second, then presents both. The robots are posed once and both views use that pose.
 
+The sun shadows the streets in three [cascades](../../docs/sun-shadows.md) of 1024 out to 90 m. The monitor and the main view each fit their own, so a frame redraws up to six shadow pages while the cameras move. They take 12 MiB.
+
 ## Check it
 
 ```sh
