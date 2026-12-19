@@ -83,7 +83,8 @@ struct Slot {
         return true;
     }
 };
-inline void capture(Context& context, Display& display, bool rendered, const std::filesystem::path& path) {
+inline void capture(Context& context, Display& display, bool rendered, const std::filesystem::path& path,
+                    float paperWhite = 0) {
     if (display.chain())
         throw std::logic_error("Display capture requires an offscreen device");
     if (!rendered)
@@ -97,6 +98,6 @@ inline void capture(Context& context, Display& display, bool rendered, const std
     d3d12::transition(*list.Get(), surface, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_PRESENT);
     context.wait(context.submit(*list.Get()));
     context.diagnostics();
-    copy.save(path);
+    copy.save(path, paperWhite);
 }
 } // namespace engine::gpu::d3d12

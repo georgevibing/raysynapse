@@ -209,6 +209,9 @@ Set [Effects](pipeline.hpp) per frame. Use finite nonnegative strengths and dist
 | `reflections` | DXR reflection strength, default 1. Set 0 to skip the reflected ray |
 | `feedback` | Upper bound on temporal history weight, default 0.9. Use 0 to disable reuse. Values must be below 1 |
 | `packedMotion` | Off by default. Enable when all deformed draws carry previous local positions and packed RGB8 |
+| `exposure` | Manual by default, using `Lighting::exposure`. `ExposureMode::automatic` meters each view on the GPU and adapts at rates in 1/s. Needs `Quality::outputPass` and `engine_stage_output`. See [automatic exposure](../../docs/exposure.md) |
+
+`Pipeline::setOutput({.hdr = gpu::Hdr::available})` sends highlights above paper white to an HDR display: FP16 scRGB on Windows, an `rgba16float` canvas with extended tone mapping in the browser. `output()` reports what is in use and why. See [HDR display output](../../docs/hdr-display.md).
 
 **Raster.** The [light pass](shaders/transport.slang) renders directional-light depth, normals and outgoing light. [Filtering](shaders/bounce.slang) uses nine shadow taps and samples a rotating disk on this reflective shadow map to approximate one diffuse bounce. Only the nearest surface seen by the light contributes at each texel. Thin geometry can leak light. The point light is unshadowed. The light pass still runs with direct shadows off.
 

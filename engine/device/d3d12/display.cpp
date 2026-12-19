@@ -1,4 +1,5 @@
 #include "display.hpp"
+#include <algorithm>
 #include <stdexcept>
 
 namespace engine::gpu::d3d12 {
@@ -15,12 +16,15 @@ void checkExtent(UINT width, UINT height) {
         throw std::invalid_argument("Invalid render extent");
 }
 
-void Display::create(Context& context, HWND window, UINT width, UINT height) {
-    checkExtent(width, height);
+void Display::create(Context& context, HWND owner, UINT w, UINT h) {
+    checkExtent(w, h);
+    window = owner;
+    width = w;
+    height = h;
     if (window) {
         DXGI_SWAP_CHAIN_DESC1 desc{};
-        desc.Width = width;
-        desc.Height = height;
+        desc.Width = w;
+        desc.Height = h;
         desc.Format = OUTPUT_FORMAT;
         desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
         desc.BufferCount = FRAME_COUNT;
@@ -36,19 +40,30 @@ void Display::create(Context& context, HWND window, UINT width, UINT height) {
     }
 }
 
-void Display::resize(Context& context, Descriptors& rtvs, UINT width, UINT height,
+void Display::resize(Context& context, Descriptors& rtvs, UINT w, UINT h,
                      const D3D12_CLEAR_VALUE* offscreenClear) {
-    checkExtent(width, height);
+    checkExtent(w, h);
+    width = w;
+    height = h;
     if (images[0]) {
         context.drain();
         for (auto& image : images)
             image.Reset();
         if (swap)
-            check(swap->ResizeBuffers(FRAME_COUNT, width, height, OUTPUT_FORMAT,
+            check(swap->ResizeBuffers(FRAME_COUNT, width, height, format,
                                       context.tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0U),
                   "Resize swap chain");
     }
-    const auto display = imageDesc(width, height, OUTPUT_FORMAT, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
+    // The hint must name the surface format. HDR surfaces start black.
+    D3D12_CLEAR_VALUE clear{};
+    if (offscreenClear) {
+        clear = *offscreenClear;
+        clear.Format = format;
+        if (format != OUTPUT_FORMAT)
+            clear.Color[0] = clear.Color[1] = clear.Color[2] = 0;
+    }
+    offscreenClear = offscreenClear ? &clear : nullptr;
+    const auto display = imageDesc(width, height, format, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
     if (swap) {
         for (UINT i = 0; i < FRAME_COUNT; ++i) {
             check(swap->GetBuffer(i, IID_PPV_ARGS(&images[i])), "Get display buffer");
@@ -59,6 +74,67 @@ void Display::resize(Context& context, Descriptors& rtvs, UINT width, UINT heigh
                                    L"Offscreen display", offscreenClear);
         context.gpu->CreateRenderTargetView(images[0].Get(), nullptr, rtvs.cpu(0));
     }
+}
+
+void Display::encode(Context& context, Descriptors& rtvs, bool hdr) {
+    const auto next = hdr ? HDR_FORMAT : OUTPUT_FORMAT;
+    if (next == format)
+        return;
+    context.drain();
+    for (auto& image : images)
+        image.Reset();
+    format = next;
+    if (swap) {
+        check(swap->ResizeBuffers(FRAME_COUNT, width, height, format,
+                                  context.tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0U),
+              "Change swap chain format");
+        const auto space = hdr ? DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709 : DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+        UINT support = 0;
+        if (SUCCEEDED(swap->CheckColorSpaceSupport(space, &support)) &&
+            (support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT))
+            check(swap->SetColorSpace1(space), "Set swap chain colour space");
+    }
+    const D3D12_CLEAR_VALUE black{format, {{0, 0, 0, 1}}};
+    resize(context, rtvs, width, height, &black);
+}
+
+Display::Capability Display::probe() {
+    if (!window)
+        return {false, 0, "An offscreen display has no monitor"};
+    if (!probing || !probing->IsCurrent()) {
+        probing.Reset();
+        check(CreateDXGIFactory2(0, IID_PPV_ARGS(&probing)), "Create DXGI factory for display checks");
+    }
+    RECT box{};
+    if (!GetWindowRect(window, &box))
+        return {false, 0, "The window has no position"};
+    // The display holding most of the window decides, as in the Microsoft D3D12HDR sample.
+    ComPtr<IDXGIOutput6> best;
+    LONG most = -1;
+    ComPtr<IDXGIAdapter1> adapter;
+    for (UINT a = 0; probing->EnumAdapters1(a, &adapter) != DXGI_ERROR_NOT_FOUND; ++a) {
+        ComPtr<IDXGIOutput> output;
+        for (UINT o = 0; adapter->EnumOutputs(o, &output) != DXGI_ERROR_NOT_FOUND; ++o) {
+            DXGI_OUTPUT_DESC desc{};
+            ComPtr<IDXGIOutput6> six;
+            if (FAILED(output->GetDesc(&desc)) || FAILED(output.As(&six)))
+                continue;
+            const auto& r = desc.DesktopCoordinates;
+            const LONG overlap = std::max(0L, std::min(box.right, r.right) - std::max(box.left, r.left)) *
+                                 std::max(0L, std::min(box.bottom, r.bottom) - std::max(box.top, r.top));
+            if (overlap > most) {
+                most = overlap;
+                best = six;
+            }
+        }
+    }
+    if (!best)
+        return {false, 0, "No display output was found"};
+    DXGI_OUTPUT_DESC1 desc{};
+    check(best->GetDesc1(&desc), "Read display colour space");
+    if (desc.ColorSpace != DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020)
+        return {false, desc.MaxLuminance, "The display is not in HDR mode. Turn on Use HDR in Windows display settings"};
+    return {true, desc.MaxLuminance, {}};
 }
 
 void Display::present(Context& context, bool vsync) {

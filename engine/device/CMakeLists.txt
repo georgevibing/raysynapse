@@ -175,10 +175,31 @@ engine_cutout_shaders(atmosphere -DATMOSPHERE=1)
 add_custom_target(engine-atmosphere-shaders DEPENDS ${sky})
 set_property(TARGET engine-atmosphere-shaders PROPERTY FILES "${sky}")
 
+# Output pass: automatic exposure and HDR display. The resolve writes linear
+# colour for it instead of display codes. Staged only by engine_stage_output.
+set(output "${CMAKE_CURRENT_SOURCE_DIR}/shaders/output.slang")
+engine_shader(meter "${dir}" output-meter "${output}" meterScene compute -DMETER=1)
+engine_shader(adapt "${dir}" output-adapt "${output}" adaptExposure compute -DADAPT=1)
+engine_shader(outputVS "${dir}" output-vs "${output}" vsOutput vertex -DDISPLAY=1)
+engine_shader(outputPS "${dir}" output-ps "${output}" psOutput fragment -DDISPLAY=1)
+set(outputs "${meter}" "${adapt}" "${outputVS}" "${outputPS}")
+foreach(profile IN ITEMS physical atmosphere)
+    set(flags -DPHOTOMETRIC=1 -DLINEAR_OUTPUT=1)
+    if(profile STREQUAL "atmosphere")
+        list(APPEND flags -DATMOSPHERE=1)
+    endif()
+    engine_shader(one "${dir}" ${profile}-linear-resolve-ps "${resolve}" psResolve fragment ${flags})
+    engine_shader(four "${dir}" ${profile}-linear-resolve4-ps "${resolve}" psResolve fragment ${flags} -DFOUR_SAMPLES=1)
+    list(APPEND outputs "${one}" "${four}")
+endforeach()
+add_custom_target(engine-output-shaders DEPENDS ${outputs})
+set_property(TARGET engine-output-shaders PROPERTY FILES "${outputs}")
+
 add_custom_target(engine-pipeline-shaders DEPENDS ${passes})
 set_property(TARGET engine-pipeline-shaders PROPERTY FILES "${passes}")
 if(PROJECT_IS_TOP_LEVEL)
-    add_dependencies(engine-device engine-forward-shaders engine-hud-shaders engine-pipeline-shaders)
+    add_dependencies(engine-device engine-forward-shaders engine-hud-shaders engine-pipeline-shaders
+                     engine-output-shaders)
 endif()
 if(BUILD_TESTING)
     add_executable(engine-device-tests tests.cpp)
@@ -244,6 +265,11 @@ endfunction()
 
 function(engine_stage_photometric target)
     engine_stage_shaders(${target} engine-photometric-shaders ${ARGN})
+endfunction()
+
+# Automatic exposure and HDR output. Pair with Quality::outputPass.
+function(engine_stage_output target)
+    engine_stage_shaders(${target} engine-output-shaders)
 endfunction()
 
 function(engine_stage_joint_filtering target)

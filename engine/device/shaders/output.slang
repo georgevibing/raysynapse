@@ -1,0 +1,158 @@
+// Output pass of gpu::Pipeline: meter, adapt and encode for the display.
+// Scalar functions also run in the portable output tests. See docs/exposure.md.
+#include "display.slang"
+
+static const uint OUTPUT_BINS=128u;
+static const float METER_FLOOR=-14.f; // log2 cd/m2 of the darkest voting pixel
+static const float METER_SPAN=32.f;   // log2 range covered by the bins
+static const float FRACTION_SCALE=255.f;
+
+// Bin position of a scene luminance in cd/m2, or a negative value for a pixel
+// too dark to vote. The integer part is the bin, the rest the place inside it.
+float meterPosition(float luminance) {
+    if(!(luminance>exp2(METER_FLOOR))) return -1.f;
+    float x=(log2(luminance)-METER_FLOOR)*(float(OUTPUT_BINS)/METER_SPAN);
+    return min(x,float(OUTPUT_BINS)-.001f);
+}
+// One frame of exponential adaptation in EV. Exact for any frame time while the
+// target holds still, so the time constant is 1 / rate at every frame rate.
+float adaptStep(float current,float target,float seconds,float brighter,float darker) {
+    float rate=target>current ? brighter : darker;
+    return current+(target-current)*(1.f-exp(-seconds*rate));
+}
+
+#ifndef __cplusplus
+struct OutputFrame {
+    float4 exposure; // x pre-exposure gain, y automatic, z cut, w seconds
+    float4 adapt;    // x brighter, y darker, z compensation, w EV100 without votes
+    float4 meter;    // x low, y high, z minimum, w maximum
+    float4 tone;     // Finish: filmic, temperature, contrast, saturation
+    float4 display;  // x HDR, y headroom, z output scale, w finish active
+    uint4 view;      // x state slot, y width, z height, w unused
+    uint4 frame;     // x this view's frame number
+};
+[[vk::binding(0,0)]] ConstantBuffer<OutputFrame> output : register(b0);
+
+#ifdef METER
+[[vk::binding(1,0)]] Texture2D<float4> scene : register(t0);
+[[vk::binding(2,0)]] RWStructuredBuffer<Atomic<uint>> bins : register(u0);
+groupshared Atomic<uint> localCount[OUTPUT_BINS];
+groupshared Atomic<uint> localFraction[OUTPUT_BINS];
+
+// One vote per 2x2 block. Alpha holds the pre-exposed luminance, or a negative
+// marker for inspection views that must not vote.
+[shader("compute")][numthreads(16,16,1)]
+void meterScene(uint3 id:SV_DispatchThreadID,uint index:SV_GroupIndex) {
+    if(index<OUTPUT_BINS) {
+        localCount[index].store(0u);
+        localFraction[index].store(0u);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    uint2 pixel=id.xy*2u;
+    if(all(pixel<output.view.yz)) {
+        float exposed=scene.Load(int3(int2(pixel),0)).a;
+        float position=exposed>=0. ? meterPosition(exposed/output.exposure.x) : -1.;
+        if(position>=0.) {
+            uint bin=uint(position);
+            localCount[bin].add(1u);
+            localFraction[bin].add(uint((position-float(bin))*FRACTION_SCALE+.5));
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if(index<OUTPUT_BINS) {
+        uint count=localCount[index].load();
+        if(count!=0u) {
+            bins[index].add(count);
+            bins[OUTPUT_BINS+index].add(localFraction[index].load());
+        }
+    }
+}
+#endif
+
+#ifdef ADAPT
+[[vk::binding(2,0)]] RWStructuredBuffer<uint> bins : register(u0);
+[[vk::binding(3,0)]] RWStructuredBuffer<float4> states : register(u1);
+groupshared uint counts[OUTPUT_BINS];
+groupshared uint fractions[OUTPUT_BINS];
+
+// One group. Read and clear the histogram, then one thread forms the trimmed
+// mean and steps the view's state: x EV100, y gain, z metered EV100, w valid.
+[shader("compute")][numthreads(128,1,1)]
+void adaptExposure(uint index:SV_GroupIndex) {
+    counts[index]=bins[index];
+    fractions[index]=bins[OUTPUT_BINS+index];
+    bins[index]=0u;
+    bins[OUTPUT_BINS+index]=0u;
+    GroupMemoryBarrierWithGroupSync();
+    if(index!=0u) return;
+    float total=0.;
+    for(uint i=0u;i<OUTPUT_BINS;++i) total+=float(counts[i]);
+    float lo=total*output.meter.x, hi=total*output.meter.y;
+    float before=0., kept=0., sum=0.;
+    for(uint i=0u;i<OUTPUT_BINS;++i) {
+        float count=float(counts[i]);
+        if(count==0.) continue;
+        float taken=max(0.,min(before+count,hi)-max(before,lo));
+        before+=count;
+        if(taken>0.) {
+            float inside=float(fractions[i])/(FRACTION_SCALE*count);
+            sum+=taken*(METER_FLOOR+(float(i)+inside)*(METER_SPAN/float(OUTPUT_BINS)));
+            kept+=taken;
+        }
+    }
+    uint slot=output.view.x*2u;
+    float4 last=states[slot];
+    bool valid=last.w>0. && output.exposure.z==0.;
+    float metered, target;
+    if(kept>0.) {
+        metered=sum/kept+3.; // EV100 = log2(L * 100 / 12.5)
+        target=clamp(metered,output.meter.z,output.meter.w)-output.adapt.z;
+    } else {
+        metered=valid ? last.z : output.adapt.w;
+        target=valid ? last.x : output.adapt.w;
+    }
+    float ev=valid ? adaptStep(last.x,target,output.exposure.w,output.adapt.x,output.adapt.y) : target;
+    states[slot]=float4(ev,exp2(-ev)/1.2,metered,1.);
+    states[slot+1u]=float4(asfloat(output.frame.x),total,target,0.);
+}
+#endif
+
+#ifdef DISPLAY
+[[vk::binding(1,0)]] Texture2D<float4> scene : register(t0);
+[[vk::binding(4,0)]] StructuredBuffer<float4> states : register(t1);
+
+float4 vsOutput(uint id:SV_VertexID):SV_Position {
+    float2 xy=float2((id<<1u)&2u,id&2u);
+    return float4(xy*float2(2,-2)+float2(-1,1),0,1);
+}
+float3 encodeHdr(float3 display) {
+#ifdef WEB
+    // The extended canvas reads sRGB-encoded values with 1 at the system's SDR white.
+    return float3(srgbEncode(display.r),srgbEncode(display.g),srgbEncode(display.b));
+#else
+    return display*output.display.z; // scRGB: 1 is 80 nits
+#endif
+}
+float4 psOutput(float4 position:SV_Position):SV_Target0 {
+    float4 c=scene.Load(int3(int2(position.xy),0));
+    bool hdr=output.display.x>0.;
+    if(c.a<0.) {
+        // Inspection views are display codes already. Show them at paper white.
+        if(!hdr) return float4(c.rgb,1);
+#ifdef WEB
+        return float4(c.rgb,1);
+#else
+        float3 lin=float3(srgbDecode(c.r),srgbDecode(c.g),srgbDecode(c.b));
+        return float4(lin*output.display.z,1);
+#endif
+    }
+    float gain=output.exposure.y>0. ? states[output.view.x*2u].y : output.exposure.x;
+    float3 exposed=max(0,c.rgb*(gain/output.exposure.x));
+    if(!hdr) {
+        if(output.display.w>0.) return float4(toFinishedDisplay(exposed,output.tone),1);
+        return float4(toDisplay(exposed),1);
+    }
+    return float4(encodeHdr(toOutputDisplay(exposed,output.tone,output.display.y)),1);
+}
+#endif
+#endif

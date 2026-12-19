@@ -1,0 +1,228 @@
+#pragma once
+// Output pass of the WebGPU Pipeline: automatic exposure and the extended-range
+// canvas. Mirrors d3d12/output.hpp. The resolve writes exposed linear colour and
+// its luminance into a view-sized RGBA16F image. This pass meters it, adapts the
+// view's exposure on the GPU and maps it to the canvas or target. Readings come
+// back through mapAsync and never block the page.
+
+#include "scene-pass.hpp"
+#include "../hud.hpp"
+#include "../output.hpp"
+#include <cstring>
+#include <memory>
+#include <vector>
+
+namespace engine::webgpu {
+
+class OutputPass {
+  public:
+    static constexpr unsigned SLOTS = 1 + unsigned(gpu::maxTargets);
+    static constexpr unsigned SPARE = 8; // Readback buffers that may be in flight.
+
+    void create(const wgpu::Device& device, const wgpu::ShaderModule& meterModule,
+                const wgpu::ShaderModule& adaptModule, const wgpu::ShaderModule& vs, const wgpu::ShaderModule& ps) {
+        using namespace wgpu;
+        gpu = device;
+        const auto make = [&](std::initializer_list<BindGroupLayoutEntry> entries) {
+            const BindGroupLayoutDescriptor desc{.entryCount = entries.size(), .entries = entries.begin()};
+            return gpu.CreateBindGroupLayout(&desc);
+        };
+        const auto compute = ShaderStage::Compute;
+        const auto texture = [](unsigned id, ShaderStage stage) {
+            return BindGroupLayoutEntry{.binding = id, .visibility = stage,
+                                        .texture = {.sampleType = TextureSampleType::UnfilterableFloat}};
+        };
+        const auto writable = [](unsigned id) {
+            return BindGroupLayoutEntry{.binding = id, .visibility = ShaderStage::Compute,
+                                        .buffer = {.type = BufferBindingType::Storage}};
+        };
+        meterLayout = make({uniform(0, compute), texture(1, compute), writable(2)});
+        adaptLayout = make({uniform(0, compute), writable(2), writable(3)});
+        showLayout = make({uniform(0, FRAGMENT), texture(1, FRAGMENT), storage(4, FRAGMENT)});
+        const auto pipelineLayout = [&](const BindGroupLayout& one) {
+            const PipelineLayoutDescriptor desc{.bindGroupLayoutCount = 1, .bindGroupLayouts = &one};
+            return gpu.CreatePipelineLayout(&desc);
+        };
+        const ComputePipelineDescriptor meterDesc{.layout = pipelineLayout(meterLayout),
+                                                  .compute = {.module = meterModule, .entryPoint = "meterScene"}};
+        meter = gpu.CreateComputePipeline(&meterDesc);
+        const ComputePipelineDescriptor adaptDesc{.layout = pipelineLayout(adaptLayout),
+                                                  .compute = {.module = adaptModule, .entryPoint = "adaptExposure"}};
+        adapt = gpu.CreateComputePipeline(&adaptDesc);
+        vertexModule = vs;
+        pixelModule = ps;
+        showPipelineLayout = pipelineLayout(showLayout);
+        sdr = show(OUTPUT);
+        constexpr size_t frameBytes = 256; // Uniform offsets align to 256 bytes.
+        const BufferDescriptor frames{.usage = BufferUsage::Uniform | BufferUsage::CopyDst,
+                                      .size = frameBytes * SLOTS};
+        constants = gpu.CreateBuffer(&frames);
+        const BufferDescriptor histogram{.usage = BufferUsage::Storage, .size = gpu::detail::outputBins * 8};
+        bins = gpu.CreateBuffer(&histogram); // WebGPU zeroes new buffers.
+        const BufferDescriptor state{.usage = BufferUsage::Storage | BufferUsage::CopySrc, .size = SLOTS * 32};
+        states = gpu.CreateBuffer(&state);
+        views.resize(SLOTS);
+        adaptGroups.resize(SLOTS);
+        for (unsigned i = 0; i < SLOTS; ++i)
+            adaptGroups[i] = group(adaptLayout, {slice(i), bind(2, bins), bind(3, states)});
+        inbox = std::make_shared<Inbox>();
+    }
+    [[nodiscard]] bool ready() const { return bool(meter); }
+    void enableHdr() {
+        if (!hdr)
+            hdr = show(HDR);
+    }
+
+    // The resolve target for a view, made again when its size changes.
+    const wgpu::TextureView& prepare(unsigned slot, unsigned width, unsigned height) {
+        auto& view = views.at(slot);
+        if (view.texture && view.texture.GetWidth() == width && view.texture.GetHeight() == height)
+            return view.view;
+        const wgpu::TextureDescriptor desc{.label = "Linear display",
+                                           .usage = ATTACH,
+                                           .dimension = wgpu::TextureDimension::e2D,
+                                           .size = {width, height, 1},
+                                           .format = HDR};
+        if (view.texture)
+            view.texture.Destroy();
+        view.texture = gpu.CreateTexture(&desc);
+        view.view = view.texture.CreateView();
+        view.meter = group(meterLayout, {slice(slot), bind(1, view.view), bind(2, bins)});
+        view.show = group(showLayout, {slice(slot), bind(1, view.view), bind(4, states)});
+        return view.view;
+    }
+    void release(unsigned slot) {
+        auto& view = views.at(slot);
+        if (view.texture)
+            view.texture.Destroy();
+        view = {};
+    }
+
+    // After the resolve pass. Writes the view's constants, meters and adapts when
+    // automatic, then maps the linear image into output.
+    void encode(const wgpu::Queue& queue, const wgpu::CommandEncoder& encoder, const gpu::detail::OutputFrame& frame,
+                const wgpu::TextureView& output, bool hdrOutput) {
+        const unsigned slot = frame.view.x;
+        auto& view = views.at(slot);
+        queue.WriteBuffer(constants, slot * 256, &frame, sizeof(frame));
+        if (frame.exposure.y > 0) {
+            auto pass = encoder.BeginComputePass();
+            pass.SetPipeline(meter);
+            pass.SetBindGroup(0, view.meter);
+            pass.DispatchWorkgroups((frame.view.y / 2 + 16) / 16, (frame.view.z / 2 + 16) / 16, 1);
+            pass.SetPipeline(adapt);
+            pass.SetBindGroup(0, adaptGroups[slot]);
+            pass.DispatchWorkgroups(1, 1, 1);
+            pass.End();
+            pending = take();
+            if (pending.buffer) {
+                encoder.CopyBufferToBuffer(states, slot * 32, pending.buffer, 0, 32);
+                pending.slot = slot;
+            }
+        }
+        if (hdrOutput && !hdr)
+            throw std::logic_error("Enable the HDR output before drawing it");
+        auto color = attachment(output);
+        const wgpu::RenderPassDescriptor desc{.label = "Output", .colorAttachmentCount = 1,
+                                              .colorAttachments = &color};
+        auto pass = encoder.BeginRenderPass(&desc);
+        pass.SetPipeline(hdrOutput ? hdr : sdr);
+        pass.SetBindGroup(0, view.show);
+        pass.Draw(3);
+        pass.End();
+    }
+
+    // Call after the submission that holds the last encode. Starts its readback.
+    void submitted() {
+        if (!pending.buffer)
+            return;
+        auto box = inbox;
+        auto buffer = pending.buffer;
+        const unsigned slot = pending.slot;
+        pending = {};
+        buffer.MapAsync(wgpu::MapMode::Read, 0, 32, wgpu::CallbackMode::AllowSpontaneous,
+                        [box, buffer, slot](wgpu::MapAsyncStatus status, wgpu::StringView) {
+                            if (status == wgpu::MapAsyncStatus::Success) {
+                                float values[8];
+                                std::memcpy(values, buffer.GetConstMappedRange(0, 32), sizeof(values));
+                                buffer.Unmap();
+                                box->readings.push_back({slot, gpu::detail::parseReading(values)});
+                                box->idle.push_back(buffer);
+                            }
+                        });
+    }
+    // Readings that arrived since the last call.
+    template <class Read> void poll(Read&& read) {
+        if (!inbox)
+            return;
+        for (const auto& [slot, reading] : inbox->readings)
+            read(slot, reading);
+        inbox->readings.clear();
+    }
+
+  private:
+    struct View {
+        wgpu::Texture texture;
+        wgpu::TextureView view;
+        wgpu::BindGroup meter, show;
+    };
+    struct Inbox {
+        std::vector<std::pair<unsigned, gpu::ExposureReading>> readings;
+        std::vector<wgpu::Buffer> idle;
+    };
+    struct Pending {
+        wgpu::Buffer buffer;
+        unsigned slot = 0;
+    };
+    wgpu::Device gpu;
+    wgpu::ComputePipeline meter, adapt;
+    wgpu::RenderPipeline sdr, hdr;
+    wgpu::BindGroupLayout meterLayout, adaptLayout, showLayout;
+    wgpu::PipelineLayout showPipelineLayout;
+    wgpu::ShaderModule vertexModule, pixelModule;
+    wgpu::Buffer constants, bins, states;
+    std::vector<View> views;
+    std::vector<wgpu::BindGroup> adaptGroups;
+    std::shared_ptr<Inbox> inbox;
+    Pending pending;
+    unsigned created = 0;
+
+    wgpu::BindGroupEntry slice(unsigned slot) const {
+        auto entry = bind(0, constants);
+        entry.offset = slot * 256;
+        entry.size = sizeof(gpu::detail::OutputFrame);
+        return entry;
+    }
+    wgpu::BindGroup group(const wgpu::BindGroupLayout& schema, std::initializer_list<wgpu::BindGroupEntry> entries) const {
+        const wgpu::BindGroupDescriptor desc{.layout = schema, .entryCount = entries.size(), .entries = entries.begin()};
+        return gpu.CreateBindGroup(&desc);
+    }
+    // A free readback buffer, or none when all are still on their way.
+    Pending take() {
+        if (!inbox->idle.empty()) {
+            Pending next{inbox->idle.back()};
+            inbox->idle.pop_back();
+            return next;
+        }
+        if (created == SPARE)
+            return {};
+        ++created;
+        const wgpu::BufferDescriptor desc{.usage = wgpu::BufferUsage::MapRead | wgpu::BufferUsage::CopyDst, .size = 32};
+        return {gpu.CreateBuffer(&desc)};
+    }
+    wgpu::RenderPipeline show(wgpu::TextureFormat format) const {
+        using namespace wgpu;
+        const ColorTargetState target{.format = format};
+        const FragmentState fragment{.module = pixelModule, .entryPoint = "psOutput", .targetCount = 1,
+                                     .targets = &target};
+        const RenderPipelineDescriptor desc{
+            .label = "Output",
+            .layout = showPipelineLayout,
+            .vertex = {.module = vertexModule, .entryPoint = "vsOutput"},
+            .primitive = {.topology = PrimitiveTopology::TriangleList, .cullMode = CullMode::None},
+            .fragment = &fragment};
+        return gpu.CreateRenderPipeline(&desc);
+    }
+};
+
+} // namespace engine::webgpu

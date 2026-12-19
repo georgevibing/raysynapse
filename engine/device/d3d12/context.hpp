@@ -107,7 +107,9 @@ class Mapping {
 class Capture {
   public:
     void record(Context& device, List& list, ID3D12Resource& surface);
-    void save(const std::filesystem::path& path) const;
+    // An FP16 scRGB surface writes linear values to a .pfm path, or an SDR PNG in
+    // which paperWhite nits are display white and brighter light clips.
+    void save(const std::filesystem::path& path, float paperWhite = 0) const;
 
   private:
     Resource staging;

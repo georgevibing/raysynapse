@@ -1,0 +1,255 @@
+// CPU references for the output pass: histogram metering, adaptation, the
+// HDR tone curve and the scRGB encoding. The scalar functions come from the
+// shader sources. Double-precision references decide each tolerance.
+#include "output.hpp"
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+namespace outputMath {
+using std::abs;
+using std::clamp;
+using std::exp;
+using std::exp2;
+using std::log2;
+using std::max;
+using std::min;
+using std::pow;
+using uint = unsigned;
+#include "shaders/output.slang"
+} // namespace outputMath
+
+using namespace engine::gpu;
+int failures = 0;
+void expect(bool ok, const std::string& what) {
+    if (!ok) {
+        std::fprintf(stderr, "output: FAILED %s\n", what.c_str());
+        ++failures;
+    }
+}
+template <class F> void rejects(F&& f, const char* field) {
+    try {
+        f();
+    } catch (const std::invalid_argument& e) {
+        expect(std::string(e.what()).find(field) != std::string::npos, std::string("message names ") + field);
+        return;
+    }
+    expect(false, std::string("rejects ") + field);
+}
+
+// Exact trimmed mean of log2 luminance over the [low, high] share of the
+// voting pixels, as EV100 with K = 12.5 and S = 100.
+double referenceEv(std::vector<double> luminance, double low, double high) {
+    std::erase_if(luminance, [](double l) { return !(l > std::exp2(detail::meterFloor)); });
+    std::sort(luminance.begin(), luminance.end());
+    const double n = double(luminance.size()), lo = n * low, hi = n * high;
+    double sum = 0, kept = 0;
+    for (size_t i = 0; i < luminance.size(); ++i) {
+        const double taken = std::max(0., std::min(double(i) + 1, hi) - std::max(double(i), lo));
+        sum += taken * std::log2(luminance[i]);
+        kept += taken;
+    }
+    return sum / kept + std::log2(100. / 12.5);
+}
+
+// The shader's histogram and trimmed mean, step for step in float.
+float meteredEv(const std::vector<double>& luminance, float low, float high) {
+    std::vector<unsigned> counts(detail::outputBins), fractions(detail::outputBins);
+    for (const double l : luminance) {
+        const float position = outputMath::meterPosition(float(l));
+        if (position < 0)
+            continue;
+        const auto bin = unsigned(position);
+        ++counts[bin];
+        fractions[bin] += unsigned((position - float(bin)) * outputMath::FRACTION_SCALE + .5f);
+    }
+    float total = 0;
+    for (const auto c : counts)
+        total += float(c);
+    const float lo = total * low, hi = total * high;
+    float before = 0, kept = 0, sum = 0;
+    for (unsigned i = 0; i < detail::outputBins; ++i) {
+        const float count = float(counts[i]);
+        if (count == 0)
+            continue;
+        const float taken = std::max(0.f, std::min(before + count, hi) - std::max(before, lo));
+        before += count;
+        if (taken > 0) {
+            const float inside = float(fractions[i]) / (outputMath::FRACTION_SCALE * count);
+            sum += taken * (detail::meterFloor + (float(i) + inside) * (detail::meterSpan / float(detail::outputBins)));
+            kept += taken;
+        }
+    }
+    return sum / kept + 3.f;
+}
+
+void metering() {
+    // A uniform card meters to its own EV100 at any level the bins cover.
+    for (const double l : {.001, .05, 1., 18., 2000., 50000.}) {
+        const std::vector<double> card(4096, l);
+        const double exact = referenceEv(card, .1, .9);
+        expect(std::abs(exact - std::log2(l * 8)) < 1e-9, "reference EV100 of a card");
+        expect(std::abs(meteredEv(card, .1f, .9f) - exact) < .01, "card meters within 0.01 EV at " + std::to_string(l));
+    }
+    // A spread of luminances: the histogram tracks the exact trimmed mean.
+    std::vector<double> spread;
+    unsigned seed = 7;
+    for (int i = 0; i < 20000; ++i) {
+        seed = seed * 1664525u + 1013904223u;
+        spread.push_back(std::exp2(-4 + 12 * double(seed >> 8) / double(1u << 24)));
+    }
+    for (const auto [low, high] : {std::pair{.1f, .9f}, {0.f, 1.f}, {.5f, .95f}})
+        expect(std::abs(meteredEv(spread, low, high) - referenceEv(spread, low, high)) < .05,
+               "spread meters within 0.05 EV");
+    // 95% black with a small bright emitter. Black is below the floor and does
+    // not vote. The emitter is trimmed by the high percentile.
+    std::vector<double> scene(20000, 0.);
+    for (int i = 0; i < 900; ++i)
+        scene[i] = 5;
+    for (int i = 900; i < 1000; ++i)
+        scene[i] = 1e5;
+    const auto withEmitter = meteredEv(scene, .1f, .9f);
+    std::vector<double> plain(20000, 0.);
+    std::fill(plain.begin(), plain.begin() + 1000, 5.);
+    const auto without = meteredEv(plain, .1f, .9f);
+    expect(std::abs(withEmitter - without) < .5f, "an emitter in 0.5% of pixels moves the card less than 0.5 EV");
+    expect(std::abs(without - std::log2(40.)) < .01, "black pixels do not vote");
+    // Log-average for comparison: the emitter drags it far brighter.
+    double logSum = 0;
+    for (int i = 0; i < 1000; ++i)
+        logSum += std::log2(scene[i]);
+    expect(logSum / 1000 + 3 - std::log2(40.) > 1, "a plain log average follows the emitter");
+}
+
+void adaptation() {
+    // After one time constant the output covers 1 - 1/e of the step at any frame rate.
+    for (const double hz : {30., 60., 120.})
+        for (const auto [rate, step] : {std::pair{3.f, 4.f}, {1.f, -4.f}}) {
+            const float seconds = float(1 / hz);
+            float ev = 0;
+            const int frames = int(std::lround(hz / rate));
+            for (int i = 0; i < frames; ++i)
+                ev = outputMath::adaptStep(ev, step, seconds, 3, 1);
+            const double covered = ev / step, expected = 1 - std::exp(-1.);
+            expect(std::abs(covered - expected) / expected < .02,
+                   "63% at the time constant at " + std::to_string(int(hz)) + " Hz");
+            for (int i = 0; i < 20 * frames; ++i)
+                ev = outputMath::adaptStep(ev, step, seconds, 3, 1);
+            expect(std::abs(ev - step) < 1e-3 && std::abs(ev) <= std::abs(step) + 1e-6, "converges without overshoot");
+        }
+    expect(outputMath::adaptStep(2, 5, 0, 3, 1) == 2, "zero seconds holds");
+    expect(std::abs(outputMath::adaptStep(0, 1, 1e6f, 3, 1) - 1) < 1e-6, "a long frame reaches the target");
+    for (const double ev : {-6., 0., 3.5, 18.})
+        expect(std::abs(detail::evOf(detail::gainOf(ev)) - ev) < 1e-12, "gain and EV100 round trip");
+    // A card metered at EV100 E and shown at gain(E) lands on 1 / 9.6 linear.
+    expect(std::abs(5 * detail::gainOf(std::log2(5 * 8.)) - 1 / 9.6) < 1e-12, "a metered card lands at 1 / 9.6");
+}
+
+void curve() {
+    for (const float filmic : {0.f, 1.f})
+        for (const float contrast : {1.f, 1.1f}) {
+            // Headroom 1 is the SDR curve.
+            for (float x = 0; x < 20; x += .01f) {
+                const float sdr = filmic > .5f ? x * outputMath::shoulderGain(x) : x / (1 + x);
+                expect(std::abs(outputMath::outputGrey(x, filmic, contrast, 1) -
+                                outputMath::contrastLuma(std::min(sdr, 1.f), contrast)) < 1e-6,
+                       "headroom 1 is the SDR curve");
+            }
+            for (const float headroom : {1.f, 2.f, 1000 / 203.f, 10000 / 203.f}) {
+                float last = -1;
+                for (float x = 0; x < 2000; x = x * 1.01f + .001f) {
+                    const float y = outputMath::outputGrey(x, filmic, contrast, headroom);
+                    expect(y >= last - 1e-6f, "grey never reverses");
+                    expect(y <= headroom + 1e-5f, "grey stays below the peak");
+                    // More headroom never shows a grey darker.
+                    expect(outputMath::outputGrey(x, filmic, contrast, headroom * 1.5f) >= y - 1e-5f,
+                           "more headroom is never darker");
+                    last = y;
+                }
+                expect(last > headroom * .95f, "the curve approaches the peak");
+            }
+        }
+    // A metered card keeps its SDR value within 1% at a 1000-nit peak.
+    for (const float filmic : {0.f, 1.f}) {
+        const float card = 1 / 9.6f, sdr = outputMath::outputGrey(card, filmic, 1, 1);
+        expect(std::abs(outputMath::outputGrey(card, filmic, 1, 1000 / 203.f) / sdr - 1) < .01,
+               "a metered card keeps its SDR level");
+    }
+    // Display value 1 is paper white. scRGB 1 is 80 nits, so the output scale
+    // is paperWhite / 80 and the encoding is linear.
+    for (const double paperWhite : {80., 203., 400.}) {
+        const double scale = paperWhite / detail::scRgbWhite;
+        expect(std::abs(1 * scale * 80 - paperWhite) / paperWhite < .01, "paper white maps to its nits");
+        // Peak 1000 nits at headroom 1000 / paperWhite.
+        expect(std::abs((1000 / paperWhite) * scale * 80 - 1000) < 1e-9, "headroom reaches the peak in nits");
+    }
+    // Extended sRGB: 0.5 encodes to about 0.735 and 1 to 1. Values above 1 grow.
+    expect(std::abs(outputMath::srgbEncode(1) - 1) < 1e-6f && std::abs(outputMath::srgbEncode(.5f) - .7354f) < 1e-3f,
+           "sRGB encoding");
+    expect(outputMath::srgbEncode(4) > outputMath::srgbEncode(2), "extended sRGB grows above 1");
+    for (float x = 0; x < 8; x += .05f)
+        expect(std::abs(outputMath::srgbDecode(outputMath::srgbEncode(x)) - x) < 1e-4f * std::max(1.f, x),
+               "sRGB round trip");
+}
+
+void tracking() {
+    detail::OutputTrack track(3);
+    expect(track.begin(1, .5f, true) == .5f, "first frame uses the host exposure");
+    expect(track.historyScale(1, .5f) == 1, "no history scale before a frame");
+    track.read(1, {3, .1f, 3, 1});
+    expect(track.begin(1, .5f, false) == .1f, "a reading after the cut becomes the pre-exposure");
+    expect(std::abs(track.historyScale(1, .1f) - .2f) < 1e-7f, "history rescales by the ratio");
+    track.read(1, {4, .05f, 4, 1});
+    expect(track.latest(1)->gain == .1f, "an older or equal frame does not replace a reading");
+    (void)track.begin(1, .5f, true); // frame 3 cuts
+    expect(track.begin(1, .5f, false) == .5f, "readings before a cut are ignored");
+    track.read(1, {2, .2f, 2, 3});
+    expect(track.begin(1, .5f, false) == .2f, "a reading at the cut is used");
+    track.forget(1);
+    expect(!track.latest(1), "forget clears the slot");
+    float state[8]{1.5f, .25f, 1.f, 1.f, 0, 0, 0, 0};
+    const unsigned frame = 77;
+    std::memcpy(state + 4, &frame, 4);
+    const auto r = detail::parseReading(state);
+    expect(r.ev100 == 1.5f && r.gain == .25f && r.metered == 1 && r.frame == 77, "parse a GPU reading");
+
+    Exposure e{.mode = ExposureMode::automatic, .compensation = 1, .seconds = .02f};
+    const auto f = detail::outputFrame(e, {{1, 0, 1.05f, 1.1f}, true}, .25f, true, 2, 640, 360, true, 4.9f, 2.5f, 9);
+    expect(f.exposure == glm::vec4(.25f, 1, 1, .02f) && f.adapt.z == 1 && std::abs(f.adapt.w - float(detail::evOf(.25))) < 1e-5f,
+           "frame exposure fields");
+    expect(f.display == glm::vec4(1, 4.9f, 2.5f, 1) && f.view == glm::uvec4(2, 640, 360, 0) && f.frame.x == 9,
+           "frame display and view fields");
+}
+
+void validation() {
+    detail::validateExposure({});
+    detail::validateOutput({});
+    rejects([] { detail::validateExposure({.compensation = NAN}); }, "Exposure::compensation");
+    rejects([] { detail::validateExposure({.minimum = 5, .maximum = 4}); }, "Exposure::minimum");
+    rejects([] { detail::validateExposure({.brighter = 0}); }, "Exposure::brighter");
+    rejects([] { detail::validateExposure({.low = .5f, .high = .5f}); }, "Exposure::low");
+    rejects([] { detail::validateExposure({.seconds = -1}); }, "Exposure::seconds");
+    rejects([] { detail::validateExposure({.mode = ExposureMode(7)}); }, "Exposure::mode");
+    rejects([] { detail::validateOutput({.paperWhite = 20}); }, "Output::paperWhite");
+    rejects([] { detail::validateOutput({.peak = 100}); }, "Output::peak");
+    rejects([] { detail::validateOutput({.hdr = Hdr(9)}); }, "Output::hdr");
+}
+} // namespace
+
+int main() {
+    metering();
+    adaptation();
+    curve();
+    tracking();
+    validation();
+    if (failures) {
+        std::fprintf(stderr, "output: %d failures\n", failures);
+        return 1;
+    }
+    std::puts("output: metering, adaptation, tone curve, encoding, tracking and validation passed");
+    return 0;
+}

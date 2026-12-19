@@ -353,7 +353,12 @@ Resolved psResolve(float4 position:SV_Position) {
         float3 rgb=sceneColor.Load(int3(pixel,0)).rgb;
 #endif
         Resolved inspection;
+#ifdef LINEAR_OUTPUT
+        // A negative alpha tells the output pass to show display codes as they are.
+        inspection.display=float4(inspectingLayers()?layerColor(rgb.r):rgb,-1);
+#else
         inspection.display=float4(inspectingLayers()?layerColor(rgb.r):rgb,1);
+#endif
         inspection.history=float4(0);
         return inspection;
     }
@@ -457,7 +462,13 @@ Resolved psResolve(float4 position:SV_Position) {
             mean/=9;
             float3 span=1.5*sqrt(abs(second/9-mean*mean));
 #ifdef PHOTOMETRIC
+#ifdef LINEAR_OUTPUT
+            // Automatic exposure changes the pre-exposure between frames. Bring the
+            // stored history to this frame's scale instead of discarding it.
+            float3 old=yCoCg(reuse.rgb/reuse.w*frame.temporal.w);
+#else
             float3 old=yCoCg(reuse.rgb/reuse.w);
+#endif
 #else
             float3 old=yCoCg(previous.SampleLevel(linearClamp,uv,0).rgb);
 #endif
@@ -499,6 +510,21 @@ Resolved psResolve(float4 position:SV_Position) {
         o.display=float4(float3((word>>24)&255u,(word>>16)&255u,(word>>8)&255u)/255.,1);
     } else
 #endif
+#ifdef LINEAR_OUTPUT
+    {
+        // The output pass meters the alpha and maps the colour for the display.
+        float3 exposed=max(float3(0,0,0),value*frame.ambientExposure.w);
+        float luminance=dot(exposed,float3(.2126,.7152,.0722));
+        int debugMode=int(frame.finishBloom.y+.5);
+        if(frame.finishBloom.z>0. && debugMode>0) {
+            o.display=float4(finishDebug(debugMode,exposed,mv,historyWeight),-1);
+        } else {
+            [branch] if(frame.finishBloom.z>0. && frame.finishBloom.x>0.)
+                exposed+=opticalBloom(pixel,bloomCenter)*(frame.finishBloom.x*.25);
+            o.display=float4(exposed,luminance);
+        }
+    }
+#else
     if(frame.finishBloom.z<=0.) {
         o.display=float4(toDisplay(value*frame.ambientExposure.w),1);
     } else {
@@ -512,5 +538,6 @@ Resolved psResolve(float4 position:SV_Position) {
             o.display=float4(toFinishedDisplay(exposed,frame.finishTone),1);
         }
     }
+#endif
     return o;
 }

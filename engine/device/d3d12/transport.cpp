@@ -8,6 +8,7 @@
 #include "rays.hpp"
 #include "slot.hpp"
 #include "overlay.hpp"
+#include "output.hpp"
 #include "targets.hpp"
 #include <algorithm>
 #include <bit>
@@ -140,6 +141,7 @@ struct TransportStates {
     Sides light, opaque, blended, caster;
     std::optional<Sides> masked, integrated, alternate, layers, maskedLayers;
     Pipeline resolve;
+    Pipeline resolveLinear; // With Quality::outputPass: exposed linear colour for the output pass.
     // One set per host shader, in Quality::shaders order.
     struct Host {
         Sides light, opaque, blended, caster;
@@ -310,6 +312,12 @@ struct TransportStates {
         desc.RTVFormats[0] = OUTPUT_FORMAT;
         desc.RTVFormats[1] = HDR_FORMAT;
         resolve = build(ctx, desc);
+        if (quality.outputPass) {
+            const Shader linearPs(pixel(samples == 4 ? "linear-resolve4" : "linear-resolve"));
+            desc.PS = linearPs.code();
+            desc.RTVFormats[0] = HDR_FORMAT;
+            resolveLinear = build(ctx, desc);
+        }
     }
 };
 } // namespace
@@ -395,6 +403,13 @@ struct Pipeline::Impl {
     bool gpuDeformation = false, bent = false;
     bool posed = false; // GPU skinning ran for a view that waits for present.
     std::filesystem::path shaderDirectory;
+    // Quality::outputPass: automatic exposure and HDR for the window.
+    d3d12::OutputPass mapping;
+    detail::OutputTrack track{d3d12::OutputPass::SLOTS};
+    Output request;
+    OutputState state;
+    bool hdrActive = false;
+    unsigned checks = 0;
     bool vsync = true;
     unsigned width = 0, height = 0, write = 0;
     size_t cursor = 0;
@@ -509,7 +524,38 @@ struct Pipeline::Impl {
         }
         display.create(context, static_cast<HWND>(config.window), config.width, config.height);
         resize(config.width, config.height);
+        if (quality.outputPass)
+            mapping.create(context, config.shaderDirectory);
+        state.format = "R8G8B8A8_UNORM sRGB";
     }
+
+    // Decide SDR or HDR for the window and switch the swap chain when it changes.
+    void evaluate() {
+        const bool wanted = request.hdr != Hdr::off;
+        const auto found = wanted ? display.probe() : d3d12::Display::Capability{};
+        const bool use = mapping.ready() && (request.hdr == Hdr::always || (request.hdr == Hdr::available && found.hdr));
+        if (use != display.hdr()) {
+            display.encode(context, rtvs, use);
+            rendered = false;
+        }
+        hdrActive = use;
+        if (use) {
+            if (overlay)
+                overlay->pass.enableHdr(context);
+            if (views)
+                views->hud.enableHdr(context);
+        }
+        const float peak = request.peak > 0 ? request.peak : found.peak > 0 ? found.peak : detail::fallbackPeak;
+        state = {.hdr = use,
+                 .format = use ? "R16G16B16A16_FLOAT scRGB (linear Rec.709, 1 = 80 nits)" : "R8G8B8A8_UNORM sRGB",
+                 .paperWhite = use ? request.paperWhite : 0,
+                 .peak = use ? std::max(peak, request.paperWhite) : 0,
+                 .displayPeak = found.peak,
+                 .reason = wanted && !use ? found.reason : std::string{}};
+        context.diagnostics();
+    }
+    // scRGB value of display white, zero in SDR.
+    [[nodiscard]] float hdrScale() const { return hdrActive ? request.paperWhite / detail::scRgbWhite : 0.f; }
     void pageView(const d3d12::Descriptors& table, UINT layers) {
         using namespace d3d12;
         D3D12_SHADER_RESOURCE_VIEW_DESC view{};
@@ -786,6 +832,11 @@ struct Pipeline::Impl {
         if (list.empty()) {
             if (views && !views->targets.empty()) {
                 context.drain();
+                for (UINT i = 1; i < d3d12::OutputPass::SLOTS; ++i) {
+                    track.forget(i);
+                    if (mapping.ready())
+                        mapping.release(i);
+                }
                 for (UINT i = 0; i < maxTargets; ++i)
                     views->hud.setFeed(context, i, nullptr);
                 views->targets.clear();
@@ -838,6 +889,11 @@ struct Pipeline::Impl {
         v.failed = true;
         (void)context.submit(*commands.Get());
         context.drain();
+        for (UINT i = 1; i < d3d12::OutputPass::SLOTS; ++i) {
+            track.forget(i);
+            if (mapping.ready())
+                mapping.release(i);
+        }
         v.targets = std::move(next);
         v.drawn = std::move(drawn);
         for (UINT i = 0; i < maxTargets; ++i)
@@ -871,8 +927,16 @@ struct Pipeline::Impl {
         targetTimer.mark(list, StudioTimestamps::RESOLVE_START);
 #endif
         transition(list, window, PRESENTING, DRAWING);
+        const float scale = hdrScale();
+        if (scale > 0) {
+            v.hud.enableHdr(context);
+            for (int c = 0; c < 3; ++c) {
+                const float x = std::max(clear[c], 0.f);
+                clear[c] = (x <= .04045f ? x / 12.92f : std::pow((x + .055f) / 1.055f, 2.4f)) * scale;
+            }
+        }
         list.ClearRenderTargetView(output, &clear.x, 0, nullptr);
-        v.hud.draw(context, list, ring, output, width, height, hud.quads(), hud.glyphSheet());
+        v.hud.draw(context, list, ring, output, width, height, hud.quads(), hud.glyphSheet(), scale);
         transition(list, window, DRAWING, PRESENTING);
 #ifdef ENGINE_STUDIO_BENCHMARK
         targetTimer.mark(list, StudioTimestamps::FRAME_END);
@@ -925,7 +989,22 @@ struct Pipeline::Impl {
         const UINT historyWrite = offscreen ? offscreen->write : write;
         const auto& states = raster->states;
         const auto resolution = raster->profile.shadowResolution;
-        auto frame = detail::constants(packet, lights, effects, resolution, skin.firstDraw());
+        // The output pass takes over the display mapping for automatic exposure and an HDR window.
+        if (!offscreen && request.hdr == Hdr::available && ++checks % 30 == 0)
+            evaluate();
+        const bool automatic = effects.exposure.mode == ExposureMode::automatic;
+        const bool linear = mapping.ready() && (automatic || (!offscreen && hdrActive));
+        const UINT outputSlot = offscreen ? 1 + packet.target : 0;
+        Lighting exposed = lights;
+        D3D12_CPU_DESCRIPTOR_HANDLE linearTarget{};
+        if (linear) {
+            mapping.poll(context, [&](UINT at, const ExposureReading& reading) { track.read(at, reading); });
+            const float pre = track.begin(outputSlot, lights.exposure, packet.exposureCut);
+            if (automatic)
+                exposed.exposure = pre;
+            linearTarget = mapping.prepare(context, outputSlot, viewWidth, viewHeight);
+        }
+        auto frame = detail::constants(packet, exposed, effects, resolution, skin.firstDraw());
         if (localData)
             detail::configurePhotometry(frame, effects, hasEnvironment, packet.lightWords.size() > 4,
                                         packet.reconstructSpots);
@@ -939,6 +1018,17 @@ struct Pipeline::Impl {
             detail::reverseDepth(frame, packet.clipPlanes);
         if (shadowDepth)
             frame.reserved[2].x = 1;
+        detail::OutputFrame finalPass{};
+        if (linear) {
+            const auto pre = exposed.exposure;
+            frame.temporal.w = track.historyScale(outputSlot, pre);
+            const bool hdrView = !offscreen && hdrActive;
+            const auto& f = effects.finish;
+            finalPass = detail::outputFrame(
+                effects.exposure, {frame.finishTone, detail::finishEnabled(f)}, pre, packet.exposureCut, outputSlot,
+                viewWidth, viewHeight, hdrView, hdrView ? state.peak / state.paperWhite : 1.f, hdrScale(),
+                track.views[outputSlot].frames);
+        }
         // Reject CPU tail revisions and unsupported packing before recording.
         const auto skinning = skins.profile(effects.packedMotion, effects.firstPackedDraw);
         if (skinning.count)
@@ -1157,24 +1247,29 @@ struct Pipeline::Impl {
         auto& feedback = *surface(*raster, HISTORY0 + historyWrite, offscreen).Get();
         transition(list, target, idle, DRAWING);
         transition(list, feedback, READ, DRAWING);
-        const D3D12_CPU_DESCRIPTOR_HANDLE outputs[]{
-            offscreen ? offscreen->rtvs.cpu(TargetView::COLOR) : rtvs.cpu(index),
-            rtv(HISTORY0 + historyWrite)};
-        list.OMSetRenderTargets(2, outputs, FALSE, nullptr);
+        const auto shown = offscreen ? offscreen->rtvs.cpu(TargetView::COLOR) : rtvs.cpu(index);
+        if (linear)
+            transition(list, mapping.image(outputSlot), READ, DRAWING);
+        const D3D12_CPU_DESCRIPTOR_HANDLE resolved[]{linear ? linearTarget : shown, rtv(HISTORY0 + historyWrite)};
+        list.OMSetRenderTargets(2, resolved, FALSE, nullptr);
         list.SetGraphicsRootSignature(states.screen.Get());
-        list.SetPipelineState(states.resolve.Get());
+        list.SetPipelineState(linear ? states.resolveLinear.Get() : states.resolve.Get());
         list.SetGraphicsRootConstantBufferView(0, base);
         list.SetGraphicsRootDescriptorTable(1, active.gpu(raster->srv + POST_INPUTS + 3 * historyWrite));
         if (atmosphere)
             list.SetGraphicsRootDescriptorTable(2, active.gpu(firstMaterial - 1));
         list.DrawInstanced(3, 1, 0, 0);
         transition(list, feedback, DRAWING, READ);
+        if (linear)
+            mapping.record(list, finalPass, shown, !offscreen && hdrActive);
         if (!offscreen && overlay && !overlay->quads.empty()) {
             // After display mapping, before presentation. Slot::begin retired this ring.
             auto& ring = overlay->rings[cursor];
             ring.reset();
+            if (hdrActive)
+                overlay->pass.enableHdr(context);
             overlay->pass.draw(context, list, ring, rtvs.cpu(index), width, height, overlay->quads,
-                               overlay->sheet);
+                               overlay->sheet, hdrScale());
         }
         transition(list, target, DRAWING, idle);
 #ifdef ENGINE_STUDIO_BENCHMARK
@@ -1187,11 +1282,15 @@ struct Pipeline::Impl {
             slot.serial = context.submit(list);
             if (sets)
                 sets->budget.submitted(cursor);
+            if (linear)
+                mapping.submitted(slot.serial);
         } catch (...) {
             // A failed Signal may follow ExecuteCommandLists. Never recycle
             // this generation through an older fence after that point.
             if (sets)
                 sets->budget.fail();
+            if (linear)
+                mapping.abandon();
             throw;
         }
         skin.committed();
@@ -1225,6 +1324,7 @@ Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
     : impl_(std::make_unique<Impl>(scene, config, quality)), renderer(scene), width(config.width),
       height(config.height), bendSize(quality.computeBend ? impl_->skin.bindPose().size() : 0),
       photometric(quality.photometric), jointFiltering(quality.jointFiltering) {
+    outputPass = quality.outputPass;
     initShadows(scene, quality);
     if (tracing())
         renderer.output().masks.resize(scene.draws.size());
@@ -1298,10 +1398,26 @@ void Pipeline::presentTargets(const Hud& hud, glm::vec4 clear) {
     impl_->presentTargets(hud, clear);
 }
 // Offscreen targets keep their size, contents and history. Only the window changes.
+void Pipeline::applyOutput(const Output& output) {
+    impl_->request = output;
+    impl_->evaluate();
+}
+OutputState Pipeline::outputState() const {
+    return impl_->state;
+}
+std::optional<ExposureReading> Pipeline::reading(unsigned slot) const {
+    auto& impl = *impl_;
+    if (impl.mapping.ready())
+        impl.mapping.poll(impl.context, [&](UINT at, const ExposureReading& r) { impl.track.read(at, r); });
+    return impl.track.latest(slot);
+}
 void Pipeline::resize(unsigned w, unsigned h) {
     impl_->resize(w, h);
-    if (w != width || h != height)
+    if (w != width || h != height) {
         reset();
+        if (impl_->request.hdr == Hdr::available)
+            impl_->evaluate(); // A resize often follows a move to another display.
+    }
     width = w;
     height = h;
 }
@@ -1310,7 +1426,8 @@ bool Pipeline::submit(const Packet& packet, const Lighting& light, const Effects
     return impl_->record(packet, light, effects, stats);
 }
 void Pipeline::capture(const std::filesystem::path& path) const {
-    d3d12::capture(impl_->context, impl_->display, impl_->rendered, path);
+    d3d12::capture(impl_->context, impl_->display, impl_->rendered, path,
+                   impl_->hdrActive ? impl_->request.paperWhite : 0.f);
 }
 #ifdef ENGINE_STUDIO_BENCHMARK
 void Pipeline::benchmarkWait() const {
