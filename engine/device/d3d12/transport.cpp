@@ -10,6 +10,7 @@
 #include "overlay.hpp"
 #include "output.hpp"
 #include "targets.hpp"
+#include "lobes.hpp"
 #include <algorithm>
 #include <bit>
 #include <cstdio>
@@ -301,6 +302,28 @@ struct TransportStates {
                 }
             }
         }
+        if (quality.lobes) {
+            // Last host slot. The sun map and shadow pages draw lobed materials as stock.
+            auto& lobed = hosts.emplace_back();
+            lobed.light = light;
+            lobed.caster = caster;
+            const Shader surface(dir / ("lobes-" + scene + "-ps.dxil"));
+            if (quality.layerInspection)
+                lobed.layers.emplace();
+            for (size_t side = 0; side < 2; ++side) {
+                auto desc = graphics(mesh.Get(), vs, surface.code(), side != 0);
+                desc.NumRenderTargets = 2;
+                desc.RTVFormats[0] = desc.RTVFormats[1] = HDR_FORMAT;
+                desc.SampleDesc.Count = samples;
+                if (quality.reversedDepth)
+                    desc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
+                desc.RasterizerState.MultisampleEnable = samples > 1;
+                lobed.opaque[side] = build(ctx, desc);
+                lobed.blended[side] = build(ctx, blend(desc));
+                if (lobed.layers)
+                    (*lobed.layers)[side] = build(ctx, countLayers(desc));
+            }
+        }
         const D3D12_DESCRIPTOR_RANGE inputs{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 0, 0, 0};
         const D3D12_DESCRIPTOR_RANGE air{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 3, 0, 0};
         const std::array params{descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 0), table(inputs), table(air)};
@@ -386,6 +409,10 @@ struct Pipeline::Impl {
     }
 #endif
     d3d12::Resource environment, localData, atmosphere;
+    // Quality::lobes: the opaque scene colour behind transmissive surfaces, and their program.
+    std::unique_ptr<d3d12::SceneColour> colour;
+    int lobeProgram = -1;
+    std::vector<unsigned> held; // Transmissive draws waiting for the copy.
     std::array<d3d12::Resource, d3d12::FRAME_COUNT> localUpload;
     d3d12::Resource shadowDepth;
     std::array<d3d12::Resource, d3d12::FRAME_COUNT> shadowUpload;
@@ -456,6 +483,11 @@ struct Pipeline::Impl {
             ++firstMaterial;
         if (quality.shadowPages)
             ++firstMaterial;
+        if (quality.lobes) {
+            colour = std::make_unique<d3d12::SceneColour>();
+            colour->srv = firstMaterial;
+            firstMaterial += d3d12::SceneColour::VIEWS;
+        }
         if (quality.atmosphere)
             ++firstMaterial;
         if (quality.alternateRaster) {
@@ -512,7 +544,15 @@ struct Pipeline::Impl {
             skins.create(context, config.shaderDirectory, *quality.skinning, scene);
         }
         const UINT profiles = alternate ? 2 : 1;
-        rtvs.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, FRAME_COUNT + profiles * COUNT);
+        rtvs.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV,
+                    FRAME_COUNT + profiles * COUNT + (colour ? d3d12::SceneColour::TARGETS : 0));
+        if (colour) {
+            colour->rtv = FRAME_COUNT + profiles * COUNT;
+            colour->create(context, primary.states.mesh.Get(), config.shaderDirectory, quality.sceneSamples);
+            colour->views(context, heap);
+            colour->targets(context, rtvs);
+            lobeProgram = int(primary.states.hosts.size()) - 1;
+        }
         dsv.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 2 * profiles + quality.shadowPages);
         if (quality.shadowPages)
             allocatePages(quality.shadowPages, quality.pageSize);
@@ -675,6 +715,8 @@ struct Pipeline::Impl {
             pageView(table, shadowDepth->GetDesc().DepthOrArraySize);
         if (atmosphere)
             context.gpu->CreateShaderResourceView(atmosphere.Get(), nullptr, table.cpu(firstMaterial - 1));
+        if (colour)
+            colour->views(context, table);
     }
     void targetTables(d3d12::TargetView& target, std::span<const UINT> materials) {
         using namespace d3d12;
@@ -772,6 +814,20 @@ struct Pipeline::Impl {
         for (UINT i = HDR; i < COUNT; ++i)
             next.color[i - HDR] = makeColor(w, h, i == HDR || i == MOTION ? samples : 1);
     }
+    // Grow the shared transmission copy to cover a view. Drains the queue only when it grows.
+    void growColour(unsigned w, unsigned h) {
+        if (!colour || colour->fits(w, h))
+            return;
+        context.drain();
+        colour->allocate(context, w, h);
+        colour->views(context, heap);
+        colour->targets(context, rtvs);
+        if (views)
+            for (const auto& target : views->targets)
+                colour->views(context, target.heap);
+        if (sets && sets->budget.active())
+            colour->views(context, sets->budget.active()->heap);
+    }
     void windowViews(const Raster& set) {
         using namespace d3d12;
         context.gpu->CreateDepthStencilView(set.window.depth.Get(), nullptr, dsv.cpu(set.dsv));
@@ -806,6 +862,7 @@ struct Pipeline::Impl {
             windowImages(primary.window, w, h, primary.profile.sceneSamples);
         }
         windowViews(primary);
+        growColour(w, h);
         // Display::resize drained the queue before releasing the old targets.
         // Spare tables get a fresh prefix on the next edit.
         if (sets && sets->budget.active())
@@ -870,6 +927,8 @@ struct Pipeline::Impl {
             throw std::length_error("Too many materials for this number of pipeline render targets");
         const auto samples = primary.profile.sceneSamples;
         const auto bytes = checkTargetMemory(context, list, samples);
+        for (const auto& shape : list)
+            growColour(shape.width, shape.height);
 
         // Build the whole replacement first. A failure here leaves the current set intact.
         std::vector<UINT> feeds(offsets.size(), UINT32_MAX);
@@ -1151,6 +1210,10 @@ struct Pipeline::Impl {
         }
         if (atmosphere)
             list.SetGraphicsRootDescriptorTable(ATMOSPHERE, active.gpu(firstMaterial - 1));
+        if (colour)
+            list.SetGraphicsRootDescriptorTable(MAPS, active.gpu(colour->srv));
+        const bool needColour = colour && (detail::anyTransmissive(packet.opaque, scene) ||
+                                           detail::anyTransmissive(packet.transparent, scene));
         geometry.bind(list);
         const auto drawWith = [&](const d3d12::Descriptors& maps, const auto& ids, const auto& pipelines,
                                   FrameStats::Pass* counts = nullptr) {
@@ -1173,6 +1236,8 @@ struct Pipeline::Impl {
                     list.SetGraphicsRootDescriptorTable(ATLAS, table.gpu(RESERVED));
                     if (atmosphere)
                         list.SetGraphicsRootDescriptorTable(ATMOSPHERE, table.gpu(firstMaterial - 1));
+                    if (colour)
+                        list.SetGraphicsRootDescriptorTable(MAPS, table.gpu(colour->srv));
                 };
                 if (offscreen)
                     select(maps);
@@ -1241,17 +1306,33 @@ struct Pipeline::Impl {
         const auto& cutouts = inspect ? states.maskedLayers : states.masked;
         auto* const opaqueStats = stats ? &stats->opaque : nullptr;
         auto* const transparentStats = stats ? &stats->transparent : nullptr;
-        detail::splitShaders(packet.opaque, scene, custom, [&](auto run, int shader) {
+        detail::splitShaders(packet.opaque, scene, custom, lobeProgram, [&](auto run, int shader) {
             if (shader >= 0) {
                 const auto& host = states.hosts[size_t(shader)];
-                draw(run, inspect ? host.layers.value() : host.opaque, opaqueStats);
+                const auto& chosen = inspect ? host.layers.value() : host.opaque;
+                if (shader == lobeProgram && needColour)
+                    detail::holdTransmissive(run, scene, held, [&](auto ids) { draw(ids, chosen, opaqueStats); });
+                else
+                    draw(run, chosen, opaqueStats);
                 return;
             }
             detail::drawOpaque(run, packet.instances, solid, cutouts,
                                [&](auto ids, const auto& statesForPart) { draw(ids, statesForPart, opaqueStats); },
                                effects.jointFiltering ? &states.integrated.value() : nullptr);
         });
-        detail::splitShaders(packet.transparent, scene, custom, [&](auto run, int shader) {
+        if (needColour) {
+            // Transmissive surfaces see the opaque scene. Then blended surfaces draw over them.
+            colour->record(list, *surface(*raster, HDR, offscreen).Get(), *surface(*raster, MOTION, offscreen).Get(),
+                           active.gpu(raster->srv + HDR), viewWidth, viewHeight, active, rtvs, MATERIAL, DRAW);
+            const auto first = rtv(HDR);
+            const auto z = offscreen ? offscreen->dsv.cpu(0) : dsv.cpu(raster->dsv);
+            list.OMSetRenderTargets(2, &first, TRUE, &z);
+            viewport(list, viewWidth, viewHeight);
+            const auto& host = states.hosts[size_t(lobeProgram)];
+            draw(held, inspect ? host.layers.value() : host.opaque, opaqueStats);
+            held.clear();
+        }
+        detail::splitShaders(packet.transparent, scene, custom, lobeProgram, [&](auto run, int shader) {
             if (shader >= 0) {
                 const auto& host = states.hosts[size_t(shader)];
                 draw(run, inspect ? host.layers.value() : host.blended, transparentStats);

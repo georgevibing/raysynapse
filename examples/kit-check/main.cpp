@@ -23,6 +23,7 @@
 #ifdef __EMSCRIPTEN__
 #include <emscripten/emscripten.h>
 #endif
+#include "lobes.hpp"
 
 namespace {
 using namespace engine;
@@ -728,6 +729,29 @@ extern "C" EMSCRIPTEN_KEEPALIVE int drawReach(int set, int frame) try {
     std::cerr << e.what() << '\n';
     return 0;
 }
+// Material lobes: one step per call. check.mjs --lobes --web captures each.
+extern "C" EMSCRIPTEN_KEEPALIVE int lobeSteps() {
+    return int(lobecheck::steps.size());
+}
+extern "C" EMSCRIPTEN_KEEPALIVE const char* lobeStepName(int step) {
+    return lobecheck::steps.at(std::size_t(step)).name;
+}
+lobecheck::Check& lobes() {
+    static lobecheck::Check check("/", false);
+    return check;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE int drawLobes(int step) try {
+    lobes().draw(lobecheck::steps.at(std::size_t(step)).setup);
+    return 1;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 0;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE const char* lobeRefusals() {
+    static std::string json;
+    json = lobes().refused();
+    return json.c_str();
+}
 extern "C" EMSCRIPTEN_KEEPALIVE const char* reachFrames(int set) {
     static std::string json;
     json = Reach::describe(Reach::Set(set));
@@ -758,18 +782,42 @@ int exposureMain(const fs::path& root, const fs::path& out, bool debug) {
     return json ? 0 : 1;
 }
 
+// Each step's frame, the CPU reference and mask (PPM), the negative controls and refusals.
+int lobesMain(const fs::path& root, const fs::path& out, bool debug) {
+    lobecheck::Check check(root, debug);
+    for (const auto& step : lobecheck::steps) {
+        check.draw(step.setup);
+        std::cout << step.name << ' ' << check.pipeline->adapter() << '\n';
+        check.pipeline->capture(out / (std::string(step.name) + ".png"));
+        if (lobecheck::isRow(step.setup) || step.setup == lobecheck::Setup::furnace)
+            check.reference(step.setup, out / (std::string(step.name) + ".ppm"));
+    }
+    check.reference(lobecheck::Setup::row, out / "row-negative.ppm", true);
+    auto slab = check.slabReference();
+    slab.colour.write(out / "slab.ppm");
+    slab.mask.write(out / "slab.mask.ppm");
+    std::ofstream(out / "slab.json") << slab.json;
+    std::ofstream(out / "slab-negative.json") << check.slabReference(1).json; // No refraction.
+    check.slabReference(0, true).colour.write(out / "slab-untinted.ppm");     // No absorption.
+    std::ofstream(out / "refused.json") << check.refused();
+    return 0;
+}
+
 int main(int argc, char** argv) try {
     const std::vector<std::string_view> args(argv + 1, argv + argc);
     const bool debug = std::ranges::find(args, "--debug") != args.end();
     const bool exposure = std::ranges::find(args, "--exposure") != args.end();
-    if (args.empty() || args.size() != 1u + debug + exposure)
-        throw std::invalid_argument("Usage: kit-check <new directory> [--exposure] [--debug]");
+    const bool lobes = std::ranges::find(args, "--lobes") != args.end();
+    if (args.empty() || args.size() != 1u + debug + exposure + lobes)
+        throw std::invalid_argument("Usage: kit-check <new directory> [--exposure | --lobes] [--debug]");
     const fs::path out(argv[1]);
     if (!fs::create_directories(out))
         throw std::runtime_error("Choose a fresh capture directory");
     const auto root = fs::absolute(argv[0]).parent_path();
     if (exposure)
         return exposureMain(root, out, debug);
+    if (lobes)
+        return lobesMain(root, out, debug);
     for (auto sun : {Sun::map, Sun::pages, Sun::cascades}) {
         Check check(root, sun, debug);
         std::cout << suns[size_t(sun)] << ' ' << check.pipeline->adapter() << '\n';

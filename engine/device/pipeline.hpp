@@ -71,6 +71,10 @@ struct Quality {
     // Reserve the output pass for Effects::exposure automatic and setOutput HDR. Requires
     // photometric raster and engine_stage_output. See docs/exposure.md and docs/hdr-display.md.
     bool outputPass = false;
+    // Draw Material::lobes (transmission, volume, sheen, specular, ior, glTF anisotropy) with
+    // their own programs. Requires photometric raster and engine_stage_lobes. Without it lobed
+    // materials draw the stock surface. See docs/meshes.md#glass-cloth-and-brushed-metal.
+    bool lobes = false;
 };
 
 #ifdef ENGINE_STUDIO_BENCHMARK

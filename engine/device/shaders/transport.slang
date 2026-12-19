@@ -351,12 +351,21 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #ifdef PHOTOMETRIC
         // Flux already carries this frame's exposure from the light pass.
         exposedBounce=frame.bounce.x*indirectLight(i.position,s.n)*s.base.rgb*(1-s.metal);
+#ifdef LOBES
+        exposedBounce*=lobeDiffuseWeight(s.lobe,max(dot(s.n,v),.001));
+#endif
 #else
         diffuse+=frame.bounce.x*indirectLight(i.position,s.n);
 #endif
 #endif
     }
+#ifdef LOBES
+    float lobeView=max(dot(s.n,v),.001);
+    float3 light=a.emissive.rgb+direct+local+glossy+diffuse*(s.base.rgb*(1-s.metal)*lobeDiffuseWeight(s.lobe,lobeView)
+                                                             +lobeSheenAmbient(s.lobe,lobeView));
+#else
     float3 light=a.emissive.rgb+direct+local+glossy+diffuse*s.base.rgb*(1-s.metal);
+#endif
 #ifdef PHOTOMETRIC
 #ifdef JOINT_FILTER
     if(useGrid) light+=fill;
@@ -420,6 +429,11 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #endif
     Result o;
     o.hdr=float4(min(light,65000),s.base.a);
+#ifdef LOBES
+    // Add the copied opaque scene through the surface. It is exposed and fogged already.
+    [branch] if(s.lobe.transmission>0 && a.detail.w==0 && !meter)
+        o.hdr.rgb=min(o.hdr.rgb+lobeTransmission(s.lobe,a,s.base.rgb,s.rough,s.metal,s.n,v,i.position,i.clip.xy),65000);
+#endif
     // The resolved history lives at pixel centers, independent of the sampling jitter.
     float previousW=parallel?1.:i.previous.w;
 #ifdef DIFFERENTIAL_MOTION

@@ -49,6 +49,13 @@ struct Pipeline::Impl final : MapScene {
         std::optional<Sides> layers;
     };
     std::vector<Host> hosts;
+    // Quality::lobes: the program index of lobed stock materials and the scene-colour copy.
+    int lobeProgram = -1;
+    wgpu::BindGroupLayout colourLayout, mipLayout, copyLayout;
+    Prepared mipState, copyState;
+    Image noColourImage;
+    wgpu::BindGroup noColour; // Group 2 before the copy exists.
+    std::vector<unsigned> held;
     struct Camera {
         unsigned samples;
         ViewImages window; // Direct path. Active depth is shared with ScenePass.
@@ -287,6 +294,8 @@ struct Pipeline::Impl final : MapScene {
                 set.caster = pipelines(depth);
             }
         }
+        if (quality.lobes)
+            createLobes(quality, vs, outputs, prepare);
         if (quality.outputPass) // Before the resolve pipelines, which take its state layout.
             mapping.create(gpu, shader(cfg.shaderDirectory, "output-meter"), shader(cfg.shaderDirectory, "output-adapt"),
                            shader(cfg.shaderDirectory, "output-vs"), shader(cfg.shaderDirectory, "output-ps"));
@@ -498,11 +507,88 @@ struct Pipeline::Impl final : MapScene {
         camera.window.write = 0;
     }
 
+    // Last host slot. The sun map and shadow pages draw lobed materials as stock.
+    template <class Prepare>
+    void createLobes(const Quality& quality, const wgpu::ShaderModule& vs, std::span<const wgpu::TextureFormat> outputs,
+                     Prepare&& prepare) {
+        colourLayout = layout({sampled(0)});
+        mipLayout = layout({sampled(1), uniform(2, FRAGMENT)});
+        auto input = [&](unsigned binding) {
+            auto entry = sampled(binding);
+            if (camera.samples > 1) {
+                entry.texture.multisampled = true;
+                entry.texture.sampleType = wgpu::TextureSampleType::UnfilterableFloat;
+            }
+            return entry;
+        };
+        copyLayout = layout({uniform(0, FRAGMENT), input(1), input(3)});
+        noColourImage = image({1, 1, 1}, HDR, wgpu::TextureUsage::TextureBinding);
+        noColour = group(colourLayout, {bind(0, noColourImage.view)});
+        const auto shaders = pipelineLayout({sceneLayout, materialLayout, colourLayout});
+        const std::string pass = quality.shadowPages ? detail::pageProgram(quality) : "scene";
+        const auto surface = shader(shaderDirectory, ("lobes-" + pass + "-ps").c_str());
+        auto& set = hosts.emplace_back();
+        set.light = lightStates;
+        set.caster = casters;
+        Program colour{shaders, vs, surface, outputs, "vsScene", "psScene"};
+        colour.reversed = reverse;
+        prepare([&](Camera& view) {
+            auto& states = view.surfaces.emplace_back();
+            auto material = colour;
+            material.samples = view.samples;
+            states.opaque = pipelines(material);
+            material.invalidateMotion = true;
+            material.emitterPass = true;
+            states.blended = pipelines(material, true);
+        });
+        if (quality.layerInspection) {
+            auto count = colour;
+            count.samples = camera.samples;
+            count.countLayers = true;
+            set.layers = pipelines(count);
+        }
+        const auto mipVs = shader(shaderDirectory, "lobes-mip-vs"), mipPs = shader(shaderDirectory, "lobes-mip-ps");
+        const auto copyPs = shader(shaderDirectory, camera.samples > 1 ? "lobes-copy-ms-ps" : "lobes-copy-ps");
+        const auto mipShaders = pipelineLayout({mipLayout}), copyShaders = pipelineLayout({copyLayout});
+        constexpr std::array one{HDR};
+        Program mip{mipShaders, mipVs, mipPs, one, "vsMip", "psMip"};
+        mip.fullscreen = true;
+        mipState = pipeline(mip);
+        Program copy{copyShaders, mipVs, copyPs, one, "vsMip", "psCopy"};
+        copy.fullscreen = true;
+        copyState = pipeline(copy);
+        lobeProgram = int(hosts.size()) - 1;
+    }
+    std::shared_ptr<SceneColour> sceneColour(wgpu::Extent3D extent, const Image& hdr, const Image& motion) const {
+        auto c = std::make_shared<SceneColour>();
+        c->width = extent.width;
+        c->height = extent.height;
+        const unsigned levels = std::bit_width(std::max(extent.width, extent.height));
+        c->image = image(extent, HDR, ATTACH, levels);
+        for (unsigned i = 0; i < levels; ++i) {
+            const wgpu::TextureViewDescriptor one{.baseMipLevel = i, .mipLevelCount = 1};
+            c->levels.push_back(c->image.texture.CreateView(&one));
+        }
+        c->steps.resize(levels);
+        c->steps[0] = group(copyLayout, {bind(0, frame), bind(1, hdr.view), bind(3, motion.view)});
+        for (unsigned i = 1; i < levels; ++i) {
+            // Level i reads the last valid texel of level i - 1.
+            const unsigned sw = std::max(1u, extent.width >> (i - 1)), sh = std::max(1u, extent.height >> (i - 1));
+            const std::array<std::uint32_t, 4> data{(sw - 1) | ((sh - 1) << 16), 0, 0, 0};
+            c->limits.push_back(buffer(wgpu::BufferUsage::Uniform, sizeof(data), data.data()));
+            c->steps[i] = group(mipLayout, {bind(1, c->levels[i - 1]), bind(2, c->limits.back())});
+        }
+        c->sample = group(colourLayout, {bind(0, c->image.view)});
+        return c;
+    }
+
     ViewImages viewImages(const Camera& view, wgpu::Extent3D extent, const Image& sceneDepth) const {
         ViewImages v;
         v.hdr = image(extent, HDR, ATTACH, 1, view.samples);
         v.motion = image(extent, HDR, ATTACH, 1, view.samples);
         v.depth = sceneDepth;
+        if (lobeProgram >= 0)
+            v.colour = sceneColour(extent, v.hdr, v.motion);
         for (auto& buffer : v.history)
             buffer = image(extent, HDR, ATTACH);
         for (unsigned i = 0; i < 2; ++i)
@@ -709,14 +795,15 @@ struct Pipeline::Impl final : MapScene {
         const FeedScope feeds(materials, display.monitor, target && target->shape.material == UINT32_MAX);
         const auto pass = [&](const char* label, const wgpu::BindGroup& bindings, const wgpu::TextureView& a,
                               const wgpu::TextureView& b, const wgpu::TextureView& z, auto emit,
-                              wgpu::Color clear) {
+                              wgpu::Color clear, const SceneColour* copy = nullptr) {
             std::array colors{attachment(a), attachment(b)};
             colors[0].clearValue = clear;
             colors[1].clearValue = {0, 0, 0, 0};
+            // Quality::lobes: keep depth for the transmissive pass.
             const wgpu::RenderPassDepthStencilAttachment depthTarget{
                 .view = z,
                 .depthLoadOp = wgpu::LoadOp::Clear,
-                .depthStoreOp = wgpu::StoreOp::Discard,
+                .depthStoreOp = copy ? wgpu::StoreOp::Store : wgpu::StoreOp::Discard,
                 .depthClearValue = reverse && z.Get() == images.depth.view.Get() ? 0.f : 1.f};
             const wgpu::RenderPassDescriptor desc{.label = label,
                                                   .colorAttachmentCount = colors.size(),
@@ -726,6 +813,8 @@ struct Pipeline::Impl final : MapScene {
             commands.SetBindGroup(0, bindings);
             emit(commands);
             commands.End();
+            if (copy)
+                copy->encode(encoder, copyState, mipState);
         };
         const bool custom = !hosts.empty();
         pass("Reflective shadow map", light, sun.normals.view, sun.flux.view, sun.depth.view,
@@ -735,18 +824,44 @@ struct Pipeline::Impl final : MapScene {
                  });
              },
              {0, 0, 0, 0});
-        pass("Opaque and transparent", sun.shading, images.hdr.view, images.motion.view, images.depth.view,
+        const bool needColour = images.colour && (detail::anyTransmissive(packet.opaque, scene) ||
+                                                  detail::anyTransmissive(packet.transparent, scene));
+        const bool inspect = effects.finish.debug == Finish::layers;
+        const auto& solid = inspect ? layers.value() : camera.solids;
+        auto* const opaqueStats = stats ? &stats->opaque : nullptr;
+        auto* const transparentStats = stats ? &stats->transparent : nullptr;
+        const auto transparentDraws = [&](const wgpu::RenderPassEncoder& cmds) {
+            if (packet.transparent.empty())
+                return;
+            detail::splitShaders(packet.transparent, scene, custom, lobeProgram, [&](auto run, int shader) {
+                if (shader >= 0) {
+                    const auto index = size_t(shader);
+                    draw(cmds, run, inspect ? hosts[index].layers.value() : camera.surfaces[index].blended,
+                         nullptr, transparentStats);
+                } else {
+                    draw(cmds, run, inspect ? solid : camera.blends, nullptr, transparentStats);
+                }
+            });
+            if (alternate)
+                draw(cmds, packet.transparent, *alternate, nullptr, stats ? &stats->transparent : nullptr);
+        };
+        pass(needColour ? "Opaque" : "Opaque and transparent", sun.shading, images.hdr.view, images.motion.view,
+             images.depth.view,
              [&](auto& cmds) {
-                 const bool inspect = effects.finish.debug == Finish::layers;
-                 const auto& solid = inspect ? layers.value() : camera.solids;
                  const auto& cutouts = inspect ? maskedLayers : masked;
-                 auto* const opaqueStats = stats ? &stats->opaque : nullptr;
-                 auto* const transparentStats = stats ? &stats->transparent : nullptr;
-                 detail::splitShaders(packet.opaque, scene, custom, [&](auto run, int shader) {
+                 if (lobeProgram >= 0)
+                     cmds.SetBindGroup(2, noColour);
+                 detail::splitShaders(packet.opaque, scene, custom, lobeProgram, [&](auto run, int shader) {
                      if (shader >= 0) {
                          const auto index = size_t(shader);
-                         draw(cmds, run, inspect ? hosts[index].layers.value() : camera.surfaces[index].opaque,
-                              nullptr, opaqueStats);
+                         const auto& chosen =
+                             inspect ? hosts[index].layers.value() : camera.surfaces[index].opaque;
+                         if (shader == lobeProgram && needColour)
+                             detail::holdTransmissive(run, scene, held, [&](auto ids) {
+                                 draw(cmds, ids, chosen, nullptr, opaqueStats);
+                             });
+                         else
+                             draw(cmds, run, chosen, nullptr, opaqueStats);
                          return;
                      }
                      detail::drawOpaque(
@@ -754,21 +869,30 @@ struct Pipeline::Impl final : MapScene {
                          [&](auto ids, const Sides& states) { draw(cmds, ids, states, nullptr, opaqueStats); },
                          effects.jointFiltering ? &integrated.value() : nullptr);
                  });
-                 if (!packet.transparent.empty()) {
-                     detail::splitShaders(packet.transparent, scene, custom, [&](auto run, int shader) {
-                         if (shader >= 0) {
-                             const auto index = size_t(shader);
-                             draw(cmds, run, inspect ? hosts[index].layers.value() : camera.surfaces[index].blended,
-                                  nullptr, transparentStats);
-                         } else {
-                             draw(cmds, run, inspect ? solid : camera.blends, nullptr, transparentStats);
-                         }
-                     });
-                     if (alternate)
-                         draw(cmds, packet.transparent, *alternate, nullptr, stats ? &stats->transparent : nullptr);
-                 }
+                 if (!needColour)
+                     transparentDraws(cmds);
              },
-             {0, 0, 0, 0});
+             {0, 0, 0, 0}, needColour ? images.colour.get() : nullptr);
+        if (needColour) {
+            // Transmissive surfaces see the copied opaque scene. Then blended surfaces draw over them.
+            std::array colors{attachment(images.hdr.view, true), attachment(images.motion.view, true)};
+            const wgpu::RenderPassDepthStencilAttachment depthTarget{.view = images.depth.view,
+                                                                     .depthLoadOp = wgpu::LoadOp::Load,
+                                                                     .depthStoreOp = wgpu::StoreOp::Discard};
+            const wgpu::RenderPassDescriptor desc{.label = "Transmissive and transparent",
+                                                  .colorAttachmentCount = colors.size(),
+                                                  .colorAttachments = colors.data(),
+                                                  .depthStencilAttachment = &depthTarget};
+            auto cmds = encoder.BeginRenderPass(&desc);
+            cmds.SetBindGroup(0, sun.shading);
+            cmds.SetBindGroup(2, images.colour->sample);
+            const auto index = size_t(lobeProgram);
+            draw(cmds, held, inspect ? hosts[index].layers.value() : camera.surfaces[index].opaque, nullptr,
+                 opaqueStats);
+            held.clear();
+            transparentDraws(cmds);
+            cmds.End();
+        }
         pass("Temporal resolve", images.resolve[images.write], linear ? linearTarget : output,
              images.history[images.write].view, {},
              [&](auto& cmds) {

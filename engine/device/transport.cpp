@@ -351,9 +351,15 @@ void detail::checkImages(const render::Scene& scene, std::span<const std::uint32
 }
 
 void detail::checkShaders(const render::Scene& scene, std::size_t count) {
-    for (const auto& material : scene.materials)
+    for (const auto& material : scene.materials) {
         if (material.shader < -1 || (material.shader >= 0 && size_t(material.shader) >= count))
             throw std::invalid_argument("Material shader index is outside Quality::shaders");
+        render::lobes::validate(material.lobes, material.name);
+        if (material.shader >= 0 && material.lobes.active())
+            throw std::invalid_argument("Material '" + material.name +
+                                        "' sets both Material::shader and Material::lobes. A host surface "
+                                        "shader draws without the lobes");
+    }
 }
 void Pipeline::checkShaders(const render::Scene& scene) const {
     detail::checkShaders(scene, shaderCount);
@@ -549,6 +555,28 @@ void validateQuality(const Quality& quality) {
                               quality.shaders.begin() + std::ptrdiff_t(i))
                 throw std::invalid_argument("Name host shaders with unique a-z, 0-9 and _ of at most 32 characters");
         }
+    }
+    if (quality.lobes) {
+        if (!quality.photometric || quality.tracing != Tracing::raster)
+            throw std::invalid_argument("Quality::lobes requires Quality::photometric with Tracing::raster");
+        const std::pair<bool, const char*> refused[]{
+            {quality.atmosphere != nullptr, "Quality::atmosphere"},
+            {quality.sampleCutouts, "Quality::sampleCutouts"},
+            {quality.directionalRefinement, "Quality::directionalRefinement"},
+            {quality.jointFiltering, "Quality::jointFiltering"},
+            {quality.differentialMotion, "Quality::differentialMotion"},
+            {quality.separateCoverage, "Quality::separateCoverage"},
+            {quality.alternateRaster.has_value(), "Quality::alternateRaster"},
+            {quality.pageFilter != PageFilter::soft, "Quality::pageFilter compact or hard"},
+            {quality.materialMaps, "Quality::materialMaps"},
+            {quality.computeBend, "Quality::computeBend"},
+        };
+        for (const auto& [on, name] : refused)
+            if (on)
+                throw std::invalid_argument(std::string("Quality::lobes cannot be combined with ") + name);
+        if (quality.shaders.size() >= maxShaders)
+            throw std::invalid_argument("Quality::lobes needs one of the 16 host shader slots. Use at most 15 "
+                                        "host shaders");
     }
     if (quality.shadowResolution < 32 || quality.shadowResolution > 8192)
         throw std::invalid_argument("Light map resolution must be 32 to 8192");

@@ -15,6 +15,9 @@ float4 vertexColor(float4 packed) {
 [[vk::binding(0,1)]] Texture2D<float4> albedo : register(t1);
 [[vk::binding(1,1)]] Texture2D<float4> normalMap : register(t2);
 [[vk::binding(2,1)]] Texture2D<float4> orm : register(t3);
+#ifdef LOBES
+#include "lobes.slang"
+#endif
 
 #ifndef WEB
 struct Draw { uint id; };
@@ -82,6 +85,9 @@ struct Surface {
     float3 n;
     float4 brush;
     float rough,metal,ao;
+#ifdef LOBES
+    Lobes lobe;
+#endif
 };
 
 // Keep the entry point's interpolation attributes out of helper structures in WGSL.
@@ -144,10 +150,18 @@ Surface readSurface(float2 uv,float4 color,float3 normal,float4 tangent,bool fro
     s.ao=maps.r;
     a.emissive.rgb*=maps.a;
     s.brush=materialBrush(a.detail,s.n,t,tangent.w*(front?1:-1));
+#ifdef LOBES
+    s.lobe=readLobes(a.normal);
+    lobeBrush(s.rough,s.brush,s.lobe,a.detail);
+#endif
     return s;
 }
 float3 litSurface(Surface s,Instance a,float3 view,float3 source) {
+#ifdef LOBES
+    return lobeBrdf(s.base.rgb,s.rough,s.metal,s.n,view,source,a.detail.z,s.brush,s.lobe);
+#else
     return brdf(s.base.rgb,s.rough,s.metal,s.n,view,source,a.detail.z,s.brush);
+#endif
 }
 
 #ifdef PHOTOMETRIC
@@ -166,6 +180,9 @@ float3 keyFootprint(Surface s,Instance a,float3 normal,float4 tangent,float2 st,
         s.n=unit(n*m.z+(m.x*t+m.y*b)*a.surface.z)*(front?1:-1);
         s.rough=saturate(a.surface.x*orm.SampleGrad(wrap,uv,du,dv).g);
         s.brush=materialBrush(a.detail,s.n,t,tangent.w*(front?1:-1));
+#ifdef LOBES
+        lobeBrush(s.rough,s.brush,s.lobe,a.detail);
+#endif
         sum+=litSurface(s,a,view,source);
     }
     return sum/(dim*dim);

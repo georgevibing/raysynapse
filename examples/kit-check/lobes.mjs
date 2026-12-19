@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: MIT
+// Material lobe frames against the CPU references kit-check --lobes writes next to them.
+// Limits frozen in the S6 brief: mean error at most 3 SDR codes per sphere, no black (NaN)
+// pixels, the furnace at most 1.02 times the background, slab edges within 2 px of Snell and
+// the slab tint within 5%. Each check also runs on a negative control that must fail.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { PNG } from 'pngjs';
+
+export const STEPS = ['row', 'row-4x', 'row-pages', 'row-target', 'row-output', 'row-off', 'furnace', 'slab', 'slab-4x'];
+const ROWS = ['row', 'row-4x', 'row-pages', 'row-target', 'row-output', 'row-off'];
+const BALLS = ['stock', 'sheen', 'anisotropy', 'specular', 'thin', 'volume', 'all'];
+
+export function readPpm(path) {
+  const bytes = readFileSync(path);
+  const text = bytes.subarray(0, 32).toString('latin1');
+  const [magic, width, height, max] = text.split(/\s+/);
+  assert.equal(magic, 'P6');
+  assert.equal(max, '255');
+  const start = text.indexOf('255') + 4;
+  return { width: +width, height: +height, rgb: bytes.subarray(start) };
+}
+export function readImage(path) {
+  const png = PNG.sync.read(readFileSync(path));
+  const rgb = Buffer.alloc(png.width * png.height * 3);
+  for (let i = 0; i < png.width * png.height; ++i)
+    for (let c = 0; c < 3; ++c) rgb[i * 3 + c] = png.data[i * 4 + c];
+  return { width: png.width, height: png.height, rgb };
+}
+// Display code back to exposed scene radiance: inverse sRGB, then inverse Reinhard.
+const linear = (code) => {
+  const x = code / 255;
+  const mapped = x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+  return mapped / Math.max(1e-6, 1 - mapped);
+};
+
+// Mean absolute error in codes per masked sphere, and black pixels where the reference is not.
+export function compare(gpu, reference, mask) {
+  const sums = new Map();
+  for (let i = 0; i < mask.width * mask.height; ++i) {
+    const ball = mask.rgb[i * 3];
+    if (!ball || mask.rgb[i * 3 + 1]) continue;
+    const entry = sums.get(ball) ?? { error: 0, count: 0, black: 0 };
+    let dark = true, bright = false;
+    for (let c = 0; c < 3; ++c) {
+      entry.error += Math.abs(gpu.rgb[i * 3 + c] - reference.rgb[i * 3 + c]);
+      dark &&= gpu.rgb[i * 3 + c] === 0;
+      bright ||= reference.rgb[i * 3 + c] > 10;
+    }
+    entry.count += 3;
+    if (dark && bright) ++entry.black;
+    sums.set(ball, entry);
+  }
+  return [...sums].sort((a, b) => a[0] - b[0]).map(([ball, e]) => ({ ball: BALLS[ball - 1], mean: e.error / e.count, black: e.black }));
+}
+
+function furnace(gpu, mask, background) {
+  const worst = new Map();
+  for (let i = 0; i < mask.width * mask.height; ++i) {
+    const ball = mask.rgb[i * 3];
+    if (!ball || !mask.rgb[i * 3 + 1]) continue;
+    for (let c = 0; c < 3; ++c)
+      worst.set(ball, Math.max(worst.get(ball) ?? 0, linear(gpu.rgb[i * 3 + c]) / background));
+  }
+  return worst;
+}
+
+// Light-dark transitions along a row of the slab, to a fraction of a pixel.
+function crossings(image, y, from, to) {
+  const lum = (x) => image.rgb[(y * image.width + x) * 3 + 1];
+  const out = [];
+  let lo = 255, hi = 0;
+  for (let x = from; x < to; ++x) [lo, hi] = [Math.min(lo, lum(x)), Math.max(hi, lum(x))];
+  const mid = (lo + hi) / 2;
+  for (let x = from; x + 1 < to; ++x) {
+    const a = lum(x) - mid, b = lum(x + 1) - mid;
+    if ((a < 0) !== (b < 0)) out.push(x + a / (a - b));
+  }
+  return out;
+}
+function displacement(gpu, edges) {
+  let worst = 0, matched = 0;
+  for (const row of edges) {
+    if (row.x.length < 2) continue;
+    const found = crossings(gpu, row.y, Math.floor(row.x[0]) - 12, Math.ceil(row.x.at(-1)) + 12);
+    for (const x of row.x) {
+      const near = Math.min(...found.map((f) => Math.abs(f - x)));
+      worst = Math.max(worst, near);
+      ++matched;
+    }
+  }
+  return { worst, matched };
+}
+function tint(gpu, reference, mask) {
+  const ratio = [0, 0, 0];
+  let count = 0;
+  const w = mask.width;
+  for (let y = 3; y < mask.height - 3; ++y)
+    for (let x = 3; x < w - 3; ++x) {
+      const i = y * w + x;
+      if (!mask.rgb[i * 3] || reference.rgb[i * 3 + 1] < 100) continue;
+      let flat = true; // Away from edges: a uniform 7 x 7 reference neighbourhood.
+      for (let dy = -3; dy <= 3 && flat; ++dy)
+        for (let dx = -3; dx <= 3 && flat; ++dx)
+          flat = Math.abs(reference.rgb[(i + dy * w + dx) * 3 + 1] - reference.rgb[i * 3 + 1]) <= 2;
+      if (!flat) continue;
+      for (let c = 0; c < 3; ++c) ratio[c] += linear(gpu.rgb[i * 3 + c]) / linear(reference.rgb[i * 3 + c]);
+      ++count;
+    }
+  return { ratio: ratio.map((r) => r / count), count };
+}
+
+export function checkLobes(dir, references = dir) {
+  const lines = [];
+  const read = (name) => readImage(join(dir, `${name}.png`));
+  const ref = (name) => readPpm(join(references, `${name}.ppm`));
+  for (const step of ROWS) {
+    const results = compare(read(step), ref(step), ref(`${step}.mask`));
+    lines.push(`${step}: ` + results.map((r) => `${r.ball} ${r.mean.toFixed(2)}`).join(', '));
+    for (const r of results) {
+      assert(r.mean <= 3, `${step}: ${r.ball} is ${r.mean.toFixed(2)} codes from the CPU reference`);
+      assert.equal(r.black, 0, `${step}: ${r.ball} has ${r.black} black pixels where the reference is lit`);
+    }
+  }
+  // Negative control: the reference without sheen and transmission must not match.
+  const broken = compare(read('row'), ref('row-negative'), ref('row.mask'));
+  lines.push('negative control, row without sheen and transmission: ' + broken.map((r) => `${r.ball} ${r.mean.toFixed(2)}`).join(', '));
+  for (const name of ['sheen', 'thin', 'volume', 'all'])
+    assert(broken.find((r) => r.ball === name).mean > 3, `negative control passed for ${name}`);
+
+  const background = linear(ref('furnace').rgb[0]);
+  const heat = furnace(read('furnace'), ref('furnace.mask'), background);
+  const named = (ball) => (ball === 8 ? 'control' : BALLS[ball - 1]);
+  lines.push('furnace, largest radiance over background: ' + [...heat].map(([b, v]) => `${named(b)} ${v.toFixed(4)}`).join(', '));
+  for (const [ball, value] of heat)
+    if (ball !== 8) assert(value <= 1.02, `furnace: ${named(ball)} reaches ${value.toFixed(4)} of the background`);
+  assert(heat.get(8) > 1.02, `negative control: the glowing sphere reaches only ${heat.get(8)?.toFixed(4)}`);
+
+  const edges = JSON.parse(readFileSync(join(references, 'slab.json'), 'utf8')).edges;
+  const wrong = JSON.parse(readFileSync(join(references, 'slab-negative.json'), 'utf8')).edges;
+  for (const step of ['slab', 'slab-4x']) {
+    const image = read(step);
+    const moved = displacement(image, edges);
+    const unrefracted = displacement(image, wrong);
+    const colour = tint(image, ref('slab'), ref('slab.mask'));
+    const plain = tint(image, ref('slab-untinted'), ref('slab.mask'));
+    lines.push(`${step}: ${moved.matched} edges within ${moved.worst.toFixed(2)} px of Snell ` +
+      `(negative control, no refraction: ${unrefracted.worst.toFixed(2)} px); tint ratio ` +
+      `${colour.ratio.map((r) => r.toFixed(4)).join(' ')} over ${colour.count} pixels ` +
+      `(negative control, no absorption: ${plain.ratio.map((r) => r.toFixed(4)).join(' ')})`);
+    assert(moved.matched > 20 && moved.worst <= 2, `${step}: an edge is ${moved.worst.toFixed(2)} px from Snell`);
+    assert(unrefracted.worst > 2, `${step}: negative control passed, edges ignore refraction`);
+    assert(colour.count > 1000 && colour.ratio.every((r) => Math.abs(r - 1) <= 0.05), `${step}: tint ${colour.ratio}`);
+    assert(plain.ratio.some((r) => Math.abs(r - 1) > 0.05), `${step}: negative control passed, tint ignores absorption`);
+  }
+  const refusals = JSON.parse(readFileSync(join(dir, 'refused.json'), 'utf8'));
+  for (const { name, message } of refusals) {
+    lines.push(`refused ${name}: ${message}`);
+    assert(message !== 'accepted', `${name} was accepted`);
+  }
+  for (const line of lines) console.log(line);
+  console.log('lobes: sphere rows, furnace, slab and refusals passed');
+}

@@ -16,6 +16,7 @@ import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import { PNG } from 'pngjs';
 import { reach } from './reach.mjs';
+import { checkLobes } from './lobes.mjs';
 
 const FRAMES = ['whole', 'half', 'gone', 'hidden', 'stock', 'toon', 'text', 'late', 'flood', 'after', 'feed', 'device'];
 const PANEL = [10, 10, 440, 310]; // Opaque HUD panel that holds the multilingual text.
@@ -373,7 +374,8 @@ function check(dir) {
 }
 
 const args = process.argv.slice(2);
-if (args[0] === '--exposure' && args[1] === '--web' && args.length === 4) {
+if (args[0] === '--lobes' && args.length === 2) checkLobes(args[1]);
+else if (args[0] === '--exposure' && args[1] === '--web' && args.length === 4) {
   await captureExposure(args[2], args[3]);
   checkExposure(args[3]);
 } else if (args[0] === '--exposure' && args.length === 2) checkExposure(args[1]);

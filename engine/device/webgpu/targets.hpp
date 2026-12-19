@@ -4,6 +4,7 @@
 // images because their layouts depend on its quality settings.
 
 #include "scene-pass.hpp"
+#include "lobes.hpp"
 #include "../hud.hpp"
 #include <array>
 #include <cstdint>
@@ -20,6 +21,7 @@ struct ViewImages {
     std::array<Image, 2> history;
     std::array<wgpu::BindGroup, 2> resolve; // Indexed by write, reads the other history.
     unsigned write = 0;
+    std::shared_ptr<SceneColour> colour; // Quality::lobes only.
 };
 
 struct DisplayTarget {

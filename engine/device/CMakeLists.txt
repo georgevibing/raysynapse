@@ -195,6 +195,21 @@ endforeach()
 add_custom_target(engine-output-shaders DEPENDS ${outputs})
 set_property(TARGET engine-output-shaders PROPERTY FILES "${outputs}")
 
+# Material lobes: transmission, sheen, specular, ior and glTF anisotropy. Separate programs
+# for lobed materials only, plus the scene-colour mip chain. Staged by engine_stage_lobes.
+set(lobeOptions -DPHOTOMETRIC=1 -DLOBES=1)
+engine_shader(lobeScene "${dir}" lobes-scene-ps "${advanced}" psScene fragment ${lobeOptions})
+engine_shader(lobePages "${dir}" lobes-center-pages-ps "${advanced}" psScene fragment ${lobeOptions}
+              -DSHADOW_PAGES=1 -DCENTER_PAGES=1)
+set(mip "${CMAKE_CURRENT_SOURCE_DIR}/shaders/lobes-mip.slang")
+engine_shader(mipVS "${dir}" lobes-mip-vs "${mip}" vsMip vertex)
+engine_shader(mipPS "${dir}" lobes-mip-ps "${mip}" psMip fragment)
+engine_shader(copyPS "${dir}" lobes-copy-ps "${mip}" psCopy fragment)
+engine_shader(copyMS "${dir}" lobes-copy-ms-ps "${mip}" psCopy fragment -DMULTISAMPLED=1)
+set(lobePrograms "${lobeScene}" "${lobePages}" "${mipVS}" "${mipPS}" "${copyPS}" "${copyMS}")
+add_custom_target(engine-lobe-shaders DEPENDS ${lobePrograms})
+set_property(TARGET engine-lobe-shaders PROPERTY FILES "${lobePrograms}")
+
 add_custom_target(engine-pipeline-shaders DEPENDS ${passes})
 set_property(TARGET engine-pipeline-shaders PROPERTY FILES "${passes}")
 if(PROJECT_IS_TOP_LEVEL)
@@ -329,6 +344,11 @@ function(engine_stage_material target)
     add_custom_target(${target}-${stem} DEPENDS ${files})
     set_property(TARGET ${target}-${stem} PROPERTY FILES "${files}")
     engine_stage_shaders(${target} ${target}-${stem})
+endfunction()
+
+# Transmission, sheen, specular, ior and glTF anisotropy. Pair with Quality::lobes.
+function(engine_stage_lobes target)
+    engine_stage_shaders(${target} engine-lobe-shaders)
 endfunction()
 
 function(engine_stage_differential_motion target)
