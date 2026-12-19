@@ -2,6 +2,24 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Move the surface in a surface shader
+
+**19 December 2026 · rendering P1.6 · branch `baseline/surface` from `f570e6d`.** A surface shader may define `materialVertex` and be staged with `engine_stage_material(... VERTEX)`. The camera pass, the sun map and the shadow pages run the function after CPU or GPU skinning. Motion vectors evaluate it a second time with the previous time and the previous parameters, kept per draw and view. `Material::displacement` grows culling and caster bounds. Try key 5 in a new starter project, or run [kit-check](../examples/kit-check/README.md#moving-surfaces). An RTX 4090 ran every check on D3D12 with the debug layer and in Chromium WebGPU.
+
+| Check | Result |
+|---|---|
+| kit-check travelling wave, sun map, shadow pages, 4 samples, display target, layer view | Silhouette within 1 px of the curve on both backends; the unmoved strip is 45 px off. Shadow edges 1.6 sun-map texels and 0.4 page texels from the moved strip's shadow; the unmoved strip is 21.7 and 10.4 texels off |
+| Bounds | A plate moved 0.8 m into view draws 6270 pixels when declared and none when not. A plate dropped 10 m darkens the ground by 28 %. Shadow pages still draw the undeclared plate into a coarse page, so the culling half is checked with the sun map only |
+| Temporal, 60 frames | At most 1 code from a single-sample frame away from edges. Velocity nonzero on 99 % of the wave and zero on all ground pixels. With the previous values replaced by the current ones, velocity drops to zero on the wave and the difference rises to 5 codes |
+| GPU skinning | The lift lands after the pose: 0 differing pixels against a translated draw, 23,328 against the bind-space order |
+| Shadow passes run with stock vertex programs (control) | Shadow error rises to 21.7 and 10.4 texels and the check fails |
+| Off path | The 24 earlier kit-check frames and the compiled toon and dissolve programs are byte-identical to `f570e6d` on both backends |
+| CPU | `engine-vertex-motion-tests` covers previous parameters, restarts, detection, the `computeBend` refusal, padding of draws and casters and named errors for negative, NaN and infinite reach. Removing the padding or the validation fails it |
+| Starter live check, 24 saves | All as expected on Windows (wobble save 2.0 s) and in Chromium (0.9 s). On Windows the toon save took 1.9 and 2.1 s in two runs against 1.7 s before the change, because the restart now also builds the wobble programs |
+| Cost, 10 x 100,489 vertices | No change in the camera pass or the sun map within 0.005 ms. Shadow pages 1.055 ms against 0.913 ms for the same surface without `materialVertex`, both redrawn every frame because their parameters change. Indicative only |
+
+District, stage-check, `make check`, the boundary test and lint passed. Picking and the forward Device use the rest shape. `Quality::computeBend` with a moving shader throws.
+
 ## Drive a character with an animation graph
 
 **19 December 2026 · rendering P2.4 · branch `baseline/anim`, first pass at `63a1440`, review fixes at `6ca5d96`.** Added an optional [animation graph](animation-graph.md) to `engine::animation` and drove the starter robot with it. Activation: include `graph.hpp`, build a `Graph` from a rig and a description, then `Animator::update`, `solve` and `apply` each frame. `Player::drive` shows the pose and Stage skins it unchanged on either path.
