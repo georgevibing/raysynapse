@@ -25,6 +25,13 @@ float3 bloomTap(float2 uv) {
     return bloomSource.SampleLevel(bloomMirror,uv,0).rgb;
 }
 
+// The upsample adds up to six levels in RGBA16F. Each downsample tap is held below a sixth of
+// the format's largest value, so the sum stays finite. Infinite input is held there too.
+static const float bloomBound=65504./6.;
+float3 bloomDownTap(float2 uv) {
+    return min(bloomTap(uv),bloomBound);
+}
+
 // Halve the source. Every bilinear tap lands on a texel corner and averages 2x2
 // texels. The centre box has weight 1/2 and the four corner boxes 1/8 each: the
 // weights each source texel gives the target sum to 1/4 at either parity, and so
@@ -34,11 +41,11 @@ void bloomDown(uint3 id:SV_DispatchThreadID) {
     if(any(float2(id.xy)>=bloomPass.target.xy)) return;
     float2 uv=(float2(id.xy)*2.+1.)*bloomPass.source.zw;
     float2 t=bloomPass.source.zw;
-    float3 a=bloomTap(uv+t*float2(-2,-2)), b=bloomTap(uv+t*float2(0,-2)), c=bloomTap(uv+t*float2(2,-2));
-    float3 d=bloomTap(uv+t*float2(-1,-1)), e=bloomTap(uv+t*float2(1,-1));
-    float3 f=bloomTap(uv+t*float2(-2,0)), g=bloomTap(uv), h=bloomTap(uv+t*float2(2,0));
-    float3 i=bloomTap(uv+t*float2(-1,1)), j=bloomTap(uv+t*float2(1,1));
-    float3 k=bloomTap(uv+t*float2(-2,2)), l=bloomTap(uv+t*float2(0,2)), m=bloomTap(uv+t*float2(2,2));
+    float3 a=bloomDownTap(uv+t*float2(-2,-2)), b=bloomDownTap(uv+t*float2(0,-2)), c=bloomDownTap(uv+t*float2(2,-2));
+    float3 d=bloomDownTap(uv+t*float2(-1,-1)), e=bloomDownTap(uv+t*float2(1,-1));
+    float3 f=bloomDownTap(uv+t*float2(-2,0)), g=bloomDownTap(uv), h=bloomDownTap(uv+t*float2(2,0));
+    float3 i=bloomDownTap(uv+t*float2(-1,1)), j=bloomDownTap(uv+t*float2(1,1));
+    float3 k=bloomDownTap(uv+t*float2(-2,2)), l=bloomDownTap(uv+t*float2(0,2)), m=bloomDownTap(uv+t*float2(2,2));
     float3 sum=(d+e+i+j)*(.5/4.)+((a+b+f+g)+(b+c+g+h)+(f+g+k+l)+(g+h+l+m))*(.125/4.);
     bloomTarget.Store(id.xy,float4(sum,1));
 }
