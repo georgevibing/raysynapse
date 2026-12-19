@@ -52,11 +52,21 @@ inline engine::gpu::Quality quality(const engine::materials::Environment& sky) {
 // Also draws glass, cloth and brushed metal at Medium and High when a model in the scene uses them.
 // Low and switchQuality draw them as plain surfaces. A pipeline with lobes keeps a scene copy of
 // about 8 bytes a pixel per view. See docs/meshes.md#glass-cloth-and-brushed-metal.
+inline bool wantsLobes(const engine::render::Scene& scene) {
+    return !switchQuality && host::preset != host::Preset::low &&
+           std::ranges::any_of(scene.materials, [](const auto& m) { return m.lobes.active(); });
+}
+inline bool lobesBuilt = false; // Whether the last quality() turned them on.
 inline engine::gpu::Quality quality(const engine::materials::Environment& sky, const engine::render::Scene& scene) {
     auto q = quality(sky);
-    q.lobes = !switchQuality && host::preset != host::Preset::low &&
-              std::ranges::any_of(scene.materials, [](const auto& m) { return m.lobes.active(); });
+    q.lobes = lobesBuilt = wantsLobes(scene);
     return q;
+}
+// True when a model saved while the game runs brings the first lobed material. The game then
+// starts the renderer again, as for a saved shader, so the lobes draw. Removing them later keeps
+// the scene copy until the next restart.
+inline bool needsLobes(const engine::render::Scene& scene) {
+    return !lobesBuilt && wantsLobes(scene);
 }
 // Call after every new pipeline. Without cascades the sun map follows effects.center.
 inline void shadows(engine::gpu::Pipeline& pipeline) {
