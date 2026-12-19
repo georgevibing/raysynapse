@@ -1,0 +1,307 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://georgevibing.github.io/raysynapse/schemas/game.schema.json",
+  "title": "RaySynapse game.json",
+  "description": "Declarative player, scene, material overrides and HUD text for a RaySynapse starter game.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "player"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Optional path or URL to game.schema.json for editor and agent validation."
+    },
+    "player": {
+      "type": "object",
+      "description": "The controllable player model in models/ and its named animation actions.",
+      "additionalProperties": false,
+      "required": [
+        "model"
+      ],
+      "properties": {
+        "model": {
+          "type": "string",
+          "pattern": "^[^/\\\\:\\t\\r\\n]+\\.[gG][lL][bB]$",
+          "description": "File name of a .glb model in models/ that the player controls."
+        },
+        "actions": {
+          "type": "object",
+          "description": "Map of game action names (letters, digits, - and _) to exact glTF clip names.",
+          "default": {},
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[A-Za-z0-9_-]{1,32}$": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Exact clip name exported in the player .glb file."
+            }
+          }
+        },
+        "size": {
+          "type": "number",
+          "minimum": 0.01,
+          "maximum": 1000,
+          "default": 1.6,
+          "description": "Longest dimension of the player model in metres."
+        }
+      }
+    },
+    "scene": {
+      "type": "object",
+      "description": "Sky colour, sun direction and brightness, and placed scenery objects.",
+      "additionalProperties": false,
+      "default": {
+        "sky": [
+          0.3,
+          0.45,
+          0.7
+        ],
+        "sun": {
+          "toward": [
+            0.5,
+            1,
+            0.45
+          ],
+          "light": [
+            3.4,
+            3.1,
+            2.7
+          ]
+        },
+        "objects": []
+      },
+      "properties": {
+        "sky": {
+          "type": "array",
+          "description": "Background sky RGB colour, each channel from 0 to 1.",
+          "default": [
+            0.3,
+            0.45,
+            0.7
+          ],
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        },
+        "sun": {
+          "type": "object",
+          "description": "Directional sunlight settings.",
+          "additionalProperties": false,
+          "default": {
+            "toward": [
+              0.5,
+              1,
+              0.45
+            ],
+            "light": [
+              3.4,
+              3.1,
+              2.7
+            ]
+          },
+          "properties": {
+            "toward": {
+              "type": "array",
+              "description": "Direction vector [x, y, z] from the ground up toward the sun (y must be > 0, length > 0.001).",
+              "default": [
+                0.5,
+                1,
+                0.45
+              ],
+              "minItems": 3,
+              "maxItems": 3,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "items": false
+            },
+            "light": {
+              "type": "array",
+              "description": "Sun RGB radiance from 0 to 1000.",
+              "default": [
+                3.4,
+                3.1,
+                2.7
+              ],
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1000
+              }
+            }
+          }
+        },
+        "objects": {
+          "type": "array",
+          "description": "Scenery placements using .glb files in models/.",
+          "default": [],
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "model"
+            ],
+            "properties": {
+              "model": {
+                "type": "string",
+                "pattern": "^[^/\\\\:\\t\\r\\n]+\\.[gG][lL][bB]$",
+                "description": "File name of a .glb model in models/."
+              },
+              "at": {
+                "type": "array",
+                "description": "World position [x, y, z] in metres (right, up, toward camera).",
+                "default": [
+                  0,
+                  0,
+                  0
+                ],
+                "minItems": 3,
+                "maxItems": 3,
+                "items": {
+                  "type": "number",
+                  "minimum": -10000,
+                  "maximum": 10000
+                }
+              },
+              "turn": {
+                "type": "number",
+                "minimum": -36000,
+                "maximum": 36000,
+                "default": 0,
+                "description": "Rotation around the vertical Y axis in degrees."
+              },
+              "size": {
+                "type": "number",
+                "minimum": 0.01,
+                "maximum": 1000,
+                "default": 1.6,
+                "description": "Longest dimension of this placed model in metres."
+              }
+            }
+          }
+        }
+      }
+    },
+    "materials": {
+      "type": "object",
+      "description": "Per-model, per-material value overrides keyed by .glb filename then material name.",
+      "default": {},
+      "additionalProperties": false,
+      "patternProperties": {
+        "^[^/\\\\:\\t\\r\\n]+\\.[gG][lL][bB]$": {
+          "type": "object",
+          "description": "Material overrides keyed by exact material name from the .glb file.",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[^\\t\\r\\n]+$": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "colour": {
+                  "type": "array",
+                  "description": "Base colour RGB or RGBA with channels from 0 to 1.",
+                  "minItems": 3,
+                  "maxItems": 4,
+                  "items": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                },
+                "roughness": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1,
+                  "description": "Surface roughness from 0 (mirror) to 1 (matte)."
+                },
+                "metallic": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1,
+                  "description": "Metallic factor from 0 (dielectric) to 1 (metal)."
+                },
+                "glow": {
+                  "type": "array",
+                  "description": "Emissive RGB radiance from 0 to 65504.",
+                  "minItems": 3,
+                  "maxItems": 3,
+                  "items": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 65504
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "text": {
+      "type": "array",
+      "description": "HUD text lines drawn in virtual coordinates of a 720-unit-tall window.",
+      "default": [],
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "words",
+          "at"
+        ],
+        "properties": {
+          "words": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[^\\t\\r\\n]+$",
+            "description": "Single line of UTF-8 text (no tabs or newlines)."
+          },
+          "at": {
+            "type": "array",
+            "description": "Screen offset [x, y] right and down from top-left in 720-tall virtual units.",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 10000
+            }
+          },
+          "size": {
+            "type": "number",
+            "minimum": 4,
+            "maximum": 400,
+            "default": 20,
+            "description": "Font height in 720-tall virtual units."
+          },
+          "when": {
+            "type": "string",
+            "enum": [
+              "always",
+              "wide",
+              "narrow"
+            ],
+            "default": "always",
+            "description": "Show always, only in landscape (\"wide\"), or only in portrait (\"narrow\")."
+          }
+        }
+      }
+    }
+  }
+}

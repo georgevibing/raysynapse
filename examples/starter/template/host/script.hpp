@@ -1,0 +1,65 @@
+#pragma once
+// Deterministic input schedule reader for ./dev shot.
+// Compiled by examples/starter/script.mjs from a JSON input script:
+//   script 1 <fps> <width> <height>
+//   <heldMask> <edgesMask> <lookX> <lookY> [shotName ...]
+
+#include "game.hpp"
+
+#include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace host {
+
+struct ScriptFrame {
+    Input input{};
+    std::vector<std::string> shots;
+};
+
+struct ScriptSchedule {
+    float fps = 60.f;
+    unsigned width = 1280, height = 720;
+    std::vector<ScriptFrame> frames;
+};
+
+inline ScriptSchedule readScriptSchedule(const std::filesystem::path& file) {
+    std::ifstream in(file);
+    if (!in)
+        throw std::runtime_error("Cannot open input schedule " + file.string());
+    ScriptSchedule out;
+    std::string header, tag;
+    unsigned version = 0;
+    if (!std::getline(in, header))
+        throw std::runtime_error("Input schedule is empty");
+    std::istringstream hs(header);
+    if (!(hs >> tag >> version >> out.fps >> out.width >> out.height) || tag != "script" || version != 1 ||
+        !std::isfinite(out.fps) || out.fps <= 0.f || out.width < minimumSize || out.height < minimumSize ||
+        out.width > maximumSize || out.height > maximumSize)
+        throw std::runtime_error("Invalid input schedule header");
+    std::string line;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+        if (line.empty())
+            continue;
+        std::istringstream ls(line);
+        ScriptFrame frame;
+        if (!(ls >> frame.input.held >> frame.input.edges >> frame.input.look.x >> frame.input.look.y))
+            throw std::runtime_error("Invalid line in input schedule: " + line);
+        std::string shot;
+        while (ls >> shot)
+            frame.shots.push_back(std::move(shot));
+        out.frames.push_back(std::move(frame));
+    }
+    if (out.frames.empty())
+        throw std::runtime_error("Input schedule has no frames");
+    return out;
+}
+
+} // namespace host

@@ -15,8 +15,11 @@ From a RaySynapse checkout:
 cd ../my-game
 ./dev             # Windows
 ./dev --web       # Browser, http://127.0.0.1:8080
+./dev check --all --json  # Headless verification on both players (AI agent workflow)
 ./dev package     # dist/windows/MyGame.exe and dist/web/ to share
 ```
+
+Every generated game also includes `AGENTS.md`, `CLAUDE.md`, `game.schema.json` and structured `--json` commands (`check`, `shot`, `compare`, `doctor`). See [Build a game with an AI agent](../../docs/agents.md) and [Error codes](../../docs/errors.md).
 
 In PowerShell use `./dev.cmd`. The first run downloads a pinned [Slang](https://github.com/shader-slang/slang) compiler and installs the model importer with pnpm. Later runs rebuild only what changed.
 
