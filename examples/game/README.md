@@ -4,6 +4,8 @@ A short first-person game at the Night Line ticket counter. The same [gameplay h
 
 ![The clerk greets you on Platform 7](salute.png)
 
+[Keep both camera layouts ready](measure/README.md#keep-both-camera-layouts-ready) to try a faster Pipeline camera switch on Windows. The option uses more memory.
+
 ## Light the station
 
 [Play the Pipeline version](https://georgevibing.github.io/raysynapse/night-shift/?pipeline) in desktop Chromium or [open the forward player](https://georgevibing.github.io/raysynapse/night-shift/). The games use the current source on `main`.

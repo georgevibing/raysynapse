@@ -6,7 +6,10 @@ import { texture, transcoder } from './textures.mjs';
 // Hooks operate on authored inputs. Additional images always follow material maps.
 export async function compileScene(input, output, options = {}) {
   const { basisDirectory, extraTextures = [], prepareTextures, magic } = options;
-  const scene = await readGeometry(input, options);
+  const scene = await readGeometry(input, {
+    ...options,
+    basisSource: basisDirectory ? 'ktx2' : 'png',
+  });
   if (!options.surfaceFiltering) prepareTextures?.(scene.textures);
   const basis = basisDirectory ? await transcoder(basisDirectory) : undefined;
   const albedo = new Set(scene.materials.map((m) => m.maps[0]).filter((i) => i >= 0));

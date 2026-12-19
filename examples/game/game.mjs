@@ -320,7 +320,7 @@ function smoke(total, measuring) {
         status.state = "smoke-done"
         $("#rate").textContent = "Smoke " + total + " frames · " + (cpuTotal / total).toFixed(1) + " ms"
         console.log("Smoke", JSON.stringify(status.smoke))
-        if (samples) status.smoke.samples = samples
+        if (samples) Object.assign(status.smoke, {samples, layouts: runtime._gameLayoutChanges()})
     }
     requestAnimationFrame(tick)
 }

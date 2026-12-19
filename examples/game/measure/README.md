@@ -1,6 +1,20 @@
 # How much does a Night Shift frame cost?
 
-Use the same 1920 × 1080 counter, split view and train departure to compare the forward Device and the photometric Pipeline. The target is 60 frames per second on an RTX 3060-class card and an AMD card. Test each adapter separately. Record the exact adapter with every result. An RTX 4090 run cannot establish performance on either target.
+Use the same 1920 × 1080 counter, split view and train departure to compare the forward Device and the photometric Pipeline. Target 60 frames per second on the RTX 4090. Record the exact adapter with every result. Other adapters are diagnostic and need their own measurements before making a claim.
+
+## Keep both camera layouts ready
+
+For a station with frequent counter-camera switches, try `-DGAME_KEEP_SPLIT_TARGETS=ON` on the Pipeline build. It spends memory to avoid reconfiguring targets during play. The default is off. Keep the forward player as a control.
+
+```powershell
+cmake -S examples/game -B out/game -DGAME_KEEP_SPLIT_TARGETS=ON
+cmake --build out/game --config Release --target game
+node examples/game/measure/run.mjs --adapter 4090 --backend native --renderer pipeline --mode check --out out/game-measure/keep
+```
+
+Start from the builds below. For WebGPU reconfigure `out/game-web` instead and pass `--backend web`. Check the image and the `layouts` count in `report.json`. The count measures successful target requests, including possible unchanged layouts. A 1080p run should configure one set with reuse enabled and four for the short check with it disabled. During the full route expect one or five. Compare ticks 36 and 72 using `--mode time` in a fresh folder. Keep the same warmup, sample count, adapter and camera.
+
+The monitor, player, split player and counter must all fit the 720 MiB estimate. The player keeps 48 MiB of headroom under the 768 MiB target limit. If the set is too large or the adapter rejects its size, the original layout draws only the views needed for that frame. Resizing can allocate again. Turn the option off to save memory.
 
 ## Run a short comparison
 

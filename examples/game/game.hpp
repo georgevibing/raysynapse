@@ -88,20 +88,37 @@ class Game {
     // 0 to 2, sizes the player and split images. The HUD keeps the extent given here.
     template<class Display>
     void draw(Display& device, unsigned width, unsigned height, float renderScale = 1);
+    // Session uses Quality's default sample count. Each Pipeline target has
+    // 20 bytes/sample (HDR, motion, depth) and 20 bytes/pixel (history pair,
+    // display). Leave 48 MiB of the 768 MiB limit for D3D12 allocation padding.
+    static constexpr auto bytesPerPixel = 20u * engine::gpu::Quality{}.sceneSamples + 20u;
+    static constexpr auto hdrPixels = (std::uint64_t(720) << 20) / bytesPerPixel;
     // Size one nonempty viewport. Reserve the monitor before dividing the rest
     // between the two cameras. The HUD and camera lens use the original extent.
     template <class Display>
     [[nodiscard]] static engine::gpu::RenderTarget viewImage(unsigned width, unsigned height, float scale,
                                                              bool split) {
-        // Session uses Quality's default sample count. Each Pipeline target has
-        // 20 bytes/sample (HDR, motion, depth) and 20 bytes/pixel (history pair,
-        // display). Leave 48 MiB of the 768 MiB limit for D3D12 allocation padding.
-        constexpr auto bytesPerPixel = 20u * engine::gpu::Quality{}.sceneSamples + 20u;
-        constexpr auto hdrPixels = (std::uint64_t(720) << 20) / bytesPerPixel;
         constexpr auto total = std::is_same_v<Display, engine::gpu::Pipeline> ? hdrPixels
                                                                              : engine::gpu::maxTargetPixels;
         constexpr auto budget = total - std::uint64_t(feedWidth) * feedHeight;
         return engine::gpu::scaledTarget(width, height, scale, 8192, split ? budget / 2 : budget).value();
+    }
+    // Reserve the monitor and both layouts only if they fit at full requested quality.
+    using SplitTargets = std::array<engine::gpu::RenderTarget, 4>;
+    static std::optional<SplitTargets> splitTargets(unsigned width, unsigned height, float scale) {
+        if (width < 64 || !height)
+            return {};
+        using engine::gpu::Pipeline;
+        const SplitTargets views{{{feedWidth, feedHeight},
+                                  viewImage<Pipeline>(width, height, scale, false),
+                                  viewImage<Pipeline>(width - width / 2, height, scale, true),
+                                  viewImage<Pipeline>(width / 2, height, scale, true)}};
+        std::uint64_t total = 0;
+        for (const auto& view : views)
+            total += std::uint64_t(view.width) * view.height;
+        if (total > hdrPixels || total > engine::gpu::maxTargetPixels)
+            return {};
+        return views;
     }
     void showVolumes(bool enabled) { volumes = enabled; }
     void configureLighting(bool room, bool lens) {
@@ -142,6 +159,7 @@ class Game {
         const float alignment = glm::smoothstep(.80f, .94f, depth / distance);
         return glm::mix(counter, std::max(.1f, depth - .105f), alignment);
     }
+    [[nodiscard]] unsigned layoutChanges() const { return changedLayouts; }
     [[nodiscard]] unsigned viewWidth() const { return renderedWidth; }
     [[nodiscard]] unsigned viewHeight() const { return renderedHeight; }
     // Current magnification of the player view, 1 to 2. Other views never zoom.
@@ -190,7 +208,7 @@ class Game {
     // and sideWidth bound the parallel image in metres.
     static constexpr glm::vec3 sideOffset = Cutaway::sideOffset;
     static constexpr float sideDistance = 3.2f, sideHeight = 4.4f, sideWidth = 5.8f;
-    enum View : unsigned { feedTarget, mainTarget, sideTarget };
+    enum View : unsigned { feedTarget, mainTarget, sideTarget, splitPlayerTarget };
 
     Station station;
     game::World actors;
@@ -234,6 +252,8 @@ class Game {
     unsigned renderedWidth = 0, renderedHeight = 0;
     float shownScale = 0;
     bool shownSplit = false;
+    bool keepSplit = false;
+    unsigned changedLayouts = 0;
     float viewAspect = 16.f / 9; // First-person view. Keeps the key in frame.
 
     void restart();
@@ -1126,14 +1146,43 @@ inline void Game::draw(Display& device, unsigned width, unsigned height, float r
     const auto mainImage = viewImage<Display>(mainWidth, height, renderScale, split);
     const auto sideImage = split ? viewImage<Display>(width - mainWidth, height, renderScale, true)
                                  : engine::gpu::RenderTarget{};
-    if (display != &device || shownWidth != width || shownHeight != height || shownSplit != split ||
-        shownScale != renderScale) {
+    const bool resize = display != &device || shownWidth != width || shownHeight != height ||
+                        shownScale != renderScale;
+    if (resize || shownSplit != split) {
         const auto clear = lighting().clear;
-        const std::array views{
-            engine::gpu::RenderTarget{feedWidth, feedHeight, station.props.feedMaterial, clear},
-            engine::gpu::RenderTarget{mainImage.width, mainImage.height, UINT32_MAX, clear},
-            engine::gpu::RenderTarget{sideImage.width, sideImage.height, UINT32_MAX, clear}};
-        device.setTargets(std::span(views).first(split ? 3u : 2u));
+        if constexpr (std::is_same_v<Display, engine::gpu::Pipeline>) {
+            if (resize) {
+                keepSplit = false;
+#ifdef SHIFT_KEEP_SPLIT_TARGETS
+                if (width >= 64) {
+                    auto views = splitTargets(width, height, renderScale);
+                    if (views) {
+                        (*views)[feedTarget].material = station.props.feedMaterial;
+                        for (auto& target : *views)
+                            target.clearHint = clear;
+                        try {
+                            device.setTargets(*views);
+                            keepSplit = true;
+                            ++changedLayouts;
+                        } catch (const std::length_error&) {
+                            // Adapter allocation padding can exceed the estimate.
+                            // The budget check runs before replacing the old set.
+                        }
+                    }
+                }
+#endif
+            }
+        } else {
+            keepSplit = false;
+        }
+        if (!keepSplit) {
+            const std::array views{
+                engine::gpu::RenderTarget{feedWidth, feedHeight, station.props.feedMaterial, clear},
+                engine::gpu::RenderTarget{mainImage.width, mainImage.height, UINT32_MAX, clear},
+                engine::gpu::RenderTarget{sideImage.width, sideImage.height, UINT32_MAX, clear}};
+            device.setTargets(std::span(views).first(split ? 3u : 2u));
+            ++changedLayouts;
+        }
         display = &device;
         shownWidth = width;
         shownHeight = height;
@@ -1143,6 +1192,7 @@ inline void Game::draw(Display& device, unsigned width, unsigned height, float r
         renderedHeight = mainImage.height;
         cut = true;
     }
+    const View playerTarget = keepSplit && split ? splitPlayerTarget : mainTarget;
     // Match the carried key and dust exclusion to the new lenses.
     const float aspect = float(mainWidth) / float(height);
     const bool refit = status_.holding && aspect != viewAspect;
@@ -1163,7 +1213,7 @@ inline void Game::draw(Display& device, unsigned width, unsigned height, float r
         if constexpr (physical) {
             view.sampling = target == feedTarget ? render::Sampling::single : render::Sampling::temporal;
             auto grading = effects;
-            if (target != mainTarget)
+            if (target != playerTarget)
                 grading.finish.shutter = grading.finish.defocus = 0;
             if (grading.finish.defocus > 0)
                 grading.finish.focusDistance = focusDistance();
@@ -1178,7 +1228,7 @@ inline void Game::draw(Display& device, unsigned width, unsigned height, float r
     // Hide the body while the free camera crosses the brim on takeoff and return.
     const auto relative = pose.eye - clerkMotion.anchor;
     const bool outside = status_.fly && (std::hypot(relative.x, relative.z) > .38f || relative.y > 2.05f);
-    drawView(mainTarget, mainView, lens, mainImage.width, mainImage.height,
+    drawView(playerTarget, mainView, lens, mainImage.width, mainImage.height,
              layer::firstPerson | (outside ? layer::clerk : 0));
     if (split)
         drawView(sideTarget, sideView, tallyCamera(width - mainWidth, height), sideImage.width,
@@ -1187,7 +1237,7 @@ inline void Game::draw(Display& device, unsigned width, unsigned height, float r
 
     const float w = float(mainWidth), h = float(height);
     hud.clear();
-    hud.target(mainTarget, {0, 0, w, h});
+    hud.target(playerTarget, {0, 0, w, h});
     if (split) {
         const float scale =
             std::max(1.f, std::min(std::floor(h / 300), std::floor(w / 65) / 2)); // As in overlay.

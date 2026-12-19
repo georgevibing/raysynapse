@@ -101,7 +101,9 @@ function nativeRun(root, {renderer, count, mode, timeout, adapter, png, lowPower
     assert(name && name.toLowerCase().includes(adapter.toLowerCase()) &&
         !/basic render|software|\bwarp\b/i.test(name), "Expected hardware " + adapter + ", saw " + name)
     assert.equal(active, renderer, "Unexpected native renderer")
-    return {card: {name}, samples: nativeSamples(stdout), notes: stderr.split(/\r?\n/).filter(Boolean)}
+    const layouts = /^Layouts (\d+)$/m.exec(stdout)
+    return {card: {name}, layouts: layouts ? Number(layouts[1]) : null,
+        samples: nativeSamples(stdout), notes: stderr.split(/\r?\n/).filter(Boolean)}
 }
 
 function printSummary(trial) {
@@ -155,7 +157,7 @@ async function run(options) {
                     writeFileSync(join(out, id + ".json"), JSON.stringify(raw) + "\n")
                     const summary = summarize(raw.samples, mode)
                     const item = {id, api, renderer: path, trial, card: raw.card, browser: raw.browser,
-                        notes: raw.notes, startupBodyBytes: raw.startupBodyBytes, summary}
+                        layouts: raw.layouts, notes: raw.notes, startupBodyBytes: raw.startupBodyBytes, summary}
                     if (png) {
                         const bytes = readFileSync(png)
                         assert.equal(bytes.readUInt32BE(16), 1920)

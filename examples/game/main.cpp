@@ -246,6 +246,7 @@ class Session {
     }
     [[nodiscard]] std::string adapter() const { return pipeline_ ? pipeline_->adapter() : device_->adapter(); }
     [[nodiscard]] float scale() const { return scale_; }
+    [[nodiscard]] unsigned layoutChanges() const { return game_.layoutChanges(); }
     [[nodiscard]] unsigned viewWidth() const { return game_.viewWidth(); }
     [[nodiscard]] unsigned viewHeight() const { return game_.viewHeight(); }
     [[nodiscard]] float zoom() const { return game_.zoom(); }
@@ -320,6 +321,9 @@ EMSCRIPTEN_KEEPALIVE int startGame(unsigned width, unsigned height, double scale
 }
 EMSCRIPTEN_KEEPALIVE float gameRenderScale() {
     return session ? session->scale() : 0;
+}
+EMSCRIPTEN_KEEPALIVE unsigned gameLayoutChanges() {
+    return session ? session->layoutChanges() : 0;
 }
 EMSCRIPTEN_KEEPALIVE unsigned gameViewWidth() {
     return session ? session->viewWidth() : 0;
@@ -991,6 +995,8 @@ int runSmoke(const Options& options) {
 #endif
             }
         }
+        if (options.measure)
+            std::cout << "Layouts " << session.layoutChanges() << '\n';
         samples.write(std::cout);
         if (!options.capture.empty())
             session.capture(options.capture);

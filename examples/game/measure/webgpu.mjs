@@ -212,7 +212,7 @@ export async function browserRun(root, files, options) {
         }
         assert.deepEqual(errors, [], "Browser errors: " + errors.join(" | "))
         return {
-            card, browser: browser.version(), notes: status.notes, warnings, lastPasses: result.lastPasses,
+            card, layouts: status.smoke.layouts ?? null, browser: browser.version(), notes: status.notes, warnings, lastPasses: result.lastPasses,
             startupBodyBytes: loaded.reduce((n, item) => n + item.bytes, 0), resources, samples, passes
         }
     } finally {

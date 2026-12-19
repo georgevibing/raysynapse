@@ -134,9 +134,56 @@ export function textureName(source, index) {
   return source.getName() || `Texture${index}`;
 }
 
+// glTF Transform replaces texture.source with the extension source before it
+// assigns material maps. Select the core PNG first when no decoder is active.
+async function readStatic(io, file, basisSource) {
+  const input = await io.readAsJSON(file);
+  const { images = [], textures = [], extensionsRequired = [] } = input.json;
+  const bypassed = new Set();
+  for (const texture of textures) {
+    if (!Number.isInteger(texture.source) || images[texture.source]?.mimeType !== 'image/png')
+      continue;
+    for (const [name, type] of [
+      ['EXT_texture_webp', 'image/webp'],
+      ['KHR_texture_basisu', 'image/ktx2'],
+    ]) {
+      const index = texture.extensions?.[name]?.source;
+      if (!Number.isInteger(index) || images[index]?.mimeType !== type) continue;
+      if (extensionsRequired.includes(name)) continue;
+      if (type === 'image/ktx2') {
+        assert(basisSource !== 'ask', 'Match the scene pack. Use --basis for KTX2 or --png for its fallback.');
+        if (basisSource === 'ktx2') continue;
+      }
+      delete texture.extensions[name];
+      bypassed.add(index);
+    }
+  }
+  const doc = await io.readJSON(input);
+  if (bypassed.size) {
+    // The reader creates one texture per image. Keep unrelated unused images
+    // and any alternative still needed elsewhere, preserving their order.
+    for (const texture of textures) {
+      bypassed.delete(texture.source);
+      for (const extension of Object.values(texture.extensions ?? {}))
+        bypassed.delete(extension?.source);
+    }
+    const maps = doc.getRoot().listTextures();
+    for (const index of bypassed) maps[index].dispose();
+  }
+  return doc;
+}
+
 export async function readGeometry(
   file,
-  { adjustMaterial, transformUV, describeMaterial, surfaceFiltering = false, prepareTextures } = {},
+  {
+    adjustMaterial,
+    transformUV,
+    describeMaterial,
+    surfaceFiltering = false,
+    prepareTextures,
+    basisDirectory,
+    basisSource = basisDirectory ? 'ktx2' : 'png',
+  } = {},
 ) {
   assert.equal(typeof surfaceFiltering, 'boolean', 'Expected a surfaceFiltering boolean');
   await MeshoptDecoder.ready;
@@ -149,7 +196,8 @@ export async function readGeometry(
     checkSurfaceSource(input.json);
     checkSurfaceBounds(input, !!prepareTextures);
     doc = await io.readJSON(input);
-  } else doc = await io.read(file);
+  } else if (prepareTextures) doc = await io.read(file);
+  else doc = await readStatic(io, file, basisSource);
   const root = doc.getRoot();
   assert(
     root.listSkins().length === 0 && root.listAnimations().length === 0,

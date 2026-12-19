@@ -38,7 +38,11 @@ set(player "${CMAKE_CURRENT_BINARY_DIR}/player")
 # Precomputed swatches live in the player, with no external image decoder or
 # change to the Night Line pack. Regenerate the initializer only on changes.
 option(GAME_SURFACES "Use the generated Night Shift surface swatches" ON)
+option(GAME_KEEP_SPLIT_TARGETS "Keep both Pipeline camera layouts when they fit" OFF)
 add_library(game-surfaces INTERFACE)
+if(GAME_KEEP_SPLIT_TARGETS)
+    target_compile_definitions(game-surfaces INTERFACE SHIFT_KEEP_SPLIT_TARGETS=1)
+endif()
 if(GAME_SURFACES)
     set(swatches "${CMAKE_CURRENT_SOURCE_DIR}/surfaces.bin")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${swatches}")

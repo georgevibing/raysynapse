@@ -6,6 +6,17 @@ In the source viewer, drop a self-contained GLB and expand **Import report** bel
 
 For foliage, use `MASK` and start with `alphaCutoff` set to 0.5. If the leaf vanishes, check the exported base colour alpha and the threshold. A cutoff above one is legal and hides the entire surface. Use a boolean for `doubleSided` to show both sides. A name such as `CUTOUT` is not a supported alpha mode.
 
+## Keep a fallback texture
+
+For an opaque or cutout static asset, export a PNG in the glTF texture’s core `source` alongside any optional WebP or KTX2 alternative. The browser and the [ordinary static compiler](../engine/assets/README.md#compile-a-static-gltf-scene) can use that PNG without a compressed decoder.
+
+```sh
+node engine/assets/compile.mjs models/plate.glb out/plate.pack
+node engine/materials/from-gltf.mjs models/plate.glb out/plate.materials.json rail plate --png
+```
+
+If you supply a Basis directory to the compiler, use `--basis` in the second command to preserve the same image IDs. If a compressed extension is required, re-export with an optional alternative and a valid PNG or use the supported decoder. The browser also accepts JPEG fallbacks. For surface filtering, export ordinary PNG or JPEG maps without compression extensions.
+
 ## Check several exports
 
 Before packing, check the exact files you intend to use. From a source checkout with Node 24, pass local GLBs one at a time on the same command line.

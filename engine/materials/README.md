@@ -142,6 +142,8 @@ node engine/assets/compile.mjs models/cards.glb out/cards.pack
 node engine/materials/from-gltf.mjs models/cards.glb out/cards.materials.json studio cards
 ```
 
+If the GLB provides both a PNG and an optional KTX2, append `--png` to the second command when compiling without Basis. Use `--basis` instead when the first command included the Basis directory. Without a choice the exporter stops before replacing the sidecar. An optional WebP uses its PNG fallback. Keep `--surface-filtering` separate for plain PNG or JPEG maps.
+
 To decode once and preserve customized factors and image names, pass a fresh collector into the same compiler invocation.
 
 ```js

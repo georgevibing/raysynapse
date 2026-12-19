@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { readGeometry, textureName } from '../assets/geometry.mjs';
 
 const supported = new Set([
@@ -126,17 +127,18 @@ export function collectMaterials({ project, scene }) {
   return { describeMaterial, serialize };
 }
 
-if (import.meta.main) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const args = process.argv.slice(2);
-  const surfaceFiltering = args.at(-1) === '--surface-filtering';
-  if (surfaceFiltering) args.pop();
+  const mode = args.length === 5 ? args.pop() : undefined;
+  const surfaceFiltering = mode === '--surface-filtering';
+  const basisSource = mode === '--basis' ? 'ktx2' : mode === '--png' ? 'png' : 'ask';
   const [input, output, project, scene, ...extra] = args;
   assert(
-    input && output && scene && !extra.length,
-    'Usage: node from-gltf.mjs model.glb out/look.materials.json project scene [--surface-filtering]',
+    input && output && scene && !extra.length && (!mode || surfaceFiltering || basisSource !== 'ask'),
+    'Usage: node from-gltf.mjs model.glb out/look.materials.json project scene [--surface-filtering|--basis|--png]',
   );
   const library = collectMaterials({ project, scene });
-  await readGeometry(input, { ...library, surfaceFiltering });
+  await readGeometry(input, { ...library, surfaceFiltering, basisSource });
   const text = library.serialize();
   mkdirSync(dirname(output), { recursive: true });
   const temp = `${output}.${process.pid}.tmp`;
