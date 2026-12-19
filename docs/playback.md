@@ -1,6 +1,6 @@
 # Play a skeletal animation
 
-For the standalone viewer, give joint and morph tracks the `.rig` extension and static geometry the `.pack` extension. The [browser viewer](../examples/model-viewer/README.md) shows a dropped GLB in its rest pose. The [game starter](../examples/starter/README.md#use-your-own-model) plays imported clips and blends between them.
+For the standalone viewer, give joint and morph tracks the `.rig` extension and static geometry the `.pack` extension. The [browser viewer](../examples/model-viewer/README.md) shows a dropped GLB in its rest pose. The [game starter](../examples/starter/README.md#use-your-own-model) plays imported clips and blends between them. To choose and blend clips from game values, with layers, markers, root motion and IK, use an [animation graph](animation-graph.md).
 
 The starter’s internal build directory uses `.pack` for both formats. Its loader reads the file signature. To inspect an animated starter pack in the viewer, copy the file with a `.rig` extension. Keep the original in place.
 

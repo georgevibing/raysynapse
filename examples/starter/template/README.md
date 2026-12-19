@@ -41,7 +41,7 @@ In the browser, open the address `./dev --web` prints and leave the tab open. On
 | Rules and camera | [main.cpp](main.cpp) |
 | The player and its actions | [game.json](game.json) names the player's file in [models](models) and the clip each action plays |
 | Sky, sun, scenery, material values and text | [game.json](game.json), described below |
-| Animation | `world->play(model, "walk")` in [main.cpp](main.cpp) blends to the clip that `game.json` gives the action `walk` |
+| Animation | [moves.hpp](moves.hpp) blends the player's clips by speed and turning and turns its head toward the camera, using the clips `game.json` gives the actions `idle`, `walk` and `turn`. See the [animation graph guide](https://github.com/georgevibing/raysynapse/blob/main/docs/animation-graph.md). `world->play(model, "walk")` in [main.cpp](main.cpp) plays a clip directly when there is no graph |
 | Models that come and go | `world->stage` in [main.cpp](main.cpp) loads, copies, moves, tints and removes models during play. Space shows it. The [stage guide](https://github.com/georgevibing/raysynapse/blob/main/docs/stage.md) lists every call |
 | Scenery | Every other `.glb` in [models](models). Adding one never changes the player |
 | Surface shaders | [shaders](shaders), then the name in `CMakeLists.txt` and in `Quality::shaders` |
@@ -57,7 +57,7 @@ The build prints the clips it found in each file. If `game.json` asks for a clip
 
 ```json
 {
-  "player": { "model": "robot.glb", "actions": { "idle": "Idle", "walk": "Walk" }, "size": 1.6 },
+  "player": { "model": "robot.glb", "actions": { "idle": "Idle", "walk": "Walk", "turn": "Turn" }, "size": 1.6 },
   "scene": {
     "sky": [0.3, 0.45, 0.7],
     "sun": { "toward": [0.5, 1, 0.45], "light": [3.4, 3.1, 2.7] },

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Rebuild template/models/robot.glb and its Idle and Walk clips from the numbers below.
+// Rebuild template/models/robot.glb and its Idle, Walk and Turn clips from the numbers below.
 //   node examples/starter/author.mjs [output.glb]
 import { join } from 'node:path';
 import { Document, NodeIO } from '@gltf-transform/core';
@@ -119,6 +119,15 @@ clip('Walk', 0.8, 16, [
   [head, 'rotation', (a) => pitch(-0.1 + 0.04 * Math.sin(2 * a))],
   ...arms.map((arm, i) => [arm, 'rotation', (a) => pitch((i ? 1 : -1) * 0.7 * Math.sin(a))]),
   ...wheels.map((wheel) => [wheel, 'rotation', (a) => pitch(a)]),
+]);
+// Turning left on the spot: the right wheel rolls forward and the left one back. Played
+// backward it turns right. Added last, so Idle and Walk keep their clip numbers.
+clip('Turn', 1, 16, [
+  [torso, 'translation', lift((a) => 0.008 * Math.sin(2 * a))],
+  [torso, 'rotation', () => pitch(0.04)],
+  [head, 'rotation', () => yaw(0)],
+  ...arms.map((arm, i) => [arm, 'rotation', (a) => roll((i ? 1 : -1) * (0.08 + 0.03 * Math.sin(2 * a)))]),
+  ...wheels.map((wheel, i) => [wheel, 'rotation', (a) => pitch(i ? -a : a)]),
 ]);
 
 const output = process.argv[2] ?? join(import.meta.dirname, 'template/models/robot.glb');

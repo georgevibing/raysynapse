@@ -1,5 +1,6 @@
 // Stage contracts on the CPU. Pass one valid rig pack for the animated cases.
 #include "stage.hpp"
+#include "../animation/graph.hpp"
 
 #include <array>
 #include <bit>
@@ -853,6 +854,72 @@ void churn(const std::vector<std::byte>& rig, stage::Skin skin) {
               stats.indexBytes == 0 && stats.textureBytes == 0 && stats.draws == 0,
           "Nothing is left in use");
 }
+// An animation graph drives a copy through Player::drive. Stage::update then skins that pose
+// on either path instead of resampling the clip, and keeps the previous pose for motion.
+void graphDriven(const std::vector<std::byte>& rig, stage::Skin skin) {
+    stage::Stage stage({}, skin);
+    View view(stage);
+    if (skin == stage::Skin::gpu)
+        view.device.skinning = stage.skinning();
+    const auto ribbon = stage.load(rig, "ribbon");
+    const auto* source = stage.rig(ribbon);
+    check(source && !source->clips.empty() && !stage.rig(stage::Model{}),
+          "A Stage gives the rig of an animated model only");
+    const auto copy = stage.spawn(ribbon, at(0));
+    animation::graph::Description description;
+    description.layers = {{"base", {{"bend", source->clips[0].name}}}};
+    animation::Graph graph(*source, description);
+    animation::Animator animator(graph);
+    animation::Player reference;
+    check(reference.bind(*source) && reference.play(0), "Reference player");
+    auto expected = source->vertices, previous = source->vertices;
+    const auto& scene = stage.scene();
+    std::vector<render::Vertex> posed;
+    render::SkinHistory history;
+    std::vector<float> shownRows;
+    const int tip = static_cast<int>(source->bones.size()) - 1;
+    for (int frame = 1; frame <= 40; ++frame) {
+        check(animator.update(1.0 / 30) && animator.apply(*stage.player(copy)), "Drive the copy");
+        // A Player edit after apply expires at Stage::update, as it does for clip playback.
+        check(stage.player(copy)->rotate(tip, glm::angleAxis(.5f, glm::vec3(0, 0, 1))), "Edit the driven pose");
+        check(stage.update(1.f / 30).failed == 0, "Stage skins a driven pose");
+        check(stage.player(copy)->driven(), "Stage::update keeps the driven pose");
+        check(reference.seek(std::fmod(frame / 30.0, double(source->clips[0].duration))) && reference.skin(expected),
+              "Reference pose");
+        // Attachments read joints(): every joint matrix matches the clip, the edited one too.
+        float worst = 0;
+        for (std::size_t j = 0; j < reference.joints().size(); ++j)
+            for (int c = 0; c < 4; ++c)
+                worst = std::max(worst, glm::length(reference.joints()[j][c] - stage.player(copy)->joints()[j][c]));
+        check(worst < 1e-5f, "The driven joints match the clip for attachments");
+        if (skin == stage::Skin::cpu) {
+            for (std::size_t i = 0; i < expected.size(); ++i) {
+                const auto& v = scene.vertices[scene.deform.firstVertex + i];
+                check(glm::length(v.position - expected[i].position) < 1e-4f, "CPU skin shows the driven pose");
+                if (frame > 1)
+                    check(glm::length(glm::vec3(v.color) - previous[i].position) < 1e-4f,
+                          "CPU skin keeps the previous pose for motion vectors");
+            }
+        } else {
+            // The device skins the current palette against the last committed one for motion.
+            const auto& setup = *stage.skinning();
+            posed.resize(setup.vertices());
+            const auto plan = history.plan(setup, setup.profile(true), false);
+            check(plan.dispatch, "Every driven frame dispatches");
+            setup.reference(plan.current, plan.prior, true, posed);
+            for (std::size_t i = 0; i < expected.size(); ++i)
+                check(glm::length(posed[i].position - expected[i].position) < 2e-4f, "GPU palette shows the driven pose");
+            if (frame > 1)
+                check(std::equal(plan.prior.begin(), plan.prior.end(), shownRows.begin(), shownRows.end()),
+                      "GPU previous palette is the previous driven pose");
+            shownRows.assign(plan.current.begin(), plan.current.end());
+            history.committed();
+        }
+        previous = expected;
+        (void)view.frame();
+    }
+    check(stage.play(copy, 0) && !stage.player(copy)->driven(), "Playing a clip ends the driven pose");
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -873,6 +940,8 @@ int main(int argc, char** argv) {
         reserved(rig, stage::Skin::gpu);
         churn(rig, stage::Skin::cpu);
         churn(rig, stage::Skin::gpu);
+        graphDriven(rig, stage::Skin::cpu);
+        graphDriven(rig, stage::Skin::gpu);
     } catch (const std::exception& error) {
         std::cerr << "stage tests failed: " << error.what() << '\n';
         return 1;

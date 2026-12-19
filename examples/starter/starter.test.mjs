@@ -605,7 +605,7 @@ test('game.json names the player and the clip of each action', (t) => {
     scene: { sky: [0.3, 0.45, 0.7], sun: { toward: [0.5, 1, 0.45], light: [3.4, 3.1, 2.7] }, objects: [] }, materials: [], text: [] });
   // The template's own file is valid and asks for the clips the sample robot has.
   const own = readGame(template);
-  assert.deepEqual(own.player, { model: 'robot.glb', actions: { idle: 'Idle', walk: 'Walk' }, size: 1.6 });
+  assert.deepEqual(own.player, { model: 'robot.glb', actions: { idle: 'Idle', walk: 'Walk', turn: 'Turn' }, size: 1.6 });
   assert.deepEqual(own.text.map((line) => line.when), ['wide', 'narrow', 'narrow']);
 });
 
@@ -802,9 +802,9 @@ test('the game import binds the sample robot and refuses it after a rename', con
   cpSync(join(template, 'models/robot.glb'), robot);
   cpSync(join(template, 'game.json'), join(project, 'game.json'));
   const good = await importForGame(robot, join(stage, 'robot.pack'), project);
-  assert.deepEqual(good.actions, { idle: 0, walk: 1 });
+  assert.deepEqual(good.actions, { idle: 0, walk: 1, turn: 2 });
   assert.deepEqual(JSON.parse(readFileSync(join(stage, 'robot.pack.json'), 'utf8')),
-    { clips: ['Idle', 'Walk'], actions: { idle: 0, walk: 1 }, materials: ['Shell', 'Cream', 'Dark', 'Rubber', 'Eye'] });
+    { clips: ['Idle', 'Walk', 'Turn'], actions: { idle: 0, walk: 1, turn: 2 }, materials: ['Shell', 'Cream', 'Dark', 'Rubber', 'Eye'] });
   // Scenery gets no actions, whatever clips it has.
   cpSync(robot, join(project, 'models/a-copy.glb'));
   assert.equal((await importForGame(join(project, 'models/a-copy.glb'), join(stage, 'a-copy.pack'), project)).actions, undefined);
@@ -814,7 +814,7 @@ test('the game import binds the sample robot and refuses it after a rename', con
   doc.getRoot().listAnimations().find((animation) => animation.getName() === 'Walk').setName('Pace');
   await io.write(robot, doc);
   await assert.rejects(importForGame(robot, join(stage, 'robot.pack'), project), (error) => error instanceof ImportError &&
-    /no clip named "Walk" for the action "walk"/.test(error.message) && /"Idle", "Pace"/.test(error.steps[0]));
+    /no clip named "Walk" for the action "walk"/.test(error.message) && /"Idle", "Pace", "Turn"/.test(error.steps[0]));
   // Nothing half-made is left for the install step to pick up.
   assert(!existsSync(join(stage, 'robot.pack')) && !existsSync(join(stage, 'robot.pack.json')));
 });
@@ -822,7 +822,7 @@ test('the game import binds the sample robot and refuses it after a rename', con
 test('imports the sample model and rejects a damaged one with advice', converter, async (t) => {
   const folder = temporary(t), robot = join(template, 'models/robot.glb');
   const { clips } = await importModel(robot, join(folder, 'robot.pack'));
-  assert.deepEqual(clips, ['Idle', 'Walk']); // main.cpp asks for these words.
+  assert.deepEqual(clips, ['Idle', 'Walk', 'Turn']); // moves.hpp asks for these words through game.json.
   assert.equal(readFileSync(join(folder, 'robot.pack')).toString('latin1', 0, 8), 'SKIN0001');
   writeFileSync(join(folder, 'cut.glb'), readFileSync(robot).subarray(0, 3000));
   await assert.rejects(importModel(join(folder, 'cut.glb'), join(folder, 'cut.pack')));
@@ -1105,7 +1105,7 @@ test('Draco geometry and WebP textures import without another export', converter
   assert(glbJson(readFileSync(join(folder, 'squeezed.glb'))).extensionsRequired.includes('KHR_draco_mesh_compression'));
   const plain = await importModel(join(template, 'models/robot.glb'), join(folder, 'plain.pack'));
   const squeezed = await importModel(join(folder, 'squeezed.glb'), join(folder, 'squeezed.pack'));
-  assert.deepEqual([squeezed.draws, squeezed.clips], [plain.draws, ['Idle', 'Walk']]);
+  assert.deepEqual([squeezed.draws, squeezed.clips], [plain.draws, ['Idle', 'Walk', 'Turn']]);
 
   const made = glowing({ move: null });
   made.doc.createExtension(extensions.EXTTextureWebP).setRequired(true);
@@ -1117,8 +1117,8 @@ test('Draco geometry and WebP textures import without another export', converter
 
 test('the same words say what an import will do before it runs', converter, async (t) => {
   const robot = glbJson(readFileSync(join(template, 'models/robot.glb')));
-  assert.deepEqual(foresee(robot), { clips: ['Idle', 'Walk'], refused: [], notes: [], leftOut: [] });
-  assert.deepEqual(foreseeLines('robot.glb', robot), ['robot.glb plays Idle, Walk']);
+  assert.deepEqual(foresee(robot), { clips: ['Idle', 'Walk', 'Turn'], refused: [], notes: [], leftOut: [] });
+  assert.deepEqual(foreseeLines('robot.glb', robot), ['robot.glb plays Idle, Walk, Turn']);
   assert.equal(glbJson(new Uint8Array(40)), null);
   // The names match what the import gives duplicate, unnamed and unshown clips.
   const folder = temporary(t), io = new gltf.NodeIO();
@@ -1434,7 +1434,7 @@ test('live saves and full builds use the same clips, validation and installed fi
   game.player.actions = { idle: 'Idle', walkk: 'Walk' };
   assert.match((await save()).output, /Rename it to "walk"/);
   assert.equal(scene(), second);
-  game.player.actions = { idle: 'Idle', walk: 'Walk' };
+  game.player.actions = { idle: 'Idle', walk: 'Walk', turn: 'Turn' };
   writeFileSync(prop, 'broken');
   assert.match((await save()).output, /prop.glb/);
   assert.equal(scene(), second);
