@@ -22,7 +22,44 @@ In PowerShell use `./dev.cmd`. The first run downloads a pinned [Slang](https://
 
 A robot drives with WASD and blends between its Idle and Walk clips. Press 1, 2 or 3 for the standard, toon and dissolve looks. Press backtick to fly and again to return.
 
+Leave `./dev` running while you work. [Saving a file changes the running game](#change-it-while-it-runs).
+
 Without a checkout, the [create-raysynapse](../../packages/create-raysynapse/README.md) package makes the same project. It is not on the npm registry yet. [Build it from a checkout](#check-the-package) to try it.
+
+## Change it while it runs
+
+With `./dev` or `./dev --web` running, edit the project and save. Nothing else is needed.
+
+1. Open `game.json` and change `"light": [3.4, 3.1, 2.7]` under `scene.sun` to `[4.5, 2.2, 1.2]`. Save. The sun turns orange in the running game.
+2. Add `"materials": { "robot.glb": { "Shell": { "colour": [0.1, 0.6, 0.9] } } }`. Save. The robot's shell turns blue.
+3. Export a changed model over `models/robot.glb`. Its mesh, textures and clips are replaced while the robot stays where you drove it.
+4. Edit `shaders/toon.slang`, save and press 2 to see it.
+5. Change a line of `main.cpp`. The game builds and restarts at the same position.
+
+`./dev` prints one line for each save, for example `Updated game.json. On screen 0.4 s after the save.`
+
+| Save | Path into the game | Time on the test computer, Windows and Chromium |
+| --- | --- | --- |
+| `game.json` values | Written to the scene file and applied in place | 0.4 to 0.5 s and 0.4 s |
+| A `.glb` | Imported, then the scene and the renderer are built again around the same game | 0.7 s and 0.4 s for the robot. 1.3 s and 1.7 s when the file is new to the project |
+| A `.slang` surface shader | Compiled, then the renderer is built again | 1.3 to 1.5 s and 0.8 s |
+| C++, `host/`, `CMakeLists.txt`, fonts | Built, then the game restarts and `restore()` receives what `save()` returned | 5.0 to 5.5 s and 6.2 s until the game plays again |
+
+The times were measured with the unchanged starter on one computer with an RTX 4090 and are not a promise for other content. A larger model takes longer to import.
+
+**When a save is wrong** the game keeps running with what it had and shows the reason in yellow. Try it. Rename the Walk action in Blender, or put a typing mistake into `game.json`. The message names the file and what to change. Save a good version and it clears.
+
+**What stays.** Position, heading, the chosen look and the clock survive every kind of save, including the restart. The fly camera returns to the player after a restart. Animation starts its clip again when a model is replaced.
+
+**How it works.** `./dev` watches the project folder and builds only the content or shader targets. It then writes a short command file that the running game reads, described in [host/live.hpp](template/host/live.hpp). The game answers once the frame with the change is on screen, which is where the printed time ends. In the browser the page fetches the changed files into the running program. `Game::reload` in [main.cpp](template/main.cpp) decides what a reload does in your game. The same idea drives [reloading a scene in the viewer](../../docs/playback.md#reload-a-running-scene).
+
+A packaged game has no watcher and no command file. Start `game.exe` yourself and it never looks for one.
+
+To repeat the check, run this from the checkout, then again with `--web`. It creates a project, saves nineteen good and broken files and fails when a save ends another way or takes more than 2 s to reach the screen. The browser run needs Playwright. Set `STARTER_PLAYWRIGHT` to its folder if it is installed elsewhere.
+
+```sh
+node examples/starter/review/live.mjs ../live-check
+```
 
 ## Share it
 
@@ -151,7 +188,7 @@ Use `./dev build` or `./dev build --web` to check a replacement without launchin
 
 If an edit does not show up after restoring files from an archive or a backup, their dates are older than the last build. Run `./dev build --clean`.
 
-Run one build at a time per output directory. This protects against rejected imports. It does not provide live replacement inside a running game or crash-safe deployment.
+Run one build at a time per output directory. `./dev` does this for you while it follows your saves. A second `./dev` in the same project and for the same player would build into the same folder, so stop the first one before starting it. This protects against rejected imports. It does not provide crash-safe deployment.
 
 ## What you need
 
@@ -182,4 +219,4 @@ Assemble it from a commit that is on the public repository. A game cannot fetch 
 
 ## Limits
 
-There is no physics or sound in the template. Clips play in place, so export walks without forward movement. Animated vertices are computed on the CPU each frame. For a crowd read about [GPU skinning](../../docs/skinning.md). It does not hot reload. The browser player needs WebGPU. The Windows package has no installer, icon or code signature, so Windows may ask before the first start.
+There is no physics or sound in the template. Clips play in place, so export walks without forward movement. Animated vertices are computed on the CPU each frame. For a crowd read about [GPU skinning](../../docs/skinning.md). Live editing replaces whole models and rebuilds the renderer, so a very large scene pauses for the import. A new shader name still needs `CMakeLists.txt` and `Quality::shaders`, which is a restart. The browser player needs WebGPU. The Windows package has no installer, icon or code signature, so Windows may ask before the first start.

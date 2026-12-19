@@ -16,6 +16,7 @@
 #include <limits>
 #include <memory>
 #include <span>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -40,9 +41,12 @@ struct Motion {
 
 struct Model {
     std::string name;
-    std::uint32_t node = 0; // Move this node. The model stands on it, scaled so its longest side is 1.6 m.
+    std::uint32_t node = 0; // Move this node. The model stands on it, scaled to the size game.json gives it.
     std::uint32_t firstMaterial = 0, materialCount = 0;
-    float scale = 1; // Metres in the world for each unit in the file.
+    float size = 1.6f;   // Metres along its longest side.
+    float scale = 1;     // Metres in the world for each unit in the file.
+    glm::vec3 at{0};     // Where game.json puts scenery. The player moves itself.
+    float turn = 0;      // Radians around the vertical.
     std::unique_ptr<Motion> motion; // Empty for a model without animation.
     // The actions game.json gives the player, each with its clip number. The build checked them.
     std::vector<std::pair<std::string, int>> actions;
@@ -70,9 +74,92 @@ struct Model {
     }
 };
 
+// A line of text from game.json. Positions are in units of a window 720 tall.
+struct Words {
+    std::u8string words;
+    glm::vec2 at{0};
+    float size = 20;
+    int when = 0; // 0 always, 1 only in a wide window, 2 only in a narrow one.
+    [[nodiscard]] bool shown(bool narrow) const { return when == 0 || (when == 2) == narrow; }
+};
+
+// content/models/scene.txt, written by the build from game.json. See publish.mjs in the renderer.
+struct Description {
+    struct Placed {
+        std::string name;
+        float size = 1.6f;
+        glm::vec3 at{0};
+        float turn = 0;
+        std::vector<std::pair<std::string, int>> actions;
+    };
+    struct Finish {
+        std::string model, name;
+        unsigned mask = 0; // 1 colour, 2 roughness, 4 metallic, 8 glow.
+        glm::vec4 colour{1};
+        float roughness = 0, metallic = 0;
+        glm::vec3 glow{0};
+    };
+    glm::vec3 sky{.3f, .45f, .7f}, sunToward{.5f, 1, .45f}, sunLight{3.4f, 3.1f, 2.7f};
+    std::vector<Placed> models;
+    std::vector<Finish> finishes;
+    std::vector<Words> text;
+};
+
+inline Description readDescription(const std::filesystem::path& content) {
+    std::ifstream in(content / "models/scene.txt");
+    Description out;
+    std::string line;
+    if (!std::getline(in, line) || line.rfind("scene 1", 0) != 0)
+        throw std::runtime_error("Cannot read the scene. Build the project again.");
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+        std::vector<std::string> part; // Tabs separate the kind, the numbers and the names.
+        for (std::size_t at = 0; at <= line.size();) {
+            const auto end = std::min(line.find('\t', at), line.size());
+            part.push_back(line.substr(at, end - at));
+            at = end + 1;
+        }
+        if (part.size() < 2)
+            continue;
+        std::istringstream numbers(part[1]);
+        std::vector<float> n(std::istream_iterator<float>(numbers), {});
+        const auto need = [&](std::size_t count, std::size_t names) {
+            if (n.size() != count || part.size() < 2 + names)
+                throw std::runtime_error("The scene file is damaged. Build the project again.");
+        };
+        if (part[0] == "sky") {
+            need(3, 0);
+            out.sky = {n[0], n[1], n[2]};
+        } else if (part[0] == "sun") {
+            need(6, 0);
+            out.sunToward = {n[0], n[1], n[2]};
+            out.sunLight = {n[3], n[4], n[5]};
+        } else if (part[0] == "model") {
+            need(5, 1);
+            Description::Placed placed{part[2], n[0], {n[1], n[2], n[3]}, n[4], {}};
+            for (std::size_t i = 3; i < part.size(); ++i)
+                if (const auto equals = part[i].find('='); equals != part[i].npos)
+                    placed.actions.emplace_back(part[i].substr(0, equals), std::stoi(part[i].substr(equals + 1)));
+            out.models.push_back(std::move(placed));
+        } else if (part[0] == "material") {
+            need(10, 2);
+            out.finishes.push_back({part[2], part[3], unsigned(n[0]), {n[1], n[2], n[3], n[4]}, n[5], n[6], {n[7], n[8], n[9]}});
+        } else if (part[0] == "text") {
+            need(4, 1);
+            out.text.push_back({std::u8string(part[2].begin(), part[2].end()), {n[1], n[2]}, n[3], int(n[0])});
+        }
+    }
+    return out;
+}
+
 struct World {
     engine::render::Scene scene;
-    std::vector<Model> models;
+    std::vector<Model> models; // The player first, then the scenery.
+    // From game.json. ./dev updates them while the game runs.
+    glm::vec3 sky{.3f, .45f, .7f}, sunToward{.5f, 1, .45f}, sunLight{3.4f, 3.1f, 2.7f};
+    std::vector<Words> text;
+    std::vector<engine::render::Material> authored; // Materials as the files have them.
 
     void place(const Model& model, glm::vec3 position, float heading) {
         scene.nodes[model.node].local =
@@ -87,6 +174,39 @@ struct World {
     }
     std::span<engine::render::Material> materials(const Model& model) {
         return std::span(scene.materials).subspan(model.firstMaterial, model.materialCount);
+    }
+    // Take the values that need no new geometry: sky, sun, text, positions and material values.
+    // False when the models themselves changed and the world has to be loaded again.
+    bool restyle(const Description& d) {
+        if (d.models.size() != models.size())
+            return false;
+        for (std::size_t i = 0; i < models.size(); ++i)
+            if (d.models[i].name != models[i].name || d.models[i].size != models[i].size || d.models[i].actions != models[i].actions)
+                return false;
+        sky = d.sky, sunToward = d.sunToward, sunLight = d.sunLight, text = d.text;
+        for (std::size_t i = 0; i < models.size(); ++i)
+            models[i].at = d.models[i].at, models[i].turn = d.models[i].turn;
+        for (auto& model : models) {
+            for (std::uint32_t m = model.firstMaterial; m < model.firstMaterial + model.materialCount; ++m) {
+                auto& material = scene.materials[m];
+                const auto& from = authored[m];
+                material.base = from.base, material.roughness = from.roughness, material.metallic = from.metallic,
+                material.emissive = from.emissive;
+                for (const auto& finish : d.finishes) {
+                    if (finish.model != model.name || finish.name != material.name)
+                        continue;
+                    if (finish.mask & 1)
+                        material.base = finish.colour;
+                    if (finish.mask & 2)
+                        material.roughness = finish.roughness;
+                    if (finish.mask & 4)
+                        material.metallic = finish.metallic;
+                    if (finish.mask & 8)
+                        material.emissive = finish.glow;
+                }
+            }
+        }
+        return true;
     }
 };
 
@@ -173,32 +293,16 @@ inline Fit fit(Motion& motion, int clip) {
     return result;
 }
 
-// The build imports models/*.glb and lists the results in content/models/list.txt. The player
-// named in game.json comes first, followed by its actions as action=clip.
+// The build imports models/*.glb and describes the scene in content/models/scene.txt.
 inline World loadWorld(const std::filesystem::path& content) {
     using namespace engine::render;
+    const auto description = readDescription(content);
     World world{makeGround(), {}};
     auto& scene = world.scene;
-    std::ifstream list(content / "models/list.txt");
-    if (!list)
-        throw std::runtime_error("Cannot read the model list. Build the project again.");
     std::vector<std::vector<std::byte>> files;
-    for (std::string line; std::getline(list, line);) {
-        if (!line.empty() && line.back() == '\r')
-            line.pop_back();
-        if (line.empty())
-            continue;
+    for (const auto& placed : description.models) {
         Model model;
-        for (std::size_t at = 0; at <= line.size();) {
-            const auto end = std::min(line.find('\t', at), line.size());
-            const auto part = line.substr(at, end - at);
-            const auto equals = part.find('=');
-            if (at == 0)
-                model.name = part;
-            else if (equals != part.npos)
-                model.actions.emplace_back(part.substr(0, equals), std::stoi(part.substr(equals + 1)));
-            at = end + 1;
-        }
+        model.name = placed.name, model.size = placed.size, model.actions = placed.actions;
         files.push_back(readFile(content / "models" / std::filesystem::path(std::u8string(model.name.begin(), model.name.end()))));
         world.models.push_back(std::move(model));
     }
@@ -229,16 +333,39 @@ inline World loadWorld(const std::filesystem::path& content) {
                 space = fit(still);
                 (void)appendStatic(scene, std::move(still), int(model.node + 1));
             }
-            model.scale = 1.6f / std::max(space.size, 1e-6f);
+            model.scale = model.size / std::max(space.size, 1e-6f);
             scene.nodes[model.node + 1].local =
                 glm::translate(glm::scale(glm::mat4(1), glm::vec3(model.scale)), -space.foot);
             model.materialCount = std::uint32_t(scene.materials.size()) - model.firstMaterial;
         }
+    world.authored = scene.materials;
+    if (!world.restyle(description))
+        throw std::runtime_error("The scene does not match its models. Build the project again.");
     // The second pass gives every vertex a previous position equal to its first one.
     world.animate(0);
     world.animate(0);
     scene.updateWorld();
     return world;
+}
+
+// Swap in what is on disk now. A file that cannot be used throws before anything changes, and
+// the game goes on with what it had. One window holds one renderer, so the old one goes first.
+template <class MakeQuality>
+void replaceWorld(std::unique_ptr<World>& world, std::unique_ptr<engine::gpu::Pipeline>& pipeline,
+                  const std::filesystem::path& content, const engine::gpu::Config& config, MakeQuality&& quality) {
+    auto next = std::make_unique<World>(loadWorld(content));
+    pipeline.reset();
+    try {
+        pipeline = std::make_unique<engine::gpu::Pipeline>(next->scene, config, quality());
+    } catch (...) {
+        try {
+            pipeline = std::make_unique<engine::gpu::Pipeline>(world->scene, config, quality());
+        } catch (const std::exception& error) {
+            throw Lost(error.what()); // Nothing left to draw with. The game closes with this message.
+        }
+        throw;
+    }
+    world = std::move(next);
 }
 
 // Backtick flies from the current view and back. WASD moves, Q and E change height, dragging looks.

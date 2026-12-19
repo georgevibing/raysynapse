@@ -7,6 +7,7 @@ import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { delimiter, dirname, join, relative, resolve } from 'node:path';
 import { SLANG, ToolError as Stop, bundledTools, fetchSlang, findEmscripten, findSlang, findVisualStudio, studioEnvironment, which } from '../../tools/toolchain.mjs';
+import { develop } from './live.mjs';
 import { describe, fileName, packageWeb, packageWindows, serveFolder } from './package.mjs';
 
 export { SLANG };
@@ -142,9 +143,22 @@ async function build(project, context, web, clean) {
   environment, new Stop('The project could not be configured. Read the first error above.', 'If tools or folders moved, run the same command with --clean.'));
   step(tool.cmake, ['--build', folder], environment, new Stop('The build failed. Fix the first error above and run again.',
     'The last working player was kept.'));
-  return join(folder, 'player');
+  // Later builds for a running game. They show their output and hand it back.
+  const make = (targets) => new Promise((done) => {
+    const child = spawn(tool.cmake, ['--build', folder, ...(targets.length ? ['--target', ...targets] : [])], { ...environment, stdio: ['ignore', 'pipe', 'pipe'] });
+    let output = '';
+    for (const stream of [child.stdout, child.stderr])
+      stream.on('data', (part) => {
+        output += part;
+        process.stdout.write(part);
+      });
+    child.once('error', (error) => done({ ok: false, output: error.message })).once('exit', (code) => done({ ok: code === 0, output }));
+  });
+  // What a running game can take without a restart: its content and its surface shaders.
+  const listed = spawnSync(tool.cmake, ['--build', folder, '--target', 'help'], { ...environment, encoding: 'utf8' }).stdout ?? '';
+  const targets = ['content', ...new Set([...listed.matchAll(/^(?:.*[\\/])?(game-material-[\w-]+): phony/gm)].map((match) => match[1]))];
+  return { player: join(folder, 'player'), folder, make, targets };
 }
-
 const settingsOf = (project) => JSON.parse(readFileSync(join(project, 'raysynapse.json'), 'utf8'));
 
 function origin(project, context) {
@@ -205,16 +219,23 @@ async function run(project, options, context) {
   if (options.command === 'doctor') return doctor(project, context);
   if (options.command === 'package') return packageGame(project, options, context);
   if (options.command === 'serve') return serve(project, options);
-  const player = await build(project, context, options.web, options.clean);
+  const built = await build(project, context, options.web, options.clean), { player } = built;
   if (options.build) {
     console.log(`Built ${player}`);
     return 0;
   }
-  if (!options.web) return wait(spawn(join(player, 'game.exe'), options.extra, { cwd: project, stdio: 'inherit' }));
-  const port = await openPort(options.port);
-  console.log(`\nOpen http://127.0.0.1:${port}/ in desktop Chrome or Edge. Press Ctrl+C to stop.`);
-  process.once('SIGINT', () => {}); // The server shares the terminal and stops itself.
-  return wait(spawn(process.execPath, [join(context.root, 'website/serve.mjs'), String(port), player], { stdio: 'inherit' }));
+  // A scripted run draws its frames and leaves. Nothing to follow.
+  if (!options.web && options.extra.some((arg) => ['--smoke', '--capture', '--help', '-h'].includes(arg)))
+    return wait(spawn(join(player, 'game.exe'), options.extra, { cwd: project, stdio: 'inherit' }));
+  // A project made before live editing has no channel to its game. It plays as before.
+  if (!existsSync(join(project, 'host/live.hpp'))) {
+    if (!options.web) return wait(spawn(join(player, 'game.exe'), options.extra, { cwd: project, stdio: 'inherit' }));
+    const port = await openPort(options.port);
+    console.log(`\nOpen http://127.0.0.1:${port}/ in desktop Chrome or Edge. Press Ctrl+C to stop.`);
+    process.once('SIGINT', () => {}); // The server shares the terminal and stops itself.
+    return wait(spawn(process.execPath, [join(context.root, 'website/serve.mjs'), String(port), player], { stdio: 'inherit' }));
+  }
+  return develop({ project, ...built, web: options.web, port: options.web ? await openPort(options.port) : 0, extra: options.extra });
 }
 
 // context comes from the project's dev.mjs. Projects made before it existed pass none and

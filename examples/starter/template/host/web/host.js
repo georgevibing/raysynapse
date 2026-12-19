@@ -127,6 +127,8 @@ async function boot() {
   fit();
   if (!runtime._startGame(canvas.width, canvas.height)) throw Error(failure());
   if (status.state === 'failed') return;
+  // ./dev --web adds a script that puts saved files into the running game. It finds the game here.
+  Object.defineProperty(status, 'runtime', { value: runtime });
   document.getElementById('cover').hidden = true;
   const total = Number(params.get('smoke'));
   if (total > 0) {

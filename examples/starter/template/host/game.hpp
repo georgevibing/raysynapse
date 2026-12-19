@@ -7,6 +7,10 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <vector>
 
 namespace host {
 // Physical positions on a US keyboard. To add one, extend windows.cpp and web/host.mjs in the same order.
@@ -30,12 +34,25 @@ struct Input {
     }
 };
 
+// Thrown when a reload leaves no renderer. Everything else a reload throws keeps the game running.
+struct Lost : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
 class Game {
   public:
     virtual ~Game() = default;
     virtual void update(const Input& input, float seconds) = 0;
     virtual void draw(unsigned width, unsigned height) = 0;
     virtual engine::gpu::Pipeline& renderer() = 0;
+
+    // Used by ./dev while the game runs. A packaged game never calls these.
+    // A model, a shader or game.json was saved. With everything false only game.json values changed.
+    virtual void reload(bool everything) { (void)everything; }
+    // What to keep when a C++ edit restarts the game, and how to take it back.
+    [[nodiscard]] virtual std::vector<float> save() const { return {}; }
+    virtual void restore(std::span<const float> saved) { (void)saved; }
+    std::string problem; // Why the last save could not be used. Show it until ./dev clears it.
 };
 
 // Defined in main.cpp. content holds fonts/ and the imported models/.

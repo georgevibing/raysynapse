@@ -1,5 +1,6 @@
 // Window, keyboard, mouse and frame loop for Windows. Your game is in main.cpp.
 #include "game.hpp"
+#include "live.hpp"
 
 #include <array>
 #include <charconv>
@@ -47,6 +48,7 @@ fs::path playerFolder() {
 struct Options {
     unsigned width = 1280, height = 720, smoke = 0;
     fs::path capture;
+    fs::path live, resume; // Given by ./dev. See live.hpp.
     bool vsync = true, debug = false, help = false;
 };
 unsigned number(std::wstring_view text) {
@@ -76,6 +78,10 @@ Options parse(int argc, wchar_t** argv) {
             out.smoke = number(next());
         else if (arg == L"--capture")
             out.capture = fs::path(next());
+        else if (arg == L"--live")
+            out.live = fs::path(next());
+        else if (arg == L"--resume")
+            out.resume = fs::path(next());
         else if (arg == L"--size") {
             const auto size = next();
             const auto x = size.find(L'x');
@@ -101,6 +107,8 @@ std::unique_ptr<host::Game> start(const Options& options, HWND window) {
     config.vsync = options.vsync;
     config.debug = options.debug;
     auto game = host::createGame(config, folder / "content");
+    if (!options.resume.empty())
+        game->restore(host::Live::saved(options.resume));
     std::cout << game->renderer().adapter() << std::endl;
     return game;
 }
@@ -197,10 +205,24 @@ void play(const Options& options) {
     } guard{window.handle};
 
     const auto game = start(options, window.handle);
-    ShowWindow(window.handle, SW_SHOW);
-    SetForegroundWindow(window.handle);
+    host::Live live(options.live);
+    // After a restart by ./dev the window returns to its place and leaves the editor in front.
+    const auto placement = options.live.wstring() + L".window";
+    if (std::ifstream place(placement); !options.resume.empty() && place >> rect.left >> rect.top >> rect.right >> rect.bottom) {
+        SetWindowPos(window.handle, nullptr, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top,
+                     SWP_NOZORDER | SWP_NOACTIVATE);
+        ShowWindow(window.handle, SW_SHOWNOACTIVATE);
+    } else {
+        ShowWindow(window.handle, SW_SHOW);
+        SetForegroundWindow(window.handle);
+    }
     auto previous = Clock::now();
     while (!window.closing) {
+        if (!live.poll(*game)) {
+            if (GetWindowRect(window.handle, &rect))
+                std::ofstream(placement) << rect.left << ' ' << rect.top << ' ' << rect.right << ' ' << rect.bottom;
+            break;
+        }
         MSG message{};
         while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
             TranslateMessage(&message);
@@ -216,6 +238,7 @@ void play(const Options& options) {
         }
         game->update(window.take(), std::min(seconds, .1f));
         game->draw(std::min(width, host::maximumSize), std::min(height, host::maximumSize));
+        live.drawn();
     }
 }
 void smoke(const Options& options) {

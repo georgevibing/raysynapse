@@ -108,7 +108,7 @@ hero.glb imported, 9 draws, plays Breathe, Stride, Wave
 Wrote out/hero.rig
 ```
 
-From a script, call `importModel(input, output)` and print `report(name, result)`, or `failure(name, error)` after a refusal. The result has `draws`, `clips`, the notes in `dropped`, `leftOut` and `frozen` when the animation could not be used and the model was imported as a still.
+From a script, call `importModel(input, output)` and print `report(name, result)`, or `failure(name, error)` after a refusal. The result has `draws`, `clips`, the material names in `materials`, the notes in `dropped`, `leftOut` and `frozen` when the animation could not be used and the model was imported as a still.
 
 - Before compiling, it decodes Draco and Meshopt geometry and WebP images, moves a texture transform shared by a material's maps into the UVs, packs separate occlusion into the surface map and keeps the pattern of a glow texture in that map's alpha, which [scales emission](../../docs/meshes.md#paint-and-texture).
 - A glow texture with several colours glows in their average colour, and the report says so. A glow or occlusion map on another UV map is skipped with a note.

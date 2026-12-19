@@ -24,7 +24,7 @@ cd ../my-game
 
 [![The starter game. A robot on a tiled floor under a blue sky with a greeting in the corner. Captured from the Windows player.](examples/starter/starter.png)](https://georgevibing.github.io/raysynapse/starter/)
 
-One command creates a character you steer with **W A S D**, blending between its walk and idle clips under a sun with shadows. It comes with text in six scripts and two surface shaders written in Slang. Put your own `.glb` in `models/`, name it in `game.json` and edit `main.cpp`. [Play it in your browser](https://georgevibing.github.io/raysynapse/starter/) or read the [starter guide](examples/starter/README.md).
+One command creates a character you steer with **W A S D**, blending between its walk and idle clips under a sun with shadows. It comes with text in six scripts and two surface shaders written in Slang. Put your own `.glb` in `models/`, name it in `game.json` and edit `main.cpp`. While `./dev` runs, [each save shows up in the running game](examples/starter/README.md#change-it-while-it-runs) on Windows and in the browser. [Play it in your browser](https://georgevibing.github.io/raysynapse/starter/) or read the [starter guide](examples/starter/README.md).
 
 The game names the exact renderer commit it builds with, so a teammate who clones only the game gets the same result. `./dev package` writes a Windows folder that needs nothing installed and a static web folder for any HTTPS host. You need Node.js 24, git and Visual Studio 2022 with C++ for Windows, or Emscripten for the browser.
 

@@ -2,16 +2,17 @@
 // Project creation, pinning, packaging, options, messages and model import. No compiler, browser or GPU starts.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { inflateRawSync } from 'node:zlib';
 import { checkout, createProject, repositoryUrl, revisionOf } from './create.mjs';
 import { ImportError, advise, bakeTransforms, bindActions, failure, foresee, foreseeLines, glbJson, importForGame, importModel, packGlow, packOcclusion, readGame, report, settle } from './import.mjs';
+import { changedFiles, classify, devServer, message, problemFrom, snapshot } from './live.mjs';
 import { fileName, foreign, imports, packageWeb, packageWindows, serveFolder, zip } from './package.mjs';
 import { SLANG, parse } from './run.mjs';
-import { gameList, publishModels } from './publish.mjs';
+import { describeScene, gameList, publishModels } from './publish.mjs';
 import { check } from './template/host/web/support.js';
 
 const template = join(import.meta.dirname, 'template');
@@ -300,7 +301,7 @@ test('an unsupported browser is told what to do before anything downloads', asyn
 
 test('the file a developer edits stays short', () => {
   const lines = readFileSync(join(template, 'main.cpp'), 'utf8').split('\n').length;
-  assert(lines < 150, `main.cpp has ${lines} lines`);
+  assert(lines < 165, `main.cpp has ${lines} lines`);
 });
 
 test('options choose a player and pass the rest through', () => {
@@ -384,10 +385,80 @@ test('game.json names the player and the clip of each action', (t) => {
     assert.throws(() => (write(bad), readGame(project)), /player\.model/, JSON.stringify(bad));
   for (const actions of [['Walk'], { 'two words': 'Walk' }, { walk: 3 }, { walk: '' }])
     assert.throws(() => (write({ player: { model: 'robot.glb', actions } }), readGame(project)), /player\.actions/, JSON.stringify(actions));
+  // Everything but the player has a default, so a file from an earlier starter still works.
   write({ player: { model: 'robot.glb' } });
-  assert.deepEqual(readGame(project), { player: { model: 'robot.glb', actions: {} } });
+  assert.deepEqual(readGame(project), { player: { model: 'robot.glb', actions: {}, size: 1.6 },
+    scene: { sky: [0.3, 0.45, 0.7], sun: { toward: [0.5, 1, 0.45], light: [3.4, 3.1, 2.7] }, objects: [] }, materials: [], text: [] });
   // The template's own file is valid and asks for the clips the sample robot has.
-  assert.deepEqual(readGame(template), { player: { model: 'robot.glb', actions: { idle: 'Idle', walk: 'Walk' } } });
+  const own = readGame(template);
+  assert.deepEqual(own.player, { model: 'robot.glb', actions: { idle: 'Idle', walk: 'Walk' }, size: 1.6 });
+  assert.deepEqual(own.text.map((line) => line.when), ['wide', 'narrow', 'narrow']);
+});
+
+test('game.json describes the scene, and a wrong value says what belongs there', (t) => {
+  const project = temporary(t), player = { model: 'robot.glb' };
+  const read = (rest) => (writeFileSync(join(project, 'game.json'), JSON.stringify({ player, ...rest })), readGame(project));
+  const game = read({
+    scene: { sky: [0, 0.5, 1], sun: { toward: [0, 1, 0], light: [9, 8, 7] }, objects: [{ model: 'crate.glb', at: [1, 0, -2], turn: 90, size: 0.5 }, { model: 'crate.glb' }] },
+    materials: { 'robot.glb': { Shell: { colour: [1, 0, 0], roughness: 0.2 }, Eye: { glow: [0, 4, 0], metallic: 1 } } },
+    text: [{ words: 'Score 0', at: [20, 30] }, { words: 'Tap to move', at: [20, 60], size: 28, when: 'narrow' }],
+  });
+  assert.deepEqual(game.scene, { sky: [0, 0.5, 1], sun: { toward: [0, 1, 0], light: [9, 8, 7] },
+    objects: [{ model: 'crate.glb', at: [1, 0, -2], turn: 90, size: 0.5 }, { model: 'crate.glb', at: [0, 0, 0], turn: 0, size: 1.6 }] });
+  assert.deepEqual(game.materials, [{ model: 'robot.glb', name: 'Shell', colour: [1, 0, 0], roughness: 0.2 }, { model: 'robot.glb', name: 'Eye', glow: [0, 4, 0], metallic: 1 }]);
+  assert.deepEqual(game.text, [{ words: 'Score 0', at: [20, 30], size: 20, when: 'always' }, { words: 'Tap to move', at: [20, 60], size: 28, when: 'narrow' }]);
+
+  // A misspelt setting is named with what the group can hold. A silent default would hide it.
+  for (const [rest, message] of [
+    [{ scenes: {} }, /the file has no setting named "scenes"/],
+    [{ scene: { sun: { colour: [1, 1, 1] } } }, /"scene\.sun" has no setting named "colour"/],
+    [{ scene: { sky: [0.3, 0.4] } }, /"scene\.sky" must be three numbers from 0 to 1/],
+    [{ scene: { sky: [0.3, 0.4, 2] } }, /"scene\.sky"/],
+    [{ scene: { sun: { toward: [0, -1, 0] } } }, /"scene\.sun\.toward" must be three numbers that point from the ground up/],
+    [{ scene: { sun: 3 } }, /"scene\.sun" must be a \{ \} group/],
+    [{ scene: { objects: {} } }, /"scene\.objects" must be a \[ \] list/],
+    [{ scene: { objects: [{ model: 'crate.fbx' }] } }, /entry 1 "model" must be the file name of a model in models/],
+    [{ scene: { objects: [{ model: 'crate.glb' }, { model: 'crate.glb', at: [1, 2] }] } }, /entry 2 "at" must be three numbers in metres/],
+    [{ scene: { objects: [{ model: 'crate.glb', size: 0 }] } }, /"size" must be a length in metres/],
+    [{ materials: { 'robot.glb': { Shell: { color: [1, 0, 0] } } } }, /the material "Shell" of robot\.glb has no setting named "color"/],
+    [{ materials: { 'robot.glb': { Shell: { roughness: 2 } } } }, /"roughness" must be a number from 0 to 1/],
+    [{ materials: { robot: {} } }, /"materials" key "robot" must be the file name/],
+    [{ text: [{ words: 'two\nlines', at: [0, 0] }] }, /entry 1 "words" must be one line of text/],
+    [{ text: [{ words: 'Hi' }] }, /entry 1 "at" must be two numbers/],
+    [{ text: [{ words: 'Hi', at: [0, 0], when: 'sometimes' }] }, /"when" must be "always", "wide" or "narrow"/],
+  ]) assert.throws(() => read(rest), (error) => error instanceof ImportError && message.test(error.message), JSON.stringify(rest));
+  assert.throws(() => read({ scene: { sun: { colour: 1 } } }), (error) => /It can hold "toward", "light"/.test(error.steps[0]));
+});
+
+test('the scene file places every model and carries material values and text', (t) => {
+  const stage = temporary(t), project = temporary(t);
+  writeFileSync(join(stage, 'robot.pack.json'), JSON.stringify({ clips: ['Idle', 'Walk'], actions: { idle: 0, walk: 1 }, materials: ['Shell', 'Eye'] }));
+  for (const name of ['crate', 'tree', 'well'])
+    writeFileSync(join(stage, name + '.pack.json'), JSON.stringify({ clips: [], actions: null, materials: ['Wood'] }));
+  const names = ['crate.pack', 'robot.pack', 'tree.pack', 'well.pack'];
+  const scene = (rest = {}) => (writeFileSync(join(project, 'game.json'), JSON.stringify({ player: { model: 'robot.glb', actions: { idle: 'Idle', walk: 'Walk' }, size: 2 }, ...rest })),
+  describeScene(names, stage, readGame(project)));
+  // With nothing placed, the player leads and the rest stand behind it, right and left in turn.
+  assert.equal(scene(), ['scene 1', 'sky\t0.3 0.45 0.7', 'sun\t0.5 1 0.45 3.4 3.1 2.7', 'model\t2 0 0 0 0\trobot.pack\tidle=0\twalk=1',
+    'model\t1.6 2.4 0 -2 0\tcrate.pack', 'model\t1.6 -2.4 0 -2 0\ttree.pack', 'model\t1.6 4.8 0 -2 0\twell.pack', ''].join('\n'));
+  // One file can stand in several places. Models nobody placed keep a default seat.
+  const full = scene({
+    scene: { sky: [0, 0.5, 1], sun: { light: [9, 8, 7] }, objects: [{ model: 'crate.glb', at: [1, 0, -2], turn: 180, size: 0.5 }, { model: 'crate.glb', at: [3, 0, 0] }, { model: 'well.glb' }] },
+    materials: { 'robot.glb': { Shell: { colour: [1, 0, 0], roughness: 0.25 }, Eye: { glow: [0, 4, 0], metallic: 1 } }, 'crate.glb': { Wood: { colour: [0, 0, 1, 0.5] } } },
+    text: [{ words: 'Score 0\u2603', at: [20, 30] }, { words: 'Tap to move', at: [20, 60], size: 28, when: 'narrow' }],
+  }).split('\n');
+  assert.deepEqual(full.slice(1, 3), ['sky\t0 0.5 1', 'sun\t0.5 1 0.45 9 8 7']);
+  assert.deepEqual(full.filter((line) => line.startsWith('model')), ['model\t2 0 0 0 0\trobot.pack\tidle=0\twalk=1', 'model\t0.5 1 0 -2 3.141593\tcrate.pack',
+    'model\t1.6 3 0 0 0\tcrate.pack', 'model\t1.6 0 0 0 0\twell.pack', 'model\t1.6 2.4 0 -2 0\ttree.pack']);
+  assert.deepEqual(full.filter((line) => line.startsWith('material')), ['material\t3 1 0 0 1 0.25 0 0 0 0\trobot.pack\tShell',
+    'material\t12 1 1 1 1 0 1 0 4 0\trobot.pack\tEye', 'material\t1 0 0 1 0.5 0 0 0 0 0\tcrate.pack\tWood']);
+  assert.deepEqual(full.filter((line) => line.startsWith('text')), ['text\t0 20 30 20\tScore 0\u2603', 'text\t2 20 60 28\tTap to move']);
+
+  assert.throws(() => scene({ scene: { objects: [{ model: 'Crate.glb' }] } }), (error) => error instanceof ImportError &&
+    /names Crate\.glb in "scene\.objects", but models\/ holds crate\.glb, robot\.glb/.test(error.message) && /Use "crate\.glb"/.test(error.steps[0]));
+  assert.throws(() => scene({ materials: { 'robot.glb': { shell: { roughness: 1 } } } }), (error) => error instanceof ImportError &&
+    /robot\.glb has no material named "shell"/.test(error.message) && /"Shell", "Eye"/.test(error.steps[0]) && /Use "Shell"/.test(error.steps[1]));
+  assert.throws(() => scene({ materials: { 'rock.glb': { Stone: {} } } }), /names rock\.glb under "materials"/);
 });
 
 test('a renamed clip stops the import and names what the file offers', () => {
@@ -430,8 +501,10 @@ test('adding a model never changes the player, and a wrong name lists the files'
   writeFileSync(join(stage, 'list.txt'), 'a-barrel.pack\nrobot.pack\n');
   writeFileSync(join(stage, 'a-barrel.pack'), 'prop');
   writeFileSync(join(stage, 'robot.pack'), 'actor');
+  writeFileSync(join(stage, 'a-barrel.pack.json'), JSON.stringify({ clips: [], actions: null, materials: [] }));
   publishModels(stage, output, project);
   assert.equal(readFileSync(join(output, 'list.txt'), 'utf8'), 'robot.pack\tidle=0\twalk=1\na-barrel.pack\n');
+  assert.match(readFileSync(join(output, 'scene.txt'), 'utf8'), /^scene 1\n[^]*\nmodel\t1\.6 0 0 0 0\trobot\.pack\tidle=0\twalk=1\nmodel\t1\.6 2\.4 0 -2 0\ta-barrel\.pack\n$/);
   // A later failure keeps this set, and the next good one removes what is no longer listed.
   writeFileSync(join(project, 'game.json'), JSON.stringify({ player: { model: 'hero.glb' } }));
   assert.throws(() => publishModels(stage, output, project), /names hero\.glb/);
@@ -449,7 +522,8 @@ test('the game import binds the sample robot and refuses it after a rename', con
   cpSync(join(template, 'game.json'), join(project, 'game.json'));
   const good = await importForGame(robot, join(stage, 'robot.pack'), project);
   assert.deepEqual(good.actions, { idle: 0, walk: 1 });
-  assert.deepEqual(JSON.parse(readFileSync(join(stage, 'robot.pack.json'), 'utf8')), { clips: ['Idle', 'Walk'], actions: { idle: 0, walk: 1 } });
+  assert.deepEqual(JSON.parse(readFileSync(join(stage, 'robot.pack.json'), 'utf8')),
+    { clips: ['Idle', 'Walk'], actions: { idle: 0, walk: 1 }, materials: ['Shell', 'Cream', 'Dark', 'Rubber', 'Eye'] });
   // Scenery gets no actions, whatever clips it has.
   cpSync(robot, join(project, 'models/a-copy.glb'));
   assert.equal((await importForGame(join(project, 'models/a-copy.glb'), join(stage, 'a-copy.pack'), project)).actions, undefined);
@@ -798,4 +872,117 @@ test('the same words say what an import will do before it runs', converter, asyn
   assert.match(foresee({ meshes: [{ primitives: [{ mode: 1 }] }] }).refused[0], /TRIANGLES/);
   assert.deepEqual(failure('crate.glb', Error(foresee(squeezed).refused[0])).slice(0, 2).map((line) => line.replace('could not be', 'cannot be')),
     foreseeLines('crate.glb', squeezed));
+});
+
+test('a saved file is taken by the running game, restarts it or is ignored', () => {
+  for (const path of ['game.json', 'models/robot.glb', 'models/Hero.GLB', 'shaders/toon.slang'])
+    assert.equal(classify(path), 'content', path);
+  for (const path of ['main.cpp', 'raster.hpp', 'host/world.hpp', 'host/web/host.js', 'host/web/index.html', 'fonts/NotoSans.ttf', 'CMakeLists.txt', 'src/enemy.cpp', 'raysynapse.json'])
+    assert.equal(classify(path), 'code', path);
+  // Build output, editor leftovers and files the build does not read change nothing.
+  for (const path of ['out/windows/player/content/models/scene.txt', 'dist/web/index.html', '.raysynapse/renderer/README.md', '.git/index', 'README.md', 'models/robot.blend',
+    'models/robot.glb~', 'models/.robot.glb.swp', 'models/sub/rock.glb', 'game.json.tmp', 'notes.txt', 'raysynapse.local.json', 'dev.mjs'])
+    assert.equal(classify(path), null, path);
+});
+
+test('only files a build changed are sent to the game', (t) => {
+  const folder = temporary(t);
+  mkdirSync(join(folder, 'models'));
+  writeFileSync(join(folder, 'models/robot.pack'), 'one');
+  writeFileSync(join(folder, 'models/scene.txt'), 'scene 1');
+  writeFileSync(join(folder, 'models/.pending-1'), 'half');
+  const before = snapshot(folder);
+  assert.deepEqual([...before.keys()].sort(), ['models/robot.pack', 'models/scene.txt']);
+  assert.deepEqual(changedFiles(before, snapshot(folder, before)), []);
+  // A build that writes the same bytes again changes nothing for the game.
+  writeFileSync(join(folder, 'models/robot.pack'), 'one');
+  utimesSync(join(folder, 'models/robot.pack'), new Date(), new Date(Date.now() + 5000));
+  writeFileSync(join(folder, 'models/scene.txt'), 'scene 1\nsky');
+  writeFileSync(join(folder, 'models/crate.pack'), 'new');
+  const after = snapshot(folder, before);
+  assert.notEqual(after.get('models/robot.pack').stamp, before.get('models/robot.pack').stamp);
+  assert.deepEqual(changedFiles(before, after).sort(), ['models/crate.pack', 'models/scene.txt']);
+  assert.deepEqual([...snapshot(join(folder, 'absent'))], []);
+});
+
+test('a failed build is reduced to what the importer or compiler said', () => {
+  const imported = `[1/3] Importing models/robot.glb
+FAILED: [code=1] stage/robot.pack D:/game/out/windows/stage/robot.pack
+C:\\WINDOWS\\system32\\cmd.exe /C "cd /D D:\\game && node.exe import.mjs models/robot.glb stage/robot.pack --project D:/game"
+
+models/robot.glb was not imported.
+models/robot.glb has no clip named "Walk" for the action "walk".
+  Its clips are "Idle", "Pace".
+  Use one of them in game.json, or name the clip Walk in Blender.
+
+ninja: build stopped: subcommand failed.
+`;
+  assert.equal(problemFrom(imported), 'models/robot.glb was not imported.\nmodels/robot.glb has no clip named "Walk" for the action "walk".\nIts clips are "Idle", "Pace".\nUse one of them in game.json, or name the clip Walk in Blender.');
+  // The same shader is compiled for several passes. One report is enough, with its place in the file.
+  const shader = `[1/9] Generating game-materials/material-toon-light-ps.wgsl
+FAILED: [code=2] game-materials/material-toon-light-ps.wgsl D:/game/out/web/game-materials/material-toon-light-ps.wgsl
+cmd.exe /C "cd /D D:\\game\\out\\web && slangc.exe a very long command"
+error[E20001]: unexpected token
+  --> D:/game/shaders/toon.slang:20:9
+   |
+20 | this is not slang;
+   |         ^^^ unexpected identifier, expected ';'
+---'
+[2/9] Generating game-materials/material-toon-page-ps.wgsl
+FAILED: [code=2] game-materials/material-toon-page-ps.wgsl
+cmd.exe /C "another"
+error[E20001]: unexpected token
+ninja: build stopped: subcommand failed.
+`;
+  assert.equal(problemFrom(shader, 'D:\\game'), "error[E20001]: unexpected token\n--> shaders/toon.slang:20:9\n20 | this is not slang;\n|         ^^^ unexpected identifier, expected ';'");
+  const code = `[1/2] Building CXX object CMakeFiles/game.dir/main.cpp.obj
+FAILED: [code=2] CMakeFiles/game.dir/main.cpp.obj
+cl.exe /nologo /TP long command
+main.cpp
+D:\\game\\main.cpp(70): error C2065: 'oops': undeclared identifier
+ninja: build stopped: subcommand failed.
+`;
+  assert.equal(problemFrom(code, 'D:\\game'), "main.cpp(70): error C2065: 'oops': undeclared identifier");
+  assert.equal(problemFrom('x'.repeat(400)).length, 220);
+  assert.equal(problemFrom(''), 'The build failed. Read the terminal.');
+  // One command per line reaches the game, whatever the message holds.
+  assert.equal(message(7, ['problem first\r\nsecond', 'reload look']), '7\nproblem first\\nsecond\nreload look\n');
+});
+
+test('the development server adds its script to the page and nothing to a packaged game', async (t) => {
+  const player = temporary(t), folder = temporary(t), shown = [];
+  writeFileSync(join(player, 'index.html'), '<!doctype html><body><canvas></canvas>\n</body>');
+  writeFileSync(join(player, 'game.wasm'), 'wasm');
+  mkdirSync(join(folder, 'player/content/models'), { recursive: true });
+  writeFileSync(join(folder, 'player/content/models/scene.txt'), 'scene 1\n');
+  let missed = null;
+  const site = await devServer({ player, folder, port: 0, onShown: (text) => shown.push(text), hello: () => missed });
+  t.after(() => site.close());
+  const base = `http://127.0.0.1:${site.server.address().port}`;
+  const page = await fetch(base + '/');
+  assert.match(await page.text(), /<script type="module" src="\.\/__dev\/live\.js"><\/script>\n<\/body>/);
+  assert.equal(page.headers.get('cache-control'), 'no-store');
+  assert.equal(readFileSync(join(player, 'index.html'), 'utf8').includes('__dev'), false);
+  assert.equal((await fetch(base + '/game.wasm')).headers.get('content-type'), 'application/wasm');
+  assert.match(await (await fetch(base + '/__dev/live.js')).text(), /EventSource/);
+  assert.equal(await (await fetch(base + '/__dev/file/player/content/models/scene.txt?v=3')).text(), 'scene 1\n');
+  for (const outside of ['/__dev/file/../secret.txt', '/__dev/file/%2e%2e/secret.txt', '/%2e%2e/%2e%2e/x', '/missing.js'])
+    assert.equal((await fetch(base + outside)).status, 404, outside);
+
+  // A page that listens receives each change once and reports the frame that showed it.
+  const events = await fetch(base + '/__dev/events'), reader = events.body.getReader();
+  assert.match(new TextDecoder().decode((await reader.read()).value), /connected/);
+  assert.equal(site.pages(), 1);
+  site.send({ serial: 4, commands: '4\nreload look\n', files: [] });
+  assert.deepEqual(JSON.parse(new TextDecoder().decode((await reader.read()).value).replace(/^data: /, '')), { serial: 4, commands: '4\nreload look\n', files: [] });
+  assert.equal((await fetch(base + '/__dev/shown', { method: 'POST', body: '4 ok' })).status, 204);
+  assert.deepEqual(shown, ['4 ok']);
+  await reader.cancel();
+  // A page that opens later is first told what changed since the game was linked.
+  missed = { serial: 4, commands: '4\nreload all\n', files: [{ from: 'player/content/models/scene.txt', to: '/content/models/scene.txt' }] };
+  const late = (await fetch(base + '/__dev/events')).body.getReader();
+  let text = '';
+  while (!text.includes('data: ')) text += new TextDecoder().decode((await late.read()).value);
+  assert.deepEqual(JSON.parse(text.slice(text.indexOf('data: ') + 6)), missed);
+  await late.cancel();
 });

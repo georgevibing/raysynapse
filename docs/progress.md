@@ -8,9 +8,35 @@
 
 | Try it | Evidence so far | Next decision |
 |---|---|---|
-| [Create a game](../examples/starter/README.md) with `./dev.cmd new ../my-game`. Run `cd ../my-game`, replace `models/robot.glb` with your GLB and run `./dev.cmd` or `./dev.cmd --web`. Press 1, 2 and 3. Share it with `./dev.cmd package`. | [Stock, toon and dissolve](#start-a-game-shade-it-and-label-it) work with text on Windows and the web. [Relay](#reload-both-sides-of-a-blend) preserved ten poses through a live blend on each backend. | [Imported clips play](#play-an-imported-character-in-the-starter) with matching shadows. [Resize and failed import](#keep-playing-after-a-rejected-import) passed on the starter. [Both survived the two-way switch](#keep-the-quality-switch-on-one-device). Keep the same low-profile control. |
+| [Create a game](../examples/starter/README.md) with `./dev.cmd new ../my-game`. Run `cd ../my-game`, replace `models/robot.glb` with your GLB and run `./dev.cmd` or `./dev.cmd --web`. Press 1, 2 and 3. Leave it running and save `game.json`, a model or a shader. Share it with `./dev.cmd package`. | [Stock, toon and dissolve](#start-a-game-shade-it-and-label-it) work with text on Windows and the web. [Relay](#reload-both-sides-of-a-blend) preserved ten poses through a live blend on each backend. | [Imported clips play](#play-an-imported-character-in-the-starter) with matching shadows. [Resize and failed import](#keep-playing-after-a-rejected-import) passed on the starter. [Both survived the two-way switch](#keep-the-quality-switch-on-one-device). [Saves reach the running game](#change-a-running-game-by-saving-a-file) in 0.4 to 1.7 s on both players. Keep the same low-profile control. |
 | [Run Night Shift](night-shift.md) with `./dev.cmd game -- --pipeline`. Change resolution, press V and return. | [Six Windows switches](#keep-the-camera-switch-under-one-frame) took 3.16–3.43 ms with prepared layouts. The [filtered sphere](#keep-the-route-signal-visible) stayed visible in all 153 browser frames at quarter scale. The [moving lantern](#read-the-lantern-in-motion) changed colour without a trail. | [Rebuilding stalled both players](#change-coverage-during-play). [Prepared coverage and shadows](#keep-the-quality-switch-on-one-device) passed. Compare complete presets on a moving route. Measure the halo separately from source visibility, retain the first frames after a cut and include the cost of the spare layout. |
 | [Bend the ticket](../examples/night-line/README.md#bend-the-ticket) and [play effects beside a rig](fx-runtime.md#repeat-the-range-check). | All 452 corners of the [print](#keep-the-ink-on-the-paper) followed the paper for 121 ticks. [Tidal Relay](#animate-a-surface-while-the-world-streams) adds overlapping marks during live streaming. [Live replacement](#live-asset-replacement) rejected a bad import while keeping the previous scene. | [The stamped take survived an edit](#edit-a-blender-take-without-losing-the-frame). Combine imported motion, decals, particles and camera edits. Repeat in an unrelated application, including motion vectors, shadow checks and off controls. |
+
+## Change a running game by saving a file
+
+**19 December 2026 · Adoption P0.3 · Passed on the RTX 4090.** The [adoption review](roadmap.md#make-it-easy-to-adopt) measured 9.2 s on Windows and 15.0 s in the browser to rebuild after one changed line of text, and the game then had to be started again from the beginning. Nothing reached a running game.
+
+**What changed.** `./dev` and `./dev --web` now stay with the game and [follow the project folder](../examples/starter/README.md#change-it-while-it-runs). A saved `game.json`, model or surface shader is built alone and handed to the running game, which answers when the frame is on screen. A C++ edit builds and restarts the game with the values it saved. `game.json` grew from the player's name into the scene description, with sky, sun, scenery, material values and text. A save that cannot be used leaves the game as it was and puts the reason in the window. The renderer itself did not change. Everything lives in the starter host and its tools, and reloading follows the [viewer's reload](playback.md#reload-a-running-scene), which builds the new scene first and returns to the old one on failure.
+
+**Replay.** `node examples/starter/review/live.mjs ../live-check` creates a project, starts `./dev` and saves nineteen files. Add `--web` for Chromium. Or do it by hand. Run `./dev` in a new game and change `scene.sun.light` in `game.json`.
+
+| Save, in a fresh project | Windows D3D12 | Chromium WebGPU |
+|---|---|---|
+| Sun, sky, text position and words in `game.json` | 0.5 s | 0.4 s |
+| A material value by name in `game.json` | 0.5 s | 0.4 s |
+| The robot with another material colour | 0.7 s | 0.4 s |
+| A new model with a texture and a clip, placed twice | 1.3 s | 1.7 s |
+| That model with its texture repainted, then its clip changed | 0.7 s each | 0.4 s each |
+| One placed model moved | 0.5 s | 0.4 s |
+| A surface shader | 1.5 s | 0.8 s |
+| C++ in `main.cpp`, until the game plays again at the same place | 5.5 s | 6.2 s |
+| A damaged model, a renamed clip, an unknown material name, a misspelt setting, a shader that does not compile, C++ that does not build | Each refused. The game kept running with what it had and showed the reason. The corrected save cleared it |
+
+Times run from the save to the first frame that shows it, as `./dev` prints them. All nineteen steps went as expected on both players, and the content saves stayed under the 2 s target. Position, heading, the chosen look and the clock survived every save. In a second run on each player the robot was walked to one side before the C++ edit and stood there after the restart.
+
+**Limits.** A model save replaces the whole scene and rebuilds the renderer, so its cost grows with the game. The player's clip starts again after that. A new shader name or font still needs a restart, which `./dev` does. Values that live only in C++ are kept across a restart when `save()` lists them. The fly camera is not. The browser follows saves only in a tab opened from `./dev --web`. A tab opened later first receives what changed since the last full build. Pictures of the Windows window taken with `PrintWindow` came out washed out on this HDR desktop, so colour was checked on Chromium and on an offscreen Windows capture of the same files. One workstation, one GPU.
+
+**Seen on the way.** On this workstation a starter window sometimes stopped presenting right after it opened. Three frames took 2 s, 2 s and about 6 s inside `Pipeline::draw` while another program held the foreground, and then it ran normally. It happened in most starts, with the host files from before this change as well, and never in Chromium. A save made in those first 12 s waits for it, so the check starts saving after 14 s. It was not investigated further.
 
 ## Name the player and trust the import
 

@@ -15,7 +15,9 @@ using glm::vec2, glm::vec3, glm::vec4;
 class MyGame final : public host::Game {
     enum Look { standard = -1, toon = 0, dissolve = 1 };
 
-    host::World world; // The ground and every .glb in models/. game.json names the player.
+    gpu::Config config;
+    std::filesystem::path content;
+    std::unique_ptr<host::World> world; // The ground and every .glb in models/, as game.json arranges them.
     text::Fonts fonts;
     text::Fonts::Id font;
     gpu::Hud hud;
@@ -24,9 +26,10 @@ class MyGame final : public host::Game {
     float heading = .5f, time = 0, resting = 0;
     Look look = standard;
     float lookTime = 0; // Seconds since the look changed.
-    gpu::Pipeline pipeline;
+    materials::Environment sky = host::makeSky(); // Lights the shadows. The renderer reads it while it draws.
+    std::unique_ptr<gpu::Pipeline> pipeline;
 
-    static gpu::Quality quality(const materials::Environment& sky) {
+    gpu::Quality quality() const {
         auto q = raster::quality(sky);
         q.shaders = {"toon", "dissolve"};
         return q;
@@ -40,16 +43,30 @@ class MyGame final : public host::Game {
 
   public:
     MyGame(const gpu::Config& config, const std::filesystem::path& content)
-        : world(host::loadWorld(content)), font(fonts.add(host::readFile(content / "fonts/NotoSans.ttf"))),
-          pipeline(world.scene, config, quality(host::makeSky())) {
+        : config(config), content(content), world(std::make_unique<host::World>(host::loadWorld(content))),
+          font(fonts.add(host::readFile(content / "fonts/NotoSans.ttf"))),
+          pipeline(std::make_unique<gpu::Pipeline>(world->scene, config, quality())) {
         // Characters missing from the first font come from the next one.
         fonts.fallback(font, fonts.add(host::readFile(content / "fonts/NotoSansCJK-sample.ttf")));
     }
-    gpu::Pipeline& renderer() override { return pipeline; }
+    gpu::Pipeline& renderer() override { return *pipeline; }
+
+    // ./dev calls this when you save a model, a shader or game.json while the game runs.
+    // Position, camera and look stay. A file that cannot be used throws and nothing changes.
+    void reload(bool everything) override {
+        if (everything || !world->restyle(host::readDescription(content)))
+            host::replaceWorld(world, pipeline, content, config, [&] { return quality(); });
+    }
+    // Kept when a C++ edit restarts the game. Add what your game must not lose.
+    std::vector<float> save() const override { return {position.x, position.z, heading, float(look), time}; }
+    void restore(std::span<const float> saved) override {
+        if (saved.size() == 5)
+            position = {saved[0], 0, saved[1]}, heading = saved[2], look = Look(int(saved[3])), time = saved[4];
+    }
 
     void update(const host::Input& input, float seconds) override {
         if (raster::switchQuality && input.pressed(host::Key::enter))
-            raster::toggle(pipeline);
+            raster::toggle(*pipeline);
         time += seconds;
         lookTime += seconds;
         const auto choose = [&](host::Key key, Look next) {
@@ -75,20 +92,19 @@ class MyGame final : public host::Game {
         } else if ((resting += seconds) > 1) {
             heading += .6f * seconds; // Show every side while nobody plays.
         }
-        for (std::size_t i = 0; i < world.models.size(); ++i) {
-            auto& model = world.models[i];
+        for (std::size_t i = 0; i < world->models.size(); ++i) {
+            auto& model = world->models[i];
             // The player is first. game.json lists its actions and their clips. Scenery loops its first clip.
             i ? model.loop() : model.play(speed > 0 ? "walk" : "idle");
-            // A player without animation hops instead. Scenery stands behind it, left and right.
+            // A player without animation hops instead. Scenery stands where game.json puts it.
             const float hop = model.motion || i ? 0 : std::abs(std::sin(time * 9)) * .08f * speed;
-            const vec3 seat(float((i + 1) / 2) * (i % 2 ? 2.4f : -2.4f), 0, -2);
-            world.place(model, i ? seat : position + vec3(0, hop, 0), i ? time * .5f + float(i) : heading);
-            for (auto& material : world.materials(model)) {
+            world->place(model, i ? model.at : position + vec3(0, hop, 0), i ? model.turn : heading);
+            for (auto& material : world->materials(model)) {
                 material.shader = look;
                 material.parameters = look == toon ? vec4(4, .6f, 0, 0) : vec4(burn(), 2.8f * model.scale, 4, 0);
             }
         }
-        world.animate(seconds);
+        world->animate(seconds);
     }
 
     void draw(unsigned width, unsigned height) override {
@@ -97,29 +113,26 @@ class MyGame final : public host::Game {
         // Keep each key beside its action and leave room for the longest greeting.
         const bool narrow = width < height;
         const float unit = std::min({float(height) / 720, float(width) / 400, 10.f});
-        const auto write = [&](std::u8string_view words, vec2 at, float size) {
+        const auto write = [&](std::u8string_view words, vec2 at, float size, vec4 colour = vec4(1)) {
             const text::Style style{.size = size * unit, .width = float(width) - 2 * at.x * unit};
             if (style.size < 4 || style.width <= 0)
                 return; // Too small to read.
             text::draw(hud, fonts, font, words, (at + vec2(0, 2)) * unit, style, {0, 0, 0, .5f});
-            text::draw(hud, fonts, font, words, at * unit, style);
+            text::draw(hud, fonts, font, words, at * unit, style, colour);
         };
         constexpr std::array<std::u8string_view, 6> greetings{u8"Hello!",     u8"Γειά σου!", u8"Привет!",
                                                               u8"こんにちは", u8"你好",      u8"안녕하세요"};
         write(greetings[std::size_t(time / 2) % greetings.size()], {32, 22}, 44);
-        if (narrow) {
-            write(u8"WASD move   Backtick fly", {34, 84}, 20);
-            write(u8"1 standard   2 toon   3 dissolve", {34, 114}, 20);
-        } else {
-            write(u8"WASD move   1 standard   2 toon   3 dissolve   ` fly", {34, 88}, 20);
-        }
-        if (world.models.empty())
-            write(u8"Put a .glb file in models/ and run the project again.", {34, narrow ? 154.f : 130.f}, 26);
+        for (const auto& line : world->text) // The "text" lines of game.json.
+            if (line.shown(narrow))
+                write(line.words, line.at, line.size);
+        if (!problem.empty()) // ./dev could not use the last save. The game runs on with what it had.
+            write(std::u8string(problem.begin(), problem.end()), {34, 560}, 18, {1, .82f, .3f, 1});
 
-        gpu::Lighting light;
-        light.clear = {.3f, .45f, .7f, 1};
-        light.direction = glm::normalize(vec3(.5f, 1, .45f)); // Toward the sun.
-        light.radiance = {3.4f, 3.1f, 2.7f};
+        gpu::Lighting light; // Sky and sun come from "scene" in game.json.
+        light.clear = vec4(world->sky, 1);
+        light.direction = glm::normalize(world->sunToward);
+        light.radiance = world->sunLight;
         gpu::Effects effects;
         effects.center = position; // The sun's shadow follows the player.
         effects.extent = 12;
@@ -136,10 +149,10 @@ class MyGame final : public host::Game {
             shot.fovY = 2 * std::atan(.6f * std::tan(shot.fovY * .5f) / aspect);
         const render::ViewInput view{.camera = shot, .width = width, .height = height, .time = time,
                                      .sampling = render::Sampling::temporal};
-        world.scene.updateWorld();
-        pipeline.resize(width, height);
-        pipeline.setHud(hud);
-        pipeline.draw(view, light, effects);
+        world->scene.updateWorld();
+        pipeline->resize(width, height);
+        pipeline->setHud(hud);
+        pipeline->draw(view, light, effects);
     }
 };
 

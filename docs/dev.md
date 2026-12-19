@@ -59,7 +59,7 @@ This copies the [starter template](../examples/starter/README.md) into a new fol
 
 | In the project | Use |
 | --- | --- |
-| `./dev` | Build and play on Windows. Add `--web` for the browser |
+| `./dev` | Build and play on Windows. Add `--web` for the browser. It keeps running and [puts each file you save into the running game](../examples/starter/README.md#change-it-while-it-runs) |
 | `./dev build` | Build without starting. Add `--clean` to rebuild everything |
 | `./dev package` | Write `dist/windows`, `dist/web` and an archive of each |
 | `./dev serve` | Serve `dist/web` from a subfolder to test hosting |

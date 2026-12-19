@@ -6,6 +6,8 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Added
 
+- [Saving a file changes the running game](examples/starter/README.md#change-it-while-it-runs). With `./dev` or `./dev --web` running, a saved `game.json`, model or surface shader reaches the screen without a restart, and a C++ edit rebuilds and restarts the game where it was. A save that cannot be used keeps the game as it was and shows the reason in the window.
+- `game.json` now also [describes the scene](examples/starter/README.md#change-it-while-it-runs). It holds the sky, the sun, where scenery stands, material values by name and the lines of text on screen. A misspelt setting stops the build and names what belongs there.
 - [`game.json`](examples/starter/README.md#use-your-own-model) names the player's model and the clip each action plays. Other models are scenery, so adding one never changes the player. A clip that is missing after a rename stops the build, which lists the clips the file has and keeps the last working game.
 - Games and the viewer [import models the same way](engine/animation/README.md#import-a-model-for-play) through `engine/animation/model.mjs` and print the same report. It now reads Draco geometry and WebP images, keeps a texture offset, rotation and scale shared by a material's maps, and keeps the pattern of a glow texture. Material extras that are not drawn are listed. The browser viewer's import report starts with what a game will do with the dropped file.
 - A project made with `./dev new` now [stands alone](examples/starter/README.md#the-renderer-is-pinned). `raysynapse.json` pins one renderer commit, `./dev` restores it into the project and `./dev upgrade` moves it. `./dev package` writes `dist/windows/<Name>.exe` with its files, a static `dist/web` folder and an archive of each. `./dev serve` tests the web folder from a subfolder. The Windows program no longer needs the Visual C++ runtime installed and opens without a console window.
@@ -21,6 +23,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Changed
 
+- A starter project reads its sun, sky and key list from `game.json`, and scenery stands still where `game.json` puts it. Projects created earlier keep their own files and still build and play. They do not follow saves. To adopt live editing, create a new project and copy your `models/`, `shaders/`, `fonts/` and the game rules from your `main.cpp` into it.
 - The alpha of a material's ORM map now [scales its emission](docs/meshes.md#paint-and-texture). Maps with an alpha of 255, and materials without an ORM map, look as before. Set the alpha to 255 in any ORM map of your own that left it at another value on a glowing material.
 - A starter project needs `game.json`. Projects created earlier keep choosing the first model by name with their own files. To adopt it, copy `game.json`, `CMakeLists.txt`, `host/world.hpp` and the `play` lines of `main.cpp` from a new project.
 - New projects start with `./dev` in place of `node run.mjs`, and `host/web/host.mjs` became `host.js` so that every web host serves it. Projects created earlier keep working with the checkout named in their `"root"`. To adopt the pin, create a new project and copy your `main.cpp`, `models/`, `shaders/` and `fonts/` into it.

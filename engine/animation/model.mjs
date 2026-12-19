@@ -340,8 +340,10 @@ export async function importModel(input, output) {
   mkdirSync(dirname(output), { recursive: true });
   const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.decoder': MeshoptDecoder });
   const { json } = await io.readAsJSON(input);
-  const { refused, leftOut } = foresee(json);
+  const { refused, leftOut: skipped } = foresee(json);
   if (refused.length) throw new Error(refused[0]);
+  // Unnamed materials get the name the compilers give them.
+  const leftOut = skipped, materials = (json.materials ?? []).map((material, i) => material.name || `Material${i}`);
   const uses = (name) => json.extensionsUsed?.includes(name);
   const adjust = json.skins?.length || json.animations?.length || json.materials?.some((material) =>
     material.emissiveTexture || (material.occlusionTexture?.strength ?? 1) !== 1 ||
@@ -349,7 +351,7 @@ export async function importModel(input, output) {
     material.pbrMetallicRoughness?.metallicRoughnessTexture?.index !== material.occlusionTexture?.index) ||
     json.meshes?.some((mesh) => mesh.primitives.some((primitive) => primitive.targets?.length)) ||
     ['KHR_draco_mesh_compression', 'KHR_texture_transform', 'EXT_texture_webp'].some(uses);
-  if (!adjust) return { ...(await compileScene(input, output)), dropped: [], clips: [], leftOut };
+  if (!adjust) return { ...(await compileScene(input, output)), dropped: [], clips: [], leftOut, materials };
   if (uses('KHR_draco_mesh_compression')) {
     const draco = (await import('draco3dgltf')).default;
     io.registerDependencies({ 'draco3d.decoder': await draco.createDecoderModule() });
@@ -381,7 +383,7 @@ export async function importModel(input, output) {
           if (node.getMesh() && !node.getSkin() && mirrored(node.getWorldMatrix())) throw new Error(`Bake mirrored transforms on ${node.getName()}`);
         const dropped = await maps(doc);
         if (doc.getRoot().listMeshes().some((mesh) => mesh.listPrimitives().some((p) => !p.getAttribute('NORMAL')))) await doc.transform(normals());
-        return { ...(await compileRig(await io.writeBinary(doc), output)), dropped, clips, leftOut };
+        return { ...(await compileRig(await io.writeBinary(doc), output)), dropped, clips, leftOut, materials };
       } catch (error) {
         frozen = String(error.message || error).split('\n')[0]; // Show the model anyway and say why it stands still.
       }
@@ -391,7 +393,7 @@ export async function importModel(input, output) {
     const doc = await read();
     const dropped = [...settle(doc), ...(await maps(doc))];
     await io.write(still, doc);
-    return { ...(await compileScene(still, output)), dropped, clips: [], frozen, leftOut };
+    return { ...(await compileScene(still, output)), dropped, clips: [], frozen, leftOut, materials };
   } finally {
     rmSync(still, { force: true });
   }

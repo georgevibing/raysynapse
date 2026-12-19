@@ -113,8 +113,8 @@ export function packageWindows(project, title) {
     throw Error(`game.exe needs ${missing.join(', ')}, which a player's computer may not have.\n` +
       '  Keep CMAKE_MSVC_RUNTIME_LIBRARY in CMakeLists.txt and ship any other DLL beside the program.');
   replace(join(dist, 'windows'), (folder) => {
-    // Leftovers of an interrupted model install are not part of the game.
-    cpSync(player, folder, { recursive: true, filter: (source) => !/[\\/]\.pending-/.test(source) });
+    // Leftovers of an interrupted model install or of a restart by ./dev are not part of the game.
+    cpSync(player, folder, { recursive: true, filter: (source) => !/[\\/]\.pending-|[\\/]game\.previous\.exe$/.test(source) });
     renameSync(join(folder, 'game.exe'), join(folder, name + '.exe'));
   });
   const file = join(dist, `${name}-windows.zip`);
