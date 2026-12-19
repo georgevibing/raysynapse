@@ -18,9 +18,9 @@ body.locked canvas{cursor:none}
 .panel{backdrop-filter:blur(6px)}
 .mono{font:500 11px/1.6 ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.06em}
 .chip{padding:5px 12px;border-radius:16px;color:var(--dim)}
-/* The game draws its own HUD on the canvas and scales it with the height. It
-   fills up to 12.7 % at the top and 9.4 % at the bottom. Page UI stays between. */
-:root{--high:max(84px,13.5dvh);--low:max(72px,10dvh);--tap:30px}
+/* Reserve space for the canvas HUD even when the modes wrap below the objective.
+   The header then reaches 55 units and the two control lines use 31 per 300. */
+:root{--high:max(84px,19dvh);--low:max(72px,11dvh);--tap:30px}
 header{position:fixed;z-index:1;bottom:var(--low);left:max(14px,env(safe-area-inset-left));right:max(14px,env(safe-area-inset-right));display:flex;flex-direction:row-reverse;gap:8px;align-items:flex-end;pointer-events:none}
 #help{position:relative;flex:none;pointer-events:auto}
 summary{display:flex;align-items:center;gap:8px;min-height:var(--tap);cursor:pointer;list-style:none;user-select:none;color:var(--ink);transition:opacity .15s ease}
@@ -85,7 +85,9 @@ body:is([data-state="loading"],[data-state="failed"],[data-state="ready"]){--hig
 <dt>F</dt><dd>Flashlight</dd>
 <dt>Z</dt><dd>Hold for 2× optical zoom</dd>
 <dt>N, X</dt><dd>Spawn and remove</dd>
-<dt>`</dt><dd>Fly and return</dd>
+<dt>`</dt><dd>Fly while time runs or return</dd>
+<dt>P</dt><dd>Freeze and fly. Press P or backtick to resume</dd>
+<dt>G</dt><dd>Toggle draw and pixel counts for each camera</dd>
 <dt>C</dt><dd>Face the clerk in free flight or return</dd>
 <dt>V</dt><dd>Split view</dd>
 <dt>T</dt><dd>Weather</dd>

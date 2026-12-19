@@ -4,7 +4,8 @@
 // Bit layout shared with stepGame in main.cpp. Zoom is held. All other bits are edges.
 export const BUTTONS = Object.freeze({
     interact: 1, flashlight: 2, spawn: 4, remove: 8, fly: 16, reset: 32, split: 64, weather: 128,
-    scaleLow: 256, scaleNative: 512, scaleHigh: 1024, scaleReset: 2048, zoom: 4096, portrait: 8192
+    scaleLow: 256, scaleNative: 512, scaleHigh: 1024, scaleReset: 2048, zoom: 4096, portrait: 8192,
+    freeze: 16384, stats: 32768
 })
 
 const SCALE_MASK = BUTTONS.scaleLow | BUTTONS.scaleNative | BUTTONS.scaleHigh | BUTTONS.scaleReset
@@ -12,6 +13,7 @@ const SCALE_MASK = BUTTONS.scaleLow | BUTTONS.scaleNative | BUTTONS.scaleHigh | 
 export const EDGE_KEYS = Object.freeze({
     KeyE: "interact", KeyF: "flashlight", KeyN: "spawn", KeyX: "remove",
     Backquote: "fly", KeyR: "reset", KeyV: "split", KeyC: "portrait", KeyT: "weather",
+    KeyP: "freeze", KeyG: "stats",
     Digit1: "scaleLow", Digit2: "scaleNative", Digit3: "scaleHigh", Digit0: "scaleReset"
 })
 

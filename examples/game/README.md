@@ -77,7 +77,9 @@ cmake --build out/game
 | 0 | Restore the scale chosen at launch |
 | N and X | Spawn and remove |
 | C | Enter free flight facing the clerk, or return to your walking view |
-| Backtick | Enter free flight and return to the previous camera |
+| Backtick | Fly while the game runs, or return to the previous camera |
+| P | Freeze the action and fly. Press P or backtick to resume |
+| G | Show or hide draw and pixel counts for each camera |
 | V | Follow the clerk in an overhead split view, or close the split |
 | T | Evening dust on and off |
 | R | Reset the shift |
@@ -85,6 +87,12 @@ cmake --build out/game
 | Escape | Release the mouse. On Windows a second Escape quits |
 
 Keys follow physical positions, so WASD works on other layouts too. Click the view to lock the pointer. Drag looks around without a lock, using the right button on Windows and any button in the browser. The Windows title bar shows the adapter, frame rate and CPU time per frame including present. In the browser press H to find them in **Controls**.
+
+## Freeze a moment
+
+Press **N** and tap **P** as the parcel falls. Fly around the suspended ticket with **WASD**, **Space** and **Q**. Look with the mouse or arrow keys and hold **Z** to zoom. The game ignores interactions while frozen. Press **P** or **backtick** to restore your previous camera and zoom and continue the drop. This also works from live free flight. **R** resets the shift.
+
+Press **G** to see draws and target pixels for the main camera and the counter monitor. During play, press **V** to add the overhead camera. Compare **2** at native resolution with **1** at 0.75×. The main and overhead pixel counts fall while the monitor stays at 320 × 240. **0** restores the starting scale. Pixel counts measure target area, so they cannot tell you how many times a pixel was shaded or how long a frame took. Press **G** again to stop counting.
 
 ## Inspect a parcel
 
@@ -128,6 +136,8 @@ Frames count from 0 and follow the same schedule for every N, so choose N to sto
 Each run prints the adapter and one summary line with frames, size, win state and mean CPU time. The exit code is 1 if the window closes early, rendering fails or a run of 180 frames or more ends without a win. A capture is still saved in that last case. Shorter runs only report the win state.
 
 In the browser `?smoke=N` plays the same script at the current canvas size. Run `./dev game --web -- smoke=180` to open with it. Read `window.nightShift` for `state`, `adapter`, `error`, `notes`, `won`, `frames`, `scale`, `viewWidth`, `viewHeight`, `zoom` and the `smoke` result. The state ends as `smoke-done`, or `failed` with a message when a run of 180 frames or more does not win.
+
+In interactive play, `window.nightShift.frozen` and `window.nightShift.stats` report whether the action is paused for inspection and whether the per-camera counters are enabled. Both start as `false`.
 
 `make game` also runs the native play tests. Run `node --test examples/game/input.test.mjs` for the browser key and mouse mapping. It needs no GPU.
 

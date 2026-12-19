@@ -1,5 +1,26 @@
 # Count frame work on the CPU
 
+Pick the counter that matches the way you draw. The HDR Pipeline can report the indexed commands it encoded for each camera. On the forward path, `FrameStats::record` predicts the commands from a prepared packet. Both work on the CPU without GPU queries or readbacks.
+
+## Inspect one camera in Pipeline
+
+Press **G** in [Night Shift](night-shift.md#pause-and-inspect-a-frame). To show the same numbers in your own game, pass a fresh `engine::gpu::FrameStats::Totals` to each draw. Include [pipeline.hpp](../engine/device/pipeline.hpp) and link the device library. For a configured target and its matching view, the call looks like this.
+
+```cpp
+engine::gpu::FrameStats::Totals camera{};
+pipeline.renderTo(target, view, lights, effects, engine::render::ScenePolicy{}, &camera);
+if (camera.views == 1) {
+    const auto draws = camera.opaque.calls + camera.transparent.calls;
+    // Display draws and camera.pixels in your HUD.
+}
+```
+
+For the window use `pipeline.draw(view, lights, effects, engine::render::ScenePolicy{}, nullptr, &camera)`. Omit the final pointer to stop counting. See [both paths in Game::draw](../examples/game/game.hpp). Each call overwrites the destination and releases the pointer before returning. Read it only when `views == 1`. Rejected or skipped submissions and overflow leave the snapshot unavailable. Clear snapshots for inactive cameras yourself.
+
+The instrumented encoder observes the actual opaque and transparent camera draws on D3D12 and WebGPU, including material splits and repeated transparency draws. A placement drawn twice contributes twice. Shadow passes, post-processing, indirect work and HUD are outside the report. A submitted view can still fail to reach the screen. Keep [GPU and pacing measurements](../examples/game/measure/README.md) separate.
+
+## Predict a direct packet
+
 `engine::gpu::FrameStats` is an opt-in, header-only counter for the direct forward path, where a `render::Renderer<>` prepares a packet and `gpu::Device::render` or `gpu::Device::renderTo` draws it. It reads your scene and the prepared packet. It never touches the GPU, allocates or adds a pass. Include [frame-stats.hpp](../engine/device/frame-stats.hpp). It depends only on the `engine/render` headers, GLM and the standard library, so linking `engine::render` is enough.
 
 Each accepted packet adds to the counters in this table.
@@ -13,7 +34,7 @@ Each accepted packet adds to the counters in this table.
 
 The pass counts come from running `render::encodeInstances` with `scene.instanceRuns` on `packet.opaque` and then `packet.transparent`, the same call the D3D12 and WebGPU devices make for a direct packet. The totals predict that direct CPU encoding, including culling holes that split a run and back-to-front transparency that prevents merging. The prediction holds for a successful, unmodified direct submission. It cannot include a frame the device drops or rejects.
 
-The same counters apply to `Device::render` and `Device::renderTo`. Prepare each packet at the size of the surface it draws to, which is the device size for `render` and the target size for `renderTo`. Record once per submitted packet. `renderTo`, `present` and `displayStats` are currently implemented by the D3D12 device only.
+The same counters apply to `Device::render` and `Device::renderTo`. Prepare each packet at the size of the surface it draws to, which is the device size for `render` and the target size for `renderTo`. Record once per submitted packet. Night Shift uses direct offscreen targets on both D3D12 and WebGPU.
 
 GPU-driven packets are never counted. When `packet.gpuDriven` is set, `record` returns `Status::gpuDriven` and leaves the totals unchanged, whatever the value of `Config::gpuCulling`. That option only lets `Device::render` draw such packets. `Device::renderTo` always refuses them.
 
@@ -190,7 +211,7 @@ The [pacing tests](../engine/device/pacing-tests.cpp) use synthetic timestamps. 
 | `malformed` | Unknown draw ID, a draw whose material or index range lies outside the scene, an instance buffer whose size differs from the scene's draw count, wireframe flags for a different material count, or a view side that is not a whole number from 1 to 16,777,216 |
 | `saturated` | A counter would pass `FrameStats::limit`, 2^53, so every value converts to `double` exactly. Call `clear()` |
 
-Packets with shadow layers, `FramePacket<N>` for N > 0, do not compile. Those come from Pipeline, which adds shadow, lighting and resolve passes this collector cannot see. A host type derived from `FramePacket<>` is accepted.
+`record` does not accept `FramePacket<N>` for N > 0. For a Pipeline view use the per-camera snapshot above. A host type derived from `FramePacket<>` is accepted.
 
 ## Overhead
 

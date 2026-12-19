@@ -238,6 +238,93 @@ void clerkAndCamera(shift::Game& game) {
     check(motion.greet > 3.f, "Watching the clerk must not loop the salute");
 }
 
+// A frozen camera can move, but no scene node (including the clock, held
+// key, clerk joints, train and particles) may advance, even on a transition.
+void freezeRoundTrip(shift::Game& game, bool backtick = false) {
+    const auto& status = game.status();
+    const auto before = status;
+    const std::string message(before.message);
+    const auto eye = game.eye();
+    const auto zoom = game.zoom();
+    const auto revision = game.scene().deform.revision;
+    const auto snapshot = [&] {
+        std::vector<std::pair<glm::mat4, bool>> nodes;
+        for (const auto& node : game.scene().nodes)
+            nodes.emplace_back(node.world, node.visible);
+        return nodes;
+    };
+    const auto saved = snapshot();
+    const auto unchanged = [&] {
+        check(status.ticks == before.ticks && status.step == before.step && status.target == before.target &&
+                  status.holding == before.holding && status.inspecting == before.inspecting &&
+                  status.parcels == before.parcels && status.parcelAimed == before.parcelAimed &&
+                  status.sparks == before.sparks && status.flashlight == before.flashlight &&
+                  status.weather == before.weather && status.motes == before.motes &&
+                  status.split == before.split && status.message == message,
+              "Freeze must not advance the shift or consume game actions");
+        check(snapshot() == saved && game.scene().deform.revision == revision,
+              "Freeze changed a world transform, visibility or dynamic geometry");
+    };
+    auto controls = press(&shift::Input::freeze);
+    controls.zoom = zoom > 1; // Preserve the live button through a partial zoom.
+    controls.interact = controls.remove = controls.spawn = controls.weather = controls.split = true;
+    controls.flashlight = controls.portrait = true;
+    controls.forward = controls.up = 1;
+    controls.yaw = .07f;
+    controls.pitch = .03f;
+    game.step(controls, .1f);
+    check(status.frozen && status.fly && game.zoom() == zoom, "P should preserve the current lens");
+    const auto start = game.eye();
+    check(start.x == eye.x && start.z == eye.z && std::abs(start.y - eye.y) <= .0121f,
+          "Frozen flight must begin at the player camera including walking bob");
+    unchanged();
+    game.step(shift::Input{.zoom = controls.zoom}, .1f);
+    check(game.eye() == start && game.zoom() == zoom, "Frozen camera inherited velocity or zoom drift");
+    controls.freeze = false;
+    controls.zoom = !controls.zoom;
+    for (int i = 0; i < 7; ++i)
+        game.step(controls, .1f);
+    check(status.frozen && game.eye().y > start.y + .2f && game.zoom() == (controls.zoom ? 2 : 1),
+          "Movement and zoom must work from a frozen view, even during inspection");
+    unchanged();
+    controls.fly = backtick;
+    controls.freeze = !backtick;
+    game.step(controls, .1f);
+    check(!status.frozen && status.fly == before.fly && game.eye() == eye && game.zoom() == zoom,
+          "Return should restore the exact prior camera mode, eye and zoom");
+    unchanged();
+}
+
+void freezeInMotion(shift::Game& game) {
+    const auto reset = press(&shift::Input::reset);
+    const auto replay = [&](bool freeze) {
+        game.step(reset, tick);
+        game.step(press(&shift::Input::interact), tick);
+        shift::Input move;
+        move.right = .8f;
+        move.yaw = .1f;
+        move.pitch = .03f;
+        move.zoom = true;
+        move.spawn = true;
+        game.step(move, .08f);
+        check(game.status().holding && game.status().parcels == 1 && game.zoom() > 1 && game.zoom() < 2,
+              "Freeze control needs a falling parcel, walking inertia and a partial zoom");
+        const auto key = world(game, "Night Shift key");
+        if (freeze)
+            freezeRoundTrip(game);
+        game.step({}, tick);
+        check(game.status().ticks == 3 && world(game, "Night Shift key") != key, "The shift must resume");
+        return world(game, "Night Shift key"); // Tracks eye, heading, pitch, sway and zoom.
+    };
+    const auto control = replay(false);
+    check(replay(true) == control, "First resumed step diverged from uninterrupted play");
+    game.step(press(&shift::Input::freeze), tick);
+    game.step(reset, tick);
+    check(!game.status().frozen && !game.status().fly && !game.status().ticks && !game.status().holding &&
+              !game.status().parcels && game.eye() == shift::layout::start && game.zoom() == 1,
+          "Reset must discard a paused shift");
+}
+
 void shiftAndRestart(shift::Game& game) {
     check(!game.won() && game.status().step == shift::Step::findKey, "A new shift starts at the key");
     check(game.status().target == shift::Target::key, "The key starts under the crosshair");
@@ -245,11 +332,16 @@ void shiftAndRestart(shift::Game& game) {
     const auto first = finish(game);
     check(world(game, "Night Meridian express") == parked, "Wait for the route before departing");
     check(game.status().sparks == shift::sparkSlots, "The lever should throw its sparks");
+    freezeRoundTrip(game);
     for (int i = 0; i < 150; ++i)
         game.step({}, tick);
     check(world(game, "Night Meridian express")[3].x > parked[3].x + .5f,
           "The train must leave platform seven");
     check(game.won() && game.status().sparks == 0, "Sparks must expire and the win must hold");
+    const auto train = world(game, "Night Meridian express");
+    freezeRoundTrip(game, true);
+    game.step({}, tick);
+    check(world(game, "Night Meridian express")[3].x > train[3].x, "The train must depart again after P");
 
     game.step(press(&shift::Input::reset), tick);
     check(!game.won() && game.status().step == shift::Step::findKey && game.status().ticks == 0,
@@ -260,6 +352,7 @@ void shiftAndRestart(shift::Game& game) {
           "The same input must replay the same shift");
     std::cout << "  cleared in " << first.steps << " steps, repeated after reset\n";
     game.step(press(&shift::Input::reset), tick);
+    freezeInMotion(game);
 }
 
 // Check handedness independently of the projector. A mirrored print would
@@ -439,6 +532,7 @@ void inspectAndFly(shift::Game& game) {
     repeat(ahead, 20);
     check(std::abs(game.eye().x - hover.x) > .5f, "Look and W should steer the flight");
     inspect();
+    freezeRoundTrip(game, true);
     game.step(fly, tick);
     check(!status.fly && !status.inspecting && status.holding && glm::length(game.eye() - walked) < .001f,
           "Landing should stow the key at the walking position");
@@ -531,6 +625,53 @@ void zoom(shift::Game& game) {
     game.step(reset, tick);
 }
 
+void freezeDust(shift::Game& game) {
+    const auto& status = game.status();
+    const auto& scene = game.scene();
+    const auto centre = [&](unsigned q) {
+        const auto i = scene.deform.firstVertex + q * 4;
+        return (scene.vertices.at(i).position + scene.vertices.at(i + 2).position) * .5f;
+    };
+    std::vector<glm::vec3> before;
+    for (unsigned q = 0; q < status.motes; ++q)
+        before.push_back(centre(q));
+    const auto ticks = status.ticks;
+    const auto revision = scene.deform.revision;
+    game.step(shift::Input{.zoom = true, .freeze = true}, tick);
+    const auto start = game.eye();
+    check(status.frozen && game.zoom() == 1, "P + Z must start on the live lens");
+    const auto zoom = press(&shift::Input::zoom);
+    for (int i = 0; i < 12; ++i)
+        game.step(zoom, tick);
+    check(game.zoom() == 2 && scene.deform.revision == revision,
+          "Holding the simultaneous Z should zoom without rewriting stationary dust");
+    auto move = zoom;
+    move.right = 1;
+    move.yaw = .25f;
+    for (int i = 0; i < 5; ++i)
+        game.step(move, .1f);
+    check(glm::length(game.eye() - start) > .5f && scene.deform.revision > revision,
+          "Moving the frozen camera must refresh the dust");
+    unsigned matched = 0;
+    for (unsigned q = 0; q < status.motes; ++q) {
+        const auto p = centre(q);
+        const auto normal = scene.vertices.at(scene.deform.firstVertex + q * 4).normal;
+        check(glm::dot(normal, glm::normalize(game.eye() - p)) > .999f, "Dust still faces the old lens");
+        // The near fade may reveal previously hidden motes by the old camera.
+        if (glm::distance(p, start) > shift::air::lensClear + .01f) {
+            check(std::ranges::any_of(before, [&](glm::vec3 v) { return glm::distance(v, p) < 1e-5f; }),
+                  "Frozen motes must not advance in world space");
+            ++matched;
+        }
+    }
+    check(matched > 0, "No common dust samples");
+    game.step(press(&shift::Input::freeze), tick);
+    check(!status.frozen && status.ticks == ticks && game.zoom() == 1 && status.motes == before.size(),
+          "Returning must restore the original lens and dust coverage");
+    for (unsigned q = 0; q < status.motes; ++q)
+        check(centre(q) == before[q], "The original dust order and positions must return exactly");
+}
+
 void modes(shift::Game& game) {
     const auto& status = game.status();
     game.step(press(&shift::Input::reset), tick);
@@ -563,6 +704,7 @@ void modes(shift::Game& game) {
     check(!status.weather && !status.motes, "The shift starts with clear air");
     game.step(press(&shift::Input::weather), tick);
     check(status.weather && status.motes > 0, "T should stage dust in the default hall");
+    freezeDust(game);
     game.step(press(&shift::Input::weather), tick);
     check(!status.weather && !status.motes, "Clearing the air must retire the motes");
     game.onWeather([](bool) { return false; });

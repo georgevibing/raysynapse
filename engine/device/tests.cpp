@@ -383,6 +383,36 @@ void opaqueRuns() {
     for (auto id : ids)
         instances[id].surface.w = 0;
     check(masked, {0, 0, 0, 0, 0}, 1);
+    // A material run split at two mask boundaries emits three real calls.
+    std::array<render::Draw, 3> mesh{};
+    for (auto& draw : mesh)
+        draw.indexCount = 6;
+    constexpr std::array adjacent{0u, 1u, 2u};
+    instances[1].surface.w = .5f;
+    gpu::FrameStats::Pass pass{};
+    unsigned bindings = 0, calls = 0, copies = 0;
+    const auto emit = [&](auto run, gpu::FrameStats::Pass* counts) {
+        gpu::FrameStats::encode(mesh, run, true, counts, [&](unsigned, unsigned) { ++bindings; },
+                                [&](unsigned, unsigned, unsigned, unsigned n) {
+                                    ++calls;
+                                    copies += n;
+                                });
+    };
+    gpu::detail::drawOpaque(adjacent, instances, 0u, masked, [&](auto run, unsigned) { emit(run, &pass); });
+    require(pass.calls == 3 && pass.binds == 3 && pass.instances == 3 && pass.triangles == 6 &&
+                pass.calls == calls && pass.binds == bindings && pass.instances == copies,
+            "Mask state changes separate camera batches");
+    pass = {};
+    emit(adjacent, &pass);
+    emit(adjacent, &pass);
+    require(pass.calls == 2 && pass.binds == 2 && pass.instances == 6 && pass.triangles == 12,
+            "Count blended coverage replays and merged instances");
+    const auto before = pass;
+    emit(adjacent, nullptr);
+    require(pass == before && calls == 6 && copies == 12, "Disabled counting must keep emitted work");
+    pass.triangles = gpu::FrameStats::limit;
+    emit(adjacent, &pass);
+    require(pass.saturated && pass.triangles == gpu::FrameStats::limit, "Refuse overflowing camera counts");
     gpu::detail::drawOpaque({}, instances, 0u, masked,
                             [](auto, unsigned) { require(false, "An empty pass must issue no draws"); });
 }

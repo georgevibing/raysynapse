@@ -690,7 +690,7 @@ struct Pipeline::Impl {
         return &target;
     }
 
-    bool record(const Packet& packet, const Lighting& lights, const Effects& effects) {
+    bool record(const Packet& packet, const Lighting& lights, const Effects& effects, FrameStats::Totals* stats) {
         using namespace d3d12;
         if (sets && sets->budget.failed())
             throw std::logic_error("Recreate the pipeline after a failed submission");
@@ -806,9 +806,9 @@ struct Pipeline::Impl {
         if (atmosphere)
             list.SetGraphicsRootDescriptorTable(ATMOSPHERE, active.gpu(firstMaterial - 1));
         geometry.bind(list);
-        const auto draw = [&](const auto& ids, const auto& pipelines) {
+        const auto draw = [&](const auto& ids, const auto& pipelines, FrameStats::Pass* counts = nullptr) {
             geometry.draw(list, active, ids, DRAW, MATERIAL,
-                          [&](unsigned, unsigned, unsigned side) { return Binding{pipelines[side].Get()}; });
+                          [&](unsigned, unsigned, unsigned side) { return Binding{pipelines[side].Get()}; }, counts);
         };
         if (shadowDepth) {
             if (!packet.changes.empty()) {
@@ -868,11 +868,14 @@ struct Pipeline::Impl {
 #endif
         viewport(list, viewWidth, viewHeight);
         start(HDR, 0, glm::vec4(0));
-        detail::drawOpaque(packet.opaque, packet.instances, states.opaque, states.masked, draw,
+        detail::drawOpaque(packet.opaque, packet.instances, states.opaque, states.masked,
+                           [&](auto ids, const auto& statesForPart) {
+                               draw(ids, statesForPart, stats ? &stats->opaque : nullptr);
+                           },
                            effects.jointFiltering ? &states.integrated.value() : nullptr);
-        draw(packet.transparent, states.blended);
+        draw(packet.transparent, states.blended, stats ? &stats->transparent : nullptr);
         if (states.alternate)
-            draw(packet.transparent, *states.alternate);
+            draw(packet.transparent, *states.alternate, stats ? &stats->transparent : nullptr);
         finish(HDR);
 #ifdef ENGINE_STUDIO_BENCHMARK
         timer.mark(list, StudioTimestamps::RESOLVE_START);
@@ -1006,8 +1009,9 @@ void Pipeline::resize(unsigned w, unsigned h) {
     width = w;
     height = h;
 }
-bool Pipeline::submit(const Packet& packet, const Lighting& light, const Effects& effects) {
-    return impl_->record(packet, light, effects);
+bool Pipeline::submit(const Packet& packet, const Lighting& light, const Effects& effects,
+                      FrameStats::Totals* stats) {
+    return impl_->record(packet, light, effects, stats);
 }
 void Pipeline::capture(const std::filesystem::path& path) const {
     d3d12::capture(impl_->context, impl_->display, impl_->rendered, path);

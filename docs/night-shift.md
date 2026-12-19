@@ -52,6 +52,14 @@ Take the key, tilt up to the grille and hold **Z**. The scene magnifies to 2× w
 
 The [player guide](../examples/game/README.md#controls) lists every control and [render scale limit](../examples/game/README.md#render-scale).
 
+### Pause and inspect a frame
+
+1. Press **G** for per-camera counts. Tap **N**, then **P** while the parcel is falling. Use **WASD**, **Space** and **Q** to fly around it. Look with the mouse or arrows and hold **Z** to zoom. The clerk, train, particles and parcel stay at the same simulation time. Camera-facing dust still turns toward you.
+2. Tap **P** or **backtick** to return to the saved viewpoint and resume. This works from either walk or live flight. **R** starts a new shift. Use **P** again during the departing train to inspect another instant. Rendering and temporal history continue during inspection.
+3. In live play, press **V**, then **1**. Each half of a 1280 × 720 window now renders 480 × 540 pixels. The monitor remains at 320 × 240. **0** restores the starting scale. **G** hides the panel and stops counting.
+
+The [camera counts](frame-stats.md#inspect-one-camera-in-pipeline) measure indexed draws and target area. They help separate geometry changes from resolution changes. To measure a slowdown use the [frame cost test](../examples/game/measure/README.md).
+
 ## Change a prop
 
 Open [`props.hpp`](../examples/game/props.hpp) and find `parcel`. Add a red band before `return s;`.

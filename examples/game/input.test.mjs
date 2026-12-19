@@ -63,6 +63,27 @@ test("presses survive release on blur, held keys do not", () => {
     assert.equal(frame.buttons, BUTTONS.split)
 })
 
+test("P and G toggle independently without interrupting flight or held zoom", () => {
+    assert.equal(BUTTONS.freeze, 16384)
+    assert.equal(BUTTONS.stats, 32768)
+    assert.equal(EDGE_KEYS.KeyP, "freeze")
+    assert.equal(EDGE_KEYS.KeyG, "stats")
+    const input = createInput()
+    for (const code of ["KeyP", "KeyG", "KeyW", "Space", "KeyZ", "ArrowRight"])
+        assert.equal(input.keyDown(code), true)
+    const first = input.take(1 / 60)
+    assert.equal(first.buttons, BUTTONS.freeze | BUTTONS.stats | BUTTONS.zoom)
+    assert.equal(first.forward, 1)
+    assert.equal(first.up, 1)
+    assert.ok(first.yaw > 0)
+    input.keyUp("KeyP")
+    input.keyUp("KeyG")
+    assert.equal(input.take(1 / 60).buttons, BUTTONS.zoom)
+    input.keyDown("KeyG")
+    input.keyDown("Backquote")
+    assert.equal(input.take(1 / 60).buttons, BUTTONS.stats | BUTTONS.fly | BUTTONS.zoom)
+})
+
 test("mouse and arrows produce radian deltas positive right and up", () => {
     const input = createInput({mouseSensitivity: 0.01, turnRate: 2})
     input.look(10, -20)

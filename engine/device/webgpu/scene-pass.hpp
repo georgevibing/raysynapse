@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../frame-stats.hpp"
 #include "../../render/bindings.hpp"
 #include "../../render/frame.hpp"
 #include <webgpu/webgpu_cpp.h>
@@ -122,7 +123,7 @@ class ScenePass {
     void writeFrame(std::span<const std::byte> uniforms, std::span<const render::Instance> items);
     void updateWires(const std::vector<bool>& selected);
     void draw(const wgpu::RenderPassEncoder& pass, std::span<const unsigned> ids, const Sides& pipelineSet,
-              const wgpu::RenderPipeline* wire = nullptr) const;
+              const wgpu::RenderPipeline* wire = nullptr, gpu::FrameStats::Pass* stats = nullptr) const;
 
   private:
     wgpu::Limits limits;

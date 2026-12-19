@@ -64,6 +64,8 @@ enum Press : unsigned {
     pressStartup = 1u << 11,
     holdZoom = 1u << 12,
     pressPortrait = 1u << 13,
+    pressFreeze = 1u << 14,
+    pressStats = 1u << 15,
 };
 constexpr unsigned scaleMask = pressLow | pressNative | pressHigh | pressStartup;
 
@@ -89,6 +91,8 @@ shift::Input makeInput(float forward, float right, float up, float yaw, float pi
     input.weather = (buttons & pressWeather) != 0;
     input.zoom = (buttons & holdZoom) != 0;
     input.portrait = (buttons & pressPortrait) != 0;
+    input.freeze = (buttons & pressFreeze) != 0;
+    input.stats = (buttons & pressStats) != 0;
     if (buttons & pressLow)
         input.resolution = shift::Resolution::low;
     else if (buttons & pressNative)
@@ -253,6 +257,25 @@ class Session {
     [[nodiscard]] unsigned viewWidth() const { return game_.viewWidth(); }
     [[nodiscard]] unsigned viewHeight() const { return game_.viewHeight(); }
     [[nodiscard]] float zoom() const { return game_.zoom(); }
+    [[nodiscard]] bool frozen() const { return game_.status().frozen; }
+    [[nodiscard]] bool counting() const { return game_.counting(); }
+    [[nodiscard]] double counter(unsigned view, unsigned metric) const {
+        const auto* t = game_.counters(view);
+        if (!t)
+            return -1;
+        switch (metric) {
+        case 0:
+            return double(t->pixels);
+        case 1:
+            return double(t->opaque.calls + t->transparent.calls);
+        case 2:
+            return double(t->opaque.instances + t->transparent.instances);
+        case 3:
+            return double(t->opaque.triangles + t->transparent.triangles);
+        default:
+            return -1;
+        }
+    }
     // Fallbacks the game took while loading the station.
     [[nodiscard]] std::span<const std::string> notes() const { return game_.notes(); }
 #ifndef __EMSCRIPTEN__
@@ -334,6 +357,11 @@ EMSCRIPTEN_KEEPALIVE unsigned gameViewWidth() {
 EMSCRIPTEN_KEEPALIVE unsigned gameViewHeight() {
     return session ? session->viewHeight() : 0;
 }
+EMSCRIPTEN_KEEPALIVE int gameFrozen() { return session && session->frozen(); }
+EMSCRIPTEN_KEEPALIVE int gameStats() { return session && session->counting(); }
+EMSCRIPTEN_KEEPALIVE double gameCounter(unsigned view, unsigned metric) {
+    return session ? session->counter(view, metric) : -1;
+}
 EMSCRIPTEN_KEEPALIVE float gameZoom() {
     return session ? session->zoom() : 0;
 }
@@ -402,10 +430,12 @@ enum Scan : unsigned {
     scanE = 0x12,
     scanR = 0x13,
     scanT = 0x14,
+    scanP = 0x19,
     scanA = 0x1E,
     scanS = 0x1F,
     scanD = 0x20,
     scanF = 0x21,
+    scanG = 0x22,
     scanBacktick = 0x29,
     scanZ = 0x2C,
     scanX = 0x2D,
@@ -443,6 +473,10 @@ unsigned edgeFor(unsigned code) {
         return pressReset;
     case scanC:
         return pressPortrait;
+    case scanP:
+        return pressFreeze;
+    case scanG:
+        return pressStats;
     case scanV:
         return pressSplit;
     case scanT:
@@ -535,6 +569,7 @@ Controls
   WASD move, mouse or arrow keys look, Space up, Q down
   E interact, F flashlight, N spawn, X remove, backtick fly, C face the clerk or return
   R reset, V overhead counter camera, T evening dust
+  P freeze and fly or resume, G camera draw and pixel counts
   Hold Z for 2x zoom. Keys 1/2/3 select 0.75x/1x/1.5x render scale
   0 restores the startup scale without restarting the shift
   Click locks the mouse. Right-drag looks without locking

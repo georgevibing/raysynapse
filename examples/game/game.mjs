@@ -1,12 +1,13 @@
 // Night Shift browser host. Owns WebGPU startup, the canvas, input and frame
 // pacing. Gameplay and rendering run in game.wasm through stepGame.
 import {decodePackage, maxStationBytes} from "./station.mjs"
-import {createInput} from "./input.mjs"
+import {BUTTONS, createInput} from "./input.mjs"
 
 const $ = selector => document.querySelector(selector)
 const params = new URLSearchParams(location.search)
 const canvas = $("#view")
 const input = createInput()
+const modeButtons = BUTTONS.freeze | BUTTONS.stats | BUTTONS.fly | BUTTONS.reset
 const MAX_PIXELS = 3840 * 2160
 
 // Public status for automated checks. state is loading, ready, playing,
@@ -15,7 +16,7 @@ const MAX_PIXELS = 3840 * 2160
 // The canvas and HUD keep their own resolution.
 const status = window.nightShift = {
     state: "loading", adapter: "", error: "", notes: [], won: false, frames: 0,
-    scale: 1, viewWidth: 0, viewHeight: 0, zoom: 1
+    scale: 1, viewWidth: 0, viewHeight: 0, zoom: 1, frozen: false, stats: false
 }
 
 class PlayerError extends Error {
@@ -215,7 +216,8 @@ async function lockPointer() {
 function updateHint() {
     const locked = document.pointerLockElement === canvas
     document.body.classList.toggle("locked", locked)
-    $("#hint").textContent = status.won ? "Shift complete. Press R for another"
+    $("#hint").textContent = status.frozen ? "Frozen · P to resume"
+        : status.won ? "Shift complete. Press R for another"
         : locked ? "Esc releases the mouse" : allowLock ? "Click to look · or drag" : "Drag to look"
 }
 document.addEventListener("pointerlockchange", () => {
@@ -297,6 +299,16 @@ function frame(now) {
         step.forward, step.right, step.up, step.yaw, step.pitch, step.buttons)
     const end = performance.now()
     if (code < 0) return fail("Rendering stopped", message(runtime._gameFailure()) || "Unknown failure")
+    // Read back the accepted modes only on edges that can change them.
+    // Per-camera counters stay in the game's HUD.
+    if (step.buttons & modeButtons) {
+        const frozen = Boolean(runtime._gameFrozen())
+        status.stats = Boolean(runtime._gameStats())
+        if (status.frozen !== frozen) {
+            status.frozen = frozen
+            updateHint()
+        }
+    }
     syncView()
     setWon(code === 1)
     status.frames++

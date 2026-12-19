@@ -581,7 +581,29 @@ function interactive({viewport}) {
         await press("scaleNative")
         await view("split", 1, 1, true)
         await inspect("split")
+        // Query the completed CPU camera reports. A target that was hidden or
+        // a counter switched off must never expose an old value.
+        const counters = async () => evaluate(() => ({
+            enabled: window.nightShift.stats, frozen: window.nightShift.frozen,
+            views: [0, 1, 2].map(view => [0, 1, 2, 3].map(metric => window.Module._gameCounter(view, metric))),
+            size: [window.nightShift.viewWidth, window.nightShift.viewHeight, window.reviewSteps.width]
+        }))
+        await press("stats")
+        await press("freeze")
+        stage.splitCounts = await counters()
+        const {enabled, frozen, views, size} = stage.splitCounts
+        check(enabled && frozen && views.every(row => row.every(x => Number.isSafeInteger(x) && x > 0)),
+            "Missing split camera counts or paused mode")
+        check(views[0][0] === size[0] * size[1] && views[1][0] === 320 * 240 &&
+            views[2][0] === (size[2] - size[0]) * size[1], "Wrong camera target areas")
+        await inspect("frozen")
+        await press("fly")
         await press("split")
+        const single = await counters()
+        check(!single.frozen && single.views[2].every(n => n === -1), "Stale split stats on return")
+        await press("stats")
+        const disabled = await counters()
+        check(!disabled.enabled && disabled.views.flat().every(n => n === -1), "Counts survived G")
         await press("scaleLow")
         await press("scaleReset")
         await view("restored", 1, 1)

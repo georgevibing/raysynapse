@@ -47,6 +47,8 @@ enum class Resolution { keep, low, native, high, startup };
 struct Input {
     float forward{}, right{}, up{}, yaw{}, pitch{};
     bool interact{}, flashlight{}, spawn{}, remove{}, fly{}, reset{}, split{}, weather{}, zoom{}, portrait{};
+    bool stats{};  // Toggle per-camera CPU command counts.
+    bool freeze{}; // Pause the shift and fly from this view. Freeze or fly returns.
     Resolution resolution{}; // Host command. Session passes the selected scale to draw().
 };
 
@@ -67,6 +69,7 @@ struct Status {
     Target target = Target::none; // What E would use right now.
     bool parcelAimed = false;     // What X would remove right now.
     bool holding = false, inspecting = false, flashlight = false, fly = false, split = false, weather = false;
+    bool frozen = false; // fly is true. Interaction status still describes the paused shift.
     unsigned parcels = 0, sparks = 0;
     unsigned motes = 0; // Dust motes written by the last step. Zero while the built-in dust is off.
     std::uint64_t ticks = 0;
@@ -147,6 +150,11 @@ class Game {
     [[nodiscard]] bool won() const { return status_.step == Step::clear; }
 
     [[nodiscard]] const Status& status() const { return status_; }
+    [[nodiscard]] bool counting() const { return showCounts; }
+    // Main view, monitor and split camera, in that order. Only the current frame.
+    [[nodiscard]] const engine::gpu::FrameStats::Totals* counters(unsigned view) const {
+        return showCounts && view < counts.size() && counts[view].views ? &counts[view] : nullptr;
+    }
     [[nodiscard]] glm::vec3 eye() const { return pose.eye; }
     // The rack focus follows the clerk's face in free flight. Blend back to
     // counter distance as the subject leaves the centre of the frame.
@@ -232,7 +240,17 @@ class Game {
     Clips clips;
 
     Status status_;
+    bool showCounts = false;
+    std::array<engine::gpu::FrameStats::Totals, 3> counts{};
     Pose pose, walkPose;
+    // Keep the walk bookmark independent. A freeze can interrupt ordinary flight.
+    struct ReturnView {
+        Pose pose;
+        glm::vec3 velocity{0};
+        float zoomed = 0, aspect = 1;
+        bool fly = false, adjustZoom = false;
+    } resume;
+    bool liveZoomHeld = false; // Last gameplay input, before a possible simultaneous P + Z.
     glm::vec3 velocity{0};
     float time = 0, routing = 0, stride = 0, recoil = 0, inspectYaw = 0, inspectPitch = 0, toastLeft = 0;
     float zoomed = 0; // Linear zoom progress in [0, 1]. zoom() eases it.
@@ -262,6 +280,7 @@ class Game {
     float viewAspect = 16.f / 9; // First-person view. Keeps the key in frame.
 
     void restart();
+    void freezeStep(const Input& in, float dt);
     void toggleFly();
     void frameClerk();
     void toggleWeather();
@@ -274,6 +293,7 @@ class Game {
     void burst();
     void simulate(float dt);
     void place();
+    void publishScene();
     void say(std::string_view text);
     void play(int clip, bool loop, float fade = .2f);
     void overlay(const render::Perspective& lens, float width, float height);
@@ -409,6 +429,7 @@ inline void Game::restart() {
     attention = greetingCooldown = 0;
     velocity = glm::vec3(0);
     time = routing = stride = recoil = inspectYaw = inspectPitch = toastLeft = zoomed = 0;
+    liveZoomHeld = false;
     sparked = false;
     parcelSerial = 0;
     aimedParcel.reset();
@@ -442,10 +463,20 @@ inline void Game::step(const Input& raw, float dt) {
     dt = std::isfinite(dt) ? std::clamp(dt, 0.f, .1f) : 0.f;
 
     if (in.reset) {
+        showCounts = false;
         restart();
         say("NEW SHIFT");
         return;
     }
+    if (in.stats) {
+        showCounts = !showCounts;
+        counts = {};
+    }
+    if (in.freeze || status_.frozen) {
+        freezeStep(in, dt);
+        return;
+    }
+    liveZoomHeld = in.zoom;
     ++status_.ticks;
     time += dt;
     if (in.flashlight) {
@@ -493,6 +524,41 @@ inline void Game::step(const Input& raw, float dt) {
     place();
     if (in.interact || in.spawn || in.remove)
         aim(); // A picked-up or removed prop cannot remain an active prompt.
+}
+
+// Neither transition spends simulation time or consumes a gameplay action.
+// In between, use the same bounded flight controls on a temporary camera.
+inline void Game::freezeStep(const Input& in, float dt) {
+    if (!status_.frozen) {
+        resume = {pose, velocity, zoomed, viewAspect, status_.fly, in.zoom != liveZoomHeld};
+        pose.eye = playerCamera(16, 9).eye; // Carry the current walking bob into the lens.
+        velocity = glm::vec3(0);
+        status_.frozen = status_.fly = true;
+        cut = true;
+    } else if (in.freeze || in.fly) {
+        pose = resume.pose;
+        velocity = resume.velocity;
+        zoomed = resume.zoomed;
+        viewAspect = resume.aspect; // Refit on return if the viewport changed during flight.
+        status_.fly = resume.fly;
+        status_.frozen = false;
+        cut = true;
+        if (dusty())
+            publishScene();
+    } else {
+        const auto previous = pose;
+        look(in);
+        walk(in, dt);
+        // A paused half-zoom stays still until the player changes the button.
+        if (in.zoom != liveZoomHeld)
+            resume.adjustZoom = true;
+        if (resume.adjustZoom)
+            zoomed = std::clamp(zoomed + (in.zoom ? dt : -dt) / zoomTime, 0.f, 1.f);
+        // The dust field is deterministic at a fixed time. Rebuild only its
+        // camera-facing vertices, depth order and near fade as the lens moves.
+        if (dusty() && (pose.eye != previous.eye || pose.yaw != previous.yaw || pose.pitch != previous.pitch))
+            publishScene();
+    }
 }
 
 inline void Game::toggleFly() {
@@ -564,7 +630,7 @@ inline void Game::toggleWeather() {
 }
 
 inline void Game::look(const Input& in) {
-    if (status_.inspecting) {
+    if (status_.inspecting && !status_.frozen) {
         inspectYaw = std::remainder(inspectYaw + 1.5f * in.yaw, 2 * props::pi);
         inspectPitch = std::clamp(inspectPitch - 1.5f * in.pitch, -1.5f, 1.5f);
         return;
@@ -575,7 +641,7 @@ inline void Game::look(const Input& in) {
 
 inline void Game::walk(const Input& in, float dt) {
     glm::vec3 wish{0};
-    if (!status_.inspecting) {
+    if (!status_.inspecting || status_.frozen) {
         const auto ahead = status_.fly ? direction(pose.yaw, pose.pitch) : direction(pose.yaw, 0);
         wish = ahead * in.forward + rightward() * in.right;
         if (status_.fly)
@@ -938,6 +1004,10 @@ inline glm::mat4 Game::inspectedKey() const {
 // Write every moving object, commit once, then refresh picking for the next
 // step. The picker therefore sees exactly what the next frame shows.
 inline void Game::place() {
+    // A cut or resize can request a refit even when step() didn't run.
+    // Keep the key and all other actors at their paused transforms.
+    if (status_.frozen)
+        return;
     const auto glow = [&](Target t) {
         return status_.target == t && !status_.inspecting ? glm::vec3(.14f, .09f, .03f) : glm::vec3(0);
     };
@@ -1029,7 +1099,11 @@ inline void Game::place() {
         station.scene.nodes[*station.secondHand].local =
             station.secondHandRest * props::turnZ(-glm::radians(6 * std::fmod(time, 60.f)));
 
-    // One write per step serves every view. update() then commits its revision.
+    publishScene();
+}
+
+inline void Game::publishScene() {
+    // One write serves every view. update() then commits its revision.
     const auto side = shownSplit ? tallyCamera(shownWidth - shownWidth / 2, shownHeight) : tallyCamera(8, 9);
     const std::array lenses{feedCamera().eye, side.eye};
     status_.motes = station.dust.update(station.scene, dusty(), time, playerCamera(16, 9), lenses);
@@ -1086,8 +1160,9 @@ inline engine::gpu::Lighting Game::lighting() const {
     l.direction = glm::normalize(glm::vec3(.25f, .85f, .55f));
     l.radiance = glm::vec3(1.6f, 1.34f, 1.f) * (won() ? 1.2f : 1.f);
     if (status_.flashlight) {
-        const auto beam = direction(pose.yaw, pose.pitch);
-        l.pointPosition = pose.eye + .15f * beam - glm::vec3(0, .08f, 0);
+        const auto& owner = status_.frozen ? resume.pose : pose;
+        const auto beam = direction(owner.yaw, owner.pitch);
+        l.pointPosition = owner.eye + .15f * beam - glm::vec3(0, .08f, 0);
         l.pointIntensity = {30, 28, 23};
         l.spotDirection = beam;
         l.spotInnerCos = std::cos(glm::radians(13.f));
@@ -1210,12 +1285,16 @@ inline void Game::draw(Display& device, unsigned width, unsigned height, float r
     constexpr bool physical = std::is_same_v<Display, engine::gpu::Pipeline>;
     if constexpr (physical)
         lightRoom(device, light);
+    if (showCounts)
+        counts = {};
     const auto drawView = [&](View target, [[maybe_unused]] render::Renderer<>& renderer, const render::Perspective& lens,
                               unsigned viewWidth, unsigned viewHeight, std::uint32_t mask) {
         render::ViewInput view{
             .camera = lens, .width = viewWidth, .height = viewHeight, .time = time, .cut = cut};
         auto visible = station.cutaway.policy(actors.policy(mask), clerkMotion.anchor, target == sideTarget);
         const auto policy = render::weather::Policy(station.scene, visible, nullptr, &station.dust.quads());
+        const auto index = target == playerTarget ? 0u : target == feedTarget ? 1u : 2u;
+        auto* report = showCounts ? &counts[index] : nullptr;
         if constexpr (physical) {
             view.sampling = target == feedTarget ? render::Sampling::single : render::Sampling::temporal;
             auto grading = effects;
@@ -1223,9 +1302,15 @@ inline void Game::draw(Display& device, unsigned width, unsigned height, float r
                 grading.finish.shutter = grading.finish.defocus = 0;
             if (grading.finish.defocus > 0)
                 grading.finish.focusDistance = focusDistance();
-            device.renderTo(target, view, light, grading, policy);
+            device.renderTo(target, view, light, grading, policy, report);
         } else {
-            device.renderTo(target, renderer.prepare(view, {}, policy), light);
+            const auto& packet = renderer.prepare(view, {}, policy);
+            device.renderTo(target, packet, light);
+            if (report) {
+                engine::gpu::FrameStats stats;
+                if (stats.record(station.scene, packet) == engine::gpu::FrameStats::Status::accepted)
+                    *report = stats.totals();
+            }
         }
     };
     // The monitor shows this frame's feed because the feed draws first.
@@ -1299,6 +1384,29 @@ inline void Game::overlay(const render::Perspective& lens, float width, float he
         hud.rect({x, y, w, edge}, {.86f, .69f, .39f, .58f * alpha});
     };
 
+    // The inspection card replaces the objective. Keep the centre clear in flight.
+    if (showCounts || status_.frozen) {
+        const auto title = status_.frozen ? "FROZEN   P RESUME"sv : "CAMERAS   G HIDE"sv;
+        const unsigned n = showCounts ? (counts[2].views ? 3u : 2u) : 0u;
+        const float k = fit("MONITOR  12345 DRAWS  12345678 PX"sv, s, 5 * s);
+        const float span = font::width(n ? "MONITOR  12345 DRAWS  12345678 PX"sv : title, k);
+        plate(pad, pad, span + 10 * s, (n + 1) * 10 * k + 6 * s, 1.15f);
+        label(title, pad + 5 * s, pad + 4 * s, k, gold);
+        constexpr std::array names{"MAIN"sv, "MONITOR"sv, "SPLIT"sv};
+        for (unsigned i = 0; i < n; ++i) {
+            const auto& t = counts[i];
+            std::array<char, 80> line{};
+            const auto written = t.views
+                ? std::format_to_n(line.begin(), line.size(), "{:7}  {:5} DRAWS  {:8} PX", names[i],
+                                   t.opaque.calls + t.transparent.calls, t.pixels).out
+                : std::format_to_n(line.begin(), line.size(), "{}  UNAVAILABLE", names[i]).out;
+            const std::string_view text(line.data(), std::size_t(written - line.begin()));
+            label(text, pad + 5 * s, pad + 4 * s + (i + 1) * 10 * k, k, ivory);
+        }
+        if (status_.frozen)
+            return;
+    }
+
     // Objective card.
     auto goal = status_.step == Step::findKey      ? "\x01 TAKE THE BRASS KEY FROM THE COUNTER"sv
                 : status_.step == Step::throwLever ? "\x01 UNLOCK THE ROUTE LEVER"sv
@@ -1315,17 +1423,21 @@ inline void Game::overlay(const render::Perspective& lens, float width, float he
     const float goalScale = fit(goal, s, pad), partScale = fit(part, s, pad);
     const float card = std::max(font::width(goal, goalScale), font::width(part, partScale)) + 2 * pad;
     float headerBottom = pad + 2 * row + 10 * s;
-    plate(pad, pad, card, 2 * row + 10 * s, 1);
-    hud.rect({pad, pad, 2 * s, 2 * row + 10 * s}, gold);
-    const auto signal = won() ? glm::vec4(.34f, .96f, .76f, 1) : gold;
-    for (int stop = 0; stop < 2; ++stop) {
-        const auto lit = stop == 0 ? status_.step != Step::findKey : won();
-        const float span = (card - 3 * s) / 2;
-        hud.rect({pad + 2 * s + stop * (span + s), headerBottom - s, span, s},
-                 lit ? signal : glm::vec4(.5f, .63f, .62f, .48f));
+    if (showCounts)
+        headerBottom = pad + 6 * s + (counts[2].views ? 4 : 3) * row;
+    else {
+        plate(pad, pad, card, 2 * row + 10 * s, 1);
+        hud.rect({pad, pad, 2 * s, 2 * row + 10 * s}, gold);
+        const auto signal = won() ? glm::vec4(.34f, .96f, .76f, 1) : gold;
+        for (int stop = 0; stop < 2; ++stop) {
+            const auto lit = stop == 0 ? status_.step != Step::findKey : won();
+            const float span = (card - 3 * s) / 2;
+            hud.rect({pad + 2 * s + stop * (span + s), headerBottom - s, span, s},
+                     lit ? signal : glm::vec4(.5f, .63f, .62f, .48f));
+        }
+        label(part, 2 * pad, pad + 5 * s, partScale, signal);
+        label(goal, 2 * pad, pad + 6 * s + row, goalScale, ivory);
     }
-    label(part, 2 * pad, pad + 5 * s, partScale, signal);
-    label(goal, 2 * pad, pad + 6 * s + row, goalScale, ivory);
 
     // Active modes, right aligned. They move below the card when both do not fit.
     std::array<char, 64> modes{};
@@ -1346,7 +1458,7 @@ inline void Game::overlay(const render::Perspective& lens, float width, float he
         line.remove_suffix(1); // Every entry ends with a space.
         const float scale = fit(line, s, 5 * s), w = font::width(line, scale) + 10 * s, x = width - pad - w;
         float y = pad + 2 * s;
-        if (x < 2 * pad + card) {
+        if (x < 2 * pad + (showCounts ? 215 * s : card)) {
             y = headerBottom + 4 * s;
             headerBottom = y + row + 3 * s;
         }
@@ -1473,6 +1585,10 @@ inline void Game::overlay(const render::Perspective& lens, float width, float he
 // The host can feed this to play the shift without a person.
 inline Input Game::autopilot() const {
     Input in;
+    if (status_.frozen) {
+        in.freeze = true;
+        return in;
+    }
     if (status_.inspecting) {
         in.interact = true;
         return in;

@@ -378,12 +378,12 @@ void ScenePass::updateWires(const std::vector<bool>& selected) {
 }
 
 void ScenePass::draw(const RenderPassEncoder& pass, std::span<const unsigned> ids, const Sides& pipelineSet,
-                     const RenderPipeline* wire) const {
+                     const RenderPipeline* wire, gpu::FrameStats::Pass* stats) const {
     pass.SetVertexBuffer(0, vertices);
     pass.SetIndexBuffer(indices, IndexFormat::Uint32);
     unsigned active = UINT32_MAX;
-    engine::render::encodeInstances(
-        draws, ids, instanceRuns,
+    gpu::FrameStats::encode(
+        draws, ids, instanceRuns, stats,
         [&](unsigned, unsigned material) {
             const auto& m = materials.at(material);
             const bool lines = wire && !wireframe.empty() && wireframe[material];

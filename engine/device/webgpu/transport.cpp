@@ -405,7 +405,7 @@ struct Pipeline::Impl final : MapScene {
 
     // Each view is one submission. Queue writes to the shared frame, instance
     // and light buffers stay ordered with it, so views need no extra copies.
-    bool record(const Packet& packet, const Lighting& lights, const Effects& effects) {
+    bool record(const Packet& packet, const Lighting& lights, const Effects& effects, FrameStats::Totals* stats) {
         auto* const target = select(packet);
         auto& scene = target ? target->scene : window;
         auto uniforms = detail::constants(packet, lights, effects, resolution, skin.firstDraw());
@@ -480,12 +480,14 @@ struct Pipeline::Impl final : MapScene {
              [&](auto& cmds) {
                  detail::drawOpaque(
                      packet.opaque, packet.instances, solids, masked,
-                     [&](auto ids, const Sides& states) { draw(cmds, ids, states); },
+                     [&](auto ids, const Sides& states) {
+                         draw(cmds, ids, states, nullptr, stats ? &stats->opaque : nullptr);
+                     },
                      effects.jointFiltering ? &integrated.value() : nullptr);
                  if (!packet.transparent.empty()) {
-                     draw(cmds, packet.transparent, blends);
+                     draw(cmds, packet.transparent, blends, nullptr, stats ? &stats->transparent : nullptr);
                      if (alternate)
-                         draw(cmds, packet.transparent, *alternate);
+                         draw(cmds, packet.transparent, *alternate, nullptr, stats ? &stats->transparent : nullptr);
                  }
              },
              {0, 0, 0, 0});
@@ -557,7 +559,8 @@ void Pipeline::resize(unsigned w, unsigned h) {
     width = w;
     height = h;
 }
-bool Pipeline::submit(const Packet& packet, const Lighting& light, const Effects& effects) {
-    return impl_->record(packet, light, effects);
+bool Pipeline::submit(const Packet& packet, const Lighting& light, const Effects& effects,
+                      FrameStats::Totals* stats) {
+    return impl_->record(packet, light, effects, stats);
 }
 } // namespace engine::gpu

@@ -12,7 +12,8 @@
 #include <utility>
 
 namespace engine::gpu {
-// Opt-in CPU counters for the direct forward path, `Device::render(packet)`.
+// Opt-in CPU counters. Pipeline writes one Totals snapshot per camera.
+// Device::render(packet) can instead predict a forward pass with record().
 // record() rejects the packets Device::render refuses on its sampling, wireframe
 // and instance-count checks, then replays render::encodeInstances on the
 // camera's opaque and then transparent pass. The totals predict the direct CPU
@@ -35,6 +36,7 @@ class FrameStats {
         std::uint64_t calls = 0;     // Indexed draw calls after instance-run merging.
         std::uint64_t triangles = 0; // Sum of indexCount / 3 (rounded down) × instances.
         std::uint64_t binds = 0;     // Material bindings, one per consecutive material run.
+        bool saturated = false; // Discard the whole snapshot if a bound was exceeded.
         bool operator==(const Pass&) const = default;
     };
     struct Totals {
@@ -45,6 +47,28 @@ class FrameStats {
         std::chrono::steady_clock::duration cpu{}; // CPU wall time inside those calls.
         bool operator==(const Totals&) const = default;
     };
+
+    // Backends call this at the actual camera command boundary. Keep the
+    // uninstrumented loop free of counter work, even for long instance lists.
+    template <class Bind, class Emit>
+    static void encode(std::span<const render::Draw> draws, std::span<const unsigned> ids, bool runs,
+                       Pass* pass, Bind&& bind, Emit&& emit) {
+        if (!pass)
+            return render::encodeInstances(draws, ids, runs, bind, emit);
+        render::encodeInstances(
+            draws, ids, runs,
+            [&](unsigned id, unsigned material) {
+                bind(id, material);
+                if (!add(pass->binds, 1))
+                    pass->saturated = true;
+            },
+            [&](unsigned id, unsigned first, unsigned count, unsigned copies) {
+                emit(id, first, count, copies);
+                if (!add(pass->calls, 1) || !add(pass->instances, copies) ||
+                    !add(pass->triangles, std::uint64_t(count / 3) * copies))
+                    pass->saturated = true;
+            });
+    }
 
     // Accumulate one prepared camera packet. On any status other than
     // `accepted` the totals are left exactly as they were.

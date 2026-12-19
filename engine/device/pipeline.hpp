@@ -1,5 +1,6 @@
 #pragma once
 #include "device.hpp"
+#include "frame-stats.hpp"
 #include <optional>
 #include "../materials/probes.hpp"
 #include "../render/bend.hpp"
@@ -193,25 +194,33 @@ class Pipeline final {
     [[nodiscard]] render::TriangleOrderStats triangleOrderStats() const { return lastOrder; }
 
     // Lighting changes invalidate history unless continuous motion is declared.
+    // Optional snapshot is overwritten, never retained. views == 1 only
+    // after a successful submission. Counts exclude HUD, resolves and shadows.
     template <class Policy = render::ScenePolicy>
     void draw(render::ViewInput input, const Lighting& lighting = {}, const Effects& effects = {},
-              Policy&& policy = Policy{}, const render::Bend* bend = nullptr) {
+              Policy&& policy = Policy{}, const render::Bend* bend = nullptr,
+              FrameStats::Totals* stats = nullptr) {
+        if (stats)
+            *stats = {};
         if (batch)
             throw std::logic_error("Present offscreen views before drawing to the window");
         run(renderer, direct, UINT32_MAX, width, height, input, lighting, effects,
-            std::forward<Policy>(policy), bend);
+            std::forward<Policy>(policy), bend, stats);
         for (auto& view : views)
             view->renderer.reset();
     }
 
     template <class Policy = render::ScenePolicy>
     void renderTo(unsigned target, render::ViewInput input, const Lighting& lighting = {},
-                  const Effects& effects = {}, Policy&& policy = Policy{}) {
+                  const Effects& effects = {}, Policy&& policy = Policy{},
+                  FrameStats::Totals* stats = nullptr) {
+        if (stats)
+            *stats = {};
         if (target >= views.size())
             throw std::invalid_argument("Render target out of range");
         auto& view = *views[target];
         run(view.renderer, view.history, target, targets[target].width, targets[target].height,
-            input, lighting, effects, std::forward<Policy>(policy), nullptr);
+            input, lighting, effects, std::forward<Policy>(policy), nullptr, stats);
         view.used = true;
         batch = true;
     }
@@ -301,7 +310,7 @@ class Pipeline final {
     template <class Policy>
     void run(render::Renderer<1, Packet>& active, History& history, unsigned target, unsigned w,
              unsigned h, render::ViewInput input, const Lighting& lighting, const Effects& effects,
-             Policy&& policy, const render::Bend* bend) {
+             Policy&& policy, const render::Bend* bend, FrameStats::Totals* stats) {
         if (input.camera.orthographic() && (!photometric || tracing() || reversedDepth || atmosphereHeight > 0))
             throw std::invalid_argument("Orthographic Pipeline views require photometric raster without reverse depth or atmosphere");
         if (input.width != w || input.height != h || input.gpuDriven ||
@@ -338,12 +347,24 @@ class Pipeline final {
             }
             if (shadowSet)
                 prepareShadows(active.output(), lighting, effects);
-            if (!submit(packet, lighting, effects)) {
+            if (submit(packet, lighting, effects, stats)) {
+                if (stats) {
+                    const auto pixels = std::uint64_t(w) * h;
+                    if (!stats->opaque.saturated && !stats->transparent.saturated && pixels <= FrameStats::limit) {
+                        stats->views = 1;
+                        stats->pixels = pixels;
+                    }
+                }
+            } else {
+                if (stats)
+                    *stats = {};
                 if (shadowSet)
                     shadowSet->reset();
                 active.reset();
             }
         } catch (...) {
+            if (stats)
+                *stats = {};
             if (shadowSet)
                 shadowSet->reset();
             active.reset();
@@ -358,6 +379,6 @@ class Pipeline final {
     }
 
 
-    bool submit(const Packet& packet, const Lighting& light, const Effects& effects);
+    bool submit(const Packet& packet, const Lighting& light, const Effects& effects, FrameStats::Totals* stats);
 };
 } // namespace engine::gpu
