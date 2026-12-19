@@ -576,7 +576,7 @@ class District final : public host::Game {
         effects.samples = 1;
         effects.packedMotion = true; // Posed characters report how they moved, so they leave no trail.
         effects.environmentScale = .6f * cover;
-        effects.finish = {.filmic = true, .contrast = 1.05f, .saturation = 1.1f, .bloom = fast ? 0 : .15f};
+        effects.finish = {.filmic = true, .contrast = 1.05f, .saturation = 1.1f, .bloom = fast ? 0 : .06f};
         effects.finish.bloomFilter = gpu::BloomFilter::pyramid;
         // Automatic exposure: the street in the shade of the buildings and in the sun. Lighting::exposure
         // stays the fixed exposure that `manual` pins. Each view adapts on its own. The street meters at
