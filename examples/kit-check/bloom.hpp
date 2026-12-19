@@ -23,8 +23,8 @@ namespace bloomcheck {
 using namespace engine;
 namespace fs = std::filesystem;
 enum Filter { none, local, pyramid };
-enum Route { manual, automatic, hdr, target, flat, refused };
-enum Setup { base, fourSamples, atmosphere, atmosphereFour };
+enum Route { manual, automatic, hdr, target, flat, metered, refused };
+enum Setup { base, fourSamples, atmosphere, atmosphereFour, plain }; // plain: no Quality::bloomPyramid
 struct Step {
     const char* name;
     Filter filter;
@@ -58,6 +58,13 @@ struct Check {
         Step{"pan-sky4-local", local, manual, atmosphereFour},
         Step{"pan-sky4-pyramid", pyramid, manual, atmosphereFour},
         Step{"pan-sky4-pyramid-auto", pyramid, automatic, atmosphereFour},
+        // Reserving the pyramid changes nothing for the other filters: byte for byte the same as above.
+        Step{"plain-off", none, manual, plain},
+        Step{"plain-local", local, manual, plain},
+        // Automatic exposure meters the light before bloom: the same gain with and without the pyramid.
+        Step{"meter-off", none, metered, base},
+        Step{"meter-local", local, metered, base},
+        Step{"meter-pyramid", pyramid, metered, base},
         Step{"flat-off", none, flat, base, 3},
         Step{"flat-pyramid", pyramid, flat, base, 3},
         Step{"refused", pyramid, refused, base, 1},
@@ -94,7 +101,7 @@ struct Check {
         config.debug = debug;
         config.offscreenClear = {0, 0, 0, 1};
         gpu::Quality quality{.photometric = true, .outputPass = true};
-        quality.bloomPyramid = true;
+        quality.bloomPyramid = setup != plain;
         if (setup == fourSamples || setup == atmosphereFour)
             quality.sceneSamples = 4;
         if (setup == atmosphere || setup == atmosphereFour) {
@@ -160,11 +167,14 @@ struct Check {
         if (step.route == flat) {
             scene.nodes[std::size_t(cardNode)].visible = true;
         } else {
+            scene.nodes[std::size_t(cardNode)].visible = step.route == metered;
             emitter.visible = true;
             // A quarter pixel off the pixel grid at frame 0, then 1/8 pixel right a frame.
             const float x = (-240.f + .25f + float(i) / 8.f) * pixel, y = 30.25f * pixel;
             emitter.local = emitter.world = glm::translate(glm::mat4(1), {x, y, .04f});
         }
+        if (step.route == metered)
+            effects.exposure = {.mode = gpu::ExposureMode::automatic, .seconds = 1 / 60.f};
         if (step.route == automatic) {
             // The automatic path at a fixed gain of 1: the metered scene is clamped to EV100 -0.263.
             effects.exposure = {.mode = gpu::ExposureMode::automatic, .minimum = -.2631f, .maximum = -.2630f,

@@ -85,6 +85,17 @@ export function checkBloom(dir) {
     results.push(`flat card: largest difference ${worst} codes with the pyramid`);
     assert(worst <= 1, `The pyramid changes a flat card by ${worst} codes`);
   }
+  // Reserving the pyramid leaves the other filters as they were.
+  for (const [plain, reserved] of [['plain-off', 'pan-1x-off'], ['plain-local', 'pan-1x-local']])
+    for (let f = 0; f < FRAMES; ++f)
+      assert(readFileSync(join(dir, `${plain}-${f}.png`)).equals(readFileSync(join(dir, `${reserved}-${f}.png`))),
+        `${plain} frame ${f} differs from ${reserved}: Quality::bloomPyramid changed the image`);
+  results.push('plain-off and plain-local: byte for byte the frames of pan-1x-off and pan-1x-local');
+  // Metering reads the image before bloom.
+  const gain = (name) => steps.find((s) => s.name === name).output.gain;
+  const ev = (name) => Math.log2(gain('meter-off') / gain(name));
+  results.push(`metered gain: off ${gain('meter-off')}, pyramid ${gain('meter-pyramid')}, local ${gain('meter-local')} (${ev('meter-local').toFixed(4)} EV)`);
+  assert.equal(gain('meter-pyramid'), gain('meter-off'), 'The pyramid changed the metered exposure');
   const refusals = steps.find((s) => s.name === 'refused').refusals;
   for (const expected of ['requires Quality::bloomPyramid', 'Quality::bloomPyramid requires Quality::outputPass',
     'pyramid cannot be combined with Finish::coverageBloom', 'pyramid cannot be combined with Effects::measurement'])
