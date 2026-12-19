@@ -1,21 +1,38 @@
-// Canvas, keyboard, pointer, touch, resolution and frame loop for the browser. Your game is in main.cpp.
-import { TIERS, check, createTouch, pickQuality, qualityLabel, renderSize, startTier } from './support.js';
+// Canvas, keyboard, pointer and frame loop for the browser. Your game is in main.cpp.
+import { check, suggest, tuner, pickQuality, renderSize, qualityLabel, TIERS, createTouch } from './support.js';
 
 const canvas = document.getElementById('view');
 const params = new URLSearchParams(location.search);
 // In the order of host::Key in game.hpp.
 const KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight', 'KeyQ', 'KeyE',
   'Space', 'Enter', 'ShiftLeft', 'Backquote', 'Digit1', 'Digit2', 'Digit3', 'Digit4'];
+// In the order of host::Preset in game.hpp. raster.hpp holds the shadow and bloom settings.
+const PRESETS = ['low', 'medium', 'high'];
+const SAVED = 'quality:' + location.pathname, SLOW = 'quality.slow:' + location.pathname;
+const touch = createTouch();
+let quality, auto;
 // Read by automated checks. state ends at "done" or "failed".
-const status = (window.game = { state: 'loading', frames: 0, error: '' });
-// One saved choice for each game on a site.
-const SAVED = 'quality:' + location.pathname;
+const status = (window.game = { state: 'loading', frames: 0, error: '', quality: 'high', held: 0, taps: 0, frameMs: 0 });
 
 let runtime, device, limit = 8192;
 let held = 0, edges = 0, look = [0, 0], pointer = null;
-// The resolution preset in use and the one this device starts with. See support.js.
-let quality = { mode: 'fixed', tier: 'full' }, auto = { tier: 'full', reason: '' };
-const touch = createTouch();
+let floating = null; // A drag that began on the left half of the picture.
+let tune = null; // Lowers the quality when the first seconds are slow. Off once the player chooses.
+// The cover lifts when the graphics card has drawn this many frames.
+const WARM = 3;
+// The browser compiles the renderer's programs in the background, at the start and after a
+// change of quality or shader. Drawing sooner would make it compile them at once and freeze
+// the page, so frames wait for it, ten seconds at most.
+let since = 0;
+function preparing(now) {
+  if (!runtime._preparingGame()) return (since = 0), false;
+  since ||= now;
+  return now - since < 10000;
+}
+const prepared = () => new Promise((done) => {
+  const wait = () => (preparing(performance.now()) ? setTimeout(wait, 8) : done());
+  wait();
+});
 
 function fail(text, steps = []) {
   if (status.state === 'failed') return;
@@ -47,19 +64,24 @@ async function download(file, progress) {
 }
 const failure = () => runtime.UTF8ToString(runtime._gameFailure());
 
-// Say which preset is in use, who chose it and the size actually drawn.
+// The quality name stays available to existing hosts. Resolution adds the reason and actual pixel size.
 function report() {
-  status.quality = { ...quality, width: canvas.width, height: canvas.height, auto: auto.tier, reason: auto.reason };
-  // A game that removed the list from index.html still gets status.quality and ?quality=.
-  const list = document.getElementById('tier'), size = document.getElementById('size');
-  if (list) {
-    if (list.options.length) list.options[0].textContent = `Auto (${TIERS[auto.tier].label})`;
-    list.value = quality.mode === 'manual' ? quality.tier : 'auto';
-    list.title = qualityLabel(status.quality);
+  const { mode, tier } = quality;
+  const reason = mode === 'manual' ? 'Chosen by the player or address.' :
+    mode === 'fixed' ? 'Fixed for the scripted run.' : (quality.reason ?? auto.reason);
+  status.quality = tier;
+  status.resolution = { mode, tier, width: canvas.width, height: canvas.height, auto: auto.preset, reason };
+  const box = document.getElementById('quality');
+  if (!box) return;
+  const list = document.getElementById('tier');
+  if (list.options.length) {
+    list.options[0].textContent = `Auto (${TIERS[mode === 'auto' ? tier : auto.preset].label})`;
+    list.value = mode === 'manual' ? tier : 'auto';
   }
-  if (size) size.textContent = `${canvas.width} × ${canvas.height}`;
+  box.title = document.getElementById('why').textContent = qualityLabel(status.resolution) + '. ' + reason;
+  document.getElementById('size').textContent = `${canvas.width} × ${canvas.height}`;
 }
-// A new size makes the game rebuild its render targets on the next frame, as a window resize does.
+
 function fit() {
   const box = canvas.getBoundingClientRect();
   const size = renderSize({ width: box.width, height: box.height, ratio: window.devicePixelRatio || 1, tier: quality.tier, limit });
@@ -67,25 +89,39 @@ function fit() {
   Object.assign(canvas, size);
   report();
 }
-// Private browsing and embedded pages can refuse storage. The choice then lasts until the page closes.
-function saved(tier) {
+
+// A private page can refuse storage. Manual choices and measurements are scoped to this game.
+function stored(key, value) {
   try {
-    if (tier === undefined) return localStorage.getItem(SAVED);
-    if (tier) localStorage.setItem(SAVED, tier);
-    else localStorage.removeItem(SAVED);
+    if (value === undefined) return localStorage.getItem(key);
+    if (value) localStorage.setItem(key, value);
+    else localStorage.removeItem(key);
   } catch {
-    // Nothing saved.
+    // When storage is off, the choice lasts until the page closes.
   }
   return null;
 }
+
+function apply(next) {
+  const changed = next.tier !== quality.tier;
+  quality = next;
+  fit();
+  report();
+  if (changed && !runtime._chooseQuality(PRESETS.indexOf(next.tier))) return fail(failure());
+  last = 0;
+  recent = [];
+}
+
 function menu() {
   const list = document.getElementById('tier');
   list.replaceChildren(new Option('Auto', 'auto'), ...Object.entries(TIERS).map(([tier, { label }]) => new Option(label, tier)));
   list.addEventListener('change', () => {
-    quality = pickQuality({ query: list.value, auto: auto.tier });
-    saved(quality.mode === 'manual' ? quality.tier : '');
-    fit();
-    report();
+    const next = pickQuality({ query: list.value, auto: auto.preset });
+    tune = next.mode === 'auto' ? tuner(next.tier) : null;
+    stored(SAVED, next.mode === 'manual' ? next.tier : '');
+    if (next.mode === 'auto') stored(SLOW, '');
+    document.getElementById('hint').hidden = true;
+    apply(next);
     canvas.focus({ preventScroll: true });
   });
   document.getElementById('quality').hidden = false;
@@ -96,13 +132,16 @@ function thumb() {
   if (!document.getElementById('touch')) return;
   const at = touch.thumb();
   document.getElementById('knob').style.transform = at ? `translate(${at.x * 75}%, ${at.y * 75}%)` : '';
-  document.getElementById('stick').classList.toggle('down', !!at);
+  const stick = document.getElementById('stick');
+  stick.classList.toggle('down', !!at);
+  if (!floating) stick.style.cssText = '';
   document.getElementById('space').classList.toggle('down', (touch.held() & (1 << KEYS.indexOf('Space'))) !== 0);
 }
 // Nothing stays held once the page cannot see a key or a finger lift.
 function letGo() {
-  held = 0;
-  pointer = null;
+  held = edges = last = 0;
+  look = [0, 0];
+  pointer = floating = null;
   touch.reset();
   thumb();
 }
@@ -114,6 +153,7 @@ function fingers() {
   if (matchMedia('(pointer: coarse)').matches) box.hidden = false;
   window.addEventListener('pointerdown', (event) => {
     if (event.pointerType === 'touch') box.hidden = false;
+    document.getElementById('hint').hidden = true;
   }, true);
   const hold = (element, id) => {
     try {
@@ -135,7 +175,10 @@ function fingers() {
   });
   space.addEventListener('pointerdown', (event) => {
     event.preventDefault();
-    if (touch.press(event.pointerId)) hold(space, event.pointerId);
+    if (touch.press(event.pointerId)) {
+      hold(space, event.pointerId);
+      ++status.taps;
+    }
     thumb();
   });
   for (const element of [stick, space]) {
@@ -152,7 +195,6 @@ function listen() {
   window.addEventListener('keydown', (event) => {
     const key = KEYS.indexOf(event.code);
     if (key < 0 || event.ctrlKey || event.metaKey || event.altKey) return;
-    // The resolution list keeps the keys that open it and step through it.
     if (event.target === document.getElementById('tier') && /^(Enter|Space|Arrow)/.test(event.code)) return;
     event.preventDefault();
     held |= 1 << key;
@@ -169,41 +211,93 @@ function listen() {
   });
   canvas.addEventListener('pointerdown', (event) => {
     canvas.focus({ preventScroll: true });
-    // The first finger on the picture turns the view. Others wait until it lifts.
-    if (pointer && pointer.id !== event.pointerId) return;
-    canvas.setPointerCapture(event.pointerId);
-    pointer = { id: event.pointerId, x: event.clientX, y: event.clientY };
+    try {
+      canvas.setPointerCapture(event.pointerId);
+    } catch {
+      // The pointer is already gone. Its events still arrive while it is over the canvas.
+    }
+    const start = { id: event.pointerId, x: event.clientX, y: event.clientY, at: event.timeStamp, far: 0 };
+    // A drag on the left half recentres the same stick under the finger.
+    const stick = document.getElementById('stick');
+    if (stick && event.pointerType === 'touch' && event.clientX < window.innerWidth / 2) {
+      const radius = stick.getBoundingClientRect().width / 2;
+      if (touch.grab(start.id, start.x, start.y, start.x, start.y, radius)) {
+        floating = start.id;
+        Object.assign(stick.style, { left: `${start.x - radius}px`, top: `${start.y - radius}px`, bottom: 'auto', pointerEvents: 'none' });
+        thumb();
+      }
+    } else if (!pointer) pointer = start;
   });
   canvas.addEventListener('pointermove', (event) => {
+    if (floating === event.pointerId) {
+      touch.move(floating, event.clientX, event.clientY);
+      thumb();
+      return;
+    }
     if (pointer?.id !== event.pointerId) return;
     look[0] += (event.clientX - pointer.x) * 0.004;
     look[1] += (pointer.y - event.clientY) * 0.004;
+    pointer.far += Math.abs(event.clientX - pointer.x) + Math.abs(event.clientY - pointer.y);
     Object.assign(pointer, { x: event.clientX, y: event.clientY });
   });
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'])
     canvas.addEventListener(type, (event) => {
-      if (pointer?.id === event.pointerId) pointer = null;
+      if (floating === event.pointerId) {
+        touch.release(floating);
+        floating = null;
+        thumb();
+      } else if (pointer?.id === event.pointerId) {
+        if (type === 'pointerup' && event.pointerType === 'touch' && pointer.far < 10 && event.timeStamp - pointer.at < 300)
+          edges |= 1 << KEYS.indexOf('Space'), ++status.taps;
+        pointer = null;
+      }
     });
   if (document.getElementById('touch')) fingers();
   if (document.getElementById('quality')) menu();
 }
 
-let last = 0;
+function say(text) {
+  const line = document.getElementById('hint');
+  line.textContent = text;
+  line.hidden = false;
+  setTimeout(() => { if (line.textContent === text) line.hidden = true; }, 8000);
+}
+let last = 0, recent = [];
 function frame(now) {
   if (status.state !== 'playing') return;
+  if (preparing(now)) return (last = 0), void requestAnimationFrame(frame); // The last picture stays.
   const seconds = last ? Math.min(0.1, Math.max(0, (now - last) / 1000)) : 0;
+  // Slow first seconds lower the quality once or twice, and the page says so. It never rises by itself.
+  const lower = last && !document.hidden ? tune?.frame(now - last) : null;
+  // game.frameMs is the middle frame time of the last 120 frames, for reports from other devices.
+  if (last && recent.push(now - last) === 120) status.frameMs = Math.round(recent.sort((a, b) => a - b)[60] * 10) / 10, recent = [];
+  if (lower) {
+    apply({ mode: 'auto', tier: lower.preset, reason: `Lowered because frames took ${Math.round(lower.median)} ms.` });
+    stored(SLOW, lower.preset);
+    if (status.state !== 'playing') return;
+    requestAnimationFrame(frame);
+    say(`Quality lowered to ${lower.preset}, because frames took ${Math.round(lower.median)} ms. Change it at the top right.`);
+    return;
+  }
   last = now;
   fit();
-  if (!runtime._stepGame(seconds, canvas.width, canvas.height, held | touch.held(), edges | touch.take(), look[0], look[1])) return fail(failure());
+  status.held = held | touch.held();
+  if (!runtime._stepGame(seconds, canvas.width, canvas.height, status.held, edges | touch.take(), look[0], look[1])) return fail(failure());
   edges = 0;
   look = [0, 0];
-  ++status.frames;
-  requestAnimationFrame(frame);
+  if (++status.frames !== WARM) return void requestAnimationFrame(frame);
+  last = 0;
+  device.queue.onSubmittedWorkDone().then(() => {
+    if (status.state !== 'playing') return;
+    document.getElementById('cover').hidden = true;
+    requestAnimationFrame(frame);
+  });
 }
 // ?smoke=N draws N scripted frames, then stops.
 async function smoke(total) {
   for (; status.frames < total; ++status.frames) {
     if (status.state === 'failed') return;
+    await prepared();
     if (!runtime._scriptedGame(status.frames, canvas.width, canvas.height)) return fail(failure());
     await new Promise(requestAnimationFrame);
   }
@@ -219,18 +313,19 @@ async function boot() {
     document.getElementById('download').hidden = !document.getElementById('download').getAttribute('href');
     return fail(support.title, support.steps);
   }
-  device = await support.adapter.requestDevice();
+  const total = Number(params.get('smoke'));
+  auto = suggest({ adapter: support.adapter, agent: navigator.userAgent, memory: navigator.deviceMemory,
+    cores: navigator.hardwareConcurrency, touch: matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches });
+  quality = pickQuality({ query: params.get('quality'), stored: stored(SAVED), slow: stored(SLOW), auto: auto.preset, smoke: total > 0 });
+  if (quality.mode === 'auto' && quality.tier !== auto.preset)
+    quality.reason = 'Frames were slow at a higher quality on an earlier visit.';
+  tune = quality.mode === 'auto' ? tuner(quality.tier) : null;
+  status.adapter = { vendor: support.adapter.info?.vendor ?? '', architecture: support.adapter.info?.architecture ?? '',
+    description: support.adapter.info?.description ?? '' };
+  device = support.device;
   device.lost.then((info) => fail('The graphics device was lost. Reload the page. ' + info.message));
   device.addEventListener('uncapturederror', (event) => fail('Graphics error. ' + event.error.message));
   limit = Math.min(limit, device.limits.maxTextureDimension2D);
-  // The preset is known before the first frame, so the game starts at its size and allocates once.
-  // The scripted run keeps the full preset on every device so that its frames can be compared.
-  // ?quality=full, balanced or low chooses one by hand, there and in play.
-  const total = Number(params.get('smoke'));
-  auto = startTier({ fallback: support.slow, limits: support.adapter.limits, cores: navigator.hardwareConcurrency, memory: navigator.deviceMemory,
-    touch: matchMedia('(pointer: coarse)').matches });
-  quality = pickQuality({ query: params.get('quality'), stored: total > 0 ? null : saved(), auto: auto.tier });
-  if (total > 0 && quality.mode === 'auto') quality = { mode: 'fixed', tier: 'full' };
   const bar = document.getElementById('bar');
   // The models and fonts are most of the download. The program itself streams in beside them.
   const [{ default: create }, data] = await Promise.all([import('./game.js'), download('game.data', (part) => { bar.value = part; })]);
@@ -238,13 +333,14 @@ async function boot() {
   runtime = await create({ canvas, preinitializedWebGPUDevice: device, getPreloadedPackage: () => data,
     printErr: (line) => line && console.error(line) });
   fit();
-  if (!runtime._startGame(canvas.width, canvas.height)) throw Error(failure());
+  report();
+  if (!runtime._startGame(canvas.width, canvas.height, PRESETS.indexOf(status.quality))) throw Error(failure());
+  await prepared();
   if (status.state === 'failed') return;
   // ./dev --web adds a script that puts saved files into the running game. It finds the game here.
   Object.defineProperty(status, 'runtime', { value: runtime });
-  document.getElementById('cover').hidden = true;
-  report();
   if (total > 0) {
+    document.getElementById('cover').hidden = true;
     status.state = 'smoke';
     return smoke(total);
   }

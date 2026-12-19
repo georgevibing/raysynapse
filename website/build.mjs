@@ -42,6 +42,13 @@ for (const file of ["host.js","support.js","game.js","game.wasm","game.data"])
 writeFileSync(output+"/starter/index.html",readFileSync("out/starter-web/player/index.html","utf8").replace("</head>",
   `<meta property="og:image" content="${site}media/share.jpg">
 </head>`));
+// District uses the starter's page and script, with its own program and content.
+mkdirSync(output+"/district",{recursive:true});
+for (const file of ["host.js","support.js","game.js","game.wasm","game.data"])
+  copyFileSync("out/district-web/player/"+file,output+"/district/"+file);
+writeFileSync(output+"/district/index.html",readFileSync("out/district-web/player/index.html","utf8").replace("</head>",
+  `<meta property="og:image" content="${site}media/share.jpg">
+</head>`));
 mkdirSync(output+"/last-coal/audio",{recursive:true});
 for (const file of ["index.html","player.mjs","sound.mjs",
   "audio/fire.mp3","audio/embers.mp3","audio/wind.mp3","audio/score.mp3","last-coal.js","last-coal.wasm","coal.bin",

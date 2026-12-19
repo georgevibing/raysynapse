@@ -13,7 +13,7 @@ import { changedFiles, classify, devServer, develop, message, problemFrom, remov
 import { builtProgram, describe, knownToWindows, fileName, foreign, imports, packageWeb, packageWindows, serveFolder, writeNotices, zip } from './package.mjs';
 import { SLANG, parse } from './run.mjs';
 import { describeScene, gameList, publishModels, refreshModels, requireActions } from './publish.mjs';
-import { check } from './template/host/web/support.js';
+import { check, suggest, tuner } from './template/host/web/support.js';
 
 const template = join(import.meta.dirname, 'template');
 const temporary = (t) => {
@@ -441,12 +441,76 @@ test('an unsupported browser is told what to do before anything downloads', asyn
   const none = await check({ gpu: { requestAdapter: async () => null }, secure: true, agent: chrome });
   assert.match(none.title, /no graphics adapter/);
   assert.equal((await check({ gpu: { requestAdapter: async () => { throw Error('lost'); } }, secure: true, agent: chrome })).ok, false);
-  const adapter = { info: { isFallbackAdapter: false } };
-  assert.deepEqual(await check({ gpu: { requestAdapter: async () => adapter }, secure: true, agent: chrome }), { ok: true, adapter, slow: false, title: '', steps: [] });
-  assert.equal((await check({ gpu: { requestAdapter: async () => ({ info: { isFallbackAdapter: true } }) }, secure: true, agent: chrome })).slow, true);
+  const device = {}, adapter = { info: { isFallbackAdapter: false }, requestDevice: async () => device };
+  assert.deepEqual(await check({ gpu: { requestAdapter: async () => adapter }, secure: true, agent: chrome }), { ok: true, adapter, device, slow: false, title: '', steps: [] });
+  assert.equal((await check({ gpu: { requestAdapter: async () => ({ info: { isFallbackAdapter: true }, requestDevice: async () => device }) }, secure: true, agent: chrome })).slow, true);
+  // A device that does not start is reported before the download too.
+  for (const requestDevice of [async () => null, async () => { throw Error('out of memory'); }]) {
+    const stopped = await check({ gpu: { requestAdapter: async () => ({ info: {}, requestDevice }) }, secure: true, agent: chrome });
+    assert.deepEqual([stopped.ok, stopped.steps.length > 0], [false, true]);
+    assert.match(stopped.title, /did not start/);
+  }
   // The page asks before it loads the game.
   const host = readFileSync(join(template, 'host/web/host.js'), 'utf8');
   assert(host.indexOf('await check(') < host.indexOf("import('./game.js')") && host.indexOf('await check(') < host.indexOf("download('game.data'"));
+});
+
+test('slow first seconds lower the quality and it never goes back up', () => {
+  // Frame times as a page would measure them: fast, slow, and a recording with a hidden tab.
+  const play = (tune, times) => times.map((ms) => tune.frame(ms)).filter(Boolean);
+  const steady = (ms, frames) => Array.from({ length: frames }, (_, i) => ms + (i % 3) - 1);
+  assert.deepEqual(play(tuner('high'), steady(7, 2000)), [], 'A fast device keeps its quality');
+  const slow = tuner('high');
+  assert.deepEqual(play(slow, steady(40, 135)).map((step) => step.preset), ['medium'], 'One step after 45 skipped and 90 measured frames');
+  assert.deepEqual(play(slow, steady(40, 134)), [], 'The lower preset is measured in full before the next step');
+  assert.deepEqual(play(slow, steady(40, 1)).map((step) => step.preset), ['low']);
+  assert.deepEqual([play(slow, steady(40, 2000)).length, slow.done], [0, true], 'Low is the last step');
+  // A preset that holds ends the measuring, whatever comes later.
+  const settles = tuner('high');
+  assert.deepEqual(play(settles, [...steady(33, 135), ...steady(12, 135), ...steady(60, 2000)]).map((step) => step.preset), ['medium']);
+  // The middle frame decides, so a few long frames among fast ones change nothing.
+  assert.deepEqual(play(tuner('high'), Array.from({ length: 400 }, (_, i) => (i % 4 ? 8 : 60))), []);
+  // A hidden tab or a restart of the renderer starts the count again.
+  const paused = tuner('medium');
+  assert.deepEqual(play(paused, [...steady(40, 130), 900, ...steady(40, 134)]), []);
+  assert.deepEqual(play(paused, steady(40, 1)).map((step) => Math.round(step.median)), [40]);
+  // The player's choice ends it, and low has nowhere to go.
+  const chosen = tuner('high');
+  chosen.stop();
+  assert.deepEqual([play(chosen, steady(40, 500)).length, play(tuner('low'), steady(90, 500)).length], [0, 0]);
+});
+
+test('the page starts with a quality that fits what the device reports', () => {
+  const desktop = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
+  const mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15';
+  const phone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1';
+  const card = (vendor, more = {}) => ({ info: { vendor, ...more } });
+  const preset = (device) => suggest(device).preset;
+  assert.equal(preset({ adapter: card('nvidia'), agent: desktop }), 'high');
+  assert.equal(preset({ adapter: card('', { description: 'AMD Radeon RX 7800' }), agent: desktop }), 'high');
+  assert.equal(preset({ adapter: card('apple'), agent: mac }), 'medium');
+  assert.equal(preset({ adapter: card('intel'), agent: desktop }), 'medium');
+  assert.equal(preset({ adapter: card(''), agent: desktop }), 'medium');
+  // A weak device starts low whatever its graphics are called.
+  assert.equal(preset({ adapter: card('nvidia', { isFallbackAdapter: true }), agent: desktop }), 'low');
+  assert.equal(preset({ adapter: card('apple'), agent: phone }), 'low');
+  assert.equal(preset({ adapter: card('nvidia'), agent: desktop, touch: true }), 'low');
+  assert.equal(preset({ adapter: card('nvidia'), agent: desktop, memory: 4 }), 'low');
+  assert.equal(preset({ adapter: card('nvidia'), agent: desktop, memory: 8 }), 'high');
+  assert.equal(preset({}), 'medium');
+  for (const device of [{ adapter: card('nvidia'), agent: desktop }, { adapter: card('apple'), agent: phone }, {}])
+    assert.match(suggest(device).reason, /\.$/, 'Every choice says why');
+  // The address, then an earlier choice, come before the guess. Each preset reaches the game by number.
+  const host = readFileSync(join(template, 'host/web/host.js'), 'utf8');
+  const large = { maxTextureDimension2D: 16384, maxBufferSize: 2 ** 30 };
+  for (const vendor of ['apple', 'nvidia', '']) {
+    assert.equal(preset({ adapter: { info: { vendor }, limits: large } }), 'high');
+    assert.equal(preset({ adapter: { info: { vendor }, limits: { ...large, maxTextureDimension2D: 8192 } } }), 'medium');
+    assert.equal(preset({ adapter: { info: { vendor }, limits: large }, cores: 2 }), 'low');
+  }
+  assert.match(host, /tune = .*mode === 'auto' .*tuner/);
+  assert.match(readFileSync(join(template, 'host/game.hpp'), 'utf8'), /enum class Preset : unsigned \{ low, medium, high \}/);
+  assert.match(host, /const PRESETS = \['low', 'medium', 'high'\]/);
 });
 
 test('the file a developer edits stays short', () => {

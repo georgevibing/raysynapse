@@ -13,8 +13,8 @@ const order = Object.keys(TIERS);
 const large = { maxTextureDimension2D: 16384, maxBufferSize: 2 ** 31 };
 const baseline = { maxTextureDimension2D: 8192, maxBufferSize: 2 ** 28 };
 
-test('the full preset draws what the page drew before presets, so the 1280 × 720 smoke run is unchanged', () => {
-  assert.deepEqual(renderSize({ width: 1280, height: 720, ratio: 1, tier: 'full', limit: 8192 }), { width: 1280, height: 720 });
+test('the high preset draws what the page drew before presets, so the 1280 × 720 smoke run is unchanged', () => {
+  assert.deepEqual(renderSize({ width: 1280, height: 720, ratio: 1, tier: 'high', limit: 8192 }), { width: 1280, height: 720 });
   // The formula host.js used before, kept here as the control.
   const before = (box, ratio, limit) => {
     const dense = Math.min(ratio || 1, 2);
@@ -25,11 +25,11 @@ test('the full preset draws what the page drew before presets, so the 1280 × 72
   for (const box of [[1280, 720], [390, 844], [844, 390], [1470, 956], [3840, 2160], [1, 1], [20000, 300]])
     for (const ratio of [1, 1.25, 2, 3])
       for (const limit of [8192, 4096])
-        assert.deepEqual(renderSize({ width: box[0], height: box[1], ratio, tier: 'full', limit }), before(box, ratio, limit), `${box} at ${ratio}`);
+        assert.deepEqual(renderSize({ width: box[0], height: box[1], ratio, tier: 'high', limit }), before(box, ratio, limit), `${box} at ${ratio}`);
 });
 
 test('each lower preset draws no more pixels than the one above and stays inside its budget', () => {
-  assert.deepEqual(order, ['full', 'balanced', 'low']);
+  assert.deepEqual(order, ['high', 'medium', 'low']);
   for (const box of [[1280, 720], [390, 844], [844, 390], [1470, 956], [3840, 2160]])
     for (const ratio of [1, 1.5, 2, 3]) {
       const pixels = order.map((tier) => {
@@ -44,7 +44,7 @@ test('each lower preset draws no more pixels than the one above and stays inside
   // A MacBook Air panel at its default scaling: three different sizes to choose from.
   assert.deepEqual(order.map((tier) => renderSize({ width: 1470, height: 956, ratio: 2, tier }).width), [2381, 1786, 1190]);
   // A phone held upright and on its side.
-  assert.deepEqual(renderSize({ width: 390, height: 844, ratio: 3, tier: 'balanced' }), { width: 585, height: 1266 });
+  assert.deepEqual(renderSize({ width: 390, height: 844, ratio: 3, tier: 'medium' }), { width: 585, height: 1266 });
   assert.deepEqual(renderSize({ width: 844, height: 390, ratio: 3, tier: 'low' }), { width: 844, height: 390 });
 });
 
@@ -53,16 +53,16 @@ test('a size is always drawable, whatever the page reports', () => {
   assert.deepEqual(renderSize({ width: NaN, height: 720, ratio: NaN, tier: 'none' }), { width: 16, height: 16 });
   assert.deepEqual(renderSize({ width: 1280, height: 720, ratio: NaN, tier: 'none' }), { width: 1280, height: 720 });
   assert.deepEqual(renderSize({ width: 1280, height: 720, ratio: 0, tier: 'low' }), { width: 1280, height: 720 });
-  assert.deepEqual(renderSize({ width: 6000, height: 100, ratio: 1, tier: 'full', limit: 2048 }), { width: 2048, height: 100 });
+  assert.deepEqual(renderSize({ width: 6000, height: 100, ratio: 1, tier: 'high', limit: 2048 }), { width: 2048, height: 100 });
 });
 
 test('the starting preset follows what the device reports', () => {
-  assert.equal(startTier({ limits: large, cores: 8, memory: 8 }).tier, 'full');
-  assert.equal(startTier({ limits: large }).tier, 'full'); // Safari and Firefox report no memory.
-  assert.equal(startTier({ limits: baseline, cores: 8, memory: 8 }).tier, 'balanced');
-  assert.equal(startTier({ limits: { ...large, maxBufferSize: 2 ** 28 }, cores: 8 }).tier, 'balanced');
-  assert.equal(startTier({ limits: large, cores: 8, memory: 4 }).tier, 'balanced');
-  assert.equal(startTier({ limits: large, cores: 8, touch: true }).tier, 'balanced');
+  assert.equal(startTier({ limits: large, cores: 8, memory: 8 }).tier, 'high');
+  assert.equal(startTier({ limits: large }).tier, 'high'); // Safari and Firefox report no memory.
+  assert.equal(startTier({ limits: baseline, cores: 8, memory: 8 }).tier, 'medium');
+  assert.equal(startTier({ limits: { ...large, maxBufferSize: 2 ** 28 }, cores: 8 }).tier, 'medium');
+  assert.equal(startTier({ limits: large, cores: 8, memory: 4 }).tier, 'low');
+  assert.equal(startTier({ limits: large, cores: 8, touch: true }).tier, 'low');
   assert.equal(startTier({ limits: large, cores: 16, memory: 8, fallback: true }).tier, 'low');
   assert.equal(startTier({ limits: large, cores: 2 }).tier, 'low');
   assert.equal(startTier({ limits: large, cores: 8, memory: 2 }).tier, 'low');
@@ -73,36 +73,43 @@ test('the starting preset follows what the device reports', () => {
     assert.match(startTier(report).reason, /\w/);
 });
 
-test('a graphics card or browser name never changes the starting preset', () => {
+test('the limit-based preset ignores the graphics card name', () => {
   const named = { limits: baseline, cores: 8, info: { vendor: 'nvidia', architecture: 'ada', description: 'GeForce RTX 4090' }, agent: 'Chrome/200' };
   assert.deepEqual(startTier(named), startTier({ limits: baseline, cores: 8 }));
   assert.deepEqual(startTier({ ...named, limits: large, info: { vendor: 'unknown', description: 'SwiftShader' } }), startTier({ limits: large, cores: 8 }));
   assert.doesNotMatch(startTier.toString(), /agent|vendor|architecture|description|info\b/);
   // The page gives it the adapter's limits. A device made without requiredLimits reports only the defaults.
   const host = readFileSync(join(web, 'host.js'), 'utf8');
-  assert.match(host, /startTier\(\{[^}]*limits: support\.adapter\.limits/);
-  assert.doesNotMatch(host, /userAgent(?!\s*\}\))|\.vendor|\.description|\.architecture/);
+  assert.match(host, /suggest\(\{ adapter: support\.adapter/);
 });
 
 test('the link, then the saved choice, then the device decide the preset', () => {
-  assert.deepEqual(pickQuality({ query: null, stored: null, auto: 'balanced' }), { mode: 'auto', tier: 'balanced' });
-  assert.deepEqual(pickQuality({ query: null, stored: 'low', auto: 'full' }), { mode: 'manual', tier: 'low' });
-  assert.deepEqual(pickQuality({ query: 'full', stored: 'low', auto: 'balanced' }), { mode: 'manual', tier: 'full' });
-  assert.deepEqual(pickQuality({ query: 'auto', stored: 'low', auto: 'balanced' }), { mode: 'auto', tier: 'balanced' });
+  assert.deepEqual(pickQuality({ query: null, stored: null, auto: 'medium' }), { mode: 'auto', tier: 'medium' });
+  assert.deepEqual(pickQuality({ query: null, stored: 'low', auto: 'high' }), { mode: 'manual', tier: 'low' });
+  assert.deepEqual(pickQuality({ query: 'high', stored: 'low', auto: 'medium' }), { mode: 'manual', tier: 'high' });
+  assert.deepEqual(pickQuality({ query: 'auto', stored: 'low', auto: 'medium' }), { mode: 'auto', tier: 'medium' });
+  assert.deepEqual(pickQuality({ query: 'full', stored: 'low', auto: 'medium' }), { mode: 'manual', tier: 'high' });
+  assert.deepEqual(pickQuality({ query: 'balanced', stored: 'low', auto: 'high' }), { mode: 'manual', tier: 'medium' });
+  assert.deepEqual(pickQuality({ slow: 'medium', auto: 'high' }), { mode: 'auto', tier: 'medium' });
+  assert.deepEqual(pickQuality({ slow: 'high', auto: 'low' }), { mode: 'auto', tier: 'low' });
+  assert.deepEqual(pickQuality({ stored: 'high', slow: 'medium', auto: 'low' }), { mode: 'manual', tier: 'high' });
+  assert.deepEqual(pickQuality({ query: 'auto', stored: 'high', auto: 'medium', slow: 'low' }), { mode: 'auto', tier: 'medium' });
+  assert.deepEqual(pickQuality({ smoke: true, stored: 'low', auto: 'low' }), { mode: 'fixed', tier: 'high' });
+  assert.deepEqual(pickQuality({ smoke: true, query: 'medium', auto: 'high' }), { mode: 'manual', tier: 'medium' });
   // The menu passes its value alone.
-  assert.deepEqual(pickQuality({ query: 'auto', auto: 'full' }), { mode: 'auto', tier: 'full' });
-  assert.deepEqual(pickQuality({ query: 'balanced', auto: 'full' }), { mode: 'manual', tier: 'balanced' });
+  assert.deepEqual(pickQuality({ query: 'auto', auto: 'high' }), { mode: 'auto', tier: 'high' });
+  assert.deepEqual(pickQuality({ query: 'medium', auto: 'high' }), { mode: 'manual', tier: 'medium' });
   // Unknown names are skipped and never become a preset.
   for (const bad of ['ultra', '', 'FULL', 'constructor', 'toString', '__proto__', '0'])
-    assert.deepEqual(pickQuality({ query: bad, stored: bad, auto: 'balanced' }), { mode: 'auto', tier: 'balanced' }, bad);
-  assert.deepEqual(pickQuality({ query: 'ultra', stored: 'low', auto: 'full' }), { mode: 'manual', tier: 'low' });
+    assert.deepEqual(pickQuality({ query: bad, stored: bad, auto: 'medium' }), { mode: 'auto', tier: 'medium' }, bad);
+  assert.deepEqual(pickQuality({ query: 'ultra', stored: 'low', auto: 'high' }), { mode: 'manual', tier: 'low' });
   assert.deepEqual(pickQuality({ query: null, stored: null, auto: 'ultra' }), { mode: 'auto', tier: 'low' });
 });
 
 test('the player reads who chose the preset and the size that is drawn', () => {
-  assert.equal(qualityLabel({ mode: 'auto', tier: 'balanced', width: 1920, height: 1080 }), 'Automatic: Balanced, 1920 × 1080');
+  assert.equal(qualityLabel({ mode: 'auto', tier: 'medium', width: 1920, height: 1080 }), 'Automatic: Medium, 1920 × 1080');
   assert.equal(qualityLabel({ mode: 'manual', tier: 'low', width: 1280, height: 720 }), 'Manual: Low, 1280 × 720');
-  assert.equal(qualityLabel({ mode: 'fixed', tier: 'full', width: 1280, height: 720 }), 'Fixed: Full, 1280 × 720');
+  assert.equal(qualityLabel({ mode: 'fixed', tier: 'high', width: 1280, height: 720 }), 'Fixed: High, 1280 × 720');
 });
 
 test('the stick holds WASD in eight directions and nothing in the middle', () => {
@@ -220,13 +227,15 @@ test('the drawn thumb stays inside the stick', () => {
 
 test('the page keeps its controls out of the way until play and loads nothing from elsewhere', () => {
   const page = readFileSync(join(web, 'index.html'), 'utf8'), host = readFileSync(join(web, 'host.js'), 'utf8');
+  const ids = [...page.matchAll(/id="([^"]+)"/g)].map(m => m[1]);
+  assert.equal(new Set(ids).size, ids.length, 'One control per ID');
   // Hidden while loading, on the unsupported page and during the scripted run.
   assert.match(page, /<div id="touch" hidden>/);
   assert.match(page, /<div id="quality" hidden>/);
   assert.match(page, /#quality\[hidden\] \{ display: none; \}/);
   const shown = host.indexOf('fingers();');
   assert(host.indexOf('return smoke(total)') < host.indexOf('\n  listen();') && shown > host.indexOf('function listen()'), 'controls appear after the smoke branch');
-  assert(host.indexOf('await check(') < host.indexOf('startTier({') && host.indexOf('startTier({') < host.indexOf("import('./game.js')"), 'the preset is known before the download');
+  assert(host.indexOf('await check(') < host.indexOf('suggest({') && host.indexOf('suggest({') < host.indexOf("import('./game.js')"), 'the preset is known before the download');
   // Every way a hold can end without a lift.
   for (const word of ["'blur'", "'pagehide'", "'visibilitychange'", "'pointercancel'", "'lostpointercapture'"]) assert(host.includes(word), word);
   // Fingers do not scroll, zoom or select the controls.

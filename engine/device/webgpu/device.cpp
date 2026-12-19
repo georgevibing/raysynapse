@@ -282,6 +282,9 @@ Device::~Device() = default;
 std::string Device::adapter() const {
     return impl_->adapterName();
 }
+unsigned Device::compiling() const noexcept {
+    return impl_->compiling();
+}
 void Device::resize(unsigned width, unsigned height) {
     impl_->resize(width, height);
 }

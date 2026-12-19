@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace engine::webgpu {
 using namespace wgpu;
@@ -114,8 +115,11 @@ ShaderModule ScenePass::shader(const std::filesystem::path& directory, const cha
     return gpu.CreateShaderModule(&desc);
 }
 
-RenderPipeline ScenePass::pipeline(const Program& program, bool transparent, bool bothSides,
-                                   bool lines) const {
+namespace {
+// One description serves both ways of creating a pipeline. With `later` the browser compiles
+// it in the background and hands it over, or hands over nothing when it was refused.
+RenderPipeline build(const Device& gpu, uint32_t maxColorAttachments, const Program& program, bool transparent,
+                     bool bothSides, bool lines, std::function<void(RenderPipeline)> later = {}) {
     const VertexAttribute attributes[] = {
         {.format = VertexFormat::Float32x3, .offset = offsetof(Vertex, position), .shaderLocation = 0},
         {.format = VertexFormat::Float32x3, .offset = offsetof(Vertex, normal), .shaderLocation = 1},
@@ -149,7 +153,7 @@ RenderPipeline ScenePass::pipeline(const Program& program, bool transparent, boo
     const BlendState invalidate{.color = {BlendOperation::Add, BlendFactor::Zero, BlendFactor::Zero},
                                 .alpha = {BlendOperation::Add, BlendFactor::Zero, BlendFactor::One}};
     std::array<ColorTargetState, 8> colors{};
-    if (program.colors.size() > colors.size() || program.colors.size() > limits.maxColorAttachments)
+    if (program.colors.size() > colors.size() || program.colors.size() > maxColorAttachments)
         throw std::invalid_argument("Too many color attachments");
     for (size_t i = 0; i < program.colors.size(); ++i) {
         colors[i].format = program.colors[i];
@@ -190,7 +194,39 @@ RenderPipeline ScenePass::pipeline(const Program& program, bool transparent, boo
         .depthStencil = post ? nullptr : &depth,
         .multisample = {.count = program.samples, .mask = program.mask},
         .fragment = &fragment};
-    return gpu.CreateRenderPipeline(&desc);
+    if (!later)
+        return gpu.CreateRenderPipeline(&desc);
+    gpu.CreateRenderPipelineAsync(
+        &desc, CallbackMode::AllowSpontaneous,
+        [later = std::move(later)](CreatePipelineAsyncStatus status, RenderPipeline made, StringView) {
+            later(status == CreatePipelineAsyncStatus::Success ? std::move(made) : RenderPipeline{});
+        });
+    return {};
+}
+} // namespace
+
+Prepared ScenePass::pipeline(const Program& program, bool transparent, bool bothSides, bool lines) const {
+    Prepared result;
+    result.state = std::make_shared<Prepared::State>();
+    // The program borrows its parts. Keep them for a pipeline that is asked for before it is ready.
+    result.state->now = [gpu = gpu, most = limits.maxColorAttachments, layout = program.layout, vertex = program.vertex,
+                         fragment = program.fragment, colors = std::vector(program.colors.begin(), program.colors.end()),
+                         vs = std::string(program.vs), ps = std::string(program.ps), program, transparent, bothSides,
+                         lines] {
+        return build(gpu, most,
+                     {layout, vertex, fragment, colors, vs.c_str(), ps.c_str(), program.fullscreen, program.bias,
+                      program.invalidateMotion, program.samples, program.reversed, program.mask, program.countLayers,
+                      program.emitterPass},
+                     transparent, bothSides, lines);
+    };
+    ++*pending;
+    build(gpu, limits.maxColorAttachments, program, transparent, bothSides, lines,
+          [state = result.state, pending = pending](RenderPipeline made) {
+              --*pending;
+              if (!state->pipeline) // Unless it was needed sooner and made on the spot.
+                  state->pipeline = std::move(made);
+          });
+    return result;
 }
 
 Sides ScenePass::pipelines(const Program& program, bool blend) const {
@@ -540,7 +576,7 @@ void ScenePass::updateWires(const std::vector<bool>& selected) {
 }
 
 void ScenePass::draw(const RenderPassEncoder& pass, std::span<const unsigned> ids, const Sides& pipelineSet,
-                     const RenderPipeline* wire, gpu::FrameStats::Pass* stats) const {
+                     const Prepared* wire, gpu::FrameStats::Pass* stats) const {
     pass.SetVertexBuffer(0, vertices);
     pass.SetIndexBuffer(indices, IndexFormat::Uint32);
     unsigned active = UINT32_MAX;

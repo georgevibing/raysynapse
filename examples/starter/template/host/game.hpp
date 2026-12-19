@@ -18,6 +18,13 @@ enum class Key : unsigned {
     w, a, s, d, up, left, down, right, q, e, space, enter, shift, backtick, digit1, digit2, digit3, digit4
 };
 
+// How much the game asks of the computer. The web page picks one from what the browser
+// reports about the device. Windows uses local memory headroom, --quality or F5 through F8.
+// raster.hpp says what each one means for the renderer.
+enum class Preset : unsigned { low, medium, high };
+// The quality in use. The platform file sets it before createGame and before Game::choose.
+inline Preset preset = Preset::high;
+
 struct Input {
     std::uint32_t held = 0, edges = 0; // One bit for each Key.
     glm::vec2 look{0};                 // Radians dragged since the last frame. Right and up are positive.
@@ -41,6 +48,8 @@ enum class Saved {
     shaders, // A surface shader, and perhaps the rest too.
 };
 
+inline Input scripted(unsigned frame);
+
 // Thrown when a reload leaves no renderer. Everything else a reload throws keeps the game running.
 struct Lost : std::runtime_error {
     using std::runtime_error::runtime_error;
@@ -52,6 +61,12 @@ class Game {
     virtual void update(const Input& input, float seconds) = 0;
     virtual void draw(unsigned width, unsigned height) = 0;
     virtual engine::gpu::Pipeline& renderer() = 0;
+    // Input for automated runs: --smoke and --tour on Windows, ?smoke=N in the browser.
+    // Override it to play your own game the same way every time, for a test.
+    virtual Input script(unsigned frame);
+    // The active host::preset changed. Rebuild what
+    // depends on it. A game that does not override this keeps the quality it started with.
+    virtual void choose() {}
 
     // Used by ./dev while the game runs. A packaged game never calls these.
     // A model, a shader or game.json was saved.
@@ -80,5 +95,8 @@ inline Input scripted(unsigned frame) {
     if (frame == 300)
         input.edges = bit(Key::digit1);
     return input;
+}
+inline Input Game::script(unsigned frame) {
+    return scripted(frame);
 }
 } // namespace host

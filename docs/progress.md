@@ -2,6 +2,16 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Integrate the two game workflows
+
+**19 December 2026 · adoption P0.1, P1.1–P1.3 · rendering P1.2–P1.4, P2.4 and P3.3.** Combined the local game workflow at `190343f` with District and asynchronous WebGPU compilation at `ea15629`. Use the [new game's quality settings](reach.md) for both players. Windows and the browser now use the same Low, Medium and High names. A game reads `host::preset` and handles a change in `Game::choose`. The browser still exposes `game.quality` as a string, with sizes and reasons in `game.resolution`. Preferences are separate for each game. Previous site-wide choices reset once. The browser remains WebGPU-only.
+
+The Stage regression now combines a GPU respawn at capacity with two edits of one texture. The last image counts once. An insufficient byte allowance must refuse the whole batch before the device call, and retrying with the reported total must succeed. All 45 portable tests and the starter reload check passed.
+
+[Signal Crossing](../examples/stage-check/README.md#replay-the-crossing) passed the 300-tick strict route on D3D12 and Chromium WebGPU on the RTX 4090, with no interval over 33 ms after warmup. This was an integration check with concurrent compiler activity. Keep the earlier timing table below for context. [District](../examples/district/README.md#check-it) separately covers sustained streaming, a large crowd and live material images. On the same RTX 4090, District ran five laps on each player with zero intervals over 33 ms after startup. Reported renderer storage settled at 331.75 MiB on Windows and 327.72 MiB in Chromium. The worst startup interval for one block per frame was 4.56 ms and 8 ms respectively. Loading the blocks together took 58.25 ms and 31 ms at worst. These single runs include scheduling. Keep the paced load and measure again with game assets.
+
+[Browser checks](reach.md) passed in Chromium 160, Chrome 159 and Edge 159 on Windows. The starter changed render sizes, responded to emulated touch and explained missing WebGPU before loading the game. The Chromium controls check also exercised missing adapters and devices, simultaneous touch, cancellation, rotation and a saved quality choice. These runs do not qualify physical touch devices, long sessions in a shipping game or the experimental temporal filters.
+
 ## Play through a changing district
 
 **19 December 2026 · adoption P0.3 and P1.1–P1.3 · rendering P1.1–P1.4, P2.3–P2.4 and P3.3.** Integration of `4fa4ec6` with the launcher fixes and the [interface review](#game-developer-interface-review). These are focused adoption checks. Production qualification stays open.
@@ -62,6 +72,72 @@ Stop this audit at the playable regression, checked local packages and recorded 
 | [Create a game](../examples/starter/README.md) with `./dev.cmd new ../my-game`. Run `cd ../my-game`, replace `models/robot.glb` with your GLB and run `./dev.cmd` or `./dev.cmd --web`. Press 1, 2 and 3. Leave it running and save `game.json`, a model or a shader. Share it with `./dev.cmd package`. | [Stock, toon and dissolve](#start-a-game-shade-it-and-label-it) work with text on Windows and the web. [Relay](#reload-both-sides-of-a-blend) preserved ten poses through a live blend on each backend. | [Imported clips play](#play-an-imported-character-in-the-starter) with matching shadows. [Resize and failed import](#keep-playing-after-a-rejected-import) passed on the starter. [Both survived the two-way switch](#keep-the-quality-switch-on-one-device). [Saves reach the running game](#change-a-running-game-by-saving-a-file) in 0.4 to 1.7 s on both players. Keep the same low-profile control. |
 | [Run Night Shift](night-shift.md) with `./dev.cmd game -- --pipeline`. Change resolution, press V and return. | [Six Windows switches](#keep-the-camera-switch-under-one-frame) took 3.16–3.43 ms with prepared layouts. The [filtered sphere](#keep-the-route-signal-visible) stayed visible in all 153 browser frames at quarter scale. The [moving lantern](#read-the-lantern-in-motion) changed colour without a trail. | [Rebuilding stalled both players](#change-coverage-during-play). [Prepared coverage and shadows](#keep-the-quality-switch-on-one-device) passed. Compare complete presets on a moving route. Measure the halo separately from source visibility, retain the first frames after a cut and include the cost of the spare layout. |
 | [Bend the ticket](../examples/night-line/README.md#bend-the-ticket) and [play effects beside a rig](fx-runtime.md#repeat-the-range-check). | All 452 corners of the [print](#keep-the-ink-on-the-paper) followed the paper for 121 ticks. [Tidal Relay](#animate-a-surface-while-the-world-streams) adds overlapping marks during live streaming. [Live replacement](#live-asset-replacement) rejected a bad import while keeping the previous scene. | [The stamped take survived an edit](#edit-a-blender-take-without-losing-the-frame). Combine imported motion, decals, particles and camera edits. Repeat in an unrelated application, including motion vectors, shadow checks and off controls. |
+
+## Reach other devices and browsers
+
+**Try it.** Open the [hosted starter](https://georgevibing.github.io/raysynapse/starter/) or run `./dev --web` in a new project. The **Quality** box at the top right names the preset the page picked. Choose another, or add `?quality=low` to the address. In the browser's device toolbar turn on touch, drag on the left half of the picture and tap on the right. On Windows start the program with `--quality low`. [Devices and browsers](devices.md) has the list of what was run and the steps for another device.
+
+**What changed.** The starter's page asks for the graphics device before the download and stops with steps when WebGPU, the adapter or the device is missing. It starts at a quality guessed from what the browser reports, measures the first seconds and goes one step lower when the middle frame takes over 25 ms. It never goes up by itself. The player's choice in the box, or a quality in the address, is never changed. A finger on the left half of the screen is a stick and a tap is Space. The WebGPU backend now asks the browser to compile render pipelines in the background, and `Pipeline::compiling()` tells a host when they are ready. The [District](https://georgevibing.github.io/raysynapse/district/) is hosted beside the starter.
+
+**Result on the RTX 4090**, Windows 11, 1280 by 720, three runs each unless said.
+
+| Check | Before | After |
+|---|---|---|
+| Starter in Chromium 160, first pipeline to cover lifted | 1,594, 1,602 and 1,585 ms | 491, 505 and 502 ms |
+| Longest time the page stood still under the cover | 1,563, 1,570 and 1,556 ms | 56 ms |
+| Longest time it stood still after the cover | 7 ms | 49 ms, once, as the cover lifts |
+| District in Chromium, first pipeline to cover lifted | A frame of 0.65 to 0.69 s at the start | 397 and 396 ms, no frame over 33 ms |
+| Night Shift, page unchanged, pause after its first pipeline | 174 and 90 ms | 62 and 55 ms |
+| Tidal Relay, page unchanged | 660 and 632 ms | 326 and 320 ms |
+| Model viewer, page unchanged | 188 and 194 ms | 97 and 104 ms |
+| Picture held when the player picks another quality | 7 ms | 21 ms |
+
+- **Where the start went.** Chromium compiled the starter's twenty render pipelines one after another when they were created, and nothing on the page moved meanwhile. The six pipelines of the three surface shaders took 203 to 255 ms each, the resolve 89 ms and the rest under 55 ms. The same twenty created with the asynchronous call were ready in 461 and 484 ms with no pause over 62 ms. A second visit with the same browser profile took 35 ms in all, from the browser's own cache.
+- **Automatic quality with simulated frame times.** The [test](../examples/starter/starter.test.mjs) plays recorded sequences: steady 7 ms keeps high, steady 40 ms steps to medium after 135 frames and to low after 135 more and then stops, a preset that holds ends the measuring whatever follows, long frames among fast ones change nothing, a hidden tab restarts the count and a choice by hand ends it.
+- **Automatic quality with a heavy preset.** A copy of the starter had its high preset changed to an 8192 shadow map, four samples a pixel, 64 light samples, bounce light and reflections on a 7680 by 4320 picture. Its middle frame took 27.7 ms. The page went to medium once, said "Quality lowered to medium, because frames took 28 ms", then drew at 6.9 ms and stayed there for the 700 frames watched. Chosen back to high by hand it stayed at high and 27.8 ms, and a reload kept high. A second visit without a choice started at medium.
+- **Browsers.** Chromium 160 and Edge 159 play and start at high. Firefox 162 from Playwright plays in a window and starts at medium, because it does not name the graphics card. Without a window it has no adapter and the page says so before the download. WebKit 27.2 from Playwright has no WebGPU and gets the message. With WebGPU removed, Chromium, Edge and Firefox show the message and fetch neither the program nor its data.
+- **Presets.** In a 1920 by 1080 window at two pixels a point, low draws 921,600 pixels, medium 2,073,600 and high 3,686,400. On Windows the three captures differ at the shadow's edge, in 10,697 pixels between low and medium and 6,658 between medium and high.
+- **Touch, emulated in Chromium and Edge.** Pushing up holds W, up and right W and D, left A, down S, the centre nothing, and lifting the finger stops. A tap pressed Space once. A corner of the floor changed by 0.00 levels at rest and by 8.6 while the finger pushed up in the starter, and by 0.06 and 31.8 in the District.
+- **Downloads.** The District is 8.4 MB of content, 0.78 MB of program and 0.13 MB of script. The site compresses them, and Chromium received 0.69 MB in all.
+
+**Limits.** One computer. No Mac, phone, tablet, Linux or laptop graphics was run, and no real touch screen. The 49 ms pause as the cover lifts comes from the browser drawing the quality box over the picture for the first time. It was 7 ms with the box hidden and it was left alone. The guess goes by the graphics maker's name, so a weak NVIDIA or AMD card starts at high for two seconds. A display slower than 40 Hz reads as a slow device. The other web players do not wait for `compiling()` and keep a shorter pause.
+
+**Next decision.** Run the [one-page check](devices.md#check-another-device) on the MacBook Air and add what it reports to the list. If the page lands on low there with the picture still slow, look at the starter's cost on that device before adding presets.
+
+## One level with everything at once
+
+**Try it.** Run `./dev district` or `./dev district --web`. Walk with W and S, turn with A and D, press 1 for the crowd, Space for other clothes and Enter for the other quality. The [District guide](../examples/district/README.md) lists the keys, the code behind each part and the check.
+
+**What changed.** [District](../examples/district/README.md) is a new level in `examples/`. City blocks load one a frame within 34 m and unload past 42 m. A stage in GPU mode poses the player, six walkers and a crowd of 120. [`stage.retexture`](stage.md#change-a-texture-while-the-game-runs) changes their clothes, a render target with the screen's material shows a second camera over the street, and Enter draws the main view into a second prepared target at two thirds of the size. The stage gained [`reserve`](stage.md#keep-room-for-what-comes-later). A pipeline created without the skinning setup of a stage that poses on the GPU now throws instead of drawing the rest pose. A starter game can script its own test run, and the Windows host plays it in the window with `--tour`.
+
+**Result on the RTX 4090**, 1280 by 720, from [`check.mjs`](../examples/district/check.mjs). The walk is 900 frames around four streets. The crowd arrives at frame 30, clothes change at 90, 300 and 700, thirty of the crowd change at 120 and the quality switches in the middle of the turns at 202 and 427.
+
+| | Windows D3D12 | Chromium WebGPU |
+|---|---:|---:|
+| Frames over 33 ms in five laps, after the first six frames | 0 | 0 |
+| Main view and monitor against each drawn alone at frame 500 | 0 pixels | 0 pixels |
+| GPU against CPU posing at frames 150, 215 and 500 | 0, 0 and 1 pixels of 921,600 | 0, 0 and 0 |
+| Scene, posing and view storage after each lap | 80 + 192 + 59.75 MiB | 80 + 192 + 55.72 MiB |
+| Program time a frame with 127 robots, GPU posing | 1.2 ms, longest 4.6 | 2.0 ms, longest 3.6 |
+| Program time a frame with 127 robots, CPU posing | 11.6 ms, longest 15.3 | 12.9 ms, longest 14.6 |
+| Longest frame while 26 blocks load, one a frame | 4.5 ms | 7.1 ms |
+| Longest frame while 26 blocks load at once, 40 MiB sent | 49.5 ms | 30.8 ms |
+
+- Windows drew at the display's 144 Hz. Ten laps there also had no frame over 33 ms. Twenty laps without display sync held the same storage, and the program's committed memory went from 1,116 MiB after the first lap to 965 MiB after the twentieth. The WebAssembly heap stayed at 315 MiB.
+- GPU posing reserves 192 MiB for these robots, for 49.7 MiB of vertices. CPU posing reserves none. The storage never shrinks after the crowd leaves.
+- The one pixel that differs between GPU and CPU posing is on the edge of a robot in the monitor. The check allows 8.
+
+**Frames over 33 ms that were found and what was done.**
+
+| Frame | Time | Cause | Now |
+|---|---:|---|---|
+| 48, Windows | 56 ms | A block arrived beside 114 robots. The stage moved every animated vertex to make room and sent 16.4 MiB | `stage.reserve` before the robots. No moves, no long frame |
+| 120, Windows, one lap in ten | 33.2 ms | Thirty robots left and thirty arrived in one frame | The thirty arrive six a frame |
+| 38, Chromium | 33.8 ms | Twelve robots joined in one frame | Six a frame |
+| 2 or 3, Chromium | 0.65 s | The browser prepares the renderer's programs during the first frames. The program itself worked for 0.7 ms. The same without any block arriving | Still there. The starter's page now keeps its cover up for six frames |
+| 51, Windows, CPU posing only | 37 ms | A block arrived beside the full crowd | Not changed. GPU posing is the level's setting |
+
+**Limits.** One computer and one browser. The quality switch changes the size of the main view and bloom, because the [prepared raster profile cannot be combined with render targets](roadmap.md#parked-issues). `Quality::materialMaps` with scene edits is parked too, and clothes change through a scene edit. The acceptance line asks for a second game, which has not been built. A single very large model still arrives in one frame.
 
 ## Pose a crowd on the GPU while the scene changes
 

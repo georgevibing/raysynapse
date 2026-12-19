@@ -23,8 +23,9 @@ using Clock = std::chrono::steady_clock;
 constexpr const char* usage = R"(Options
   --size WxH      Window size. Default 1280x720
   --smoke N       Draw N scripted frames without a window, then exit
+  --tour N        Play N scripted frames in the window at its own pace, then exit
   --capture FILE  Save the last scripted frame as PNG. Uses --smoke 180 if absent
-  --quality NAME  auto, low, balanced or full. F5 through F8 change it during play
+  --quality NAME  auto, low, medium or high. F5 through F8 change it during play
   --no-vsync      Do not wait for the display
   --debug         Enable the D3D12 debug layer from Windows Graphics Tools
 )";
@@ -48,11 +49,12 @@ fs::path playerFolder() {
 }
 
 struct Options {
-    unsigned width = 1280, height = 720, smoke = 0;
-    std::optional<host::Resolution> resolution;
+    unsigned width = 1280, height = 720, smoke = 0, tour = 0;
     fs::path capture;
     fs::path live, resume; // Given by ./dev. See live.hpp.
     bool vsync = true, debug = false, help = false;
+    std::optional<host::Preset> quality;
+    bool qualitySet = false; // Scripted captures keep their original size unless explicitly overridden.
 };
 unsigned number(std::wstring_view text) {
     const auto digits = narrow(text);
@@ -74,18 +76,16 @@ Options parse(int argc, wchar_t** argv) {
         if (arg == L"--help" || arg == L"-h")
             out.help = true;
         else if (arg == L"--quality") {
-            const auto tier = next();
-            if (tier == L"auto") out.resolution = host::Resolution::automatic;
-            else if (tier == L"low") out.resolution = host::Resolution::low;
-            else if (tier == L"balanced") out.resolution = host::Resolution::balanced;
-            else if (tier == L"full") out.resolution = host::Resolution::full;
-            else throw std::invalid_argument("Use --quality auto, low, balanced or full");
+            out.quality = host::parseQuality(next());
+            out.qualitySet = true;
         } else if (arg == L"--no-vsync")
             out.vsync = false;
         else if (arg == L"--debug")
             out.debug = true;
         else if (arg == L"--smoke")
             out.smoke = number(next());
+        else if (arg == L"--tour")
+            out.tour = number(next());
         else if (arg == L"--capture")
             out.capture = fs::path(next());
         else if (arg == L"--live")
@@ -116,6 +116,7 @@ std::unique_ptr<host::Game> start(const Options& options, HWND window) {
                                .window = window};
     config.vsync = options.vsync;
     config.debug = options.debug;
+    host::preset = options.quality.value_or(host::Preset::high);
     auto game = host::createGame(config, folder / "content");
     if (!options.resume.empty())
         game->restore(host::Live::saved(options.resume));
@@ -129,7 +130,7 @@ constexpr std::array<unsigned, 18> scans{0x11, 0x1E, 0x1F, 0x20, 0x148, 0x14B, 0
 static_assert(scans.size() == unsigned(host::Key::digit4) + 1);
 
 struct Window {
-    host::Resolution resolution = host::Resolution::automatic;
+    std::optional<host::Preset> quality;
     HWND handle = nullptr;
     host::Input input;
     POINT last{};
@@ -163,7 +164,10 @@ LRESULT CALLBACK onMessage(HWND handle, UINT message, WPARAM key, LPARAM data) {
     case WM_KEYDOWN:
     case WM_KEYUP:
         if (message == WM_KEYDOWN && key >= VK_F5 && key <= VK_F8) {
-            w->resolution = static_cast<host::Resolution>(key - VK_F5);
+            if (key == VK_F5)
+                w->quality.reset();
+            else
+                w->quality = static_cast<host::Preset>(key - VK_F6);
             return 0;
         }
         if (key == VK_ESCAPE)
@@ -195,11 +199,19 @@ LRESULT CALLBACK onMessage(HWND handle, UINT message, WPARAM key, LPARAM data) {
     return DefWindowProcW(handle, message, key, data);
 }
 
-const wchar_t* tierName(host::Resolution choice) {
+// Only restart a renderer when its effective preset changes.
+void selectQuality(host::Game& game, host::Preset choice) {
+    if (host::preset != choice) {
+        host::preset = choice;
+        game.choose();
+    }
+}
+
+const wchar_t* tierName(host::Preset choice) {
     switch (choice) {
-    case host::Resolution::low: return L"Low";
-    case host::Resolution::balanced: return L"Balanced";
-    case host::Resolution::full: return L"Full";
+    case host::Preset::low: return L"Low";
+    case host::Preset::medium: return L"Medium";
+    case host::Preset::high: return L"High";
     default: return L"Auto";
     }
 }
@@ -229,10 +241,10 @@ void play(const Options& options) {
     } guard{window.handle};
 
     const auto game = start(options, window.handle);
-    window.resolution = options.resolution.value_or(host::Resolution::automatic);
+    window.quality = options.quality;
     const auto suggested = host::chooseResolution(game->renderer().localMemoryHeadroom());
     unsigned lastWidth = 0, lastHeight = 0;
-    auto lastChoice = window.resolution;
+    auto lastChoice = window.quality;
     host::Live live(options.live);
     // After a restart by ./dev the window returns to its place and leaves the editor in front.
     const auto placement = options.live.wstring() + L".window";
@@ -245,6 +257,7 @@ void play(const Options& options) {
         SetForegroundWindow(window.handle);
     }
     auto previous = Clock::now();
+    unsigned frame = 0;
     while (!window.closing) {
         if (!live.poll(*game)) {
             if (GetWindowRect(window.handle, &rect))
@@ -264,35 +277,38 @@ void play(const Options& options) {
             WaitMessage(); // Minimized.
             continue;
         }
-        game->update(window.take(), std::min(seconds, .1f));
-        const bool automatic = window.resolution == host::Resolution::automatic;
-        const auto choice = automatic ? suggested : window.resolution;
+        const auto choice = window.quality.value_or(suggested);
+        selectQuality(*game, choice);
+        // A tour plays the game's own script in place of the keyboard.
+        const auto input = window.take();
+        game->update(options.tour ? game->script(frame) : input, std::min(seconds, .1f));
         const auto [w, h] = host::renderSize(width, height, choice);
-        if (w != lastWidth || h != lastHeight || window.resolution != lastChoice) {
-            const auto lastTitle = widen(GAME_TITLE) + (automatic ? L" | Auto " : L" | ") + tierName(choice) + L" " +
-                        std::to_wstring(w) + L"x" + std::to_wstring(h) + L" | F5-F8";
-            SetWindowTextW(window.handle, lastTitle.c_str());
+        if (w != lastWidth || h != lastHeight || window.quality != lastChoice) {
+            const auto title = widen(GAME_TITLE) + (window.quality ? L" | " : L" | Auto ") + tierName(choice) +
+                               L" " + std::to_wstring(w) + L"x" + std::to_wstring(h) + L" | F5-F8";
+            SetWindowTextW(window.handle, title.c_str());
             lastWidth = w;
             lastHeight = h;
-            lastChoice = window.resolution;
+            lastChoice = window.quality;
         }
         game->draw(w, h);
         live.drawn();
+        if (options.tour && ++frame == options.tour)
+            break;
     }
 }
 void smoke(const Options& options) {
     const auto game = start(options, nullptr);
     // Fixed captures preserve the requested dimensions unless a preset is explicitly tested.
     auto size = std::pair{options.width, options.height};
-    if (options.resolution) {
-        const auto choice = *options.resolution == host::Resolution::automatic
-                                ? host::chooseResolution(game->renderer().localMemoryHeadroom())
-                                : *options.resolution;
+    if (options.qualitySet) {
+        const auto choice = options.quality.value_or(host::chooseResolution(game->renderer().localMemoryHeadroom()));
+        selectQuality(*game, choice);
         size = host::renderSize(options.width, options.height, choice);
         std::wcout << tierName(choice) << " " << size.first << "x" << size.second << std::endl;
     }
     for (unsigned i = 0; i < options.smoke; ++i) {
-        game->update(host::scripted(i), 1.f / 60);
+        game->update(game->script(i), 1.f / 60);
         game->draw(size.first, size.second);
     }
     if (!options.capture.empty())

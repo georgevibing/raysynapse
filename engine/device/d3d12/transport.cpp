@@ -1239,6 +1239,9 @@ std::optional<std::uint64_t> Pipeline::localMemoryHeadroom() const noexcept {
         return std::nullopt;
     return info.Budget > info.CurrentUsage ? info.Budget - info.CurrentUsage : 0;
 }
+unsigned Pipeline::compiling() const noexcept {
+    return 0; // Pipelines are compiled before the constructor returns.
+}
 bool Pipeline::tracing() const {
     return bool(impl_->rays);
 }

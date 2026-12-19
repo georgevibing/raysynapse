@@ -45,6 +45,8 @@ class MyGame final : public host::Game {
         : config(config), content(content), world(std::make_unique<host::World>(content)),
           hud(content), pipeline(std::make_unique<gpu::Pipeline>(world->stage.scene(), config, quality())) {}
     gpu::Pipeline& renderer() override { return *pipeline; }
+    // A preset change rebuilds the renderer with the new shadow resolution.
+    void choose() override { host::restartRenderer(pipeline, *world, config, [&] { return quality(); }); }
 
     // ./dev calls this when you save a model, a shader or game.json while the game runs.
     // Position, camera and look stay. A file that cannot be used throws and nothing changes.
@@ -133,7 +135,7 @@ class MyGame final : public host::Game {
         effects.samples = 1;
         effects.packedMotion = true; // Animated models report how they moved, so they leave no trail.
         effects.environmentScale = .6f;
-        effects.finish = {.filmic = true, .contrast = 1.05f, .saturation = 1.1f, .bloom = .15f};
+        effects.finish = {.filmic = true, .contrast = 1.05f, .saturation = 1.1f, .bloom = raster::level().bloom};
         effects.finish.coverageBloom = motionFilter;
         effects.guardHistory = motionFilter;
         const float aspect = float(width) / float(height);

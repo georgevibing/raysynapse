@@ -22,14 +22,26 @@ static void write(const fs::path& path, const std::string& bytes) {
     check(bool(out), "Could not write fixture");
 }
 int main(int argc, char** argv) try {
-    using R = host::Resolution;
-    static_assert(host::chooseResolution(std::nullopt) == R::balanced);
+    using R = host::Preset;
+    static_assert(!host::parseQuality(L"auto"));
+    static_assert(host::parseQuality(L"low") == R::low);
+    static_assert(host::parseQuality(L"medium") == R::medium && host::parseQuality(L"balanced") == R::medium);
+    static_assert(host::parseQuality(L"high") == R::high && host::parseQuality(L"full") == R::high);
+    bool rejectedQuality = false;
+    try {
+        (void)host::parseQuality(L"unknown");
+    } catch (const std::invalid_argument&) {
+        rejectedQuality = true;
+    }
+    check(rejectedQuality, "Unknown quality should be rejected");
+    static_assert(host::chooseResolution(std::nullopt) == R::medium);
     static_assert(host::chooseResolution(0) == R::low);
-    static_assert(host::chooseResolution(1ull << 30) == R::balanced);
-    static_assert(host::chooseResolution(4ull << 30) == R::full);
+    static_assert(host::chooseResolution(1ull << 30) == R::medium);
+    static_assert(host::chooseResolution(4ull << 30) == R::high);
     check(host::renderSize(3840, 2160, R::low) == std::pair{1280u, 720u}, "Low cap changed");
-    check(host::renderSize(2160, 3840, R::full) == std::pair{1440u, 2560u}, "Portrait cap changed");
-    check(host::renderSize(320, 180, R::balanced) == std::pair{320u, 180u}, "Small windows must stay small");
+    check(host::renderSize(2560, 1440, R::medium) == std::pair{1920u, 1080u}, "Medium cap changed");
+    check(host::renderSize(2160, 3840, R::high) == std::pair{1440u, 2560u}, "Portrait cap changed");
+    check(host::renderSize(320, 180, R::medium) == std::pair{320u, 180u}, "Small windows must stay small");
     check(argc == 3, "Usage: starter-reload <compiled robot.pack> <new directory>");
     const auto data = host::readFile(argv[1]);
     check(!data.empty(), "Use the starter's compiled robot.pack");

@@ -39,7 +39,8 @@ class Overlay {
             if (line.shown(narrow))
                 write(line.words, line.at, line.size);
         if (motionFilter)
-            write(u8"4  Coverage bloom + history guard", {32, 142}, 18);
+            write(preset == Preset::low ? u8"4  History guard (bloom off)" : u8"4  Coverage bloom + history guard",
+                  {32, 142}, 18);
         if (!animation) {
             const auto reason = animation.message();
             write(std::u8string(reason.begin(), reason.end()), {34, 500}, 18, {1, .82f, .3f, 1});

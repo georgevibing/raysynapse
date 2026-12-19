@@ -459,6 +459,27 @@ void gpuBudget(const std::vector<std::byte>& rig) {
     check(stage.alive(replacement) && stage.skinning()->vertices() == count &&
               stage.pendingEditBytes() == bytes && stage.sync(device),
           "Reuse the hole at the GPU limit and charge the replacement's skin");
+
+    // A costume swap and a respawn can share one batch. Only the last image reaches the device.
+    check(stage.remove(replacement), "Release the replacement");
+    const auto actor = stage.spawn(model);
+    const auto name = stage.materials(model).front().name;
+    check(stage.retexture(model, name, {"old", 2, 2, 1, render::Format::srgb8, std::vector<std::uint8_t>(16)}) &&
+              stage.retexture(model, name, {"new", 1, 1, 1, render::Format::srgb8, {255, 0, 0, 255}}) &&
+              stage.update(.05f) && stage.pendingEditBytes() == bytes + 4,
+          "Charge only the final repaint alongside the pending GPU pose");
+    const auto edits = device.edits;
+    try {
+        (void)stage.sync(device);
+        check(false, "A repaint should not bypass the batch limit");
+    } catch (const stage::Full& e) {
+        check(e.budget == "editBytes" && stage.alive(actor) && device.edits == edits,
+              "Keep both changes queued without touching the device");
+    }
+    budget.editBytes = bytes + 4;
+    stage.budget(budget);
+    check(stage.sync(device) && !stage.pendingEditBytes() && device.edits == edits + 1,
+          "Retry the complete GPU spawn and repaint in one edit");
 }
 
 void editBudget() {
@@ -568,6 +589,13 @@ void animated(const std::vector<std::byte>& rig) {
 void skinnedOnDevice(const std::vector<std::byte>& rig) {
     stage::Stage cpu, gpu({}, stage::Skin::gpu);
     check(!cpu.skinning() && gpu.skinning() && gpu.skinning()->editable(), "Only a GPU stage has a skinning setup");
+    render::checkPoser(cpu.scene(), nullptr);
+    render::checkPoser(gpu.scene(), gpu.skinning());
+    try {
+        render::checkPoser(gpu.scene(), nullptr);
+        check(false, "A device without the setup must refuse a stage posed on the GPU");
+    } catch (const std::invalid_argument&) {
+    }
     const auto& setup = *gpu.skinning();
     View view(gpu);
     view.device.skinning = &setup;
@@ -663,6 +691,126 @@ void skinnedOnDevice(const std::vector<std::byte>& rig) {
     check(view.frame().size() == 80, "Only the planks are left");
 }
 
+// A model changes its texture while copies of it are on the stage.
+void costumes(const std::vector<std::byte>& rig) {
+    stage::Budget budget;
+    budget.textureBytes = 4096;
+    stage::Stage stage(budget);
+    View view(stage);
+    const auto plank = stage.load(strip(2, 2, 4, 0), "plank"); // part0 has a 4 by 4 texture: 64 bytes.
+    const auto ribbon = stage.load(rig, "ribbon");
+    (void)stage.spawn(plank);
+    (void)stage.spawn(ribbon);
+    (void)view.frame();
+    const auto image = [](unsigned side, render::Format format = render::Format::srgb8) {
+        return render::Texture{"cloth", side, side, 1, format, std::vector<std::uint8_t>(std::size_t(side) * side * 4, 90)};
+    };
+    const auto& scene = stage.scene();
+    const auto textures = scene.textures.size();
+    const auto old = stage.material(plank, "part0")->albedo;
+    const auto uploaded = view.device.uploaded;
+    check(stage.retexture(plank, "part0", image(8)), "Give a material another texture");
+    const auto fresh = stage.material(plank, "part0")->albedo;
+    check(fresh != old && scene.textures.size() == textures + 1 && scene.textures[std::size_t(fresh)].width == 8 &&
+              scene.textures[std::size_t(old)].width == 4,
+          "The new image has its own texture and the old one stays for others");
+    check(stage.stats().textureBytes == 64 + 256, "The new image is counted");
+    (void)view.frame();
+    check(view.device.uploaded == uploaded + 256, "Only the new image is sent");
+    check(stage.retexture(plank, "part0", image(16)) && stage.material(plank, "part0")->albedo == fresh &&
+              scene.textures.size() == textures + 1 && stage.stats().textureBytes == 64 + 1024,
+          "A second change uses the same texture again");
+    check(stage.retexture(plank, "part1", image(4)) && stage.material(plank, "part1")->albedo >= 0,
+          "A material without a texture gets one");
+    check(stage.retexture(plank, "part0", image(4, render::Format::rgba8), stage::Map::normal) &&
+              stage.material(plank, "part0")->normal >= 0,
+          "A normal map is a linear image");
+    (void)view.frame();
+
+    // Refusals change nothing.
+    const auto counted = stage.stats().textureBytes;
+    check(!stage.retexture(plank, "no such material", image(4)) && !stage.retexture({99, 0}, "part0", image(4)),
+          "An unknown material or model is reported");
+    const auto refused = [&](auto&& call, const char* message) {
+        try {
+            call();
+        } catch (const std::invalid_argument&) {
+            check(stage.stats().textureBytes == counted && stage.material(plank, "part0")->albedo == fresh, message);
+            return;
+        }
+        check(false, message);
+    };
+    refused([&] { (void)stage.retexture(plank, "part0", image(4, render::Format::rgba8)); }, "Colour needs sRGB");
+    refused([&] { (void)stage.retexture(plank, "part0", image(4), stage::Map::surface); }, "Other maps need linear");
+    refused([&] {
+        auto broken = image(4);
+        broken.bytes.pop_back();
+        (void)stage.retexture(plank, "part0", std::move(broken));
+    }, "The bytes must match the size");
+    try {
+        (void)stage.retexture(plank, "part0", image(64));
+        check(false, "A full texture budget stops a new image");
+    } catch (const stage::Full& full) {
+        check(full.budget == "textureBytes" && stage.stats().textureBytes == counted, "A full budget changes nothing");
+    }
+
+    // An animated model takes a texture too, and unloading gives every one back.
+    const auto name = stage.materials(ribbon).front().name;
+    check(stage.retexture(ribbon, name, image(8)), "Dress an animated model");
+    stage.update(.05f);
+    (void)view.frame();
+    check(stage.unload(plank) && stage.unload(ribbon), "Unload both");
+    check(view.frame().empty() && stage.stats().textureBytes == 0, "Unloading returns the textures");
+    const auto again = stage.load(strip(2, 1, 4, 0), "plank");
+    check(stage.retexture(again, "part0", image(8)) && scene.textures.size() <= textures + 4,
+          "Returned textures are used again");
+    (void)stage.spawn(again);
+    (void)view.frame();
+}
+
+// Room kept for models that come later means the animated copies never move for them.
+void reserved(const std::vector<std::byte>& rig, stage::Skin skin) {
+    for (const bool ahead : {false, true}) {
+        stage::Stage stage({}, skin);
+        View view(stage);
+        view.device.skinning = stage.skinning();
+        if (ahead)
+            stage.reserve(64 * 4096, 64);
+        const auto ribbon = stage.load(rig, "ribbon");
+        const auto copy = stage.spawn(ribbon, at(3));
+        (void)view.frame();
+        const auto before = stage.stats().moves;
+        std::vector<stage::Model> planks;
+        for (int i = 0; i < 40; ++i) {
+            planks.push_back(stage.load(strip(8, 1, 0, 0), "plank"));
+            (void)stage.spawn(planks.back(), at(float(i)));
+            stage.update(1.f / 60);
+            (void)view.frame();
+        }
+        check(stage.alive(copy) && stage.stats().objects == 41, "Everything loaded beside the animated copy");
+        check(ahead ? stage.stats().moves == before : stage.stats().moves > before,
+              "Reserved room keeps the animated copies where they are");
+        for (const auto plank : planks)
+            check(stage.unload(plank), "Unload a model from reserved room");
+        (void)view.frame();
+    }
+    stage::Budget small;
+    small.vertexBytes = 64 * 100;
+    small.draws = 8;
+    stage::Stage stage(small, skin);
+    for (const auto& [bytes, draws, name] : {std::tuple{64ull * 101, 0u, "vertexBytes"}, std::tuple{0ull, 9u, "draws"}}) {
+        try {
+            stage.reserve(bytes, draws);
+            check(false, "Reserving past a budget must throw");
+        } catch (const stage::Full& full) {
+            check(full.budget == name, "The error names the budget that is too small");
+        }
+    }
+    check(stage.stats().sceneBytes == stage::Stage(small, skin).stats().sceneBytes, "A refused reservation changes nothing");
+    stage.reserve(64 * 100, 8);
+    stage.reserve(0);
+}
+
 void churn(const std::vector<std::byte>& rig, stage::Skin skin) {
     stage::Stage stage({}, skin);
     View view(stage);
@@ -720,6 +868,9 @@ int main(int argc, char** argv) {
         lateFailure(rig, stage::Skin::gpu);
         animated(rig);
         skinnedOnDevice(rig);
+        costumes(rig);
+        reserved(rig, stage::Skin::cpu);
+        reserved(rig, stage::Skin::gpu);
         churn(rig, stage::Skin::cpu);
         churn(rig, stage::Skin::gpu);
     } catch (const std::exception& error) {

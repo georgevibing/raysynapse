@@ -139,6 +139,57 @@ Measured on one RTX 4090 workstation with Windows D3D12 and Chromium WebGPU. See
 - **Growing.** Loading three models never seen before and spawning fifteen copies, in a scene that had to grow every time, took one frame of at most 11 ms while the scene held up to 20 MiB and at most 21 ms up to 100 MiB on D3D12. Chromium took at most 8 ms and 16 ms. A usual frame was 6.9 ms.
 - **Memory while growing.** Vertex and index storage doubles when it runs out. The old buffers stay until the GPU has finished the frames that read them, so for a frame or two both are held.
 
+## Keep room for what comes later
+
+Animated copies live after everything else in the scene. When a model without a skeleton arrives and no room is spare, the stage first moves every animated vertex up. With a few characters nobody notices. With a crowd it is a long frame: in the [District](../examples/district/README.md) level a city block that arrived beside 114 robots took 56 ms on the test computer.
+
+```cpp
+stage::Stage stage({}, stage::Skin::gpu);
+stage.reserve(1 << 20, 256); // A mebibyte of vertices and 256 parts for scenery that loads later.
+```
+
+Call `reserve` before the crowd comes, with the most vertex bytes and parts your static models hold at one time. `stage.stats().moves` counts the moves. It stays at zero when the room was enough. The room counts against no budget until a model uses it. Asking for more than a budget allows throws `stage::Full` and changes nothing.
+
+## Add large things over several frames
+
+Everything loaded or spawned since the last `sync` reaches the GPU in that one call, so a large batch is a long frame. Add one piece a frame instead. The stage and the renderer need nothing special for it.
+
+```cpp
+// Each frame: at most one decoded block joins the scene.
+if (loads.poll() == assets::LoadStatus::ready)
+    if (auto block = loads.take()) {
+        const auto model = stage.load(std::move(*block));
+        (void)stage.spawn(model, where);
+        loads.submit(assets::Source::file(nextFile), assets::sceneDecoder()); // The next one decodes meanwhile.
+    }
+```
+
+`loads` is an [`assets::Stream<render::Scene>`](loading.md), which decodes on a worker thread on Windows. Measured in the District level on the test computer, with 26 blocks of 1.3 MiB each:
+
+| | Windows D3D12 | Chromium WebGPU |
+|---|---:|---:|
+| Longest frame, one block a frame | 4.5 ms | 7.1 ms |
+| Longest frame, all 26 in one frame | 49.5 ms | 30.8 ms |
+
+The same holds for a crowd. Six robots a frame stayed under one frame of a 60 Hz display on both players. A single model that is itself very large still arrives in one frame.
+
+## Change a texture while the game runs
+
+Give one material of a model another image, for example a change of clothes. Every copy of the model shows it after the next `sync`. `image` is yours: pixels you made or decoded, with every mip level packed one after another.
+
+```cpp
+render::Texture image{"Red coat", 256, 256, 1, render::Format::srgb8, std::move(pixels)};
+if (!stage.retexture(robot, "Jacket", std::move(image)))
+    std::cout << "This model has no material called Jacket\n";
+// stage::Map::normal and stage::Map::surface replace the normal map and the
+// occlusion, roughness and metal map. Those take linear images such as Format::rgba8.
+```
+
+- It works while copies are animated on the CPU or the GPU, with render targets and with shadow pages. Shadows cut out by the old image are drawn again.
+- The material gets its own texture the first time, so another material that shared the old image keeps it. Later calls reuse that texture. The model keeps the image until it is unloaded.
+- An image whose bytes do not match its size, or an sRGB image where a linear one belongs, throws `std::invalid_argument`. A full `textureBytes` budget throws `stage::Full`. Neither changes anything. An unknown material or a model that is gone returns false.
+- All copies of one model share its materials. For two groups in different clothes, load the model twice.
+
 ## Pose crowds on the GPU
 
 By default the stage computes every animated vertex on the CPU and sends it each frame. That is the simplest setup and fine for a few characters. For a crowd, the GPU can pose them from each skeleton. Each joint needs 48 bytes or 96 with packed motion.
@@ -160,13 +211,15 @@ You can keep the same calls to `load`, `spawn`, `play`, `player`, `remove`, `upd
 - A copy that was hidden appears in its new pose without a streak, as on the CPU.
 - At most 8,388,480 animated vertices are posed at once. A spawn past that throws `stage::Full` naming `gpuVertices`.
 - The posed vertices exist only on the GPU. `stage.scene().vertices` holds the rest pose, so use `stage.player(object)` for hit tests.
-- Give `stage.skinning()` to every pipeline that draws this stage. A pipeline created without it shows the characters standing still in their rest pose.
+- **Which to pick.** In the [District](../examples/district/README.md#measured) level 127 robots of about 6,400 vertices each took 1.2 ms of program time a frame posed on the GPU and 11.6 ms posed on the CPU, on Windows with an RTX 4090. In Chromium it was 2.0 ms and 12.9 ms. GPU posing reserved 192 MiB for them and CPU posing nothing. Pose a handful of characters on the CPU and a crowd on the GPU.
+- Two views drawn in one frame, such as a monitor and the main view, use one pose. Each matched the same view drawn alone, pixel for pixel, on both players.
+- Give `stage.skinning()` to every pipeline that draws this stage. Creating a pipeline without it throws `std::invalid_argument` and says so, because it would draw the characters standing still.
 - [GPU skinning](skinning.md) is experimental. It has not passed [qualification](qualification.md).
 
 ## Limits
 
 - One stage serves one pipeline at a time. A pipeline created later uploads the whole scene itself.
-- Everything loaded or spawned since the last `sync` is sent in that one call. A very large model arrives in one frame. Spread several over a few frames if a pause shows.
+- Everything loaded or spawned since the last `sync` is sent in that one call. [Add large things over several frames](#add-large-things-over-several-frames). A single very large model still arrives in one frame.
 - Bends, ray tracing and `Quality::materialMaps` cannot be combined with scene edits yet. `Pipeline::edit` throws and names them.
 - A model keeps the shape of its file. Parts cannot be moved separately unless the file animates them.
 - On D3D12 a HUD sprite can show a scene texture only if the scene had it when the HUD was first used.

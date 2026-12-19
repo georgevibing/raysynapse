@@ -93,7 +93,7 @@ lab-test: ## Run the native particle replay without a GPU
 	$(call ctest,lab-test)
 
 ##@ Windows players. make start builds and opens them
-.PHONY: game crossing orbit coal relay viewer viewer-capture station relay-models
+.PHONY: game crossing orbit district coal relay viewer viewer-capture station relay-models
 game: station ## Pack Night Line and build the native game into BUILD/game/player
 	$(call build,game,examples/game,"-DSTATION_PACK:FILEPATH=$(station_pack)")
 	$(call ctest,game)
@@ -104,6 +104,9 @@ crossing: ## Build Signal Crossing for Windows with GPU skinning and a live came
 orbit: ## Build Tidal Relay for D3D12 and test its spawn and collision rules
 	$(call build,orbit,examples/orbit)
 	$(call ctest,orbit)
+
+district: ## Build the District level for D3D12: streamed blocks, a GPU-posed crowd and a live screen
+	$(call build,district,examples/district)
 
 coal: ## Build the Windows fire example and test its CPU contracts
 	$(call build,coal-native,examples/last-coal)
@@ -127,7 +130,7 @@ relay-models: ## Generate Relay's editable Blender keys and compile both rigs
 	node examples/relay/build.mjs "$(BUILD)/relay-models"
 
 ##@ Browser players. Activate Emscripten first, or use make start
-.PHONY: game-web crossing-web orbit-web coal-web relay-web viewer-web starter-web particle-lab-web site
+.PHONY: game-web crossing-web orbit-web district-web coal-web relay-web viewer-web starter-web particle-lab-web site
 game-web: station ## Pack Night Line and build the WebGPU game into BUILD/game-web/player
 	$(call build,game-web,examples/game,"-DSTATION_PACK:FILEPATH=$(station_pack)",emcmake)
 
@@ -136,6 +139,9 @@ crossing-web: ## Build Signal Crossing for WebGPU
 
 orbit-web: ## Build Tidal Relay for WebGPU
 	$(call build,orbit-web,examples/orbit,,emcmake)
+
+district-web: ## Build the District level for WebGPU
+	$(call build,district-web,examples/district,,emcmake)
 
 coal-web: ## Build the WebGPU fire example with Emscripten and Slang
 	$(call build,coal-web,examples/last-coal,,emcmake)
@@ -152,7 +158,7 @@ starter-web: ## Build the unchanged starter template for WebGPU, as the site hos
 particle-lab-web: ## Build the particle editor with Emscripten and Slang
 	$(call build,particle-lab,examples/particle-lab,,emcmake)
 
-site: coal-web particle-lab-web game-web orbit-web viewer-web starter-web ## Build the WebGPU games, Studio, flights and searchable documentation
+site: coal-web particle-lab-web game-web orbit-web viewer-web starter-web district-web ## Build the WebGPU games, Studio, flights and searchable documentation
 	emcmake cmake -S examples/worlds -B out/flight -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel
 	cmake --build out/flight
 	node website/build.mjs

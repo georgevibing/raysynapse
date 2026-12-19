@@ -13,7 +13,7 @@ In PowerShell type `./dev.cmd`. Anywhere, `node dev.mjs` does the same.
 
 Move with WASD or the arrow keys. Space leaves a blue copy of the player behind, up to eight. Press 1, 2 or 3 for the standard, toon and dissolve looks. Backtick flies the camera with WASD, Q, E and dragging. Press it again to return. Escape closes the Windows player. Press 4 to compare coverage bloom and temporal history filtering. Both start off.
 
-The game picks a starting resolution. On Windows press F5 for Auto, F6 for Low, F7 for Balanced or F8 for Full. In the browser use the resolution list. Its selection survives a reload. On a touchscreen the left stick moves and the right button copies. A missing WebGPU adapter stops startup before the game downloads.
+The game picks a starting quality. On Windows press F5 for Auto, F6 for Low, F7 for Medium or F8 for High. In the browser use the quality list. Its selection survives a reload. On a touchscreen the left stick moves and the right button copies. A missing WebGPU adapter stops startup before the game downloads.
 
 ## Change it while it runs
 
@@ -45,7 +45,7 @@ In the browser, open the address `./dev --web` prints and leave the tab open. On
 | Models that come and go | `world->stage` in [main.cpp](main.cpp) loads, copies, moves, tints and removes models during play. Space shows it. The [stage guide](https://github.com/georgevibing/raysynapse/blob/main/docs/stage.md) lists every call |
 | Scenery | Every other `.glb` in [models](models). Adding one never changes the player |
 | Surface shaders | [shaders](shaders), then the name in `CMakeLists.txt` and in `Quality::shaders` |
-| Fonts | [fonts](fonts), then the file name in `main.cpp` |
+| Fonts | [fonts](fonts), then the file name in [host/hud.hpp](host/hud.hpp) |
 | Keys, window and loading | [host](host) |
 | Title | `raysynapse.json` |
 
@@ -125,7 +125,7 @@ Run `./dev serve` and open the address it prints. It serves `dist/web` from a su
 
 On GitHub Pages, publish the contents of `dist/web` in any folder of the site. It needs no configuration.
 
-Players need a browser with WebGPU. The game is tested in desktop Chrome and Edge. Any other browser gets a short explanation before anything large downloads. To offer those players the Windows build, add its address to `raysynapse.json`.
+Players need a browser with WebGPU. The game was run in desktop Chrome, Edge and Firefox on Windows. Any other browser gets a short explanation before anything large downloads. To offer those players the Windows build, add its address to `raysynapse.json`.
 
 ```json
 "download": "https://example.org/MyGame-windows.zip"
@@ -145,11 +145,43 @@ An upgrade changes only the pin. It lists the template files that differ in the 
 
 If `raysynapse.local.json` exists, it names a RaySynapse folder on this computer to build with instead. `./dev new` writes it when you create the game from a checkout. It is not committed. Add `--pinned` to any command to ignore it, and do that once before you share a build.
 
+## Quality, touch and other devices
+
+Choose Low, Medium or High. [raster.hpp](raster.hpp) sets shadow size and bloom. The pixel budgets live in [host/resolution.hpp](host/resolution.hpp) and [host/web/support.js](host/web/support.js). Read `host::preset` for the current tier. Changing tiers calls `Game::choose`. The starter rebuilds the renderer, so expect a short pause.
+
+- **Browser.** Set `?quality=low`, `medium`, `high` or `auto` in the address, or use the menu at the top right. A manual selection is saved for this game. Auto starts from the device's reported capabilities and can lower the preset if the median frame interval exceeds 25 ms during startup. To forget a saved choice, pick Auto.
+- **Windows.** Start with `--quality auto`, `low`, `medium` or `high`. Auto checks available graphics memory at startup. The F5–F8 keys change the choice until you quit.
+- **Touch.** Use the stick and Space together to steer and copy. Drag elsewhere on the left to move or on the right to look around in free flight. A short right tap also presses Space. These controls have been tested with simulated touch on desktop.
+- **A browser without WebGPU**, or one whose graphics device does not start, gets a message before anything large downloads.
+
+The game ran in Chromium, Edge and Firefox on one Windows computer. [Devices and browsers](https://github.com/georgevibing/raysynapse/blob/main/docs/devices.md) lists what was run and gives the steps to check another device. Type `JSON.stringify(game)` in the browser console to read the quality in use, the graphics card and the middle frame time.
+
 ## Switch quality during play
 
 Set `switchQuality` to `true` in [raster.hpp](raster.hpp) and run again. Walk with WASD and press **Enter** to go from one sample per pixel and a 512 × 512 shadow map to 4× MSAA and a 2048 × 2048 map. Look at the moving silhouette and its shadow. Press **Enter** again to return.
 
-Both settings use the same device and reserve extra GPU memory at startup. If the player cannot allocate it, set `switchQuality` back to `false` and rebuild. This restores the original single profile with one sample per pixel and a 2048 × 2048 shadow map.
+Both settings use the same device and reserve extra GPU memory at startup. If the player cannot allocate it, set `switchQuality` back to `false` and rebuild. This restores the single profile with one sample per pixel and a shadow map sized by the preset.
+
+## Play it the same way every time
+
+For a test, let the game play itself. Override `script` in `main.cpp` and return the keys for each frame. Without it the starter's own short walk plays.
+
+```cpp
+host::Input script(unsigned frame) override {
+    host::Input input;
+    input.held = 1u << unsigned(host::Key::w);                    // Walk forwards the whole time.
+    if (frame == 60)
+        input.edges = 1u << unsigned(host::Key::space);           // Press Space once.
+    return input;
+}
+```
+
+```sh
+./dev -- --smoke 180 --capture frame.png   # 180 frames without a window, the last one saved
+./dev -- --tour 600                        # 600 frames in the window, at the display's pace
+```
+
+In the browser add `?smoke=180` to the address. `window.game.state` becomes `done` when the frames are drawn. The [District](https://github.com/georgevibing/raysynapse/tree/main/examples/district#readme) level is tested this way on both players.
 
 ## If something stops
 

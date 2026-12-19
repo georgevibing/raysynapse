@@ -2,6 +2,7 @@
 #include "game.hpp"
 #include "live.hpp"
 
+#include <algorithm>
 #include <emscripten/emscripten.h>
 #include <exception>
 #include <string>
@@ -26,11 +27,24 @@ template <class Body> int guarded(Body&& body) {
 } // namespace
 
 extern "C" {
-EMSCRIPTEN_KEEPALIVE int startGame(unsigned width, unsigned height) {
+// preset is 0, 1 or 2 for low, medium and high.
+EMSCRIPTEN_KEEPALIVE int startGame(unsigned width, unsigned height, unsigned preset) {
     return guarded([&] {
         engine::gpu::Config config{.width = width, .height = height, .shaderDirectory = "/shaders"};
         config.canvas = "#view";
+        host::preset = host::Preset(std::min(preset, 2u));
         game = host::createGame(config, "/content");
+    });
+}
+// Programs the browser is still compiling for the renderer. The page draws when this is zero.
+EMSCRIPTEN_KEEPALIVE unsigned preparingGame() {
+    return game ? game->renderer().compiling() : 0;
+}
+// The player picked another quality. A refusal ends the game with its message, as any failure does.
+EMSCRIPTEN_KEEPALIVE int chooseQuality(unsigned preset) {
+    return guarded([&] {
+        host::preset = host::Preset(std::min(preset, 2u));
+        game->choose();
     });
 }
 EMSCRIPTEN_KEEPALIVE int stepGame(float seconds, unsigned width, unsigned height, unsigned held, unsigned edges,
@@ -53,7 +67,7 @@ EMSCRIPTEN_KEEPALIVE void restoreGame() {
 // The same frames as --smoke on Windows.
 EMSCRIPTEN_KEEPALIVE int scriptedGame(unsigned frame, unsigned width, unsigned height) {
     return guarded([&] {
-        game->update(host::scripted(frame), 1.f / 60);
+        game->update(game->script(frame), 1.f / 60);
         game->draw(width, height);
     });
 }

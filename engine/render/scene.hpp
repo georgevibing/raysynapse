@@ -5,6 +5,7 @@
 #include <span>
 #include <cstddef>
 #include <cstdint>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -101,6 +102,10 @@ struct Scene {
             return true;
         }
     } deform;
+    // The render::Skinning that poses the deformed part on the GPU, or null when the vertices
+    // in the scene are the ones to draw. Never dereferenced. A device created without that
+    // setup would draw the rest pose, so it refuses the scene instead.
+    const void* poser = nullptr;
 
     // Opt in before constructing a renderer or device. Keep opaque submission
     // order so adjacent copies can use a single indexed instance range.
@@ -136,4 +141,12 @@ struct SceneEdit {
     // cached shadows of them are drawn again. Appended draws are included automatically.
     std::span<const Range> draws;
 };
+// Throws std::invalid_argument when the animated part of the scene is posed by a GPU
+// skinning setup and `setup` is not that one. Devices call it with Quality::skinning.
+inline void checkPoser(const Scene& scene, const void* setup) {
+    if (scene.poser && scene.poser != setup)
+        throw std::invalid_argument(
+            "The animated part of this scene is posed on the GPU. Create the pipeline with Quality::skinning set to "
+            "its skinning setup, for example stage.skinning(), or pose it on the CPU");
+}
 } // namespace engine::render

@@ -36,7 +36,7 @@ One command creates a character you steer with **W A S D**, blending between its
 
 The game pins a renderer revision in `raysynapse.json`. Commit it with your game so a teammate can restore the same version. [Learn how to share a build](examples/starter/README.md) or [compare rendering paths](docs/game-api.md#which-draw-call-should-i-use).
 
-On a touch screen, steer with one thumb and tap **Space** with the other. The [resolution selector](docs/reach.md) starts at Auto. Run **`./dev crossing`** for a second game. [Signal Crossing](examples/stage-check/README.md#signal-crossing) shows how to stream small sections of a course, change a GPU-animated character's outfit and draw a live mirror in one frame.
+On a touch screen, steer with one thumb and tap **Space** with the other. The [quality selector](docs/reach.md) starts at Auto. Run **`./dev crossing`** for a second game. [Signal Crossing](examples/stage-check/README.md#signal-crossing) shows how to stream small sections of a course, change a GPU-animated character's outfit and draw a live mirror in one frame.
 
 ## See what it can do
 
@@ -97,7 +97,9 @@ Use a checkout of `main`. On Windows, `./dev.cmd game -- --pipeline` launches Di
 
 [Play Tidal Relay](https://georgevibing.github.io/raysynapse/tidal-relay/) or run `./dev orbit`. Steer with the arrow keys, tow buoys home and press **Space** to dash through a wave. Each new buoy makes the line worth more and harder to defend.
 
-The [source](examples/orbit/README.md) shows how to combine a parallel camera, pooled actors and a changing reef. [Stream a mesh](docs/streaming.md) to swap geometry and maps during play, then [draw its bounds](docs/draw-tools.md) or [measure the frame](examples/game/measure/README.md).
+[District](examples/district/README.md), which also [plays in the browser](https://georgevibing.github.io/raysynapse/district/), is a level to copy from when your game needs several things at once: city blocks that load around the player, a crowd posed on the GPU, a change of clothes, a live screen and a quality switch. Run `./dev district`.
+
+The [Tidal Relay source](examples/orbit/README.md) shows how to combine a parallel camera, pooled actors and a changing reef. [Stream a mesh](docs/streaming.md) to swap geometry and maps during play, then [draw its bounds](docs/draw-tools.md) or [measure the frame](examples/game/measure/README.md).
 
 ## Build a ringed planet in C++
 

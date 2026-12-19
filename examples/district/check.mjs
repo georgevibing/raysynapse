@@ -1,0 +1,180 @@
+// SPDX-License-Identifier: MIT
+// Play the District's scripted walk and check what it shows and what it reports.
+//   node check.mjs <player folder> <new folder for the frames>          Windows, D3D12
+//   node check.mjs --web <player folder> <new folder for the frames>    Chromium, WebGPU
+// --web needs Playwright. Set PLAYWRIGHT_PATH if it is installed elsewhere.
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { createServer } from 'node:net';
+import { join, resolve } from 'node:path';
+import { PNG } from 'pngjs';
+
+const web = process.argv[2] === '--web';
+const [player, out] = process.argv.slice(web ? 3 : 2).map((path) => resolve(path));
+assert(player && out, 'Usage: node check.mjs [--web] <player folder> <new folder for the frames>');
+mkdirSync(out);
+
+const WIDTH = 1280, HEIGHT = 720, LAP = 900, LAPS = 5, SETTLED = 2, COMPARE = 500;
+// The monitor as the HUD shows it in the corner, and the screen over the street at frame 150.
+const INSET = { x: WIDTH - 16 - 288, y: 48, w: 288, h: 162 };
+const SCREEN = { x: 520, y: 50, w: 240, h: 130 };
+// The line of text that says where the robots are posed.
+const STATUS = { x: 0, y: 70, w: WIDTH, h: 44 };
+// The back of the player's robot. The camera follows it, so it stays there.
+const BODY = { x: 610, y: 510, w: 60, h: 60 };
+// GPU and CPU posing compute the same vertices with different arithmetic. A pixel counts as
+// different past one colour level, and a triangle edge may land one pixel over in a few places.
+const POSING_LEVELS = 1, POSING_PIXELS = 8;
+
+let browser, port, server;
+async function open() {
+  const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright');
+  port = await new Promise((done) => {
+    const probe = createServer().listen(0, '127.0.0.1', () => {
+      const { port } = probe.address();
+      probe.close(() => done(port));
+    });
+  });
+  server = spawn(process.execPath, [resolve(import.meta.dirname, '../../website/serve.mjs'), String(port), player]);
+  browser = await chromium.launch({
+    channel: 'chromium',
+    headless: !process.env.DISTRICT_HEADED,
+    args: ['--enable-unsafe-webgpu', '--force-high-performance-gpu',
+      ...(process.platform === 'win32' ? ['--use-angle=d3d11'] : [])],
+  });
+}
+
+// Play `frames` scripted frames. Returns the lines the level printed, and saves the last frame.
+// `paced` plays in a window at the display's rate, as a player sees it.
+async function play(frames, { options = '', capture, paced = false, vsync = true } = {}) {
+  if (!web) {
+    const args = paced ? ['--tour', String(frames), ...(vsync ? [] : ['--no-vsync'])] : ['--smoke', String(frames)];
+    if (capture) args.push('--capture', join(out, capture));
+    const run = spawnSync(join(player, 'district.exe'), args, { env: { ...process.env, DISTRICT: options }, encoding: 'utf8' });
+    assert.equal(run.status, 0, `district.exe ${args.join(' ')} failed\n${run.stdout}${run.stderr}`);
+    return run.stdout.split(/\r?\n/);
+  }
+  const page = await browser.newPage({ viewport: { width: WIDTH, height: HEIGHT }, deviceScaleFactor: 1 });
+  const lines = [];
+  page.on('console', (message) => lines.push(message.text()));
+  page.on('pageerror', (error) => lines.push(`page error ${error.message}`));
+  for (let tries = 0; ; ++tries) {
+    try {
+      await page.goto(`http://127.0.0.1:${port}/?smoke=${frames}&quality=high&district=${options}`);
+      break;
+    } catch (error) {
+      if (tries === 20) throw error;
+      await new Promise((done) => setTimeout(done, 100));
+    }
+  }
+  await page.waitForFunction(() => ['done', 'failed'].includes(window.game?.state), null, { timeout: 60000 + frames * 100 });
+  const state = await page.evaluate(() => window.game);
+  assert.equal(state.state, 'done', `The page stopped. ${state.error}\n${lines.join('\n')}`);
+  if (capture) writeFileSync(join(out, capture), await page.locator('#view').screenshot());
+  await page.close();
+  const errors = lines.filter((line) => /error|uncaptured/i.test(line));
+  assert.deepEqual(errors, [], 'The browser reported errors');
+  return lines;
+}
+
+const image = (name) => PNG.sync.read(readFileSync(join(out, name)));
+const inside = (box, x, y) => x >= box.x && x < box.x + box.w && y >= box.y && y < box.y + box.h;
+// Pixels where two frames differ by more than `levels`, counted where `where` says.
+function differing(a, b, where = () => true, levels = 0) {
+  const first = image(a), second = image(b);
+  assert.deepEqual([first.width, first.height, second.width, second.height], [WIDTH, HEIGHT, WIDTH, HEIGHT], `${a} and ${b} must be ${WIDTH}x${HEIGHT}`);
+  let count = 0;
+  for (let y = 0; y < HEIGHT; ++y)
+    for (let x = 0; x < WIDTH; ++x) {
+      if (!where(x, y)) continue;
+      const at = (y * WIDTH + x) * 4;
+      if ([0, 1, 2].some((c) => Math.abs(first.data[at + c] - second.data[at + c]) > levels)) ++count;
+    }
+  return count;
+}
+// How many different colours a part of a frame holds. A blank screen has one.
+function colours(name, box) {
+  const picture = image(name), seen = new Set();
+  for (let y = box.y; y < box.y + box.h; ++y)
+    for (let x = box.x; x < box.x + box.w; ++x) {
+      const at = (y * WIDTH + x) * 4;
+      seen.add((picture.data[at] << 16) | (picture.data[at + 1] << 8) | picture.data[at + 2]);
+    }
+  return seen.size;
+}
+// The mean difference between two frames inside a box, in colour levels.
+function change(a, b, box) {
+  const first = image(a), second = image(b);
+  let sum = 0;
+  for (let y = box.y; y < box.y + box.h; ++y)
+    for (let x = box.x; x < box.x + box.w; ++x) {
+      const at = (y * WIDTH + x) * 4;
+      sum += Math.max(...[0, 1, 2].map((c) => Math.abs(first.data[at + c] - second.data[at + c])));
+    }
+  return sum / (box.w * box.h);
+}
+const fields = (line) => Object.fromEntries([...line.matchAll(/(\w+)=([^\s,]+)/g)].map(([, key, value]) => [key, Number.isNaN(Number(value)) ? value : Number(value)]));
+const find = (lines, start) => lines.filter((line) => line.startsWith(start));
+
+if (web) await open();
+try {
+  // 1. Frames. Each run starts the level again and stops at the frame it saves.
+  for (const frame of [89, 95, 150, 215, COMPARE]) await play(frame + 1, { capture: `${frame}.png` });
+  for (const frame of [150, 215, COMPARE]) await play(frame + 1, { options: 'cpu', capture: `${frame}-cpu.png` });
+  await play(COMPARE + 1, { options: 'main', capture: 'main.png' });
+  await play(COMPARE + 1, { options: 'monitor', capture: 'monitor.png' });
+
+  const clothes = change('89.png', '95.png', BODY);
+  assert(clothes > 25, `Other clothes changed the robot by only ${clothes.toFixed(1)} levels`);
+  assert(colours('150.png', INSET) > 500 && colours('150.png', SCREEN) > 500, 'The monitor is blank');
+  assert(differing('95.png', '150.png', (x, y) => inside(INSET, x, y)) > 1000, 'The monitor did not change between frames');
+  // Two views in one frame use one pose of every character. Each view drawn alone must match.
+  const alone = [differing(`${COMPARE}.png`, 'main.png', (x, y) => !inside(INSET, x, y)),
+    differing(`${COMPARE}.png`, 'monitor.png', (x, y) => inside(INSET, x, y))];
+  assert.deepEqual(alone, [0, 0], 'A view drawn with the other differs from the same view drawn alone');
+  assert(differing('main.png', 'monitor.png', (x, y) => inside(INSET, x, y)) > 1000, 'The single views were not single');
+  // Shadows and motion with GPU posing must match CPU posing, which sends finished vertices.
+  const posing = [150, 215, COMPARE].map((frame) => differing(`${frame}.png`, `${frame}-cpu.png`, (x, y) => !inside(STATUS, x, y), POSING_LEVELS));
+  assert(Math.max(...posing) <= POSING_PIXELS, `GPU and CPU posing differ in ${posing} pixels of three frames`);
+  console.log(`frames passed: clothes changed the robot by ${clothes.toFixed(0)} levels, each view alone matches, ` +
+    `GPU and CPU posing differ in ${posing.join(', ')} pixels of ${WIDTH * HEIGHT}`);
+
+  // 2. Laps at the display's rate.
+  const laps = await play(LAP * LAPS, { paced: true });
+  const setup = find(laps, 'district posing=')[0];
+  assert.equal(setup, `district posing=gpu loading=${web ? 'steps' : 'worker'}`, 'The level did not run as intended');
+  const events = find(laps, 'district frame=');
+  const count = (text) => events.filter((line) => line.includes(text)).length;
+  assert(count('loaded block') > 40 && count('dropped block') > 10, 'Blocks did not stream');
+  assert.equal(find(laps, 'district Block').length, 0, 'A block failed to load');
+  assert.deepEqual([count('changed clothes'), count('quality to fast'), count('quality to fine'), count('of the crowd left'),
+    count('of the crowd changed')], [3 * LAPS, LAPS, LAPS, LAPS, LAPS], 'The script did not play');
+  // Frames over 33 ms. The first six frames are the start of the renderer, not a change in play.
+  const slow = find(laps, 'district slow').filter((line) => fields(line).frame >= 6);
+  for (const line of find(laps, 'district slow')) console.log(' ', line);
+  const unexplained = slow.filter((line) => /why=$/.test(line.trim()));
+  assert.deepEqual(unexplained, [], 'A frame over 33 ms has no cause');
+  const memory = find(laps, 'district lap=').map(fields);
+  assert.equal(memory.length, LAPS);
+  for (const line of memory) console.log(' ', JSON.stringify(line));
+  // The first laps find the level's largest moment. After them nothing may grow.
+  for (const lap of memory.slice(SETTLED + 1))
+    for (const key of ['reserved', 'skinning', 'views', 'scene'])
+      assert(lap[key] <= memory[SETTLED][key], `${key} grew after lap ${SETTLED}: ${lap[key]} MiB from ${memory[SETTLED][key]} MiB`);
+  assert(memory.at(-1).process <= memory[SETTLED].process * 1.05, 'Process memory climbs from lap to lap');
+  console.log(`laps passed: ${LAPS} laps, ${slow.length} frames over 33 ms after the start, storage settled at ` +
+    `${memory.at(-1).reserved + memory.at(-1).skinning + memory.at(-1).views} MiB`);
+
+  // 3. A crowd posed on the GPU and on the CPU, and a city loaded at once or a block a frame.
+  for (const options of ['', 'cpu']) {
+    const lines = await play(560, { options, paced: true, vsync: false });
+    console.log(' ', find(lines, 'district crowd')[0], `slow=${find(lines, 'district slow').length}`);
+  }
+  for (const options of ['', 'burst'])
+    console.log(' ', options || 'one block a frame', find(await play(40, { options, paced: true, vsync: false }), 'district start')[0]);
+} finally {
+  await browser?.close();
+  server?.kill();
+}

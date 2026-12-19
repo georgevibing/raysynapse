@@ -1,5 +1,5 @@
 // Decide whether this browser can run the game before anything large downloads.
-// check() never throws. It returns { ok, adapter, title, steps } and the page shows the rest.
+// check() never throws. It returns { ok, adapter, device, title, steps } and the page shows the rest.
 
 const BROWSERS = 'a current Chrome or Edge on a desktop computer';
 
@@ -26,6 +26,23 @@ const MISSING = {
   other: [OPEN],
 };
 
+// Which quality to start with, from what the browser reports about the device. Nothing is
+// measured here, so the page also lets the player choose. device is { adapter, agent, memory,
+// touch }: the adapter from check(), navigator.userAgent, navigator.deviceMemory in gigabytes
+// where the browser has it, and whether the main pointer is a finger.
+export function suggest(device) {
+  const info = device.adapter?.info ?? {};
+  const kind = family(device.agent ?? '');
+  const limits = device.adapter?.limits;
+  const touch = device.touch || kind === 'ios' || kind === 'android';
+  const start = startTier({ fallback: info.isFallbackAdapter, limits, touch, cores: device.cores, memory: device.memory });
+  // Only fall back to the original vendor guess when texture limits are unavailable.
+  if (!start.unknown) return { preset: start.tier, reason: start.reason + '.' };
+  const maker = `${info.vendor ?? ''} ${info.description ?? ''}`.toLowerCase();
+  if (/nvidia|geforce|rtx|amd|radeon/.test(maker)) return { preset: 'high', reason: 'The browser reports NVIDIA or AMD graphics.' };
+  return { preset: 'medium', reason: 'The browser does not report the adapter limits.' };
+}
+
 // env is { gpu, secure, agent }. The page passes navigator.gpu, isSecureContext and navigator.userAgent.
 export async function check(env) {
   const stop = (title, ...steps) => ({ ok: false, adapter: null, title, steps });
@@ -43,21 +60,68 @@ export async function check(env) {
   if (!adapter)
     return stop('The browser has WebGPU, but no graphics adapter is available.', 'Turn on graphics acceleration in the browser settings and restart it.',
       'Update the graphics driver.', 'On a remote desktop or virtual machine, open the page on the computer itself.');
+  // The renderer asks for nothing beyond what every WebGPU device provides, so a device that
+  // starts is enough. One that does not start is reported here, before the game downloads.
+  let device = null;
+  try {
+    device = await adapter.requestDevice();
+  } catch {
+    // Treated as no device.
+  }
+  if (!device)
+    return stop('The browser has WebGPU, but its graphics device did not start.', 'Close other tabs and programs that use the graphics card, then reload this page.',
+      'Update the graphics driver.');
   // A software adapter draws correctly but slowly. The game still starts.
-  return { ok: true, adapter, slow: adapter.info?.isFallbackAdapter === true, title: '', steps: [] };
+  return { ok: true, adapter, device, slow: adapter.info?.isFallbackAdapter === true, title: '', steps: [] };
+}
+
+// Decide from measured frame times whether to lower the quality. Give frame() the
+// milliseconds between two frames. After the first frames it looks at the next `count` and
+// answers { preset, median } when the middle one was slower than `slow` milliseconds, then
+// measures the lower preset the same way. Once a preset holds, or at low, it stops for good.
+// It never raises the quality, so it cannot go back and forth.
+export function tuner(preset, { warm = 45, count = 90, slow = 25 } = {}) {
+  const order = ['low', 'medium', 'high'];
+  let skip = warm, times = [], done = order.indexOf(preset) <= 0;
+  return {
+    frame(milliseconds) {
+      if (done) return null;
+      if (milliseconds > 250) {
+        // The tab was hidden or the renderer restarted. Start the count again.
+        skip = warm;
+        times = [];
+        return null;
+      }
+      if (skip > 0) return --skip, null;
+      if (times.push(milliseconds) < count) return null;
+      const median = times.sort((a, b) => a - b)[count >> 1];
+      skip = warm;
+      times = [];
+      if (median <= slow) return (done = true), null;
+      preset = order[order.indexOf(preset) - 1];
+      done = preset === 'low';
+      return { preset, median };
+    },
+    stop() {
+      done = true;
+    },
+    get done() {
+      return done;
+    },
+  };
 }
 
 // Resolution presets, most pixels first. A preset caps the device pixel ratio and the pixel count.
-// "full" is the size the page has always drawn, and the scripted ?smoke run keeps it.
+// "high" is the size the page has always drawn, and the scripted ?smoke run keeps it.
 export const TIERS = {
-  full: { label: 'Full', ratio: 2, pixels: 2560 * 1440 },
-  balanced: { label: 'Balanced', ratio: 1.5, pixels: 1920 * 1080 },
+  high: { label: 'High', ratio: 2, pixels: 2560 * 1440 },
+  medium: { label: 'Medium', ratio: 1.5, pixels: 1920 * 1080 },
   low: { label: 'Low', ratio: 1, pixels: 1280 * 720 },
 };
 
 // The canvas size in pixels for a box in CSS pixels. limit is the device's maxTextureDimension2D.
-export function renderSize({ width, height, ratio = 1, tier = 'full', limit = 8192 }) {
-  const preset = TIERS[tier] ?? TIERS.full;
+export function renderSize({ width, height, ratio = 1, tier = 'high', limit = 8192 }) {
+  const preset = TIERS[tier] ?? TIERS.high;
   const dense = Math.min(ratio > 0 ? ratio : 1, preset.ratio);
   const scale = dense * Math.min(1, Math.sqrt(preset.pixels / Math.max(1, width * height * dense * dense)));
   const side = (length) => Math.max(16, Math.min(limit, Math.round(length * scale) || 0));
@@ -71,29 +135,34 @@ export function startTier({ fallback = false, limits, cores = 0, memory = 0, tou
   const texture = Number(limits?.maxTextureDimension2D) || 0, buffer = Number(limits?.maxBufferSize) || 0;
   const start = (tier, reason) => ({ tier, reason });
   if (fallback) return start('low', 'software graphics adapter');
-  if (texture < 8192) return start('low', 'adapter limits not reported');
   if (cores > 0 && cores <= 2) return start('low', 'two processor cores or fewer');
-  if (memory > 0 && memory <= 2) return start('low', '2 GB of memory or less');
-  if (touch) return start('balanced', 'touch is the main pointer');
-  if (memory > 0 && memory <= 4) return start('balanced', '4 GB of memory or less');
-  if (texture >= 16384 && buffer >= 2 ** 30) return start('full', 'adapter reports large texture and buffer limits');
-  return start('balanced', 'adapter reports baseline limits');
+  if (memory > 0 && memory <= 4) return start('low', '4 GB of memory or less');
+  if (touch) return start('low', 'mobile device or touch as the main pointer');
+  if (!texture) return { ...start('low', 'adapter limits not reported'), unknown: true };
+  if (texture < 8192) return start('low', 'limited texture dimensions');
+  if (texture >= 16384 && buffer >= 2 ** 30) return start('high', 'adapter reports large texture and buffer limits');
+  return start('medium', 'adapter reports baseline limits');
 }
 
 // Which preset applies. query is ?quality=, stored is the player's saved choice, auto is startTier().tier.
 // An unknown name is ignored, so an old link or a damaged save still starts the game.
-export function pickQuality({ query, stored, auto }) {
-  for (const name of [query, stored]) {
+export function pickQuality({ query, stored, auto, slow, smoke = false }) {
+  for (const value of [query, smoke ? null : stored]) {
+    const name = value === 'full' ? 'high' : value === 'balanced' ? 'medium' : value;
     if (name === 'auto') break;
     if (Object.hasOwn(TIERS, name ?? '')) return { mode: 'manual', tier: name };
   }
-  return { mode: 'auto', tier: Object.hasOwn(TIERS, auto ?? '') ? auto : 'low' };
+  if (smoke) return { mode: 'fixed', tier: 'high' };
+  const tier = Object.hasOwn(TIERS, auto ?? '') ? auto : 'low';
+  if (query !== 'auto' && Object.hasOwn(TIERS, slow ?? '') && TIERS[slow].pixels < TIERS[tier].pixels)
+    return { mode: 'auto', tier: slow };
+  return { mode: 'auto', tier };
 }
 
-// What the player reads, for example "Automatic: Balanced, 1920 × 1080".
+// What the player reads, for example "Automatic: Medium, 1920 × 1080".
 export function qualityLabel({ mode, tier, width, height }) {
   const who = mode === 'auto' ? 'Automatic' : mode === 'manual' ? 'Manual' : 'Fixed';
-  return `${who}: ${(TIERS[tier] ?? TIERS.full).label}, ${width} × ${height}`;
+  return `${who}: ${(TIERS[tier] ?? TIERS.high).label}, ${width} × ${height}`;
 }
 
 // Bits of host::Key in game.hpp that touch can hold.

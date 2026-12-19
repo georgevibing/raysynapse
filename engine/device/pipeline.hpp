@@ -192,6 +192,12 @@ class Pipeline final {
     // Local budget minus current usage, in bytes, on the selected adapter. A snapshot,
     // not a reservation. Unavailable on WebGPU or when the driver cannot report it.
     [[nodiscard]] std::optional<std::uint64_t> localMemoryHeadroom() const noexcept;
+    // Render pipelines the browser is still compiling in the background. Zero on Windows,
+    // where they are ready when the constructor returns. Drawing while this is not zero is
+    // correct, and compiles what the frame needs at that moment, which can hold the page for
+    // a second. To avoid that, skip drawing until it is zero. It can rise again after a
+    // quality or shader change that makes new pipelines.
+    [[nodiscard]] unsigned compiling() const noexcept;
     [[nodiscard]] bool tracing() const;
     void resize(unsigned width, unsigned height);
     [[nodiscard]] RasterProfile rasterProfile() const noexcept { return activeRaster; }
@@ -321,6 +327,7 @@ class Pipeline final {
     std::optional<RasterProfile> spareRaster;
     void switchRaster();
     size_t bendSize{};
+    const void* skinningSetup{}; // Quality::skinning, to compare with Scene::poser.
     bool photometric = false, reversedDepth = false, directionalRefinement = false, hasEnvironment = false;
     bool jointFiltering = false, layerInspection = false;
     size_t shaderCount = 0;
