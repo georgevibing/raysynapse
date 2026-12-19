@@ -82,6 +82,15 @@ The project keeps the starter code and asset credits in `RAYSYNAPSE.md`. Every p
 
 A package is written only when it is complete. The web package needs every file its page loads, which is `host.js`, `support.js`, `game.js`, `game.wasm` and `game.data` for the template. If one is missing, the command names it and the file that loads it, and `dist/` keeps the last package, folder and zip together. To recover, build the player again and package once more.
 
+### Compressed textures
+
+You do nothing by default:
+
+- **During development (`./dev` and `./dev --web`)**, the importer uses `--textures fast` (uncompressed RGBA8/sRGB8) so model and texture saves stay under 2 s.
+- **When packaging (`./dev package`)**, the starter builds with `--textures compressed`, storing universal UASTC 4×4 textures (about 25% of uncompressed GPU bytes for 4×4-aligned maps). Every device transcodes once at upload to its native format: BC7 on Windows D3D12 and desktop WebGPU, ASTC 4×4 on Apple Silicon and mobile WebGPU, ETC2 RGBA8 on ETC2-only devices, or RGBA8 as a last resort.
+- **Inspect or override.** In the browser, read `window.game.textures` (`format`, `gpuBytes`, `sourceBytes`, `compressedCount`, `transcodedCount`, `forcedUncompressed`). On Windows, `--smoke` prints the same summary line (`textures format=... gpuBytes=...`). To force uncompressed RGBA8 for comparison or troubleshooting, pass `--uncompressed-textures` on Windows or append `?textures=uncompressed` to the browser URL.
+- **KTX2 models.** GLBs that use or require `KHR_texture_basisu` (Basis ETC1S or UASTC) import out of the box with no extra flags, and the build prints per-texture source format, stored format and BC/ASTC/uncompressed GPU byte totals. See [Compressed textures for every WebGPU device](../../engine/assets/README.md#compressed-textures-for-every-webgpu-device) for quality guarantees and limits.
+
 ```sh
 ./dev build --web          # Add --clean if the file stays missing
 ./dev package --web

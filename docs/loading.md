@@ -156,6 +156,17 @@ Do the same for `signature` and `meshSignature` in `engine::animation::ReadOptio
 
 `CancelScope` applies to every read on its thread while it is alive, including reads from a `Reader` opened earlier. A `Reader` that leaves the scope no longer observes the flag. The innermost scope applies, so a scope you add inside a decode hides the stream's own cancellation until it ends. Keep scopes on the stack and keep each flag alive until its scope ends. After `Cancelled`, discard a partly parsed reader and open a new one.
 
+## Compressed textures at upload
+
+Packs compiled with `--textures compressed` store block-aligned images as universal **UASTC 4×4** (`Format::uastc` / `Format::uastcsrgb`, 1 byte/texel). Enable `-DENGINE_BASIS_TRANSCODER=ON` (off by default in standalone `engine/` builds; on in the starter, District and model viewer) so `engine::device` transcodes universal textures at upload time to the best format supported by the active GPU:
+
+- **ASTC 4×4** when `texture-compression-astc` is available (Apple Silicon, iOS, Android; preferred even if BC is also reported)
+- **BC7** on Windows D3D12 and desktop WebGPU adapters reporting `texture-compression-bc`
+- **ETC2 RGBA8** when only `texture-compression-etc2` is available
+- **RGBA8** when no compressed format is available or when `gpu::Config::forceUncompressedTextures = true` (`--uncompressed-textures` on Windows, `?textures=uncompressed` in the browser)
+
+Query the active format and GPU texture byte totals via `Device::textureStats()` or `Pipeline::textureStats()`. Packs written before this change (`Format` 0–4) load identically; unknown format IDs are rejected during pack reading with a message naming `unknown(N)`. Uploading a UASTC texture in a build with `ENGINE_BASIS_TRANSCODER=OFF` throws `std::invalid_argument` naming the format and option. See [Compressed textures for every WebGPU device](../engine/assets/README.md#compressed-textures-for-every-webgpu-device) for the design rationale, byte budgets and limits.
+
 ## Browser builds
 
 Without `-pthread` the stream is cooperative and needs no extra link flags. Files already in the Wasm filesystem load in `chunkBytes` steps. For network content fetch the bytes in the host and submit them. The fetch runs during gameplay and the stream decodes on a later frame.

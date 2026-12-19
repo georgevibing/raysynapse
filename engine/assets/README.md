@@ -55,7 +55,8 @@ Use `-DENGINE_TEST_GLTF=ON` alongside the build options above to [round-trip pro
 
 - Export a rigid triangle scene. Bake mirrored transforms into the mesh and keep world transforms nonsingular with positive determinant. The importer chooses the default scene or the first available scene, retains the hierarchy, decodes Meshopt, dequantizes attributes and generates flat normals if missing. Select [one common UV set](../../docs/import-report.md#keep-the-right-uv-map) per material. The ordinary compiler packs that set into UV0, including when a second set supplies the maps. Each primitive needs a finite pair per vertex. Extra sets, UV animation and separate per-map coordinates are outside the pack format. The importer generates missing UV tangents using MikkTSpace, then welds vertices while preserving seams.
 - For a static GLB with an optional WebP or KTX2 alternative, keep an embedded PNG or JPEG as the core texture source. The default compiler can then build without a compressed decoder. With a Basis directory it still selects the KTX2. A required extension or another direct reference to the unsupported image still blocks conversion. Custom `prepareTextures` hooks retain the original sources. Match the [material sidecar](../materials/README.md#gltf-sidecars) to the same selection.
-- Use PNG, JPEG or KTX2 maps. The ordinary compiler validates JPEG dimensions before decoding to PNG in memory. Keep each JPEG within 16,384 pixels per side and 16,777,216 pixels total. Prefer opaque photos for JPEG. Keep alpha, normal and packed data maps lossless. The static `prepareTextures` hook sees the original JPEG and can replace it before decoding. Supply the directory containing the Basis Universal `basis_transcoder.js` and its Wasm file as the optional third CLI argument for KTX2. Only give the loader trusted transcoder code. BC7 requires block-aligned base extents and device support. Base colour PNG mips use alpha-weighted area filtering in linear light with sRGB decoding. Normal and metallic-roughness PNGs filter each linear channel independently so a zero data value in alpha preserves RGB. Split images used in both colour spaces.
+- Use PNG, JPEG or KTX2 maps. The ordinary compiler validates JPEG dimensions before decoding to PNG in memory. Keep each JPEG within 16,384 pixels per side and 16,777,216 pixels total. Prefer opaque photos for JPEG. Keep alpha, normal and packed data maps lossless. The static `prepareTextures` hook sees the original JPEG and can replace it before decoding. KTX2 textures with Basis ETC1S or UASTC (including GLBs that require `KHR_texture_basisu` with no PNG/JPEG fallback) decode automatically using the pinned Basis Universal `v1_50_0_2` Wasm transcoder cached under `out/tools/basis-1.50.0.2/` and verified by SHA-256. The legacy third CLI argument (`basisDirectory`) still works when you want to transcode KTX2 directly to BC7 using a local transcoder directory; only give it trusted code. Base colour PNG mips use alpha-weighted area filtering in linear light with sRGB decoding. Normal and metallic-roughness PNGs filter each linear channel independently so a zero data value in alpha preserves RGB. Split images used in both colour spaces.
+- Pass `--textures fast` (default during development) to store uncompressed RGBA8/sRGB8 mips for sub-second iteration, or `--textures compressed` to encode block-aligned textures as universal UASTC 4×4 (`uastc` / `uastcsrgb`, 1 byte/texel = 25% of RGBA8 GPU bytes). See [Compressed textures for every WebGPU device](#compressed-textures-for-every-webgpu-device).
 - A material has one uniform emissive RGB value. The default `compile.mjs` CLI warns once on stderr if any input material references `emissiveTexture`, even an unused material. It preserves the previous pack and exit behaviour. Split luminous regions into separate materials before export. The filtered path still rejects emissive maps. Direct `compileScene` callers can check `source.getEmissiveTexture()` in `describeMaterial` on the default path.
 - Supported material data includes linear base colour, emissive colour and strength, roughness, metallic, normal scale, alpha mode and cutoff, and two-sided rendering. Bake texture transforms and any extra material effects before exporting. Use the [animation compiler](../animation/README.md) for skins, morph targets and animation tracks.
 - To author a [material library alongside the pack](../materials/README.md#gltf-sidecars), pass a collector to `compileScene`. The optional `describeMaterial(source, record, textures)` callback observes each original glTF material, its adjusted pack record and the shared image list. Read them without mutation. The collector keeps scalar clear coat, anisotropy, unlit mode and stable map names in a separate JSON file.
@@ -103,6 +104,49 @@ The standalone sidecar command also accepts a trailing `--surface-filtering`. Us
 - For an active normal map, the compiler bakes the roughness factor into green, adds unresolved variance from scaled normals during reduction and sets the packed factor to one. This may add an ORM image. A single scalar lobe approximates directional or multimodal scratches. Recompile after changing normal scale, roughness or mask threshold to recalibrate the mips. Runtime material edits multiply the already compiled response.
 - In this mode `prepareTextures` receives source images before semantic splitting. The optional fourth callback argument to `describeMaterial` reports `{ surfaceFiltering }`. On filtered imports the image list exposes final names through `getName()`. One source image may produce several bindings with different colour spaces, cutoffs or normal scales. Name collisions receive deterministic suffixes such as `~2`. Bind by the resulting sidecar IDs. Reserve extra texture slots after the returned material maps.
 
+## Compressed textures for every WebGPU device
+
+A developer does nothing by default during development: `./dev` runs the importer with `--textures fast` (uncompressed RGBA8/sRGB8) so live model saves stay well under 2 s. When you package to share (`./dev package`), the starter runs the same importer with `--textures compressed`, storing universal **UASTC 4×4** blocks (`Format::uastc` = 9 for linear maps, `Format::uastcsrgb` = 10 for sRGB maps) inside the existing `SCENE001` and `SKIN0001` packs.
+
+```sh
+node engine/assets/compile.mjs models/prop.glb out/prop.pack --textures compressed
+node engine/animation/model.mjs models/hero.glb out/hero --textures compressed
+```
+
+### What each device samples and expected bytes
+
+At upload time, `engine::device` (when built with `-DENGINE_BASIS_TRANSCODER=ON`, which defaults to `OFF` in standalone `engine/` builds and `ON` in the starter, District and model viewer) transcodes universal UASTC 4×4 blocks directly to the best format the active GPU reports:
+
+| Device capabilities reported | Selected GPU format | GPU bytes vs RGBA8 | Notes |
+|---|---|---|---|
+| ASTC 4×4 (Apple Silicon, iOS, Android; also chosen when both ASTC and BC are present) | `astc-4x4-unorm` / `astc-4x4-unorm-srgb` | 25% (1 B/texel) | Lossless 1:1 subset of UASTC 4×4 |
+| BC only (Windows D3D12, desktop WebGPU on NVIDIA/AMD/Intel) | `bc7-rgba-unorm` / `bc7-rgba-unorm-srgb` | 25% (1 B/texel) | Direct UASTC→BC7 transcode |
+| ETC2 only (older WebGPU adapters without ASTC or BC) | `etc2-rgba8unorm` / `etc2-rgba8unorm-srgb` | 25% (1 B/texel) | 4 bpp RGB + 4 bpp EAC alpha; lower normal-map accuracy than ASTC/BC7 |
+| None, or forced uncompressed | `rgba8unorm` / `rgba8unorm-srgb` | 100% (4 B/texel) | Software fallback; reported in `textureStats()` |
+
+Web hosts request whichever of `texture-compression-bc`, `texture-compression-astc` and `texture-compression-etc2` the adapter exposes without requiring any, so an adapter with none still starts and falls back to RGBA8. Inspect the active selection and GPU texture bytes at run time with `Device::textureStats()` / `Pipeline::textureStats()` in C++, or `window.game.textures` on the starter and District web page. Force the uncompressed fallback for A/B comparison or troubleshooting with `gpu::Config::forceUncompressedTextures = true`, `--uncompressed-textures` on Windows or `?textures=uncompressed` in the browser.
+
+### Design choice: universal UASTC 4×4 vs precompressed variants
+
+We compared the two standard cross-device compressed texture designs:
+
+- **(a) Universal intermediate (chosen)**: store UASTC 4×4 blocks in the pack and transcode at upload in C++ via an optional, pinned, off-by-default Basis Universal `v1_50_0_2` transcoder (`ENGINE_BASIS_TRANSCODER`, Apache-2.0, recorded in [NOTICES.md](../../NOTICES.md)).
+- **(b) Precompressed variants**: encode separate BC7, ASTC 4×4 and ETC2 RGBA8 copies per texture and select or split variants per target platform.
+
+Design (a) was chosen for four reasons grounded in the [Khronos KTX 2.0 specification](https://registry.khronos.org/KTX/specs/2.0/ktxspec.v2.html), [`KHR_texture_basisu`](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_texture_basisu), the [Basis Universal UASTC specification](https://github.com/BinomialLLC/basis_universal/wiki/UASTC-Texture-Specification), [three.js `KTX2Loader`](https://github.com/mrdoob/three.js/blob/dev/examples/jsm/loaders/KTX2Loader.js) and [Google Filament](https://github.com/google/filament):
+
+1. **One pack on any static host.** A single `SCENE001`/`SKIN0001` pack works on Windows D3D12, desktop WebGPU and mobile WebGPU with no server-side variant routing and no 3× archive bloat.
+2. **Existing pack ABI preserved.** Adding `Format` enum values 5–10 (`astc4x4`, `astc4x4srgb`, `etc2`, `etc2srgb`, `uastc`, `uastcsrgb`) keeps every pack produced earlier loading identically without a pack version rewrite.
+3. **Quality matches PBR needs.** UASTC 4×4 is a high-quality 8 bpp subset of ASTC 4×4 that transcodes cleanly to BC7 and ASTC 4×4 while preserving tangent-space normal maps, 4-channel ORM + emission-scale alpha and cutout masks. Selection priority (`ASTC 4×4 > BC7 > ETC2 RGBA8 > RGBA8`) matches three.js `KTX2Loader` and Filament's UASTC preference.
+4. **Opt-in dependency.** Standalone `engine/` builds keep `ENGINE_BASIS_TRANSCODER=OFF` by default; attempting to upload a UASTC texture without the transcoder throws an explicit error naming the format and option.
+
+### Limits
+
+- Base dimensions must be multiples of 4 to store UASTC 4×4 blocks (D3D12 and WebGPU block-alignment requirement). Non-4-aligned textures (such as `13×19` or `1×1`) stay uncompressed (`rgba8`/`srgb8`) automatically.
+- Complete mip chains down to `1×1` are encoded per level; encoding is deterministic for identical inputs and options.
+- HUD sprites require uncompressed `rgba8` / `srgb8` textures and refuse block-compressed or universal formats with an error naming the format and `"HUD sprite"`. See [feature compatibility](../../docs/game-api.md#which-features-work-together).
+- ETC2 RGBA8 uses 4 bpp shared-luminance RGB encoding; on ETC2-only devices without ASTC or BC, tangent-space normal maps and steep small mips have lower fidelity than ASTC 4×4 and BC7.
+
 ## Write a scene in code
 
 Call [writePack(output, scene, options)](pack.mjs) directly from a Node script. Use [studio.mjs](studio.mjs) as a working example. The little-endian `SCENE001` format starts with the eight-byte signature and six unsigned 32-bit counts for nodes, draws, materials, textures, vertices and indices. Integers and floats occupy four bytes. Names are a 32-bit byte count followed by 1–4096 UTF-8 bytes. Records are contiguous and use the following order.
@@ -114,6 +158,6 @@ Call [writePack(output, scene, options)](pack.mjs) directly from a Node script. 
 | `materials` | Name, 11 factors (RGBA, emission RGB, roughness, metallic, normal scale, cutoff), three map indices (base, normal, metallic-roughness, −1 if missing), blend and two-sided flags. |
 | `vertices` | Array of `Float32Array` chunks. Each vertex is position XYZ, normal XYZ, UV, tangent XYZW with handedness, colour RGBA. |
 | `indices` | Array of `Uint32Array` triangle chunks. Draws may reuse ranges. |
-| `textures` | Optional array of records or zero-argument functions returning them. Each record supplies name, width, height, format and `mips` as typed arrays in descending size. Format IDs 0–4 are linear RGBA8, sRGB RGBA8, RGBA16F, linear BC7 and sRGB BC7. |
+| `textures` | Optional array of records or zero-argument functions returning them. Each record supplies name, width, height, format and `mips` as typed arrays in descending size. Format IDs: 0 `rgba8`, 1 `srgb8`, 2 `rgba16f`, 3 `bc7`, 4 `bc7srgb`, 5 `astc4x4`, 6 `astc4x4srgb`, 7 `etc2`, 8 `etc2srgb`, 9 `uastc`, 10 `uastcsrgb`. Unknown format IDs are rejected with a message naming `unknown(N)`. |
 
 The reader rejects malformed signatures, counts, hierarchy, transforms, positions, draw and material references, index ranges, image sizes, truncated input and trailing data with `std::runtime_error`. It loads resident buffers and assumes trusted offline assets. The author must supply accurate local bounds, useful normals and tangents, and valid texels. There is no streaming, checksum or automatic conversion between versions.

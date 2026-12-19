@@ -38,6 +38,7 @@ Follow the [working starter loop](../examples/starter/template/main.cpp) for the
 | Changing coverage and shadow resolution | [Prepared raster profiles](quality-plan.md#change-coverage-during-gameplay) | Prepare a supported pair during setup. Check the return value before changing the settings menu. |
 | GPU visibility | [Direct forward culling](culling.md) | Pipeline and offscreen views take direct packets. Check the actual path and fallback counters. |
 | Ray queries | [Windows DXR](../engine/device/README.md) | Check `tracing()`. Select raster for a shared Windows and browser baseline. |
+| Compressed and universal textures | [`--textures compressed`](../engine/assets/README.md#compressed-textures-for-every-webgpu-device) with `ENGINE_BASIS_TRANSCODER` | Works on initial scene upload, `Pipeline::edit`/Stage load, `stage.retexture`, `MeshStream` map batches (when `Limits::{bc7,astc,etc2,uastc}` opt in) and `setMaterialMaps`/`cacheMaterialMaps` on both D3D12 and WebGPU. HUD sprites require uncompressed `rgba8`/`srgb8` and throw naming the format and `"HUD sprite"`. Builds with `ENGINE_BASIS_TRANSCODER=OFF` reject `uastc`/`uastcsrgb` naming the format and option. |
 
 [Signal Crossing](../examples/stage-check/README.md#signal-crossing) exercises both rows together. Switch size using preallocated targets. For a single view, see [automatic resolution and touch](reach.md). Compare [coverage bloom and history rejection](lighting-motion.md) with key 4 in a new starter.
 
