@@ -38,6 +38,8 @@ template <typename Item> int named(const std::vector<Item>& items, std::string_v
     return -1;
 }
 
+} // namespace
+
 glm::vec4 sampleTrack(const Track& track, float t) {
     const auto& times = track.times;
     const auto& values = track.values;
@@ -67,6 +69,7 @@ glm::vec4 sampleTrack(const Track& track, float t) {
     return glm::mix(a, b, f);
 }
 
+namespace {
 glm::vec3 perpendicular(glm::vec3 unit) {
     glm::vec3 axis = std::abs(unit.x) < 0.75f ? glm::vec3(1, 0, 0) : glm::vec3(0, 1, 0);
     return glm::normalize(glm::cross(unit, axis));
@@ -265,7 +268,7 @@ bool Player::bind(const Rig& asset) {
     rig = &asset;
     current = outgoing = {};
     fade = elapsed = 0;
-    frozen = false;
+    frozen = held = false;
     lower = upperBound = glm::vec3(0);
     pose.local.resize(asset.bones.size());
     pose.weights.resize(asset.morphs.size());
@@ -321,7 +324,9 @@ bool Player::play(int id, bool loop, float fadeSeconds) {
         return false;
     // Keep outgoing motion live. A second interruption snapshots the visible blend instead
     // of jumping to either endpoint or growing an unbounded chain of cursors.
-    frozen = fade > 0 || current.id < 0;
+    // A driven pose is what the viewer sees, so fade from it like any other visible blend.
+    frozen = fade > 0 || current.id < 0 || held;
+    held = false;
     if (frozen && fadeSeconds > 0)
         source = pose;
     outgoing = current;
@@ -380,7 +385,7 @@ bool Player::resumeFrom(const Player& prior) {
     outgoing = previous;
     fade = prior.fade;
     elapsed = prior.elapsed;
-    frozen = false;
+    frozen = held = false;
     lower = upperBound = glm::vec3(0);
     return advance(0);
 }
@@ -408,6 +413,7 @@ bool Player::seek(double seconds) {
     if (!bound() || !std::isfinite(seconds) || seconds < 0)
         return false;
     current.time = elapsed = fade = 0;
+    held = false;
     return advance(seconds);
 }
 
@@ -443,6 +449,8 @@ void Player::sample(const Cursor& cursor, Pose& dst) const {
 bool Player::advance(double dt) {
     if (!bound() || !std::isfinite(dt) || dt < 0)
         return false;
+    if (held)
+        return true;
     tick(current, dt);
     sample(current, pose);
     if (fade > 0 && (elapsed += dt) < fade) {
@@ -463,6 +471,30 @@ bool Player::advance(double dt) {
     } else {
         fade = 0;
     }
+    updateWorld();
+    return true;
+}
+
+bool Player::drive(std::span<const Transform> locals, std::span<const float> weights) {
+    if (!bound() || locals.size() != pose.local.size() || (!weights.empty() && weights.size() != pose.weights.size()))
+        return false;
+    for (const auto& t : locals)
+        if (!finite(t.translation) || !validRotation(t.rotation) || !finite(t.scale))
+            return false;
+    for (float w : weights)
+        if (!std::isfinite(w))
+            return false;
+    for (size_t i = 0; i < locals.size(); ++i) {
+        pose.local[i] = locals[i];
+        pose.local[i].rotation = glm::normalize(locals[i].rotation);
+    }
+    if (weights.empty())
+        for (size_t i = 0; i < pose.weights.size(); ++i)
+            pose.weights[i] = rig->morphs[i].rest;
+    else
+        std::copy(weights.begin(), weights.end(), pose.weights.begin());
+    fade = 0;
+    held = true;
     updateWorld();
     return true;
 }

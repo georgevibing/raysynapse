@@ -52,6 +52,9 @@ struct Clip {
     float duration = 0;
     std::vector<Track> tracks;
 };
+// Value of a valid track at a time in seconds, clamped to its first and last key. Rotations
+// come back as xyzw and are not normalized. The player and the animation graph share it.
+glm::vec4 sampleTrack(const Track& track, float seconds);
 struct Cue {
     double time;
     std::string_view name;
@@ -93,6 +96,13 @@ class Player {
     // Reapply layers, morph overrides and IK, then skin to refresh bounds and seed new history.
     bool resumeFrom(const Player& prior);
     bool advance(double dt);
+    // Show a pose computed elsewhere, for example by an Animator, instead of clip playback.
+    // locals holds one transform per bone and weights one value per morph, or none to keep the
+    // rest weights. Until the next play, seek, resumeFrom or bind, advance only checks its time
+    // and keeps this pose, so Stage::update skins it. Layers, rotate, aim, reach and morph still
+    // apply on top. A wrong count or a nonfinite value returns false and changes nothing.
+    bool drive(std::span<const Transform> locals, std::span<const float> weights = {});
+    [[nodiscard]] bool driven() const { return bound() && held; }
     // Sample a clip absolutely, discarding fades. Looping samples wrap at the end.
     bool seek(double seconds);
     double time() const { return bound() ? current.time : 0; }
@@ -146,7 +156,7 @@ class Player {
     Cursor current, outgoing;
     Pose pose, source;
     double fade = 0, elapsed = 0;
-    bool frozen = false;
+    bool frozen = false, held = false;
     std::vector<glm::mat4> world, palette;
     std::vector<Vertex> morphed;
     std::vector<float> packed;
