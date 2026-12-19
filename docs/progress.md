@@ -2,6 +2,23 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Estimate albedo detail
+
+**19 December 2026 · P1.5 · Experimental.** Press **7** in the [source viewer](controls.md#check-texture-detail), **0** to clear. This single-frame raster mode keeps the current sample count and resets history. The regular view stays selected at launch. No new resource bindings.
+
+- **Decision.** Use the [pyramid](https://my.eng.utah.edu/~cs5610/handouts/mipmap.pdf) and [footprint](https://pbr-book.org/4ed/Textures_and_Materials/Image_Texture) model. Like [Unity's ComputeTextureLOD](https://github.com/Unity-Technologies/Graphics/blob/master/Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl#L901-L915), measure the larger derivative in texels. Inferring a [full chain from dimensions](https://github.com/mrdoob/three.js/blob/r181/src/nodes/utils/MaxMipLevelNode.js#L81) would misidentify single-level textures. Query the actual [level count](https://www.w3.org/TR/WGSL/#texturenumlevels). Neither the shader nor the colour scale identifies individual anisotropic samples.
+- **Proof.** [Replay the panel](viewer-review.md#verify-the-mip-inspector). One early camera cropped a tile and the first test wrongly assumed 4× forced sample-frequency alpha. Keep all tiles in frame and select coverage explicitly. All 160 centres matched the pinhole reference within one code at 1× and 4× across five poses including return, eight tiles and both APIs. A separate metrics build with `quality.sampleCutouts = true` at 4× and `engine_stage_photometric_cutouts(viewer-metrics)` passed all 80 centres using `check FOLDER --sample-cutouts`. Only the masked tile switched to fixed level zero. The web shortcut sequence **7 → Shift+I → I → 0** worked. Changing light left the panel unchanged. Independent review of Night Line frames 7, 9 and 10 and the returning panel found no wrong colours. All 20 matched default and Studio PNGs were byte-identical to the prior viewer (`0999c7d`, unchanged device sources through `7462fb3`).
+- **Cost.** RTX 4090, driver 616.92, Night Line orbit at 1672 × 941, 4×. Each mode ran three alternating trials of 60 warmup + 360 measured frames after separate camera, clock and activation checks. Worst GPU p95 for default, Studio and inspection was 4.96 / 5.21 / 0.94 ms on D3D12 and 5.77 / 6.03 / 2.04 ms on Chromium WebGPU. The diagnostic bypasses lighting. Across those 18 trials GPU p99 stayed below 6.23 ms, CPU p95/p99 below 0.64/0.82 ms and maximum frame wait plus work below 11 ms. Reported payload was 425,189,376 / 358,866,924 bytes. Presentation, startup and game frame time are separate.
+- **Open.** Native Studio GPU p95 medians rose 5.107 → 5.199 ms. Running the control first gave 5.116 → 5.152 ms, mostly in the scene pass. Web Studio stayed at 6.029 ms. No claim of zero cost. Keep the current single shader until game profiling shows a meaningful loss or a separate diagnostic pipeline can be tested without adding startup cost. The full [qualification](qualification.md) remains open.
+
+## Follow a dispatch ticket
+
+**19 December 2026 · P2.1 · Experimental.** [Drop a parcel](fx.md#keep-the-projection-attached) in Night Shift. The ticket is clipped against paper in the parcel's local coordinates, 0.4 mm above the face. The wrapper, woven ties and ticket use one shared asset set for eight slots. No example identifiers or textures entered the engine.
+
+[Three.js](https://github.com/mrdoob/three.js/blob/r181/examples/jsm/geometries/DecalGeometry.js) clips in projector space. [Babylon.js](https://github.com/BabylonJS/Babylon.js/blob/8.32.0/packages/dev/core/src/Meshes/Builders/decalBuilder.ts) can keep the result local. Using the existing local projection avoids rebuilding triangles during play. The first ticket crowding the time and ties blending into the paper prompted wider spacing and striped binding.
+
+Run `make game` for face area, orientation, removal, target and pool reuse checks. At 1280 × 720, replay **N**, look down, zoom, remove, turn left and spawn again. Fly closer, zoom and remove. The native session driver and real browser input covered 146 fixed steps with 26 sampled frames each on both forward and Pipeline. Independent review of 40 frames found no ticket slip or residue after removal at steps 55 and 145. The small type needs a close view. Weak floor shadows can make the box look suspended at 53 and 136. Check actual receiver and light coverage before changing the geometry. This checks rigid attachment and colour. Continuous object spin, deforming surfaces, overlapping wear, normal and roughness layers, separate reuse and game cost remain open.
+
 ## Recover a slow start
 
 P1.3 · 19 December 2026 · Night Shift on RTX 4090, driver 616.92 and Chromium 160.0.8195.19.

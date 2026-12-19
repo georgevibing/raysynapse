@@ -14,7 +14,7 @@
     <canvas
       id="canvas"
       tabindex="0"
-      aria-label="Interactive 3D model viewport. Drag or use arrow keys to orbit. Scroll, pinch, or press plus and minus to zoom. Press Space to toggle key light sweep, T to play a camera take, P to pause a stage or rig, Y for Studio look, I to cycle debug inspector, B for bloom, F for filmic tone curve, backtick for free flight, R to reset, or drop a local GLB file."
+      aria-label="Interactive 3D model viewport. Drag or use arrow keys to orbit. Scroll, pinch, or press plus and minus to zoom. Press Space to toggle key light sweep, T to play a camera take, P to pause a stage or rig, Y for Studio look, I or Shift+I to cycle inspection views, 7 to estimate the albedo mip, 0 to clear inspection, B for bloom, F for filmic tone curve, backtick for free flight, R to reset, or drop a local GLB file."
     ></canvas>
 
     <div class="reticle" aria-hidden="true">
@@ -319,7 +319,11 @@
               <option value="4">4 · History</option>
               <option value="5">5 · HDR headroom</option>
               <option value="6">6 · Shaded normals</option>
+              <option value="7">7 · Albedo mip estimate</option>
             </select>
+            <p class="asset-stats" id="albedo-mip-key" hidden>
+              Cyan 0 · green 2 · yellow 4 · red 6 · magenta 8+. Grey means no mip chain.
+            </p>
           </div>
 
           <div class="control-row">
@@ -441,7 +445,8 @@
             <div><dt><kbd>Space</kbd></dt><dd>Light sweep</dd></div>
             <div><dt><kbd>`</kbd></dt><dd>Free flight</dd></div>
             <div><dt><kbd>Y</kbd></dt><dd>Studio</dd></div>
-            <div><dt><kbd>I</kbd></dt><dd>Debug view</dd></div>
+            <div><dt><kbd>I</kbd></dt><dd>Cycle inspector</dd></div>
+            <div><dt><kbd>7</kbd> / <kbd>0</kbd></dt><dd>Mip estimate / off</dd></div>
             <div><dt><kbd>B</kbd></dt><dd>Bloom</dd></div>
             <div><dt><kbd>F</kbd></dt><dd>Filmic curve</dd></div>
             <div><dt><kbd>R</kbd></dt><dd>Reset view</dd></div>
@@ -597,7 +602,8 @@
           <dl>
             <div><dt><kbd>U</kbd></dt><dd>Reload local stage or rig files</dd></div>
             <div><dt><kbd>Y</kbd></dt><dd>Toggle Studio with current finish settings</dd></div>
-            <div><dt><kbd>I</kbd></dt><dd>Cycle debug: off, luminance, motion, depth, history, HDR headroom, shaded normals</dd></div>
+            <div><dt><kbd>I</kbd> / <kbd>Shift</kbd> + <kbd>I</kbd></dt><dd>Next or previous inspector view</dd></div>
+            <div><dt><kbd>7</kbd> / <kbd>0</kbd></dt><dd>Albedo mip estimate or clear inspection</dd></div>
             <div><dt><kbd>B</kbd></dt><dd>Toggle bloom strength</dd></div>
             <div><dt><kbd>F</kbd></dt><dd>Toggle filmic tone curve</dd></div>
             <div><dt><kbd>1</kbd>–<kbd>4</kbd></dt><dd>Quality: Performance (Low), Balanced (Standard), High, Cinematic (<kbd>5</kbd>: Reference offline-only)</dd></div>

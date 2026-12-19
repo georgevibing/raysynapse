@@ -14,7 +14,7 @@ The three [world flights](examples/worlds/README.md), recordings in `website/med
 
 ### Night Shift and renderer examples
 
-[Night Shift](examples/game/README.md) uses the station pack credited below. The clerk and Tally, express, concourse, platform, city, [bitmap lettering](examples/game/font.hpp) and the original procedural surface patterns are project art built from C++ under the project license. The [weather](examples/weather/), [detail](examples/lod/) and [skin comparison](examples/skin-probe/) examples use code or project fixtures.
+[Night Shift](examples/game/README.md) uses the station pack credited below. The clerk and Tally, express, concourse, platform, city, [bitmap lettering](examples/game/font.hpp), [parcel paper, binding and ticket](examples/game/parcel-label.hpp) and the original procedural surface patterns are project art built from C++ under the project license. The [weather](examples/weather/), [detail](examples/lod/) and [skin comparison](examples/skin-probe/) examples use code or project fixtures.
 
 The [clerk clips](examples/game/clerk-clips.hpp) were created on 18 December 2026 with original joint constraints, [NVIDIA Kimodo](https://github.com/nv-tlabs/kimodo) and [Kimodo-SOMA-RP-v1.2](https://huggingface.co/nvidia/Kimodo-SOMA-RP-v1.2), then fitted and baked in Blender 5.1. See the [recipe, versions, seeds and source hashes](examples/game/author/kimodo/README.md). Kimodo code is licensed under Apache-2.0 and the model under the [NVIDIA Open Model License](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/). The example distributes our animation output and authoring scripts only. No weights, model code, motion library or third-party character assets are included.
 

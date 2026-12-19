@@ -34,6 +34,7 @@ import {
   QUALITY_PRESET,
 } from './quality.mjs';
 import {
+  ALBEDO_MIP_DEBUG,
   applyStudioToModule,
   createStudioState,
   createTaaSettler,
@@ -96,6 +97,7 @@ const el = {
   btnFilmicPanel: document.getElementById('btn-filmic-panel'),
   selectDebug: document.getElementById('select-debug'),
   outDebug: document.getElementById('out-debug'),
+  albedoMipKey: document.getElementById('albedo-mip-key'),
   rangeFocal: document.getElementById('range-focal'),
   outFocal: document.getElementById('out-focal'),
   btnFocalDec: document.getElementById('btn-focal-dec'),
@@ -468,6 +470,7 @@ function syncStudioUI() {
   const debugMode = getDebugMode(studio.debug);
   if (el.selectDebug) el.selectDebug.value = String(debugMode.index);
   if (el.outDebug) el.outDebug.value = debugMode.label;
+  if (el.albedoMipKey) el.albedoMipKey.hidden = !studio.enabled || debugMode.index !== ALBEDO_MIP_DEBUG;
 
   if (el.rangeFocal) el.rangeFocal.value = String(studio.focalMm);
   if (el.outFocal) el.outFocal.value = formatFocalMm(studio.focalMm);
@@ -677,10 +680,20 @@ function handleToggleStudio() {
   announce(result.enabled ? 'Studio look enabled' : 'Studio look disabled');
 }
 
-function handleCycleDebug() {
+function handleDebug({ index, backwards = false }) {
   if (!state.module || state.fatal) return;
-  const mode = cycleDebugMode(state.studio);
-  commitStudioChange();
+  if (index === undefined) {
+    cycleDebugMode(state.studio, backwards);
+  } else {
+    // A direct shortcut can restore a selected inspection view after Studio was switched off.
+    const restore = index > 0 && index === state.studio.debug && !state.studio.enabled;
+    if (!setDebugMode(state.studio, index) && !restore) {
+      syncStudioUI();
+      return;
+    }
+  }
+  const mode = getDebugMode(state.studio.debug);
+  commitStudioChange({ activate: mode.index !== 0 });
   announce(`Debug inspector: ${mode.label}`);
 }
 
@@ -1346,7 +1359,12 @@ function wireKeyboardControls() {
       }
       if (e.code === 'KeyI') {
         e.preventDefault();
-        if (!e.repeat) handleCycleDebug();
+        if (!e.repeat) handleDebug({ backwards: e.shiftKey });
+        return;
+      }
+      if (!e.shiftKey && (e.code === 'Digit7' || e.code === 'Digit0')) {
+        e.preventDefault();
+        if (!e.repeat) handleDebug({ index: e.code === 'Digit7' ? ALBEDO_MIP_DEBUG : 0 });
         return;
       }
       if (e.code === 'KeyB') {
@@ -1485,12 +1503,7 @@ function wireToolbarAndInspector() {
   el.btnBloomPanel?.addEventListener('click', handleToggleBloom);
   el.btnFilmicPanel?.addEventListener('click', handleToggleFilmic);
   el.selectDebug?.addEventListener('change', () => {
-    if (setDebugMode(state.studio, Number(el.selectDebug.value))) {
-      commitStudioChange();
-      announce(`Debug inspector: ${getDebugMode(state.studio.debug).label}`);
-    } else {
-      syncStudioUI();
-    }
+    handleDebug({ index: Number(el.selectDebug.value) });
   });
   el.rangeFocal?.addEventListener('input', () => {
     if (setFocalMm(state.studio, Number(el.rangeFocal.value))) {

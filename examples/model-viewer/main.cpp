@@ -292,6 +292,7 @@ struct StudioControlState {
 [[nodiscard]] const wchar_t* debugModeLabelW(int debugMode) noexcept {
     constexpr std::array<const wchar_t*, model_viewer::kMaxFinishDebug + 1> kLabels{
         L"Off", L"Luminance", L"Motion", L"Depth", L"History", L"HDR headroom", L"Shaded normals",
+        L"Albedo mip estimate",
     };
     return kLabels[static_cast<size_t>(std::clamp(debugMode, 0, model_viewer::kMaxFinishDebug))];
 }
@@ -330,7 +331,7 @@ struct StudioControlState {
     const auto [ptr, ec] = std::from_chars(begin, end, parsed);
     if (ec != std::errc{} || ptr != end || parsed < 0 || parsed > model_viewer::kMaxFinishDebug) {
         throw std::invalid_argument("Invalid --debug '" + std::string(value) +
-                                    "' (expected integer 0..6)");
+                                    "' (expected integer 0..7)");
     }
     return parsed;
 }
@@ -536,7 +537,7 @@ void printUsage() {
     std::puts(
         "Usage: model-viewer.exe [model.pack|model.rig] [--capture path.png] [--quality preset]\n"
         "                        [--no-shadows] [--benchmark] [--studio] [--tone neutral|filmic]\n"
-        "                        [--debug 0..6] [--bloom 0..1] [--exposure -4..4]\n"
+        "                        [--debug 0..7] [--bloom 0..1] [--exposure -4..4]\n"
         "                        [--temperature -1..1] [--contrast 0.5..1.8] [--saturation 0..2]\n"
         "\n"
         "Options:\n"
@@ -554,8 +555,8 @@ void printUsage() {
         "  --view yaw pitch zoom light Orbit angles in radians and zoom factor, then light azimuth in radians\n"
         "  --studio                    Enable Studio look (TAA, filmic, neutral balance, bloom 0.12)\n"
         "  --tone neutral|filmic       Select Studio tone curve and enable Studio (default: filmic)\n"
-        "  --debug 0..6                Select debug view (0 off, 1 luminance, 2 motion, 3 depth,\n"
-        "                              4 history, 5 HDR headroom, 6 shaded normals)\n"
+        "  --debug 0..7                Select debug view (0 off, 1 luminance, 2 motion, 3 depth,\n"
+        "                              4 history, 5 HDR headroom, 6 shaded normals, 7 Albedo mip estimate)\n"
         "  --bloom 0..1                Set bloom strength (default: 0.12 in Studio)\n"
         "  --exposure -4..4            Set exposure in EV and enable Studio (default: 0)\n"
         "  --temperature -1..1         Set white balance and enable Studio (default: 0)\n"
@@ -578,7 +579,9 @@ void printUsage() {
         "  U               Reload source inputs from disk (not available for --orrery)\n"
         "  Y               Toggle Studio look (keeps tone and bloom settings)\n"
         "  F               Toggle Studio tone curve (filmic / neutral)\n"
-        "  I               Cycle debug view (off, luminance, motion, depth, history, HDR headroom, shaded normals)\n"
+        "  I / Shift+I     Next / previous debug view\n"
+        "  7 / 0           Inspect the albedo mip estimate / clear the debug view\n"
+        "                  Cyan 0, green 2, yellow 4, red 6, magenta 8+, grey means no mip chain\n"
         "  B               Toggle bloom\n"
         "  - / =           Adjust lens focal length (-/+5 mm at 24 mm sensor)\n"
         "  [ / ]           Adjust exposure EV (-/+0.25 EV)\n"
@@ -794,6 +797,11 @@ class NativeWindow {
         if (!handle || !viewer)
             return;
         std::wstring status;
+        const bool mip = studioState.studio && studioState.debug == model_viewer::kAlbedoMipDebug;
+        if (mip) {
+            status += std::format(L"  |  {}  |  Cyan 0, green 2, yellow 4, red 6, magenta 8+, grey no chain  |  0 clear",
+                                  debugModeLabelW(studioState.debug));
+        }
         status += L"  |  " + widenAscii(formatQualitySummary(viewer->qualityPlan()));
         if (!qualityNotice.empty()) {
             status += L"  |  " + qualityNotice;
@@ -826,7 +834,7 @@ class NativeWindow {
                                   studioState.filmic ? L"Filmic" : L"Neutral", studioState.focalMm,
                                   studioState.exposureEV, studioState.bloom > 0.0f ? L" Bloom" : L"");
         }
-        if (studioState.debug != 0) {
+        if (studioState.studio && studioState.debug != 0 && !mip) {
             status += std::format(L"  |  Debug: {}", debugModeLabelW(studioState.debug));
         }
         if (viewer->camera.isFlying()) {
@@ -1024,11 +1032,18 @@ class NativeWindow {
             updateTitle();
             return;
         }
-        if (key == 'I') {
-            if (repeated)
+        if (key == 'I' || key == '7' || key == '0') {
+            const bool backwards = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+            if (repeated || (backwards && key != 'I') || (GetKeyState(VK_CONTROL) & 0x8000) ||
+                (GetKeyState(VK_MENU) & 0x8000) || (GetKeyState(VK_LWIN) & 0x8000) ||
+                (GetKeyState(VK_RWIN) & 0x8000))
                 return;
-            studioState.debug = (studioState.debug + 1) % (model_viewer::kMaxFinishDebug + 1);
-            studioState.studio = true;
+            if (key == 'I')
+                studioState.debug = model_viewer::cycleFinishDebug(studioState.debug, backwards);
+            else
+                studioState.debug = key == '7' ? model_viewer::kAlbedoMipDebug : 0;
+            if (studioState.debug != 0)
+                studioState.studio = true;
             studioState.applyAll(*viewer);
             updateTitle();
             return;

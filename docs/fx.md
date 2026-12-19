@@ -48,6 +48,8 @@ Look for an 80 × 40 cm label raised 2 mm above the panel. The sparks rise and d
 
 The scene overload uses the receiver’s cached world transform. For a rigid moving object, project its local vertices and draw index slice with the span overload, omit the world matrix, specify the box in local space and attach the result to the receiver node. Reproject if the surface deforms. Use a shallow box and a positive `minNormalDot` to exclude neighbouring surfaces. An optional `edgeFade` in [0, 0.5] fades toward both depth limits. Corners are clipped against six planes and winding accounts for mirrored source transforms.
 
+Try it in [Night Shift](../examples/game/README.md). Press **N**, look down, then hold **Z**. The printed ticket should stay on the paper between the bindings. Press **X**, turn and press **N** again. The old ticket should disappear with its box. The [parcel builder](../examples/game/props.hpp) clips once in local space and uses the same scene node for the wrapper and print. The narrow projector depth and facing test exclude the sides and bottom.
+
 The projector creates a separate surface draw. It does not write into the receiver’s normal or roughness textures. Use [regular materials](../engine/render/material.hpp) and inspect oblique views for depth conflicts. Keep `surfaceOffset` within both the budget and the box half-depth.
 
 ## Animate safely

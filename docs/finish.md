@@ -27,9 +27,9 @@ Look for a warmer neutral surface, a smooth transition to white and a narrow glo
 | `contrast` | 1 | 0.5 to 2, slope at 18% display-linear grey |
 | `saturation` | 1 | 0 to 2, from grey to stronger colour within gamut |
 | `bloom` | 0 | 0 to 1, local glow strength |
-| `debug` | 0 | Integer 0 to 6, select an inspection view |
+| `debug` | 0 | Integer 0 to 7, select an inspection view |
 
-Nonfinite or out-of-range values throw `std::invalid_argument` before submission. Correct the setting and draw again. Grading and modes 0–5 preserve temporal history. Switching into or out of mode 6 resets history. Camera cuts and changes to exposure or scene lighting retain their usual reset rules. Photometric measurement bypasses display processing in modes 0–5 and rejects mode 6.
+Nonfinite or out-of-range values throw `std::invalid_argument` before submission. Correct the setting and draw again. Grading and modes 0–5 preserve temporal history. Switching into, between or out of modes 6 and 7 resets history. Camera cuts and changes to exposure or scene lighting retain their usual reset rules. Photometric measurement bypasses display processing in modes 0–5 and rejects modes 6 and 7.
 
 ## Diagnostic modes
 
@@ -42,8 +42,11 @@ Nonfinite or out-of-range values throw `std::invalid_argument` before submission
 | 4 | History contribution. Red means zero weight. Amber to green shows increasing reuse. Check a static light and moving camera before testing a cut |
 | 5 | HDR headroom before grading. Yellow, orange and magenta begin at peak RGB values of 1, 4 and 16. Bright colours can still retain detail after tone mapping |
 | 6 | [Shaded world normals](controls.md#check-a-shading-normal). Red, green and blue encode X, Y and Z from −1 to +1. A face pointing along +Z gives approximately (128, 128, 255) |
+| 7 | [Albedo mip estimate](controls.md#check-texture-detail). Cyan 0, green 2, yellow 4, red 6, magenta 8+. Grey means one level |
 
 For a raster `gpu::Pipeline`, set `effects.finish.debug = gpu::Finish::shadedNormals` and `view.sampling = render::Sampling::single`. The viewer switches automatically. This reads the normal after mapping, tangent handedness and face orientation. The result goes straight to the display over black, without exposure, bloom or temporal filtering. Single-frame sampling works at 1× and 4× MSAA. At edges and on transparent surfaces, the displayed colour mixes samples or layers. Read individual normals only on fully covered, opaque interiors. Disable ray tracing, meters, recentring, footprint and joint filtering before using this mode.
+
+Set `effects.finish.debug = gpu::Finish::albedoMip` under the same restrictions to inspect the base-colour map. The shader takes the longer of the two screen derivatives of UV in texels, computes its base-two logarithm and clamps to the bound mip range. This estimates the footprint before anisotropy, bias or sampler clamps. It cannot identify resident bytes or describe normal, emission or roughness maps. The optional `Quality::sampleCutouts` path gathers albedo at level zero, so a masked surface with a chain stays cyan there. Ordinary viewer masks use the footprint estimate even at 4×. Read opaque interiors away from blended edges.
 
 Pixels without usable geometry motion, including some mixed 4× sample boundaries, appear black in mode 2 and navy in modes 3 and 4.
 

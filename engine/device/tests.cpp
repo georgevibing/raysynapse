@@ -549,7 +549,7 @@ void finish() {
         rejectFinish({.saturation = bad});
     for (float bad : {-0.01f, 1.01f, nan, inf, -inf})
         rejectFinish({.bloom = bad});
-    for (int bad : {-1, 7, 99})
+    for (int bad : {-1, 8, 99})
         rejectFinish({.debug = bad});
 
     for (float bad : {0.f, -1.f, nan, inf, -inf})
@@ -588,6 +588,14 @@ void finish() {
     require(!base.sharesHistory(normals) && !normals.sharesHistory(base) && normals.sharesHistory(normals),
             "Switching in or out of normal inspection must invalidate colour history");
     require(inspected.finishBloom == glm::vec4(0, 6, 1, 0), "Expected shaded normal mode");
+
+    auto mip = base;
+    mip.finish.debug = gpu::Finish::albedoMip;
+    gpu::detail::validateFinish(mip.finish);
+    const auto footprint = gpu::detail::constants(packet, light, mip, 512, UINT32_MAX);
+    require(!base.sharesHistory(mip) && !mip.sharesHistory(base) && !normals.sharesHistory(mip) &&
+                !mip.sharesHistory(normals) && mip.sharesHistory(mip) && footprint.finishBloom.y == 7,
+            "Albedo mip inspection must not reuse normals or scene history");
 
     auto stable = base;
     stable.recenter = true;

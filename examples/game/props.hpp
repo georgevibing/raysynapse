@@ -4,8 +4,10 @@
 #pragma once
 
 #include "font.hpp"
+#include "parcel-label.hpp"
 
 #include <engine/animation/animation.hpp>
+#include <engine/render/fx.hpp>
 #include <engine/render/mesh.hpp>
 #include <engine/render/primitives.hpp>
 
@@ -17,6 +19,7 @@
 #include <cmath>
 #include <cstdint>
 #include <numbers>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -173,6 +176,9 @@ struct Finishes {
     auto decal = finish("Night Shift route emblem", {1, .9f, .7f}, .5f);
     decal.unlit = true;
     decal.blend = true;
+    const auto labelMap = b.texture(parcelLabel());
+    const auto paperMap = b.texture(parcelPaper());
+    const auto bindingMap = b.texture(parcelBinding());
     return {
         .brass = b.material(finish("Night Shift brass", {.72f, .39f, .115f}, .3f, .8f)),
         .keyBrass =
@@ -188,9 +194,9 @@ struct Finishes {
         .glow = b.material(finish("Night Shift amber glow", {.87f, .62f, .3f}, .32f, 0, {3.2f, 1.4f, .4f})),
         .bakelite = b.material(finish("Night Shift bakelite", {.09f, .045f, .02f}, .42f)),
         .screen = b.material(std::move(screen)),
-        .kraft = b.material(finish("Night Shift parcel paper", {.46f, .3f, .15f}, .82f)),
-        .twine = b.material(finish("Night Shift twine", {.53f, .28f, .086f}, .72f)),
-        .label = b.material(finish("Night Shift parcel label", {.75f, .7f, .58f}, .7f)),
+        .kraft = b.material(finish("Night Shift parcel paper", {1, 1, 1}, .82f), {.albedo = paperMap}),
+        .twine = b.material(finish("Night Shift twine", {1, 1, 1}, .87f), {.albedo = bindingMap}),
+        .label = b.material(finish("Night Shift parcel label", {1, 1, 1}, .79f), {.albedo = labelMap}),
         .coat = b.material(finish("Night Shift wool coat", {.05f, .1f, .17f}, .9f)),
         .trouser = b.material(finish("Night Shift tweed", {.17f, .14f, .115f}, .85f)),
         .spark = b.material(std::move(spark)),
@@ -286,15 +292,46 @@ inline constexpr float rest = -.5f, thrown = .52f, handle = .33f, signalClear = 
     return s;
 }
 
+inline constexpr float parcelHalfHeight = .11f;
+
+// Run U along the binding on both top and end faces. The narrow edges
+// sample only the dark selvedge. Rotate this whole loop for the second tie.
+[[nodiscard]] inline render::Geometry parcelTie(float span, float height) {
+    auto strap = render::box(span, height, .016f);
+    for (auto& v : strap.vertices) {
+        if (std::abs(v.normal.x) > .5f) {
+            std::swap(v.uv.x, v.uv.y);
+            v.tangent = {0, -1, 0, v.tangent.w * -1};
+        }
+        if (std::abs(v.normal.z) > .5f)
+            v.uv.y = .5f / 16;
+    }
+    return strap;
+}
+
 [[nodiscard]] inline Shape parcel(const Finishes& f) {
+    // Clip once against the wrapper in parcel space. All slots instance both
+    // surfaces under the same moving root. Keep clear of the two twine bands.
+    auto kraft = render::box(.32f, 2 * parcelHalfHeight, .24f);
+    for (auto& v : kraft.vertices)
+        v.uv.x = .5f * (v.uv.x + float(std::abs(v.normal.z) > .5f));
+    render::fx::DecalSpec spec;
+    spec.box = render::fx::DecalBox::fromNormal({.084f, parcelHalfHeight, .064f}, {0, 1, 0},
+                                                {.064f, .064f / 1.5f, .001f}, {0, 0, -1}, -.035f);
+    spec.minNormalDot = .99f;
+    spec.surfaceOffset = .0004f;
+    spec.uvMin = {0, 1}; // Printed top faces -Z. Texture rows increase towards +Z.
+    spec.uvMax = {1, 0};
+    render::fx::Geometry ticket;
+    if (!render::fx::appendDecal(ticket, kraft.vertices, kraft.indices, spec))
+        throw std::logic_error("Night Shift parcel label missed its wrapper");
     Shape s;
-    s.add(f.kraft, render::box(.32f, .22f, .24f));
-    s.add(f.twine, render::box(.326f, .226f, .016f));
-    s.add(f.twine, render::box(.016f, .226f, .246f));
-    s.add(f.label, render::box(.09f, .002f, .06f), at({.08f, .112f, .05f}));
+    s.add(f.kraft, std::move(kraft));
+    s.add(f.twine, parcelTie(.326f, .225f));
+    s.add(f.twine, parcelTie(.246f, .226f), turnY(pi / 2));
+    s.add(f.label, {std::move(ticket.vertices), std::move(ticket.indices)});
     return s;
 }
-inline constexpr float parcelHalfHeight = .11f;
 
 [[nodiscard]] inline Shape spark(const Finishes& f) {
     Shape s;

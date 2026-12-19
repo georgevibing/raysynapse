@@ -6,7 +6,7 @@ import { join, resolve, extname, relative } from 'node:path';
 import { parseArgs } from 'node:util';
 import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { width, height, variants, sha, parseStage, path, checkFrame, checkNormals, pixels, summary, budgets } from './verify.mjs';
+import { width, height, variants, sha, parseStage, path, checkFrame, checkNormals, checkMipPalette, pixels, summary, budgets } from './verify.mjs';
 
 const require = createRequire(import.meta.url);
 const { PNG } = require('pngjs');
@@ -309,6 +309,11 @@ for (const api of apis) {
     if (name === 'default') {
       assert(witnesses.cameraDelta.max >= 4, 'Camera did not change display');
       assert(witnesses.tickDelta.max >= 4, 'Clock or moving light did not change display');
+    }
+    if (looks[name].debug === 7) {
+      checkMipPalette(main.rgba);
+      assert(witnesses.cameraDelta.max >= 4, 'Mip view ignored the camera. Pick a visible edge');
+      if (!stage) assert.equal(witnesses.tickDelta.changed, 0, 'Light changed a static mip view');
     }
     if (looks[name].debug === 6) {
       // The final pair changes only light and clock for static GLBs.

@@ -262,6 +262,68 @@ void shiftAndRestart(shift::Game& game) {
     game.step(press(&shift::Input::reset), tick);
 }
 
+// Check handedness independently of the projector. A mirrored print would
+// otherwise pass the area check.
+void ticketGeometry(const render::Scene& scene, const render::Draw& draw) {
+    const auto& ink = scene.textures.at(scene.materials[draw.material].albedo);
+    check(ink.width == 384 && ink.height == 256 && ink.levels == 9 && ink.format == render::Format::srgb8,
+          "The parcel print needs its complete sRGB mip chain");
+    const auto red = [&](unsigned x, unsigned y) {
+        const auto i = 4 * (y * ink.width + x);
+        return ink.bytes[i] > ink.bytes[i + 1] + 90;
+    };
+    check(red(24, 115) && !red(359, 115), "Track panel must be on the left");
+    const auto vertex = [&](unsigned i) {
+        const auto& v = scene.vertices.at(scene.indices.at(draw.firstIndex + i));
+        const float u = (v.uv.x - .5f) * .128f, z = (v.uv.y - .5f) * (.128f / 1.5f);
+        const float c = std::cos(.035f), s = std::sin(.035f);
+        const glm::vec3 expected{.084f + c * u - s * z, .1104f, .064f + s * u + c * z};
+        check(glm::length(v.position - expected) < .00001f && v.normal.y > .99f,
+              "Print should lie upright on the wrapper with its header towards -Z");
+        return v.position;
+    };
+    float area = 0;
+    for (unsigned i = 0; i < draw.indexCount; i += 3) {
+        const auto a = vertex(i);
+        const auto n = glm::cross(vertex(i + 1) - a, vertex(i + 2) - a);
+        check(n.y > 0, "Ticket must face up");
+        area += .5f * n.y;
+    }
+    check(std::abs(area - .128f * .128f / 1.5f) < 1e-7f, "Ticket coverage is missing or duplicated");
+}
+
+std::vector<int> ticketRoots(const render::Scene& scene, unsigned expected) {
+    std::vector<bool> shown;
+    scene.updateVisibility(shown);
+    std::vector<int> roots, active;
+    const render::Draw* first = nullptr;
+    for (const auto& d : scene.draws) {
+        if (scene.materials[d.material].name != "Night Shift parcel label")
+            continue;
+        if (!first) {
+            first = &d;
+            ticketGeometry(scene, d);
+        }
+        check(d.firstIndex == first->firstIndex && d.indexCount == first->indexCount,
+              "Slots should reuse the same clipped triangles");
+        const auto& label = scene.nodes[d.node];
+        check(label.parent >= 0 && std::ranges::find(roots, label.parent) == roots.end(),
+              "A slot must have exactly one ticket");
+        roots.push_back(label.parent);
+        const auto wrapper = std::ranges::find_if(scene.draws, [&](const auto& other) {
+            return scene.nodes[other.node].parent == label.parent &&
+                   scene.materials[other.material].name == "Night Shift parcel paper";
+        });
+        check(wrapper != scene.draws.end() && shown[d.node] == shown[wrapper->node] &&
+                  label.world == scene.nodes[wrapper->node].world,
+              "Ticket and wrapper must move and hide together");
+        if (shown[d.node])
+            active.push_back(label.parent);
+    }
+    check(roots.size() == shift::parcelSlots && active.size() == expected, "Unexpected ticket count");
+    return active;
+}
+
 void layersAndPools(shift::Game& game) {
     using shift::Target;
     const auto& status = game.status();
@@ -273,6 +335,7 @@ void layersAndPools(shift::Game& game) {
     check(status.target != Target::key, "A held key must not be pickable");
 
     // Eight parcels fit, a ninth is refused with a message, X removes them.
+    ticketRoots(game.scene(), 0);
     for (unsigned i = 0; i < shift::parcelSlots; ++i)
         game.step(press(&shift::Input::spawn), tick);
     check(status.parcels == shift::parcelSlots, "All parcel slots should fill");
@@ -287,10 +350,35 @@ void layersAndPools(shift::Game& game) {
     for (int i = 0; i < 120; ++i)
         game.step({}, tick);
     check(status.parcelAimed && status.target != Target::parcel, "Parcels answer only to X");
+    const auto full = ticketRoots(game.scene(), shift::parcelSlots);
+    const auto draws = game.scene().draws.size();
+    game.step(press(&shift::Input::remove), tick);
+    const auto left = ticketRoots(game.scene(), shift::parcelSlots - 1);
+    const auto removed = std::ranges::find_if(full, [&](int id) {
+        return std::ranges::find(left, id) == left.end();
+    });
+    check(removed != full.end(), "X should hide the aimed slot");
+    const auto& slot = game.scene().nodes.at(*removed);
+    const auto axis = slot.world[0];
+    auto turn = press(&shift::Input::spawn);
+    turn.yaw = 1.f;
+    game.step(turn, tick);
+    check(slot.visible && glm::length(slot.world[0] - axis) > .5f && game.scene().draws.size() == draws,
+          "The released slot should rotate with the next parcel without adding a draw");
+    check(ticketRoots(game.scene(), shift::parcelSlots) == full, "Reusing a slot must restore one ticket");
+    turn.spawn = false;
+    turn.yaw = -1.f;
+    game.step(turn, tick);
+    for (int i = 0; i < 120; ++i)
+        game.step({}, tick);
+    check(status.parcelAimed, "The original stack should still be in sight");
     for (unsigned i = shift::parcelSlots; i > 0; --i) {
         game.step(press(&shift::Input::remove), tick);
         check(status.parcels == i - 1, "X should remove one parcel");
+        if (i == shift::parcelSlots)
+            check(slot.visible, "X on the stack must spare the newest off-axis ticket");
     }
+    ticketRoots(game.scene(), 0);
     game.step(press(&shift::Input::remove), tick);
     check(status.parcels == 0 && status.message.find("NO PARCELS") != std::string_view::npos,
           "Removing from an empty floor must explain itself");

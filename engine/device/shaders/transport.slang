@@ -101,6 +101,23 @@ Varying vsScene(Input v,uint id:SV_InstanceID) {
     return o;
 }
 
+// Estimate an isotropic footprint. Hardware anisotropy and sampler bias may differ.
+float3 albedoMipColor(float2 du,float2 dv) {
+    uint w,h,levels;
+    albedo.GetDimensions(0,w,h,levels);
+    if(levels<=1) return float3(.5);
+#ifdef SAMPLE_CUTOUTS
+    // cutoutColor gathers the base level even under minification.
+    return float3(0,1,1);
+#else
+    float2 size=float2(w,h);
+    float2 dx=du*size, dy=dv*size;
+    float lod=min(.5*log2(max(1.,max(dot(dx,dx),dot(dy,dy)))),float(levels-1));
+    // Cyan, green, yellow, red and magenta at levels 0, 2, 4, 6 and 8+.
+    return saturate(float3(.5*lod-1,3-.5*lod,abs(.5*lod-2)-1));
+#endif
+}
+
 #ifdef SAMPLE_CUTOUTS
 #include "cutouts.slang"
 #endif
@@ -119,9 +136,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     float3 face=unit(cross(ddx(i.position),ddy(i.position)));
     float3 plane=face*(dot(face,i.normal)<0?-1:1)*(front?1:-1);
 #endif
-#ifdef PHOTOMETRIC
     float2 du=ddx(i.uv), dv=ddy(i.uv);
-#endif
     Instance a=instances[i.id];
     // Estimate the triangle plane while derivatives are still uniform.
     float3 facePlane=cross(ddx(i.position),ddy(i.position));
@@ -149,9 +164,11 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #endif
     // Preserve material coverage and straight alpha. Bypass all lighting
     // and exposure once the normal map and face orientation are known.
-    [branch] if(inspectingNormals()) {
+    [branch] if(inspectingSurface()) {
         Result inspection;
-        inspection.hdr=float4(saturate(s.n*.5+.5),s.base.a);
+        float3 rgb=saturate(s.n*.5+.5);
+        [branch] if(inspectingMip()) rgb=albedoMipColor(du,dv);
+        inspection.hdr=float4(rgb,s.base.a);
         inspection.motion=float4(0);
         return inspection;
     }

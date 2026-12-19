@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { describe, test } from 'node:test';
 import {
   applyStudioToModule,
@@ -65,12 +66,20 @@ describe('studio state defaults and optics', () => {
     assert.deepEqual(noop, { changed: false, enabled: false, shouldResetHistory: false });
   });
 
-  test('debug inspector cycles 0..6 preserving index 5 and wrapping 5->6->0', () => {
-    assert.equal(DEBUG_MODES.length, 7);
-    assert.equal(STUDIO_LIMITS.maxDebug, 6);
+  test('debug inspector controls match the public indices and labels', () => {
+    const html = readFileSync(new URL('./web/index.html', import.meta.url), 'utf8');
+    const select = html.match(/<select id="select-debug"[^>]*>([\s\S]*?)<\/select>/)[1];
+    const options = [...select.matchAll(/<option value="(\d+)">([^<]+)<\/option>/g)];
+    assert.deepEqual(options.map(([, value, text]) => [Number(value), text]),
+      DEBUG_MODES.map(({ index, label }) => [index, index + ' \u00b7 ' + label]));
+  });
+
+  test('debug inspector cycles in both directions with stable indices 0..7', () => {
+    assert.equal(DEBUG_MODES.length, 8);
+    assert.equal(STUDIO_LIMITS.maxDebug, 7);
     assert.deepEqual(
       DEBUG_MODES.map((m) => m.id),
-      ['off', 'luminance', 'motion', 'depth', 'history', 'clipping', 'normals'],
+      ['off', 'luminance', 'motion', 'depth', 'history', 'clipping', 'normals', 'albedo-mip'],
     );
     assert.deepEqual(getDebugMode(5), { index: 5, id: 'clipping', label: 'HDR headroom' });
     assert.deepEqual(getDebugMode(6), { index: 6, id: 'normals', label: 'Shaded normals' });
@@ -78,17 +87,20 @@ describe('studio state defaults and optics', () => {
     const state = createStudioState();
     assert.equal(state.debug, 0);
     const seen = [];
-    for (let i = 0; i < 7; i++) {
+    for (let i = 0; i < DEBUG_MODES.length; i++) {
       seen.push(cycleDebugMode(state).index);
     }
-    assert.deepEqual(seen, [1, 2, 3, 4, 5, 6, 0]);
+    assert.deepEqual(seen, [1, 2, 3, 4, 5, 6, 7, 0]);
+    const reverse = DEBUG_MODES.map(() => cycleDebugMode(state, true).index);
+    assert.deepEqual(reverse, [7, 6, 5, 4, 3, 2, 1, 0]);
 
     assert.equal(setDebugMode(state, 5), true);
     assert.equal(getDebugMode(state.debug).id, 'clipping');
     assert.deepEqual(cycleDebugMode(state), { index: 6, id: 'normals', label: 'Shaded normals' });
+    assert.deepEqual(cycleDebugMode(state), { index: 7, id: 'albedo-mip', label: 'Albedo mip estimate' });
     assert.deepEqual(cycleDebugMode(state), { index: 0, id: 'off', label: 'Off' });
 
-    assert.equal(getDebugMode(7).index, 0);
+    assert.equal(getDebugMode(8).index, 0);
     assert.equal(getDebugMode(99).index, 0);
     assert.equal(getDebugMode('bad').index, 0);
   });
@@ -162,14 +174,17 @@ describe('studio state defaults and optics', () => {
     assert.equal(state.debug, 6);
     assert.equal(setDebugMode(state, 6), false);
     assert.equal(setDebugMode(state, -1), false);
+    assert.equal(setDebugMode(state, 7), true);
     assert.equal(setDebugMode(state, 7), false);
+    assert.equal(setDebugMode(state, 8), false);
     assert.equal(setDebugMode(state, 1.5), false);
     assert.equal(setDebugMode(state, '2.5'), false);
     assert.equal(setDebugMode(state, NaN), false);
     assert.equal(setDebugMode(state, null), false);
     assert.equal(setDebugMode(state, ''), false);
-    assert.equal(state.debug, 6);
-    assert.equal(createStudioState({ debug: 7 }).debug, 0);
+    assert.equal(state.debug, 7);
+    assert.equal(createStudioState({ debug: 8 }).debug, 0);
+    assert.equal(createStudioState({ debug: 7 }).debug, 7);
     assert.equal(createStudioState({ debug: 6 }).debug, 6);
   });
 
@@ -209,6 +224,11 @@ describe('TAA settler, formatting and WASM bridge', () => {
     applyStudioToModule({ _rs_set_finish: (...args) => values.push(args.at(-1)) }, state);
     assert.deepEqual(values, [6]);
     cycleDebugMode(state);
+    assert.equal(settler.arm(usesTemporalSampling(state)), 0);
+    applyStudioToModule({ _rs_set_finish: (...args) => values.push(args.at(-1)) }, state);
+    assert.equal(setDebugMode(state, 0), true);
+    applyStudioToModule({ _rs_set_finish: (...args) => values.push(args.at(-1)) }, state);
+    assert.deepEqual(values, [6, 7, 0]);
     assert.equal(usesTemporalSampling(state), true);
     assert.equal(settler.arm(false), 0);
     assert.equal(settler.consumeFrame(false), false);

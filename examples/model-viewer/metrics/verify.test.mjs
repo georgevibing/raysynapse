@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { width, height, variants, pixels, path, checkNormals, checkFrame, parseStage, summary, budgets } from './verify.mjs';
+import { width, height, variants, pixels, path, checkNormals, checkMipPalette, checkFrame, parseStage, summary, budgets } from './verify.mjs';
 
 function example() {
   const request = path(8, 'orbit').at(-1);
@@ -37,6 +37,17 @@ test('Normal proof rejects blank frames and a wrong axis even with a valid vecto
   assert.throws(() => checkNormals(rgba, [1, 0, 0]), /world normal/);
 });
 
+test('Mip inspection needs a visible chain and single-frame sampling', () => {
+  const { row, request } = example();
+  const look = variants.debug7;
+  Object.assign(row.view, look, { temporal: false, jitter: false, feedback: 0 });
+  checkFrame(row, request, look, 1, true);
+  assert.throws(() => checkFrame({ ...row, view: { ...row.view, temporal: true } }, request, look, 1, true));
+  const image = new Uint8Array(width * height * 4).fill(128);
+  assert.throws(() => checkMipPalette(image), /mip chain/);
+  for (let i = 0; i < 100; ++i) image.set([0, 255, 164, 255], i * 4);
+  checkMipPalette(image);
+});
 test('Normal inspection needs mode 6 with no temporal reconstruction', () => {
   const { row, request } = example();
   const look = variants.debug6;

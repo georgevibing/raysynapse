@@ -86,6 +86,12 @@ cmake --build out/game
 
 Keys follow physical positions, so WASD works on other layouts too. Click the view to lock the pointer. Drag looks around without a lock, using the right button on Windows and any button in the browser. The Windows title bar shows the adapter, frame rate and CPU time per frame including present. In the browser press H to find them in **Controls**.
 
+## Inspect a parcel
+
+Press **N** to drop a parcel. Look down and hold **Z** to see the red Track 7 panel on the left and the arrow pointing right. For a closer look, press **backtick** and descend with **Q**. Aim at the parcel and press **X**. Turn and press **N** again. The ticket turns with the next parcel and leaves no copy on the floor.
+
+The [dispatch ticket, folded paper and striped flax binding](parcel-label.hpp) are original MIT artwork drawn in code. The print uses the [Night Shift typeface](font.hpp) and a decorative barcode. The [parcel builder](props.hpp) projects the print onto the paper triangles once in local space. All eight slots share the mesh and textures, with each ticket attached to its own parcel.
+
 ## Meet the clerk
 
 Press **C**. The clerk will put his right glove to the brim of his cap. Back away with **S** for a full-length view or circle him with **A** or **D** and the mouse. He notices a sustained look in free flight. Look away and come back after a few seconds for another salute. Press **C** or **backtick** to resume where you were walking.

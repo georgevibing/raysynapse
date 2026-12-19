@@ -63,13 +63,15 @@ enum class Measurement { none, illuminance, exposed };
 // Optional display-stage finishing. Defaults preserve the stock Reinhard sRGB output.
 struct Finish {
     static constexpr int shadedNormals = 6; // Inspect the mapped world normal in raster mode.
+    static constexpr int albedoMip = 7;     // Estimated base-colour footprint, single-frame raster.
     bool filmic = false;
     float temperature = 0; // Normalized warm/cool white balance in [-1, 1].
     float contrast = 1;    // Display-linear contrast about 0.18 in [0.5, 2].
     float saturation = 1;  // Display-linear chroma scale in [0, 2].
     float bloom = 0;       // Local HDR bloom in [0, 1].
-    int debug = 0;         // 0=off, 1=luminance, 2=velocity, 3=depth, 4=history, 5=HDR headroom, 6=normals.
+    int debug = 0;         // 0=off, 1=luminance, 2=velocity, 3=depth, 4=history, 5=HDR headroom, 6=normals, 7=mip.
     float focusDistance = 1, defocus = 0, shutter = 0, maxBlurPixels = 12;
+    [[nodiscard]] bool inspectsSurface() const { return debug == shadedNormals || debug == albedoMip; }
     bool operator==(const Finish&) const = default;
 };
 
@@ -126,9 +128,10 @@ struct Effects {
         return float(firstPackedDraw);
     }
 
-    // Only the normal view replaces scene colour before the history write.
+    // Surface inspection replaces scene colour before the history write.
     [[nodiscard]] bool sharesHistory(Effects previous) const {
-        if ((finish.debug == Finish::shadedNormals) != (previous.finish.debug == Finish::shadedNormals))
+        if (finish.debug != previous.finish.debug &&
+            (finish.inspectsSurface() || previous.finish.inspectsSurface()))
             return false;
         previous.finish = finish;
         return *this == previous;

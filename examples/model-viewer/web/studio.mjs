@@ -1,6 +1,7 @@
 // Pure Studio, optics, finish, debug inspector and TAA settle state for the RaySynapse model viewer.
 // Zero DOM or browser globals so the module can be tested directly in Node.
 
+export const ALBEDO_MIP_DEBUG = 7;
 export const DEBUG_MODES = Object.freeze([
   Object.freeze({ index: 0, id: 'off', label: 'Off' }),
   Object.freeze({ index: 1, id: 'luminance', label: 'Luminance' }),
@@ -9,6 +10,7 @@ export const DEBUG_MODES = Object.freeze([
   Object.freeze({ index: 4, id: 'history', label: 'History' }),
   Object.freeze({ index: 5, id: 'clipping', label: 'HDR headroom' }),
   Object.freeze({ index: 6, id: 'normals', label: 'Shaded normals' }),
+  Object.freeze({ index: ALBEDO_MIP_DEBUG, id: 'albedo-mip', label: 'Albedo mip estimate' }),
 ]);
 
 export const STUDIO_DEFAULTS = Object.freeze({
@@ -254,8 +256,9 @@ export function setDebugMode(state, mode) {
   return changed;
 }
 
-export function cycleDebugMode(state) {
-  state.debug = (state.debug + 1) % DEBUG_MODES.length;
+export function cycleDebugMode(state, backwards = false) {
+  const count = DEBUG_MODES.length;
+  state.debug = (state.debug + (backwards ? count - 1 : 1)) % count;
   return getDebugMode(state.debug);
 }
 
@@ -343,7 +346,7 @@ export function formatFactor(value, fallback = 1) {
 }
 
 export function usesTemporalSampling(state) {
-  return state.enabled && state.debug !== 6;
+  return state.enabled && state.debug !== 6 && state.debug !== ALBEDO_MIP_DEBUG;
 }
 
 export function createTaaSettler(settleFrames = STUDIO_LIMITS.taaSettleFrames) {

@@ -21,6 +21,21 @@ node "$tool/convert.mjs" "$run/take"
 node examples/model-viewer/review.mjs "$run/take/web-viewer.review.json" --compact
 ```
 
+### Verify the mip inspector
+
+Use the players and variables above. [The panel](../examples/model-viewer/metrics/mip-panel.mjs) repeats one rectangular map at six scales and adds a masked copy and a single-level tile. It moves away and returns. Each tile centre must agree with the pinhole calculation to within one 8-bit code on both APIs.
+
+```powershell
+node "$tool/mip-panel.mjs" build "$run/panel"
+foreach ($n in 1,4) {
+    node "$tool/runner.mjs" @players --pack "$run/panel/panel.pack" --poses "$run/panel/poses.json" --out "$run/tiles$n" --mode capture --frames 5 --samples $n --variants debug7
+    node "$tool/mip-panel.mjs" check "$run/tiles$n"
+}
+node "$tool/runner.mjs" @players @stage --out "$run/mip-timing" --mode timing --variants default,studio,debug7
+```
+
+The timing check rejects an all-grey proof frame. Pick a visible textured surface before timing. Use the [colour key](finish.md#diagnostic-modes) to interpret the estimate.
+
 ### Verify the normal inspector
 
 Build the metrics players above and [make the OPEN panel](import-report.md#keep-the-lettering-on-a-glowing-sign). This command checks a known +Z patch at the centre of the frame.

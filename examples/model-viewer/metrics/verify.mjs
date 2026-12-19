@@ -11,9 +11,9 @@ export const variants = {
   filmic: { ...identity, studio: true, ...grade },
   bloom: { ...identity, studio: true, bloom: 0.18 },
   cinema: { ...identity, studio: true, ...grade, bloom: 0.18 },
-  ...Object.fromEntries([1, 2, 3, 4, 5, 6].map(debug => ['debug' + debug, { ...identity, studio: true, debug }])),
+  ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7].map(debug => ['debug' + debug, { ...identity, studio: true, debug }])),
 };
-export const expectsTemporal = look => look.studio && look.debug !== 6;
+export const expectsTemporal = look => look.studio && look.debug !== 6 && look.debug !== 7;
 export const sha = data => createHash('sha256').update(data).digest('hex');
 const close = (x, y) => Number.isFinite(x) && Math.abs(x - y) < 0.00004;
 const isVec3 = v => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
@@ -190,6 +190,17 @@ export function checkFrame(row, request, look, samples, timing, stage = null) {
     assert(Number.isSafeInteger(row.videoBytes) && row.videoBytes > 0);
   } else assert(!('gpuMs' in row), 'Uninstrumented control unexpectedly supplied GPU times');
 }
+// A grey single-level texture, background or alpha edge cannot prove mip inspection.
+export function checkMipPalette(rgba) {
+  assert.equal(rgba.length, width * height * 4);
+  let count = 0;
+  for (let i = 0; i < rgba.length && count < 100; i += 4) {
+    const r = rgba[i], g = rgba[i + 1], b = rgba[i + 2];
+    if ((g === 255 && (r === 0 || b === 0)) || (r === 255 && (g === 0 || b === 0))) ++count;
+  }
+  assert.equal(count, 100, 'Choose a visible surface with an albedo mip chain');
+}
+
 export function checkNormals(rgba, center) {
   assert.equal(rgba.length, width * height * 4);
   // A transparent blend or an MSAA edge may have a shorter vector. Require

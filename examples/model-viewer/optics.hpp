@@ -43,10 +43,16 @@ inline constexpr float kMinBloom = 0.0f;
 inline constexpr float kMaxBloom = 1.0f;
 inline constexpr int kMinFinishDebug = 0;
 inline constexpr int kShadedNormalDebug = 6;
-inline constexpr int kMaxFinishDebug = kShadedNormalDebug;
+inline constexpr int kAlbedoMipDebug = 7;
+inline constexpr int kMaxFinishDebug = kAlbedoMipDebug;
+
+[[nodiscard]] constexpr int cycleFinishDebug(int current, bool backwards) noexcept {
+    constexpr int count = kMaxFinishDebug + 1;
+    return (current + (backwards ? count - 1 : 1)) % count;
+}
 
 [[nodiscard]] constexpr bool usesTemporalSampling(bool studio, int debug) noexcept {
-    return studio && debug != kShadedNormalDebug;
+    return studio && debug != kShadedNormalDebug && debug != kAlbedoMipDebug;
 }
 
 struct OpticsSettings {

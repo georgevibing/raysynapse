@@ -583,6 +583,7 @@ class Viewer {
         // Preserve vertex alpha when a rig cannot pack previous positions. Fall back to
         // single-frame shading for that rig instead of reusing unrelated temporal history.
         static_assert(kShadedNormalDebug == engine::gpu::Finish::shadedNormals);
+        static_assert(kAlbedoMipDebug == engine::gpu::Finish::albedoMip);
         bool temporal = usesTemporalSampling(studioEnabled, finishSettings.debug);
         if (clips.active()) {
             if (!clips.matches(*scene))
