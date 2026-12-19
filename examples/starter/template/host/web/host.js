@@ -18,6 +18,7 @@ let runtime, device, limit = 8192;
 let held = 0, edges = 0, look = [0, 0], pointer = null;
 let floating = null; // A drag that began on the left half of the picture.
 let tune = null; // Lowers the quality when the first seconds are slow. Off once the player chooses.
+let snapshotWaiters = []; // Pending live window.game.snapshot() calls observed on the next frame.
 // The cover lifts when the graphics card has drawn this many frames.
 const WARM = 3;
 // The browser compiles the renderer's programs in the background, at the start and after a
@@ -38,6 +39,8 @@ function fail(text, steps = []) {
   if (status.state === 'failed') return;
   status.state = 'failed';
   status.error = text;
+  if (runtime?._gameFailurePhase) status.failurePhase = runtime.UTF8ToString(runtime._gameFailurePhase());
+  for (const waiter of snapshotWaiters.splice(0)) waiter.reject(Object.assign(Error(text), { code: 'RS-RUN-EXCEPTION' }));
   document.getElementById('message').textContent = text;
   const list = document.getElementById('steps');
   list.replaceChildren(...steps.map((step) => Object.assign(document.createElement('li'), { textContent: step })));
@@ -282,7 +285,15 @@ function frame(now) {
   last = now;
   fit();
   status.held = held | touch.held();
-  if (!runtime._stepGame(seconds, canvas.width, canvas.height, status.held, edges | touch.take(), look[0], look[1])) return fail(failure());
+  const captureState = snapshotWaiters.length > 0 && runtime._observeGameState;
+  if (captureState) runtime._observeGameState(1);
+  const ok = runtime._stepGame(seconds, canvas.width, canvas.height, status.held, edges | touch.take(), look[0], look[1]);
+  if (captureState) runtime._observeGameState(0);
+  if (!ok) return fail(failure());
+  if (captureState) {
+    const snap = JSON.parse(runtime.UTF8ToString(runtime._stateGame()));
+    for (const waiter of snapshotWaiters.splice(0)) waiter.resolve(snap);
+  }
   edges = 0;
   look = [0, 0];
   if (++status.frames !== WARM) return void requestAnimationFrame(frame);
@@ -306,6 +317,7 @@ async function smoke(total) {
     if (last && runtime._observeGameState) runtime._observeGameState(0);
     if (!ok) return fail(failure());
     times.push(performance.now() - t0);
+    if (typeof window.__rsProgress === 'function') window.__rsProgress(status.frames + 1);
     await new Promise(requestAnimationFrame);
   }
   await device.queue.onSubmittedWorkDone();
@@ -350,7 +362,16 @@ async function boot() {
   if (status.state === 'failed') return;
   // ./dev --web adds a script that puts saved files into the running game. It finds the game here.
   Object.defineProperty(status, 'runtime', { value: runtime });
-  Object.defineProperty(status, 'snapshot', { value: () => JSON.parse(runtime.UTF8ToString(runtime._stateGame())) });
+  // Complete state snapshot on demand (zero cost during ordinary frames until called).
+  // In live play, observes the next rendered frame so camera and frame stats are always complete.
+  Object.defineProperty(status, 'snapshot', { value: () => {
+    if (status.state === 'failed') return Promise.reject(Object.assign(Error(status.error || 'Game failed'), { code: 'RS-RUN-EXCEPTION' }));
+    if (status.state === 'done' || status.state === 'script' || status.state === 'smoke')
+      return Promise.resolve(JSON.parse(runtime.UTF8ToString(runtime._stateGame())));
+    if (status.state !== 'playing')
+      return Promise.reject(Object.assign(Error(`Game is not running (state: ${status.state})`), { code: 'RS-RUN-START' }));
+    return new Promise((resolve, reject) => snapshotWaiters.push({ resolve, reject }));
+  } });
   if (total > 0) {
     document.getElementById('cover').hidden = true;
     status.state = 'smoke';

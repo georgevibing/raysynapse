@@ -327,7 +327,8 @@ void writeFileText(const fs::path& file, std::string_view text) {
 }
 
 void writeReport(const fs::path& file, bool ok, std::string_view stage, std::string_view adapter, unsigned frames,
-                 const std::vector<double>& times, unsigned width, unsigned height, std::string_view error = {}) {
+                 const std::vector<double>& times, unsigned width, unsigned height, std::string_view error = {},
+                 std::string_view phase = {}) {
     if (file.empty())
         return;
     double medianMs = 0, worstMs = 0;
@@ -355,6 +356,10 @@ void writeReport(const fs::path& file, bool ok, std::string_view stage, std::str
     out += std::to_string(width);
     out += ",\"height\":";
     out += std::to_string(height);
+    if (!phase.empty()) {
+        out += ",\"phase\":";
+        host::appendJsonString(out, phase);
+    }
     if (!error.empty()) {
         out += ",\"error\":";
         host::appendJsonString(out, error);
@@ -363,8 +368,9 @@ void writeReport(const fs::path& file, bool ok, std::string_view stage, std::str
     writeFileText(file, out);
 }
 
-void smoke(const Options& options, std::string& stage) {
+void smoke(const Options& options, std::string& stage, std::string& phase, unsigned& framesDone) {
     stage = "start";
+    phase = "createGame";
     const auto game = start(options, nullptr);
     const std::string adapter = game->renderer().adapter();
     // Fixed captures preserve the requested dimensions unless a preset is explicitly tested.
@@ -379,14 +385,21 @@ void smoke(const Options& options, std::string& stage) {
     std::vector<double> times;
     times.reserve(options.smoke);
     const bool wantState = !options.state.empty();
+    const bool trackFrames = !options.report.empty();
     for (unsigned i = 0; i < options.smoke; ++i) {
         game->observeState(wantState && i + 1 == options.smoke);
         const auto t0 = Clock::now();
+        phase = "Game::update";
         game->update(game->script(i), 1.f / 60);
+        phase = "Game::draw";
         game->draw(size.first, size.second);
+        framesDone = i + 1;
         times.push_back(std::chrono::duration<double, std::milli>(Clock::now() - t0).count());
+        if (trackFrames)
+            std::cout << "RS_FRAME " << framesDone << '\n' << std::flush;
     }
     game->observeState(false);
+    phase = "capture";
     if (!options.capture.empty())
         game->renderer().capture(options.capture);
     if (wantState)
@@ -397,14 +410,16 @@ void smoke(const Options& options, std::string& stage) {
     std::cout << "Drew " << options.smoke << " frames" << std::endl;
 }
 
-void runScript(const Options& options, std::string& stage) {
+void runScript(const Options& options, std::string& stage, std::string& phase, unsigned& framesDone) {
     stage = "start";
+    phase = "readScriptSchedule";
     const auto schedule = host::readScriptSchedule(options.script);
     Options runOpts = options;
     if (!options.sizeSet) {
         runOpts.width = schedule.width;
         runOpts.height = schedule.height;
     }
+    phase = "createGame";
     const auto game = start(runOpts, nullptr);
     const std::string adapter = game->renderer().adapter();
     auto size = std::pair{runOpts.width, runOpts.height};
@@ -419,18 +434,24 @@ void runScript(const Options& options, std::string& stage) {
     const float dt = 1.f / schedule.fps;
     std::vector<double> times;
     times.reserve(schedule.frames.size());
+    const bool trackFrames = !options.report.empty();
     for (std::size_t i = 0; i < schedule.frames.size(); ++i) {
         const auto& step = schedule.frames[i];
         const bool capture = !step.shots.empty();
         game->observeState(capture);
         const auto t0 = Clock::now();
+        phase = "Game::update";
         game->update(step.input, dt);
+        phase = "Game::draw";
         game->draw(size.first, size.second);
+        framesDone = unsigned(i + 1);
         times.push_back(std::chrono::duration<double, std::milli>(Clock::now() - t0).count());
+        if (trackFrames)
+            std::cout << "RS_FRAME " << framesDone << '\n' << std::flush;
         if (capture) {
-            const auto frameNum = unsigned(i + 1);
-            const double elapsed = double(frameNum) / double(schedule.fps);
-            const auto json = host::serializeStateJson(*game, frameNum, elapsed, size.first, size.second) + "\n";
+            phase = "capture";
+            const double elapsed = double(framesDone) / double(schedule.fps);
+            const auto json = host::serializeStateJson(*game, framesDone, elapsed, size.first, size.second) + "\n";
             for (const auto& name : step.shots) {
                 game->renderer().capture(outDir / (name + ".png"));
                 writeFileText(outDir / (name + ".json"), json);
@@ -456,7 +477,8 @@ void useTerminal() {
 int wmain(int argc, wchar_t** argv) {
     bool window = false;
     fs::path reportFile;
-    std::string stage = "start";
+    std::string stage = "start", phase = "parse";
+    unsigned framesDone = 0;
     useTerminal();
     try {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -465,9 +487,9 @@ int wmain(int argc, wchar_t** argv) {
         if (options.help)
             std::cout << usage;
         else if (!options.script.empty())
-            runScript(options, stage);
+            runScript(options, stage, phase, framesDone);
         else if (options.smoke)
-            smoke(options, stage);
+            smoke(options, stage, phase, framesDone);
         else {
             window = true;
             play(options);
@@ -475,7 +497,7 @@ int wmain(int argc, wchar_t** argv) {
         return 0;
     } catch (const std::exception& error) {
         try {
-            writeReport(reportFile, false, stage, {}, 0, {}, 0, 0, error.what());
+            writeReport(reportFile, false, stage, {}, framesDone, {}, 0, 0, error.what(), phase);
         } catch (...) {}
         std::cerr << error.what() << std::endl;
         if (window)

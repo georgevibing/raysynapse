@@ -10,14 +10,15 @@
 
 namespace {
 std::unique_ptr<host::Game> game;
-std::string message;
+std::string message, failurePhase;
 std::string stateJson;
 unsigned frameCount = 0, lastWidth = 0, lastHeight = 0;
 double elapsedSeconds = 0;
 host::Live live; // Off until ./dev's page script calls liveGame.
 
-template <class Body> int guarded(Body&& body) {
+template <class Body> int guarded(const char* phase, Body&& body) {
     try {
+        failurePhase = phase;
         body();
         return 1;
     } catch (const std::exception& error) {
@@ -33,7 +34,7 @@ template <class Body> int guarded(Body&& body) {
 extern "C" {
 // preset is 0, 1 or 2 for low, medium and high.
 EMSCRIPTEN_KEEPALIVE int startGame(unsigned width, unsigned height, unsigned preset) {
-    return guarded([&] {
+    return guarded("createGame", [&] {
         engine::gpu::Config config{.width = width, .height = height, .shaderDirectory = "/shaders"};
         config.canvas = "#view";
         host::preset = host::Preset(std::min(preset, 2u));
@@ -51,16 +52,17 @@ EMSCRIPTEN_KEEPALIVE unsigned preparingGame() {
 }
 // The player picked another quality. A refusal ends the game with its message, as any failure does.
 EMSCRIPTEN_KEEPALIVE int chooseQuality(unsigned preset) {
-    return guarded([&] {
+    return guarded("Game::choose", [&] {
         host::preset = host::Preset(std::min(preset, 2u));
         game->choose();
     });
 }
 EMSCRIPTEN_KEEPALIVE int stepGame(float seconds, unsigned width, unsigned height, unsigned held, unsigned edges,
                                   float lookX, float lookY) {
-    return guarded([&] {
+    return guarded("Game::update", [&] {
         (void)live.poll(*game);
         game->update({held, edges, {lookX, lookY}}, seconds);
+        failurePhase = "Game::draw";
         game->draw(width, height);
         ++frameCount;
         elapsedSeconds += double(seconds);
@@ -79,8 +81,9 @@ EMSCRIPTEN_KEEPALIVE void restoreGame() {
 }
 // The same frames as --smoke on Windows.
 EMSCRIPTEN_KEEPALIVE int scriptedGame(unsigned frame, unsigned width, unsigned height) {
-    return guarded([&] {
+    return guarded("Game::update", [&] {
         game->update(game->script(frame), 1.f / 60);
+        failurePhase = "Game::draw";
         game->draw(width, height);
         frameCount = frame + 1;
         elapsedSeconds = double(frameCount) / 60.0;
@@ -91,9 +94,10 @@ EMSCRIPTEN_KEEPALIVE int scriptedGame(unsigned frame, unsigned width, unsigned h
 // Deterministic frame driven by ./dev shot (overrides Game::script).
 EMSCRIPTEN_KEEPALIVE int stepScriptGame(float seconds, unsigned width, unsigned height, unsigned held, unsigned edges,
                                         float lookX, float lookY, int wantState) {
-    return guarded([&] {
+    return guarded("Game::update", [&] {
         game->observeState(wantState != 0);
         game->update({held, edges, {lookX, lookY}}, seconds);
+        failurePhase = "Game::draw";
         game->draw(width, height);
         game->observeState(false);
         ++frameCount;
@@ -114,5 +118,8 @@ EMSCRIPTEN_KEEPALIVE const char* stateGame() {
 }
 EMSCRIPTEN_KEEPALIVE const char* gameFailure() {
     return message.c_str();
+}
+EMSCRIPTEN_KEEPALIVE const char* gameFailurePhase() {
+    return failurePhase.c_str();
 }
 }

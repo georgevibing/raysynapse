@@ -44,11 +44,20 @@ inline void appendJsonNumber(std::string& out, double value) {
         out += "null";
         return;
     }
-    if (std::abs(value) < 1e-9)
+    if (std::abs(value) < 1e-12)
         value = 0.0;
-    char buf[48];
-    std::snprintf(buf, sizeof(buf), "%.6g", value);
-    out += buf;
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), "%.9g", value);
+    // Normalise MSVC exponent zero-padding (e.g. "1e-07" -> "1e-7") so D3D12 and WebGPU match byte-for-byte.
+    std::string text(buf);
+    if (const auto e = text.find_first_of("eE"); e != text.npos && e + 2 < text.size()) {
+        std::size_t exp = e + 1;
+        if (text[exp] == '+' || text[exp] == '-')
+            ++exp;
+        while (exp + 1 < text.size() && text[exp] == '0')
+            text.erase(exp, 1);
+    }
+    out += text;
 }
 
 inline void appendJsonVec3(std::string& out, glm::vec3 v) {
@@ -163,21 +172,30 @@ inline void fillState(StateSnapshot& out, const World& world, const Observed& ob
         entry.model = std::string(info.modelName);
         entry.name = entry.model;
         glm::vec3 foot{0};
+        bool matchedObject = false;
+        // Match exact stage object first so repeated placements of the same GLB keep their names.
         for (std::size_t i = 0; i < world.models.size(); ++i) {
-            if (world.models[i].model == info.model) {
+            if (world.models[i].object == info.object) {
                 foot = world.models[i].foot;
-                if (world.models[i].object == info.object) {
-                    if (i == 0) {
-                        entry.name = "player";
-                        if (!playerGraphState.empty()) {
-                            entry.hasGraphState = true;
-                            entry.graphState = std::string(playerGraphState);
-                        }
-                    } else {
-                        entry.name = world.models[i].name;
+                matchedObject = true;
+                if (i == 0) {
+                    entry.name = "player";
+                    if (!playerGraphState.empty()) {
+                        entry.hasGraphState = true;
+                        entry.graphState = std::string(playerGraphState);
                     }
+                } else {
+                    entry.name = world.models[i].name;
                 }
                 break;
+            }
+        }
+        if (!matchedObject) {
+            for (const auto& m : world.models) {
+                if (m.model == info.model) {
+                    foot = m.foot;
+                    break;
+                }
             }
         }
         entry.position = glm::vec3(info.world * glm::vec4(foot, 1));
