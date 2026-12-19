@@ -14,7 +14,7 @@
 
 ## Start without a twelve second pause
 
-**19 December 2026 · Adoption · Fixed for the starter on the RTX 4090 workstation. Night Shift has a workaround.** A new starter window on this computer often stopped right after it opened, [seen during the live editing work](#change-a-running-game-by-saving-a-file). It is the first thing a new developer sees.
+**19 December 2026 · Adoption · Fixed for the starter and Night Shift on the RTX 4090 workstation.** A new starter window on this computer often stopped right after it opened, [seen during the live editing work](#change-a-running-game-by-saving-a-file). It is the first thing a new developer sees.
 
 **Where the time went.** Temporary timers around the fence wait, the submit and `Present` in the D3D12 backend showed the same sequence in every stalled start. About 0.2 s after the first frame, three calls to `Present` blocked for 2.0 s each. The next frame then waited 5.4 to 6.3 s for the GPU to finish its earlier frame. After about 12 s the game ran normally. Nothing in frame preparation, pipeline creation or uploads took part. The timers were removed again.
 
@@ -39,7 +39,11 @@ Windows takes a program called `game.exe` for a known game. Only under that name
 
 **Replay.** Create a game, run `./dev` and watch the first seconds. Then copy `out/windows/player/playtest.exe` to `game.exe` beside it and start that a few times.
 
-**Limits.** Night Shift still builds `out/game/player/game.exe`, because its measurement records name that file. Copy it to another name in the same folder to avoid the pause. A project made earlier keeps `game.exe` until its `CMakeLists.txt` [sets another name](../examples/starter/README.md#resize-and-recover).
+**Night Shift.** It builds `out/game/player/night-shift.exe` now. The measurement tool takes that name and still reads an older folder with `game.exe`, so earlier players stay usable as a baseline. Earlier entries in this log keep the old name.
+
+**A second check.** A separate new project timed every frame from inside the player. `playtest.exe` drew its first 3 s without a gap over 0.15 s in 39 of 39 starts, also after a forced close, after a `game.exe` run and when started from PowerShell. The same file as `game.exe` stalled in 2 of 16 starts, with the same three waits of 2.0 s and one of about 6 s. Sampling processor time from outside is not a usable test here. Windows reported none for whole seconds while the player drew at 144 Hz.
+
+**Limits.** A project made earlier keeps `game.exe` until its `CMakeLists.txt` [sets another name](../examples/starter/README.md#resize-and-recover).
 
 ## Spawn and remove models without a pause
 

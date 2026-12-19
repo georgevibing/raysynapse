@@ -235,7 +235,7 @@ class Session {
         game_.configureLighting(display.probes, display.lens, display.layers, display.localShadows,
                                 display.emitterFilter);
         if (display.grade && !game_.setGrade(*display.grade))
-            throw std::invalid_argument("Invalid colour grade. See game.exe --help for ranges");
+            throw std::invalid_argument("Invalid colour grade. See night-shift.exe --help for ranges");
         if (display.activeOnly)
             game_.setKeepSplit(false);
         else if (display.keepSplit)
@@ -659,7 +659,7 @@ struct Options {
 constexpr std::string_view usage = R"(Night Shift player for Windows D3D12
 
 Usage
-  game.exe [options]
+  night-shift.exe [options]
 
 Options
   --pipeline       Photometric lights, shadows, probes and temporal anti-aliasing
@@ -821,7 +821,7 @@ Options parse(const std::vector<std::wstring>& args) {
                                                         option->low, option->high, narrow(arg), digits));
             options.display.grade = grade;
         } else
-            throw std::invalid_argument("Unknown option " + narrow(arg) + ". Run game.exe --help");
+            throw std::invalid_argument("Unknown option " + narrow(arg) + ". Run night-shift.exe --help");
     }
     if (options.help)
         return options;
@@ -1447,7 +1447,7 @@ int wmain(int argc, wchar_t** argv) {
     } catch (const std::exception& e) {
         std::cerr << "Night Shift: " << e.what() << '\n';
         if (dialog) {
-            const auto message = host::widen(e.what()) + L"\n\nRun game.exe --help for options.";
+            const auto message = host::widen(e.what()) + L"\n\nRun night-shift.exe --help for options.";
             MessageBoxW(nullptr, message.c_str(), L"Night Shift", MB_OK | MB_ICONERROR);
         }
         return 1;

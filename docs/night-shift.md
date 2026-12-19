@@ -24,7 +24,7 @@ In PowerShell use `./dev.cmd game`. Add `--web` for the browser player.
 2. In [the host](../examples/game/main.cpp), follow `Session` from the pack to `Quality::photometric`. The [room bake](../examples/game/probes.hpp) describes what the station reflects. Compare it with `--pipeline --no-probes` at the same camera.
 3. In [the game](../examples/game/game.hpp), find `lightRoom`. Halve the first pendant’s candela values, rebuild and look at the brass under the sign. Watch Tally’s lantern change colour with the signal. Each frame updates the small light list once.
 4. Follow `draw` from the monitor through the player camera and optional side view. Each [target](display.md) keeps its own history. `present` composes their display images and draws the interface at full resolution. Use `--lines` for [debug geometry](draw-tools.md).
-5. For a fixed comparison, run `out/game/player/game.exe --pipeline --smoke 225 --capture out/clerk.png` on Windows. The clerk salutes. Add `--lens` to see [focus and motion blur](game-optics.md). During flight, `Game::focusDistance` tracks the distance to the clerk’s face along the camera axis and returns to counter focus as you turn away. Inspecting the key sets focus to 45 cm. The [measurement tool](../examples/game/measure/README.md) compares longer runs.
+5. For a fixed comparison, run `out/game/player/night-shift.exe --pipeline --smoke 225 --capture out/clerk.png` on Windows. The clerk salutes. Add `--lens` to see [focus and motion blur](game-optics.md). During flight, `Game::focusDistance` tracks the distance to the clerk’s face along the camera axis and returns to counter focus as you turn away. Inspecting the key sets focus to 45 cm. The [measurement tool](../examples/game/measure/README.md) compares longer runs.
 6. Add `--local-shadows`, or `?pipeline&local-shadows` in the browser. Press **N**, look down and the parcel gets a contact shadow from the marquee. Press **V** to see the same shadows from the counter camera. `lightRoom` picks the three spotlights that cast. The pendants stay out because they sit inside opaque globes. Swap in `--compact-shadows` or `--hard-shadows` for [cheaper edges](progress.md#cast-spotlight-shadows-in-every-view). Remove the option to restore the original image.
 
 Run `./dev game` for the simpler forward version. A failed Pipeline request never silently switches to it.
@@ -70,7 +70,7 @@ The [player guide](../examples/game/README.md#controls) lists every control and 
 Try the same edit on Windows and the web.
 
 ```sh
-out/game/player/game.exe --pipeline --exposure -0.5 --temperature -0.4 --contrast 1.22 --saturation 0.78
+out/game/player/night-shift.exe --pipeline --exposure -0.5 --temperature -0.4 --contrast 1.22 --saturation 0.78
 ```
 
 Append `?pipeline&exposure=-0.5&temperature=-0.4&contrast=1.22&saturation=0.78` to the browser player. Expect a darker, cooler station with less saturated colours. On Windows supply the flags at launch and compare with **J**. The web panel prints the flags for the current edit.

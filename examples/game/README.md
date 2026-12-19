@@ -50,11 +50,11 @@ If the player script or WebAssembly takes over 30 seconds after the station unpa
 
 | Command | Result |
 |---|---|
-| `make game` | Builds `out/game/player/game.exe` and runs the play tests. It does not open the game |
+| `make game` | Builds `out/game/player/night-shift.exe` and runs the play tests. It does not open the game |
 | `make game-web` | Builds the WebGPU page into `out/game-web/player` |
 | `make game-serve` | Builds the page if needed and serves it on 127.0.0.1. Set `PORT=8081` to change the default 8080 |
 
-Each player includes the station and both sets of shaders. The web player includes only the final colour maps. Rebuild after changing the pack. Pass `--pack PATH` to `game.exe` to try another compiled station without rebuilding.
+Each player includes the station and both sets of shaders. The web player includes only the final colour maps. Rebuild after changing the pack. Pass `--pack PATH` to `night-shift.exe` to try another compiled station without rebuilding.
 
 To configure with CMake yourself, pass the absolute path of a compiled pack.
 
@@ -67,7 +67,7 @@ cmake --build out/game
 
 ## Controls
 
-[Edit a colour grade](../../docs/night-shift.md#share-a-colour-grade) under **H** in web Pipeline, or supply `--exposure`, `--temperature`, `--contrast` and `--saturation` to `game.exe --pipeline`. Press **J** to compare with the original after setting a grade.
+[Edit a colour grade](../../docs/night-shift.md#share-a-colour-grade) under **H** in web Pipeline, or supply `--exposure`, `--temperature`, `--contrast` and `--saturation` to `night-shift.exe --pipeline`. Press **J** to compare with the original after setting a grade.
 
 | Input | Action |
 |---|---|
@@ -123,9 +123,9 @@ Press **V** and walk to either end of the hall. The split camera tracks the cler
 `--smoke N` plays N frames at a fixed 1/60 s. The game's autopilot turns to the key, presses E, turns to the lever and presses E again through the same input as a person. A run of 180 frames or more must clear the shift.
 
 ```powershell
-out/game/player/game.exe --smoke 180
-out/game/player/game.exe --smoke 60 --capture out/game-split.png --size 1600x900
-out/game/player/game.exe --smoke 300 --visible --no-vsync
+out/game/player/night-shift.exe --smoke 180
+out/game/player/night-shift.exe --smoke 60 --capture out/game-split.png --size 1600x900
+out/game/player/night-shift.exe --smoke 300 --visible --no-vsync
 ```
 
 Frames count from 0 and follow the same schedule for every N, so choose N to stop at the view you want.
@@ -228,8 +228,8 @@ blender -b --factory-startup --python-exit-code 1 --python examples/game/author/
 ## Troubleshooting
 
 - **Configure stops at STATION_PACK.** Build the pack with `node examples/night-line/build.mjs --out out/night-line` and pass its absolute path.
-- **The Windows window stops for several seconds right after it opens.** Windows starts its Game Bar for a program called `game.exe`. On the test computer the window then stopped for about 12 s in two of six starts, and in none of six after `game.exe` was copied to `night-shift.exe` in the same folder. Start the copy to avoid it. See the [measurements](../../docs/progress.md#start-without-a-twelve-second-pause).
-- **Missing station pack or shader folder at startup.** Rebuild the `game` target. It stages both beside the executable. Running a copied `game.exe` needs the `shaders` folder and pack next to it, or `--pack`.
+- **The Windows window stops for several seconds right after it opens.** You may be running an older build called `game.exe`. Windows starts its Game Bar for that name and can hold up the window for about 12 s. Run `make game` and start `out/game/player/night-shift.exe`. See the [measurements](../../docs/progress.md#start-without-a-twelve-second-pause).
+- **Missing station pack or shader folder at startup.** Rebuild the `game` target. It stages both beside the executable. Running a copied `night-shift.exe` needs the `shaders` folder and pack next to it, or `--pack`.
 - **A Night Shift warning appears at startup.** The station loaded with a fallback, such as a clock hand that stays still. The game remains playable. Rebuild the Night Line pack if the warning is unexpected. The browser also lists these in `window.nightShift.notes`.
 - **The scripted shift was not cleared.** Repeat with `--visible` to watch the run, or add `--capture` to save its last frame. A custom `--pack` can block the view of the key or lever.
 - **Keys do nothing.** Click the view to give it focus. In the browser, focus leaves the game while a menu or button is selected.
