@@ -6,6 +6,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Added
 
+- An optional [animation graph](docs/animation-graph.md) in `engine::animation`: parameters, states, 1D and 2D blend spaces that keep clips in step, transitions with exit times, easing and interruption, masked override and additive layers, clip markers, root motion, two-bone IK and look-at. `Player::drive` shows its pose, so Stage skins it on the CPU or GPU. The starter robot now blends Idle into Walk by speed, turns on the spot with a new Turn clip and looks at the camera, described in its own `moves.hpp`. `stage.rig(model)` gives the rig to build a graph from.
 - Play [Signal Crossing](examples/stage-check/README.md#signal-crossing) with `./dev crossing`. Match the rings while the district, suit, rear camera and resolution change together.
 - New games offer [automatic resolution and browser touch controls](docs/reach.md). Key 4 compares two [experimental motion filters](docs/lighting-motion.md).
 - [Stage reports rejected poses and limits bulk edit bytes](docs/stage-recovery.md). Live model and HUD saves reuse unchanged packs.

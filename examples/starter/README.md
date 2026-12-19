@@ -20,7 +20,7 @@ cd ../my-game
 
 In PowerShell use `./dev.cmd`. The first run downloads a pinned [Slang](https://github.com/shader-slang/slang) compiler and installs the model importer with pnpm. Later runs rebuild only what changed.
 
-A robot drives with WASD and blends between its Idle and Walk clips. Press Space to leave a blue copy of it behind. Press 1, 2 or 3 for the standard, toon and dissolve looks. Press backtick to fly and again to return. Press 4 to try [coverage bloom and the history guard](../../docs/lighting-motion.md), then 4 again for the original filters.
+A robot drives with WASD. Its [animation graph](template/moves.hpp) blends Idle into Walk by speed, plays Turn when it spins on the spot and turns its head toward the camera. See [Drive a character with an animation graph](../../docs/animation-graph.md). Press Space to leave a blue copy of it behind. Press 1, 2 or 3 for the standard, toon and dissolve looks. Press backtick to fly and again to return. Press 4 to try [coverage bloom and the history guard](../../docs/lighting-motion.md), then 4 again for the original filters.
 
 A new player chooses its initial quality. On Windows, **F5–F8** select Auto, Low, Medium and High. In the browser use the list in the upper right. On a touchscreen steer with the stick and tap Space with your other thumb. See [resolution and touch](../../docs/reach.md) for the exact limits and tests.
 
@@ -154,6 +154,9 @@ models/hero.glb: The player. idle plays Breathe, walk plays Stride
 - Every other `.glb` in `models/` is scenery. Adding `barrel.glb` never changes the player, whatever its name.
 - Clip names are the action names from Blender, matched exactly. To add an action, add a line such as `"jump": "Hop"`, ask for it in [main.cpp](template/main.cpp) and add `jump` to `GAME_ACTIONS` in [CMakeLists.txt](template/CMakeLists.txt).
 - A player with no animation needs `"actions": {}`. It hops instead of walking, whatever `GAME_ACTIONS` lists.
+- `turn` is optional. The sample lists `"turn": "Turn"`, so a model without a turning clip stops the build. Remove that line and the player turns on the spot with its idle clip. A model without the robot's `Torso` and `HeadJoint` joints skips the head turn. Change the joint names in [moves.hpp](template/moves.hpp).
+
+The player's clips are chosen by the graph in [moves.hpp](template/moves.hpp). Add a state there, for example a one-shot `{"jump", clip("jump"), {}, "", "", false}` with a transition on a trigger, and call `trigger("jump")` from the game. Without a graph, play actions directly:
 
 ```cpp
 world->play(model, jumping ? "jump" : speed > 0 ? "walk" : "idle"); // Blends for 0.2 s when the action changes.

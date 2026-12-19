@@ -21,7 +21,7 @@ The names above live under `engine`. Stage manages models and copies. It works w
 
 Follow the [working starter loop](../examples/starter/template/main.cpp) for the full setup.
 
-1. Apply input and simulation. Move the character or start a clip. Pass elapsed **seconds** to playback. A teleport should reset motion for that object.
+1. Apply input and simulation. Move the character or start a clip, or set the parameters of its [animation graph](animation-graph.md#the-frame-with-stage) and apply its pose. Pass elapsed **seconds** to playback. A teleport should reset motion for that object.
 2. Update the world once. For Stage, check [the result of `stage.update(seconds)`](stage-recovery.md), then call `stage.sync(pipeline)` before drawing. For Stage animation set `effects.packedMotion = true` so the shader reads previous positions correctly. For a pool, call `world.update()`, then refit a stale picker. For raw scene nodes, call `scene.updateWorld()` after changing local transforms.
 3. Build the [camera](cameras.md) and view for the actual render size. Vertical field of view is in radians. A positive `Perspective::orthoHeight` selects a parallel lens. Use the same camera for picks and projected labels.
 4. Draw each view of the same pose. For a single view pass `stage.policy()` to `draw`. For [several views](display.md), call `renderTo` for each target, then `present` once. Each view needs its own history. Keep pose data unchanged through presentation.
@@ -37,6 +37,7 @@ Follow the [working starter loop](../examples/starter/template/main.cpp) for the
 | A monitor or split view | [Photometric display targets](display.md) | Share one pose, CPU or GPU, with fixed maps. Prepared raster profile switching requires direct rendering. |
 | Changing coverage and shadow resolution | [Prepared raster profiles](quality-plan.md#change-coverage-during-gameplay) | Prepare a supported pair during setup. Check the return value before changing the settings menu. |
 | GPU visibility | [Direct forward culling](culling.md) | Pipeline and offscreen views take direct packets. Check the actual path and fallback counters. |
+| A character driven by game values | [Animation graph](animation-graph.md) with `Player::drive` | Works with Stage on CPU and GPU skinning, attachments and packed motion. The base layer takes no mask, additive blend or weight: these throw and name the layer. `Animator::bind` refuses a graph of another rig. |
 | Ray queries | [Windows DXR](../engine/device/README.md) | Check `tracing()`. Select raster for a shared Windows and browser baseline. |
 
 [Signal Crossing](../examples/stage-check/README.md#signal-crossing) exercises both rows together. Switch size using preallocated targets. For a single view, see [automatic resolution and touch](reach.md). Compare [coverage bloom and history rejection](lighting-motion.md) with key 4 in a new starter.
@@ -48,7 +49,7 @@ Validate combinations early in a small scene. A working example for each feature
 | Game need | Entry points |
 |---|---|
 | Material variations and world lighting | [Surface shaders](shaders.md), [PBR libraries](../engine/materials/README.md), [room probes](local-probes.md), [local lights](many-lights.md) |
-| Animation and contacts | [Clips and blends](playback.md), [attachments and picking](gameplay.md), [deformation uploads](skin-ranges.md), [device skinning](skinning.md) |
+| Animation and contacts | [Animation graph](animation-graph.md), [clips and blends](playback.md), [attachments and picking](gameplay.md), [deformation uploads](skin-ranges.md), [device skinning](skinning.md) |
 | Impacts and atmosphere | [Decals](fx.md), [bursts](fx-runtime.md), [trails](trails.md), [weather](weather.md), [volume transport](medium.md) |
 | UI and cameras | [HUD text](text.md), [lenses](game-optics.md), [camera takes](optics.md) |
 | Larger scenes | [Loading](loading.md), [detail levels](lod.md), [local coordinates and residency](../engine/world/README.md) |
