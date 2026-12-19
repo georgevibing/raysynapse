@@ -36,7 +36,7 @@ In the starter the three presets mean this. Change them in `raster.hpp` and in `
 | Medium | 1920 × 1080 | 1.5 | 1024 | 3 of 512, out to 40 m | On |
 | High | 2560 × 1440 | 2 | 2048 | 4 of 1024, out to 80 m | On |
 
-[Sun cascades](sun-shadows.md) shadow the ground out to the distance. The shadow map then lights only the bounce.
+[Sun cascades](sun-shadows.md) shadow the ground out to the distance. The shadow map then lights only the bounce, but its memory stays: 4 MiB at 1024 and 16 MiB at 2048, beside 3 and 16 MiB of cascade pages.
 
 The Windows program takes `--quality auto`, `low`, `medium` or `high`. [Windows Auto](reach.md#windows) reads memory headroom once at startup.
 
