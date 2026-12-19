@@ -8,7 +8,7 @@ import { PNG } from 'pngjs';
 
 export const MODES = ['sun', 'pages', 'msaa', 'skin'];
 export const FRAMES = ['front', 'rest', 'top', 'top-rest', 'drawn', 'culled', 'shadow', 'unshadowed', 'noplate',
-  'temporal', 'velocity', 'single', 'feed', 'layers'];
+  'temporal', 'velocity', 'single', 'feed', 'layers', 'lines'];
 export const SKIN_FRAMES = ['skin-hook', 'skin-shift', 'skin-before'];
 const W = 960, H = 540, SCALE = 180; // Orthographic views: 3 m over 540 rows.
 const SILHOUETTE = 1, SHADOW_TEXELS = 2, GHOST = 2, EDGE = 2;
@@ -79,6 +79,23 @@ export function shadowEdges(img, s) {
     worst = Math.max(worst, Number.isNaN(error) ? Infinity : error);
   }
   return worst;
+}
+
+// The lines frame draws the padded bounds of the wave in yellow over the front view. Counts
+// box pixels, red pixels beyond the box rows and red pixels below its lower row's crest margin.
+export function overshoot(img, s) {
+  const top = Math.round((s.eye[1] + 1.5 - (1.5 + .1)) * SCALE), bottom = Math.round((s.eye[1] + 1.5 - (.5 - .1)) * SCALE);
+  let box = 0, outside = 0, inside = 0;
+  for (let y = 0; y < H; ++y)
+    for (let x = 0; x < W; ++x) {
+      const [r, g, b] = px(img, x, y);
+      if (r > 200 && g > 200 && b < 80) ++box;
+      else if (red(img, x, y) > 30) {
+        if (y < top - 2 || y > bottom + 2) ++outside;
+        else if (Math.abs(x - W / 2) > 2.2 * SCALE) ++inside; // Red beyond the strip's ends.
+      }
+    }
+  return { box, outside, inside };
 }
 
 const count = (img, test) => {
@@ -195,6 +212,7 @@ export function check(dir) {
     results.feed = silhouette(image.feed, front);
     results.layers = silhouette(image.layers, front, (img, x, y) => px(img, x, y)[0], ['top']);
     results.rest = silhouette(image.rest, front); // Negative control: the flat strip must fail.
+    results.lines = overshoot(image.lines, front);
     const top = shape(mode, 'top');
     results.shadow = shadowEdges(image.top, top);
     results.shadowRest = shadowEdges(image['top-rest'], top); // Negative control.
@@ -209,6 +227,8 @@ export function check(dir) {
     assert(results.front <= SILHOUETTE && results.feed <= SILHOUETTE && results.layers <= SILHOUETTE,
       `${mode}: silhouette is not the analytic wave`);
     assert(results.rest > SILHOUETTE, `${mode}: the silhouette check does not reject the flat strip`);
+    assert(results.lines.box > 1000 && results.lines.outside > 500 && results.lines.inside === 0,
+      `${mode}: the debug box does not show the crests leaving the declared bounds`);
     assert(results.shadow <= SHADOW_TEXELS, `${mode}: shadow edge is not the wave's`);
     assert(results.shadowRest > SHADOW_TEXELS, `${mode}: the shadow check does not reject the flat strip`);
     assert(results.drawn > 200 && results.culled === 0, `${mode}: declared displacement does not decide culling`);

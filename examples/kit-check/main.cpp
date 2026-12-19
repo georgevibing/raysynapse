@@ -6,6 +6,7 @@
 #include <engine/render/primitives.hpp>
 #include <engine/text/hud.hpp>
 
+#include "cost.hpp"
 #include "vertex.hpp"
 
 #include <array>
@@ -187,6 +188,12 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char* vertexLog() {
 }
 #else
 int main(int argc, char** argv) try {
+#ifdef ENGINE_STUDIO_BENCHMARK
+    if (argc == 2 && std::string_view(argv[1]) == "--cost") {
+        vertex::cost(fs::absolute(argv[0]).parent_path() / "shaders");
+        return 0;
+    }
+#endif
     const bool debug = argc == 3 && std::string_view(argv[2]) == "--debug";
     if (argc != 2 && !debug)
         throw std::invalid_argument("Usage: kit-check <new directory> [--debug]");

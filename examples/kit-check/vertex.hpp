@@ -2,6 +2,7 @@
 // GPU check for host shaders that move vertices (materialVertex in wave.slang). Draws fixed
 // frames and writes the analytic shapes beside them. check.mjs --vertex compares the two.
 #pragma once
+#include <engine/device/debug.hpp>
 #include <engine/device/pipeline.hpp>
 #include <engine/render/mesh.hpp>
 #include <engine/render/primitives.hpp>
@@ -29,9 +30,11 @@ constexpr float lift = .8f, drop = 10.f, push = .5f; // Metres moved by the boun
 // Modes and frames in draw order. Names become file names.
 constexpr std::array modes{"sun", "pages", "msaa", "skin"};
 constexpr std::array frames{"front", "rest", "top", "top-rest", "drawn", "culled", "shadow", "unshadowed",
-                            "noplate", "temporal", "velocity", "single", "feed", "layers"};
+                            "noplate", "temporal", "velocity", "single", "feed", "layers", "lines"};
 enum Frame { front, rest, top, topRest, drawn, culled, shadow, unshadowed, noplate, temporal, velocity, single,
-             feed, layers };
+             feed, layers, lines };
+// The reach the lines frame declares, less than the wave's amplitude: a host error made visible.
+constexpr float underDeclared = .1f;
 constexpr std::array skinFrames{"skin-hook", "skin-shift", "skin-before"};
 
 inline glm::mat4 at(glm::vec3 p) {
@@ -192,6 +195,7 @@ struct Check {
         case rest:
         case feed:
         case layers:
+        case lines:
             show({ground, wave});
             moveWave(frame != rest, 0);
             if (frame == layers)
@@ -246,6 +250,19 @@ struct Check {
             break;
         }
         record(frames[frame], view.camera, view.time, light.direction);
+        if (frame == lines) {
+            // The bounds culling and shadows use, drawn over the image. The crests leave them.
+            material(wave).displacement = underDeclared;
+            const auto& d = scene.draws[wave];
+            render::DebugLines box;
+            box.box(d.minimum - underDeclared, d.maximum + underDeclared, scene.nodes[d.node].world, {1, 1, 0, 1}, 2);
+            gpu::Hud hud;
+            (void)gpu::drawDebug(hud, box, view.camera, {0, 0, width, height});
+            pipeline->setHud(hud);
+            pipeline->draw(view, light, fx);
+            pipeline->setHud({});
+            return;
+        }
         if (frame == feed) {
             const gpu::RenderTarget target{width, height};
             pipeline->setTargets(std::span(&target, 1));
