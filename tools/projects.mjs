@@ -31,12 +31,15 @@ export function projects(host) {
   } catch {
     return [];
   }
+  const json = (file) => JSON.parse(readFileSync(file, 'utf8'));
   return names.flatMap((name) => {
     try {
       const folder = p.join(parent, name);
-      const { title, root } = JSON.parse(readFileSync(p.join(folder, 'raysynapse.json'), 'utf8'));
-      return typeof title === 'string' && p.resolve(folder, root) === p.resolve(host.root)
-        ? [{ title, folder, name, trusted: trusted.has(folder) }] : [];
+      const { title, root } = json(p.join(folder, 'raysynapse.json'));
+      // Projects name this checkout in raysynapse.local.json. Earlier ones used "root".
+      const local = root ?? json(p.join(folder, 'raysynapse.local.json')).renderer;
+      return typeof title === 'string' && typeof local === 'string' && p.resolve(folder, local) === p.resolve(host.root)
+        ? [{ title, folder, name, trusted: trusted.has(folder), entry: root === undefined ? 'dev.mjs' : 'run.mjs' }] : [];
     } catch {
       return [];
     }

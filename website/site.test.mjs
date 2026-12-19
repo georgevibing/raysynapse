@@ -74,6 +74,13 @@ test("both games are playable from their own project paths with local shaders", 
   assert.ok(existsSync(output+"night-shift/station.mjs"));
   assert.doesNotMatch(home,/game\.data|orbit\.data/);
 });
+test("the starter game is hosted under its own path and checks the browser first", () => {
+  for (const file of ["index.html","host.js","support.js","game.js","game.wasm","game.data"])
+    assert.ok(statSync(output+"starter/"+file).size > 0, file);
+  const page=readFileSync(output+"starter/index.html","utf8");
+  assert.match(page,/src="\.\/host\.js"/);
+  assert.doesNotMatch(page,/(?:src|href)="\//);
+});
 test("particle editor has a local simulation, GPU kernels and searchable guides", () => {
   const html=readFileSync(output+"index.html","utf8");
   assert.match(html,/href="particle-lab\/"/);

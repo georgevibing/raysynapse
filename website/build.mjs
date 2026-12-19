@@ -35,6 +35,10 @@ for (const [name,route,modules] of [["viewer","studio",["camera.mjs","glb-camera
     `<meta property="og:image" content="${site}media/share.jpg">
 </head>`));
 }
+// The starter exactly as ./dev new copies it, hosted under a path like any shared game.
+mkdirSync(output+"/starter",{recursive:true});
+for (const file of ["index.html","host.js","support.js","game.js","game.wasm","game.data"])
+  copyFileSync("out/starter-web/player/"+file,output+"/starter/"+file);
 mkdirSync(output+"/last-coal/audio",{recursive:true});
 for (const file of ["index.html","player.mjs","sound.mjs",
   "audio/fire.mp3","audio/embers.mp3","audio/wind.mp3","audio/score.mp3","last-coal.js","last-coal.wasm","coal.bin",

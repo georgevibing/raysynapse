@@ -37,7 +37,7 @@ new: ## Create your own game with DIR=../my-game
 check: core example lights lab-test test ## Pass everything a contribution needs. No GPU
 
 test: ## Run the tool, example and release Node tests. No compiler or GPU
-	node --test "tools/*.test.mjs" "tools/launcher/*.test.mjs" "examples/starter/*.test.mjs" "examples/game/input.test.mjs" "examples/game/measure/*.test.mjs" "examples/particle-lab/*.test.mjs" "examples/model-viewer/*.test.mjs" "examples/night-line/*.test.mjs" "examples/last-coal/review/*.test.mjs" "examples/last-coal/surfaces/*.test.mjs" "examples/model-viewer/metrics/*.test.mjs" "examples/model-viewer/finish-probe/*.test.mjs"
+	node --test "tools/*.test.mjs" "tools/launcher/*.test.mjs" "examples/starter/*.test.mjs" "packages/create-raysynapse/*.test.mjs" "examples/game/input.test.mjs" "examples/game/measure/*.test.mjs" "examples/particle-lab/*.test.mjs" "examples/model-viewer/*.test.mjs" "examples/night-line/*.test.mjs" "examples/last-coal/review/*.test.mjs" "examples/last-coal/surfaces/*.test.mjs" "examples/model-viewer/metrics/*.test.mjs" "examples/model-viewer/finish-probe/*.test.mjs"
 	node --test website/release.test.mjs
 
 lint: ## Check scripts and documentation links
@@ -124,7 +124,7 @@ relay-models: ## Generate Relay's editable Blender keys and compile both rigs
 	node examples/relay/build.mjs "$(BUILD)/relay-models"
 
 ##@ Browser players. Activate Emscripten first, or use make start
-.PHONY: game-web orbit-web coal-web relay-web viewer-web particle-lab-web site
+.PHONY: game-web orbit-web coal-web relay-web viewer-web starter-web particle-lab-web site
 game-web: station ## Pack Night Line and build the WebGPU game into BUILD/game-web/player
 	$(call build,game-web,examples/game,"-DSTATION_PACK:FILEPATH=$(station_pack)",emcmake)
 
@@ -140,10 +140,13 @@ relay-web: relay-models ## Build Relay for Chromium WebGPU
 viewer-web: ## Build the Emscripten WebGPU model viewer into out/viewer-web/player
 	$(call build,viewer-web,examples/model-viewer,,emcmake)
 
+starter-web: ## Build the unchanged starter template for WebGPU, as the site hosts it
+	$(call build,starter-web,examples/starter/template,"-DRAYSYNAPSE_ROOT:PATH=$(abspath .)",emcmake)
+
 particle-lab-web: ## Build the particle editor with Emscripten and Slang
 	$(call build,particle-lab,examples/particle-lab,,emcmake)
 
-site: coal-web particle-lab-web game-web orbit-web viewer-web ## Build the WebGPU games, Studio, flights and searchable documentation
+site: coal-web particle-lab-web game-web orbit-web viewer-web starter-web ## Build the WebGPU games, Studio, flights and searchable documentation
 	emcmake cmake -S examples/worlds -B out/flight -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel
 	cmake --build out/flight
 	node website/build.mjs

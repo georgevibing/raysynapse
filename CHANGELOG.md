@@ -6,12 +6,20 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Added
 
+- A project made with `./dev new` now [stands alone](examples/starter/README.md#the-renderer-is-pinned). `raysynapse.json` pins one renderer commit, `./dev` restores it into the project and `./dev upgrade` moves it. `./dev package` writes `dist/windows/<Name>.exe` with its files, a static `dist/web` folder and an archive of each. `./dev serve` tests the web folder from a subfolder. The Windows program no longer needs the Visual C++ runtime installed and opens without a console window.
+- The browser player [checks WebGPU before the large download](examples/starter/README.md#share-it) and tells the player what to do in their browser. It shows download progress and can link to a Windows build.
+- [create-raysynapse](packages/create-raysynapse/README.md) creates the same project without a checkout. It is assembled and tested from its packed archive in CI and is not published to npm yet.
+- [The unchanged starter](https://georgevibing.github.io/raysynapse/starter/) is hosted with the site. CI builds a new game outside the checkout from the source archive on Windows and for the browser.
 - [`make start`](docs/dev.md) opens a menu that builds and plays every example and your own projects. It finds Visual Studio, Emscripten and Slang from any terminal. `make` now lists only everyday commands and `make help-all` shows the rest.
 - [Start your own game](examples/starter/README.md) with `./dev new ../my-game`. It creates a project outside the checkout, finds the compilers and runs your `.glb` on Windows or in the browser. Animated models play their clips and blend between walking and resting.
 - [Surface shaders](docs/shaders.md) in the photometric Pipeline. One Slang file changes the surface and its shadows. Select it with `Material::shader` and animate it with `Material::parameters`.
 - [Text with your own fonts](docs/text.md) through `engine::text`. Unicode, fallback fonts, kerning, wrapping and alignment in both renderers.
 - Selected spot and point lights can [cast shadows in every render target](docs/display.md#cast-spotlight-shadows-in-every-view). Choose soft, compact or hard edges with `Quality::pageFilter`. Try `--pipeline --local-shadows` in Night Shift.
 - [Particle Lab](examples/particle-lab/README.md) now saves connected nodes. The CPU sweep accepts [moving and skinned receivers](docs/fx-events.md#move-a-collision-mesh). Subdivide a CPU step with [intermediate poses](docs/fx-events.md#catch-a-rotating-tip). The optional [GPU interaction pass](docs/particle-batch.md) accepts static or moving meshes and up to eight generations of child emission. Rebuild the shader and adapter together. [Lifetime curves](docs/particle-batch.md#change-size-and-colour-over-life) give CPU and GPU draws matching size and colour. [Volume helpers](docs/medium.md) integrate diffuse indirect light and curved rays. [The Last Coal](examples/last-coal/README.md) demonstrates both with grain-driven burning, reflected fire and an [18-second film](examples/last-coal/README.md#record-the-film).
+
+### Changed
+
+- New projects start with `./dev` in place of `node run.mjs`, and `host/web/host.mjs` became `host.js` so that every web host serves it. Projects created earlier keep working with the checkout named in their `"root"`. To adopt the pin, create a new project and copy your `main.cpp`, `models/`, `shaders/` and `fonts/` into it.
 
 ## [0.1.0-alpha.3](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.3) · 2026-12-18
 

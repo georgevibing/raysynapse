@@ -1,43 +1,67 @@
 // SPDX-License-Identifier: MIT
-// Build and start a project made by ./dev new. The project's run.mjs calls main().
-// Finds Visual Studio or Emscripten, fetches the pinned Slang compiler once and
-// installs the model importer once. Nothing is installed outside the checkout.
+// Build, start and package a project made from the starter. The project's dev.mjs calls
+// main(). Finds Visual Studio or Emscripten, fetches the pinned Slang compiler once and
+// installs the model importer once. Nothing is installed outside the project and the renderer.
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { join, resolve } from 'node:path';
-import { SLANG, ToolError as Stop, bundledTools, fetchSlang, findEmscripten, findVisualStudio, studioEnvironment, which } from '../../tools/toolchain.mjs';
+import { delimiter, dirname, join, relative, resolve } from 'node:path';
+import { SLANG, ToolError as Stop, bundledTools, fetchSlang, findEmscripten, findSlang, findVisualStudio, studioEnvironment, which } from '../../tools/toolchain.mjs';
+import { describe, fileName, packageWeb, packageWindows, serveFolder } from './package.mjs';
 
 export { SLANG };
-const root = resolve(import.meta.dirname, '../..');
 const windows = process.platform === 'win32';
 
-export const usage = `node run.mjs [options] [-- player options]
+export const usage = `./dev [command] [options] [-- player options]        (PowerShell: ./dev.cmd)
 
-  (no option)   Build and open the Windows player. Other systems use the browser
-  --web         Build the browser player and serve it on this computer
-  --port N      Port for --web. Default 8080, 0 picks a free one
-  --build       Build without starting
-  --help        Show this text
+  (no command)    Build and play. The Windows player on Windows, the browser elsewhere
+  build           Build without starting
+  package         Build and write dist/windows and dist/web, ready to share
+  serve           Serve dist/web under a subfolder, the way a plain web host does
+  upgrade [REV]   Move to the newest renderer, or to a commit, branch or tag
+  doctor          Show the renderer and tools this project uses
+  help            Show this text
+
+  --web           Use the browser player
+  --windows       With package, write only dist/windows
+  --port N        Port for the browser. Default 8080, 0 picks a free one
+  --clean         Build from scratch. Use it after restoring files with old dates
+  --pinned        Ignore raysynapse.local.json and use the renderer pinned in raysynapse.json
 
 Windows player options follow --, for example -- --smoke 180 --capture frame.png`;
+
+const COMMANDS = ['run', 'build', 'package', 'serve', 'doctor', 'help'];
 
 export function parse(args, platform = process.platform) {
   const split = args.indexOf('--');
   const own = split < 0 ? args : args.slice(0, split);
-  const out = { web: platform !== 'win32', port: 8080, build: false, help: false, extra: split < 0 ? [] : args.slice(split + 1) };
+  const out = { command: 'run', web: platform !== 'win32', windows: false, port: 8080, build: false, clean: false, help: false, extra: split < 0 ? [] : args.slice(split + 1) };
+  let chosen = false;
   for (let i = 0; i < own.length; ++i) {
-    if (own[i] === '--web') out.web = true;
-    else if (own[i] === '--build') out.build = true;
-    else if (own[i] === '--help' || own[i] === '-h') out.help = true;
+    if (own[i] === '--web') chosen = out.web = true;
+    else if (own[i] === '--windows') out.windows = true;
+    else if (own[i] === '--clean') out.clean = true;
+    else if (own[i] === '--build') out.command = 'build'; // The spelling of earlier projects.
+    else if (own[i] === '--help' || own[i] === '-h') out.command = 'help';
     else if (own[i] === '--port') {
       const value = own[++i] ?? '';
       if (!/^\d{1,5}$/.test(value) || Number(value) > 65535) throw new Stop('Use --port with a number from 0 to 65535.');
-      out.web = true;
+      chosen = out.web = true;
       out.port = Number(value);
-    } else throw new Stop(`Unknown option ${own[i]}.`, 'Run node run.mjs --help');
+    } else if (i === 0 && COMMANDS.includes(own[i])) out.command = own[i];
+    else throw new Stop(`Unknown option ${own[i]}.`, 'Run ./dev help');
   }
+  out.build = out.command === 'build';
+  out.help = out.command === 'help';
+  if (out.windows && chosen) throw new Stop('Choose one of --web and --windows.');
+  if (out.windows && platform !== 'win32') throw new Stop('The Windows player is built on Windows.', 'Use --web here.');
+  if (out.windows) out.web = false;
   if (out.web && out.extra.length) throw new Stop('Options after -- belong to the Windows player.', 'For the browser add ?smoke=180 to the address.');
+  // Without a choice, package writes everything this computer can build.
+  if (out.command !== 'package') out.targets = [out.web ? 'web' : 'windows'];
+  else if (chosen) out.targets = ['web'];
+  else if (out.windows) out.targets = ['windows'];
+  else out.targets = platform === 'win32' ? ['windows', 'web'] : ['web'];
   return out;
 }
 
@@ -47,7 +71,7 @@ async function tools(web, env) {
   const studio = windows ? findVisualStudio(env) : null;
   if (!web && !studio)
     throw new Stop('Visual Studio with C++ was not found.', 'Install Visual Studio 2022 or newer and tick Desktop development with C++.',
-      'https://visualstudio.microsoft.com/downloads/', 'Or run node run.mjs --web, which needs Emscripten instead.');
+      'https://visualstudio.microsoft.com/downloads/', 'Or run ./dev --web, which needs Emscripten instead.');
   const building = web ? { ...env } : await studioEnvironment(studio, env);
   const bundled = studio ? bundledTools(studio) : {};
   const find = (name) => which(name, building) ?? (bundled[name] && existsSync(bundled[name]) ? bundled[name] : null);
@@ -60,15 +84,15 @@ async function tools(web, env) {
   const toolchain = emscripten && join(emscripten, 'cmake/Modules/Platform/Emscripten.cmake');
   if (web && !toolchain)
     throw new Stop('Emscripten was not found.', 'Install it once:', '  git clone https://github.com/emscripten-core/emsdk',
-      ...(windows ? ['  cd emsdk', '  ./emsdk.bat install 7.0.5', '  ./emsdk.bat activate 7.0.5', 'Then in each new terminal: ./emsdk_env.bat (PowerShell: ./emsdk_env.ps1)']
-        : ['  cd emsdk && ./emsdk install 7.0.5 && ./emsdk activate 7.0.5', 'Then in each new terminal: source ./emsdk_env.sh']));
+      ...(windows ? ['  cd emsdk', '  ./emsdk.bat install 7.0.5', '  ./emsdk.bat activate 7.0.5', 'Then set EMSDK to that folder, or keep it beside the game or in your home folder.']
+        : ['  cd emsdk && ./emsdk install 7.0.5 && ./emsdk activate 7.0.5', 'Then set EMSDK to that folder, or keep it in your home folder.']));
   return { cmake, ninja, toolchain, env: building };
 }
 
-function installImporter(env) {
+function installImporter(root, env) {
   if (existsSync(join(root, 'node_modules/@gltf-transform/core/package.json'))) return;
   const { packageManager } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-  console.log('Installing the model importer once in the RaySynapse checkout');
+  console.log(`Installing the model importer once in ${root}`);
   const args = ['install', '--frozen-lockfile', '--ignore-scripts'];
   const pnpm = which('pnpm', env), npm = which('npm', env);
   const [file, all] = pnpm ? [pnpm, args] : [npm, ['exec', '--yes', '--', packageManager, ...args]];
@@ -97,42 +121,112 @@ const wait = (child) => new Promise((done, fail) => {
   child.once('error', fail);
   child.once('exit', (code) => done(code ?? 0));
 });
+const openPort = (port) => freePort(port).catch(() => {
+  throw new Stop(`Port ${port} is in use.`, `Add --port ${port + 1}, or --port 0 for a free one.`);
+});
 
-async function run(project, options) {
-  const tool = await tools(options.web, process.env);
-  const slangc = await fetchSlang(tool.env);
-  if (readdirSync(join(project, 'models')).some((name) => /\.glb$/i.test(name))) installImporter(process.env);
-  const build = join(project, 'out', options.web ? 'web' : 'windows');
-  const environment = { env: tool.env, cwd: project };
-  step(tool.cmake, ['-S', project, '-B', build, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', `-DCMAKE_MAKE_PROGRAM=${tool.ninja}`,
-    `-DSLANGC=${slangc}`, `-DNODE_EXECUTABLE=${process.execPath}`, ...(tool.toolchain ? [`-DCMAKE_TOOLCHAIN_FILE=${tool.toolchain}`] : [])],
-  environment, new Stop('The project could not be configured. Read the first error above.', `If tools moved or changed, delete ${build} and run again.`));
-  step(tool.cmake, ['--build', build], environment, new Stop('The build failed. Fix the first error above and run again.'));
-  const player = join(build, 'player');
+// Configure and build one player. Returns its folder.
+async function build(project, context, web, clean) {
+  const tool = await tools(web, process.env);
+  const slangc = await fetchSlang(tool.env, console.log, context.tools);
+  if (readdirSync(join(project, 'models')).some((name) => /\.glb$/i.test(name))) installImporter(context.root, process.env);
+  const folder = join(project, 'out', web ? 'web' : 'windows');
+  if (clean) rmSync(folder, { recursive: true, force: true });
+  // A downloaded Slang keeps its libraries beside it. Not every system looks there.
+  const library = process.platform === 'darwin' ? 'DYLD_LIBRARY_PATH' : 'LD_LIBRARY_PATH';
+  const env = windows ? tool.env : { ...tool.env, [library]: [resolve(dirname(slangc), '../lib'), tool.env[library]].filter(Boolean).join(delimiter) };
+  const environment = { env, cwd: project };
+  step(tool.cmake, ['-S', project, '-B', folder, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', `-DCMAKE_MAKE_PROGRAM=${tool.ninja}`,
+    `-DRAYSYNAPSE_ROOT=${context.root.replaceAll('\\', '/')}`, `-DSLANGC=${slangc}`, `-DNODE_EXECUTABLE=${process.execPath}`,
+    ...(tool.toolchain ? [`-DCMAKE_TOOLCHAIN_FILE=${tool.toolchain}`] : [])],
+  environment, new Stop('The project could not be configured. Read the first error above.', 'If tools or folders moved, run the same command with --clean.'));
+  step(tool.cmake, ['--build', folder], environment, new Stop('The build failed. Fix the first error above and run again.',
+    'The last working player was kept.'));
+  return join(folder, 'player');
+}
+
+const settingsOf = (project) => JSON.parse(readFileSync(join(project, 'raysynapse.json'), 'utf8'));
+
+function origin(project, context) {
+  if (context.pinned) return `RaySynapse ${String(context.revision).slice(0, 12)}, pinned in raysynapse.json`;
+  return `RaySynapse in ${relative(project, context.root) || context.root} (raysynapse.local.json)`;
+}
+
+async function packageGame(project, options, context) {
+  const { title } = settingsOf(project);
+  const made = [];
+  for (const target of options.targets) {
+    await build(project, context, target === 'web', options.clean);
+    try {
+      made.push([target, target === 'web' ? packageWeb(project, title) : packageWindows(project, title)]);
+    } catch (error) {
+      throw new Stop(error.message);
+    }
+  }
+  console.log(`\nPackaged ${title} with ${origin(project, context)}`);
+  for (const [target, result] of made) console.log(`\n${target === 'web' ? 'Browser' : 'Windows'}  ${describe(result)}`);
+  if (made.some(([target]) => target === 'windows')) console.log(`\nSend the Windows archive. Players unpack it and start ${fileName(title)}.exe.`);
+  if (made.some(([target]) => target === 'web'))
+    console.log('\nUpload the contents of dist/web to any static web host. It must be served over HTTPS.\nTry it first with ./dev serve. README.md lists hosts and their settings.');
+  if (!context.pinned && context.revision)
+    console.log(`\nA teammate who clones this game builds with the pinned ${String(context.revision).slice(0, 12)}.\nCheck that revision yourself with ./dev package --pinned`);
+  return 0;
+}
+
+async function serve(project, options) {
+  const folder = join(project, 'dist/web');
+  if (!existsSync(join(folder, 'index.html'))) throw new Stop('dist/web does not exist yet.', 'Run ./dev package first.');
+  const prefix = 'games/' + fileName(settingsOf(project).title).toLowerCase();
+  const server = await serveFolder(folder, prefix, await openPort(options.port));
+  console.log(`\nServing dist/web at http://127.0.0.1:${server.address().port}/${prefix}/\nOpen it in desktop Chrome or Edge. Press Ctrl+C to stop.`);
+  return new Promise((done) => process.once('SIGINT', () => server.close(() => done(0))));
+}
+
+function doctor(project, context) {
+  const env = process.env, studio = windows ? findVisualStudio(env) : null, bundled = studio ? bundledTools(studio) : {};
+  const tool = (name) => which(name, env) ?? (bundled[name] && existsSync(bundled[name]) ? bundled[name] : null);
+  const emscripten = findEmscripten(env);
+  const rows = [
+    ['Renderer', origin(project, context)],
+    ['', context.root],
+    ['Node.js', process.version],
+    ['git', which('git', env) ?? 'Not found. Needed to restore or upgrade the renderer'],
+    ...(windows ? [['Visual Studio', studio ?? 'Not found. Needed for the Windows player']] : []),
+    ['CMake', tool('cmake') ?? 'Not found'],
+    ['Ninja', tool('ninja') ?? 'Not found'],
+    ['Emscripten', emscripten ?? 'Not found. Needed for the browser player. Set EMSDK to its folder'],
+    ['Slang', findSlang(env, context.tools) ?? `Downloaded on the first build, version ${SLANG.version}`],
+  ];
+  for (const [name, value] of rows) console.log(name.padEnd(14) + value);
+  return 0;
+}
+
+async function run(project, options, context) {
+  if (options.command === 'doctor') return doctor(project, context);
+  if (options.command === 'package') return packageGame(project, options, context);
+  if (options.command === 'serve') return serve(project, options);
+  const player = await build(project, context, options.web, options.clean);
   if (options.build) {
     console.log(`Built ${player}`);
     return 0;
   }
   if (!options.web) return wait(spawn(join(player, 'game.exe'), options.extra, { cwd: project, stdio: 'inherit' }));
-  let port;
-  try {
-    port = await freePort(options.port);
-  } catch {
-    throw new Stop(`Port ${options.port} is in use.`, `Run node run.mjs --web --port ${options.port + 1}`);
-  }
+  const port = await openPort(options.port);
   console.log(`\nOpen http://127.0.0.1:${port}/ in desktop Chrome or Edge. Press Ctrl+C to stop.`);
   process.once('SIGINT', () => {}); // The server shares the terminal and stops itself.
-  return wait(spawn(process.execPath, [join(root, 'website/serve.mjs'), String(port), player], { stdio: 'inherit' }));
+  return wait(spawn(process.execPath, [join(context.root, 'website/serve.mjs'), String(port), player], { stdio: 'inherit' }));
 }
 
-export async function main(project, args) {
+// context comes from the project's dev.mjs. Projects made before it existed pass none and
+// name this checkout as "root" in raysynapse.json.
+export async function main(project, args, context = {}) {
   try {
     const options = parse(args);
     if (options.help) {
       console.log(usage);
       return 0;
     }
-    return await run(project, options);
+    return await run(project, options, { root: resolve(import.meta.dirname, '../..'), pinned: false, ...context });
   } catch (error) {
     if (!(error instanceof Stop)) throw error;
     console.error('\n' + error.message);

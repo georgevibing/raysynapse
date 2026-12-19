@@ -67,7 +67,7 @@ function player(name, host, context) {
   };
 }
 
-function project({ title, folder, name, trusted }, host) {
+function project({ title, folder, name, trusted, entry = 'run.mjs' }, host) {
   return {
     id: 'project:' + name, group: 0, title, subtitle: `${trusted ? 'Your project' : 'Found'} in ${name}`, detail: folder, art: 'project',
     fields: { player: host.platform === 'win32' ? ['native', 'web'] : ['web'] },
@@ -75,7 +75,7 @@ function project({ title, folder, name, trusted }, host) {
     plan(values) {
       const web = values.player === 'web';
       const out = host.path.join(folder, 'out', web ? 'web/player/index.html' : 'windows/player/game.exe');
-      const command = [host.execPath, host.path.join(folder, 'run.mjs'), ...(web ? ['--web'] : [])];
+      const command = [host.execPath, host.path.join(folder, entry), ...(web ? ['--web'] : [])];
       return {
         state: host.isFile(out) ? 'ready' : 'build', windowed: !web, missing: [], advice: [], confirm: !trusted,
         notes: trusted ? [] : ['This folder was not created here. Continue only if you trust it. It runs its own code.'],

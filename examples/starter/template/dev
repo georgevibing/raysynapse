@@ -1,0 +1,11 @@
+#!/bin/sh
+# Build, play and package this game. Run ./dev help for the commands.
+set -eu
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+node_bin=${NODE:-node}
+if ! command -v "$node_bin" >/dev/null 2>&1; then
+  echo "Node.js 24 is required but $node_bin was not found." >&2
+  echo "Install Node.js 24 LTS from https://nodejs.org/ or set NODE to its path." >&2
+  exit 1
+fi
+exec "$node_bin" "$here/dev.mjs" "$@"

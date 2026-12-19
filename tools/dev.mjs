@@ -896,8 +896,10 @@ export async function main(argv, host = createHost()) {
       try {
         const {folder, title} = createProject(request.folder);
         (await import("./projects.mjs")).remember(host, folder);
-        host.out([`Created ${title} in ${folder}`, "", `  cd "${folder}"`, "  node run.mjs           Windows player",
-          "  node run.mjs --web     Browser player", "", "Edit main.cpp. Put .glb models in models/. See README.md there."].join("\n"));
+        const dev = host.platform === "win32" ? "./dev.cmd" : "./dev";
+        host.out([`Created ${title} in ${folder}`, "", `  cd "${folder}"`, `  ${dev}                  Build and play`,
+          `  ${dev} --web            Play in the browser`, `  ${dev} package          Write dist/ to share`, "",
+          "Edit main.cpp. Put .glb models in models/. See README.md there."].join("\n"));
         return 0;
       } catch (error) {
         throw error.user ? new DevError(error.message) : error;

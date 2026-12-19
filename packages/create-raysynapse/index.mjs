@@ -1,0 +1,43 @@
+#!/usr/bin/env node
+// SPDX-License-Identifier: MIT
+// npm create raysynapse my-game
+// Copies the starter template and pins the renderer revision this package was built from.
+// create.mjs, pin.json and template/ are added when the package is assembled by build.mjs.
+import { readFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
+
+const usage = `npm create raysynapse <folder> [-- --revision COMMIT] [-- --repository ADDRESS]
+
+  <folder>       New folder for the game. It must be empty or absent
+  --revision     Renderer commit to pin, 40 characters. Default is the one this package was built from
+  --repository   Renderer repository to fetch it from. Default is the public one`;
+
+async function main(args) {
+  const options = { folder: null };
+  for (let i = 0; i < args.length; ++i) {
+    if (args[i] === '--help' || args[i] === '-h') return console.log(usage);
+    if (args[i] === '--revision' || args[i] === '--repository') options[args[i].slice(2)] = args[++i];
+    else if (!args[i].startsWith('-') && !options.folder) options.folder = args[i];
+    else throw Object.assign(Error(`Unknown option ${args[i]}.\n\n${usage}`), { user: true });
+  }
+  if (!options.folder) throw Object.assign(Error(`Name a folder for the game.\n\n${usage}`), { user: true });
+  const here = import.meta.dirname;
+  const pin = JSON.parse(readFileSync(join(here, 'pin.json'), 'utf8'));
+  const { createProject } = await import('./create.mjs');
+  const { folder, title, renderer } = createProject(options.folder, {
+    template: join(here, 'template'), local: false,
+    renderer: { repository: options.repository ?? pin.repository, revision: options.revision ?? pin.revision },
+  });
+  const dev = process.platform === 'win32' ? './dev.cmd' : './dev';
+  console.log([`Created ${title} in ${folder}`, `It builds with RaySynapse ${renderer.revision.slice(0, 12)}, fetched on the first run.`, '',
+    `  cd "${relative(process.cwd(), folder) || '.'}"`, `  ${dev}                  Build and play`, `  ${dev} --web            Play in the browser`,
+    `  ${dev} package          Write dist/ to share`, '', 'Edit main.cpp. Put .glb models in models/. See README.md there.'].join('\n'));
+}
+
+try {
+  await main(process.argv.slice(2));
+} catch (error) {
+  if (!error.user) throw error;
+  console.error(error.message);
+  process.exitCode = 1;
+}

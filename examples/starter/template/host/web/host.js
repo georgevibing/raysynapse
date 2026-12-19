@@ -1,4 +1,6 @@
 // Canvas, keyboard, pointer and frame loop for the browser. Your game is in main.cpp.
+import { check } from './support.js';
+
 const canvas = document.getElementById('view');
 const params = new URLSearchParams(location.search);
 // In the order of host::Key in game.hpp.
@@ -11,13 +13,33 @@ const status = (window.game = { state: 'loading', frames: 0, error: '' });
 let runtime, device, limit = 8192;
 let held = 0, edges = 0, look = [0, 0], pointer = null;
 
-function fail(text) {
+function fail(text, steps = []) {
   if (status.state === 'failed') return;
   status.state = 'failed';
   status.error = text;
   document.getElementById('message').textContent = text;
+  const list = document.getElementById('steps');
+  list.replaceChildren(...steps.map((step) => Object.assign(document.createElement('li'), { textContent: step })));
+  list.hidden = !steps.length;
+  document.getElementById('bar').hidden = true;
   document.getElementById('cover').hidden = false;
-  console.error(text);
+  console.error([text, ...steps].join(' '));
+}
+// Show how much has arrived. Hosts that compress or omit the length leave the bar empty.
+async function download(file, progress) {
+  const reply = await fetch(file);
+  if (!reply.ok) throw Error(`Cannot load ${file}, HTTP ${reply.status}`);
+  const total = Number(reply.headers.get('Content-Length')), packed = reply.headers.get('Content-Encoding');
+  if (!reply.body || !total || packed) return reply.arrayBuffer();
+  const parts = [];
+  let got = 0;
+  for (const reader = reply.body.getReader(); ;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(value);
+    progress(Math.min(1, (got += value.length) / total));
+  }
+  return new Blob(parts).arrayBuffer();
 }
 const failure = () => runtime.UTF8ToString(runtime._gameFailure());
 
@@ -85,20 +107,21 @@ async function smoke(total) {
 }
 
 async function boot() {
-  if (!navigator.gpu)
-    throw Error('WebGPU is unavailable. Use a current desktop Chrome or Edge with hardware acceleration.');
-  const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
-  if (!adapter) throw Error('No graphics adapter found. Enable hardware acceleration and update the graphics driver.');
-  device = await adapter.requestDevice();
+  // Nothing large is requested until the browser is known to work.
+  const support = await check({ gpu: navigator.gpu, secure: window.isSecureContext, agent: navigator.userAgent });
+  status.support = { ok: support.ok, slow: !!support.slow };
+  if (!support.ok) {
+    document.getElementById('download').hidden = !document.getElementById('download').getAttribute('href');
+    return fail(support.title, support.steps);
+  }
+  device = await support.adapter.requestDevice();
   device.lost.then((info) => fail('The graphics device was lost. Reload the page. ' + info.message));
   device.addEventListener('uncapturederror', (event) => fail('Graphics error. ' + event.error.message));
   limit = Math.min(limit, device.limits.maxTextureDimension2D);
-  const load = async () => {
-    const reply = await fetch('game.data');
-    if (!reply.ok) throw Error('Cannot load game.data, HTTP ' + reply.status);
-    return reply.arrayBuffer();
-  };
-  const [{ default: create }, data] = await Promise.all([import('./game.js'), load()]);
+  const bar = document.getElementById('bar');
+  // The models and fonts are most of the download. The program itself streams in beside them.
+  const [{ default: create }, data] = await Promise.all([import('./game.js'), download('game.data', (part) => { bar.value = part; })]);
+  bar.removeAttribute('value'); // Starting up. The bar moves without a known end.
   runtime = await create({ canvas, preinitializedWebGPUDevice: device, getPreloadedPackage: () => data,
     printErr: (line) => line && console.error(line) });
   fit();

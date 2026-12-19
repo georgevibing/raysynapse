@@ -8,13 +8,22 @@
   <style>
     html, body { margin: 0; height: 100%; overflow: hidden; background: #243447; color: #fff; font: 16px/1.5 system-ui, sans-serif; }
     #view { display: block; width: 100%; height: 100%; touch-action: none; outline: none; }
-    #cover { position: fixed; inset: 0; display: grid; place-items: center; padding: 24px; background: #243447; text-align: center; }
-    #cover[hidden] { display: none; }
+    #cover { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 12px; padding: 24px; background: #243447; text-align: center; }
+    #cover[hidden], #cover [hidden] { display: none; }
+    #message { margin: 0; max-width: 34em; font-size: 20px; }
+    #steps { margin: 0; padding: 0; max-width: 34em; list-style: none; color: #c9d6e3; }
+    #bar { width: min(280px, 70vw); }
+    #download { color: #fff; }
   </style>
 </head>
 <body>
   <canvas id="view" tabindex="0" aria-label="@GAME_TITLE@. Move with WASD or arrow keys"></canvas>
-  <div id="cover" role="status"><p id="message">Loading</p></div>
-  <script type="module" src="./host.mjs"></script>
+  <div id="cover" role="status">
+    <p id="message">Loading</p>
+    <progress id="bar" max="1" value="0" aria-label="Loading"></progress>
+    <ul id="steps" hidden></ul>
+    <a id="download" href="@GAME_DOWNLOAD@" hidden>Download the game for Windows</a>
+  </div>
+  <script type="module" src="./host.js"></script>
 </body>
 </html>

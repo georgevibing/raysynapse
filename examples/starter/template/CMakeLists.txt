@@ -1,15 +1,28 @@
 cmake_minimum_required(VERSION 3.28)
+# The Windows program carries the C++ runtime, so players need nothing installed.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 project(Game LANGUAGES CXX)
 
-# raysynapse.json holds the title and the path of the RaySynapse checkout.
-# Correct the path there if you move either folder.
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS raysynapse.json)
-file(READ raysynapse.json settings)
-string(JSON GAME_TITLE GET "${settings}" title)
-string(JSON engine GET "${settings}" root)
+# ./dev passes the renderer that raysynapse.json pins. In an IDE set RAYSYNAPSE_ROOT to
+# the folder ./dev doctor prints.
+set(RAYSYNAPSE_ROOT "" CACHE PATH "Folder of the RaySynapse renderer")
+set(engine "${RAYSYNAPSE_ROOT}")
 cmake_path(ABSOLUTE_PATH engine BASE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" NORMALIZE)
-if(NOT EXISTS "${engine}/engine/CMakeLists.txt")
-    message(FATAL_ERROR "No RaySynapse checkout at ${engine}. Correct \"root\" in raysynapse.json.")
+if(NOT RAYSYNAPSE_ROOT OR NOT EXISTS "${engine}/engine/CMakeLists.txt")
+    message(FATAL_ERROR "No RaySynapse renderer at \"${RAYSYNAPSE_ROOT}\". Build with ./dev, or set RAYSYNAPSE_ROOT.")
+endif()
+# raysynapse.json holds the title. The template itself has none and builds as "My game".
+set(GAME_TITLE "My game")
+set(GAME_DOWNLOAD "")
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/raysynapse.json")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS raysynapse.json)
+    file(READ raysynapse.json settings)
+    string(JSON GAME_TITLE GET "${settings}" title)
+    # Optional. Where someone whose browser cannot run the game can get it instead.
+    string(JSON GAME_DOWNLOAD ERROR_VARIABLE none GET "${settings}" download)
+    if(none)
+        set(GAME_DOWNLOAD "")
+    endif()
 endif()
 
 set(ENGINE_BUILD_DEVICE ON)
@@ -84,13 +97,17 @@ if(EMSCRIPTEN)
         target_link_options(game PRIVATE "SHELL:--preload-file \"${file}@/${name}\"")
     endforeach()
     configure_file(host/web/index.html "${player}/index.html" @ONLY)
-    configure_file(host/web/host.mjs "${player}/host.mjs" COPYONLY)
+    # .js, not .mjs. Some web hosts send .mjs with a type browsers refuse to run.
+    configure_file(host/web/host.js "${player}/host.js" COPYONLY)
+    configure_file(host/web/support.js "${player}/support.js" COPYONLY)
 elseif(WIN32)
     target_sources(game PRIVATE host/windows.cpp)
     target_compile_definitions(game PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
     target_link_libraries(game PRIVATE user32)
     if(MSVC)
         target_compile_options(game PRIVATE /W4 /permissive- /Zc:__cplusplus /utf-8 /EHsc)
+        # A double click opens the game without a console window.
+        target_link_options(game PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:wmainCRTStartup)
     endif()
 else()
     message(FATAL_ERROR "Build on Windows, or for the browser with node run.mjs --web")

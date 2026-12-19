@@ -10,6 +10,26 @@ You keep your game loop, input and physics. Give RaySynapse a scene, update the 
 
 [**Try the model viewer**](https://georgevibing.github.io/raysynapse/viewer/) · [Watch the reel](https://georgevibing.github.io/raysynapse/media/raysynapse.mp4) · [Documentation](https://georgevibing.github.io/raysynapse/docs/) · [Add to CMake](docs/build.md#integrate-with-cmake) · [Download](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.3)
 
+## Start a game
+
+```sh
+git clone https://github.com/georgevibing/raysynapse.git
+cd raysynapse
+./dev new ../my-game      # PowerShell: ./dev.cmd
+cd ../my-game
+./dev                     # Play on Windows with Direct3D 12
+./dev --web               # Play in the browser with WebGPU
+./dev package             # dist/windows/MyGame.exe and a dist/web folder to upload
+```
+
+[![The starter game. A robot on a tiled floor under a blue sky with a greeting in the corner. Captured from the Windows player.](examples/starter/starter.png)](https://georgevibing.github.io/raysynapse/starter/)
+
+One command creates a character you steer with **W A S D**, blending between its walk and idle clips under a sun with shadows. It comes with text in six scripts and two surface shaders written in Slang. Put your own `.glb` in `models/` and edit `main.cpp`. [Play it in your browser](https://georgevibing.github.io/raysynapse/starter/) or read the [starter guide](examples/starter/README.md).
+
+The game names the exact renderer commit it builds with, so a teammate who clones only the game gets the same result. `./dev package` writes a Windows folder that needs nothing installed and a static web folder for any HTTPS host. You need Node.js 24, git and Visual Studio 2022 with C++ for Windows, or Emscripten for the browser.
+
+## See what it can do
+
 [![Flames rising from the glowing grain of split logs in an iron bowl on wet cobblestones. Captured in Chromium with WebGPU.](examples/last-coal/hearth.png)](https://georgevibing.github.io/raysynapse/last-coal/?hearth&scatter&refraction&water&shore)
 
 **[The Last Coal](https://georgevibing.github.io/raysynapse/last-coal/?hearth&scatter&refraction&water&shore)** · Press **M** for sound, **P** to compare reflections or **C** for the close-up. Hit **Gust**, then **Cut fuel**. Sparks and smoke keep rising as the flames die. In this [experimental WebGPU demo](examples/last-coal/README.md) on `main`, the wood grain determines where cracks glow and flames take root. [See how it works](docs/pyro.md).

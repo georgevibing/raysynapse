@@ -125,8 +125,12 @@ test('projects beside the checkout are found and unrelated folders are not', (t)
   write('mine', '{"title":"Mine","root":"../checkout"}');
   write('other', '{"title":"Other","root":"../elsewhere"}');
   write('broken', '{');
+  // A pinned project names this checkout in a local file and starts with dev.mjs.
+  write('pinned', '{"title":"Pinned","renderer":{"repository":"https://example.org/r.git","revision":"' + 'a'.repeat(40) + '"}}');
+  writeFileSync(join(parent, 'pinned/raysynapse.local.json'), '{"renderer":"../checkout"}');
+  write('cloned', '{"title":"Cloned","renderer":{"repository":"https://example.org/r.git","revision":"' + 'a'.repeat(40) + '"}}');
   const host = Object.assign(bare([], true), { root: join(parent, 'checkout') });
-  assert.deepEqual(projects(host).map(({ title }) => title), ['Mine']);
+  assert.deepEqual(projects(host).map(({ title, entry }) => [title, entry]), [['Mine', 'run.mjs'], ['Pinned', 'dev.mjs']]);
   // A folder cannot vouch for itself, whatever it calls itself or has built.
   const find = () => menu(library(host).items);
   let state = find();

@@ -82,28 +82,29 @@ export function findEmscripten(env) {
 }
 
 const slangName = windows ? 'slangc.exe' : 'slangc';
-const slangFolder = join(root, 'out/tools/slang-' + SLANG.version);
+// tools is the folder downloads go to. A project passes its own so they survive a renderer upgrade.
+const slangFolder = (tools) => join(tools ?? join(root, 'out/tools'), 'slang-' + SLANG.version);
 const slangMatches = (file) => {
   const { stdout, stderr } = spawnSync(file, ['-v'], { encoding: 'utf8', windowsHide: true });
   return `${stdout}${stderr}`.includes(SLANG.version);
 };
 
 // SLANGC, then the pinned version on PATH, then an earlier download.
-export function findSlang(env) {
+export function findSlang(env, tools) {
   if (env.SLANGC) {
     if (!existsSync(env.SLANGC)) throw new ToolError(`SLANGC names a missing file, ${env.SLANGC}.`);
     return env.SLANGC;
   }
   const installed = which('slangc', env);
   if (installed && slangMatches(installed)) return installed;
-  const ready = join(slangFolder, 'bin', slangName);
+  const ready = join(slangFolder(tools), 'bin', slangName);
   return existsSync(ready) ? ready : null;
 }
 
-export async function fetchSlang(env, log = console.log) {
-  const found = findSlang(env);
+export async function fetchSlang(env, log = console.log, tools) {
+  const found = findSlang(env, tools);
   if (found) return found;
-  const folder = slangFolder, ready = join(folder, 'bin', slangName);
+  const folder = slangFolder(tools), ready = join(folder, 'bin', slangName);
   const [file, hash] = SLANG.files[`${process.platform}-${process.arch}`] ?? [];
   if (!file) throw new ToolError(`No Slang ${SLANG.version} download is listed for this system.`, 'Set SLANGC to a slangc you built.');
   const url = `https://github.com/shader-slang/slang/releases/download/v${SLANG.version}/slang-${SLANG.version}-${file}`;

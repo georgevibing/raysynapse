@@ -9,10 +9,16 @@ git clone https://github.com/georgevibing/raysynapse.git
 cd raysynapse
 ./dev new ../my-game
 cd ../my-game
-node run.mjs
+./dev
 ```
 
-A robot appears and drives with **W A S D**. To play your own model, put its `.glb` in `models/`, delete `robot.glb` and run again. Add `--web` for the browser player. The [starter guide](../../examples/starter/README.md) lists the tools to install first. Then [write a surface shader](../../docs/shaders.md) or [add text in your own font](../../docs/text.md).
+In PowerShell type `./dev.cmd`. A robot appears and drives with **W A S D**. To play your own model, put its `.glb` in `models/`, delete `robot.glb` and run again. Add `--web` for the browser player, or [play the unchanged starter](https://georgevibing.github.io/raysynapse/starter/) first.
+
+```sh
+./dev package
+```
+
+This writes `dist/windows/MyGame.exe` with its files and a `dist/web` folder for any HTTPS web host. The game names the exact renderer commit it builds with, so a clone of the game alone rebuilds the same players. The [starter guide](../../examples/starter/README.md) lists the tools to install first and explains sharing, hosting and upgrades. Then [write a surface shader](../../docs/shaders.md) or [add text in your own font](../../docs/text.md).
 
 ## See what it can do
 

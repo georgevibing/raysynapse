@@ -3,6 +3,7 @@
 
 #include <array>
 #include <charconv>
+#include <cstdio>
 #include <chrono>
 #include <iostream>
 #include <stdexcept>
@@ -227,10 +228,21 @@ void smoke(const Options& options) {
         game->renderer().capture(options.capture);
     std::cout << "Drew " << options.smoke << " frames" << std::endl;
 }
+
+// The game opens no console window. Started from a terminal, its text still goes there.
+void useTerminal() {
+    const DWORD kind = GetFileType(GetStdHandle(STD_OUTPUT_HANDLE));
+    if (kind == FILE_TYPE_DISK || kind == FILE_TYPE_PIPE || !AttachConsole(ATTACH_PARENT_PROCESS))
+        return; // Already redirected, or started by a double click.
+    FILE* stream = nullptr;
+    (void)freopen_s(&stream, "CONOUT$", "w", stdout);
+    (void)freopen_s(&stream, "CONOUT$", "w", stderr);
+}
 } // namespace
 
 int wmain(int argc, wchar_t** argv) {
     bool window = false;
+    useTerminal();
     try {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         const auto options = parse(argc, argv);

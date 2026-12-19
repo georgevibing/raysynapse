@@ -55,7 +55,18 @@ Try these next.
 ./dev new ../my-game
 ```
 
-This copies the [starter template](../examples/starter/README.md) into a new folder outside the checkout. Run `node run.mjs` there. It refuses a folder that already has files.
+This copies the [starter template](../examples/starter/README.md) into a new folder outside the checkout. It refuses a folder that already has files. The project has its own `./dev`.
+
+| In the project | Use |
+| --- | --- |
+| `./dev` | Build and play on Windows. Add `--web` for the browser |
+| `./dev build` | Build without starting. Add `--clean` to rebuild everything |
+| `./dev package` | Write `dist/windows`, `dist/web` and an archive of each |
+| `./dev serve` | Serve `dist/web` from a subfolder to test hosting |
+| `./dev upgrade` | Move the pinned renderer to a newer commit |
+| `./dev doctor` | Show the renderer and tools in use |
+
+The project records this checkout in `raysynapse.local.json` and the commit to share in `raysynapse.json`. See [the renderer is pinned](../examples/starter/README.md#the-renderer-is-pinned). `make starter-web` builds the unchanged template for the site.
 
 ## Players
 
@@ -116,6 +127,7 @@ Exit status is 0 on success, 1 for a build or launch failure, 2 for a usage erro
 - **Blender missing.** dev stops before the build when a pack is absent and no player exists. Install Blender or set `BLENDER`, then rerun.
 - **Stale or partial pack.** The build script keeps your files and stops. Rename `out/night-line` or `out/relay-models` to preserve any edits, then rerun with Blender.
 - **Missing make target.** Update the checkout and run `make help` to see the targets. An existing build still opens.
+- **A project cannot fetch its renderer.** The commit in its `raysynapse.json` must exist in the repository it names. Push it, or pick another with `./dev upgrade`.
 - **Wrong developer shell.** The default Developer Command Prompt targets x86. dev rejects it so it does not mix architectures. Use an ordinary terminal or the x64 shell.
 - **Web page blank.** Use desktop Chromium with hardware WebGPU. Stop the server with Ctrl+C, rebuild and reload.
 

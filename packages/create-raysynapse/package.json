@@ -1,0 +1,22 @@
+{
+  "name": "create-raysynapse",
+  "version": "0.0.0",
+  "description": "Start a C++ game that runs on Windows and in the browser with the RaySynapse renderer",
+  "homepage": "https://georgevibing.github.io/raysynapse/",
+  "repository": "github:georgevibing/raysynapse",
+  "bugs": "https://github.com/georgevibing/raysynapse/issues",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "create-raysynapse": "index.mjs"
+  },
+  "files": [
+    "index.mjs",
+    "create.mjs",
+    "pin.json",
+    "template/"
+  ],
+  "engines": {
+    "node": "^24.0.0 || >=26.0.0"
+  }
+}
