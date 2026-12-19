@@ -34,6 +34,10 @@ float4 vsMip(uint id : SV_VertexID) : SV_Position {
     return float4(uv*float2(2,-2)+float2(-1,1),0,1);
 }
 
+// The HDR target stores photometric scene units times frame.reserved[1].w (see sceneUnits in
+// resolve.slang). Keep the copy in stored units, so the transmitted term adds to it directly.
+float3 storedClear() { return frame.clear.rgb*frame.reserved[1].w; }
+
 float4 psCopy(float4 position : SV_Position) : SV_Target0 {
     int2 p=int2(position.xy);
 #ifdef MULTISAMPLED
@@ -42,13 +46,13 @@ float4 psCopy(float4 position : SV_Position) : SV_Target0 {
     float3 sum=0;
     for(uint k=0;k<samples;++k) {
         float4 c=source.Load(p,int(k));
-        if(motion.Load(p,int(k)).w==0) c.rgb+=frame.clear.rgb*(1-c.a);
+        if(motion.Load(p,int(k)).w==0) c.rgb+=storedClear()*(1-c.a);
         sum+=c.rgb;
     }
     return float4(sum/float(samples),1);
 #else
     float4 c=source.Load(int3(p,0));
-    if(motion.Load(int3(p,0)).w==0) c.rgb+=frame.clear.rgb*(1-c.a);
+    if(motion.Load(int3(p,0)).w==0) c.rgb+=storedClear()*(1-c.a);
     return float4(c.rgb,1);
 #endif
 }

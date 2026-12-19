@@ -42,6 +42,7 @@ add_dependencies(model-viewer model-viewer-example-pack)
 set_property(TARGET model-viewer APPEND PROPERTY LINK_DEPENDS "${example_pack}")
 engine_stage_pipeline(model-viewer)
 engine_stage_photometric(model-viewer)
+engine_stage_lobes(model-viewer) # Glass, cloth and brushed metal in a dropped glTF.
 
 if(EMSCRIPTEN)
     set_target_properties(model-viewer PROPERTIES

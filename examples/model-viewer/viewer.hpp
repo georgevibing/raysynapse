@@ -11,7 +11,10 @@
 #include <engine/assets/pack.hpp>
 #include <engine/device/pipeline.hpp>
 #include <engine/render/bindings.hpp>
+#include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <string_view>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -514,6 +517,15 @@ class Viewer {
             .window = windowHandle,
             .canvas = canvasSelector.empty() ? std::string("#view") : canvasSelector,
         };
+#ifndef __EMSCRIPTEN__
+        // MODEL_VIEWER_VALIDATION=1 turns on the D3D12 debug layer for a test run.
+        char* validation = nullptr;
+        std::size_t length = 0;
+        if (_dupenv_s(&validation, &length, "MODEL_VIEWER_VALIDATION") == 0 && validation) {
+            config.debug = std::string_view(validation) == "1";
+            std::free(validation);
+        }
+#endif
         engine::gpu::Quality quality{
             .shadowResolution = plan.shadowResolution,
             .tracing = engine::gpu::Tracing::raster,
@@ -533,6 +545,12 @@ class Viewer {
             quality.sceneSamples = 4;
         }
 #endif
+        // Glass, cloth and brushed metal from glTF (docs/meshes.md#glass-cloth-and-brushed-metal). Only
+        // for a model that uses them, so other models build no lobe programs and no scene copy.
+        // The other presets draw the stock surface: anisotropy as the brush, no transmission.
+        quality.lobes = quality.photometric && std::ranges::any_of(targetScene.materials, [](const auto& m) {
+            return m.lobes.active();
+        }) && std::filesystem::exists(shaderDirectory / lobeProgramName());
 #ifdef __EMSCRIPTEN__
         syncWebCanvasSize(config.width, config.height);
 #endif

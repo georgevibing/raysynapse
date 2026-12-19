@@ -45,6 +45,9 @@ inline engine::gpu::Quality quality(const engine::materials::Environment& sky) {
         q.shadowPages = level().cascades;
         q.pageSize = level().pageSize;
     }
+    // Glass, cloth and brushed metal from a model's glTF materials at Medium and High. Low and
+    // switchQuality draw them as plain surfaces. See docs/meshes.md#glass-cloth-and-brushed-metal.
+    q.lobes = !switchQuality && host::preset != host::Preset::low;
     return q;
 }
 // Call after every new pipeline. Without cascades the sun map follows effects.center.
