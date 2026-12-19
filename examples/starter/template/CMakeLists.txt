@@ -85,6 +85,8 @@ engine_stage_hud(game)
 # Your surface shaders. List the same names in Quality::shaders in main.cpp.
 engine_stage_material(game NAME toon SOURCE shaders/toon.slang)
 engine_stage_material(game NAME dissolve SOURCE shaders/dissolve.slang)
+# VERTEX also stages the vertex programs for a shader that defines materialVertex.
+engine_stage_material(game NAME wobble SOURCE shaders/wobble.slang VERTEX)
 
 if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/game.json")
     message(FATAL_ERROR "game.json is missing. It names the player model and its actions. README.md shows an example.")

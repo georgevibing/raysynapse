@@ -36,3 +36,14 @@ Keep the original robot in a [new starter project](../README.md). From the game'
 - A missing pack after a valid replacement leaves the old world usable. Removing a prop and replacing the player invalidate their respective handles.
 
 This test exercises CPU state. Use [the live edit check](../README.md#change-it-while-it-runs) for the watcher, shader compilation, player output and timing on Direct3D 12 and WebGPU.
+
+## Check that the wobble keeps the robot closed
+
+[wobble.mjs](wobble.mjs) builds a new starter project four times with variants of its `shaders/wobble.slang` and captures scripted frame 280, where the wobble has run for 40 frames. It restores the shader afterwards. Run it from the renderer root in a developer shell, with the web toolchain and Playwright for `--web`.
+
+```sh
+node examples/starter/review/wobble.mjs ../my-game out/wobble-d3d12
+STARTER_PLAYWRIGHT=<playwright folder> node examples/starter/review/wobble.mjs ../my-game out/wobble-webgpu --web
+```
+
+Every robot pixel in the moving frame needs a colour the still robot has within 8 pixels. Expect `wobble keeps the robot closed`, with at most 20 gap pixels for the shipped shader. A control that pushes along the vertex normal must show more than 20, so the check can see the cracks it opens in the wheels. `gaps-shipped.png` and `gaps-torn.png` mark the gaps in red.

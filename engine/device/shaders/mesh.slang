@@ -53,6 +53,9 @@ Varying vertex(Input v,uint instanceID,Transform vp) {
     o.id=command.id+instanceID;
 #endif
     Instance a=instances[o.id];
+#ifdef MATERIAL_VERTEX
+    float3 before=moveVertex(v,a,o.id);
+#endif
     o.position=a.world.apply(float4(v.position,1)).xyz;
 #if !defined(WEB) && (defined(PRECISE_CAMERA) || defined(PAGE_CAST))
     // A one-ULP shift can change the winning face at a hard edge.
@@ -73,7 +76,11 @@ Varying vertex(Input v,uint instanceID,Transform vp) {
     o.sunReceiver=o.position;
 #endif
     bool packed=motionPacked(o.id);
+#ifdef MATERIAL_VERTEX
+    o.previous=a.previous.apply(float4(before,1));
+#else
     o.previous=a.previous.apply(float4(packed?v.color.xyz:v.position,1));
+#endif
     if(packed) o.color=vertexColor(v.color);
     o.coveredTint=o.color;
 #endif

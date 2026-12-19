@@ -3,17 +3,38 @@
 #include "draw-queue.hpp"
 #include "frame.hpp"
 #include <algorithm>
+#include <cmath>
 #include <concepts>
 #include <cstring>
 #include <stdexcept>
 #include <utility>
 
 namespace engine::render {
+// World metres that cover a move of m.displacement mesh units under `world`: the displacement
+// times an upper bound of the transform's largest stretch, sqrt of the largest row sum of
+// |W^T W|. It is exact for rotations with axis scales. Throws naming the material when the
+// result is not finite.
+[[nodiscard]] inline float displacementPadding(const Material& m, const glm::mat4& world) {
+    if (m.displacement == 0)
+        return 0;
+    const glm::mat3 w(world);
+    const glm::mat3 g = glm::transpose(w) * w;
+    float stretch = 0;
+    for (int r = 0; r < 3; ++r)
+        stretch = std::max(stretch, std::abs(g[0][r]) + std::abs(g[1][r]) + std::abs(g[2][r]));
+    const float padding = m.displacement * std::sqrt(stretch);
+    if (!std::isfinite(padding))
+        throw std::invalid_argument("Material::displacement of " + m.name + " is not finite in world space");
+    return padding;
+}
+
 struct DrawStyle {
     glm::vec4 base;
     glm::vec3 emissive;
     glm::vec4 detail{};
     bool visible = true, castsShadow = true, indirect = true;
+    // Metres added to the draw's world bounds. Starts as Material::displacement times the
+    // largest stretch of the draw's world transform (see displacementPadding). Add to it.
     float padding = 0;
     // Restrict only the direct ShadowView queues. A clipped background can
     // receive projected shadows while remaining a caster in local pages and rays.
@@ -231,8 +252,10 @@ class Renderer {
             packet.refreshShadows[i] = shadows[i].refresh;
             packet.shadowVP[i] = shadows[i].viewProjection;
         }
-        for (size_t i = 0; i < scene.materials.size(); ++i)
+        for (size_t i = 0; i < scene.materials.size(); ++i) {
+            scene.materials[i].checkDisplacement();
             packet.wireframe[i] = scene.materials[i].wireframe;
+        }
         packet.gpuDriven =
             input.gpuDriven && std::ranges::none_of(packet.wireframe, [](bool w) { return w; });
         scene.updateVisibility(visible);
@@ -277,6 +300,7 @@ class Renderer {
                                 style.detail.w};
             style.blend = m.blend;
             style.parameters = m.parameters;
+            style.padding = displacementPadding(m, world);
             policy.configure(id, m, style);
             inst.base = style.base;
             inst.emissive = glm::vec4(style.emissive, m.reflection);
@@ -291,7 +315,10 @@ class Renderer {
                 lobes::store(lobes::pack(m.lobes), inst.inverseTranspose);
             // Keep instance history and ray-visible data current even offscreen.
             const bool enabled = visible[d.node] && style.visible;
-            if constexpr (requires { packet.classify(id, enabled, m, style); })
+            // A packet that keeps per-draw history can also take the restart flag.
+            if constexpr (requires { packet.classify(id, enabled, m, style, restart); })
+                packet.classify(id, enabled, m, style, restart);
+            else if constexpr (requires { packet.classify(id, enabled, m, style); })
                 packet.classify(id, enabled, m, style);
             if (!enabled)
                 continue;

@@ -309,11 +309,12 @@ endfunction()
 
 # Compile a host's surface shader for every pass that draws it. NAME goes into
 # Quality::shaders. FILTERS lists the PageFilter programs to build, soft by default.
-# SOURCE defines materialSurface and materialColor. See docs/shaders.md.
+# SOURCE defines materialSurface and materialColor. VERTEX also compiles its
+# materialVertex into the camera, sun map and shadow page vertex programs. See docs/shaders.md.
 function(engine_stage_material target)
-    cmake_parse_arguments(PARSE_ARGV 1 arg "" "NAME;SOURCE" "FILTERS")
+    cmake_parse_arguments(PARSE_ARGV 1 arg "VERTEX" "NAME;SOURCE" "FILTERS")
     if(NOT arg_NAME MATCHES "^[a-z0-9_]+$" OR NOT arg_SOURCE OR arg_UNPARSED_ARGUMENTS)
-        message(FATAL_ERROR "Use engine_stage_material(<target> NAME <a-z0-9_> SOURCE <file.slang> [FILTERS soft compact hard])")
+        message(FATAL_ERROR "Use engine_stage_material(<target> NAME <a-z0-9_> SOURCE <file.slang> [VERTEX] [FILTERS soft compact hard])")
     endif()
     cmake_path(ABSOLUTE_PATH arg_SOURCE BASE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" NORMALIZE)
     if(NOT EXISTS "${arg_SOURCE}")
@@ -338,6 +339,7 @@ function(engine_stage_material target)
     engine_shader(page "${dir}" ${stem}-page-ps "${shaders}/shadow-pages.slang" psPage fragment
                   -DPAGE_CAST=1 -DMATERIAL=1 -I "${include}")
     set(files "${light}" "${scene}" "${page}")
+    engine_material_vertex(files "${target}" "${dir}" "${stem}" "${arg_SOURCE}" "${include}" ${arg_VERTEX})
     foreach(filter IN LISTS arg_FILTERS)
         if(filter STREQUAL "soft")
             engine_shader(ps "${dir}" ${stem}-center-pages-ps "${shaders}/transport.slang" psScene fragment
@@ -361,6 +363,45 @@ endfunction()
 # Transmission, sheen, specular, ior and glTF anisotropy. Pair with Quality::lobes.
 function(engine_stage_lobes target)
     engine_stage_shaders(${target} engine-lobe-shaders)
+endfunction()
+
+# Vertex programs for a host shader that defines materialVertex. Without VERTEX, remove
+# programs an earlier build staged beside a Windows player on every build, so the Pipeline
+# does not use them.
+function(engine_material_vertex list target dir stem source include vertex)
+    get_target_property(shaders engine-device SOURCE_DIR)
+    set(shaders "${shaders}/shaders")
+    file(READ "${source}" text)
+    set(defines FALSE)
+    if(text MATCHES "void[ \t\r\n]+materialVertex[ \t\r\n]*\\(")
+        set(defines TRUE)
+    endif()
+    if(NOT vertex)
+        if(defines)
+            message(WARNING "${source} defines materialVertex. Add VERTEX to engine_stage_material to run it")
+        endif()
+        if(NOT EMSCRIPTEN)
+            add_custom_target(${target}-${stem}-no-vertex ALL COMMAND "${CMAKE_COMMAND}" -E rm -f
+                "$<TARGET_FILE_DIR:${target}>/shaders/${stem}-scene-vs.dxil"
+                "$<TARGET_FILE_DIR:${target}>/shaders/${stem}-light-vs.dxil"
+                "$<TARGET_FILE_DIR:${target}>/shaders/${stem}-page-vs.dxil" VERBATIM)
+        endif()
+        return()
+    endif()
+    if(NOT defines)
+        message(FATAL_ERROR "${source} has no materialVertex function. Define void materialVertex("
+                            "MaterialVertexInput i, inout MaterialVertex v) or remove VERTEX")
+    endif()
+    set(options -DPHOTOMETRIC=1 -DMATERIAL=1 -DMATERIAL_VERTEX=1 -I "${include}")
+    set(camera ${options})
+    if(NOT EMSCRIPTEN)
+        list(APPEND camera -DPRECISE_CAMERA=1) # Matches physical-scene-vs.
+    endif()
+    engine_shader(scene "${dir}" ${stem}-scene-vs "${shaders}/transport.slang" vsScene vertex ${camera})
+    engine_shader(light "${dir}" ${stem}-light-vs "${shaders}/transport.slang" vsLight vertex ${options})
+    engine_shader(page "${dir}" ${stem}-page-vs "${shaders}/shadow-pages.slang" vsPage vertex
+                  -DPAGE_CAST=1 -DMATERIAL=1 -DMATERIAL_VERTEX=1 -I "${include}")
+    set(${list} ${${list}} "${scene}" "${light}" "${page}" PARENT_SCOPE)
 endfunction()
 
 function(engine_stage_differential_motion target)
