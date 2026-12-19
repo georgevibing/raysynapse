@@ -99,10 +99,13 @@ class Policy : public render::ScenePolicy {
     size_t instantiate(size_t draw, std::string name, const Patch& overrides);
 
     void begin(const render::FrameView&, const render::Frustum&) const { checkTopology(); }
-    void configure(unsigned id, const render::Material&, render::DrawStyle& style) const {
+    void configure(unsigned id, const render::Material& material, render::DrawStyle& style) const {
         const auto& data = extra[source.draws[id].material];
-        style.detail.x = data.axis.x;
-        style.detail.y = data.axis.y;
+        // A slot without the brush keeps glTF anisotropy from Material::lobes.
+        if (data.axis != glm::vec2(0) || !(material.lobes.anisotropy > 0)) {
+            style.detail.x = data.axis.x;
+            style.detail.y = data.axis.y;
+        }
         style.detail.w = data.unlit ? 1.f : 0.f;
     }
 };

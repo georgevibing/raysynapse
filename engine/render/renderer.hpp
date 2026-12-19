@@ -130,7 +130,7 @@ class Renderer {
     std::vector<float> depths;
     std::vector<bool> visible;
     std::vector<std::uint64_t> stamps; // Last policy history value per draw.
-    std::vector<std::uint8_t> hosted;  // Draws whose normal matrix carries host parameters.
+    std::vector<std::uint8_t> hosted;  // 1: the normal matrix carries host parameters, 2: lobes.
     std::vector<unsigned> reborn;      // Appended or reused draws that start without motion.
     Packet packet{};
     ViewInput previous{};
@@ -260,15 +260,21 @@ class Renderer {
             inst.previous = restart ? world : inst.world;
             // Static draws keep their normal matrix. The first frame, a cut or
             // any bit change (including a signed zero) rebuilds the transform.
-            if (packet.view.reset || (hosted[id] && m.shader < 0) ||
+            const bool lobed = m.shader < 0 && m.lobes.active();
+            if (packet.view.reset || (hosted[id] == 1 && m.shader < 0) || (hosted[id] == 2 && !lobed) ||
                 std::memcmp(&inst.world, &world, sizeof(world)) != 0) {
                 inst.world = world;
                 inst.inverseTranspose = glm::transpose(glm::inverse(world));
             }
             DrawStyle style{m.base, m.emissive};
             style.detail.z = std::max(0.f, m.coat);
-            style.castsShadow = !m.blend;
+            // Transmissive surfaces cast no sun, page or local shadow. See lobes.hpp.
+            style.castsShadow = !m.blend && !(m.lobes.transmission > 0);
             style.detail.w = m.unlit ? 1.f : 0.f;
+            if (m.lobes.anisotropy > 0) // glTF direction times strength, read like the brush.
+                style.detail = {m.lobes.anisotropy * std::cos(m.lobes.anisotropyRotation),
+                                m.lobes.anisotropy * std::sin(m.lobes.anisotropyRotation), style.detail.z,
+                                style.detail.w};
             style.blend = m.blend;
             style.parameters = m.parameters;
             policy.configure(id, m, style);
@@ -278,9 +284,11 @@ class Renderer {
             inst.surface.w *= style.cutoffScale;
             inst.detail = style.detail;
             // Normals are directions, so the stock programs never read this column.
-            hosted[id] = m.shader >= 0;
+            hosted[id] = m.shader >= 0 ? 1 : lobed ? 2 : 0;
             if (m.shader >= 0)
                 inst.inverseTranspose[3] = style.parameters;
+            else if (lobed)
+                lobes::store(lobes::pack(m.lobes), inst.inverseTranspose);
             // Keep instance history and ray-visible data current even offscreen.
             const bool enabled = visible[d.node] && style.visible;
             if constexpr (requires { packet.classify(id, enabled, m, style); })

@@ -210,6 +210,7 @@ class MeshBuilder {
                   glm::all(glm::lessThanEqual(m.emissive, glm::vec3(65504))),
               "Invalid mesh material factors");
         check(m.albedo == -1 && m.normal == -1 && m.orm == -1, "Bind textures through MeshBuilder::Maps");
+        lobes::validate(m.lobes, m.name);
         const auto map = [&](const std::optional<TextureId>& id, bool color) {
             if (!id)
                 return -1;
