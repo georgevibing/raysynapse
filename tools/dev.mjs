@@ -895,6 +895,7 @@ export async function main(argv, host = createHost()) {
       const {createProject} = await import("../examples/starter/create.mjs");
       try {
         const {folder, title} = createProject(request.folder);
+        (await import("./projects.mjs")).remember(host, folder);
         host.out([`Created ${title} in ${folder}`, "", `  cd "${folder}"`, "  node run.mjs           Windows player",
           "  node run.mjs --web     Browser player", "", "Edit main.cpp. Put .glb models in models/. See README.md there."].join("\n"));
         return 0;

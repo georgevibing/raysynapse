@@ -4,7 +4,7 @@
 make start
 ```
 
-This opens a menu of every game, demo and tool. Pick one with the arrow keys and press **Enter**. It builds what changed, then opens the Windows player or your browser. **Tab** changes the player and renderer. **I** shows the exact commands. **Esc** stops a page or a build. Projects you made with `new` beside this checkout are listed too.
+This opens a menu of every game, demo and tool. Pick one with the arrow keys and press **Enter**. It builds what changed, then opens the Windows player or your browser. **Tab** changes the player and renderer. **I** shows the exact commands. **Esc** stops a page or a build. Projects you made with `new` beside this checkout are listed first. Any other project folder found there is listed last and asks once before it runs, with its full path.
 
 No developer shell is needed. The menu finds Visual Studio with its CMake and Ninja, and Emscripten when `EMSDK` is set or an `emsdk` folder sits beside the checkout or in your home folder. A missing Slang compiler is downloaded once into `out/tools` and checked. If something else is missing, the entry names it and how to install it.
 

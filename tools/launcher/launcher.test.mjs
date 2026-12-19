@@ -1,7 +1,7 @@
 // The menu without a terminal, compiler, browser or GPU. Child processes are short Node scripts.
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,7 +9,8 @@ import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { TARGETS, createHost, main } from '../dev.mjs';
 import { jobHost, listening, open, openBrowser } from './app.mjs';
-import { projects, library } from './library.mjs';
+import { projects, remember } from '../projects.mjs';
+import { library } from './library.mjs';
 import { intent, menu, navigate, preferences, results, selected } from './menu.mjs';
 import { paint, render } from './screen.mjs';
 
@@ -120,10 +121,26 @@ test('projects beside the checkout are found and unrelated folders are not', (t)
     writeFileSync(join(parent, name, 'raysynapse.json'), content);
   };
   mkdirSync(join(parent, 'checkout'));
+  copyFileSync(join(import.meta.dirname, '../../Makefile'), join(parent, 'checkout/Makefile'));
   write('mine', '{"title":"Mine","root":"../checkout"}');
   write('other', '{"title":"Other","root":"../elsewhere"}');
   write('broken', '{');
-  assert.deepEqual(projects({ ...bare(), root: join(parent, 'checkout') }).map(({ title }) => title), ['Mine']);
+  const host = Object.assign(bare([], true), { root: join(parent, 'checkout') });
+  assert.deepEqual(projects(host).map(({ title }) => title), ['Mine']);
+  // A folder cannot vouch for itself, whatever it calls itself or has built.
+  const find = () => menu(library(host).items);
+  let state = find();
+  assert.notEqual(selected(state).id, 'project:mine');
+  state.index = results(state).findIndex(({ id }) => id === 'project:mine');
+  assert.equal(press(state, 'return'), undefined);
+  assert.equal(state.modal, 'confirm');
+  const shown = text(render(state, 240, 40));
+  assert(shown.includes(join(parent, 'mine')) && /only if you trust it/.test(shown));
+  // Once accepted or created here it comes first and starts directly.
+  remember(host, join(parent, 'mine'));
+  state = find();
+  assert.equal(selected(state).id, 'project:mine');
+  assert.equal(press(state, 'return'), 'run');
 });
 
 test('a job streams its output, reports the page and stops its whole process tree', { timeout: 20000 }, async () => {

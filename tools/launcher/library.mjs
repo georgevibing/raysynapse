@@ -1,8 +1,9 @@
 // What the menu offers. Players come from TARGETS in dev.mjs, so a player added
 // there appears here. Every plan is a preview. Only run() starts anything.
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync } from 'node:fs';
 import { createProject } from '../../examples/starter/create.mjs';
 import { DEFAULT_PORT, TARGETS, createContext, doctor, execute, formatCommand, formatDoctor, planRun } from '../dev.mjs';
+import { projects, remember } from '../projects.mjs';
 
 export const groups = ['Play', 'Tools'];
 export const fieldNames = { player: 'Player', renderer: 'Renderer', preset: 'Preset' };
@@ -66,29 +67,9 @@ function player(name, host, context) {
   };
 }
 
-// Projects from ./dev new that sit beside the checkout and point back to it.
-export function projects(host) {
-  const p = host.path, parent = p.dirname(host.root);
-  let names = [];
-  try {
-    names = readdirSync(parent, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
-  } catch {
-    return [];
-  }
-  return names.flatMap((name) => {
-    try {
-      const folder = p.join(parent, name);
-      const { title, root } = JSON.parse(readFileSync(p.join(folder, 'raysynapse.json'), 'utf8'));
-      return typeof title === 'string' && p.resolve(folder, root) === p.resolve(host.root) ? [{ title, folder, name }] : [];
-    } catch {
-      return [];
-    }
-  });
-}
-
-function project({ title, folder, name }, host) {
+function project({ title, folder, name, trusted }, host) {
   return {
-    id: 'project:' + name, group: 0, title, subtitle: 'Your project', detail: folder, art: 'project',
+    id: 'project:' + name, group: 0, title, subtitle: `${trusted ? 'Your project' : 'Found'} in ${name}`, detail: folder, art: 'project',
     fields: { player: host.platform === 'win32' ? ['native', 'web'] : ['web'] },
     hint: 'WASD  Move    1 2 3  Look    `  Free flight',
     plan(values) {
@@ -96,9 +77,11 @@ function project({ title, folder, name }, host) {
       const out = host.path.join(folder, 'out', web ? 'web/player/index.html' : 'windows/player/game.exe');
       const command = [host.execPath, host.path.join(folder, 'run.mjs'), ...(web ? ['--web'] : [])];
       return {
-        state: host.isFile(out) ? 'ready' : 'build', windowed: !web, missing: [], advice: [], notes: [],
+        state: host.isFile(out) ? 'ready' : 'build', windowed: !web, missing: [], advice: [], confirm: !trusted,
+        notes: trusted ? [] : ['This folder was not created here. Continue only if you trust it. It runs its own code.'],
         commands: [formatCommand(command, host)],
         async run(session) {
+          remember(host, folder);
           const args = web ? ['--port', String(await port(session))] : [];
           return (await session.run({ file: command[0], args: [...command.slice(1), ...args], cwd: folder })).code;
         },
@@ -125,6 +108,7 @@ const creation = (host) => ({
       state: 'ready', missing: [], advice: [], notes: [], verb: 'Create', confirm: true, commands: [`Create ${folder}`],
       run(session) {
         createProject(folder);
+        remember(host, folder);
         session.out(`Created ${folder}`);
         session.out('Press Esc, then open it from the Play list.');
         session.out('Edit main.cpp. Put .glb models in models/.');
@@ -157,9 +141,12 @@ export function library(host) {
   let current;
   const context = () => (current ??= createContext(host));
   const names = [...order.filter((name) => TARGETS[name]), ...Object.keys(TARGETS).filter((name) => !order.includes(name))];
+  const found = projects(host);
+  const listed = (trusted) => found.filter((entry) => entry.trusted === trusted).map((entry) => project(entry, host));
   const items = [
-    ...projects(host).map((entry) => project(entry, host)),
+    ...listed(true),
     ...names.map((name) => player(name, host, context)),
+    ...listed(false),
     creation(host),
     {
       id: 'doctor', group: 1, title: 'Check this computer', subtitle: 'Compilers, port and players', art: 'tool', fields: {},
