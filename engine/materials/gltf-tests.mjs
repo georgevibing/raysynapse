@@ -99,6 +99,27 @@ const library = collectMaterials(scope);
 await compileScene(input, output, library);
 assert.equal(library.serialize(), plain);
 assert.deepEqual(readFileSync(output), bytes);
+// The sidecar follows the packed UV pair, including occlusion in ORM red.
+{
+  const copy = await io.read(input);
+  const p = copy.getRoot().listMeshes()[0].listPrimitives()[0];
+  const m = p.getMaterial();
+  p.setAttribute('TEXCOORD_1', p.getAttribute('TEXCOORD_0'));
+  p.setAttribute('TEXCOORD_0', p.getAttribute('TEXCOORD_1').clone().setArray(new Float32Array(6)));
+  for (const info of [
+    m.getBaseColorTextureInfo(), m.getNormalTextureInfo(),
+    m.getMetallicRoughnessTextureInfo(), m.getOcclusionTextureInfo(),
+  ]) info.setTexCoord(1);
+  const second = collectMaterials(scope);
+  await compileScene(await io.writeBinary(copy), output, second);
+  assert.equal(second.serialize(), plain);
+  assert.deepEqual(readFileSync(output), bytes);
+  m.getOcclusionTextureInfo().setTexCoord(0);
+  await assert.rejects(compileScene(await io.writeBinary(copy), output, collectMaterials(scope)),
+    /TEXCOORD_1 and TEXCOORD_0/);
+  assert.deepEqual(readFileSync(output), bytes);
+}
+
 const edited = collectMaterials(scope);
 await compileScene(input, join(dir, 'tuned.pack'), {
   ...edited,

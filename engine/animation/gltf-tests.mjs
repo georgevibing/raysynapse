@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { Document, NodeIO } from '@gltf-transform/core';
 import { PNG } from 'pngjs';
 import { alternateTextureGlbs, jpegPair } from '../assets/gltf-test-images.mjs';
+import { checkUVSelection } from '../assets/gltf-test-uvs.mjs';
 import { compileRig } from './gltf.mjs';
 
 // Exercise the exporter path separately from the dependency-free studio fixture.
@@ -94,6 +95,7 @@ assert.equal(result.morphs, 1);
 assert.equal(result.clips, 1);
 assert.equal(result.maps, 1);
 const binary = readFileSync(packed);
+await checkUVSelection(doc, io, compileRig, join(output, 'shared-uv.rig'));
 assert.equal(binary.toString('ascii', 0, 8), 'SKIN0001');
 const seen = [];
 await compileRig(glb, packed, {

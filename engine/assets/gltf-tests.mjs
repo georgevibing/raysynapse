@@ -8,6 +8,7 @@ import { Document, NodeIO } from '@gltf-transform/core';
 import { compressTexture } from '@gltf-transform/functions';
 import { PNG } from 'pngjs';
 import { alternateTextureGlbs, jpegPair } from './gltf-test-images.mjs';
+import { checkUVSelection } from './gltf-test-uvs.mjs';
 import { readGeometry } from './geometry.mjs';
 import { compileScene } from './gltf.mjs';
 import { texture } from './textures.mjs';
@@ -68,6 +69,7 @@ assert.equal(stats.nodes, 2);
 assert.equal(stats.maps, 1);
 assert.equal(stats.extraTextures, 0);
 const previous = readFileSync(target);
+await checkUVSelection(d, io, compileScene, join(dir, 'shared-uv.pack'));
 for await (const { extension, mime, mode, glb } of alternateTextureGlbs(d, io)) {
   const dual = join(dir, `${extension}-${mode}.glb`);
   writeFileSync(dual, glb);

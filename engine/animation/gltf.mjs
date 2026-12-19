@@ -5,7 +5,7 @@ import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { dequantize, tangents, unweld, weld } from '@gltf-transform/functions';
 import { MeshoptDecoder } from 'meshoptimizer';
 import { generateTangents } from 'mikktspace';
-import { decodeJPEG, interleave, readWithImageFallbacks } from '../assets/geometry.mjs';
+import { decodeJPEG, interleave, readWithImageFallbacks, selectUVs } from '../assets/geometry.mjs';
 import { texture, transcoder } from '../assets/textures.mjs';
 import { IDENTITY, writeRig } from './pack.mjs';
 
@@ -340,6 +340,11 @@ export async function compileRig(input, output, options = {}) {
   const doc = await readWithImageFallbacks(io, input, encodeImage || basisDirectory ? 'ktx2' : 'png');
   const root = doc.getRoot();
   await doc.transform(dequantize());
+  const scene = root.getDefaultScene() ?? root.listScenes()[0];
+  assert(scene, 'No glTF scene');
+  const { bones, ids } = hierarchy(scene);
+  const meshes = new Set(bones.map(({ node }) => node.getMesh()).filter(Boolean));
+  selectUVs([...meshes].flatMap(mesh => mesh.listPrimitives()));
   // Avoid expanding every morph to triangle corners when Blender already supplied tangents.
   if (
     root
@@ -352,9 +357,6 @@ export async function compileRig(input, output, options = {}) {
   )
     await doc.transform(unweld(), tangents({ generateTangents }), weld());
   else await doc.transform(weld({ overwrite: false }));
-  const scene = root.getDefaultScene() ?? root.listScenes()[0];
-  assert(scene, 'No glTF scene');
-  const { bones, ids } = hierarchy(scene);
 
   const { bindings, morphs, draws, surfaces, images, clips } = geometry(
     root,

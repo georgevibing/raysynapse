@@ -122,6 +122,16 @@ async function loadRuntime(device) {
         throw new PlayerError("Cannot unpack game.data", error.message + ". Reload to download a fresh copy.")
     }
     if (stopped) return
+    // A slow runtime can still finish. Offer a fresh navigation without
+    // starting a second instance or cancelling the pending download.
+    const retry = $("#retry")
+    let stage = "Loading the player"
+    progress(stage)
+    const timer = setTimeout(() => {
+        if (stopped) return
+        retry.hidden = false
+        progress(stage + " is taking longer than usual. Wait or reload to try again.")
+    }, 30_000)
     return new Promise((resolve, reject) => {
         const log = []
         window.Module = {
@@ -139,17 +149,24 @@ async function loadRuntime(device) {
                 log.push(line)
                 if (log.length > 8) log.shift()
             },
-            setStatus: progress,
+            setStatus: text => { if (text && retry.hidden) progress(text) },
             onRuntimeInitialized: () => resolve(window.Module),
             onAbort: what => reject(new PlayerError("The game stopped while loading",
                 String(what ?? "") + (log.length ? " " + log.at(-1) : "")))
         }
         const script = document.createElement("script")
         script.src = new URL("game.js", import.meta.url).href
+        script.onload = () => {
+            stage = "Starting the game"
+            if (retry.hidden) progress(stage)
+        }
         script.onerror = () => reject(new PlayerError("Missing game.js",
             "Rebuild the WebGPU target and serve the whole player folder."))
         document.head.append(script)
-    }).finally(() => { station = null })
+    }).finally(() => {
+        clearTimeout(timer)
+        station = null
+    })
 }
 
 const message = pointer => pointer ? runtime.UTF8ToString(pointer) : ""
@@ -231,7 +248,8 @@ window.addEventListener("keydown", event => {
 window.addEventListener("keyup", event => { if (input.keyUp(event.code)) event.preventDefault() })
 window.addEventListener("blur", () => input.release())
 document.addEventListener("visibilitychange", () => { if (document.hidden) input.release() })
-$("#reload").addEventListener("click", () => location.reload())
+for (const button of [$("#reload"), $("#retry")])
+    button.addEventListener("click", () => location.reload())
 $("#start").addEventListener("click", () => {
     if (stopped || !runtime) return
     document.body.dataset.state = status.state = "playing"
@@ -364,7 +382,10 @@ async function boot() {
         return smoke(smokeFrames, measuring)
     }
     // ?play skips the start panel. Pointer lock still needs a click.
+    const focusStart = document.activeElement === $("#retry")
+    $("#retry").hidden = true
     document.body.dataset.state = status.state = params.has("play") ? "playing" : "ready"
+    if (focusStart && status.state === "ready") $("#start").focus()
     requestAnimationFrame(now => {
         last = rateStart = now
         frame(now)

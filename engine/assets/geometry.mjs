@@ -105,6 +105,48 @@ function frame(vertices, offset, normal, tangent, i) {
   vertices[offset + 11] = tangent?.[i * 4 + 3] < 0 ? -1 : 1;
 }
 
+// Ordinary scene and rig packs carry one UV pair per vertex. Resolve each
+// primitive before MikkTSpace, without rewriting shared accessors or authored
+// tangents. The filtered path has its own transform and material policy.
+export function selectUVs(primitives) {
+  const remapped = new Set();
+  for (const primitive of primitives) {
+    const m = primitive.getMaterial();
+    if (!m) continue;
+    const slots = [
+      m.getBaseColorTextureInfo(),
+      m.getNormalTextureInfo(),
+      m.getMetallicRoughnessTextureInfo(),
+      m.getOcclusionTexture() === m.getMetallicRoughnessTexture() && m.getOcclusionTextureInfo(),
+    ].filter(Boolean);
+    if (!slots.length) continue;
+    const name = m.getName() || 'Material';
+    const set = slots[0].getTexCoord();
+    assert(Number.isSafeInteger(set) && set >= 0, `${name}: invalid UV set ${set}`);
+    for (const info of slots) {
+      assert(!info.getExtension('KHR_texture_transform'), `Bake texture transforms into the mesh for ${name}`);
+      const other = info.getTexCoord();
+      assert(other === set, `${name}: maps use TEXCOORD_${set} and TEXCOORD_${other}. Bake all maps to one UV set`);
+    }
+    const key = `TEXCOORD_${set}`;
+    const uv = primitive.getAttribute(key);
+    assert(
+      uv?.getType() === 'VEC2' && uv.getCount() === primitive.getAttribute('POSITION')?.getCount() &&
+        uv.getArray()?.every(Number.isFinite),
+      `${name}: missing or invalid ${key}. Export one finite UV pair per vertex`,
+    );
+    assert(!primitive.listTargets().some(t => t.getAttribute(key)),
+      `${name}: bake animated ${key} coordinates before export`);
+    if (set === 0) continue;
+    primitive.setAttribute('TEXCOORD_0', uv);
+    for (const attr of primitive.listSemantics())
+      if (attr.startsWith('TEXCOORD_') && attr !== 'TEXCOORD_0') primitive.setAttribute(attr, null);
+    for (const info of slots) remapped.add(info);
+  }
+  // Another primitive may still need the same material's source index.
+  for (const info of remapped) info.setTexCoord(0);
+}
+
 export function interleave(primitive, uvTransform) {
   const p = primitive.getAttribute('POSITION').getArray();
   const n = primitive.getAttribute('NORMAL').getArray();
@@ -213,10 +255,9 @@ export async function readGeometry(
     'Export a static scene',
   );
   const primitives = root.listMeshes().flatMap((mesh) => mesh.listPrimitives());
-  if (surfaceFiltering) {
-    await doc.transform(dequantize());
-    bakeSurfaceUVs(doc, primitives, !!describeMaterial);
-  }
+  await doc.transform(dequantize());
+  if (surfaceFiltering) bakeSurfaceUVs(doc, primitives, !!describeMaterial);
+  else selectUVs(primitives);
   for (const primitive of primitives) {
     assert.equal(primitive.getMode(), Primitive.Mode.TRIANGLES);
     assert(!primitive.listTargets().length, 'Bake morph targets first');
@@ -230,7 +271,7 @@ export async function readGeometry(
   const frames = primitives.some((p) => p.getAttribute('TEXCOORD_0') && !p.getAttribute('TANGENT'))
     ? [tangents({ generateTangents })]
     : [];
-  await doc.transform(...(surfaceFiltering ? [] : [dequantize()]), corners, ...frames, weld());
+  await doc.transform(corners, ...frames, weld());
   const materials = root.listMaterials();
   const textures = root.listTextures();
   const nodes = [],

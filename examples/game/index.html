@@ -49,6 +49,8 @@ button{font:inherit;font-weight:650;cursor:pointer;border:0;border-radius:22px;p
 button:hover{background:#ffc98a}button:active{transform:scale(.97)}
 button:focus-visible,summary:focus-visible,#sheet:focus-visible{outline:2px solid var(--lamp);outline-offset:3px}
 #progress{display:block;min-height:1.6em;color:var(--dim)}
+#intro{overflow:auto;place-items:safe center}
+#retry{margin-top:12px}
 body[data-state="loading"] #intro,body[data-state="ready"] #intro{display:grid}
 body[data-state="loading"] #start{display:none}
 body[data-state="ready"] #progress{display:none}
@@ -58,6 +60,11 @@ body:not([data-state="playing"]) #hint{display:none}
 @media(pointer:coarse){:root{--tap:44px}.chip{border-radius:22px}}
 @media(max-width:620px){h1{font-size:34px}.panel{padding:20px}#hint{letter-spacing:0}}
 @media(max-width:389px){#sheet{bottom:calc(100% + 26px);max-height:calc(100dvh - var(--high) - var(--low) - var(--tap) - 26px)}}
+/* Leave room for Controls below loading, retry and start on short windows. */
+@media(max-width:720px) and (max-height:560px){
+body:is([data-state="loading"],[data-state="failed"],[data-state="ready"]){--high:12px;--low:12px}
+.overlay{padding:10px 12px calc(24px + var(--tap))}
+}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
@@ -97,6 +104,7 @@ body:not([data-state="playing"]) #hint{display:none}
 <h1 id="title">Night Shift</h1>
 <p>Take over the ticket counter for one short night shift. Walk with WASD, look with the mouse and press E to interact.</p>
 <span id="progress" class="mono" aria-live="polite">Preparing WebGPU</span>
+<button id="retry" type="button" hidden>Reload</button>
 <button id="start" type="button">Start shift</button>
 </div>
 </section>

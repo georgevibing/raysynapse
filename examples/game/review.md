@@ -4,7 +4,13 @@ Pass `--pipeline` to check the photometric player. Both the scripted shift and i
 
 `review.mjs` runs a built [Night Shift](README.md) page in headless Chromium on the real GPU. It lets the game's autopilot win a scripted shift, then starts a second shift and presses the controls. Any failed check gives a nonzero exit status.
 
-The last check intercepts one `game.data` request with a 404 and saves the error screen. It clicks **Reload** and checks that one successful download starts rendering. Look under `recovery` in the report.
+After the ordinary stages, look for `recovery` and `slowStart` in the report. The checks use separate pages and save a screenshot of each recovery control.
+
+- Return a 404 for the first `game.data` request. Clicking **Reload** must start one successful download and render a frame.
+- Hold `game.js` and let it finish after **Reload** appears. Focus must pass to **Start shift** without fetching the station again.
+- Hold `game.wasm` and reload with **Tab** and **Enter** in a 390 × 360 window. A fresh request must reach the first frame.
+
+Only the slow checks [advance the page clock](https://playwright.dev/docs/clock#fast-forward-time). Use Playwright with clock support. The network requests and WebGPU frames are real.
 
 ## Run it
 

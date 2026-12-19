@@ -6,6 +6,14 @@ In the source viewer, drop a self-contained GLB and expand **Import report** bel
 
 For foliage, use `MASK` and start with `alphaCutoff` set to 0.5. If the leaf vanishes, check the exported base colour alpha and the threshold. A cutoff above one is legal and hides the entire surface. Use a boolean for `doubleSided` to show both sides. A name such as `CUTOUT` is not a supported alpha mode.
 
+## Keep the right UV map
+
+A mesh can have a lightmap on its first UV set and the printed design on its second. In Blender, add a **UV Map** node to the material and choose the map with the design. Feed that node into the **Vector** input of each image texture used by the material. Use the same UV map for the **Normal Map** node. Export the GLB with normals and tangents.
+
+Open it in the viewer. Check an asymmetric detail such as lettering. The import report can warn about unused UV sets. The [mesh](../engine/assets/README.md#compile-a-static-gltf-scene) and [rig](playback.md) compilers now keep the material’s common set even when it is `TEXCOORD_1`. The output still has one UV pair per vertex.
+
+If colour, normal or packed surface maps select different UV sets, bake them onto one common layout in Blender. Include occlusion in the red channel of the metallic-roughness map and select that same set. Bake any mapping transforms before ordinary compilation. [See the matched ticket and rejected export](progress.md#keep-the-selected-uv-set).
+
 ## Import a JPEG from Blender
 
 For an opaque colour photo, keep Blender’s image setting on **Automatic**. Export a GLB. Open it in the viewer for a static preview, then [pack the mesh](../engine/assets/README.md#compile-a-static-gltf-scene) or [compile the rig](playback.md) for movement. The compilers decode JPEG before generating mip levels. The original lossy compression remains visible. Keep masks, normal and roughness maps as PNG.
@@ -149,7 +157,7 @@ try {
 To export a `.glb` that loads cleanly in the RaySynapse browser viewer:
 
 1. **Apply transforms and pose:** Select your meshes and run **Ctrl+A → All Transforms** (avoid zero-scale objects). If the model uses an Armature or Shape Keys and you want a posed preview rather than bind pose, duplicate the mesh and run **Object → Convert → Mesh**.
-2. **Use one UV map per mesh:** Ensure every textured mesh has a UV map (`TEXCOORD_0`). If your material mixes multiple UV maps or different Mapping nodes across Base Color, Normal, and Roughness/Metallic, bake all maps onto one UV map first.
+2. **[Choose the material’s UV map](#keep-the-right-uv-map).** All maps on one material need a common layout. Other materials can use different sets.
 3. **Stick to Principled BSDF core sockets:** Connect **Base Color**, **Metallic**, **Roughness**, **Normal**, **Alpha**, and optional **Occlusion** (glTF Settings node). Avoid **Emission** image textures if you need exact color—use a uniform **Emission Color** + **Emission Strength** on a dedicated material slot instead.
 4. **Export as uncompressed GLB:** Open **File → Export → glTF 2.0 (.glb/.gltf)** and set:
    - **Format:** `glTF Binary (.glb)`

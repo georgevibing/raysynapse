@@ -40,7 +40,9 @@ For the browser activate Emscripten first. The command serves the page on 127.0.
 
 Open the printed address in desktop Chrome or Edge and press **Start shift**. Add `?play` to skip the start panel or `?drag` to look by dragging without pointer lock. `?scale=0.75` renders fewer pixels and `?scale=1.5` renders more. Join several with `&`, for example `?play&scale=0.75`.
 
-The web build [prepares the station finishes](surfaces.md) before linking and [compresses the station and shaders](compress.mjs) after linking. It verifies the complete decoded body against the original before replacing `game.data`. Keep that file beside the scripts and serve it as binary. The [loader](station.mjs) accepts raw or gzip bytes, checks the expanded size and limits either representation to 256 MiB. A failed transfer, 30 seconds with no progress or a mismatched bundle shows an error. Check that the host published all the player files together, then use **Reload**.
+The web build [prepares the station finishes](surfaces.md) before linking and [compresses the station and shaders](compress.mjs) after linking. It verifies the complete decoded body against the original before replacing `game.data`. Keep that file beside the scripts and serve it as binary. The [loader](station.mjs) accepts raw or gzip bytes, checks the expanded size and limits either representation to 256 MiB. A failed station transfer, 30 seconds without a new chunk of station data or a mismatched bundle shows an error. Check that the host published all the player files together, then use **Reload**.
+
+If the player script or WebAssembly takes over 30 seconds after the station unpacks, the game keeps loading and offers **Reload**. Wait to keep the current download, or press **Tab** to focus **Reload** and **Enter** to start a fresh page. If loading finishes while the button has focus, focus moves to **Start shift**. [Check both routes](review.md).
 
 ### Use make directly
 

@@ -668,6 +668,66 @@ async function checkReload({browser, origin, folder, options, report, log}) {
     }
 }
 
+// Keep network and WebGPU work real. Advance only the page clock, on a fresh
+// page after the timed stages. A slow response must still be allowed to finish.
+async function checkSlowStart({browser, origin, folder, options, report, log}, file, reload) {
+    log("Checking slow " + file + (reload ? " with keyboard reload" : " with late completion"))
+    const result = {file, reload, ok: false, requests: 0}
+    report.slowStart ??= []
+    report.slowStart.push(result)
+    const page = await bounded(browser.newPage({viewport: options.viewport}), options.limit, "Slow start")
+    const held = Promise.withResolvers()
+    try {
+        page.setDefaultTimeout(options.limit)
+        const errors = []
+        page.on("pageerror", error => errors.push(error.message))
+        page.on("request", request => {
+            if (request.url() === origin + "/game.data") ++result.requests
+        })
+        await page.clock.install()
+        const url = origin + "/" + file
+        await page.route(url, async route => {
+            await held.promise
+            // A reload can cancel the old navigation before release.
+            await route.continue().catch(() => {})
+        }, {times: 1})
+        await Promise.all([
+            page.waitForRequest(url),
+            page.goto(origin + (options.pipeline ? "/?pipeline" : "/"), {waitUntil: "domcontentloaded"})
+        ])
+        const retry = page.locator("#retry")
+        check(!await retry.isVisible(), "Unexpected early retry for " + file)
+        await page.clock.fastForward(31_000)
+        await retry.waitFor({state: "visible"})
+        result.image = "slow-" + file + ".png"
+        if (reload) await page.setViewportSize({width: 390, height: 360})
+        for (let i = 0; i < 5 && !await retry.evaluate(el => el === document.activeElement); ++i)
+            await page.keyboard.press("Tab")
+        check(await retry.evaluate(el => el === document.activeElement), "Retry must be keyboard accessible")
+        await page.screenshot({path: join(folder, result.image)})
+        if (reload) {
+            const panel = await page.locator("#intro .panel").boundingBox()
+            const help = await page.locator("#help summary").boundingBox()
+            check(panel && help && panel.y + panel.height <= help.y, "Controls overlap the narrow retry panel")
+        }
+        if (reload)
+            await Promise.all([page.waitForEvent("domcontentloaded"), page.keyboard.press("Enter")])
+        held.resolve()
+        await page.waitForFunction(() => window.nightShift?.state === "failed" ||
+            (window.nightShift?.state === "ready" && window.nightShift.frames > 0))
+        const player = await page.evaluate(() => window.nightShift)
+        check(player.state === "ready", file + " did not recover. " + player.error)
+        check(!await retry.isVisible() && await page.locator("#start").isVisible(), "Wrong controls after recovery")
+        if (!reload) check(await page.evaluate(() => document.activeElement?.id === "start"), "Lost retry focus")
+        check(result.requests === (reload ? 2 : 1), "Unexpected station requests after slow " + file)
+        check(!errors.length, "Uncaught errors during slow start. " + errors.join(". "))
+        result.ok = true
+    } finally {
+        held.resolve()
+        await bounded(page.close(), CLEANUP_MS, "Slow start cleanup")
+    }
+}
+
 async function review(chromium, root, folder, options, report, log) {
     const server = await serve(root)
     let browser
@@ -699,6 +759,8 @@ async function review(chromium, root, folder, options, report, log) {
         await runStage(env, "interactive", "drag", interactive(options))
         try {
             await checkReload(env)
+            await checkSlowStart(env, "game.js", false)
+            await checkSlowStart(env, "game.wasm", true)
         } catch (error) {
             report.failures.push({stage: "recovery", kind: "check", detail: clip(error.message)})
         }
@@ -751,6 +813,8 @@ function formatReport(report, shown) {
     }
     if (report.recovery)
         lines.push(`${report.recovery.ok ? "pass" : "fail"} game.data 404 and Reload (${report.recovery.requests} requests)`)
+    for (const slow of report.slowStart ?? [])
+        lines.push(`${slow.ok ? "pass" : "fail"} slow ${slow.file} and ${slow.reload ? "keyboard reload" : "late completion"}`)
     if (report.failures.length)
         lines.push("", "Failures", ...report.failures.map(item => `  ${item.stage} ${item.kind}. ${item.detail}`))
     const unexpected = report.console.filter(item => !item.known)

@@ -69,7 +69,7 @@ void example(engine::render::Scene& scene, const engine::render::ViewInput& view
 | `albedo` | `""` | sRGB base colour and linear alpha, sRGB8 or BC7 sRGB. |
 | `normal`, `orm` | `""`, `""` | Linear tangent normal and packed occlusion / roughness / metallic, RGBA8, RGBA16F or BC7. |
 
-The default device uses UV0. Use white in ORM red when there is no occlusion. [Brush orientation](surface.slang) falls back to isotropic shading for a degenerate tangent. `Instance.detail.xy` holds the brush direction times strength, `.z` the coat and `.w` the unlit flag. These lanes belong to this policy and the corresponding [surface shader](../device/shaders/mesh.slang). Assign different meanings only in matching custom passes. The host retains its existing draw IDs, packed material records and instance stride.
+The default device uses the single packed UV pair. The [ordinary glTF importers](../../docs/import-report.md#keep-the-right-uv-map) map the material's shared source set to UV0 before collecting the sidecar. Packed occlusion must use that same set. Use white in ORM red when there is no occlusion. [Brush orientation](surface.slang) falls back to isotropic shading for a degenerate tangent. `Instance.detail.xy` holds the brush direction times strength, `.z` the coat and `.w` the unlit flag. These lanes belong to this policy and the corresponding [surface shader](../device/shaders/mesh.slang). Assign different meanings only in matching custom passes. The host retains its existing draw IDs, packed material records and instance stride.
 
 ## Save and load libraries
 
