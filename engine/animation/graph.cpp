@@ -36,9 +36,6 @@ template <glm::length_t N> bool finite(const glm::vec<N, float>& v) {
             return false;
     return true;
 }
-bool finite(const glm::quat& q) {
-    return std::isfinite(q.x) && std::isfinite(q.y) && std::isfinite(q.z) && std::isfinite(q.w);
-}
 glm::quat asQuat(glm::vec4 v) {
     return {v.w, v.x, v.y, v.z};
 }

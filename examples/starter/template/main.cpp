@@ -2,6 +2,7 @@
 #include "host/game.hpp"
 #include "host/hud.hpp"
 #include "host/world.hpp"
+#include "moves.hpp"
 #include "raster.hpp"
 
 #include <algorithm>
@@ -17,6 +18,7 @@ class MyGame final : public host::Game {
     std::filesystem::path content;
     std::unique_ptr<host::World> world; // The ground and every .glb in models/, as game.json arranges them.
     std::vector<stage::Object> copies; // Left behind with Space.
+    Moves moves; // How the player blends Idle, Walk and Turn and follows the camera. See moves.hpp.
     host::Overlay hud;
     host::FreeFlight flight;
     vec3 position{0}; // Of the player. WASD moves it.
@@ -85,7 +87,7 @@ class MyGame final : public host::Game {
         // Backtick flies the camera. Press it again to return.
         const bool flying = flight.update(input, seconds, camera(1));
         const vec2 move = flying ? vec2(0) : input.move();
-        const float speed = glm::length(move);
+        const float speed = glm::length(move), was = heading;
         if (speed > 0) {
             const vec3 way(move.x, 0, -move.y);
             position = glm::clamp(position + way * (4 * seconds), vec3(-14, 0, -14), vec3(14, 0, 14));
@@ -107,13 +109,19 @@ class MyGame final : public host::Game {
                 copies.erase(copies.begin());
             }
         }
+        const vec3 eye = (flying ? flight.camera(1) : camera(1)).eye;
+        const float turning = seconds > 0 ? (heading - was) / seconds : 0; // Radians per second, left positive.
         for (std::size_t i = 0; i < world->models.size(); ++i) {
             auto& model = world->models[i];
-            // The player is first. game.json lists its actions and their clips. Scenery loops its first clip.
-            i ? world->loop(model) : world->play(model, speed > 0 ? "walk" : "idle");
             // A player without animation hops instead. Scenery stands where game.json puts it.
             const float hop = model.animated || i ? 0 : std::abs(std::sin(time * 9)) * .08f * speed;
-            world->place(model, i ? model.at : position + vec3(0, hop, 0), i ? model.turn : heading);
+            const vec3 at = i ? model.at : position + vec3(0, hop, 0);
+            world->place(model, at, i ? model.turn : heading);
+            // The player is first. game.json lists its actions and their clips. Scenery loops its first clip.
+            if (i)
+                world->loop(model);
+            else if (!moves.drive(*world, model, world->placed(model, at, heading), seconds, speed, turning, eye))
+                world->play(model, speed > 0 ? "walk" : "idle");
             for (auto& material : world->materials(model)) {
                 material.shader = look;
                 material.parameters = look == toon ? vec4(4, .6f, 0, 0) : vec4(burn(), 2.8f * model.scale, 4, 0);

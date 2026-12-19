@@ -153,6 +153,8 @@ class Graph {
     [[nodiscard]] int limb(std::string_view name) const;
     [[nodiscard]] int look(std::string_view name) const;
     [[nodiscard]] std::size_t layers() const { return layers_.size(); }
+    [[nodiscard]] std::size_t limbs() const { return limbs_.size(); }
+    [[nodiscard]] std::size_t looks() const { return looks_.size(); }
     [[nodiscard]] std::string_view stateName(int layer, int state) const;
 
     // Blend-space weights at a point, one per sample in declaration order. They sum to 1.
