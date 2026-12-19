@@ -18,7 +18,7 @@ mkdirSync(out);
 
 const WIDTH = 1280, HEIGHT = 720, LAP = 900, LAPS = 5, SETTLED = 2, COMPARE = 500;
 // The monitor as the HUD shows it in the corner, and the screen over the street at frame 150.
-const INSET = { x: WIDTH - 16 - 288, y: 16, w: 288, h: 162 };
+const INSET = { x: WIDTH - 16 - 288, y: 48, w: 288, h: 162 };
 const SCREEN = { x: 520, y: 50, w: 240, h: 130 };
 // The line of text that says where the robots are posed.
 const STATUS = { x: 0, y: 70, w: WIDTH, h: 44 };

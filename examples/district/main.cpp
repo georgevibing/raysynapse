@@ -516,7 +516,8 @@ class District final : public host::Game {
         const bool main = !(comparing && onlyMonitor), feed = !(comparing && onlyMain);
 
         hud.clear();
-        const vec4 inset{float(width) - 16 - feedWidth * .6f, 16, feedWidth * .6f, feedHeight * .6f};
+        // Below the quality box that the web page keeps in this corner.
+        const vec4 inset{float(width) - 16 - feedWidth * .6f, 48, feedWidth * .6f, feedHeight * .6f};
         if (main)
             hud.target(shown, vec4(0, 0, width, height));
         if (feed)
