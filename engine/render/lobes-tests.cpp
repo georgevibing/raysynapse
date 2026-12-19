@@ -24,6 +24,9 @@ void require(bool ok, const std::string& message) {
 }
 
 // ---- Independent evaluation -------------------------------------------------------------
+// It checks transcription, not the sheen energy model: it shares the sheen albedo table, the
+// max(1, E) normalisation and the stock diffuse remainder fit with the implementation. The
+// sheen table is checked separately against numerical integration below.
 // Written from the papers in the usual textbook form, not from lobes.hpp:
 // anisotropic GGX D and height-correlated Smith visibility (Heitz 2014, "Understanding the
 // masking-shadowing function"), Schlick Fresnel with F90, the Charlie sheen distribution and
