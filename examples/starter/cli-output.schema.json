@@ -1,0 +1,506 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://georgevibing.github.io/raysynapse/schemas/cli-output.schema.json",
+  "title": "RaySynapse starter CLI JSON output",
+  "description": "Machine-readable output schema for every ./dev --json command and state snapshot.",
+  "$defs": {
+    "problem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message"],
+      "properties": {
+        "code": { "type": "string", "pattern": "^RS-[A-Z0-9]+-[A-Z0-9-]+$" },
+        "stage": { "type": "string", "enum": ["setup", "import", "build", "start", "run", "package", "upgrade", "compare", "shot", "usage"] },
+        "message": { "type": "string", "minLength": 1 },
+        "file": { "type": "string" },
+        "line": { "type": "integer", "minimum": 1 },
+        "column": { "type": "integer", "minimum": 1 },
+        "fix": { "type": "string" }
+      }
+    },
+    "size": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["width", "height"],
+      "properties": {
+        "width": { "type": "integer", "minimum": 1 },
+        "height": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "bbox": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x", "y", "width", "height"],
+      "properties": {
+        "x": { "type": "integer", "minimum": 0 },
+        "y": { "type": "integer", "minimum": 0 },
+        "width": { "type": "integer", "minimum": 1 },
+        "height": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "vec3": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": { "type": "number" }
+    },
+    "playerCheck": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "stage", "frames", "medianMs", "worstMs", "adapter", "screenshot", "state", "durationMs", "problems"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "stage": { "type": ["string", "null"], "enum": ["setup", "import", "build", "start", "run", null] },
+        "frames": { "type": "integer", "minimum": 0 },
+        "medianMs": { "type": "number", "minimum": 0 },
+        "worstMs": { "type": "number", "minimum": 0 },
+        "adapter": { "type": "string" },
+        "screenshot": { "type": ["string", "null"] },
+        "state": { "type": ["string", "null"] },
+        "durationMs": { "type": "number", "minimum": 0 },
+        "problems": { "type": "array", "items": { "$ref": "#/$defs/problem" } }
+      }
+    },
+    "checkOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "command", "project", "targets", "players", "problems"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "command": { "const": "check" },
+        "project": { "type": "string" },
+        "targets": { "type": "array", "minItems": 1, "items": { "type": "string", "enum": ["windows", "web"] } },
+        "players": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "windows": { "$ref": "#/$defs/playerCheck" },
+            "web": { "$ref": "#/$defs/playerCheck" }
+          }
+        },
+        "comparison": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["ok", "size", "threshold", "maxPercent", "differingPixels", "percent", "meanDiff", "maxDiff", "bbox", "diffImage"],
+          "properties": {
+            "ok": { "type": "boolean" },
+            "size": { "$ref": "#/$defs/size" },
+            "threshold": { "type": "integer", "minimum": 0, "maximum": 255 },
+            "maxPercent": { "type": "number", "minimum": 0, "maximum": 100 },
+            "differingPixels": { "type": "integer", "minimum": 0 },
+            "percent": { "type": "number", "minimum": 0, "maximum": 100 },
+            "meanDiff": { "type": "number", "minimum": 0, "maximum": 255 },
+            "maxDiff": { "type": "integer", "minimum": 0, "maximum": 255 },
+            "bbox": { "anyOf": [{ "$ref": "#/$defs/bbox" }, { "type": "null" }] },
+            "diffImage": { "type": ["string", "null"] }
+          }
+        },
+        "problems": { "type": "array", "items": { "$ref": "#/$defs/problem" } }
+      }
+    },
+    "shotOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "command", "project", "target", "stage", "outDir", "frames", "medianMs", "worstMs", "adapter", "shots", "problems"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "command": { "const": "shot" },
+        "project": { "type": "string" },
+        "target": { "type": "string", "enum": ["windows", "web"] },
+        "stage": { "type": ["string", "null"], "enum": ["setup", "import", "build", "start", "run", "shot", null] },
+        "outDir": { "type": "string" },
+        "frames": { "type": "integer", "minimum": 0 },
+        "medianMs": { "type": "number", "minimum": 0 },
+        "worstMs": { "type": "number", "minimum": 0 },
+        "adapter": { "type": "string" },
+        "shots": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "frame", "screenshot", "state"],
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "frame": { "type": "integer", "minimum": 1 },
+              "screenshot": { "type": "string" },
+              "state": { "type": "string" }
+            }
+          }
+        },
+        "problems": { "type": "array", "items": { "$ref": "#/$defs/problem" } }
+      }
+    },
+    "compareOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "command", "a", "b", "size", "threshold", "maxPercent", "totalPixels", "differingPixels", "percent", "meanDiff", "maxDiff", "bbox", "diffImage", "problems"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "command": { "const": "compare" },
+        "a": { "type": "string" },
+        "b": { "type": "string" },
+        "size": { "anyOf": [{ "$ref": "#/$defs/size" }, { "type": "null" }] },
+        "sizeA": { "$ref": "#/$defs/size" },
+        "sizeB": { "$ref": "#/$defs/size" },
+        "threshold": { "type": "integer", "minimum": 0, "maximum": 255 },
+        "maxPercent": { "type": "number", "minimum": 0, "maximum": 100 },
+        "totalPixels": { "type": "integer", "minimum": 0 },
+        "differingPixels": { "type": "integer", "minimum": 0 },
+        "percent": { "type": "number", "minimum": 0, "maximum": 100 },
+        "meanDiff": { "type": "number", "minimum": 0, "maximum": 255 },
+        "maxDiff": { "type": "integer", "minimum": 0, "maximum": 255 },
+        "bbox": { "anyOf": [{ "$ref": "#/$defs/bbox" }, { "type": "null" }] },
+        "diffImage": { "type": ["string", "null"] },
+        "problems": { "type": "array", "items": { "$ref": "#/$defs/problem" } }
+      }
+    },
+    "doctorItem": {
+      "type": "object",
+      "required": ["ok", "found", "fix"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "found": { "type": ["string", "null"] },
+        "fix": { "type": ["string", "null"] }
+      }
+    },
+    "doctorOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "command", "platform", "project", "checks", "ready", "problems"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "command": { "const": "doctor" },
+        "platform": { "type": "string" },
+        "project": { "type": "string" },
+        "checks": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["node", "git", "renderer", "cpp", "cmake", "ninja", "emscripten", "slang", "browser", "gpu"],
+          "properties": {
+            "node": { "$ref": "#/$defs/doctorItem" },
+            "git": { "$ref": "#/$defs/doctorItem" },
+            "renderer": { "$ref": "#/$defs/doctorItem" },
+            "cpp": { "$ref": "#/$defs/doctorItem" },
+            "cmake": { "$ref": "#/$defs/doctorItem" },
+            "ninja": { "$ref": "#/$defs/doctorItem" },
+            "emscripten": { "$ref": "#/$defs/doctorItem" },
+            "slang": { "$ref": "#/$defs/doctorItem" },
+            "browser": { "$ref": "#/$defs/doctorItem" },
+            "gpu": { "$ref": "#/$defs/doctorItem" }
+          }
+        },
+        "ready": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["windows", "web"],
+          "properties": {
+            "windows": { "type": "boolean" },
+            "web": { "type": "boolean" }
+          }
+        },
+        "problems": { "type": "array", "items": { "$ref": "#/$defs/problem" } }
+      }
+    },
+    "buildOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "command", "target", "folder", "player", "durationMs", "problems"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "command": { "const": "build" },
+        "target": { "type": "string", "enum": ["windows", "web"] },
+        "stage": { "type": "string", "enum": ["setup", "import", "build"] },
+        "folder": { "type": "string" },
+        "player": { "type": "string" },
+        "program": { "type": "string" },
+        "entry": { "type": "string" },
+        "durationMs": { "type": "number", "minimum": 0 },
+        "problems": { "type": "array", "items": { "$ref": "#/$defs/problem" } }
+      }
+    },
+    "packageTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["folder", "archive", "bytes", "unlistedNotices"],
+      "properties": {
+        "folder": { "type": "string" },
+        "program": { "type": "string" },
+        "archive": { "type": "string" },
+        "bytes": { "type": "integer", "minimum": 0 },
+        "unlistedNotices": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "packageOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "command", "title", "outputs", "problems"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "command": { "const": "package" },
+        "title": { "type": "string" },
+        "stage": { "type": "string" },
+        "outputs": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "windows": { "$ref": "#/$defs/packageTarget" },
+            "web": { "$ref": "#/$defs/packageTarget" }
+          }
+        },
+        "problems": { "type": "array", "items": { "$ref": "#/$defs/problem" } }
+      }
+    },
+    "serveReadyOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "command", "event", "url", "port", "folder", "pid", "stop", "problems"],
+      "properties": {
+        "ok": { "const": true },
+        "command": { "const": "serve" },
+        "event": { "const": "ready" },
+        "url": { "type": "string" },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "folder": { "type": "string" },
+        "pid": { "type": "integer", "minimum": 1 },
+        "stop": { "type": "string", "minLength": 1 },
+        "problems": { "type": "array", "items": { "$ref": "#/$defs/problem" } }
+      }
+    },
+    "runReadyOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "command", "target", "problems"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "command": { "const": "run" },
+        "event": { "const": "ready" },
+        "target": { "type": "string", "enum": ["windows", "web"] },
+        "url": { "type": "string" },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "player": { "type": "string" },
+        "window": { "type": "string" },
+        "program": { "type": "string" },
+        "pid": { "type": "integer", "minimum": 1 },
+        "childPid": { "type": ["integer", "null"] },
+        "exitCode": { "type": "integer" },
+        "stop": { "type": "string" },
+        "problems": { "type": "array", "items": { "$ref": "#/$defs/problem" } }
+      }
+    },
+    "upgradeOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "command", "changed", "from", "to", "config", "templateChanges", "agentFiles", "rollback", "problems"],
+      "properties": {
+        "ok": { "const": true },
+        "command": { "const": "upgrade" },
+        "changed": { "type": "boolean" },
+        "from": { "type": ["string", "null"] },
+        "to": { "type": "string" },
+        "config": { "type": "string" },
+        "templateChanges": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["status", "file"],
+            "properties": {
+              "status": { "type": "string", "enum": ["new", "changed", "removed"] },
+              "file": { "type": "string" }
+            }
+          }
+        },
+        "agentFiles": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["file", "status", "updated"],
+            "properties": {
+              "file": { "type": "string" },
+              "status": { "type": "string", "enum": ["new", "changed"] },
+              "updated": { "type": "boolean" }
+            }
+          }
+        },
+        "rollback": { "type": ["string", "null"] },
+        "problems": { "type": "array", "items": { "$ref": "#/$defs/problem" } }
+      }
+    },
+    "newOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "command", "project", "title", "renderer", "problems"],
+      "properties": {
+        "ok": { "const": true },
+        "command": { "const": "new" },
+        "project": { "type": "string" },
+        "title": { "type": "string" },
+        "renderer": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["repository", "revision", "local"],
+          "properties": {
+            "repository": { "type": "string" },
+            "revision": { "type": "string" },
+            "local": { "type": ["string", "null"] }
+          }
+        },
+        "problems": { "type": "array", "items": { "$ref": "#/$defs/problem" } }
+      }
+    },
+    "listOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "command", "project", "renderer", "commands", "players", "problems"],
+      "properties": {
+        "ok": { "const": true },
+        "command": { "const": "list" },
+        "project": { "type": "string" },
+        "renderer": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["root", "pinned", "revision"],
+          "properties": {
+            "root": { "type": "string" },
+            "pinned": { "type": "boolean" },
+            "revision": { "type": ["string", "null"] }
+          }
+        },
+        "commands": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "description"],
+            "properties": {
+              "name": { "type": "string" },
+              "description": { "type": "string" }
+            }
+          }
+        },
+        "players": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["target", "built", "artifact"],
+            "properties": {
+              "target": { "type": "string", "enum": ["windows", "web"] },
+              "built": { "type": "boolean" },
+              "artifact": { "type": "string" }
+            }
+          }
+        },
+        "problems": { "type": "array", "items": { "$ref": "#/$defs/problem" } }
+      }
+    },
+    "errorOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "command", "stage", "problems"],
+      "properties": {
+        "ok": { "const": false },
+        "command": { "type": "string" },
+        "stage": { "type": "string" },
+        "problems": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/problem" } }
+      }
+    },
+    "gameState": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["frame", "elapsedSeconds", "quality", "renderSize", "camera", "stats", "lights", "objects", "game"],
+      "properties": {
+        "frame": { "type": "integer", "minimum": 0 },
+        "elapsedSeconds": { "type": "number", "minimum": 0 },
+        "quality": { "type": "string", "enum": ["low", "medium", "high"] },
+        "renderSize": { "$ref": "#/$defs/size" },
+        "camera": {
+          "anyOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["eye", "direction", "fovY", "aspect", "near", "far"],
+              "properties": {
+                "eye": { "$ref": "#/$defs/vec3" },
+                "direction": { "$ref": "#/$defs/vec3" },
+                "fovY": { "type": "number" },
+                "aspect": { "type": "number" },
+                "near": { "type": "number" },
+                "far": { "type": "number" }
+              }
+            }
+          ]
+        },
+        "stats": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["draws", "triangles", "opaqueCalls", "opaqueTriangles", "transparentCalls", "transparentTriangles", "instances"],
+          "properties": {
+            "draws": { "type": "integer", "minimum": 0 },
+            "triangles": { "type": "integer", "minimum": 0 },
+            "opaqueCalls": { "type": "integer", "minimum": 0 },
+            "opaqueTriangles": { "type": "integer", "minimum": 0 },
+            "transparentCalls": { "type": "integer", "minimum": 0 },
+            "transparentTriangles": { "type": "integer", "minimum": 0 },
+            "instances": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "lights": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["sky", "sun", "localCount"],
+          "properties": {
+            "sky": { "$ref": "#/$defs/vec3" },
+            "sun": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["direction", "radiance"],
+              "properties": {
+                "direction": { "$ref": "#/$defs/vec3" },
+                "radiance": { "$ref": "#/$defs/vec3" }
+              }
+            },
+            "localCount": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "objects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["handle", "name", "model", "position", "yaw", "scale", "visible", "clip", "graphState"],
+            "properties": {
+              "handle": { "type": "string", "minLength": 1 },
+              "name": { "type": "string" },
+              "model": { "type": "string" },
+              "position": { "$ref": "#/$defs/vec3" },
+              "yaw": { "type": "number" },
+              "scale": { "$ref": "#/$defs/vec3" },
+              "visible": { "type": "boolean" },
+              "clip": { "type": ["string", "null"] },
+              "graphState": { "type": ["string", "null"] }
+            }
+          }
+        },
+        "game": { "type": "object" }
+      }
+    }
+  },
+  "oneOf": [
+    { "$ref": "#/$defs/checkOutput" },
+    { "$ref": "#/$defs/shotOutput" },
+    { "$ref": "#/$defs/compareOutput" },
+    { "$ref": "#/$defs/doctorOutput" },
+    { "$ref": "#/$defs/buildOutput" },
+    { "$ref": "#/$defs/packageOutput" },
+    { "$ref": "#/$defs/serveReadyOutput" },
+    { "$ref": "#/$defs/runReadyOutput" },
+    { "$ref": "#/$defs/upgradeOutput" },
+    { "$ref": "#/$defs/newOutput" },
+    { "$ref": "#/$defs/listOutput" },
+    { "$ref": "#/$defs/errorOutput" }
+  ]
+}

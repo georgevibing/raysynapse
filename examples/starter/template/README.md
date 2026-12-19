@@ -3,9 +3,14 @@
 ```sh
 ./dev             # Build and play on Windows
 ./dev --web       # Build and play in the browser, on Windows, macOS or Linux
+./dev check       # Build and run headless verification (--all for both players, --json for agents)
+./dev shot        # Play a JSON input script and save named PNGs + state JSONs (--input ...)
+./dev compare A B # Compare two PNG screenshots (--out diff.png)
 ./dev package     # Write dist/ to share
 ./dev help        # Every command
 ```
+
+AI coding agents should read [AGENTS.md](AGENTS.md) (and [game.schema.json](game.schema.json) before editing [game.json](game.json)).
 
 Keep `RAYSYNAPSE.md` with the starter code and robot. It records their MIT license and the included font credits. The `dist/windows` and `dist/web` directories and ZIPs are generated outputs. Store your own files outside them.
 
