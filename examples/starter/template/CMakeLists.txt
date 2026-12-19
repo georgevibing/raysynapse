@@ -80,6 +80,7 @@ endif()
 engine_stage_pipeline(game)
 engine_stage_output(game)
 engine_stage_photometric(game)
+engine_stage_fog(game)
 engine_stage_hud(game)
 # Your surface shaders. List the same names in Quality::shaders in main.cpp.
 engine_stage_material(game NAME toon SOURCE shaders/toon.slang)
