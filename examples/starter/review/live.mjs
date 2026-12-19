@@ -110,7 +110,7 @@ const steps = [
   ['A shader that does not compile', refused('toon\\.slang'), () => edit('shaders/toon.slang', (text) => text + '\nthis is not slang;\n')],
   ['The shader corrected', updated, () => edit('shaders/toon.slang', (text) => text.replace('\nthis is not slang;\n', ''))],
   ['A shader that moves vertices', updated, () => edit('shaders/wobble.slang', (text) => text.replace('(.5 + .5 * sin(phase))', '(.2 + .8 * sin(phase))'))],
-  ['C++ that draws every model with the toon shader', restarted, () => edit('main.cpp', (text) => text.replace('material.shader = look;', 'material.shader = toon;'))],
+  ['C++ that draws every model with the toon shader', restarted, () => edit('main.cpp', (text) => text.replace('looks::apply(material, look,', 'looks::apply(material, looks::toon,'))],
   ['C++ that does not build', refused('oops'), () => edit('main.cpp', (text) => text.replace('time += seconds;', 'time += seconds; oops;'))],
   ['C++ corrected', restarted, () => edit('main.cpp', (text) => text.replace(' oops;', ''))],
 ];
@@ -168,7 +168,9 @@ try {
       await picture('spawn');
     }
     if (page && label.startsWith('A shader that moves')) {
-      await page.keyboard.press('Digit5');
+      await page.keyboard.press('Digit3'); // The dissolve, then the wobble.
+      await page.waitForTimeout(100);
+      await page.keyboard.press('Digit3');
       await picture('wobble');
     }
     const mark = text.length;
