@@ -19,6 +19,7 @@ struct Device::Impl : MapScene {
     std::vector<wgpu::TextureView> sceneViews;
     std::vector<render::MaterialMaps> bound;
     std::vector<uint8_t> modes;
+    std::vector<render::Format> formats;
     bool mapsEnabled = false;
 
     // Optional multi-view display. Absent until setTargets or present.
@@ -40,7 +41,8 @@ struct Device::Impl : MapScene {
     std::unique_ptr<Outputs> outputs;
 
     Impl(render::Scene& scene, const Config& config)
-        : MapScene(scene, config.canvas, sizeof(Uniforms), config.materialMaps), skin(scene) {
+        : MapScene(scene, config.canvas, sizeof(Uniforms), config.materialMaps, config.forceUncompressedTextures),
+          skin(scene) {
         const auto frameLayout = layout({uniform(0, BOTH), storage(1, BOTH), sampler(2)});
         resources = group(frameLayout, {bind(0, frame), bind(1, instances), bind(2, wrap)});
         const auto vs = shader(config.shaderDirectory, "forward-vs");
@@ -61,8 +63,12 @@ struct Device::Impl : MapScene {
         bound = maps;
         mapsEnabled = config.materialMaps;
         modes.reserve(scene.textures.size());
-        for (const auto& texture : scene.textures)
-            modes.push_back(detail::hudMode(texture.format));
+        formats.reserve(scene.textures.size());
+        for (size_t i = 0; i < scene.textures.size(); ++i) {
+            const auto fmt = uploadedFormat(i);
+            formats.push_back(fmt);
+            modes.push_back(detail::hudMode(fmt));
+        }
     }
 
     Outputs& ensureOutputs() {
@@ -203,7 +209,7 @@ struct Device::Impl : MapScene {
     void present(const Hud& hud, glm::vec4 clear) {
         validateLighting({.clear = clear});
         auto& v = ensureOutputs();
-        detail::checkHud(hud.quads(), modes, v.rendered);
+        detail::checkHud(hud.quads(), modes, v.rendered, formats);
         const auto output = acquire();
         if (!output) {
             v.recorded = 0;
@@ -281,6 +287,9 @@ Device::Device(render::Scene& scene, const Config& config) : impl_(std::make_uni
 Device::~Device() = default;
 std::string Device::adapter() const {
     return impl_->adapterName();
+}
+TextureStats Device::textureStats() const {
+    return impl_->textureStats();
 }
 unsigned Device::compiling() const noexcept {
     return impl_->compiling();

@@ -73,9 +73,15 @@ class Upload {
         return target;
     }
 
-    Resource image(const Texture& source, size_t index, std::span<const Volume> volumes,
-                   std::span<const std::byte> external = {}, Resource reuse = {}) {
-        const bool block = source.format == Format::bc7 || source.format == Format::bc7srgb;
+    Resource image(const Texture& inputSource, size_t index, std::span<const Volume> volumes,
+                   std::span<const std::byte> external = {}, Resource reuse = {},
+                   render::CompressionSupport support = {.bc = true},
+                   std::string_view path = "D3D12 texture upload", Geometry::TextureSlot* slotOut = nullptr) {
+        std::optional<detail::ResolvedTexture> resolved;
+        if (external.empty())
+            resolved.emplace(detail::resolveTexture(inputSource, support, path));
+        const Texture& source = resolved ? resolved->texture() : inputSource;
+        const bool block = render::isBlockFormat(source.format);
         if (source.width == 0 || source.height == 0 || source.levels == 0 ||
             (block && (source.width % 4 != 0 || source.height % 4 != 0)) ||
             source.width > D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION ||
@@ -85,6 +91,12 @@ class Upload {
         auto desc = imageDesc(source.width, source.height, mapFormat(source.format), D3D12_RESOURCE_FLAG_NONE,
                               static_cast<UINT16>(source.levels));
         auto pixels = external.empty() ? std::as_bytes(std::span(source.bytes)) : external;
+        if (slotOut) {
+            slotOut->sourceBytes = inputSource.bytes.size();
+            slotOut->gpuBytes = pixels.size();
+            slotOut->compressed = block;
+            slotOut->transcoded = resolved && resolved->transcoded;
+        }
         for (const auto& volume : volumes) {
             if (volume.index != index)
                 continue;
@@ -196,7 +208,8 @@ std::shared_ptr<Bindings> Geometry::replacePlanned(Context& context,
 #endif
     next->textures.resize(plan.images.size());
     for (size_t i = 0; i < plan.images.size(); ++i)
-        next->textures[i] = upload.image(*plan.images[i], i, {}, {}, std::move(next->textures[i]));
+        next->textures[i] = upload.image(*plan.images[i], i, {}, {}, std::move(next->textures[i]),
+                                         compression, "D3D12 setMaterialMaps");
     next->batch = upload.detach();
     if (!next->heap.get()) {
         next->heap.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
@@ -264,8 +277,10 @@ void Geometry::upload(Context& context, Descriptors& heap, const render::Scene& 
                               L"DXR triangle and texture offsets");
     }
     textures.reserve(scene.textures.size());
-    for (const auto& image : scene.textures)
-        textures.push_back(uploader.image(image, textures.size(), layout.volumes));
+    textureInfo.resize(scene.textures.size());
+    for (size_t i = 0; i < scene.textures.size(); ++i)
+        textures.push_back(uploader.image(scene.textures[i], i, layout.volumes, {}, {}, compression,
+                                          "D3D12 scene upload", &textureInfo[i]));
     uploader.flush();
     const auto bind = [&](UINT slot, UINT image) {
         context.gpu->CreateShaderResourceView(textures.at(image).Get(), nullptr, heap.cpu(slot));
@@ -350,7 +365,9 @@ SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Sc
         nextIndices = context.buffer(roomFor(indexBytes), D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT,
                                      L"Scene indices");
     std::vector<Resource> images(textures);
+    std::vector<TextureSlot> nextInfo(textureInfo);
     images.resize(scene.textures.size());
+    nextInfo.resize(scene.textures.size());
     for (size_t id = 0; id < images.size(); ++id) {
         if (!replaced[id])
             continue;
@@ -359,7 +376,8 @@ SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Sc
             leaving.push_back(
                 {serial, images[id], {}, UINT32_MAX, context.gpu->GetResourceAllocationInfo(0, 1, &old).SizeInBytes});
         }
-        images[id] = upload.image(scene.textures[id], id, {});
+        images[id] = upload.image(scene.textures[id], id, {}, {}, {}, compression, "D3D12 Pipeline::edit",
+                                  &nextInfo[id]);
     }
     // Materials that are new, bound differently or showing a replaced image get a table
     // no submitted frame refers to.
@@ -439,6 +457,7 @@ SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Sc
         leaving.push_back({serial, host, {}, UINT32_MAX, 0});
 
     textures = std::move(images);
+    textureInfo = std::move(nextInfo);
     if (nextHeap.get()) {
         leaving.push_back({serial, {}, std::move(heap), UINT32_MAX, 0});
         heap = std::move(nextHeap);

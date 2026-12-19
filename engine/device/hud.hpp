@@ -266,7 +266,7 @@ inline void validateTargets(std::span<const RenderTarget> targets, size_t materi
 
 // textures: hudMode per scene texture. targets: nonzero once rendered.
 inline void checkHud(std::span<const HudQuad> quads, std::span<const uint8_t> textures,
-                     std::span<const uint8_t> targets) {
+                     std::span<const uint8_t> targets, std::span<const render::Format> formats = {}) {
     Hud::forEachBatch(quads, [&](size_t, size_t, uint32_t source) {
         if (source == HudQuad::none || source == HudQuad::glyphs)
             return; // Hud::glyphs accepts only a valid sheet.
@@ -277,6 +277,10 @@ inline void checkHud(std::span<const HudQuad> quads, std::span<const uint8_t> te
             if (!targets[id])
                 throw std::logic_error("HUD references a render target with no rendered content");
         } else if (source >= textures.size() || textures[source] == hudUnsupported) {
+            if (source < formats.size())
+                throw std::invalid_argument("HUD sprite cannot sample texture format " +
+                                            render::formatName(formats[source]) +
+                                            "; HUD sprites need an rgba8 or srgb8 scene texture");
             throw std::invalid_argument("HUD sprites need an RGBA8 or sRGB8 scene texture");
         }
     });

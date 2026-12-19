@@ -103,6 +103,7 @@ struct Device::Impl {
         if (config.gpuCulling)
             culling.create(context, config.shaderDirectory, *pipeline.root.Get(), d3d12::DRAW, scene);
         auto bindings = render::bindMaterials(scene);
+        geometry.compression.forceUncompressed = config.forceUncompressedTextures;
         geometry.upload(context, heap, scene, bindings);
         bound = bindings;
         if (config.materialMaps)
@@ -400,7 +401,7 @@ struct Device::Impl {
         // Validation failures record nothing, so the caller can correct the input and retry.
         validateLighting({.clear = clear});
         auto& v = ensureViews();
-        detail::checkHud(hud.quads(), v.hud.modes(), v.rendered);
+        detail::checkHud(hud.quads(), v.hud.modes(), v.rendered, v.hud.formats());
         // Past this point a failure can leave partial commands or work without a fence value.
         try {
             auto& list = open(v);
@@ -436,6 +437,9 @@ Device::~Device() = default;
 std::string Device::adapter() const {
     return impl_->context.name;
 }
+TextureStats Device::textureStats() const {
+    return impl_->geometry.textureStats();
+}
 unsigned Device::compiling() const noexcept {
     return 0; // Pipelines are compiled before the constructor returns.
 }
@@ -455,7 +459,7 @@ void Device::setMaterialMaps(std::span<const MaterialMap> maps) {
         return;
     }
     const detail::MapSet plan(impl_->originals.size(), maps);
-    const auto charge = d3d12::measureMaps(*impl_->context.gpu.Get(), plan, 0);
+    const auto charge = d3d12::measureMaps(*impl_->context.gpu.Get(), plan, 0, impl_->geometry.compression);
     budget.replace(charge, [&](auto spare) {
         return impl_->geometry.replacePlanned(impl_->context, impl_->originals, plan, 0, std::move(spare));
     });

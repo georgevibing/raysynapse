@@ -45,6 +45,19 @@ struct Config {
     // Windows adapter preference only. Check adapter() for the device actually used.
     // On the web the host chooses a GPUAdapter before creating this device.
     bool preferLowPower = false;
+    // Transcode universal UASTC textures to uncompressed RGBA8/sRGB8 even when the
+    // device supports block compression. Default false (off means off).
+    bool forceUncompressedTextures = false;
+};
+
+struct TextureStats {
+    std::uint64_t gpuBytes = 0;        // Logical GPU texture bytes resident on this device.
+    std::uint64_t sourceBytes = 0;     // Stored CPU texture bytes in the scene.
+    std::uint32_t count = 0;           // Scene textures uploaded.
+    std::uint32_t compressedCount = 0; // Textures resident in a block-compressed GPU format.
+    std::uint32_t transcodedCount = 0; // Textures transcoded from UASTC.
+    render::CompressionSupport support{};
+    render::Format chosenFormat = render::Format::rgba8;
 };
 
 void validateLighting(const Lighting& lighting);
@@ -77,6 +90,7 @@ class Device final {
     Device& operator=(const Device&) = delete;
 
     [[nodiscard]] std::string adapter() const;
+    [[nodiscard]] TextureStats textureStats() const;
     // Render pipelines the browser is still compiling in the background. Zero on Windows,
     // where they are ready when the constructor returns. Drawing while this is not zero is
     // correct, and compiles what the frame needs at that moment, which can hold the page for

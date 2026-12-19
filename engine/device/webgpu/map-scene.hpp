@@ -69,8 +69,9 @@ class MapScene : public ScenePass {
     }
 
   protected:
-    MapScene(const render::Scene& scene, std::string_view canvas, size_t frameBytes, bool enabled)
-        : ScenePass(checked(scene, enabled), canvas, frameBytes) {
+    MapScene(const render::Scene& scene, std::string_view canvas, size_t frameBytes, bool enabled,
+             bool forceUncompressed = false)
+        : ScenePass(checked(scene, enabled), canvas, frameBytes, 0, forceUncompressed) {
         if (enabled) {
             owner = EM_ASM_INT({ return Module.mapRetirement.init(); });
             if (!owner)
@@ -179,8 +180,9 @@ class MapScene : public ScenePass {
 // A default build does not link the JavaScript reservation registry.
 class MapScene : public ScenePass {
   protected:
-    MapScene(const render::Scene& scene, std::string_view canvas, size_t frameBytes, bool enabled)
-        : ScenePass(scene, canvas, frameBytes) {
+    MapScene(const render::Scene& scene, std::string_view canvas, size_t frameBytes, bool enabled,
+             bool forceUncompressed = false)
+        : ScenePass(scene, canvas, frameBytes, 0, forceUncompressed) {
         if (enabled)
             throw std::invalid_argument("Build with ENGINE_MATERIAL_MAPS to enable map replacement");
     }

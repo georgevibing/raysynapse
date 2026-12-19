@@ -72,6 +72,7 @@ struct Pipeline::Impl final : MapScene {
     std::filesystem::path shaderDirectory;
     std::vector<wgpu::TextureView> sceneViews;
     std::vector<uint8_t> modes;
+    std::vector<render::Format> formats;
     std::vector<MaterialMaps> bound;
     DisplayTargets display;
     bool mapsEnabled = false, deformsOnDevice = false, bent = false;
@@ -109,7 +110,8 @@ struct Pipeline::Impl final : MapScene {
     }
 
     Impl(render::Scene& scene, const Config& cfg, Quality quality)
-        : MapScene(scene, cfg.canvas, sizeof(detail::Constants), quality.materialMaps), skin(scene), scene(scene) {
+        : MapScene(scene, cfg.canvas, sizeof(detail::Constants), quality.materialMaps, cfg.forceUncompressedTextures),
+          skin(scene), scene(scene) {
         detail::validateQuality(quality);
         if (quality.tracing == Tracing::required)
             throw std::invalid_argument("Inline ray queries are unavailable on WebGPU");
@@ -125,8 +127,12 @@ struct Pipeline::Impl final : MapScene {
         deformsOnDevice = quality.computeBend || quality.skinning;
         bent = quality.computeBend;
         modes.reserve(scene.textures.size());
-        for (const auto& texture : scene.textures)
-            modes.push_back(detail::hudMode(texture.format));
+        formats.reserve(scene.textures.size());
+        for (size_t i = 0; i < scene.textures.size(); ++i) {
+            const auto fmt = uploadedFormat(i);
+            formats.push_back(fmt);
+            modes.push_back(detail::hudMode(fmt));
+        }
         if (quality.computeBend) {
             const auto pose = skin.bindPose();
             bends.create(gpu, queue, shader(cfg.shaderDirectory, "bend"), pose, pose.size(), 1);
@@ -358,8 +364,12 @@ struct Pipeline::Impl final : MapScene {
         skins.edited();
         bound = maps;
         modes.resize(scene.textures.size());
-        for (const auto id : change.textures)
-            modes[id] = detail::hudMode(scene.textures[id].format);
+        formats.resize(scene.textures.size());
+        for (const auto id : change.textures) {
+            const auto fmt = uploadedFormat(id);
+            formats[id] = fmt;
+            modes[id] = detail::hudMode(fmt);
+        }
         if (result.instances)
             bindScene();
         if (overlay && !change.textures.empty())
@@ -536,7 +546,7 @@ struct Pipeline::Impl final : MapScene {
         if (!overlay)
             createOverlay();
         // A rejected HUD leaves the recorded views ready for another present.
-        detail::checkHud(hud.quads(), modes, display.rendered);
+        detail::checkHud(hud.quads(), modes, display.rendered, formats);
         const auto output = acquire();
         if (!output) {
             display.recorded = 0;
@@ -716,6 +726,9 @@ Pipeline::~Pipeline() = default;
 std::string Pipeline::adapter() const {
     return impl_->adapterName();
 }
+TextureStats Pipeline::textureStats() const {
+    return impl_->textureStats();
+}
 std::optional<std::uint64_t> Pipeline::localMemoryHeadroom() const noexcept {
     return std::nullopt;
 }
@@ -747,7 +760,7 @@ void Pipeline::setHud(const Hud& hud) {
         return;
     }
     // The direct path shows no render targets. Sprites, text and rectangles only.
-    detail::checkHud(hud.quads(), impl.modes, {});
+    detail::checkHud(hud.quads(), impl.modes, {}, impl.formats);
     if (!impl.overlay)
         impl.createOverlay();
     impl.overlay->quads.assign(hud.quads().begin(), hud.quads().end());
