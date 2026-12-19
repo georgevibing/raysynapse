@@ -47,7 +47,7 @@ struct Options {
     bool blankMissing = false; // Glyph 0 has no outline.
     bool dotMissing = false;   // Glyph 0 is one point, which covers nothing.
     unsigned map = 12;         // Character map format. 0 and 4 hold only 'A' and 'B'.
-    std::vector<std::byte> last; // Replaces the outline of the last glyph.
+    std::vector<std::byte> last{}; // Replaces the outline of the last glyph.
 };
 std::vector<std::byte> makeFont(const std::vector<char32_t>& characters, std::pair<char32_t, char32_t> kern = {},
                                 const Options& options = {}) {
