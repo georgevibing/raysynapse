@@ -1062,3 +1062,45 @@ test('withSignalCleanup emits valid RS-CLI-INTERRUPTED JSON and exits 130 on SIG
   assert.equal(doc.command, 'check');
   assert.equal(doc.problems[0].code, 'RS-CLI-INTERRUPTED');
 });
+
+test('offline ./dev docs works for index, module, recipe, symbol and negative control, and AGENTS.md carries the digest rule', (t) => {
+  const project = join(temporary(t), 'docs-game');
+  createProject(project, { renderer: { repository: 'https://github.com/example/r.git', revision: 'a'.repeat(40) }, local: false });
+  assert(existsSync(join(project, '.raysynapse/api/index.md')));
+  assert(existsSync(join(project, '.raysynapse/recipes/index.md')));
+  const agentsText = readFileSync(join(project, 'AGENTS.md'), 'utf8');
+  assert(agentsText.includes('Check the digest before calling a function; if it is not there, it does not exist.'));
+  assert(agentsText.split('\n').length <= 120, `AGENTS.md has ${agentsText.split('\n').length} lines (budget <= 120)`);
+
+  const runDocs = (...args) => spawnSync(process.execPath, [join(project, 'dev.mjs'), 'docs', ...args], { cwd: project, encoding: 'utf8' });
+
+  const idxText = runDocs();
+  assert.equal(idxText.status, 0, idxText.stderr);
+  assert(idxText.stdout.includes('# RaySynapse API Digest') && idxText.stdout.includes('# Starter Recipes'));
+
+  const idxJson = JSON.parse(runDocs('--json').stdout);
+  assertCliSchema(idxJson, 'docs index --json');
+  assert.equal(idxJson.kind, 'index');
+  assert(idxJson.modules.length >= 10 && idxJson.recipes.length >= 24);
+
+  const modJson = JSON.parse(runDocs('stage', '--json').stdout);
+  assertCliSchema(modJson, 'docs stage --json');
+  assert.equal(modJson.kind, 'module');
+  assert(modJson.content.includes('engine::stage::Stage'));
+
+  const recJson = JSON.parse(runDocs('sun-shadow-cascades', '--json').stdout);
+  assertCliSchema(recJson, 'docs recipe --json');
+  assert.equal(recJson.kind, 'recipe');
+  assert(recJson.content.includes('setSunCascades'));
+
+  const symJson = JSON.parse(runDocs('Stage::spawn', '--json').stdout);
+  assertCliSchema(symJson, 'docs symbol --json');
+  assert.equal(symJson.kind, 'symbol');
+  assert(symJson.matches.some((m) => m.module === 'stage' && m.text.includes('spawn(')));
+
+  const miss = runDocs('notARealRaySynapseSymbol', '--json');
+  assert.equal(miss.status, 1);
+  const missJson = JSON.parse(miss.stdout);
+  assertCliSchema(missJson, 'docs missing --json');
+  assert.equal(missJson.problems[0].code, 'RS-DOCS-NOT-FOUND');
+});

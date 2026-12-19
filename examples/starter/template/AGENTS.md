@@ -63,7 +63,26 @@ Find the active renderer root in `checks.renderer.root` from `./dev doctor --jso
 <!-- raysynapse:digest:start -->
 ## API digest and recipes
 
-*Reserved for the generated API digest and recipe index arriving in a follow-up RaySynapse release. Until then, consult the `<renderer-root>/docs/` guides listed above.*
+**Check the digest before calling a function; if it is not there, it does not exist.**
+Query the offline pinned digest and recipes in `.raysynapse/api/` and `.raysynapse/recipes/` without network access:
+`./dev docs` (index), `./dev docs <module>`, `./dev docs <recipe>`, `./dev docs <symbol>` (add `--json` for JSON).
+
+**API modules (`.raysynapse/api/`):**
+- `host` — `Game`, `Input`, `World`, `Model`, `FreeFlight`, `OutputSwitch`, `Overlay`, `StateWriter`, `raster::*`, `Moves`
+- `stage` — `Stage::load`, `spawn`, `move`, `tint`, `glow`, `opacity`, `retexture`, `play`, `update`, `sync`, `unload`, `Budget`
+- `pipeline` — `Pipeline`, `Quality`, `Effects`, `Finish`, `setSunCascades`, `Exposure`, `Output`, `setOutput`, `setLights`, `setTargets`
+- `device` — `Device`, `Config`, `Lighting`, `TextureStats`, `prepareSceneTextures`, `Hud`, `RenderTarget`, `FrameStats`
+- `render` — `Perspective`, `Ray`, `Scene`, `Material`, `ViewInput`, `Format`, `CompressionSupport`, `MeshBuilder`, `raycast`
+- `lights` — `lights::Light`, `shadows::Options`, `shadows::sunSplits`, `materials::Environment`, `bakeEnvironment`
+- `animation` — `Rig`, `Player`, `Graph`, `Animator` (blend spaces, transitions, IK, look-at, root motion), `attachment()`
+- `text` — `Fonts`, `Style`, `Layout`, `text::draw`
+- `assets` — `loadScene`, `CancelScope`, background `Stream<T>`, `Source`, `sceneDecoder`
+- `gameplay` — fixed-topology pooled `game::World`, `game::Style`, BVH `game::Picker`
+
+**Compiled recipes (`.raysynapse/recipes/` — fetch any with `./dev docs <name>`):**
+- Scene & animation: `place-a-model`, `move-each-frame`, `play-and-blend-clips`, `animation-graph`, `attach-to-hand`, `load-unload-level`
+- Lighting & materials: `add-and-move-light`, `day-and-night`, `custom-surface-shader`, `change-material-runtime`, `sun-shadow-cascades`, `automatic-exposure`, `hdr-display`, `compressed-textures`
+- HUD, input & cameras: `text-and-counter`, `picture-on-screen`, `input-key-pad-touch`, `pick-under-pointer`, `second-camera-monitor`, `follow-camera`, `change-quality-slow-device`, `loading-state`, `report-error-to-player`, `save-screenshot`
 <!-- raysynapse:digest:end -->
 <!-- raysynapse:managed:end -->
 

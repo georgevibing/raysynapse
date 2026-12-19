@@ -5,7 +5,7 @@
 // revision only with ./dev upgrade. It needs Node.js 24, and git or a GitHub address.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -213,7 +213,147 @@ function updateAgentFiles(prevSource, nextRoot) {
       results.push({ file: name, status: 'changed', updated: false });
     }
   }
+
+  // Keep the offline API digest and recipes in .raysynapse/ aligned with the upgraded revision.
+  for (const [srcRel, dstRel] of [['docs/api', '.raysynapse/api'], ['docs/recipes', '.raysynapse/recipes']]) {
+    const src = join(nextRoot, srcRel);
+    if (!existsSync(src)) continue;
+    const dst = join(project, dstRel);
+    const existed = existsSync(dst);
+    rmSync(dst, { recursive: true, force: true });
+    mkdirSync(dst, { recursive: true });
+    cpSync(src, dst, { recursive: true });
+    results.push({ file: dstRel, status: existed ? 'changed' : 'new', updated: true });
+  }
   return results;
+}
+
+function findOfflineDocs(settings, pinned) {
+  const local = pinned ? null : read('raysynapse.local.json')?.renderer;
+  const cachedRenderer = full(settings.renderer?.revision) ? folderOf(settings.renderer.revision) : null;
+  const roots = [
+    [join(cache, 'api'), join(cache, 'recipes')],
+    ...(local ? [[join(resolve(project, local), 'docs/api'), join(resolve(project, local), 'docs/recipes')]] : []),
+    ...(cachedRenderer ? [[join(cachedRenderer, 'docs/api'), join(cachedRenderer, 'docs/recipes')]] : []),
+  ];
+  const apiDir = roots.map(([a]) => a).find((dir) => existsSync(join(dir, 'index.md'))) ?? null;
+  const recipesDir = roots.map(([, r]) => r).find((dir) => existsSync(join(dir, 'index.md'))) ?? null;
+  return { apiDir, recipesDir };
+}
+
+// ./dev docs [topic] [--json] — offline API digest, module, recipe or symbol lookup.
+function docs(settings, rest, pinned) {
+  const json = rest.includes('--json');
+  const topic = rest.find((arg) => !arg.startsWith('-')) ?? null;
+  const { apiDir, recipesDir } = findOfflineDocs(settings, pinned);
+  if (!apiDir && !recipesDir) {
+    stop('RS-DOCS-NOT-FOUND', 'Offline API digest and recipes are not present in .raysynapse/.',
+      'Run ./dev upgrade to populate .raysynapse/api and .raysynapse/recipes.');
+  }
+  const listMd = (dir) => (dir && existsSync(dir)
+    ? readdirSync(dir).filter((f) => f.endsWith('.md') && f !== 'index.md').map((f) => f.slice(0, -3)).sort()
+    : []);
+  const modules = listMd(apiDir);
+  const recipes = listMd(recipesDir);
+
+  const emit = (payload) => {
+    if (json) process.stdout.write(JSON.stringify({ ok: true, command: 'docs', ...payload, problems: [] }, null, 2) + '\n');
+    else process.stdout.write(payload.content.endsWith('\n') ? payload.content : payload.content + '\n');
+    return 0;
+  };
+
+  if (!topic || topic.toLowerCase() === 'index') {
+    const parts = [];
+    if (apiDir && existsSync(join(apiDir, 'index.md'))) parts.push(readFileSync(join(apiDir, 'index.md'), 'utf8').trimEnd());
+    if (recipesDir && existsSync(join(recipesDir, 'index.md'))) parts.push(readFileSync(join(recipesDir, 'index.md'), 'utf8').trimEnd());
+    const content = parts.join('\n\n') + '\n';
+    return emit({
+      kind: 'index',
+      topic: null,
+      file: apiDir ? resolve(apiDir, 'index.md') : resolve(recipesDir, 'index.md'),
+      lines: content.trimEnd().split('\n').length,
+      modules,
+      recipes,
+      content,
+    });
+  }
+
+  const key = topic.trim().toLowerCase().replace(/\.md$/, '');
+  if (key === 'recipes' && recipesDir && existsSync(join(recipesDir, 'index.md'))) {
+    const file = resolve(recipesDir, 'index.md');
+    const content = readFileSync(file, 'utf8');
+    return emit({ kind: 'recipes', topic, file, lines: content.trimEnd().split('\n').length, recipes, content });
+  }
+  const modMatch = modules.find((m) => m.toLowerCase() === key);
+  if (modMatch) {
+    const file = resolve(apiDir, `${modMatch}.md`);
+    const content = readFileSync(file, 'utf8');
+    return emit({ kind: 'module', topic: modMatch, file, lines: content.trimEnd().split('\n').length, content });
+  }
+  const recMatch = recipes.find((r) => r.toLowerCase() === key);
+  if (recMatch) {
+    const file = resolve(recipesDir, `${recMatch}.md`);
+    const content = readFileSync(file, 'utf8');
+    return emit({ kind: 'recipe', topic: recMatch, file, lines: content.trimEnd().split('\n').length, content });
+  }
+
+  // Symbol search across API digest modules (handles qualified names like Stage::spawn or bare names like setSunCascades).
+  const rawQuery = topic.trim();
+  const qParts = rawQuery.split('::').filter(Boolean);
+  const tail = qParts.at(-1) ?? rawQuery;
+  const parentQuery = qParts.length > 1 ? qParts.slice(0, -1).join('::').toLowerCase() : null;
+  const escaped = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const exactWord = new RegExp(`(?<![A-Za-z0-9_])${escaped(tail)}(?![A-Za-z0-9_])`);
+  const qualLiteral = rawQuery.includes('::') ? new RegExp(escaped(rawQuery), 'i') : null;
+
+  const hits = [];
+  for (const mod of modules) {
+    const file = resolve(apiDir, `${mod}.md`);
+    const lines = readFileSync(file, 'utf8').replace(/\r\n/g, '\n').split('\n');
+    let currentType = '';
+    for (let i = 0; i < lines.length; ++i) {
+      const line = lines[i];
+      const hm = /^###\s+`([^`]+)`/.exec(line);
+      if (hm) currentType = hm[1];
+      const inCode = line.startsWith('- `') || line.startsWith('  - `') || line.startsWith('### `');
+      if (!inCode) continue;
+      const typeLc = currentType.toLowerCase();
+      const parentMatches = parentQuery && (typeLc === parentQuery || typeLc.endsWith('::' + parentQuery));
+      const matched = qualLiteral
+        ? (qualLiteral.test(line) || (parentMatches && exactWord.test(line)))
+        : exactWord.test(line);
+      if (matched) {
+        const score = (line.startsWith('### `') ? 3 : 2) + (parentMatches || (qualLiteral && qualLiteral.test(line)) ? 2 : 0);
+        hits.push({ module: mod, file, line: i + 1, text: line.trim(), score });
+      }
+    }
+  }
+  if (hits.length) {
+    hits.sort((a, b) => b.score - a.score || a.module.localeCompare(b.module) || a.line - b.line);
+    const primary = hits[0];
+    const content = readFileSync(primary.file, 'utf8');
+    const uniqueMods = [...new Set(hits.map((h) => h.module))];
+    return emit({
+      kind: 'symbol',
+      topic: rawQuery,
+      file: primary.file,
+      lines: content.trimEnd().split('\n').length,
+      modules: uniqueMods,
+      matches: hits.slice(0, 20).map(({ module, file, line, text }) => ({ module, file, line, text })),
+      content,
+    });
+  }
+
+  // Fallback: substring match on recipe names.
+  const fuzzyRecipe = recipes.find((r) => r.toLowerCase().includes(key));
+  if (fuzzyRecipe) {
+    const file = resolve(recipesDir, `${fuzzyRecipe}.md`);
+    const content = readFileSync(file, 'utf8');
+    return emit({ kind: 'recipe', topic: fuzzyRecipe, file, lines: content.trimEnd().split('\n').length, content });
+  }
+
+  stop('RS-DOCS-NOT-FOUND', `No API module, recipe or symbol matched "${topic}".`,
+    `Available modules: ${modules.join(', ')}. Run ./dev docs for the full index.`);
 }
 
 // ./dev upgrade [revision, branch or tag] [--json]. Nothing changes until the new revision is on disk.
@@ -292,6 +432,7 @@ async function start(args) {
   const pinned = args.includes('--pinned');
   const rest = args.filter((arg) => arg !== '--pinned');
   if (rest[0] === 'upgrade') return upgrade(settings, rest.slice(1));
+  if (rest[0] === 'docs') return docs(settings, rest.slice(1), pinned);
   // raysynapse.local.json points at a renderer folder on this computer. It is not committed.
   const local = pinned ? null : read('raysynapse.local.json')?.renderer;
   let root;

@@ -61,6 +61,12 @@ export const CODES = Object.freeze({
     cause: 'The command received SIGINT, SIGTERM or Ctrl-Break, stopped its child processes and browser, released the project lock, and exited with code 130.',
     fix: 'Rerun the command when ready.',
   },
+  'RS-DOCS-NOT-FOUND': {
+    category: 'CLI',
+    summary: 'API digest module, recipe or symbol not found',
+    cause: 'The topic passed to ./dev docs did not match any offline API module, recipe or symbol, or .raysynapse/api is missing.',
+    fix: 'Run ./dev docs to list available modules and recipes, or ./dev upgrade to refresh .raysynapse/api.',
+  },
   'RS-INTERNAL': {
     category: 'CLI',
     summary: 'Unexpected internal or filesystem error',

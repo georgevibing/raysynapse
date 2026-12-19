@@ -527,6 +527,24 @@
         },
         "game": { "type": "object" }
       }
+    },
+    "docsOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "command", "kind", "content", "problems"],
+      "properties": {
+        "ok": { "const": true },
+        "command": { "const": "docs" },
+        "kind": { "type": "string", "enum": ["index", "module", "recipe", "recipes", "symbol"] },
+        "topic": { "type": ["string", "null"] },
+        "file": { "type": ["string", "null"] },
+        "lines": { "type": "integer", "minimum": 0 },
+        "modules": { "type": "array", "items": { "type": "string" } },
+        "recipes": { "type": "array", "items": { "type": "string" } },
+        "matches": { "type": "array" },
+        "content": { "type": "string" },
+        "problems": { "type": "array", "maxItems": 0 }
+      }
     }
   },
   "oneOf": [
@@ -541,6 +559,7 @@
     { "$ref": "#/$defs/upgradeOutput" },
     { "$ref": "#/$defs/newOutput" },
     { "$ref": "#/$defs/listOutput" },
+    { "$ref": "#/$defs/docsOutput" },
     { "$ref": "#/$defs/helpOutput" },
     { "$ref": "#/$defs/errorOutput" }
   ]

@@ -42,6 +42,7 @@ export const usage = `./dev [command] [options] [-- player options]        (Powe
   serve           Serve dist/web under a subfolder, the way a plain web host does
   upgrade [REV]   Move to the newest renderer, or to a commit, branch or tag
   doctor          Check Node, git, compilers, Emscripten, Slang, Playwright/Chromium and GPU
+  docs [TOPIC]    Read offline API digest index, module, recipe or symbol lookup
   list            List starter commands and built players
   help            Show this text
 
@@ -66,7 +67,7 @@ export const usage = `./dev [command] [options] [-- player options]        (Powe
 
 Windows player options follow --, for example -- --smoke 180 --capture frame.png`;
 
-const COMMANDS = ['run', 'build', 'check', 'shot', 'compare', 'package', 'serve', 'doctor', 'list', 'help'];
+const COMMANDS = ['run', 'build', 'check', 'shot', 'compare', 'package', 'serve', 'doctor', 'docs', 'list', 'help'];
 
 const cliStop = (code, ...lines) => coded(new Stop(...lines), code, { stage: 'usage' });
 

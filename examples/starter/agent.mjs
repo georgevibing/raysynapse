@@ -1158,6 +1158,7 @@ export function runList(project, context) {
       { name: 'shot', description: 'Play a JSON input script and save named PNGs and states (--input)' },
       { name: 'compare', description: 'Compare two PNGs and report pixel diff metrics (--out, --threshold, --max-percent)' },
       { name: 'doctor', description: 'Check compilers, Emscripten, Slang, Playwright, Chromium and GPU' },
+      { name: 'docs', description: 'Read offline API digest index, module, recipe or symbol lookup' },
       { name: 'package', description: 'Build and package dist/windows and dist/web' },
       { name: 'serve', description: 'Serve dist/web from a subfolder' },
       { name: 'upgrade', description: 'Move raysynapse.json to another renderer revision' },

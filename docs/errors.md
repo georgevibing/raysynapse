@@ -25,6 +25,7 @@ In `--json` mode each entry in `problems` has the shape:
 | `RS-CLI-ARGUMENT` | A command did not receive a required argument (such as a folder for new, two PNGs for compare, or --input for shot). | Supply the required arguments shown by ./dev help. |
 | `RS-CLI-BUSY` | A second ./dev check, ./dev shot or ./dev build started while another run holds the project lock in out/.dev-check.lock. | Wait for the running command to finish or stop its PID, then rerun. |
 | `RS-CLI-INTERRUPTED` | The command received SIGINT, SIGTERM or Ctrl-Break, stopped its child processes and browser, released the project lock, and exited with code 130. | Rerun the command when ready. |
+| `RS-DOCS-NOT-FOUND` | The topic passed to ./dev docs did not match any offline API module, recipe or symbol, or .raysynapse/api is missing. | Run ./dev docs to list available modules and recipes, or ./dev upgrade to refresh .raysynapse/api. |
 | `RS-INTERNAL` | An unhandled exception (such as a filesystem permission or path conflict error) occurred while executing the command. | Inspect the message and log file on disk, fix the path or permissions issue, and rerun. |
 
 ## Setup
