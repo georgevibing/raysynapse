@@ -150,6 +150,9 @@ const PARTS = [
   // The header ends with its two licences.
   { name: 'stb_truetype', terms: 'MIT or public domain', file: 'stb_truetype.txt', from: (at) => join(at.build, '_deps/stb_truetype-src/stb_truetype.h'),
     cut: /This software is available under 2 licenses/, see: 'https://github.com/nothings/stb/blob/master/LICENSE' },
+  { name: 'Basis Universal', terms: 'Apache-2.0', file: 'BasisUniversal.txt',
+    from: (at) => [join(at.build, 'engine/device/basis-v1_50_0_2/LICENSE'), join(at.build, 'renderer/device/basis-v1_50_0_2/LICENSE')].find((file) => existsSync(file)),
+    see: 'https://github.com/BinomialLLC/basis_universal/blob/v1_50_0_2/LICENSE' },
   { name: 'Emscripten runtime with musl, libc++ and compiler-rt', terms: 'MIT, University of Illinois/NCSA and Apache 2.0 with LLVM exceptions', file: 'Emscripten.txt', web: true,
     from: (at) => join(at.emscripten, 'LICENSE'), see: 'https://github.com/emscripten-core/emscripten/blob/main/LICENSE' },
   { name: 'Emdawnwebgpu, the WebGPU bindings of Dawn', terms: 'BSD 3-Clause', file: 'Emdawnwebgpu.txt', web: true,
@@ -230,8 +233,27 @@ function named(player, files) {
   return found;
 }
 
+// Refuse to package a build whose CMakeCache has GAME_TEXTURES=compressed with
+// ENGINE_BASIS_TRANSCODER=OFF (or UASTC packs without the transcoder compiled in).
+function checkPackTranscoderParity(project, web) {
+  const build = join(project, 'out', web ? 'web' : 'windows');
+  const cacheFile = join(build, 'CMakeCache.txt');
+  if (!existsSync(cacheFile)) return;
+  const cache = readFileSync(cacheFile, 'utf8');
+  const transcoderOn = /^ENGINE_BASIS_TRANSCODER:BOOL=(?:ON|1|TRUE)$/im.test(cache);
+  if (transcoderOn) return;
+  const texturesCompressed = /^GAME_TEXTURES:STRING=compressed$/im.test(cache);
+  if (texturesCompressed) {
+    throw Error(
+      `Refusing to package ${web ? 'web' : 'windows'}: GAME_TEXTURES=compressed but ENGINE_BASIS_TRANSCODER is OFF in ${cacheFile}. ` +
+      'Rebuild with ENGINE_BASIS_TRANSCODER=ON (run "node engine/assets/basis.mjs --fetch" first if offline).',
+    );
+  }
+}
+
 // dist/windows/<Name>.exe with shaders/ and content/, and dist/<Name>-windows.zip.
 export function packageWindows(project, title) {
+  checkPackTranscoderParity(project, false);
   const player = join(project, 'out/windows/player'), name = fileName(title), dist = join(project, 'dist');
   checkDestination(join(dist, 'windows'));
   const built = builtProgram(player), exe = readFileSync(built);
@@ -254,6 +276,7 @@ export function packageWindows(project, title) {
 
 // dist/web with index.html beside everything it loads, and dist/<Name>-web.zip.
 export function packageWeb(project, title) {
+  checkPackTranscoderParity(project, true);
   const player = join(project, 'out/web/player'), name = fileName(title), dist = join(project, 'dist');
   checkDestination(join(dist, 'web'));
   const files = readdirSync(player, { withFileTypes: true }).filter((item) => item.isFile()).map((item) => item.name);

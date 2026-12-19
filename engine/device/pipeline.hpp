@@ -196,6 +196,8 @@ class Pipeline final {
     Pipeline& operator=(const Pipeline&) = delete;
 
     [[nodiscard]] std::string adapter() const;
+    [[nodiscard]] TextureStats textureStats() const;
+    [[nodiscard]] render::CompressionSupport compressionSupport() const { return textureStats().support; }
     // Local budget minus current usage, in bytes, on the selected adapter. A snapshot,
     // not a reservation. Unavailable on WebGPU or when the driver cannot report it.
     [[nodiscard]] std::optional<std::uint64_t> localMemoryHeadroom() const noexcept;

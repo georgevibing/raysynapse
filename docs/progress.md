@@ -2,6 +2,46 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Compressed textures for every WebGPU device
+
+**19 December 2026 · adoption P0.2, P1.3 · rendering P2.5.** Implemented universal UASTC 4×4 compressed textures (`Format::uastc` = 9, `Format::uastcsrgb` = 10) and out-of-the-box KTX2 (`KHR_texture_basisu` ETC1S and UASTC) import on branch `baseline/assets` (starting from `a3bb729`). Activate with `--textures compressed` on `engine/assets/compile.mjs`, `engine/animation/compile.mjs`, `engine/animation/model.mjs` or `examples/starter/import.mjs` (default in `./dev package`; `./dev` live editing keeps `--textures fast` and stays offline), and `-DENGINE_BASIS_TRANSCODER=ON` in CMake (default `OFF` in standalone `engine/` and default starter `./dev` builds without a populated cache; `ON` in `./dev package` or when the unified cache `out/tools/basis-1.50.0.2/` holds `transcoder/basisu_transcoder.cpp`, pre-fetched via `node engine/assets/basis.mjs --fetch`, ~3.98 MB total for Wasm + 14 C++ files + `LICENSE`, Apache-2.0, verified by SHA-256).
+
+- **Offline quality, ASTC spec cross-check and strict frozen-limit table (`tools/textures.test.mjs`).** Independent pure-JS BC7, ASTC 4×4 LDR and ETC2 RGBA8 decoders (`tools/block-decoders.mjs`, Khronos DFS Sections 15/17/18) matched Basis Universal's own `cTFRGBA32` output across **0 / 349,524** differing texels on ASTC 4×4 (`modes: p1-d0, p1-d1, p2-d0, void-extent`, plus a synthetic `p2-d1` multi-partition dual-plane CCS placement vector).
+  - **C1b mitigations tested and measured:** (1) Linear UASTC encode raised to `flags=3` (`cPackUASTCLevelSlower`, no RDO, 0.57 s vs 0.30 s for 4× 256×256 maps): boosted ORM 32×32 by +3–8 dB and cleared all ORM mip 4 R/G/B misses; `flags=4` (`VerySlow`, 11.29 s — 37× slower) only shifted normal 16×16/8×8 from `1.79°/2.90°` to `1.70°/2.71°` and still missed. (2) Engine shaders (`joint.slang`, `strata.slang`) sample 3-channel `.xyz` directly with no BC5 Z-reconstruction, so 3 channels were kept. (3) D3D12/WebGPU textures require a single format across all mips of a resource, so uncompressed tail mips ≤ 16×16 cannot be mixed inside one GPU texture without shader/binding changes. (4) Raw UASTC→ETC2 RGBA8 missed **35 entries on mips 1+** across all four map kinds (colour down to `14.81 dB`, normal up to `13.679°`, ORM down to `10.40 dB`, cutout `2.344%`), so `selectCompressionFormat` now falls back to `rgba8`/`srgb8` on ETC2-only devices for universal UASTC textures and reports `fallbackReason = "ETC2 RGBA8 falls below quality bar on mipmaps; using uncompressed RGBA8"` in `TextureStats`.
+  - **Frozen limits enforced on every mip (0..8) for every active format (`ASTC4x4`, `BC7`, `RGBA8-fallback`).** Colour (`≥ 38 dB`) and cutout (`≤ 0.5%`) passed all 9 mips with zero misses; normal (`≤ 1.0°`) passed mips 0..3 and 7..8; ORM (`≥ 38 dB` on each channel) passed mips 0..3 and 8. The 25 remaining tail-mip misses (enforced in `EXPECTED_MISSES` in `tools/textures.test.mjs`, which fails on regression or unexpected pass, and [parked in the roadmap](roadmap.md#parked-issues)):
+
+| Format | Map kind | Mip | Size | Metric | Measured | Frozen limit |
+|---|---|---|---|---|---|---|
+| ASTC4x4 | normal | 4 | 16×16 | mean-deg | 1.787 | ≤ 1.000 deg |
+| BC7 | normal | 4 | 16×16 | mean-deg | 1.749 | ≤ 1.000 deg |
+| RGBA8-fallback | normal | 4 | 16×16 | mean-deg | 1.787 | ≤ 1.000 deg |
+| ASTC4x4 | normal | 5 | 8×8 | mean-deg | 2.900 | ≤ 1.000 deg |
+| BC7 | normal | 5 | 8×8 | mean-deg | 2.878 | ≤ 1.000 deg |
+| RGBA8-fallback | normal | 5 | 8×8 | mean-deg | 2.900 | ≤ 1.000 deg |
+| ASTC4x4 | normal | 6 | 4×4 | mean-deg | 1.971 | ≤ 1.000 deg |
+| BC7 | normal | 6 | 4×4 | mean-deg | 2.024 | ≤ 1.000 deg |
+| RGBA8-fallback | normal | 6 | 4×4 | mean-deg | 1.971 | ≤ 1.000 deg |
+| ASTC4x4 | orm | 4 | 16×16 | PSNR-ch3 | 37.27 | ≥ 38.00 dB |
+| BC7 | orm | 4 | 16×16 | PSNR-ch3 | 37.18 | ≥ 38.00 dB |
+| RGBA8-fallback | orm | 4 | 16×16 | PSNR-ch3 | 37.27 | ≥ 38.00 dB |
+| ASTC4x4 | orm | 5 | 8×8 | PSNR-ch0 | 35.92 | ≥ 38.00 dB |
+| ASTC4x4 | orm | 5 | 8×8 | PSNR-ch3 | 32.77 | ≥ 38.00 dB |
+| BC7 | orm | 5 | 8×8 | PSNR-ch0 | 35.55 | ≥ 38.00 dB |
+| BC7 | orm | 5 | 8×8 | PSNR-ch3 | 32.69 | ≥ 38.00 dB |
+| RGBA8-fallback | orm | 5 | 8×8 | PSNR-ch0 | 35.92 | ≥ 38.00 dB |
+| RGBA8-fallback | orm | 5 | 8×8 | PSNR-ch3 | 32.77 | ≥ 38.00 dB |
+| ASTC4x4 | orm | 6 | 4×4 | PSNR-ch3 | 25.29 | ≥ 38.00 dB |
+| BC7 | orm | 6 | 4×4 | PSNR-ch0 | 37.92 | ≥ 38.00 dB |
+| BC7 | orm | 6 | 4×4 | PSNR-ch3 | 25.29 | ≥ 38.00 dB |
+| RGBA8-fallback | orm | 6 | 4×4 | PSNR-ch3 | 25.29 | ≥ 38.00 dB |
+| ASTC4x4 | orm | 7 | 2×2 | PSNR-ch3 | 29.17 | ≥ 38.00 dB |
+| BC7 | orm | 7 | 2×2 | PSNR-ch3 | 29.17 | ≥ 38.00 dB |
+| RGBA8-fallback | orm | 7 | 2×2 | PSNR-ch3 | 29.17 | ≥ 38.00 dB |
+
+- **CPU transcoding cost, budgets, HUD and threading (`engine-transcode-tests`, `engine-stage-tests`, `engine-hud-tests`).** Measured in Release on varied multi-mode UASTC 4×4 blocks (modes 12, 19, 27, 28, 31): **16.79 ms** on first use (`basisu_transcoder_init` + 1 block), then steady-state **11.25 ms/MP** UASTC→BC7, **5.17 ms/MP** UASTC→ASTC 4×4 and **6.56 ms/MP** UASTC→RGBA8. `gpu::prepareTexture` / `gpu::prepareSceneTextures` let hosts pre-transcode on a worker thread (wired into District's `assets::Stream` worker on native builds; browser builds without `-pthread` still transcode cooperatively on the main thread). `Stage` (`Budget::textureBytes`) and WebGPU `setMaterialMaps` (`MapSet::limit`) charge resolved GPU bytes (4× stored size on uncompressed fallback). `engine-basis-transcoder` exports its `BASISD_SUPPORT_*` and `BASISU_NO_ITERATOR_DEBUG_LEVEL=1` defines `PUBLIC` and passed both Release and Debug MSVC builds. `TextureStats` reports actually uploaded formats (`uploadedFormats()`, `compressedCount`), `preferredFormat` and `fallbackReason` (`"ETC2 RGBA8 falls below quality bar on mipmaps; using uncompressed RGBA8"` on ETC2-only adapters). HUD sprites natively sample resolved block-compressed (`bc7`, `astc4x4`, `etc2`, and transcoded `uastc`) scene textures on both D3D12 and WebGPU, eliminating dev-vs-package HUD differences. Browser viewer `packGlb` decodes all KTX2 mip levels and prints byte-for-byte identical cost lines to `importModel` in both `fast` and `compressed` modes.
+- **Hardware (RTX 4090 · D3D12 `--debug` and Chromium WebGPU).** Zero D3D12 debug-layer messages and zero WebGPU `uncapturederror`s across all runs. Pre-change `HEAD` (`a3bb729`) District packs were byte-identical to `--textures fast` and rendered with `0.000000` mean SDR difference (`max = 0`). Compressed Starter (4× 256×256 textured robot) reported `349,640 / 1,398,104` GPU texture bytes (**25.01%**, gate ≤ 30%) with `uploaded=bc7,bc7srgb,srgb8`, `compressed=4` and `< 0.02` mean SDR codes vs uncompressed on both D3D12 and WebGPU, with no visible block artefacts in 4× magnified highlight crops. Compressed District reported `10,836,092 / 42,292,532` GPU texture bytes (**25.62%**) and `≤ 0.55` mean SDR codes on both backends. Forced uncompressed fallback (`--uncompressed-textures` / `?textures=uncompressed`) transcoded UASTC to `rgba8`/`srgb8` and drew within `< 0.55` mean SDR codes. The browser model viewer loaded dropped KTX2 ETC1S and UASTC GLBs requiring `KHR_texture_basisu` cleanly.
+- **Remaining limits and next check.** ASTC 4×4 and ETC2-only adapters were verified by software decode, capability selection tests and WebGPU compilation/validation up to the feature gate, not on physical ASTC/ETC2 GPUs; tail-mip normal/ORM misses and the ETC2-only fallback are [parked](roadmap.md#parked-issues). Next check: run the packaged starter and District web builds on a MacBook Air (ASTC 4×4) and an Android phone (ASTC/ETC2) and verify `window.game.textures.uploaded`, `compressedCount > 0` and `gpuBytes`.
+
 ## Shadow a whole level from the sun
 
 **19 December 2026 · rendering S1 · Opt-in.** Based on `a3bb729`. Call `Pipeline::setSunCascades(cascades, metres)`, or set `shadows::Options::sunDistance` with 1 to 4 `cascades`, to fit the sun's shadow pages to each view's camera. See [sun shadows](sun-shadows.md). [District](../examples/district/README.md) uses three cascades of 1024 out to 90 m. The starter's Medium and High presets use three of 512 out to 40 m and four of 1024 out to 80 m. Low keeps one map.

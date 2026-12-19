@@ -27,6 +27,7 @@ constexpr const char* usage = R"(Options
   --capture FILE  Save the last scripted frame as PNG. Uses --smoke 180 if absent
   --quality NAME  auto, low, medium or high. F5 through F8 change it during play
   --no-vsync      Do not wait for the display
+  --uncompressed-textures  Transcode universal textures to RGBA8 instead of BC7
   --debug         Enable the D3D12 debug layer from Windows Graphics Tools
   --hdr-probe N   Play N scripted frames in the window, press 5 at a third and two thirds
                   of them and print the output state every 30 frames and after each press
@@ -55,7 +56,7 @@ struct Options {
     bool hdrProbe = false; // The tour presses 5 twice and reports Pipeline::output().
     fs::path capture;
     fs::path live, resume; // Given by ./dev. See live.hpp.
-    bool vsync = true, debug = false, help = false;
+    bool vsync = true, debug = false, help = false, uncompressedTextures = false;
     std::optional<host::Preset> quality;
     bool qualitySet = false; // Scripted captures keep their original size unless explicitly overridden.
 };
@@ -83,6 +84,8 @@ Options parse(int argc, wchar_t** argv) {
             out.qualitySet = true;
         } else if (arg == L"--no-vsync")
             out.vsync = false;
+        else if (arg == L"--uncompressed-textures")
+            out.uncompressedTextures = true;
         else if (arg == L"--debug")
             out.debug = true;
         else if (arg == L"--smoke")
@@ -121,6 +124,7 @@ std::unique_ptr<host::Game> start(const Options& options, HWND window) {
                                .window = window};
     config.vsync = options.vsync;
     config.debug = options.debug;
+    config.forceUncompressedTextures = options.uncompressedTextures;
     host::preset = options.quality.value_or(host::Preset::high);
     auto game = host::createGame(config, folder / "content");
     if (!options.resume.empty())
@@ -328,6 +332,16 @@ void smoke(const Options& options) {
     }
     if (!options.capture.empty())
         game->renderer().capture(options.capture);
+    const auto tex = game->renderer().textureStats();
+    std::cout << "textures uploaded=" << tex.uploadedFormats()
+              << " preferred=" << engine::render::formatName(tex.preferredFormat)
+              << " gpuBytes=" << tex.gpuBytes << " sourceBytes=" << tex.sourceBytes
+              << " count=" << tex.count << " compressed=" << tex.compressedCount
+              << " transcoded=" << tex.transcodedCount
+              << " forced=" << (tex.support.forceUncompressed ? 1 : 0);
+    if (!tex.fallbackReason.empty())
+        std::cout << " fallback=\"" << tex.fallbackReason << "\"";
+    std::cout << std::endl;
     std::cout << "Drew " << options.smoke << " frames" << std::endl;
 }
 

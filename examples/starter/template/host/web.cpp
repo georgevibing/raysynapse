@@ -10,6 +10,7 @@
 namespace {
 std::unique_ptr<host::Game> game;
 std::string message;
+std::string textureJson;
 host::Live live; // Off until ./dev's page script calls liveGame.
 
 template <class Body> int guarded(Body&& body) {
@@ -27,14 +28,35 @@ template <class Body> int guarded(Body&& body) {
 } // namespace
 
 extern "C" {
-// preset is 0, 1 or 2 for low, medium and high.
-EMSCRIPTEN_KEEPALIVE int startGame(unsigned width, unsigned height, unsigned preset) {
+// preset is 0, 1 or 2 for low, medium and high. forceUncompressed != 0 forces RGBA8 fallback.
+EMSCRIPTEN_KEEPALIVE int startGame(unsigned width, unsigned height, unsigned preset, int forceUncompressed) {
     return guarded([&] {
         engine::gpu::Config config{.width = width, .height = height, .shaderDirectory = "/shaders"};
         config.canvas = "#view";
+        config.forceUncompressedTextures = forceUncompressed != 0;
         host::preset = host::Preset(std::min(preset, 2u));
         game = host::createGame(config, "/content");
     });
+}
+EMSCRIPTEN_KEEPALIVE const char* gameTextureStats() {
+    if (!game)
+        return "{}";
+    const auto stats = game->renderer().textureStats();
+    const auto uploaded = stats.uploadedFormats();
+    const auto preferred = engine::render::formatName(stats.preferredFormat);
+    textureJson = "{\"uploaded\":\"" + uploaded + "\",\"preferred\":\"" + preferred +
+                  "\",\"format\":\"" + uploaded + "\",\"summary\":\"" + engine::render::compressionSummary(stats.support) +
+                  "\",\"fallbackReason\":\"" + stats.fallbackReason +
+                  "\",\"forcedUncompressed\":" + (stats.support.forceUncompressed ? "true" : "false") +
+                  ",\"bc\":" + (stats.support.bc ? "true" : "false") +
+                  ",\"astc\":" + (stats.support.astc ? "true" : "false") +
+                  ",\"etc2\":" + (stats.support.etc2 ? "true" : "false") +
+                  ",\"gpuBytes\":" + std::to_string(stats.gpuBytes) +
+                  ",\"sourceBytes\":" + std::to_string(stats.sourceBytes) +
+                  ",\"count\":" + std::to_string(stats.count) +
+                  ",\"compressedCount\":" + std::to_string(stats.compressedCount) +
+                  ",\"transcodedCount\":" + std::to_string(stats.transcodedCount) + "}";
+    return textureJson.c_str();
 }
 // Programs the browser is still compiling for the renderer. The page draws when this is zero.
 EMSCRIPTEN_KEEPALIVE unsigned preparingGame() {

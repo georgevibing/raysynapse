@@ -63,6 +63,19 @@ async function download(file, progress) {
   return new Blob(parts).arrayBuffer();
 }
 const failure = () => runtime.UTF8ToString(runtime._gameFailure());
+// Read texture upload stats on demand instead of formatting and parsing JSON every frame.
+Object.defineProperty(status, 'textures', {
+  enumerable: true,
+  configurable: true,
+  get() {
+    if (!runtime?._gameTextureStats) return null;
+    try {
+      return JSON.parse(runtime.UTF8ToString(runtime._gameTextureStats()));
+    } catch {
+      return null;
+    }
+  },
+});
 
 // The quality name stays available to existing hosts. Resolution adds the reason and actual pixel size.
 function report() {
@@ -334,7 +347,8 @@ async function boot() {
     printErr: (line) => line && console.error(line) });
   fit();
   report();
-  if (!runtime._startGame(canvas.width, canvas.height, PRESETS.indexOf(status.quality))) throw Error(failure());
+  const forceUncompressed = params.get('textures') === 'uncompressed' ? 1 : 0;
+  if (!runtime._startGame(canvas.width, canvas.height, PRESETS.indexOf(status.quality), forceUncompressed)) throw Error(failure());
   await prepared();
   if (status.state === 'failed') return;
   // ./dev --web adds a script that puts saved files into the running game. It finds the game here.

@@ -25,10 +25,42 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/raysynapse.json")
     endif()
 endif()
 
+set(GAME_TEXTURES "fast" CACHE STRING "Texture packing mode: fast or compressed")
+if(NOT GAME_TEXTURES STREQUAL "fast" AND NOT GAME_TEXTURES STREQUAL "compressed")
+    message(FATAL_ERROR "Unknown GAME_TEXTURES=\"${GAME_TEXTURES}\". Use fast or compressed.")
+endif()
 set(ENGINE_BUILD_DEVICE ON)
 set(ENGINE_BUILD_ASSETS ON)
 set(ENGINE_BUILD_ANIMATION ON)
 set(ENGINE_BUILD_TEXT ON)
+# Keep default ./dev offline: enable the Basis transcoder when packing compressed textures or
+# when the unified cache already holds the C++ sources. Recompute whenever GAME_TEXTURES or the
+# Basis cache changes so a stale OFF from an earlier ./dev build never leaks into ./dev package.
+set(_starter_basis_cache "${ENGINE_BASIS_CACHE_DIR}")
+if(NOT _starter_basis_cache AND DEFINED ENV{RAYSYNAPSE_BASIS_DIR} AND NOT "$ENV{RAYSYNAPSE_BASIS_DIR}" STREQUAL "")
+    set(_starter_basis_cache "$ENV{RAYSYNAPSE_BASIS_DIR}")
+endif()
+if(NOT _starter_basis_cache AND EXISTS "${engine}/out/tools/basis-1.50.0.2/transcoder/basisu_transcoder.cpp")
+    set(_starter_basis_cache "${engine}/out/tools/basis-1.50.0.2")
+endif()
+if(GAME_TEXTURES STREQUAL "compressed" OR (_starter_basis_cache AND EXISTS "${_starter_basis_cache}/transcoder/basisu_transcoder.cpp"))
+    set(_starter_want_transcoder ON)
+else()
+    set(_starter_want_transcoder OFF)
+endif()
+if(NOT DEFINED ENGINE_BASIS_TRANSCODER)
+    set(_GAME_TRANSCODER_AUTO ON CACHE INTERNAL "")
+    set(ENGINE_BASIS_TRANSCODER ${_starter_want_transcoder} CACHE BOOL "Enable optional pinned Basis Universal transcoder for runtime UASTC textures" FORCE)
+elseif(_GAME_TRANSCODER_AUTO AND (NOT GAME_TEXTURES STREQUAL "${_GAME_LAST_TEXTURES}" OR NOT _starter_basis_cache STREQUAL "${_GAME_LAST_BASIS_CACHE}"))
+    set(ENGINE_BASIS_TRANSCODER ${_starter_want_transcoder} CACHE BOOL "Enable optional pinned Basis Universal transcoder for runtime UASTC textures" FORCE)
+elseif(NOT DEFINED _GAME_TRANSCODER_AUTO)
+    set(_GAME_TRANSCODER_AUTO OFF CACHE INTERNAL "")
+endif()
+set(_GAME_LAST_TEXTURES "${GAME_TEXTURES}" CACHE INTERNAL "")
+set(_GAME_LAST_BASIS_CACHE "${_starter_basis_cache}" CACHE INTERNAL "")
+if(GAME_TEXTURES STREQUAL "compressed" AND NOT ENGINE_BASIS_TRANSCODER)
+    message(FATAL_ERROR "GAME_TEXTURES=compressed requires ENGINE_BASIS_TRANSCODER=ON. Reconfigure with -DENGINE_BASIS_TRANSCODER=ON or use -DGAME_TEXTURES=fast.")
+endif()
 set(BUILD_TESTING OFF)
 add_subdirectory("${engine}/engine" engine)
 
@@ -71,10 +103,10 @@ foreach(model IN LISTS models)
     set(source "${CMAKE_CURRENT_SOURCE_DIR}/models/${model}")
     # Replacing a GLB from an archive can move its modification time backwards.
     file(SHA256 "${source}" digest)
-    file(GENERATE OUTPUT "${stage}/${pack}.sha256" CONTENT "${digest}")
+    file(GENERATE OUTPUT "${stage}/${pack}.sha256" CONTENT "${digest}:${GAME_TEXTURES}")
     # game.json names the player and the clips its actions need. A missing clip stops here.
     add_custom_command(OUTPUT "${stage}/${pack}"
-        COMMAND "${NODE_EXECUTABLE}" "${importer}" "${source}" "${stage}/${pack}" --project "${CMAKE_CURRENT_SOURCE_DIR}"
+        COMMAND "${NODE_EXECUTABLE}" "${importer}" "${source}" "${stage}/${pack}" --project "${CMAKE_CURRENT_SOURCE_DIR}" --textures "${GAME_TEXTURES}"
         DEPENDS "${source}" "${stage}/${pack}.sha256" "${importer}" "${CMAKE_CURRENT_SOURCE_DIR}/game.json"
         COMMENT "Importing models/${model}" VERBATIM)
     list(APPEND packs "${stage}/${pack}")

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../device.hpp"
 #include "../frame-stats.hpp"
 #include "../../render/bindings.hpp"
 #include "../../render/frame.hpp"
@@ -93,6 +94,28 @@ class ScenePass {
   public:
     // Render pipelines the browser has not finished compiling.
     unsigned compiling() const { return *pending; }
+    gpu::TextureStats textureStats() const noexcept {
+        gpu::TextureStats out;
+        out.count = static_cast<std::uint32_t>(textureInfo.size());
+        out.support = compression;
+        out.preferredFormat = render::selectCompressionFormat(compression, false);
+        out.fallbackReason = render::compressionFallbackReason(compression);
+        for (const auto& info : textureInfo) {
+            out.sourceBytes += info.sourceBytes;
+            out.gpuBytes += info.gpuBytes;
+            out.compressedCount += info.compressed ? 1u : 0u;
+            out.transcodedCount += info.transcoded ? 1u : 0u;
+            const auto bit = static_cast<std::uint32_t>(info.gpuFormat);
+            if (bit < 32u)
+                out.uploadedMask |= (1u << bit);
+        }
+        return out;
+    }
+    [[nodiscard]] render::Format uploadedFormat(size_t index) const noexcept {
+        return index < textureInfo.size() ? textureInfo[index].gpuFormat : render::Format::rgba8;
+    }
+    [[nodiscard]] std::span<const render::Format> sourceFormats() const noexcept { return sourceFormatList; }
+    [[nodiscard]] render::CompressionSupport compressionSupport() const noexcept { return compression; }
     std::string adapterName() const {
         wgpu::AdapterInfo info;
         if (gpu.GetAdapterInfo(&info) != wgpu::Status::Success)
@@ -108,7 +131,7 @@ class ScenePass {
 
   protected:
     ScenePass(const render::Scene& scene, std::string_view canvas, size_t frameBytes,
-              size_t extraInstances = 0);
+              size_t extraInstances = 0, bool forceUncompressed = false);
     ScenePass(const ScenePass&) = delete;
     ScenePass& operator=(const ScenePass&) = delete;
 
@@ -175,6 +198,18 @@ class ScenePass {
     std::vector<bool> wireframe;
     std::vector<uint32_t> wireOffsets;
     wgpu::Buffer wireIndices;
+
+    struct TextureSlot {
+        std::uint64_t sourceBytes = 0;
+        std::uint64_t gpuBytes = 0;
+        render::Format sourceFormat = render::Format::rgba8;
+        render::Format gpuFormat = render::Format::rgba8;
+        bool compressed = false;
+        bool transcoded = false;
+    };
+    render::CompressionSupport compression{};
+    std::vector<TextureSlot> textureInfo;
+    std::vector<render::Format> sourceFormatList;
 
     void upload(const wgpu::Texture& dest, const render::Texture& src, unsigned layer) const;
 };

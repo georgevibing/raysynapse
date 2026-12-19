@@ -920,6 +920,53 @@ void graphDriven(const std::vector<std::byte>& rig, stage::Skin skin) {
     }
     check(stage.play(copy, 0) && !stage.player(copy)->driven(), "Playing a clip ends the driven pose");
 }
+
+void gpuTextureBudget() {
+    // I6: Stage must charge resolved GPU texture bytes, not stored UASTC bytes.
+    // A 256x256 9-mip UASTC texture is 87,392 bytes stored (BC7/ASTC) but 349,524 bytes uncompressed RGBA8.
+    constexpr std::uint32_t dim = 256, levels = 9;
+    const auto uastcBytes = static_cast<std::size_t>(render::textureByteSize(render::Format::uastcsrgb, dim, dim, levels));
+    const auto rgbaBytes = render::textureByteSize(render::Format::srgb8, dim, dim, levels);
+    render::Texture uastcTex{"uastc_albedo", dim, dim, levels, render::Format::uastcsrgb,
+                             std::vector<std::uint8_t>(uastcBytes, 0)};
+
+    auto makeBox = [&]() {
+        auto sc = strip(1, 1, 0, 0.0f);
+        sc.textures.push_back(uastcTex);
+        sc.materials[0].albedo = 0;
+        return sc;
+    };
+
+    stage::Budget tight;
+    tight.textureBytes = 200ull * 1024; // Fits 87 KiB BC7/ASTC, refuses 349 KiB RGBA8.
+    stage::Stage fallbackStage(tight);
+    bool refusedLoad = false;
+    try {
+        (void)fallbackStage.load(makeBox(), "uastc-fallback");
+    } catch (const stage::Full& full) {
+        refusedLoad = full.budget == "textureBytes";
+    }
+    check(refusedLoad, "Stage refuses UASTC load when uncompressed GPU bytes exceed Budget::textureBytes");
+
+    stage::Stage bcStage(tight);
+    bcStage.setTextureSupport({.bc = true});
+    const auto loaded = bcStage.load(makeBox(), "uastc-bc");
+    check(bcStage.stats().textureBytes == uastcBytes, "Stage charges BC7 GPU bytes when BC is supported");
+    // Retexture on uncompressed fallback stage must also refuse when RGBA8 exceeds budget.
+    stage::Stage repaintStage(tight);
+    const auto plain = repaintStage.load(strip(1, 1, 0, 0.0f), "plain");
+    bool refusedRepaint = false;
+    try {
+        (void)repaintStage.retexture(plain, "part0", render::Texture(uastcTex), stage::Map::colour);
+    } catch (const stage::Full& full) {
+        refusedRepaint = full.budget == "textureBytes";
+    }
+    check(refusedRepaint, "Stage::retexture refuses UASTC when uncompressed GPU bytes exceed budget");
+    // Switching an already-loaded BC stage to uncompressed recounts textureBytes to RGBA8 size.
+    bcStage.setTextureSupport({});
+    check(bcStage.stats().textureBytes == rgbaBytes, "setTextureSupport recounts loaded UASTC textures");
+    check(bcStage.unload(loaded), "Unload UASTC test model");
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -929,6 +976,7 @@ int main(int argc, char** argv) {
         owners();
         statics();
         budgets();
+        gpuTextureBudget();
         editBudget();
         gpuBudget(rig);
         lateFailure(rig, stage::Skin::cpu);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../map-set.hpp"
+#include "../transcode.hpp"
 #include "map-copy.hpp"
 #include "scene-pass.hpp"
 #include <emscripten/emscripten.h>
@@ -22,16 +23,16 @@ class MapScene : public ScenePass {
     int owner = 0;
     bool hidden = false;
 
-    static int cost(const gpu::detail::MapSet& plan) {
-        // Reserve three padded copies, plus one table and an allowance per
-        // new texture/view and changed material group. Never count handles
-        // as if they were measurements of driver memory.
+    static int cost(const gpu::detail::MapSet& plan, uint64_t resolvedBytes) {
+        // Reserve three padded copies (using resolved GPU bytes, not compressed source
+        // bytes), plus one table and an allowance per new texture/view and changed
+        // material group. Never count handles as if they were measurements of driver memory.
         uint64_t changed = 0;
         for (size_t i = 0; i < plan.table.size(); i += 3)
             changed += plan.table[i] != UINT32_MAX || plan.table[i + 1] != UINT32_MAX ||
                        plan.table[i + 2] != UINT32_MAX;
         const uint64_t metadata = 64ull * (plan.table.size() / 3) + 1024ull * (changed + plan.images.size());
-        const uint64_t charge = 3 * plan.bytes + ((metadata + 65535) / 65536) * 65536;
+        const uint64_t charge = 3 * resolvedBytes + ((metadata + 65535) / 65536) * 65536;
         if (charge > INT32_MAX)
             throw std::length_error("Live map budget exceeded");
         return static_cast<int>(charge);
@@ -69,8 +70,9 @@ class MapScene : public ScenePass {
     }
 
   protected:
-    MapScene(const render::Scene& scene, std::string_view canvas, size_t frameBytes, bool enabled)
-        : ScenePass(checked(scene, enabled), canvas, frameBytes) {
+    MapScene(const render::Scene& scene, std::string_view canvas, size_t frameBytes, bool enabled,
+             bool forceUncompressed = false)
+        : ScenePass(checked(scene, enabled), canvas, frameBytes, 0, forceUncompressed) {
         if (enabled) {
             owner = EM_ASM_INT({ return Module.mapRetirement.init(); });
             if (!owner)
@@ -110,12 +112,15 @@ class MapScene : public ScenePass {
             throw std::runtime_error("WebGPU map queue failed");
         checkMaps();
         std::optional<gpu::detail::MapSet> plan;
+        uint64_t resolvedBytes = 0;
         if (!maps.empty()) {
             plan.emplace(originals.size(), maps);
             for (const auto* source : plan->images)
                 validateMap(*source);
+            resolvedBytes =
+                gpu::detail::measureResolvedMapSet(*plan, compressionSupport(), "WebGPU setMaterialMaps");
         }
-        const int bytes = plan ? cost(*plan) : 0;
+        const int bytes = plan ? cost(*plan, resolvedBytes) : 0;
         const int result = EM_ASM_INT({ return Module.mapRetirement.reserve($0, $1); }, owner, bytes);
         if (!result)
             throw std::length_error("Live map budget exceeded");
@@ -179,8 +184,9 @@ class MapScene : public ScenePass {
 // A default build does not link the JavaScript reservation registry.
 class MapScene : public ScenePass {
   protected:
-    MapScene(const render::Scene& scene, std::string_view canvas, size_t frameBytes, bool enabled)
-        : ScenePass(scene, canvas, frameBytes) {
+    MapScene(const render::Scene& scene, std::string_view canvas, size_t frameBytes, bool enabled,
+             bool forceUncompressed = false)
+        : ScenePass(scene, canvas, frameBytes, 0, forceUncompressed) {
         if (enabled)
             throw std::invalid_argument("Build with ENGINE_MATERIAL_MAPS to enable map replacement");
     }
