@@ -78,8 +78,14 @@ class Upload {
                    render::CompressionSupport support = {.bc = true},
                    std::string_view path = "D3D12 texture upload", Geometry::TextureSlot* slotOut = nullptr) {
         std::optional<detail::ResolvedTexture> resolved;
-        if (external.empty())
+        if (!external.empty()) {
+            if (render::isUniversalFormat(inputSource.format))
+                throw std::invalid_argument(std::string(path) +
+                                            " cannot pair external pixel span with universal texture format " +
+                                            render::formatName(inputSource.format));
+        } else {
             resolved.emplace(detail::resolveTexture(inputSource, support, path));
+        }
         const Texture& source = resolved ? resolved->texture() : inputSource;
         const bool block = render::isBlockFormat(source.format);
         if (source.width == 0 || source.height == 0 || source.levels == 0 ||
@@ -94,6 +100,8 @@ class Upload {
         if (slotOut) {
             slotOut->sourceBytes = inputSource.bytes.size();
             slotOut->gpuBytes = pixels.size();
+            slotOut->sourceFormat = inputSource.format;
+            slotOut->gpuFormat = source.format;
             slotOut->compressed = block;
             slotOut->transcoded = resolved && resolved->transcoded;
         }
@@ -278,9 +286,12 @@ void Geometry::upload(Context& context, Descriptors& heap, const render::Scene& 
     }
     textures.reserve(scene.textures.size());
     textureInfo.resize(scene.textures.size());
-    for (size_t i = 0; i < scene.textures.size(); ++i)
+    sourceFormatList.resize(scene.textures.size());
+    for (size_t i = 0; i < scene.textures.size(); ++i) {
         textures.push_back(uploader.image(scene.textures[i], i, layout.volumes, {}, {}, compression,
                                           "D3D12 scene upload", &textureInfo[i]));
+        sourceFormatList[i] = scene.textures[i].format;
+    }
     uploader.flush();
     const auto bind = [&](UINT slot, UINT image) {
         context.gpu->CreateShaderResourceView(textures.at(image).Get(), nullptr, heap.cpu(slot));
@@ -458,6 +469,9 @@ SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Sc
 
     textures = std::move(images);
     textureInfo = std::move(nextInfo);
+    sourceFormatList.resize(textureInfo.size());
+    for (size_t i = 0; i < textureInfo.size(); ++i)
+        sourceFormatList[i] = textureInfo[i].sourceFormat;
     if (nextHeap.get()) {
         leaving.push_back({serial, {}, std::move(heap), UINT32_MAX, 0});
         heap = std::move(nextHeap);

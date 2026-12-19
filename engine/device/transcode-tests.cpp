@@ -5,6 +5,7 @@
 #include "transcode.hpp"
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <iostream>
 #include <stdexcept>
@@ -86,10 +87,10 @@ int main() {
         check(rAstc.transcoded && rAstc.texture().format == Format::astc4x4 && rAstc.texture().bytes.size() == 48,
               "UASTC linear -> ASTC 4x4");
 
-        // ETC2 only -> ETC2 RGBA8
+        // ETC2 only -> falls back to uncompressed RGBA8 because 4 bpp ETC2 misses quality bar on mipmaps (I2)
         const auto rEtc = resolveTexture(uastcLinear, {.etc2 = true}, "test");
-        check(rEtc.transcoded && rEtc.texture().format == Format::etc2 && rEtc.texture().bytes.size() == 48,
-              "UASTC linear -> ETC2");
+        check(rEtc.transcoded && rEtc.texture().format == Format::rgba8 && rEtc.texture().bytes.size() == 84,
+              "UASTC ETC2-only -> RGBA8 quality fallback");
 
         // BC + ASTC -> ASTC 4x4
         const auto rBoth = resolveTexture(uastcSrgb, {.bc = true, .astc = true}, "test");
@@ -109,6 +110,56 @@ int main() {
         check(rForced.texture().bytes[0] == 200 && rForced.texture().bytes[1] == 100 &&
                   rForced.texture().bytes[2] == 50 && rForced.texture().bytes[3] == 255,
               "UASTC solid color unpacked accurately");
+
+        // Off-thread prepareSceneTextures (I3): pre-transcoded scene uploads with transcoded == false.
+        Scene scene;
+        scene.textures.push_back(uastcSrgb);
+        scene.textures.push_back(uastcLinear);
+        const auto converted = engine::gpu::prepareSceneTextures(scene, {.bc = true});
+        check(converted == 2 && scene.textures[0].format == Format::bc7srgb &&
+                  scene.textures[1].format == Format::bc7,
+              "prepareSceneTextures converts UASTC textures off-thread");
+        check(!resolveTexture(scene.textures[0], {.bc = true}, "render thread").transcoded,
+              "Pre-prepared texture does zero transcode work on upload thread");
+
+        // Security fix: measureResolvedMapSet charges resolved padded GPU bytes (not UASTC source bytes).
+        // 30 MiB of UASTC (three 4096x2048 UASTC textures = 3 x 8 MiB = 24 MiB source, each 32 MiB RGBA8 = 96 MiB,
+        // so four 4096x2048 UASTC textures = 32 MiB source < 96 MiB limit, but 4 x 32 MiB = 128 MiB RGBA8 > 96 MiB!).
+        constexpr std::uint32_t bigW = 4096, bigH = 2048;
+        const auto bigUastcBytes = static_cast<std::size_t>(textureByteSize(Format::uastcsrgb, bigW, bigH, 1));
+        std::vector<Texture> bigMaps(4);
+        for (size_t i = 0; i < bigMaps.size(); ++i)
+            bigMaps[i] = {"big_" + std::to_string(i), bigW, bigH, 1, Format::uastcsrgb,
+                          std::vector<std::uint8_t>(bigUastcBytes, 0)};
+        const std::array<engine::gpu::MaterialMap, 4> overrides{{
+            {0, engine::gpu::Channel::albedo, &bigMaps[0]},
+            {1, engine::gpu::Channel::albedo, &bigMaps[1]},
+            {2, engine::gpu::Channel::albedo, &bigMaps[2]},
+            {3, engine::gpu::Channel::albedo, &bigMaps[3]},
+        }};
+        const MapSet bigPlan(4, overrides);
+        // On a BC device, 4 x 8 MiB = 32 MiB fits easily under the 96 MiB MapSet::limit.
+        const auto bcResolved = measureResolvedMapSet(bigPlan, {.bc = true}, "WebGPU setMaterialMaps");
+        check(bcResolved == 4ull * 8ull * 1024ull * 1024ull, "Resolved BC7 MapSet charges 32 MiB");
+        // On an uncompressed fallback device, 4 x 32 MiB = 128 MiB exceeds the 96 MiB MapSet::limit!
+        rejectsContaining([&] { (void)measureResolvedMapSet(bigPlan, {}, "WebGPU setMaterialMaps"); },
+                          "WebGPU setMaterialMaps", "map set", "Uncompressed UASTC MapSet over 96 MiB is rejected");
+
+        // Measure single-threaded 1 MP (1024x1024) UASTC transcode throughput (indicative, I3).
+        constexpr std::array<std::uint8_t, 16> solidBlock{23, 153, 76, 230, 63, 181, 138, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+        Texture oneMp{"1mp", 1024, 1024, 1, Format::uastcsrgb, std::vector<std::uint8_t>(1024 * 1024, 0)};
+        for (size_t i = 0; i < oneMp.bytes.size(); i += 16)
+            std::copy(solidBlock.begin(), solidBlock.end(), oneMp.bytes.begin() + i);
+        const auto bench = [&](const char* label, CompressionSupport sup) {
+            const auto t0 = std::chrono::steady_clock::now();
+            const auto r = resolveTexture(oneMp, sup, "bench");
+            const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            check(r.transcoded, "1 MP transcode ran");
+            std::cout << "1 MP UASTC -> " << label << ": " << ms << " ms\n";
+        };
+        bench("bc7", {.bc = true});
+        bench("astc4x4", {.astc = true});
+        bench("rgba8", {});
     } else {
         rejectsContaining([&] { (void)resolveTexture(uastcSrgb, {.bc = true}, "D3D12 scene upload"); }, "uastcsrgb",
                           "ENGINE_BASIS_TRANSCODER", "UASTC refused when transcoder disabled");

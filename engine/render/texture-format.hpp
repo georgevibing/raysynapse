@@ -118,6 +118,8 @@ enum class Format : std::uint32_t {
 }
 
 // Device compressed texture capability set reported by D3D12 or WebGPU.
+// Both D3D12 (BC7_UNORM_SRGB) and WebGPU (texture-compression-{bc,astc,etc2})
+// guarantee sRGB format variants whenever the corresponding base feature is enabled.
 struct CompressionSupport {
     bool bc = false;
     bool astc = false;
@@ -127,8 +129,12 @@ struct CompressionSupport {
 };
 
 // Preferred target format family for UASTC universal textures.
-// Priority matches three.js KTX2Loader and Basis Universal for UASTC:
-// ASTC 4x4 (lossless UASTC subset) > BC7 > ETC2 RGBA8 > uncompressed RGBA8.
+// Priority matches three.js KTX2Loader and Filament for UASTC:
+// ASTC 4x4 (lossless UASTC subset) > BC7 > uncompressed RGBA8.
+// Devices exposing only ETC2 (neither ASTC nor BC) fall back to uncompressed RGBA8
+// for universal UASTC textures because 4 bpp shared-luminance ETC2 RGBA8 misses the
+// quality bar on mipmaps (mips 1+ drop to 15-37 dB colour and 1-14 deg normal error).
+// Pre-authored native Format::etc2/etc2srgb textures still upload natively on ETC2 devices.
 [[nodiscard]] constexpr Format selectCompressionFormat(CompressionSupport support, bool srgb = false) noexcept {
     if (support.forceUncompressed)
         return srgb ? Format::srgb8 : Format::rgba8;
@@ -136,8 +142,6 @@ struct CompressionSupport {
         return srgb ? Format::astc4x4srgb : Format::astc4x4;
     if (support.bc)
         return srgb ? Format::bc7srgb : Format::bc7;
-    if (support.etc2)
-        return srgb ? Format::etc2srgb : Format::etc2;
     return srgb ? Format::srgb8 : Format::rgba8;
 }
 
@@ -169,6 +173,16 @@ struct CompressionSupport {
     return false;
 }
 
+[[nodiscard]] inline std::string compressionFallbackReason(CompressionSupport support) {
+    if (support.forceUncompressed)
+        return "forced uncompressed";
+    if (support.astc || support.bc)
+        return {};
+    if (support.etc2)
+        return "ETC2 RGBA8 falls below quality bar on mipmaps; using uncompressed RGBA8";
+    return "no hardware block compression supported";
+}
+
 [[nodiscard]] inline std::string compressionSummary(CompressionSupport support) {
     if (support.forceUncompressed)
         return "rgba8 (forced uncompressed)";
@@ -177,7 +191,21 @@ struct CompressionSupport {
     if (support.bc)
         return "bc7";
     if (support.etc2)
-        return "etc2";
+        return "rgba8 (ETC2 below quality bar; fell back from etc2)";
     return "rgba8 (no hardware compression)";
+}
+
+[[nodiscard]] inline std::string formatListFromMask(std::uint32_t mask) {
+    if (!mask)
+        return "none";
+    std::string out;
+    for (std::uint32_t i = 0; i <= static_cast<std::uint32_t>(Format::uastcsrgb); ++i) {
+        if ((mask & (1u << i)) == 0)
+            continue;
+        if (!out.empty())
+            out += ", ";
+        out += formatName(static_cast<Format>(i));
+    }
+    return out;
 }
 } // namespace engine::render

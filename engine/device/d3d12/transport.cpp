@@ -854,7 +854,7 @@ struct Pipeline::Impl {
         // Validation failures record nothing, so the caller can correct the input and retry.
         validateLighting({.clear = clear});
         auto& v = ensureViews();
-        detail::checkHud(hud.quads(), v.hud.modes(), v.drawn, v.hud.formats());
+        detail::checkHud(hud.quads(), v.hud.modes(), v.drawn, v.hud.formats(), geometry.sourceFormats());
         v.failed = true;
         auto& slot = v.slots[v.cursor];
         auto& list = openCommands(context, slot);
@@ -1287,7 +1287,8 @@ void Pipeline::setHud(const Hud& hud) {
         impl.overlay = std::move(next);
     }
     // The direct window path cannot show render targets. Sprites, text and rectangles only.
-    detail::checkHud(hud.quads(), impl.overlay->pass.modes(), {}, impl.overlay->pass.formats());
+    detail::checkHud(hud.quads(), impl.overlay->pass.modes(), {}, impl.overlay->pass.formats(),
+                     impl.geometry.sourceFormats());
     impl.overlay->quads.assign(hud.quads().begin(), hud.quads().end());
     impl.overlay->sheet = hud.glyphSheet();
 }

@@ -55,10 +55,25 @@ struct TextureStats {
     std::uint64_t sourceBytes = 0;     // Stored CPU texture bytes in the scene.
     std::uint32_t count = 0;           // Scene textures uploaded.
     std::uint32_t compressedCount = 0; // Textures resident in a block-compressed GPU format.
-    std::uint32_t transcodedCount = 0; // Textures transcoded from UASTC.
+    std::uint32_t transcodedCount = 0; // Textures transcoded from UASTC during upload.
+    std::uint32_t uploadedMask = 0;    // Bitmask of render::Format values actually uploaded.
     render::CompressionSupport support{};
-    render::Format chosenFormat = render::Format::rgba8;
+    // Preferred GPU format family for universal UASTC textures (device capability, not uploaded data).
+    render::Format preferredFormat = render::Format::rgba8;
+    std::string fallbackReason; // Empty when hardware BC7 or ASTC 4x4 is selected; explains RGBA8 fallback otherwise.
+
+    [[nodiscard]] std::string uploadedFormats() const { return render::formatListFromMask(uploadedMask); }
 };
+
+// Thread-safe CPU pre-transcoding helpers so a host or background worker (such as
+// engine::assets::Stream) can transcode universal UASTC textures off the render thread
+// before calling Device/Pipeline/Pipeline::edit/MeshStream. Allocates one output buffer
+// per universal texture. Throws std::invalid_argument on unsupported formats or when
+// ENGINE_BASIS_TRANSCODER=OFF.
+[[nodiscard]] render::Texture prepareTexture(const render::Texture& source, render::CompressionSupport support,
+                                             std::string_view path = "prepareTexture");
+std::uint32_t prepareSceneTextures(render::Scene& scene, render::CompressionSupport support,
+                                   std::string_view path = "prepareSceneTextures");
 
 void validateLighting(const Lighting& lighting);
 
@@ -91,6 +106,7 @@ class Device final {
 
     [[nodiscard]] std::string adapter() const;
     [[nodiscard]] TextureStats textureStats() const;
+    [[nodiscard]] render::CompressionSupport compressionSupport() const { return textureStats().support; }
     // Render pipelines the browser is still compiling in the background. Zero on Windows,
     // where they are ready when the constructor returns. Drawing while this is not zero is
     // correct, and compiles what the frame needs at that moment, which can hold the page for

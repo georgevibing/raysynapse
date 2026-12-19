@@ -2,6 +2,7 @@
 #pragma once
 
 #include "../render/scene.hpp"
+#include "map-set.hpp"
 #include <optional>
 #include <string_view>
 
@@ -31,4 +32,9 @@ struct ResolvedTexture {
 // without transcoding pixels. Validates format support identically to resolveTexture.
 [[nodiscard]] std::pair<render::Format, std::uint64_t>
 plannedTextureFormat(const render::Texture& source, render::CompressionSupport support, std::string_view path);
+
+// Validate every image in `plan` under `support`, sum their resolved padded GPU byte
+// sizes, and reject totals above MapSet::limit naming the map set and `path`.
+[[nodiscard]] std::uint64_t measureResolvedMapSet(const MapSet& plan, render::CompressionSupport support,
+                                                  std::string_view path);
 } // namespace engine::gpu::detail

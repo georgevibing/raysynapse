@@ -151,6 +151,21 @@ std::pair<Format, std::uint64_t> plannedTextureFormat(const Texture& source, Com
     return {source.format, source.bytes.size()};
 }
 
+std::uint64_t measureResolvedMapSet(const MapSet& plan, CompressionSupport support, std::string_view path) {
+    std::uint64_t total = 0;
+    for (const auto* image : plan.images) {
+        const auto [resolvedFormat, resolvedLogical] = plannedTextureFormat(*image, support, path);
+        (void)resolvedLogical;
+        const std::uint64_t padded =
+            render::map_detail::chargeForFormat(image->width, image->height, image->levels, resolvedFormat);
+        if (padded > MapSet::limit - total)
+            throw std::invalid_argument(std::string(path) + ": resolved map set exceeds upload budget of " +
+                                        std::to_string(MapSet::limit) + " bytes");
+        total += padded;
+    }
+    return total;
+}
+
 ResolvedTexture resolveTexture(const Texture& source, CompressionSupport support, std::string_view path) {
     const auto [target, expectedBytes] = plannedTextureFormat(source, support, path);
     (void)expectedBytes;
@@ -166,3 +181,25 @@ ResolvedTexture resolveTexture(const Texture& source, CompressionSupport support
 #endif
 }
 } // namespace engine::gpu::detail
+
+namespace engine::gpu {
+render::Texture prepareTexture(const render::Texture& source, render::CompressionSupport support,
+                               std::string_view path) {
+    auto resolved = detail::resolveTexture(source, support, path);
+    return resolved.owned ? std::move(*resolved.owned) : source;
+}
+
+std::uint32_t prepareSceneTextures(render::Scene& scene, render::CompressionSupport support, std::string_view path) {
+    std::uint32_t converted = 0;
+    for (auto& tex : scene.textures) {
+        if (!render::isUniversalFormat(tex.format))
+            continue;
+        auto resolved = detail::resolveTexture(tex, support, path);
+        if (resolved.owned) {
+            tex = std::move(*resolved.owned);
+            ++converted;
+        }
+    }
+    return converted;
+}
+} // namespace engine::gpu

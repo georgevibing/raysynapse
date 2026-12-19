@@ -388,6 +388,7 @@ std::vector<TextureView> ScenePass::uploadScene(const render::Scene& scene,
     }
 
     textureInfo.resize(scene.textures.size());
+    sourceFormatList.resize(scene.textures.size());
     auto load = [&](std::span<const unsigned> layers) {
         const auto first = layers.front();
         const auto& src = scene.textures[first];
@@ -409,8 +410,9 @@ std::vector<TextureView> ScenePass::uploadScene(const render::Scene& scene,
             const auto& ready = layer == 0 ? firstReady : resolved->texture();
             const bool transcoded = layer == 0 ? firstResolved.transcoded : resolved->transcoded;
             upload(target.texture, ready, layer);
-            textureInfo[id] = {item.bytes.size(), ready.bytes.size(), ready.format,
+            textureInfo[id] = {item.bytes.size(), ready.bytes.size(), item.format, ready.format,
                                render::isBlockFormat(ready.format), transcoded};
+            sourceFormatList[id] = item.format;
         }
         views[first] = target.view;
     };
@@ -531,6 +533,7 @@ ScenePass::Growth ScenePass::edit(const render::Scene& scene, const render::Scen
         }
     views.resize(scene.textures.size());
     textureInfo.resize(scene.textures.size());
+    sourceFormatList.resize(scene.textures.size());
     for (const auto id : change.textures) {
         const auto& src = scene.textures[id];
         const auto resolved = gpu::detail::resolveTexture(src, compression, "WebGPU Pipeline::edit");
@@ -539,8 +542,9 @@ ScenePass::Growth ScenePass::edit(const render::Scene& scene, const render::Scen
                             TextureUsage::TextureBinding | TextureUsage::CopyDst, ready.levels);
         upload(target.texture, ready, 0);
         views[id] = target.view;
-        textureInfo[id] = {src.bytes.size(), ready.bytes.size(), ready.format,
+        textureInfo[id] = {src.bytes.size(), ready.bytes.size(), src.format, ready.format,
                            render::isBlockFormat(ready.format), resolved.transcoded};
+        sourceFormatList[id] = src.format;
         result.uploaded += ready.bytes.size();
     }
     materials.resize(after.size());

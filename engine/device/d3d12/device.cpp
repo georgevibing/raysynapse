@@ -401,7 +401,7 @@ struct Device::Impl {
         // Validation failures record nothing, so the caller can correct the input and retry.
         validateLighting({.clear = clear});
         auto& v = ensureViews();
-        detail::checkHud(hud.quads(), v.hud.modes(), v.rendered, v.hud.formats());
+        detail::checkHud(hud.quads(), v.hud.modes(), v.rendered, v.hud.formats(), geometry.sourceFormats());
         // Past this point a failure can leave partial commands or work without a fence value.
         try {
             auto& list = open(v);

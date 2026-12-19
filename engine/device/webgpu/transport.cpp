@@ -546,7 +546,7 @@ struct Pipeline::Impl final : MapScene {
         if (!overlay)
             createOverlay();
         // A rejected HUD leaves the recorded views ready for another present.
-        detail::checkHud(hud.quads(), modes, display.rendered, formats);
+        detail::checkHud(hud.quads(), modes, display.rendered, formats, sourceFormats());
         const auto output = acquire();
         if (!output) {
             display.recorded = 0;
@@ -760,7 +760,7 @@ void Pipeline::setHud(const Hud& hud) {
         return;
     }
     // The direct path shows no render targets. Sprites, text and rectangles only.
-    detail::checkHud(hud.quads(), impl.modes, {}, impl.formats);
+    detail::checkHud(hud.quads(), impl.modes, {}, impl.formats, impl.sourceFormats());
     if (!impl.overlay)
         impl.createOverlay();
     impl.overlay->quads.assign(hud.quads().begin(), hud.quads().end());

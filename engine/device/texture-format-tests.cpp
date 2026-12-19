@@ -2,6 +2,7 @@
 #include "../render/scene.hpp"
 #include "../render/map-charges.hpp"
 #include "../render/stream.hpp"
+#include "device.hpp"
 #include "hud.hpp"
 
 #include <iostream>
@@ -56,11 +57,16 @@ void testSelection() {
     check(selectTextureFormat(Format::uastcsrgb, astcOnly) == Format::astc4x4srgb, "ASTC only sRGB -> astc4x4srgb");
     check(compressionSummary(astcOnly) == "astc4x4", "ASTC only summary");
 
-    // 3. ETC2 only
+    // 3. ETC2 only -> falls back to uncompressed RGBA8 because 4 bpp ETC2 RGBA8 misses the quality bar on mipmaps
     const CompressionSupport etc2Only{.etc2 = true};
-    check(selectTextureFormat(Format::uastc, etc2Only) == Format::etc2, "ETC2 only linear -> etc2");
-    check(selectTextureFormat(Format::uastcsrgb, etc2Only) == Format::etc2srgb, "ETC2 only sRGB -> etc2srgb");
-    check(compressionSummary(etc2Only) == "etc2", "ETC2 only summary");
+    check(selectTextureFormat(Format::uastc, etc2Only) == Format::rgba8, "ETC2 only linear -> rgba8 fallback");
+    check(selectTextureFormat(Format::uastcsrgb, etc2Only) == Format::srgb8, "ETC2 only sRGB -> srgb8 fallback");
+    check(compressionSummary(etc2Only).find("ETC2") != std::string::npos &&
+              compressionFallbackReason(etc2Only).find("ETC2") != std::string::npos,
+          "ETC2 only summary and reason explain fallback");
+    // Native pre-authored ETC2 still uploads natively on ETC2 devices.
+    check(supportsNativeFormat(Format::etc2, etc2Only) && supportsNativeFormat(Format::etc2srgb, etc2Only),
+          "Native ETC2 supported on ETC2 device");
 
     // 4. BC and ASTC (UASTC prefers lossless ASTC 4x4 subset)
     const CompressionSupport bcAndAstc{.bc = true, .astc = true};
@@ -91,6 +97,23 @@ void testSelection() {
           "Native support check ASTC");
     check(supportsNativeFormat(Format::etc2, etc2Only) && !supportsNativeFormat(Format::uastc, bcAndAstc),
           "Universal format requires transcoding");
+
+    // Uploaded format mask formatting (I4)
+    check(formatListFromMask(0) == "none", "Empty format mask -> none");
+    check(formatListFromMask((1u << static_cast<unsigned>(Format::rgba8)) |
+                             (1u << static_cast<unsigned>(Format::srgb8))) == "rgba8, srgb8",
+          "Uncompressed format mask lists rgba8, srgb8");
+    check(formatListFromMask((1u << static_cast<unsigned>(Format::bc7)) |
+                             (1u << static_cast<unsigned>(Format::bc7srgb))) == "bc7, bc7srgb",
+          "BC7 format mask lists bc7, bc7srgb");
+    // Uncompressed scene on BC-capable device still reports uploadedFormats() = rgba8/srgb8, not bc7.
+    TextureStats uncompressedOnBc{};
+    uncompressedOnBc.support = bcOnly;
+    uncompressedOnBc.preferredFormat = selectCompressionFormat(bcOnly, false);
+    uncompressedOnBc.uploadedMask = (1u << static_cast<unsigned>(Format::srgb8));
+    check(uncompressedOnBc.uploadedFormats() == "srgb8" && uncompressedOnBc.compressedCount == 0 &&
+              uncompressedOnBc.preferredFormat == Format::bc7,
+          "TextureStats distinguishes uploaded formats from device capability");
 }
 
 void testSizesAndCharges() {
@@ -110,7 +133,8 @@ void testSizesAndCharges() {
 }
 
 void testPaths() {
-    // HUD refuses every compressed format by name
+    // HUD refuses every compressed format by name, AND refuses UASTC source format even when
+    // forced uncompressed fallback transcoded the GPU texture to rgba8/srgb8 (I1).
     for (const auto fmt : {Format::bc7, Format::bc7srgb, Format::astc4x4, Format::astc4x4srgb, Format::etc2,
                            Format::etc2srgb, Format::uastc, Format::uastcsrgb}) {
         check(engine::gpu::detail::hudMode(fmt) == engine::gpu::detail::hudUnsupported,
@@ -122,6 +146,17 @@ void testPaths() {
         rejectsContaining<std::invalid_argument>(
             [&] { engine::gpu::detail::checkHud(hud.quads(), modes, {}, formats); }, "HUD sprite", formatName(fmt),
             "HUD rejects compressed format by name");
+    }
+    {
+        Hud hud;
+        hud.sprite(0, {0, 0, 16, 16});
+        // Simulated forced-uncompressed upload: GPU texture is srgb8 (hudSrgb), but source was uastcsrgb.
+        const std::vector<std::uint8_t> modes{engine::gpu::detail::hudSrgb};
+        const std::vector<Format> gpuFormats{Format::srgb8};
+        const std::vector<Format> srcFormats{Format::uastcsrgb};
+        rejectsContaining<std::invalid_argument>(
+            [&] { engine::gpu::detail::checkHud(hud.quads(), modes, {}, gpuFormats, srcFormats); }, "HUD sprite",
+            "uastcsrgb", "HUD rejects uastcsrgb source even under forced uncompressed fallback");
     }
 
     // MeshStream accepts each compressed format only when its Limit flag is enabled, and names both format and path.

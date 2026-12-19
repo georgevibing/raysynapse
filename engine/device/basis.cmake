@@ -7,14 +7,23 @@ set(BASIS_ROOT "${CMAKE_CURRENT_BINARY_DIR}/basis-${BASIS_VERSION}")
 set(ENGINE_BASIS_CACHE_DIR "" CACHE PATH "Optional offline cache directory holding pinned Basis Universal v1_50_0_2 files")
 file(MAKE_DIRECTORY "${BASIS_ROOT}/transcoder")
 
+# Resolve unified cache folder shared with engine/assets/basis.mjs (Wasm + C++ sources).
+set(_basis_cache "${ENGINE_BASIS_CACHE_DIR}")
+if(NOT _basis_cache AND DEFINED ENV{RAYSYNAPSE_BASIS_DIR} AND NOT "$ENV{RAYSYNAPSE_BASIS_DIR}" STREQUAL "")
+    set(_basis_cache "$ENV{RAYSYNAPSE_BASIS_DIR}")
+endif()
+if(NOT _basis_cache AND EXISTS "${CMAKE_CURRENT_LIST_DIR}/../../out/tools/basis-1.50.0.2/transcoder/basisu_transcoder.cpp")
+    set(_basis_cache "${CMAKE_CURRENT_LIST_DIR}/../../out/tools/basis-1.50.0.2")
+endif()
+
 function(basis_file path checksum)
     set(file "${BASIS_ROOT}/${path}")
-    if(ENGINE_BASIS_CACHE_DIR)
-        file(SHA256 "${ENGINE_BASIS_CACHE_DIR}/${path}" actual)
+    if(_basis_cache AND EXISTS "${_basis_cache}/${path}")
+        file(SHA256 "${_basis_cache}/${path}" actual)
         if(NOT actual STREQUAL checksum)
             message(FATAL_ERROR "Unexpected SHA-256 for cached Basis Universal ${path}")
         endif()
-        configure_file("${ENGINE_BASIS_CACHE_DIR}/${path}" "${file}" COPYONLY)
+        configure_file("${_basis_cache}/${path}" "${file}" COPYONLY)
         return()
     endif()
     if(EXISTS "${file}")
@@ -22,6 +31,9 @@ function(basis_file path checksum)
         if(actual STREQUAL checksum)
             return()
         endif()
+    endif()
+    if(DEFINED ENV{RAYSYNAPSE_OFFLINE} AND NOT "$ENV{RAYSYNAPSE_OFFLINE}" STREQUAL "" AND NOT "$ENV{RAYSYNAPSE_OFFLINE}" STREQUAL "0")
+        message(FATAL_ERROR "Basis Universal ${path} is not in cache and RAYSYNAPSE_OFFLINE is set. Run `node engine/assets/basis.mjs --fetch` while online.")
     endif()
     file(DOWNLOAD
         "https://raw.githubusercontent.com/BinomialLLC/basis_universal/${BASIS_COMMIT}/${path}"
@@ -46,7 +58,7 @@ basis_file(transcoder/basisu_transcoder_uastc.h 9f8fa061e1f6e9ae1169b091b6040271
 
 add_library(engine-basis-transcoder STATIC "${BASIS_ROOT}/transcoder/basisu_transcoder.cpp")
 target_include_directories(engine-basis-transcoder SYSTEM PUBLIC "${BASIS_ROOT}/transcoder")
-target_compile_definitions(engine-basis-transcoder PRIVATE
+target_compile_definitions(engine-basis-transcoder PUBLIC
     BASISD_SUPPORT_KTX2=0
     BASISD_SUPPORT_KTX2_ZSTD=0
     BASISD_SUPPORT_DXT1=0

@@ -209,7 +209,7 @@ struct Device::Impl : MapScene {
     void present(const Hud& hud, glm::vec4 clear) {
         validateLighting({.clear = clear});
         auto& v = ensureOutputs();
-        detail::checkHud(hud.quads(), modes, v.rendered, formats);
+        detail::checkHud(hud.quads(), modes, v.rendered, formats, sourceFormats());
         const auto output = acquire();
         if (!output) {
             v.recorded = 0;
