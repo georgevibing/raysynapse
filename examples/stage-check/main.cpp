@@ -3,7 +3,8 @@
 // are unloaded over ten steps, each growing the scene well past what the device first held.
 // check.mjs then compares the frames: a scene that grew step by step must look exactly like
 // the same scene built at once on a new device, through the window path, a render target
-// and the second raster profile, with the sun map and with shadow pages.
+// and the second raster profile, with the sun map and with shadow pages. Everything runs
+// twice: with animated copies posed on the CPU, and with their skeletons posed on the GPU.
 // With --play the same steps run in a window, one every 45 frames, and the longest frame
 // after each step is printed beside the usual one.
 #include <engine/device/pipeline.hpp>
@@ -105,7 +106,7 @@ struct Wanted {
 };
 
 struct Check {
-    bool pages;
+    bool pages, skinned; // Shadow pages instead of the sun map. Animated copies posed on the GPU.
     fs::path root;
     gpu::Config config;
     std::vector<std::byte> rig;
@@ -120,7 +121,8 @@ struct Check {
     std::vector<Live> live;
     double worst = 0;
 
-    Check(const fs::path& root, bool pages, bool debug, void* window = nullptr) : pages(pages), root(root) {
+    Check(const fs::path& root, bool pages, bool skinned, bool debug, void* window = nullptr)
+        : pages(pages), skinned(skinned), root(root) {
         config = {.width = width, .height = height, .shaderDirectory = root / "shaders", .canvas = "#view"};
         config.debug = debug;
         config.window = window;
@@ -133,10 +135,11 @@ struct Check {
         pipeline.reset(); // One canvas, one owner.
         models.clear();
         live.clear();
-        stage = std::make_unique<stage::Stage>();
+        stage = std::make_unique<stage::Stage>(stage::Budget{}, skinned ? stage::Skin::gpu : stage::Skin::cpu);
         if (filled)
             match();
         gpu::Quality quality{.photometric = true, .shadowPages = pages ? 24u : 0u};
+        quality.skinning = stage->skinning();
         if (!pages)
             quality.alternateRaster = alternate; // A pipeline has either a second profile or render targets.
         pipeline = std::make_unique<gpu::Pipeline>(stage->scene(), config, quality);
@@ -281,9 +284,10 @@ struct Check {
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
         worst = std::max(worst, ms);
         if (storage)
-            std::printf("  edit %.2f ms frame, %.2f MiB sent, %.2f MiB held, %.2f MiB retiring%s\n", ms,
-                        double(storage->uploaded) / 1048576, double(storage->reserved) / 1048576,
-                        double(storage->retiring) / 1048576, storage->grew ? ", storage grew" : "");
+            std::printf("  edit %.2f ms frame, %.2f MiB sent, %.2f MiB held, %.2f MiB retiring, %.2f MiB for skinning%s\n",
+                        ms, double(storage->uploaded) / 1048576, double(storage->reserved) / 1048576,
+                        double(storage->retiring) / 1048576, double(storage->skinning) / 1048576,
+                        storage->grew ? ", storage grew" : "");
     }
     // The same edit without the stage: a scene of the caller, appended to by hand and drawn
     // with the default policy. With `whole` the scene is complete before its device exists.
@@ -468,8 +472,9 @@ struct Check {
 
 #ifdef __EMSCRIPTEN__
 namespace {
-Check& shared(int pages) {
-    static Check check("/", pages != 0, false);
+// Bit 0 of the mode chooses shadow pages and bit 1 skinning on the GPU.
+Check& shared(int mode) {
+    static Check check("/", (mode & 1) != 0, (mode & 2) != 0, false);
     return check;
 }
 template <class F> int guarded(F&& body) try {
@@ -481,12 +486,12 @@ template <class F> int guarded(F&& body) try {
     return -1;
 }
 } // namespace
-extern "C" EMSCRIPTEN_KEEPALIVE int drawPhase(int pages, int phase) {
-    return guarded([&] { return shared(pages).run(Phase(phase)), 1; });
+extern "C" EMSCRIPTEN_KEEPALIVE int drawPhase(int mode, int phase) {
+    return guarded([&] { return shared(mode).run(Phase(phase)), 1; });
 }
 // 1 while the play runs, 0 when it is over and -1 when it failed.
-extern "C" EMSCRIPTEN_KEEPALIVE int playFrame(int pages) {
-    return guarded([&] { return int(shared(pages).play()); });
+extern "C" EMSCRIPTEN_KEEPALIVE int playFrame(int mode) {
+    return guarded([&] { return int(shared(mode).play()); });
 }
 #else
 namespace {
@@ -499,7 +504,8 @@ void play(const fs::path& root, bool debug) {
     RegisterClassW(&type);
     RECT rect{0, 0, LONG(width), LONG(height)};
     AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
-    for (bool pages : {false, true}) {
+    for (const int mode : {0, 1, 2, 3}) {
+        const bool pages = mode & 1, skinned = mode & 2;
         const HWND window = CreateWindowW(type.lpszClassName, L"Stage check", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT,
                                           CW_USEDEFAULT, rect.right - rect.left, rect.bottom - rect.top, nullptr,
                                           nullptr, type.hInstance, nullptr);
@@ -507,8 +513,9 @@ void play(const fs::path& root, bool debug) {
             throw std::runtime_error("Cannot create a window");
         ShowWindow(window, SW_SHOWNOACTIVATE);
         {
-            Check check(root, pages, debug, window);
-            std::cout << (pages ? "shadow pages " : "sun map ") << check.pipeline->adapter() << '\n';
+            Check check(root, pages, skinned, debug, window);
+            std::cout << (pages ? "shadow pages " : "sun map ") << (skinned ? "skinned on the GPU " : "")
+                      << check.pipeline->adapter() << '\n';
             for (bool running = true; running;) {
                 for (MSG message; PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE);)
                     DispatchMessageW(&message);
@@ -530,12 +537,15 @@ int main(int argc, char** argv) try {
     const fs::path out(args[0]);
     if (!fs::create_directories(out))
         throw std::runtime_error("Choose a fresh capture directory");
-    for (bool pages : {false, true}) {
-        Check check(root, pages, debug);
-        std::cout << (pages ? "shadow pages " : "sun map ") << check.pipeline->adapter() << '\n';
+    for (const int mode : {0, 1, 2, 3}) {
+        const bool pages = mode & 1, skinned = mode & 2;
+        Check check(root, pages, skinned, debug);
+        std::cout << (pages ? "shadow pages " : "sun map ") << (skinned ? "skinned on the GPU " : "")
+                  << check.pipeline->adapter() << '\n';
+        const std::string prefix = std::string(pages ? "pages-" : "sun-") + (skinned ? "gpu-" : "");
         for (std::size_t i = 0; i < phases.size(); ++i) {
             check.run(Phase(i));
-            check.pipeline->capture(out / ((pages ? "pages-" : "sun-") + std::string(phases[i]) + ".png"));
+            check.pipeline->capture(out / (prefix + std::string(phases[i]) + ".png"));
         }
     }
     return 0;

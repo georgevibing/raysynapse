@@ -425,6 +425,165 @@ void cancellation() {
                     "Bounds pad cancelled affine terms");
     }
 }
+
+// A setup that starts empty and takes actors while the scene changes under it.
+void growth() {
+    const auto a = limb(), b = flag();
+    const auto wa = animation::skinWeights(a), wb = animation::skinWeights(b);
+    render::Scene scene;
+    scene.vertices.push_back(vertex({0, 0, 0}, 0)); // static prefix
+    scene.draws.resize(1);
+
+    Fixture fixed;
+    render::Skinning whole(fixed.scene, fixed.actors());
+    const auto refused = [](const std::function<void()>& call, const char* message) {
+        try {
+            call();
+        } catch (const std::invalid_argument&) {
+        } catch (const std::logic_error&) {
+            return;
+        }
+        throw std::runtime_error(message);
+    };
+    refused([&] { (void)whole.add(animation::skinActor(fixed.a, fixed.wa, 1)); }, "A fixed setup takes no actor");
+    refused([&] { (void)whole.remove(0); }, "A fixed setup loses no actor");
+    refused([&] { whole.follow(); }, "A fixed setup follows no tail");
+    require(!whole.editable() && whole.alive(1) && !whole.alive(2), "A fixed setup lists its actors");
+
+    render::Skinning skinning(scene);
+    require(skinning.editable() && !skinning.actors() && !skinning.vertices() && !skinning.joints(), "Starts empty");
+    skinning.associate(scene);
+    rejects([&] { (void)skinning.add(animation::skinActor(a, wa, 1)); }, "An actor needs the tail");
+    require(!skinning.layout(), "A refused actor changes nothing");
+
+    // The first actor arrives with the tail.
+    scene.vertices.insert(scene.vertices.end(), a.vertices.begin(), a.vertices.end());
+    scene.draws.resize(2);
+    scene.deform = {1, 1, 0};
+    rejects([&] { skinning.associate(scene); }, "A device needs the setup to follow the tail first");
+    const auto first = skinning.add(animation::skinActor(a, wa, 1));
+    skinning.associate(scene);
+    require(first == 0 && skinning.actors() == 1 && skinning.vertices() == 12 && skinning.joints() == 3 &&
+                skinning.firstVertex() == 1 && skinning.identity(first) == &a,
+            "First actor");
+    unsigned ranges = 0;
+    require(skinning.changes(0, [&](std::uint32_t at, std::uint32_t count) {
+        ++ranges;
+        require(at == 0 && count == 12, "The first actor's range is listed");
+    }) && ranges == 1,
+            "Changes since the start");
+    const auto layout = skinning.layout();
+    require(skinning.changes(layout, [&](std::uint32_t, std::uint32_t) { require(false, "Nothing is new"); }),
+            "No changes since now");
+
+    // Refused actors leave the setup as it was.
+    rejects([&] { (void)skinning.add(animation::skinActor(a, wa, 1)); }, "Actors must not share vertices");
+    rejects([&] { (void)skinning.add(animation::skinActor(b, wb, 13)); }, "An actor must lie inside the tail");
+    auto broken = wb;
+    broken[2].weights[0] = 2;
+    scene.vertices.insert(scene.vertices.end(), b.vertices.begin(), b.vertices.end());
+    scene.draws.resize(3);
+    rejects([&] { (void)skinning.add({b.vertices, broken, 2, 13}); }, "Weights must be normalized");
+    require(skinning.layout() == layout + 1 && skinning.actors() == 1 && skinning.joints() == 3 &&
+                skinning.vertices() == 17,
+            "A refused actor leaves only the followed tail");
+    const auto second = skinning.add(animation::skinActor(b, wb, 13));
+    require(second == 1 && skinning.joints() == 5 && skinning.firstJoint(second) == 3, "Second actor");
+
+    // The same poses give the same vertices as a setup built at once.
+    animation::Player pa, pb;
+    require(pa.bind(a) && pa.play(0) && pa.seek(.4) && pb.bind(b) && pb.play(0) && pb.seek(.7), "Play both");
+    require(animation::writePose(a, pa, skinning, first) == animation::GpuPose::posed &&
+                animation::writePose(b, pb, skinning, second) == animation::GpuPose::posed &&
+                animation::writePose(fixed.a, pa, whole, 0) == animation::GpuPose::invalid,
+            "Poses are written by actor number and rig");
+    require(whole.setPalette(0, skinning.palette(first)) && whole.setPalette(1, skinning.palette(second)), "Copy poses");
+    const auto rows = skinning.joints() * render::Skinning::JOINT_FLOATS;
+    std::vector<float> grown(rows), built(rows);
+    skinning.pack(grown);
+    whole.pack(built);
+    std::vector<Vertex> one(17), other(17);
+    skinning.reference(grown, {}, false, one);
+    whole.reference(built, {}, false, other);
+    for (std::size_t i = 0; i < one.size(); ++i)
+        require(one[i].position == other[i].position && one[i].normal == other[i].normal &&
+                    one[i].tangent == other[i].tangent && one[i].color == other[i].color,
+                "A grown setup skins like one built at once");
+
+    // History keeps earlier poses when actors arrive, and new actors start without motion.
+    render::SkinHistory history;
+    auto plan = history.plan(skinning, skinning.profile(true), false);
+    require(plan.dispatch && same(plan.prior, plan.current), "The first frame has no motion");
+    history.committed();
+    std::vector<float> before(rows);
+    skinning.pack(before);
+    require(pa.seek(.9) && animation::writePose(a, pa, skinning, first) == animation::GpuPose::posed, "Move the limb");
+
+    // Static vertices arrive below the tail, which moves up by four.
+    scene.vertices.insert(scene.vertices.begin() + 1, 4, vertex({1, 1, 1}, .5f));
+    scene.deform.firstVertex = 5;
+    rejects([&] { skinning.associate(scene); }, "A moved tail must be followed");
+    skinning.follow();
+    skinning.associate(scene);
+    require(skinning.firstVertex() == 5 && skinning.vertices() == 17 && skinning.rest()[0].position == a.vertices[0].position,
+            "Actors keep their place in a tail that moved");
+
+    // A third actor reuses nothing yet, so the palette grows.
+    scene.vertices.insert(scene.vertices.end(), b.vertices.begin(), b.vertices.end());
+    scene.draws.resize(4);
+    const auto third = skinning.add(animation::skinActor(b, wb, 22));
+    require(third == 2 && skinning.joints() == 7 && skinning.vertices() == 22, "Third actor");
+    const auto more = skinning.joints() * render::Skinning::JOINT_FLOATS;
+    std::vector<float> now(more);
+    skinning.pack(now);
+    plan = history.plan(skinning, skinning.profile(true), false);
+    require(plan.dispatch && plan.current.size() == more && plan.prior.size() == more, "History grows with the palette");
+    require(same(plan.current, now) && same(plan.prior.first(rows), before), "Earlier actors keep their last pose");
+    require(same(plan.prior.subspan(rows), plan.current.subspan(rows)), "A new actor starts without motion");
+    history.committed();
+
+    // A still frame is skipped until something changes: a pose, the layout or the buffer.
+    require(history.plan(skinning, skinning.profile(false), false).dispatch, "Leaving motion dispatches");
+    history.committed();
+    require(!history.plan(skinning, skinning.profile(false), false).dispatch, "An unchanged still frame is skipped");
+    history.invalidate();
+    require(history.plan(skinning, skinning.profile(false), false).dispatch, "A replaced vertex buffer is skinned again");
+    history.committed();
+    require(skinning.restart(first) && !skinning.restart(9), "Restart one actor");
+    plan = history.plan(skinning, skinning.profile(true), false);
+    const auto limbRows = 3 * render::Skinning::JOINT_FLOATS;
+    require(plan.dispatch && same(plan.prior.first(limbRows), plan.current.first(limbRows)),
+            "A restarted actor has no motion");
+    history.committed();
+
+    // A removed actor frees its number, its vertices and its palette rows.
+    require(skinning.remove(second) && !skinning.remove(second) && !skinning.alive(second) &&
+                skinning.joints(second) == 0 && skinning.vertices(second) == 0,
+            "Remove the second actor");
+    require(animation::writePose(b, pb, skinning, second) == animation::GpuPose::invalid, "A removed actor takes no pose");
+    require(history.plan(skinning, skinning.profile(false), false).dispatch, "A removal is a layout change");
+    history.committed();
+    const auto again = skinning.add(animation::skinActor(b, wb, 17));
+    require(again == second && skinning.joints() == 7 && skinning.firstJoint(again) == 3 &&
+                skinning.palette(again)[0] == glm::mat4(1),
+            "Its number and palette rows are used again, in the rest pose");
+    const auto box = skinning.bounds(again);
+    require(box.minimum.x <= 2 && box.maximum.x >= 2.8f, "A reused actor has its own bounds");
+
+    // The tail cannot shrink under live actors, and long histories ask for everything.
+    scene.vertices.resize(scene.vertices.size() - 1);
+    rejects([&] { skinning.follow(); }, "The tail still holds an actor");
+    scene.vertices.push_back(b.vertices.back());
+    for (int i = 0; i < 300; ++i)
+        require(skinning.remove(again) && skinning.add(animation::skinActor(b, wb, 17)) == again, "Replace an actor");
+    require(!skinning.changes(layout, [](std::uint32_t, std::uint32_t) {}), "Old changes are no longer listed");
+    ranges = 0;
+    require(skinning.changes(skinning.layout() - 1, [&](std::uint32_t at, std::uint32_t count) {
+        ++ranges;
+        require(at == 12 && count == 5, "The replaced actor's range");
+    }) && ranges == 1,
+            "The latest change is listed");
+}
 } // namespace
 
 int main() try {
@@ -433,6 +592,7 @@ int main() try {
     morphs();
     identity();
     history();
+    growth();
     cancellation();
     std::puts("skinning tests passed");
     return 0;

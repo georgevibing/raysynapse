@@ -74,7 +74,7 @@ struct Pipeline::Impl final : MapScene {
     std::vector<uint8_t> modes;
     std::vector<MaterialMaps> bound;
     DisplayTargets display;
-    bool mapsEnabled = false, deformsOnDevice = false;
+    bool mapsEnabled = false, deformsOnDevice = false, bent = false;
 
     // The textures outlive the caller's CPU bake. Environment and sky
     // share the same single-level RGBA16F upload convention.
@@ -123,6 +123,7 @@ struct Pipeline::Impl final : MapScene {
         bound = maps;
         mapsEnabled = quality.materialMaps;
         deformsOnDevice = quality.computeBend || quality.skinning;
+        bent = quality.computeBend;
         modes.reserve(scene.textures.size());
         for (const auto& texture : scene.textures)
             modes.push_back(detail::hudMode(texture.format));
@@ -133,7 +134,8 @@ struct Pipeline::Impl final : MapScene {
         if (quality.skinning) {
             if (quality.computeBend)
                 throw std::invalid_argument("GPU skinning and bends cannot share the deformation tail");
-            (void)skin.bindPose();
+            if (quality.skinning->vertices()) // A setup that takes actors later may start empty.
+                (void)skin.bindPose();
             skins.create(gpu, queue, shader(cfg.shaderDirectory, "skin"), *quality.skinning, scene);
         }
         sun = makeSun(quality.shadowResolution);
@@ -344,14 +346,16 @@ struct Pipeline::Impl final : MapScene {
 
     SceneStorage edit(const render::SceneEdit& change) {
         checkMaps();
-        if (mapsEnabled || deformsOnDevice)
-            throw std::logic_error("Scene edits need CPU deformation and Quality::materialMaps = false");
+        if (mapsEnabled || bent)
+            throw std::logic_error("Scene edits need Quality::computeBend = false and Quality::materialMaps = false");
         if (display.recorded > 0)
             throw std::logic_error("Present the recorded views before editing the scene");
         (void)detail::SkinUpload{scene};
+        skins.follows(scene);
         const auto maps = render::boundMaterials(scene);
         const auto result = ScenePass::edit(scene, change, bound, maps, sceneViews);
         skin.rebind();
+        skins.edited();
         bound = maps;
         modes.resize(scene.textures.size());
         for (const auto id : change.textures)
@@ -362,7 +366,7 @@ struct Pipeline::Impl final : MapScene {
             overlay->pass.forget();
         if (!display.monitor.empty())
             display.monitor = monitorMaterials(display.items);
-        return {result.uploaded, reserved(), result.retiring, result.grew};
+        return {result.uploaded, reserved(), result.retiring, skins.reserved(), result.grew};
     }
 
     void createOverlay() {
@@ -475,9 +479,8 @@ struct Pipeline::Impl final : MapScene {
         validateTargetMemory(list, camera.samples);
         if (display.recorded > 0)
             throw std::logic_error("Present the recorded views before changing targets");
-        if (!list.empty() && deformsOnDevice)
-            throw std::logic_error("Display targets require CPU deformation. Disable Quality::computeBend "
-                                   "and Quality::skinning");
+        if (!list.empty() && bent)
+            throw std::logic_error("Display targets require Quality::computeBend = false");
         if (std::ranges::equal(list, display.items, {}, {}, &DisplayTarget::shape))
             return;
 
@@ -607,9 +610,12 @@ struct Pipeline::Impl final : MapScene {
             uniforms.reserved[2].x = 1;
         writeFrame(std::as_bytes(std::span(&uniforms, 1)), packet.instances);
         auto encoder = gpu.CreateCommandEncoder();
-        if (skinning.count) // an unchanged still pose records nothing
-            (void)skins.encode(queue, encoder, vertices, skin.offset(), skinning, packet.view.reset);
-        else if (packet.bend.count)
+        // An unchanged still pose records nothing. Views recorded for one present share the
+        // pose the first of them wrote.
+        if (skinning.count) {
+            if (!(target && display.recorded > 0))
+                (void)skins.encode(queue, encoder, vertices, skin.offset(), skinning, packet.view.reset);
+        } else if (packet.bend.count)
             bends.encode(queue, encoder, vertices, 0, skin.offset(), packet.bend);
         if (pageTable)
             updatePages(encoder, packet, uniforms.temporal.z);

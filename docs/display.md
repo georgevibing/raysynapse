@@ -186,7 +186,7 @@ Each set of targets may use up to **768 MiB**, on top of the limits of 16 target
 | What happens | What to do |
 |---|---|
 | `setTargets` throws `std::length_error` | This synchronous rejection keeps the old set. Use fewer or smaller targets, or recreate the pipeline with `sceneSamples = 1` |
-| `setTargets` asks for photometric raster with CPU deformation and fixed maps | Recreate the pipeline without ray tracing, `materialMaps`, `computeBend` or `skinning`, or draw one view with `draw` |
+| `setTargets` asks for photometric raster, fixed maps or no bend | Recreate the pipeline without ray tracing, `materialMaps` or `computeBend`, or draw one view with `draw`. GPU skinning works with targets |
 | `renderTo` throws `std::invalid_argument` | Correct the target, size, camera, lighting or effects and repeat that view. Earlier views stay recorded |
 | `present` rejects the HUD | The views stay recorded. Correct the `Hud` or pass an empty one and call `present` again |
 | `setShadowPages` asks you to present offscreen views | Choose shadowed lights before the first `renderTo` of a frame |

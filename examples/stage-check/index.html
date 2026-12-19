@@ -7,7 +7,9 @@
 <canvas id="view" width="960" height="540" aria-label="Rows of shapes that arrive and leave on a floor"></canvas>
 <script type="module">
 const canvas = document.querySelector('#view');
-const pages = Number(new URLSearchParams(location.search).has('pages'));
+// Bit 0 chooses shadow pages and bit 1 skinning on the GPU.
+const query = new URLSearchParams(location.search);
+const mode = Number(query.has('pages')) + 2 * Number(query.has('gpu'));
 window.errors = [];
 window.ready = (async () => {
     const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' });
@@ -24,13 +26,13 @@ window.ready = (async () => {
         if (window.errors.length) throw Error(window.errors.join('\n'));
     };
     window.draw = async phase => {
-        if (mod._drawPhase(pages, phase) !== 1) throw Error('Phase ' + phase + ' failed. ' + window.errors.join('\n'));
+        if (mod._drawPhase(mode, phase) !== 1) throw Error('Phase ' + phase + ' failed. ' + window.errors.join('\n'));
         await settle();
     };
     // The same steps once per displayed frame. The player prints the longest frame after each.
     window.play = () => new Promise((done, fail) => {
         const frame = () => {
-            const state = mod._playFrame(pages);
+            const state = mod._playFrame(mode);
             if (state === 1) requestAnimationFrame(frame);
             else if (state === 0) settle().then(done, fail);
             else fail(Error('Play failed. ' + window.errors.join('\n')));

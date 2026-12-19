@@ -9,6 +9,7 @@
 // can be done by hand. See docs/stage.md.
 
 #include "../animation/import.hpp"
+#include "../animation/skinning.hpp"
 #include "../assets/pack.hpp"
 #include "../render/renderer.hpp"
 
@@ -52,6 +53,11 @@ class Full : public std::length_error {
 };
 
 enum class Motion { continuous, teleport };
+
+// Where animated copies are posed. On the CPU every vertex is computed and sent each frame.
+// On the GPU only the skeleton is sent, which suits crowds. That needs the skinning shader
+// (engine_stage_skinning in CMake) and Quality::skinning = stage.skinning() on the device.
+enum class Skin { cpu, gpu };
 
 struct Stats {
     std::uint32_t models = 0, objects = 0;
@@ -138,6 +144,8 @@ class Stage {
         // Animated models keep one skeleton and their mesh. Every copy gets its own vertices.
         std::unique_ptr<animation::Rig> rig;
         std::vector<std::uint32_t> triangles;
+        std::vector<render::SkinWeights> weights; // With GPU skinning.
+        bool shapes = false;                      // Some shape key moves vertices.
     };
     struct Look {
         glm::vec3 tint{1};
@@ -149,6 +157,8 @@ class Stage {
         animation::Player player;
         Range vertices, indices, draws;
         bool rested = false; // Time passed while it was hidden, so its last pose is old.
+        std::uint32_t actor = none; // With GPU skinning.
+        std::vector<float> shaped;  // Shape key weights its rest vertices were made with.
     };
     struct Thing {
         std::uint32_t version = 0;
@@ -168,6 +178,8 @@ class Stage {
 
     render::Scene scene_;
     Budget budget_;
+    std::optional<render::Skinning> gpu_;
+    std::vector<render::Vertex> reshaped;
     std::vector<Asset> assets;
     std::vector<Thing> things;
     std::vector<std::uint32_t> spareAssets, spareThings, posed;
@@ -264,7 +276,10 @@ class Stage {
         }
         movingVertices.shift(by);
         firstMovingVertex = scene_.deform.firstVertex = old + by;
-        editVertices.push_back({old + by, end - old});
+        if (gpu_)
+            gpu_->follow(); // The device skins the moved part again itself.
+        else
+            editVertices.push_back({old + by, end - old});
         fixedVertices.give({old, by});
         grown = true;
         ++moves;
@@ -373,7 +388,27 @@ class Stage {
         }
         return true;
     }
+    // Send the skeleton, and the rest vertices again when a shape key changed.
+    bool skinOnDevice(const Asset& asset, Pose& pose) {
+        if (asset.shapes && !std::ranges::equal(pose.player.weights(), pose.shaped)) {
+            if (!animation::morphRest(*asset.rig, pose.player, reshaped))
+                return false;
+            (void)gpu_->reshape(pose.actor, reshaped);
+            const auto weights = pose.player.weights();
+            pose.shaped.assign(weights.begin(), weights.end());
+        }
+        if (!gpu_->writePalette(pose.actor, [&](std::span<glm::mat4> out) { return pose.player.writePalette(out); }))
+            return false;
+        const auto box = gpu_->bounds(pose.actor);
+        for (auto id = pose.draws.first; id < pose.draws.first + pose.draws.count; ++id) {
+            scene_.draws[id].minimum = box.minimum;
+            scene_.draws[id].maximum = box.maximum;
+        }
+        return true;
+    }
     void releasePose(Pose& pose) {
+        if (gpu_ && pose.actor != none)
+            (void)gpu_->remove(pose.actor);
         clearDraws(pose.draws);
         movingDraws.give(pose.draws);
         movingVertices.give(pose.vertices);
@@ -406,7 +441,7 @@ class Stage {
     }
 
   public:
-    explicit Stage(Budget budget = {}) : budget_(budget) {
+    explicit Stage(Budget budget = {}, Skin skin = Skin::cpu) : budget_(budget) {
         // A scene a device can be created from before any model arrives: one hidden triangle,
         // one plain material and the two maps devices fall back to.
         scene_.instanceRuns = true;
@@ -420,6 +455,8 @@ class Stage {
         worlds.assign(1, glm::mat4(1));
         shown.resize(1);
         stamps.resize(1);
+        if (skin == Skin::gpu)
+            gpu_.emplace(scene_);
     }
     Stage(const Stage&) = delete;
     Stage& operator=(const Stage&) = delete;
@@ -428,6 +465,9 @@ class Stage {
     [[nodiscard]] render::Scene& scene() noexcept { return scene_; }
     [[nodiscard]] const render::Scene& scene() const noexcept { return scene_; }
     [[nodiscard]] Policy policy() const noexcept { return Policy(*this); }
+    // With Skin::gpu, give this to Quality::skinning of every device that draws the scene.
+    // Null with Skin::cpu.
+    [[nodiscard]] const render::Skinning* skinning() const noexcept { return gpu_ ? &*gpu_ : nullptr; }
     [[nodiscard]] const Budget& budget() const noexcept { return budget_; }
     void budget(const Budget& next) noexcept { budget_ = next; }
 
@@ -500,6 +540,9 @@ class Stage {
         std::uint32_t firstIndex = 0;
         if (animated) {
             next.triangles = std::move(source.indices);
+            if (gpu_)
+                next.weights = animation::skinWeights(*next.rig);
+            next.shapes = std::ranges::any_of(next.rig->morphs, [](const auto& m) { return !m.deltas.empty(); });
         } else {
             next.vertices = {takeFixedVertices(std::uint32_t(source.vertices.size())),
                              std::uint32_t(source.vertices.size())};
@@ -602,6 +645,11 @@ class Stage {
             const std::uint64_t indexBytes = std::uint64_t(indices) * sizeof(std::uint32_t);
             fits("vertexBytes", "vertex", budget_.vertexBytes, usedVertices, vertexBytes, "MiB");
             fits("indexBytes", "index", budget_.indexBytes, usedIndices, indexBytes, "MiB");
+            if (gpu_ && firstMovingVertex != none &&
+                scene_.vertices.size() - firstMovingVertex + vertices > render::Skinning::MAX_VERTICES)
+                throw Full("vertexBytes", "GPU skinning poses at most " +
+                                              std::to_string(render::Skinning::MAX_VERTICES) +
+                                              " vertices at once. Remove animated copies, or pose on the CPU");
             auto pose = std::make_unique<Pose>();
             if (!pose->player.bind(*asset->rig))
                 throw std::runtime_error("The skeleton of " + asset->name + " cannot be played");
@@ -625,12 +673,28 @@ class Stage {
                 scene_.draws[pose->draws.first + i] = {0, part.material, part.firstIndex + pose->indices.first,
                                                        part.indexCount, part.minimum, part.maximum};
             }
-            // Twice, so every vertex starts with a previous position equal to its first one.
-            if (!skin(*pose) || !skin(*pose)) {
+            if (gpu_) {
+                std::ranges::copy(asset->rig->vertices, scene_.vertices.begin() + pose->vertices.first);
+                pose->shaped.assign(asset->rig->morphs.size(), 0.f);
+                try {
+                    pose->actor = std::uint32_t(
+                        gpu_->add(animation::skinActor(*asset->rig, asset->weights, pose->vertices.first)));
+                } catch (...) {
+                    releasePose(*pose);
+                    throw;
+                }
+                // A new actor has no earlier pose, so it starts without motion.
+                if (!skinOnDevice(*asset, *pose)) {
+                    releasePose(*pose);
+                    throw std::runtime_error("The animation of " + asset->name + " cannot be played");
+                }
+            } else if (!skin(*pose) || !skin(*pose)) {
+                // Twice, so every vertex starts with a previous position equal to its first one.
                 releasePose(*pose);
                 throw std::runtime_error("The animation of " + asset->name + " cannot be played");
+            } else {
+                editVertices.push_back(pose->vertices);
             }
-            editVertices.push_back(pose->vertices);
             editIndices.push_back(pose->indices);
             touchDraws(pose->draws);
             usedVertices += vertexBytes;
@@ -825,6 +889,14 @@ class Stage {
             (void)pose.player.advance(seconds);
             if (!shown[pose.draws.first].on) {
                 pose.rested = true;
+                continue;
+            }
+            if (gpu_) {
+                if (skinOnDevice(assets[things[id].model], pose) && std::exchange(pose.rested, false)) {
+                    (void)gpu_->restart(pose.actor);
+                    for (auto draw = pose.draws.first; draw < pose.draws.first + pose.draws.count; ++draw)
+                        stamps[draw] = ++stamp;
+                }
                 continue;
             }
             if (!skin(pose))

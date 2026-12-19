@@ -48,7 +48,7 @@ add_subdirectory(path/to/raysynapse/engine engine)
 target_link_libraries(my-game PRIVATE engine::device engine::stage)
 ```
 
-Create the pipeline with ordinary raster settings. Scene edits need `Tracing::raster`, CPU animation and `Quality::materialMaps = false`. Shadow pages, [surface shaders](shaders.md), render targets and a [second raster profile](../engine/device/README.md#prepare-a-second-raster-profile) all work with them.
+Create the pipeline with ordinary raster settings. Scene edits need `Tracing::raster`, `Quality::computeBend = false` and `Quality::materialMaps = false`. Shadow pages, [surface shaders](shaders.md), render targets, a [second raster profile](../engine/device/README.md#prepare-a-second-raster-profile) and [GPU skinning](#pose-crowds-on-the-gpu) all work with them.
 
 ## Load a model file
 
@@ -122,11 +122,35 @@ Measured on one RTX 4090 workstation with Windows D3D12 and Chromium WebGPU. See
 - **Growing.** Loading three models never seen before and spawning fifteen copies, in a scene that had to grow every time, took one frame of at most 11 ms while the scene held up to 20 MiB and at most 21 ms up to 100 MiB on D3D12. Chromium took at most 8 ms and 16 ms. A usual frame was 6.9 ms.
 - **Memory while growing.** Vertex and index storage doubles when it runs out. The old buffers stay until the GPU has finished the frames that read them, so for a frame or two both are held.
 
+## Pose crowds on the GPU
+
+By default the stage computes every animated vertex on the CPU and sends it each frame. That is the simplest setup and fine for a few characters. For a crowd, let the GPU pose them: the stage then sends only each skeleton, 48 bytes a joint.
+
+```cpp
+stage::Stage stage({}, stage::Skin::gpu);
+gpu::Quality quality{.photometric = true};
+quality.skinning = stage.skinning(); // The stage owns it. Create the stage first and destroy it last.
+gpu::Pipeline pipeline(stage.scene(), config, quality);
+```
+
+```cmake
+engine_stage_skinning(my-game) # The compute shader, next to the other shaders.
+```
+
+Everything else stays the same: `load`, `spawn`, `play`, `player`, `remove`, `update` and `sync`. Expect the same picture. On the test computer the [stage check](../examples/stage-check/README.md) drew frames posed on the GPU and on the CPU without one differing pixel, on D3D12 and in Chromium, through the window, a render target and the second raster profile.
+
+- Shape keys work. When a copy's weights change the stage sends that copy's vertices again in their new shape. The change of shape itself leaves no motion blur.
+- A copy that was hidden appears in its new pose without a streak, as on the CPU.
+- At most 8,388,480 animated vertices are posed at once. A spawn past that throws `stage::Full` naming `vertexBytes`.
+- The posed vertices exist only on the GPU. `stage.scene().vertices` holds the rest pose, so use `stage.player(object)` for hit tests.
+- Give `stage.skinning()` to every pipeline that draws this stage. A pipeline created without it shows the characters standing still in their rest pose.
+- [GPU skinning](skinning.md) is experimental. It has not passed [qualification](qualification.md).
+
 ## Limits
 
 - One stage serves one pipeline at a time. A pipeline created later uploads the whole scene itself.
 - Everything loaded or spawned since the last `sync` is sent in that one call. A very large model arrives in one frame. Spread several over a few frames if a pause shows.
-- GPU skinning, bends, ray tracing and live material maps cannot be combined with scene edits yet. `Pipeline::edit` throws and names them.
+- Bends, ray tracing and `Quality::materialMaps` cannot be combined with scene edits yet. `Pipeline::edit` throws and names them.
 - A model keeps the shape of its file. Parts cannot be moved separately unless the file animates them.
 - On D3D12 a HUD sprite can show a scene texture only if the scene had it when the HUD was first used.
 - The stage does not manage lights, cameras, sound or physics.

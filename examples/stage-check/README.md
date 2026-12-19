@@ -13,12 +13,13 @@ Run these in a Visual Studio x64 developer shell with `slangc` on PATH. The outp
 
 For WebGPU configure with `emcmake`, set `PLAYWRIGHT_PATH` to a Playwright package and run `node examples/stage-check/check.mjs --web out/stage-check-web/player out/stage-check-web/shots`.
 
-The check passes when all of these hold with the sun map and with shadow pages.
+Everything runs four times: with the sun map and with shadow pages, each with animated copies posed on the CPU and with their skeletons [posed on the GPU](../../docs/stage.md#pose-crowds-on-the-gpu). The check passes when all of these hold in every run.
 
 - A scene that grew over ten steps matches the same scene uploaded at once by a new pipeline, pixel for pixel. This also holds through a render target and with the second raster profile.
 - After everything is removed the frame matches the empty stage, shadows included. Filling it again matches the first time.
 - Temporal history gathered before an edit is still used after it.
 - A scene edited by hand, without the stage, matches the same scene uploaded at once. An empty edit sends nothing and an edit outside the scene is refused.
+- Frames posed on the GPU match the same frames posed on the CPU, pixel for pixel.
 
 ## Time the steps
 

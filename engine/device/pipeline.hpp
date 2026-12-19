@@ -56,7 +56,8 @@ struct Quality {
     // Replay the ordered transparent draws with disjoint sample masks in 4x MSAA.
     bool separateCoverage = false;
     // Opt-in GPU skinning of the whole deformation tail (see docs/skinning.md).
-    // Borrowed for the pipeline lifetime; palettes are read at each draw.
+    // Borrowed for the pipeline lifetime; palettes are read at each draw. A setup built
+    // from the scene alone may start empty and take actors with each scene edit.
     // Exclusive with computeBend. Requires engine_stage_skinning.
     const render::Skinning* skinning = nullptr;
     // Create additive raster states for Finish::layers. No additional render targets.
@@ -165,6 +166,7 @@ struct SceneStorage {
     std::uint64_t uploaded = 0; // Bytes staged by this edit.
     std::uint64_t reserved = 0; // Vertex and index bytes now allocated, spare room included.
     std::uint64_t retiring = 0; // Replaced storage still held for frames in flight.
+    std::uint64_t skinning = 0; // With Quality::skinning: rest, influence and result bytes allocated.
     bool grew = false;          // A buffer or table was replaced by a larger one.
 };
 
@@ -218,7 +220,10 @@ class Pipeline final {
     // std::invalid_argument before anything changes when the edit is not usable, and
     // std::length_error naming the limit when the scene outgrows the device. D3D12 reports
     // texture data that does not match its size as std::runtime_error, also before any change.
-    // Needs Tracing::raster, CPU deformation and Quality::materialMaps = false.
+    // Needs Tracing::raster, Quality::computeBend = false and Quality::materialMaps = false.
+    // With Quality::skinning, add or remove the actor before the call. A setup that did not
+    // follow a moved tail throws std::invalid_argument, and on WebGPU one that outgrew a
+    // storage buffer throws std::length_error, both before anything changes.
     SceneStorage edit(const render::SceneEdit& change);
 
     // Copies the sources. The view determines clustering at draw time.

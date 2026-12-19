@@ -39,6 +39,32 @@ namespace engine::animation {
     return true;
 }
 
+// The rig's rest vertices with the player's shape keys applied, exactly as Player::skin
+// applies them before it skins. Give the result to render::Skinning::reshape when the
+// weights changed, then write the palette of the actor yourself: writePose refuses a
+// player with active shape keys. False for another rig or a weight that is not finite.
+[[nodiscard]] inline bool morphRest(const Rig& rig, const Player& player, std::vector<render::Vertex>& out) {
+    const auto weights = player.weights();
+    if (!player.boundTo(rig) || weights.size() != rig.morphs.size())
+        return false;
+    for (const float w : weights)
+        if (!std::isfinite(w))
+            return false;
+    out.assign(rig.vertices.begin(), rig.vertices.end());
+    for (size_t i = 0; i < weights.size(); ++i) {
+        const float w = weights[i];
+        if (w == 0)
+            continue;
+        for (const auto& delta : rig.morphs[i].deltas) {
+            auto& v = out[delta.vertex];
+            v.position += delta.position * w;
+            v.normal += delta.normal * w;
+            v.tangent += glm::vec4(delta.tangent * w, 0);
+        }
+    }
+    return true;
+}
+
 enum class GpuPose {
     posed,  // palette written for this actor
     morphs, // active morph targets: skin this actor on the CPU instead
