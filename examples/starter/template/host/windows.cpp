@@ -29,6 +29,7 @@ constexpr const char* usage = R"(Options
   --smoke N       Draw N scripted frames without a window, then exit
   --tour N        Play N scripted frames in the window at its own pace, then exit
   --capture FILE  Save the last scripted frame as PNG. Uses --smoke 180 if absent
+  --frames DIR    With --smoke, also save every scripted frame as DIR/N.png
   --state FILE    Write the last scripted frame's JSON state to FILE
   --script FILE   Play a compiled input schedule from FILE (overrides Game::script)
   --out DIR       Output directory for --script screenshots and state files
@@ -63,7 +64,7 @@ struct Options {
     unsigned width = 1280, height = 720, smoke = 0, tour = 0;
     bool sizeSet = false;
     bool hdrProbe = false; // The tour presses 5 twice and reports Pipeline::output().
-    fs::path capture, state, script, outDir, report;
+    fs::path capture, frames, state, script, outDir, report;
     fs::path live, resume; // Given by ./dev. See live.hpp.
     bool vsync = true, debug = false, help = false, uncompressedTextures = false;
     std::optional<host::Preset> quality;
@@ -105,6 +106,8 @@ Options parse(int argc, wchar_t** argv) {
             out.tour = number(next()), out.hdrProbe = true;
         else if (arg == L"--capture")
             out.capture = fs::path(next());
+        else if (arg == L"--frames")
+            out.frames = fs::path(next());
         else if (arg == L"--state")
             out.state = fs::path(next());
         else if (arg == L"--script")
@@ -400,6 +403,8 @@ void smoke(const Options& options, std::string& stage, std::string& phase, unsig
         size = host::renderSize(options.width, options.height, choice);
         std::wcout << tierName(choice) << " " << size.first << "x" << size.second << std::endl;
     }
+    if (!options.frames.empty())
+        fs::create_directories(options.frames);
     stage = "run";
     std::vector<double> times;
     times.reserve(options.smoke);
@@ -412,6 +417,8 @@ void smoke(const Options& options, std::string& stage, std::string& phase, unsig
         game->update(game->script(i), 1.f / 60);
         phase = "Game::draw";
         game->draw(size.first, size.second);
+        if (!options.frames.empty())
+            game->renderer().capture(options.frames / (std::to_string(i) + ".png"));
         framesDone = i + 1;
         times.push_back(std::chrono::duration<double, std::milli>(Clock::now() - t0).count());
         if (trackFrames)

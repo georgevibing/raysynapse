@@ -149,7 +149,8 @@ try {
   const at = (frame) => readings.find((r) => r.frame === frame);
   const opened = at(600).ev100 - at(720).ev100, closed = at(780).ev100 - at(720).ev100;
   assert(opened > 2.5, `The exposure opened ${opened.toFixed(2)} EV under the cloud`);
-  assert(closed > 2.5 && Math.abs(at(780).ev100 - at(780).metered) < 0.5, `The exposure closed ${closed.toFixed(2)} EV after it`);
+  // ev100 includes District's +0.7 EV compensation; metered does not.
+  assert(closed > 2.5 && Math.abs(at(780).ev100 + 0.7 - at(780).metered) < 0.5, `The exposure closed ${closed.toFixed(2)} EV after it`);
   const mean = (name) => {
     const image = PNG.sync.read(readFileSync(join(out, name)));
     let sum = 0;

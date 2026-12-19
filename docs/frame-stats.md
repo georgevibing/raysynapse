@@ -30,7 +30,7 @@ const auto idle = pipeline.targetStorage(map);
 
 The host knows which views are active. A configured target still costs memory when you skip drawing it. Missing indices return zero. A synchronous limit rejection keeps the previous values. `setTargets({})` releases the set. These queries use existing layout data and do not read back a frame.
 
-D3D12 charges the adapter's allocation sizes for each target's six images. WebGPU charges their logical texel payload. Neither figure includes the window, shared scene resources, descriptors, transient replacement sets or other driver costs. See [limits and recovery](display.md#memory-and-speed). In [Night Shift](night-shift.md#switch-cameras-without-rebuilding-targets) the monitor is charged once. **G** shows active and idle MiB rounded individually. Narrow views omit the total.
+D3D12 charges the adapter's allocation sizes for each target's six images. WebGPU charges their logical texel payload. Neither figure includes the window, shared scene resources, descriptors, transient replacement sets or other driver costs, nor a target's [output pass](exposure.md) linear image and [bloom pyramid](finish.md#bloom-pyramid) levels. See [limits and recovery](display.md#memory-and-speed). In [Night Shift](night-shift.md#switch-cameras-without-rebuilding-targets) the monitor is charged once. **G** shows active and idle MiB rounded individually. Narrow views omit the total.
 
 ## Predict a direct packet
 

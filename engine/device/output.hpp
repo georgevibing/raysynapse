@@ -5,7 +5,9 @@
 #include <glm/glm.hpp>
 #include <cmath>
 #include <cstdint>
+#include <algorithm>
 #include <array>
+#include <bit>
 #include <cstring>
 #include <optional>
 #include <stdexcept>
@@ -110,8 +112,8 @@ struct alignas(16) OutputFrame {
     glm::vec4 meter;    // x low, y high, z minimum, w maximum
     glm::vec4 tone;     // Finish: filmic, temperature, contrast, saturation
     glm::vec4 display;  // x HDR, y headroom (peak / paper white), z output scale, w finish active
-    glm::uvec4 view;    // x state slot, y width, z height, w unused
-    glm::uvec4 frame;   // x this view's frame number, starting at 1
+    glm::uvec4 view;    // x state slot, y width, z height, w bloom pyramid levels (0 without)
+    glm::uvec4 frame;   // x this view's frame number, starting at 1, y bloom mix as float bits
 };
 static_assert(sizeof(OutputFrame) == 112);
 
@@ -198,7 +200,19 @@ struct OutputTrack {
 struct OutputFinish {
     glm::vec4 tone{0, 0, 1, 1};
     bool active = false;
+    float bloomMix = 0; // Share of the bloom pyramid in the displayed light, 0 without it.
 };
+
+// Levels of the bloom pyramid for a view: level 0 is half the view's size and each
+// further one halves again, until the short side of the view has been halved to about
+// 4 to 8 texels, at most 6 levels. Mirrored in examples/model-viewer/finish-oracle.mjs.
+inline unsigned bloomLevels(unsigned width, unsigned height) {
+    const unsigned shorter = std::max(1u, std::min(width, height));
+    int bits = 0;
+    while ((2u << bits) <= shorter)
+        ++bits; // floor(log2(shorter))
+    return unsigned(std::clamp(bits - 2, 1, 6));
+}
 
 // Constants of one view. pre is the pre-exposure the scene passes used.
 inline OutputFrame outputFrame(const Exposure& e, OutputFinish finish, float pre, bool cut, unsigned slot,
@@ -210,8 +224,8 @@ inline OutputFrame outputFrame(const Exposure& e, OutputFinish finish, float pre
             {e.low, e.high, e.minimum, e.maximum},
             finish.tone,
             {hdr ? 1.f : 0.f, hdr ? headroom : 1.f, scale, finish.active ? 1.f : 0.f},
-            {slot, width, height, 0},
-            {unsigned(frame), 0, 0, 0}};
+            {slot, width, height, finish.bloomMix > 0 ? bloomLevels(width, height) : 0u},
+            {unsigned(frame), std::bit_cast<std::uint32_t>(finish.bloomMix), 0, 0}};
 }
 
 // Parse the 32 bytes the adapt pass writes per slot.
