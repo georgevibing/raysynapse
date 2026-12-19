@@ -18,8 +18,12 @@
 #include <engine/render/terrain.hpp>
 #include <engine/stage/terrain.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <filesystem>
+#include <iomanip>
+#include <iostream>
 #include <memory>
 #include <optional>
 #include <sstream>
@@ -286,4 +290,76 @@ struct Check {
             }
     }
 };
+
+#ifdef ENGINE_STUDIO_BENCHMARK
+// Indicative GPU time of the 1 km terrain at 1672 x 941 (kit-check --terrain-cost, built with
+// -DKIT_CHECK_COST=ON). Rough hills at 1 m with detail from 512 m down to 4 m, default settings,
+// four sun cascades. Each camera height draws with the terrain and with its chunks hidden; the
+// difference is what the terrain adds. The GPU is shared, so read it as indicative.
+inline void cost(const std::filesystem::path& shaders) {
+    constexpr unsigned w = 1672, h = 941, n = 1025;
+    std::vector<float> rough = hills(n);
+    std::uint32_t seed = 3;
+    const auto unit = [&] { return float((seed = seed * 1664525u + 1013904223u) >> 8) / float(1 << 24); };
+    for (int octave = 0; octave < 8; ++octave) {
+        const float wavelength = 512.f / float(1 << octave), amplitude = wavelength * .03f;
+        for (int wave = 0; wave < 3; ++wave) {
+            const float angle = unit() * 6.283f, phase = unit() * 6.283f;
+            const glm::vec2 k = glm::vec2(std::cos(angle), std::sin(angle)) * (6.283f / wavelength);
+            for (std::uint32_t r = 0; r < n; ++r)
+                for (std::uint32_t c = 0; c < n; ++c)
+                    rough[std::size_t(r) * n + c] += amplitude / 3 * std::sin(k.x * float(c) + k.y * float(r) + phase);
+        }
+    }
+    render::Terrain ground({n, n, 1, {-512, 0, -512}, rough});
+    render::Scene scene;
+    scene.nodes.push_back({"Root"});
+    scene.materials.push_back({.name = "Ground", .base = {.42f, .4f, .3f, 1}, .roughness = .95f});
+    render::TerrainScene drawn(scene, ground, 0);
+    gpu::Quality quality{.photometric = true, .shadowPages = 4, .pageSize = 1024};
+    quality.benchmark = true;
+    gpu::Pipeline pipeline(scene, {.width = w, .height = h, .shaderDirectory = shaders}, quality);
+    pipeline.setSunCascades(4, 160);
+    gpu::Lighting light;
+    light.direction = glm::normalize(toSun);
+    light.radiance = glm::vec3(3);
+    light.ambient = glm::vec3(.12f);
+    gpu::Effects fx{.extent = 140, .bias = .01f, .indirect = 0, .reflections = 0, .samples = 1};
+    const auto median = [](std::vector<double> v) {
+        std::ranges::sort(v);
+        return v[v.size() / 2];
+    };
+    std::cout << "1 km terrain at " << w << "x" << h << ", four cascades, median of 300 frames, ms\n" << std::fixed
+              << std::setprecision(3);
+    for (const float above : {2.f, 30.f, 300.f}) {
+        const glm::vec3 at(-100, *ground.height(-100, 150) + above, 150);
+        const render::Perspective camera{at, glm::normalize(glm::vec3(1, -.25f, -.6f)), .9f, float(w) / h, .1f, 3000};
+        const auto chosen = drawn.update(camera, h);
+        (void)drawn.sync(pipeline);
+        std::array<std::vector<double>, 2> lightMs, sceneMs, gpuMs;
+        for (int round = 0; round < 6; ++round)
+            for (int with = 0; with < 2; ++with) {
+                for (std::uint32_t s = 0; s < ground.slots(); ++s)
+                    scene.nodes[drawn.firstNode() + s].visible = with && ground.shown(s);
+                render::ViewInput view{.camera = camera, .width = w, .height = h, .sampling = render::Sampling::temporal};
+                for (int frame = 0; frame < 60; ++frame) {
+                    view.time += 1.f / 60;
+                    pipeline.draw(view, light, fx);
+                    pipeline.benchmarkWait();
+                    if (frame < 10)
+                        continue;
+                    const auto sample = pipeline.benchmarkSample();
+                    lightMs[std::size_t(with)].push_back(sample.lightMs);
+                    sceneMs[std::size_t(with)].push_back(sample.sceneMs);
+                    gpuMs[std::size_t(with)].push_back(sample.gpuMs);
+                }
+            }
+        std::cout << "  eye " << above << " m up: " << chosen.shown << " draws, " << chosen.triangles
+                  << " triangles; with terrain light " << median(lightMs[1]) << " scene " << median(sceneMs[1])
+                  << " frame " << median(gpuMs[1]) << "; without light " << median(lightMs[0]) << " scene "
+                  << median(sceneMs[0]) << " frame " << median(gpuMs[0]) << "; added "
+                  << median(gpuMs[1]) - median(gpuMs[0]) << '\n';
+    }
+}
+#endif
 } // namespace terrain
