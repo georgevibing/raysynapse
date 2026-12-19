@@ -2,6 +2,23 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Build, run and check a game from an AI agent
+
+**19 December 2026 · adoption P0.1–P0.3, P1.1 · branch `baseline/agent` · revision `c3ae5da`.** Added [agent-first starter tooling](agents.md) to every generated game (`./dev check`, `./dev shot`, `./dev compare`, upgraded `./dev doctor`, `--json` across all commands, `game.schema.json`, `AGENTS.md`, `CLAUDE.md`, stable `RS-*` codes in [docs/errors.md](errors.md)), plus generic read-only object inspection (`Stage::objects()`, `visible()`, `modelOf()`, `modelName()`, `clipName()`) on `engine::stage::Stage`. Activation: create a project with `./dev new <folder> --json` or `create-raysynapse --json` and run `./dev check --all --json` or `./dev shot --input <script> --json`. Ordinary gameplay leaves state observation off at zero cost.
+
+| Check | Result |
+|---|---|
+| `make portable` (46 tests) & `make check` (417 + 4 Node tests) | Passed, including new `inspectObjects` coverage in `engine-stage-tests` |
+| `examples/starter/agent.test.mjs`, `starter.test.mjs`, `reach.test.mjs`, `packages/create-raysynapse/package.test.mjs`, `tools/boundary.test.mjs`, `pnpm lint` | All passed: CLI output JSON Schema validation across all commands, synthetic `compare` cases, input script parser against `host::Key`, 54 generated `game.json` documents matching `game.schema.json` and `readGame()`, unique `RS-*` codes matching `docs/errors.md`, `AGENTS.md` (71 lines <= 120) upgrade preserving developer notes, zero agent files in `dist/` |
+| Fresh generated game on RTX 4090 (Windows D3D12 `--debug` and Chromium 160 WebGPU) | `./dev check --all --json` passed with 0 D3D12 debug-layer messages and 0 WebGPU errors; D3D12 vs WebGPU cross-player comparison reported 0 differing pixels at threshold 2 (mean diff 0.001, max diff 2). Warm `./dev check --json` took 4.22 s on Windows and 5.16 s on Web (indicative, both under 15 s) |
+| `./dev shot` (hold W 2 s, press Space, 3 shots) on both players | Player moved `(0, 0, -8.000)` m (0.00% error), stage object count grew 2 -> 3 after Space, and repeating the script produced byte-identical PNGs and state JSONs on each player |
+| Planted faults & recovery (8 cases) | C++ syntax error (`build`/`RS-BUILD-CPP` with file+line), Slang error (`build`/`RS-BUILD-SHADER` with file+line), misspelt `game.json` key (`import`/`RS-IMPORT-GAME-KEY`), missing clip (`import`/`RS-IMPORT-CLIP-MISSING`), non-GLB file (`import`/`RS-IMPORT-MODEL-INVALID`), `update()` exception on Windows and Web (`run`/`RS-RUN-EXCEPTION`), and Chromium with WebGPU disabled (`start`/`RS-RUN-WEBGPU-UNAVAILABLE`). Every case recovered on the next `check` |
+| `./dev doctor --json` negative checks | Reported `emscripten: false` with `emsdk` fix when `EMSDK` unset; reported `git`, `cpp`, `cmake`, `ninja`, `emscripten`, `slang` false with fixes under fake `PATH` + hidden Visual Studio |
+| Starter 23-save live check (`examples/starter/review/live.mjs`) & `./dev package --json` | All 23 saves passed on Windows D3D12 and Chromium WebGPU; `dist/windows` (4.00 MB) and `dist/web` (3.48 MB) passed with 0 unlisted notices and 0 agent files |
+| Standalone `create-raysynapse` packed `.tgz` (`c3ae5da`, no `raysynapse.local.json`) | Created pinned project, restored `.raysynapse/renderer-c3ae5da0e3a8`, and passed `./dev check --all --json` (0 differing pixels) and `./dev doctor --json` |
+
+Remaining: the API digest and recipe index (follow-up task G2), site `llms.txt`, and Linux no-GPU CI are out of scope here; `AGENTS.md` keeps a marked `raysynapse:digest` section for them. In the browser, the state snapshot method is exposed as `window.game.snapshot()` rather than `window.game.state()` because existing browser checks (`live.mjs`, `live-client.js`, `reach.mjs`, `controls.mjs`) rely on `window.game.state` being the lifecycle string (`"loading" | "playing" | "smoke" | "script" | "done" | "failed"`). Next check: populate the API digest and recipes into the marked `AGENTS.md` section and test on a Linux no-GPU CI runner.
+
 ## Drive a character with an animation graph
 
 **19 December 2026 · rendering P2.4 · branch `baseline/anim`.** Added an optional [animation graph](animation-graph.md) to `engine::animation` and drove the starter robot with it. Activation: include `graph.hpp`, build a `Graph` from a rig and a description, then `Animator::update`, `solve` and `apply` each frame. `Player::drive` shows the pose and Stage skins it unchanged on either path.
