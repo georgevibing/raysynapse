@@ -43,28 +43,30 @@ class ClipPlayer {
 
     // Load a compiled .rig (from offline glTF rig compiler or ribbon.rig) into a fresh Scene.
     // Strong exception guarantee: on failure, this ClipPlayer remains unchanged.
+    // A prior player is borrowed only during attachment. Its playback overrides the initial
+    // clip, loop, speed and autoplay options. All geometry and packing options remain local.
     [[nodiscard]] engine::render::Scene loadRig(const std::filesystem::path& rigPath,
-                                                const ClipOptions& options = {}) {
+                                                const ClipOptions& options = {}, const ClipPlayer* prior = nullptr) {
         engine::render::Scene scene;
-        attachRig(scene, rigPath, options);
+        attachRig(scene, rigPath, options, prior);
         return scene;
     }
 
     // Stage both changes so an unknown clip or invalid rig leaves the old scene and player intact.
     // Append only before renderer creation. Use attachActor for a stage already under construction.
     void attachRig(engine::render::Scene& scene, const std::filesystem::path& rigPath,
-                   const ClipOptions& options = {}) {
+                   const ClipOptions& options = {}, const ClipPlayer* prior = nullptr) {
         if (rigPath.empty())
             throw std::invalid_argument("Rig path must not be empty");
         auto staged = scene;
         auto actor = engine::animation::appendActor(staged, rigPath, options.readOptions);
-        attachActor(staged, std::move(actor), options);
+        attachActor(staged, std::move(actor), options, prior);
         scene = std::move(staged);
     }
 
     // Attach an already-appended Actor (whose ranges live in scene) to this player.
     void attachActor(engine::render::Scene& scene, engine::animation::Actor actor,
-                     const ClipOptions& options = {}) {
+                     const ClipOptions& options = {}, const ClipPlayer* prior = nullptr) {
         if (!std::isfinite(options.speed) || options.speed <= 0.0)
             throw std::invalid_argument("Playback speed must be finite and positive");
         ClipPlayer next;
@@ -74,9 +76,19 @@ class ClipPlayer {
         if (!next.player_.bind(rig))
             throw std::invalid_argument("Cannot bind an invalid rig");
 
-        next.looping_ = options.loop;
-        next.speed_ = options.speed;
-        if (!options.initialClipName.empty() || !rig.clips.empty()) {
+        next.looping_ = prior ? prior->looping_ : options.loop;
+        next.speed_ = prior ? prior->speed_ : options.speed;
+        if (prior) {
+            if (!next.player_.resumeFrom(prior->player_)) {
+                // Preserve the more specific missing/ambiguous action errors on a refused reload.
+                (void)uniqueClip(rig, prior->reloadOptions().initialClipName);
+                throw std::invalid_argument("Keep both action names. Resume with P if paused, let the blend "
+                                            "finish and retry Shift+U, or press U to start the first clip");
+            }
+            next.clipIndex_ = next.player_.clip();
+            next.fadeRemaining_ = prior->fadeRemaining_;
+            next.playing_ = prior->playing_;
+        } else if (!options.initialClipName.empty() || !rig.clips.empty()) {
             const int index = options.initialClipName.empty() ? options.initialClipIndex
                                                               : uniqueClip(rig, options.initialClipName);
             if (!next.selectClip(index))
@@ -163,7 +175,7 @@ class ClipPlayer {
     }
 
     [[nodiscard]] bool playing() const noexcept { return active() && playing_; }
-    // Capture only playback state. Geometry ranges and surface IDs belong to the incoming scene.
+    // Value snapshot of the selected clip alone. Pass a prior player at attachment to keep a live fade.
     [[nodiscard]] ClipOptions reloadOptions() const {
         const auto name = clipName();
         if (!active() || clipIndex_ < 0)

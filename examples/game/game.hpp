@@ -239,7 +239,19 @@ class Game {
     [[nodiscard]] unsigned layoutChanges() const { return changedLayouts; }
     // The preference survives a restart. An oversized layout can leave it on
     // while only the active views fit. Inspect the result after draw().
-    void setKeepSplit(bool enabled) { keepRequested = enabled; }
+    // A user choice supersedes automatic sizing, including after a resize.
+    void setKeepSplit(bool enabled) {
+        autoKeep = false;
+        keepRequested = enabled;
+    }
+    // Only the Windows example opts in. Never reduce resolution to fit a spare.
+    void prepareSmallViews() { autoKeep = true; }
+    static bool smallViews(unsigned width, unsigned height, float scale) {
+        if (width < 64 || !height || std::uint64_t(width) * height > 1920u * 1080u)
+            return false;
+        const auto image = viewImage<engine::gpu::Pipeline>(width, height, scale, false);
+        return std::uint64_t(image.width) * image.height <= 1920u * 1080u;
+    }
     [[nodiscard]] bool keepSplit() const { return keepRequested; }
     [[nodiscard]] bool splitReady() const { return keptScales.has_value(); }
     // Active (including the monitor), idle, total. Forward has no charge report.
@@ -376,7 +388,7 @@ class Game {
 #else
     bool keepRequested = false;
 #endif
-    bool pipelineView = false, shownKeep = false;
+    bool pipelineView = false, shownKeep = false, autoKeep = false;
     std::array<std::uint64_t, 4> storage{};
     std::array<std::uint64_t, 3> charges{};
     std::optional<Scales> keptScales;
@@ -1352,6 +1364,8 @@ inline void Game::draw(Display& device, unsigned width, unsigned height, float r
         return;
     }
     constexpr bool physical = std::is_same_v<Display, engine::gpu::Pipeline>;
+    if (physical && autoKeep)
+        keepRequested = smallViews(width, height, renderScale);
     const bool retain = physical && keepRequested;
     const bool split = status_.split && width >= 64;
     const unsigned mainWidth = split ? width / 2 : width;
@@ -1370,7 +1384,8 @@ inline void Game::draw(Display& device, unsigned width, unsigned height, float r
             } else {
                 // A simultaneous camera and resolution change is a request for
                 // two distinct sizes. Keep the outgoing one for the return cut.
-                const bool pair = !resize && shownSplit != split;
+                const bool pair = !resize && shownSplit != split &&
+                                  (!autoKeep || smallViews(width, height, shownScale));
                 const Scales scales{pair && split ? shownScale : renderScale,
                                     pair && !split ? shownScale : renderScale};
                 if (auto views = splitTargets(width, height, scales)) {

@@ -70,9 +70,35 @@ int main(int argc, char** argv) try {
         for (int i = 1; i <= 27; i++) {
             app.frame(1. / 60, w, h);
             app.wait();
-            if (i % 3 == 0)
+            if (i % 3 == 0 || i == 7)
                 shot("blend-" + std::to_string(i));
         }
+        // Replay the same moving contact with a live replacement partway through the fade.
+        key('R');
+        key('L');
+        key('L');
+        key(' ');
+        for (int i = 1; i <= 27; ++i) {
+            app.frame(1. / 60, w, h);
+            app.wait();
+            if (i == 6) {
+                shot("before-reload");
+                const auto start = Clock::now();
+                if (!app.load(src / "relay.rig", true))
+                    throw std::runtime_error(app.status());
+                std::cout << "Reload ms " << std::chrono::duration<double, std::milli>(Clock::now() - start).count()
+                          << '\n';
+            }
+            if (i % 3 == 0 || i == 7)
+                shot("reload-" + std::to_string(i));
+        }
+        key(' ');
+        key(' ');
+        key('P');
+        shot("interrupted");
+        if (app.load(src / "relay.rig", true))
+            throw std::runtime_error("Accepted a snapshot blend");
+        shot("kept");
         load("spare.rig");
         shot("spare");
         load("relay.rig");

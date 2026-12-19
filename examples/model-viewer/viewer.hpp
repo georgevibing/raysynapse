@@ -295,18 +295,19 @@ class Viewer {
             for (auto& ch : extension)
                 if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
             const bool rig = extension == ".rig";
-            auto options = keepClip ? clips.reloadOptions() : ClipOptions{};
+            const auto* prior = keepClip ? &clips : nullptr;
+            ClipOptions options;
             if (keepClip && !rig && stageRig.empty())
                 throw std::invalid_argument("Load a rig or press U to reload normally");
-            if (keepClip && shotPlayer.active())
-                options.autoplay = shotPlayer.playing() && !camera.isFlying();
+            if (keepClip && !clips.clipCount())
+                throw std::invalid_argument("Select an animation first or press U to reload normally");
             if (!stageRig.empty() && (stagePath.empty() || rig))
                 throw std::invalid_argument("A second rig input requires a static pack and its stage");
             if (rig && !stagePath.empty())
                 throw std::invalid_argument("A stage requires its matching static pack");
             auto nextScene = std::make_unique<engine::render::Scene>(
                 generated ? std::move(*generated) :
-                rig ? nextClips.loadRig(packPath, options) : engine::assets::loadScene(packPath, {.validateSurface = true}));
+                rig ? nextClips.loadRig(packPath, options, prior) : engine::assets::loadScene(packPath, {.validateSurface = true}));
             nextScene->updateWorld();
             auto nextStage = Stage::read(stagePath, *nextScene);
             auto nextBounds = rig ? motionBounds(nextClips, *nextScene) : computeModelBounds(*nextScene);
@@ -323,9 +324,11 @@ class Viewer {
                 nextScene->nodes.at(actor.node).local[3] += glm::vec4(nextStage.rigOrigin, 0);
                 options.prefix = nextEffects.range();
                 options.surfaceDraw = nextStage.surfaceDraw;
-                nextClips.attachActor(*nextScene, std::move(actor), options);
+                nextClips.attachActor(*nextScene, std::move(actor), options, prior);
                 nextBounds = motionBounds(nextClips, *nextScene);
             }
+            if (keepClip && shotPlayer.active())
+                (void)nextClips.setPlaying(shotPlayer.playing() && !camera.isFlying());
             const SceneDrawCounts nextCounts = computeSceneDrawCounts(*nextScene);
             (void)engine::render::bindMaterials(*nextScene);
 

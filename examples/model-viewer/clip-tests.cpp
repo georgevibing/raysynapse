@@ -316,14 +316,35 @@ void testClipSwitchesAndScrub(const std::filesystem::path& ribbon) {
     require(player.selectClip(1, 0.25f) && player.step(scene, 0.0625), "Fast switch failed");
     requireNearVec3(tip.position, {0.668671875f, 0.7118359375f, 0.3f}, 1e-4f, "Wrong quarter fade");
     const auto previous = tip.position;
+
+    // Replace at 25% of the blend. Restoring only "lift" jumps to the unmixed tip.
+    auto incoming = *player.actor();
+    std::swap(incoming.rig.clips[0], incoming.rig.clips[1]);
+    auto edited = scene;
+    edited.vertices.back().position = {9, 8, 7}; // Unrelated history must never enter the first frame.
+    ClipPlayer resumed;
+    resumed.attachActor(edited, incoming, {.packedMotion = true}, &player);
+    const auto& newTip = edited.vertices.at(resumed.actor()->firstVertex + 5);
+    require(resumed.clipIndex() == 0 && resumed.clipName() == "lift" && !resumed.looping() && resumed.consumeCut(),
+            "Reordered replacement lost the selected action or history cut");
+    requireNearVec3(newTip.position, previous, 1e-6f, "Reload dropped the outgoing action");
+    requireNearVec3(glm::vec3(newTip.color), previous, 1e-6f, "Reload retained unrelated motion");
+
     require(player.step(scene, 0.0625) && !player.pendingCut(), "Fast switch reset history");
     const glm::vec3 halfway{0.5325f, 0.71875f, 0.3f};
     requireNearVec3(tip.position, halfway, 1e-4f, "Wrong live midpoint at 125 ms");
     requireNearVec3(glm::vec3(tip.color), previous, 1e-4f, "Lost previous tip during fade");
+    require(resumed.step(edited, .0625) && !resumed.pendingCut(), "First moving frame failed after reload");
+    requireNearVec3(newTip.position, tip.position, 1e-6f, "Reload drifted on the first moving frame");
+    requireNearVec3(glm::vec3(newTip.color), previous, 1e-6f, "First moving frame lost the previous tip");
 
     // Interrupt at the midpoint. The second fade starts from the visible blend.
     require(player.selectClip(0, 0.25f) && player.step(scene, 0), "Reverse switch failed");
     requireNearVec3(tip.position, halfway, 1e-4f, "Interrupted fade jumped");
+    const auto revision = edited.deform.revision;
+    requireThrows([&] { resumed.attachActor(edited, incoming, {}, &player); }, "Interrupted blend was resumed");
+    require(edited.deform.revision == revision && resumed.clipName() == "lift" && resumed.time() == .125,
+            "Rejected reload changed the destination");
     require(player.setPlaying(false) && player.step(scene, 0.5) && player.time() == 0,
             "Paused fade consumed playback time");
     requireNearVec3(tip.position, halfway, 1e-4f, "Paused blend moved");
@@ -497,13 +518,13 @@ void testNamedReload(const std::filesystem::path& ribbon) {
     longer.duration *= 2;
     for (auto& track : longer.tracks)
         for (auto& t : track.times) t *= 2;
-    player.attachActor(stage, std::move(next), keep);
+    player.attachActor(stage, std::move(next), {}, &player);
     require(player.clipIndex() == 1 && player.clipName() == "bend" && !player.playing() && player.time() == 1,
             "Named reload lost phase, name or pause");
     requireNearVec3(stage.vertices.back().position, original.vertices.back().position, 1e-5f,
                     "Retimed action did not publish the same first pose");
     require(player.setPlaying(true), "Cannot resume reloaded clip");
-    auto restored = player.loadRig(ribbon, player.reloadOptions());
+    auto restored = player.loadRig(ribbon, {}, &player);
     require(player.playing() && player.time() == .5 && player.speed() == .5 &&
                 player.step(restored, .25) && player.time() == .625,
             "Playing action did not resume after reload");

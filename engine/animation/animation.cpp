@@ -331,6 +331,60 @@ bool Player::play(int id, bool loop, float fadeSeconds) {
     return advance(0);
 }
 
+bool Player::resumeFrom(const Player& prior) {
+    if (this == &prior || !bound() || !prior.bound() || (prior.fade > 0 && prior.frozen))
+        return false;
+
+    // Rig::clip accepts the first match. A replacement needs an unambiguous identity on both rigs.
+    const auto unique = [](const Rig& asset, std::string_view name) {
+        int id = -1;
+        for (size_t i = 0; i < asset.clips.size(); ++i) {
+            if (asset.clips[i].name != name)
+                continue;
+            if (id >= 0 || i > static_cast<size_t>(std::numeric_limits<int>::max()))
+                return -1;
+            id = static_cast<int>(i);
+        }
+        return id;
+    };
+    const auto remap = [&](Cursor& cursor) {
+        if (!validIndex(cursor.id, prior.rig->clips.size()))
+            return false;
+        const auto& from = prior.rig->clips[static_cast<size_t>(cursor.id)];
+        const std::string_view name = from.name;
+        if (name.find_first_not_of(" \f\n\r\t\v") == std::string_view::npos ||
+            name.find('\0') != std::string_view::npos || unique(*prior.rig, name) != cursor.id)
+            return false;
+        cursor.id = unique(*rig, name);
+        if (cursor.id < 0)
+            return false;
+        const double duration = rig->clips[static_cast<size_t>(cursor.id)].duration;
+        // Avoid a divide/multiply round trip at an unchanged duration, especially for step keys.
+        if (duration != from.duration)
+            cursor.time = from.duration > 0 ? (cursor.time / from.duration) * duration
+                                            : (cursor.loop ? 0.0 : duration);
+        return true;
+    };
+
+    Cursor next = prior.current, previous;
+    if (!remap(next))
+        return false;
+    if (prior.fade > 0) {
+        previous = prior.outgoing;
+        if (!remap(previous))
+            return false;
+    }
+
+    // Both names resolved. Sampling zero seconds on a bound player cannot fail or allocate.
+    current = next;
+    outgoing = previous;
+    fade = prior.fade;
+    elapsed = prior.elapsed;
+    frozen = false;
+    lower = upperBound = glm::vec3(0);
+    return advance(0);
+}
+
 void Player::tick(Cursor& cursor, double dt) const {
     if (cursor.id < 0)
         return;

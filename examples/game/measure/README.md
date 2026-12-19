@@ -19,7 +19,7 @@ The [Chromium download rule](https://chromedevtools.github.io/devtools-protocol/
 
 ## Keep both camera layouts ready
 
-Compare a camera switch with and without a ready set of images. Use the same Pipeline player for both runs. Build with the standard settings below. `GAME_KEEP_SPLIT_TARGETS` now controls the starting preference only and defaults to off.
+Compare a camera switch with and without a ready set of images. Use the same Pipeline player for both runs. Configure the Windows build with `cmake -S examples/game -B out/game -DGAME_KEEP_SPLIT_TARGETS:STRING=OFF` and run `cmake --build out/game` before this comparison. The browser starts with the active layout alone on a fresh build. To restore the Windows default, replace `OFF` with `AUTO`, rebuild and repeat the first command in a fresh output folder. Expect one layout at 1080p. [Automatic selection](../../../docs/night-shift.md#switch-cameras-without-rebuilding-targets) keeps the active layout alone for large views and low power.
 
 ```powershell
 node examples/game/measure/run.mjs --adapter 4090 --renderer pipeline --mode check --out out/game-measure/active

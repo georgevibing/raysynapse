@@ -55,6 +55,11 @@ void renderScale() {
           "A missing configured target must invalidate the report");
     constexpr std::uint64_t feedPixels = 320 * 240;
     constexpr std::uint64_t safeBytes = std::uint64_t(720) << 20;
+    check(Game::smallViews(1920, 1080, 1) && Game::smallViews(1280, 720, 1.5f),
+          "Prepare both layouts within one 1080p image per layout");
+    check(!Game::smallViews(1920, 1080, 1.5f) && !Game::smallViews(2560, 1440, .75f) &&
+              !Game::smallViews(63, 720, 1) && !Game::smallViews(1280, 0, 1),
+          "No automatic spare on oversized or invalid windows and render images");
     const auto full = Game::splitTargets(1920, 1080, {1, 1});
     check(full && (*full)[1].width == 1920 && (*full)[2].width == 960 && (*full)[3].width == 960,
           "Both camera layouts should fit at 1080p");

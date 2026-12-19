@@ -200,7 +200,7 @@ struct Display {
     bool varnish = false, ticketRun = false, layers = false;
     bool localShadows = false;
     gpu::PageFilter shadowFilter = gpu::PageFilter::soft;
-    bool emitterFilter = true;
+    bool emitterFilter = true, activeOnly = false;
 };
 class Session {
   public:
@@ -236,8 +236,14 @@ class Session {
                                 display.emitterFilter);
         if (display.grade && !game_.setGrade(*display.grade))
             throw std::invalid_argument("Invalid colour grade. See game.exe --help for ranges");
-        if (display.keepSplit)
+        if (display.activeOnly)
+            game_.setKeepSplit(false);
+        else if (display.keepSplit)
             game_.setKeepSplit(true);
+#ifdef SHIFT_AUTO_SPLIT_TARGETS
+        else if (!config.preferLowPower)
+            game_.prepareSmallViews();
+#endif
         pipeline_ = std::make_unique<gpu::Pipeline>(game_.scene(), config, quality);
     }
     const char* renderer() const { return pipeline_ ? "pipeline" : "forward"; }
@@ -658,6 +664,7 @@ Usage
 Options
   --pipeline       Photometric lights, shadows, probes and temporal anti-aliasing
   --keep-split     Reserve both camera layouts at startup with --pipeline
+  --active-only    Skip the automatic 1080p camera reservation with --pipeline
   --layers         Inspect camera coverage before depth testing with --pipeline
   --no-emitter-filter  Use the original route signal mesh at every distance
   --exposure EV    Pipeline exposure offset from -4 to 4 stops (default 0)
@@ -742,6 +749,8 @@ Options parse(const std::vector<std::wstring>& args) {
             options.help = true;
         else if (arg == L"--keep-split")
             options.display.keepSplit = true;
+        else if (arg == L"--active-only")
+            options.display.activeOnly = true;
         else if (arg == L"--layers")
             options.display.layers = true;
         else if (arg == L"--no-emitter-filter")
@@ -850,6 +859,8 @@ Options parse(const std::vector<std::wstring>& args) {
         throw std::invalid_argument("--visible only applies to --smoke");
     if (forward && options.display.pipeline)
         throw std::invalid_argument("Choose either --forward or --pipeline");
+    if (options.display.activeOnly && (!options.display.pipeline || options.display.keepSplit))
+        throw std::invalid_argument("Use --active-only with --pipeline and without --keep-split");
     if (!options.display.pipeline && options.display.keepSplit)
         throw std::invalid_argument("Add --pipeline to select --keep-split");
     if (!options.display.pipeline && options.display.layers)

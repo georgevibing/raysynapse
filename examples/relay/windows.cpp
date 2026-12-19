@@ -56,6 +56,7 @@ struct Host {
     bool focused = false, dragging = false, flightLocked = false, cursorHidden = false, quit = false;
     std::string notice, lastTitle;
     Clock::time_point noticeUntil{};
+    bool resetClock = false;
 
     void setNotice(const std::string& msg) noexcept {
         try {
@@ -143,22 +144,23 @@ struct Host {
             if (!notice.empty() && Clock::now() < noticeUntil)
                 head = (st.empty() || st == notice) ? notice : (notice + " | " + st);
             const std::string title = "Relay | " + (head.empty() ? "" : head + " | ") +
-                                      "Space:Clip P:Pause C:Cache J/L:Step R:Reset B:Lamp 1/2:Preset `:Fly "
-                                      "WASD/QE U:Reload Tab:Rig Esc:Quit";
+                                      "Space:Blend P:Pause J/L:Step U:Reload Shift+U:Keep Tab:Rig "
+                                      "C:Cache R:Reset B:Lamp 1/2:Preset `:Fly WASD/QE Esc:Quit";
             if (title != lastTitle) {
                 lastTitle = title;
                 SetWindowTextW(hwnd, toWide(title).c_str());
             }
         });
     }
-    void loadRig(int idx) noexcept {
+    void loadRig(int idx, bool keepPlayback) noexcept {
         safe([&] {
-            if (app->load(rigs[idx])) {
+            if (app->load(rigs[idx], keepPlayback)) {
                 active = idx;
                 notice.clear();
             } else
                 setNotice(app->status());
         });
+        resetClock = true; // A synchronous upload or a rejected edit must not advance the old clock.
         syncFlight(false);
         updateTitle();
     }
@@ -265,7 +267,8 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (mod)
             break;
         if (wp == 'U' || wp == VK_TAB) {
-            h->loadRig(wp == 'U' ? h->active : 1 - h->active);
+            const bool keepPlayback = wp == 'U' && (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+            h->loadRig(wp == 'U' ? h->active : 1 - h->active, keepPlayback);
             return 0;
         }
         if (int vk = mapKey(wp, lp); vk && vk != 'U' && vk != VK_TAB) {
@@ -377,7 +380,8 @@ int main() try {
                 continue;
             }
             const auto now = Clock::now();
-            const double dt = std::chrono::duration<double>(now - prev).count();
+            const double dt = host.resetClock ? 0. : std::chrono::duration<double>(now - prev).count();
+            host.resetClock = false;
             prev = now;
             app.frame(dt > 0.0 ? dt : 0.0, static_cast<unsigned>(rc.right - rc.left),
                       static_cast<unsigned>(rc.bottom - rc.top));

@@ -52,20 +52,38 @@ class Relay {
   public:
     Relay(std::filesystem::path dir, void* window, unsigned w, unsigned h)
         : config{.width = w, .height = h, .shaderDirectory = std::move(dir), .window = window} {}
-    bool load(const std::filesystem::path& file) {
+    bool load(const std::filesystem::path& file, bool keepPlayback = false) {
         problem.clear();
         std::unique_ptr<Instrument> next;
-        auto label = file.filename().string();
+        std::string label;
         try {
+            if (keepPlayback && !model)
+                throw std::invalid_argument("Load a key with U before keeping playback");
+            label = file.filename().string();
             next = std::make_unique<Instrument>(file);
+            if (model)
+                next->reuse = model->reuse;
+            // Validate and pose the replacement before giving up the current
+            // swap chain. A new export may have changed clip order and length.
+            if (keepPlayback) {
+                if (!model->uniqueActions() || !next->uniqueActions())
+                    throw std::invalid_argument("Keep one Call and one Reply per rig. Fix names and press U");
+                if (!next->player.resumeFrom(model->player))
+                    throw std::invalid_argument(model->paused
+                        ? "Press P, let the blend finish and retry Shift+U, or press U to restart Call"
+                        : "Let the blend finish and retry Shift+U, or press U to restart Call");
+                next->selected = model->selected;
+                if (next->player.clip() != next->clips[next->selected])
+                    throw std::invalid_argument("Action changed. Check Call and Reply or press U to restart");
+                next->paused = model->paused;
+                next->pose(true);
+            }
         } catch (const std::exception& e) {
             problem = e.what();
             return false;
         }
         if (!install(*next, high))
             return false;
-        if (model)
-            next->reuse = model->reuse;
         model = std::move(next);
         name = std::move(label);
         return true;

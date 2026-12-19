@@ -2,6 +2,43 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Keep the camera switch under one frame
+
+**19 December 2026 · P1.3, P2.3 · Experimental.** From `46c27fb`, [Night Shift](night-shift.md#switch-cameras-without-rebuilding-targets) tree `ba3292c68279`. Fresh Windows Pipeline builds request both layouts when the window and full rendered view each fit within 1920 × 1080 pixels by area. The existing [bounded reservation](#keep-the-second-camera-ready) avoids creating targets on V. No change to the library policy, forward player or browser default.
+
+- The original comparison used the [same game](../examples/game/measure/README.md#keep-both-camera-layouts-ready) with and without `--keep-split`. Check first, then time at 1080p, 1× on RTX 4090, driver 616.92. Alternate A B B A A B. Each run has 192 warmup ticks and 720 measured ticks. At measured ticks 36 and 72 compare elapsed time between consecutive submissions. On D3D12 the six active-only switches took 16.91–20.74 ms against 3.00–4.72 ms prepared. Hardware Chromium WebGPU took 6.9–7.5 ms against 6.9–7.2 ms. Keep the 82,944,000 browser bytes available for other content by default.
+- Repeat on Windows with `--backend native` and `--native` pointing alternately at the original and new builds. Check frames match exactly. Four layout requests become one in check mode. Five become one over the timed route. Explicit `--active-only` matches the original image. 1922 × 1080, 1280 × 720 at 1.6× and low-power starts skip the spare. The conflicting switches fail before play.
+
+| D3D12, three final trials per build | Active only | Automatic |
+| --- | ---: | ---: |
+| Six measured switches | 16.01–21.69 ms | 3.16–3.43 ms |
+| Switches over 16.67 ms | 4 | 0 |
+| First two switches during warmup | 15.85–19.81 ms | 3.23–9.41 ms |
+| CPU p95 range, worst p99 | 4.06–7.32, 16.74 ms | 3.66–4.16, 5.62 ms |
+| Worst frame interval | 62.02 ms | 9.17 ms |
+| Final target bytes | 91,750,400 | 180,355,072 |
+
+This moves work to startup. The first submission took 17.8–26.2 ms in automatic mode against 12.4–15.7 ms active only, excluding startup before the frame. The old 43 and 52 ms switch waits did not recur. Keep the active-only 62.02 ms outlier at measured tick 95 in run five. It occurred away from a switch. Clock samples alone cannot establish cause. CPU p95 still exceeds 4 ms in two automatic trials. These intervals exclude presentation. The byte counts exclude overlapping allocations during resize. The check does not qualify pressure recovery or the full preset ladder.
+
+**Visual check.** Repeat the [signal walk](#keep-the-route-signal-visible) at 960 × 540 and scale 1, with K at tick 2 or no K. Press V at 36, 72, 99 and 136. Independent inspection found both cameras and returns intact. All 16 browser frames from the first switch onward matched. Tick 35 had a readiness message and a history reset. Reopen for a ready switch above 33 ms or a repeatable stall during play.
+
+## Reload both sides of a blend
+
+**19 December 2026 · P2.4, P2.5 · Experimental.** From `46c27fb`, engine `e4ba88dcdbd7`, viewer `297fbe68e91f`, Relay `2327faa01cda`. [Shift+U](playback.md#reload-a-running-scene) used to end a transition on its destination action. The viewer test failed at 62.5 ms of a 250 ms blend. [Resume the player](../engine/animation/README.md) on the staged rig before publishing. Retain both cursor phases and fade time. Reject an unmappable source and keep the live player. Plain U still restarts.
+
+**Why retain two clocks?** [Three.js](https://github.com/mrdoob/three.js/blob/r181/src/animation/AnimationAction.js) copies seconds in syncWith. Keep those exact at unchanged duration to protect step keys. For a retimed action use relative progress as in [Unreal sync groups](https://dev.epicgames.com/documentation/en-us/unreal-engine/animation-sync-groups-in-unreal-engine). Unlike [Ozz's synchronized cycle](https://github.com/guillaumeblanc/ozz-animation/blob/0.16.0/samples/blend/sample_blend.cc), these actions can be at unrelated phases. [Motion parameterization](https://eecs.vuse.vanderbilt.edu/people/bobbyb/pubs/VandAdv98.html) and [registration curves](https://research.cs.wisc.edu/graphics/Gallery/kovar.vol/RegistrationCurves/regCurves.pdf) address correspondence. A duration ratio alone cannot realign moved footfalls. We have no authored contact markers here.
+
+- Repeat the [reordered counter](#keep-an-action-through-a-blender-edit) on both players. Stable names survived reorder. An absent action left the old scene active and U selected the new first clip. Animation and viewer tests check retiming, pause, failure and the first motion sample after a cut. A staged player needs new geometry history. No previous positions carry over from another mesh.
+- Rebuild [Relay](../examples/relay/README.md) from its current Blender sources. An older local rig failed the bounds check and was excluded. Compare capture mode with `46c27fb` using the same two fresh rigs. Every earlier image matched on its own API, 22 D3D12 and 21 WebGPU. Compare ten poses at ticks 3, 6, 7, 9 and every third tick through 27. Replace the active file at 100 ms of the 180 ms transition. Each pose matched uninterrupted playback exactly. An interrupted blend refused replacement with the same held image. A separate reviewer saw the key rise, hold and return without a jump. This is one angle and the same rig. It cannot certify different motion or GPU velocity. Browser UI input also passed.
+- Repeat Relay on and off with `--proof`. The two frame-12 images matched the pressed and unlit controls respectively, with different lamp responses. Run on without that flag in A B B A A B order, original and revised player, 72 warmup and 360 measured ticks per trial. All twelve on frames matched the preflight. RTX 4090, 1672 × 941, 4× MSAA. WebGPU reported non-fallback NVIDIA Lovelace, the only such adapter installed.
+
+| Steady playback, worst of three trials | Original GPU p95 | Revised GPU p95 / p99 | Revised submit p95 / p99 | Revised peak reported bytes |
+| --- | ---: | ---: | ---: | ---: |
+| D3D12 | 0.843 ms | 0.842 / 0.854 ms | 1.055 / 1.529 ms | 298,311,680 |
+| Chromium WebGPU | 1.836 ms | 1.901 / 2.098 ms | 1.900 / 2.100 ms | 259,960,920 |
+
+No speedup claimed. The measurements omit installation and presentation. One untimed capture saw a synchronous install take 275 ms native and 20 ms web, excluding network fetch. Reload is for editing. Avoid it during live play. Reset the frame clock on return. A frozen mixed pose cannot transfer across arbitrary rigs. Let the blend finish or use U. Keep independent changing-rig motion, vector and shadow checks and the combined phase exits open.
+
 ## Keep the route signal visible
 
 **19 December 2026 · P1.2 · Experimental.** From `9b57d99`. Tested engine tree `ba1d7fb3f893`, [Night Shift](night-shift.md#keep-the-signal-visible-at-a-distance) `4d03b3fb3bc6`. The route lamp can fall between raster samples before bloom sees it. Only the photometric game view opts into [the sphere filter](../engine/render/emitter.hpp). Leave it off for other shapes.

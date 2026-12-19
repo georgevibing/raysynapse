@@ -81,9 +81,11 @@ Use Pipeline. Invalid browser parameters leave the original grade in place with 
 
 ### Switch cameras without rebuilding targets
 
-If you use **V** often, start Night Shift with `--pipeline --keep-split` on Windows or `?pipeline&keep-split` in the browser. Or press **K** once in Pipeline before you need the second view. This reserves both layouts at the current resolution. The extra cameras render only when visible.
+On a fresh Windows build, start Night Shift with `--pipeline`. It prepares both camera layouts when the window and full rendered view each fit within 2,073,600 pixels. At 1920×1080 with scale 1 this costs about 84 MiB extra. Only visible cameras draw. Above that limit, with `--low-power` or in the browser, the game starts with the active layout alone.
 
-1. Press **G**. Look for **K ON** and a nonzero idle size. Toggle **V** twice. A matching layout stays ready through the switch.
+Press **K** to override the automatic choice until you quit. Use `--pipeline --active-only` on Windows to save memory or `--pipeline --keep-split` to request both layouts at any size. Use `?pipeline&keep-split` in the browser. An existing CMake cache keeps its ON or OFF preference. Reconfigure with `-DGAME_KEEP_SPLIT_TARGETS:STRING=AUTO` for automatic selection.
+
+1. Press **G**. If the spare is off, press **K**. Look for **K ON** and a nonzero idle size. Toggle **V** twice. A matching layout stays ready through the switch.
 2. Press **K** again to free the spare images. Idle falls to zero. Resetting the shift keeps your choice.
 3. If you see **K ACTIVE ONLY**, the extra layout did not fit. Play continues with just the current views. Press **1** to reduce internal resolution or shrink the window. The game retries on the next layout change.
 

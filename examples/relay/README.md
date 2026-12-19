@@ -22,14 +22,19 @@ The [Blender script](instrument.py) generates two editable files, their GLBs and
 | B | Switch off the light at the contacts to isolate its contribution |
 | C | Compare [pose reuse](../../engine/animation/README.md#skip-a-held-pose) with unconditional skinning. The uncached mode should look identical. |
 | Tab or U | Switch instrument or reread the active file. Successful loads start Call and keep camera and quality. |
+| Shift+U | Reread the active rig and keep the current action, playback position and any ordinary blend. Pause, pose reuse, camera, contact light and quality stay as set. |
 
 ## Edit and replace a key
 
 1. Open `out/relay-models/relay.blend`. Change the Fired enamel base colour. Keep the **Armature bar**, **Moving tip** and **Fixed tip** nodes. Keep Call and Reply in separate NLA tracks. In both actions the sockets start apart and meet at frame 12 at 60 fps.
 2. Export a copy as `out/changed.glb` with animation, NLA tracks and applied modifiers. Convert the lettering and leads to meshes on the export copy. The [export function](instrument.py) shows how the supplied files are generated.
-3. Run `node engine/animation/compile.mjs out/changed.glb out/changed.rig`. On success, copy the file over `relay.rig` in the running player's folder and press **U**. Keep the old file until the new one loads. Edits to the player copy last until the next build.
+3. Run `node engine/animation/compile.mjs out/changed.glb out/changed.rig`. On success, copy the file over `relay.rig` in the running player's folder and press **Shift+U**. Keep the old file until the new one loads. Edits to the player copy last until the next build.
 
-A rejected file leaves the previous key running. Fix the export and reload, or restore the compiled original. Loading and quality changes are synchronous. If upload fails the application attempts to recreate its previous pipeline. Relaunch on device loss.
+To compare a single pose, press **Space** for Reply, wait for the blend to finish and press **P**. Reload with **Shift+U**. The status should still show **Reply paused**. Relay matches Call and Reply by name even if the export changes their order. A longer action resumes at the same fraction of its duration. During a blend both actions keep their relative positions and the transition keeps its elapsed time. The browser continues playing while it fetches the replacement and uses the pose at installation.
+
+Each rig needs one Call and one Reply. Pressing **Space** again during the 180 ms transition interrupts the blend. Relay cannot transfer that mixed pose. Resume with **P** if paused, wait for the transition to finish and retry **Shift+U**, or use **U** to restart Call.
+
+A rejected file leaves the previous key running. Fix the export and reload, or restore the compiled original. Installation and quality changes are synchronous. If upload fails the application attempts to recreate its previous pipeline. Relaunch on device loss.
 
 ## Reuse the pattern
 
@@ -47,6 +52,6 @@ node examples/relay/review.mjs out/relay-web/player out/key-web capture
 node examples/relay/review.mjs out/relay-web/player out/key-ui ui
 ```
 
-Compare `pressed.png` with `rejected.png`, `returned.png` and `orbit.png` on each API. Expect exact recovery. Compare `start.png` with `restored.png`. Check the moving key in the numbered blend frames. The browser UI check also exercises real keyboard events and an interrupted load.
+Compare `pressed.png` with `rejected.png`, `returned.png` and `orbit.png` on each API. Expect exact recovery. Compare `start.png` with `restored.png`. Compare each `reload-N.png` to `blend-N.png`. The key should follow exactly the same motion through a replacement at tick 6, 100 ms into the 180 ms transition. `before-reload.png` should match `blend-6.png`. A second press of Space during a new transition creates an interrupted pose. `kept.png` must match `interrupted.png` when the replacement is rejected. The browser UI check also exercises real keyboard events and an interrupted load.
 
 For timings replace `capture` with `on` (reuse), `uncached` (always skin) or `off` (reuse, lamp off). First append `--proof` and compare the frame-12 image with `pressed.png` or `dark.png` respectively. The check rejects an unexpected update count. Omit `--proof` for the [alternating trials](../../docs/qualification.md#the-shared-release-gate). The reports include pose updates, CPU submission, completion waits and GPU timestamps. They exclude presentation and loading. See [measurements and limitations](../../docs/progress.md#relay-and-held-poses).
