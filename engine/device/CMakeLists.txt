@@ -334,22 +334,31 @@ function(engine_stage_material target)
 endfunction()
 
 # Vertex programs for a host shader that defines materialVertex. Without VERTEX, remove
-# programs an earlier build staged beside a Windows player, so the Pipeline does not use them.
+# programs an earlier build staged beside a Windows player on every build, so the Pipeline
+# does not use them.
 function(engine_material_vertex list target dir stem source include vertex)
     get_target_property(shaders engine-device SOURCE_DIR)
     set(shaders "${shaders}/shaders")
+    file(READ "${source}" text)
+    set(defines FALSE)
+    if(text MATCHES "void[ \t\r\n]+materialVertex[ \t\r\n]*\\(")
+        set(defines TRUE)
+    endif()
     if(NOT vertex)
-        file(READ "${source}" text)
-        if(text MATCHES "void[ \t\r\n]+materialVertex[ \t\r\n]*\\(")
+        if(defines)
             message(WARNING "${source} defines materialVertex. Add VERTEX to engine_stage_material to run it")
         endif()
         if(NOT EMSCRIPTEN)
-            add_custom_command(TARGET ${target} POST_BUILD COMMAND "${CMAKE_COMMAND}" -E rm -f
+            add_custom_target(${target}-${stem}-no-vertex ALL COMMAND "${CMAKE_COMMAND}" -E rm -f
                 "$<TARGET_FILE_DIR:${target}>/shaders/${stem}-scene-vs.dxil"
                 "$<TARGET_FILE_DIR:${target}>/shaders/${stem}-light-vs.dxil"
                 "$<TARGET_FILE_DIR:${target}>/shaders/${stem}-page-vs.dxil" VERBATIM)
         endif()
         return()
+    endif()
+    if(NOT defines)
+        message(FATAL_ERROR "${source} has no materialVertex function. Define void materialVertex("
+                            "MaterialVertexInput i, inout MaterialVertex v) or remove VERTEX")
     endif()
     set(options -DPHOTOMETRIC=1 -DMATERIAL=1 -DMATERIAL_VERTEX=1 -I "${include}")
     set(camera ${options})
