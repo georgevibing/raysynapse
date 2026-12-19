@@ -370,6 +370,10 @@ async function boot() {
     printErr: (line) => line && console.error(line) });
   fit();
   report();
+  if (runtime.FS) {
+    const loc = params.get('locale') || 'en-US';
+    try { runtime.FS.writeFile('/locale.txt', loc); } catch {}
+  }
   const forceUncompressed = params.get('textures') === 'uncompressed' ? 1 : 0;
   if (!runtime._startGame(canvas.width, canvas.height, PRESETS.indexOf(status.quality), forceUncompressed)) throw Error(failure());
   await prepared();

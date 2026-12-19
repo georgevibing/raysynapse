@@ -25,6 +25,8 @@ enum class Key : unsigned {
 enum class Preset : unsigned { low, medium, high };
 // The quality in use. The platform file sets it before createGame and before Game::choose.
 inline Preset preset = Preset::high;
+// Pinned locale for deterministic automated captures (default "en-US").
+inline std::string locale = "en-US";
 
 struct Input {
     std::uint32_t held = 0, edges = 0; // One bit for each Key.

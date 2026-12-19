@@ -214,6 +214,8 @@ inline std::string serializeStateJson(Game& game, unsigned frame, double elapsed
     appendJsonNumber(out, elapsedSeconds);
     out += ",\"quality\":";
     appendJsonString(out, presetName(preset));
+    out += ",\"locale\":";
+    appendJsonString(out, locale);
     out += ",\"rendering\":{\"cascades\":";
     out += std::to_string(snap.cascades);
     out += ",\"autoExposure\":";
