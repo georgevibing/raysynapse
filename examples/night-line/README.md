@@ -105,6 +105,8 @@ For WebGPU follow the [counter steps](#flip-the-counter-sign) with a fresh web d
 
 The [stage](ticket.stage) selects actor draw 22. Remove the `rig-surface` line from a copy and reopen it to compare the original shading. Other models can use a different index. If the mesh order changes, inspect the compiled draws and update the index. The engine has no knowledge of the ticket, clip or camera.
 
+For a diagonal cancellation stripe over the inspection coupon, use [ticket-stamp.stage](ticket-stamp.stage) in the same command or copy it to `demo.stage` in the browser. Compare frames 0, 38 and 60 with the unmarked stage. The stripe should bend with the paper, staying on the same printed characters and clear of the reverse side and brass clip. The [viewer](../model-viewer/README.md) binds it to the front of the paper once, using the existing rig without a new texture.
+
 ### Check the difficult bend
 
 The five-joint stress version deliberately stretches and ripples. Keep it as a regression case for the [surface frame test](../../docs/playback.md#follow-the-deformed-surface). Run these commands from a C++23 developer shell after making the ink above.

@@ -16,6 +16,7 @@
 #include <optional>
 #include <span>
 #include <stdexcept>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -255,13 +256,26 @@ struct ClipVertex {
     glm::vec4 color;
 };
 
-[[nodiscard]] inline ClipVertex lerpClip(const ClipVertex& a, const ClipVertex& b, float t) noexcept {
-    return {glm::mix(a.local, b.local, t), glm::mix(a.world, b.world, t), glm::mix(a.normal, b.normal, t),
-            glm::mix(a.color, b.color, t)};
+// Carry barycentrics only when a caller wants to follow the receiver after clipping.
+struct BoundClipVertex : ClipVertex {
+    glm::vec3 weights{};
+};
+
+template <class V>
+[[nodiscard]] inline V lerpClip(const V& a, const V& b, float t) noexcept {
+    V v{};
+    v.local = glm::mix(a.local, b.local, t);
+    v.world = glm::mix(a.world, b.world, t);
+    v.normal = glm::mix(a.normal, b.normal, t);
+    v.color = glm::mix(a.color, b.color, t);
+    if constexpr (std::is_same_v<V, BoundClipVertex>)
+        v.weights = glm::mix(a.weights, b.weights, t);
+    return v;
 }
 
-inline std::size_t clipPolygonAgainstPlane(const std::array<ClipVertex, 12>& in, std::size_t inCount,
-                                           std::array<ClipVertex, 12>& out, int axis, float sign,
+template <class V>
+inline std::size_t clipPolygonAgainstPlane(const std::array<V, 12>& in, std::size_t inCount,
+                                           std::array<V, 12>& out, int axis, float sign,
                                            float limit = 1.f) noexcept {
     // Internal fade edges share one strict boundary so neighbouring
     // bands cannot overlap. Allow roundoff on the outer box planes.
@@ -269,15 +283,15 @@ inline std::size_t clipPolygonAgainstPlane(const std::array<ClipVertex, 12>& in,
     if (inCount < 3)
         return 0;
     std::size_t outCount = 0;
-    const auto dist = [axis, sign, limit](const ClipVertex& v) noexcept {
+    const auto dist = [axis, sign, limit](const V& v) noexcept {
         return limit - sign * v.local[axis];
     };
-    ClipVertex prev = in[inCount - 1];
+    V prev = in[inCount - 1];
     float prevD = dist(prev);
     bool prevIn = prevD >= -eps;
 
     for (std::size_t i = 0; i < inCount; ++i) {
-        const ClipVertex& curr = in[i];
+        const V& curr = in[i];
         const float currD = dist(curr);
         const bool currIn = currD >= -eps;
 
@@ -408,15 +422,12 @@ inline void validateParticleView(const ParticleView& view, glm::vec3& forwardUni
     return {id, age, lifetime, pos, vel, size, rotation, color};
 }
 
-} // namespace detail
-
-// Project a mesh decal onto source triangles and append the clipped triangles
-// into dst. Returns the number of emitted triangles. On validation or budget
-// failure, dst is left unchanged and std::invalid_argument is thrown.
-inline std::uint32_t appendDecal(Geometry& dst, std::span<const Vertex> vertices,
-                                 std::span<const std::uint32_t> indices, const DecalSpec& spec,
-                                 const glm::mat4& sourceWorld = glm::mat4(1),
-                                 const DecalBudget& budget = {}) {
+template <class Binding>
+inline std::uint32_t emitDecal(Geometry& dst, std::span<const Vertex> vertices,
+                               std::span<const std::uint32_t> indices, const DecalSpec& spec,
+                               const glm::mat4& sourceWorld, const DecalBudget& budget, Binding binding) {
+    constexpr bool track = !std::is_same_v<Binding, std::nullptr_t>;
+    using Corner = std::conditional_t<track, BoundClipVertex, ClipVertex>;
     glm::vec3 boxRight, boxUp, boxNormal;
     detail::validateDecal(spec, budget, boxRight, boxUp, boxNormal);
 
@@ -463,8 +474,8 @@ inline std::uint32_t appendDecal(Geometry& dst, std::span<const Vertex> vertices
         (std::min)(static_cast<std::size_t>(budget.maxOutputIndices), static_cast<std::size_t>(INT32_MAX));
 
     std::uint32_t emittedTriangles = 0;
-    std::array<detail::ClipVertex, 12> bufA{};
-    std::array<detail::ClipVertex, 12> bufB{}, band{};
+    std::array<Corner, 12> bufA{};
+    std::array<Corner, 12> bufB{}, band{};
 
     try {
         for (std::size_t t = 0; t < triCount; ++t) {
@@ -493,7 +504,11 @@ inline std::uint32_t appendDecal(Geometry& dst, std::span<const Vertex> vertices
                 if (spec.multiplySourceColor)
                     detail::validateColor(src[k]->color, "Invalid source tint");
                 wn = wn2 > 1e-20f ? wn * glm::inversesqrt(wn2) : glm::vec3(0);
-                bufA[k] = {lp, wp, wn, src[k]->color};
+                static_cast<ClipVertex&>(bufA[k]) = {lp, wp, wn, src[k]->color};
+                if constexpr (track) {
+                    bufA[k].weights = glm::vec3(0);
+                    bufA[k].weights[static_cast<int>(k)] = 1.f;
+                }
             }
 
             const glm::vec3 crossN = glm::cross(bufA[1].world - bufA[0].world, bufA[2].world - bufA[0].world);
@@ -575,6 +590,9 @@ inline std::uint32_t appendDecal(Geometry& dst, std::span<const Vertex> vertices
                     throw std::invalid_argument("Decal output exceeds geometry budget");
 
                 const auto baseVertex = static_cast<std::uint32_t>(dst.vertices.size());
+                if constexpr (track)
+                    binding(std::array{i0, i1, i2}, boxRight, boxUp,
+                            std::span<const BoundClipVertex>(bufB.data(), uniqueCount));
                 for (std::size_t i = 0; i < uniqueCount; ++i) {
                     const auto& cv = bufB[i];
                     glm::vec3 n = cv.normal;
@@ -634,6 +652,18 @@ inline std::uint32_t appendDecal(Geometry& dst, std::span<const Vertex> vertices
     dst.material = spec.material;
     dst.node = spec.node;
     return emittedTriangles;
+}
+
+} // namespace detail
+
+// Project a mesh decal onto source triangles and append the clipped triangles
+// into dst. Returns the number of emitted triangles. On validation or budget
+// failure, dst is left unchanged and std::invalid_argument is thrown.
+inline std::uint32_t appendDecal(Geometry& dst, std::span<const Vertex> vertices,
+                                 std::span<const std::uint32_t> indices, const DecalSpec& spec,
+                                 const glm::mat4& sourceWorld = glm::mat4(1),
+                                 const DecalBudget& budget = {}) {
+    return detail::emitDecal(dst, vertices, indices, spec, sourceWorld, budget, nullptr);
 }
 
 [[nodiscard]] inline Geometry projectDecal(std::span<const Vertex> vertices,

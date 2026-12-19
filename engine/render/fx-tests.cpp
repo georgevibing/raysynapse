@@ -1,4 +1,5 @@
 #include "fx.hpp"
+#include "decal-binding.hpp"
 #include "renderer.hpp"
 
 #include <glm/ext/matrix_transform.hpp>
@@ -161,6 +162,106 @@ void testDecalClippingAndBoundaries() {
     check(onFront.vertices[0].color.a < 1e-4f && onBack.vertices[0].color.a < 1e-4f,
           "Edge fade attenuates alpha at Z boundary");
     check(outside.empty(), "Cull geometry outside projection box");
+}
+
+void testDecalOnBendingReceiver() {
+    // Two adjacent triangles sharing a diagonal in space, but only the first is printed.
+    const auto point = [](float x, float y) {
+        return Vertex{{x, y, 0}, {0, 0, 1}, {0, 0}, {1, 0, 0, 1}, {1, 1, 1, 1}};
+    };
+    std::array vertices{point(0, 0), point(.1f, 0), point(0, .1f),
+                        point(.1f, .1f), point(0, .1f), point(.1f, 0)};
+    const std::array<std::uint32_t, 6> indices{0, 1, 2, 3, 4, 5};
+    const auto paper = std::span(indices).first(3);
+    DecalSpec spec{};
+    spec.box = DecalBox::fromNormal({.075f, .075f, 0}, {0, 0, 1}, {.05f, .05f, .002f});
+    spec.surfaceOffset = 0;
+    const auto ink = projectDecal(vertices, paper, spec);
+    check(ink.indices.size() == 3 && std::abs(totalArea(ink) - .00125f) < 1e-8f,
+          "Expected one clipped corner of the printed triangle");
+
+    const auto rest = vertices;
+    vertices[2].position.z = .02f;
+    const auto n = glm::normalize(glm::vec3{0, -.2f, 1});
+    for (unsigned i = 0; i < 3; ++i)
+        vertices[i].normal = n;
+    // The rest triangle has barycentric coordinates (1-x/L-y/L, x/L, y/L).
+    const auto moved = [&](glm::vec3 p) {
+        const float u = p.x / .1f, v = p.y / .1f;
+        return (1.f - u - v) * vertices[0].position + u * vertices[1].position + v * vertices[2].position;
+    };
+    float gap = 0;
+    for (const auto& v : ink.vertices)
+        gap = std::max(gap, glm::distance(moved(v.position), v.position));
+    check(std::abs(gap - .015f) < 1e-7f, "Expected 15 mm peak separation from the static print");
+    check(projectDecal(vertices, paper, spec).empty(), "Rest projector still reached the bent paper");
+    const auto spill = projectDecal(vertices, indices, spec);
+    check(!spill.empty() && spill.minimum.z == 0 && spill.maximum.z == 0,
+          "Reprojecting every draw should reach only the unrelated neighbour");
+    std::cout << "Decal baseline: static gap " << gap * 1000.f << " mm, fixed projector hits only neighbour\n";
+
+    // Print once at rest. The rolled paper carries its original ink, including the mirrored V axis.
+    spec.uvMin.y = 1;
+    spec.uvMax.y = 0;
+    spec.surfaceOffset = .0003f;
+    spec.node = 2;
+    spec.material = 7;
+    spec.tint = {.4f, .2f, .8f, .7f};
+    const auto reference = projectDecal(rest, paper, spec);
+    DecalBinding printed;
+    auto selection = indices;
+    printed.bind(rest, std::span(selection).first(3), spec);
+    selection = {3, 4, 5, 0, 1, 2}; // The binding must own its selection.
+    const auto verify = [&](glm::vec3 normal, glm::vec3 alongU) {
+        const auto& g = printed.geometry();
+        verifyGeometryAttributes(g, "Bound decal frame, winding or bounds");
+        check(g.indices == reference.indices && g.vertices.size() == reference.vertices.size() &&
+                  g.node == spec.node && g.material == spec.material,
+              "Changing receiver pose changed the printed batch");
+        for (std::size_t i = 0; i < g.vertices.size(); ++i) {
+            const auto& v = g.vertices[i];
+            const auto& ref = reference.vertices[i];
+            const auto expected = moved(ref.position) + normal * spec.surfaceOffset;
+            check(glm::distance(v.position, expected) < 1e-6f, "Print slipped off the selected triangle");
+            check(v.uv == ref.uv && v.color == ref.color, "Print coordinates or colour changed");
+            check(glm::distance(v.normal, normal) < 1e-5f &&
+                      glm::distance(glm::vec3(v.tangent), alongU) < 1e-5f && v.tangent.w == -1,
+                  "Mirrored tangent frame did not follow the bend");
+        }
+    };
+    printed.update(vertices);
+    verify(n, {1, 0, 0});
+    // Turn the deformed paper a quarter turn and move the neighbour independently.
+    for (unsigned i = 0; i < 3; ++i) {
+        const auto p = vertices[i].position;
+        vertices[i].position = {-p.y, p.x, p.z};
+        vertices[i].normal = {-n.y, n.x, n.z};
+        vertices[i + 3].position.z += .5f;
+    }
+    printed.update(vertices);
+    verify(vertices[0].normal, {0, 1, 0});
+    auto collapsed = vertices;
+    collapsed[2].position = collapsed[0].position;
+    printed.update(collapsed);
+    check(totalArea(printed.geometry()) == 0 && printed.geometry().minimum == printed.geometry().maximum,
+          "Collapsed receiver left the lifted ink visible");
+    printed.update(vertices);
+    verify(vertices[0].normal, {0, 1, 0});
+    collapsed[2].position.z = std::numeric_limits<float>::quiet_NaN();
+    reject([&] { printed.update(collapsed); }, "Non-finite receiver accepted");
+    reject([&] { printed.update(std::span(vertices).first(5)); }, "Changed receiver vertex count accepted");
+    selection[2] = 6;
+    reject([&] { printed.bind(rest, selection, spec); }, "Invalid replacement index accepted");
+    verify(vertices[0].normal, {0, 1, 0});
+    vertices = rest;
+    printed.update(vertices);
+    printed.update(vertices);
+    verify({0, 0, 1}, {1, 0, 0});
+
+    spec.box.center.z = 1;
+    printed.bind(rest, paper, spec);
+    printed.update(vertices);
+    check(printed.geometry().empty(), "Empty projection retained earlier ink");
 }
 
 void testDecalReversalAndNormals() {
@@ -848,6 +949,7 @@ void testTimedCpuWorkload() {
 int main() {
     try {
         testDecalClippingAndBoundaries();
+        testDecalOnBendingReceiver();
         testDecalReversalAndNormals();
         testSlopedReceiver();
         testDecalOracleCases();

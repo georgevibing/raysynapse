@@ -39,6 +39,10 @@ export function parseStage(text) {
       assert(/^\d+$/.test(fields[0]) && Number(fields[0]) <= 2147483647);
       spec.surfaceDraw = Number(fields[0]);
     }
+    else if (kind === 'rig-stamp' && !spec.stamp && fields.length === 15) {
+      spec.stamp = fields.map(Number);
+      assert(spec.stamp.every(Number.isFinite), 'Invalid rig-stamp');
+    }
     else if (kind === 'rig-origin' && !spec.rigOrigin && fields.length === 3) {
       spec.rigOrigin = fields.map(Number);
       assert(spec.rigOrigin.every(x => Number.isFinite(x) && Math.abs(x) <= 10000));
@@ -64,6 +68,7 @@ export function parseStage(text) {
       assert(spec.key.every(Number.isFinite));
     } else throw Error('Unsupported or repeated stage record ' + kind);
   }
+  assert(!spec.stamp || spec.surfaceDraw != null, 'rig-stamp requires rig-surface');
   assert(spec.view, 'Stage requires a view');
   return spec;
 }

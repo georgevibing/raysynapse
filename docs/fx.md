@@ -72,11 +72,41 @@ The first green value becomes 102. The second stays 200. At half coverage the mi
 
 ## Keep the projection attached
 
-The scene overload uses the receiver’s cached world transform. For a rigid moving object, project its local vertices and draw index slice with the span overload, omit the world matrix, specify the box in local space and attach the result to the receiver node. Reproject if the surface deforms. Use a shallow box and a positive `minNormalDot` to exclude neighbouring surfaces. An optional `edgeFade` in [0, 0.5] fades toward both depth limits. Corners are clipped against six planes and winding accounts for mirrored source transforms.
+The scene overload uses the receiver’s cached world transform. For a rigid moving object, project its local vertices and draw index slice with the span overload, omit the world matrix, specify the box in local space and attach the result to the receiver node. For bending surfaces [bind the print once](#print-on-a-bending-mesh) and update after deformation. Use a shallow box and a positive `minNormalDot` to exclude neighbouring surfaces. An optional `edgeFade` in [0, 0.5] fades toward both depth limits. Corners are clipped against six planes and winding accounts for mirrored source transforms.
 
 Try it in [Night Shift](../examples/game/README.md). Press **N**, look down, then hold **Z**. The printed ticket should stay on the paper between the bindings. Press **X**, turn and press **N** again. The old ticket should disappear with its box. The [parcel builder](../examples/game/props.hpp) clips once in local space and uses the same scene node for the wrapper and print. The narrow projector depth and facing test exclude the sides and bottom.
 
 The projector creates a separate surface draw. It does not write into the receiver’s normal or roughness textures. Use [regular materials](../engine/render/material.hpp) and inspect oblique views for depth conflicts. Keep `surfaceOffset` within both the budget and the box half-depth.
+
+## Print on a bending mesh
+
+Use [DecalBinding](../engine/render/decal-binding.hpp) for a label that should follow a skinned or morphed mesh. Define the box in the receiver's local rest pose, select only its front triangles and bind once. Each index must refer to the supplied vertex span.
+
+```cpp
+#include <engine/render/decal-binding.hpp>
+
+using namespace engine::render;
+
+fx::DecalBinding makePrint(std::span<const Vertex> rest,
+                           std::span<const std::uint32_t> face,
+                           fx::DecalSpec mark) {
+    fx::DecalBinding print;
+    print.bind(rest, face, mark);
+    return print;
+}
+
+const fx::Geometry& followPose(fx::DecalBinding& print,
+                              std::span<const Vertex> skinned) {
+    print.update(skinned);
+    return print.geometry();
+}
+```
+
+1. Check `geometry().empty()`. If the box missed, check the normal, depth and local origin. Reserve the index and vertex ranges once. Keep the receiver's node. Assign a material to the print.
+2. After skinning, supply the same number and order of local vertices. The binding only visits attached triangles. Refresh the draw bounds and vertex data before publishing. Read the updated vertex span again after each call. UVs, tint and topology stay fixed. A closed triangle leaves no visible ink until it opens again.
+3. Keep the old positions for motion vectors. On first use, cuts and replacement set previous and current positions equal. Rebind on remeshing or reorder, even if the vertex count matches. A rejected update leaves the last good geometry intact. Do not present an old print over a new pose. Keep the prior complete frame or hide the print.
+
+[Try the moving ticket](../examples/night-line/README.md#bend-the-ticket) in both players. Compare `ticket-stamp.stage` and `ticket.stage` at frame 38. The cancellation stripe should cross the same coupon as the paper curls. The [viewer implementation](../examples/model-viewer/rig-stamp.hpp) packs the previous position into each opaque vertex and includes the mark in the actor upload. This example uses one solid material. Layering a normal or roughness change into the receiver requires a separate material operation.
 
 ## Animate safely
 

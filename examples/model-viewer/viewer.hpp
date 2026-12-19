@@ -324,6 +324,7 @@ class Viewer {
                 nextScene->nodes.at(actor.node).local[3] += glm::vec4(nextStage.rigOrigin, 0);
                 options.prefix = nextEffects.range();
                 options.surfaceDraw = nextStage.surfaceDraw;
+                options.stamp = nextStage.stamp;
                 nextClips.attachActor(*nextScene, std::move(actor), options, prior);
                 nextBounds = motionBounds(nextClips, *nextScene);
             }

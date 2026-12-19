@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dynamic-range.hpp"
+#include "rig-stamp.hpp"
 #include "scene_view.hpp"
 #include <engine/animation/import.hpp>
 #include <engine/animation/surface.hpp>
@@ -12,6 +13,7 @@
 #include <filesystem>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -31,6 +33,7 @@ struct ClipOptions {
     DynamicRange prefix{};         // Optional dynamic RGBA draws preceding the final actor.
     int surfaceDraw = -1;          // Optional actor-local draw with independent vertex indices.
     double initialPhase = 0;      // Fraction of the selected clip, independent of its new duration.
+    std::optional<RigStamp> stamp{};
 };
 
 // Opt-in rigged-model playback adapter for the model viewer.
@@ -107,6 +110,8 @@ class ClipPlayer {
             throw std::invalid_argument("Packed motion requires an opaque rig with opaque vertex colours");
         if (options.surfaceDraw < -1)
             throw std::invalid_argument("Invalid surface draw");
+        if (options.stamp && options.surfaceDraw < 0)
+            throw std::invalid_argument("rig-stamp requires rig-surface");
         if (options.surfaceDraw >= 0) {
             const auto part = static_cast<uint32_t>(options.surfaceDraw);
             if (part >= mesh.drawCount)
@@ -134,6 +139,12 @@ class ClipPlayer {
             const auto rest = std::span(rig.vertices).subspan(*low - mesh.firstVertex, next.surfaceCount_);
             if (!next.frames_.bind(rest, indices, *low))
                 throw std::invalid_argument("Cannot prepare surface triangles");
+            if (options.stamp) {
+                next.stamp_ = std::make_unique<BoundStamp>(scene, *options.stamp, draw.node, rest, indices, *low);
+                next.stampLift_ = options.stamp->lift;
+                next.range_ = DynamicRange(scene, mesh.firstDraw, scene.draws.size() - mesh.firstDraw,
+                                           mesh.firstVertex, scene.vertices.size() - mesh.firstVertex);
+            }
         }
         scene.updateWorld();
         next.dirty_ = true;
@@ -215,11 +226,18 @@ class ClipPlayer {
     [[nodiscard]] bool dirty() const noexcept { return active() && dirty_; }
     [[nodiscard]] bool pendingCut() const noexcept { return active() && pendingCut_; }
     [[nodiscard]] uint64_t publishedRevision() const noexcept { return publishedRevision_; }
+    [[nodiscard]] float stampLift() const noexcept { return stampLift_; }
 
     [[nodiscard]] glm::vec3 actorLocalMinimum() const noexcept {
+        if (stamp_)
+            return dirty_ ? player_.minimum() - glm::vec3(stampLift_)
+                          : glm::min(player_.minimum(), stamp_->minimum());
         return active() ? player_.minimum() : glm::vec3(0.0f);
     }
     [[nodiscard]] glm::vec3 actorLocalMaximum() const noexcept {
+        if (stamp_)
+            return dirty_ ? player_.maximum() + glm::vec3(stampLift_)
+                          : glm::max(player_.maximum(), stamp_->maximum());
         return active() ? player_.maximum() : glm::vec3(0.0f);
     }
     [[nodiscard]] const ModelBounds& restBounds() const noexcept { return restBounds_; }
@@ -229,8 +247,8 @@ class ClipPlayer {
         if (!active() || actor_->node >= scene.nodes.size())
             throw std::logic_error("No active animated actor in scene");
         const glm::mat4& world = scene.nodes[actor_->node].world;
-        const glm::vec3 localLo = player_.minimum();
-        const glm::vec3 localHi = player_.maximum();
+        const glm::vec3 localLo = actorLocalMinimum();
+        const glm::vec3 localHi = actorLocalMaximum();
         glm::vec3 lo(std::numeric_limits<float>::infinity());
         glm::vec3 hi(-std::numeric_limits<float>::infinity());
         for (int c = 0; c < 8; ++c) {
@@ -416,8 +434,13 @@ class ClipPlayer {
             if (!actor_->skin(scene, player_, true))
                 return false;
         }
-        if (surfaceCount_ && !frames_.update(std::span(scene.vertices).subspan(surfaceStart_, surfaceCount_)))
-            return false;
+        if (surfaceCount_) {
+            const auto surface = std::span(scene.vertices).subspan(surfaceStart_, surfaceCount_);
+            if (!frames_.update(surface))
+                return false;
+            if (stamp_)
+                stamp_->update(scene, surface, packedMotion_, motionReset_);
+        }
         publishedRevision_ = scene.deform.revision;
         motionLive_ = packedMotion_ && !motionReset_;
         dirty_ = false;
@@ -465,6 +488,8 @@ class ClipPlayer {
     DynamicRange prefix_, range_;
     engine::animation::Player player_;
     engine::animation::SurfaceFrames frames_;
+    std::unique_ptr<BoundStamp> stamp_;
+    float stampLift_ = 0;
     size_t surfaceStart_ = 0, surfaceCount_ = 0;
     int clipIndex_ = -1;
     bool looping_ = true;
