@@ -142,6 +142,8 @@ inline Input scripted(unsigned frame) {
         input.edges = bit(Key::digit2);
     if (frame == 120)
         input.edges = bit(Key::digit3);
+    if (frame == 240)
+        input.edges = bit(Key::digit3); // From the dissolve to the wobble.
     if (frame == 300)
         input.edges = bit(Key::digit1);
     return input;

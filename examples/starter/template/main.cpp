@@ -3,6 +3,7 @@
 #include "host/hud.hpp"
 #include "host/state.hpp"
 #include "host/world.hpp"
+#include "looks.hpp"
 #include "moves.hpp"
 #include "raster.hpp"
 
@@ -13,7 +14,7 @@ using namespace engine;
 using glm::vec2, glm::vec3, glm::vec4;
 
 class MyGame final : public host::Game {
-    enum Look { standard = -1, toon = 0, dissolve = 1 };
+    using Look = looks::Look;
 
     gpu::Config config;
     std::filesystem::path content;
@@ -24,7 +25,7 @@ class MyGame final : public host::Game {
     host::FreeFlight flight;
     vec3 position{0}; // Of the player. WASD moves it.
     float heading = .5f, time = 0, resting = 0;
-    Look look = standard;
+    Look look = looks::standard;
     bool motionFilter = false;
     host::OutputSwitch output; // 5 switches HDR, 6 automatic exposure.
     stage::UpdateReport animation;
@@ -36,11 +37,9 @@ class MyGame final : public host::Game {
 
     gpu::Quality quality() const {
         auto q = raster::quality(sky);
-        q.shaders = {"toon", "dissolve"};
+        q.shaders = looks::shaders;
         return q;
     }
-    // 0 is whole and 1 is gone. The model burns away and returns.
-    float burn() const { return .5f - .5f * std::cos(lookTime * 1.2f); }
     render::Perspective camera(float aspect) const {
         const vec3 eye = position + vec3(0, 2.1f, 4.2f), target = position + vec3(0, .85f, 0);
         return {eye, glm::normalize(target - eye), .75f, aspect, .05f, 120};
@@ -83,9 +82,9 @@ class MyGame final : public host::Game {
                 lookTime = 0;
             }
         };
-        choose(host::Key::digit1, standard);
-        choose(host::Key::digit2, toon);
-        choose(host::Key::digit3, dissolve);
+        choose(host::Key::digit1, looks::standard);
+        choose(host::Key::digit2, looks::toon);
+        choose(host::Key::digit3, looks::third(look));
         if (input.pressed(host::Key::digit4)) {
             motionFilter = !motionFilter;
             pipeline->reset(); // A fair comparison starts without history from the other setting.
@@ -130,10 +129,8 @@ class MyGame final : public host::Game {
                 world->loop(model);
             else if (!moves.drive(*world, model, world->placed(model, at, heading), seconds, speed, turning, eye))
                 world->play(model, speed > 0 ? "walk" : "idle");
-            for (auto& material : world->materials(model)) {
-                material.shader = look;
-                material.parameters = look == toon ? vec4(4, .6f, 0, 0) : vec4(burn(), 2.8f * model.scale, 4, 0);
-            }
+            for (auto& material : world->materials(model))
+                looks::apply(material, look, lookTime, model.scale); // See looks.hpp.
         }
         animation = world->animate(seconds); // A rejected pose freezes only the affected copy.
     }

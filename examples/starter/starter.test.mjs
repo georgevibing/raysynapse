@@ -34,8 +34,8 @@ const pin = { repository: 'https://github.com/example/renderer.git', revision: '
 test('a project is complete, named and pinned to one renderer revision', (t) => {
   const { folder, title } = createProject(join(temporary(t), 'my-first_game'), { renderer: pin });
   assert.equal(title, 'My first game');
-  for (const file of ['main.cpp', 'raster.hpp', 'CMakeLists.txt', 'dev', 'dev.cmd', 'dev.mjs', 'README.md', '.gitignore', '.gitattributes', 'raysynapse.json', 'game.json',
-    'models/robot.glb', 'host/hud.hpp', 'host/resolution.hpp', 'fonts/NotoSans.ttf', 'fonts/OFL.txt', 'shaders/toon.slang', 'shaders/dissolve.slang', 'host/web/host.js', 'host/web/support.js'])
+  for (const file of ['main.cpp', 'raster.hpp', 'looks.hpp', 'CMakeLists.txt', 'dev', 'dev.cmd', 'dev.mjs', 'README.md', '.gitignore', '.gitattributes', 'raysynapse.json', 'game.json',
+    'models/robot.glb', 'host/hud.hpp', 'host/resolution.hpp', 'fonts/NotoSans.ttf', 'fonts/OFL.txt', 'shaders/toon.slang', 'shaders/dissolve.slang', 'shaders/wobble.slang', 'host/web/host.js', 'host/web/support.js'])
     assert(existsSync(join(folder, file)), file);
   assert.deepEqual(JSON.parse(readFileSync(join(folder, 'raysynapse.json'), 'utf8')), { title, renderer: pin });
   // The checkout that made it is used on this computer only and is never committed.

@@ -11,8 +11,8 @@
   },
   "materials": {},
   "text": [
-    { "words": "WASD move   Space copy   1 standard   2 toon   3 dissolve   ` fly", "at": [34, 88], "size": 20, "when": "wide" },
+    { "words": "WASD move   Space copy   1 standard   2 toon   3 dissolve or wobble   ` fly", "at": [34, 88], "size": 20, "when": "wide" },
     { "words": "WASD move   Space copy   ` fly", "at": [34, 84], "size": 20, "when": "narrow" },
-    { "words": "1 standard   2 toon   3 dissolve", "at": [34, 114], "size": 20, "when": "narrow" }
+    { "words": "1 standard   2 toon   3 dissolve or wobble", "at": [34, 114], "size": 20, "when": "narrow" }
   ]
 }
