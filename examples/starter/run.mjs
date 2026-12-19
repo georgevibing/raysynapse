@@ -7,6 +7,7 @@ import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { delimiter, dirname, join, relative, resolve } from 'node:path';
 import { SLANG, ToolError as Stop, bundledTools, fetchSlang, findEmscripten, findSlang, findVisualStudio, studioEnvironment, which } from '../../tools/toolchain.mjs';
+import { defaultBasisCacheDir, fetchAllBasis, hasCachedBasis } from '../../engine/assets/basis.mjs';
 import { develop } from './live.mjs';
 import { describe, fileName, knownToWindows, packageWeb, packageWindows, builtProgram, serveFolder } from './package.mjs';
 
@@ -137,7 +138,8 @@ async function build(project, context, web, clean, { textures = 'fast' } = {}) {
   const library = process.platform === 'darwin' ? 'DYLD_LIBRARY_PATH' : 'LD_LIBRARY_PATH';
   const env = windows ? tool.env : { ...tool.env, [library]: [resolve(dirname(slangc), '../lib'), tool.env[library]].filter(Boolean).join(delimiter) };
   const environment = { env, cwd: project };
-  const basisCache = [process.env.RAYSYNAPSE_BASIS_DIR, join(context.root, 'out/tools/basis-1.50.0.2')].find((d) => d && existsSync(join(d, 'transcoder/basisu_transcoder.cpp')));
+  const basisDir = process.env.RAYSYNAPSE_BASIS_DIR || defaultBasisCacheDir(context.root);
+  const basisCache = existsSync(join(basisDir, 'transcoder/basisu_transcoder.cpp')) ? basisDir : null;
   step(tool.cmake, ['-S', project, '-B', folder, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', `-DCMAKE_MAKE_PROGRAM=${tool.ninja}`,
     `-DRAYSYNAPSE_ROOT=${context.root.replaceAll('\\', '/')}`, `-DSLANGC=${slangc}`, `-DNODE_EXECUTABLE=${process.execPath}`,
     `-DGAME_TEXTURES=${textures}`,
@@ -171,6 +173,10 @@ function origin(project, context) {
 
 async function packageGame(project, options, context) {
   const { title } = settingsOf(project);
+  // Populate the unified Basis Universal cache once (Wasm encoder/transcoder + C++ transcoder)
+  // so every packaged target builds offline from the same cache directory.
+  const basisDir = process.env.RAYSYNAPSE_BASIS_DIR || defaultBasisCacheDir(context.root);
+  if (!hasCachedBasis('all', basisDir)) await fetchAllBasis({ cacheDir: basisDir });
   const made = [];
   for (const target of options.targets) {
     await build(project, context, target === 'web', options.clean, { textures: 'compressed' });

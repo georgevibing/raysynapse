@@ -42,8 +42,11 @@ EMSCRIPTEN_KEEPALIVE const char* gameTextureStats() {
     if (!game)
         return "{}";
     const auto stats = game->renderer().textureStats();
-    const auto fmt = engine::render::formatName(stats.chosenFormat);
-    textureJson = "{\"format\":\"" + fmt + "\",\"summary\":\"" + engine::render::compressionSummary(stats.support) +
+    const auto uploaded = stats.uploadedFormats();
+    const auto preferred = engine::render::formatName(stats.preferredFormat);
+    textureJson = "{\"uploaded\":\"" + uploaded + "\",\"preferred\":\"" + preferred +
+                  "\",\"format\":\"" + uploaded + "\",\"summary\":\"" + engine::render::compressionSummary(stats.support) +
+                  "\",\"fallbackReason\":\"" + stats.fallbackReason +
                   "\",\"forcedUncompressed\":" + (stats.support.forceUncompressed ? "true" : "false") +
                   ",\"bc\":" + (stats.support.bc ? "true" : "false") +
                   ",\"astc\":" + (stats.support.astc ? "true" : "false") +

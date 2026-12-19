@@ -318,11 +318,15 @@ void smoke(const Options& options) {
     if (!options.capture.empty())
         game->renderer().capture(options.capture);
     const auto tex = game->renderer().textureStats();
-    std::cout << "textures format=" << engine::render::formatName(tex.chosenFormat)
+    std::cout << "textures uploaded=" << tex.uploadedFormats()
+              << " preferred=" << engine::render::formatName(tex.preferredFormat)
               << " gpuBytes=" << tex.gpuBytes << " sourceBytes=" << tex.sourceBytes
               << " count=" << tex.count << " compressed=" << tex.compressedCount
               << " transcoded=" << tex.transcodedCount
-              << " forced=" << (tex.support.forceUncompressed ? 1 : 0) << std::endl;
+              << " forced=" << (tex.support.forceUncompressed ? 1 : 0);
+    if (!tex.fallbackReason.empty())
+        std::cout << " fallback=\"" << tex.fallbackReason << "\"";
+    std::cout << std::endl;
     std::cout << "Drew " << options.smoke << " frames" << std::endl;
 }
 

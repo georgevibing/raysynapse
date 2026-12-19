@@ -63,12 +63,19 @@ async function download(file, progress) {
   return new Blob(parts).arrayBuffer();
 }
 const failure = () => runtime.UTF8ToString(runtime._gameFailure());
-const refreshTextures = () => {
-  if (!runtime?._gameTextureStats) return;
-  try {
-    status.textures = JSON.parse(runtime.UTF8ToString(runtime._gameTextureStats()));
-  } catch { /* Keep previous texture stats. */ }
-};
+// Read texture upload stats on demand instead of formatting and parsing JSON every frame.
+Object.defineProperty(status, 'textures', {
+  enumerable: true,
+  configurable: true,
+  get() {
+    if (!runtime?._gameTextureStats) return null;
+    try {
+      return JSON.parse(runtime.UTF8ToString(runtime._gameTextureStats()));
+    } catch {
+      return null;
+    }
+  },
+});
 
 // The quality name stays available to existing hosts. Resolution adds the reason and actual pixel size.
 function report() {
@@ -289,7 +296,6 @@ function frame(now) {
   fit();
   status.held = held | touch.held();
   if (!runtime._stepGame(seconds, canvas.width, canvas.height, status.held, edges | touch.take(), look[0], look[1])) return fail(failure());
-  refreshTextures();
   edges = 0;
   look = [0, 0];
   if (++status.frames !== WARM) return void requestAnimationFrame(frame);
@@ -309,7 +315,6 @@ async function smoke(total) {
     await new Promise(requestAnimationFrame);
   }
   await device.queue.onSubmittedWorkDone();
-  refreshTextures();
   if (status.state !== 'failed') status.state = 'done';
 }
 
@@ -344,7 +349,6 @@ async function boot() {
   report();
   const forceUncompressed = params.get('textures') === 'uncompressed' ? 1 : 0;
   if (!runtime._startGame(canvas.width, canvas.height, PRESETS.indexOf(status.quality), forceUncompressed)) throw Error(failure());
-  refreshTextures();
   await prepared();
   if (status.state === 'failed') return;
   // ./dev --web adds a script that puts saved files into the running game. It finds the game here.

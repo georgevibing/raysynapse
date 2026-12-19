@@ -1408,7 +1408,7 @@ function classifyUnsupportedExtension(extName, isRequired, builder) {
   });
 }
 
-function analyzeGltfJson(json, binChunk, builder, fileInfo, packStats) {
+function analyzeGltfJson(json, binChunk, builder, fileInfo, packStats, textureMode = 'fast') {
   const stats = emptyStats(packStats);
   const extInfo = emptyExtensions();
 
@@ -1849,20 +1849,18 @@ function analyzeGltfJson(json, binChunk, builder, fileInfo, packStats) {
               estimatedTexBytes += rgbaBytes;
               const aligned = sniff.width % 4 === 0 && sniff.height % 4 === 0;
               const compressedBytes = aligned ? blockChainBytes(sniff.width, sniff.height, fullLevels) : rgbaBytes;
+              const compressedMode = textureMode === 'compressed' && aligned;
               inspectedTextures.push({
                 name: imgLabel,
                 width: sniff.width,
                 height: sniff.height,
                 levels: fullLevels,
                 sourceFormat: sniff.kind === 'ktx2' ? `ktx2 (${sniff.codec})` : sniff.kind,
-                storedFormat: 'rgba8/srgb8',
-                storedBytes: rgbaBytes,
-                gpuBytes: {
-                  bc: rgbaBytes,
-                  astc: rgbaBytes,
-                  etc2: rgbaBytes,
-                  uncompressed: rgbaBytes,
-                },
+                storedFormat: compressedMode ? 'uastc/uastcsrgb' : 'rgba8/srgb8',
+                storedBytes: compressedMode ? compressedBytes : rgbaBytes,
+                gpuBytes: compressedMode
+                  ? { bc: compressedBytes, astc: compressedBytes, etc2: rgbaBytes, uncompressed: rgbaBytes }
+                  : { bc: rgbaBytes, astc: rgbaBytes, etc2: rgbaBytes, uncompressed: rgbaBytes },
                 compressedGpuBytes: compressedBytes,
               });
             }
@@ -2452,6 +2450,7 @@ export function inspectGlb(input, options = {}) {
         builder,
         fileInfo,
         opts.packStats ?? null,
+        opts.textures === 'compressed' ? 'compressed' : 'fast',
       );
       stats = analyzed.stats;
       extInfo = analyzed.extInfo;
@@ -2480,15 +2479,23 @@ export function inspectGlb(input, options = {}) {
   }
 
   const built = builder.build(fileInfo, stats, extInfo, Boolean(opts.packStats));
+  const textureMode = opts.textures === 'compressed' ? 'compressed' : 'fast';
   const textures = Array.isArray(opts.packTextures) ? opts.packTextures : inspectedTextures;
-  const textureTotals = { count: textures.length, storedBytes: 0, gpuBytes: { bc: 0, astc: 0, etc2: 0, uncompressed: 0 } };
+  const textureTotals = {
+    count: textures.length,
+    storedBytes: 0,
+    gpuBytes: { bc: 0, astc: 0, etc2: 0, uncompressed: 0 },
+    packagedBytes: 0,
+  };
   for (const t of textures) {
     textureTotals.storedBytes += t.storedBytes ?? 0;
     textureTotals.gpuBytes.bc += t.gpuBytes?.bc ?? t.storedBytes ?? 0;
     textureTotals.gpuBytes.astc += t.gpuBytes?.astc ?? t.storedBytes ?? 0;
     textureTotals.gpuBytes.etc2 += t.gpuBytes?.etc2 ?? t.storedBytes ?? 0;
     textureTotals.gpuBytes.uncompressed += t.gpuBytes?.uncompressed ?? t.storedBytes ?? 0;
+    textureTotals.packagedBytes += t.compressedGpuBytes ?? t.gpuBytes?.bc ?? t.storedBytes ?? 0;
   }
+  built.textureMode = textureMode;
   built.textures = textures;
   built.textureTotals = textureTotals;
   return built;
@@ -2697,6 +2704,13 @@ export function formatImportReportText(report, options = {}) {
       `  Total: stored=${fmtBytes(totals.storedBytes)}, GPU BC=${fmtBytes(totals.gpuBytes.bc)}, ` +
         `ASTC=${fmtBytes(totals.gpuBytes.astc)}, uncompressed=${fmtBytes(totals.gpuBytes.uncompressed)}`,
     );
+    if (report.textureMode !== 'compressed' && totals.packagedBytes && totals.packagedBytes < totals.storedBytes) {
+      out.push(
+        `  Packaged (--textures compressed): stored=${fmtBytes(totals.packagedBytes)}, ` +
+          `GPU BC=${fmtBytes(totals.packagedBytes)}, ASTC=${fmtBytes(totals.packagedBytes)}, ` +
+          `uncompressed=${fmtBytes(totals.gpuBytes.uncompressed)}`,
+      );
+    }
   }
 
   if (report.truncated) {

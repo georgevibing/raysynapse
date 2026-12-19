@@ -1058,12 +1058,22 @@ async function decodeKtx2Pixels(imageSpec, customDecoder) {
       throw new Error(`Image ${index} decoded as ${w}x${h}, contradicting header ${expectedW}x${expectedH}`);
     }
     const target = basis.transcoder_texture_format.cTFRGBA32.value;
-    const size = ktx.getImageTranscodedSizeInBytes(0, 0, 0, target);
-    const rgba = new Uint8Array(size);
-    if (!ktx.transcodeImage(rgba, 0, 0, 0, target, 0, -1, -1)) {
-      throw new Error(`Image ${index} failed KTX2 Basis transcoding`);
+    const levels = ktx.getLevels();
+    const mips = [];
+    let lw = w,
+      lh = h;
+    for (let i = 0; i < levels; ++i) {
+      const size = ktx.getImageTranscodedSizeInBytes(i, 0, 0, target);
+      const rgba = new Uint8Array(size);
+      if (!ktx.transcodeImage(rgba, i, 0, 0, target, 0, -1, -1)) {
+        throw new Error(`Image ${index} failed KTX2 Basis transcoding at mip ${i}`);
+      }
+      const expectedBytes = lw * lh * 4;
+      mips.push(rgba.byteLength === expectedBytes ? rgba : rgba.subarray(0, expectedBytes));
+      lw = Math.max(1, lw >> 1);
+      lh = Math.max(1, lh >> 1);
     }
-    return { width: w, height: h, data: rgba.subarray(0, w * h * 4) };
+    return { width: w, height: h, data: mips[0], mips: levels > 1 ? mips : undefined };
   } finally {
     ktx.close();
     ktx.delete();
@@ -2518,9 +2528,11 @@ export async function packGlb(arrayBuffer, options = {}) {
   let parsedGlb = null;
   try {
     parsedGlb = readGlbContainer(arrayBuffer, warn);
-    const packed = await packParsedGlb(parsedGlb, warn, options?.camera === true, options?.decodeKtx2);
+    const reportMode = options?.textures === 'compressed' ? 'compressed' : 'fast';
+    const packed = await packParsedGlb(parsedGlb, warn, options?.camera === true, options?.decodeKtx2, reportMode);
     const report = inspectGlb(arrayBuffer, {
       fileName: options?.fileName,
+      textures: reportMode,
       packWarnings,
       packStats: packed.stats,
       packTextures: packed.textures,
@@ -2539,7 +2551,7 @@ export async function packGlb(arrayBuffer, options = {}) {
   }
 }
 
-async function packParsedGlb({ json, binChunk }, warn, includeCamera, decodeKtx2) {
+async function packParsedGlb({ json, binChunk }, warn, includeCamera, decodeKtx2, reportMode = 'fast') {
   const { used, required } = validateAssetAndExtensions(json, warn);
   const hasQuantization = used.has('KHR_mesh_quantization') || required.has('KHR_mesh_quantization');
 
@@ -2845,30 +2857,57 @@ async function packParsedGlb({ json, binChunk }, warn, includeCamera, decodeKtx2
       : spec.mime === 'image/ktx2' ? `ktx2 (${spec.codec || 'basis'})`
       : spec.mime === 'image/jpeg' ? 'jpeg'
       : 'png';
+  const blockChainBytes = (width, height, levels) => {
+    let total = 0, w = width, h = height;
+    for (let i = 0; i < levels; ++i) {
+      total += Math.ceil(w / 4) * Math.ceil(h / 4) * 16;
+      w = Math.max(1, w >> 1);
+      h = Math.max(1, h >> 1);
+    }
+    return total;
+  };
   const recordCost = (name, tex, srcFmt) => {
-    const storedBytes = tex.mips.reduce((sum, m) => sum + m.byteLength, 0);
-    const storedFormat = tex.format === FORMAT_SRGB8 ? 'srgb8' : 'rgba8';
+    const rgbaBytes = tex.mips.reduce((sum, m) => sum + m.byteLength, 0);
+    const srgb = tex.format === FORMAT_SRGB8;
+    const aligned = tex.width % 4 === 0 && tex.height % 4 === 0;
+    const blockBytes = aligned ? blockChainBytes(tex.width, tex.height, tex.mips.length) : rgbaBytes;
+    const compressed = reportMode === 'compressed' && aligned;
     textureCosts.push({
       name,
       width: tex.width,
       height: tex.height,
       levels: tex.mips.length,
       sourceFormat: srcFmt,
-      storedFormat,
-      storedBytes,
-      gpuBytes: { bc: storedBytes, astc: storedBytes, etc2: storedBytes, uncompressed: storedBytes },
+      storedFormat: compressed ? (srgb ? 'uastcsrgb' : 'uastc') : (srgb ? 'srgb8' : 'rgba8'),
+      storedBytes: compressed ? blockBytes : rgbaBytes,
+      gpuBytes: compressed
+        ? { bc: blockBytes, astc: blockBytes, etc2: rgbaBytes, uncompressed: rgbaBytes }
+        : { bc: rgbaBytes, astc: rgbaBytes, etc2: rgbaBytes, uncompressed: rgbaBytes },
+      compressedGpuBytes: blockBytes,
     });
+  };
+  const useAuthoredOrBuildMips = (pixels, srgb, opaque) => {
+    const expectedFull = Math.floor(Math.log2(Math.max(pixels.width, pixels.height))) + 1;
+    if (Array.isArray(pixels.mips) && pixels.mips.length === expectedFull) {
+      const mips = pixels.mips.map((level) => {
+        const copy = new Uint8Array(level);
+        if (opaque) for (let i = 3; i < copy.length; i += 4) copy[i] = 255;
+        return copy;
+      });
+      return { width: pixels.width, height: pixels.height, format: srgb ? FORMAT_SRGB8 : FORMAT_RGBA8, mips };
+    }
+    return buildMipChain(pixels.width, pixels.height, pixels.data, srgb, opaque);
   };
   for (const plan of texturePlans) {
     if (plan.kind === 'albedo') {
       const pixels = await acquirePixels(plan.spec);
-      const tex = buildMipChain(pixels.width, pixels.height, pixels.data, true, plan.opaque);
+      const tex = useAuthoredOrBuildMips(pixels, true, plan.opaque);
       releasePixels(plan.spec.index);
       outTextures.push({ name: plan.name, ...tex });
       recordCost(plan.name, tex, sourceLabel(plan.spec));
     } else if (plan.kind === 'normal') {
       const pixels = await acquirePixels(plan.spec);
-      const tex = buildMipChain(pixels.width, pixels.height, pixels.data, false, false);
+      const tex = useAuthoredOrBuildMips(pixels, false, false);
       releasePixels(plan.spec.index);
       outTextures.push({ name: plan.name, ...tex });
       recordCost(plan.name, tex, sourceLabel(plan.spec));

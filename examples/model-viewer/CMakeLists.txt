@@ -8,7 +8,18 @@ set(engine_root "${RAYSYNAPSE_ROOT}/engine")
 set(ENGINE_BUILD_ASSETS ON)
 set(ENGINE_BUILD_DEVICE ON)
 set(ENGINE_BUILD_ANIMATION ON)
-set(ENGINE_BASIS_TRANSCODER ON)
+set(_mv_basis_cache "${ENGINE_BASIS_CACHE_DIR}")
+if(NOT _mv_basis_cache AND DEFINED ENV{RAYSYNAPSE_BASIS_DIR} AND NOT "$ENV{RAYSYNAPSE_BASIS_DIR}" STREQUAL "")
+    set(_mv_basis_cache "$ENV{RAYSYNAPSE_BASIS_DIR}")
+endif()
+if(NOT _mv_basis_cache AND EXISTS "${RAYSYNAPSE_ROOT}/out/tools/basis-1.50.0.2/transcoder/basisu_transcoder.cpp")
+    set(_mv_basis_cache "${RAYSYNAPSE_ROOT}/out/tools/basis-1.50.0.2")
+endif()
+if(_mv_basis_cache AND EXISTS "${_mv_basis_cache}/transcoder/basisu_transcoder.cpp")
+    set(ENGINE_BASIS_TRANSCODER ON CACHE BOOL "Enable optional pinned Basis Universal transcoder for runtime UASTC textures")
+else()
+    set(ENGINE_BASIS_TRANSCODER OFF CACHE BOOL "Enable optional pinned Basis Universal transcoder for runtime UASTC textures")
+endif()
 set(_model_viewer_build_testing "${BUILD_TESTING}")
 set(BUILD_TESTING OFF)
 add_subdirectory("${engine_root}" renderer)
@@ -86,16 +97,22 @@ if(EMSCRIPTEN)
         DEPENDS "${engine_root}/animation/model-report.mjs"
         VERBATIM)
     list(APPEND staged_web "${player_dir}/model-report.mjs")
-    # Stage the pinned Basis Universal Wasm transcoder locally so dropped KTX2 GLBs decode offline.
-    add_custom_command(
-        OUTPUT "${player_dir}/basis_transcoder.js" "${player_dir}/basis_transcoder.wasm"
-        COMMAND "${MODEL_VIEWER_NODE}" --input-type=module -e
-            "import { copyFileSync, mkdirSync } from 'node:fs'; import { join } from 'node:path'; import { pathToFileURL } from 'node:url'; const { ensureBasisTranscoder, defaultBasisCacheDir } = await import(pathToFileURL(process.argv[1]).href); await ensureBasisTranscoder(); const src = defaultBasisCacheDir(); mkdirSync(process.argv[2], { recursive: true }); copyFileSync(join(src, 'basis_transcoder.js'), join(process.argv[2], 'basis_transcoder.js')); copyFileSync(join(src, 'basis_transcoder.wasm'), join(process.argv[2], 'basis_transcoder.wasm'));"
-            "${engine_root}/assets/basis.mjs" "${player_dir}"
-        DEPENDS "${engine_root}/assets/basis.mjs"
-        COMMENT "Staging Basis Universal Wasm transcoder for browser viewer"
-        VERBATIM)
-    list(APPEND staged_web "${player_dir}/basis_transcoder.js" "${player_dir}/basis_transcoder.wasm")
+    # Stage the pinned Basis Universal Wasm transcoder from the unified cache when present (no network fetch).
+    set(_mv_wasm_dir "${_mv_basis_cache}")
+    if(NOT _mv_wasm_dir AND EXISTS "${RAYSYNAPSE_ROOT}/out/tools/basis-1.50.0.2/basis_transcoder.wasm")
+        set(_mv_wasm_dir "${RAYSYNAPSE_ROOT}/out/tools/basis-1.50.0.2")
+    endif()
+    if(_mv_wasm_dir AND EXISTS "${_mv_wasm_dir}/basis_transcoder.js" AND EXISTS "${_mv_wasm_dir}/basis_transcoder.wasm")
+        foreach(_basis_wasm basis_transcoder.js basis_transcoder.wasm)
+            add_custom_command(
+                OUTPUT "${player_dir}/${_basis_wasm}"
+                COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_mv_wasm_dir}/${_basis_wasm}" "${player_dir}/${_basis_wasm}"
+                DEPENDS "${_mv_wasm_dir}/${_basis_wasm}"
+                COMMENT "Staging cached ${_basis_wasm} for browser viewer"
+                VERBATIM)
+            list(APPEND staged_web "${player_dir}/${_basis_wasm}")
+        endforeach()
+    endif()
     if(staged_web)
         add_custom_target(model-viewer-web-assets DEPENDS ${staged_web})
         add_dependencies(model-viewer model-viewer-web-assets)
