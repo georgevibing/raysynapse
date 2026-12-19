@@ -35,6 +35,7 @@ The line under the title shows how many blocks are loaded, how many robots are p
 | The crowd | `stage::Stage(budget, stage::Skin::gpu)` and `Quality::skinning = stage.skinning()`. `stage.reserve` keeps room for the blocks, so a block that arrives never moves the crowd | [Pose crowds on the GPU](../../docs/stage.md#pose-crowds-on-the-gpu) |
 | Clothes | `stage.retexture(robot, "Shell", image)` with a pattern made in code | [Change a texture](../../docs/stage.md#change-a-texture-while-the-game-runs) |
 | The screen | Render target 0 has the screen's material, so its picture appears there in the main view. The corner of the HUD shows the same target | [Display targets](../../docs/display.md) |
+| Light | A cloud covers the sun for two seconds in every fifteen. `Effects::exposure` in automatic mode opens up in the gloom and closes again after it. The street and the monitor adapt separately. `DISTRICT=manual` (or `?district=manual`) pins `Lighting::exposure` | [Automatic exposure](../../docs/exposure.md) |
 | Quality | The main view exists at full size and at two thirds from the start. Enter draws the other one, without bloom when fast. Nothing is created when you switch | [Display targets](../../docs/display.md) |
 
 Each frame draws the monitor first and the main view second, then presents both. The robots are posed once and both views use that pose.
@@ -54,7 +55,10 @@ Each folder must be new. The browser check needs [Playwright](https://playwright
 - more than 8 pixels of a frame differ between robots posed on the GPU and on the CPU, which covers their shadows and their motion,
 - blocks stop loading or unloading, a block fails, or a step of the script does not happen,
 - a frame after the first six takes more than 33 ms without the level naming what happened in it,
-- the bytes the renderer holds for the scene, the posing or the views grow after the third lap, or the program's memory climbs by more than 5%.
+- the bytes the renderer holds for the scene, the posing or the views grow after the third lap, or the program's memory climbs by more than 5%,
+- the exposure opens by less than 2.5 EV under the cloud (frames 600 to 719), closes by less than 2.5 EV after it or ends more than 0.5 EV from the metered scene, or the frames as the cloud falls, under it, as the sun returns and after it do not show the change. It saves them as `cloud-falls.png`, `cloud-adapted.png`, `sun-returns.png` and `sun-adapted.png`.
+
+The pixel comparisons run with `manual`, so adaptation does not enter them.
 
 Then it prints, without judging them, the cost of the crowd with GPU and with CPU posing and the longest frame while the city loads, all at once and one block a frame.
 
