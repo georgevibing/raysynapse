@@ -1,4 +1,5 @@
-import {copyFileSync, cpSync, existsSync, readdirSync, readFileSync, mkdirSync, writeFileSync} from "node:fs";
+import {execFileSync} from "node:child_process";
+import {copyFileSync, existsSync, readdirSync, readFileSync, mkdirSync, writeFileSync} from "node:fs";
 import {posix as path} from "node:path";
 import {Marked, Renderer} from "marked";
 import {brand, head, icon, site, repo} from "./layout.mjs";
@@ -114,6 +115,74 @@ const clean = value => value.replace(/<[^>]+>/g,"").replaceAll("&amp;", "&").rep
 const esc = value => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 const route = id => id ? "docs/"+id+"/" : "docs/";
 
+const OPTIONAL_IDS = new Set([
+ "roadmap", "phase-review", "qualification", "progress", "fire-research",
+ "motion-review", "lens-reference", "review", "import", "game-review",
+ "game-measure", "fire-review", "changes", "releases", "notices",
+ "conduct", "security", "contributing"
+]);
+
+function builtRevision() {
+ if (existsSync("tools/revision.txt")) {
+  const rev = readFileSync("tools/revision.txt", "utf8").trim();
+  if (/^[0-9a-f]{7,40}$/i.test(rev)) return rev;
+ }
+ try {
+  const rev = execFileSync("git", ["rev-parse", "HEAD"], {encoding: "utf8", stdio: ["ignore", "pipe", "ignore"]}).trim();
+  if (/^[0-9a-f]{7,40}$/i.test(rev)) return rev;
+ } catch {}
+ return "main";
+}
+
+// Rewrite Markdown links outside fenced code blocks and inline code spans.
+function rewriteMarkdownLinks(markdown, rewriteHref) {
+ const lines = markdown.replace(/\r\n/g, "\n").split("\n");
+ let fence = null;
+ const out = [];
+ for (const line of lines) {
+  const fm = /^\s*(`{3,}|~{3,})/.exec(line);
+  if (fm) {
+   const marker = fm[1][0];
+   if (!fence) fence = { char: marker, len: fm[1].length };
+   else if (fence.char === marker && fm[1].length >= fence.len && /^\s*(?:`{3,}|~{3,})\s*$/.test(line)) fence = null;
+   out.push(line);
+   continue;
+  }
+  if (fence) {
+   out.push(line);
+   continue;
+  }
+  // Match Markdown links (including code-styled labels like [`foo`](bar)) before standalone inline code spans.
+  const rewritten = line.replace(
+   /(!?\[(?:`[^`]*`|\\.|[^\]\\])*\])\(([^)\s]+)([^)]*)\)|(`+[^`]*`+)/g,
+   (full, label, href, rest, code) => (code ? code : `${label}(${rewriteHref(href)}${rest})`),
+  );
+  const finalLine = rewritten.replace(/^(\s*\[[^\]]+\]:\s*)(\S+)(.*)$/, (full, prefix, href, rest) => `${prefix}${rewriteHref(href)}${rest}`);
+  out.push(finalLine);
+ }
+ return out.join("\n");
+}
+
+function makeMarkdownHrefRewriter(source, root, gameFrames, rev) {
+ return (href) => {
+  if (!href || /^(#|https?:|mailto:|data:)/i.test(href)) return href;
+  const cleanRaw = href.replace(/^<|>$/g, "");
+  const hashIdx = cleanRaw.indexOf("#");
+  const filePart = hashIdx >= 0 ? cleanRaw.slice(0, hashIdx) : cleanRaw;
+  const hash = hashIdx >= 0 ? cleanRaw.slice(hashIdx) : "";
+  if (!filePart) return cleanRaw;
+  const location = path.normalize(path.join(path.dirname(source), filePart)).replace(/^\/+/, "");
+  if (gameFrames.has(location)) return root + gameFrames.get(location);
+  if (location === "docs/rangefinder.png") return `${repo}/blob/${rev}/${location}`;
+  if (/^docs\/(?:api|recipes)\/[^/]+\.md$/.test(location) && existsSync(location)) {
+   return root + location + hash;
+  }
+  const page = pages.find(p => p[3] === location || p[3] === location + "/README.md");
+  if (page) return root + route(page[1]) + "index.md" + hash;
+  return `${repo}/blob/${rev}/${location}${hash}`;
+ };
+}
+
 // Fail before writing any page so a partial site is never published.
 function checkPages() {
  const problems = [];
@@ -133,6 +202,7 @@ function checkPages() {
 
 export function docs(output) {
  checkPages();
+ const rev = builtRevision();
  const gameFrames = new Map([
   ["examples/game/counter.png", "media/night-shift-counter.png"],
   ["examples/game/salute.png", "media/night-shift-salute.png"]
@@ -153,7 +223,7 @@ export function docs(output) {
     if (/^docs\/(?:api|recipes)\/[^/]+\.md$/.test(location) && existsSync(location)) {
       return root + location + (hash ? "#" + hash : "");
     }
-    return (page ? relative(page[1]) : repo + "/blob/main/" + location) + (hash ? "#" + hash : "");
+    return (page ? relative(page[1]) : repo + "/blob/" + rev + "/" + location) + (hash ? "#" + hash : "");
   };
   const parser = new Marked();
   const toc = [], seen = new Set();
@@ -188,35 +258,61 @@ ${pages.map(([section,slug,label],j)=> (section!==pages[j-1]?.[0]?`<p class="mic
 <article>${body}</article>
 <div class="jumps">${jump(pages[i-1],"← Previous")}${jump(pages[i+1],"Next →")}</div></main>
 <aside>${toc.length?'<p class="micro">On this page</p>':''}${toc.map(([a,t])=>`<a href="#${a}">${t}</a>`).join("")}
-<a class="source" href="${repo}/blob/main/${source}">View source ${icon("external")}</a></aside></div>
+<a class="source" href="${repo}/blob/${rev}/${source}">View source ${icon("external")}</a></aside></div>
 <dialog id="finder" aria-label="Search documentation"><div>${icon("search")}<input type="search" aria-label="Search sections" placeholder="Search pages and sections" autofocus><button aria-label="Close search">${icon("close")}</button></div><ul></ul></dialog>
 <script type="module" src="${root}docs.mjs"></script></body></html>`;
   mkdirSync(output+"/"+route(id),{recursive:true});
   writeFileSync(output+"/"+route(id)+"index.html",html);
-  // Plain Markdown copy beside every HTML guide for browsing agents.
-  writeFileSync(output+"/"+route(id)+"index.md",rawMarkdown);
+  // Plain Markdown copy beside every HTML guide with rewritten links that resolve in the built site (I8).
+  const rewrittenMd = rewriteMarkdownLinks(rawMarkdown, makeMarkdownHrefRewriter(source, root, gameFrames, rev));
+  writeFileSync(output+"/"+route(id)+"index.md", rewrittenMd);
  }
  writeFileSync(output+"/search.json", JSON.stringify(index));
- writeLlmsArtifacts(output);
+ writeLlmsArtifacts(output, gameFrames, rev);
  console.log("Generated",pages.length,"guides and",index.length,"search results");
 }
 
 function firstSummaryLine(markdown, fallback) {
   const lines = markdown.replace(/\r\n/g, "\n").split("\n");
+  let fence = null;
   for (const line of lines) {
+    const fm = /^\s*(`{3,}|~{3,})/.exec(line);
+    if (fm) {
+      const ch = fm[1][0];
+      if (!fence) fence = { ch, len: fm[1].length };
+      else if (fence.ch === ch && fm[1].length >= fence.len) fence = null;
+      continue;
+    }
+    if (fence) continue;
     const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("<!--") || trimmed.startsWith("Target:") || trimmed.startsWith("Headers:") || trimmed.startsWith("Note:") || trimmed.startsWith("```") || trimmed.startsWith("|")) continue;
-    return trimmed.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").slice(0, 160);
+    if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("<!--") || trimmed.startsWith(">") ||
+        trimmed.startsWith("Target:") || trimmed.startsWith("Headers:") || trimmed.startsWith("Note:") ||
+        trimmed.startsWith("|") || trimmed.startsWith("- ") || trimmed.startsWith("* ") ||
+        /^\d+\.\s/.test(trimmed) || trimmed.startsWith("![")) continue;
+    const cleaned = trimmed
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+      .replace(/`([^`]+)`/g, "$1")
+      .replace(/\*\*([^*]+)\*\*/g, "$1")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (cleaned.length < 25 || /^Follow\s/i.test(cleaned)) continue;
+    return cleaned.length <= 160 ? cleaned : cleaned.slice(0, 157).replace(/\s+\S*$/, "") + "...";
   }
   return fallback;
 }
 
-export function writeLlmsArtifacts(output) {
-  // Copy raw API digest and starter recipes Markdown files into out/site/docs/{api,recipes}/.
+export function writeLlmsArtifacts(output, gameFrames = new Map(), rev = builtRevision()) {
+  // Copy API digest and starter recipes Markdown files with rewritten links into out/site/docs/{api,recipes}/.
   for (const dir of ["docs/api", "docs/recipes"]) {
     if (!existsSync(dir)) continue;
     mkdirSync(output + "/" + dir, { recursive: true });
-    cpSync(dir, output + "/" + dir, { recursive: true });
+    for (const file of readdirSync(dir)) {
+      if (!file.endsWith(".md")) continue;
+      const src = dir + "/" + file;
+      const raw = readFileSync(src, "utf8");
+      const rewritten = rewriteMarkdownLinks(raw, makeMarkdownHrefRewriter(src, "../../", gameFrames, rev));
+      writeFileSync(output + "/" + src, rewritten);
+    }
   }
 
   const apiFiles = existsSync("docs/api")
@@ -247,7 +343,7 @@ export function writeLlmsArtifacts(output) {
   }
   writeFileSync(output + "/llms-full.txt", fullParts.join("\n") + "\n");
 
-  // llms.txt: llmstxt.org layout (title, one-paragraph summary, sections of links with one-line descriptions).
+  // llms.txt: llmstxt.org layout (title, one-paragraph summary, core sections, and ## Optional for records).
   const llms = [
     "# RaySynapse",
     "",
@@ -273,17 +369,44 @@ export function writeLlmsArtifacts(output) {
     const desc = firstSummaryLine(md, heading);
     llms.push(`- [${heading}](docs/recipes/${f}): ${desc}`);
   }
-  llms.push("", "## Guides");
+  const guidesList = [];
+  const optionalList = [];
   for (const [group, id, name, source] of pages) {
     if (id === "api" || id === "recipes") continue;
     const mdPath = route(id) + "index.md";
     const desc = firstSummaryLine(readFileSync(source, "utf8"), `${group} — ${name}`);
-    llms.push(`- [${name}](${mdPath}): ${desc}`);
+    const entry = `- [${name}](${mdPath}): ${desc}`;
+    if (OPTIONAL_IDS.has(id)) optionalList.push(entry);
+    else guidesList.push(entry);
   }
+  llms.push("", "## Guides", ...guidesList);
+  llms.push("", "## Optional", ...optionalList);
   writeFileSync(output + "/llms.txt", llms.join("\n") + "\n");
 }
 
-// Verify llms.txt layout, every link resolves inside output, llms-full.txt exists, and every HTML guide has a sibling index.md.
+function collectMarkdownLinks(markdown) {
+  const hrefs = [];
+  const lines = markdown.replace(/\r\n/g, "\n").split("\n");
+  let fence = null;
+  for (const line of lines) {
+    const fm = /^\s*(`{3,}|~{3,})/.exec(line);
+    if (fm) {
+      const ch = fm[1][0];
+      if (!fence) fence = { ch, len: fm[1].length };
+      else if (fence.ch === ch && fm[1].length >= fence.len && /^\s*(?:`{3,}|~{3,})\s*$/.test(line)) fence = null;
+      continue;
+    }
+    if (fence) continue;
+    for (const m of line.matchAll(/(!?\[(?:`[^`]*`|\\.|[^\]\\])*\])\(([^)\s]+)[^)]*\)|(`+[^`]*`+)/g)) {
+      if (!m[3] && m[2]) hrefs.push(m[2]);
+    }
+    const refM = /^\s*\[[^\]]+\]:\s*(\S+)/.exec(line);
+    if (refM) hrefs.push(refM[1]);
+  }
+  return hrefs;
+}
+
+// Verify llms.txt layout, every link in llms.txt AND every relative link in every Markdown copy under docs/ resolves inside output (I8).
 export function validateLlmsSite(output) {
   const errors = [];
   const llmsPath = output + "/llms.txt";
@@ -293,6 +416,7 @@ export function validateLlmsSite(output) {
   const llms = readFileSync(llmsPath, "utf8");
   if (!/^# RaySynapse\b/m.test(llms)) errors.push("llms.txt missing '# RaySynapse' title");
   if (!/^> /m.test(llms)) errors.push("llms.txt missing blockquote summary");
+  if (!/^## Optional\b/m.test(llms)) errors.push("llms.txt missing '## Optional' section");
   let linkCount = 0;
   for (const [, href] of llms.matchAll(/\[[^\]]+\]\(([^)\s]+)\)/g)) {
     ++linkCount;
@@ -302,9 +426,38 @@ export function validateLlmsSite(output) {
     if (!existsSync(target)) errors.push(`Broken llms.txt link: ${href}`);
   }
   if (linkCount < 40) errors.push(`llms.txt has too few links (${linkCount})`);
+
+  const mdCopies = [];
   for (const [, id] of pages) {
-    const mdCopy = output + "/" + route(id) + "index.md";
+    const rel = route(id) + "index.md";
+    const mdCopy = output + "/" + rel;
     if (!existsSync(mdCopy)) errors.push(`Missing plain Markdown copy: ${mdCopy}`);
+    else mdCopies.push(rel);
+  }
+  for (const dir of ["docs/api", "docs/recipes"]) {
+    const absDir = output + "/" + dir;
+    if (!existsSync(absDir)) continue;
+    for (const f of readdirSync(absDir)) {
+      if (f.endsWith(".md")) mdCopies.push(dir + "/" + f);
+    }
+  }
+  const uniqueCopies = [...new Set(mdCopies)];
+  for (const rel of uniqueCopies) {
+    const text = readFileSync(output + "/" + rel, "utf8");
+    const baseDir = path.dirname(rel);
+    for (const rawHref of collectMarkdownLinks(text)) {
+      const href = rawHref.replace(/^<|>$/g, "");
+      if (!href || /^(#|https?:|mailto:|data:)/i.test(href)) continue;
+      const cleanHref = decodeURIComponent(href.split(/[?#]/)[0]);
+      if (!cleanHref) continue;
+      const resolvedRel = path.normalize(path.join(baseDir, cleanHref));
+      if (resolvedRel.startsWith("..")) {
+        errors.push(`Escaping link in ${rel}: ${href}`);
+        continue;
+      }
+      const target = output + "/" + resolvedRel + (resolvedRel.endsWith("/") ? "index.html" : "");
+      if (!existsSync(target)) errors.push(`Broken link in ${rel}: ${href} -> ${resolvedRel}`);
+    }
   }
   if (existsSync(fullPath)) {
     const fullText = readFileSync(fullPath, "utf8");
