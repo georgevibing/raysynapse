@@ -6,7 +6,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Added
 
-- Photometric pipelines can [meter and adapt exposure on the GPU](docs/exposure.md) with `Effects::exposure` and send highlights to an [HDR display](docs/hdr-display.md) with `setOutput`: FP16 scRGB on Windows, an extended `rgba16float` canvas in the browser. Both need `Quality::outputPass` and `engine_stage_output`. Off draws the same pixels as before. The starter adapts on Medium and High and asks for HDR where available; keys 5 and 6 switch them.
+- Photometric pipelines can [meter and adapt exposure on the GPU](docs/exposure.md) with `Effects::exposure` and send highlights to an [HDR display](docs/hdr-display.md) with `setOutput`: FP16 scRGB on Windows, an extended `rgba16float` canvas in the browser. Both need `Quality::outputPass` and `engine_stage_output`. Off draws the same pixels as before. The starter adapts on Medium and High and asks for HDR where available; keys 5 and 6 switch them, and `playtest.exe --hdr-probe N` reports the output state on a real display. District adapts to a passing cloud. Ray tracing with `outputPass` is refused by name.
 - Play [Signal Crossing](examples/stage-check/README.md#signal-crossing) with `./dev crossing`. Match the rings while the district, suit, rear camera and resolution change together.
 - New games offer [automatic resolution and browser touch controls](docs/reach.md). Key 4 compares two [experimental motion filters](docs/lighting-motion.md).
 - [Stage reports rejected poses and limits bulk edit bytes](docs/stage-recovery.md). Live model and HUD saves reuse unchanged packs.

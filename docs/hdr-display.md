@@ -39,11 +39,11 @@ Without HDR nothing changes. With HDR the SDR curve s, with the [display finish]
 | D3D12 | `R16G16B16A16_FLOAT`, `DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709` | Linear scRGB: h · paperWhite / 80, as 1.0 is 80 nits |
 | WebGPU | `rgba16float`, `toneMapping: {mode: "extended"}`, sRGB colour space | Extended sRGB-encoded h. 1.0 is the system's SDR white |
 
-The browser maps its own SDR white to paper white, so `paperWhite` changes only the D3D12 output. Chromium screenshots of an extended canvas show values up to 1 exactly; the check found code 125 for an expected 125.
+On D3D12 `paperWhite` sets the nits of display value 1 and, with `peak`, the headroom. The browser maps value 1 to its own SDR white, so there `paperWhite` changes only the headroom W = peak / paperWhite, and with it how far highlights are lifted. A page cannot read the display's peak, so the browser headroom is an assumption: `peak` if given, otherwise 1000 nits over 203. On a 400-nit panel whose SDR white is near 200 nits, the compositor has about 2× headroom and clips values the curve lifted above that, without a roll-off. Set `peak` lower for such displays. Chromium screenshots of an extended canvas show values up to 1 exactly; the check found code 125 for an expected 125.
 
 ## Moving between displays
 
-On Windows the pipeline asks DXGI which display holds most of the window, as the [D3D12HDR sample](https://github.com/microsoft/DirectX-Graphics-Samples/tree/master/Samples/Desktop/D3D12HDR) does. It checks on `resize`, every 30 frames while `Hdr::available` is set, and when the DXGI factory reports that the display set changed. Turning Windows HDR off or dragging the window to an SDR display switches back to 8-bit sRGB within 30 frames. The swap chain change drains the GPU once. In the browser the pipeline checks `matchMedia('(dynamic-range: high)')` at the same times and reconfigures the canvas.
+On Windows the pipeline asks DXGI which display holds most of the window, as the [D3D12HDR sample](https://github.com/microsoft/DirectX-Graphics-Samples/tree/master/Samples/Desktop/D3D12HDR) does. It checks on `resize` and every 30 frames while `Hdr::available` is set. A check costs about 0.02 µs while the DXGI factory is current and the window is on the same monitor, which reuses the last answer. Otherwise it makes a new factory and lists every adapter and output, about 0.3 ms on the test machine (`IDXGIFactory::IsCurrent` turns false when displays or their HDR mode change). Turning Windows HDR off or dragging the window to an SDR display switches back to 8-bit sRGB within 30 frames. The swap chain change drains the GPU once. A failed query never stops a frame: the output stays as it is, `output().reason` says what failed and the next check asks again. In the browser the pipeline checks `matchMedia('(dynamic-range: high)')` at the same times and reconfigures the canvas.
 
 ## Captures and targets
 
@@ -68,6 +68,13 @@ On Windows the pipeline asks DXGI which display holds most of the window, as the
 On Windows, turn on **Use HDR** under Settings, System, Display, then run the starter with `./dev start` and press **5**. The HUD line reads `5  HDR 445 nits peak` on a display that reports 445 nits. Bright sky and specular highlights should get brighter while the robot's diffuse colours and the HUD stay as they were. Drag the window to an SDR display and the line changes to the reason within half a second. In Chromium on an HDR display, open the starter page and press **5**: the line reads `5  HDR 1000 nits peak`, or `5  SDR. The browser reports a standard dynamic range display`.
 
 ## Tests
+
+On a real display run the starter with `playtest.exe --hdr-probe 300 [--debug]`. It plays the tour in a window, presses **5** at frames 100 and 200 and prints `output()` every 30 frames and after each press:
+
+```
+hdr-probe frame=90 hdr=1 format=R16G16B16A16_FLOAT scRGB (linear Rec.709, 1 = 80 nits) peak=445.761 displayPeak=445.761 paperWhite=203 reason=""
+hdr-probe frame=102 hdr=0 format=R8G8B8A8_UNORM sRGB peak=0 displayPeak=0 paperWhite=0 reason=""
+```
 
 `kit-check <new folder> --exposure --debug` renders three HDR cards and a HUD panel offscreen with `Hdr::always`, saves `.pfm` and `.png` files, and `node examples/kit-check/check.mjs --exposure <folder>` compares each value with the CPU reference within one FP16 code. The browser run checks the canvas configuration and the screenshot codes. See [automatic exposure](exposure.md#tests).
 
