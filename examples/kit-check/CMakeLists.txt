@@ -14,6 +14,8 @@ target_link_libraries(kit-check PRIVATE engine::device engine::text)
 engine_stage_forward(kit-check)
 engine_stage_pipeline(kit-check)
 engine_stage_photometric(kit-check)
+engine_stage_output(kit-check)
+engine_stage_atmosphere(kit-check) # The exposure check's atmosphere steps.
 engine_stage_material(kit-check NAME toon SOURCE "${starter}/shaders/toon.slang")
 engine_stage_material(kit-check NAME dissolve SOURCE "${starter}/shaders/dissolve.slang")
 if(MSVC)
@@ -21,7 +23,7 @@ if(MSVC)
 endif()
 if(EMSCRIPTEN)
     target_link_options(kit-check PRIVATE -sALLOW_MEMORY_GROWTH=1 -sENVIRONMENT=web
-        -sNO_EXIT_RUNTIME=1 -sMODULARIZE=1 -sEXPORT_ES6=1 --no-entry
+        -sNO_EXIT_RUNTIME=1 -sMODULARIZE=1 -sEXPORT_ES6=1 --no-entry -sEXPORTED_RUNTIME_METHODS=UTF8ToString
         "SHELL:--preload-file \"${starter}/fonts@/fonts\"")
     configure_file(index.html "${folder}/index.html" COPYONLY)
 else()

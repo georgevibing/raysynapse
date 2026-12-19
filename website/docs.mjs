@@ -68,6 +68,8 @@ const pages = [
   ["Graphics", "meter", "Light meter", "engine/sample/README.md"],
   ["Studio", "controls", "Viewer controls", "docs/controls.md"],
   ["Studio", "finish", "Display finish", "docs/finish.md"],
+  ["Studio", "exposure", "Automatic exposure", "docs/exposure.md"],
+  ["Studio", "hdr-display", "HDR display output", "docs/hdr-display.md"],
   ["Studio", "finish-oracle", "Test colour and bloom", "docs/finish-oracle.md"],
   ["Studio", "optics", "Camera settings", "docs/optics.md"],
   ["Effects", "particle-lab", "Particle Lab", "examples/particle-lab/README.md"],

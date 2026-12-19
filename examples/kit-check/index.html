@@ -24,6 +24,39 @@ window.ready = (async () => {
         await new Promise(requestAnimationFrame);
         if (window.errors.length) throw Error(window.errors.join('\n'));
     };
+    // Exposure checks: one frame per call, yielding so mapAsync readings arrive.
+    // check.mjs draws a traced step frame by frame and captures each one.
+    window.exposureDraw = async (step, frame) => {
+        const text = mod.UTF8ToString(mod._exposureFrame(step, frame));
+        if (!text) throw Error(mod.UTF8ToString(mod._exposureStepName(step)) + ' frame ' + frame + ' failed. ' +
+                               window.errors.join('\n'));
+        await gpu.queue.onSubmittedWorkDone();
+        await new Promise(requestAnimationFrame);
+        return JSON.parse(text).reading;
+    };
+    window.exposureInfo = step => ({ name: mod.UTF8ToString(mod._exposureStepName(step)),
+                                     frames: mod._exposureStepFrames(step), trace: !!mod._exposureStepTrace(step) });
+    window.exposureFinish = async (step, readings) => {
+        await gpu.queue.onSubmittedWorkDone();
+        await new Promise(done => setTimeout(done, 50));
+        const last = JSON.parse(mod.UTF8ToString(mod._exposureFrame(-1 - step, 0)));
+        if (window.errors.length) throw Error(window.errors.join('\n'));
+        const configuration = canvas.getContext('webgpu').getConfiguration?.();
+        return { name: window.exposureInfo(step).name, readings, final: last.reading, output: last.output,
+                 canvas: configuration && { format: configuration.format, toneMapping: configuration.toneMapping },
+                 dynamicRange: matchMedia('(dynamic-range: high)').matches ? 'high' : 'standard' };
+    };
+    window.exposureStep = async step => {
+        const readings = [];
+        for (let frame = 0; frame < window.exposureInfo(step).frames; ++frame)
+            readings.push(await window.exposureDraw(step, frame));
+        return window.exposureFinish(step, readings);
+    };
+    window.exposureSteps = () => mod._exposureSteps();
+    if (new URLSearchParams(location.search).has('exposure')) {
+        const { vendor, architecture, description } = adapter.info;
+        return { vendor, architecture, description };
+    }
     await window.draw(5);
     const { vendor, architecture, description } = adapter.info;
     return { vendor, architecture, description };

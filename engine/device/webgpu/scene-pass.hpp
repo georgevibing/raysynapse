@@ -126,6 +126,10 @@ class ScenePass {
     std::vector<SurfaceMaterial> materials;
 
     bool configure(unsigned width, unsigned height, unsigned samples = 1);
+    // Reconfigure the canvas for 8-bit sRGB or an rgba16float canvas with extended tone
+    // mapping. The canvas keeps its size.
+    void encodeSurface(bool hdr);
+    bool hdrSurface = false;
     wgpu::Texture acquire() const;
     void submit(const wgpu::CommandEncoder& encoder) const;
     wgpu::Buffer buffer(wgpu::BufferUsage type, size_t bytes, const void* data = nullptr) const;

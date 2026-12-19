@@ -75,16 +75,26 @@ bool ScenePass::configure(unsigned width, unsigned height, unsigned samples) {
     if (width > limits.maxTextureDimension2D || height > limits.maxTextureDimension2D)
         throw std::invalid_argument("Canvas exceeds WebGPU texture limits");
     size = {width, height, 1};
-    const SurfaceConfiguration config{.device = gpu,
-                                      .format = OUTPUT,
+    encodeSurface(hdrSurface);
+    depth = image(size, DEPTH, ATTACH, 1, samples);
+    return true;
+}
+
+void ScenePass::encodeSurface(bool hdr) {
+    hdrSurface = hdr;
+    if (!size.width)
+        return;
+    // Values above 1 reach the display only with extended tone mapping on a float canvas.
+    SurfaceColorManagement range{{.colorSpace = PredefinedColorSpace::SRGB, .toneMappingMode = ToneMappingMode::Extended}};
+    const SurfaceConfiguration config{.nextInChain = hdr ? &range : nullptr,
+                                      .device = gpu,
+                                      .format = hdr ? HDR : OUTPUT,
                                       .usage = TextureUsage::RenderAttachment | TextureUsage::CopySrc,
-                                      .width = width,
-                                      .height = height,
+                                      .width = size.width,
+                                      .height = size.height,
                                       .alphaMode = CompositeAlphaMode::Opaque,
                                       .presentMode = PresentMode::Fifo};
     surface.Configure(&config);
-    depth = image(size, DEPTH, ATTACH, 1, samples);
-    return true;
 }
 
 wgpu::Texture ScenePass::acquire() const {

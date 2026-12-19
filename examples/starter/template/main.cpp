@@ -25,6 +25,7 @@ class MyGame final : public host::Game {
     float heading = .5f, time = 0, resting = 0;
     Look look = standard;
     bool motionFilter = false;
+    host::OutputSwitch output; // 5 switches HDR, 6 automatic exposure.
     stage::UpdateReport animation;
     float lookTime = 0; // Seconds since the look changed.
     materials::Environment sky = host::makeSky(); // Lights the shadows. The renderer reads it while it draws.
@@ -83,6 +84,7 @@ class MyGame final : public host::Game {
             motionFilter = !motionFilter;
             pipeline->reset(); // A fair comparison starts without history from the other setting.
         }
+        output.update(input, seconds);
 
         // Backtick flies the camera. Press it again to return.
         const bool flying = flight.update(input, seconds, camera(1));
@@ -146,6 +148,11 @@ class MyGame final : public host::Game {
         effects.finish = {.filmic = true, .contrast = 1.05f, .saturation = 1.1f, .bloom = raster::level().bloom};
         effects.finish.coverageBloom = motionFilter;
         effects.guardHistory = motionFilter;
+        // Medium and High meter the view (raster.hpp). The meter aims the average at mid-grey;
+        // Mean metering pulls every scene to mid-grey, so a bright scene needs positive compensation.
+        // This one meters at EV100 1.57 and was lit for Lighting::exposure 1 (EV100 -0.26): +1.8 EV.
+        effects.exposure = output.exposure(raster::level().autoExposure, 1.8f);
+        output.apply(*pipeline);
         const float aspect = float(width) / float(height);
         auto shot = flight.active() ? flight.camera(aspect) : camera(aspect);
         // Keep at least the horizontal field of a 3:5 window as the player turns.
@@ -154,7 +161,8 @@ class MyGame final : public host::Game {
         const render::ViewInput view{.camera = shot, .width = width, .height = height, .time = time,
                                      .sampling = render::Sampling::temporal};
         pipeline->resize(width, height);
-        pipeline->setHud(hud.draw(width, height, time, world->text, motionFilter, animation, problem));
+        pipeline->setHud(hud.draw(width, height, time, world->text, motionFilter, animation, problem,
+                                  output.status(*pipeline, raster::level().autoExposure)));
         (void)world->stage.sync(*pipeline); // Send what was loaded, spawned or removed since the last frame.
         pipeline->draw(view, light, effects, world->stage.policy());
     }

@@ -120,11 +120,12 @@ const find = (lines, start) => lines.filter((line) => line.startsWith(start));
 
 if (web) await open();
 try {
-  // 1. Frames. Each run starts the level again and stops at the frame it saves.
-  for (const frame of [89, 95, 150, 215, COMPARE]) await play(frame + 1, { capture: `${frame}.png` });
-  for (const frame of [150, 215, COMPARE]) await play(frame + 1, { options: 'cpu', capture: `${frame}-cpu.png` });
-  await play(COMPARE + 1, { options: 'main', capture: 'main.png' });
-  await play(COMPARE + 1, { options: 'monitor', capture: 'monitor.png' });
+  // 1. Frames. Each run starts the level again and stops at the frame it saves. Fixed exposure,
+  // so the comparisons see posing and views, not adaptation.
+  for (const frame of [89, 95, 150, 215, COMPARE]) await play(frame + 1, { options: 'manual', capture: `${frame}.png` });
+  for (const frame of [150, 215, COMPARE]) await play(frame + 1, { options: 'cpu,manual', capture: `${frame}-cpu.png` });
+  await play(COMPARE + 1, { options: 'main,manual', capture: 'main.png' });
+  await play(COMPARE + 1, { options: 'monitor,manual', capture: 'monitor.png' });
 
   const clothes = change('89.png', '95.png', BODY);
   assert(clothes > 25, `Other clothes changed the robot by only ${clothes.toFixed(1)} levels`);
@@ -141,7 +142,27 @@ try {
   console.log(`frames passed: clothes changed the robot by ${clothes.toFixed(0)} levels, each view alone matches, ` +
     `GPU and CPU posing differ in ${posing.join(', ')} pixels of ${WIDTH * HEIGHT}`);
 
-  // 2. Laps at the display's rate.
+  // 2. Automatic exposure through the passing cloud: frames 600 to 719 are 4 EV darker.
+  const readings = find(await play(801, { capture: 'sun-adapted.png' }), 'district exposure').map(fields);
+  for (const [frame, name] of [[604, 'cloud-falls'], [719, 'cloud-adapted'], [724, 'sun-returns']])
+    await play(frame + 1, { capture: `${name}.png` });
+  const at = (frame) => readings.find((r) => r.frame === frame);
+  const opened = at(600).ev100 - at(720).ev100, closed = at(780).ev100 - at(720).ev100;
+  assert(opened > 2.5, `The exposure opened ${opened.toFixed(2)} EV under the cloud`);
+  assert(closed > 2.5 && Math.abs(at(780).ev100 - at(780).metered) < 0.5, `The exposure closed ${closed.toFixed(2)} EV after it`);
+  const mean = (name) => {
+    const image = PNG.sync.read(readFileSync(join(out, name)));
+    let sum = 0;
+    for (let i = 0; i < image.data.length; i += 4) sum += image.data[i] + image.data[i + 1] + image.data[i + 2];
+    return sum / (image.data.length * 0.75);
+  };
+  const levels = Object.fromEntries(['cloud-falls', 'cloud-adapted', 'sun-returns', 'sun-adapted'].map((n) => [n, mean(`${n}.png`).toFixed(1)]));
+  assert(+levels['cloud-adapted'] > +levels['cloud-falls'] && +levels['sun-returns'] > +levels['sun-adapted'],
+    `Adaptation did not show: mean levels ${JSON.stringify(levels)}`);
+  console.log(`exposure passed: opened ${opened.toFixed(2)} EV under the cloud and closed ${closed.toFixed(2)} EV after it, ` +
+    `mean levels ${JSON.stringify(levels)}`);
+
+  // 3. Laps at the display's rate.
   const laps = await play(LAP * LAPS, { paced: true });
   const setup = find(laps, 'district posing=')[0];
   assert.equal(setup, `district posing=gpu loading=${web ? 'steps' : 'worker'}`, 'The level did not run as intended');
@@ -167,7 +188,7 @@ try {
   console.log(`laps passed: ${LAPS} laps, ${slow.length} frames over 33 ms after the start, storage settled at ` +
     `${memory.at(-1).reserved + memory.at(-1).skinning + memory.at(-1).views} MiB`);
 
-  // 3. A crowd posed on the GPU and on the CPU, and a city loaded at once or a block a frame.
+  // 4. A crowd posed on the GPU and on the CPU, and a city loaded at once or a block a frame.
   for (const options of ['', 'cpu']) {
     const lines = await play(560, { options, paced: true, vsync: false });
     console.log(' ', find(lines, 'district crowd')[0], `slow=${find(lines, 'district slow').length}`);
