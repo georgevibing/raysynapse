@@ -2,6 +2,15 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Adapt exposure and reach an HDR display
+
+**19 December 2026 · rendering P1.1 · branch `baseline/post`.** Added [automatic exposure](exposure.md) and [HDR display output](hdr-display.md) behind `Quality::outputPass`, on D3D12 and Chromium WebGPU on the RTX 4090.
+
+- **Metering and adaptation.** `kit-check --exposure` on both backends: grey cards at EV100 −3, 3 and 9 end within 0 codes of mid-grey 87. A 14 EV emitter on 0.3% of a 95% black frame moved the card 0.000 EV. A 4 EV step covered 63.2% at the 0.33 s time constant at 30 and 60 Hz, largest error 0.001 EV, no overshoot. Backends agree within 0.0001 EV. With temporal reuse the adapting image matched manual exposure and a fresh frame within 0 codes.
+- **HDR.** D3D12 FP16 readback matched the CPU reference within one FP16 code at 0.52, 1.89 and 10.2 scRGB, and a HUD panel landed at paper white. Chromium configured `rgba16float` with extended tone mapping and showed code 125 for an expected 125. On this PC's HDR display (445.8 nits) the starter window switched to scRGB and back on key 5 with the debug layer clean. The HDR picture itself was not inspected by eye.
+- **Off path.** kit-check (24 frames each) and stage-check (92 each) are byte-identical to the previous revision on both backends, as is the starter on Low. The starter on High now adapts with +1.8 EV compensation and lands within 2 codes of its old image; repeated runs differ by at most one code in 0.07% of channels because the pre-exposure follows asynchronous readbacks.
+- **Open.** District and Night Shift do not use it yet. Wide gamut is not used.
+
 ## Integrate the two game workflows
 
 **19 December 2026 · adoption P0.1, P1.1–P1.3 · rendering P1.2–P1.4, P2.4 and P3.3.** Combined the local game workflow at `190343f` with District and asynchronous WebGPU compilation at `ea15629`. Use the [new game's quality settings](reach.md) for both players. Windows and the browser now use the same Low, Medium and High names. A game reads `host::preset` and handles a change in `Game::choose`. The browser still exposes `game.quality` as a string, with sizes and reasons in `game.resolution`. Preferences are separate for each game. Previous site-wide choices reset once. The browser remains WebGPU-only.

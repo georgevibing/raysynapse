@@ -6,6 +6,8 @@ Use a [source build](../examples/model-viewer/README.md) with the built-in camer
 2. With Studio active, press **F** to switch between the neutral and filmic curves. Press **B** to switch bloom off and on. **I** cycles luminance, motion, depth, history, HDR headroom, [shaded normals](#check-a-shading-normal), [albedo mip estimate](#check-texture-detail) and the original image. **Shift+I** steps backwards. See [the colour key](finish.md) for what each view measures.
 3. Press **Space** to sweep the key light. Press it again to stop. Use **backtick** to enter or exit free flight. **R** resets the view. **P** pauses a stage or animated rig. In [Night Line](../examples/night-line/README.md#play-the-ten-second-take), press **T** to play the camera take or return to orbit. **J/L** step across a cut and **K** replays the take.
 
+In the [starter](../examples/starter/README.md), **5** switches [HDR output](hdr-display.md) where the display has it and **6** switches [automatic exposure](exposure.md) on Medium and High.
+
 Use **1–4** for the [live quality presets](quality-plan.md). **5** explains why offline Reference is unavailable.
 
 On Windows, **-** and **=** change focal length, **[** and **]** change exposure and **,** and **.** adjust white balance. The browser's **Controls** panel also exposes saturation and contrast under **Tone & reset**. Changing an optical or finishing setting activates Studio. Reset the settings there, or relaunch the native player. These choices last for the session.
