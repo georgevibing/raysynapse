@@ -61,10 +61,14 @@ This copies the [starter template](../examples/starter/README.md) into a new fol
 | --- | --- |
 | `./dev` | Build and play on Windows. Add `--web` for the browser. It keeps running and [puts each file you save into the running game](../examples/starter/README.md#change-it-while-it-runs) |
 | `./dev build` | Build without starting. Add `--clean` to rebuild everything |
+| `./dev check` | Build and verify headless (`--windows`, `--web`, `--all`, `--json`). See [Build a game with an AI agent](agents.md) |
+| `./dev shot` | Play a JSON input script and capture named PNGs and states (`--input`, `--json`) |
+| `./dev compare` | Compare two PNG frames and report pixel diffs (`--out`, `--max-percent`, `--json`) |
 | `./dev package` | Write `dist/windows`, `dist/web` and an archive of each |
 | `./dev serve` | Serve `dist/web` from a subfolder to test hosting |
-| `./dev upgrade` | Move the pinned renderer to a newer commit |
-| `./dev doctor` | Show the renderer and tools in use |
+| `./dev upgrade` | Move the pinned renderer to a newer commit (updates managed `AGENTS.md` without clobbering your notes) |
+| `./dev doctor` | Check Node, git, compilers, Emscripten, Slang, Playwright/Chromium and GPU (`--json`) |
+| `./dev list` | List commands and built player artifacts (`--json`) |
 
 The project records this checkout in `raysynapse.local.json` and the commit to share in `raysynapse.json`. See [the renderer is pinned](../examples/starter/README.md#the-renderer-is-pinned). `make starter-web` builds the unchanged template for the site.
 
