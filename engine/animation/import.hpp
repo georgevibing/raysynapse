@@ -5,10 +5,32 @@
 #include <concepts>
 
 namespace engine::animation {
+inline constexpr uint32_t kMinRigVersion = 1;
+inline constexpr uint32_t kMaxRigVersion = 2;
+
+namespace RigFeature {
+inline constexpr uint32_t none = 0;
+inline constexpr uint32_t knownMask = 0;
+} // namespace RigFeature
+
+struct RigPackInfo {
+    assets::PackInfo rig;
+    assets::PackInfo mesh;
+};
+
 struct ReadOptions {
-    std::string_view signature = "SKIN0001";
-    std::string_view meshSignature = "SCENE001";
+    // Empty accepts standard RaySynapse rigs (SKIN0001 v1 and SKIN0002 v2) and diagnoses
+    // newer SKIN#### versions by name. Supply a custom 8-byte signature for host-wrapped rigs.
+    std::string_view signature = {};
+    // Empty accepts standard RaySynapse scene payloads (SCENE001 v1 and SCENE002 v2).
+    std::string_view meshSignature = {};
+    // Optional file or asset label reported in error messages; appendActor(scene, path) fills
+    // this from path.string() when empty.
+    std::string_view sourceName = {};
+    // 0 selects automatically (v1 for SKIN0001, v2 for SKIN0002, v2 for custom signatures).
+    uint32_t formatVersion = 0;
     float coordinateLimit = std::numeric_limits<float>::max();
+    RigPackInfo* info = nullptr;
 };
 
 // Keep the imported ranges unchanged. They use indices so the scene may move

@@ -629,14 +629,23 @@ class Stage {
     // clips. The bytes are not kept. A file that cannot be read or does not fit a budget
     // throws and leaves the stage as it was.
     [[nodiscard]] Model load(std::span<const std::byte> pack, std::string name = {}) {
-        constexpr std::string_view rigged = "SKIN0001";
+        const auto isRigMagic = [](std::span<const std::byte> bytes) {
+            if (bytes.size() < 8)
+                return false;
+            const auto* chars = reinterpret_cast<const char*>(bytes.data());
+            if (std::string_view(chars, 4) != "SKIN")
+                return false;
+            for (size_t i = 4; i < 8; ++i)
+                if (chars[i] < '0' || chars[i] > '9')
+                    return false;
+            return true;
+        };
         render::Scene source;
-        if (pack.size() >= rigged.size() &&
-            std::equal(rigged.begin(), rigged.end(), reinterpret_cast<const char*>(pack.data()))) {
-            auto actor = animation::appendActor(source, pack);
+        if (isRigMagic(pack)) {
+            auto actor = animation::appendActor(source, pack, {.sourceName = name});
             return admit(std::move(source), std::make_unique<animation::Rig>(std::move(actor.rig)), std::move(name));
         }
-        return admit(assets::loadScene(pack), nullptr, std::move(name));
+        return admit(assets::loadScene(pack, {.sourceName = name}), nullptr, std::move(name));
     }
     // Take a mesh made in code, for example with render::MeshBuilder. It must not deform.
     [[nodiscard]] Model load(render::Scene&& mesh, std::string name = {}) {

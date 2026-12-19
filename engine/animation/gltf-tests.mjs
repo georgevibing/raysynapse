@@ -139,7 +139,7 @@ await assert.rejects(compileRig(glb, preview, { requireClip: true, meshSignature
 assert.deepEqual(readFileSync(preview), binary);
 
 await checkUVSelection(doc, io, compileRig, join(output, 'shared-uv.rig'));
-assert.equal(binary.toString('ascii', 0, 8), 'SKIN0001');
+assert.equal(binary.toString('ascii', 0, 8), 'SKIN0002');
 const seen = [];
 await compileRig(glb, packed, {
   describeMaterial(source, record, textures) {

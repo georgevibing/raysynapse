@@ -3,6 +3,7 @@ import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { readGeometry, textureName } from '../assets/geometry.mjs';
+import { TOOL_REVISION } from '../assets/pack.mjs';
 
 const supported = new Set([
   'KHR_materials_emissive_strength',
@@ -117,7 +118,15 @@ export function collectMaterials({ project, scene }) {
       };
     }
     const text = JSON.stringify(
-      { format: 'engine.materials.v1', project, scene, materials },
+      {
+        format: 'engine.materials.v2',
+        version: 2,
+        requiredFeatures: [],
+        toolRevision: TOOL_REVISION,
+        project,
+        scene,
+        materials,
+      },
       null,
       2,
     );

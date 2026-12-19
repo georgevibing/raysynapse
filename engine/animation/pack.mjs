@@ -1,9 +1,11 @@
-// Little-endian SKIN0001 prefix, then the ordinary scene pack. See import.cpp.
+// Little-endian SKIN0002 prefix (or SKIN0001 when version=1), then the ordinary scene pack. See import.cpp.
 import assert from 'node:assert/strict';
 import { endianness } from 'node:os';
-import { writePack } from '../assets/pack.mjs';
+import { EXTENSION_FLAG, SCENE_MAGIC, TOOL_REVISION, writePack } from '../assets/pack.mjs';
 
 export const IDENTITY = Object.freeze([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+export const RIG_VERSION = 2;
+export const RIG_MAGIC = 'SKIN0002';
 
 function count(value, maximum, minimum = 1) {
   assert(
@@ -13,24 +15,38 @@ function count(value, maximum, minimum = 1) {
   return value;
 }
 
-function prefix(write, signature, rig, vertices) {
+function prefix(
+  write,
+  { signature, version, requiredFeatures, headerFlags, toolRevision, extensions },
+  rig,
+  vertices,
+) {
   const { bones, bindings, influences, morphs = [], clips = [] } = rig;
   function ints(...values) {
     write(Int32Array.from(values));
+  }
+  function uints(...values) {
+    write(Uint32Array.from(values));
   }
   function floats(values, length) {
     const data = values instanceof Float32Array ? values : Float32Array.from(values);
     assert(data.length === length && data.every(Number.isFinite), 'Invalid numeric rig record');
     write(data);
   }
-  function string(name) {
+  function string(name, max = 4096, min = 1) {
     const bytes = Buffer.from(name, 'utf8');
-    ints(count(bytes.length, 4096));
-    write(bytes);
+    ints(count(bytes.length, max, min));
+    if (bytes.length) write(bytes);
   }
   assert.equal(endianness(), 'LE');
+  assert(version === 1 || version === 2, 'Unsupported rig pack version');
   assert.equal(Buffer.byteLength(signature), 8, 'Expected eight rig signature bytes');
   write(Buffer.from(signature));
+  if (version >= 2) {
+    assert(typeof toolRevision === 'string' && !toolRevision.includes('\0'), 'Invalid toolRevision');
+    uints(version, requiredFeatures >>> 0, headerFlags >>> 0);
+    string(toolRevision, 128, 0);
+  }
   ints(
     count(bones.length, 16384),
     count(bindings.length, 65536),
@@ -97,6 +113,20 @@ function prefix(write, signature, rig, vertices) {
       floats(values, keys * stride * 4);
     }
   }
+  if (version >= 2) {
+    assert(Array.isArray(extensions) && extensions.length <= 64, 'Invalid rig extensions list');
+    uints(extensions.length);
+    for (const ext of extensions) {
+      const tag = Buffer.from(ext.tag ?? '', 'ascii');
+      assert.equal(tag.length, 4, 'Rig extension tag must be four ASCII bytes');
+      for (const byte of tag) assert(byte >= 0x21 && byte <= 0x7e, 'Invalid rig extension tag byte');
+      const payload = ext.bytes instanceof Uint8Array ? ext.bytes : Buffer.from(ext.bytes ?? []);
+      const flags = (ext.flags ?? (ext.required ? EXTENSION_FLAG.required : 0)) >>> 0;
+      write(tag);
+      uints(flags, payload.byteLength);
+      if (payload.byteLength) write(payload);
+    }
+  }
 }
 
 // The animated mesh is already in one rig-local coordinate system. Each
@@ -105,12 +135,38 @@ export function writeRig(
   output,
   rig,
   mesh,
-  { signature = 'SKIN0001', meshSignature = 'SCENE001', name = 'Actor' } = {},
+  {
+    version = RIG_VERSION,
+    signature = version === 1 ? 'SKIN0001' : RIG_MAGIC,
+    meshSignature = version === 1 ? 'SCENE001' : SCENE_MAGIC,
+    requiredFeatures = 0,
+    headerFlags = 0,
+    toolRevision = TOOL_REVISION,
+    rigExtensions = [],
+    sceneExtensions = [],
+    name = 'Actor',
+  } = {},
 ) {
   const vertices = mesh.vertices.reduce((sum, chunk) => sum + chunk.length / 16, 0);
   const scene = { ...mesh, nodes: [{ name, parent: -1, matrix: IDENTITY }] };
   return writePack(output, scene, {
+    version,
     magic: meshSignature,
-    writePrefix: (write) => prefix(write, signature, rig, vertices),
+    toolRevision,
+    extensions: sceneExtensions,
+    writePrefix: (write) =>
+      prefix(
+        write,
+        {
+          signature,
+          version,
+          requiredFeatures,
+          headerFlags,
+          toolRevision,
+          extensions: rigExtensions,
+        },
+        rig,
+        vertices,
+      ),
   });
 }

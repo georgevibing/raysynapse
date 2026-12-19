@@ -6,11 +6,64 @@
 namespace engine::materials {
 using detail::Json;
 namespace {
-constexpr auto FORMAT = "engine.materials.v1";
+constexpr auto FORMAT_V1 = "engine.materials.v1";
+constexpr auto FORMAT_V2 = "engine.materials.v2";
+constexpr auto FORMAT_PREFIX = "engine.materials.v";
+constexpr auto SNAPSHOT_V1 = "engine.material-snapshot.v1";
+constexpr auto SNAPSHOT_V2 = "engine.material-snapshot.v2";
+constexpr auto SNAPSHOT_PREFIX = "engine.material-snapshot.v";
+
+constexpr std::string_view kLibraryRebuild =
+    "Rebuild from source with: node engine/materials/from-gltf.mjs <source.glb> <out.materials.json> <project> <scene>";
+constexpr std::string_view kSnapshotRebuild =
+    "Re-export the material snapshot with the matching renderer version or reload the original pack";
+
 void require(bool condition, const char* message) {
     if (!condition)
         throw std::invalid_argument(message);
 }
+
+std::string docLabel(std::string_view sourceName, const Scope& scope) {
+    if (!sourceName.empty())
+        return std::string(sourceName);
+    return scope.project + "/" + scope.scene;
+}
+
+bool parseFormatVersion(const std::string& format, std::string_view prefix, uint32_t& outVersion) {
+    if (format.size() <= prefix.size() || std::string_view(format).substr(0, prefix.size()) != prefix)
+        return false;
+    uint64_t v = 0;
+    for (size_t i = prefix.size(); i < format.size(); ++i) {
+        const char c = format[i];
+        if (c < '0' || c > '9')
+            return false;
+        v = v * 10u + static_cast<uint64_t>(c - '0');
+        if (v > 999999u)
+            return false;
+    }
+    outVersion = static_cast<uint32_t>(v);
+    return true;
+}
+
+bool isKnownMaterialFeature(std::string_view feature) {
+    return feature == "clearcoat" || feature == "anisotropy" || feature == "unlit";
+}
+
+[[noreturn]] void throwVersionError(std::string_view label, std::string_view kind, uint32_t fileVersion,
+                                    std::string_view rebuild) {
+    const std::string rel =
+        fileVersion > kMaxMaterialDocVersion ? "is newer than this reader" : "is not supported by this reader";
+    throw std::invalid_argument(std::string(label) + ": " + std::string(kind) + " format v" +
+                                std::to_string(fileVersion) + " " + rel + " (reader supports v" +
+                                std::to_string(kMinMaterialDocVersion) + "..v" +
+                                std::to_string(kMaxMaterialDocVersion) + "). " + std::string(rebuild));
+}
+
+void validateToolRevision(std::string_view revision) {
+    require(revision.size() <= 128 && revision.find('\0') == std::string_view::npos,
+            "Invalid material toolRevision");
+}
+
 void validateScope(const Scope& scope) {
     for (const auto* key : {&scope.project, &scope.scene})
         require(!key->empty() && key->size() <= 80 && key->front() >= 'a' && key->front() <= 'z' &&
@@ -138,8 +191,52 @@ Patch detail::patch(const Json& value) {
 }
 
 namespace {
-constexpr auto SNAPSHOT = "engine.material-snapshot.v1";
-Library readMaterials(const Json& doc, const Scope& expected, bool complete) {
+MaterialDocInfo parseHeader(const Json& doc, std::string_view prefix, std::string_view kind, size_t v1Keys,
+                            size_t v2Keys, std::string_view label, std::string_view rebuild) {
+    require(doc.is_object() && doc.contains("format") && doc.at("format").is_string(),
+            "Missing or invalid material format");
+    MaterialDocInfo info;
+    info.format = doc.at("format").get<std::string>();
+    uint32_t version = 0;
+    if (!parseFormatVersion(info.format, prefix, version))
+        throw std::invalid_argument(std::string(label) + ": Expected " + std::string(prefix) + "1 or " +
+                                    std::string(prefix) + "2");
+    if (version < kMinMaterialDocVersion || version > kMaxMaterialDocVersion)
+        throwVersionError(label, kind, version, rebuild);
+    info.version = version;
+    if (version == 1) {
+        require(doc.size() == v1Keys, "Unexpected fields in v1 material document");
+        return info;
+    }
+    require(doc.size() == v2Keys, "Unexpected fields in v2 material document");
+    require(doc.contains("version") && doc.at("version").is_number_unsigned(),
+            "Missing or invalid version in material document");
+    const uint32_t fieldVersion = doc.at("version").get<uint32_t>();
+    if (fieldVersion != version)
+        throwVersionError(label, kind, fieldVersion, rebuild);
+    require(doc.contains("requiredFeatures") && doc.at("requiredFeatures").is_array(),
+            "Missing or invalid requiredFeatures in material document");
+    const auto& req = doc.at("requiredFeatures");
+    require(req.size() <= 64, "Too many requiredFeatures in material document");
+    for (const auto& entry : req) {
+        require(entry.is_string(), "requiredFeatures entries must be strings");
+        const auto name = entry.get<std::string>();
+        if (!isKnownMaterialFeature(name)) {
+            throw std::invalid_argument(std::string(label) + ": " + std::string(kind) + " v" +
+                                        std::to_string(version) + " requires unsupported feature '" + name +
+                                        "' (reader supports v" + std::to_string(kMinMaterialDocVersion) + "..v" +
+                                        std::to_string(kMaxMaterialDocVersion) + "). " + std::string(rebuild));
+        }
+        info.requiredFeatures.push_back(name);
+    }
+    require(doc.contains("toolRevision") && doc.at("toolRevision").is_string(),
+            "Missing or invalid toolRevision in material document");
+    info.toolRevision = doc.at("toolRevision").get<std::string>();
+    validateToolRevision(info.toolRevision);
+    return info;
+}
+
+Library readMaterials(const Json& doc, const Scope& expected, bool complete, uint32_t version) {
     require(doc.at("project") == expected.project && doc.at("scene") == expected.scene,
             "Material library belongs to another project or scene");
     const auto& materials = doc.at("materials");
@@ -147,16 +244,21 @@ Library readMaterials(const Json& doc, const Scope& expected, bool complete) {
             "Invalid material count");
     Library library;
     for (const auto& [name, fields] : materials.items()) {
+        require(fields.is_object(), "Expected material properties");
+        auto props = fields;
+        if (version >= 2 && props.contains("extensions")) {
+            require(props.at("extensions").is_object(), "Material extensions must be an object");
+            props.erase("extensions");
+        }
         if (complete) {
-            require(fields.is_object() && fields.size() == 15, "Incomplete material snapshot");
-            library.define(name, detail::patch(fields));
+            require(props.size() == 15, "Incomplete material snapshot");
+            library.define(name, detail::patch(props));
             continue;
         }
-        const auto parent = fields.value("extends", std::string{});
-        require(!fields.contains("extends") || !parent.empty(), "Empty parent ID");
-        auto overrides = fields;
-        overrides.erase("extends");
-        library.define(name, detail::patch(overrides), parent);
+        const auto parent = props.value("extends", std::string{});
+        require(!props.contains("extends") || !parent.empty(), "Empty parent ID");
+        props.erase("extends");
+        library.define(name, detail::patch(props), parent);
     }
     library.validateAll();
     return library;
@@ -197,18 +299,27 @@ std::map<std::string_view, size_t> indexDraws(const Policy& policy, std::span<co
 }
 } // namespace
 
-Library parseLibrary(std::string_view text, const Scope& expected) try {
+Library parseLibrary(std::string_view text, const Scope& expected, std::string_view sourceName,
+                     MaterialDocInfo* info) try {
     validateScope(expected);
     const auto doc = detail::parse(text, MAX_BYTES);
-    require(doc.size() == 4 && doc.at("format") == FORMAT, "Expected engine.materials.v1");
-    return readMaterials(doc, expected, false);
+    auto header = parseHeader(doc, FORMAT_PREFIX, "material library", 4, 7, docLabel(sourceName, expected),
+                              kLibraryRebuild);
+    auto library = readMaterials(doc, expected, false, header.version);
+    if (info)
+        *info = std::move(header);
+    return library;
 } catch (const Json::exception&) {
     throw std::invalid_argument("Invalid material JSON or field type");
 }
 
-std::string serializeLibrary(const Library& library, const Scope& scope) {
+std::string serializeLibrary(const Library& library, const Scope& scope, std::string_view toolRevision) {
     validateScope(scope);
-    return encode({{"format", FORMAT},
+    validateToolRevision(toolRevision);
+    return encode({{"format", FORMAT_V2},
+                   {"version", kMaxMaterialDocVersion},
+                   {"requiredFeatures", Json::array()},
+                   {"toolRevision", std::string(toolRevision)},
                    {"project", scope.project},
                    {"scene", scope.scene},
                    {"materials", writeMaterials(library)}});
@@ -254,15 +365,19 @@ struct detail::Snapshot {
     }
 };
 
-std::string serializeSnapshot(const Policy& policy, const Scope& scope,
-                              std::span<const std::string> drawIds) try {
+std::string serializeSnapshot(const Policy& policy, const Scope& scope, std::span<const std::string> drawIds,
+                              std::string_view toolRevision) try {
     validateScope(scope);
+    validateToolRevision(toolRevision);
     (void)indexDraws(policy, drawIds);
     const auto& scene = policy.scene();
     require(scene.materials.size() <= 16384, "Too many materials");
     policy.checkBindings();
     auto doc = detail::Snapshot::captureLayout(policy, drawIds);
-    doc["format"] = SNAPSHOT;
+    doc["format"] = SNAPSHOT_V2;
+    doc["version"] = kMaxMaterialDocVersion;
+    doc["requiredFeatures"] = Json::array();
+    doc["toolRevision"] = std::string(toolRevision);
     doc["project"] = scope.project;
     doc["scene"] = scope.scene;
     // A compact scene can reuse one long texture ID across many slots.
@@ -285,10 +400,12 @@ std::string serializeSnapshot(const Policy& policy, const Scope& scope,
 }
 
 void restoreSnapshot(Policy& policy, std::string_view text, const Scope& scope,
-                     std::span<const std::string> drawIds) try {
+                     std::span<const std::string> drawIds, std::string_view sourceName,
+                     MaterialDocInfo* info) try {
     validateScope(scope);
     const auto doc = detail::parse(text, MAX_BYTES);
-    require(doc.size() == 6 && doc.at("format") == SNAPSHOT, "Expected engine.material-snapshot.v1");
+    auto header = parseHeader(doc, SNAPSHOT_PREFIX, "material snapshot", 6, 9, docLabel(sourceName, scope),
+                              kSnapshotRebuild);
     const auto& draws = doc.at("draws");
     const auto& instances = doc.at("instances");
     const auto& scene = policy.scene();
@@ -310,7 +427,9 @@ void restoreSnapshot(Policy& policy, std::string_view text, const Scope& scope,
         require(found != ids.end(), "Missing instance draw");
         splits.emplace_back(found->second, split.at(1).get<std::string>());
     }
-    detail::Snapshot::restore(policy, readMaterials(doc, scope, true), splits);
+    detail::Snapshot::restore(policy, readMaterials(doc, scope, true, header.version), splits);
+    if (info)
+        *info = std::move(header);
 } catch (const Json::exception&) {
     throw std::invalid_argument("Invalid material snapshot JSON or field type");
 }

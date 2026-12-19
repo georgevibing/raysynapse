@@ -4,19 +4,28 @@ import { readFileSync } from 'node:fs';
 
 export function packed(path) {
   const b = readFileSync(path);
-  assert.equal(b.toString('ascii', 0, 8), 'SCENE001');
+  const magic = b.toString('ascii', 0, 8);
+  assert(magic === 'SCENE001' || magic === 'SCENE002', `Unexpected pack magic ${magic}`);
   let i = 8;
   const offset = () => {
     i += 4;
     return i - 4;
   };
   const word = () => b.readInt32LE(offset()),
+    uword = () => b.readUInt32LE(offset()),
     f = () => b.readFloatLE(offset());
   const name = () => {
     const n = word();
     i += n;
     return b.toString('utf8', i - n, i);
   };
+  if (magic === 'SCENE002') {
+    assert.equal(uword(), 2);
+    uword(); // requiredFeatures
+    uword(); // headerFlags
+    const revLen = uword();
+    i += revLen;
+  }
   const nodes = word(),
     draws = word(),
     count = word(),
@@ -50,6 +59,13 @@ export function packed(path) {
     });
     return { name: label, w, h, format, mips };
   });
+  if (magic === 'SCENE002') {
+    const extCount = uword();
+    for (let e = 0; e < extCount; ++e) {
+      i += 8;
+      i += uword();
+    }
+  }
   assert.equal(i, b.length);
   const image = (material, slot) => textures[materials.get(material).slots[slot]];
   return { materials, mesh, textures, image };

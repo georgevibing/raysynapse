@@ -827,7 +827,7 @@ test('imports the sample model and rejects a damaged one with advice', converter
   const folder = temporary(t), robot = join(template, 'models/robot.glb');
   const { clips } = await importModel(robot, join(folder, 'robot.pack'));
   assert.deepEqual(clips, ['Idle', 'Walk', 'Turn']); // moves.hpp asks for these words through game.json.
-  assert.equal(readFileSync(join(folder, 'robot.pack')).toString('latin1', 0, 8), 'SKIN0001');
+  assert.equal(readFileSync(join(folder, 'robot.pack')).toString('latin1', 0, 8), 'SKIN0002');
   writeFileSync(join(folder, 'cut.glb'), readFileSync(robot).subarray(0, 3000));
   await assert.rejects(importModel(join(folder, 'cut.glb'), join(folder, 'cut.pack')));
   assert(!existsSync(join(folder, 'cut.pack')));
@@ -860,7 +860,7 @@ test('clips of the imported scene play under unique names', converter, async (t)
   const { clips, frozen } = await importModel(input, output);
   assert.equal(frozen, undefined);
   assert.deepEqual(clips, ['Wave', 'Wave 2', 'Clip']);
-  assert.equal(readFileSync(output).toString('latin1', 0, 8), 'SKIN0001');
+  assert.equal(readFileSync(output).toString('latin1', 0, 8), 'SKIN0002');
 });
 
 test('a model whose animation cannot be used still arrives and says why', converter, async (t) => {
@@ -869,7 +869,7 @@ test('a model whose animation cannot be used still arrives and says why', conver
   const { clips, frozen } = await importModel(input, output);
   assert.match(frozen, /eight influences/);
   assert.deepEqual(clips, []);
-  assert.equal(readFileSync(output).toString('latin1', 0, 8), 'SCENE001');
+  assert.equal(readFileSync(output).toString('latin1', 0, 8), 'SCENE002');
 });
 
 test('a skinned character lands in its posed position', converter, () => {
