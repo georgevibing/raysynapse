@@ -1064,7 +1064,7 @@ test('withSignalCleanup emits valid RS-CLI-INTERRUPTED JSON and exits 130 on SIG
   assert.equal(doc.problems[0].code, 'RS-CLI-INTERRUPTED');
 });
 
-test('offline ./dev docs works for index, module, recipe, symbol and negative control, and AGENTS.md carries the digest rule', (t) => {
+test('offline ./dev docs ranks symbols properly (I3), supports --help (M11), prefers live checkout docs (M12) and AGENTS.md carries the digest rule', (t) => {
   const project = join(temporary(t), 'docs-game');
   createProject(project, { renderer: { repository: 'https://github.com/example/r.git', revision: 'a'.repeat(40) }, local: false });
   assert(existsSync(join(project, '.raysynapse/api/index.md')));
@@ -1074,6 +1074,16 @@ test('offline ./dev docs works for index, module, recipe, symbol and negative co
   assert(agentsText.split('\n').length <= 120, `AGENTS.md has ${agentsText.split('\n').length} lines (budget <= 120)`);
 
   const runDocs = (...args) => spawnSync(process.execPath, [join(project, 'dev.mjs'), 'docs', ...args], { cwd: project, encoding: 'utf8' });
+
+  // M11: --help prints usage and exits 0; unknown flag fails with RS-CLI-OPTION
+  const helpText = runDocs('--help');
+  assert.equal(helpText.status, 0, helpText.stderr);
+  assert(helpText.stdout.includes('Usage: ./dev docs'));
+  const helpJson = JSON.parse(runDocs('--help', '--json').stdout);
+  assertCliSchema(helpJson, 'docs --help --json');
+  const badFlag = runDocs('--bogus', '--json');
+  assert.equal(badFlag.status, 1);
+  assert.equal(JSON.parse(badFlag.stdout).problems[0].code, 'RS-CLI-OPTION');
 
   const idxText = runDocs();
   assert.equal(idxText.status, 0, idxText.stderr);
@@ -1094,16 +1104,75 @@ test('offline ./dev docs works for index, module, recipe, symbol and negative co
   assert.equal(recJson.kind, 'recipe');
   assert(recJson.content.includes('setSunCascades'));
 
-  const symJson = JSON.parse(runDocs('Stage::spawn', '--json').stdout);
-  assertCliSchema(symJson, 'docs symbol --json');
-  assert.equal(symJson.kind, 'symbol');
-  assert(symJson.matches.some((m) => m.module === 'stage' && m.text.includes('spawn(')));
+  // I3: Reviewer's six words + qualified lookups in both text and JSON modes
+  const drawText = runDocs('draw');
+  assert.equal(drawText.status, 0, drawText.stderr);
+  assert(drawText.stdout.includes('Best match: engine::gpu::Pipeline::draw'), drawText.stdout.slice(0, 300));
+  assert(drawText.stdout.includes('Other matches ('), 'text mode must list other matches');
+  assert(drawText.stdout.includes('host::Game::draw (host) — ./dev docs Game::draw'), drawText.stdout.slice(0, 800));
+  assert(drawText.stdout.includes('draw (text) — ./dev docs text'), drawText.stdout.slice(0, 800));
+  const drawJson = JSON.parse(runDocs('draw', '--json').stdout);
+  assertCliSchema(drawJson, 'docs draw --json');
+  assert.equal(drawJson.matches[0].module, 'pipeline');
+  assert.equal(drawJson.matches[0].qualifiedName, 'engine::gpu::Pipeline::draw');
+  assert(drawJson.matches.length >= 3, 'draw must include other matches in JSON');
+  assert(drawJson.matches.every((m) => m.name && m.module && m.command));
+
+  const loadJson = JSON.parse(runDocs('load', '--json').stdout);
+  assertCliSchema(loadJson, 'docs load --json');
+  assert.equal(loadJson.matches[0].module, 'stage');
+  assert.equal(loadJson.matches[0].qualifiedName, 'engine::stage::Stage::load');
+
+  const spawnJson = JSON.parse(runDocs('spawn', '--json').stdout);
+  assertCliSchema(spawnJson, 'docs spawn --json');
+  assert.equal(spawnJson.matches[0].module, 'stage');
+  assert.equal(spawnJson.matches[0].qualifiedName, 'engine::stage::Stage::spawn');
+
+  const updateJson = JSON.parse(runDocs('update', '--json').stdout);
+  assertCliSchema(updateJson, 'docs update --json');
+  assert(['host', 'stage'].includes(updateJson.matches[0].module), `update ranked ${updateJson.matches[0].module}`);
+  assert(updateJson.matches.some((m) => m.module === 'stage' && m.qualifiedName === 'engine::stage::Stage::update'));
+
+  const inputJson = JSON.parse(runDocs('input', '--json').stdout);
+  assertCliSchema(inputJson, 'docs input --json');
+  assert.equal(inputJson.matches[0].module, 'host');
+  assert.equal(inputJson.matches[0].qualifiedName, 'host::Input');
+
+  const shotRes = runDocs('shot', '--json');
+  assert.equal(shotRes.status, 1, 'CLI command word "shot" must not return an unrelated API module');
+  const shotJson = JSON.parse(shotRes.stdout);
+  assertCliSchema(shotJson, 'docs shot --json');
+  assert.equal(shotJson.problems[0].code, 'RS-DOCS-NOT-FOUND');
+  assert(shotJson.problems[0].message.includes('CLI command'), shotJson.problems[0].message);
+
+  // Qualified names work directly
+  const qualStage = JSON.parse(runDocs('Stage::spawn', '--json').stdout);
+  assertCliSchema(qualStage, 'docs Stage::spawn --json');
+  assert.equal(qualStage.matches[0].qualifiedName, 'engine::stage::Stage::spawn');
+  const qualPipe = JSON.parse(runDocs('Pipeline::draw', '--json').stdout);
+  assertCliSchema(qualPipe, 'docs Pipeline::draw --json');
+  assert.equal(qualPipe.matches[0].qualifiedName, 'engine::gpu::Pipeline::draw');
 
   const miss = runDocs('notARealRaySynapseSymbol', '--json');
   assert.equal(miss.status, 1);
   const missJson = JSON.parse(miss.stdout);
   assertCliSchema(missJson, 'docs missing --json');
   assert.equal(missJson.problems[0].code, 'RS-DOCS-NOT-FOUND');
+
+  // M12: a checkout-linked game reads live docs from its local checkout unless --pinned is passed
+  const fakeCheckout = join(temporary(t), 'fake-checkout');
+  mkdirSync(join(fakeCheckout, 'docs/api'), { recursive: true });
+  mkdirSync(join(fakeCheckout, 'docs/recipes'), { recursive: true });
+  writeFileSync(join(fakeCheckout, 'docs/api/index.md'), '# Live Checkout API\n| [live](live.md) |\n');
+  writeFileSync(join(fakeCheckout, 'docs/api/live.md'), '# live\n### `live::FreshMarker`\n');
+  writeFileSync(join(fakeCheckout, 'docs/recipes/index.md'), '# Live Recipes\n');
+  const localProject = join(temporary(t), 'local-docs-game');
+  createProject(localProject, { renderer: { repository: 'https://github.com/example/r.git', revision: 'a'.repeat(40) }, local: fakeCheckout });
+  const liveDocs = spawnSync(process.execPath, [join(localProject, 'dev.mjs'), 'docs', 'FreshMarker', '--json'], { cwd: localProject, encoding: 'utf8' });
+  assert.equal(liveDocs.status, 0, liveDocs.stderr);
+  assert.equal(JSON.parse(liveDocs.stdout).matches[0].module, 'live');
+  const pinnedDocs = spawnSync(process.execPath, [join(localProject, 'dev.mjs'), '--pinned', 'docs', 'FreshMarker', '--json'], { cwd: localProject, encoding: 'utf8' });
+  assert.equal(pinnedDocs.status, 1, '--pinned must read .raysynapse/api instead of local checkout');
 });
 
 test('Linux software WebGPU uses Dawn Vulkan SwiftShader (WebGPU-only), flags softwareAdapter and retries fallback adapter', async () => {
