@@ -22,6 +22,7 @@ using Clock = std::chrono::steady_clock;
 constexpr const char* usage = R"(Options
   --size WxH      Window size. Default 1280x720
   --smoke N       Draw N scripted frames without a window, then exit
+  --tour N        Play N scripted frames in the window at its own pace, then exit
   --capture FILE  Save the last scripted frame as PNG. Uses --smoke 180 if absent
   --no-vsync      Do not wait for the display
   --debug         Enable the D3D12 debug layer from Windows Graphics Tools
@@ -46,7 +47,7 @@ fs::path playerFolder() {
 }
 
 struct Options {
-    unsigned width = 1280, height = 720, smoke = 0;
+    unsigned width = 1280, height = 720, smoke = 0, tour = 0;
     fs::path capture;
     fs::path live, resume; // Given by ./dev. See live.hpp.
     bool vsync = true, debug = false, help = false;
@@ -76,6 +77,8 @@ Options parse(int argc, wchar_t** argv) {
             out.debug = true;
         else if (arg == L"--smoke")
             out.smoke = number(next());
+        else if (arg == L"--tour")
+            out.tour = number(next());
         else if (arg == L"--capture")
             out.capture = fs::path(next());
         else if (arg == L"--live")
@@ -217,6 +220,7 @@ void play(const Options& options) {
         SetForegroundWindow(window.handle);
     }
     auto previous = Clock::now();
+    unsigned frame = 0;
     while (!window.closing) {
         if (!live.poll(*game)) {
             if (GetWindowRect(window.handle, &rect))
@@ -236,15 +240,19 @@ void play(const Options& options) {
             WaitMessage(); // Minimized.
             continue;
         }
-        game->update(window.take(), std::min(seconds, .1f));
+        // A tour plays the game's own script in place of the keyboard.
+        const auto input = window.take();
+        game->update(options.tour ? game->script(frame) : input, std::min(seconds, .1f));
         game->draw(std::min(width, host::maximumSize), std::min(height, host::maximumSize));
         live.drawn();
+        if (options.tour && ++frame == options.tour)
+            break;
     }
 }
 void smoke(const Options& options) {
     const auto game = start(options, nullptr);
     for (unsigned i = 0; i < options.smoke; ++i) {
-        game->update(host::scripted(i), 1.f / 60);
+        game->update(game->script(i), 1.f / 60);
         game->draw(options.width, options.height);
     }
     if (!options.capture.empty())

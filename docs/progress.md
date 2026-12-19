@@ -12,6 +12,41 @@
 | [Run Night Shift](night-shift.md) with `./dev.cmd game -- --pipeline`. Change resolution, press V and return. | [Six Windows switches](#keep-the-camera-switch-under-one-frame) took 3.16–3.43 ms with prepared layouts. The [filtered sphere](#keep-the-route-signal-visible) stayed visible in all 153 browser frames at quarter scale. The [moving lantern](#read-the-lantern-in-motion) changed colour without a trail. | [Rebuilding stalled both players](#change-coverage-during-play). [Prepared coverage and shadows](#keep-the-quality-switch-on-one-device) passed. Compare complete presets on a moving route. Measure the halo separately from source visibility, retain the first frames after a cut and include the cost of the spare layout. |
 | [Bend the ticket](../examples/night-line/README.md#bend-the-ticket) and [play effects beside a rig](fx-runtime.md#repeat-the-range-check). | All 452 corners of the [print](#keep-the-ink-on-the-paper) followed the paper for 121 ticks. [Tidal Relay](#animate-a-surface-while-the-world-streams) adds overlapping marks during live streaming. [Live replacement](#live-asset-replacement) rejected a bad import while keeping the previous scene. | [The stamped take survived an edit](#edit-a-blender-take-without-losing-the-frame). Combine imported motion, decals, particles and camera edits. Repeat in an unrelated application, including motion vectors, shadow checks and off controls. |
 
+## One level with everything at once
+
+**Try it.** Run `./dev district` or `./dev district --web`. Walk with W and S, turn with A and D, press 1 for the crowd, Space for other clothes and Enter for the other quality. The [District guide](../examples/district/README.md) lists the keys, the code behind each part and the check.
+
+**What changed.** [District](../examples/district/README.md) is a new level in `examples/`. City blocks load one a frame within 34 m and unload past 42 m. A stage in GPU mode poses the player, six walkers and a crowd of 120. [`stage.retexture`](stage.md#change-a-texture-while-the-game-runs) changes their clothes, a render target with the screen's material shows a second camera over the street, and Enter draws the main view into a second prepared target at two thirds of the size. The stage gained [`reserve`](stage.md#keep-room-for-what-comes-later). A pipeline created without the skinning setup of a stage that poses on the GPU now throws instead of drawing the rest pose. A starter game can script its own test run, and the Windows host plays it in the window with `--tour`.
+
+**Result on the RTX 4090**, 1280 by 720, from [`check.mjs`](../examples/district/check.mjs). The walk is 900 frames around four streets. The crowd arrives at frame 30, clothes change at 90, 300 and 700, thirty of the crowd change at 120 and the quality switches in the middle of the turns at 202 and 427.
+
+| | Windows D3D12 | Chromium WebGPU |
+|---|---:|---:|
+| Frames over 33 ms in five laps, after the first six frames | 0 | 0 |
+| Main view and monitor against each drawn alone at frame 500 | 0 pixels | 0 pixels |
+| GPU against CPU posing at frames 150, 215 and 500 | 0, 0 and 1 pixels of 921,600 | 0, 0 and 0 |
+| Scene, posing and view storage after each lap | 80 + 192 + 59.75 MiB | 80 + 192 + 55.72 MiB |
+| Program time a frame with 127 robots, GPU posing | 1.2 ms, longest 4.6 | 2.0 ms, longest 3.6 |
+| Program time a frame with 127 robots, CPU posing | 11.6 ms, longest 15.3 | 12.9 ms, longest 14.6 |
+| Longest frame while 26 blocks load, one a frame | 4.5 ms | 7.1 ms |
+| Longest frame while 26 blocks load at once, 40 MiB sent | 49.5 ms | 30.8 ms |
+
+- Windows drew at the display's 144 Hz. Ten laps there also had no frame over 33 ms. Twenty laps without display sync held the same storage, and the program's committed memory went from 1,116 MiB after the first lap to 965 MiB after the twentieth. The WebAssembly heap stayed at 315 MiB.
+- GPU posing reserves 192 MiB for these robots, for 49.7 MiB of vertices. CPU posing reserves none. The storage never shrinks after the crowd leaves.
+- The one pixel that differs between GPU and CPU posing is on the edge of a robot in the monitor. The check allows 8.
+
+**Frames over 33 ms that were found and what was done.**
+
+| Frame | Time | Cause | Now |
+|---|---:|---|---|
+| 48, Windows | 56 ms | A block arrived beside 114 robots. The stage moved every animated vertex to make room and sent 16.4 MiB | `stage.reserve` before the robots. No moves, no long frame |
+| 120, Windows, one lap in ten | 33.2 ms | Thirty robots left and thirty arrived in one frame | The thirty arrive six a frame |
+| 38, Chromium | 33.8 ms | Twelve robots joined in one frame | Six a frame |
+| 2 or 3, Chromium | 0.65 s | The browser prepares the renderer's programs during the first frames. The program itself worked for 0.7 ms. The same without any block arriving | Still there. The starter's page now keeps its cover up for six frames |
+| 51, Windows, CPU posing only | 37 ms | A block arrived beside the full crowd | Not changed. GPU posing is the level's setting |
+
+**Limits.** One computer and one browser. The quality switch changes the size of the main view and bloom, because the [prepared raster profile cannot be combined with render targets](roadmap.md#parked-issues). `Quality::materialMaps` with scene edits is parked too, and clothes change through a scene edit. The acceptance line asks for a second game, which has not been built. A single very large model still arrives in one frame.
+
 ## Pose a crowd on the GPU while the scene changes
 
 **Try it.** Create the stage with `stage::Skin::gpu` and give `stage.skinning()` to the pipeline, as [the stage guide](stage.md#pose-crowds-on-the-gpu) shows. Run the [stage check](../examples/stage-check/README.md) to compare on your hardware.

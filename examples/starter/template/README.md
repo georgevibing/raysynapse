@@ -141,6 +141,27 @@ Set `switchQuality` to `true` in [raster.hpp](raster.hpp) and run again. Walk wi
 
 Both settings use the same device and reserve extra GPU memory at startup. If the player cannot allocate it, set `switchQuality` back to `false` and rebuild. This restores the original single profile with one sample per pixel and a 2048 × 2048 shadow map.
 
+## Play it the same way every time
+
+For a test, let the game play itself. Override `script` in `main.cpp` and return the keys for each frame. Without it the starter's own short walk plays.
+
+```cpp
+host::Input script(unsigned frame) override {
+    host::Input input;
+    input.held = 1u << unsigned(host::Key::w);                    // Walk forwards the whole time.
+    if (frame == 60)
+        input.edges = 1u << unsigned(host::Key::space);           // Press Space once.
+    return input;
+}
+```
+
+```sh
+./dev -- --smoke 180 --capture frame.png   # 180 frames without a window, the last one saved
+./dev -- --tour 600                        # 600 frames in the window, at the display's pace
+```
+
+In the browser add `?smoke=180` to the address. `window.game.state` becomes `done` when the frames are drawn. The [District](https://github.com/georgevibing/raysynapse/tree/main/examples/district#readme) level is tested this way on both players.
+
 ## If something stops
 
 - **A tool is missing.** The message names it and how to install it. `./dev doctor` lists them all. Windows needs Node.js 24, git and Visual Studio 2022 or newer with Desktop development with C++. The browser build needs Node.js 24, git, CMake, Ninja and Emscripten.

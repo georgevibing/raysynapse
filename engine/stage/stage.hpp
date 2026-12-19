@@ -11,6 +11,7 @@
 #include "../animation/import.hpp"
 #include "../animation/skinning.hpp"
 #include "../assets/pack.hpp"
+#include "../render/map-charges.hpp"
 #include "../render/renderer.hpp"
 
 #include <algorithm>
@@ -53,6 +54,9 @@ class Full : public std::length_error {
 };
 
 enum class Motion { continuous, teleport };
+
+// Which texture of a material: its colour, its normal map, or occlusion, roughness and metal.
+enum class Map { colour, normal, surface };
 
 // Where animated copies are posed. On the CPU every vertex is computed and sent each frame.
 // On the GPU only the skeleton is sent, which suits crowds. That needs the skinning shader
@@ -144,6 +148,12 @@ class Stage {
         // Animated models keep one skeleton and their mesh. Every copy gets its own vertices.
         std::unique_ptr<animation::Rig> rig;
         std::vector<std::uint32_t> triangles;
+        struct Repaint {
+            std::uint32_t material, texture; // Scene indices.
+            Map map;
+            std::uint64_t bytes;
+        };
+        std::vector<Repaint> repaints;            // Textures given later with retexture().
         std::vector<render::SkinWeights> weights; // With GPU skinning.
         bool shapes = false;                      // Some shape key moves vertices.
     };
@@ -455,8 +465,10 @@ class Stage {
         worlds.assign(1, glm::mat4(1));
         shown.resize(1);
         stamps.resize(1);
-        if (skin == Skin::gpu)
+        if (skin == Skin::gpu) {
             gpu_.emplace(scene_);
+            scene_.poser = &*gpu_; // A device made without it refuses the scene.
+        }
     }
     Stage(const Stage&) = delete;
     Stage& operator=(const Stage&) = delete;
@@ -470,6 +482,25 @@ class Stage {
     [[nodiscard]] const render::Skinning* skinning() const noexcept { return gpu_ ? &*gpu_ : nullptr; }
     [[nodiscard]] const Budget& budget() const noexcept { return budget_; }
     void budget(const Budget& next) noexcept { budget_ = next; }
+
+    // Make room now for models without a skeleton that are loaded later. While animated copies
+    // are on the stage, a model that needs more room than is spare has every one of their
+    // vertices moved up first, and with a crowd that is a long frame. Call this before the
+    // crowd comes, with the most vertex bytes and parts such models hold at one time. The room
+    // counts against no budget until a model uses it. Past a budget it throws Full and
+    // changes nothing.
+    void reserve(std::uint64_t vertexBytes, std::uint32_t draws = 0) {
+        fits("vertexBytes", "vertex", budget_.vertexBytes, usedVertices, vertexBytes, "MiB");
+        fits("draws", "draw", budget_.draws, usedDraws, draws, "draws");
+        if (const auto count = std::uint32_t(vertexBytes / sizeof(render::Vertex))) {
+            const auto first = takeFixedVertices(count);
+            fixedVertices.give({first, count});
+        }
+        if (draws) {
+            const auto first = takeFixedDraws(draws);
+            fixedDraws.give({first, draws});
+        }
+    }
 
     // Take a model the build compiled: a scene pack, or a rigged pack with a skeleton and
     // clips. The bytes are not kept. A file that cannot be read or does not fit a budget
@@ -605,6 +636,11 @@ class Stage {
         for (auto i = asset->textures.first; i < asset->textures.first + asset->textures.count; ++i) {
             scene_.textures[i] = blank(); // Devices drop the image when they see the small one.
             editTextures.push_back(i);
+        }
+        for (const auto& paint : asset->repaints) {
+            scene_.textures[paint.texture] = blank();
+            editTextures.push_back(paint.texture);
+            textureSlots.give({paint.texture, 1});
         }
         for (auto i = asset->materials.first; i < asset->materials.first + asset->materials.count; ++i)
             scene_.materials[i] = {.name = "free"};
@@ -809,6 +845,59 @@ class Stage {
             if (m.name == name)
                 return &m;
         return nullptr;
+    }
+
+    // Give one material of a model another texture while the game runs, for example a change
+    // of clothes. Every copy of the model shows it after the next sync, and the model keeps
+    // it until it is unloaded or the map is replaced again. Use an sRGB image for Map::colour
+    // and a linear one for the others. An image that cannot be used throws
+    // std::invalid_argument and a full texture budget throws Full. Neither changes anything.
+    // False for a model that is gone or a material it does not have.
+    bool retexture(Model model, std::string_view material, render::Texture&& image, Map map = Map::colour) {
+        auto* asset = find(model);
+        if (!asset)
+            return false;
+        std::uint32_t index = none;
+        for (auto i = asset->materials.first; i < asset->materials.first + asset->materials.count && index == none; ++i)
+            if (scene_.materials[i].name == material)
+                index = i;
+        if (index == none)
+            return false;
+        (void)render::map_detail::charge(image); // Checks the size, the format and the mip bytes.
+        const bool srgb = image.format == render::Format::srgb8 || image.format == render::Format::bc7srgb;
+        if (srgb != (map == Map::colour))
+            throw std::invalid_argument("Use an sRGB image for the colour and a linear one for the other maps");
+        const auto known = std::ranges::find_if(
+            asset->repaints, [&](const auto& paint) { return paint.material == index && paint.map == map; });
+        const std::uint64_t before = known == asset->repaints.end() ? 0 : known->bytes, bytes = image.bytes.size();
+        fits("textureBytes", "texture", budget_.textureBytes, usedTextures - before, bytes, "MiB");
+        std::uint32_t texture = 0;
+        if (known == asset->repaints.end()) {
+            // Its own texture, so another material that shared the old one keeps it.
+            asset->repaints.reserve(asset->repaints.size() + 1);
+            texture = takeEnd(textureSlots, scene_.textures, 1, blank());
+            asset->repaints.push_back({index, texture, map, bytes});
+            auto& target = scene_.materials[index];
+            (map == Map::colour ? target.albedo : map == Map::normal ? target.normal : target.orm) = int(texture);
+        } else {
+            texture = known->texture;
+            known->bytes = bytes;
+        }
+        scene_.textures[texture] = std::move(image);
+        editTextures.push_back(texture);
+        usedTextures += bytes - before;
+        asset->textureBytes += bytes - before;
+        // Devices look at the draws again, for shadows cut out by the new image.
+        for (std::size_t part = 0; part < asset->parts.size(); ++part) {
+            if (asset->parts[part].material != index)
+                continue;
+            for (const auto chunk : asset->parts[part].chunks)
+                touchDraws(chunk);
+            for (const auto id : posed)
+                if (things[id].model == model.slot)
+                    touchDraws({things[id].pose->draws.first + std::uint32_t(part), 1});
+        }
+        return true;
     }
 
     // Clips of an animated model. -1 when the model has no clip of that name.

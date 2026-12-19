@@ -79,6 +79,7 @@ The project records this checkout in `raysynapse.local.json` and the commit to s
 | `particles` | None. `make lab-test` replays on the CPU | `make particle-lab-web`, [Particle Lab](../examples/particle-lab/README.md) |
 | `game` | `make game`, [Night Shift](../examples/game/README.md) at the ticket counter | `make game-web` |
 | `orbit` | `make orbit`, [Tidal Relay](../examples/orbit/README.md) at the reef | `make orbit-web` |
+| `district` | `make district`, the [District](../examples/district/README.md) level | `make district-web` |
 | `relay` | `make relay`, [Relay](../examples/relay/README.md) telegraph keys | `make relay-web` |
 
 `./dev list` shows each make target and whether it is built. `./dev help fire` explains one player. Aliases include `night-shift`, `coal`, `orrery` and `lab`.

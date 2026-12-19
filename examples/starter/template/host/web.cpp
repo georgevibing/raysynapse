@@ -53,7 +53,7 @@ EMSCRIPTEN_KEEPALIVE void restoreGame() {
 // The same frames as --smoke on Windows.
 EMSCRIPTEN_KEEPALIVE int scriptedGame(unsigned frame, unsigned width, unsigned height) {
     return guarded([&] {
-        game->update(host::scripted(frame), 1.f / 60);
+        game->update(game->script(frame), 1.f / 60);
         game->draw(width, height);
     });
 }

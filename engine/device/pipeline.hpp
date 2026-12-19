@@ -313,6 +313,7 @@ class Pipeline final {
     std::optional<RasterProfile> spareRaster;
     void switchRaster();
     size_t bendSize{};
+    const void* skinningSetup{}; // Quality::skinning, to compare with Scene::poser.
     bool photometric = false, reversedDepth = false, directionalRefinement = false, hasEnvironment = false;
     bool jointFiltering = false, layerInspection = false;
     size_t shaderCount = 0;

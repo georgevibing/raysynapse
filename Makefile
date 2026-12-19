@@ -93,7 +93,7 @@ lab-test: ## Run the native particle replay without a GPU
 	$(call ctest,lab-test)
 
 ##@ Windows players. make start builds and opens them
-.PHONY: game orbit coal relay viewer viewer-capture station relay-models
+.PHONY: game orbit district coal relay viewer viewer-capture station relay-models
 game: station ## Pack Night Line and build the native game into BUILD/game/player
 	$(call build,game,examples/game,"-DSTATION_PACK:FILEPATH=$(station_pack)")
 	$(call ctest,game)
@@ -101,6 +101,9 @@ game: station ## Pack Night Line and build the native game into BUILD/game/playe
 orbit: ## Build Tidal Relay for D3D12 and test its spawn and collision rules
 	$(call build,orbit,examples/orbit)
 	$(call ctest,orbit)
+
+district: ## Build the District level for D3D12: streamed blocks, a GPU-posed crowd and a live screen
+	$(call build,district,examples/district)
 
 coal: ## Build the Windows fire example and test its CPU contracts
 	$(call build,coal-native,examples/last-coal)
@@ -124,12 +127,15 @@ relay-models: ## Generate Relay's editable Blender keys and compile both rigs
 	node examples/relay/build.mjs "$(BUILD)/relay-models"
 
 ##@ Browser players. Activate Emscripten first, or use make start
-.PHONY: game-web orbit-web coal-web relay-web viewer-web starter-web particle-lab-web site
+.PHONY: game-web orbit-web district-web coal-web relay-web viewer-web starter-web particle-lab-web site
 game-web: station ## Pack Night Line and build the WebGPU game into BUILD/game-web/player
 	$(call build,game-web,examples/game,"-DSTATION_PACK:FILEPATH=$(station_pack)",emcmake)
 
 orbit-web: ## Build Tidal Relay for WebGPU
 	$(call build,orbit-web,examples/orbit,,emcmake)
+
+district-web: ## Build the District level for WebGPU
+	$(call build,district-web,examples/district,,emcmake)
 
 coal-web: ## Build the WebGPU fire example with Emscripten and Slang
 	$(call build,coal-web,examples/last-coal,,emcmake)

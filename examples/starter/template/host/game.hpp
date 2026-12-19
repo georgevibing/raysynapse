@@ -41,6 +41,8 @@ enum class Saved {
     shaders, // A surface shader, and perhaps the rest too.
 };
 
+inline Input scripted(unsigned frame);
+
 // Thrown when a reload leaves no renderer. Everything else a reload throws keeps the game running.
 struct Lost : std::runtime_error {
     using std::runtime_error::runtime_error;
@@ -52,6 +54,9 @@ class Game {
     virtual void update(const Input& input, float seconds) = 0;
     virtual void draw(unsigned width, unsigned height) = 0;
     virtual engine::gpu::Pipeline& renderer() = 0;
+    // Input for automated runs: --smoke and --tour on Windows, ?smoke=N in the browser.
+    // Override it to play your own game the same way every time, for a test.
+    virtual Input script(unsigned frame);
 
     // Used by ./dev while the game runs. A packaged game never calls these.
     // A model, a shader or game.json was saved.
@@ -80,5 +85,8 @@ inline Input scripted(unsigned frame) {
     if (frame == 300)
         input.edges = bit(Key::digit1);
     return input;
+}
+inline Input Game::script(unsigned frame) {
+    return scripted(frame);
 }
 } // namespace host

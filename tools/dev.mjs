@@ -103,6 +103,14 @@ export const TARGETS = Object.freeze({
     native: {make: "orbit", exe: "out/orbit/player/orbit.exe", tools: ["ctest"]},
     web: {make: "orbit-web", player: "out/orbit-web/player", server: "site"},
   },
+  district: {
+    title: "District",
+    summary: "City blocks that load around you, a crowd posed on the GPU, a live screen and a quality switch",
+    aliases: ["city"],
+    guide: "examples/district/README.md",
+    native: {make: "district", exe: "out/district/player/district.exe"},
+    web: {make: "district-web", player: "out/district-web/player", server: "site"},
+  },
   relay: {
     title: "Relay",
     summary: "Brass telegraph keys modelled and animated in Blender, with blended calls and live replacement",

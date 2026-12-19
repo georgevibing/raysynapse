@@ -230,7 +230,7 @@ async function run(project, options, context) {
     return 0;
   }
   // A scripted run draws its frames and leaves. Nothing to follow.
-  if (!options.web && options.extra.some((arg) => ['--smoke', '--capture', '--help', '-h'].includes(arg)))
+  if (!options.web && options.extra.some((arg) => ['--smoke', '--tour', '--capture', '--help', '-h'].includes(arg)))
     return wait(spawn(builtProgram(player), options.extra, { cwd: project, stdio: 'inherit' }));
   // A project made before live editing has no channel to its game. It plays as before.
   if (!existsSync(join(project, 'host/live.hpp'))) {

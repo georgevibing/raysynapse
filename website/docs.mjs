@@ -19,6 +19,7 @@ const pages = [
   ["Build a game", "clerk-motion", "Animate the clerk", "examples/game/author/kimodo/README.md"],
   ["Build a game", "game-review", "Check the WebGPU player", "examples/game/review.md"],
   ["Build a game", "orbit", "Tidal Relay source", "examples/orbit/README.md"],
+  ["Build a game", "district", "Combine features in one level", "examples/district/README.md"],
   ["Build a game", "station-finishes", "Dress the station", "examples/game/surfaces.md"],
   ["Build a game", "game-measure", "Measure a shift", "examples/game/measure/README.md"],
   ["Build a game", "streaming", "Stream meshes and maps", "docs/streaming.md"],

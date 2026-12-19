@@ -112,6 +112,7 @@ pipeline.edit({.indices = {&indices, 1}, .draws = {&draws, 1}});
 - **`follow`** takes the tail's new place after you moved it, for example to make room below it for static meshes. Actors keep their place relative to the start of the tail. `add` calls it. Call it yourself before `Pipeline::edit` when the tail moved and no actor was added. An edit with a setup that did not follow throws `std::invalid_argument` and changes nothing.
 - **`restart`** forgets one actor's earlier pose, so the next frame draws it without motion. Use it when a hidden actor is shown again.
 - **`reshape`** replaces one actor's rest vertices. Use it for shape keys: `animation::morphRest(rig, player, vertices)` applies the player's weights as `Player::skin` does, then write the palette with `skinning.writePalette`. The shape change itself leaves no motion vectors.
+- Set `scene.poser = &skinning` so that a pipeline or forward Device created without this setup throws `std::invalid_argument` instead of drawing the rest pose. The stage sets it.
 - A setup built from a list of actors stays fixed. `add`, `remove` and `follow` throw `std::logic_error` on it.
 
 Storage for rest vertices, influences and results doubles when the tail outgrows it. `SceneStorage::skinning`, returned by `Pipeline::edit`, is the size in bytes after the next frame. On WebGPU an edit throws `std::length_error` when the tail no longer fits one storage buffer of the device.

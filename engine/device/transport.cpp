@@ -10,6 +10,7 @@
 
 namespace engine::gpu {
 void Device::initMaps([[maybe_unused]] const render::Scene& scene, bool enabled) {
+    render::checkPoser(scene, nullptr); // The forward Device has no GPU skinning.
     if (!enabled)
         return;
 #ifndef ENGINE_MATERIAL_MAPS
@@ -42,6 +43,8 @@ void Device::prepareMaps(std::span<const MaterialMap> maps) const {
 }
 
 void Pipeline::initShadows(const render::Scene& scene, const Quality& quality) {
+    render::checkPoser(scene, quality.skinning);
+    skinningSetup = quality.skinning;
     activeRaster = {quality.sceneSamples, quality.shadowResolution};
     spareRaster = quality.alternateRaster;
     shadowScene = &scene;
@@ -220,6 +223,7 @@ SceneStorage Pipeline::edit(const render::SceneEdit& change) {
     if (batch || preparing)
         throw std::logic_error("Edit the scene between frames");
     const auto& scene = renderer.source();
+    render::checkPoser(scene, skinningSetup);
     if (tracing() || bendSize || !mapState.empty())
         throw std::logic_error("Scene edits need Tracing::raster, Quality::computeBend = false and "
                                "Quality::materialMaps = false");

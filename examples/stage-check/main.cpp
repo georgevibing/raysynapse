@@ -139,6 +139,14 @@ struct Check {
         if (filled)
             match();
         gpu::Quality quality{.photometric = true, .shadowPages = pages ? 24u : 0u};
+        if (skinned) {
+            // A pipeline that would draw the rest pose must not come to life.
+            try {
+                gpu::Pipeline wrong(stage->scene(), config, quality);
+                throw std::logic_error("A pipeline without the skinning setup accepted a stage posed on the GPU");
+            } catch (const std::invalid_argument&) {
+            }
+        }
         quality.skinning = stage->skinning();
         if (!pages)
             quality.alternateRaster = alternate; // A pipeline has either a second profile or render targets.

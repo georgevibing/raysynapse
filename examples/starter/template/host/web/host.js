@@ -92,7 +92,9 @@ function frame(now) {
   if (!runtime._stepGame(seconds, canvas.width, canvas.height, held, edges, look[0], look[1])) return fail(failure());
   edges = 0;
   look = [0, 0];
-  ++status.frames;
+  // A browser prepares the renderer's programs while the first frames are drawn, which can
+  // hold one of them for half a second. The cover stays until that is over.
+  if (++status.frames === 6) document.getElementById('cover').hidden = true;
   requestAnimationFrame(frame);
 }
 // ?smoke=N draws N scripted frames, then stops.
@@ -129,9 +131,9 @@ async function boot() {
   if (status.state === 'failed') return;
   // ./dev --web adds a script that puts saved files into the running game. It finds the game here.
   Object.defineProperty(status, 'runtime', { value: runtime });
-  document.getElementById('cover').hidden = true;
   const total = Number(params.get('smoke'));
   if (total > 0) {
+    document.getElementById('cover').hidden = true;
     status.state = 'smoke';
     return smoke(total);
   }
