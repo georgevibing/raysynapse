@@ -193,13 +193,13 @@ struct Reach {
         if (set == coverage)
             return {"reach", "reach-half", "reach-gone", "reach-hidden", "reach-ortho", "reach-feed", "reach-msaa"};
         std::vector<std::string> names;
-        for (const char* kind : {"yaw", "dolly"})
+        for (const char* kind : {"yaw", "dolly", "eye-yaw", "eye-dolly"})
             for (unsigned i = 0; i <= steps; ++i) {
                 char name[16];
                 std::snprintf(name, sizeof name, "%s-%03u", kind, i);
                 names.emplace_back(name);
             }
-        for (const char* name : {"seam", "seam-gone", "seam-hidden", "settled", "cut", "fresh"})
+        for (const char* name : {"seam", "seam-270", "seam-315", "seam-gone", "seam-hidden", "settled", "cut", "fresh"})
             names.emplace_back(name);
         return names;
     }
@@ -220,18 +220,26 @@ struct Reach {
             parallel.orthoHeight = 120;
             return parallel;
         }
-        // Views from the shadowed side, looking down 35 degrees, so a 4K pixel resolves a texel of
-        // the cascades on the ground. Turn 90 degrees from 30 m up across the beam's shadow, which
-        // spans the far cascades, then move 20 m at 8 m up toward the near posts, whose shadows
-        // fall in the near cascades.
-        const float down = glm::radians(35.f), toward = glm::radians(140.f);
-        if (frame <= steps)
-            return look({-10, 30, -30}, glm::radians(45.f + 90.f * float(frame) / steps), aspect, down);
-        if (frame <= 2 * steps + 1)
-            return look(glm::vec3(-20, 8, -31) +
-                            glm::vec3(std::sin(toward), 0, -std::cos(toward)) * (20.f * float(frame - steps - 1) / steps),
-                        toward, aspect, down);
         const auto name = frames(set)[frame];
+        const float t = float(frame % (steps + 1)) / steps, toward = glm::radians(140.f);
+        // Raised views from the shadowed side, looking down 35 degrees: turn 90 degrees from 30 m
+        // up across the beam's shadow, then move 20 m at 8 m up toward the near posts.
+        if (name.starts_with("yaw-"))
+            return look({-10, 30, -30}, glm::radians(45.f + 90.f * t), aspect, glm::radians(35.f));
+        if (name.starts_with("dolly-"))
+            return look(glm::vec3(-20, 8, -31) + glm::vec3(std::sin(toward), 0, -std::cos(toward)) * (20.f * t), toward,
+                        aspect, glm::radians(35.f));
+        // A player's eye, 1.7 m up, beside the far end of the beam's shadow: turn 90 degrees
+        // away from the sun across it, then walk 20 m along it.
+        if (name.starts_with("eye-yaw-"))
+            return look({170, 1.7f, -10}, glm::radians(225.f + 90.f * t), aspect);
+        if (name.starts_with("eye-dolly-"))
+            return look(glm::vec3(170 - 20 * t, 1.7f, -10), glm::radians(270.f), aspect);
+        // Along the beam's shadow across the sun, and twice facing away from it.
+        if (name == "seam-270")
+            return look({165, height, -1.1f}, glm::radians(270.f), aspect);
+        if (name == "seam-315")
+            return look({163, height, 3}, glm::radians(315.f), aspect);
         if (name.starts_with("seam"))
             return look(eye, glm::radians(90.f), aspect);
         if (name == "settled")
@@ -254,6 +262,7 @@ struct Reach {
             json += "{\"post\":" + std::to_string(i) + ",\"min\":" + vec(postAt(i) - postSize * glm::vec3(.5f, 0, .5f)) +
                     ",\"max\":" + vec(postAt(i) + postSize * glm::vec3(.5f, 1, .5f)) + "},";
         json += "{\"min\":" + vec(beamCentre - beamSize * .5f) + ",\"max\":" + vec(beamCentre + beamSize * .5f) + "}]";
+        json += ",\"ground\":{\"min\":" + vec({-240, 0, -240}) + ",\"max\":" + vec({240, 0, 240}) + "}";
         json += ",\"frames\":[";
         const auto names = frames(set);
         for (unsigned i = 0; i < names.size(); ++i) {
@@ -299,7 +308,7 @@ struct Reach {
                              .pageSize = pageSize};
         quality.shaders = {"toon", "dissolve"};
         pipeline = std::make_unique<gpu::Pipeline>(scene, config, quality);
-        pipeline->setShadowPages({.directional = true, .divisions = 1, .cascades = cascades, .sunDistance = distance});
+        pipeline->setSunCascades(cascades, distance);
         samples = sceneSamples;
     }
     void draw(unsigned frame) {

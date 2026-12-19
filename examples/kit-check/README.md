@@ -27,8 +27,8 @@ The same run draws a 480 m ground with four 2 × 10 × 2 m posts 2, 10, 40 and 1
 - every post's shadow is at least 30% darker than the lit ground beside it, through the window, a render target, four samples and an orthographic camera,
 - the shadow edge of the 2 m post is at most 4 cm from 10% to 90%,
 - a dissolved post or beam leaves the same image as a hidden one, in every cascade,
-- turning 90° in 120 steps from 30 m up, and walking 20 m in 120 steps from 8 m up, no shadow edge moves more than a texel of its cascade between frames and no point away from an edge changes from lit to shadowed,
-- along the beam's shadow and the lit ground beside it, no step in a blend band between cascades exceeds 2 colour codes,
+- turning 90° in 120 steps from 30 m up, walking 20 m in 120 steps from 8 m up, and turning 90° and walking 20 m at a player's 1.7 m eye height, no shadow edge moves more than a texel of its cascade between frames and no point away from an edge changes from lit to shadowed. Each sequence has 64 edge points on the shadows it faces, and at least 48 must be read in two frames running. A point is read by averaging the pixels within 5 m along its edge into half-texel bins across it, so it needs at least 4 pixels in each bin and pixels in 8 texel-wide stretches along the edge. The output counts the points read and gives the reason for each one dropped,
+- along the beam's shadow and the lit ground beside it, facing across the sun and twice facing away from it, no step in a blend band between cascades exceeds 2 colour codes,
 - a cut to another place matches a new pipeline that never saw the first view.
 
 The thresholds are fixed. A failure names the frame, the point and its cascade.
