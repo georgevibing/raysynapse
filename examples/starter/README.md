@@ -20,7 +20,7 @@ cd ../my-game
 
 In PowerShell use `./dev.cmd`. The first run downloads a pinned [Slang](https://github.com/shader-slang/slang) compiler and installs the model importer with pnpm. Later runs rebuild only what changed.
 
-A robot drives with WASD and blends between its Idle and Walk clips. Press Space to leave a blue copy of it behind. Press 1, 2 or 3 for the standard, toon and dissolve looks. Press backtick to fly and again to return. Press 4 to try [coverage bloom and the history guard](../../docs/lighting-motion.md), then 4 again for the original filters. Press 5 to switch [HDR output](../../docs/hdr-display.md) where the display has it, and 6 to switch [automatic exposure](../../docs/exposure.md), which Medium and High use. Low keeps `Lighting::exposure`.
+A robot drives with WASD and blends between its Idle and Walk clips. Press Space to leave a blue copy of it behind. Press 1, 2 or 3 for the standard, toon and dissolve looks. Press backtick to fly and again to return. Press 4 to try [coverage bloom and the history guard](../../docs/lighting-motion.md), then 4 again for the original filters. Press 5 to switch [HDR output](../../docs/hdr-display.md) where the display has it, and 6 to switch [automatic exposure](../../docs/exposure.md), which Medium and High use. Low keeps `Lighting::exposure`. On Windows `playtest.exe --hdr-probe 300` plays the tour, presses 5 twice and prints what the display accepted.
 
 A new player chooses its initial quality. On Windows, **F5–F8** select Auto, Low, Medium and High. In the browser use the list in the upper right. On a touchscreen steer with the stick and tap Space with your other thumb. See [resolution and touch](../../docs/reach.md) for the exact limits and tests.
 

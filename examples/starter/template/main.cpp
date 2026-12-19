@@ -141,7 +141,8 @@ class MyGame final : public host::Game {
         effects.finish.coverageBloom = motionFilter;
         effects.guardHistory = motionFilter;
         // Medium and High meter the view (raster.hpp). The meter aims the average at mid-grey;
-        // +1.8 EV keeps this daylit ground as bright as Lighting::exposure 1 did. Tune it.
+        // Mean metering pulls every scene to mid-grey, so a bright scene needs positive compensation.
+        // This one meters at EV100 1.57 and was lit for Lighting::exposure 1 (EV100 -0.26): +1.8 EV.
         effects.exposure = output.exposure(raster::level().autoExposure, 1.8f);
         output.apply(*pipeline);
         const float aspect = float(width) / float(height);

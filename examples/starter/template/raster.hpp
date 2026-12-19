@@ -23,7 +23,10 @@ inline const Level& level() {
 
 inline engine::gpu::Quality quality(const engine::materials::Environment& sky) {
     engine::gpu::Quality q{.shadowResolution = level().shadowMap, .photometric = true, .environment = &sky};
-    q.outputPass = true; // Automatic exposure and HDR output. See docs/exposure.md.
+    // Automatic exposure and HDR output. See docs/exposure.md. Low has no automatic exposure but
+    // keeps the pass so key 5 can turn on HDR. It builds the output pipelines and zeroes two small
+    // buffers at startup: about 8 ms of a 320 ms start on the RTX 4090 test machine.
+    q.outputPass = true;
     if constexpr (switchQuality) {
         q.sceneSamples = performance.sceneSamples;
         q.shadowResolution = performance.shadowResolution;
