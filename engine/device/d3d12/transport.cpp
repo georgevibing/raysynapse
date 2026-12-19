@@ -1104,9 +1104,10 @@ struct Pipeline::Impl {
         }
         const bool accumulate = packet.view.sampling == render::Sampling::temporal;
         if (occlusion.ready())
-            frame.occlusion = occlusion.prepare(context, outputSlot, viewWidth, viewHeight, effects.ambientOcclusion,
-                                                packet.view.reset || (offscreen && !views->drawn[packet.target]),
-                                                accumulate);
+            frame.occlusion = occlusion.prepare(
+                context, outputSlot, viewWidth, viewHeight, effects.ambientOcclusion,
+                packet.exposureCut || (offscreen && !views->drawn[packet.target]),
+                detail::occlusionCamera(packet.view.inverseVP, glm::vec3(packet.view.eyeTime)), accumulate);
         auto& list = slot.begin(context, frame, packet.instances);
         if (offscreen)
             views->failed = true; // Cleared once this view is submitted.

@@ -99,9 +99,21 @@ inline OcclusionFrame occlusionFrame(const glm::mat4& viewProjection, glm::vec3 
     return f;
 }
 
+// Where a view looks from, to tell a jump of the camera from ordinary motion.
+struct OcclusionCamera {
+    glm::vec3 eye{0}, forward{0};
+};
+inline OcclusionCamera occlusionCamera(const glm::mat4& inverseViewProjection, glm::vec3 eye) {
+    const auto at = [&](float z) {
+        const glm::vec4 h = inverseViewProjection * glm::vec4(0, 0, z, 1);
+        return glm::vec3(h) / h.w;
+    };
+    return {eye, glm::normalize(at(1) - at(0))};
+}
 // Per view: whether last frame's field can be applied and its history reused.
 struct OcclusionTrack {
     AmbientOcclusion settings{};
+    OcclusionCamera camera{};
     unsigned width = 0, height = 0, parity = 0;
     std::uint64_t frames = 0;
     bool valid = false;
@@ -111,20 +123,27 @@ struct OcclusionStep {
     bool apply = false;   // The camera pass reads last frame's field.
     bool history = false; // The filter blends last frame's field.
     unsigned read = 0, write = 0;
+    OcclusionCamera camera{}; // Of this frame.
 };
-// A cut, a new size or new settings start again: no occlusion for one frame, never stale.
+// A cut, a new size, new settings or a jump of the camera start again: no occlusion for one
+// frame, never stale. A jump uses render::CutPolicy's default limits. Changes of lighting or
+// other effects keep the field: it depends on depth alone. `cut` is the host's
+// ViewInput::cut, the first frame of a view or a resize, as Packet::exposureCut has it.
 inline OcclusionStep occlusionStep(const OcclusionTrack& track, const AmbientOcclusion& settings, unsigned width,
-                                   unsigned height, bool reset, bool accumulate) {
+                                   unsigned height, bool cut, const OcclusionCamera& camera, bool accumulate) {
     if (!settings.enabled)
         return {};
+    constexpr float translation = .25f, directionCosine = .94f;
+    const bool still = glm::length(camera.eye - track.camera.eye) <= translation &&
+                       glm::dot(camera.forward, track.camera.forward) >= directionCosine;
     const bool same = track.valid && track.settings == settings && track.width == width &&
-                      track.height == height && !reset;
-    return {true, same, same && accumulate, track.parity, 1 - track.parity};
+                      track.height == height && !cut && still;
+    return {true, same, same && accumulate, track.parity, 1 - track.parity, camera};
 }
 // After the passes are recorded.
 inline void occlusionRecorded(OcclusionTrack& track, const AmbientOcclusion& settings, unsigned width,
                               unsigned height, const OcclusionStep& step) {
-    track = {settings, width, height, step.write, track.frames + 1, true};
+    track = {settings, step.camera, width, height, step.write, track.frames + 1, true};
 }
 // The camera pass constant: strength while last frame's field applies, field size.
 inline glm::vec4 occlusionConstant(const OcclusionStep& step, const AmbientOcclusion& settings, unsigned width,

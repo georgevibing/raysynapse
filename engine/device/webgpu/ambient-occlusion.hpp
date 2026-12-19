@@ -53,10 +53,10 @@ class OcclusionPass {
 
     // Before the camera pass of a view. Allocates the view's buffers on first use or a new size.
     // Returns the camera pass constant.
-    glm::vec4 prepare(unsigned slot, unsigned width, unsigned height, const gpu::AmbientOcclusion& settings, bool reset,
-                      bool accumulate) {
+    glm::vec4 prepare(unsigned slot, unsigned width, unsigned height, const gpu::AmbientOcclusion& settings, bool cut,
+                      const gpu::detail::OcclusionCamera& camera, bool accumulate) {
         auto& view = views.at(slot);
-        step = gpu::detail::occlusionStep(view.track, settings, width, height, reset, accumulate);
+        step = gpu::detail::occlusionStep(view.track, settings, width, height, cut, camera, accumulate);
         if (!step.run)
             return glm::vec4(0);
         if (view.width != width || view.height != height) {
@@ -67,7 +67,7 @@ class OcclusionPass {
                 field = gpu.CreateBuffer(&desc);
             view.width = width;
             view.height = height;
-            step = gpu::detail::occlusionStep(view.track, settings, width, height, reset, accumulate);
+            step = gpu::detail::occlusionStep(view.track, settings, width, height, cut, camera, accumulate);
         }
         return gpu::detail::occlusionConstant(step, settings, width, height);
     }

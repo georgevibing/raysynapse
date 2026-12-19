@@ -177,6 +177,31 @@ void constantsMatchTheCamera() {
     }
 }
 
+// The field applies from the second frame of a view and starts again only at a cut, a new
+// size, new settings or a jump of the camera.
+void history() {
+    const AmbientOcclusion on{.enabled = true};
+    const OcclusionCamera at{{0, 1.7f, 0}, {0, 0, -1}};
+    OcclusionTrack track;
+    auto step = occlusionStep(track, on, 64, 32, false, at, true);
+    expect(step.run && !step.apply, "first frame: run, apply nothing");
+    occlusionRecorded(track, on, 64, 32, step);
+    step = occlusionStep(track, on, 64, 32, false, {{.1f, 1.7f, 0}, glm::normalize(glm::vec3(.1f, 0, -1))}, true);
+    expect(step.apply && step.history && step.read != step.write, "walking keeps the field");
+    expect(!occlusionStep(track, on, 64, 32, true, at, true).apply, "a cut drops it");
+    expect(!occlusionStep(track, on, 64, 33, false, at, true).apply, "a new size drops it");
+    expect(!occlusionStep(track, {.enabled = true, .radius = 1}, 64, 32, false, at, true).apply, "new settings drop it");
+    expect(!occlusionStep(track, on, 64, 32, false, {{1, 1.7f, 0}, {0, 0, -1}}, true).apply, "a jump drops it");
+    expect(!occlusionStep(track, on, 64, 32, false, {at.eye, {1, 0, 0}}, true).apply, "a turn drops it");
+    step = occlusionStep(track, on, 64, 32, false, at, false);
+    expect(step.apply && !step.history, "single sampling applies without blending");
+    expect(!occlusionStep(track, {}, 64, 32, false, at, true).run, "off runs nothing");
+    const auto camera = occlusionCamera(glm::inverse(glm::perspectiveRH_ZO(.9f, 2.f, .1f, 50.f) *
+                                                     glm::lookAtRH(glm::vec3(1, 2, 3), glm::vec3(1, 2, 2), {0, 1, 0})),
+                                        {1, 2, 3});
+    expect(glm::length(camera.forward - glm::vec3(0, 0, -1)) < 1e-4f, "camera forward from the matrices");
+}
+
 // An open plane is unoccluded from every angle, down to grazing views.
 void openPlane() {
     for (double grazing : {90., 45., 15., 5.}) {
@@ -340,6 +365,7 @@ int main() {
     bounce();
     packing();
     constantsMatchTheCamera();
+    history();
     openPlane();
     crease();
     thinPost();
@@ -348,7 +374,7 @@ int main() {
         std::fprintf(stderr, "ambient-occlusion: %d failures\n", failures);
         return 1;
     }
-    std::puts("ambient-occlusion: settings, bounce, packing, constants, open plane, crease, thin post and "
+    std::puts("ambient-occlusion: settings, bounce, packing, constants, history, open plane, crease, thin post and "
               "orthographic passed");
     return 0;
 }

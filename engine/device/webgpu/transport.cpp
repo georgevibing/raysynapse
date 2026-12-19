@@ -733,9 +733,10 @@ struct Pipeline::Impl final : MapScene {
         }
         const bool accumulate = packet.view.sampling == render::Sampling::temporal;
         if (occlusion.ready())
-            uniforms.occlusion = occlusion.prepare(outputSlot, viewWidth, viewHeight, effects.ambientOcclusion,
-                                                   packet.view.reset || (target && !display.rendered[packet.target]),
-                                                   accumulate);
+            uniforms.occlusion = occlusion.prepare(
+                outputSlot, viewWidth, viewHeight, effects.ambientOcclusion,
+                packet.exposureCut || (target && !display.rendered[packet.target]),
+                detail::occlusionCamera(packet.view.inverseVP, glm::vec3(packet.view.eyeTime)), accumulate);
         const bool occluding = occlusion.ready() && occlusion.running();
         writeFrame(std::as_bytes(std::span(&uniforms, 1)), packet.instances);
         auto encoder = gpu.CreateCommandEncoder();
