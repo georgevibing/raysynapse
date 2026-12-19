@@ -190,8 +190,8 @@ float pageEdge(uint face,uint n,int2 cell,float2 coord) {
     return smoothstep(0.,2.,d);
 }
 
-// texelBias is zero except on fitted sun cascades, where it adds that share of a root
-// texel to the depth tolerance, so a coarse cascade has no acne on curved receivers.
+// texelBias is zero except on fitted sun cascades. There the depth tolerance is at least that share
+// of a root texel, so a coarse cascade has no acne on curved receivers.
 float pageFilter(uint face,Transform transform,float4 clip,float3 geometricNormal,float3 toLight,
                  float texelBias) {
     if(clip.w<=0 || clip.z<0 || clip.z>clip.w) return 0.;
@@ -222,6 +222,8 @@ float pageFilter(uint face,Transform transform,float4 clip,float3 geometricNorma
         float world=emitter<0.?frame.filterData.w/(frame.filterData.x*derivative):emitter/depth;
         spread=world*float(shadowTable[3])/(clip.w*width);
     }
+    // A fitted cascade filters at least one texel, so its steps do not show as stairs.
+    if(texelBias>0.) spread=max(spread,1.);
 #endif
     uint n=shadowTable[face+19];
     float weight=0.,fine=0.;
@@ -304,7 +306,8 @@ float pageVisibility(uint id,float3 p,float3 geometricNormal,float3 toLight,
         }
         PAGE_PRECISE float4 clip=m.apply(float4(p,1));
         float edge=max(abs(clip.x),abs(clip.y));
-        if(fitted&&(clip.z<0.||clip.z>clip.w)) edge=2.;
+        // A fitted cascade is left through its depth range as through its sides: blended.
+        if(fitted) edge=max(edge,abs(2.*clip.z/clip.w-1.));
         if(fitted&&edge>1.&&blend>0.) {
             // The next fitted cascade does not reach this point. Keep the finer one.
             result=previous;

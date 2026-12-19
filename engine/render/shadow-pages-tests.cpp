@@ -739,9 +739,12 @@ void fittedCoverage() {
                 require(table[base + 4] == 1 && std::bit_cast<float>(table[base + 6]) == 150 &&
                             std::bit_cast<float>(table[base + 5]) == 150 * (1 - FADE),
                         "Missing fitted fade words");
-                const auto ends = sunSplits(n, f.camera.nearClip, 150, f.options.sunSplit);
+                // A parallel view is as wide at every depth: one cascade covers it.
+                const uint32_t faces = parallel ? 1 : n;
+                require(table[base + 1] == faces, "Wrong fitted cascade count");
+                const auto ends = sunSplits(faces, f.camera.nearClip, 150, f.options.sunSplit);
                 float from = f.camera.nearClip;
-                for (uint32_t i = 0; i < n; ++i) {
+                for (uint32_t i = 0; i < faces; ++i) {
                     const auto m = f.face(i);
                     for (const auto& corner : f.corners(from, ends[i])) {
                         const auto clip = m * glm::vec4(corner, 1);
@@ -780,6 +783,13 @@ void fittedSnapping() {
             const auto texels = shift * (interior * .5f);
             require(glm::all(glm::lessThan(glm::abs(texels - glm::round(texels)), glm::vec2(2.e-3f))),
                     "Cascade origin moved by part of a texel");
+            // Depth moves in whole texels too while its range holds.
+            const vec3 zRow(m[0][2], m[1][2], m[2][2]);
+            if (zRow == vec3(before[i][0][2], before[i][1][2], before[i][2][2])) {
+                const float range = 1 / glm::length(zRow), step = 2 / glm::length(vec3(m[0][0], m[1][0], m[2][0])) / interior;
+                const float z = ((m * glm::vec4(probe, 1)).z - (before[i] * glm::vec4(probe, 1)).z) * range / step;
+                require(std::abs(z - std::round(z)) < 2.e-2f, "Cascade depth moved by part of a texel");
+            }
             before[i] = m;
         }
     }
@@ -838,8 +848,26 @@ void fittedErrors() {
         f.view.viewProjection = f.camera.projection() * f.camera.view();
         f.set.build(f.count, f.size, f.options, f.scene, f.instances, f.states, {}, f.sun, {}, {}, 1, f.view);
     });
-    // Too few pages for four roots.
-    rejects(with([](Fitted& f) { f.count = 3; }));
+    // Too few pages for four roots: named when it is first known and again at the frame.
+    requireNamed(with([](Fitted& f) { f.count = 3; }), "Quality::shadowPages (3)");
+    requireNamed([] { (void)requirePages(3, Options::sun(4, 150), {}); }, "4 sun cascades");
+    {
+        const Light spot{.position = {0, 5, 0}, .range = 10, .intensity = vec3(10), .direction = {0, -1, 0},
+                                 .outer = .5f, .inner = .3f};
+        auto options = Options::sun(3, 80);
+        options.lights = {0};
+        requireNamed([&] { (void)requirePages(3, options, std::span(&spot, 1)); }, "1 for light 0");
+        require(requirePages(4, options, std::span(&spot, 1)) == 4, "A spot and three cascades need four pages");
+    }
+    // A near plane beyond the distance names both.
+    requireNamed(with([](Fitted& f) { f.options.sunDistance = 1; f.camera.nearClip = 2; }), "near plane");
+    // The helper asks for whole cascade pages only.
+    {
+        Fitted g;
+        g.options = Options::sun(4, 150);
+        const auto table = g.build();
+        require(table[1] == 1 && g.set.stats().pages == 4, "Options::sun created fine pages");
+    }
     // A failed build leaves no stale table, then the next valid build recovers.
     Fitted f;
     f.build();
@@ -856,6 +884,142 @@ void fittedErrors() {
     // A 1024 pool holds 14 pages within the budget.
     require(capacity(1024) == 14 && residentBytes(14, 1024) < (64u << 20), "Wrong 1024 page capacity");
     rejects([] { validate(15, 1024, {}); });
+}
+// The shader's choice for one point: the first cascade that holds it in xy and depth, and
+// the blend toward the next inside the outer 15% (shadow-pages.slang, pageVisibility).
+struct Pick {
+    int index;
+    float blend;
+};
+Pick pick(Fitted& f, vec3 p, uint32_t faces) {
+    float blend = 0;
+    int previous = -1;
+    for (uint32_t i = 0; i < faces; ++i) {
+        const auto clip = f.face(i) * glm::vec4(p, 1);
+        const float edge = std::max({std::abs(clip.x), std::abs(clip.y), std::abs(2 * clip.z / clip.w - 1)});
+        if (edge > 1 && blend > 0)
+            return {previous, 0};
+        if (edge > 1)
+            continue;
+        if (blend > 0)
+            return {previous, blend};
+        if (edge <= .85f || i + 1 == faces)
+            return {int(i), 0};
+        previous = int(i);
+        blend = glm::smoothstep(.85f, 1.f, edge);
+    }
+    return {-1, 0};
+}
+
+// A 480 m ground, posts and a long beam under a 35 degree sun, as kit-check draws them.
+Fitted reachScene() {
+    Fitted f;
+    f.scene = {};
+    f.instances.clear();
+    f.states.clear();
+    f.scene.materials.emplace_back();
+    f.add({-240, -.01f, -240}, {240, 0, 240});
+    const float post[]{2, 10, 40, 120}, bearing[]{35, -15, 8, -4};
+    for (int i = 0; i < 4; ++i) {
+        const float b = glm::radians(bearing[i]);
+        const vec3 c(post[i] * std::sin(b), 0, -post[i] * std::cos(b));
+        f.add(c - vec3(1, 0, 1), c + vec3(1, 10, 1));
+    }
+    f.add({5, 6, 4.5f}, {165, 7, 7.5f});
+    f.sun = glm::normalize(vec3(.52652f, .57358f, .62748f));
+    f.options = Options::sun(4, 160);
+    return f;
+}
+
+void fittedSeams() {
+    // From eye height in every direction, ground points pass from one cascade to the next
+    // only through a blend band, never by a hard switch, toward and away from the sun.
+    for (int heading = 0; heading < 360; heading += 45) {
+        auto f = reachScene();
+        const float yaw = glm::radians(float(heading)), down = glm::radians(10.f);
+        f.camera = {{0, 1.7f, 0}, vec3(std::sin(yaw) * std::cos(down), -std::sin(down), -std::cos(yaw) * std::cos(down)),
+                    .9f, 16.f / 9, .1f, 500};
+        f.build();
+        int hard = 0, depth = 0;
+        for (int ray = -20; ray <= 20; ++ray) {
+            const float b = yaw + float(ray) * .035f;
+            Pick last{-2, 0};
+            for (float d = .5f; d < 150; d += .05f) {
+                const vec3 p(d * std::sin(b), 0, -d * std::cos(b));
+                const auto now = pick(f, p, 4);
+                if (last.index >= 0 && now.index >= 0 && now.index != last.index && !last.blend && !now.blend)
+                    ++hard;
+                last = now;
+                // The depth range holds every receiver in the square, clear of the depth band.
+                for (uint32_t i = 0; i < 4; ++i) {
+                    const auto clip = f.face(i) * glm::vec4(p, 1);
+                    if (std::max(std::abs(clip.x), std::abs(clip.y)) <= 1 && std::abs(2 * clip.z - 1) > .85f)
+                        ++depth;
+                }
+            }
+        }
+        if (hard || depth)
+            throw std::runtime_error("At heading " + std::to_string(heading) + ", " + std::to_string(hard) +
+                                     " hard cascade switches and " + std::to_string(depth) +
+                                     " ground points near a cascade's depth limit");
+    }
+}
+
+void fittedCost() {
+    const auto look = [](vec3 eye, float yaw) {
+        return Perspective{eye, glm::normalize(vec3(std::sin(yaw), -.15f, -std::cos(yaw))), .9f, 16.f / 9, .1f, 400};
+    };
+    const auto frame = [](Fitted& f, const Perspective& camera, uint32_t id) {
+        f.camera = camera;
+        f.view.viewProjection = camera.projection() * camera.view();
+        f.set.build(f.count, f.size, f.options, f.scene, f.instances, f.states, {}, f.sun, {}, {}, 1, f.view,
+                    &f.camera, id);
+        return f.set.stats();
+    };
+    // (a) One still view with still casters draws nothing after its first frame.
+    {
+        auto f = reachScene();
+        frame(f, look({0, 1.7f, 0}, 0), 0);
+        const auto still = frame(f, look({0, 1.7f, 0}, 0), 0);
+        require(still.updates == 0 && still.hits == 4, "(a) A still view redrew its cascades");
+    }
+    // (b) Two still views keep their own pages in a pool of eight.
+    {
+        auto f = reachScene();
+        f.count = 8;
+        const auto a = look({0, 1.7f, 0}, 0), b = look({30, 5, 10}, 1);
+        require(frame(f, a, 0).updates == 4 && frame(f, b, 1).updates == 4, "(b) First frames must draw");
+        for (int i = 0; i < 3; ++i)
+            require(frame(f, a, 0).updates == 0 && frame(f, b, 1).updates == 0, "(b) Two still views redrew");
+        // In a pool of four they take turns and redraw.
+        auto g = reachScene();
+        g.count = 4;
+        frame(g, a, 0), frame(g, b, 1);
+        require(frame(g, a, 0).updates == 4, "(b) A pool of four cannot hold two views");
+    }
+    // (c) An animated caster redraws only the cascades its padded bounds reach. Each coarser
+    // cascade holds the region of the finer ones near the camera, so one caster 130 m ahead
+    // reaches the last cascade alone, and one 3 m ahead reaches all of them.
+    // (d) Outside every cascade it redraws none.
+    for (const auto& [at, expected] : {std::pair(vec3(0, 0, -130), 1u), std::pair(vec3(0, 0, -3), 4u),
+                                       std::pair(vec3(230, 0, 230), 0u)}) {
+        auto f = reachScene();
+        const auto actor = f.add(at - vec3(.2f, 0, .2f), at + vec3(.2f, .8f, .2f));
+        f.states[actor].dynamic = true;
+        const auto camera = look({0, 1.7f, 0}, 0);
+        frame(f, camera, 0);
+        const auto still = frame(f, camera, 0);
+        uint32_t reach = 0, drawn = 0;
+        for (uint32_t i = 0; i < 4; ++i) {
+            const engine::render::Frustum page(detail::crop(f.face(i), f.size, 1, 0, 0));
+            reach += detail::reaches(page, engine::render::Bounds{at + vec3(0, .4f, 0), vec3(.2f, .4f, .2f)}, true, true);
+        }
+        for (const auto& update : f.set.updates())
+            drawn += std::ranges::count(update.draws, actor);
+        const auto counts = " (" + std::to_string(still.updates) + " updates, reaches " + std::to_string(reach) + ")";
+        require(still.updates == expected && reach == expected && drawn == expected,
+                ("(c, d) An animated caster redrew cascades it cannot reach" + counts).c_str());
+    }
 }
 } // namespace
 
@@ -883,6 +1047,8 @@ int main(int argc, char** argv) try {
     fittedSnapping();
     fittedReach();
     fittedErrors();
+    fittedSeams();
+    fittedCost();
     return 0;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';

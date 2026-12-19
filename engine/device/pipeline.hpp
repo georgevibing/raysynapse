@@ -246,8 +246,14 @@ class Pipeline final {
 
     // Only the selected sources use the page pool. The sun retains the
     // reflective-map fallback when it is not selected. See shadows::Options.
-    // Window and target views share one pool. Change options between frames.
+    // Window and target views share one pool. Change options between frames. A pool too
+    // small for the selection throws std::invalid_argument naming Quality::shadowPages.
     void setShadowPages(const render::shadows::Options& options);
+    // Sun shadows out to `distance` metres in 1 to 4 cascades fitted to each view's camera,
+    // keeping the local lights already selected. Reserve Quality::shadowPages of at least
+    // `cascades` for each view that draws them. Zero cascades turns them off.
+    // See docs/sun-shadows.md.
+    void setSunCascades(unsigned cascades, float distance);
     [[nodiscard]] render::shadows::Stats shadowStats() const {
         return shadowSet ? shadowSet->stats() : render::shadows::Stats{};
     }
@@ -353,7 +359,7 @@ class Pipeline final {
     void prepareMaps(std::span<const MaterialMap> maps) const;
     void commitMaps(std::span<const MaterialMap> maps) noexcept;
     void initShadows(const render::Scene&, const Quality&);
-    void prepareShadows(Packet&, const Lighting&, const Effects&, const render::Perspective&);
+    void prepareShadows(Packet&, const Lighting&, const Effects&, const render::Perspective&, unsigned target);
     void checkShaders(const render::Scene&) const;
     void checkProfile(const render::ViewInput&, const Lighting&, const Effects&) const;
     render::Bend lastBend{};
@@ -434,7 +440,7 @@ class Pipeline final {
                 active.output().plainSpots = reconstructedList && shadowOptions.lights.empty();
             }
             if (shadowSet)
-                prepareShadows(active.output(), lighting, effects, input.camera);
+                prepareShadows(active.output(), lighting, effects, input.camera, target);
             if (submit(packet, lighting, effects, stats)) {
                 if (stats) {
                     const auto pixels = std::uint64_t(w) * h;

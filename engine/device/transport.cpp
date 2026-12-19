@@ -126,6 +126,7 @@ void Pipeline::setShadowPages(const render::shadows::Options& options) {
     if (!shadowSet)
         throw std::logic_error("Reserve a shadow page pool on the photometric raster pipeline");
     detail::validatePages(pageCount, pageSize, directionalRefinement, options);
+    (void)render::shadows::requirePages(pageCount, options, sources);
     if (options != shadowOptions) {
         if (batch || preparing)
             throw std::logic_error("Present offscreen views before changing shadow pages");
@@ -197,8 +198,23 @@ void Pipeline::present(const Hud& hud, glm::vec4 clear) {
     batch = false;
 }
 
+void Pipeline::setSunCascades(unsigned cascades, float distance) {
+    auto options = shadowOptions;
+    if (cascades == 0) {
+        options.directional = false;
+        options.sunDistance = 0;
+    } else {
+        options.directional = true;
+        options.cascades = cascades;
+        options.sunDistance = distance;
+        if (!(distance > 0))
+            throw std::invalid_argument("Pipeline::setSunCascades needs a positive distance in metres");
+    }
+    setShadowPages(options);
+}
+
 void Pipeline::prepareShadows(Packet& packet, const Lighting& light, const Effects& effects,
-                              const render::Perspective& camera) {
+                              const render::Perspective& camera, unsigned target) {
     if (pendingMasks) {
         for (auto& state : mapState) {
             state.revision += state.overrideAlpha || state.pendingAlpha;
@@ -215,7 +231,8 @@ void Pipeline::prepareShadows(Packet& packet, const Lighting& light, const Effec
     const bool active = effects.shadows && effects.measurement != Measurement::illuminance;
     shadowSet->build(pageCount, pageSize, active ? shadowOptions : render::shadows::Options{}, *shadowScene,
                      packet.instances, packet.casters, sources, light.direction, light.pointPosition,
-                     effects.center, effects.extent, packet.view, &camera);
+                     effects.center, effects.extent, packet.view, &camera,
+                     target == UINT32_MAX ? 0u : target + 1);
     packet.shadowWords = shadowSet->words();
     packet.changes = shadowSet->updates();
 }
@@ -270,6 +287,8 @@ void Pipeline::setLights(std::span<const render::lights::Light> lights, render::
     render::lights::validate(lights, options);
     if (options == selection && std::ranges::equal(sources, lights))
         return;
+    if (shadowSet)
+        (void)render::shadows::requirePages(pageCount, shadowOptions, lights);
     sources.assign(lights.begin(), lights.end());
     selection = options;
     reconstructedList = options.reconstructSpots && !lights.empty() &&
