@@ -216,8 +216,11 @@ class Terrain {
     // their slot. New ones take free slots and are listed by pending() until written. The whole
     // terrain is always covered, in view or not, so shadows from behind the camera stay right.
     TerrainCost update(const Perspective& camera, std::uint32_t viewHeight) {
-        if (!camera.valid() || viewHeight == 0)
-            throw std::invalid_argument("Terrain update needs a valid camera and a nonzero view height");
+        if (viewHeight == 0)
+            throw std::invalid_argument("Terrain update viewHeight must be at least 1 pixel");
+        if (!camera.valid())
+            throw std::invalid_argument("Terrain update needs a valid Perspective: finite eye, unit forward not "
+                                        "along up, positive fovY or orthoHeight, and 0 < nearClip < farClip");
         TerrainCost cost;
         if (empty())
             return cost;

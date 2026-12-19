@@ -697,6 +697,10 @@ void checkInputs() {
     // Negative control: the same grid with valid values is accepted.
     Terrain good(grid.view());
     check(!good.empty(), "A valid grid was refused");
+    // A camera that is not a valid Perspective, and a zero view height, are refused by name.
+    rejects([&] { (void)good.update({{0, 5, 0}, {0, -.3f, -.95f}, .9f, 1, .1f, 100}, 100); }, "valid Perspective");
+    rejects([&] { (void)good.update({{0, 5, 0}, {0, 0, -1}, .9f, 1, .1f, 100}, 0); }, "viewHeight");
+    check(good.update({{0, 5, 0}, {0, 0, -1}, .9f, 1, .1f, 100}, 100).shown > 0, "A valid camera was refused");
     // 16-bit codes with a scale give the same heights.
     Grid codes{65, 65, 1, {0, -3, 0}, {}};
     std::vector<std::uint16_t> raw(65 * 65);
