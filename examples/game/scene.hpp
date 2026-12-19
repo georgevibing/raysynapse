@@ -139,7 +139,7 @@ inline bool projectEmblem(render::Scene& scene, std::uint32_t node, std::uint32_
 
 // Append the props, then rebase every stored index into the combined scene.
 // Topology is final on return, so create the world, renderers and device after.
-[[nodiscard]] inline Station assemble(render::Scene hall) {
+[[nodiscard]] inline Station assemble(render::Scene hall, bool varnish = false) {
     Station station;
     if (hall.nodes.empty())
         station.notes.push_back("Empty hall. The booking counter is missing");
@@ -152,7 +152,7 @@ inline bool projectEmblem(render::Scene& scene, std::uint32_t node, std::uint32_
     props::Builder b;
     const auto fontMap = b.texture(font::atlas());
     const auto emblemMap = b.texture(props::emblem());
-    const auto finishes = props::finishes(b, emblemMap);
+    const auto finishes = props::finishes(b, emblemMap, varnish);
     auto& p = station.props;
     const auto place = [&](props::Shape shape, const std::string& name) {
         return shape.bake(b).place(b, name).index();

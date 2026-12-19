@@ -44,6 +44,32 @@ void attach(render::Scene& scene, const render::Perspective& camera, float secon
 
 Look for an 80 × 40 cm label raised 2 mm above the panel. The sparks rise and drift right. Change the time, then return to the same timestamp and camera to reproduce the same quads. Remove both attachments and rebuild the scene to disable the effect.
 
+## Paint roughness under a mask
+
+Use [`applyRoughnessMask`](../engine/render/roughness.hpp) before the material enters a scene. Supply the linear ORM texture you already use, one coverage byte per base texel and a roughness multiplier from zero to one.
+
+```cpp
+#include <engine/render/roughness.hpp>
+
+engine::render::Texture printedSurface() {
+    using namespace engine::render;
+    // Two pixels plus an authored 1x1 mip. Keep occlusion and metalness.
+    Texture map{"Panel", 2, 1, 2, Format::rgba8,
+                {240, 200, 0, 255, 244, 200, 0, 255, 242, 200, 0, 255}};
+    const std::uint8_t ink[] = {255, 0};
+    applyRoughnessMask(map, ink, .4f);
+    return map;
+}
+```
+
+The first green value becomes 102. The second stays 200. At half coverage the mip becomes 151. Bind the returned texture as `MeshBuilder::Maps::orm`. The material multiplies the sampled value by its roughness factor, so use 1 for a directly authored result. Call again to layer another mark. Copy the map first if other objects must retain the old finish.
+
+- Supply tight RGBA8 data, including any existing mip levels. Coverage runs left to right, then top to bottom. Zero preserves the existing value and 255 replaces it. The helper averages coverage separately over each mip footprint and preserves other channels. It changes one specular lobe. It adds no clear coat or normal detail.
+- A wrong mask size, malformed layout, compressed or sRGB texture, or invalid multiplier throws `std::invalid_argument` before editing. Unpack a linear working copy or keep the original material. Work happens on the CPU, once per authored texture. It snapshots the mask and scans its footprint for each mip. Avoid calling it every frame.
+- The mask follows the surface's UVs. Repeated UVs repeat the edit. For local artwork, use a unique UV island or [project a separate patch](#keep-the-projection-attached). The helper leaves the mesh below a patch alone.
+
+[Try the glossy ticket](https://georgevibing.github.io/raysynapse/night-shift/?pipeline&varnish). Drop a parcel with **N**, look down, hold **Z** and move around it. Compare with [matte ink](https://georgevibing.github.io/raysynapse/night-shift/?pipeline). The [ticket](../examples/game/parcel-label.hpp) applies the mask before uploading its material. The [enamel case](../examples/model-viewer/scene-fx.hpp) uses subpixel coverage around curved letters. [Measure the game](../examples/game/measure/README.md#compare-printed-finishes) or [inspect the case](../examples/night-line/README.md#play-the-ten-second-take).
+
 ## Keep the projection attached
 
 The scene overload uses the receiver’s cached world transform. For a rigid moving object, project its local vertices and draw index slice with the span overload, omit the world matrix, specify the box in local space and attach the result to the receiver node. Reproject if the surface deforms. Use a shallow box and a positive `minNormalDot` to exclude neighbouring surfaces. An optional `edgeFade` in [0, 0.5] fades toward both depth limits. Corners are clipped against six planes and winding accounts for mirrored source transforms.

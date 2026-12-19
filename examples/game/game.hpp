@@ -81,13 +81,15 @@ struct Status {
 
 class Game {
   public:
-    explicit Game(const std::filesystem::path& stationPack) : Game(loadHall(stationPack)) {}
+    explicit Game(const std::filesystem::path& stationPack, bool varnish = false)
+        : Game(loadHall(stationPack), varnish) {}
     // Any hall works. The props keep their Night Line positions.
-    explicit Game(render::Scene hall);
+    explicit Game(render::Scene hall, bool varnish = false);
     Game(const Game&) = delete;
     Game& operator=(const Game&) = delete;
 
     [[nodiscard]] render::Scene& scene() { return station.scene; }
+    [[nodiscard]] const render::Scene& scene() const { return station.scene; }
     // Nonfinite input becomes zero. dt is clamped to [0, 0.1] seconds.
     void step(const Input& input, float dt);
     // Draws every view and presents. Zero extents skip the frame. renderScale, above
@@ -409,8 +411,8 @@ class Game {
     }
 };
 
-inline Game::Game(render::Scene hall)
-    : station(assemble(std::move(hall))), actors(station.scene, layer::world), picker(actors),
+inline Game::Game(render::Scene hall, bool varnish)
+    : station(assemble(std::move(hall), varnish)), actors(station.scene, layer::world), picker(actors),
       feedView(station.scene), mainView(station.scene), sideView(station.scene) {
     std::string error;
     if (!rig.validate(error) || !tally.bind(rig))

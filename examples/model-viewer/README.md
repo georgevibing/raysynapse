@@ -41,6 +41,10 @@ make serve
 
 Or run `emcmake cmake -S examples/model-viewer -B out/viewer-web -G Ninja -DCMAKE_BUILD_TYPE=Release`, `cmake --build out/viewer-web`, and `node examples/model-viewer/serve.mjs out/viewer-web/player 8080`. Open the printed loopback URL in desktop Chromium with hardware WebGPU. Deploy the whole static `out/viewer-web/player` directory, including `quality.mjs`, `studio.mjs` and `import-report.mjs`. For `?stage` include `demo.pack` and `demo.stage`. For `?rig` include `demo.rig`.
 
+## Printed materials
+
+In [Night Line](../night-line/README.md#play-the-ten-second-take), add `--varnish` or `&varnish` to the staged player to inspect the luggage plate under light. The stage must include `fx`. The 512 × 256 ORM chain adds 699,052 bytes. Leave the switch off for the original enamel finish.
+
 ## Animation
 
 Pass a compiled `.rig` alone or add `--rig actor.rig` to a staged pack. Try the [animated counter](../night-line/README.md#flip-the-counter-sign) for **M** to blend and **N** to cut. Use `?stage&rig` in the browser for the mixed scene. The browser uses a locally installed `demo.rig` with `?rig`. See [play a skeletal animation](../../docs/playback.md) for the two-second test, shortcuts and limitations. Dropped GLBs still use the static importer.

@@ -2,6 +2,7 @@
 
 #include "dynamic-range.hpp"
 #include <engine/render/fx.hpp>
+#include <engine/render/roughness.hpp>
 #include <engine/render/visibility.hpp>
 #include <algorithm>
 #include <array>
@@ -9,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace model_viewer {
@@ -156,21 +158,28 @@ struct SceneEffects {
     }
 
     // A pinstriped cream luggage plate, a stencilled 07 and brass fasteners.
-    static glm::vec4 plate(float x, float y) {
+    static glm::vec4 plate(float x, float y, unsigned& printed) {
         const glm::vec4 navy{.011f, .032f, .046f, 1}, red{.52f, .054f, .016f, 1};
         const float u = std::abs(x - 128.f), v = std::abs(y - 64.f);
         const float border = (std::min)(128.f - u, 64.f - v);
-        if ((border > 5 && border < 9) || (border > 12 && border < 13))
+        if ((border > 5 && border < 9) || (border > 12 && border < 13)) {
+            ++printed;
             return navy;
-        if ((x > 45 && x < 60) || (x > 64 && x < 68))
+        }
+        if ((x > 45 && x < 60) || (x > 64 && x < 68)) {
+            ++printed;
             return red;
+        }
+        // The dark screw slots and rims share the ink colour but are bare hardware.
         const float screw = glm::length(glm::vec2{u - 99.f, v});
         if (screw < 9)
             return screw > 7 || (v < 1 && screw < 5) ? navy : glm::vec4{.71f, .4f, .12f, 1};
         const float zero = glm::length(glm::vec2{x - 109.f, (std::max)(0.f, v - 14.f)});
         if ((zero >= 12 && zero < 23) || (x >= 143 && x < 192 && y > 27 && y < 38) ||
-            (y >= 38 && y < 101 && std::abs(x - 186.f + (y - 38.f) * .45f) < 6.f))
+            (y >= 38 && y < 101 && std::abs(x - 186.f + (y - 38.f) * .45f) < 6.f)) {
+            ++printed;
             return navy;
+        }
         return {.93f, .77f, .48f, 1};
     }
 
@@ -228,7 +237,7 @@ struct SceneEffects {
     [[nodiscard]] const DynamicRange& range() const { return motes_; }
     [[nodiscard]] std::size_t liveCount() const { return motes_.vertexCount() / 4; }
 
-    void prepare(Scene& scene, glm::vec3 decalCenter, glm::vec3 emitterCenter) {
+    void prepare(Scene& scene, glm::vec3 decalCenter, glm::vec3 emitterCenter, bool varnish = false) {
         namespace fx = engine::render::fx;
         if (scene.deform.firstDraw != UINT32_MAX || scene.deform.firstVertex != UINT32_MAX ||
             scene.deform.revision)
@@ -265,12 +274,18 @@ struct SceneEffects {
 
         const auto v = scene.vertices.size(), i = scene.indices.size(), d = scene.draws.size();
         try {
-            scene.textures.push_back(texture("Luggage 07", 512, 256, [](float x, float y) {
+            std::vector<std::uint8_t> coverage;
+            if (varnish)
+                coverage.reserve(512 * 256);
+            scene.textures.push_back(texture("Luggage 07", 512, 256, [&](float x, float y) {
                 // Integrate the curved lettering and fasteners before building linear-light mips.
                 glm::vec4 ink{0};
+                unsigned printed = 0;
                 for (float dy : {-.125f, .125f})
                     for (float dx : {-.125f, .125f})
-                        ink += plate(.5f * x + dx, .5f * y + dy);
+                        ink += plate(.5f * x + dx, .5f * y + dy, printed);
+                if (varnish)
+                    coverage.push_back(static_cast<std::uint8_t>((printed * 255 + 2) / 4));
                 return .25f * ink;
             }));
             scene.textures.push_back(texture("Soft mote", 32, 32, [](float x, float y) {
@@ -278,6 +293,15 @@ struct SceneEffects {
                 const float a = (std::max)(0.f, 1.f - glm::dot(q, q));
                 return glm::vec4{1, 1, 1, a * a * a};
             }));
+            if (varnish) {
+                const auto& base = scene.textures[brass.albedo];
+                engine::render::Texture orm{"Luggage 07 varnish", base.width, base.height, base.levels,
+                                            engine::render::Format::rgba8, {}};
+                orm.bytes.assign(base.bytes.size(), 255);
+                engine::render::applyRoughnessMask(orm, coverage, .6f);
+                brass.orm = static_cast<int>(scene.textures.size());
+                scene.textures.push_back(std::move(orm));
+            }
             scene.nodes.push_back({"Luggage plate and dust"});
             scene.materials.push_back(brass);
             scene.materials.push_back(glow);

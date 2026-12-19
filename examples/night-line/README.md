@@ -13,6 +13,14 @@ Both targets share the generated pack in `out/night-line/`. A fresh build create
 
 ## Play the ten-second take
 
+For a closer look at material response use [ink.stage](ink.stage). A small fixed light reflects across the plate as the camera moves. Compare the same shot with and without `--varnish`. Only the red and navy ink uses a lower [roughness multiplier](../../docs/fx.md#paint-roughness-under-a-mask). The finish needs a stage with a luggage plate.
+
+```powershell
+out/viewer/player/model-viewer.exe out/night-line/night-line.pack --stage examples/night-line/ink.stage --studio --quality high --shot-frame 42 --varnish --capture out/ink.png
+```
+
+For WebGPU, copy `out/viewer-web/player` into a fresh directory. Place `night-line.pack` and `ink.stage` there as `demo.pack` and `demo.stage`. Serve that directory with `node examples/model-viewer/serve.mjs <directory> 8080`. Open [the matte plate](http://127.0.0.1:8080/?stage&shot=36) and [the printed plate](http://127.0.0.1:8080/?stage&shot=36&varnish). Use **J/L** to step through the highlight. The original hall take also supports the option under dimmer light.
+
 Press **T**. The first shot follows the 07 luggage plate, the second crosses the station clock and the last pulls back into the hall. **P** pauses or resumes. **J/L** step to the previous or next whole frame. Try stepping from 96 to 97 and back. The clock should replace the case immediately. **K** restarts playback. The last frame holds.
 
 Use **backtick** to leave the shot and fly from its current position. The take waits until you return with **backtick**. Press **T** again to restore the previous orbit or **R** to return to the authored opening. Light and Studio edits persist across camera changes. Reload to restore all settings.

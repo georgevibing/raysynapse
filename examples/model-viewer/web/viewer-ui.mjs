@@ -918,7 +918,7 @@ async function loadGlbFile(file) {
 
     state.module.FS.writeFile('/input.pack', packed.bytes);
     wroteInputPack = true;
-    const loaded = state.module._rs_load(0);
+    const loaded = state.module._rs_load(0, 0);
     if (!loaded) {
       const detail = readModuleError(state.module) || 'Renderer rejected the packed model.';
       throw new Error(
@@ -986,7 +986,7 @@ async function loadGlbFile(file) {
 function loadExampleScene() {
   if (state.loadingScene || state.fatal || !state.module || state.scene.isExample) return;
   showImportReport();
-  const loaded = state.module._rs_load(1);
+  const loaded = state.module._rs_load(1, 0);
   if (!loaded) {
     const detail = readModuleError(state.module) || 'Could not reload example.pack.';
     showToast(detail, 'error');
@@ -1779,7 +1779,7 @@ async function loadDemo(mod, still, staged, rig, reload = false) {
       size += bytes.length;
     }
     if (!staged) {
-      if (!mod._rs_load(3)) throw new Error(readModuleError(mod) || 'Invalid rig.');
+      if (!mod._rs_load(3, 0)) throw new Error(readModuleError(mod) || 'Invalid rig.');
       if (still && mod._rs_clip_count() && !mod._rs_clip_seek(0)) throw new Error('Cannot pause clip.');
       state.scene = {
         isExample: false, name: 'Animation', fileName: 'demo.rig', fileBytes: size,
@@ -1787,7 +1787,8 @@ async function loadDemo(mod, still, staged, rig, reload = false) {
       };
       return;
     }
-    if (!mod._rs_load(rig ? 4 : 2)) throw new Error(readModuleError(mod) || 'Invalid staged scene.');
+    const varnish = new URLSearchParams(location.search).has('varnish');
+    if (!mod._rs_load(rig ? 4 : 2, Number(varnish))) throw new Error(readModuleError(mod) || 'Invalid staged scene.');
     const stagePose = {
       yaw: mod._rs_view(0),
       pitch: mod._rs_view(1),
@@ -1958,6 +1959,9 @@ async function start() {
   const orrery = query.has('orrery');
   const staged = query.has('stage');
   const rig = query.has('rig');
+  if (query.has('varnish') && !staged) {
+    throw new ViewerError('Invalid Model', 'Varnish requires a staged luggage plate.', ['Try ?stage&varnish.']);
+  }
   if ((orrery && (staged || rig)) || (!orrery && query.has('single'))) {
     throw new ViewerError('Invalid Model', 'Choose one scene.', ['Try ?orrery or ?orrery&single.']);
   }
@@ -1985,7 +1989,7 @@ async function start() {
     } else setCurtain('Loading Rangefinder', 'Uploading built-in example scene...');
   }
   const source = orrery ? (query.has('single') ? 6 : 5) : 1;
-  if (!staged && !rig && !mod._rs_load(source)) {
+  if (!staged && !rig && !mod._rs_load(source, 0)) {
     const detail = readModuleError(mod) || 'Could not load /example.pack.';
     throw new ViewerError('Scene Load Failed', detail, [
       'Confirm viewer.data (containing example.pack) sits beside index.html from the Emscripten build.',

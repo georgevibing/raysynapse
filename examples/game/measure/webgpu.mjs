@@ -137,10 +137,11 @@ export function passTimes(passes, renderer, split) {
     return [light, scene, resolve, gpu, null]
 }
 
-export function playerQuery({count, renderer, switchScale, keepSplit, lowPower, grade}) {
+export function playerQuery({count, renderer, switchScale, keepSplit, lowPower, grade, ticket}) {
     return "?measure" + (switchScale ? "=switch" : "") + "&smoke=" + count + "&" + renderer +
         (keepSplit ? "&keep-split" : "") + (lowPower ? "&low-power" : "") +
-        (grade ? "&" + new URLSearchParams(grade) : "")
+        (grade ? "&" + new URLSearchParams(grade) : "") +
+        (ticket ? "&ticket-run" : "") + (ticket === "gloss" ? "&varnish" : "")
 }
 
 // Only serve the staged player files enumerated by the parent. Never resolve a
@@ -198,7 +199,7 @@ export async function browserRun(root, files, options) {
             {waitUntil: "domcontentloaded"})
         await page.waitForFunction(() => ["smoke-done", "failed"].includes(window.nightShift?.state),
             null, {polling: 250})
-        const result = await page.evaluate(async graded => {
+        const result = await page.evaluate(async ({graded, ticket}) => {
             const status = window.nightShift
             if (status.error) throw Error(status.error)
             const qa = window.measureShift
@@ -213,8 +214,10 @@ export async function browserRun(root, files, options) {
             const targets = m?._gameTargetBytes ? {requested: Boolean(m._gameKeepSplit()),
                 ready: Boolean(m._gameSplitReady()), bytes: [0, 1, 2].map(i => m._gameTargetBytes(i))} : null
             const gradeEnabled = graded ? m?._gameGradeEnabled?.() === 1 : undefined
-            return {status, targets, gradeEnabled, info: qa.info, resources, passes, lastPasses: qa.lastPasses}
-        }, Boolean(options.grade))
+            const surface = ticket ? m?._gameTicketSurface?.() : undefined
+            const ticketSurface = ticket ? (surface === 1 ? "matte" : surface === 2 ? "gloss" : null) : undefined
+            return {status, targets, gradeEnabled, ticketSurface, info: qa.info, resources, passes, lastPasses: qa.lastPasses}
+        }, {graded: Boolean(options.grade), ticket: Boolean(options.ticket)})
         const {status, info, resources, passes} = result
         const card = confirmAdapter(gpu, info, adapter)
         const {samples, width, height} = status.smoke
@@ -238,7 +241,8 @@ export async function browserRun(root, files, options) {
         }
         assert.deepEqual(errors, [], "Browser errors: " + errors.join(" | "))
         return {
-            card, targets: result.targets, gradeEnabled: result.gradeEnabled, layouts: status.smoke.layouts ?? null,
+            card, targets: result.targets, gradeEnabled: result.gradeEnabled, ticketSurface: result.ticketSurface,
+            layouts: status.smoke.layouts ?? null,
             browser: browser.version(), notes: status.notes, warnings, lastPasses: result.lastPasses,
             startupBodyBytes: loaded.reduce((n, item) => n + item.bytes, 0), resources, samples, passes
         }

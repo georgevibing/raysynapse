@@ -20,6 +20,8 @@ Try the [Night Line tutorial](../../examples/night-line/README.md) to build a Bl
 
 In Pipeline, [share a colour grade](../../docs/night-shift.md#share-a-colour-grade) with the browser controls and compare with **J**. The counter camera has its own [HDR render target](../../docs/display.md). See how the game [lights the room](../../docs/local-probes.md), adds [finish detail](../../examples/game/surfaces.md) and [measures a split frame](../../examples/game/measure/README.md).
 
+Try [glossy ink](https://georgevibing.github.io/raysynapse/night-shift/?pipeline&varnish). Press **N** to drop a parcel and look down while holding **Z**. [Paint a roughness mask](../../docs/fx.md#paint-roughness-under-a-mask) on your own material.
+
 ## Rescue buoys in Tidal Relay
 
 [Play over WebGPU](https://georgevibing.github.io/raysynapse/tidal-relay/) or run `./dev orbit`. Use the arrows to tow lights to the beacon and **Space** to dash. The [game source](../../examples/orbit/README.md) combines an orthographic camera with [streamed mesh and texture edits](../../docs/streaming.md). It builds without Blender.

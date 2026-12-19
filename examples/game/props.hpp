@@ -167,7 +167,7 @@ struct Finishes {
         kraft, twine, label, coat, trouser, spark, decal, lens;
 };
 
-[[nodiscard]] inline Finishes finishes(Builder& b, const Builder::TextureId& emblemMap) {
+[[nodiscard]] inline Finishes finishes(Builder& b, const Builder::TextureId& emblemMap, bool varnish = false) {
     auto glass = finish("Night Shift lamp glass", {.62f, .6f, .55f}, .18f, 0, {.12f, .1f, .08f});
     auto screen = finish("Night Shift security feed", {1, 1, 1}, .3f);
     screen.unlit = true;
@@ -176,9 +176,12 @@ struct Finishes {
     auto decal = finish("Night Shift route emblem", {1, .9f, .7f}, .5f);
     decal.unlit = true;
     decal.blend = true;
-    const auto labelMap = b.texture(parcelLabel());
+    render::Texture surface{};
+    Builder::Maps labelMaps{.albedo = b.texture(parcelLabel(varnish ? &surface : nullptr))};
     const auto paperMap = b.texture(parcelPaper());
     const auto bindingMap = b.texture(parcelBinding());
+    if (varnish)
+        labelMaps.orm = b.texture(std::move(surface));
     return {
         .brass = b.material(finish("Night Shift brass", {.72f, .39f, .115f}, .3f, .8f)),
         .keyBrass =
@@ -196,7 +199,7 @@ struct Finishes {
         .screen = b.material(std::move(screen)),
         .kraft = b.material(finish("Night Shift parcel paper", {1, 1, 1}, .82f), {.albedo = paperMap}),
         .twine = b.material(finish("Night Shift twine", {1, 1, 1}, .87f), {.albedo = bindingMap}),
-        .label = b.material(finish("Night Shift parcel label", {1, 1, 1}, .79f), {.albedo = labelMap}),
+        .label = b.material(finish("Night Shift parcel label", {1, 1, 1}, .79f), labelMaps),
         .coat = b.material(finish("Night Shift wool coat", {.05f, .1f, .17f}, .9f)),
         .trouser = b.material(finish("Night Shift tweed", {.17f, .14f, .115f}, .85f)),
         .spark = b.material(std::move(spark)),

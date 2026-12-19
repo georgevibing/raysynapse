@@ -1,23 +1,23 @@
 // Night Shift browser host. Owns WebGPU startup, the canvas, input and frame
 // pacing. Gameplay and rendering run in game.wasm through stepGame.
 import {decodePackage, maxStationBytes} from "./station.mjs"
-import {BUTTONS, createInput, gradeFields, gradeURL, parseGrade} from "./input.mjs"
+import {BUTTONS, createInput, gradeFields, gradeURL, parseGrade, sizedCanvas} from "./input.mjs"
 
 const $ = selector => document.querySelector(selector)
 const params = new URLSearchParams(location.search)
 const canvas = $("#view")
 const input = createInput()
 const modeButtons = BUTTONS.freeze | BUTTONS.stats | BUTTONS.fly | BUTTONS.reset
-const MAX_PIXELS = 3840 * 2160
 
 // Public status for automated checks. state is loading, ready, playing,
 // smoke, smoke-done or failed. notes lists fallbacks taken while loading. scale,
-// viewWidth, viewHeight and zoom track the active main render target and lens.
+// effectiveScale, viewWidth, viewHeight and zoom describe the main view.
+// Both scales are relative to its canvas viewport, after fitting the canvas.
 // keepSplit is the request. splitReady reports actual reuse after drawing.
 // The canvas and HUD keep their own resolution.
 const status = window.nightShift = {
     state: "loading", adapter: "", error: "", notes: [], won: false, frames: 0,
-    scale: 1, viewWidth: 0, viewHeight: 0, zoom: 1, frozen: false, stats: false,
+    scale: 1, effectiveScale: 1, varnish: false, viewWidth: 0, viewHeight: 0, zoom: 1, frozen: false, stats: false,
     keepSplit: false, splitReady: false
 }
 
@@ -183,10 +183,7 @@ function measure() {
     return observed ?? [box.width * ratio, box.height * ratio]
 }
 function fitCanvas() {
-    let [width, height] = measure()
-    const scale = Math.min(1, Math.sqrt(MAX_PIXELS / Math.max(1, width * height)))
-    width = Math.max(16, Math.min(limit, Math.round(width * scale)))
-    height = Math.max(16, Math.min(limit, Math.round(height * scale)))
+    const [width, height] = sizedCanvas(...measure(), limit)
     if (canvas.width !== width || canvas.height !== height) {
         canvas.width = width
         canvas.height = height
@@ -354,13 +351,16 @@ function syncView(buttons = 0) {
                 : "Requested. The spare layout is unavailable"
     }
     if (!layout && zoom === status.zoom) return
-    Object.assign(status, {scale, zoom, viewWidth, viewHeight})
+    // The main viewport may be half the canvas. Ask the same code as the desktop title.
+    const effectiveScale = layout ? runtime._gameEffectiveScale() : status.effectiveScale
+    const cap = effectiveScale === scale ? "" : " (effective " + formatFactor(effectiveScale) + ")"
+    Object.assign(status, {scale, effectiveScale, zoom, viewWidth, viewHeight})
     canvasWidth = canvas.width
     canvasHeight = canvas.height
     const lens = zoom > 1.01 ? " · zoom " + formatFactor(zoom) : ""
     $("#render").textContent = viewWidth && viewHeight
         ? "Main " + viewWidth + "×" + viewHeight + " · canvas " + canvasWidth + "×" + canvasHeight
-            + " · scale " + formatFactor(scale) + lens
+            + " · scale " + formatFactor(scale) + cap + lens
         : ""
 }
 
@@ -458,7 +458,11 @@ async function boot() {
     status.renderer = pipeline ? "pipeline" : "forward"
     status.probes = pipeline && probes
     status.lens = lens
-    const flags = Number(pipeline) | Number(!probes) << 1 | Number(lens) << 2 | Number(params.has("lines")) << 3
+    if (params.has("ticket-run") && !smokeFrames)
+        throw new PlayerError("Scripted parcel requires a smoke run", "Use ?varnish to play or add &smoke=60.")
+    status.varnish = params.has("varnish")
+    const flags = Number(pipeline) | Number(!probes) << 1 | Number(lens) << 2
+        | Number(params.has("lines")) << 3 | Number(status.varnish) << 4 | Number(params.has("ticket-run")) << 5
     status.scale = scale
     const opened = await openDevice()
     limit = Math.min(8192, opened.limit)

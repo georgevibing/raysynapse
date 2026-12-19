@@ -8,6 +8,18 @@ export const BUTTONS = Object.freeze({
     freeze: 16384, stats: 32768, keep: 1 << 16, grade: 1 << 17
 })
 
+// Keep the camera and HUD at the same aspect ratio, even across several displays.
+// Apply the pixel budget *after* rounding too, as in scaledTarget.
+export function sizedCanvas(width, height, limit) {
+    const pixels = 3840 * 2160
+    const scale = Math.min(1, limit / Math.max(1, width, height),
+        Math.sqrt(pixels / Math.max(1, width * height)))
+    const w = Math.max(16, Math.round(width * scale))
+    const h = Math.max(16, Math.round(height * scale))
+    return w > h ? [Math.min(w, Math.floor(pixels / h)), h]
+        : [w, Math.min(h, Math.floor(pixels / w))]
+}
+
 // Match the four Studio controls. Defaults belong to this station, not the renderer.
 export const gradeFields = [
     ["exposure", "Exposure EV", -4, 4, 0],

@@ -1,0 +1,10 @@
+# Look across the printed 07 plate. The small test lamp stays fixed while
+# the reflected highlight travels across the face. Metres and RGB candela.
+view -0.014 -0.007 3.34 -0.58
+key 0.21 0.33 0.52
+point -3.63 4.23 3.5 6.1 3.24 1.55 6 0.22
+point -3.64 1.65 2.68 3.74 1.94 0.71 4.38 0.37
+point -2.665 0.068 2.254 0.022 0.020 0.016 0.72 0.009
+fx -2.67 0.116 2.0055 0 2.4 1.98
+cut 0 -2.84 0.206 2.47 -2.67 0.116 2.0055
+move 90 -2.5 0.206 2.47 -2.67 0.116 2.0055

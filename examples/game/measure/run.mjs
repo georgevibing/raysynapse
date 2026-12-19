@@ -18,6 +18,7 @@ node examples/game/measure/run.mjs --adapter "RTX 4090" [options]
   --adapter TEXT      Required substring of the hardware adapter's name
   --keep-split        Require both layouts ready in --renderer pipeline trials
   --switch-scale      Switch to 0.75 with V, return at 1. Default stays at 1
+  --ticket FINISH     Inspect a parcel on the scripted route. Choose matte or gloss
   --limit-50mbps      Simulate a 50 Mbit/s download with --backend web
   --low-power         Prefer the low-power adapter. Still require --adapter to match
   --backend NAME      native, web, both (default)
@@ -56,7 +57,7 @@ export function parse(args = process.argv.slice(2)) {
     const {values: v} = parseArgs({args: tokens, options: {
         ...fields,
         help: {...flag, short: "h"}, json: flag, strict: flag, "low-power": flag, "switch-scale": flag, "keep-split": flag, "limit-50mbps": flag,
-        adapter: string, backend: string, mode: string, renderer: string, runs: string,
+        adapter: string, backend: string, mode: string, renderer: string, runs: string, ticket: {...string, multiple: true},
         native: string, web: string, channel: string, out: string, timeout: string
     }})
     if (v.help) return
@@ -66,6 +67,8 @@ export function parse(args = process.argv.slice(2)) {
     if (v["limit-50mbps"]) assert.equal(backend, "web", "Use --limit-50mbps with --backend web")
     assert(["check", "time", "probe"].includes(mode), "Use --mode check, time or probe")
     assert(["both", "pipeline", "forward"].includes(renderer), "Use --renderer forward, pipeline or both")
+    const ticket = v.ticket?.[0]
+    if (v.ticket) assert(v.ticket.length === 1 && ["matte", "gloss"].includes(ticket), "Use --ticket matte or gloss once")
     const params = new URLSearchParams()
     for (const key of Object.keys(fields)) for (const value of v[key] ?? []) params.append(key, value)
     const values = parseGrade(params)
@@ -82,7 +85,7 @@ export function parse(args = process.argv.slice(2)) {
     assert(/^[a-z][a-z-]{0,31}$/.test(channel), "Use a Playwright channel such as chromium")
     const out = resolve(v.out ?? join("out", "game-measure", new Date().toISOString().replaceAll(":", "-")))
     return {
-        backend, renderer, mode, grade, channel, out, timeout: Number(v.timeout ?? 180) * 1000, runs: Number(v.runs ?? 1),
+        backend, renderer, mode, grade, ticket, channel, out, timeout: Number(v.timeout ?? 180) * 1000, runs: Number(v.runs ?? 1),
         native: resolve(v.native ?? "out/game/player"), web: resolve(v.web ?? "out/game-web/player"),
         limit50: Boolean(v["limit-50mbps"]), keepSplit: Boolean(v["keep-split"]),
         switchScale: Boolean(v["switch-scale"]), lowPower: Boolean(v["low-power"]), adapter: v.adapter.trim(), json: v.json, strict: v.strict
@@ -111,7 +114,7 @@ async function inventory(root, native) {
     return files
 }
 
-export function nativeArgs({renderer, count, mode, png, lowPower, switchScale, keepSplit, grade}) {
+export function nativeArgs({renderer, count, mode, png, lowPower, switchScale, keepSplit, grade, ticket}) {
     const args = ["--" + renderer, "--size", "1920x1080", "--no-vsync", "--scale", "1",
         switchScale ? "--measure-switch" : "--measure", "--smoke", String(count)]
     if (keepSplit) args.push("--keep-split")
@@ -119,6 +122,8 @@ export function nativeArgs({renderer, count, mode, png, lowPower, switchScale, k
     if (png) args.push("--capture", png)
     if (mode === "probe") args.push("--gpu-probe")
     if (grade) for (const [key, value] of Object.entries(grade)) args.push("--" + key, String(value))
+    if (ticket) args.push("--ticket-run")
+    if (ticket === "gloss") args.push("--varnish")
     return args
 }
 
@@ -139,7 +144,8 @@ function nativeRun(root, options) {
     const kept = /^KeepSplit ([01]) ([01]) (-?\d+) (-?\d+) (-?\d+)$/m.exec(stdout)
     const targets = kept && {requested: kept[1] === "1", ready: kept[2] === "1", bytes: kept.slice(3).map(Number)}
     const gradeEnabled = grade ? /^GradeEnabled 1$/m.test(stdout) : undefined
-    return {card: {name}, targets, gradeEnabled, layouts: layouts ? Number(layouts[1]) : null,
+    const ticketSurface = options.ticket ? /^TicketSurface (matte|gloss)$/m.exec(stdout)?.[1] ?? null : undefined
+    return {card: {name}, targets, gradeEnabled, ticketSurface, layouts: layouts ? Number(layouts[1]) : null,
         samples: nativeSamples(stdout), notes: stderr.split(/\r?\n/).filter(Boolean)}
 }
 
@@ -167,7 +173,8 @@ async function run(options) {
     const report = {
         status: "running", started: new Date().toISOString(), revision: revision(),
         host: {platform: platform(), release: release(), cpu: cpus()[0]?.model, node: process.version},
-        settings: {mode, runs, renderer, backend, grade: options.grade, downloadMbit: options.limit50 ? 50 : null,
+        settings: {mode, runs, renderer, backend, grade: options.grade, ticket: options.ticket,
+            downloadMbit: options.limit50 ? 50 : null,
             keepSplit: options.keepSplit, switchScale: options.switchScale, lowPower: options.lowPower, adapter: options.adapter, channel: options.channel,
             resolution: [1920, 1080], renderScale: 1, smokeFrames: count, warmup, fixedStepSeconds: 1/60, budgetMs},
         players: {}, trials: []
@@ -194,6 +201,8 @@ async function run(options) {
                     const raw = native ? nativeRun(root, args) : await browserRun(root, files, args)
                     writeFileSync(join(out, id + ".json"), JSON.stringify(raw) + "\n")
                     if (options.grade) assert.equal(raw.gradeEnabled, true, "Grade inactive or unreported for " + id)
+                    if (options.ticket) assert.equal(raw.ticketSurface, options.ticket,
+                        id + " requested " + options.ticket + " ticket, saw " + (raw.ticketSurface ?? "no ticket surface"))
                     if (options.keepSplit) {
                         const t = raw.targets
                         assert(t?.requested && t.ready && t.bytes[0] > 0 && t.bytes[1] > 0 &&
@@ -202,7 +211,8 @@ async function run(options) {
                     }
                     const summary = summarize(raw.samples, mode, options.switchScale)
                     const item = {id, api, renderer: path, trial, card: raw.card, browser: raw.browser, gradeEnabled: raw.gradeEnabled,
-                        targets: raw.targets, layouts: raw.layouts, notes: raw.notes, startupBodyBytes: raw.startupBodyBytes, summary}
+                        ticketSurface: raw.ticketSurface, targets: raw.targets, layouts: raw.layouts,
+                        notes: raw.notes, startupBodyBytes: raw.startupBodyBytes, summary}
                     if (png) {
                         const bytes = readFileSync(png)
                         assert.equal(bytes.readUInt32BE(16), 1920)

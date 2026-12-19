@@ -29,14 +29,15 @@ model_viewer::Viewer& webViewer() {
 
 extern "C" {
 
-EMSCRIPTEN_KEEPALIVE int rs_load(int useExample) {
+EMSCRIPTEN_KEEPALIVE int rs_load(int useExample, int varnish) {
     try {
         g_fallbackError.clear();
         if (useExample == 5 || useExample == 6)
             return webViewer().load({}, {}, {}, model_viewer::orrery(useExample == 5)) ? 1 : 0;
-        if (useExample == 2) return webViewer().load("/demo.pack", "/demo.stage") ? 1 : 0;
+        if (useExample == 2) return webViewer().load("/demo.pack", "/demo.stage", {}, {}, varnish != 0) ? 1 : 0;
         if (useExample == 3) return webViewer().load("/demo.rig") ? 1 : 0;
-        if (useExample == 4) return webViewer().load("/demo.pack", "/demo.stage", "/demo.rig") ? 1 : 0;
+        if (useExample == 4)
+            return webViewer().load("/demo.pack", "/demo.stage", "/demo.rig", {}, varnish != 0) ? 1 : 0;
         const char* path = useExample != 0 ? "/example.pack" : "/input.pack";
         return webViewer().load(path) ? 1 : 0;
     } catch (const std::exception& e) {
@@ -379,6 +380,7 @@ struct NativeCliOptions {
     StudioControlState studio;
     bool hasStudioOverrides = false;
     bool orrery = false, singleDraws = false;
+    bool varnish = false;
     std::optional<std::array<float, 4>> pose;
     std::filesystem::path stage;
     std::filesystem::path stageRig;
@@ -446,6 +448,8 @@ struct NativeCliOptions {
             result.singleDraws = true;
         } else if (arg == "--stage") {
             result.stage = std::string(requireValue(arg));
+        } else if (arg == "--varnish") {
+            result.varnish = true;
         } else if (arg == "--rig") {
             if (!result.stageRig.empty()) throw std::invalid_argument("Duplicate --rig");
             result.stageRig = std::string(requireValue(arg));
@@ -535,6 +539,8 @@ struct NativeCliOptions {
         throw std::invalid_argument("--orrery replaces the pack or staged scene");
     if (result.singleDraws && !result.orrery)
         throw std::invalid_argument("--single-draws requires --orrery");
+    if (result.varnish && result.stage.empty())
+        throw std::invalid_argument("--varnish requires --stage with an fx luggage plate");
     if (!result.stageRig.empty() && (result.stage.empty() || result.base.packPath.empty()))
         throw std::invalid_argument("--rig requires a static pack and --stage");
     if (result.shotFrame && (result.stage.empty() || result.pose || result.clipTime || result.base.benchmark))
@@ -570,6 +576,7 @@ void printUsage() {
         "  --clip-time seconds         Seek the first clip and hold its pose (loops at the end)\n"
         "  --shot-frame N              Pause a staged camera take on frame N (30 fps)\n"
         "  --stage scene.stage         Load view, motion and local lights with four photometric samples\n"
+        "  --varnish                   Gloss the printed ink on the staged luggage plate\n"
         "  --rig actor.rig             Append an animated actor to the staged pack\n"
         "  --view yaw pitch zoom light Orbit angles in radians and zoom factor, then light azimuth in radians\n"
         "  --studio                    Enable Studio look (TAA, filmic, neutral balance, bloom 0.12)\n"
@@ -1260,7 +1267,7 @@ int main(int argc, char** argv) try {
     const auto load = [&](model_viewer::Viewer& target) {
         if (cli.orrery)
             return target.load({}, {}, {}, model_viewer::orrery(!cli.singleDraws));
-        return target.load(packPath, cli.stage, cli.stageRig);
+        return target.load(packPath, cli.stage, cli.stageRig, {}, cli.varnish);
     };
 
     if (!opts.capturePath.empty()) {

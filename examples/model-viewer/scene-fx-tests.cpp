@@ -39,6 +39,8 @@ void run() {
     check(scene.vertices.size() == 4 && scene.textures.empty() && scene.draws.size() == 1 &&
               !scene.deform.revision,
           "Off path or failed projection changed scene");
+    auto varnished = scene;
+    model_viewer::SceneEffects{}.prepare(varnished, center, volume, true);
     fx.prepare(scene, center, volume);
     reject([&] { fx.prepare(scene, center, volume); });
     check(scene.draws.size() == 3 && scene.deform.firstDraw == 2 && scene.materials[1].metallic > 0 &&
@@ -57,6 +59,22 @@ void run() {
           "Incomplete mip chain");
     check(scene.textures[1].bytes[3] == 0 && scene.textures[1].bytes[4 * (32 * 16 + 16) + 3] > 250,
           "Visible sprite corners or hollow centre");
+    check(scene.materials[1].orm == -1 && varnished.materials[1].orm == 2 && varnished.textures.size() == 3 &&
+              varnished.textures[0].bytes == scene.textures[0].bytes &&
+              varnished.textures[1].bytes == scene.textures[1].bytes,
+          "Varnish displaced or changed the original textures");
+    const auto& orm = varnished.textures[2];
+    check(orm.format == Format::rgba8 && orm.width == 512 && orm.height == 256 && orm.levels == 10 &&
+              orm.bytes.size() == scene.textures[0].bytes.size(),
+          "Expected a matching linear ORM mip chain");
+    const auto g = [&](unsigned x, unsigned y) { return orm.bytes[4 * (512 * y + x) + 1]; };
+    check(g(100, 128) == 153 && g(300, 60) == 153 && g(194, 60) == 204,
+          "Missing gloss on stripe, 7 or half-covered edge of 0");
+    check(g(58, 128) == 255 && g(58, 134) == 255 && g(218, 128) == 255,
+          "Varnish leaked onto screw slot, brass or the inside of 0");
+    for (std::size_t k = 0; k < orm.bytes.size(); k += 4)
+        check(orm.bytes[k] == 255 && orm.bytes[k + 2] == 255 && orm.bytes[k + 3] == 255,
+              "Varnish changed another channel");
     const auto bindings = bindMaterials(scene);
     check(bindings[1][0] == 0 && bindings[2][0] == 1, "Material bindings lost");
     Renderer<> renderer(scene);

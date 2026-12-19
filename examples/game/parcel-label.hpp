@@ -4,7 +4,7 @@
 
 #include "font.hpp"
 
-#include <engine/render/scene.hpp>
+#include <engine/render/roughness.hpp>
 
 #include <algorithm>
 #include <array>
@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <stdexcept>
 #include <string_view>
+#include <vector>
 
 namespace shift::props {
 inline void parcelMips(engine::render::Texture& t) {
@@ -51,19 +52,26 @@ inline void parcelMips(engine::render::Texture& t) {
     }
 }
 
-[[nodiscard]] inline engine::render::Texture parcelLabel() {
+[[nodiscard]] inline engine::render::Texture parcelLabel(engine::render::Texture* varnish = nullptr) {
     using Ink = std::array<std::uint8_t, 3>;
     constexpr Ink stock{240, 228, 201}, navy{22, 38, 51}, red{186, 49, 29};
     constexpr unsigned width = 384, height = 256;
     engine::render::Texture t{"Night Line dispatch ticket", width, height, 1, engine::render::Format::srgb8, {}};
     t.bytes.reserve(width * height * 6);
     t.bytes.resize(width * height * 4, 255);
+    std::vector<std::uint8_t> mask;
+    if (varnish)
+        mask.resize(width * height);
     const auto rect = [&](unsigned x, unsigned y, unsigned w, unsigned h, Ink ink) {
         if (x > width || w > width - x || y > height || h > height - y)
             throw std::logic_error("Ticket ink outside the parcel label");
         for (auto v = y; v < y + h; ++v)
-            for (auto u = x; u < x + w; ++u)
-                std::copy(ink.begin(), ink.end(), &t.bytes[4 * (v * width + u)]);
+            for (auto u = x; u < x + w; ++u) {
+                const auto i = v * width + u;
+                std::copy(ink.begin(), ink.end(), &t.bytes[4 * i]);
+                if (varnish)
+                    mask[i] = ink == stock ? 0 : 255; // Stock knocks out earlier ink.
+            }
     };
     const auto type = [&](unsigned x, unsigned y, unsigned scale, std::string_view text, Ink ink) {
         for (char c : text) {
@@ -108,6 +116,11 @@ inline void parcelMips(engine::render::Texture& t) {
     }
 
     parcelMips(t);
+    if (varnish) {
+        *varnish = {"Night Line ticket ink", width, height, t.levels, engine::render::Format::rgba8, {}};
+        varnish->bytes.resize(t.bytes.size(), 255);
+        engine::render::applyRoughnessMask(*varnish, mask, .38f);
+    }
     return t;
 }
 

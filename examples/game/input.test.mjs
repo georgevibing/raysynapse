@@ -4,7 +4,21 @@ import {fileURLToPath} from "node:url"
 import {test} from "node:test"
 import {gzipSync} from "node:zlib"
 import {decodePackage, maxStationBytes} from "./station.mjs"
-import {BUTTONS, EDGE_KEYS, HANDLED_KEYS, HELD_KEYS, createInput, gradeURL, parseGrade} from "./input.mjs"
+import {BUTTONS, EDGE_KEYS, HANDLED_KEYS, HELD_KEYS, createInput, gradeURL, parseGrade, sizedCanvas} from "./input.mjs"
+
+test("fit the viewport uniformly within the canvas area and both device axes", () => {
+    for (const [w, h] of [[3840, 2160], [5120, 1440], [1279, 719]]) {
+        assert.deepEqual(sizedCanvas(w, h, 8192), [w, h])
+    }
+    assert.deepEqual(sizedCanvas(10240, 720, 8192), [8192, 576])
+    assert.deepEqual(sizedCanvas(720, 10240, 4096), [288, 4096])
+    assert.deepEqual(sizedCanvas(0, 1, 8192), [16, 16])
+    for (const [w, h] of [[4032.5, 2269], [2880, 5123], [10560, 1624]]) {
+        const [u, v] = sizedCanvas(w, h, 8192)
+        assert.ok(u * v <= 3840 * 2160)
+        assert.ok(Math.abs(u * h - v * w) <= 2 * Math.max(w, h))
+    }
+})
 
 test("the web station accepts gzip and raw packs, and rejects corrupt or oversized bodies", async () => {
     const original = Uint8Array.from({length: 73051}, (_, i) => (i * 13) & 255)

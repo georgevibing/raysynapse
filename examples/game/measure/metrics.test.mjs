@@ -5,6 +5,29 @@ import {warmup, duration, prefix, budgetMs, nativeSamples, stats, summarize} fro
 import {confirmAdapter, passTimes, playerQuery} from "./webgpu.mjs"
 import {nativeArgs, parse} from "./run.mjs"
 
+test("parcel inspection selects the same finish on native and web without changing ordinary runs", () => {
+    for (const mode of ["check", "time", "probe"]) {
+        const args = ["--adapter", "4090", "--renderer", "pipeline", "--mode", mode, "--exposure", "-1"]
+        const count = mode === "check" ? prefix : warmup + duration
+        const base = {...parse(args), count}
+        assert.equal(base.ticket, undefined)
+        assert.doesNotMatch(playerQuery(base), /ticket-run|varnish/)
+        assert(!nativeArgs(base).some(arg => arg === "--ticket-run" || arg === "--varnish"))
+        for (const ticket of ["matte", "gloss"]) {
+            const request = {...parse([...args, "--ticket", ticket]), count}
+            assert.equal(request.ticket, ticket)
+            assert.deepEqual(nativeArgs(request), [...nativeArgs(base), "--ticket-run",
+                ...(ticket === "gloss" ? ["--varnish"] : [])])
+            assert.equal(playerQuery(request), playerQuery(base) + "&ticket-run" + (ticket === "gloss" ? "&varnish" : ""))
+        }
+    }
+})
+
+test("parcel inspection rejects unknown, empty, missing or repeated finishes", () => {
+    for (const args of [["glossy"], [""], [], ["matte", "--ticket", "gloss"]])
+        assert.throws(() => parse(["--adapter", "4090", "--ticket", ...args]), /--ticket/)
+})
+
 test("the same Pipeline grade reaches both players for check, time and probe", () => {
     for (const mode of ["check", "time", "probe"]) {
         const args = ["--adapter", "4090", "--renderer", "pipeline", "--mode", mode, "--switch-scale", "--keep-split"]

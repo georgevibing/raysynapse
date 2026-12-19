@@ -430,6 +430,46 @@ std::vector<int> ticketRoots(const render::Scene& scene, unsigned expected) {
     return active;
 }
 
+void ticketFinish() {
+    shift::Game matte(render::Scene{}), gloss(render::Scene{}, true);
+    const auto material = [](const render::Scene& scene) -> const render::Material& {
+        for (const auto& draw : scene.draws)
+            if (scene.materials[draw.material].name == "Night Shift parcel label")
+                return scene.materials[draw.material];
+        throw std::runtime_error("Missing parcel label");
+    };
+    const auto& original = material(matte.scene());
+    const auto& printed = material(gloss.scene());
+    check(original.orm == -1 && printed.orm >= 0 && printed.roughness == original.roughness &&
+              matte.scene().textures.size() + 1 == gloss.scene().textures.size(),
+          "Only the glossy ticket should add one shared map");
+    const auto& ink = gloss.scene().textures.at(printed.albedo);
+    const auto& orm = gloss.scene().textures.at(printed.orm);
+    check(ink.bytes == matte.scene().textures.at(original.albedo).bytes &&
+              orm.format == render::Format::rgba8 && orm.levels == 9 && orm.width == 384 &&
+              orm.height == 256 && orm.bytes.size() == ink.bytes.size(),
+          "The same artwork needs a separate linear roughness chain");
+
+    // Independent bake from the final sRGB print. All printed colours stay
+    // below red code 220, even with grain. The untouched stock stays above.
+    std::size_t offset = 0;
+    for (unsigned level = 0; level < orm.levels; ++level) {
+        const auto w = orm.width >> level, h = orm.height >> level;
+        const auto dx = orm.width / w, dy = orm.height / h;
+        for (unsigned y = 0; y < h; ++y)
+            for (unsigned x = 0; x < w; ++x, offset += 4) {
+                unsigned covered = 0;
+                for (unsigned j = y * dy; j < (y + 1) * dy; ++j)
+                    for (unsigned i = x * dx; i < (x + 1) * dx; ++i)
+                        covered += ink.bytes[4 * (j * orm.width + i)] < 220;
+                const auto expected = std::lround(255.0 * (1.0 - (1.0 - .38f) * covered / (dx * dy)));
+                check(orm.bytes[offset + 1] == expected && orm.bytes[offset] == 255 &&
+                          orm.bytes[offset + 2] == 255 && orm.bytes[offset + 3] == 255,
+                      "Gloss must follow ink coverage, including cutouts and the last 3x2 reduction");
+            }
+    }
+}
+
 void layersAndPools(shift::Game& game) {
     using shift::Target;
     const auto& status = game.status();
@@ -845,6 +885,7 @@ int main(int argc, char** argv) {
     try {
         renderScale();
         gradeControls();
+        ticketFinish();
         cutaway();
         play("Stub hall with terrazzo", stubHall("Terrazzo 0"), true);
         play("Stub hall with plain floor", stubHall("Concrete"), false);

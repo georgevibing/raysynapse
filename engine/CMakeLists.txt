@@ -88,7 +88,7 @@ if(BUILD_TESTING)
         add_test(NAME ${test} COMMAND ${test})
     endforeach()
     foreach(component IN ITEMS photometry lights shadow-pages atmosphere volumes fx emission fx-runtime trail medium
-                               mesh primitives paths instancing camera weather lod gameplay draw-tools)
+                               mesh primitives paths instancing camera weather lod gameplay draw-tools roughness)
         set(test engine-${component}-tests)
         add_executable(${test} render/${component}-tests.cpp)
         target_link_libraries(${test} PRIVATE engine::render)

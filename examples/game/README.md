@@ -101,6 +101,8 @@ Press **G** to see draws and target pixels for the main camera and the counter m
 
 ## Inspect a parcel
 
+Add `--varnish` or `?pipeline&varnish` for [glossier printing](../../docs/fx.md#paint-roughness-under-a-mask). Omit the option for matte ink. The eight slots share a single extra 524,284-byte linear texture when enabled.
+
 Press **N** to drop a parcel. Look down and hold **Z** to see the red Track 7 panel on the left and the arrow pointing right. For a closer look, press **backtick** and descend with **Q**. Aim at the parcel and press **X**. Turn and press **N** again. The ticket turns with the next parcel and leaves no copy on the floor.
 
 The [dispatch ticket, folded paper and striped flax binding](parcel-label.hpp) are original MIT artwork drawn in code. The print uses the [Night Shift typeface](font.hpp) and a decorative barcode. The [parcel builder](props.hpp) projects the print onto the paper triangles once in local space. All eight slots share the mesh and textures, with each ticket attached to its own parcel.
@@ -154,6 +156,8 @@ In interactive play, `window.nightShift.frozen` and `window.nightShift.stats` re
 |---|---|
 | `--pack PATH` | Station pack. Defaults to `night-line.pack` beside the executable |
 | `--size WxH` | Initial client or smoke size, 16 to 8192 pixels per side. Defaults to 1280x720 |
+| `--varnish` | Change roughness over printed ink only. Works with either renderer. |
+| `--ticket-run` | Start a smoke test with a [parcel inspection](measure/README.md#compare-printed-finishes). |
 | `--scale S` | Render the 3D views at 0.25 to 2 times the window size, in play and smoke runs. Defaults to 1 |
 | `--limit HZ` | Cap interactive play at a whole number from 1 to 1000 frames per second. Defaults to uncapped. Smoke runs print a warning and ignore it |
 | `--no-vsync` | Present without waiting for vertical sync |
@@ -174,7 +178,9 @@ The scale changes the pixel count for your view and the overhead camera. The win
 
 Each view is limited to 8192 pixels per side. The forward Device allows 33,554,432 pixels across all targets. Night Shift's single-sample HDR Pipeline budgets 18,874,368 pixels at 40 bytes per pixel, leaving 48 MiB of the [768 MiB target limit](../../docs/display.md#memory-and-speed) for allocation padding. Both paths reserve the monitor first, then divide the remaining pixels equally in split view. A view over a limit shrinks to fit and keeps its proportions.
 
-At 3840 × 2160 the forward renderer fits 2×. The Pipeline fits 1.5× and caps a 2× request at about 1.51×. At 1920 × 1080 both fit 2×. Check the Windows title or press **H** in the browser to see the requested scale and actual main view size after limits and splits. In `window.nightShift`, `viewWidth` and `viewHeight` are zero until the first draw.
+At 3840 × 2160 the forward renderer fits 2×. The Pipeline fits 1.5× and caps a 2× request at about 1.51×. At 1920 × 1080 both fit 2×. Check the Windows title or press **H** in the browser for the main target and the effective scale when capped. In `window.nightShift`, `scale` is the request. After a draw, `effectiveScale` refers to the main viewport in the fitted canvas. A capped value uses the square root of the pixel area ratio. Ordinary nearest-pixel rounding keeps the requested value. `viewWidth` and `viewHeight` are zero until the first draw.
+
+The browser fits the canvas uniformly inside the device side limit, 8192 per axis and 8,294,400 total pixels. Windows also fits oversized clients uniformly within 8192 per side. Resizing back restores the requested scale when it fits. The existing monitor and split-view budgets still apply.
 
 Holding **Z** changes the player's field of view over 0.18 seconds. It leaves the overhead lens, monitor and interaction reach alone. Inspecting the key eases the lens back to 1×. If you keep holding **Z**, zoom returns when you stow the key.
 

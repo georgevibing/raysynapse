@@ -66,6 +66,17 @@ node examples/game/measure/run.mjs --adapter 4090 --mode probe --out out/game-me
 - Use `--backend native` or `--backend web` to isolate one API. Select `--renderer pipeline` or `--renderer forward` for one path. For a nondefault build, point `--native` or `--web` at its **player** directory. Use a fresh `--out` for every command.
 - `--strict` sets exit code 3 when measured thresholds are missed. Otherwise a completed measurement exits with 0 even on a miss. Setup, rendering and validation failures exit with 1. `--json` prints the report on stdout. Run `node examples/game/measure/run.mjs --help` for all options.
 
+## Compare printed finishes
+
+Run both commands after the builds above. The first 60 ticks drop a parcel, sweep the flashlight, zoom and switch to split at tick 36. At 60 the player looks up and rejoins the shift. Both routes still need to win by the original deadline.
+
+```powershell
+node examples/game/measure/run.mjs --adapter 4090 --renderer pipeline --ticket matte --mode check --out out/game-measure/paper
+node examples/game/measure/run.mjs --adapter 4090 --renderer pipeline --ticket gloss --mode check --out out/game-measure/ink
+```
+
+Inspect the ticket in both cameras. The runner compares `settings.ticket` with `trials[].ticketSurface` from the spawned parcel's material binding. Missing props and stale players fail the run. Repeat with `time` and `probe` in fresh output folders. Compare the same route with each finish. Omit `--ticket` to restore the usual route. For a single still use `--smoke 60 --ticket-run --varnish` or `?pipeline&smoke=60&ticket-run&varnish`.
+
 ## Compare a colour grade
 
 Use the same Pipeline player for both checks. Look for a darker, warmer station in both halves of the second image. Check that the HUD stays legible.

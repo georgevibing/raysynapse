@@ -286,7 +286,7 @@ class Viewer {
 
     bool load(const std::filesystem::path& packPath, const std::filesystem::path& stagePath = {},
               const std::filesystem::path& stageRig = {},
-              std::optional<engine::render::Scene> generated = {}) {
+              std::optional<engine::render::Scene> generated = {}, bool varnish = false) {
         try {
             if (generated && (!packPath.empty() || !stagePath.empty() || !stageRig.empty()))
                 throw std::invalid_argument("Choose one model source");
@@ -306,8 +306,10 @@ class Viewer {
             auto nextStage = Stage::read(stagePath, *nextScene);
             auto nextBounds = rig ? motionBounds(nextClips, *nextScene) : computeModelBounds(*nextScene);
             SceneEffects nextEffects;
+            if (varnish && !nextStage.effects)
+                throw std::invalid_argument("Varnish requires a stage with an fx luggage plate");
             if (nextStage.effects)
-                nextEffects.prepare(*nextScene, nextStage.decal, nextStage.emitter);
+                nextEffects.prepare(*nextScene, nextStage.decal, nextStage.emitter, varnish);
             if (nextStage.surfaceDraw >= 0 && stageRig.empty())
                 throw std::invalid_argument("rig-surface requires a stage rig");
             if (!stageRig.empty()) {

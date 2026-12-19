@@ -14,6 +14,10 @@ Set `scene.instanceRuns = true` before constructing the renderer and device to r
 
 For [live mesh replacement](../../docs/streaming.md), reserve `MeshStream` pages before binding the renderer. To inspect hit volumes or improve the order of overlapping glass, see [debug geometry and transparent sorting](../../docs/draw-tools.md).
 
+### Edit surface roughness
+
+Before upload, call [`applyRoughnessMask`](roughness.hpp) on a linear RGBA8 ORM texture with a base-resolution coverage span and a multiplier in [0, 1]. Each mip keeps its own green value outside the covered area. The other channels and geometry stay intact. The operation takes a CPU copy of the coverage and performs no uploads. Sharing a texture or UVs shares the edit. See [the two-pixel example](../../docs/fx.md#paint-roughness-under-a-mask) for application order, layout and error handling.
+
 ## Physical lighting inputs
 
 The [optional spot controls](../device/README.md#experimental-coverage-and-selection) extend the light upload. For an empty list keep the four zero words. Otherwise word 7 is the second grid's positive axial depth threshold as float bits, or zero. Both the threshold and the 256 depth slices use clip W for perspective. For [parallel views](../../docs/cameras.md#light-a-parallel-view), supply the matching eye in `FrameView::eyeTime.xyz` and standard 0–1 depth. Measure distance along the normalized spatial Z row of the view-projection matrix from the eye plane. Clip W stays one for XY projection.

@@ -10,6 +10,7 @@
 #include <charconv>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cwchar>
 #include <cwctype>
@@ -120,10 +121,23 @@ float clampStep(double seconds) {
 // look and E input. F, V and T each switch on and back off at fixed frames, so
 // a shorter run is a prefix of a longer one. All three are off again before the
 // win near frame 110, which leaves the last message and final view to the game.
-shift::Input scripted(const shift::Game& game, unsigned frame) {
+shift::Input scripted(const shift::Game& game, unsigned frame, bool ticketRun = false) {
     if (frame == 0)
         return {};
+    // Spend the first 60 ticks following a real parcel. Preserve the counter
+    // switch at 36 and the original win deadline, then rejoin the ordinary run.
+    if (ticketRun && frame < 60) {
+        shift::Input in;
+        in.spawn = frame == 1;
+        in.pitch = frame >= 9 && frame < 32 ? -.03f : 0.f;
+        in.zoom = frame >= 34;
+        in.flashlight = frame == 12 || frame == 28;
+        in.split = frame == 36;
+        return in;
+    }
     auto input = game.autopilot();
+    if (ticketRun && frame == 60)
+        input.pitch = .69f;
     input.flashlight = frame == 8 || frame == 24;
     input.split = frame == 36 || frame == 72;
     input.weather = frame == 76 || frame == 100;
@@ -181,12 +195,14 @@ gpu::Config makeConfig(unsigned width, unsigned height, fs::path shaders, void* 
 struct Display {
     bool pipeline = false, probes = true, lens = false, volumes = false, keepSplit = false;
     std::optional<shift::Grade> grade{};
+    bool varnish = false, ticketRun = false;
 };
 class Session {
   public:
     Session(const fs::path& pack, const gpu::Config& config, float scale, Display display,
             [[maybe_unused]] bool gpuProbe = false)
-        : game_(pack), width_(config.width), height_(config.height), scale_(scale), startupScale_(scale) {
+        : game_(pack, display.varnish), width_(config.width), height_(config.height), scale_(scale), startupScale_(scale),
+          ticketRun_(display.ticketRun) {
         game_.showVolumes(display.volumes);
         if (!display.pipeline) {
             if (display.grade)
@@ -258,7 +274,7 @@ class Session {
             return frame(shift::Input{.reset = true}, smokeStep, width, height);
         if (measuring && index >= warmupFrames)
             index -= warmupFrames;
-        auto input = scripted(game_, index);
+        auto input = scripted(game_, index, ticketRun_);
         if (switchScale && input.split)
             input.resolution = index == 36 ? shift::Resolution::low : shift::Resolution::native;
         return frame(input, smokeStep, width, height);
@@ -271,6 +287,19 @@ class Session {
     }
     [[nodiscard]] bool keepSplit() const { return pipeline_ && game_.keepSplit(); }
     [[nodiscard]] bool setGrade(shift::Grade value) { return game_.setGrade(value); }
+    // Off the timing path, confirm the route actually spawned a parcel and
+    // inspect the material bound to its draw, rather than echoing the option.
+    [[nodiscard]] int ticketSurface() const {
+        if (!ticketRun_ || !game_.status().parcels)
+            return 0;
+        const auto& scene = game_.scene();
+        for (const auto& draw : scene.draws) {
+            const auto& material = scene.materials[draw.material];
+            if (material.name == "Night Shift parcel label")
+                return material.orm >= 0 ? 2 : 1;
+        }
+        return 0;
+    }
     [[nodiscard]] bool gradeEnabled() const { return game_.gradeEnabled(); }
     bool toggleGrade() { return game_.toggleGrade(); }
     [[nodiscard]] bool splitReady() const { return pipeline_ && game_.splitReady(); }
@@ -300,6 +329,16 @@ class Session {
     }
     // Fallbacks the game took while loading the station.
     [[nodiscard]] std::span<const std::string> notes() const { return game_.notes(); }
+    // Compare against the same nearest-pixel request as scaledTarget. Rounding
+    // an odd half-window alone does not mean that a resource limit was hit.
+    [[nodiscard]] std::optional<double> limitedScale() const {
+        const unsigned mainWidth = game_.status().split && width_ >= 64 ? width_ / 2 : width_;
+        if (!viewWidth() || !viewHeight() ||
+            (viewWidth() == std::round(mainWidth * double(scale_)) &&
+             viewHeight() == std::round(height_ * double(scale_))))
+            return {};
+        return std::sqrt((double(viewWidth()) * viewHeight()) / (double(mainWidth) * height_));
+    }
 #ifndef __EMSCRIPTEN__
     void capture(const fs::path& path) const { pipeline_ ? pipeline_->capture(path) : device_->capture(path); }
 #endif
@@ -311,6 +350,7 @@ class Session {
     unsigned width_, height_;
     float scale_;
     const float startupScale_;
+    const bool ticketRun_;
 };
 } // namespace host
 
@@ -360,7 +400,8 @@ EMSCRIPTEN_KEEPALIVE int startGame(unsigned width, unsigned height, double scale
             throw std::runtime_error("The page is missing night-line.pack. Rebuild with -DSTATION_PACK");
         session = std::make_unique<host::Session>(
             pack, host::makeConfig(width, height, "/shaders", nullptr, true, false), renderScale,
-            host::Display{bool(flags & 1), !(flags & 2), bool(flags & 4), bool(flags & 8)});
+            host::Display{.pipeline = bool(flags & 1), .probes = !(flags & 2), .lens = bool(flags & 4),
+                          .volumes = bool(flags & 8), .varnish = bool(flags & 16), .ticketRun = bool(flags & 32)});
         adapterText = session->adapter();
         for (const auto& note : session->notes())
             notesText += (notesText.empty() ? "" : "\n") + note;
@@ -372,6 +413,9 @@ EMSCRIPTEN_KEEPALIVE float gameRenderScale() {
 }
 EMSCRIPTEN_KEEPALIVE unsigned gameLayoutChanges() {
     return session ? session->layoutChanges() : 0;
+}
+EMSCRIPTEN_KEEPALIVE double gameEffectiveScale() {
+    return session ? session->limitedScale().value_or(session->scale()) : 0;
 }
 EMSCRIPTEN_KEEPALIVE unsigned gameViewWidth() {
     return session ? session->viewWidth() : 0;
@@ -387,6 +431,7 @@ EMSCRIPTEN_KEEPALIVE int gameKeepSplit() { return session && session->keepSplit(
 EMSCRIPTEN_KEEPALIVE int gameSetGrade(float ev, float temperature, float contrast, float saturation) {
     return session && session->setGrade({ev, temperature, contrast, saturation});
 }
+EMSCRIPTEN_KEEPALIVE int gameTicketSurface() { return session ? session->ticketSurface() : 0; }
 EMSCRIPTEN_KEEPALIVE int gameGradeEnabled() { return session && session->gradeEnabled(); }
 EMSCRIPTEN_KEEPALIVE int gameToggleGrade() { return session && session->toggleGrade(); }
 EMSCRIPTEN_KEEPALIVE int gameSplitReady() { return session && session->splitReady(); }
@@ -590,6 +635,7 @@ Options
   --low-power      Prefer a low-power GPU. Check the printed adapter name
   --forward        Simple forward rendering (default)
   --no-probes      Disable the room bake with --pipeline
+  --varnish        Give the printed ink on spawned tickets a glossy finish
   --lines          Show debug bounds, axes and Tally’s lantern
   --lens           Focus falloff and shutter blur with --pipeline
   --pack PATH      Station pack compiled by examples/night-line/build.mjs
@@ -605,6 +651,7 @@ Options
                    From 180 frames on, exit with 1 unless the shift is cleared
   --measure        Warm up, restart at tick 191 and report per-frame samples
                    Defaults to 912 frames. Use --smoke N for a shorter prefix
+  --ticket-run     Start a smoke run looking at a parcel. Pair with --varnish to compare
   --measure-switch Run --measure with V+1 at tick 36 and V+2 at tick 72
   --gpu-probe      Serialize Pipeline timestamps with --measure (GAME_GPU_PROBE build)
   --capture FILE   Save the last smoke frame as PNG. Uses --smoke 120 if absent
@@ -664,6 +711,10 @@ Options parse(const std::vector<std::wstring>& args) {
             options.lowPower = true;
         else if (arg == L"--forward")
             forward = true;
+        else if (arg == L"--ticket-run")
+            options.display.ticketRun = true;
+        else if (arg == L"--varnish")
+            options.display.varnish = true;
         else if (arg == L"--lines")
             options.display.volumes = true;
         else if (arg == L"--lens")
@@ -735,6 +786,8 @@ Options parse(const std::vector<std::wstring>& args) {
         if (options.smoke > measureFrames)
             throw std::invalid_argument("Use up to 912 frames with --measure");
     }
+    if (options.display.ticketRun && !options.smoke)
+        throw std::invalid_argument("Use --ticket-run with --smoke or --measure");
     if (!options.capture.empty()) {
         auto extension = options.capture.extension().wstring();
         for (auto& c : extension)
@@ -1052,6 +1105,22 @@ std::string scaleText(float scale) {
     return scale == 1 ? std::string{} : std::format(" | scale {}", scale);
 }
 
+// Fit the client uniformly to the swap chain. Independent axis clamps stretch
+// the camera and HUD when the player spans multiple monitors.
+constexpr std::pair<unsigned, unsigned> fitClient(unsigned width, unsigned height) {
+    const unsigned longest = std::max(width, height);
+    if (longest <= maxExtent)
+        return {width, height};
+    const auto fit = [longest](unsigned side) {
+        const auto rounded = (std::uint64_t(side) * maxExtent + longest / 2) / longest;
+        return std::max(minExtent, unsigned(rounded));
+    };
+    return {fit(width), fit(height)};
+}
+static_assert(fitClient(3841, 2160) == std::pair{3841u, 2160u});
+static_assert(fitClient(11520, 2160) == std::pair{8192u, 1536u});
+static_assert(fitClient(2160, 11520) == std::pair{1536u, 8192u});
+
 int runSmoke(const Options& options) {
     measure::Frames samples(options.measure ? options.smoke : 0);
     const auto paths = locate(options);
@@ -1072,6 +1141,7 @@ int runSmoke(const Options& options) {
     unsigned frames = 0;
     bool won = false;
     double cpu = 0;
+    auto scaleReport = scaleText(options.scale);
     {
         Session session(paths.pack,
                         makeConfig(options.width, options.height, paths.shaders, window.handle, options.vsync,
@@ -1100,6 +1170,10 @@ int runSmoke(const Options& options) {
             }
         }
         if (options.measure) {
+            if (options.display.ticketRun) {
+                const auto surface = session.ticketSurface();
+                std::cout << "TicketSurface " << (surface == 2 ? "gloss" : surface == 1 ? "matte" : "missing") << '\n';
+            }
             if (options.display.grade)
                 std::cout << "GradeEnabled " << int(session.gradeEnabled()) << '\n';
             std::cout << "Layouts " << session.layoutChanges() << '\n';
@@ -1108,11 +1182,14 @@ int runSmoke(const Options& options) {
                       << std::int64_t(session.targetBytes(2)) << '\n';
         }
         samples.write(std::cout);
+        if (const auto effective = session.limitedScale())
+            scaleReport = std::format(" | scale {} (effective {:.5g}, main {}x{})", session.scale(),
+                                      *effective, session.viewWidth(), session.viewHeight());
         if (!options.capture.empty())
             session.capture(options.capture);
     }
     std::cout << "Smoke frames " << frames << " of " << options.smoke << " | size " << options.width << "x"
-              << options.height << scaleText(options.scale) << " | won " << (won ? "yes" : "no")
+              << options.height << scaleReport << " | won " << (won ? "yes" : "no")
               << " | mean CPU " << (frames ? cpu / frames : 0.) << " ms";
     if (!options.capture.empty())
         std::cout << " | capture " << text(options.capture);
@@ -1224,10 +1301,8 @@ class Player {
         window_.release();
         RECT rect{};
         GetClientRect(window_.handle, &rect);
-        const unsigned width =
-            std::clamp(unsigned(std::max(0L, rect.right - rect.left)), minExtent, maxExtent);
-        const unsigned height =
-            std::clamp(unsigned(std::max(0L, rect.bottom - rect.top)), minExtent, maxExtent);
+        const auto [width, height] = fitClient(unsigned(std::max(LONG(minExtent), rect.right - rect.left)),
+                                               unsigned(std::max(LONG(minExtent), rect.bottom - rect.top)));
         build(width, height);
     }
 
@@ -1255,20 +1330,27 @@ class Player {
             return false;
         const auto input = window_.take(dt);
         const auto start = Clock::now();
-        won_ = session_->frame(input, dt, std::min(width, maxExtent), std::min(height, maxExtent));
+        const auto [bufferWidth, bufferHeight] = fitClient(width, height);
+        won_ = session_->frame(input, dt, bufferWidth, bufferHeight);
         const auto end = Clock::now();
         cpu_ += std::chrono::duration<double, std::milli>(end - start).count();
         ++frames_;
         const double elapsed = std::chrono::duration<double>(end - rateStart_).count();
         if (elapsed >= 1) {
             const double fps = frames_ / elapsed, ms = cpu_ / std::max(frames_, 1u);
-            wchar_t status[96];
-            std::swprintf(status, std::size(status), L"%.0f fps  %.1f ms  |  %ux%u  scale %.6g  zoom %.2fx",
+            const auto limited = session_->limitedScale();
+            const auto effective = limited ? std::format(" (effective {:.5g})", *limited) : std::string{};
+            wchar_t status[128];
+            std::swprintf(status, std::size(status), L"%.0f fps  %.1f ms  |  %ux%u  scale %.6g%ls  zoom %.2fx",
                           fps, ms, session_->viewWidth(), session_->viewHeight(), session_->scale(),
-                          session_->zoom());
+                          widen(effective).c_str(), session_->zoom());
             title(status);
-            if (options_.fps)
-                std::printf("%.1f fps | %.2f ms CPU incl. present | %ux%u\n", fps, ms, width, height);
+            if (options_.fps) {
+                const auto report =
+                    limited ? std::format(" | scale {}{}", session_->scale(), effective) : std::string{};
+                std::printf("%.1f fps | %.2f ms CPU incl. present | %ux%u%s\n", fps, ms, width, height,
+                            report.c_str());
+            }
             frames_ = 0;
             cpu_ = 0;
             rateStart_ = end;

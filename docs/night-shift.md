@@ -50,6 +50,8 @@ Then try the rest.
 
 Take the key, tilt up to the grille and hold **Z**. The scene magnifies to 2× while the key stays in reach and the HUD stays the same size. Press **1** for fewer pixels or **3** for finer edges. Press **V** to check that only your camera zooms. Release **Z** and press **0** to restore your launch setting. Check the main target size in the Windows title or the browser's **H** panel.
 
+For a 3840 × 2160 Pipeline window, request `--scale 2` or `?pipeline&scale=2`. The main view fits at about **1.505×**. Both players show the effective scale beside the request when capped. Press **V** to split, then shrink to 1920 × 1080. The uncapped request returns automatically. The scale refers to the current viewport within the fitted drawing buffer. The browser also limits the canvas itself to 3840 × 2160 pixels in total.
+
 The [player guide](../examples/game/README.md#controls) lists every control and [render scale limit](../examples/game/README.md#render-scale).
 
 ### Share a colour grade
@@ -87,6 +89,10 @@ The first reservation, a resize or an unmatched resolution can still pause the g
 3. In live play, press **V**, then **1**. Each half of a 1280 × 720 window now renders 480 × 540 pixels. The monitor remains at 320 × 240. **0** restores the starting scale. **G** hides the panel and stops counting.
 
 The [camera counts](frame-stats.md#inspect-one-camera-in-pipeline) measure indexed draws and target area. They help separate geometry changes from resolution changes. To measure a slowdown use the [frame cost test](../examples/game/measure/README.md).
+
+### Inspect printed ink
+
+[Open Night Shift with glossy ink](https://georgevibing.github.io/raysynapse/night-shift/?pipeline&varnish) or run `./dev.cmd game -- --pipeline --varnish`. Press **N**, look down, hold **Z** and move sideways. The print and arrow respond to the changing reflection while the paper stays matte. Press **F** to sweep the flashlight. Turn it off if close glare obscures the lettering. **X** removes the parcel. Omit `varnish` for the original surface. [Paint your own mask](fx.md#paint-roughness-under-a-mask).
 
 ## Change a prop
 
