@@ -19,9 +19,63 @@
 
 Remaining: the API digest and recipe index (follow-up task G2), site `llms.txt`, and Linux no-GPU CI are out of scope here; `AGENTS.md` keeps a marked `raysynapse:digest` section for them. In the browser, the state snapshot method is exposed as `window.game.snapshot()` rather than `window.game.state()` because existing browser checks (`live.mjs`, `live-client.js`, `reach.mjs`, `controls.mjs`) rely on `window.game.state` being the lifecycle string (`"loading" | "playing" | "smoke" | "script" | "done" | "failed"`). Next check: populate the API digest and recipes into the marked `AGENTS.md` section and test on a Linux no-GPU CI runner.
 
+## Compressed textures for every WebGPU device
+
+**19 December 2026 · adoption P0.2, P1.3 · rendering P2.5.** Implemented universal UASTC 4×4 compressed textures (`Format::uastc` = 9, `Format::uastcsrgb` = 10) and out-of-the-box KTX2 (`KHR_texture_basisu` ETC1S and UASTC) import on branch `baseline/assets` (starting from `a3bb729`). Activate with `--textures compressed` on `engine/assets/compile.mjs`, `engine/animation/compile.mjs`, `engine/animation/model.mjs` or `examples/starter/import.mjs` (default in `./dev package`; `./dev` live editing keeps `--textures fast` and stays offline), and `-DENGINE_BASIS_TRANSCODER=ON` in CMake (default `OFF` in standalone `engine/` and default starter `./dev` builds without a populated cache; `ON` in `./dev package` or when the unified cache `out/tools/basis-1.50.0.2/` holds `transcoder/basisu_transcoder.cpp`, pre-fetched via `node engine/assets/basis.mjs --fetch`, ~3.98 MB total for Wasm + 14 C++ files + `LICENSE`, Apache-2.0, verified by SHA-256).
+
+- **Offline quality, ASTC spec cross-check and strict frozen-limit table (`tools/textures.test.mjs`).** Independent pure-JS BC7, ASTC 4×4 LDR and ETC2 RGBA8 decoders (`tools/block-decoders.mjs`, Khronos DFS Sections 15/17/18) matched Basis Universal's own `cTFRGBA32` output across **0 / 349,524** differing texels on ASTC 4×4 (`modes: p1-d0, p1-d1, p2-d0, void-extent`, plus a synthetic `p2-d1` multi-partition dual-plane CCS placement vector).
+  - **C1b mitigations tested and measured:** (1) Linear UASTC encode raised to `flags=3` (`cPackUASTCLevelSlower`, no RDO, 0.57 s vs 0.30 s for 4× 256×256 maps): boosted ORM 32×32 by +3–8 dB and cleared all ORM mip 4 R/G/B misses; `flags=4` (`VerySlow`, 11.29 s — 37× slower) only shifted normal 16×16/8×8 from `1.79°/2.90°` to `1.70°/2.71°` and still missed. (2) Engine shaders (`joint.slang`, `strata.slang`) sample 3-channel `.xyz` directly with no BC5 Z-reconstruction, so 3 channels were kept. (3) D3D12/WebGPU textures require a single format across all mips of a resource, so uncompressed tail mips ≤ 16×16 cannot be mixed inside one GPU texture without shader/binding changes. (4) Raw UASTC→ETC2 RGBA8 missed **35 entries on mips 1+** across all four map kinds (colour down to `14.81 dB`, normal up to `13.679°`, ORM down to `10.40 dB`, cutout `2.344%`), so `selectCompressionFormat` now falls back to `rgba8`/`srgb8` on ETC2-only devices for universal UASTC textures and reports `fallbackReason = "ETC2 RGBA8 falls below quality bar on mipmaps; using uncompressed RGBA8"` in `TextureStats`.
+  - **Frozen limits enforced on every mip (0..8) for every active format (`ASTC4x4`, `BC7`, `RGBA8-fallback`).** Colour (`≥ 38 dB`) and cutout (`≤ 0.5%`) passed all 9 mips with zero misses; normal (`≤ 1.0°`) passed mips 0..3 and 7..8; ORM (`≥ 38 dB` on each channel) passed mips 0..3 and 8. The 25 remaining tail-mip misses (enforced in `EXPECTED_MISSES` in `tools/textures.test.mjs`, which fails on regression or unexpected pass, and [parked in the roadmap](roadmap.md#parked-issues)):
+
+| Format | Map kind | Mip | Size | Metric | Measured | Frozen limit |
+|---|---|---|---|---|---|---|
+| ASTC4x4 | normal | 4 | 16×16 | mean-deg | 1.787 | ≤ 1.000 deg |
+| BC7 | normal | 4 | 16×16 | mean-deg | 1.749 | ≤ 1.000 deg |
+| RGBA8-fallback | normal | 4 | 16×16 | mean-deg | 1.787 | ≤ 1.000 deg |
+| ASTC4x4 | normal | 5 | 8×8 | mean-deg | 2.900 | ≤ 1.000 deg |
+| BC7 | normal | 5 | 8×8 | mean-deg | 2.878 | ≤ 1.000 deg |
+| RGBA8-fallback | normal | 5 | 8×8 | mean-deg | 2.900 | ≤ 1.000 deg |
+| ASTC4x4 | normal | 6 | 4×4 | mean-deg | 1.971 | ≤ 1.000 deg |
+| BC7 | normal | 6 | 4×4 | mean-deg | 2.024 | ≤ 1.000 deg |
+| RGBA8-fallback | normal | 6 | 4×4 | mean-deg | 1.971 | ≤ 1.000 deg |
+| ASTC4x4 | orm | 4 | 16×16 | PSNR-ch3 | 37.27 | ≥ 38.00 dB |
+| BC7 | orm | 4 | 16×16 | PSNR-ch3 | 37.18 | ≥ 38.00 dB |
+| RGBA8-fallback | orm | 4 | 16×16 | PSNR-ch3 | 37.27 | ≥ 38.00 dB |
+| ASTC4x4 | orm | 5 | 8×8 | PSNR-ch0 | 35.92 | ≥ 38.00 dB |
+| ASTC4x4 | orm | 5 | 8×8 | PSNR-ch3 | 32.77 | ≥ 38.00 dB |
+| BC7 | orm | 5 | 8×8 | PSNR-ch0 | 35.55 | ≥ 38.00 dB |
+| BC7 | orm | 5 | 8×8 | PSNR-ch3 | 32.69 | ≥ 38.00 dB |
+| RGBA8-fallback | orm | 5 | 8×8 | PSNR-ch0 | 35.92 | ≥ 38.00 dB |
+| RGBA8-fallback | orm | 5 | 8×8 | PSNR-ch3 | 32.77 | ≥ 38.00 dB |
+| ASTC4x4 | orm | 6 | 4×4 | PSNR-ch3 | 25.29 | ≥ 38.00 dB |
+| BC7 | orm | 6 | 4×4 | PSNR-ch0 | 37.92 | ≥ 38.00 dB |
+| BC7 | orm | 6 | 4×4 | PSNR-ch3 | 25.29 | ≥ 38.00 dB |
+| RGBA8-fallback | orm | 6 | 4×4 | PSNR-ch3 | 25.29 | ≥ 38.00 dB |
+| ASTC4x4 | orm | 7 | 2×2 | PSNR-ch3 | 29.17 | ≥ 38.00 dB |
+| BC7 | orm | 7 | 2×2 | PSNR-ch3 | 29.17 | ≥ 38.00 dB |
+| RGBA8-fallback | orm | 7 | 2×2 | PSNR-ch3 | 29.17 | ≥ 38.00 dB |
+
+- **CPU transcoding cost, budgets, HUD and threading (`engine-transcode-tests`, `engine-stage-tests`, `engine-hud-tests`).** Measured in Release on varied multi-mode UASTC 4×4 blocks (modes 12, 19, 27, 28, 31): **16.79 ms** on first use (`basisu_transcoder_init` + 1 block), then steady-state **11.25 ms/MP** UASTC→BC7, **5.17 ms/MP** UASTC→ASTC 4×4 and **6.56 ms/MP** UASTC→RGBA8. `gpu::prepareTexture` / `gpu::prepareSceneTextures` let hosts pre-transcode on a worker thread (wired into District's `assets::Stream` worker on native builds; browser builds without `-pthread` still transcode cooperatively on the main thread). `Stage` (`Budget::textureBytes`) and WebGPU `setMaterialMaps` (`MapSet::limit`) charge resolved GPU bytes (4× stored size on uncompressed fallback). `engine-basis-transcoder` exports its `BASISD_SUPPORT_*` and `BASISU_NO_ITERATOR_DEBUG_LEVEL=1` defines `PUBLIC` and passed both Release and Debug MSVC builds. `TextureStats` reports actually uploaded formats (`uploadedFormats()`, `compressedCount`), `preferredFormat` and `fallbackReason` (`"ETC2 RGBA8 falls below quality bar on mipmaps; using uncompressed RGBA8"` on ETC2-only adapters). HUD sprites natively sample resolved block-compressed (`bc7`, `astc4x4`, `etc2`, and transcoded `uastc`) scene textures on both D3D12 and WebGPU, eliminating dev-vs-package HUD differences. Browser viewer `packGlb` decodes all KTX2 mip levels and prints byte-for-byte identical cost lines to `importModel` in both `fast` and `compressed` modes.
+- **Hardware (RTX 4090 · D3D12 `--debug` and Chromium WebGPU).** Zero D3D12 debug-layer messages and zero WebGPU `uncapturederror`s across all runs. Pre-change `HEAD` (`a3bb729`) District packs were byte-identical to `--textures fast` and rendered with `0.000000` mean SDR difference (`max = 0`). Compressed Starter (4× 256×256 textured robot) reported `349,640 / 1,398,104` GPU texture bytes (**25.01%**, gate ≤ 30%) with `uploaded=bc7,bc7srgb,srgb8`, `compressed=4` and `< 0.02` mean SDR codes vs uncompressed on both D3D12 and WebGPU, with no visible block artefacts in 4× magnified highlight crops. Compressed District reported `10,836,092 / 42,292,532` GPU texture bytes (**25.62%**) and `≤ 0.55` mean SDR codes on both backends. Forced uncompressed fallback (`--uncompressed-textures` / `?textures=uncompressed`) transcoded UASTC to `rgba8`/`srgb8` and drew within `< 0.55` mean SDR codes. The browser model viewer loaded dropped KTX2 ETC1S and UASTC GLBs requiring `KHR_texture_basisu` cleanly.
+- **Remaining limits and next check.** ASTC 4×4 and ETC2-only adapters were verified by software decode, capability selection tests and WebGPU compilation/validation up to the feature gate, not on physical ASTC/ETC2 GPUs; tail-mip normal/ORM misses and the ETC2-only fallback are [parked](roadmap.md#parked-issues). Next check: run the packaged starter and District web builds on a MacBook Air (ASTC 4×4) and an Android phone (ASTC/ETC2) and verify `window.game.textures.uploaded`, `compressedCount > 0` and `gpuBytes`.
+
+## Shadow a whole level from the sun
+
+**19 December 2026 · rendering S1 · Opt-in.** Based on `a3bb729`. Call `Pipeline::setSunCascades(cascades, metres)`, or set `shadows::Options::sunDistance` with 1 to 4 `cascades`, to fit the sun's shadow pages to each view's camera. See [sun shadows](sun-shadows.md). [District](../examples/district/README.md) uses three cascades of 1024 out to 90 m. The starter's Medium and High presets use three of 512 out to 40 m and four of 1024 out to 80 m. Low keeps one map.
+
+[Kit check](../examples/kit-check/README.md#sun-cascades-over-a-long-ground) passed on D3D12 with the debug layer and in Chromium 160 WebGPU, both on the RTX 4090. On a 480 m ground with posts at 2, 10, 40 and 120 m under a 35° sun, every footprint was 53–54% darker than the ground beside it, through the window, a render target, 4× samples and an orthographic camera. The 2 m post's edge was 1.5–1.6 cm wide. Four camera sequences of 121 frames each turned 90° or walked 20 m, two raised (30 m and 8 m up) and two at a player's 1.7 m eye height. Each measured 64 edge points on the shadows it faces, averaging the pixels within 5 m along an edge into half-texel bins across it. All 64 were read in the raised turn and both eye-height sequences and 53 in the raised walk, where 10 lie beside another shadow and 1 leaves the view. The worst edge moved 0.22, 0.07, 0.50 and 0.50 texels between frames, under the 1-texel limit, with no lit or shadowed point changing sides. Across the sun and twice facing away from it, the largest step inside a blend band was 0.87 codes. A cut matched a fresh pipeline exactly. Dissolved casters matched hidden ones in every cascade. [Stage check](../examples/stage-check/README.md) passed with cascades and CPU or GPU skinning on both players. District's five scripted laps passed on both players with both views matching their single-view frames.
+
+With cascades off, kit check (24 frames), stage check (92 frames) and the starter's Low, Medium and High smoke captures were byte-identical to `a3bb729` on D3D12. Kit check and stage check were byte-identical in Chromium too.
+
+**Review fixes.** An independent review found hard switches between cascades from eye height facing away from the sun. Ground left a cascade through its depth range, which spanned only the bounding sphere. Each cascade's depth range now covers the receivers in its column with a quarter to spare, and a depth exit blends like a side exit. A CPU test walks 41 ground rays at eye height in eight directions with the shader's choice of cascade: the old fit made 37, 10, 3, 31 and 41 hard switches at 0°, 45°, 225°, 270° and 315°, the new fit none. Each view now keeps its own pages, so two still views redraw nothing. An animated caster redraws only the cascades its padded bounds reach, not every page. A pool too small for the cascades and lights is rejected by `setShadowPages`, `setSunCascades` or `setLights` and names `Quality::shadowPages`. A fitted cascade is one page by default. An orthographic camera gets one cascade. The filter is at least one texel wide in a cascade. A 3.45-code step on lit ground in the seam frame was the analyser sampling across a post's silhouette.
+
+**Remaining failure.** At eye height the edge points lie 5 to 70 m away: past that a 4K image holds too few rows along an edge to average its steps, and cascade 3 is measured only from 30 m up. Edges in the 160 m cascade show one-texel steps. A moving camera redraws its view's cascades and a robot walking near a camera redraws all three of District's every frame, so District draws up to six pages a frame. The image check for the new anti-sun views passed but was not run against the old fit; the CPU test shows that fit failing. No frame-time claims were made.
+
+**Next check.** Measure cascade cost on the MacBook Air with the starter's Medium preset, and try a filter wide enough to hide far steps.
+
 ## Drive a character with an animation graph
 
-**19 December 2026 · rendering P2.4 · branch `baseline/anim`.** Added an optional [animation graph](animation-graph.md) to `engine::animation` and drove the starter robot with it. Activation: include `graph.hpp`, build a `Graph` from a rig and a description, then `Animator::update`, `solve` and `apply` each frame. `Player::drive` shows the pose and Stage skins it unchanged on either path.
+**19 December 2026 · rendering P2.4 · branch `baseline/anim`, first pass at `63a1440`, review fixes at `6ca5d96`.** Added an optional [animation graph](animation-graph.md) to `engine::animation` and drove the starter robot with it. Activation: include `graph.hpp`, build a `Graph` from a rig and a description, then `Animator::update`, `solve` and `apply` each frame. `Player::drive` shows the pose and Stage skins it unchanged on either path.
 
 | Check | Result |
 |---|---|
@@ -33,7 +87,49 @@ Remaining: the API digest and recipe index (follow-up task G2), site `llms.txt`,
 
 Indicative cost while other builds ran: 1,000 characters with 48 joints, a three-state graph and one limb take 5.8 ms per update on one thread.
 
-Remaining: interruptions hold the shown pose rather than inertializing, markers come from the leading blend sample only, and no game ships root motion yet. Next check: a humanoid with a real walk, run and strafe set, root motion and foot IK on steps.
+**Review fixes at `6ca5d96`.** An independent review found three important defects, each now covered by a test that failed before its fix.
+- Player edits piled up on a driven pose: ten 10° rotations turned a neck 100°. Each `advance` now restores the driven pose, so edits expire as they do for clips.
+- Root speed fell from 2.5 m/s to 0.01 m/s on the frame after an interrupted blend, and on every `bind`. A frozen snapshot now keeps the root velocity it froze with, so the largest change in one frame is below 0.1 m/s.
+- An unused trigger stayed set and fired a second jump when the first one ended. Triggers now clear after `lasts` seconds (0.25 s by default) or with `reset`. Every layer that tests a trigger sees it in the update it fires.
+
+The same round also changed these:
+- A backward one-shot starts at its end, also as the entry state, and its exit time counts in its direction of play.
+- `set(index, 1.5)` compiles.
+- `Graph` cannot be copied or moved.
+- An update fires at most five loops of markers and never allocates, including a 60 s step.
+- A layer at weight zero is not sampled.
+- Blend-space markers fire once from the shared phase. One name at different fractions is refused at build.
+- The starter reloads a changed `game.json` with `bind` and keeps its last good graph if a new one fails.
+
+New tests cover:
+- the 25 % point of the ease
+- an interrupted frame against its neighbours
+- a pitched look-at over an offset chain
+- root motion of a 1D space and of a 1.25 s step over a 1 s turn
+- the GPU previous palette
+- `SkinCache` reuse of a driven pose
+
+Rerun on the RTX 4090:
+- `engine-graph-tests` also passed as WebAssembly in node with clang `-Werror`.
+- The 23-save live check passed on D3D12 and Chromium WebGPU.
+- Starter frames 34, 105 and 180 matched the first pass byte for byte on D3D12, and differed from WebGPU by 0.001 levels on average.
+- District passed on both players.
+- Indicative cost was 6.0 ms per 1,000 characters.
+
+Remaining: interruptions hold the shown pose rather than inertializing, and no game ships root motion yet. Next check: a humanoid with a real walk, run and strafe set, root motion and foot IK on steps.
+
+## Adapt exposure and reach an HDR display
+
+**19 December 2026 · rendering P1.1 · branch `baseline/post`.** Added [automatic exposure](exposure.md) and [HDR display output](hdr-display.md) behind `Quality::outputPass`, on D3D12 and Chromium WebGPU on the RTX 4090.
+
+- **Metering and adaptation.** `kit-check --exposure` on both backends: grey cards at EV100 −3, 3 and 9 end within 0 codes of mid-grey 87. A 14 EV emitter on 0.3% of a 95% black frame moved the card 0.000 EV. A 4 EV step covered 63.2% at the 0.33 s time constant at 30 and 60 Hz, largest error 0.001 EV, no overshoot. Backends agree within 0.0001 EV.
+- **Correction.** The first version of this entry said that with temporal reuse the adapting image matched manual exposure and a fresh frame within 0 codes. That check drew single-sampled frames without jitter, so history never ran and the claim was not tested. It was replaced as below.
+- **Temporal history.** The temporal steps now draw jittered temporal frames over a screen of thin bars, so most neighbourhoods keep history, and capture every frame. Adapting to a 4 EV step and still 1.9 EV from its target, the last frame was 0.038 codes RMS from a fresh run at its final gain on D3D12 and 0.15 in Chromium, under the 1-code limit fixed beforehand. With the history rescale forced to 1 the same check failed at 3.73 codes. After a switch from automatic to manual at a brighter exposure and then HDR output in manual, every frame matched a fresh run within 0 codes; the previous revision failed at the HDR switch with 5.89 codes, because frames without the output pass did not update the history scale. A render target replaced by `setTargets` kept reporting the old target's 9.0 EV for ten frames before; now its readings are dropped.
+- **HDR.** D3D12 FP16 readback matched the CPU reference within one FP16 code at 0.52, 1.89 and 10.2 scRGB, and a HUD panel landed at paper white. Chromium configured `rgba16float` with extended tone mapping and showed code 125 for an expected 125. On this PC's HDR display (445.8 nits) the starter window switched to scRGB and back on key 5 with the debug layer clean. The HDR picture itself was not inspected by eye.
+- **Off path.** kit-check (24 frames each) and stage-check (92 each) are byte-identical to the previous revision on both backends, as is the starter on Low. The starter on High adapts with +1.8 EV compensation and lands within 2 codes of its old image. Frame n now stores the reading of frame n − 3, so three High runs on D3D12 and two in Chromium were byte-identical.
+- **In a level.** District adapts to a cloud that covers the sun from frame 600 to 719: the exposure opened 3.65 EV under it and closed 3.2 EV after it on D3D12, 3.59 and 3.24 in Chromium, with the frames saved as it falls, under it, as the sun returns and after. Its pixel comparisons pin manual exposure. `playtest.exe --hdr-probe 300 --debug` on the 445.8-nit display reported scRGB, then 8-bit sRGB after key 5 and scRGB again, debug layer clean.
+- **Metering.** At compensation 0 the trimmed mean put the starter 1.8 EV and District 0.7 EV darker than their fixed exposures and Night Shift 1.6 EV brighter. Highlight weighting (50–95%) gave 2.0, 1.3 and 0.8. The mean stays the default and the starter's +1.8 is explained in [high-key scenes](exposure.md#high-key-scenes).
+- **Open.** Night Shift does not use it. Bloom while adapting follows the displayed gain one frame late: 0.14 codes RMS at full bloom, where extraction at the pre-exposure gave 0.53; the 1.5-code limit fixed for that check passes both. Wide gamut is not used.
 
 ## Integrate the two game workflows
 

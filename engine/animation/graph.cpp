@@ -2,13 +2,20 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 
 namespace engine::animation {
 namespace {
 using Description = graph::Description;
 
+std::string percent(double fraction) {
+    char text[32];
+    std::snprintf(text, sizeof text, "%.1f %%", fraction * 100);
+    return text;
+}
 [[noreturn]] void reject(const std::string& message) {
     throw std::invalid_argument(message);
 }
@@ -236,7 +243,10 @@ Graph::Graph(const Rig& rig, const Description& description) : rig_(&rig) {
         if (!std::isfinite(p.initial) || (p.kind != graph::Kind::number && p.initial != 0 && p.initial != 1))
             reject("Graph parameter " + quote(p.name) + " has the initial value " + std::to_string(p.initial) +
                    ". Use a finite number, or 0 or 1 for a flag or trigger");
-        params_.push_back({p.name, p.kind, p.initial});
+        if (p.kind == graph::Kind::trigger && !(p.lasts > 0))
+            reject("Graph trigger " + quote(p.name) + " lasts " + std::to_string(p.lasts) +
+                   " seconds. Use more than zero, or infinity to wait until a transition fires");
+        params_.push_back({p.name, p.kind, p.initial, p.lasts});
     }
     const auto paramOf = [&](std::string_view name, const std::string& where, bool numberOnly) {
         for (std::size_t i = 0; i < params_.size(); ++i)
@@ -428,10 +438,70 @@ Graph::Graph(const Rig& rig, const Description& description) : rig_(&rig) {
                    ", which lasts " + std::to_string(duration) + " seconds");
         marks_[static_cast<std::size_t>(clip)].push_back({marker.time, marker.name});
     }
-    for (auto& list : marks_) {
+    for (auto& list : marks_)
         std::stable_sort(list.begin(), list.end(), [](const Mark& a, const Mark& b) { return a.time < b.time; });
-        mostMarks_ = std::max(mostMarks_, list.size());
-    }
+    // Each state fires its markers from its normalized phase. In a blend space a marker name
+    // must sit at the same fractions of every sample clip that has it, so it fires once.
+    const auto fraction = [&](int clip, double seconds) {
+        double d = rig.clips[static_cast<std::size_t>(clip)].duration;
+        return d > 0 ? seconds / d : 0.0;
+    };
+    for (auto& layer : layers_)
+        for (auto& state : layer.states) {
+            if (state.samples.empty()) {
+                for (const auto& mark : marks_[static_cast<std::size_t>(state.clip)])
+                    state.marks.push_back({fraction(state.clip, mark.time), mark.name, {{0, mark.time}}});
+            } else {
+                const std::string at = "Graph layer " + quote(layer.name) + " state " + quote(state.name);
+                for (std::size_t i = 0; i < state.samples.size(); ++i) {
+                    const int clip = state.samples[i].clip;
+                    for (const auto& mark : marks_[static_cast<std::size_t>(clip)]) {
+                        // Skip names an earlier sample introduced; they were matched there.
+                        bool seen = false;
+                        for (const auto& m : state.marks)
+                            seen = seen || m.name == mark.name;
+                        if (seen)
+                            continue;
+                        std::vector<const Mark*> first;
+                        for (const auto& m : marks_[static_cast<std::size_t>(clip)])
+                            if (m.name == mark.name)
+                                first.push_back(&m);
+                        std::vector<StateMark> added;
+                        for (const auto* m : first)
+                            added.push_back({fraction(clip, m->time), m->name, {{static_cast<int>(i), m->time}}});
+                        for (std::size_t o = i + 1; o < state.samples.size(); ++o) {
+                            const int other = state.samples[o].clip;
+                            std::vector<const Mark*> list;
+                            for (const auto& m : marks_[static_cast<std::size_t>(other)])
+                                if (m.name == mark.name)
+                                    list.push_back(&m);
+                            if (list.empty())
+                                continue;
+                            if (list.size() != first.size())
+                                reject(at + " has the marker " + quote(mark.name) + " " + std::to_string(first.size()) +
+                                       " times in " + quote(rig.clips[static_cast<std::size_t>(clip)].name) + " but " +
+                                       std::to_string(list.size()) + " times in " +
+                                       quote(rig.clips[static_cast<std::size_t>(other)].name) +
+                                       ". In a blend space, give every clip with a marker the same ones at the same fractions");
+                            for (std::size_t k = 0; k < list.size(); ++k) {
+                                double f = fraction(other, list[k]->time);
+                                if (std::abs(f - added[k].phase) > 1e-3)
+                                    reject(at + " has the marker " + quote(mark.name) + " at " + percent(added[k].phase) +
+                                           " of " + quote(rig.clips[static_cast<std::size_t>(clip)].name) + " but at " +
+                                           percent(f) + " of " + quote(rig.clips[static_cast<std::size_t>(other)].name) +
+                                           ". In a blend space, put markers with one name at the same fractions of every clip");
+                                added[k].carriers.push_back({static_cast<int>(o), list[k]->time});
+                            }
+                        }
+                        for (auto& m : added)
+                            state.marks.push_back(std::move(m));
+                    }
+                }
+            }
+            std::stable_sort(state.marks.begin(), state.marks.end(),
+                             [](const StateMark& a, const StateMark& b) { return a.phase < b.phase; });
+            mostMarks_ = std::max(mostMarks_, state.marks.size());
+        }
 
     // Root motion.
     if (!description.rootMotion.empty()) {
@@ -682,11 +752,18 @@ Animator::Animator(const Graph& graph) : graph_(&graph) {
     aims_.assign(graph.looks_.size(), {});
     allocate();
     runs_.assign(graph.layers_.size(), {});
-    for (auto& run : runs_) {
-        run.current = {0, 0, true};
+    for (std::size_t l = 0; l < runs_.size(); ++l) {
+        auto& run = runs_[l];
+        run.current = {0, entry(graph.layers_[l].states[0], values_), true};
         run.snapshot = run.out = scratch_;
     }
     (void)update(0);
+}
+
+// A one-shot that plays backward starts at its end.
+double Animator::entry(const Graph::State& s, std::span<const float> values) const {
+    float r = s.speed * (s.speedScale >= 0 ? values[static_cast<std::size_t>(s.speedScale)] : 1.f);
+    return r < 0 && !s.loop ? 1.0 : 0.0;
 }
 
 void Animator::allocate() {
@@ -702,8 +779,16 @@ void Animator::allocate() {
     scratch_ = other_ = final_ = rest;
     world_.assign(rig.bones.size(), glm::mat4(1));
     original_.assign(rig.bones.size(), {});
+    reserveEvents();
+}
+
+// Each layer advances at most two states an update, and each fires at most eventLoops + 1
+// passes over its markers, so this capacity is never exceeded.
+void Animator::reserveEvents() {
     events_.clear();
-    events_.reserve(32 + 8 * graph_->mostMarks_ * graph_->layers_.size());
+    events_.reserve(8 + 2 * (static_cast<std::size_t>(eventLoops) + 1) * graph_->mostMarks_ * graph_->layers_.size());
+    waited_.assign(graph_->params_.size(), 0);
+    consumed_.assign(graph_->params_.size(), 0);
 }
 
 void Animator::bind(const Graph& next, float blendSeconds) {
@@ -715,12 +800,17 @@ void Animator::bind(const Graph& next, float blendSeconds) {
         return;
     const Graph& prior = *graph_;
     std::vector<float> values;
+    std::vector<double> waited;
     for (const auto& p : next.params_) {
         float value = p.initial;
+        double wait = 0;
         for (std::size_t i = 0; i < prior.params_.size(); ++i)
-            if (prior.params_[i].name == p.name && prior.params_[i].kind == p.kind)
+            if (prior.params_[i].name == p.name && prior.params_[i].kind == p.kind) {
                 value = values_[i];
+                wait = waited_[i];
+            }
         values.push_back(value);
+        waited.push_back(wait);
     }
     std::vector<Reach> reaches(next.limbs_.size());
     for (std::size_t i = 0; i < next.limbs_.size(); ++i)
@@ -735,7 +825,7 @@ void Animator::bind(const Graph& next, float blendSeconds) {
     std::vector<Run> runs(next.layers_.size());
     for (std::size_t l = 0; l < next.layers_.size(); ++l) {
         auto& run = runs[l];
-        run.current = {0, 0, true};
+        run.current = {0, entry(next.layers_[l].states[0], values), true};
         run.snapshot = run.out = scratch_;
         for (std::size_t k = 0; k < prior.layers_.size(); ++k) {
             if (prior.layers_[k].name != next.layers_[l].name)
@@ -746,6 +836,8 @@ void Animator::bind(const Graph& next, float blendSeconds) {
                 if (next.layers_[l].states[s].name == name)
                     run.current = {static_cast<int>(s), old.current.phase, false};
             run.snapshot = old.out;
+            // Keep the root travel the old graph showed, as the frozen snapshot does.
+            run.velocity = run.frozenVelocity = old.velocity;
             run.blending = run.frozen = blendSeconds > 0;
             run.seconds = blendSeconds;
             run.ease = graph::Ease::smooth;
@@ -757,8 +849,8 @@ void Animator::bind(const Graph& next, float blendSeconds) {
     reaches_ = std::move(reaches);
     aims_ = std::move(aims);
     runs_ = std::move(runs);
-    events_.clear();
-    events_.reserve(32 + 8 * next.mostMarks_ * next.layers_.size());
+    reserveEvents();
+    waited_ = std::move(waited);
     (void)update(0);
 }
 
@@ -779,6 +871,16 @@ void Animator::trigger(int parameter) {
     if (p.kind != graph::Kind::trigger)
         reject("Graph parameter " + quote(p.name) + " is not a trigger. Use set() for it");
     values_[static_cast<std::size_t>(parameter)] = 1;
+    waited_[static_cast<std::size_t>(parameter)] = 0;
+}
+void Animator::reset(int parameter) {
+    if (parameter < 0 || static_cast<std::size_t>(parameter) >= values_.size())
+        reject("The graph has no parameter " + std::to_string(parameter));
+    const auto& p = graph_->params_[static_cast<std::size_t>(parameter)];
+    if (p.kind != graph::Kind::trigger)
+        reject("Graph parameter " + quote(p.name) + " is not a trigger. Use set() for it");
+    values_[static_cast<std::size_t>(parameter)] = 0;
+    waited_[static_cast<std::size_t>(parameter)] = 0;
 }
 float Animator::get(int parameter) const {
     if (parameter < 0 || static_cast<std::size_t>(parameter) >= values_.size())
@@ -976,45 +1078,51 @@ void Animator::advance(int layer, Playing& playing, std::span<const float> w, do
             *motion = {};
         return;
     }
-    // Events come from the clip with the largest weight, the leader of the space.
-    int leader = s.clip;
-    if (!s.samples.empty()) {
-        std::size_t best = 0;
-        for (std::size_t i = 1; i < s.samples.size(); ++i)
-            if (w[i] > w[best])
-                best = i;
-        leader = s.samples[best].clip;
-    }
-    const auto& marks = graph_->marks_[static_cast<std::size_t>(leader)];
-    double length = rig.clips[static_cast<std::size_t>(leader)].duration;
+    // Markers fire from the normalized phase. In a blend space each fires once, weighted by
+    // the samples that carry it; the heaviest of them names the clip and time.
     bool forward = after > before;
-    if (!marks.empty() && length > 0 && (forward || reverse_)) {
-        double u0 = before * length, u1 = after * length, span = u1 - u0;
-        const auto emit = [&](double when, const Graph::Mark& mark) {
-            float at = static_cast<float>(glm::clamp((when - u0) / span, 0.0, 1.0));
-            events_.push_back({mark.name, layer, playing.state, leader, weight, mark.time, at});
+    if (!s.marks.empty() && (forward || reverse_)) {
+        const double span = after - before;
+        const auto emit = [&](double when, const Graph::StateMark& mark) {
+            float carried = 0, best = -1;
+            int clip = s.clip;
+            double seconds = mark.carriers.front().second;
+            for (const auto& [sample, time] : mark.carriers) {
+                float f = s.samples.empty() ? 1.f : w[static_cast<std::size_t>(sample)];
+                if (!(f > 0))
+                    continue;
+                carried += f;
+                if (f > best) {
+                    best = f;
+                    clip = s.samples.empty() ? s.clip : s.samples[static_cast<std::size_t>(sample)].clip;
+                    seconds = time;
+                }
+            }
+            if (!(carried > 0) || events_.size() == events_.capacity())
+                return;
+            float at = static_cast<float>(glm::clamp((when - before) / span, 0.0, 1.0));
+            events_.push_back({mark.name, layer, playing.state, clip, weight * std::min(carried, 1.f), seconds, at});
         };
+        const auto hit = [&](double when) {
+            return forward ? (when > before || (playing.fresh && when == before)) && when <= after
+                           : (when < before || (playing.fresh && when == before)) && when >= after;
+        };
+        const auto& marks = s.marks;
         if (!s.loop) {
             for (std::size_t i = 0; i < marks.size(); ++i) {
                 const auto& mark = forward ? marks[i] : marks[marks.size() - 1 - i];
-                double when = mark.time;
-                bool hit = forward ? (when > u0 || (playing.fresh && when == u0)) && when <= u1
-                                   : (when < u0 || (playing.fresh && when == u0)) && when >= u1;
-                if (hit)
-                    emit(when, mark);
+                if (hit(mark.phase))
+                    emit(mark.phase, mark);
             }
         } else {
-            double k0 = std::floor(std::min(u0, u1) / length), k1 = std::floor(std::max(u0, u1) / length);
-            double cycles = std::min(k1 - k0, 4096.0);
+            double k0 = std::floor(std::min(before, after)), k1 = std::floor(std::max(before, after));
+            double cycles = std::min(k1 - k0, eventLoops);
             for (double c = 0; c <= cycles; ++c) {
                 double k = forward ? k0 + c : k1 - c;
                 for (std::size_t i = 0; i < marks.size(); ++i) {
                     const auto& mark = forward ? marks[i] : marks[marks.size() - 1 - i];
-                    double when = k * length + mark.time;
-                    bool hit = forward ? (when > u0 || (playing.fresh && when == u0)) && when <= u1
-                                       : (when < u0 || (playing.fresh && when == u0)) && when >= u1;
-                    if (hit)
-                        emit(when, mark);
+                    if (hit(k + mark.phase))
+                        emit(k + mark.phase, mark);
                 }
             }
         }
@@ -1039,7 +1147,7 @@ void Animator::advance(int layer, Playing& playing, std::span<const float> w, do
     playing.phase = s.loop ? after - std::floor(after) : after;
 }
 
-bool Animator::passes(const Graph::Transition& t, double before, double after, bool loop) const {
+bool Animator::passes(const Graph::Transition& t, double before, double after, bool loop, bool backward) const {
     for (const auto& c : t.when) {
         float v = values_[static_cast<std::size_t>(c.parameter)];
         bool ok = false;
@@ -1068,12 +1176,16 @@ bool Animator::passes(const Graph::Transition& t, double before, double after, b
     }
     if (t.exitTime < 0)
         return true;
+    // Exit time counts in the direction of play, so a backward state reaches 0.9 near its start.
     double exit = t.exitTime;
     if (!loop)
-        return after >= exit;
+        return (backward ? 1 - after : after) >= exit;
+    if (backward) {
+        before = -before;
+        after = -after;
+    }
     // Reached this cycle, or crossed between the previous and this update.
-    double low = std::min(before, after), high = std::max(before, after);
-    bool crossed = high > low && std::floor(high - exit) > std::floor(low - exit);
+    bool crossed = after > before && std::floor(after - exit) > std::floor(before - exit);
     return crossed || (after >= before && after - std::floor(after) >= exit);
 }
 
@@ -1100,6 +1212,14 @@ void Animator::stateWeights(const Graph::State& s, std::span<float> w) const {
     glm::vec2 at(s.x >= 0 ? values_[static_cast<std::size_t>(s.x)] : 0.f,
                  s.y >= 0 ? values_[static_cast<std::size_t>(s.y)] : 0.f);
     graph_->blendWeights(s, at, w.first(std::max<std::size_t>(1, s.samples.size())));
+}
+
+float Animator::layerWeight(std::size_t l) const {
+    const auto& layer = graph_->layers_[l];
+    float weight = layer.weight;
+    if (layer.weightScale >= 0)
+        weight *= glm::clamp(values_[static_cast<std::size_t>(layer.weightScale)], 0.f, 1.f);
+    return weight;
 }
 
 void Animator::layerPose(std::size_t l, Run& run) {
@@ -1146,10 +1266,17 @@ bool Animator::update(double dt) {
             stateWeights(source, run.sourceWeights);
             advance(index, run.source, run.sourceWeights, dt, 1 - f, l == 0 ? &sourceMotion : nullptr, sourceBefore,
                     sourceAfter);
+        } else if (run.blending && l == 0) {
+            // A frozen snapshot keeps moving at the root velocity it showed when it froze.
+            const float seconds = static_cast<float>(dt);
+            sourceMotion = {run.frozenVelocity.translation * seconds, run.frozenVelocity.yaw * seconds};
         }
-        if (l == 0)
+        if (l == 0) {
             motion_ = {glm::mix(sourceMotion.translation, currentMotion.translation, f),
                        glm::mix(sourceMotion.yaw, currentMotion.yaw, f)};
+            if (dt > 0)
+                run.velocity = {motion_.translation / static_cast<float>(dt), motion_.yaw / static_cast<float>(dt)};
+        }
         if (finishing)
             run.blending = run.frozen = false;
 
@@ -1158,18 +1285,20 @@ bool Animator::update(double dt) {
             if (run.blending && t.priority <= run.priority)
                 break;
             bool fromHere = t.from == run.current.state || (t.from < 0 && t.to != run.current.state);
-            if (!fromHere || !passes(t, before, after, current.loop))
+            if (!fromHere || !passes(t, before, after, current.loop, rate(current) < 0))
                 continue;
             const double fromPhase = run.current.phase;
+            // Triggers clear once every layer has had this update to test them.
             for (const auto& c : t.when)
                 if (graph_->params_[static_cast<std::size_t>(c.parameter)].kind == graph::Kind::trigger)
-                    values_[static_cast<std::size_t>(c.parameter)] = 0;
+                    consumed_[static_cast<std::size_t>(c.parameter)] = 1;
             if (run.blending) {
                 // Interrupted: continue from exactly what this update would have shown.
                 layerPose(l, run);
                 run.snapshot.local = run.out.local;
                 run.snapshot.weights = run.out.weights;
                 run.frozen = true;
+                run.frozenVelocity = run.velocity;
             } else {
                 run.source = run.current;
                 std::copy(run.currentWeights.begin(), run.currentWeights.end(), run.sourceWeights.begin());
@@ -1190,7 +1319,18 @@ bool Animator::update(double dt) {
             stateWeights(next, run.currentWeights);
             break;
         }
-        layerPose(l, run);
+        // A layer that is not shown keeps its clock and events but skips sampling.
+        if (l == 0 || layerWeight(l) > 0)
+            layerPose(l, run);
+    }
+    for (std::size_t i = 0; i < values_.size(); ++i) {
+        const auto& p = graph_->params_[i];
+        if (p.kind != graph::Kind::trigger)
+            continue;
+        if (std::exchange(consumed_[i], 0) || (values_[i] != 0 && (waited_[i] += dt) >= p.lasts))
+            values_[i] = 0;
+        if (values_[i] == 0)
+            waited_[i] = 0;
     }
 
     // Combine layers.
@@ -1200,9 +1340,7 @@ bool Animator::update(double dt) {
     for (std::size_t l = 1; l < runs_.size(); ++l) {
         const auto& layer = graph_->layers_[l];
         const auto& pose = runs_[l].out;
-        float weight = layer.weight;
-        if (layer.weightScale >= 0)
-            weight *= glm::clamp(values_[static_cast<std::size_t>(layer.weightScale)], 0.f, 1.f);
+        const float weight = layerWeight(l);
         if (!(weight > 0))
             continue;
         bool additive = layer.blend == graph::Blend::additive;

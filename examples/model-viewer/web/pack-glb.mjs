@@ -830,7 +830,7 @@ function sniffAndValidateImage(bytes, declaredMime, index) {
     throw new Error(`Truncated or unsupported JPEG payload in image ${index}`);
   }
 
-  // Identify common unsupported formats for clear error messages
+  // KTX2 (Basis Universal ETC1S / UASTC)
   if (
     bytes.byteLength >= 12 &&
     bytes[0] === 0xab &&
@@ -838,7 +838,35 @@ function sniffAndValidateImage(bytes, declaredMime, index) {
     bytes[2] === 0x54 &&
     bytes[3] === 0x58
   ) {
-    throw new Error(`Image ${index} uses KTX2, which is not supported; use embedded PNG or JPEG`);
+    if (
+      bytes.byteLength < 80 ||
+      bytes[4] !== 0x20 ||
+      bytes[5] !== 0x32 ||
+      bytes[6] !== 0x30 ||
+      bytes[7] !== 0xbb ||
+      bytes[8] !== 0x0d ||
+      bytes[9] !== 0x0a ||
+      bytes[10] !== 0x1a ||
+      bytes[11] !== 0x0a
+    ) {
+      throw new Error(`Truncated or invalid KTX2 payload in image ${index}`);
+    }
+    if (declaredMime && declaredMime !== 'image/ktx2') {
+      throw new Error(`Image ${index} declares MIME "${declaredMime}" but payload is KTX2`);
+    }
+    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const width = dv.getUint32(20, true);
+    const height = dv.getUint32(24, true);
+    validateImageDimensions(width, height, index);
+    const dfdOffset = dv.getUint32(48, true);
+    const dfdLength = dv.getUint32(52, true);
+    let codec = 'basis';
+    if (dfdOffset >= 80 && dfdLength >= 28 && dfdOffset + dfdLength <= bytes.byteLength) {
+      const model = dv.getUint8(dfdOffset + 12);
+      if (model === 166) codec = 'uastc';
+      else if (model === 163) codec = 'etc1s';
+    }
+    return { mime: 'image/ktx2', width, height, codec };
   }
   if (
     bytes.byteLength >= 12 &&
@@ -974,8 +1002,89 @@ async function decodePngViaImageDecoder(imageSpec) {
   }
 }
 
-async function decodeImagePixels(imageSpec) {
+let cachedBrowserBasisPromise = null;
+
+async function loadDefaultKtx2Decoder() {
+  if (!cachedBrowserBasisPromise) {
+    cachedBrowserBasisPromise = (async () => {
+      // Browser path: load locally staged ./basis_transcoder.js + ./basis_transcoder.wasm
+      if (typeof globalThis.document === 'object' && typeof globalThis.window === 'object') {
+        if (typeof globalThis.BASIS !== 'function') {
+          await new Promise((resolve, reject) => {
+            const script = globalThis.document.createElement('script');
+            script.src = './basis_transcoder.js';
+            script.onload = resolve;
+            script.onerror = () => reject(new Error('Failed to load local basis_transcoder.js'));
+            globalThis.document.head.appendChild(script);
+          });
+        }
+        const mod = await globalThis.BASIS({
+          locateFile: (file) => `./${file}`,
+          print: () => {},
+          printErr: () => {},
+        });
+        mod.initializeBasis();
+        return mod;
+      }
+      // Node.js path (tests & offline tools): use the pinned Basis transcoder helper.
+      const { ensureBasisTranscoder } = await import('../../../engine/assets/basis.mjs');
+      return ensureBasisTranscoder();
+    })();
+    cachedBrowserBasisPromise.catch(() => {
+      cachedBrowserBasisPromise = null;
+    });
+  }
+  return cachedBrowserBasisPromise;
+}
+
+async function decodeKtx2Pixels(imageSpec, customDecoder) {
+  const { bytes, width: expectedW, height: expectedH, index } = imageSpec;
+  if (typeof customDecoder === 'function') {
+    const res = await customDecoder(bytes, imageSpec);
+    validateImageDimensions(res.width, res.height, index);
+    return res;
+  }
+  const basis = await loadDefaultKtx2Decoder();
+  const raw = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const ktx = new basis.KTX2File(raw);
+  try {
+    if (!ktx.isValid() || !ktx.startTranscoding()) {
+      throw new Error(`Image ${index} contains an invalid KTX2 Basis stream`);
+    }
+    const w = ktx.getWidth();
+    const h = ktx.getHeight();
+    validateImageDimensions(w, h, index);
+    if (w !== expectedW || h !== expectedH) {
+      throw new Error(`Image ${index} decoded as ${w}x${h}, contradicting header ${expectedW}x${expectedH}`);
+    }
+    const target = basis.transcoder_texture_format.cTFRGBA32.value;
+    const levels = ktx.getLevels();
+    const mips = [];
+    let lw = w,
+      lh = h;
+    for (let i = 0; i < levels; ++i) {
+      const size = ktx.getImageTranscodedSizeInBytes(i, 0, 0, target);
+      const rgba = new Uint8Array(size);
+      if (!ktx.transcodeImage(rgba, i, 0, 0, target, 0, -1, -1)) {
+        throw new Error(`Image ${index} failed KTX2 Basis transcoding at mip ${i}`);
+      }
+      const expectedBytes = lw * lh * 4;
+      mips.push(rgba.byteLength === expectedBytes ? rgba : rgba.subarray(0, expectedBytes));
+      lw = Math.max(1, lw >> 1);
+      lh = Math.max(1, lh >> 1);
+    }
+    return { width: w, height: h, data: mips[0], mips: levels > 1 ? mips : undefined };
+  } finally {
+    ktx.close();
+    ktx.delete();
+  }
+}
+
+async function decodeImagePixels(imageSpec, decodeKtx2) {
   const { bytes, mime, width: expectedW, height: expectedH, index } = imageSpec;
+  if (mime === 'image/ktx2') {
+    return decodeKtx2Pixels(imageSpec, decodeKtx2);
+  }
   if (mime === 'image/png' && typeof globalThis.ImageDecoder === 'function') {
     const decoded = await decodePngViaImageDecoder(imageSpec);
     if (decoded) return decoded;
@@ -1195,7 +1304,7 @@ function resolveImageSpecs(json, views) {
       }
       bytes = view.bytes;
     } else if (img.uri !== undefined) {
-      const decoded = decodeDataUri(img.uri, new Set(['image/png', 'image/jpeg']));
+      const decoded = decodeDataUri(img.uri, new Set(['image/png', 'image/jpeg', 'image/ktx2']));
       if (declaredMime !== undefined && declaredMime !== decoded.mime) {
         throw new Error(`Image ${imageIndex} mimeType conflicts with data URI`);
       }
@@ -1210,6 +1319,7 @@ function resolveImageSpecs(json, views) {
       index: imageIndex,
       name: typeof img.name === 'string' && img.name.length > 0 ? img.name : `Texture${imageIndex}`,
       mime: info.mime,
+      codec: info.codec ?? null,
       width: info.width,
       height: info.height,
       bytes,
@@ -1239,7 +1349,9 @@ function parseTextureBinding(json, slot, label, warn) {
       }
     }
   }
-  if (!isNonNegInt(tex.source)) {
+  const basisuSource = tex.extensions?.KHR_texture_basisu?.source;
+  const imageIndex = isNonNegInt(basisuSource) ? basisuSource : tex.source;
+  if (!isNonNegInt(imageIndex)) {
     throw new Error(`${label}: texture ${slot.index} has no valid image source`);
   }
 
@@ -1305,7 +1417,7 @@ function parseTextureBinding(json, slot, label, warn) {
   }
 
   return {
-    imageIndex: tex.source,
+    imageIndex,
     texCoord,
     offset,
     scale,
@@ -2416,11 +2528,14 @@ export async function packGlb(arrayBuffer, options = {}) {
   let parsedGlb = null;
   try {
     parsedGlb = readGlbContainer(arrayBuffer, warn);
-    const packed = await packParsedGlb(parsedGlb, warn, options?.camera === true);
+    const reportMode = options?.textures === 'compressed' ? 'compressed' : 'fast';
+    const packed = await packParsedGlb(parsedGlb, warn, options?.camera === true, options?.decodeKtx2, reportMode);
     const report = inspectGlb(arrayBuffer, {
       fileName: options?.fileName,
+      textures: reportMode,
       packWarnings,
       packStats: packed.stats,
+      packTextures: packed.textures,
       parsedGlb,
     });
     return { ...packed, warnings, report };
@@ -2436,7 +2551,7 @@ export async function packGlb(arrayBuffer, options = {}) {
   }
 }
 
-async function packParsedGlb({ json, binChunk }, warn, includeCamera) {
+async function packParsedGlb({ json, binChunk }, warn, includeCamera, decodeKtx2, reportMode = 'fast') {
   const { used, required } = validateAssetAndExtensions(json, warn);
   const hasQuantization = used.has('KHR_mesh_quantization') || required.has('KHR_mesh_quantization');
 
@@ -2721,7 +2836,7 @@ async function packParsedGlb({ json, binChunk }, warn, includeCamera) {
   const decodedCache = new Map();
   async function acquirePixels(spec) {
     if (!decodedCache.has(spec.index)) {
-      decodedCache.set(spec.index, await decodeImagePixels(spec));
+      decodedCache.set(spec.index, await decodeImagePixels(spec, decodeKtx2));
     }
     return decodedCache.get(spec.index);
   }
@@ -2736,17 +2851,66 @@ async function packParsedGlb({ json, binChunk }, warn, includeCamera) {
   }
 
   const outTextures = [];
+  const textureCosts = [];
+  const sourceLabel = (spec) =>
+    !spec ? 'generated'
+      : spec.mime === 'image/ktx2' ? `ktx2 (${spec.codec || 'basis'})`
+      : spec.mime === 'image/jpeg' ? 'jpeg'
+      : 'png';
+  const blockChainBytes = (width, height, levels) => {
+    let total = 0, w = width, h = height;
+    for (let i = 0; i < levels; ++i) {
+      total += Math.ceil(w / 4) * Math.ceil(h / 4) * 16;
+      w = Math.max(1, w >> 1);
+      h = Math.max(1, h >> 1);
+    }
+    return total;
+  };
+  const recordCost = (name, tex, srcFmt) => {
+    const rgbaBytes = tex.mips.reduce((sum, m) => sum + m.byteLength, 0);
+    const srgb = tex.format === FORMAT_SRGB8;
+    const aligned = tex.width % 4 === 0 && tex.height % 4 === 0;
+    const blockBytes = aligned ? blockChainBytes(tex.width, tex.height, tex.mips.length) : rgbaBytes;
+    const compressed = reportMode === 'compressed' && aligned;
+    textureCosts.push({
+      name,
+      width: tex.width,
+      height: tex.height,
+      levels: tex.mips.length,
+      sourceFormat: srcFmt,
+      storedFormat: compressed ? (srgb ? 'uastcsrgb' : 'uastc') : (srgb ? 'srgb8' : 'rgba8'),
+      storedBytes: compressed ? blockBytes : rgbaBytes,
+      gpuBytes: compressed
+        ? { bc: blockBytes, astc: blockBytes, etc2: rgbaBytes, uncompressed: rgbaBytes }
+        : { bc: rgbaBytes, astc: rgbaBytes, etc2: rgbaBytes, uncompressed: rgbaBytes },
+      compressedGpuBytes: blockBytes,
+    });
+  };
+  const useAuthoredOrBuildMips = (pixels, srgb, opaque) => {
+    const expectedFull = Math.floor(Math.log2(Math.max(pixels.width, pixels.height))) + 1;
+    if (Array.isArray(pixels.mips) && pixels.mips.length === expectedFull) {
+      const mips = pixels.mips.map((level) => {
+        const copy = new Uint8Array(level);
+        if (opaque) for (let i = 3; i < copy.length; i += 4) copy[i] = 255;
+        return copy;
+      });
+      return { width: pixels.width, height: pixels.height, format: srgb ? FORMAT_SRGB8 : FORMAT_RGBA8, mips };
+    }
+    return buildMipChain(pixels.width, pixels.height, pixels.data, srgb, opaque);
+  };
   for (const plan of texturePlans) {
     if (plan.kind === 'albedo') {
       const pixels = await acquirePixels(plan.spec);
-      const tex = buildMipChain(pixels.width, pixels.height, pixels.data, true, plan.opaque);
+      const tex = useAuthoredOrBuildMips(pixels, true, plan.opaque);
       releasePixels(plan.spec.index);
       outTextures.push({ name: plan.name, ...tex });
+      recordCost(plan.name, tex, sourceLabel(plan.spec));
     } else if (plan.kind === 'normal') {
       const pixels = await acquirePixels(plan.spec);
-      const tex = buildMipChain(pixels.width, pixels.height, pixels.data, false, false);
+      const tex = useAuthoredOrBuildMips(pixels, false, false);
       releasePixels(plan.spec.index);
       outTextures.push({ name: plan.name, ...tex });
+      recordCost(plan.name, tex, sourceLabel(plan.spec));
     } else if (plan.kind === 'orm') {
       const mrPixels = plan.mrSpec ? await acquirePixels(plan.mrSpec) : null;
       const aoPixels = plan.aoSpec
@@ -2759,6 +2923,7 @@ async function packParsedGlb({ json, binChunk }, warn, includeCamera) {
       if (plan.mrSpec) releasePixels(plan.mrSpec.index);
       if (plan.aoSpec && plan.aoSpec.index !== plan.mrSpec?.index) releasePixels(plan.aoSpec.index);
       outTextures.push({ name: plan.name, ...tex });
+      recordCost(plan.name, tex, sourceLabel(plan.mrSpec ?? plan.aoSpec));
     }
   }
 
@@ -2780,6 +2945,6 @@ async function packParsedGlb({ json, binChunk }, warn, includeCamera) {
   };
   // Only the host can choose to apply this view. SCENE001 keeps its own ABI
   // and the import report still describes the default orbit framing.
-  if (includeCamera) return { bytes, stats, ...extractCamera(json, orderedNodes) };
-  return { bytes, stats };
+  if (includeCamera) return { bytes, stats, textures: textureCosts, ...extractCamera(json, orderedNodes) };
+  return { bytes, stats, textures: textureCosts };
 }

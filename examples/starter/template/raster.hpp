@@ -14,20 +14,43 @@ inline constexpr engine::gpu::RasterProfile performance{1, 512}, fine{4, 2048};
 struct Level {
     unsigned shadowMap; // Pixels along a side.
     float bloom;        // Glow around bright things. Zero skips the pass.
+    bool autoExposure;  // Meter the view and adapt like an eye. Off uses Lighting::exposure.
+    // Sun shadows in cascades fitted to the camera, out to `sunDistance` metres. Zero cascades
+    // keeps one sun map around the player. Each cascade holds a page of pageSize² × 4 bytes.
+    // See docs/sun-shadows.md in the RaySynapse repository.
+    unsigned cascades = 0, pageSize = 512;
+    float sunDistance = 0;
 };
-inline constexpr Level levels[]{{512, 0}, {1024, .15f}, {2048, .15f}};
+inline constexpr Level levels[]{{512, 0, false}, {1024, .15f, true, 3, 512, 40}, {2048, .15f, true, 4, 1024, 80}};
 inline const Level& level() {
     return levels[unsigned(host::preset)];
+}
+// A pipeline has either a second raster profile or shadow pages.
+inline bool cascades() {
+    return !switchQuality && level().cascades > 0;
 }
 
 inline engine::gpu::Quality quality(const engine::materials::Environment& sky) {
     engine::gpu::Quality q{.shadowResolution = level().shadowMap, .photometric = true, .environment = &sky};
+    // Automatic exposure and HDR output. See docs/exposure.md. Low has no automatic exposure but
+    // keeps the pass so key 5 can turn on HDR. It builds the output pipelines and zeroes two small
+    // buffers at startup: about 8 ms of a 320 ms start on the RTX 4090 test machine.
+    q.outputPass = true;
     if constexpr (switchQuality) {
         q.sceneSamples = performance.sceneSamples;
         q.shadowResolution = performance.shadowResolution;
         q.alternateRaster = fine;
     }
+    if (cascades()) {
+        q.shadowPages = level().cascades;
+        q.pageSize = level().pageSize;
+    }
     return q;
+}
+// Call after every new pipeline. Without cascades the sun map follows effects.center.
+inline void shadows(engine::gpu::Pipeline& pipeline) {
+    if (cascades())
+        pipeline.setSunCascades(level().cascades, level().sunDistance);
 }
 
 inline void toggle(engine::gpu::Pipeline& pipeline) {

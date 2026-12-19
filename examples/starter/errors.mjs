@@ -191,7 +191,7 @@ export const CODES = Object.freeze({
   'RS-IMPORT-MODEL-INVALID': {
     category: 'Import',
     summary: 'GLB file is damaged or uses an unsupported feature',
-    cause: 'The file in models/ is not a valid binary glTF (.glb), is truncated, has mirrored/singular transforms, non-triangle primitives, KTX2 without PNG/JPEG fallback, or mismatched texture mappings.',
+    cause: 'The file in models/ is not a valid binary glTF (.glb), is truncated, has mirrored/singular transforms, non-triangle primitives, unsupported KTX2 formats, or mismatched texture mappings.',
     fix: 'Re-export the model from Blender as a clean glTF Binary (.glb) with applied transforms and triangle meshes.',
   },
   'RS-IMPORT-CLIP-MISSING': {
@@ -243,6 +243,12 @@ export const CODES = Object.freeze({
     summary: 'Linker error',
     cause: 'The linker reported unresolved symbols, duplicate definitions, or missing libraries.',
     fix: 'Fix the missing or conflicting symbol definition and check target_link_libraries in CMakeLists.txt.',
+  },
+  'RS-BUILD-BASIS-CACHE': {
+    category: 'Build',
+    summary: 'Basis Universal compressed-texture cache is missing',
+    cause: 'Compressed texture packing (./dev package or GAME_TEXTURES=compressed) requires the pinned Basis Universal Wasm and C++ transcoder cache.',
+    fix: 'Run "node engine/assets/basis.mjs --fetch" while online, or set RAYSYNAPSE_BASIS_DIR to a populated Basis cache folder.',
   },
   'RS-BUILD-FAILED': {
     category: 'Build',

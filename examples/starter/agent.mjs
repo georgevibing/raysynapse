@@ -16,6 +16,7 @@ import {
   studioEnvironment,
   which,
 } from '../../tools/toolchain.mjs';
+import { defaultBasisCacheDir } from '../../engine/assets/basis.mjs';
 import { findBrowser, killProcessTree, registerCleanup, runWebScript, runWebSmoke } from './browser.mjs';
 import { comparePngFiles } from './compare.mjs';
 import {
@@ -478,6 +479,7 @@ export async function resolveBuildTools(projectDir, context, target, { env = pro
 export async function buildPlayer(project, context, target, {
   clean = false,
   capture = true,
+  textures = 'fast',
   timeoutMs = 300000,
   log = () => {},
   env = process.env,
@@ -507,6 +509,30 @@ export async function buildPlayer(project, context, target, {
     };
   }
 
+  // Always decide Basis transcoder + cache explicitly so a stale CMakeCache can never
+  // pair compressed packs with ENGINE_BASIS_TRANSCODER=OFF.
+  const basisDir = env.RAYSYNAPSE_BASIS_DIR || defaultBasisCacheDir();
+  const hasBasisCpp = existsSync(join(basisDir, 'transcoder/basisu_transcoder.cpp'));
+  if (textures === 'compressed' && !hasBasisCpp) {
+    const err = new ProblemError(
+      'RS-BUILD-BASIS-CACHE',
+      `Cannot build compressed textures: Basis Universal transcoder cache is missing in ${basisDir}.`,
+      {
+        stage: 'setup',
+        file: basisDir,
+        fix: 'Run "node engine/assets/basis.mjs --fetch" while online, or set RAYSYNAPSE_BASIS_DIR to a populated cache.',
+      },
+    );
+    if (!capture) throw err;
+    const problem = problemFromError(err, 'setup', 'RS-BUILD-BASIS-CACHE');
+    const savedLog = writeLogFile(resolvedLogPath, `${problem.code}: ${problem.message}\n${problem.fix ?? ''}\n`);
+    return {
+      ok: false, stage: 'setup', folder, player, durationMs: Date.now() - startMs,
+      problems: [problem], dropped: 0, log: savedLog,
+    };
+  }
+  const enableTranscoder = textures === 'compressed' || hasBasisCpp;
+
   let tools;
   try {
     tools = await resolveBuildTools(projectDir, context, target, {
@@ -530,6 +556,9 @@ export async function buildPlayer(project, context, target, {
     `-DRAYSYNAPSE_ROOT=${context.root.replaceAll('\\', '/')}`,
     `-DSLANGC=${tools.slangc}`,
     `-DNODE_EXECUTABLE=${process.execPath}`,
+    `-DGAME_TEXTURES=${textures}`,
+    `-DENGINE_BASIS_TRANSCODER=${enableTranscoder ? 'ON' : 'OFF'}`,
+    `-DENGINE_BASIS_CACHE_DIR=${hasBasisCpp ? basisDir.replaceAll('\\', '/') : ''}`,
     ...(tools.toolchain ? [`-DCMAKE_TOOLCHAIN_FILE=${tools.toolchain}`] : []),
   ];
 

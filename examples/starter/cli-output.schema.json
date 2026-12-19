@@ -435,11 +435,21 @@
     "gameState": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["frame", "elapsedSeconds", "quality", "renderSize", "camera", "stats", "lights", "objects", "game"],
+      "required": ["frame", "elapsedSeconds", "quality", "rendering", "renderSize", "camera", "stats", "lights", "objects", "game"],
       "properties": {
         "frame": { "type": "integer", "minimum": 0 },
         "elapsedSeconds": { "type": "number", "minimum": 0 },
         "quality": { "type": "string", "enum": ["low", "medium", "high"] },
+        "rendering": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["cascades", "autoExposure", "textureFormats"],
+          "properties": {
+            "cascades": { "type": "integer", "minimum": 0 },
+            "autoExposure": { "type": "boolean" },
+            "textureFormats": { "type": "string" }
+          }
+        },
         "renderSize": { "$ref": "#/$defs/size" },
         "camera": {
           "anyOf": [

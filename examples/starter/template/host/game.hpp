@@ -15,7 +15,8 @@
 namespace host {
 // Physical positions on a US keyboard. To add one, extend windows.cpp and web/host.js in the same order.
 enum class Key : unsigned {
-    w, a, s, d, up, left, down, right, q, e, space, enter, shift, backtick, digit1, digit2, digit3, digit4
+    w, a, s, d, up, left, down, right, q, e, space, enter, shift, backtick, digit1, digit2, digit3, digit4,
+    digit5, digit6
 };
 
 // How much the game asks of the computer. The web page picks one from what the browser
@@ -58,7 +59,47 @@ struct Lost : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 
+// Lightweight per-frame capture guard owned by Game. Does nothing while active is false.
+struct Observed {
+    bool active = false;
+    bool hasCamera = false;
+    engine::render::Perspective camera{};
+    engine::gpu::Lighting lighting{};
+    engine::gpu::FrameStats::Totals stats{};
+    std::uint32_t localLights = 0;
+    unsigned cascades = 0;
+    bool autoExposure = false;
+
+    [[nodiscard]] engine::gpu::FrameStats::Totals* statsPtr() noexcept {
+        if (!active)
+            return nullptr;
+        stats = {};
+        return &stats;
+    }
+    void record(const engine::render::Perspective& cam, const engine::gpu::Lighting& light,
+                unsigned sunCascades = 0, bool autoExp = false, std::uint32_t locals = 0) noexcept {
+        if (!active)
+            return;
+        camera = cam;
+        lighting = light;
+        localLights = locals;
+        cascades = sunCascades;
+        autoExposure = autoExp;
+        hasCamera = true;
+    }
+    template <class Policy>
+    void draw(engine::gpu::Pipeline& pipeline, const engine::render::ViewInput& view,
+              const engine::gpu::Lighting& light, const engine::gpu::Effects& effects, const Policy& policy,
+              unsigned sunCascades = 0) {
+        pipeline.draw(view, light, effects, policy, nullptr, statsPtr());
+        record(view.camera, light, sunCascades, effects.exposure.mode == engine::gpu::ExposureMode::automatic);
+    }
+};
+
 class Game {
+  protected:
+    Observed observed;
+
   public:
     virtual ~Game() = default;
     virtual void update(const Input& input, float seconds) = 0;
@@ -79,7 +120,7 @@ class Game {
     virtual void restore(std::span<const float> saved) { (void)saved; }
     // On-demand state snapshot hooks for ./dev check, ./dev shot and window.game.snapshot().
     // Keep observation off during normal play so ordinary frames pay nothing.
-    virtual void observeState(bool enabled) { (void)enabled; }
+    virtual void observeState(bool enabled) { observed.active = enabled; }
     virtual void inspect(StateSnapshot& out) const { (void)out; }
     // Override to add game-specific fields (for example score or health). Default adds nothing.
     virtual void state(StateWriter& out) const { (void)out; }

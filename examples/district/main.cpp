@@ -6,6 +6,7 @@
 #include "host/world.hpp"
 
 #include <engine/assets/stream.hpp>
+#include <engine/device/transcode.hpp>
 #include <engine/text/hud.hpp>
 
 #include <algorithm>
@@ -47,6 +48,7 @@ constexpr unsigned feedWidth = 480, feedHeight = 270;
 //   burst    Load every block that is wanted in one frame, to compare with one at a time.
 //   main     At frame `compare` draw only the main view.
 //   monitor  At frame `compare` draw only the monitor.
+//   manual   Fixed exposure instead of automatic, for pixel comparisons between runs.
 std::string options() {
 #ifdef __EMSCRIPTEN__
     return emscripten_run_script_string("new URLSearchParams(location.search).get('district') || ''");
@@ -61,6 +63,7 @@ std::string options() {
 }
 constexpr unsigned compare = 500;
 constexpr vec4 skyColour{.3f, .45f, .7f, 1};
+constexpr float cloudEvery = 15, cloudFrom = 10, cloudFor = 2; // Seconds. Frames 600 to 719 of a scripted run.
 
 struct Pose {
     vec3 at;
@@ -189,6 +192,8 @@ class District final : public host::Game {
     const std::string asked = options();
     const bool onCpu = asked.contains("cpu"), burst = asked.contains("burst");
     const bool onlyMain = asked.contains("main"), onlyMonitor = asked.contains("monitor");
+    const bool pinned = asked.contains("manual");
+    float frameSeconds = 1.f / 60;
     stage::Stage stage{{}, onCpu ? stage::Skin::cpu : stage::Skin::gpu};
     assets::Stream<render::Scene> loads;
     // The main view at two thirds of the size and without bloom. Enter switches.
@@ -256,8 +261,13 @@ class District final : public host::Game {
     // exists, and joins the scene in a frame of its own. That keeps each frame's upload small.
     void request(int index) {
         const int file = (index % side * 7 + index / side * 3) % packs;
+        const auto support = pipeline->compressionSupport();
         (void)loads.submit(assets::Source::file(content / "blocks" / ("block-" + std::to_string(file) + ".pack")),
-                           assets::sceneDecoder());
+                           [decode = assets::sceneDecoder(), support](const assets::Source& source) {
+                               auto scene = decode(source);
+                               gpu::prepareSceneTextures(scene, support);
+                               return scene;
+                           });
         blocks[index].state = Block::loading;
         pending = index;
         due = tick + decodeFrames;
@@ -391,9 +401,17 @@ class District final : public host::Game {
             walkers.push_back(addRobot(position, heading, glm::mix(vec3(.5f, .8f, 1), vec3(1, .7f, .5f), float(i) / 5), i * .13));
 
         // Without stage.skinning() here the pipeline would refuse a stage that poses on the GPU.
-        gpu::Quality quality{.shadowResolution = 2048, .photometric = true, .environment = &sky};
+        // The output pass adapts the exposure of the street and the screen's camera separately.
+        gpu::Quality quality{.shadowResolution = 2048, .photometric = true, .environment = &sky, .outputPass = true};
         quality.skinning = stage.skinning();
+        // Sun shadows over the streets in three cascades fitted to each view, out to 90 m. The
+        // feed and the main view fit their own: six pages keep both sets, so a still camera
+        // redraws only the cascades a walking robot can reach.
+        quality.shadowPages = 6;
+        quality.pageSize = 1024;
         pipeline = std::make_unique<gpu::Pipeline>(stage.scene(), config, quality);
+        pipeline->setSunCascades(3, 90);
+        stage.setTextureSupport(pipeline->compressionSupport());
         std::cout << "district posing=" << (onCpu ? "cpu" : "gpu") << " loading="
                   << (loads.threaded() ? "worker" : "steps") << (burst ? " burst" : "") << std::endl;
         if (!loads.fallback().empty())
@@ -428,6 +446,7 @@ class District final : public host::Game {
     }
 
     void update(const host::Input& input, float seconds) override {
+        frameSeconds = seconds;
         const auto now = Clock::now();
         if (played) {
             // The last frame is over. Say so if it took more than two frames of a 60 Hz display.
@@ -540,10 +559,14 @@ class District final : public host::Game {
         if (!trouble.empty())
             write(trouble, {34, 640}, 18, {1, .82f, .3f, 1});
 
+        // A cloud covers the sun for two seconds in every fifteen: sky, sun and fill turn 4 EV
+        // darker and back. Automatic exposure opens up in the gloom and closes again after it.
+        const float phase = std::fmod(time, cloudEvery);
+        const float cover = phase >= cloudFrom && phase < cloudFrom + cloudFor ? 1.f / 16 : 1.f;
         gpu::Lighting light;
-        light.clear = skyColour;
+        light.clear = vec4(vec3(skyColour) * cover, 1);
         light.direction = glm::normalize(vec3(.5f, 1, .45f));
-        light.radiance = vec3(3.4f, 3.1f, 2.7f);
+        light.radiance = vec3(3.4f, 3.1f, 2.7f) * cover;
         gpu::Effects effects;
         effects.center = position;
         effects.extent = 40;
@@ -551,8 +574,12 @@ class District final : public host::Game {
         effects.indirect = effects.bounceRadius = effects.reflections = 0;
         effects.samples = 1;
         effects.packedMotion = true; // Posed characters report how they moved, so they leave no trail.
-        effects.environmentScale = .6f;
+        effects.environmentScale = .6f * cover;
         effects.finish = {.filmic = true, .contrast = 1.05f, .saturation = 1.1f, .bloom = fast ? 0 : .15f};
+        // Automatic exposure: the street in the shade of the buildings and in the sun. Lighting::exposure
+        // stays the fixed exposure that `manual` pins. Each view adapts on its own.
+        if (!pinned)
+            effects.exposure = {.mode = gpu::ExposureMode::automatic, .seconds = frameSeconds};
         const float aspect = float(width) / float(height);
         const render::ViewInput watch{.camera = watcher(), .width = feedWidth, .height = feedHeight, .time = time,
                                       .sampling = render::Sampling::temporal};
@@ -598,6 +625,10 @@ class District final : public host::Game {
             report();
         if (scripted && !events.empty())
             std::cout << "district frame=" << tick << " " << events << std::endl;
+        if (scripted && tick % 30 == 0)
+            if (const auto reading = pipeline->exposure(shown))
+                std::cout << "district exposure frame=" << tick << " ev100=" << reading->ev100
+                          << " metered=" << reading->metered << std::endl;
         earlier = std::exchange(events, {});
     }
 };

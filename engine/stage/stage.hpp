@@ -47,7 +47,7 @@ struct Object {
 struct Budget {
     std::uint64_t vertexBytes = 256ull << 20;  // 64 bytes a vertex. Every animated copy has its own.
     std::uint64_t indexBytes = 128ull << 20;   // 4 bytes an index.
-    std::uint64_t textureBytes = 512ull << 20; // As stored in the model, mip levels included.
+    std::uint64_t textureBytes = 512ull << 20; // Resolved GPU texture bytes (mip levels included).
     std::uint32_t draws = 1u << 16;            // Parts on the stage: one for each material of each copy.
     std::uint32_t materials = 4096;
     // Bulk bytes in one sync, including relocations. Refusal keeps the entire edit queued.
@@ -267,6 +267,33 @@ class Stage {
     bool grown = false;
     std::uint64_t usedVertices = 0, usedIndices = 0, usedTextures = 0;
     std::uint32_t usedDraws = 0, usedMaterials = 0, liveObjects = 0, liveModels = 0, shownDraws = 0, moves = 0;
+    // Defaults conservatively to uncompressed GPU bytes until setTextureSupport() or sync()
+    // reports hardware BC/ASTC compression, so fallback devices never under-charge budgets.
+    render::CompressionSupport textureSupport_{};
+
+    [[nodiscard]] std::uint64_t gpuTextureBytes(const render::Texture& t) const noexcept {
+        if (!t.width || !t.height || !t.levels || !render::isKnownFormat(t.format))
+            return t.bytes.size();
+        const auto target = render::selectTextureFormat(t.format, textureSupport_);
+        return render::textureByteSize(target, t.width, t.height, t.levels);
+    }
+
+    void recountTextures() noexcept {
+        usedTextures = 0;
+        for (auto& asset : assets) {
+            if (!asset.alive)
+                continue;
+            std::uint64_t total = 0;
+            for (std::uint32_t i = asset.textures.first; i < asset.textures.first + asset.textures.count; ++i)
+                total += gpuTextureBytes(scene_.textures[i]);
+            for (auto& paint : asset.repaints) {
+                paint.bytes = gpuTextureBytes(scene_.textures[paint.texture]);
+                total += paint.bytes;
+            }
+            asset.textureBytes = total;
+            usedTextures += total;
+        }
+    }
 
     friend class Policy;
 
@@ -587,6 +614,13 @@ class Stage {
     [[nodiscard]] const render::Skinning* skinning() const noexcept { return gpu_ ? &*gpu_ : nullptr; }
     [[nodiscard]] const Budget& budget() const noexcept { return budget_; }
     void budget(const Budget& next) noexcept { budget_ = next; }
+    [[nodiscard]] render::CompressionSupport textureSupport() const noexcept { return textureSupport_; }
+    void setTextureSupport(render::CompressionSupport support) noexcept {
+        if (textureSupport_ == support)
+            return;
+        textureSupport_ = support;
+        recountTextures();
+    }
 
     // Make room now for models without a skeleton that are loaded later. While animated copies
     // are on the stage, a model that needs more room than is spare has every one of their
@@ -647,7 +681,7 @@ class Stage {
             throw std::runtime_error("The model has nothing to draw");
         std::uint64_t images = 0;
         for (const auto& t : source.textures)
-            images += t.bytes.size();
+            images += gpuTextureBytes(t);
         const std::uint64_t vertexBytes = animated ? 0 : source.vertices.size() * sizeof(render::Vertex);
         const std::uint64_t indexBytes = animated ? 0 : source.indices.size() * sizeof(std::uint32_t);
         fits("vertexBytes", "vertex", budget_.vertexBytes, usedVertices, vertexBytes, "MiB");
@@ -1031,12 +1065,12 @@ class Stage {
         if (index == none)
             return false;
         (void)render::map_detail::charge(image); // Checks the size, the format and the mip bytes.
-        const bool srgb = image.format == render::Format::srgb8 || image.format == render::Format::bc7srgb;
+        const bool srgb = render::isSrgbFormat(image.format);
         if (srgb != (map == Map::colour))
             throw std::invalid_argument("Use an sRGB image for the colour and a linear one for the other maps");
         const auto known = std::ranges::find_if(
             asset->repaints, [&](const auto& paint) { return paint.material == index && paint.map == map; });
-        const std::uint64_t before = known == asset->repaints.end() ? 0 : known->bytes, bytes = image.bytes.size();
+        const std::uint64_t before = known == asset->repaints.end() ? 0 : known->bytes, bytes = gpuTextureBytes(image);
         fits("textureBytes", "texture", budget_.textureBytes, usedTextures - before, bytes, "MiB");
         std::uint32_t texture = 0;
         if (known == asset->repaints.end()) {
@@ -1222,7 +1256,7 @@ class Stage {
         for (auto range : editIndices)
             bytes += std::uint64_t(range.count) * sizeof(std::uint32_t);
         for (auto slot : editTextures)
-            bytes += scene_.textures[slot].bytes.size();
+            bytes += gpuTextureBytes(scene_.textures[slot]);
         return bytes;
     }
 
@@ -1233,6 +1267,8 @@ class Stage {
     // itself, and the first sync sends it what was still pending again, which is harmless.
     template <class Device>
     auto sync(Device& device) -> std::optional<decltype(device.edit(render::SceneEdit{}))> {
+        if constexpr (requires { device.compressionSupport(); })
+            setTextureSupport(device.compressionSupport());
         if (!grown && editVertices.empty() && editIndices.empty() && editDraws.empty() && editTextures.empty())
             return std::nullopt;
         if (budget_.editBytes != UINT64_MAX) {

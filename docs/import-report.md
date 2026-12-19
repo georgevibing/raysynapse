@@ -20,16 +20,28 @@ For an opaque colour photo, keep Blender’s image setting on **Automatic**. Exp
 
 If conversion reports a truncated image or an oversized working set, re-export the source within 16,384 pixels per side and 16,777,216 total pixels. For browser preview use at most 4096 × 4096. Check the [tested scope](progress.md#compile-blender-jpeg-maps).
 
+## Import KTX2 textures and read texture costs
+
+Self-contained GLBs using `KHR_texture_basisu` (KTX2 with Basis ETC1S or UASTC) — including files that declare `KHR_texture_basisu` in `extensionsRequired` without a PNG or JPEG fallback — import directly in both the browser viewer and the CLI compilers (`engine/assets/compile.mjs`, `engine/animation/compile.mjs` and `engine/animation/model.mjs`). No extra CLI argument is needed; the pinned Basis Universal `v1_50_0_2` Wasm transcoder is staged with the browser viewer (`basis_transcoder.js` / `basis_transcoder.wasm`) and cached offline under `out/tools/basis-1.50.0.2/` (verified by SHA-256).
+
+Both the browser **Import report** and the game model importer print a shared **Textures** cost block listing each texture's dimensions, mip count, source format (`png`, `jpeg`, `webp`, `ktx2 (etc1s)` or `ktx2 (uastc)`), stored format(s), stored bytes and estimated GPU bytes on BC7, ASTC 4×4 and uncompressed devices, followed by totals:
+
+```text
+Textures (1):
+  albedo (256x256, 9 mips): source=ktx2 (uastc), stored=uastcsrgb (85.4 KiB), GPU BC=85.4 KiB, ASTC=85.4 KiB, uncompressed=341.3 KiB
+  Total: stored=85.4 KiB, GPU BC=85.4 KiB, ASTC=85.4 KiB, uncompressed=341.3 KiB
+```
+
 ## Keep a fallback texture
 
-Export an embedded PNG or JPEG in the glTF texture’s core `source` alongside any optional WebP or KTX2 alternative. The browser, [ordinary static compiler](../engine/assets/README.md#compile-a-static-gltf-scene) and [rig compiler](playback.md) can use the core image without a WebP or KTX2 decoder. For a rig, compile the animation and collect its materials in the [same call](../engine/animation/README.md#compile-gltf). For a static mesh, use the commands below.
+For static workflows that want to avoid any compressed decoder, or for surface filtering (`--surface-filtering`), export an embedded PNG or JPEG in the glTF texture’s core `source` alongside any optional WebP or KTX2 alternative. With an optional alternative and no explicit `basisDirectory`, the ordinary static compiler uses the core image. Passing an explicit legacy `basisDirectory` still transcodes KTX2 directly to BC7; pass `--basis` to `engine/materials/from-gltf.mjs` to preserve the same image IDs.
 
 ```sh
 node engine/assets/compile.mjs models/plate.glb out/plate.pack
 node engine/materials/from-gltf.mjs models/plate.glb out/plate.materials.json rail plate --png
 ```
 
-If you supply a Basis directory to the compiler, use `--basis` in the second command to preserve the same image IDs. If a compressed extension is required, re-export with an optional alternative and a valid core image or use the supported decoder. The `--png` switch selects the core image even if it is JPEG. For surface filtering, export ordinary PNG or JPEG maps without compression extensions.
+The `--png` switch selects the core image even if it is JPEG. For surface filtering, export ordinary PNG or JPEG maps without compression extensions.
 
 ## Check several exports
 

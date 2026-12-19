@@ -107,32 +107,6 @@ class StateWriter {
     [[nodiscard]] std::string finish() const { return "{" + body + "}"; }
 };
 
-// Lightweight per-frame capture guard owned by the game. Does nothing while active is false.
-struct Observed {
-    bool active = false;
-    bool hasCamera = false;
-    engine::render::Perspective camera{};
-    engine::gpu::Lighting lighting{};
-    engine::gpu::FrameStats::Totals stats{};
-    std::uint32_t localLights = 0;
-
-    [[nodiscard]] engine::gpu::FrameStats::Totals* statsPtr() noexcept {
-        if (!active)
-            return nullptr;
-        stats = {};
-        return &stats;
-    }
-    void record(const engine::render::Perspective& cam, const engine::gpu::Lighting& light,
-                std::uint32_t locals = 0) noexcept {
-        if (!active)
-            return;
-        camera = cam;
-        lighting = light;
-        localLights = locals;
-        hasCamera = true;
-    }
-};
-
 struct ObjectState {
     std::string handle;
     std::string name;
@@ -153,6 +127,8 @@ struct StateSnapshot {
     engine::gpu::Lighting lighting{};
     engine::gpu::FrameStats::Totals stats{};
     std::uint32_t localLights = 0;
+    unsigned cascades = 0;
+    bool autoExposure = false;
     std::vector<ObjectState> objects;
 };
 
@@ -163,6 +139,8 @@ inline void fillState(StateSnapshot& out, const World& world, const Observed& ob
     out.lighting = observed.lighting;
     out.stats = observed.stats;
     out.localLights = observed.localLights;
+    out.cascades = observed.cascades;
+    out.autoExposure = observed.autoExposure;
     out.objects.clear();
     const auto live = world.stage.objects();
     out.objects.reserve(live.size());
@@ -220,12 +198,13 @@ inline const char* presetName(Preset value) noexcept {
     return "high";
 }
 
-inline std::string serializeStateJson(const Game& game, unsigned frame, double elapsedSeconds, unsigned width,
+inline std::string serializeStateJson(Game& game, unsigned frame, double elapsedSeconds, unsigned width,
                                       unsigned height) {
     StateSnapshot snap;
     game.inspect(snap);
     StateWriter custom;
     game.state(custom);
+    const auto uploadedFormats = game.renderer().textureStats().uploadedFormats();
 
     std::string out;
     out.reserve(1024);
@@ -235,7 +214,13 @@ inline std::string serializeStateJson(const Game& game, unsigned frame, double e
     appendJsonNumber(out, elapsedSeconds);
     out += ",\"quality\":";
     appendJsonString(out, presetName(preset));
-    out += ",\"renderSize\":{\"width\":";
+    out += ",\"rendering\":{\"cascades\":";
+    out += std::to_string(snap.cascades);
+    out += ",\"autoExposure\":";
+    out += snap.autoExposure ? "true" : "false";
+    out += ",\"textureFormats\":";
+    appendJsonString(out, uploadedFormats);
+    out += "},\"renderSize\":{\"width\":";
     out += std::to_string(width);
     out += ",\"height\":";
     out += std::to_string(height);

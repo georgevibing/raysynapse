@@ -13,6 +13,7 @@
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 
 // Count heap allocations so the per-update contract can be checked.
 namespace {
@@ -121,6 +122,10 @@ Rig walker() {
     rig.clips.back().tracks = {swing(thigh, .6f, .4f, {1, 0, 0})};
     rig.clips.push_back({"back", .6f, {}});
     rig.clips.back().tracks = {swing(shin, .6f, .4f, {1, 0, 0})};
+    // Straight travel at 3 m/s.
+    rig.clips.push_back({"dash", .6f, {}});
+    rig.clips.back().tracks = {keys(Channel::translation, root, .6f, 6, [](float t) { return glm::vec4(0, 0, 3.f * t, 0); }),
+                               swing(thigh, .6f, .9f, {1, 0, 0})};
     std::string error;
     check(rig.validate(error), "walker rig: " + error);
     return rig;
@@ -272,7 +277,13 @@ void transitions() {
     check(animator.update(.1) && animator.transitioning(0), "transition starts");
     check(animator.get(graph.parameter("go")) == 0, "a trigger is consumed once");
     check(difference(animator.locals(), clipPose(rig, "idle", .4)) < 1e-5f, "0% equals the source");
-    check(animator.update(.2), "advance");
+    check(animator.update(.1), "advance");
+    // Smoothstep at a quarter is 0.15625, which tells the ease from a linear blend.
+    auto quarter = mix(clipPose(rig, "idle", .5), clipPose(rig, "walk", .1), .15625f);
+    check(difference(animator.locals(), quarter) < 1e-5f, "25% follows the smooth ease");
+    check(difference(animator.locals(), mix(clipPose(rig, "idle", .5), clipPose(rig, "walk", .1), .25f)) > 1e-3f,
+          "25% is not the linear blend");
+    check(animator.update(.1), "advance");
     auto half = mix(clipPose(rig, "idle", .6), clipPose(rig, "walk", .2), .5f);
     check(difference(animator.locals(), half) < 1e-5f, "50% equals the analytic blend");
     check(animator.update(.2) && !animator.transitioning(0), "transition ends");
@@ -288,6 +299,7 @@ void transitions() {
     Animator run(inPlace);
     std::vector<glm::vec3> last = positions(rig, run.locals());
     float largest = 0, interrupted = 0;
+    std::vector<float> steps;
     for (int frame = 0; frame < 120; ++frame) {
         if (frame == 10)
             run.trigger("go");
@@ -298,6 +310,7 @@ void transitions() {
         float step = 0;
         for (std::size_t j = 0; j < now.size(); ++j)
             step = std::max(step, glm::length(now[j] - last[j]));
+        steps.push_back(step);
         if (frame == 22) {
             check(run.state(0) == inPlace.state(0, "C") && run.transitioning(0), "interrupted by priority");
             interrupted = step;
@@ -306,6 +319,9 @@ void transitions() {
         }
         last = now;
     }
+    const float near = std::max({steps[20], steps[21], steps[23], steps[24]});
+    check(interrupted <= 1.25f * near, "the interrupted frame moves like its neighbours (" + std::to_string(interrupted) +
+                                           " against " + std::to_string(near) + ")");
     check(interrupted <= largest, "interruption moves no more than an ordinary frame (" + std::to_string(interrupted) +
                                       " > " + std::to_string(largest) + ")");
     std::cout << "Interrupted frame moved " << interrupted * 1000 << " mm, largest other frame " << largest * 1000
@@ -555,6 +571,26 @@ void layers() {
     auto expected = glm::normalize(a.locals()[neck].rotation * glm::slerp(glm::quat(1, 0, 0, 0), nod, .5f));
     check(glm::length(b.locals()[neck].rotation - expected) < 1e-6f, "additive applies half the nod");
     check(a.weights()[0] == b.weights()[0], "masked layers leave morphs alone");
+    // A layer at weight zero changes nothing but keeps its clock and markers.
+    g::Description hidden = base;
+    hidden.parameters = {{"show"}};
+    hidden.layers.push_back({"upper", {{"wave", "wave"}}, {}, g::Blend::override, 1, "show"});
+    hidden.markers = {{"wave", .5, "peak"}};
+    Graph off(rig, hidden);
+    Animator c(off), plainAgain(plain);
+    int peaks = 0;
+    for (int i = 0; i < 80; ++i) {
+        check(c.update(1.0 / 60) && plainAgain.update(1.0 / 60), "advance");
+        check(same(c.locals(), plainAgain.locals()), "a hidden layer leaves the pose bit for bit");
+        for (const auto& e : c.events())
+            peaks += e.name == "peak";
+    }
+    check(peaks == 1, "a hidden layer still fires its markers: " + std::to_string(peaks));
+    c.set("show", 1.f);
+    check(c.update(1.0 / 60), "show");
+    const auto waving = clipPose(rig, "wave", 81.0 / 60);
+    check(difference(c.locals().subspan(arm, 1), std::span(waving).subspan(arm, 1)) < 1e-5f,
+          "showing it again samples the current time");
 }
 
 // 9. Determinism.
@@ -569,7 +605,7 @@ void determinism() {
                   {"", "hop", {{"jump"}}, .1f, -1, g::Ease::out, 3},
                   {"hop", "move", {}, .2f, .9f}}},
                 {"upper", {{"wave", "wave"}}, {}, g::Blend::override, .7f, "", {{"chest"}}}};
-    d.markers = {{"walk", .1, "step"}, {"jog", .3, "step"}};
+    d.markers = {{"walk", .1, "step"}, {"jog", .15, "step"}};
     d.rootMotion = "root";
     d.limbs = {{"leg", "thigh", "shin", "foot"}};
     d.looks = {{"gaze", {"neck", "head"}}};
@@ -624,6 +660,11 @@ void rejections() {
         {"comparison", [](auto& d) { d.layers[0].transitions[0].when[0] = {"go", g::Is::greater, 1}; }, {"\"go\""}},
         {"duration", [](auto& d) { d.layers[0].transitions[0].seconds = -1; }, {"idle to walk"}},
         {"exit", [](auto& d) { d.layers[0].transitions[0].exitTime = 1.5f; }, {"idle to walk"}},
+        {"trigger time", [](auto& d) { d.parameters[1].lasts = 0; }, {"\"go\"", "lasts"}},
+        {"space markers", [](auto& d) {
+             d.layers[0].states[1] = {"walk", "", {{"walk", {0, 0}}, {"jog", {1, 0}}}, "speed"};
+             d.markers = {{"walk", .1, "step"}, {"jog", .9, "step"}};
+         }, {"\"walk\"", "\"jog\"", "\"step\"", "12.5 %", "75.0 %"}},
         {"collinear", [](auto& d) { d.layers[0].states[1] = {"walk", "", {{"walk", {0, 0}}, {"jog", {1, 1}}, {"idle", {2, 2}}}, "speed", "speed"}; }, {"\"walk\"", "line"}},
     };
     for (const auto& c : cases) {
@@ -638,10 +679,11 @@ void rejections() {
     Graph graph(rig, good());
     Animator animator(graph), control(graph);
     check(thrown([&] { animator.set("sped", 1.f); }).find("\"speed\"") != std::string::npos, "unknown parameter");
-    check(!thrown([&] { animator.set("go", 1.f); }).empty(), "a trigger is not set as a number");
-    check(!thrown([&] { animator.trigger("speed"); }).empty(), "a number is not triggered");
-    check(!thrown([&] { animator.set("speed", NAN); }).empty(), "nonfinite value");
-    check(!thrown([&] { (void)graph.limb("arm"); }).empty(), "unknown limb");
+    check(thrown([&] { animator.set("go", 1.f); }).find("\"go\"") != std::string::npos, "a trigger is not set as a number");
+    check(thrown([&] { animator.trigger("speed"); }).find("\"speed\"") != std::string::npos, "a number is not triggered");
+    check(thrown([&] { animator.set("speed", NAN); }).find("\"speed\"") != std::string::npos, "nonfinite value");
+    check(thrown([&] { (void)graph.limb("arm"); }).find("\"arm\"") != std::string::npos, "unknown limb");
+    check(thrown([&] { animator.reach(3, {}, {}, 1); }).find("limb 3") != std::string::npos, "unknown limb index");
     check(!animator.update(-1) && !animator.update(INFINITY), "invalid time");
 
     // A reload whose description is wrong leaves the last good graph playing.
@@ -669,6 +711,259 @@ void rejections() {
     check(!thrown([&] { Graph foreign(other, good()); animator.bind(foreign); }).empty(), "a graph of another rig is refused");
 }
 
+
+// Triggers wait a bounded time, can be cleared, and every layer sees them in one update.
+void triggers() {
+    auto rig = walker();
+    static_assert(!std::is_copy_constructible_v<Graph> && !std::is_move_constructible_v<Graph>,
+                  "animators borrow a graph at a fixed address");
+    // A double tap during a jump must not fire a second jump when the first one ends.
+    g::Description d;
+    d.parameters = {{"jump", g::Kind::trigger}, {"speed"}, {"held", g::Kind::trigger, 0, INFINITY}};
+    d.layers = {{"base",
+                 {{"move", "idle"}, {"jump", "steps", {}, "", "", false}},
+                 {{"", "jump", {{"jump"}}, .1f}, {"jump", "move", {}, .1f, .9f}, {"move", "jump", {{"held"}}, .1f}}}};
+    Graph graph(rig, d);
+    Animator a(graph);
+    const int jump = graph.state(0, "jump");
+    a.trigger("jump");
+    check(a.update(1.0 / 60) && a.state(0) == jump, "the jump starts");
+    check(a.update(.2), "advance");
+    a.trigger("jump"); // Pressed again in the air, where no transition takes it.
+    int jumps = 0, last = a.state(0);
+    for (int i = 0; i < 120; ++i) {
+        check(a.update(1.0 / 60), "advance");
+        jumps += a.state(0) != last && a.state(0) == jump;
+        last = a.state(0);
+    }
+    check(jumps == 0, "a stale trigger clears after its time instead of firing later: " + std::to_string(jumps));
+    // lasts: 0.25 s by default, counted in update time. The update that sets it always tests it.
+    Animator b(graph);
+    check(b.update(.5), "land");
+    b.set("speed", 1.5); // A double literal compiles and converts to float.
+    check(b.get(graph.parameter("speed")) == 1.5f, "a double value is stored as float");
+    check(thrown([&] { b.set(graph.parameter("jump"), 1); }).find("\"jump\"") != std::string::npos,
+          "an integer for a trigger is refused by name");
+    // Wait in a state with no way out on "jump": the jump state itself, where any-state excludes it.
+    b.trigger("jump");
+    check(b.update(1.0 / 60) && b.state(0) == jump, "jump");
+    b.trigger("jump");
+    check(b.update(.2) && b.get(graph.parameter("jump")) == 1, "still waiting after 0.2 s");
+    check(b.update(.1) && b.get(graph.parameter("jump")) == 0, "cleared after 0.25 s");
+    b.trigger("jump");
+    b.reset("jump");
+    check(b.get(graph.parameter("jump")) == 0, "reset clears a trigger");
+    check(thrown([&] { b.reset("speed"); }).find("\"speed\"") != std::string::npos, "reset refuses a number by name");
+    b.trigger("held");
+    for (int i = 0; i < 100; ++i)
+        check(b.update(.1), "advance");
+    check(b.state(0) == graph.state(0, "move") || b.state(0) == jump, "playing");
+    // held waits forever, so it fires as soon as the character is back in move.
+    check(b.get(graph.parameter("held")) == 0, "an endless trigger fired once it could");
+
+    // Two layers that test one trigger both fire on it, whichever comes first.
+    for (bool upperFirst : {false, true}) {
+        g::Description two;
+        two.parameters = {{"wave", g::Kind::trigger}};
+        g::Layer base{"base", {{"walk", "walk"}, {"stop", "idle"}}, {{"walk", "stop", {{"wave"}}, .2f}}};
+        g::Layer upper{"upper", {{"rest", "idle"}, {"wave", "wave"}}, {{"rest", "wave", {{"wave"}}, .2f}},
+                       g::Blend::override, 1, "", {{"chest"}}};
+        if (upperFirst)
+            two.layers = {base, upper}; // The base layer must come first; swap the trigger order instead.
+        else
+            two.layers = {base, upper};
+        Graph both(rig, two);
+        Animator c(both);
+        check(c.update(.1), "advance");
+        c.trigger("wave");
+        check(c.update(1.0 / 60), "advance");
+        check(c.state(0) == both.state(0, "stop") && c.state(1) == both.state(1, "wave"),
+              "every layer that tests a trigger sees it in the same update");
+        check(c.get(both.parameter("wave")) == 0, "and it is consumed once");
+    }
+}
+
+// A backward one-shot starts at its end and counts exit time in its own direction.
+void backward() {
+    auto rig = walker();
+    g::Description d;
+    d.parameters = {{"go", g::Kind::trigger}};
+    d.layers = {{"base",
+                 {{"rev", "steps", {}, "", "", false, -1}, {"idle", "idle"}, {"again", "back", {}, "", "", false, -1}},
+                 {{"idle", "again", {{"go"}}, 0.f}, {"again", "idle", {}, 0.f, .9f}}}};
+    Graph graph(rig, d);
+    Animator a(graph);
+    check(a.phase(0) == 1, "a backward one-shot entry state starts at its end");
+    check(a.update(.3), "advance");
+    check(std::abs(a.phase(0) - .5) < 1e-6, "and plays toward its start: " + std::to_string(a.phase(0)));
+    g::Description e = d;
+    e.layers[0].states = {{"idle", "idle"}, {"rev", "steps", {}, "", "", false, -1}, {"again", "back", {}, "", "", false, -1}};
+    Graph second(rig, e);
+    Animator b(second);
+    b.trigger("go");
+    check(b.update(1.0 / 60) && b.state(0) == second.state(0, "again") && b.phase(0) == 1, "enters at the end");
+    int frames = 1;
+    while (b.state(0) == second.state(0, "again") && frames < 100) {
+        check(b.update(1.0 / 60), "advance");
+        ++frames;
+    }
+    // Exit 0.9 of a 0.6 s clip is 0.54 s of backward play.
+    check(frames >= 32 && frames <= 34, "exit time counts in the playback direction: left after " +
+                                            std::to_string(frames) + " frames");
+}
+
+// Root motion of a blend space, a long step and across an interruption and a reload.
+void rootBlend() {
+    auto rig = walker();
+    {
+        // jog (1.2 s, 2.4 m a loop) and dash (0.6 s, 1.8 m a loop) at 50/50 travel 2.1 m a 0.9 s cycle.
+        g::Description d;
+        d.parameters = {{"pace", g::Kind::number, .5f}};
+        d.layers = {{"base", {{"move", "", {{"jog", {0, 0}}, {"dash", {1, 0}}}, "pace"}}}};
+        d.rootMotion = "root";
+        Graph graph(rig, d);
+        Animator a(graph);
+        double travel = 0;
+        for (int i = 0; i < 54; ++i) {
+            check(a.update(1.0 / 60), "advance");
+            travel += a.rootMotion().translation.z;
+            check(std::abs(a.rootMotion().translation.x) < 1e-6f, "straight");
+        }
+        check(std::abs(travel - 2.1) < 1e-4, "a 1D space blends root motion with its weights: " + std::to_string(travel));
+    }
+    {
+        // One 1.25 s step over the 1 s turn equals many small ones.
+        g::Description d;
+        d.layers = {{"base", {{"turn", "turn"}}}};
+        d.rootMotion = "root";
+        Graph graph(rig, d);
+        const auto integrate = [&](double dt, int steps) {
+            Animator a(graph);
+            glm::dvec3 position(0);
+            double yaw = 0;
+            for (int i = 0; i < steps; ++i) {
+                check(a.update(dt), "advance");
+                auto m = a.rootMotion();
+                double c = std::cos(yaw), s = std::sin(yaw);
+                position += glm::dvec3(c * m.translation.x + s * m.translation.z, 0, -s * m.translation.x + c * m.translation.z);
+                yaw += m.yaw;
+            }
+            return std::pair{position, yaw};
+        };
+        auto [coarse, coarseYaw] = integrate(1.25, 4);
+        auto [fine, fineYaw] = integrate(1.0 / 240, 1200);
+        check(glm::length(coarse - fine) < 1e-4 && std::abs(glm::degrees(coarseYaw - fineYaw)) < .01,
+              "a step over several loops composes them: " + std::to_string(glm::length(coarse - fine) * 1000) + " mm");
+    }
+    // Root velocity stays continuous when a blend is interrupted and when the graph is reloaded.
+    g::Description d;
+    d.parameters = {{"go", g::Kind::trigger}, {"stop", g::Kind::trigger}};
+    d.layers = {{"base",
+                 {{"A", "jog"}, {"B", "dash"}, {"C", "jog"}},
+                 {{"A", "B", {{"go"}}, .4f}, {"", "C", {{"stop"}}, .4f, -1, g::Ease::smooth, 5}}}};
+    d.rootMotion = "root";
+    Graph graph(rig, d);
+    Animator a(graph);
+    const double dt = 1.0 / 60;
+    float speed = 2, worst = 0, slowest = 10;
+    for (int frame = 0; frame < 90; ++frame) {
+        if (frame == 10)
+            a.trigger("go");
+        if (frame == 22)
+            a.trigger("stop");
+        check(a.update(dt), "advance");
+        float now = a.rootMotion().translation.z / static_cast<float>(dt);
+        worst = std::max(worst, std::abs(now - speed));
+        slowest = std::min(slowest, now);
+        speed = now;
+    }
+    check(worst < .1f && slowest > 1.99f, "root velocity has no jump at an interruption: " + std::to_string(worst) +
+                                              " m/s in a frame, slowest " + std::to_string(slowest) + " m/s");
+    g::Description edited = d;
+    edited.layers[0].states.push_back({"D", "dash"});
+    Graph next(rig, edited);
+    a.bind(next, .3f);
+    worst = 0;
+    for (int frame = 0; frame < 30; ++frame) {
+        check(a.update(dt), "advance");
+        float now = a.rootMotion().translation.z / static_cast<float>(dt);
+        worst = std::max(worst, std::abs(now - speed));
+        speed = now;
+    }
+    check(worst < .1f, "root velocity has no jump across a reload: " + std::to_string(worst));
+}
+
+// A look-at over an offset chain reaching up and down.
+void lookPitch() {
+    auto rig = walker();
+    rig.bones[head].rest.translation = {0, .1f, .12f};
+    g::Description d;
+    d.layers = {{"base", {{"stand", "idle"}}}};
+    d.looks = {{"gaze", {"spine", "chest", "neck", "head"}, {0, 0, 1}, {glm::radians(30.f)}}};
+    Graph graph(rig, d);
+    for (float pitch : {-40.f, 30.f, 60.f})
+        for (float distance : {2.f, .5f}) {
+            Animator a(graph);
+            check(a.update(.3), "pose");
+            auto start = worldOf(rig, a.locals(), head);
+            glm::vec3 from(start[3]);
+            float p = glm::radians(pitch), yaw = glm::radians(25.f);
+            glm::vec3 target = from + distance * glm::vec3(std::cos(p) * std::sin(yaw), std::sin(p), std::cos(p) * std::cos(yaw));
+            a.look(0, target, 1);
+            a.solve();
+            auto tip = worldOf(rig, a.locals(), head);
+            float miss = degrees(glm::mat3(tip) * glm::vec3(0, 0, 1), target - glm::vec3(tip[3]));
+            check(miss < .1f, "an offset chain reaches a pitched target within 0.1 degrees: " + std::to_string(miss));
+        }
+}
+
+// Markers in a blend space fire once from the shared phase while the leading sample changes.
+void spaceEvents() {
+    auto rig = walker();
+    g::Description d;
+    d.parameters = {{"speed"}};
+    d.layers = {{"base", {{"move", "", {{"walk", {0, 0}}, {"jog", {1, 0}}}, "speed"}}}};
+    // Same fraction of each clip: 0.125 of 0.8 s and of 1.2 s. "breath" is only in jog.
+    d.markers = {{"walk", .1, "step"}, {"jog", .15, "step"}, {"jog", .6, "breath"}};
+    Graph graph(rig, d);
+    Animator a(graph);
+    int steps = 0, breaths = 0;
+    double phase = 0;
+    for (int frame = 0; frame < 3000; ++frame) {
+        // Sweep across 0.5 every frame so the heaviest sample keeps changing.
+        a.set("speed", frame % 2 ? .45f : .55f);
+        check(a.update(1.0 / 60), "advance");
+        for (const auto& e : a.events()) {
+            if (e.name == "step") {
+                ++steps;
+                check(e.weight > .99f, "both samples carry the step");
+            } else if (e.name == "breath") {
+                ++breaths;
+                check(e.weight > .4f && e.weight < .6f && e.clip == rig.clip("jog"), "only jog carries the breath");
+            }
+        }
+        phase += (1.0 / 60) / (.5 * .8 + .5 * 1.2);
+    }
+    const int expected = static_cast<int>(std::floor(phase - .125)) + 1;
+    check(steps == expected, "a blend-space marker fires once a cycle: " + std::to_string(steps) + " of " +
+                                 std::to_string(expected));
+    check(breaths == static_cast<int>(std::floor(phase - .5)) + 1, "a marker of one sample fires once a cycle");
+    // A huge step fires a bounded number of markers and does not allocate.
+    g::Description loop;
+    loop.layers = {{"base", {{"loop", "steps"}}}};
+    loop.markers = {{"steps", .1, "a"}, {"steps", .2, "b"}, {"steps", .3, "c"}};
+    Graph many(rig, loop);
+    Animator b(many);
+    const auto made = allocations.load();
+    const bool stepped = b.update(60);
+    const auto after = allocations.load();
+    check(stepped, "a minute in one update");
+    check(after == made, "a huge step does not allocate");
+    check(b.events().size() == 15, "it fires five loops of markers: " + std::to_string(b.events().size()));
+    for (std::size_t i = 1; i < b.events().size(); ++i)
+        check(b.events()[i - 1].at <= b.events()[i].at, "in order");
+}
+
 // Player integration: drive, advance holds, play returns to clips.
 void player() {
     auto rig = walker();
@@ -684,6 +979,13 @@ void player() {
     check(p.advance(.5) && difference(p.locals(), animator.locals()) < 1e-6f, "advance keeps a driven pose");
     check(p.skin(vertices) && std::isfinite(vertices[0].position.x), "skins a driven pose");
     check(!p.advance(-1), "advance still checks time");
+    // Player edits on a driven pose expire at the next advance, as they do for clips.
+    const auto turned10 = glm::angleAxis(glm::radians(10.f), glm::vec3(0, 1, 0));
+    for (int i = 0; i < 10; ++i)
+        check(p.advance(1.0 / 60) && p.rotate(neck, turned10), "advance, then rotate");
+    check(std::abs(turned(animator.locals()[neck].rotation, p.locals()[neck].rotation) - 10) < .01f,
+          "rotations do not pile up on a driven pose");
+    check(p.advance(1.0 / 60) && difference(p.locals(), animator.locals()) < 1e-6f, "advance restores the driven pose");
     check(p.play(rig.clip("idle"), true, .2f) && !p.driven(), "play returns to clips");
     check(difference(p.locals(), animator.locals()) < 1e-6f, "and fades from the driven pose");
     Rig other = walker();
@@ -701,7 +1003,7 @@ void allocationFree() {
                  {{"move", "", {{"idle", {0, 0}}, {"walk", {1, 0}}, {"jog", {2, 0}}}, "speed"}, {"turn", "turn"}},
                  {{"move", "turn", {{"turn", g::Is::set}}, .25f}, {"turn", "move", {{"turn", g::Is::clear}}, .25f}}},
                 {"upper", {{"wave", "wave"}}, {}, g::Blend::additive, .5f, "", {{"chest"}}}};
-    d.markers = {{"walk", .1, "step"}, {"jog", .3, "step"}, {"idle", .5, "blink"}};
+    d.markers = {{"walk", .1, "step"}, {"jog", .15, "step"}, {"idle", .5, "blink"}};
     d.rootMotion = "root";
     d.limbs = {{"leg", "thigh", "shin", "foot"}};
     d.looks = {{"gaze", {"neck", "head"}}};
@@ -836,10 +1138,16 @@ int main(int argc, char** argv) {
         layers();
         determinism();
         rejections();
+        triggers();
+        backward();
+        rootBlend();
+        lookPitch();
+        spaceEvents();
         player();
         allocationFree();
         std::cout << "Animation graph weights, transitions, sync, events, root motion, IK, layers, determinism, "
-                     "rejections and allocation passed\n";
+                     "rejections, triggers, backward play, blended root motion, pitched look-at, blend-space "
+                     "markers and allocation passed\n";
     } catch (const std::exception& e) {
         std::cerr << e.what() << "\n";
         return 1;

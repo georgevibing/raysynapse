@@ -1,4 +1,5 @@
 #include "scene-pass.hpp"
+#include "../transcode.hpp"
 #include "../../render/encode.hpp"
 #include <algorithm>
 #include <bit>
@@ -26,14 +27,24 @@ TextureFormat format(Format f) {
         return TextureFormat::BC7RGBAUnorm;
     case Format::bc7srgb:
         return TextureFormat::BC7RGBAUnormSrgb;
+    case Format::astc4x4:
+        return TextureFormat::ASTC4x4Unorm;
+    case Format::astc4x4srgb:
+        return TextureFormat::ASTC4x4UnormSrgb;
+    case Format::etc2:
+        return TextureFormat::ETC2RGBA8Unorm;
+    case Format::etc2srgb:
+        return TextureFormat::ETC2RGBA8UnormSrgb;
+    default:
+        break;
     }
-    throw std::invalid_argument("Unsupported texture format");
+    throw std::invalid_argument("WebGPU does not support native texture format " + render::formatName(f));
 }
 
 } // namespace
 
 ScenePass::ScenePass(const render::Scene& scene, std::string_view selector, size_t frameBytes,
-                     size_t extraInstances)
+                     size_t extraInstances, bool forceUncompressed)
     : gpu(Device::Acquire(emscripten_webgpu_get_device())), instance(CreateInstance()), draws(scene.draws),
       instanceRuns(scene.instanceRuns), triangles(scene.indices), uniformSize(frameBytes),
       instanceCapacity(draws.size() + extraInstances), spareInstances(extraInstances) {
@@ -41,6 +52,10 @@ ScenePass::ScenePass(const render::Scene& scene, std::string_view selector, size
         throw std::invalid_argument("Provide a WebGPU device and canvas selector");
     if (gpu.GetLimits(&limits) != Status::Success)
         throw std::runtime_error("WebGPU device limits unavailable");
+    compression.bc = gpu.HasFeature(FeatureName::TextureCompressionBC);
+    compression.astc = gpu.HasFeature(FeatureName::TextureCompressionASTC);
+    compression.etc2 = gpu.HasFeature(FeatureName::TextureCompressionETC2);
+    compression.forceUncompressed = forceUncompressed;
     if (draws.empty() || instanceCapacity < draws.size() ||
         instanceCapacity > std::numeric_limits<size_t>::max() / sizeof(render::Instance))
         throw std::invalid_argument("Invalid instance buffer extent");
@@ -75,16 +90,26 @@ bool ScenePass::configure(unsigned width, unsigned height, unsigned samples) {
     if (width > limits.maxTextureDimension2D || height > limits.maxTextureDimension2D)
         throw std::invalid_argument("Canvas exceeds WebGPU texture limits");
     size = {width, height, 1};
-    const SurfaceConfiguration config{.device = gpu,
-                                      .format = OUTPUT,
+    encodeSurface(hdrSurface);
+    depth = image(size, DEPTH, ATTACH, 1, samples);
+    return true;
+}
+
+void ScenePass::encodeSurface(bool hdr) {
+    hdrSurface = hdr;
+    if (!size.width)
+        return;
+    // Values above 1 reach the display only with extended tone mapping on a float canvas.
+    SurfaceColorManagement range{{.colorSpace = PredefinedColorSpace::SRGB, .toneMappingMode = ToneMappingMode::Extended}};
+    const SurfaceConfiguration config{.nextInChain = hdr ? &range : nullptr,
+                                      .device = gpu,
+                                      .format = hdr ? HDR : OUTPUT,
                                       .usage = TextureUsage::RenderAttachment | TextureUsage::CopySrc,
-                                      .width = width,
-                                      .height = height,
+                                      .width = size.width,
+                                      .height = size.height,
                                       .alphaMode = CompositeAlphaMode::Opaque,
                                       .presentMode = PresentMode::Fifo};
     surface.Configure(&config);
-    depth = image(size, DEPTH, ATTACH, 1, samples);
-    return true;
 }
 
 wgpu::Texture ScenePass::acquire() const {
@@ -295,22 +320,21 @@ Image ScenePass::image(Extent3D extent, TextureFormat fmt, TextureUsage usage, u
 void ScenePass::validateMap(const render::Texture& src) const {
     if (src.width > limits.maxTextureDimension2D || src.height > limits.maxTextureDimension2D)
         throw std::invalid_argument("Replacement exceeds WebGPU texture limits");
-    if ((src.format == Format::bc7 || src.format == Format::bc7srgb) &&
-        !gpu.HasFeature(FeatureName::TextureCompressionBC))
-        throw std::invalid_argument("BC7 unsupported");
+    (void)gpu::detail::plannedTextureFormat(src, compression, "WebGPU setMaterialMaps");
 }
 
 TextureView ScenePass::uploadMap(const render::Texture& src) const {
-    auto target = image({src.width, src.height, 1}, format(src.format),
-                        TextureUsage::TextureBinding | TextureUsage::CopyDst, src.levels);
-    upload(target.texture, src, 0);
+    const auto resolved = gpu::detail::resolveTexture(src, compression, "WebGPU setMaterialMaps");
+    const auto& ready = resolved.texture();
+    auto target = image({ready.width, ready.height, 1}, format(ready.format),
+                        TextureUsage::TextureBinding | TextureUsage::CopyDst, ready.levels);
+    upload(target.texture, ready, 0);
     return target.view;
 }
 
 void ScenePass::upload(const wgpu::Texture& dest, const render::Texture& src, unsigned layer) const {
-    const bool bc = src.format == Format::bc7 || src.format == Format::bc7srgb;
-    const auto block = bc ? 4u : 1u;
-    const auto bytes = bc ? 16u : src.format == Format::rgba16f ? 8u : 4u;
+    const auto block = render::blockEdge(src.format);
+    const auto bytes = render::blockBytes(src.format);
     size_t used = 0;
     for (unsigned mip = 0; mip < src.levels; ++mip) {
         // Queue writes take physical block extents, even on the final 1x1 mip.
@@ -373,20 +397,32 @@ std::vector<TextureView> ScenePass::uploadScene(const render::Scene& scene,
         }
     }
 
+    textureInfo.resize(scene.textures.size());
+    sourceFormatList.resize(scene.textures.size());
     auto load = [&](std::span<const unsigned> layers) {
         const auto first = layers.front();
         const auto& src = scene.textures[first];
-        if ((src.format == Format::bc7 || src.format == Format::bc7srgb) &&
-            (!gpu.HasFeature(FeatureName::TextureCompressionBC) || src.width % 4 || src.height % 4))
-            throw std::invalid_argument("BC7 requires support and block-aligned dimensions");
-        auto target = image({src.width, src.height, static_cast<unsigned>(layers.size())}, format(src.format),
-                            TextureUsage::TextureBinding | TextureUsage::CopyDst, src.levels);
+        const auto firstResolved = gpu::detail::resolveTexture(src, compression, "WebGPU scene upload");
+        const auto& firstReady = firstResolved.texture();
+        auto target = image({firstReady.width, firstReady.height, static_cast<unsigned>(layers.size())},
+                            format(firstReady.format), TextureUsage::TextureBinding | TextureUsage::CopyDst,
+                            firstReady.levels);
         for (unsigned layer = 0; layer < layers.size(); ++layer) {
-            const auto& item = scene.textures[layers[layer]];
+            const auto id = layers[layer];
+            const auto& item = scene.textures[id];
             if (item.width != src.width || item.height != src.height || item.levels != src.levels ||
                 item.format != src.format)
                 throw std::runtime_error("Mismatched texture array layer " + item.name);
-            upload(target.texture, item, layer);
+            const auto resolved =
+                layer == 0 ? std::optional<gpu::detail::ResolvedTexture>{}
+                           : std::optional<gpu::detail::ResolvedTexture>(
+                                 gpu::detail::resolveTexture(item, compression, "WebGPU scene upload"));
+            const auto& ready = layer == 0 ? firstReady : resolved->texture();
+            const bool transcoded = layer == 0 ? firstResolved.transcoded : resolved->transcoded;
+            upload(target.texture, ready, layer);
+            textureInfo[id] = {item.bytes.size(), ready.bytes.size(), item.format, ready.format,
+                               render::isBlockFormat(ready.format), transcoded};
+            sourceFormatList[id] = item.format;
         }
         views[first] = target.view;
     };
@@ -434,18 +470,10 @@ ScenePass::Growth ScenePass::edit(const render::Scene& scene, const render::Scen
             src.height > limits.maxTextureDimension2D ||
             src.levels > static_cast<unsigned>(std::bit_width(std::max(src.width, src.height))))
             throw std::invalid_argument("Texture " + src.name + " exceeds WebGPU texture limits");
-        const bool bc = src.format == Format::bc7 || src.format == Format::bc7srgb;
-        if (bc && (!gpu.HasFeature(FeatureName::TextureCompressionBC) || src.width % 4 || src.height % 4))
-            throw std::invalid_argument("BC7 requires support and block-aligned dimensions");
-        (void)format(src.format);
-        uint64_t expected = 0;
-        for (unsigned mip = 0; mip < src.levels; ++mip) {
-            const uint64_t block = bc ? 4 : 1, bytes = bc ? 16 : src.format == Format::rgba16f ? 8 : 4;
-            expected += ((std::max(1u, src.width >> mip) + block - 1) / block) * bytes *
-                        ((std::max(1u, src.height >> mip) + block - 1) / block);
-        }
-        if (expected != src.bytes.size())
-            throw std::invalid_argument("Unexpected mip data in " + src.name);
+        const auto [targetFmt, targetBytes] =
+            gpu::detail::plannedTextureFormat(src, compression, "WebGPU Pipeline::edit");
+        (void)format(targetFmt);
+        (void)targetBytes;
     }
     for (size_t id = oldTextures; id < touched.size(); ++id)
         if (!touched[id])
@@ -514,13 +542,20 @@ ScenePass::Growth ScenePass::edit(const render::Scene& scene, const render::Scen
             result.uploaded += uint64_t(r.count) * sizeof(uint32_t);
         }
     views.resize(scene.textures.size());
+    textureInfo.resize(scene.textures.size());
+    sourceFormatList.resize(scene.textures.size());
     for (const auto id : change.textures) {
         const auto& src = scene.textures[id];
-        auto target = image({src.width, src.height, 1}, format(src.format),
-                            TextureUsage::TextureBinding | TextureUsage::CopyDst, src.levels);
-        upload(target.texture, src, 0);
+        const auto resolved = gpu::detail::resolveTexture(src, compression, "WebGPU Pipeline::edit");
+        const auto& ready = resolved.texture();
+        auto target = image({ready.width, ready.height, 1}, format(ready.format),
+                            TextureUsage::TextureBinding | TextureUsage::CopyDst, ready.levels);
+        upload(target.texture, ready, 0);
         views[id] = target.view;
-        result.uploaded += src.bytes.size();
+        textureInfo[id] = {src.bytes.size(), ready.bytes.size(), src.format, ready.format,
+                           render::isBlockFormat(ready.format), resolved.transcoded};
+        sourceFormatList[id] = src.format;
+        result.uploaded += ready.bytes.size();
     }
     materials.resize(after.size());
     for (size_t i = 0; i < after.size(); ++i) {

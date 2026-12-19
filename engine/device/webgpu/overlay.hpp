@@ -27,20 +27,10 @@ class HudPass {
         const PipelineLayoutDescriptor shape{.bindGroupLayoutCount = layouts.size(),
                                              .bindGroupLayouts = layouts.data()};
         const auto pipelineLayout = gpu.CreatePipelineLayout(&shape);
-        // Straight alpha over the display image. Alpha accumulates coverage.
-        const BlendState blend{
-            .color = {BlendOperation::Add, BlendFactor::SrcAlpha, BlendFactor::OneMinusSrcAlpha},
-            .alpha = {BlendOperation::Add, BlendFactor::One, BlendFactor::OneMinusSrcAlpha}};
-        const ColorTargetState target{.format = OUTPUT, .blend = &blend};
-        const FragmentState fragment{
-            .module = ps, .entryPoint = "psHud", .targetCount = 1, .targets = &target};
-        const RenderPipelineDescriptor desc{
-            .label = "HUD",
-            .layout = pipelineLayout,
-            .vertex = {.module = vs, .entryPoint = "vsHud"},
-            .primitive = {.topology = PrimitiveTopology::TriangleList, .cullMode = CullMode::None},
-            .fragment = &fragment};
-        auto nextState = gpu.CreateRenderPipeline(&desc);
+        vertexModule = vs;
+        pixelModule = ps;
+        layout = pipelineLayout;
+        auto nextState = makeState(OUTPUT);
         const BufferDescriptor constants{.usage = BufferUsage::Uniform | BufferUsage::CopyDst, .size = 16};
         frame = gpu.CreateBuffer(&constants);
         const SamplerDescriptor linear{.magFilter = FilterMode::Linear, .minFilter = FilterMode::Linear};
@@ -60,6 +50,12 @@ class HudPass {
         state = std::move(nextState);
     }
 
+    // The float canvas of an HDR window. The HUD keeps its sRGB-encoded values there.
+    void enableHdr() {
+        if (!hdrState)
+            hdrState = makeState(HDR);
+    }
+
     // Scene textures were replaced or added. Their groups are made again on first use.
     void forget() { textureGroups.clear(); }
 
@@ -74,9 +70,12 @@ class HudPass {
     void encode(const wgpu::Queue& queue, const wgpu::CommandEncoder& encoder,
                 const wgpu::TextureView& output, wgpu::Extent3D size, std::span<const gpu::HudQuad> quads,
                 std::span<const uint8_t> modes, std::span<const wgpu::TextureView> sources,
-                const wgpu::Color* clear, const std::shared_ptr<const render::GlyphSheet>& sheet) {
+                const wgpu::Color* clear, const std::shared_ptr<const render::GlyphSheet>& sheet,
+                bool hdr = false) {
         if (quads.empty() && !clear)
             return;
+        if (hdr && !hdrState)
+            throw std::logic_error("Enable the HDR HUD before drawing it");
         if (!quads.empty()) {
             const auto bytes = quads.size_bytes();
             if (bytes > capacity) {
@@ -103,7 +102,7 @@ class HudPass {
             .label = "HUD", .colorAttachmentCount = 1, .colorAttachments = &color};
         auto pass = encoder.BeginRenderPass(&desc);
         if (!quads.empty()) {
-            pass.SetPipeline(state);
+            pass.SetPipeline(hdr ? hdrState : state);
             pass.SetBindGroup(0, frameGroup);
             // WebGPU instance_index includes firstInstance, so the shader base stays zero.
             gpu::Hud::forEachBatch(quads, [&](size_t first, size_t count, uint32_t key) {
@@ -123,7 +122,27 @@ class HudPass {
 
     wgpu::Device gpu;
     wgpu::BindGroupLayout frameLayout, textureLayout;
-    wgpu::RenderPipeline state;
+    wgpu::RenderPipeline state, hdrState;
+    wgpu::ShaderModule vertexModule, pixelModule;
+    wgpu::PipelineLayout layout;
+
+    // Straight alpha over the display image. Alpha accumulates coverage.
+    wgpu::RenderPipeline makeState(wgpu::TextureFormat format) const {
+        using namespace wgpu;
+        const BlendState blend{
+            .color = {BlendOperation::Add, BlendFactor::SrcAlpha, BlendFactor::OneMinusSrcAlpha},
+            .alpha = {BlendOperation::Add, BlendFactor::One, BlendFactor::OneMinusSrcAlpha}};
+        const ColorTargetState target{.format = format, .blend = &blend};
+        const FragmentState fragment{
+            .module = pixelModule, .entryPoint = "psHud", .targetCount = 1, .targets = &target};
+        const RenderPipelineDescriptor desc{
+            .label = "HUD",
+            .layout = layout,
+            .vertex = {.module = vertexModule, .entryPoint = "vsHud"},
+            .primitive = {.topology = PrimitiveTopology::TriangleList, .cullMode = CullMode::None},
+            .fragment = &fragment};
+        return gpu.CreateRenderPipeline(&desc);
+    }
     wgpu::Buffer frame, records;
     size_t capacity = 0;
     wgpu::Sampler clamp;

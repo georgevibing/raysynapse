@@ -152,7 +152,7 @@ If `raysynapse.local.json` exists, it names a RaySynapse folder on this computer
 
 ## Quality, touch and other devices
 
-Choose Low, Medium or High. [raster.hpp](raster.hpp) sets shadow size and bloom. The pixel budgets live in [host/resolution.hpp](host/resolution.hpp) and [host/web/support.js](host/web/support.js). Read `host::preset` for the current tier. Changing tiers calls `Game::choose`. The starter rebuilds the renderer, so expect a short pause.
+Choose Low, Medium or High. [raster.hpp](raster.hpp) sets shadow size and bloom. Medium and High shadow the sun in three and four [cascades](https://github.com/georgevibing/raysynapse/blob/main/docs/sun-shadows.md) out to 40 and 80 m. Low keeps one shadow map around the player. Set `cascades` to zero in a level to turn them off. With `switchQuality` the cascades are off, because a second raster profile cannot have shadow pages. The pixel budgets live in [host/resolution.hpp](host/resolution.hpp) and [host/web/support.js](host/web/support.js). Read `host::preset` for the current tier. Changing tiers calls `Game::choose`. The starter rebuilds the renderer, so expect a short pause.
 
 - **Browser.** Set `?quality=low`, `medium`, `high` or `auto` in the address, or use the menu at the top right. A manual selection is saved for this game. Auto starts from the device's reported capabilities and can lower the preset if the median frame interval exceeds 25 ms during startup. To forget a saved choice, pick Auto.
 - **Windows.** Start with `--quality auto`, `low`, `medium` or `high`. Auto checks available graphics memory at startup. The F5–F8 keys change the choice until you quit.

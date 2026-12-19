@@ -73,6 +73,24 @@ void heldPose(const std::filesystem::path& path) {
     check(second.publish() && count==12, "single-writer hold resumes");
 }
 
+// A pose driven by an animation graph is held: an exact repeat skips the skin, and an edit
+// made after an advance lasts one publish, as with clip playback.
+void drivenHold(const std::filesystem::path& path) {
+    Scene scene;
+    auto actor = appendActor(scene, path);
+    Player player;
+    SkinCache cache(scene, actor, player);
+    auto& count = scene.deform.revision;
+    check(player.bind(actor.rig) && player.play(0) && player.advance(.25), "pose a clip");
+    const std::vector<Transform> pose(player.locals().begin(), player.locals().end());
+    check(player.drive(pose) && cache.publish() && count == 1, "drive");
+    for (int i = 0; i < 5; ++i)
+        check(player.advance(1.0 / 60) && cache.publish() && count == 1, "a held driven pose skips the skin");
+    check(player.rotate(0, glm::angleAxis(.1f, glm::vec3(1, 0, 0))) && cache.publish() && count == 2, "edit");
+    check(player.advance(1.0 / 60) && cache.publish() && count == 3, "the edit expires at the next advance");
+    check(player.advance(1.0 / 60) && cache.publish() && count == 3, "and the driven pose holds again");
+}
+
 void exercise(const std::filesystem::path& path) {
     Scene scene;
     scene.nodes.push_back({"fixed"});
@@ -140,6 +158,7 @@ int main(int argc, char** argv) try {
     check(argc == 2, "expected a rig pack");
     exercise(argv[1]);
     heldPose(argv[1]);
+    drivenHold(argv[1]);
     return 0;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

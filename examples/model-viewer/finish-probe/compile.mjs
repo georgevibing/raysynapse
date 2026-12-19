@@ -34,6 +34,7 @@ export function extractResolve(source) {
     return source.slice(start, end + 2);
   }
   const lines = [
+    'static float bloomExposureScale=1.;',
     body('float3 sceneUnits(float3 stored) {'), body('float4 readScene(int2 p) {'),
     body('float3 bloomPixel(int2 p) {'), body('float3 coveredBloom(int2 p,float3 clearGlow) {'),
     body('float3 opticalBloom(int2 pixel,float3 center) {'),

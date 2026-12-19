@@ -9,7 +9,7 @@
 const canvas = document.querySelector('#view');
 // Bit 0 chooses shadow pages and bit 1 skinning on the GPU.
 const query = new URLSearchParams(location.search);
-const mode = Number(query.has('pages')) + 2 * Number(query.has('gpu'));
+const mode = Number(query.has('pages') || query.has('cascades')) + 2 * Number(query.has('gpu')) + 4 * Number(query.has('cascades'));
 window.errors = [];
 window.ready = (async () => {
     if (!navigator.gpu) throw Error('Open this page over HTTPS or localhost in a WebGPU browser with hardware acceleration enabled.');

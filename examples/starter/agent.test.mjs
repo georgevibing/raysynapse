@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { deflateSync } from 'node:zlib';
-import { acquireProjectLock } from './agent.mjs';
+import { acquireProjectLock, buildPlayer } from './agent.mjs';
 import { runWebScript, runWebSmoke } from './browser.mjs';
 import { comparePngFiles, decodePng, encodePng } from './compare.mjs';
 import { createProject } from './create.mjs';
@@ -784,6 +784,7 @@ test('cli-output.schema.json validates complete success shapes for every command
   const stateSchema = { $defs: cliSchema.$defs, $ref: '#/$defs/gameState' };
   const sampleState = {
     frame: 121, elapsedSeconds: 2.01666667, quality: 'high',
+    rendering: { cascades: 4, autoExposure: true, textureFormats: 'srgb8' },
     renderSize: { width: 1280, height: 720 },
     camera: { eye: [0, 2.1, -3.8], direction: [0, -0.285227, -0.95846], fovY: 0.75, aspect: 1.77777778, near: 0.05, far: 120 },
     stats: { draws: 7, triangles: 4216, opaqueCalls: 7, opaqueTriangles: 4216, transparentCalls: 0, transparentTriangles: 0, instances: 7 },
@@ -917,6 +918,19 @@ test('CLI commands emit valid JSON on all paths including RS-INTERNAL (I2), RS-C
   const badOptJson = JSON.parse(badOpt.stdout);
   assertCliSchema(badOptJson, 'unknown option --json');
   assert.equal(badOptJson.problems[0].code, 'RS-CLI-OPTION');
+
+  // 10. buildPlayer with textures='compressed' and hidden/empty Basis cache reports RS-BUILD-BASIS-CACHE
+  const emptyBasis = join(work, 'empty-basis');
+  mkdirSync(emptyBasis, { recursive: true });
+  const missingBasis = await buildPlayer(project, { root, pinned: false }, 'windows', {
+    capture: true,
+    textures: 'compressed',
+    env: { ...process.env, RAYSYNAPSE_BASIS_DIR: emptyBasis },
+  });
+  assert.equal(missingBasis.ok, false);
+  assert.equal(missingBasis.stage, 'setup');
+  assert.equal(missingBasis.problems[0].code, 'RS-BUILD-BASIS-CACHE');
+  assert(missingBasis.problems[0].fix.includes('basis.mjs --fetch'));
 
   assert.equal(parse(['check', '--all', '--frames', '30', '--json'], 'win32').frames, 30);
 });

@@ -26,8 +26,10 @@ struct MapSet {
             const unsigned channel = static_cast<unsigned>(map.channel);
             if (map.material >= count || channel >= 3 || !map.pixels)
                 throw std::invalid_argument("Invalid map binding");
-            const bool srgb =
-                map.pixels->format == render::Format::srgb8 || map.pixels->format == render::Format::bc7srgb;
+            if (!render::isKnownFormat(map.pixels->format))
+                throw std::invalid_argument("setMaterialMaps does not support texture format " +
+                                            render::formatName(map.pixels->format));
+            const bool srgb = render::isSrgbFormat(map.pixels->format);
             if (srgb != (map.channel == Channel::albedo))
                 throw std::invalid_argument("Use sRGB albedo and linear normal and ORM maps");
             auto& target = table[map.material * 3 + channel];

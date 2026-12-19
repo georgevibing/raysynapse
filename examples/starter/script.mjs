@@ -9,7 +9,7 @@ export const KEY_NAMES = Object.freeze([
   'w', 'a', 's', 'd',
   'up', 'left', 'down', 'right',
   'q', 'e', 'space', 'enter', 'shift', 'backtick',
-  'digit1', 'digit2', 'digit3', 'digit4',
+  'digit1', 'digit2', 'digit3', 'digit4', 'digit5', 'digit6',
 ]);
 
 const KEY_BITS = new Map(KEY_NAMES.map((name, index) => [name, 1 << index]));

@@ -449,8 +449,14 @@ void Player::sample(const Cursor& cursor, Pose& dst) const {
 bool Player::advance(double dt) {
     if (!bound() || !std::isfinite(dt) || dt < 0)
         return false;
-    if (held)
+    if (held) {
+        // Restore the driven pose so layers, rotations, aims, reaches and morphs expire here
+        // as they do when a clip is resampled.
+        pose.local = source.local;
+        pose.weights = source.weights;
+        updateWorld();
         return true;
+    }
     tick(current, dt);
     sample(current, pose);
     if (fade > 0 && (elapsed += dt) < fade) {
@@ -493,6 +499,9 @@ bool Player::drive(std::span<const Transform> locals, std::span<const float> wei
             pose.weights[i] = rig->morphs[i].rest;
     else
         std::copy(weights.begin(), weights.end(), pose.weights.begin());
+    // Keep the driven pose in the fade source, which a held player does not use.
+    source.local = pose.local;
+    source.weights = pose.weights;
     fade = 0;
     held = true;
     updateWorld();

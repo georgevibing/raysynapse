@@ -82,6 +82,7 @@ class HudPass {
   public:
     [[nodiscard]] bool ready() const { return state != nullptr; }
     [[nodiscard]] std::span<const uint8_t> modes() const { return sourceModes; }
+    [[nodiscard]] std::span<const render::Format> formats() const { return sourceFormats; }
 
     void create(Context& context, const std::filesystem::path& directory,
                 std::span<const Resource> textures) {
@@ -97,19 +98,14 @@ class HudPass {
         const std::array samplers{
             sampler(0, D3D12_FILTER_MIN_MAG_MIP_LINEAR, D3D12_TEXTURE_ADDRESS_MODE_CLAMP)};
         auto nextRoot = signature(*context.gpu.Get(), params, samplers);
-        auto desc = graphics(nextRoot.Get(), vs, ps.code(), true, true);
-        desc.NumRenderTargets = 1;
-        desc.RTVFormats[0] = OUTPUT_FORMAT;
-        auto& blend = desc.BlendState.RenderTarget[0];
-        blend.BlendEnable = TRUE;
-        blend.SrcBlend = D3D12_BLEND_SRC_ALPHA;
-        blend.DestBlend = blend.DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
-        auto nextState = build(context, desc);
+        auto nextState = build(context, describe(nextRoot.Get(), vs, ps, OUTPUT_FORMAT));
+        shaders = directory;
 
         const auto count = static_cast<UINT>(textures.size());
         heap.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 2 + count + UINT(maxTargets));
         nullView(context, 0);
         sourceModes.assign(count, detail::hudUnsupported);
+        sourceFormats.assign(count, render::Format::rgba8);
         for (UINT i = 0; i < count; ++i)
             source(context, textures, i);
         textureCount = count;
@@ -118,6 +114,14 @@ class HudPass {
         root = std::move(nextRoot);
         state = std::move(nextState);
         context.diagnostics();
+    }
+
+    // Reserve the scRGB variant for an HDR window. Built once, on first use.
+    void enableHdr(Context& context) {
+        if (hdrState)
+            return;
+        const Shader vs(shaders / "hud-vs.dxil"), ps(shaders / "hud-ps.dxil");
+        hdrState = build(context, describe(root.Get(), vs, ps, HDR_FORMAT));
     }
 
     // Scene images replaced by an edit. Images added after creation have no HUD slot.
@@ -146,20 +150,25 @@ class HudPass {
     void source(Context& context, std::span<const Resource> textures, UINT i) {
         const auto info = textures[i]->GetDesc();
         sourceModes[i] = detail::hudUnsupported;
+        sourceFormats[i] = info.Format == DXGI_FORMAT_R8G8B8A8_UNORM        ? render::Format::rgba8
+                           : info.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB ? render::Format::srgb8
+                           : info.Format == DXGI_FORMAT_R16G16B16A16_FLOAT  ? render::Format::rgba16f
+                           : info.Format == DXGI_FORMAT_BC7_UNORM           ? render::Format::bc7
+                           : info.Format == DXGI_FORMAT_BC7_UNORM_SRGB      ? render::Format::bc7srgb
+                                                                            : render::Format::rgba16f;
         if (info.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D && info.DepthOrArraySize == 1)
-            sourceModes[i] = info.Format == DXGI_FORMAT_R8G8B8A8_UNORM        ? detail::hudLinear
-                             : info.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB ? detail::hudSrgb
-                                                                              : detail::hudUnsupported;
+            sourceModes[i] = detail::hudMode(sourceFormats[i]);
         if (sourceModes[i] != detail::hudUnsupported)
             context.gpu->CreateShaderResourceView(textures[i].Get(), nullptr, heap.cpu(1 + i));
         else
             nullView(context, 1 + i);
     }
 
-    // The output must be in the render target state. Validate quads first.
+    // The output must be in the render target state. Validate quads first. A positive
+    // hdrScale draws into an scRGB window, with that value per unit of display white.
     void draw(Context& context, List& list, UploadRing& ring, D3D12_CPU_DESCRIPTOR_HANDLE output, UINT width,
               UINT height, std::span<const HudQuad> quads,
-              const std::shared_ptr<const render::GlyphSheet>& sheet) {
+              const std::shared_ptr<const render::GlyphSheet>& sheet, float hdrScale = 0) {
         if (quads.empty())
             return;
         if (sheet)
@@ -169,12 +178,19 @@ class HudPass {
         ID3D12DescriptorHeap* heaps[] = {heap.get()};
         list.SetDescriptorHeaps(1, heaps);
         list.SetGraphicsRootSignature(root.Get());
-        list.SetPipelineState(state.Get());
+        if (hdrScale > 0 && !hdrState)
+            throw std::logic_error("Enable the HDR HUD before drawing it");
+        list.SetPipelineState(hdrScale > 0 ? hdrState.Get() : state.Get());
         list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         viewport(list, width, height);
         list.OMSetRenderTargets(1, &output, FALSE, nullptr);
         const float inverse[2]{1.f / float(width), 1.f / float(height)};
         list.SetGraphicsRoot32BitConstants(0, 2, inverse, 0);
+        // Zero keeps the SDR encoding. The HDR scale is passed as its float bits.
+        UINT scale = 0;
+        if (hdrScale > 0)
+            std::memcpy(&scale, &hdrScale, sizeof(scale));
+        list.SetGraphicsRoot32BitConstant(0, scale, 3);
         list.SetGraphicsRootShaderResourceView(1, upload.gpu);
         Hud::forEachBatch(quads, [&](size_t first, size_t count, uint32_t key) {
             UINT slot = 0;
@@ -192,9 +208,23 @@ class HudPass {
 
   private:
     ComPtr<ID3D12RootSignature> root;
-    Pipeline state;
+    Pipeline state, hdrState;
+    std::filesystem::path shaders;
+
+    static D3D12_GRAPHICS_PIPELINE_STATE_DESC describe(ID3D12RootSignature* signature, const Shader& vs,
+                                                       const Shader& ps, DXGI_FORMAT format) {
+        auto desc = graphics(signature, vs, ps.code(), true, true);
+        desc.NumRenderTargets = 1;
+        desc.RTVFormats[0] = format;
+        auto& blend = desc.BlendState.RenderTarget[0];
+        blend.BlendEnable = TRUE;
+        blend.SrcBlend = D3D12_BLEND_SRC_ALPHA;
+        blend.DestBlend = blend.DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
+        return desc;
+    }
     Descriptors heap;
     std::vector<uint8_t> sourceModes;
+    std::vector<render::Format> sourceFormats;
     UINT textureCount = 0;
     bool sourced = false; // A quad showed a scene image since the last refresh.
     Resource glyphs;

@@ -82,8 +82,7 @@ void checkMesh(const Scene& mesh) {
         for (const int* map : {&m.albedo, &m.normal, &m.orm}) {
             if (*map >= 0) {
                 const auto format = mesh.textures[static_cast<size_t>(*map)].format;
-                const bool srgb = format == Format::srgb8 || format == Format::bc7srgb;
-                require(srgb == (map == &m.albedo), "Wrong actor map colour space");
+                require(render::isSrgbFormat(format) == (map == &m.albedo), "Wrong actor map colour space");
             }
         }
     }

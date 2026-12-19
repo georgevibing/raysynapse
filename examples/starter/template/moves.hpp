@@ -10,6 +10,8 @@
 #include <iostream>
 #include <memory>
 #include <optional>
+#include <stdexcept>
+#include <string>
 
 class Moves {
   public:
@@ -24,17 +26,23 @@ class Moves {
         if (!player || !rig)
             return false;
         if (!tried || built != model.model || actions != model.actions) {
-            animator.reset(); // A new file or new actions in game.json. The old graph may name gone clips.
-            try {
-                graph = std::make_unique<Graph>(*rig, describe(*rig, model));
-            } catch (const std::invalid_argument& error) {
-                std::cerr << model.name << ": " << error.what() << '\n';
-                graph.reset();
-                built = model.model, actions = model.actions, tried = true; // Report once, then play clips.
-                return false;
-            }
-            animator.emplace(*graph);
+            // Same file, new actions: blend into the new graph. A new file has a new rig, so
+            // start again. If the new graph cannot be built, keep the one that works.
+            const bool sameRig = animator && built == model.model;
+            const bool replaced = built != model.model;
             built = model.model, actions = model.actions, tried = true;
+            if (replaced)
+                animator.reset(), graph.reset(); // The old graph names the old file's clips.
+            try {
+                auto next = std::make_unique<Graph>(*rig, describe(*rig, model));
+                if (sameRig)
+                    animator->bind(*next);
+                else
+                    animator.emplace(*next);
+                graph = std::move(next); // After bind, so the old graph outlives the switch.
+            } catch (const std::invalid_argument& error) {
+                std::cerr << model.name << ": " << error.what() << (animator ? ". Kept the last graph.\n" : "\n");
+            }
         }
         if (!animator)
             return false;
@@ -65,7 +73,11 @@ class Moves {
         namespace g = engine::animation::graph;
         const auto clip = [&](std::string_view action) {
             int i = model.clipOf(action);
-            return rig.clips[std::size_t(i < 0 ? model.clipOf("idle") : i)].name; // A model without Turn idles.
+            if (i < 0)
+                i = model.clipOf("idle"); // A model without Turn idles.
+            if (i < 0 || std::size_t(i) >= rig.clips.size())
+                throw std::invalid_argument("game.json gives the player no clip for \"" + std::string(action) + "\"");
+            return rig.clips[std::size_t(i)].name;
         };
         g::Description d;
         d.parameters = {{"speed"}, {"turning"}, {"spin"}};

@@ -7,6 +7,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join, relative, resolve } from 'node:path';
 import { SLANG, ToolError as Stop } from '../../tools/toolchain.mjs';
+import { defaultBasisCacheDir, fetchAllBasis, hasCachedBasis } from '../../engine/assets/basis.mjs';
 import {
   acquireProjectLock,
   buildPlayer,
@@ -226,6 +227,24 @@ async function withSignalCleanup(fn) {
 
 async function packageGame(project, options, context) {
   const { title } = settingsOf(project);
+  // Populate the unified Basis Universal cache once (Wasm encoder/transcoder + C++ transcoder)
+  // so every packaged target builds with matched compressed packs + transcoder, never a mismatch.
+  const basisDir = process.env.RAYSYNAPSE_BASIS_DIR || defaultBasisCacheDir();
+  if (!hasCachedBasis('all', { cacheDir: basisDir })) {
+    try {
+      await fetchAllBasis({ cacheDir: basisDir });
+    } catch (error) {
+      throw new ProblemError(
+        'RS-BUILD-BASIS-CACHE',
+        `Cannot package compressed textures: ${error.message}`,
+        {
+          stage: 'setup',
+          file: basisDir,
+          fix: 'Run "node engine/assets/basis.mjs --fetch" while online, or set RAYSYNAPSE_BASIS_DIR to a populated Basis cache folder.',
+        },
+      );
+    }
+  }
   const made = [];
   const outputs = {};
   const problems = [];
@@ -235,6 +254,7 @@ async function packageGame(project, options, context) {
       const built = await buildPlayer(project, context, target, {
         clean: options.clean,
         capture: options.json,
+        textures: 'compressed',
         timeoutMs: (options.timeout ?? 300) * 1000,
         log: (chunk) => process.stderr.write(String(chunk)),
         json: options.json,
@@ -438,7 +458,7 @@ async function run(project, options, context) {
   if (typeof built === 'number') return built;
   const { player } = built;
   // A scripted native run draws its frames and leaves. Nothing to follow.
-  if (!options.web && options.extra.some((arg) => ['--smoke', '--tour', '--capture', '--script', '--help', '-h'].includes(arg))) {
+  if (!options.web && options.extra.some((arg) => ['--smoke', '--tour', '--hdr-probe', '--capture', '--script', '--help', '-h'].includes(arg))) {
     const code = await wait(spawn(builtProgram(player), options.extra, {
       cwd: project, stdio: options.json ? ['ignore', 'ignore', 'inherit'] : 'inherit',
     }));

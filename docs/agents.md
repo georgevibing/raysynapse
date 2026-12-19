@@ -191,7 +191,7 @@ Every existing command also supports `--json`:
 
 - `./dev new <folder> --json` (and `create-raysynapse <folder> --json`): `{ "ok": true, "command": "new", "project": "...", "title": "...", "renderer": { ... }, "problems": [] }`
 - `./dev build [--windows|--web] [--clean] --json`: `{ "ok": true, "command": "build", "target": "windows", "folder": "...", "player": "...", "program": "...", "durationMs": 3100, "problems": [] }`
-- `./dev package [--windows|--web] [--pinned] --json`: `{ "ok": true, "command": "package", "title": "...", "outputs": { "windows": { "folder": "...", "program": "...", "archive": "...", "bytes": 123456, "unlistedNotices": [] } }, "problems": [] }`
+- `./dev package [--windows|--web] [--pinned] --json`: builds with compressed UASTC textures (populating or reading the Basis Universal cache in `RAYSYNAPSE_BASIS_DIR` / `out/tools/basis-1.50.0.2`, reporting `RS-BUILD-BASIS-CACHE` if unavailable) and emits `{ "ok": true, "command": "package", "title": "...", "outputs": { "windows": { "folder": "...", "program": "...", "archive": "...", "bytes": 123456, "unlistedNotices": [] } }, "problems": [] }` (`./dev`, `check` and `shot` keep fast offline textures).
 - `./dev upgrade [REV] --json`: `{ "ok": true, "command": "upgrade", "changed": true, "from": "...", "to": "...", "config": "...", "templateChanges": [...], "agentFiles": [...], "rollback": "./dev upgrade ...", "problems": [] }`
 - `./dev list --json`: `{ "ok": true, "command": "list", "project": "...", "renderer": { ... }, "commands": [...], "players": [...], "problems": [] }`
 - **Long-running commands** (`./dev --json`, `./dev --web --json`, `./dev serve --json`) print a single JSON `"event": "ready"` line on stdout with `url` or `window`, `port`, `pid` and `stop`, then keep running with logs on stderr. Stop them by sending `SIGINT` or `SIGTERM` (or `taskkill /PID <pid> /T /F` on Windows):
@@ -230,7 +230,7 @@ Pass either a path to a `.json` file or an inline JSON string to `./dev shot --i
 
 **Key names** are the exact enumerators of `host::Key` in `host/game.hpp` (case-sensitive):
 
-`w`, `a`, `s`, `d`, `up`, `left`, `down`, `right`, `q`, `e`, `space`, `enter`, `shift`, `backtick`, `digit1`, `digit2`, `digit3`, `digit4`
+`w`, `a`, `s`, `d`, `up`, `left`, `down`, `right`, `q`, `e`, `space`, `enter`, `shift`, `backtick`, `digit1`, `digit2`, `digit3`, `digit4`, `digit5`, `digit6`
 
 ## State format and custom game state
 
@@ -248,6 +248,7 @@ After `./dev check` and at every `shot` step, both players write an identical pr
   "frame": 121,
   "elapsedSeconds": 2.01667,
   "quality": "high",
+  "rendering": { "cascades": 4, "autoExposure": true, "textureFormats": "srgb8" },
   "renderSize": { "width": 1280, "height": 720 },
   "camera": {
     "eye": [0, 2.1, -3.8],

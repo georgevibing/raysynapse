@@ -55,7 +55,7 @@ In `--json` mode each entry in `problems` has the shape:
 | `RS-IMPORT-GAME-KEY` | An object in game.json contains a property name that the importer does not accept. | Remove or rename the offending key; check game.schema.json for allowed keys. |
 | `RS-IMPORT-GAME-VALUE` | A setting in game.json has the wrong type, wrong array length, invalid filename, or out-of-range number. | Adjust the value to match the type and range in game.schema.json. |
 | `RS-IMPORT-MODEL-MISSING` | player.model, scene.objects or materials references a .glb file that does not exist in models/ (matching is case-sensitive). | Add the .glb file to models/ or update the filename in game.json to match an existing file. |
-| `RS-IMPORT-MODEL-INVALID` | The file in models/ is not a valid binary glTF (.glb), is truncated, has mirrored/singular transforms, non-triangle primitives, KTX2 without PNG/JPEG fallback, or mismatched texture mappings. | Re-export the model from Blender as a clean glTF Binary (.glb) with applied transforms and triangle meshes. |
+| `RS-IMPORT-MODEL-INVALID` | The file in models/ is not a valid binary glTF (.glb), is truncated, has mirrored/singular transforms, non-triangle primitives, unsupported KTX2 formats, or mismatched texture mappings. | Re-export the model from Blender as a clean glTF Binary (.glb) with applied transforms and triangle meshes. |
 | `RS-IMPORT-CLIP-MISSING` | player.actions references a clip name that does not exist in the player GLB (or the model has no playable animation). | Rename the action in Blender and re-export, or update player.actions in game.json to one of the clips listed in the message. |
 | `RS-IMPORT-ACTION-MISSING` | CMakeLists.txt lists an action in GAME_ACTIONS that is absent or mistyped in player.actions of game.json. | Add or rename the action under player.actions in game.json, or update GAME_ACTIONS in CMakeLists.txt together with main.cpp. |
 | `RS-IMPORT-MATERIAL-MISSING` | materials in game.json overrides a material name that does not exist in that GLB (matching is case-sensitive). | Use one of the model's material names listed in the error message. |
@@ -69,6 +69,7 @@ In `--json` mode each entry in `problems` has the shape:
 | `RS-BUILD-CPP` | The C++ compiler (MSVC or Emscripten/Clang) reported an error compiling a source or header file. | Fix the C++ error at the reported file and line, then rerun ./dev check --json. |
 | `RS-BUILD-SHADER` | slangc rejected a .slang file under shaders/. | Fix the Slang syntax or type error at the reported shader file and line, then rerun ./dev check --json. |
 | `RS-BUILD-LINK` | The linker reported unresolved symbols, duplicate definitions, or missing libraries. | Fix the missing or conflicting symbol definition and check target_link_libraries in CMakeLists.txt. |
+| `RS-BUILD-BASIS-CACHE` | Compressed texture packing (./dev package or GAME_TEXTURES=compressed) requires the pinned Basis Universal Wasm and C++ transcoder cache. | Run "node engine/assets/basis.mjs --fetch" while online, or set RAYSYNAPSE_BASIS_DIR to a populated Basis cache folder. |
 | `RS-BUILD-FAILED` | The build command exited with a nonzero status without a more specific compiler or importer diagnostic. | Read the build log file, fix the first error, and rerun (add --clean if stale build files remain). |
 
 ## Run
