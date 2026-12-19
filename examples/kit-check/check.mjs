@@ -226,6 +226,9 @@ function checkExposure(dir) {
     const halo = Math.sqrt(sum / count);
     results.push(`bloom-auto halo ${halo.toFixed(3)} codes RMS from bloom-manual at the same gain, largest ${worst}`);
     assert(halo <= 1.5, `bloom-auto halo is ${halo.toFixed(3)} codes RMS from bloom-manual`);
+    // Chosen after both values were known, so it tells the extractions apart: 2 codes at the
+    // displayed gain, 8 when bloom is extracted at the pre-exposure. The 1.5 RMS limit stays as frozen.
+    assert(worst <= 4, `bloom-auto halo differs by ${worst} codes from bloom-manual, more than 4: bloom is extracted at the pre-exposure`);
   }
 
   // 5. Each render target meters its own view. A replaced target leaves no reading behind.

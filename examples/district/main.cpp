@@ -564,9 +564,11 @@ class District final : public host::Game {
         effects.environmentScale = .6f * cover;
         effects.finish = {.filmic = true, .contrast = 1.05f, .saturation = 1.1f, .bloom = fast ? 0 : .15f};
         // Automatic exposure: the street in the shade of the buildings and in the sun. Lighting::exposure
-        // stays the fixed exposure that `manual` pins. Each view adapts on its own.
+        // stays the fixed exposure that `manual` pins. Each view adapts on its own. The street meters at
+        // EV100 0.43 at frame 540 and was lit for Lighting::exposure 1 (EV100 -0.26), so +0.7 EV keeps
+        // the brightness it was lit for (docs/exposure.md, high-key scenes).
         if (!pinned)
-            effects.exposure = {.mode = gpu::ExposureMode::automatic, .seconds = frameSeconds};
+            effects.exposure = {.mode = gpu::ExposureMode::automatic, .compensation = .7f, .seconds = frameSeconds};
         const float aspect = float(width) / float(height);
         const render::ViewInput watch{.camera = watcher(), .width = feedWidth, .height = feedHeight, .time = time,
                                       .sampling = render::Sampling::temporal};

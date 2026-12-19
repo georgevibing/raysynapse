@@ -543,12 +543,14 @@ struct Pipeline::Impl {
         const bool wanted = request.hdr != Hdr::off;
         static_assert(noexcept(display.probe()), "A display check must never throw out of a frame");
         const auto found = wanted ? display.probe() : d3d12::Display::Capability{};
+        // probe() leaves the reason empty when it ran out of memory.
+        const std::string reason = found.failed && found.reason.empty() ? "Display check failed" : found.reason;
         // A failed display query keeps what is shown and asks again at the next check.
         const bool use = found.failed && request.hdr == Hdr::available
                              ? hdrActive
                              : mapping.ready() && (request.hdr == Hdr::always || (request.hdr == Hdr::available && found.hdr));
         if (found.failed && request.hdr == Hdr::available) {
-            state.reason = found.reason; // Keep the format and peak in use.
+            state.reason = reason; // Keep the format and peak in use.
             return;
         }
         if (use != display.hdr()) {
@@ -568,7 +570,7 @@ struct Pipeline::Impl {
                  .paperWhite = use ? request.paperWhite : 0,
                  .peak = use ? std::max(peak, request.paperWhite) : 0,
                  .displayPeak = found.peak,
-                 .reason = wanted && !use ? found.reason : std::string{}};
+                 .reason = wanted && !use ? reason : std::string{}};
         context.diagnostics();
     }
     // scRGB value of display white, zero in SDR.

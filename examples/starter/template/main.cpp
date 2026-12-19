@@ -151,6 +151,7 @@ class MyGame final : public host::Game {
         // Medium and High meter the view (raster.hpp). The meter aims the average at mid-grey;
         // Mean metering pulls every scene to mid-grey, so a bright scene needs positive compensation.
         // This one meters at EV100 1.57 and was lit for Lighting::exposure 1 (EV100 -0.26): +1.8 EV.
+        // New content: run once at 0, then use pipeline->exposure()->metered - log2(1 / (1.2 * Lighting::exposure)).
         effects.exposure = output.exposure(raster::level().autoExposure, 1.8f);
         output.apply(*pipeline);
         const float aspect = float(width) / float(height);
