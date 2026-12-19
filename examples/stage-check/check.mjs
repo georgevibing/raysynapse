@@ -13,8 +13,8 @@ import { join, resolve } from 'node:path';
 import { PNG } from 'pngjs';
 
 const STEPS = 10;
-// Sun map or shadow pages, with animated copies posed on the CPU or on the GPU.
-const MODES = ['sun', 'pages', 'sun-gpu', 'pages-gpu'];
+// The sun map, shadow pages and pages with fitted sun cascades, skinned on the CPU and the GPU.
+const MODES = ['sun', 'pages', 'sun-gpu', 'pages-gpu', 'cascades', 'cascades-gpu'];
 // Pixels that may differ between a frame posed on the GPU and the same frame posed on the CPU.
 const SKIN_PIXELS = 0;
 const PHASES = ['empty', ...Array.from({ length: STEPS }, (_, i) => `step${i}`), 'grown-feed', 'grown', 'grown-alt',
