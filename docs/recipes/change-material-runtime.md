@@ -1,11 +1,20 @@
 # Change a material at run time
 
-Modify PBR factors on a loaded model or swap its albedo texture at run time via `engine::stage::Stage::retexture`.
+List a model's material names, edit its PBR factors immediately, and optionally swap its albedo texture via `engine::stage::Stage::retexture`.
 
 ```cpp
 #include "host/world.hpp"
+#include <string>
+#include <vector>
 
-// Edit factors immediately, and replace the colour texture with a procedural 4x4 sRGB checker.
+// Discover material names on a loaded model (e.g. world->models.front()).
+inline std::vector<std::string> listMaterialNames(host::World& world, const host::Model& model) {
+    std::vector<std::string> names;
+    for (const auto& mat : world.materials(model)) names.push_back(mat.name);
+    return names;
+}
+
+// Edit PBR factors immediately, and swap the colour texture (visible on UV-mapped meshes).
 inline void repaintModel(host::World& world, const host::Model& model, std::string_view materialName) {
     if (auto* mat = world.stage.material(model.model, materialName)) {
         mat->base = {0.9f, 0.25f, 0.2f, 1.f};
@@ -27,9 +36,9 @@ inline void repaintModel(host::World& world, const host::Model& model, std::stri
 
 ## What you should see
 
-Every copy of the model switches to glossy red-tinted metal overlaid with a crisp black-and-white checker pattern on the next `world.stage.sync(pipeline)` + `pipeline.draw(...)`.
+Every copy of the model switches to glossy red-tinted metal on the next draw. On UV-mapped meshes, the checker texture also appears after `world.stage.sync(pipeline)`; the starter robot's materials have no UVs, so its solid base colour and gloss change without showing a checker pattern.
 
 ## Likely mistakes
 
-- **Passing `Format::rgba8` for `Map::colour` (or `Format::srgb8` for `Map::normal`/`Map::surface`)**: `Stage::retexture` throws `std::invalid_argument` on colour-space mismatches.
-- **Forgetting `world.stage.sync(pipeline)` after `retexture()`**: scalar factor changes apply immediately on draw, while replaced textures upload only on `sync()`.
+- **Expecting a `retexture()` pattern on an untextured mesh without UVs**: scalar `base`, `roughness`, `metallic` and `emissive` edits always apply, while texture patterns require UV coordinates on the `.glb`.
+- **Passing `Format::rgba8` for `Map::colour` (or forgetting `world.stage.sync(pipeline)`)**: `retexture` throws `std::invalid_argument` on colour-space mismatches and uploads replaced textures only on `sync()`.

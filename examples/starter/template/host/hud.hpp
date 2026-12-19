@@ -50,23 +50,64 @@ struct OutputSwitch {
     }
 };
 
+// Starter HUD overlay with greeting (y=22, cycles 6 languages every 2 s), game.json lines
+// (y=84..114), status (y=142..166), animation errors (y=500) and ./dev reload problem (y=560).
+// Safe virtual-720p band for game HUD text: y=195..460. Call text()/rect()/sprite() before draw()/append().
 class Overlay {
+    struct ExtraText {
+        std::u8string words;
+        glm::vec2 at{};
+        float size = 22.f;
+        glm::vec4 colour{1};
+    };
+    struct ExtraRect {
+        glm::vec4 box{};
+        glm::vec4 colour{1};
+    };
+    struct ExtraSprite {
+        unsigned texture = 0;
+        glm::vec4 box{};
+        glm::vec4 uv{0, 0, 1, 1};
+        glm::vec4 colour{1};
+    };
     engine::text::Fonts fonts;
     engine::text::Fonts::Id font;
     engine::gpu::Hud hud;
+    std::vector<ExtraText> extraText;
+    std::vector<ExtraRect> extraRects;
+    std::vector<ExtraSprite> extraSprites;
 
   public:
     explicit Overlay(const std::filesystem::path& content)
         : font(fonts.add(readFile(content / "fonts/NotoSans.ttf"))) {
         fonts.fallback(font, fonts.add(readFile(content / "fonts/NotoSansCJK-sample.ttf")));
     }
-    const engine::gpu::Hud& draw(unsigned width, unsigned height, float time, std::span<const Words> lines,
-                                 bool motionFilter, const engine::stage::UpdateReport& animation,
-                                 std::string_view problem, std::string_view output = {}) {
+    // Queue one UTF-8 line in virtual 720p coordinates (safe band y=195..460) for the next draw/append.
+    void text(std::string_view words, glm::vec2 at, float size = 22.f, glm::vec4 colour = glm::vec4(1)) {
+        extraText.push_back({std::u8string(words.begin(), words.end()), at, size, colour});
+    }
+    // Queue a screen-pixel filled rectangle {x, y, w, h} drawn behind text on the next draw/append.
+    void rect(glm::vec4 box, glm::vec4 colour) { extraRects.push_back({box, colour}); }
+    // Queue a screen-pixel sprite {x, y, w, h} from scene.textures[texture] on the next draw/append.
+    void sprite(unsigned texture, glm::vec4 box, glm::vec4 uv = {0, 0, 1, 1}, glm::vec4 colour = glm::vec4(1)) {
+        extraSprites.push_back({texture, box, uv, colour});
+    }
+    // Append the starter overlay and queued extras onto an existing Hud (e.g. after Hud::target for multi-view).
+    void append(engine::gpu::Hud& target, unsigned width, unsigned height, float time, std::span<const Words> lines,
+                bool motionFilter, const engine::stage::UpdateReport& animation,
+                std::string_view problem, std::string_view output = {}) {
         using namespace engine;
         using glm::vec2, glm::vec4;
         (void)fonts.beginFrame();
-        hud.clear();
+        for (const auto& r : extraRects)
+            target.rect(r.box, r.colour);
+        for (const auto& s : extraSprites)
+            target.sprite(s.texture, s.box, s.uv, s.colour);
+        auto& report = detail::observedHud();
+        if (report.active) {
+            report.hostOverlay = true;
+            report.problemChannel = true;
+        }
         // Keep each key beside its action and leave room for the longest greeting.
         const bool narrow = width < height;
         const float unit = std::min({float(height) / 720, float(width) / 400, 10.f});
@@ -74,8 +115,10 @@ class Overlay {
             const text::Style style{.size = size * unit, .width = float(width) - 2 * at.x * unit};
             if (style.size < 4 || style.width <= 0)
                 return; // Too small to read.
-            text::draw(hud, fonts, font, words, (at + vec2(0, 2)) * unit, style, {0, 0, 0, .5f});
-            text::draw(hud, fonts, font, words, at * unit, style, colour);
+            if (report.active)
+                report.lines.emplace_back(reinterpret_cast<const char*>(words.data()), words.size());
+            text::draw(target, fonts, font, words, (at + vec2(0, 2)) * unit, style, {0, 0, 0, .5f});
+            text::draw(target, fonts, font, words, at * unit, style, colour);
         };
         constexpr std::array<std::u8string_view, 6> greetings{u8"Hello!",     u8"Γειά σου!", u8"Привет!",
                                                               u8"こんにちは", u8"你好",      u8"안녕하세요"};
@@ -88,12 +131,24 @@ class Overlay {
                   {32, 142}, 18);
         if (!output.empty()) // What 5 and 6 changed.
             write(std::u8string(output.begin(), output.end()), {32, 166}, 18);
+        for (const auto& extra : extraText)
+            write(extra.words, extra.at, extra.size, extra.colour);
         if (!animation) {
             const auto reason = animation.message();
             write(std::u8string(reason.begin(), reason.end()), {34, 500}, 18, {1, .82f, .3f, 1});
         }
         if (!problem.empty()) // ./dev could not use the last save. The game runs on with what it had.
             write(std::u8string(problem.begin(), problem.end()), {34, 560}, 18, {1, .82f, .3f, 1});
+        extraText.clear();
+        extraRects.clear();
+        extraSprites.clear();
+    }
+    // Clear the owned Hud, build the full starter overlay plus queued extras, and return it for Pipeline::setHud.
+    const engine::gpu::Hud& draw(unsigned width, unsigned height, float time, std::span<const Words> lines,
+                                 bool motionFilter, const engine::stage::UpdateReport& animation,
+                                 std::string_view problem, std::string_view output = {}) {
+        hud.clear();
+        append(hud, width, height, time, lines, motionFilter, animation, problem, output);
         return hud;
     }
 };

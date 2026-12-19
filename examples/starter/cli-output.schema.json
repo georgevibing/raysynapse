@@ -440,7 +440,7 @@
     "gameState": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["frame", "elapsedSeconds", "quality", "locale", "rendering", "renderSize", "camera", "stats", "lights", "objects", "game"],
+      "required": ["frame", "elapsedSeconds", "quality", "locale", "rendering", "renderSize", "camera", "stats", "lights", "objects", "hud", "game"],
       "properties": {
         "frame": { "type": "integer", "minimum": 0 },
         "elapsedSeconds": { "type": "number", "minimum": 0 },
@@ -524,6 +524,16 @@
               "clip": { "type": ["string", "null"] },
               "graphState": { "type": ["string", "null"] }
             }
+          }
+        },
+        "hud": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["hostOverlay", "problemChannel", "lines"],
+          "properties": {
+            "hostOverlay": { "type": "boolean" },
+            "problemChannel": { "type": "boolean" },
+            "lines": { "type": "array", "items": { "type": "string" } }
           }
         },
         "game": { "type": "object" }

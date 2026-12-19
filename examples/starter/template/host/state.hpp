@@ -129,6 +129,9 @@ struct StateSnapshot {
     std::uint32_t localLights = 0;
     unsigned cascades = 0;
     bool autoExposure = false;
+    bool hostOverlay = false;
+    bool problemChannel = false;
+    std::vector<std::string> hudLines;
     std::vector<ObjectState> objects;
 };
 
@@ -141,6 +144,9 @@ inline void fillState(StateSnapshot& out, const World& world, const Observed& ob
     out.localLights = observed.localLights;
     out.cascades = observed.cascades;
     out.autoExposure = observed.autoExposure;
+    out.hostOverlay = detail::observedHud().hostOverlay;
+    out.problemChannel = detail::observedHud().problemChannel;
+    out.hudLines = detail::observedHud().lines;
     out.objects.clear();
     const auto live = world.stage.objects();
     out.objects.reserve(live.size());
@@ -300,7 +306,17 @@ inline std::string serializeStateJson(Game& game, unsigned frame, double elapsed
             out += "null";
         out.push_back('}');
     }
-    out += "],\"game\":";
+    out += "],\"hud\":{\"hostOverlay\":";
+    out += snap.hostOverlay ? "true" : "false";
+    out += ",\"problemChannel\":";
+    out += snap.problemChannel ? "true" : "false";
+    out += ",\"lines\":[";
+    for (std::size_t i = 0; i < snap.hudLines.size(); ++i) {
+        if (i)
+            out.push_back(',');
+        appendJsonString(out, snap.hudLines[i]);
+    }
+    out += "]},\"game\":";
     out += custom.finish();
     out.push_back('}');
     return out;

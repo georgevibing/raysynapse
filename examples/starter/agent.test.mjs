@@ -823,6 +823,7 @@ test('cli-output.schema.json validates complete success shapes for every command
       { handle: '0:0', name: 'ground', model: 'ground', position: [0, 0, 0], yaw: 0, scale: [1, 1, 1], visible: true, clip: null, graphState: null },
       { handle: '1:0', name: 'player', model: 'robot.pack', position: [0, 0, -8], yaw: 3.14159265, scale: [0.7619, 0.7619, 0.7619], visible: true, clip: null, graphState: 'move' },
     ],
+    hud: { hostOverlay: true, problemChannel: true, lines: ['Hello!', 'WASD move'] },
     game: { score: 3 },
   };
   assert.deepEqual(validateSchema(sampleState, stateSchema), []);

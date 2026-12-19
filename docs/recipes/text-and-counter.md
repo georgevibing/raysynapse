@@ -1,38 +1,27 @@
 # Draw text and a counter on screen
 
-Render crisp Unicode HUD text and a live score counter using `engine::text::Fonts` and `engine::text::draw`.
+Add live HUD text and a score counter through the starter's `host::Overlay` so the greeting, help line and `./dev` reload problem text stay visible.
 
 ```cpp
-#include "host/world.hpp"
-#include <engine/text/hud.hpp>
+#include "host/hud.hpp"
 #include <string>
 
-struct ScoreHud {
-    engine::text::Fonts fonts;
-    engine::text::Fonts::Id font;
-    engine::gpu::Hud hud;
-
-    explicit ScoreHud(const std::filesystem::path& content)
-        : font(fonts.add(host::readFile(content / "fonts/NotoSans.ttf"))) {}
-
-    void drawScore(engine::gpu::Pipeline& pipeline, int score, unsigned width, unsigned height) {
-        (void)fonts.beginFrame(); // Call once per frame before any text::draw().
-        hud.clear();
-        const float scale = float(height) / 720.f;
-        const engine::text::Style style{.size = 28.f * scale, .width = float(width) - 64.f};
-        const std::string line = "Score: " + std::to_string(score);
-        engine::text::draw(hud, fonts, font, line, {32.f, 24.f}, style, {0.f, 0.f, 0.f, 0.6f});
-        engine::text::draw(hud, fonts, font, line, {30.f, 22.f}, style, {1.f, 0.95f, 0.6f, 1.f});
-        pipeline.setHud(hud);
-    }
-};
+// Call inside MyGame::draw() right before pipeline->setHud(hud.draw(...)).
+// Starter HUD lines sit at y = 22 (greeting), 84..114 (game.json), 142..166 (status),
+// 500 (animation errors) and 560 (./dev reload problem). Safe band: y = 195..460.
+inline void addScoreHud(host::Overlay& hud, int score, glm::vec3 playerPos) {
+    hud.text("Score: " + std::to_string(score), {32.f, 200.f}, 26.f, {1.f, 0.95f, 0.6f, 1.f});
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), "Pos x %.2f  z %.2f", playerPos.x, playerPos.z);
+    hud.text(buf, {32.f, 236.f}, 20.f, {0.85f, 0.95f, 1.f, 1.f});
+}
 ```
 
 ## What you should see
 
-A warm yellow `Score: <N>` counter with a subtle drop shadow stays crisp in the top-left corner at any window size, composited cleanly after tone mapping.
+A warm yellow `Score: <N>` line and live position readout appear cleanly below the starter help lines (`y = 200` and `y = 236` in virtual 720p coordinates) with drop shadows, while the greeting, `game.json` lines and `./dev` reload `problem` channel remain intact.
 
 ## Likely mistakes
 
-- **Skipping `fonts.beginFrame()` each frame**: the glyph atlas never reclaims full pages and starts returning `Layout::deferred > 0` for new characters.
-- **Destroying `Fonts` while `hud` still holds its `GlyphSheet`**: keep `Fonts` and `Hud` as members of your game class and call `pipeline.setHud(hud)` before `pipeline.draw(...)`.
+- **Calling `pipeline->setHud(myOwnHud)` directly**: that replaces `host::Overlay`, wiping the starter's greeting, `game.json` help lines and `./dev` reload `problem` display. Queue lines with `hud.text(...)` before `hud.draw(...)` instead.
+- **Placing custom text at `y < 195` or `y >= 490`**: it will overlap the greeting (`y = 22`), `game.json` help (`y = 84..114`), status (`y = 142..166`) or reload error banner (`y = 560`).

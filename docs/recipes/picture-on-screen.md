@@ -1,12 +1,12 @@
 # Draw a picture on screen
 
-Upload an RGBA/sRGB image into the scene and draw it as a HUD sprite with `engine::gpu::Hud::sprite`.
+Upload an RGBA/sRGB image into the scene and queue it as a HUD sprite on `host::Overlay` so the starter HUD and `./dev` problem channel remain visible.
 
 ```cpp
-#include "host/world.hpp"
+#include "host/hud.hpp"
 #include <engine/render/mesh.hpp>
 
-// Register an icon texture on the stage once (returns its scene.textures index) and draw it in the HUD.
+// Call once in MyGame's constructor (or reload) to register an icon texture on the stage.
 inline unsigned loadBadgeTexture(host::World& world) {
     engine::render::Texture icon{"badge", 2, 2, 1, engine::render::Format::srgb8, {
         255, 80, 60, 255,   255, 220, 80, 255,
@@ -20,19 +20,20 @@ inline unsigned loadBadgeTexture(host::World& world) {
     return static_cast<unsigned>(world.stage.materials(model)[0].albedo);
 }
 
-inline void drawPictureHud(engine::gpu::Pipeline& pipeline, engine::gpu::Hud& hud, unsigned textureIndex) {
-    hud.clear();
-    hud.rect({18.f, 18.f, 100.f, 100.f}, {0.f, 0.f, 0.f, 0.55f}); // Backing frame.
-    hud.sprite(textureIndex, {24.f, 24.f, 88.f, 88.f});           // Top-left pixel rect (x, y, w, h).
-    pipeline.setHud(hud);
+// Call inside MyGame::draw() right before pipeline->setHud(hud.draw(...)).
+// Box is screen pixels {x, y, w, h}. Placing at top-right avoids left-aligned HUD text.
+inline void addPictureBadge(host::Overlay& hud, unsigned textureIndex, unsigned width) {
+    const float x = float(width) - 118.f;
+    hud.rect({x - 6.f, 18.f, 100.f, 100.f}, {0.f, 0.f, 0.f, 0.55f});
+    hud.sprite(textureIndex, {x, 24.f, 88.f, 88.f});
 }
 ```
 
 ## What you should see
 
-An 88×88 pixel coloured badge framed by a dark translucent border appears at `(24, 24)` in the top-left corner of the viewport.
+An 88×88 pixel coloured badge framed by a dark translucent border appears in the top-right corner while the starter's greeting, help lines and `./dev` reload `problem` channel remain visible.
 
 ## Likely mistakes
 
-- **Passing an `rgba16f` or unresolved `uastc` texture index to `Hud::sprite`**: HUD sprites accept only 8-bit UNORM (`rgba8`, `srgb8`) or natively uploaded block-compressed textures (`bc7`, `astc4x4`, `etc2`).
-- **Passing a colour channel outside `[0, 1]` or a negative box width/height**: `Hud::sprite` and `Hud::rect` throw `std::invalid_argument` immediately.
+- **Calling `pipeline->setHud(myOwnHud)` instead of `hud.rect`/`hud.sprite`**: replacing `Pipeline`'s HUD wipes `host::Overlay` and hides `./dev` reload errors.
+- **Passing an `rgba16f` or unresolved `uastc` texture index, or negative box dimensions**: `Hud::sprite` accepts 8-bit UNORM or native block-compressed textures and throws `std::invalid_argument` on invalid rects or colours outside `[0, 1]`.

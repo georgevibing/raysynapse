@@ -31,7 +31,7 @@ export const MODULES = Object.freeze([
       'PackStamp', 'Description', 'Fit', 'fit', 'readDescription',
       'appendJsonString', 'appendJsonNumber', 'appendJsonVec3',
       'ObjectState', 'StateSnapshot', 'fillState', 'serializeStateJson',
-      'minimumSize', 'maximumSize', 'scripted', 'Observed',
+      'minimumSize', 'maximumSize', 'scripted',
     ]),
     note: 'Internal serialization helpers (`Description`, `PackStamp`, `serializeStateJson`) remain in `host/world.hpp` and `host/state.hpp`.',
   },

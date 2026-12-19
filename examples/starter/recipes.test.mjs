@@ -8,6 +8,7 @@ import { join, resolve } from 'node:path';
 import test from 'node:test';
 
 import { readGame } from './import.mjs';
+import { createProject } from './create.mjs';
 import { activate, findEmscripten, findSlang, findVisualStudio, which } from '../../tools/toolchain.mjs';
 
 const root = resolve(import.meta.dirname, '../..');
@@ -136,9 +137,10 @@ test('docs/recipes/ meets count (>= 24), <= 60 line budget, sections, index and 
     assert(r.blocks.length >= 1, `${r.file} has no fenced code block`);
     assert(indexMd.includes(`(${r.file})`), `docs/recipes/index.md does not link ${r.file}`);
 
+    let recipeCompiled = 0;
     for (const b of r.blocks) {
-      if (b.lang === 'cpp' || b.lang === 'c++') ++cppCount;
-      else if (b.lang === 'slang') ++slangCount;
+      if (b.lang === 'cpp' || b.lang === 'c++') { ++cppCount; ++recipeCompiled; }
+      else if (b.lang === 'slang') { ++slangCount; ++recipeCompiled; }
       else if (b.lang === 'json') {
         ++jsonCount;
         // Validate against readGame() (same validator synced with game.schema.json)
@@ -146,8 +148,10 @@ test('docs/recipes/ meets count (>= 24), <= 60 line budget, sections, index and 
         readGame(jsonCheckDir);
       }
     }
+    // M3: assert per recipe that every recipe has at least one compiled C++ or Slang block.
+    assert(recipeCompiled >= 1, `${r.file} has no compiled C++ or Slang block`);
   }
-  assert(cppCount >= 24, `Expected >= 24 C++ recipe blocks, got ${cppCount}`);
+  assert(cppCount >= recipes.length, `Expected >= ${recipes.length} C++ recipe blocks, got ${cppCount}`);
   assert(jsonCount >= 1, 'Expected at least 1 game.json recipe block');
   assert(slangCount >= 1, 'Expected at least 1 Slang shader recipe block');
 
@@ -180,7 +184,9 @@ test('all 24 recipes compile as separate TUs on Windows (MSVC) + Slang with nega
   const srcDir = join(work, 'src');
   const buildDir = join(work, 'build');
   const { cppFiles, slangShaders } = writeRecipeProject(srcDir, recipes);
-  assert.equal(cppFiles.length, 24);
+  const expectedCpp = recipes.reduce((n, r) => n + r.blocks.filter((b) => b.lang === 'cpp' || b.lang === 'c++').length, 0);
+  assert.equal(cppFiles.length, expectedCpp);
+  assert(cppFiles.length >= recipes.length);
 
   const glm = findCachedGlm();
   const cfgArgs = [
@@ -256,7 +262,9 @@ test('all 24 recipes compile as separate TUs on Emscripten (WebGPU) + Slang with
   const srcDir = join(work, 'src');
   const buildDir = join(work, 'build');
   const { cppFiles, slangShaders } = writeRecipeProject(srcDir, recipes);
-  assert.equal(cppFiles.length, 24);
+  const expectedCpp = recipes.reduce((n, r) => n + r.blocks.filter((b) => b.lang === 'cpp' || b.lang === 'c++').length, 0);
+  assert.equal(cppFiles.length, expectedCpp);
+  assert(cppFiles.length >= recipes.length);
 
   const glm = findCachedGlm();
   const cfgArgs = [
@@ -297,4 +305,103 @@ test('all 24 recipes compile as separate TUs on Emscripten (WebGPU) + Slang with
     env, encoding: 'utf8', windowsHide: true,
   });
   assert.notEqual(negCompile.status, 0, 'Negative control broken C++ recipe unexpectedly compiled under Emscripten!');
+});
+
+function assertRecipeStateIntegrity(state, label) {
+  assert(state && state.camera !== null, `${label}: state.camera must not be null`);
+  assert(state.stats && state.stats.draws > 0, `${label}: state.stats.draws must be > 0`);
+  assert(state.hud && state.hud.hostOverlay === true, `${label}: host::Overlay must stay active`);
+  assert(state.hud.problemChannel === true, `${label}: ./dev reload problem channel must stay wired`);
+  assert(Array.isArray(state.hud.lines) && state.hud.lines.length >= 2, `${label}: host HUD lines must remain present`);
+}
+
+test('applying recipes to a starter game keeps host HUD, problem channel, state snapshot and local light count (I4, M9)', async (t) => {
+  if (process.platform !== 'win32') {
+    t.skip('Windows hardware recipe check runs on win32');
+    return;
+  }
+  const studio = findVisualStudio(process.env);
+  if (!studio) {
+    t.skip('Visual Studio not found');
+    return;
+  }
+  const recipes = new Map(loadRecipes().map((r) => [r.id, r]));
+  const cppOf = (id) => recipes.get(id).blocks.find((b) => b.lang === 'cpp' || b.lang === 'c++').code;
+
+  const work = temporary(t, 'recipes-int-');
+  const project = join(work, 'game');
+  createProject(project, { renderer: { repository: 'https://github.com/example/r.git', revision: 'a'.repeat(40) }, local: root });
+
+  const mainPath = join(project, 'main.cpp');
+  const origMain = readFileSync(mainPath, 'utf8');
+  const runCheck = () => {
+    const r = spawnSync(process.execPath, [join(project, 'dev.mjs'), 'check', '--windows', '--frames', '10', '--json'], {
+      cwd: project, encoding: 'utf8', windowsHide: true,
+    });
+    assert.equal(r.status, 0, `check failed:\n${r.stdout}\n${r.stderr}`);
+    const out = JSON.parse(r.stdout);
+    assert.equal(out.ok, true, r.stdout);
+    return JSON.parse(readFileSync(out.players.windows.state, 'utf8'));
+  };
+
+  // 1. text-and-counter + add-and-move-light applied as written
+  writeFileSync(join(project, 'r_score.hpp'), '#pragma once\n' + cppOf('text-and-counter'));
+  writeFileSync(join(project, 'r_light.hpp'), '#pragma once\n' + cppOf('add-and-move-light'));
+  let main1 = origMain.replace('#include "raster.hpp"', '#include "raster.hpp"\n#include "r_score.hpp"\n#include "r_light.hpp"');
+  main1 = main1.replace(
+    'pipeline->setHud(hud.draw(',
+    'updateLocalLights(*pipeline, position, time);\n        addScoreHud(hud, 42, position);\n        pipeline->setHud(hud.draw(',
+  );
+  writeFileSync(mainPath, main1);
+  const s1 = runCheck();
+  assertRecipeStateIntegrity(s1, 'text-and-counter + add-and-move-light');
+  assert(s1.hud.lines.some((l) => l.includes('Score: 42')), `Expected Score: 42 in HUD lines: ${JSON.stringify(s1.hud.lines)}`);
+  assert(s1.hud.lines.some((l) => /WASD/i.test(l)), `Expected starter help line in HUD lines: ${JSON.stringify(s1.hud.lines)}`);
+  assert.equal(s1.lights.localCount, 2, 'M9: lights.localCount must report the 2 active local lights');
+
+  // 2. second-camera-monitor applied as written preserves camera, stats, lights AND host HUD
+  writeFileSync(join(project, 'r_monitor.hpp'), '#pragma once\n' + cppOf('second-camera-monitor'));
+  let main2 = origMain.replace('#include "raster.hpp"', '#include "raster.hpp"\n#include "r_monitor.hpp"');
+  main2 = main2.replace(
+    /pipeline->setHud\(hud\.draw\([\s\S]*?observed\.draw\([^;]+;/,
+    `(void)world->stage.sync(*pipeline);
+        setupDualTargets(*pipeline, width, height);
+        drawDualView(*pipeline, *world, observed, hud, shot, camera(384.f / 216.f), light, effects, width, height,
+                     time, motionFilter, animation, problem, output.status(*pipeline, raster::level().autoExposure),
+                     raster::cascades() ? raster::level().cascades : 0);`,
+  );
+  writeFileSync(mainPath, main2);
+  const s2 = runCheck();
+  assertRecipeStateIntegrity(s2, 'second-camera-monitor');
+
+  // 3. Negative control (I4): the OLD text-and-counter recipe that replaced pipeline->setHud(...) MUST fail!
+  writeFileSync(join(project, 'r_old_score.hpp'), `#pragma once
+#include "host/world.hpp"
+#include <engine/text/hud.hpp>
+#include <string>
+struct OldScoreHud {
+    engine::text::Fonts fonts;
+    engine::text::Fonts::Id font;
+    engine::gpu::Hud hud;
+    explicit OldScoreHud(const std::filesystem::path& c) : font(fonts.add(host::readFile(c / "fonts/NotoSans.ttf"))) {}
+    void drawScore(engine::gpu::Pipeline& p, int score, unsigned w, unsigned h) {
+        (void)fonts.beginFrame(); hud.clear();
+        const engine::text::Style style{.size = 28.f * float(h) / 720.f, .width = float(w) - 64.f};
+        engine::text::draw(hud, fonts, font, "Score: " + std::to_string(score), {30.f, 22.f}, style, {1, 1, 1, 1});
+        p.setHud(hud);
+    }
+};
+`);
+  let mainNeg = origMain.replace('#include "raster.hpp"', '#include "raster.hpp"\n#include "r_old_score.hpp"');
+  mainNeg = mainNeg.replace(
+    /pipeline->setHud\(hud\.draw\([\s\S]*?\)\);/,
+    'static OldScoreHud oldHud(content); oldHud.drawScore(*pipeline, 42, width, height);',
+  );
+  writeFileSync(mainPath, mainNeg);
+  const sNeg = runCheck();
+  assert.throws(
+    () => assertRecipeStateIntegrity(sNeg, 'old broken text-and-counter'),
+    /host::Overlay must stay active/,
+    'Old text-and-counter recipe that wipes host::Overlay MUST fail integrity assertion',
+  );
 });

@@ -3,7 +3,7 @@
 Short, copy-paste tasks for `examples/starter/` (`main.cpp`, `game.json`, `shaders/`). Every recipe is compiled against the starter template on Windows and Emscripten in the test suite.
 
 ## Scene, movement and animation
-- [place-a-model](place-a-model.md) — Load a model in `game.json` or spawn copies with `Stage::spawn`.
+- [place-a-model](place-a-model.md) — Load a model in `game.json`, spawn copies with `Stage::spawn`, and remove them with `Stage::remove`.
 - [move-each-frame](move-each-frame.md) — Move or teleport a live object each frame without trails.
 - [play-and-blend-clips](play-and-blend-clips.md) — Crossfade named clips and advance animation.
 - [animation-graph](animation-graph.md) — Drive blend spaces, transitions, triggers and look-at with `Graph` + `Animator`.
@@ -24,7 +24,7 @@ Short, copy-paste tasks for `examples/starter/` (`main.cpp`, `game.json`, `shade
 - [text-and-counter](text-and-counter.md) — Draw Unicode text and a live score counter on the HUD.
 - [picture-on-screen](picture-on-screen.md) — Upload a texture and draw a sprite quad on the HUD.
 - [input-key-pad-touch](input-key-pad-touch.md) — Handle keyboard, gamepad and touch through `host::Input`.
-- [pick-under-pointer](pick-under-pointer.md) — Cast a normalized pointer ray and intersect triangles on the CPU.
+- [pick-under-pointer](pick-under-pointer.md) — Cast a normalized camera ray and test live `Stage` object bounds.
 - [second-camera-monitor](second-camera-monitor.md) — Render two `RenderTarget` views and composite picture-in-picture.
 - [follow-camera](follow-camera.md) — Orbit and smoothly damp a third-person camera behind the player.
 - [change-quality-slow-device](change-quality-slow-device.md) — Rebuild `Pipeline` cleanly when `host::preset` changes.

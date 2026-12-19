@@ -37,6 +37,19 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 
 ### `host::Lost` — Thrown when a reload leaves no renderer. Everything else a reload throws keeps the game running.
 
+### `host::Observed` — Lightweight per-frame capture guard owned by Game.
+- `bool active = false`
+- `bool hasCamera = false`
+- `engine::render::Perspective camera{}`
+- `engine::gpu::Lighting lighting{}`
+- `engine::gpu::FrameStats::Totals stats{}`
+- `std::uint32_t localLights = 0`
+- `unsigned cascades = 0`
+- `bool autoExposure = false`
+- `engine::gpu::FrameStats::Totals* statsPtr() noexcept` — Returns a totals pointer for Pipeline::draw / renderTo while capturing, or nullptr in normal play.
+- `void record(const engine::render::Perspective& cam, const engine::gpu::Lighting& light, unsigned sunCascades = 0, bool autoExp = false, std::uint32_t locals = 0) noexcept` — Record camera, lighting and counts when using Pipeline::renderTo / present instead of Observed::draw.
+- `template <class Policy> void draw(engine::gpu::Pipeline& pipeline, const engine::render::ViewInput& view, const engine::gpu::Lighting& light, const engine::gpu::Effects& effects, const Policy& policy, unsigned sunCascades = 0)` — Draw to the window and record camera, frame stats and active local light count when capturing.
+
 ### `host::Game`
 - `virtual void update(const Input& input, float seconds) = 0`
 - `virtual void draw(unsigned width, unsigned height) = 0`
@@ -106,9 +119,13 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `void apply(engine::gpu::Pipeline& pipeline)` — A new renderer after a preset change or a shader save needs the request again.
 - `std::string status(const engine::gpu::Pipeline& pipeline, bool allowed) const` — Shown for a moment after 5 or 6.
 
-### `host::Overlay`
+### `host::Overlay` — Starter HUD overlay with greeting (y=22, cycles 6 languages every 2 s), game.json lines (y=84..114), status (y=142..166), animation errors (y=500) and ./dev reload problem (y=560).
 - `explicit Overlay(const std::filesystem::path& content)`
-- `const engine::gpu::Hud& draw(unsigned width, unsigned height, float time, std::span<const Words> lines, bool motionFilter, const engine::stage::UpdateReport& animation, std::string_view problem, std::string_view output = {})`
+- `void text(std::string_view words, glm::vec2 at, float size = 22.f, glm::vec4 colour = glm::vec4(1))` — Queue one UTF-8 line in virtual 720p coordinates (safe band y=195..460) for the next draw/append.
+- `void rect(glm::vec4 box, glm::vec4 colour)` — Queue a screen-pixel filled rectangle {x, y, w, h} drawn behind text on the next draw/append.
+- `void sprite(unsigned texture, glm::vec4 box, glm::vec4 uv = {0, 0, 1, 1}, glm::vec4 colour = glm::vec4(1))` — Queue a screen-pixel sprite {x, y, w, h} from scene.textures[texture] on the next draw/append.
+- `void append(engine::gpu::Hud& target, unsigned width, unsigned height, float time, std::span<const Words> lines, bool motionFilter, const engine::stage::UpdateReport& animation, std::string_view problem, std::string_view output = {})` — Append the starter overlay and queued extras onto an existing Hud (e.g. after Hud::target for multi-view).
+- `const engine::gpu::Hud& draw(unsigned width, unsigned height, float time, std::span<const Words> lines, bool motionFilter, const engine::stage::UpdateReport& animation, std::string_view problem, std::string_view output = {})` — Clear the owned Hud, build the full starter overlay plus queued extras, and return it for Pipeline::setHud.
 
 ### `host::StateWriter` — Passed to Game::state(StateWriter&) so a game can expose its own fields (score, health, ...).
 - `void number(std::string_view name, double value)`
