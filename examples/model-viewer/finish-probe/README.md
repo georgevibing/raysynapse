@@ -55,6 +55,10 @@ Look at grid 8. `fromMask` spends extra samples only where the four hardware sam
 
 Check `offsetBounds` before choosing a grid. Its 32 positions and non-aligned width expose accidental agreement with the original phase spacing. A zero exit means the report was computed. Inspect the failure counts. If the file is incomplete or was captured at dense scale, repeat the nominal capture with a fresh output name.
 
+## Bloom pyramid
+
+[pyramid.mjs](pyramid.mjs) is the schema-3 probe of `BloomFilter::pyramid`: the engine's D3D12 pyramid through [pyramid/native.cpp](pyramid/native.cpp), or the same shaders in Chromium. See [schema 3](../../../docs/finish-oracle.md#schema-3-the-bloom-pyramid).
+
 ## Measured baseline on 18 December 2026
 
 The exported shaders were supplied as `f60eef4df4531445e587c95a91b4ac83e60b5d1d`. Slang 2026.24 produced the WGSL. Chromium 160.0.8195.19 used NVIDIA GeForce RTX 4090 with driver 32.0.16.1692. All 25,536 pixel checks saw four sample IDs.

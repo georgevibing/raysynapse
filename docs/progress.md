@@ -2,6 +2,24 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Bloom that holds still on moving lights
+
+**19 December 2026 · rendering P1.2 · Opt-in, used by the starter on Medium and High.** Based on `259d3bb`, merged with `51ed2e0`. `Finish::bloomFilter = BloomFilter::pyramid` adds a linear, energy-conserving bloom pyramid in the output pass ([Jimenez 2014](https://www.iryoku.com/next-generation-post-processing-in-call-of-duty-advanced-warfare/), Filament's 13-tap and tent filters). See [bloom pyramid](finish.md#bloom-pyramid). The stock soft knee and `coverageBloom` were not changed.
+
+**Filter.** The schema-3 probe ([finish oracle](finish-oracle.md#schema-3-the-bloom-pyramid)) passed all 42 cases on the RTX 4090 with D3D12 and the debug layer and in Chromium 160 WebGPU, with identical readbacks: 32 points at 1/8 pixel steps, centre, edges, flat and dark fields. Largest energy error 0.10%, centroid error 0.057 px, dark leakage 0, halo radius 14.91–14.97 px. Each gate fails a planted fault in `finish-oracle.test.mjs`.
+
+**Rasterized emitters.** `kit-check --bloom` pans a square emitter by 1/8 pixel over 32 frames, at 1× and 4×, with and without the atmosphere, through manual, automatic, HDR and render-target output, on both players. Worst phase from the mean halo energy: 1 pixel 0.06% (1×) and 0.65% (4×), 2 pixels 0.03% and 1.38%. The local filter varied by 28.6% at 4×. A 0.375 pixel square fails, 167% (1×) and 180% (4×), because the samples miss it at some phases: no filter after the raster can restore that light. Flat card unchanged, black field 0 codes from 400 pixels away, metered gain identical with and without bloom, and the pipeline with the pyramid reserved drew the local and off frames byte for byte as without it.
+
+**In motion.** Scripted runs saved every frame (`--frames`, `&step`) for bloom off, the local filter and the pyramid, from the same tree. Halo energy is the sRGB-decoded light the filter adds over the bloom-off frame. District frames 82–201, walking and turning past the crowd's cyan antennas: largest frame-to-frame change of the whole-frame halo 226% with the local filter and 4.5% with the pyramid; peak to peak 284% and 68%, the latter following the turn. Starter frames 0–59 (walk, turn and the robot's cyan eyes and antenna): largest step 13.8% and 3.2%. D3D12 and WebGPU agreed to the second decimal. The local filter's jumps in District come from the monitor's picture, whose halo switches between colours from frame to frame.
+
+**Off path.** On D3D12, kit check's 535 default and 242 exposure images were byte-identical to `51ed2e0`, and the starter's Low smoke capture too. Medium and High change by design.
+
+**Cost.** One indicative D3D12 reading at 1672×941, 4×: grading with the pyramid added 0.06 ms GPU p95 to the resolve and output, against 0.21 ms for the local filter. WebGPU was not timed.
+
+**Remaining limits.** Near-black pixels next to bright areas rise by a mean of about 4 codes at `bloom = 0.15` (veiling glare). District's metering moved by 0.0017 EV with the pyramid, attributed to the monitor's bloomed picture inside the main view, not isolated. Firefly suppression is left out: at full strength it made a moving point pulse by 13% in the oracle.
+
+**Next check.** Qualify on a second workload with an independent review, and time the pyramid in Chromium and on the MacBook Air.
+
 ## Shadow a whole level from the sun
 
 **19 December 2026 · rendering S1 · Opt-in.** Based on `a3bb729`. Call `Pipeline::setSunCascades(cascades, metres)`, or set `shadows::Options::sunDistance` with 1 to 4 `cascades`, to fit the sun's shadow pages to each view's camera. See [sun shadows](sun-shadows.md). [District](../examples/district/README.md) uses three cascades of 1024 out to 90 m. The starter's Medium and High presets use three of 512 out to 40 m and four of 1024 out to 80 m. Low keeps one map.

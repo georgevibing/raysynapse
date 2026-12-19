@@ -325,6 +325,8 @@ void smoke(const Options& options) {
         size = host::renderSize(options.width, options.height, choice);
         std::wcout << tierName(choice) << " " << size.first << "x" << size.second << std::endl;
     }
+    if (!options.frames.empty())
+        fs::create_directories(options.frames);
     for (unsigned i = 0; i < options.smoke; ++i) {
         game->update(game->script(i), 1.f / 60);
         game->draw(size.first, size.second);

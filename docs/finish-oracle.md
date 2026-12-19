@@ -38,3 +38,27 @@ The 32 horizontal positions step by ⅛ pixel over four periods. The baseline ap
 Centroid error uses the intended reflected kernel with a 0.5 px limit. A boundary impulse moves inward 7/16 px per boundary axis, giving 0.619 px displacement at the corner. `maxSourceOffsetPx` keeps that physical shift visible separately. The checker also flags missing halo samples, leakage above 0.000001 in dark areas, incorrect flat response, grey ramp reversals, neutral spread over one code and SDR error over two codes.
 
 The evaluator exits 0 for a numeric match, 1 for a mismatch or 2 for invalid data. Inspect the named failing cases and recapture both backends after a correction. Offline files cannot authenticate their source. **`hardwarePassed` always stays false.** Keep raw captures and the independent review separate. These checks cover small synthetic fields. Full-size hardware runs, motion, calibrated colour targets and the rest of the [release gate](qualification.md) remain necessary.
+
+## Schema 3: the bloom pyramid
+
+Schema 3 checks [`BloomFilter::pyramid`](finish.md#bloom-pyramid). Schema 2 and its recorded failures are unchanged. `--reference 3` prints the suite: a 96 × 64 field with four levels, 32 points at x = 40 + p/8 (p = 0 to 31) and y = 32, a centre point, five points at the edges and corner, a coloured point, flat greys of 0.18 and 2.0 and an empty field. Each point is a bilinear splat of light 8 per channel. The double-precision pyramid in the checker is the reference.
+
+```sh
+node examples/model-viewer/finish-oracle.mjs --reference 3
+node examples/model-viewer/finish-probe/pyramid.mjs --native out/pyramid-probe/pyramid-probe.exe --out out/pyramid-d3d12.json --debug --eval
+node examples/model-viewer/finish-probe/pyramid.mjs --web --out out/pyramid-webgpu.json --eval
+node examples/model-viewer/finish-oracle.mjs --eval out/pyramid-d3d12.json
+```
+
+Build the native probe with CMake from [finish-probe/pyramid](../examples/model-viewer/finish-probe/pyramid/CMakeLists.txt) in an x64 developer prompt with `slangc` on PATH. It runs the engine's own D3D12 `BloomPyramid` and the display pass's `bloomGlow`. The web probe compiles the same Slang to WGSL and runs it in Chromium with the bindings of `engine/device/webgpu/bloom.hpp`. Both upload each field as the RGBA16F linear image, read back the normalized blur before the mix and refuse to run on anything but a hardware RTX 4090.
+
+| Gate | Limit | Compared with |
+|---|---|---|
+| Energy of a point | 3% | The light put in. An edge point is compared with the reference pyramid, which loses light past the mirrored edge as the GPU does |
+| Centroid of a point | 0.5 px | The input position. An edge point moves inward by up to 9.6 px with the mirror, so it is compared with the reference pyramid |
+| Flat field | 3% per value | The input grey |
+| Empty field | 0.000001 | Zero |
+
+The report also gives the largest difference from the reference field as a fraction of its peak, and the range of halo radius over the 32 phases, which shows spokes or a changing shape. Each gate has a fault in `finish-oracle.test.mjs` that must fail it. The tests also show that Karis firefly weights at full strength break the energy gate on a moving point, which is why they are not used.
+
+Recorded on 19 December 2026 at `d42b602` and later, RTX 4090 driver 32.0.16.1692, D3D12 with the debug layer and Chromium 160: all 42 cases passed on both backends with identical readbacks. Largest energy error 0.10% (RGBA16F input), centroid error 0.057 px, dark leakage 0, field difference 0.07% of peak, halo radius 14.91 to 14.97 px.
