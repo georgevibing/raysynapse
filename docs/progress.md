@@ -9,7 +9,7 @@
 | Check | Result |
 |---|---|
 | `engine-graph-tests` with a synthetic walker | 1D and 2D weights sum to 1 within 1e-6 and reproduce each sample exactly. A 0.4 s transition matches the analytic blend within 1e-5 at 0, 50 and 100 %. An interruption moved joints 42 mm against 84 mm for the largest ordinary frame. A 0.8 s and a 1.2 s clip drifted 1e-13 in phase over 60 s. Markers fired the exact count in order at 1/240, 1/30 and 0.75 s steps over 100 loops. Root motion matched the authored walk and quarter turn within 1.1e-5 mm and 5e-8° at 30, 60 and 144 Hz. Two-bone IK reached within 0.1 mm, and look-at within 0.1° with equal shares. A masked layer kept other joints bit-identical. Repeat runs were bit-identical. Every bad name threw with the name. No allocation over 2,000 updates |
-| `engine-stage-tests` | A driven copy matches the clip within 1e-5 per joint and keeps previous positions on CPU skinning. The GPU palette reproduces it within 2e-4 |
+| `engine-stage-tests` | A driven copy matches the clip within 1e-5 per joint and keeps previous positions on CPU skinning within 1e-4. The GPU palette reproduces it within 2e-4 |
 | Starter, D3D12 debug layer and Chromium 160 WebGPU, RTX 4090 | Scripted frames 26 to 46 and 86 to 114 showed no single-frame jump in image change across the stop and the move-to-turn transition on either player. D3D12 and WebGPU differ by 0.001 levels on average in the robot's region. No debug-layer message and no WebGPU validation error |
 | Off path | The previous starter source built against the new engine drew frames 20, 36 and 180 byte for byte the same as before |
 | District check | Passed on D3D12 and WebGPU. GPU and CPU posing differ in 0 pixels |
