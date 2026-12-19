@@ -346,6 +346,15 @@ function splatField(cx, cy, rgb, width, height) {
   }
   return field;
 }
+// The linear field a probe uploads for a schema-3 case: a bilinear splat, a flat grey or black.
+export function pyramidField(ref, width = PW, height = PH) {
+  if (ref.kind === 'constant' || ref.kind === 'empty') {
+    const field = new Float64Array(width * height * 3);
+    for (let i = 0; i < field.length; i++) field[i] = ref.inputLinear[i % 3];
+    return field;
+  }
+  return splatField(ref.coord[0], ref.coord[1], ref.inputLinear, width, height);
+}
 export function fieldMoments(values, width) {
   let energy = 0, gx = 0, gy = 0;
   for (let i = 0; i < values.length; i++) {
@@ -398,7 +407,7 @@ export function evaluatePyramidProbe(input) {
   `Expected schema 3, ${PW}x${PH} with ${bloomLevels(PW, PH)} levels at unity exposure`);
   const { device } = input;
   requireValue(['d3d12', 'webgpu'].includes(device?.backend) && device.isFallbackAdapter === false &&
-    typeof device.adapter === 'string' && /\bRTX 4090\b/i.test(device.adapter) && device.samples === 4 && device.driver?.trim?.() &&
+    typeof device.adapter === 'string' && /\bRTX 4090\b/i.test(device.adapter) && device.input === 'rgba16f-linear' && device.driver?.trim?.() &&
     (device.backend !== 'webgpu' || device.browser?.trim?.()) && /^[a-f0-9]{40}$/.test(device.revision) &&
     [device.shaderSha256, device.playerSha256].every(hash => typeof hash === 'string' && /^[a-f0-9]{64}$/.test(hash)), 'Missing hardware provenance');
   const { bloom } = buildPyramidSuite(input.finish), failures = [];
