@@ -304,6 +304,8 @@ struct Pipeline::Impl final : MapScene {
         if (quality.outputPass) // Before the resolve pipelines, which take its state layout.
             mapping.create(gpu, shader(cfg.shaderDirectory, "output-meter"), shader(cfg.shaderDirectory, "output-adapt"),
                            shader(cfg.shaderDirectory, "output-vs"), shader(cfg.shaderDirectory, "output-ps"));
+        if (quality.bloomPyramid)
+            mapping.createBloom(shader(cfg.shaderDirectory, "bloom-down"), shader(cfg.shaderDirectory, "bloom-up"));
         constexpr std::array targets{OUTPUT, HDR};
         const auto resolve = load("resolve-vs");
         prepare([&](Camera& view) {
@@ -648,7 +650,8 @@ struct Pipeline::Impl final : MapScene {
             evaluate();
         // The output pass takes over the display mapping for automatic exposure and an HDR canvas.
         const bool automatic = effects.exposure.mode == ExposureMode::automatic;
-        const bool linear = mapping.ready() && (automatic || (!target && hdrActive));
+        const bool pyramid = detail::pyramidBloom(effects.finish); // Validated: needs the output pass.
+        const bool linear = mapping.ready() && (automatic || (!target && hdrActive) || pyramid);
         const unsigned outputSlot = target ? 1 + packet.target : 0;
         const unsigned viewWidth = target ? target->shape.width : size.width;
         const unsigned viewHeight = target ? target->shape.height : size.height;
@@ -665,6 +668,8 @@ struct Pipeline::Impl final : MapScene {
         }
         if (linear)
             linearTarget = mapping.prepare(outputSlot, viewWidth, viewHeight);
+        if (linear && pyramid)
+            mapping.prepareBloom(queue, outputSlot);
         auto uniforms = detail::constants(packet, exposed, effects, sun.resolution, skin.firstDraw());
         checkMaps();
         // Reject CPU tail revisions and unsupported packing before acquiring.
@@ -706,7 +711,9 @@ struct Pipeline::Impl final : MapScene {
             // Positive while adapting: the resolve then extracts bloom at the displayed gain.
             uniforms.temporal.w = automatic && !packet.exposureCut ? historyScale : -historyScale;
             const bool hdrView = !target && hdrActive;
-            finalPass = detail::outputFrame(effects.exposure, {uniforms.finishTone, detail::finishEnabled(effects.finish)},
+            finalPass = detail::outputFrame(effects.exposure,
+                                            {uniforms.finishTone, detail::finishEnabled(effects.finish),
+                                             pyramid ? .25f * effects.finish.bloom : 0.f},
                                             pre, packet.exposureCut, outputSlot, viewWidth, viewHeight, hdrView,
                                             hdrView ? state.peak / state.paperWhite : 1.f, 1.f,
                                             track.views[outputSlot].frames);
@@ -824,6 +831,7 @@ Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
       height(config.height), bendSize(quality.computeBend ? impl_->skin.bindPose().size() : 0),
       photometric(quality.photometric), jointFiltering(quality.jointFiltering) {
     outputPass = quality.outputPass;
+    bloomPyramid = quality.bloomPyramid;
     initShadows(scene, quality);
     renderer.output().motion.configure(impl_->moving, scene.draws.size());
 }

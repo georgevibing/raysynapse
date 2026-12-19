@@ -39,23 +39,28 @@ window.ready = (async () => {
     };
     // Exposure checks: one frame per call, yielding so mapAsync readings arrive.
     // check.mjs draws a traced step frame by frame and captures each one.
+    // ?bloom runs the bloom pyramid check through the same calls.
+    const kind = new URLSearchParams(location.search).has('bloom') ? 'bloom' : 'exposure';
+    const call = name => mod['_' + kind + name];
     window.exposureDraw = async (step, frame) => {
-        const text = mod.UTF8ToString(mod._exposureFrame(step, frame));
-        if (!text) throw Error(mod.UTF8ToString(mod._exposureStepName(step)) + ' frame ' + frame + ' failed. ' +
+        const text = mod.UTF8ToString(call('Frame')(step, frame));
+        if (!text) throw Error(mod.UTF8ToString(call('StepName')(step)) + ' frame ' + frame + ' failed. ' +
                                window.errors.join('\n'));
+        if (window.errors.length) throw Error(window.errors.join('\n'));
         await gpu.queue.onSubmittedWorkDone();
         await new Promise(requestAnimationFrame);
         return JSON.parse(text).reading;
     };
-    window.exposureInfo = step => ({ name: mod.UTF8ToString(mod._exposureStepName(step)),
-                                     frames: mod._exposureStepFrames(step), trace: !!mod._exposureStepTrace(step) });
+    window.exposureInfo = step => ({ name: mod.UTF8ToString(call('StepName')(step)),
+                                     frames: call('StepFrames')(step), trace: !!call('StepTrace')(step) });
     window.exposureFinish = async (step, readings) => {
         await gpu.queue.onSubmittedWorkDone();
         await new Promise(done => setTimeout(done, 50));
-        const last = JSON.parse(mod.UTF8ToString(mod._exposureFrame(-1 - step, 0)));
+        const last = JSON.parse(mod.UTF8ToString(call('Frame')(-1 - step, 0)));
         if (window.errors.length) throw Error(window.errors.join('\n'));
         const configuration = canvas.getContext('webgpu').getConfiguration?.();
         return { name: window.exposureInfo(step).name, readings, final: last.reading, output: last.output,
+                 refusals: last.refusals,
                  canvas: configuration && { format: configuration.format, toneMapping: configuration.toneMapping },
                  dynamicRange: matchMedia('(dynamic-range: high)').matches ? 'high' : 'standard' };
     };
@@ -65,8 +70,8 @@ window.ready = (async () => {
             readings.push(await window.exposureDraw(step, frame));
         return window.exposureFinish(step, readings);
     };
-    window.exposureSteps = () => mod._exposureSteps();
-    if (new URLSearchParams(location.search).has('exposure')) {
+    window.exposureSteps = () => call('Steps')();
+    if (new URLSearchParams(location.search).has('exposure') || kind === 'bloom') {
         const { vendor, architecture, description } = adapter.info;
         return { vendor, architecture, description };
     }

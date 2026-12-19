@@ -199,12 +199,18 @@ foreach(profile IN ITEMS physical atmosphere)
 endforeach()
 add_custom_target(engine-output-shaders DEPENDS ${outputs})
 set_property(TARGET engine-output-shaders PROPERTY FILES "${outputs}")
+# Bloom pyramid of the output pass. Staged only by engine_stage_bloom.
+set(bloom "${CMAKE_CURRENT_SOURCE_DIR}/shaders/bloom.slang")
+engine_shader(bloomDown "${dir}" bloom-down "${bloom}" bloomDown compute)
+engine_shader(bloomUp "${dir}" bloom-up "${bloom}" bloomUp compute)
+add_custom_target(engine-bloom-shaders DEPENDS "${bloomDown}" "${bloomUp}")
+set_property(TARGET engine-bloom-shaders PROPERTY FILES "${bloomDown};${bloomUp}")
 
 add_custom_target(engine-pipeline-shaders DEPENDS ${passes})
 set_property(TARGET engine-pipeline-shaders PROPERTY FILES "${passes}")
 if(PROJECT_IS_TOP_LEVEL)
     add_dependencies(engine-device engine-forward-shaders engine-hud-shaders engine-pipeline-shaders
-                     engine-output-shaders)
+                     engine-output-shaders engine-bloom-shaders)
 endif()
 if(BUILD_TESTING)
     add_executable(engine-device-tests tests.cpp)
@@ -239,10 +245,18 @@ function(engine_stage_shaders target shaders)
     set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS ${files})
     if(EMSCRIPTEN)
         set_property(TARGET ${target} PROPERTY CXX_SCAN_FOR_MODULES OFF)
-        foreach(file IN LISTS files)
-            get_filename_component(name "${file}" NAME)
-            target_link_options(${target} PRIVATE "SHELL:--preload-file \"${file}@/shaders/${name}\"")
-        endforeach()
+        # Copy into one folder and preload it once. A preload per file outgrew the Windows
+        # command line once a host staged about fifty programs.
+        get_target_property(folder ${target} ENGINE_SHADER_FOLDER)
+        if(NOT folder)
+            set(folder "${CMAKE_CURRENT_BINARY_DIR}/${target}-shaders")
+            set_property(TARGET ${target} PROPERTY ENGINE_SHADER_FOLDER "${folder}")
+            file(MAKE_DIRECTORY "${folder}")
+            target_link_options(${target} PRIVATE "SHELL:--preload-file \"${folder}@/shaders\"")
+        endif()
+        add_custom_command(TARGET ${target} PRE_LINK
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${files} "${folder}"
+            VERBATIM)
     else()
         add_custom_command(TARGET ${target} POST_BUILD
             COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:${target}>/shaders"
@@ -282,6 +296,11 @@ endfunction()
 # Automatic exposure and HDR output. Pair with Quality::outputPass.
 function(engine_stage_output target)
     engine_stage_shaders(${target} engine-output-shaders)
+endfunction()
+
+# Finish::bloomFilter pyramid. Pair with Quality::bloomPyramid and engine_stage_output.
+function(engine_stage_bloom target)
+    engine_stage_shaders(${target} engine-bloom-shaders)
 endfunction()
 
 function(engine_stage_joint_filtering target)

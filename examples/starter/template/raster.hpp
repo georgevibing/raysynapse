@@ -15,6 +15,8 @@ struct Level {
     unsigned shadowMap; // Pixels along a side.
     float bloom;        // Glow around bright things. Zero skips the pass.
     bool autoExposure;  // Meter the view and adapt like an eye. Off uses Lighting::exposure.
+    // Compensation for new content: run once at 0, then use
+    // pipeline->exposure()->metered - log2(1 / (1.2 * Lighting::exposure)). See docs/exposure.md.
     // Sun shadows in cascades fitted to the camera, out to `sunDistance` metres. Zero cascades
     // keeps one sun map around the player. Each cascade holds a page of pageSize² × 4 bytes.
     // See docs/sun-shadows.md in the RaySynapse repository.
@@ -36,6 +38,9 @@ inline engine::gpu::Quality quality(const engine::materials::Environment& sky) {
     // keeps the pass so key 5 can turn on HDR. It builds the output pipelines and zeroes two small
     // buffers at startup: about 8 ms of a 320 ms start on the RTX 4090 test machine.
     q.outputPass = true;
+    // Levels with bloom reserve the pyramid (Finish::bloomFilter): two compute programs at startup
+    // and images from half the view size down. See docs/finish.md#bloom-pyramid.
+    q.bloomPyramid = level().bloom > 0;
     if constexpr (switchQuality) {
         q.sceneSamples = performance.sceneSamples;
         q.shadowResolution = performance.shadowResolution;
@@ -46,6 +51,18 @@ inline engine::gpu::Quality quality(const engine::materials::Environment& sky) {
         q.pageSize = level().pageSize;
     }
     return q;
+}
+// Bloom of every frame. The pyramid keeps the light of small moving highlights steady. Key 4 (the
+// motion filter) compares the older Finish::coverageBloom on the local filter, with guarded history.
+// The pyramid spreads a little of every light over the whole frame: at 0.06 near-black pixels rise
+// by under 2 codes (docs/finish.md#bloom-pyramid). The local filter keeps the level's strength.
+inline constexpr float pyramidBloom = .06f;
+inline void bloom(engine::gpu::Effects& effects, bool motionFilter) {
+    effects.finish.coverageBloom = effects.guardHistory = motionFilter;
+    if (level().bloom > 0 && !motionFilter) {
+        effects.finish.bloomFilter = engine::gpu::BloomFilter::pyramid;
+        effects.finish.bloom = pyramidBloom;
+    }
 }
 // Call after every new pipeline. Without cascades the sun map follows effects.center.
 inline void shadows(engine::gpu::Pipeline& pipeline) {
