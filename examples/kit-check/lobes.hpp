@@ -4,6 +4,7 @@
 // checker. Each frame has a CPU reference from engine/render/lobes.hpp. check.mjs --lobes
 // compares them. Included by main.cpp.
 #pragma once
+#include <engine/device/device.hpp>
 #include <engine/device/pipeline.hpp>
 #include <engine/materials/environment.hpp>
 #include <engine/render/lobes.hpp>
@@ -24,17 +25,80 @@ using namespace engine;
 namespace fs = std::filesystem;
 constexpr unsigned W = 960, H = 540;
 
-enum class Setup { row, row4, rowPages, rowTarget, rowOutput, rowOff, furnace, slab, slab4 };
+enum class Setup {
+    row,
+    row4,
+    rowPages,
+    rowTarget,
+    rowOutput,
+    rowOff,
+    rowBlend,
+    rowCutout,
+    rowCascades,
+    furnace,
+    slab,
+    slab4,
+    shadow,
+    shadowPages,
+    shadowCascades,
+    shadowOff,
+    hostPlain,
+    hostStock,
+    hostBare,
+    hostFlat
+};
 struct Step {
     const char* name;
     Setup setup;
 };
-constexpr std::array steps{Step{"row", Setup::row},           Step{"row-4x", Setup::row4},
-                           Step{"row-pages", Setup::rowPages},   Step{"row-target", Setup::rowTarget},
-                           Step{"row-output", Setup::rowOutput}, Step{"row-off", Setup::rowOff},
-                           Step{"furnace", Setup::furnace},      Step{"slab", Setup::slab},
-                           Step{"slab-4x", Setup::slab4}};
-inline bool isRow(Setup s) { return s != Setup::furnace && s != Setup::slab && s != Setup::slab4; }
+constexpr std::array steps{Step{"row", Setup::row},
+                           Step{"row-4x", Setup::row4},
+                           Step{"row-pages", Setup::rowPages},
+                           Step{"row-target", Setup::rowTarget},
+                           Step{"row-output", Setup::rowOutput},
+                           Step{"row-off", Setup::rowOff},
+                           Step{"row-blend", Setup::rowBlend},
+                           Step{"row-cutout", Setup::rowCutout},
+                           Step{"row-cascades", Setup::rowCascades},
+                           Step{"furnace", Setup::furnace},
+                           Step{"slab", Setup::slab},
+                           Step{"slab-4x", Setup::slab4},
+                           Step{"shadow", Setup::shadow},
+                           Step{"shadow-pages", Setup::shadowPages},
+                           Step{"shadow-cascades", Setup::shadowCascades},
+                           Step{"shadow-off", Setup::shadowOff},
+                           Step{"host-plain", Setup::hostPlain},
+                           Step{"host-stock", Setup::hostStock},
+                           Step{"host-bare", Setup::hostBare},
+                           Step{"host-flat", Setup::hostFlat}};
+inline bool isSlab(Setup s) { return s == Setup::slab || s == Setup::slab4; }
+// The yard: shadows of lobed casters on a lit floor, a moving host shader and a glass pane.
+inline bool isYard(Setup s) { return s >= Setup::shadow; }
+inline bool isRow(Setup s) { return s != Setup::furnace && !isSlab(s) && !isYard(s); }
+// Lobes on in every step but these.
+inline bool lobesOn(Setup s) { return s != Setup::rowOff && s != Setup::shadowOff; }
+// Row blending: every ball at this opacity. Row cutout: even balls below the cutoff.
+constexpr float blendAlpha = .6f, cutAlpha = .3f, cutoff = .5f;
+inline bool cutAway(Setup s, std::size_t ball) { return s == Setup::rowCutout && ball % 2 == 0; }
+
+// Yard casters: their shadow strength is render::lobes::shadowStrength(transmission, metal).
+struct Caster {
+    const char* name;
+    float transmission, metal;
+    glm::vec3 sheen;
+};
+constexpr std::array casters{Caster{"opaque", 0, 0, {0, 0, 0}}, Caster{"glass", 1, 0, {0, 0, 0}},
+                             Caster{"half", .5f, 0, {0, 0, 0}}, Caster{"metal glass", 1, .5f, {0, 0, 0}},
+                             Caster{"cloth", 0, 0, {.8f, .8f, .8f}}};
+constexpr glm::vec3 yardCentre{0, 20, 0};
+constexpr float yardHeight = .9f, yardSpacing = 1.6f;
+inline glm::vec3 casterCentre(std::size_t i) {
+    return yardCentre + glm::vec3(-4 + yardSpacing * float(i), yardHeight, 0);
+}
+// The wave ball (host shader "wave" with lobes) and the pane in front of it.
+inline const glm::vec3 waveCentre = yardCentre + glm::vec3(4.6f, .9f, 1.6f);
+constexpr glm::vec4 waveParameters{.12f, 9, 0, 0}; // Height, radians per unit, per second, phase.
+inline const glm::vec3 paneCentre = waveCentre - glm::vec3(0, 0, .9f);
 
 struct Ball {
     const char* name;
@@ -110,6 +174,7 @@ struct Check {
     render::Scene scene;
     std::vector<Ball> row, white;
     std::size_t firstBall = 0, slabNode = 0, toonNode = 0, controlNode = 0;
+    std::size_t firstYard = 0, yardEnd = 0, waveNode = 0, paneNode = 0;
     std::unique_ptr<materials::Environment> environment;
     std::unique_ptr<gpu::Pipeline> pipeline;
     std::optional<Setup> current;
@@ -172,20 +237,53 @@ struct Check {
         slabNode = b.mesh(b.geometry(render::box(2, slabThickness, 2)), b.material(glass),
                           glm::translate(glm::mat4(1), glm::vec3(0, -10 + slabThickness / 2, 0)))
                        .index();
+        // The yard: a lit floor, the casters, the wave ball and a thin glass pane.
+        firstYard = b.mesh(b.geometry(render::plane(12, 8)),
+                           b.material({.name = "Floor", .base = {.8f, .8f, .8f, 1}, .roughness = 1}),
+                           glm::rotate(glm::translate(glm::mat4(1), yardCentre), -glm::half_pi<float>(), {1, 0, 0}))
+                        .index();
+        for (std::size_t i = 0; i < casters.size(); ++i) {
+            render::Material m{.name = casters[i].name, .base = {.9f, .9f, .9f, 1}, .roughness = .3f,
+                               .metallic = casters[i].metal};
+            m.lobes.transmission = casters[i].transmission;
+            m.lobes.sheenColour = casters[i].sheen;
+            b.mesh(sphere, b.material(m), glm::translate(glm::mat4(1), casterCentre(i)));
+        }
+        render::Material wave{.name = "Wave glass", .base = {.3f, .5f, .9f, 1}, .roughness = .4f, .shader = 1};
+        wave.parameters = waveParameters;
+        wave.displacement = waveParameters.x;
+        wave.lobes = slabLobes();
+        wave.lobes.sheenColour = {.5f, .5f, .5f};
+        waveNode = b.mesh(sphere, b.material(wave), glm::translate(glm::mat4(1), waveCentre)).index();
+        render::Material pane{.name = "Pane", .base = {1, .55f, .55f, 1}, .roughness = 0}; // Tinted, to find it.
+        pane.lobes.transmission = 1;
+        paneNode = b.mesh(b.geometry(render::plane(1.4f, 1.6f)), b.material(pane),
+                          glm::rotate(glm::translate(glm::mat4(1), paneCentre), glm::pi<float>(), {0, 1, 0}))
+                       .index();
+        yardEnd = paneNode + 1;
         scene = b.finish();
     }
 
     render::Material& material(std::size_t node) { return scene.materials[scene.draws[node].material]; }
-    void showRow(bool show) {
+    // Show the row, the yard or else the slab and checker.
+    void show(bool showRow, bool showYard) {
         for (std::size_t i = 0; i < scene.nodes.size(); ++i) {
             const bool ball = i >= firstBall && i < firstBall + row.size();
-            scene.nodes[i].visible = show ? (ball || i == toonNode) : !(ball || i == toonNode || i == controlNode);
+            const bool yard = i >= firstYard && i < yardEnd;
+            scene.nodes[i].visible = showRow ? (ball || i == toonNode) : showYard ? yard : !(ball || i == toonNode || yard);
         }
         scene.nodes[controlNode].visible = false;
     }
     static render::ViewInput rowView() {
         const glm::vec3 eye(0, .6f, 7.5f);
         return {.camera = {eye, glm::normalize(glm::vec3(0) - eye), .6f, float(W) / H, .1f, 40},
+                .width = W, .height = H, .sampling = render::Sampling::single, .jitter = false};
+    }
+    static render::ViewInput yardView() {
+        // From the side the sun shadows fall towards, so each caster leaves its shadow in view.
+        const glm::vec3 eye = yardCentre + glm::vec3(.3f, 5.5f, -9);
+        const glm::vec3 target = yardCentre + glm::vec3(.3f, .4f, .3f);
+        return {.camera = {eye, glm::normalize(target - eye), .75f, float(W) / H, .1f, 60},
                 .width = W, .height = H, .sampling = render::Sampling::single, .jitter = false};
     }
     static render::ViewInput slabView() {
@@ -201,12 +299,14 @@ struct Check {
         gpu::Config config{.width = W, .height = H, .shaderDirectory = root / "shaders", .canvas = "#view"};
         config.debug = debug;
         gpu::Quality quality{.photometric = true};
-        quality.lobes = setup != Setup::rowOff;
-        quality.shaders = {"toon"};
+        quality.lobes = lobesOn(setup);
+        quality.shaders = {"toon", "wave"};
         if (setup == Setup::row4 || setup == Setup::slab4)
             quality.sceneSamples = 4;
-        if (setup == Setup::rowPages)
+        if (setup == Setup::rowPages || setup == Setup::shadowPages)
             quality.shadowPages = 24;
+        if (setup == Setup::rowCascades || setup == Setup::shadowCascades)
+            quality.shadowPages = 4;
         if (setup == Setup::rowOutput)
             quality.outputPass = true;
         if (setup == Setup::furnace) {
@@ -218,24 +318,41 @@ struct Check {
             quality.environment = environment.get();
         }
         pipeline = std::make_unique<gpu::Pipeline>(scene, config, quality);
-        if (setup == Setup::rowPages) {
+        if (setup == Setup::rowPages || setup == Setup::shadowPages) {
             render::shadows::Options options;
             options.directional = true;
             options.bias = .01f;
             pipeline->setShadowPages(options);
         }
+        if (setup == Setup::rowCascades || setup == Setup::shadowCascades)
+            pipeline->setSunCascades(3, 40);
         current = setup;
     }
 
     void draw(Setup setup) {
-        const bool furnace = setup == Setup::furnace, slab = setup == Setup::slab || setup == Setup::slab4;
+        const bool furnace = setup == Setup::furnace, slab = isSlab(setup), yard = isYard(setup);
         const auto& balls = furnace ? white : row;
         for (std::size_t i = 0; i < balls.size(); ++i) {
             auto& m = material(firstBall + i);
-            m.base = {balls[i].base, 1};
+            m.base = {balls[i].base, setup == Setup::rowBlend ? blendAlpha : cutAway(setup, i) ? cutAlpha : 1};
             m.metallic = balls[i].metal;
+            m.blend = setup == Setup::rowBlend;
+            m.cutoff = setup == Setup::rowCutout ? cutoff : 0;
         }
-        showRow(!slab);
+        // The wave ball: lobes and a moving host shader, which draws without them.
+        auto& wave = material(waveNode);
+        wave.lobes = slabLobes();
+        wave.lobes.sheenColour = {.5f, .5f, .5f};
+        wave.shader = 1;
+        wave.parameters = waveParameters;
+        if (setup == Setup::hostPlain)
+            wave.lobes = {};
+        if (setup == Setup::hostStock)
+            wave.shader = -1;
+        if (setup == Setup::hostFlat)
+            wave.parameters.x = 0;
+        show(!slab && !yard, yard);
+        scene.nodes[paneNode].visible = yard && setup != Setup::hostBare && setup != Setup::hostFlat;
         if (furnace) {
             scene.nodes[toonNode].visible = false;
             scene.nodes[controlNode].visible = true;
@@ -255,8 +372,12 @@ struct Check {
             light.radiance = light.ambient = glm::vec3(0);
             light.clear = {0, 0, 0, 1};
         }
+        if (yard)
+            light.ambient = glm::vec3(0); // Shadowed floor is black, so strength reads directly.
         gpu::Effects effects{.extent = 8, .indirect = 0, .feedback = 0, .reflections = 0, .samples = 1};
-        const auto view = slab ? slabView() : rowView();
+        if (yard)
+            effects.center = yardCentre;
+        const auto view = slab ? slabView() : yard ? yardView() : rowView();
         if (setup == Setup::rowTarget) {
             const gpu::RenderTarget target{W, H};
             gpu::Hud hud;
@@ -290,6 +411,18 @@ struct Check {
             json += std::string(json.size() > 1 ? "," : "") + "{\"name\":\"" + name + "\",\"message\":\"" + quoted + "\"}";
         };
         attempt("tracing", {.tracing = gpu::Tracing::automatic});
+        {
+            std::string message = "accepted";
+            try {
+                gpu::Device forward(scene, config);
+            } catch (const std::invalid_argument& e) {
+                message = e.what();
+            }
+            std::string quoted;
+            for (const char c : message)
+                quoted += c == '"' ? std::string("\\\"") : std::string(1, c);
+            json += std::string(json.size() > 1 ? "," : "") + "{\"name\":\"forward-device\",\"message\":\"" + quoted + "\"}";
+        }
         attempt("sample-cutouts", {.sceneSamples = 4, .sampleCutouts = true});
         gpu::Quality joint;
         joint.jointFiltering = true;
@@ -372,7 +505,7 @@ struct Check {
     // Green 255: furnace pixel. `broken` writes the negative control instead.
     void reference(Setup setup, const fs::path& out, bool broken = false) const {
         Image colour, mask;
-        const bool furnace = setup == Setup::furnace, lobed = setup != Setup::rowOff;
+        const bool furnace = setup == Setup::furnace, lobed = lobesOn(setup);
         const auto& balls = furnace ? white : row;
         const auto view = rowView();
         const glm::dvec3 background = glm::dvec3(furnace ? furnaceRadiance : clear) * double(furnace ? furnaceExposure : 1);
@@ -406,6 +539,11 @@ struct Check {
                 }
                 if (lobed && !furnace)
                     hdr += passed(balls[hit->index], n, v, background, lobes);
+                // Straight alpha over the clear colour. The scene copy holds no blended surface.
+                if (setup == Setup::rowBlend)
+                    hdr = hdr * double(blendAlpha) + background * (1 - double(blendAlpha));
+                if (cutAway(setup, hit->index))
+                    hdr = background;
                 colour.set(x, y, display(hdr));
                 const double l = glm::dot(n, glm::normalize(glm::dvec3(sunDirection)));
                 const bool edge = glm::dot(n, v) < .3, terminator = l > -.05 && l < .2;
@@ -415,6 +553,70 @@ struct Check {
         colour.write(out);
         auto maskPath = out;
         mask.write(maskPath.replace_extension(".mask.ppm"));
+    }
+
+    // The yard floor: mask red = caster index + 1 in the core of its shadow, green 255 where the
+    // floor is lit and well away from every shadow, and the strengths each step expects.
+    struct Yard {
+        Image mask;
+        std::string json;
+    };
+    Yard yardReference() const {
+        Yard y;
+        const auto view = yardView();
+        const glm::dvec3 sun = glm::normalize(glm::dvec3(sunDirection));
+        const auto axisDistance = [&](glm::dvec3 p, glm::dvec3 c) { // From the sun ray through p.
+            const glm::dvec3 d = c - p;
+            return glm::length(d - sun * glm::dot(d, sun));
+        };
+        const auto inFront = [&](glm::dvec3 o, glm::dvec3 d, double t) {
+            for (std::size_t i = 0; i < casters.size(); ++i) {
+                const glm::dvec3 q = o - glm::dvec3(casterCentre(i));
+                const double b = glm::dot(q, d), c = glm::dot(q, q) - .6 * .6;
+                if (b * b - c >= 0 && -b < t)
+                    return true;
+            }
+            const glm::dvec3 q = o - glm::dvec3(waveCentre); // The wave ball and its pane.
+            const double b = glm::dot(q, d), c = glm::dot(q, q) - 1.6 * 1.6;
+            return b * b - c >= 0 && -b < t;
+        };
+        for (unsigned py = 0; py < H; ++py)
+            for (unsigned px = 0; px < W; ++px) {
+                const auto ray = view.camera.ray((px + .5f) / W, (py + .5f) / H);
+                const glm::dvec3 o(ray->origin), d(ray->direction);
+                const double t = (double(yardCentre.y) - o.y) / d.y;
+                if (!(t > 0))
+                    continue;
+                const glm::dvec3 p = o + d * t;
+                if (std::abs(p.x - yardCentre.x) > 5.5 || std::abs(p.z - yardCentre.z) > 3.5 || inFront(o, d, t))
+                    continue;
+                int core = 0;
+                bool near = false;
+                for (std::size_t i = 0; i < casters.size(); ++i) {
+                    const double r = axisDistance(p, glm::dvec3(casterCentre(i)));
+                    if (glm::dot(glm::dvec3(casterCentre(i)) - p, sun) > 0) {
+                        if (r < .5 * radius)
+                            core = int(i) + 1;
+                        near = near || r < 2.2 * radius;
+                    }
+                }
+                near = near || axisDistance(p, glm::dvec3(waveCentre)) < 2.5 || axisDistance(p, glm::dvec3(paneCentre)) < 2;
+                if (core)
+                    y.mask.set(px, py, {float(core) / 255.f, 0, 0});
+                else if (!near)
+                    y.mask.set(px, py, {0, 1, 0});
+            }
+        y.json = "{\"casters\":[";
+        for (std::size_t i = 0; i < casters.size(); ++i) {
+            char text[160];
+            std::snprintf(text, sizeof text, "%s{\"name\":\"%s\",\"lobes\":%.4f,\"off\":1,\"before\":%d}",
+                          i ? "," : "", casters[i].name,
+                          render::lobes::shadowStrength(casters[i].transmission, casters[i].metal),
+                          casters[i].transmission > 0 ? 0 : 1);
+            y.json += text;
+        }
+        y.json += "]}";
+        return y;
     }
 
     // The slab: the checker seen through it by exact Snell refraction to its far face.

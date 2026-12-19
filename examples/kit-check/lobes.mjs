@@ -3,13 +3,23 @@
 // Limits frozen in the S6 brief: mean error at most 3 SDR codes per sphere, no black (NaN)
 // pixels, the furnace at most 1.02 times the background, slab edges within 2 px of Snell and
 // the slab tint within 5%. Each check also runs on a negative control that must fail.
+// Added in S6 fix round 1, before any run: each sphere also within 0.5 codes on average, so a
+// small shader-only fault fails (the frozen 3 codes let a view-only sheen fault through at
+// 0.91); transmissive shadows within 0.1 of 1 - transmission x (1 - metallic); a moving host
+// shader on a lobed material draws the same bytes as without the lobes; and the glass pane
+// shows the moved silhouette within 1 px.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PNG } from 'pngjs';
 
-export const STEPS = ['row', 'row-4x', 'row-pages', 'row-target', 'row-output', 'row-off', 'furnace', 'slab', 'slab-4x'];
-const ROWS = ['row', 'row-4x', 'row-pages', 'row-target', 'row-output', 'row-off'];
+const ROWS = ['row', 'row-4x', 'row-pages', 'row-target', 'row-output', 'row-off', 'row-blend', 'row-cutout',
+  'row-cascades'];
+const SHADOWS = ['shadow', 'shadow-pages', 'shadow-cascades', 'shadow-off'];
+export const STEPS = [...ROWS, 'furnace', 'slab', 'slab-4x', ...SHADOWS, 'host-plain', 'host-stock', 'host-bare',
+  'host-flat'];
+// Mean codes per sphere: the frozen limit and the tighter one added in fix round 1.
+const FROZEN = 3, TIGHT = 0.5;
 const BALLS = ['stock', 'sheen', 'anisotropy', 'specular', 'thin', 'volume', 'all'];
 
 export function readPpm(path) {
@@ -67,8 +77,8 @@ function furnace(gpu, mask, background) {
 }
 
 // Light-dark transitions along a row of the slab, to a fraction of a pixel.
-function crossings(image, y, from, to) {
-  const lum = (x) => image.rgb[(y * image.width + x) * 3 + 1];
+function crossings(image, y, from, to, channel = 1) {
+  const lum = (x) => image.rgb[(y * image.width + x) * 3 + channel];
   const out = [];
   let lo = 255, hi = 0;
   for (let x = from; x < to; ++x) [lo, hi] = [Math.min(lo, lum(x)), Math.max(hi, lum(x))];
@@ -111,6 +121,94 @@ function tint(gpu, reference, mask) {
   return { ratio: ratio.map((r) => r / count), count };
 }
 
+// Shadow strength per caster: 1 - floor in its shadow core / lit floor, in linear radiance.
+export function strengths(image, mask) {
+  const sums = new Map();
+  let lit = 0, count = 0;
+  for (let i = 0; i < mask.width * mask.height; ++i) {
+    const value = linear(image.rgb[i * 3 + 1]);
+    if (mask.rgb[i * 3 + 1]) {
+      lit += value;
+      ++count;
+    } else if (mask.rgb[i * 3]) {
+      const e = sums.get(mask.rgb[i * 3]) ?? { sum: 0, count: 0 };
+      e.sum += value;
+      ++e.count;
+      sums.set(mask.rgb[i * 3], e);
+    }
+  }
+  const floor = lit / count;
+  return { floor, count, casters: [...sums].sort((a, b) => a[0] - b[0]).map(([, e]) => ({ strength: 1 - e.sum / e.count / floor, count: e.count })) };
+}
+function shadows(read, ref, references) {
+  const lines = [];
+  const expected = JSON.parse(readFileSync(join(references, 'yard.json'), 'utf8')).casters;
+  const mask = ref('yard.mask');
+  const worst = (got, key) => Math.max(...got.casters.map((c, i) => Math.abs(c.strength - expected[i][key])));
+  for (const step of SHADOWS) {
+    const got = strengths(read(step), mask);
+    const key = step === 'shadow-off' ? 'off' : 'lobes';
+    lines.push(`${step}: shadow strength ` + got.casters.map((c, i) => `${expected[i].name} ${c.strength.toFixed(3)} ` +
+      `(expected ${expected[i][key]}, ${c.count} px)`).join(', ') + ` over ${got.count} lit floor pixels`);
+    assert(got.count > 1000 && got.casters.length === expected.length && got.casters.every((c) => c.count > 50),
+      `${step}: too few floor pixels`);
+    assert(worst(got, key) <= 0.1, `${step}: a shadow strength is ${worst(got, key).toFixed(3)} from ${key}`);
+    if (key === 'lobes') {
+      // Negative controls: glass as opaque (lobes off) and glass without a shadow (round 1).
+      assert(worst(got, 'off') > 0.1, `${step}: negative control passed, shadows ignore transmission`);
+      assert(worst(got, 'before') > 0.1, `${step}: negative control passed, partial glass casts nothing`);
+    } else assert(worst(got, 'lobes') > 0.1, `${step}: negative control passed, lobes off matches lobes on`);
+  }
+  return lines;
+}
+// The wave ball has lobes and a moving host shader. It must draw the same bytes as with the
+// lobes cleared, and the glass pane in front must show its moved silhouette.
+function hosted(read) {
+  const lines = [];
+  const lobed = read('shadow'), plain = read('host-plain'), stock = read('host-stock');
+  const bare = read('host-bare'), flat = read('host-flat');
+  const differ = (a, b, limit = 0) => {
+    let n = 0;
+    for (let i = 0; i < a.rgb.length; ++i) n += Math.abs(a.rgb[i] - b.rgb[i]) > limit;
+    return n;
+  };
+  const same = differ(lobed, plain), control = differ(lobed, stock);
+  lines.push(`host shader with lobes against without: ${same} differing bytes (negative control, ` +
+    `stock lobes instead of the host shader: ${control})`);
+  assert.equal(same, 0, 'a moving host shader with lobes draws differently from the same shader without them');
+  assert(control > 1000, 'negative control passed, the host shader and the lobes draw alike');
+  // The pane: on each row, its extent is where it tints the frame. Inside it, every light-dark
+  // crossing of the frame without the pane must have one within 1 px through the pane.
+  const extent = (y) => {
+    let first = -1, last = -1;
+    for (let x = 0; x < bare.width; ++x) {
+      const i = (y * bare.width + x) * 3;
+      if (Math.abs(lobed.rgb[i + 1] - bare.rgb[i + 1]) > 8) [first, last] = [first < 0 ? x : first, x];
+    }
+    return [first + 4, last - 4];
+  };
+  const rows = (a, b) => {
+    let worst = 0, matched = 0;
+    for (let y = 0; y < bare.height; y += 2) {
+      const [x0, x1] = extent(y);
+      if (x1 - x0 < 24) continue;
+      // Red, which the pane's tint leaves almost unchanged.
+      const p = crossings(a, y, x0, x1, 0), q = crossings(b, y, x0, x1, 0);
+      for (const x of q) {
+        worst = Math.max(worst, Math.min(Infinity, ...p.map((f) => Math.abs(f - x))));
+        ++matched;
+      }
+    }
+    return { worst, matched };
+  };
+  const through = rows(lobed, bare), moved = rows(flat, bare);
+  lines.push(`pane over the moving surface: ${through.matched} crossings within ${through.worst.toFixed(2)} px of ` +
+    `the frame without the pane (negative control, surface not moved: ${moved.worst.toFixed(2)} px)`);
+  assert(through.matched >= 20 && through.worst <= 1, `the pane shows the moved surface ${through.worst} px away`);
+  assert(moved.worst > 1, 'negative control passed, the surface does not move');
+  return lines;
+}
+
 export function checkLobes(dir, references = dir) {
   const lines = [];
   const read = (name) => readImage(join(dir, `${name}.png`));
@@ -119,7 +217,8 @@ export function checkLobes(dir, references = dir) {
     const results = compare(read(step), ref(step), ref(`${step}.mask`));
     lines.push(`${step}: ` + results.map((r) => `${r.ball} ${r.mean.toFixed(2)}`).join(', '));
     for (const r of results) {
-      assert(r.mean <= 3, `${step}: ${r.ball} is ${r.mean.toFixed(2)} codes from the CPU reference`);
+      assert(r.mean <= FROZEN, `${step}: ${r.ball} is ${r.mean.toFixed(2)} codes from the CPU reference`);
+      assert(r.mean <= TIGHT, `${step}: ${r.ball} is ${r.mean.toFixed(2)} codes, over the ${TIGHT} bound`);
       assert.equal(r.black, 0, `${step}: ${r.ball} has ${r.black} black pixels where the reference is lit`);
     }
   }
@@ -136,6 +235,9 @@ export function checkLobes(dir, references = dir) {
   for (const [ball, value] of heat)
     if (ball !== 8) assert(value <= 1.02, `furnace: ${named(ball)} reaches ${value.toFixed(4)} of the background`);
   assert(heat.get(8) > 1.02, `negative control: the glowing sphere reaches only ${heat.get(8)?.toFixed(4)}`);
+
+  lines.push(...shadows(read, ref, references));
+  lines.push(...hosted(read));
 
   const edges = JSON.parse(readFileSync(join(references, 'slab.json'), 'utf8')).edges;
   const wrong = JSON.parse(readFileSync(join(references, 'slab-negative.json'), 'utf8')).edges;
