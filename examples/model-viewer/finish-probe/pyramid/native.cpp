@@ -79,7 +79,8 @@ int run(int argc, char** argv) {
     context.gpu->GetCopyableFootprints(&linearDesc, 0, 1, 0, &layout, nullptr, nullptr, &uploadBytes);
     const auto upload = context.buffer(uploadBytes, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD, L"Probe field");
     const UINT64 resultBytes = pixels * 16;
-    const auto output = context.buffer(resultBytes, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_HEAP_TYPE_DEFAULT,
+    // Buffers start in COMMON and are promoted to unordered access by the dispatch.
+    const auto output = context.buffer(resultBytes, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT,
                                        L"Probe glow", D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     const auto readback = context.buffer(resultBytes, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_HEAP_TYPE_READBACK, L"Probe readback");
     const auto constants = context.buffer(256, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD, L"Probe frame");
@@ -103,6 +104,7 @@ int run(int argc, char** argv) {
     constexpr auto READABLE = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
     const auto allocator = context.allocator();
     const auto list = context.commandList(*allocator.Get());
+    check(list->Close(), "Close new list");
     std::vector<float> results(fields.size());
     for (std::uint32_t c = 0; c < count; ++c) {
         {
@@ -134,8 +136,7 @@ int run(int argc, char** argv) {
         transition(*list.Get(), *output.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
         list->CopyBufferRegion(readback.Get(), 0, output.Get(), 0, resultBytes);
         transition(*list.Get(), *output.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        check(list->Close(), "Close list");
-        context.wait(context.submit(*list.Get()));
+        context.wait(context.submit(*list.Get())); // submit closes the list.
         context.diagnostics();
         Mapping map(*readback.Get(), {0, SIZE_T(resultBytes)});
         std::memcpy(results.data() + c * pixels * 4, map.data(), resultBytes);
