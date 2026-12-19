@@ -17,7 +17,7 @@ import {
   which,
 } from '../../tools/toolchain.mjs';
 import { defaultBasisCacheDir } from '../../engine/assets/basis.mjs';
-import { findBrowser, killProcessTree, registerCleanup, runWebScript, runWebSmoke } from './browser.mjs';
+import { findBrowser, hasLinuxHardwareGpu, killProcessTree, registerCleanup, runWebScript, runWebSmoke } from './browser.mjs';
 import { comparePngFiles } from './compare.mjs';
 import {
   CODES,
@@ -177,6 +177,16 @@ function fitJsonBudget(report, maxBytes = MAX_JSON_BYTES) {
 
 function probeGpuAdapters(env = process.env) {
   if (!windows) {
+    if (process.platform === 'linux' && (env.RAYSYNAPSE_SOFTWARE_GPU === '1' || !hasLinuxHardwareGpu('linux'))) {
+      return {
+        ok: true,
+        softwareAdapter: true,
+        found: 'No Linux hardware GPU (/dev/dri/renderD* unavailable); headless web checks use Chromium software WebGPU (SwiftShader — frame timings are not hardware-representative)',
+        adapters: [],
+        requiredFor: ['windows'],
+        fix: null,
+      };
+    }
     return {
       ok: true,
       found: 'Hardware WebGPU adapter checked when browser launches',
@@ -1196,7 +1206,8 @@ export function formatCheckText(report) {
   const lines = [];
   for (const [target, p] of Object.entries(report.players)) {
     if (p.ok) {
-      lines.push(`${target}: ok (${p.frames} frames, median ${p.medianMs} ms, worst ${p.worstMs} ms)`);
+      const sw = p.softwareAdapter ? ' [software WebGPU; timings not hardware-representative]' : '';
+      lines.push(`${target}: ok (${p.frames} frames, median ${p.medianMs} ms, worst ${p.worstMs} ms)${sw}`);
       if (p.screenshot) lines.push(`  PNG:   ${p.screenshot}`);
       if (p.state) lines.push(`  State: ${p.state}`);
     } else {
@@ -1225,7 +1236,8 @@ export function formatShotText(report) {
     if (report.log) lines.push(`Log: ${report.log}`);
     return lines.join('\n');
   }
-  const lines = [`shot (${report.target}): ok (${report.frames} frames, median ${report.medianMs} ms, worst ${report.worstMs} ms)`];
+  const sw = report.softwareAdapter ? ' [software WebGPU; timings not hardware-representative]' : '';
+  const lines = [`shot (${report.target}): ok (${report.frames} frames, median ${report.medianMs} ms, worst ${report.worstMs} ms)${sw}`];
   for (const s of report.shots) lines.push(`  ${s.name} (frame ${s.frame}): ${s.screenshot}  ${s.state}`);
   return lines.join('\n');
 }

@@ -12,7 +12,8 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { deflateSync } from 'node:zlib';
 import { acquireProjectLock, buildPlayer, pruneRunDirs } from './agent.mjs';
-import { runWebScript, runWebSmoke } from './browser.mjs';
+import { detectSoftwareAdapter, launchArgs, runWebScript, runWebSmoke } from './browser.mjs';
+import { check as checkWebSupport } from './template/host/web/support.js';
 import { comparePngFiles, decodePng, encodePng } from './compare.mjs';
 import { createProject } from './create.mjs';
 import { CODES, MAX_MESSAGE_CHARS, MAX_PROBLEMS, boundProblems, emscriptenInstallFix, parseBuildProblems, playwrightInstallFix, renderErrorsDoc } from './errors.mjs';
@@ -1103,4 +1104,35 @@ test('offline ./dev docs works for index, module, recipe, symbol and negative co
   const missJson = JSON.parse(miss.stdout);
   assertCliSchema(missJson, 'docs missing --json');
   assert.equal(missJson.problems[0].code, 'RS-DOCS-NOT-FOUND');
+});
+
+test('Linux software WebGPU uses Dawn Vulkan SwiftShader (WebGPU-only), flags softwareAdapter and retries fallback adapter', async () => {
+  const swArgs = launchArgs(false, {}, 'en-US', { platform: 'linux', softwareGpu: true });
+  assert(swArgs.includes('--enable-unsafe-webgpu'));
+  assert(swArgs.includes('--use-vulkan=swiftshader'));
+  assert(swArgs.includes('--enable-unsafe-swiftshader'));
+  assert(!swArgs.some((a) => /webgl/i.test(a)), 'Software WebGPU args must never use WebGL');
+
+  assert.equal(detectSoftwareAdapter({ support: { slow: true }, adapter: {} }), true);
+  assert.equal(detectSoftwareAdapter({ adapter: { vendor: 'google', architecture: 'swiftshader', isFallbackAdapter: true } }), true);
+  assert.equal(detectSoftwareAdapter({ adapter: { vendor: 'nvidia', architecture: 'ada', description: 'RTX 4090', isFallbackAdapter: false } }), false);
+
+  // support.js check() retries forceFallbackAdapter: true when high-performance returns null.
+  let calls = [];
+  const fakeDevice = { destroy() {} };
+  const fakeFallback = { info: { vendor: 'google', architecture: 'swiftshader', isFallbackAdapter: true }, features: new Set(), requestDevice: async () => fakeDevice };
+  const res = await checkWebSupport({
+    secure: true,
+    agent: 'Chrome/153 Linux',
+    gpu: {
+      requestAdapter: async (opts) => {
+        calls.push(opts);
+        return opts?.forceFallbackAdapter ? fakeFallback : null;
+      },
+    },
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.slow, true);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].forceFallbackAdapter, true);
 });

@@ -4,7 +4,7 @@
 // Every operation runs under a strict watchdog that force-closes Chromium and the server on
 // timeout or SIGINT/SIGTERM so no browser process or port is ever left behind.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { accessSync, constants as fsConstants, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
@@ -156,11 +156,13 @@ export function findBrowser(project, root, env = process.env) {
       fix: playwrightInstallFix(installedChromium),
     };
   }
-  let executable = null;
-  try {
-    executable = mod.chromium.executablePath();
-  } catch {
-    executable = null;
+  let executable = env.RAYSYNAPSE_CHROMIUM_EXECUTABLE || env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || null;
+  if (!executable) {
+    try {
+      executable = mod.chromium.executablePath();
+    } catch {
+      executable = null;
+    }
   }
   if (!executable || !existsSync(executable)) {
     return {
@@ -182,16 +184,59 @@ export function findBrowser(project, root, env = process.env) {
   };
 }
 
-function launchArgs(disableWebgpu, env = process.env, locale = 'en-US') {
+// Check whether this Linux host has a readable/writable /dev/dri/renderD* hardware GPU node.
+export function hasLinuxHardwareGpu(platform = process.platform, driDir = '/dev/dri') {
+  if (platform !== 'linux') return true;
+  if (!existsSync(driDir)) return false;
+  try {
+    const nodes = readdirSync(driDir).filter((name) => /^renderD\d+$/.test(name));
+    return nodes.some((name) => {
+      try {
+        accessSync(join(driDir, name), fsConstants.R_OK | fsConstants.W_OK);
+        return true;
+      } catch {
+        return false;
+      }
+    });
+  } catch {
+    return false;
+  }
+}
+
+export function detectSoftwareAdapter(info) {
+  if (!info) return false;
+  if (info.support?.slow === true) return true;
+  if (info.adapter?.isFallbackAdapter === true) return true;
+  const text = [info.adapter?.vendor, info.adapter?.architecture, info.adapter?.description]
+    .filter(Boolean)
+    .join(' ');
+  return /swiftshader|llvmpipe|software|microsoft basic render|\bwarp\b/i.test(text);
+}
+
+export function launchArgs(disableWebgpu, env = process.env, locale = 'en-US', { platform = process.platform, softwareGpu } = {}) {
   const extra = (env.RAYSYNAPSE_BROWSER_ARGS ?? '').split(/\s+/).filter(Boolean);
   const langArg = locale ? [`--lang=${locale}`] : [];
   if (disableWebgpu) {
     return ['--disable-blink-features=WebGPU', '--disable-gpu', ...langArg, ...extra];
   }
+  const useSoftware = softwareGpu ?? (env.RAYSYNAPSE_SOFTWARE_GPU === '1' || (platform === 'linux' && !hasLinuxHardwareGpu(platform)));
+  if (useSoftware && platform === 'linux') {
+    // Software WebGPU via Dawn Vulkan SwiftShader (WebGPU-only, never WebGL).
+    return [
+      '--enable-unsafe-webgpu',
+      '--enable-features=Vulkan',
+      '--use-vulkan=swiftshader',
+      '--enable-unsafe-swiftshader',
+      '--ignore-gpu-blocklist',
+      '--disable-gpu-sandbox',
+      ...langArg,
+      ...extra,
+    ];
+  }
   return [
     '--enable-unsafe-webgpu',
     '--force-high-performance-gpu',
-    ...(process.platform === 'win32' ? ['--use-angle=d3d11'] : []),
+    ...(platform === 'win32' ? ['--use-angle=d3d11'] : []),
     ...langArg,
     ...extra,
   ];
@@ -296,11 +341,14 @@ export async function runWebSmoke({
       const server = await startStaticServer(player);
       if (ctx.timedOut) { await forceClose(null, server); throw new WatchdogTimeout(timeoutMs); }
       ctx.server = server;
-      const browser = await browserInfo.module.chromium.launch({
-        channel: 'chromium',
+      const launchOpts = {
         headless: true,
         args: launchArgs(disableWebgpu, env, locale),
-      });
+        ...(env.RAYSYNAPSE_CHROMIUM_EXECUTABLE || env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
+          ? { executablePath: browserInfo.executable }
+          : { channel: 'chromium' }),
+      };
+      const browser = await browserInfo.module.chromium.launch(launchOpts);
       if (ctx.timedOut) { await forceClose(browser, ctx.server); throw new WatchdogTimeout(timeoutMs); }
       ctx.browser = browser;
       const context = browser.newContext
@@ -340,6 +388,7 @@ export async function runWebSmoke({
       }));
       lastFrame = Math.max(lastFrame, info.frames ?? 0);
       const adapterName = [info.adapter?.vendor, info.adapter?.architecture, info.adapter?.description].filter(Boolean).join(' ');
+      const softwareAdapter = detectSoftwareAdapter(info);
       if (info.state !== 'done' || pageErrors.length || consoleErrors.some((e) => /uncaptured|validation|Graphics error/i.test(e))) {
         const failed = classifyWebFailure(info, consoleErrors, pageErrors);
         return {
@@ -349,6 +398,7 @@ export async function runWebSmoke({
           medianMs: info.timing?.medianMs ?? 0,
           worstMs: info.timing?.worstMs ?? 0,
           adapter: adapterName,
+          softwareAdapter,
           screenshot: null,
           state: null,
           rawLog: logLines.join('\n'),
@@ -374,6 +424,7 @@ export async function runWebSmoke({
         medianMs: Math.round((info.timing?.medianMs ?? 0) * 1000) / 1000,
         worstMs: Math.round((info.timing?.worstMs ?? 0) * 1000) / 1000,
         adapter: adapterName,
+        softwareAdapter,
         screenshot: pngPath,
         state: statePath,
         rawLog: logLines.join('\n'),
@@ -429,11 +480,14 @@ export async function runWebScript({
       const server = await startStaticServer(player);
       if (ctx.timedOut) { await forceClose(null, server); throw new WatchdogTimeout(timeoutMs); }
       ctx.server = server;
-      const browser = await browserInfo.module.chromium.launch({
-        channel: 'chromium',
+      const launchOpts = {
         headless: true,
         args: launchArgs(disableWebgpu, env, locale),
-      });
+        ...(env.RAYSYNAPSE_CHROMIUM_EXECUTABLE || env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
+          ? { executablePath: browserInfo.executable }
+          : { channel: 'chromium' }),
+      };
+      const browser = await browserInfo.module.chromium.launch(launchOpts);
       if (ctx.timedOut) { await forceClose(browser, ctx.server); throw new WatchdogTimeout(timeoutMs); }
       ctx.browser = browser;
       const context = browser.newContext
@@ -466,9 +520,10 @@ export async function runWebScript({
       }));
       let info = await readInfo();
       adapterName = [info.adapter?.vendor, info.adapter?.architecture, info.adapter?.description].filter(Boolean).join(' ');
+      const softwareAdapter = detectSoftwareAdapter(info);
       if (info.state !== 'script') {
         const failed = classifyWebFailure(info, consoleErrors, pageErrors);
-        return { ok: false, stage: failed.stage, frames: info.frames, medianMs: 0, worstMs: 0, adapter: adapterName, shots: [], rawLog: logLines.join('\n'), problems: failed.problems };
+        return { ok: false, stage: failed.stage, frames: info.frames, medianMs: 0, worstMs: 0, adapter: adapterName, softwareAdapter, shots: [], rawLog: logLines.join('\n'), problems: failed.problems };
       }
 
       stage = 'run';
@@ -514,6 +569,7 @@ export async function runWebScript({
         medianMs: sorted.length ? Math.round(sorted[sorted.length >> 1] * 1000) / 1000 : 0,
         worstMs: sorted.length ? Math.round(sorted[sorted.length - 1] * 1000) / 1000 : 0,
         adapter: adapterName,
+        softwareAdapter,
         shots,
         rawLog: logLines.join('\n'),
         problems: [],

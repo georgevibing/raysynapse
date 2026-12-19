@@ -171,7 +171,8 @@
         "ok": { "type": "boolean" },
         "found": { "type": ["string", "null"] },
         "fix": { "type": ["string", "null"] },
-        "requiredFor": { "type": "array", "items": { "type": "string" } }
+        "requiredFor": { "type": "array", "items": { "type": "string" } },
+        "softwareAdapter": { "type": "boolean" }
       }
     },
     "doctorOutput": {
