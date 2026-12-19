@@ -1,4 +1,5 @@
 #pragma once
+#include "ambient-occlusion.hpp"
 #include "device.hpp"
 #include "frame-stats.hpp"
 #include "output.hpp"
@@ -71,6 +72,10 @@ struct Quality {
     // Reserve the output pass for Effects::exposure automatic and setOutput HDR. Requires
     // photometric raster and engine_stage_output. See docs/exposure.md and docs/hdr-display.md.
     bool outputPass = false;
+    // Reserve ambient occlusion for Effects::ambientOcclusion: readable camera depth, two
+    // compute programs and 12 bytes a pixel for each view that turns it on. Requires
+    // photometric raster and engine_stage_ambient_occlusion. See docs/ambient-occlusion.md.
+    bool ambientOcclusion = false;
 };
 
 #ifdef ENGINE_STUDIO_BENCHMARK
@@ -149,6 +154,8 @@ struct Effects {
     bool guardHistory = false;
     // Manual by default. Automatic needs Quality::outputPass. See docs/exposure.md.
     Exposure exposure{};
+    // Off by default. Needs Quality::ambientOcclusion. See docs/ambient-occlusion.md.
+    AmbientOcclusion ambientOcclusion{};
     bool operator==(const Effects&) const = default;
 
     [[nodiscard]] float motionStart(unsigned firstDynamic, std::size_t drawCount) const {
@@ -420,6 +427,7 @@ class Pipeline final {
     void configureTargets(std::span<const RenderTarget> list);
     void presentTargets(const Hud& hud, glm::vec4 clear);
     bool outputPass = false, hdrRequested = false;
+    bool occlusionReserved = false; // Quality::ambientOcclusion
     void applyOutput(const Output& output);
     [[nodiscard]] OutputState outputState() const;
     // Slot 0 is the window, slot 1 + i render target i.

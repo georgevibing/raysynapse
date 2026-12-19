@@ -13,12 +13,11 @@ struct alignas(16) Constants {
     glm::vec4 finishTone, finishBloom;
     glm::vec4 fog, optics;
     materials::Probes probes;
-    std::byte padding[16]{};
-
+    glm::vec4 occlusion{}; // Ambient occlusion: x strength or 0, zw field size. Zero while off.
 };
 static_assert(sizeof(Constants) == 768 && sizeof(Constants) % 256 == 0 &&
               offsetof(Constants, screen) == 352 && offsetof(Constants, finishTone) == 512 &&
-              offsetof(Constants, finishBloom) == 528);
+              offsetof(Constants, finishBloom) == 528 && offsetof(Constants, occlusion) == 752);
 void validateFinish(const Finish& finish);
 bool finishEnabled(const Finish& finish) noexcept;
 Constants constants(const render::FramePacket<1>& packet, const Lighting& lighting, const Effects& effects,
