@@ -14,7 +14,7 @@ In `--json` mode each entry in `problems` has the shape:
 }
 ```
 
-`file`, `line`, `column`, `stage` and `fix` are included whenever known. Messages name the offending file, asset or setting.
+`file`, `line`, `column`, `stage` and `fix` are included whenever known. Output is bounded to at most 20 deduplicated problems (messages capped at 400 characters); any additional diagnostics are counted in `dropped` and written in full to the `log` file.
 
 ## CLI
 
@@ -23,6 +23,8 @@ In `--json` mode each entry in `problems` has the shape:
 | `RS-CLI-OPTION` | An unrecognised flag or out-of-range option value was passed to ./dev. | Run ./dev help or ./dev list --json to see valid commands and flags. |
 | `RS-CLI-TARGET` | Conflicting target flags (such as --windows with --web) were passed, or --windows was requested on a non-Windows host. | Choose one of --windows, --web or --all (use --web on macOS and Linux). |
 | `RS-CLI-ARGUMENT` | A command did not receive a required argument (such as a folder for new, two PNGs for compare, or --input for shot). | Supply the required arguments shown by ./dev help. |
+| `RS-CLI-BUSY` | A second ./dev check, ./dev shot or ./dev build started while another run holds the project lock in out/.dev-check.lock. | Wait for the running command to finish or stop its PID, then rerun. |
+| `RS-INTERNAL` | An unhandled exception (such as a filesystem permission or path conflict error) occurred while executing the command. | Inspect the message and log file on disk, fix the path or permissions issue, and rerun. |
 
 ## Setup
 
@@ -35,12 +37,12 @@ In `--json` mode each entry in `problems` has the shape:
 | `RS-SETUP-NODE` | Node.js is older than version 24. | Install Node.js 24 LTS or newer from https://nodejs.org/. |
 | `RS-SETUP-GIT` | git is not on PATH when needed to restore or upgrade the pinned renderer. | Install git from https://git-scm.com/ and reopen your terminal. |
 | `RS-SETUP-VS` | Visual Studio 2022+ with Desktop development with C++ was not detected, or vcvars64.bat failed to configure the x64 environment. | Install Visual Studio 2022 or newer with Desktop development with C++ from https://visualstudio.microsoft.com/downloads/ or pass --web. |
-| `RS-SETUP-CMAKE` | cmake is neither on PATH nor bundled in an installed Visual Studio. | Install CMake 3.28+ (winget install Kitware.CMake on Windows, brew install cmake on macOS, or your package manager on Linux). |
-| `RS-SETUP-NINJA` | ninja is neither on PATH nor bundled in an installed Visual Studio. | Install Ninja (winget install Ninja-build.Ninja on Windows, brew install ninja on macOS, or your package manager on Linux). |
-| `RS-SETUP-EMSCRIPTEN` | EMSDK is unset and no emsdk installation was found on PATH, beside the checkout, or in the home directory. | Install emsdk 7.0.5 (git clone https://github.com/emscripten-core/emsdk && emsdk install 7.0.5 && emsdk activate 7.0.5) and set EMSDK. |
+| `RS-SETUP-CMAKE` | cmake is neither on PATH nor bundled in an installed Visual Studio. | Install CMake 3.28+ (`winget install Kitware.CMake` on Windows, `brew install cmake` on macOS, or your Linux package manager). |
+| `RS-SETUP-NINJA` | ninja is neither on PATH nor bundled in an installed Visual Studio. | Install Ninja (`winget install Ninja-build.Ninja` on Windows, `brew install ninja` on macOS, or your Linux package manager). |
+| `RS-SETUP-EMSCRIPTEN` | EMSDK is unset and no emsdk installation was found on PATH, beside the checkout, in out/tools/emsdk or in the home directory. | Clone https://github.com/emscripten-core/emsdk, `cd emsdk`, run `emsdk install 7.0.5` and `emsdk activate 7.0.5`, and set `EMSDK` to that folder. |
 | `RS-SETUP-SLANG` | SLANGC points to a missing file, slangc could not be downloaded or unpacked, or its SHA-256 did not match. | Check SLANGC and network access, or download Slang 2026.24 from https://github.com/shader-slang/slang/releases/tag/v2026.24. |
 | `RS-SETUP-IMPORTER` | Installing @gltf-transform/core and pngjs in the renderer folder failed. | Run pnpm install --frozen-lockfile in the renderer folder (install pnpm with npm install --global pnpm). |
-| `RS-SETUP-BROWSER` | Playwright could not be loaded or its Chromium executable is not installed for headless WebGPU checks. | Install playwright-core and Chromium (npx playwright install chromium) or set PLAYWRIGHT_PATH to an installed playwright/playwright-core folder. |
+| `RS-SETUP-BROWSER` | Playwright could not be loaded or its Chromium executable is not installed for headless WebGPU checks. | Run: npm --prefix out/tools/playwright install --no-save playwright-core && npx --prefix out/tools/playwright playwright-core install chromium (or set PLAYWRIGHT_PATH to an existing playwright-core directory). |
 | `RS-SETUP-PORT` | Another process is already listening on 127.0.0.1 at the chosen port. | Pass --port 0 to pick a free port automatically, or stop the other server. |
 | `RS-SETUP-PROJECT-DIR` | The target folder is inside the RaySynapse checkout, already contains files, or uses forbidden shell characters. | Choose a new or empty folder outside the RaySynapse checkout without quotes, $, ; or %. |
 
@@ -67,7 +69,7 @@ In `--json` mode each entry in `problems` has the shape:
 | `RS-BUILD-CPP` | The C++ compiler (MSVC or Emscripten/Clang) reported an error compiling a source or header file. | Fix the C++ error at the reported file and line, then rerun ./dev check --json. |
 | `RS-BUILD-SHADER` | slangc rejected a .slang file under shaders/. | Fix the Slang syntax or type error at the reported shader file and line, then rerun ./dev check --json. |
 | `RS-BUILD-LINK` | The linker reported unresolved symbols, duplicate definitions, or missing libraries. | Fix the missing or conflicting symbol definition and check target_link_libraries in CMakeLists.txt. |
-| `RS-BUILD-FAILED` | The build command exited with a nonzero status without a more specific compiler or importer diagnostic. | Read the build output on stderr, fix the first error, and rerun (add --clean if stale build files remain). |
+| `RS-BUILD-FAILED` | The build command exited with a nonzero status without a more specific compiler or importer diagnostic. | Read the build log file, fix the first error, and rerun (add --clean if stale build files remain). |
 
 ## Run
 
@@ -76,9 +78,9 @@ In `--json` mode each entry in `problems` has the shape:
 | `RS-RUN-START` | The native executable or browser page failed during startup or Game construction before drawing frame 1. | Inspect the startup error message and verify built shaders, content files and graphics adapter. |
 | `RS-RUN-EXCEPTION` | The game threw a C++ std::exception or an unhandled browser page error during update() or draw(). | Fix the exception reported in message and rerun ./dev check --json. |
 | `RS-RUN-D3D12-DEBUG` | The D3D12 debug layer emitted a warning or error while running the Windows player with --debug. | Inspect the D3D12 message ID and description; fix the invalid resource state, shader binding or draw call. |
-| `RS-RUN-WEBGPU-UNAVAILABLE` | navigator.gpu is unavailable, the page is not in a secure context, no adapter was returned, or requestDevice() failed. | Use desktop Chromium/Edge with hardware WebGPU enabled (graphics acceleration on, updated driver). RaySynapse browsers are WebGPU-only. |
+| `RS-RUN-WEBGPU-UNAVAILABLE` | navigator.gpu is unavailable, the page is not in a secure context, no adapter was returned, or requestDevice() failed. | Use desktop Chromium or Edge with hardware WebGPU enabled (graphics acceleration on, updated driver). Browser rendering is WebGPU-only. |
 | `RS-RUN-WEBGPU-ERROR` | The WebGPU device emitted an uncapturederror event or lost the graphics device during execution. | Inspect the WebGPU validation message, fix the shader/binding/pipeline issue, and rerun ./dev check --web --json. |
-| `RS-RUN-TIMEOUT` | A build or player run did not finish within the configured timeout. | Check for an infinite loop or stall in update()/draw(), or raise --timeout if a cold build needs longer. |
+| `RS-RUN-TIMEOUT` | A build or player run did not finish within the configured timeout (for example due to an infinite loop in update()). | Check for an infinite loop or stall in update()/draw(), or raise --timeout if a cold build needs longer. |
 | `RS-RUN-CRASH` | The player process exited with a nonzero code or signal without producing its expected report or frame. | Run the player directly or under a debugger to inspect the crash. |
 
 ## Shot
@@ -87,13 +89,13 @@ In `--json` mode each entry in `problems` has the shape:
 | --- | --- | --- |
 | `RS-SHOT-SCRIPT-READ` | The file passed to --input does not exist or the script text is not valid JSON. | Pass a valid JSON file path or inline JSON array/object to --input. |
 | `RS-SHOT-SCRIPT-INVALID` | A script step has an unknown action, invalid key name, negative/non-finite duration, out-of-range stick/size, or invalid/duplicate shot name. | Use valid steps (hold, press, wait, stick, look/pointer, shot) and key names from host/game.hpp (see docs/agents.md). |
-| `RS-SHOT-NO-OUTPUT` | A player finished without writing one of the PNG or JSON state files requested by the script. | Check stderr and ensure the player rendered at least one frame and the output directory is writable. |
+| `RS-SHOT-NO-OUTPUT` | A player finished without writing one of the PNG or JSON state files requested by the script. | Check the log file and ensure the player rendered at least one frame and the output directory is writable. |
 
 ## Compare
 
 | Code | Cause | Fix |
 | --- | --- | --- |
-| `RS-COMPARE-READ` | One of the image paths passed to ./dev compare does not exist or is not a valid PNG file. | Pass two existing PNG files produced by ./dev check, ./dev shot or --capture. |
+| `RS-COMPARE-READ` | One of the image paths passed to ./dev compare does not exist, is not a valid PNG, or uses an unsupported interlaced format. | Pass two existing non-interlaced PNG files (convert to 8-bit RGBA PNG if needed). |
 | `RS-COMPARE-SIZE` | The two PNG files passed to ./dev compare do not have the same width and height. | Capture both images at the same resolution (--size WxH or matching viewport) before comparing. |
 | `RS-COMPARE-DIFF` | The percentage of pixels exceeding --threshold was greater than --max-percent. | Inspect the diff image (--out diff.png) and state JSON to verify whether the visual change was intended. |
 

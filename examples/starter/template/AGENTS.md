@@ -1,23 +1,23 @@
 <!-- raysynapse:managed:start -->
 # Agent instructions
 
-This is a **RaySynapse** C++23 real-time 3D game that builds for Windows Direct3D 12 and browser WebGPU from the same C++ code, glTF models and Slang shaders. Browser rendering is **WebGPU-only** (never add WebGL).
+This is a **RaySynapse** C++23 real-time 3D game that builds for Windows Direct3D 12 and browser WebGPU from the same C++ code, glTF models and Slang shaders. Browser rendering is **WebGPU-only**.
 
 ## The edit-verify loop
 
 Always use `--json` so stdout is a single JSON object (human logs go to stderr, exit code 0 on pass, nonzero on failure):
 
-1. Check tools once if anything fails at setup: `./dev doctor --json` (PowerShell: `./dev.cmd doctor --json`).
+1. Check tools once if anything fails at setup: `./dev doctor --json` (PowerShell: `./dev.cmd doctor --json`). `readyPlayers` lists ready targets; `ok` is `true` when the default player is ready.
 2. Edit game code, assets, shaders or [game.json](game.json).
 3. Verify build, import and headless run: `./dev check --json` (add `--web`, `--windows` or `--all`).
-4. If `ok` is `false`, fix each item in `problems` using `code`, `file`, `line` and `fix`.
+4. If `ok` is `false`, fix each item in `problems` using `code`, `file`, `line` and `fix` (at most 20 problems are printed; full output is in `log`).
 5. Inspect the saved PNG (`players.<target>.screenshot`) and JSON state (`players.<target>.state`).
 6. Test gameplay input sequences without editing C++:
    `./dev shot --input '[{"shot":"start"},{"hold":"w","seconds":2},{"shot":"moved"},{"press":"space"},{"shot":"copied"}]' --json`
 7. Compare frames quantitatively: `./dev compare a.png b.png --out diff.png --json`.
 8. Package when ready to share: `./dev package --json`.
 
-Long-running commands (`./dev --json`, `./dev serve --json`) print one JSON `"event":"ready"` line with `url`, `port`, `pid` and `stop`, then keep running until stopped via `SIGINT`/`SIGTERM` (or `taskkill /PID <pid> /T /F` on Windows).
+Long-running commands (`./dev --json`, `./dev serve --json`) print one JSON `"event":"ready"` line with `url`, `port`, `pid` and `stop`, then keep running until stopped via `SIGINT`/`SIGTERM` (or `taskkill /PID <pid> /T /F` on Windows). In a live browser page call `await window.game.snapshot()` to capture a complete state snapshot on the next frame.
 
 ## File map
 
@@ -39,14 +39,15 @@ Long-running commands (`./dev --json`, `./dev serve --json`) print one JSON `"ev
 
 ## Rules that prevent common mistakes
 
-- **Units:** metres, seconds and radians in C++ (`heading`, `fovY`, `look`). Exception: `scene.objects[*].turn` in [game.json](game.json) is in **degrees**.
-- **`game.json` is strict:** unknown or misspelt keys stop the build. Read [game.schema.json](game.schema.json) before editing.
+- **Coordinates and units:** metres, seconds and radians in C++ (`heading`, `fovY`, `look`). `objects[*].position` is the model's foot point `[x, y, z]` in metres (`+X` right, `+Y` up, `+Z` toward the starting camera). Holding `w` moves forward toward `-Z`; `yaw` is in radians with `0` facing `+Z` (`pi` faces `-Z`). Exception: `scene.objects[*].turn` in [game.json](game.json) is in **degrees**.
+- **Relative CLI paths:** `--input`, `--out` and `compare` arguments always resolve relative to the current working directory (`cwd`).
+- **One build/check at a time:** concurrent `./dev check`, `shot` or `build` in one project fails fast with `RS-CLI-BUSY` naming the running PID; wait for it before rerunning.
+- **`game.json` is strict:** unknown keys or explicit `null` values stop the build. Read [game.schema.json](game.schema.json) before editing.
 - **Models live in `models/`:** reference them by bare filename (e.g. `"robot.glb"`), case-sensitively. Never include `models/` in `game.json` values.
 - **Actions match `GAME_ACTIONS`:** every action listed in `GAME_ACTIONS` in [CMakeLists.txt](CMakeLists.txt) must exist under `player.actions` in [game.json](game.json) for animated models.
 - **Custom state for assertions:** override `void state(host::StateWriter& out) const override` in [main.cpp](main.cpp) to add fields (score, health, mode) under `"game"` in state JSON.
-- **Input script keys:** valid key names for `./dev shot` are the exact `host::Key` names in `host/game.hpp`: `w`, `a`, `s`, `d`, `up`, `left`, `down`, `right`, `q`, `e`, `space`, `enter`, `shift`, `backtick`, `digit1`, `digit2`, `digit3`, `digit4`.
+- **Input script keys and stick:** valid key names for `./dev shot` match `host::Key` in `host/game.hpp`: `w`, `a`, `s`, `d`, `up`, `left`, `down`, `right`, `q`, `e`, `space`, `enter`, `shift`, `backtick`, `digit1`, `digit2`, `digit3`, `digit4`. `stick: [x, y]` is quantised to `w`/`a`/`s`/`d` outside a `0.25` deadzone (no analog speed scaling).
 - **Never edit the pinned renderer:** run `./dev doctor --json` and check `checks.renderer.root` for where the renderer lives on disk.
-- **Missing tools:** run `./dev doctor --json` and follow each item's `fix`.
 
 ## Renderer documentation on disk
 

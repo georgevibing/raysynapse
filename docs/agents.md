@@ -38,7 +38,14 @@ Add your own project notes below `<!-- raysynapse:managed:end -->`. When you run
 ./dev package --json                                # 4. Build shareable dist/windows and dist/web
 ```
 
-In PowerShell substitute `./dev.cmd`. Every problem reported in `problems` has a stable `RS-*` code documented in [Error codes](errors.md), along with `message`, `stage`, `fix`, and `file` / `line` / `column` where known.
+In PowerShell substitute `./dev.cmd`. Every problem reported in `problems` has a stable `RS-*` code documented in [Error codes](errors.md), along with `message`, `stage`, `fix`, and `file` / `line` / `column` where known. Output is bounded to at most 20 deduplicated problems (messages capped at 400 characters, total JSON under 16 KB); omitted entries are counted in `dropped` and the complete raw output is written to the absolute `log` path. Unexpected internal or filesystem failures under `--json` always print one JSON object with code `RS-INTERNAL` and a `log` path.
+
+## Path rules and concurrency
+
+- **Relative paths resolve against `cwd`.** Every command (`check --out`, `shot --input`, `shot --out`, `compare A B --out`) resolves relative paths from the current working directory (`process.cwd()`). All paths printed in JSON output are absolute.
+- **Per-run outputs.** When `--out` is omitted, `check` writes to `out/check/run-<timestamp>-<pid>/` and `shot` writes to `out/shots/<target>-<timestamp>-<pid>/`. Existing shot outputs in an explicit `--out` directory are deleted before the player starts so stale files are never reported as fresh.
+- **Project lock.** `check`, `shot`, `build` and `package` take `out/.dev-check.lock` (recording the active PID). A second concurrent run fails fast with `RS-CLI-BUSY` naming the active PID instead of corrupting Ninja/CMake state. Stale locks from dead processes are recovered automatically.
+- **Hard timeouts and clean shutdown.** `--timeout` bounds both build and run on Windows and Chromium. On timeout or `SIGINT`/`SIGTERM`, RaySynapse kills the player process tree, force-closes Chromium and its static server, frees the port, removes the lock, and reports `RS-RUN-TIMEOUT` with the last frame reached.
 
 ## Commands and JSON shapes
 
@@ -151,7 +158,7 @@ Compares two PNGs pixel by pixel. A pixel counts as differing when `max(|dR|, |d
 
 ### `./dev doctor [--json]`
 
-Checks Node.js, git, the pinned or local renderer, Visual Studio C++ (on Windows), CMake, Ninja, Emscripten, Slang, Playwright + Chromium for headless WebGPU, and the system's graphics adapter. Every item reports `ok`, `found` and `fix`.
+Checks Node.js, git, the pinned or local renderer, Visual Studio C++ (on Windows), CMake, Ninja, Emscripten, Slang, Playwright + Chromium for headless WebGPU, and the system's graphics adapter. Every item reports `ok`, `found`, `requiredFor` and `fix`. Top-level `readyPlayers` lists every player ready to build and verify (`["windows"]`, `["web"]`, or `["windows", "web"]`), and `ok` (and exit code `0`) reflects whether `defaultPlayer` (`"windows"` on Windows, `"web"` elsewhere) is ready. Slang auto-downloads on first build and reports `ok: true` unless `SLANGC` points at a broken path.
 
 ```json
 {
@@ -159,17 +166,19 @@ Checks Node.js, git, the pinned or local renderer, Visual Studio C++ (on Windows
   "command": "doctor",
   "platform": "win32",
   "project": "D:/games/my-game",
+  "defaultPlayer": "windows",
+  "readyPlayers": ["windows", "web"],
   "checks": {
-    "node": { "ok": true, "found": "v24.21.0 (C:\\Program Files\\nodejs\\node.exe)", "fix": null },
-    "git": { "ok": true, "found": "C:\\Program Files\\Git\\cmd\\git.exe", "fix": null },
-    "renderer": { "ok": true, "found": "D:/raysynapse (local via raysynapse.local.json)", "root": "D:/raysynapse", "pinned": false, "revision": "63a1440...", "fix": null },
-    "cpp": { "ok": true, "found": "C:\\Program Files\\Microsoft Visual Studio\\...\\cl.exe", "fix": null },
-    "cmake": { "ok": true, "found": "C:\\Program Files\\CMake\\bin\\cmake.exe", "fix": null },
-    "ninja": { "ok": true, "found": "...\\ninja.exe", "fix": null },
-    "emscripten": { "ok": true, "found": "D:/emsdk/upstream/emscripten", "fix": null },
-    "slang": { "ok": true, "found": "D:/slang/bin/slangc.exe", "fix": null },
-    "browser": { "ok": true, "found": "...\\chrome.exe (via ...)", "fix": null },
-    "gpu": { "ok": true, "found": "NVIDIA GeForce RTX 4090", "adapters": ["NVIDIA GeForce RTX 4090"], "fix": null }
+    "node": { "ok": true, "found": "v24.21.0 (C:\\Program Files\\nodejs\\node.exe)", "requiredFor": ["windows", "web"], "fix": null },
+    "git": { "ok": true, "found": "C:\\Program Files\\Git\\cmd\\git.exe", "requiredFor": ["upgrade"], "fix": null },
+    "renderer": { "ok": true, "found": "D:/raysynapse (local via raysynapse.local.json)", "root": "D:/raysynapse", "pinned": false, "revision": "63a1440...", "requiredFor": ["windows", "web"], "fix": null },
+    "cpp": { "ok": true, "found": "C:\\Program Files\\Microsoft Visual Studio\\...\\cl.exe", "requiredFor": ["windows"], "fix": null },
+    "cmake": { "ok": true, "found": "C:\\Program Files\\CMake\\bin\\cmake.exe", "requiredFor": ["windows", "web"], "fix": null },
+    "ninja": { "ok": true, "found": "...\\ninja.exe", "requiredFor": ["windows", "web"], "fix": null },
+    "emscripten": { "ok": true, "found": "D:/emsdk/upstream/emscripten", "requiredFor": ["web"], "fix": null },
+    "slang": { "ok": true, "found": "D:/slang/bin/slangc.exe", "requiredFor": ["windows", "web"], "fix": null },
+    "browser": { "ok": true, "found": "...\\chrome.exe (via ...)", "requiredFor": ["web"], "fix": null },
+    "gpu": { "ok": true, "found": "NVIDIA GeForce RTX 4090", "adapters": ["NVIDIA GeForce RTX 4090"], "requiredFor": ["windows"], "fix": null }
   },
   "ready": { "windows": true, "web": true },
   "problems": []
@@ -215,7 +224,7 @@ Pass either a path to a `.json` file or an inline JSON string to `./dev shot --i
 | `hold` | `"hold": "w"` or `["w", "shift"]`, plus `"seconds"` or `"frames"` | Holds the key(s) for the duration (edge set on frame 1 of the hold) |
 | `press` | `"press": "space"` or `["digit2"]`, optional `"seconds"` / `"frames"` (default 1 frame) | Presses the key(s) once |
 | `wait` | `"wait": 0.5` (seconds) or `"wait": 0, "frames": 30` | Advances frames with no input |
-| `stick` | `"stick": [x, y]` (`-1..1`, `x` right, `y` forward), plus `"seconds"` or `"frames"` | Virtual thumbstick mapped to `w`/`a`/`s`/`d` outside a 0.25 deadzone |
+| `stick` | `"stick": [x, y]` (`-1..1`, `x` right, `y` forward), plus `"seconds"` or `"frames"` | Virtual thumbstick quantised to digital `w`/`a`/`s`/`d` outside a `0.25` deadzone (`host::Input` has no analog speed axis, so half-tilt moves at full speed) |
 | `look` / `pointer` | `"look": [dx, dy]` (radians, right and up positive), optional `"seconds"` / `"frames"` (default 1 frame) | Spreads a pointer drag evenly across the step's frames |
 | `shot` | `"shot": "name"` (letters, digits, `.`, `_`, `-`; unique) | Captures `<out>/<name>.png` and `<out>/<name>.json` at the current frame (draws 1 idle frame if first) |
 
@@ -225,7 +234,14 @@ Pass either a path to a `.json` file or an inline JSON string to `./dev shot --i
 
 ## State format and custom game state
 
-After `./dev check` and at every `shot` step, the player writes a JSON state file. The browser player exposes the identical object on demand via `window.game.snapshot()` (leaving `window.game.state` as the lifecycle string `"loading" | "playing" | "smoke" | "script" | "done" | "failed"` for compatibility with existing checks). During ordinary gameplay, state observation stays off and costs nothing.
+After `./dev check` and at every `shot` step, both players write an identical pretty-printed JSON state file (`%.9g` numbers, normalised exponents). In the browser, call `await window.game.snapshot()` to read the same complete object on demand (this differs from the original design brief's `window.game.state()` name because `window.game.state` is already the lifecycle string `"loading" | "playing" | "smoke" | "script" | "done" | "failed"` used by existing browser checks). During ordinary gameplay, state observation stays off at zero cost; calling `await window.game.snapshot()` enables observation for the next rendered frame, captures the full camera, render stats, lights, objects and custom game fields, then turns observation back off.
+
+### Coordinate conventions
+
+- `objects[*].position` is the model's **foot point** `[x, y, z]` in metres (`+X` right, `+Y` up, `+Z` toward the starting camera).
+- Holding `w` moves forward along **`-Z`** (at 4 m/s in the starter template).
+- `objects[*].yaw` is in **radians** (`atan2(forward.x, forward.z)`): `0` faces `+Z` (toward the starting camera), `pi` (`3.14159265`) faces `-Z`.
+- `scene.objects[*].turn` in `game.json` is in **degrees** (converted to radians at import time).
 
 ```json
 {
@@ -279,12 +295,13 @@ void state(host::StateWriter& out) const override {
 
 - **Claude Code** reads `CLAUDE.md`, which points directly to `AGENTS.md`.
 - **Codex, Gemini CLI, Cursor and other AGENTS-aware tools** read `AGENTS.md` automatically at the project root.
-- **Playwright for headless browser checks**: install `playwright-core` and Chromium (`npx playwright-core install chromium`) or point `PLAYWRIGHT_PATH` to an existing Playwright installation so `./dev check --web` and `./dev shot --web` can drive Chromium with WebGPU.
+- **Playwright for headless browser checks**: install `playwright-core` and Chromium into `out/tools/playwright` (`npm --prefix out/tools/playwright install --no-save playwright-core && npx --prefix out/tools/playwright playwright-core install chromium`) or set `PLAYWRIGHT_PATH` to an existing `playwright-core` folder matching the installed Chromium build (for example `playwright-core@1.66.0` for `chromium-1259`). `./dev doctor --json` detects installed `ms-playwright/chromium-*` folders and prints exact platform-specific commands.
 
 ## Limits
 
-- Browser verification requires desktop Chromium with hardware WebGPU; there is no WebGL fallback.
-- Headless browser runs require Playwright (`PLAYWRIGHT_PATH` or installed in `node_modules`).
+- Browser rendering is WebGPU-only and requires desktop Chromium with a hardware WebGPU adapter.
+- Headless browser runs require Playwright (`PLAYWRIGHT_PATH` or installed in `out/tools/playwright` or `node_modules`).
 - `./dev check --windows` enables the D3D12 debug layer by default, which requires the Windows Graphics Tools optional feature (`--no-debug` skips it on machines without Graphics Tools).
+- Runtime C++ exceptions report the phase (`createGame`, `Game::update`, `Game::draw`, `capture`), frame reached and exception message; exact source file and line are included only when debug symbols provide them, otherwise the message states plainly that the source location is unavailable.
 - Frame timings reported by `check` and `shot` are indicative single-run measurements; do not treat them as serial GPU benchmarks while other builds share the GPU.
 - `docs/errors.md` and `game.schema.json` cover starter tools and `game.json`; custom CMake targets or third-party tools report generic `RS-BUILD-FAILED` until parsed.

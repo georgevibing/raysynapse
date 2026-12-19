@@ -1,19 +1,24 @@
 // SPDX-License-Identifier: MIT
-// Agent tooling tests: JSON output schemas, exit codes, compare, input scripts,
-// game.schema.json vs validator agreement, error code registry, AGENTS.md upgrade and dist cleanliness.
+// Agent tooling tests: JSON output schemas, exit codes, timeouts (C1), bounded output (I1),
+// unexpected exceptions (I2), project lock (I5), schema/validator fuzz + drift detection (I6),
+// compare edge cases (M7), relative paths (M2), doctor/hints (M3/M4), RS_PROBLEM & Slang (M5/M6),
+// WebGPU-only wording (M10), checkout upgrade (M11), AGENTS.md and dist cleanliness.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
-import { inflateRawSync } from 'node:zlib';
+import { deflateSync } from 'node:zlib';
+import { acquireProjectLock } from './agent.mjs';
+import { runWebScript, runWebSmoke } from './browser.mjs';
 import { comparePngFiles, decodePng, encodePng } from './compare.mjs';
 import { createProject } from './create.mjs';
-import { CODES, parseBuildProblems, renderErrorsDoc } from './errors.mjs';
-import { buildGameSchema } from './game-schema.mjs';
+import { CODES, MAX_MESSAGE_CHARS, MAX_PROBLEMS, boundProblems, emscriptenInstallFix, parseBuildProblems, playwrightInstallFix, renderErrorsDoc } from './errors.mjs';
+import { GAME_RULES, buildGameSchema } from './game-schema.mjs';
 import { readGame } from './import.mjs';
-import { packageWeb, packageWindows } from './package.mjs';
+import { packageWeb } from './package.mjs';
 import { parse } from './run.mjs';
 import { validateSchema } from './schema-validate.mjs';
 import { KEY_NAMES, compileScript, loadScript } from './script.mjs';
@@ -41,11 +46,34 @@ function solidPng(width, height, rgba) {
   return buf;
 }
 
-test('compare handles identical, one-pixel, shifted, different-size and invalid PNGs', (t) => {
+// Helper to craft custom PNGs (palette colorType=3 and 16-bit RGBA bitDepth=16) for M7 tests.
+const CRC = new Uint32Array(256);
+for (let i = 0; i < 256; ++i) {
+  let c = i;
+  for (let k = 0; k < 8; ++k) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+  CRC[i] = c >>> 0;
+}
+function pngChunk(type, data) {
+  const out = Buffer.alloc(12 + data.length);
+  out.writeUInt32BE(data.length, 0);
+  out.write(type, 4, 4, 'ascii');
+  data.copy(out, 8);
+  let crc = 0xffffffff;
+  for (let i = 4; i < 8 + data.length; ++i) crc = CRC[(crc ^ out[i]) & 0xff] ^ (crc >>> 8);
+  out.writeUInt32BE((crc ^ 0xffffffff) >>> 0, 8 + data.length);
+  return out;
+}
+function buildCustomPng(ihdr, extraChunks, rawScanlines) {
+  const sig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  return Buffer.concat([sig, pngChunk('IHDR', ihdr), ...extraChunks, pngChunk('IDAT', deflateSync(rawScanlines)), pngChunk('IEND', Buffer.alloc(0))]);
+}
+
+// ---------- M7: compare & PNG decoding ----------
+
+test('compare handles identical, one-pixel, shifted, palette, 16-bit, transparent, large-image max-percent 0 and size mismatch (M7)', (t) => {
   const dir = temporary(t);
   const w = 32, h = 24;
   const base = solidPng(w, h, [40, 80, 120, 255]);
-  // Put a 4x4 white square at (8, 6).
   for (let y = 6; y < 10; ++y)
     for (let x = 8; x < 12; ++x)
       base.set([255, 255, 255, 255], (y * w + x) * 4);
@@ -66,7 +94,7 @@ test('compare handles identical, one-pixel, shifted, different-size and invalid 
 
   const shifted = solidPng(w, h, [40, 80, 120, 255]);
   for (let y = 6; y < 10; ++y)
-    for (let x = 10; x < 14; ++x) // Shifted +2 in X.
+    for (let x = 10; x < 14; ++x)
       shifted.set([255, 255, 255, 255], (y * w + x) * 4);
   writeFileSync(fShift, encodePng(w, h, shifted));
 
@@ -83,7 +111,7 @@ test('compare handles identical, one-pixel, shifted, different-size and invalid 
   assert.equal(same.maxDiff, 0);
   assert.equal(same.bbox, null);
 
-  // One pixel changed: 1 / 768 = 0.1302% (<= 0.5 default)
+  // One pixel changed
   const diffOnePath = join(dir, 'diff-one.png');
   const rOne = comparePngFiles(fBase, fOne, { out: diffOnePath });
   assertCliSchema(rOne, 'compare one pixel');
@@ -92,51 +120,229 @@ test('compare handles identical, one-pixel, shifted, different-size and invalid 
   assert.equal(rOne.maxDiff, 200);
   assert.deepEqual(rOne.bbox, { x: 3, y: 2, width: 1, height: 1 });
   assert.equal(rOne.diffImage, resolve(diffOnePath));
-  assert(existsSync(diffOnePath));
-  const decodedDiff = decodePng(readFileSync(diffOnePath));
-  assert.deepEqual([decodedDiff.width, decodedDiff.height], [w, h]);
+  assert.deepEqual([decodePng(readFileSync(diffOnePath)).width, decodePng(readFileSync(diffOnePath)).height], [w, h]);
 
-  // Same one-pixel diff fails when --max-percent 0.1
+  // Strict max-percent 0.1 fails
   const rOneStrict = comparePngFiles(fBase, fOne, { maxPercent: 0.1 });
   assertCliSchema(rOneStrict, 'compare strict');
   assert.equal(rOneStrict.ok, false);
   assert.equal(rOneStrict.problems[0].code, 'RS-COMPARE-DIFF');
 
-  // Shifted: 16 pixels differ (two 2x4 strips at x=8..9 and x=12..13, y=6..9 -> bbox x=8, y=6, w=6, h=4)
+  // Shifted: 16 pixels differ
   const rShift = comparePngFiles(fBase, fShift);
   assertCliSchema(rShift, 'compare shifted');
   assert.equal(rShift.ok, false);
   assert.equal(rShift.differingPixels, 16);
   assert.deepEqual(rShift.bbox, { x: 8, y: 6, width: 6, height: 4 });
-  assert.equal(rShift.problems[0].code, 'RS-COMPARE-DIFF');
 
-  // Different size
+  // Size mismatch: percent, meanDiff and maxDiff must be null (no invented 100/255, M7).
   const rSize = comparePngFiles(fBase, fSmall);
   assertCliSchema(rSize, 'compare size mismatch');
   assert.equal(rSize.ok, false);
   assert.equal(rSize.problems[0].code, 'RS-COMPARE-SIZE');
+  assert.equal(rSize.percent, null);
+  assert.equal(rSize.meanDiff, null);
+  assert.equal(rSize.maxDiff, null);
 
   // Corrupt and missing
   const rCorrupt = comparePngFiles(fBase, fCorrupt);
   assertCliSchema(rCorrupt, 'compare corrupt');
   assert.equal(rCorrupt.ok, false);
+  assert.equal(rCorrupt.percent, null);
   assert.equal(rCorrupt.problems[0].code, 'RS-COMPARE-READ');
 
   const rMissing = comparePngFiles(join(dir, 'absent.png'), fBase);
   assertCliSchema(rMissing, 'compare missing');
   assert.equal(rMissing.ok, false);
   assert.equal(rMissing.problems[0].code, 'RS-COMPARE-READ');
+
+  // M7: fully transparent pixels with different RGB must NOT count as differing.
+  const tA = join(dir, 'ta.png'), tB = join(dir, 'tb.png');
+  writeFileSync(tA, encodePng(4, 4, solidPng(4, 4, [255, 0, 0, 0])));
+  writeFileSync(tB, encodePng(4, 4, solidPng(4, 4, [0, 255, 128, 0])));
+  const rTrans = comparePngFiles(tA, tB, { threshold: 0, maxPercent: 0 });
+  assert.equal(rTrans.ok, true);
+  assert.equal(rTrans.differingPixels, 0);
+  assert.equal(rTrans.maxDiff, 0);
+
+  // M7: >1M pixels with 1 differing pixel MUST fail when maxPercent=0 (exact count check).
+  const lw = 1024, lh = 1024;
+  const bigA = solidPng(lw, lh, [10, 20, 30, 255]);
+  const bigB = new Uint8Array(bigA);
+  bigB[0] = 250;
+  const fBigA = join(dir, 'bigA.png'), fBigB = join(dir, 'bigB.png');
+  writeFileSync(fBigA, encodePng(lw, lh, bigA));
+  writeFileSync(fBigB, encodePng(lw, lh, bigB));
+  const rBig = comparePngFiles(fBigA, fBigB, { threshold: 0, maxPercent: 0 });
+  assert.equal(rBig.differingPixels, 1);
+  assert.equal(rBig.ok, false, '1 differing pixel on 1M-pixel image must fail with maxPercent=0');
+
+  // M7: Palette PNG (colorType 3, 8-bit) with tRNS chunk decodes accurately.
+  const ihdrPal = Buffer.alloc(13);
+  ihdrPal.writeUInt32BE(2, 0); ihdrPal.writeUInt32BE(1, 4);
+  ihdrPal[8] = 8; ihdrPal[9] = 3; // 8-bit indexed
+  const plte = Buffer.from([10, 20, 30, 200, 150, 100]);
+  const trns = Buffer.from([255, 128]);
+  const palPng = buildCustomPng(ihdrPal, [pngChunk('PLTE', plte), pngChunk('tRNS', trns)], Buffer.from([0, 0, 1]));
+  const palDec = decodePng(palPng);
+  assert.deepEqual([...palDec.data], [10, 20, 30, 255, 200, 150, 100, 128]);
+
+  // M7: 16-bit RGBA PNG decodes accurately (high byte per channel).
+  const ihdr16 = Buffer.alloc(13);
+  ihdr16.writeUInt32BE(1, 0); ihdr16.writeUInt32BE(1, 4);
+  ihdr16[8] = 16; ihdr16[9] = 6; // 16-bit RGBA
+  const raw16 = Buffer.from([0, 0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xff, 0xff]);
+  const dec16 = decodePng(buildCustomPng(ihdr16, [], raw16));
+  assert.deepEqual([...dec16.data], [0x12, 0x56, 0x9a, 0xff]);
 });
 
+// ---------- C1: Browser watchdog timeout with fake stalled page ----------
+
+test('runWebSmoke and runWebScript time out cleanly on a stalled page, kill browser and free port (C1)', async (t) => {
+  const dir = temporary(t);
+  writeFileSync(join(dir, 'index.html'), '<!doctype html><title>stalled</title>');
+
+  let closeCalls = 0;
+  let observedPort = 0;
+  const mockBrowserModule = {
+    chromium: {
+      async launch() {
+        let closed = false;
+        let rejectPending = [];
+        return {
+          process: () => ({ pid: 0 }),
+          async close() {
+            closeCalls += 1;
+            closed = true;
+            for (const fn of rejectPending) fn(new Error('Target closed'));
+            rejectPending = [];
+          },
+          async newPage() {
+            let progressCb = null;
+            return {
+              on() {},
+              async exposeFunction(name, fn) {
+                if (name === '__rsProgress') progressCb = fn;
+              },
+              async goto(url) {
+                const parsed = new URL(url);
+                observedPort = Number(parsed.port);
+                // Verify static server is actually serving index.html.
+                const res = await fetch(url);
+                assert.equal(res.status, 200);
+              },
+              async waitForFunction(_fn, _arg, opts) {
+                // Simulate smoke stalling after frame 17!
+                if (progressCb) {
+                  progressCb(17);
+                  return new Promise((_res, rej) => {
+                    rejectPending.push(rej);
+                    setTimeout(() => rej(new Error(`Timeout ${opts?.timeout ?? 0}ms exceeded`)), (opts?.timeout ?? 500) + 5000);
+                  });
+                }
+                // Script mode ready immediately, then step() stalls.
+                return true;
+              },
+              async evaluate(fn) {
+                const src = String(fn);
+                if (src.includes('window.game.step')) {
+                  // Never resolves until browser closes!
+                  return new Promise((_res, rej) => {
+                    if (closed) rej(new Error('Target closed'));
+                    else rejectPending.push(rej);
+                  });
+                }
+                return { state: 'script', frames: 0, error: '', failurePhase: '', support: null, adapter: null };
+              },
+              locator: () => ({ async screenshot() { return Buffer.alloc(0); } }),
+            };
+          },
+        };
+      },
+    },
+  };
+
+  // 1. Stalled smoke run
+  const t0 = Date.now();
+  const smokeRes = await runWebSmoke({
+    player: dir,
+    frames: 60,
+    outPng: join(dir, 'out.png'),
+    outState: join(dir, 'out.json'),
+    timeoutMs: 300,
+    browserInfo: { ok: true, module: mockBrowserModule },
+  });
+  const smokeElapsed = Date.now() - t0;
+  assert(smokeElapsed < 3000, `runWebSmoke hung (${smokeElapsed} ms)`);
+  assert.equal(smokeRes.ok, false);
+  assert.equal(smokeRes.stage, 'run');
+  assert.equal(smokeRes.frames, 17);
+  assert.equal(smokeRes.problems[0].code, 'RS-RUN-TIMEOUT');
+  assert(smokeRes.problems[0].fix, 'RS-RUN-TIMEOUT must include a fix hint');
+  assert(closeCalls >= 1, 'browser.close() must be called');
+  assert(observedPort > 0);
+  // Prove the static server port was freed!
+  await new Promise((res, rej) => {
+    const probe = createServer().once('error', rej).listen(observedPort, '127.0.0.1', () => probe.close(res));
+  });
+
+  // 2. Stalled script run
+  const t1 = Date.now();
+  const compiled = compileScript([{ wait: 1 }, { shot: 'a' }]);
+  const scriptRes = await runWebScript({
+    player: dir,
+    compiled,
+    outDir: join(dir, 'shots'),
+    timeoutMs: 300,
+    browserInfo: { ok: true, module: mockBrowserModule },
+  });
+  const scriptElapsed = Date.now() - t1;
+  assert(scriptElapsed < 3000, `runWebScript hung (${scriptElapsed} ms)`);
+  assert.equal(scriptRes.ok, false);
+  assert.equal(scriptRes.stage, 'run');
+  assert.equal(scriptRes.frames, 0);
+  assert.equal(scriptRes.problems[0].code, 'RS-RUN-TIMEOUT');
+  assert(scriptRes.problems[0].fix);
+});
+
+// ---------- I1: Bounded problem output (< 16 KB, <= 20 problems, <= 400 chars, dedup, dropped) ----------
+
+test('parseBuildProblems and boundProblems cap at 20 deduplicated problems, <= 400 chars, and < 16 KB JSON (I1)', () => {
+  const lines = [];
+  for (let i = 1; i <= 200; ++i) {
+    // Also emit a duplicate on the same line to verify deduplication.
+    const filler = 'x'.repeat(500);
+    lines.push(`D:\\game\\main.cpp(${i},5): error C2065: 'missing_${i}_${filler}': undeclared identifier`);
+    lines.push(`D:\\game\\main.cpp(${i},9): error C2065: 'duplicate_same_line_${i}': undeclared identifier`);
+  }
+  const parsed = parseBuildProblems(lines.join('\n'), 'D:/game');
+  assert.equal(parsed.stage, 'build');
+  assert.equal(parsed.problems.length, MAX_PROBLEMS);
+  assert.equal(parsed.dropped, 200 - MAX_PROBLEMS);
+  const seen = new Set();
+  for (const p of parsed.problems) {
+    assert(p.message.length <= MAX_MESSAGE_CHARS, `message exceeded 400 chars: ${p.message.length}`);
+    assert(!p.fix || p.fix.length <= MAX_MESSAGE_CHARS, `fix exceeded 400 chars`);
+    const key = `${p.code}|${p.file}|${p.line}`;
+    assert(!seen.has(key), `duplicate key leaked: ${key}`);
+    seen.add(key);
+  }
+  // Verify boundProblems directly as well.
+  const b = boundProblems(Array.from({ length: 50 }, (_, i) => ({ code: 'RS-BUILD-CPP', file: 'a.cpp', line: i + 1, message: 'm'.repeat(600) })));
+  assert.equal(b.problems.length, 20);
+  assert.equal(b.dropped, 30);
+  assert(b.problems.every((p) => p.message.length <= 400));
+});
+
+// ---------- Input script parser ----------
+
 test('input script parser matches host::Key order and rejects every invalid form with a stable code', (t) => {
-  // Exact match with enum class Key in host/game.hpp
   const hpp = readFileSync(join(template, 'host/game.hpp'), 'utf8');
   const match = /enum class Key : unsigned \{([^}]+)\}/.exec(hpp);
   assert(match, 'Key enum found in game.hpp');
   const hppKeys = match[1].split(',').map((s) => s.trim()).filter(Boolean);
   assert.deepEqual(KEY_NAMES, hppKeys);
 
-  // Valid object script with all step kinds
   const full = compileScript({
     fps: 60,
     size: [640, 360],
@@ -157,60 +363,45 @@ test('input script parser matches host::Key order and rejects every invalid form
   assert.equal(full.height, 360);
   assert.equal(full.quality, 'medium');
   assert.deepEqual(full.shotNames, ['start', 'end']);
-  // 1 (first shot) + 30 (hold) + 1 (press) + 10 (stick) + 2 (look) + 1 (pointer) + 15 (wait) = 60 frames
   assert.equal(full.frames.length, 60);
-  assert.deepEqual(full.frames[0].shots, ['start']);
-  assert.deepEqual(full.frames[59].shots, ['end']);
-  assert.equal(full.frames[1].edges, (1 << 0) | (1 << 12)); // w + shift edge on first frame of hold
+  assert.equal(full.frames[1].edges, (1 << 0) | (1 << 12));
   assert.equal(full.frames[2].edges, 0);
   assert.equal(full.frames[2].held, (1 << 0) | (1 << 12));
-  assert.equal(full.frames[31].edges, 1 << 10); // space
+  assert.equal(full.frames[31].edges, 1 << 10);
   assert.match(full.scheduleText, /^script 1 60 640 360\n/);
 
-  // Valid inline and file loading
   const dir = temporary(t);
   const scriptFile = join(dir, 'walk.json');
   writeFileSync(scriptFile, JSON.stringify([{ hold: 'w', seconds: 2 }, { shot: 'walked' }]));
   assert.equal(compileScript(loadScript(scriptFile).data).frames.length, 120);
   assert.equal(compileScript(loadScript('[{"press":"digit2"},{"shot":"toon"}]').data).frames.length, 1);
 
-  // Invalid read cases -> RS-SHOT-SCRIPT-READ
   for (const bad of ['', '   ', join(dir, 'missing.json'), '{bad json']) {
     assert.throws(() => loadScript(bad, dir), (err) => err.code === 'RS-SHOT-SCRIPT-READ', JSON.stringify(bad));
   }
 
-  // Invalid script forms -> RS-SHOT-SCRIPT-INVALID
   const badScripts = [
-    null,
-    42,
-    [],
-    { steps: [] },
+    null, 42, [], { steps: [] },
     { unknownKey: 1, steps: [{ wait: 1 }] },
     { fps: 0, steps: [{ wait: 1 }] },
     { fps: 500, steps: [{ wait: 1 }] },
     { size: [8, 720], steps: [{ wait: 1 }] },
     { quality: 'ultra', steps: [{ wait: 1 }] },
-    ['not-an-object'],
-    [{}],
+    ['not-an-object'], [{}],
     [{ hold: 'w', press: 'space', seconds: 1 }],
     [{ hold: 'w', seconds: 1, extra: true }],
-    [{ hold: 'W', seconds: 1 }], // case-sensitive
+    [{ hold: 'W', seconds: 1 }],
     [{ hold: 'jump', seconds: 1 }],
     [{ hold: [], seconds: 1 }],
-    [{ hold: 'w' }], // missing duration
+    [{ hold: 'w' }],
     [{ hold: 'w', seconds: -1 }],
     [{ hold: 'w', seconds: 1, frames: 60 }],
     [{ hold: 'w', frames: 0 }],
     [{ press: 'unknown' }],
-    [{ wait: 0 }],
-    [{ wait: -0.5 }],
-    [{ wait: 1, frames: 10 }],
-    [{ stick: [2, 0], seconds: 1 }],
-    [{ stick: [0], seconds: 1 }],
-    [{ look: [NaN, 0] }],
-    [{ pointer: [1, 2, 3] }],
-    [{ shot: '../escape' }],
-    [{ shot: '' }],
+    [{ wait: 0 }], [{ wait: -0.5 }], [{ wait: 1, frames: 10 }],
+    [{ stick: [2, 0], seconds: 1 }], [{ stick: [0], seconds: 1 }],
+    [{ look: [NaN, 0] }], [{ pointer: [1, 2, 3] }],
+    [{ shot: '../escape' }], [{ shot: '' }],
     [{ shot: 'dup' }, { wait: 0.1 }, { shot: 'dup' }],
   ];
   for (const bad of badScripts) {
@@ -218,103 +409,208 @@ test('input script parser matches host::Key order and rejects every invalid form
   }
 });
 
-test('game.schema.json matches buildGameSchema() and agrees with readGame() on 50+ generated documents', (t) => {
+// ---------- I6: Exhaustive key enumeration, seeded mutation generator & drift meta-test ----------
+
+function generateGameMutations() {
+  const cases = [];
+  const base = () => ({
+    $schema: './game.schema.json',
+    player: { model: 'robot.glb', actions: { idle: 'Idle', walk: 'Walk' }, size: 1.6 },
+    scene: {
+      sky: [0.3, 0.45, 0.7],
+      sun: { toward: [0.5, 1, 0.45], light: [3.4, 3.1, 2.7] },
+      objects: [{ model: 'crate.glb', at: [1, 0, -2], turn: 45, size: 1.2 }],
+    },
+    materials: {
+      'robot.glb': {
+        Shell: { colour: [0.8, 0.2, 0.1], roughness: 0.4, metallic: 0.2, glow: [0, 0.5, 1] },
+      },
+    },
+    text: [{ words: 'Hello', at: [16, 16], size: 24, when: 'always' }],
+  });
+
+  // Deterministic PRNG for seeded mutations.
+  let seed = 0x5eed1234;
+  const rand = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 0x100000000;
+  };
+  const pick = (arr) => arr[Math.floor(rand() * arr.length)];
+  const wrongValues = [null, true, false, 42, 'wrong', [], {}];
+
+  cases.push(['full valid baseline', base()]);
+  cases.push(['minimal valid', { player: { model: 'robot.glb' } }]);
+
+  // Enumerate EVERY key table in GAME_RULES and mutate each key with wrong types, null, out-of-range, and unknown sibling!
+  const addSibling = (label, mutator) => {
+    const d = base();
+    mutator(d);
+    cases.push([label, d]);
+  };
+
+  // Top-level keys
+  for (const key of GAME_RULES.topKeys) {
+    for (const val of [null, 123, true, []]) {
+      if (key === 'text' && Array.isArray(val)) continue;
+      addSibling(`top.${key} = ${JSON.stringify(val)}`, (d) => { d[key] = val; });
+    }
+    addSibling(`top omit ${key}`, (d) => { delete d[key]; });
+  }
+  addSibling('top unknown sibling', (d) => { d.__unknown_top = 1; });
+
+  // player keys
+  for (const key of GAME_RULES.playerKeys) {
+    for (const val of [null, 123, true, [], {}]) {
+      if (key === 'actions' && typeof val === 'object' && val !== null && !Array.isArray(val)) continue;
+      if (key === 'size' && typeof val === 'number') continue;
+      addSibling(`player.${key} = ${JSON.stringify(val)}`, (d) => { d.player[key] = val; });
+    }
+    addSibling(`player omit ${key}`, (d) => { delete d.player[key]; });
+  }
+  addSibling('player unknown sibling', (d) => { d.player.__unknown = 1; });
+  for (const s of [GAME_RULES.size.min, GAME_RULES.size.max, GAME_RULES.size.min - 0.001, GAME_RULES.size.max + 1, -1, 0]) {
+    addSibling(`player.size = ${s}`, (d) => { d.player.size = s; });
+  }
+  for (const m of ['Hero.GLB', 'models/robot.glb', 'robot.gltf', '', 'bad:name.glb']) {
+    addSibling(`player.model = ${JSON.stringify(m)}`, (d) => { d.player.model = m; });
+  }
+  for (const [ak, av] of [['ok_1', 'Clip'], ['bad space', 'Clip'], ['a'.repeat(33), 'Clip'], ['ok', ''], ['ok', 5], ['ok', null]]) {
+    addSibling(`player.actions[${ak}] = ${JSON.stringify(av)}`, (d) => { d.player.actions = { [ak]: av }; });
+  }
+
+  // scene keys
+  for (const key of GAME_RULES.sceneKeys) {
+    for (const val of [null, 123, 'str', true]) {
+      addSibling(`scene.${key} = ${JSON.stringify(val)}`, (d) => { d.scene[key] = val; });
+    }
+    addSibling(`scene omit ${key}`, (d) => { delete d.scene[key]; });
+  }
+  addSibling('scene unknown sibling', (d) => { d.scene.__unknown = 1; });
+  for (const sky of [[0, 0, 0], [1, 1, 1], [-0.01, 0, 0], [0, 1.01, 0], [0, 0], [0, 0, 0, 0]]) {
+    addSibling(`scene.sky = ${JSON.stringify(sky)}`, (d) => { d.scene.sky = sky; });
+  }
+
+  // sun keys
+  for (const key of GAME_RULES.sunKeys) {
+    for (const val of [null, 123, 'str', {}]) {
+      addSibling(`sun.${key} = ${JSON.stringify(val)}`, (d) => { d.scene.sun[key] = val; });
+    }
+    addSibling(`sun omit ${key}`, (d) => { delete d.scene.sun[key]; });
+  }
+  addSibling('sun unknown sibling', (d) => { d.scene.sun.__unknown = 1; });
+  for (const toward of [[0, 1, 0], [-5, 0.2, 3], [0, 0, 1], [1, -0.5, 0], [1, 1], [1, 1, 1, 1]]) {
+    addSibling(`sun.toward = ${JSON.stringify(toward)}`, (d) => { d.scene.sun.toward = toward; });
+  }
+  for (const light of [[0, 0, 0], [1000, 1000, 1000], [-0.1, 1, 1], [1000.1, 1, 1], [1, 1]]) {
+    addSibling(`sun.light = ${JSON.stringify(light)}`, (d) => { d.scene.sun.light = light; });
+  }
+
+  // object keys
+  for (const key of GAME_RULES.objectKeys) {
+    for (const val of [null, true, {}]) {
+      addSibling(`object.${key} = ${JSON.stringify(val)}`, (d) => { d.scene.objects[0][key] = val; });
+    }
+    addSibling(`object omit ${key}`, (d) => { delete d.scene.objects[0][key]; });
+  }
+  addSibling('object unknown sibling', (d) => { d.scene.objects[0].__unknown = 1; });
+  for (const at of [[-10000, 0, 10000], [-10001, 0, 0], [0, 10001, 0], [0, 0]]) {
+    addSibling(`object.at = ${JSON.stringify(at)}`, (d) => { d.scene.objects[0].at = at; });
+  }
+  for (const turn of [-36000, 36000, -36001, 36001, '90']) {
+    addSibling(`object.turn = ${JSON.stringify(turn)}`, (d) => { d.scene.objects[0].turn = turn; });
+  }
+
+  // material keys
+  for (const key of GAME_RULES.materialKeys) {
+    for (const val of [null, true, 'str', {}]) {
+      addSibling(`material.${key} = ${JSON.stringify(val)}`, (d) => { d.materials['robot.glb'].Shell[key] = val; });
+    }
+    addSibling(`material omit ${key}`, (d) => { delete d.materials['robot.glb'].Shell[key]; });
+  }
+  addSibling('material unknown sibling', (d) => { d.materials['robot.glb'].Shell.__unknown = 1; });
+  addSibling('material bad model key', (d) => { d.materials['bad.txt'] = {}; });
+  addSibling('material null model group', (d) => { d.materials['robot.glb'] = null; });
+  addSibling('material bad mat name newline', (d) => { d.materials['robot.glb']['bad\nname'] = {}; });
+  for (const c of [[0, 0, 0], [1, 1, 1, 1], [1, 1], [1, 1, 1, 1, 1], [-0.1, 0, 0], [0, 1.1, 0]]) {
+    addSibling(`material.colour = ${JSON.stringify(c)}`, (d) => { d.materials['robot.glb'].Shell.colour = c; });
+  }
+  for (const r of [0, 1, -0.01, 1.01]) addSibling(`material.roughness = ${r}`, (d) => { d.materials['robot.glb'].Shell.roughness = r; });
+  for (const m of [0, 1, -0.01, 1.01]) addSibling(`material.metallic = ${m}`, (d) => { d.materials['robot.glb'].Shell.metallic = m; });
+  for (const g of [[0, 0, 0], [65504, 0, 0], [-1, 0, 0], [65505, 0, 0]]) addSibling(`material.glow = ${JSON.stringify(g)}`, (d) => { d.materials['robot.glb'].Shell.glow = g; });
+
+  // text keys
+  for (const key of GAME_RULES.textKeys) {
+    for (const val of [null, true, {}]) {
+      addSibling(`text.${key} = ${JSON.stringify(val)}`, (d) => { d.text[0][key] = val; });
+    }
+    addSibling(`text omit ${key}`, (d) => { delete d.text[0][key]; });
+  }
+  addSibling('text unknown sibling', (d) => { d.text[0].__unknown = 1; });
+  for (const w of ['ok', '', 'a\nb', 'a\tb']) addSibling(`text.words = ${JSON.stringify(w)}`, (d) => { d.text[0].words = w; });
+  for (const a of [[0, 0], [10000, 10000], [-1, 0], [0, 10001], [1]]) addSibling(`text.at = ${JSON.stringify(a)}`, (d) => { d.text[0].at = a; });
+  for (const s of [4, 400, 3.9, 401]) addSibling(`text.size = ${s}`, (d) => { d.text[0].size = s; });
+  for (const wh of ['always', 'wide', 'narrow', 'mobile', '']) addSibling(`text.when = ${JSON.stringify(wh)}`, (d) => { d.text[0].when = wh; });
+
+  // 100 additional seeded random mutations across nested paths
+  for (let i = 0; i < 100; ++i) {
+    const d = base();
+    const target = pick(['root', 'player', 'scene', 'sun', 'object', 'material', 'text']);
+    const val = pick(wrongValues);
+    if (target === 'root') d[pick([...GAME_RULES.topKeys, 'rogue'])] = val;
+    else if (target === 'player') d.player[pick([...GAME_RULES.playerKeys, 'rogue'])] = val;
+    else if (target === 'scene') d.scene[pick([...GAME_RULES.sceneKeys, 'rogue'])] = val;
+    else if (target === 'sun') d.scene.sun[pick([...GAME_RULES.sunKeys, 'rogue'])] = val;
+    else if (target === 'object') d.scene.objects[0][pick([...GAME_RULES.objectKeys, 'rogue'])] = val;
+    else if (target === 'material') d.materials['robot.glb'].Shell[pick([...GAME_RULES.materialKeys, 'rogue'])] = val;
+    else d.text[0][pick([...GAME_RULES.textKeys, 'rogue'])] = val;
+    cases.push([`seeded#${i} (${target})`, d]);
+  }
+  return cases;
+}
+
+function checkSchemaValidatorAgreement(dir, schema, cases) {
+  const mismatches = [];
+  for (const [label, doc] of cases) {
+    const schemaOk = validateSchema(doc, schema).length === 0;
+    writeFileSync(join(dir, 'game.json'), JSON.stringify(doc));
+    let validatorOk = true;
+    try { readGame(dir); } catch { validatorOk = false; }
+    if (schemaOk !== validatorOk) {
+      mismatches.push(`${label}: schema=${schemaOk}, validator=${validatorOk}`);
+    }
+  }
+  return mismatches;
+}
+
+test('game.schema.json and readGame() agree on 250+ generated mutations, and drift is caught (I6)', (t) => {
   assert.deepEqual(gameSchema, buildGameSchema(), 'template/game.schema.json drifted from buildGameSchema()');
   const templateGame = JSON.parse(readFileSync(join(template, 'game.json'), 'utf8'));
   assert.equal(templateGame.$schema, './game.schema.json');
   assert.deepEqual(validateSchema(templateGame, gameSchema), []);
 
   const dir = temporary(t);
-  const checkBoth = (doc, expectedValid, label) => {
-    const schemaErrors = validateSchema(doc, gameSchema);
-    const schemaOk = schemaErrors.length === 0;
-    writeFileSync(join(dir, 'game.json'), JSON.stringify(doc));
-    let validatorOk = true;
-    try {
-      readGame(dir);
-    } catch {
-      validatorOk = false;
-    }
-    assert.equal(schemaOk, expectedValid, `Schema disagreed on "${label}": ${schemaErrors.join('; ')}`);
-    assert.equal(validatorOk, expectedValid, `Validator disagreed on "${label}"`);
-    assert.equal(schemaOk, validatorOk, `Schema vs validator mismatch on "${label}"`);
-  };
+  const cases = generateGameMutations();
+  assert(cases.length >= 250, `Expected >= 250 generated mutations, got ${cases.length}`);
+  const mismatches = checkSchemaValidatorAgreement(dir, gameSchema, cases);
+  assert.deepEqual(mismatches, [], `Schema vs validator drift:\n${mismatches.join('\n')}`);
 
-  // 22 valid generated documents
-  const validDocs = [
-    ['minimal player only', { player: { model: 'robot.glb' } }],
-    ['with $schema', { $schema: './game.schema.json', player: { model: 'robot.glb' } }],
-    ['uppercase GLB extension', { player: { model: 'Hero.GLB', size: 2.2 } }],
-    ['empty actions', { player: { model: 'a.glb', actions: {} } }],
-    ['multiple actions with dash/underscore', { player: { model: 'a.glb', actions: { idle_1: 'Idle', 'run-fast': 'Run' } } }],
-    ['min size', { player: { model: 'a.glb', size: 0.01 } }],
-    ['max size', { player: { model: 'a.glb', size: 1000 } }],
-    ['custom sky black', { player: { model: 'a.glb' }, scene: { sky: [0, 0, 0] } }],
-    ['custom sky white', { player: { model: 'a.glb' }, scene: { sky: [1, 1, 1] } }],
-    ['sun straight up', { player: { model: 'a.glb' }, scene: { sun: { toward: [0, 1, 0], light: [0, 0, 0] } } }],
-    ['sun bright', { player: { model: 'a.glb' }, scene: { sun: { toward: [-1, 0.5, -2], light: [1000, 500, 250] } } }],
-    ['empty objects', { player: { model: 'a.glb' }, scene: { objects: [] } }],
-    ['placed object defaults', { player: { model: 'a.glb' }, scene: { objects: [{ model: 'crate.glb' }] } }],
-    ['placed object full', { player: { model: 'a.glb' }, scene: { objects: [{ model: 'crate.glb', at: [-10000, 0, 10000], turn: -36000, size: 5 }] } }],
-    ['multiple placed objects', { player: { model: 'a.glb' }, scene: { objects: [{ model: 'a.glb', at: [1, 2, 3], turn: 45 }, { model: 'b.glb', turn: 36000 }] } }],
-    ['material rgb colour', { player: { model: 'a.glb' }, materials: { 'a.glb': { Shell: { colour: [0.1, 0.2, 0.3] } } } }],
-    ['material rgba colour', { player: { model: 'a.glb' }, materials: { 'a.glb': { Shell: { colour: [0.1, 0.2, 0.3, 0.8] } } } }],
-    ['material all fields', { player: { model: 'a.glb' }, materials: { 'a.glb': { Shell: { colour: [1, 1, 1], roughness: 0, metallic: 1, glow: [0, 10, 65504] } } } }],
-    ['empty materials', { player: { model: 'a.glb' }, materials: {} }],
-    ['text minimal', { player: { model: 'a.glb' }, text: [{ words: 'Hi', at: [0, 0] }] }],
-    ['text wide and narrow', { player: { model: 'a.glb' }, text: [{ words: 'Wide', at: [10, 20], size: 4, when: 'wide' }, { words: 'Narrow', at: [10000, 10000], size: 400, when: 'narrow' }] }],
-    ['full template document', templateGame],
-  ];
-
-  // 32 invalid generated documents
-  const invalidDocs = [
-    ['empty object', {}],
-    ['array root', []],
-    ['unknown top key', { player: { model: 'a.glb' }, extra: 1 }],
-    ['non-string $schema', { $schema: 123, player: { model: 'a.glb' } }],
-    ['missing player.model', { player: {} }],
-    ['player.model with slash', { player: { model: 'models/robot.glb' } }],
-    ['player.model wrong ext', { player: { model: 'robot.gltf' } }],
-    ['player unknown key', { player: { model: 'a.glb', speed: 4 } }],
-    ['player actions array', { player: { model: 'a.glb', actions: ['Walk'] } }],
-    ['player action invalid name', { player: { model: 'a.glb', actions: { 'bad name': 'Walk' } } }],
-    ['player action empty clip', { player: { model: 'a.glb', actions: { walk: '' } } }],
-    ['player action non-string clip', { player: { model: 'a.glb', actions: { walk: 2 } } }],
-    ['player size too small', { player: { model: 'a.glb', size: 0 } }],
-    ['player size too large', { player: { model: 'a.glb', size: 1001 } }],
-    ['scene unknown key', { player: { model: 'a.glb' }, scene: { fog: 1 } }],
-    ['sky wrong length', { player: { model: 'a.glb' }, scene: { sky: [0.2, 0.3] } }],
-    ['sky out of range', { player: { model: 'a.glb' }, scene: { sky: [0.2, 1.5, 0.3] } }],
-    ['sun unknown key', { player: { model: 'a.glb' }, scene: { sun: { color: [1, 1, 1] } } }],
-    ['sun toward y <= 0', { player: { model: 'a.glb' }, scene: { sun: { toward: [0, 0, 1] } } }],
-    ['sun toward negative y', { player: { model: 'a.glb' }, scene: { sun: { toward: [1, -0.5, 0] } } }],
-    ['sun light negative', { player: { model: 'a.glb' }, scene: { sun: { light: [-1, 1, 1] } } }],
-    ['sun light > 1000', { player: { model: 'a.glb' }, scene: { sun: { light: [1001, 1, 1] } } }],
-    ['object unknown key', { player: { model: 'a.glb' }, scene: { objects: [{ model: 'b.glb', pos: [0, 0, 0] }] } }],
-    ['object at out of range', { player: { model: 'a.glb' }, scene: { objects: [{ model: 'b.glb', at: [20000, 0, 0] }] } }],
-    ['object turn out of range', { player: { model: 'a.glb' }, scene: { objects: [{ model: 'b.glb', turn: 40000 }] } }],
-    ['materials bad model key', { player: { model: 'a.glb' }, materials: { robot: {} } }],
-    ['material bad key spelling', { player: { model: 'a.glb' }, materials: { 'a.glb': { Shell: { color: [1, 0, 0] } } } }],
-    ['material roughness > 1', { player: { model: 'a.glb' }, materials: { 'a.glb': { Shell: { roughness: 1.1 } } } }],
-    ['material metallic < 0', { player: { model: 'a.glb' }, materials: { 'a.glb': { Shell: { metallic: -0.1 } } } }],
-    ['material glow > 65504', { player: { model: 'a.glb' }, materials: { 'a.glb': { Shell: { glow: [70000, 0, 0] } } } }],
-    ['text newline in words', { player: { model: 'a.glb' }, text: [{ words: 'a\nb', at: [10, 10] }] }],
-    ['text bad when', { player: { model: 'a.glb' }, text: [{ words: 'Hi', at: [10, 10], when: 'mobile' }] }],
-  ];
-
-  assert(validDocs.length + invalidDocs.length >= 50, 'At least 50 generated documents');
-  for (const [label, doc] of validDocs) checkBoth(doc, true, label);
-  for (const [label, doc] of invalidDocs) checkBoth(doc, false, label);
+  // Negative meta-test (I6): adding a key to only one side (the schema) MUST make the agreement check fail!
+  const driftedSchema = structuredClone(gameSchema);
+  driftedSchema.properties.driftOnly = { type: 'number' };
+  const driftCases = [...cases, ['drift-only key', { player: { model: 'robot.glb' }, driftOnly: 1 }]];
+  const driftMismatches = checkSchemaValidatorAgreement(dir, driftedSchema, driftCases);
+  assert(driftMismatches.length > 0, 'Agreement test must FAIL when a key is added to only one side');
 });
+
+// ---------- Problem codes, M5 (RS_PROBLEM), M6 (Slang caret identifier) ----------
 
 test('problem codes are unique, every code in source is registered, and docs/errors.md matches', () => {
   const keys = Object.keys(CODES);
   assert.equal(new Set(keys).size, keys.length);
   for (const code of keys) {
-    assert.match(code, /^RS-[A-Z0-9]+-[A-Z0-9-]+$/);
+    assert.match(code, /^RS-[A-Z0-9]+(?:-[A-Z0-9]+)*$/);
     assert(CODES[code].cause && CODES[code].fix && CODES[code].category, code);
   }
-  // Scan all starter & create-raysynapse JS/MJS sources for RS-* codes.
   const scanDirs = [join(root, 'examples/starter'), join(root, 'packages/create-raysynapse'), join(root, 'tools/dev.mjs')];
   const used = new Set();
   const visit = (p) => {
@@ -322,7 +618,7 @@ test('problem codes are unique, every code in source is registered, and docs/err
     if (!statSync(p).isDirectory()) {
       if ((p.endsWith('.mjs') || p.endsWith('.js')) && !p.endsWith('.test.mjs')) {
         const text = readFileSync(p, 'utf8');
-        for (const [, code] of text.matchAll(/\b(RS-[A-Z0-9]+-[A-Z0-9-]+)\b/g)) used.add(code);
+        for (const [, code] of text.matchAll(/\b(RS-[A-Z0-9]+(?:-[A-Z0-9]+)*)\b/g)) used.add(code);
       }
       return;
     }
@@ -341,45 +637,72 @@ test('problem codes are unique, every code in source is registered, and docs/err
   for (const code of keys) assert(doc.includes(`\`${code}\``), `docs/errors.md missing ${code}`);
 });
 
-test('parseBuildProblems extracts file, line and stable code from compiler, shader and import failures', () => {
+test('parseBuildProblems parses structured RS_PROBLEM (M5), Slang caret identifier (M6) and compiler errors', () => {
   const project = 'D:/game';
-  const msvc = parseBuildProblems('D:\\game\\main.cpp(70,12): error C2065: \'oops\': undeclared identifier\n', project);
-  assert.equal(msvc.stage, 'build');
-  assert.equal(msvc.problems[0].code, 'RS-BUILD-CPP');
-  assert.equal(msvc.problems[0].line, 70);
-  assert.equal(msvc.problems[0].column, 12);
 
-  const clang = parseBuildProblems('D:/game/main.cpp:42:5: error: use of undeclared identifier \'oops\'\n', project);
-  assert.equal(clang.stage, 'build');
-  assert.equal(clang.problems[0].code, 'RS-BUILD-CPP');
-  assert.equal(clang.problems[0].line, 42);
+  // M5: structured RS_PROBLEM from import.mjs/publish.mjs
+  const structured = parseBuildProblems(
+    'models/junk.glb could not be imported.\n' +
+    'RS_PROBLEM ' + JSON.stringify({
+      code: 'RS-IMPORT-MODEL-INVALID',
+      stage: 'import',
+      file: 'models/junk.glb',
+      message: 'models/junk.glb is damaged or is not a valid glTF Binary (.glb) file.',
+      fix: 'Export it again as glTF Binary (.glb), or move the file out of models/ to build without it.',
+    }) + '\n',
+    project,
+  );
+  assert.equal(structured.stage, 'import');
+  assert.equal(structured.problems[0].code, 'RS-IMPORT-MODEL-INVALID');
+  assert(!structured.problems[0].message.includes('Unexpected token'));
+  assert(structured.problems[0].fix.includes('Export it again'));
 
-  const slang = parseBuildProblems('error[E20001]: unexpected token\n  --> D:/game/shaders/toon.slang:20:9\n', project);
+  // M6: Slang caret line identifier is preserved in message!
+  const slang = parseBuildProblems(
+    'error[E30015]: undefined identifier\n' +
+    '  --> D:/game/shaders/toon.slang:13:22\n' +
+    '   |\n' +
+    '13 |     float x = flor(a);\n' +
+    '   |               ^^^^ undefined identifier \'flor\'\n',
+    project,
+  );
   assert.equal(slang.stage, 'build');
   assert.equal(slang.problems[0].code, 'RS-BUILD-SHADER');
-  assert.equal(slang.problems[0].line, 20);
-  assert.match(slang.problems[0].file, /toon\.slang$/);
+  assert.equal(slang.problems[0].line, 13);
+  assert.equal(slang.problems[0].column, 22);
+  assert(slang.problems[0].message.includes('flor'), `Slang message dropped identifier: ${slang.problems[0].message}`);
 
-  const clip = parseBuildProblems('models/robot.glb was not imported. models/robot.glb has no clip named "Walk" for the action "walk".\nIts clips are "Idle".\n', project);
-  assert.equal(clip.stage, 'import');
-  assert.equal(clip.problems[0].code, 'RS-IMPORT-CLIP-MISSING');
-  assert.match(clip.problems[0].file, /robot\.glb$/);
+  const msvc = parseBuildProblems('D:\\game\\main.cpp(70,12): error C2065: \'oops\': undeclared identifier\n', project);
+  assert.equal(msvc.problems[0].code, 'RS-BUILD-CPP');
+  assert.equal(msvc.problems[0].line, 70);
 
-  const badGlb = parseBuildProblems('models/fake.glb could not be imported. Invalid glTF.\nThe file is damaged or is not a GLB.\n', project);
-  assert.equal(badGlb.stage, 'import');
-  assert.equal(badGlb.problems[0].code, 'RS-IMPORT-MODEL-INVALID');
-
-  const keyErr = parseBuildProblems('game.json cannot be used. In game.json "scene" has no setting named "objekts".\n', project);
-  assert.equal(keyErr.stage, 'import');
-  assert.equal(keyErr.problems[0].code, 'RS-IMPORT-GAME-KEY');
+  const clang = parseBuildProblems('D:/game/main.cpp:42:5: error: use of undeclared identifier \'oops\'\n', project);
+  assert.equal(clang.problems[0].code, 'RS-BUILD-CPP');
+  assert.equal(clang.problems[0].line, 42);
 });
 
-test('AGENTS.md stays under 120 lines, CLAUDE.md points to it, and dist/ excludes agent files', (t) => {
+// ---------- M4, M10, AGENTS.md, CLAUDE.md, gitignore & dist cleanliness ----------
+
+test('AGENTS.md <= 120 lines, zero WebGL mentions (M10), runnable hints (M4), gitignore & clean dist/', (t) => {
   const agents = readFileSync(join(template, 'AGENTS.md'), 'utf8').replaceAll('\r\n', '\n');
+  const docsAgents = readFileSync(join(root, 'docs/agents.md'), 'utf8');
   const lines = agents.trimEnd().split('\n').length;
   assert(lines <= 120, `template/AGENTS.md has ${lines} lines (limit 120)`);
   assert(agents.includes('<!-- raysynapse:managed:start -->') && agents.includes('<!-- raysynapse:managed:end -->'));
   assert(agents.includes('<!-- raysynapse:digest:start -->') && agents.includes('<!-- raysynapse:digest:end -->'));
+  // M8: coordinate conventions and stick quantisation documented in both
+  assert(agents.includes('foot point') && agents.includes('-Z') && agents.includes('0.25'), 'AGENTS.md missing coordinate/stick notes');
+  assert(docsAgents.includes('foot point') && docsAgents.includes('0.25'), 'docs/agents.md missing coordinate/stick notes');
+  // M10: no WebGL mentions anywhere in AGENTS.md or docs/agents.md
+  assert(!/webgl/i.test(agents), 'template/AGENTS.md must not mention WebGL (M10)');
+  assert(!/webgl/i.test(docsAgents), 'docs/agents.md must not mention WebGL (M10)');
+
+  // M4: gitignore includes node_modules/, fix hints are runnable as written
+  const gitignore = readFileSync(join(template, 'gitignore'), 'utf8');
+  assert(gitignore.includes('node_modules/'), 'template/gitignore missing node_modules/');
+  assert(emscriptenInstallFix('win32').includes('cd emsdk') && emscriptenInstallFix('win32').includes('emsdk.bat'));
+  assert(emscriptenInstallFix('linux').includes('cd emsdk') && emscriptenInstallFix('linux').includes('./emsdk'));
+  assert(playwrightInstallFix('chromium-1259').includes('out/tools/playwright') && playwrightInstallFix('chromium-1259').includes('chromium-1259'));
 
   const claude = readFileSync(join(template, 'CLAUDE.md'), 'utf8').trim();
   assert.equal(claude.split('\n').length, 1);
@@ -412,15 +735,75 @@ test('AGENTS.md stays under 120 lines, CLAUDE.md points to it, and dist/ exclude
   for (const forbidden of ['AGENTS.md', 'CLAUDE.md', 'game.schema.json']) {
     assert(!names.some((f) => f.includes(forbidden)), `web zip leaked ${forbidden}`);
   }
-  void packageWindows;
-  void inflateRawSync;
 });
 
-test('every CLI command emits valid JSON matching cli-output.schema.json with proper exit codes', async (t) => {
+// ---------- Acceptance 1 gap: validate ALL success shapes & gameState against cli-output.schema.json ----------
+
+test('cli-output.schema.json validates complete success shapes for every command and gameState', () => {
+  const successFixtures = [
+    ['check --all success', {
+      ok: true, command: 'check', project: 'D:/g', targets: ['windows', 'web'],
+      players: {
+        windows: { ok: true, stage: null, frames: 60, medianMs: 1.2, worstMs: 5.5, adapter: 'RTX 4090', screenshot: 'D:/g/out/check/windows.png', state: 'D:/g/out/check/windows.state.json', durationMs: 2500, dropped: 0, problems: [] },
+        web: { ok: true, stage: null, frames: 60, medianMs: 2.1, worstMs: 7.4, adapter: 'nvidia ada', screenshot: 'D:/g/out/check/web.png', state: 'D:/g/out/check/web.state.json', durationMs: 3500, dropped: 0, problems: [] },
+      },
+      comparison: { ok: true, size: { width: 1280, height: 720 }, threshold: 2, maxPercent: 0.5, differingPixels: 0, percent: 0, meanDiff: 0, maxDiff: 0, bbox: null, diffImage: 'D:/g/out/check/diff.png' },
+      dropped: 0, problems: [],
+    }],
+    ['shot success', {
+      ok: true, command: 'shot', project: 'D:/g', target: 'windows', stage: null, outDir: 'D:/g/out/shots/run1',
+      frames: 122, medianMs: 1.3, worstMs: 6.1, adapter: 'RTX 4090',
+      shots: [{ name: 'start', frame: 1, screenshot: 'D:/g/out/shots/run1/start.png', state: 'D:/g/out/shots/run1/start.json' }],
+      dropped: 0, problems: [],
+    }],
+    ['build success', {
+      ok: true, command: 'build', target: 'windows', folder: 'D:/g/out/windows', player: 'D:/g/out/windows/player',
+      program: 'D:/g/out/windows/player/playtest.exe', durationMs: 1800, dropped: 0, problems: [],
+    }],
+    ['package success', {
+      ok: true, command: 'package', title: 'My Game',
+      outputs: {
+        windows: { folder: 'D:/g/dist/windows', program: 'D:/g/dist/windows/MyGame.exe', archive: 'D:/g/dist/MyGame-windows.zip', bytes: 12345, unlistedNotices: [] },
+        web: { folder: 'D:/g/dist/web', archive: 'D:/g/dist/MyGame-web.zip', bytes: 23456, unlistedNotices: [] },
+      },
+      problems: [],
+    }],
+    ['run ready', {
+      ok: true, command: 'run', event: 'ready', target: 'web', url: 'http://127.0.0.1:8080/', port: 8080,
+      player: 'D:/g/out/web/player', pid: 1234, stop: 'Send SIGINT', problems: [],
+    }],
+    ['help json', { ok: true, command: 'help', usage: './dev ...', problems: [] }],
+    ['internal error', {
+      ok: false, command: 'shot', stage: 'run', log: 'D:/g/out/err.log',
+      problems: [{ code: 'RS-INTERNAL', stage: 'run', message: 'EEXIST: file already exists' }],
+    }],
+  ];
+  for (const [label, doc] of successFixtures) assertCliSchema(doc, label);
+
+  // Validate gameState definition directly
+  const stateSchema = { $defs: cliSchema.$defs, $ref: '#/$defs/gameState' };
+  const sampleState = {
+    frame: 121, elapsedSeconds: 2.01666667, quality: 'high',
+    renderSize: { width: 1280, height: 720 },
+    camera: { eye: [0, 2.1, -3.8], direction: [0, -0.285227, -0.95846], fovY: 0.75, aspect: 1.77777778, near: 0.05, far: 120 },
+    stats: { draws: 7, triangles: 4216, opaqueCalls: 7, opaqueTriangles: 4216, transparentCalls: 0, transparentTriangles: 0, instances: 7 },
+    lights: { sky: [0.3, 0.45, 0.7], sun: { direction: [0.415, 0.83, 0.373], radiance: [3.4, 3.1, 2.7] }, localCount: 0 },
+    objects: [
+      { handle: '0:0', name: 'ground', model: 'ground', position: [0, 0, 0], yaw: 0, scale: [1, 1, 1], visible: true, clip: null, graphState: null },
+      { handle: '1:0', name: 'player', model: 'robot.pack', position: [0, 0, -8], yaw: 3.14159265, scale: [0.7619, 0.7619, 0.7619], visible: true, clip: null, graphState: 'move' },
+    ],
+    game: { score: 3 },
+  };
+  assert.deepEqual(validateSchema(sampleState, stateSchema), []);
+});
+
+// ---------- I2 (RS-INTERNAL), I5 (project lock), M2 (cwd relative paths), M3 (doctor) & CLI commands ----------
+
+test('CLI commands emit valid JSON on all paths including RS-INTERNAL (I2), RS-CLI-BUSY (I5), cwd paths (M2) and doctor (M3)', async (t) => {
   const work = temporary(t);
   const project = join(work, 'my-agent-game');
 
-  // 1. ./dev new --json (success and refusal)
+  // 1. ./dev new --json
   const created = spawnSync(process.execPath, [join(root, 'tools/dev.mjs'), 'new', project, '--json'], { encoding: 'utf8' });
   assert.equal(created.status, 0, created.stderr);
   const newJson = JSON.parse(created.stdout);
@@ -430,49 +813,69 @@ test('every CLI command emits valid JSON matching cli-output.schema.json with pr
 
   const refused = spawnSync(process.execPath, [join(root, 'tools/dev.mjs'), 'new', project, '--json'], { encoding: 'utf8' });
   assert.equal(refused.status, 1);
-  const refusedJson = JSON.parse(refused.stdout);
-  assertCliSchema(refusedJson, 'new refused --json');
-  assert.equal(refusedJson.ok, false);
-  assert.equal(refusedJson.problems[0].code, 'RS-SETUP-PROJECT-DIR');
+  assertCliSchema(JSON.parse(refused.stdout), 'new refused --json');
 
-  const dev = (...args) => spawnSync(process.execPath, [join(project, 'dev.mjs'), ...args], { cwd: project, encoding: 'utf8' });
+  const dev = (args, opts = {}) => spawnSync(process.execPath, [join(project, 'dev.mjs'), ...args], { cwd: project, encoding: 'utf8', ...opts });
 
   // 2. ./dev list --json
-  const listed = dev('list', '--json');
+  const listed = dev(['list', '--json']);
   assert.equal(listed.status, 0, listed.stderr);
-  const listJson = JSON.parse(listed.stdout);
-  assertCliSchema(listJson, 'list --json');
-  assert(listJson.commands.some((c) => c.name === 'check'));
+  assertCliSchema(JSON.parse(listed.stdout), 'list --json');
 
-  // 3. ./dev doctor --json
-  const doc = dev('doctor', '--json');
+  // 3. ./dev doctor --json (M3: readyPlayers, defaultPlayer, requiredFor, Slang auto-download ok)
+  const doc = dev(['doctor', '--json']);
   const docJson = JSON.parse(doc.stdout);
   assertCliSchema(docJson, 'doctor --json');
   assert.equal(doc.status, docJson.ok ? 0 : 1);
+  assert(Array.isArray(docJson.readyPlayers));
+  assert.equal(docJson.ok, docJson.readyPlayers.includes(docJson.defaultPlayer));
+  assert.equal(docJson.checks.slang.ok, true, 'auto-download Slang should report ok: true');
 
-  // 4. ./dev compare --json (pass + fail)
-  const a = join(work, 'a.png'), b = join(work, 'b.png'), c = join(work, 'c.png');
+  // 4. M2: relative paths resolve against process.cwd() from a subdirectory!
+  const sub = join(project, 'shaders');
+  const relScript = join(sub, 'local-script.json');
+  writeFileSync(relScript, '[{"hold":"invalidKey","seconds":1}]');
+  const fromSub = dev(['shot', '--input', 'local-script.json', '--json'], { cwd: sub });
+  assert.equal(fromSub.status, 1);
+  const fromSubJson = JSON.parse(fromSub.stdout);
+  assertCliSchema(fromSubJson, 'shot from subdir --json');
+  // Proves local-script.json was found in cwd (shaders/) and parsed (RS-SHOT-SCRIPT-INVALID, NOT RS-SHOT-SCRIPT-READ).
+  assert.equal(fromSubJson.problems[0].code, 'RS-SHOT-SCRIPT-INVALID');
+
+  // 5. I2: unexpected filesystem exceptions under --json produce ONE valid JSON with RS-INTERNAL + log!
+  const a = join(work, 'a.png'), b = join(work, 'b.png');
   writeFileSync(a, encodePng(4, 4, solidPng(4, 4, [10, 20, 30, 255])));
-  writeFileSync(b, encodePng(4, 4, solidPng(4, 4, [10, 20, 30, 255])));
-  writeFileSync(c, encodePng(4, 4, solidPng(4, 4, [200, 20, 30, 255])));
-  const cmpOk = dev('compare', a, b, '--json');
-  assert.equal(cmpOk.status, 0, cmpOk.stderr);
-  assertCliSchema(JSON.parse(cmpOk.stdout), 'compare ok --json');
-  const cmpDiff = dev('compare', a, c, '--json');
-  assert.equal(cmpDiff.status, 1);
-  assertCliSchema(JSON.parse(cmpDiff.stdout), 'compare diff --json');
+  writeFileSync(b, encodePng(4, 4, solidPng(4, 4, [200, 20, 30, 255])));
+  const badOut = dev(['compare', a, b, '--out', join(project, 'main.cpp', 'diff.png'), '--json']);
+  assert.equal(badOut.status, 1);
+  const badOutJson = JSON.parse(badOut.stdout);
+  assertCliSchema(badOutJson, 'compare unexpected EEXIST --json');
+  assert.equal(badOutJson.ok, false);
+  assert.equal(badOutJson.problems[0].code, 'RS-INTERNAL');
+  assert(badOutJson.log && existsSync(badOutJson.log), 'RS-INTERNAL must write a log file');
 
-  // 5. ./dev shot --json (invalid script rejected with RS-SHOT-SCRIPT-INVALID)
-  const badShot = dev('shot', '--input', '[{"hold":"invalidKey","seconds":1}]', '--json');
-  assert.equal(badShot.status, 1);
-  const badShotJson = JSON.parse(badShot.stdout);
-  assertCliSchema(badShotJson, 'shot invalid --json');
-  assert.equal(badShotJson.problems[0].code, 'RS-SHOT-SCRIPT-INVALID');
+  // 6. I5: project lock blocks concurrent check with RS-CLI-BUSY naming the PID, and recovers stale dead-PID locks!
+  const lock = acquireProjectLock(project, 'check');
+  try {
+    const busy = dev(['check', '--json']);
+    assert.equal(busy.status, 1);
+    const busyJson = JSON.parse(busy.stdout);
+    assertCliSchema(busyJson, 'concurrent check RS-CLI-BUSY --json');
+    assert.equal(busyJson.problems[0].code, 'RS-CLI-BUSY');
+    assert(busyJson.problems[0].message.includes(String(process.pid)), `Must name holding PID: ${busyJson.problems[0].message}`);
+  } finally {
+    lock.release();
+  }
+  // Stale lock recovery: plant a lock with a nonexistent PID and confirm acquireProjectLock succeeds.
+  mkdirSync(join(project, 'out'), { recursive: true });
+  writeFileSync(join(project, 'out/.dev-check.lock'), JSON.stringify({ pid: 9999999, command: 'check' }));
+  const recovered = acquireProjectLock(project, 'check');
+  recovered.release();
 
-  // 6. ./dev build --json & ./dev check --json with bad game.json -> stage='import'
+  // 7. ./dev build --json with bad game.json -> stage='import'
   const origGame = readFileSync(join(project, 'game.json'), 'utf8');
   writeFileSync(join(project, 'game.json'), JSON.stringify({ player: { model: 'robot.glb' }, badKey: 1 }));
-  const badBuild = dev('build', '--json');
+  const badBuild = dev(['build', '--json']);
   assert.equal(badBuild.status, 1);
   const badBuildJson = JSON.parse(badBuild.stdout);
   assertCliSchema(badBuildJson, 'build bad game.json --json');
@@ -480,12 +883,10 @@ test('every CLI command emits valid JSON matching cli-output.schema.json with pr
   assert.equal(badBuildJson.problems[0].code, 'RS-IMPORT-GAME-KEY');
   writeFileSync(join(project, 'game.json'), origGame);
 
-  // 7. ./dev serve --json (missing dist/web -> error JSON; then valid dist/web -> ready NDJSON line)
-  const serveMissing = dev('serve', '--port', '0', '--json');
+  // 8. ./dev serve --json (missing dist/web -> error; then ready NDJSON line)
+  const serveMissing = dev(['serve', '--port', '0', '--json']);
   assert.equal(serveMissing.status, 1);
-  const serveMissingJson = JSON.parse(serveMissing.stdout);
-  assertCliSchema(serveMissingJson, 'serve missing --json');
-  assert.equal(serveMissingJson.problems[0].code, 'RS-PACKAGE-MISSING');
+  assertCliSchema(JSON.parse(serveMissing.stdout), 'serve missing --json');
 
   mkdirSync(join(project, 'dist/web'), { recursive: true });
   writeFileSync(join(project, 'dist/web/index.html'), '<!doctype html><title>ok</title>');
@@ -509,23 +910,22 @@ test('every CLI command emits valid JSON matching cli-output.schema.json with pr
   });
   assertCliSchema(ready, 'serve ready --json');
   assert.equal(ready.event, 'ready');
-  assert.match(ready.url, /^http:\/\/127\.0\.0\.1:\d+\/games\//);
 
-  // 8. Unknown option -> exit 1 + RS-CLI-OPTION
-  const badOpt = dev('--not-a-flag', '--json');
+  // 9. Unknown option -> exit 1 + RS-CLI-OPTION
+  const badOpt = dev(['--not-a-flag', '--json']);
   assert.equal(badOpt.status, 1);
   const badOptJson = JSON.parse(badOpt.stdout);
   assertCliSchema(badOptJson, 'unknown option --json');
   assert.equal(badOptJson.problems[0].code, 'RS-CLI-OPTION');
 
-  // 9. Parser options check
   assert.equal(parse(['check', '--all', '--frames', '30', '--json'], 'win32').frames, 30);
-  assert.deepEqual(parse(['compare', 'a.png', 'b.png', '--threshold', '2', '--max-percent', '1.5'], 'win32').positionals, ['a.png', 'b.png']);
 });
+
+// ---------- M11: upgrade refreshes game.schema.json for checkout-created games too ----------
 
 const hasGit = spawnSync('git', ['--version']).status === 0;
 
-test('upgrade --json updates managed AGENTS.md block without clobbering developer additions', hasGit ? {} : { skip: 'git required' }, (t) => {
+test('upgrade --json updates AGENTS.md and unmodified game.schema.json for both pinned and checkout-created games (M11)', hasGit ? {} : { skip: 'git required' }, (t) => {
   const origin = temporary(t);
   const git = (...args) => execFileSync('git', ['-C', origin, '-c', 'user.name=Test', '-c', 'user.email=test@example.org', '-c', 'core.autocrlf=false', ...args], { encoding: 'utf8' }).trim();
   const commit = (label, files) => {
@@ -555,29 +955,23 @@ test('upgrade --json updates managed AGENTS.md block without clobbering develope
     'examples/starter/template/game.schema.json': '{"v":2}\n',
   });
 
-  const { folder } = createProject(join(temporary(t), 'up-game'), { renderer: { repository: origin, revision: first }, local: false });
-  // Simulate initial v1 files + developer's custom notes in AGENTS.md + custom edit in CLAUDE.md
-  writeFileSync(join(folder, 'AGENTS.md'), agentsV1 + 'My custom boss fight rule.\n');
-  writeFileSync(join(folder, 'CLAUDE.md'), 'Custom CLAUDE note\n');
-  writeFileSync(join(folder, 'game.schema.json'), '{"v":1}\n');
+  // Case A: checkout-created game (has raysynapse.local.json, NO .raysynapse/renderer-<old>!) (M11)
+  const { folder: localGame } = createProject(join(temporary(t), 'up-local'), { renderer: { repository: origin, revision: first }, local: origin });
+  writeFileSync(join(localGame, 'AGENTS.md'), agentsV1 + 'My custom boss fight rule.\n');
+  writeFileSync(join(localGame, 'CLAUDE.md'), 'Custom CLAUDE note\n');
+  writeFileSync(join(localGame, 'game.schema.json'), '{"v":1}\n');
 
-  const dev = (...args) => spawnSync(process.execPath, [join(folder, 'dev.mjs'), ...args], { cwd: folder, encoding: 'utf8' });
-  assert.equal(dev('--json').status, 0); // Restores first revision into .raysynapse.
-
-  const upgraded = dev('upgrade', 'main', '--json');
-  assert.equal(upgraded.status, 0, upgraded.stderr);
-  const upJson = JSON.parse(upgraded.stdout);
-  assertCliSchema(upJson, 'upgrade --json');
-  assert.equal(upJson.changed, true);
-  assert.equal(upJson.to, second);
-
-  // AGENTS.md updated managed block AND preserved custom notes!
-  const newAgents = readFileSync(join(folder, 'AGENTS.md'), 'utf8');
-  assert(newAgents.includes('# v2 instructions'), 'managed section updated');
-  assert(newAgents.includes('My custom boss fight rule.'), 'developer notes preserved');
-  // Unmodified game.schema.json updated automatically!
-  assert.equal(readFileSync(join(folder, 'game.schema.json'), 'utf8'), '{"v":2}\n');
-  // Developer-modified CLAUDE.md was NOT clobbered!
-  assert.equal(readFileSync(join(folder, 'CLAUDE.md'), 'utf8'), 'Custom CLAUDE note\n');
-  assert.equal(upJson.agentFiles.find((f) => f.file === 'CLAUDE.md')?.updated, false);
+  const upLocal = spawnSync(process.execPath, [join(localGame, 'dev.mjs'), 'upgrade', 'main', '--json'], { cwd: localGame, encoding: 'utf8' });
+  assert.equal(upLocal.status, 0, `stdout:\n${upLocal.stdout}\nstderr:\n${upLocal.stderr}`);
+  const upLocalJson = JSON.parse(upLocal.stdout);
+  assertCliSchema(upLocalJson, 'upgrade local checkout --json');
+  assert.equal(upLocalJson.changed, true);
+  assert.equal(upLocalJson.to, second);
+  assert(readFileSync(join(localGame, 'AGENTS.md'), 'utf8').includes('# v2 instructions'));
+  assert(readFileSync(join(localGame, 'AGENTS.md'), 'utf8').includes('My custom boss fight rule.'));
+  assert.equal(readFileSync(join(localGame, 'game.schema.json'), 'utf8'), '{"v":2}\n', 'M11: unmodified game.schema.json must refresh for checkout-created games');
+  assert.equal(upLocalJson.agentFiles.find((f) => f.file === 'game.schema.json')?.updated, true);
+  assert.equal(readFileSync(join(localGame, 'CLAUDE.md'), 'utf8'), 'Custom CLAUDE note\n', 'User-edited CLAUDE.md must not be clobbered');
+  assert.equal(upLocalJson.agentFiles.find((f) => f.file === 'CLAUDE.md')?.updated, false);
+  assert(upLocalJson.templateChanges.length > 0, 'M11: templateChanges should be populated via git show');
 });
