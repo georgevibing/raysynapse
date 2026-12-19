@@ -59,7 +59,18 @@ window.ready = (async () => {
         return window.exposureFinish(step, readings);
     };
     window.exposureSteps = () => mod._exposureSteps();
-    if (new URLSearchParams(location.search).has('exposure')) {
+    // Material lobe steps (?lobes): one frame each, then the refusals as JSON.
+    window.lobes = {
+        names: () => Array.from({ length: mod._lobeSteps() }, (_, i) => mod.UTF8ToString(mod._lobeStepName(i))),
+        draw: async step => {
+            if (!mod._drawLobes(step)) throw Error('Lobe step ' + step + ' failed. ' + window.errors.join('\n'));
+            await gpu.queue.onSubmittedWorkDone();
+            await new Promise(requestAnimationFrame);
+            if (window.errors.length) throw Error(window.errors.join('\n'));
+        },
+        refused: () => mod.UTF8ToString(mod._lobeRefusals()),
+    };
+    if (query.has('exposure') || query.has('lobes')) {
         const { vendor, architecture, description } = adapter.info;
         return { vendor, architecture, description };
     }

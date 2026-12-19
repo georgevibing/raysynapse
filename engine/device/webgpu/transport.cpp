@@ -878,7 +878,8 @@ struct Pipeline::Impl final : MapScene {
             std::array colors{attachment(images.hdr.view, true), attachment(images.motion.view, true)};
             const wgpu::RenderPassDepthStencilAttachment depthTarget{.view = images.depth.view,
                                                                      .depthLoadOp = wgpu::LoadOp::Load,
-                                                                     .depthStoreOp = wgpu::StoreOp::Discard};
+                                                                     .depthStoreOp = wgpu::StoreOp::Discard,
+                                                                     .depthClearValue = 0}; // Unused, but must be finite.
             const wgpu::RenderPassDescriptor desc{.label = "Transmissive and transparent",
                                                   .colorAttachmentCount = colors.size(),
                                                   .colorAttachments = colors.data(),

@@ -296,7 +296,7 @@ struct Check {
             json += std::string(json.size() > 1 ? "," : "") + "{\"name\":\"" + name + "\",\"message\":\"" + quoted + "\"}";
         };
         attempt("tracing", {.tracing = gpu::Tracing::automatic});
-        attempt("sample-cutouts", {.sampleCutouts = true});
+        attempt("sample-cutouts", {.sceneSamples = 4, .sampleCutouts = true});
         gpu::Quality host;
         host.shaders = {"toon"};
         attempt("host-material", host, true);

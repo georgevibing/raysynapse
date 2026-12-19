@@ -1131,7 +1131,9 @@ void lobes() {
     gpu::Quality compact{.photometric = true, .shadowPages = 4};
     compact.pageFilter = gpu::PageFilter::compact;
     refused(compact, "Quality::pageFilter");
+#ifdef ENGINE_MATERIAL_MAPS // Otherwise refused earlier for the build.
     refused({.photometric = true, .materialMaps = true}, "Quality::materialMaps");
+#endif
     gpu::Quality many{.photometric = true};
     for (int i = 0; i < 16; ++i)
         many.shaders.push_back("s" + std::to_string(i));

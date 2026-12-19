@@ -7,6 +7,9 @@
 //   node check.mjs --exposure <capture directory from kit-check --exposure>
 //   node check.mjs --exposure --web <player folder> <new directory>
 //   node check.mjs --agree <exposure directory> <exposure directory>
+// Material lobes against the CPU references written by kit-check --lobes:
+//   node check.mjs --lobes <directory>
+//   node check.mjs --lobes --web <player folder> <new directory> <native lobes directory>
 // --web needs Playwright. Set PLAYWRIGHT_PATH if it is installed elsewhere.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -113,6 +116,27 @@ async function captureExposure(player, out) {
       steps.push(step);
     }
     writeFileSync(join(out, 'exposure.json'), JSON.stringify({ steps }));
+  } finally {
+    await close();
+  }
+}
+
+// Material lobe frames from the browser. The CPU references come from a native run.
+async function captureLobes(player, out) {
+  mkdirSync(out);
+  const { browser, open, close } = await serve(player);
+  try {
+    const page = await browser.newPage({ viewport: { width: 960, height: 540 }, deviceScaleFactor: 1 });
+    await open(page, '?lobes');
+    console.log('lobes', JSON.stringify(await page.evaluate(() => window.ready)));
+    const names = await page.evaluate(() => window.lobes.names());
+    for (const [i, name] of names.entries()) {
+      await page.evaluate((step) => window.lobes.draw(step), i);
+      writeFileSync(join(out, `${name}.png`), await page.locator('#view').screenshot());
+    }
+    writeFileSync(join(out, 'refused.json'), await page.evaluate(() => window.lobes.refused()));
+    const errors = await page.evaluate(() => window.errors);
+    if (errors.length) throw Error(errors.join('\n'));
   } finally {
     await close();
   }
@@ -375,6 +399,10 @@ function check(dir) {
 
 const args = process.argv.slice(2);
 if (args[0] === '--lobes' && args.length === 2) checkLobes(args[1]);
+else if (args[0] === '--lobes' && args[1] === '--web' && args.length === 5) {
+  await captureLobes(args[2], args[3]);
+  checkLobes(args[3], args[4]);
+}
 else if (args[0] === '--exposure' && args[1] === '--web' && args.length === 4) {
   await captureExposure(args[2], args[3]);
   checkExposure(args[3]);
@@ -384,4 +412,4 @@ else if (args[0] === '--web' && args.length === 3) {
   await capture(args[1], args[2]);
   check(args[2]);
 } else if (args.length === 1 && !args[0].startsWith('-')) check(args[0]);
-else throw Error('Usage: node check.mjs <capture directory> | --web <player folder> <new directory> | --exposure [--web <player folder>] <directory> | --agree <directory> <directory>');
+else throw Error('Usage: node check.mjs <capture directory> | --web <player folder> <new directory> | --exposure [--web <player folder>] <directory> | --agree <directory> <directory> | --lobes <directory> | --lobes --web <player folder> <new directory> <native lobes directory>');

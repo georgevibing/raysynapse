@@ -157,7 +157,7 @@ export function checkLobes(dir, references = dir) {
   const refusals = JSON.parse(readFileSync(join(dir, 'refused.json'), 'utf8'));
   for (const { name, message } of refusals) {
     lines.push(`refused ${name}: ${message}`);
-    assert(message !== 'accepted', `${name} was accepted`);
+    assert(message.includes('lobes') && message !== 'accepted', `${name} was not refused by name: ${message}`);
   }
   for (const line of lines) console.log(line);
   console.log('lobes: sphere rows, furnace, slab and refusals passed');
