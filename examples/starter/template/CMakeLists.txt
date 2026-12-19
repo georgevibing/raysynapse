@@ -38,19 +38,31 @@ find_program(NODE_EXECUTABLE node REQUIRED NO_CMAKE_FIND_ROOT_PATH)
 set(importer "${engine}/examples/starter/import.mjs")
 file(GLOB models CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/models" "models/*.glb")
 file(GLOB fonts CONFIGURE_DEPENDS "fonts/*")
-set(files)
+# Compile into the build tree. Never change the working player at configure time.
+set(stage "${CMAKE_BINARY_DIR}/imports")
+set(packs)
+set(files "${content}/models/list.txt")
 set(names "")
 foreach(model IN LISTS models)
     cmake_path(REPLACE_EXTENSION model LAST_ONLY pack OUTPUT_VARIABLE pack)
-    add_custom_command(OUTPUT "${content}/models/${pack}"
-        COMMAND "${NODE_EXECUTABLE}" "${importer}" "${CMAKE_CURRENT_SOURCE_DIR}/models/${model}" "${content}/models/${pack}"
-        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/models/${model}" "${importer}"
+    set(source "${CMAKE_CURRENT_SOURCE_DIR}/models/${model}")
+    # Replacing a GLB from an archive can move its modification time backwards.
+    file(SHA256 "${source}" digest)
+    file(GENERATE OUTPUT "${stage}/${pack}.sha256" CONTENT "${digest}")
+    add_custom_command(OUTPUT "${stage}/${pack}"
+        COMMAND "${NODE_EXECUTABLE}" "${importer}" "${source}" "${stage}/${pack}"
+        DEPENDS "${source}" "${stage}/${pack}.sha256" "${importer}"
         COMMENT "Importing models/${model}" VERBATIM)
+    list(APPEND packs "${stage}/${pack}")
     list(APPEND files "${content}/models/${pack}")
     string(APPEND names "${pack}\n")
 endforeach()
-file(GENERATE OUTPUT "${content}/models/list.txt" CONTENT "${names}")
-list(APPEND files "${content}/models/list.txt")
+file(GENERATE OUTPUT "${stage}/list.txt" CONTENT "${names}")
+set(publisher "${engine}/examples/starter/publish.mjs")
+add_custom_command(OUTPUT ${files}
+    COMMAND "${NODE_EXECUTABLE}" "${publisher}" "${stage}" "${content}/models"
+    DEPENDS ${packs} "${stage}/list.txt" "${publisher}"
+    COMMENT "Installing the complete model set" VERBATIM)
 foreach(font IN LISTS fonts)
     cmake_path(GET font FILENAME name)
     add_custom_command(OUTPUT "${content}/fonts/${name}"

@@ -12,7 +12,6 @@ using namespace engine;
 using glm::vec2, glm::vec3, glm::vec4;
 
 class MyGame final : public host::Game {
-    // The order of Quality::shaders. CMakeLists.txt compiles the same names.
     enum Look { standard = -1, toon = 0, dissolve = 1 };
 
     host::World world; // The ground and every .glb in models/.
@@ -92,7 +91,9 @@ class MyGame final : public host::Game {
     void draw(unsigned width, unsigned height) override {
         (void)fonts.beginFrame();
         hud.clear();
-        const float unit = std::min(float(height) / 720, 10.f);
+        // Keep each key beside its action and leave room for the longest greeting.
+        const bool narrow = width < height;
+        const float unit = std::min({float(height) / 720, float(width) / 400, 10.f});
         const auto write = [&](std::u8string_view words, vec2 at, float size) {
             const text::Style style{.size = size * unit, .width = float(width) - 2 * at.x * unit};
             if (style.size < 4 || style.width <= 0)
@@ -103,9 +104,14 @@ class MyGame final : public host::Game {
         constexpr std::array<std::u8string_view, 6> greetings{u8"Hello!",     u8"Γειά σου!", u8"Привет!",
                                                               u8"こんにちは", u8"你好",      u8"안녕하세요"};
         write(greetings[std::size_t(time / 2) % greetings.size()], {32, 22}, 44);
-        write(u8"WASD move   1 standard   2 toon   3 dissolve   ` fly", {34, 88}, 20);
+        if (narrow) {
+            write(u8"WASD move   Backtick fly", {34, 84}, 20);
+            write(u8"1 standard   2 toon   3 dissolve", {34, 114}, 20);
+        } else {
+            write(u8"WASD move   1 standard   2 toon   3 dissolve   ` fly", {34, 88}, 20);
+        }
         if (world.models.empty())
-            write(u8"Put a .glb file in models/ and run the project again.", {34, 130}, 26);
+            write(u8"Put a .glb file in models/ and run the project again.", {34, narrow ? 154.f : 130.f}, 26);
 
         gpu::Lighting light;
         light.clear = {.3f, .45f, .7f, 1};
@@ -121,7 +127,11 @@ class MyGame final : public host::Game {
         effects.environmentScale = .6f;
         effects.finish = {.filmic = true, .contrast = 1.05f, .saturation = 1.1f, .bloom = .15f};
         const float aspect = float(width) / float(height);
-        const render::ViewInput view{.camera = flight.active() ? flight.camera(aspect) : camera(aspect),
+        auto shot = flight.active() ? flight.camera(aspect) : camera(aspect);
+        // Keep at least the horizontal field of a 3:5 window as the player turns.
+        if (aspect < .6f)
+            shot.fovY = 2 * std::atan(.6f * std::tan(shot.fovY * .5f) / aspect);
+        const render::ViewInput view{.camera = shot,
                                      .width = width,
                                      .height = height,
                                      .time = time,

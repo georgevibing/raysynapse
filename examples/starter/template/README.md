@@ -28,8 +28,8 @@ Each model is scaled so its longest side is 1.6 m. The player uses clips named l
 ## If something stops
 
 - **A tool is missing.** The message names it and how to install it. Windows needs Node.js 24 and Visual Studio 2022 or newer with Desktop development with C++. The browser build needs Node.js 24, CMake, Ninja and Emscripten.
-- **A model is rejected.** The message names the file and what to change in the export. Move the file out of `models/` to build without it.
+- **A model is rejected.** A failed model import keeps the last working player. Fix the file named in the message or move it outside `models/` and run again. Check the printed clips too. An accepted still model can replace animation.
 - **The folders moved.** Correct `root` in `raysynapse.json`.
-- **The build folder is confused.** Delete `out/` and run again.
+- **A build is interrupted.** Keep the last working player. If the error names a backup folder, recover those files first. Retry with one build at a time per target.
 
 The fonts are Noto Sans under the [SIL Open Font License](fonts/OFL.txt). The robot and the shaders are MIT. Both are yours to replace.

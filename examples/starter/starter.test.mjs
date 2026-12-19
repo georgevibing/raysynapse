@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import { createProject } from './create.mjs';
 import { advise, importModel, packOcclusion, settle } from './import.mjs';
 import { SLANG, parse } from './run.mjs';
+import { publishModels } from './publish.mjs';
 
 const template = join(import.meta.dirname, 'template');
 const temporary = (t) => {
@@ -66,6 +67,44 @@ test('options choose a player and pass the rest through', () => {
 test('every rejection ends with something to do', () => {
   for (const message of ['Bake mirrored or singular transforms on Body', 'Invalid typed array length: 3000', 'Something new'])
     assert(advise(message).length > 20, message);
+});
+
+test('a failed replacement keeps the complete last playable model set until recovery', (t) => {
+  const root = temporary(t), stage = join(root, 'imports'), output = join(root, 'models');
+  mkdirSync(stage);
+  const install = () => publishModels(stage, output);
+  const read = (file) => readFileSync(join(output, file), 'utf8');
+  writeFileSync(join(stage, 'list.txt'), 'a.pack\nb.pack\n');
+  writeFileSync(join(stage, 'a.pack'), 'old actor');
+  writeFileSync(join(stage, 'b.pack'), 'old prop');
+  install();
+  writeFileSync(join(output, 'unlisted.pack'), 'unrelated');
+
+  // A changed actor succeeds but the renamed prop has no compiled pack.
+  writeFileSync(join(stage, 'a.pack'), 'new actor');
+  writeFileSync(join(stage, 'list.txt'), 'a.pack\nz.pack\n');
+  assert.throws(install, /z\.pack/);
+  assert.equal(read('list.txt'), 'a.pack\nb.pack\n');
+  assert.equal(read('a.pack'), 'old actor');
+  assert.equal(read('b.pack'), 'old prop');
+
+  writeFileSync(join(stage, 'z.pack'), 'new prop');
+  mkdirSync(join(output, 'z.pack')); // A collision after earlier files have moved.
+  assert.throws(install, /Cannot replace/);
+  assert.equal(read('a.pack'), 'old actor');
+  assert.equal(read('b.pack'), 'old prop');
+  assert.equal(read('list.txt'), 'a.pack\nb.pack\n');
+  rmSync(join(output, 'z.pack'), { recursive: true });
+  install();
+  assert.equal(read('a.pack'), 'new actor');
+  assert.equal(read('z.pack'), 'new prop');
+  assert.equal(read('list.txt'), 'a.pack\nz.pack\n');
+  assert(!existsSync(join(output, 'b.pack')));
+  writeFileSync(join(stage, 'list.txt'), '');
+  install();
+  assert.equal(read('list.txt'), '');
+  assert(!existsSync(join(output, 'a.pack')));
+  assert.equal(read('unlisted.pack'), 'unrelated');
 });
 
 test('imports the sample model and rejects a damaged one with advice', converter, async (t) => {

@@ -38,6 +38,14 @@ The importer prepares common exports.
 - Glow textures are skipped with a note.
 - Mirrored transforms, damaged files and unsupported features stop the build. The message names the file and the fix.
 
+## Resize and recover
+
+Run the game, move with WASD, then try 2, 3 and 1 while narrowing the window. Portrait mode puts movement and material controls on separate lines. Below a 3:5 aspect ratio the camera widens its vertical field so the turning character stays visible. Wait for the Japanese, Chinese and Korean greetings to check the second font. Very small windows and unusually wide poses can still crop content.
+
+Use `node run.mjs --build` or `node run.mjs --web --build` to check a replacement without launching. The build hashes the GLBs, imports changed models under the build folder and waits for the full set before installing it. A rejected import leaves the last successful player usable. Correct the named GLB or move it outside `models/`, then run again. A successful export without a usable clip can still replace motion with a static pose. Check the printed clip names.
+
+The project copies its build and game code when created. To update an older project, merge the model import section from [CMakeLists.txt](template/CMakeLists.txt) and the layout and camera changes in [draw](template/main.cpp). Keep your own changes. Run one build at a time per output directory. This protects against rejected imports. It does not provide live replacement inside a running game or crash-safe deployment.
+
 ## What you need
 
 | Player | Install |
