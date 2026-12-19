@@ -13,6 +13,8 @@ Run these in a Visual Studio x64 developer shell with `slangc` on PATH. The outp
 
 For WebGPU configure with `emcmake`, set `PLAYWRIGHT_PATH` to a Playwright package and run `node examples/kit-check/check.mjs --web out/kit-check-web/player out/kit-check-web/shots`.
 
+`kit-check <new folder> --exposure [--debug]` and `node examples/kit-check/check.mjs --exposure <folder>` check [automatic exposure](../../docs/exposure.md) and [HDR output](../../docs/hdr-display.md) against CPU references. In the browser use `--exposure --web <player folder> <new folder>`. `node examples/kit-check/check.mjs --agree <folder> <folder>` requires the two backends' readings to agree within 0.05 EV.
+
 The check passes when all of these hold with the sun map and with shadow pages.
 
 - A fully dissolved object matches a hidden one, shadow included.

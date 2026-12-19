@@ -24,6 +24,31 @@ window.ready = (async () => {
         await new Promise(requestAnimationFrame);
         if (window.errors.length) throw Error(window.errors.join('\n'));
     };
+    // Exposure checks: one frame per call, yielding so mapAsync readings arrive.
+    window.exposureStep = async step => {
+        const name = mod.UTF8ToString(mod._exposureStepName(step));
+        const readings = [];
+        for (let frame = 0; frame < mod._exposureStepFrames(step); ++frame) {
+            const text = mod.UTF8ToString(mod._exposureFrame(step, frame));
+            if (!text) throw Error(name + ' frame ' + frame + ' failed. ' + window.errors.join('\n'));
+            readings.push(JSON.parse(text).reading);
+            await gpu.queue.onSubmittedWorkDone();
+            await new Promise(requestAnimationFrame);
+        }
+        await gpu.queue.onSubmittedWorkDone();
+        await new Promise(done => setTimeout(done, 50));
+        const last = JSON.parse(mod.UTF8ToString(mod._exposureFrame(-1, 0)));
+        if (window.errors.length) throw Error(window.errors.join('\n'));
+        const configuration = canvas.getContext('webgpu').getConfiguration?.();
+        return { name, readings, final: last.reading, output: last.output,
+                 canvas: configuration && { format: configuration.format, toneMapping: configuration.toneMapping },
+                 dynamicRange: matchMedia('(dynamic-range: high)').matches ? 'high' : 'standard' };
+    };
+    window.exposureSteps = () => mod._exposureSteps();
+    if (new URLSearchParams(location.search).has('exposure')) {
+        const { vendor, architecture, description } = adapter.info;
+        return { vendor, architecture, description };
+    }
     await window.draw(5);
     const { vendor, architecture, description } = adapter.info;
     return { vendor, architecture, description };
