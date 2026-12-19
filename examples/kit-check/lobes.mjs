@@ -263,6 +263,18 @@ export function checkLobes(dir, references = dir) {
     `${loose.mean.toFixed(2)})`);
   assert(globe.mean <= FROZEN && globe.black === 0, `globe: ${globe.mean.toFixed(2)} codes from the CPU reference`);
   assert(loose.mean > FROZEN, 'negative control passed, the offset is not bounded');
+  // Lookups that land on the post in front keep the unrefracted pixel: pixels far from the
+  // reference that shows the post instead.
+  const far = (a, b, m) => {
+    let n = 0;
+    for (let i = 0; i < m.width * m.height; ++i)
+      if (m.rgb[i * 3] && Math.abs(a.rgb[i * 3] - b.rgb[i * 3]) + Math.abs(a.rgb[i * 3 + 1] - b.rgb[i * 3 + 1]) > 40) ++n;
+    return n;
+  };
+  const kept = far(read('globe'), ref('globe'), ref('globe.mask'));
+  const shown = far(read('globe'), ref('globe-through'), ref('globe.mask'));
+  lines.push(`globe: ${kept} pixels off the reference (negative control, the post seen through the glass: ${shown})`);
+  assert(kept <= 20 && shown > 100, 'globe: lookups onto the nearer post do not keep the unrefracted pixel');
   const refusals = JSON.parse(readFileSync(join(dir, 'refused.json'), 'utf8'));
   for (const { name, message } of refusals) {
     lines.push(`refused ${name}: ${message}`);

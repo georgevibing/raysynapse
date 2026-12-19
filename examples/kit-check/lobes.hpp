@@ -182,6 +182,9 @@ struct Check {
     // thicknesses, so the bounded screen offset decides what it shows.
     static constexpr glm::vec3 globeCentre{-.6f, -10 + radius, .2f};
     static constexpr float globeThickness = .8f;
+    // An unlit post in front of the globe: lookups that land on it keep the unrefracted pixel.
+    static constexpr glm::vec3 postCentre{-.5f, -9.6f, .85f}, postHalf{.05f, .4f, .05f}, postColour{.7f, .1f, .1f};
+    std::size_t postNode = 0;
     std::unique_ptr<materials::Environment> environment;
     std::unique_ptr<gpu::Pipeline> pipeline;
     std::optional<Setup> current;
@@ -248,6 +251,10 @@ struct Check {
         globe.lobes = slabLobes();
         globe.lobes.thickness = globeThickness;
         globeNode = b.mesh(sphere, b.material(globe), glm::translate(glm::mat4(1), globeCentre)).index();
+        postNode = b.mesh(b.geometry(render::box(2 * postHalf.x, 2 * postHalf.y, 2 * postHalf.z)),
+                          b.material({.name = "Post", .base = {postColour, 1}, .unlit = true}),
+                          glm::translate(glm::mat4(1), postCentre))
+                       .index();
         // The yard: a lit floor, the casters, the wave ball and a thin glass pane.
         firstYard = b.mesh(b.geometry(render::plane(12, 8)),
                            b.material({.name = "Floor", .base = {.8f, .8f, .8f, 1}, .roughness = 1}),
@@ -365,7 +372,7 @@ struct Check {
             wave.parameters.x = 0;
         show(!slab && !yard, yard);
         scene.nodes[paneNode].visible = yard && setup != Setup::hostBare && setup != Setup::hostFlat;
-        scene.nodes[globeNode].visible = setup == Setup::globe;
+        scene.nodes[globeNode].visible = scene.nodes[postNode].visible = setup == Setup::globe;
         scene.nodes[slabNode].visible = slab && setup != Setup::globe;
         if (furnace) {
             scene.nodes[toonNode].visible = false;
@@ -572,11 +579,12 @@ struct Check {
     // The globe over the checker, as the shader draws it: the refracted volume path projected
     // to the screen, moved at most maxScreenOffset of the shorter side, the unrefracted pixel
     // when that leaves the view, and the copy read bilinearly there. `bounded = false` is the
-    // negative control: the offset of fix round 0, clamped only to the view.
+    // negative control: the offset of fix round 0, clamped only to the view. `occlusion = false`
+    // is the other: a lookup that lands on the nearer post shows it.
     struct Globe {
         Image colour, mask;
     };
-    Globe globeReference(bool bounded) const {
+    Globe globeReference(bool bounded, bool occlusion = true) const {
         Globe g;
         using namespace render::lobes;
         auto lobes = slabLobes();
@@ -587,11 +595,27 @@ struct Check {
             const int i = int(std::floor(q.x / square + 12)), j = int(std::floor(q.z / square + 12));
             return (i + j) % 2 ? glm::dvec3(lightSquare) : glm::dvec3(darkSquare);
         };
-        const auto copy = [&](int x, int y) { // The opaque checker at a texel centre.
+        const glm::dvec3 forward(view.camera.forward), eye(view.camera.eye);
+        // The opaque copy at a texel centre: the post or the checker, and its view depth.
+        const auto opaque = [&](int x, int y, double& depth) {
             x = std::clamp(x, 0, int(W) - 1), y = std::clamp(y, 0, int(H) - 1);
             const auto ray = view.camera.ray((x + .5f) / W, (y + .5f) / H);
             const glm::dvec3 o(ray->origin), dir(ray->direction);
-            return checker(o + dir * ((-10 - o.y) / dir.y));
+            const glm::dvec3 lo = glm::dvec3(postCentre - postHalf) - o, hi = glm::dvec3(postCentre + postHalf) - o;
+            const glm::dvec3 a = lo / dir, b = hi / dir;
+            const double near = std::max({std::min(a.x, b.x), std::min(a.y, b.y), std::min(a.z, b.z)});
+            const double far = std::min({std::max(a.x, b.x), std::max(a.y, b.y), std::max(a.z, b.z)});
+            if (near <= far && near > 0) {
+                depth = glm::dot(o + dir * near - eye, forward);
+                return glm::dvec3(postColour);
+            }
+            const double t = (-10 - o.y) / dir.y;
+            depth = glm::dot(o + dir * t - eye, forward);
+            return checker(o + dir * t);
+        };
+        const auto copy = [&](int x, int y) {
+            double unused;
+            return opaque(x, y, unused);
         };
         const double reach = maxScreenOffset * std::min(W, H);
         for (unsigned y = 0; y < H; ++y)
@@ -599,11 +623,14 @@ struct Check {
                 const auto ray = view.camera.ray((x + .5f) / W, (y + .5f) / H);
                 const glm::dvec3 o(ray->origin), dir(ray->direction), c(globeCentre);
                 const double b = glm::dot(o - c, dir), k = glm::dot(o - c, o - c) - double(radius) * radius;
-                if (b * b - k < 0) {
-                    g.colour.set(x, y, display(copy(int(x), int(y))));
+                double hidden = 0;
+                const auto front = opaque(int(x), int(y), hidden);
+                const glm::dvec3 p = o + dir * (-b - std::sqrt(std::max(0.0, b * b - k)));
+                if (b * b - k < 0 || hidden < glm::dot(p - eye, forward)) { // Missed, or the post is nearer.
+                    g.colour.set(x, y, display(front));
                     continue;
                 }
-                const glm::dvec3 p = o + dir * (-b - std::sqrt(b * b - k)), n = glm::normalize(p - c), v = -dir;
+                const glm::dvec3 n = glm::normalize(p - c), v = -dir;
                 const glm::dvec3 path = volumePath(v, n, d.ior, d.thickness);
                 const glm::dvec2 origin(x + .5, y + .5);
                 glm::dvec2 pixel = origin;
@@ -613,7 +640,11 @@ struct Check {
                     const glm::dvec2 shift = pixel - origin;
                     if (glm::length(shift) > reach)
                         pixel = origin + shift * (reach / glm::length(shift));
-                    if (pixel.x < 0 || pixel.y < 0 || pixel.x >= W || pixel.y >= H)
+                    double nearer = 0;
+                    const bool outside = pixel.x < 0 || pixel.y < 0 || pixel.x >= W || pixel.y >= H;
+                    if (!outside)
+                        (void)opaque(int(pixel.x), int(pixel.y), nearer);
+                    if (outside || (occlusion && nearer < glm::dot(p - eye, forward) * .998))
                         pixel = origin;
                 }
                 pixel = glm::clamp(pixel, glm::dvec2(.5), glm::dvec2(W - .5, H - .5));

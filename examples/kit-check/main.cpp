@@ -823,6 +823,7 @@ int lobesMain(const fs::path& root, const fs::path& out, bool debug) {
     globe.colour.write(out / "globe.ppm");
     globe.mask.write(out / "globe.mask.ppm");
     check.globeReference(false).colour.write(out / "globe-unbounded.ppm");
+    check.globeReference(true, false).colour.write(out / "globe-through.ppm");
     const auto yard = check.yardReference();
     yard.mask.write(out / "yard.mask.ppm");
     std::ofstream(out / "yard.json") << yard.json;
