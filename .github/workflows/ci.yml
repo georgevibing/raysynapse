@@ -163,9 +163,11 @@ jobs:
         shell: bash
         run: |
           mkdir "$RUNNER_TEMP/renderer"
-          git archive --format=tar HEAD | tar -x -C "$RUNNER_TEMP/renderer"
-          test "$(cat "$RUNNER_TEMP/renderer/tools/revision.txt")" = "$(git rev-parse HEAD)"
-          test ! -e "$RUNNER_TEMP/renderer/.git"
+          # tar reads a Windows drive letter as a host name, so unpack into the current folder.
+          cd "$RUNNER_TEMP/renderer"
+          git -C "$GITHUB_WORKSPACE" archive --format=tar HEAD | tar -x
+          test "$(cat tools/revision.txt)" = "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)"
+          test ! -e .git
 
       - name: Create a game from the archive and package it
         shell: bash
