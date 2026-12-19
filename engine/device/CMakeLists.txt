@@ -259,6 +259,11 @@ function(engine_stage_shaders target shaders)
         set_property(TARGET ${target} PROPERTY CXX_SCAN_FOR_MODULES OFF)
         foreach(file IN LISTS files)
             get_filename_component(name "${file}" NAME)
+            # Ninja links from the build root. A relative path keeps the link line under the
+            # Windows command-length limit for players that stage many programs.
+            if(CMAKE_GENERATOR MATCHES "Ninja" AND file MATCHES "^${CMAKE_BINARY_DIR}/")
+                file(RELATIVE_PATH file "${CMAKE_BINARY_DIR}" "${file}")
+            endif()
             target_link_options(${target} PRIVATE "SHELL:--preload-file \"${file}@/shaders/${name}\"")
         endforeach()
     else()
