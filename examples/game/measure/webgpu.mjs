@@ -170,6 +170,17 @@ export async function browserRun(root, files, options) {
         await cdp.detach()
         const page = await browser.newPage({viewport: {width: 1920, height: 1080}, deviceScaleFactor: 1})
         page.setDefaultTimeout(timeout)
+        const rate = 50_000_000 / 8
+        if (options.limit50) {
+            const session = await page.context().newCDPSession(page)
+            await session.send("Network.enable")
+            await session.send("Network.setCacheDisabled", {cacheDisabled: true})
+            const {ruleIds} = await session.send("Network.emulateNetworkConditionsByRule", {
+                offline: false,
+                matchedNetworkConditions: [{urlPattern: "", latency: 0, downloadThroughput: rate, uploadThroughput: -1}]
+            })
+            assert.equal(ruleIds.length, 1, "Could not apply the download limit")
+        }
         page.on("pageerror", e => errors.push(e.message))
         page.on("console", m => {
             if (m.type() === "error") errors.push(m.text())
@@ -189,7 +200,7 @@ export async function browserRun(root, files, options) {
             await qa.device.queue.onSubmittedWorkDone()
             const entries = [...performance.getEntriesByType("navigation"), ...performance.getEntriesByType("resource")]
             const resources = entries.filter(e => e.name.startsWith(location.origin + "/")).map(e => ({
-                file: new URL(e.name).pathname.slice(1) || "index.html", endMs: e.responseEnd,
+                file: new URL(e.name).pathname.slice(1) || "index.html", startMs: e.startTime, endMs: e.responseEnd,
                 bytes: e.encodedBodySize, decodedBytes: e.decodedBodySize, transferSize: e.transferSize
             }))
             return {status, info: qa.info, resources, passes, lastPasses: qa.lastPasses}
@@ -206,6 +217,9 @@ export async function browserRun(root, files, options) {
         for (const file of ["index.html", "game.mjs", "input.mjs", "station.mjs", "game.js", "game.wasm", "game.data"]) {
             const item = loaded.find(entry => entry.file === file)
             assert(item && item.bytes > 0 && item.bytes === files[file].bytes, "Missing byte count for " + file)
+            if (options.limit50 && file === "game.data")
+                assert(item.transferSize > 0 && item.endMs - item.startMs >= 0.9 * item.bytes * 1000 / rate,
+                    "game.data bypassed the requested download limit")
         }
         if (png) {
             await page.screenshot({path: png})

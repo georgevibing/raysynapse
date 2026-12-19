@@ -38,6 +38,7 @@ set(player "${CMAKE_CURRENT_BINARY_DIR}/player")
 # Precomputed swatches live in the player, with no external image decoder or
 # change to the Night Line pack. Regenerate the initializer only on changes.
 option(GAME_SURFACES "Use the generated Night Shift surface swatches" ON)
+option(GAME_BAKE_WEB_SURFACES "Stage finished colour maps before web linking" ON)
 option(GAME_KEEP_SPLIT_TARGETS "Keep both Pipeline camera layouts when they fit" OFF)
 add_library(game-surfaces INTERFACE)
 if(GAME_KEEP_SPLIT_TARGETS)
@@ -45,11 +46,15 @@ if(GAME_KEEP_SPLIT_TARGETS)
 endif()
 if(GAME_SURFACES)
     set(swatches "${CMAKE_CURRENT_SOURCE_DIR}/surfaces.bin")
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${swatches}")
-    file(READ "${swatches}" pixels HEX)
-    string(REGEX REPLACE "(..)(..)(..)(..)" "0x\\1,0x\\2,0x\\3,0x\\4,\n" pixels "${pixels}")
-    file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/swatches/shift-surfaces.inc" CONTENT "${pixels}")
-    target_include_directories(game-surfaces INTERFACE "${CMAKE_CURRENT_BINARY_DIR}/swatches")
+    if(EMSCRIPTEN AND GAME_BAKE_WEB_SURFACES)
+        target_compile_definitions(game-surfaces INTERFACE SHIFT_BAKED_SURFACES=1)
+    else()
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${swatches}")
+        file(READ "${swatches}" pixels HEX)
+        string(REGEX REPLACE "(..)(..)(..)(..)" "0x\\1,0x\\2,0x\\3,0x\\4,\n" pixels "${pixels}")
+        file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/swatches/shift-surfaces.inc" CONTENT "${pixels}")
+        target_include_directories(game-surfaces INTERFACE "${CMAKE_CURRENT_BINARY_DIR}/swatches")
+    endif()
     target_compile_definitions(game-surfaces INTERFACE SHIFT_SURFACES=1)
 endif()
 add_executable(game main.cpp)
@@ -67,15 +72,30 @@ engine_stage_pipeline(game)
 engine_stage_photometric(game)
 
 if(EMSCRIPTEN)
+    find_program(GAME_NODE node REQUIRED NO_CMAKE_FIND_ROOT_PATH)
+    set(web_pack "${STATION_PACK}")
+    if(GAME_SURFACES AND GAME_BAKE_WEB_SURFACES)
+        set(bake "${CMAKE_CURRENT_SOURCE_DIR}/bake-surfaces.mjs")
+        # A different source path can point to an older pack. Use a distinct output.
+        string(SHA256 pack_key "${STATION_PACK}")
+        string(SUBSTRING "${pack_key}" 0 16 pack_key)
+        set(web_pack "${CMAKE_CURRENT_BINARY_DIR}/station-${pack_key}.pack")
+        add_custom_command(OUTPUT "${web_pack}"
+            COMMAND "${GAME_NODE}" "${bake}" "${STATION_PACK}" "${swatches}" "${web_pack}"
+            DEPENDS "${STATION_PACK}" "${swatches}" "${bake}" "${CMAKE_CURRENT_SOURCE_DIR}/station.mjs"
+            COMMENT "Preparing the web station with finished colour maps"
+            VERBATIM)
+        add_custom_target(web-station DEPENDS "${web_pack}")
+        add_dependencies(game web-station)
+    endif()
     # Classic script with a global Module, as in the engine studio, so the page
     # installs Module.preinitializedWebGPUDevice before the runtime starts.
     set_target_properties(game PROPERTIES SUFFIX ".js" CXX_SCAN_FOR_MODULES OFF)
     target_link_options(game PRIVATE
         -sALLOW_MEMORY_GROWTH=1 -sENVIRONMENT=web -sNO_EXIT_RUNTIME=1 --no-entry
         -sEXPORTED_RUNTIME_METHODS=UTF8ToString
-        "SHELL:--preload-file \"${STATION_PACK}@/night-line.pack\"")
-    set_property(TARGET game APPEND PROPERTY LINK_DEPENDS "${STATION_PACK}")
-    find_program(GAME_NODE node REQUIRED NO_CMAKE_FIND_ROOT_PATH)
+        "SHELL:--preload-file \"${web_pack}@/night-line.pack\"")
+    set_property(TARGET game APPEND PROPERTY LINK_DEPENDS "${web_pack}")
     set_property(TARGET game APPEND PROPERTY LINK_DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/compress.mjs" "${CMAKE_CURRENT_SOURCE_DIR}/station.mjs")
     add_custom_command(TARGET game POST_BUILD

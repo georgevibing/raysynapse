@@ -2,6 +2,21 @@
 
 Use the same 1920 × 1080 counter, split view and train departure to compare the forward Device and the photometric Pipeline. Target 60 frames per second on the RTX 4090. Record the exact adapter with every result. Other adapters are diagnostic and need their own measurements before making a claim.
 
+## Measure the first download
+
+Build [Night Shift for the web](../README.md#build-and-play) first. Use a fresh output folder per trial. Compare the shipped version to the same finishes applied at runtime.
+
+```powershell
+node examples/game/measure/run.mjs --backend web --renderer pipeline --adapter 4090 --mode check --limit-50mbps --out out/game-measure/baked
+cmake -S examples/game -B out/game-web -DGAME_BAKE_WEB_SURFACES=OFF
+cmake --build out/game-web --config Release --target game
+node examples/game/measure/run.mjs --backend web --renderer pipeline --adapter 4090 --mode check --limit-50mbps --out out/game-measure/runtime
+```
+
+Check the screenshots match. Repeat with `--mode time` and fresh folders for timing. Compare `startupBodyBytes` and time to first submit. Restore `-DGAME_BAKE_WEB_SURFACES=ON` and rebuild. Keep `GAME_SURFACES=ON` for both.
+
+The [Chromium download rule](https://chromedevtools.github.io/devtools-protocol/tot/Network/#method-emulateNetworkConditionsByRule) limits the local server connection to 6,250,000 bytes per second with no added latency. If this browser lacks the rule, update Chromium or omit the flag and label the result as loopback. Keep the two measurements separate.
+
 ## Keep both camera layouts ready
 
 For a station with frequent counter-camera switches, try `-DGAME_KEEP_SPLIT_TARGETS=ON` on the Pipeline build. It spends memory to avoid reconfiguring targets during play. The default is off. Keep the forward player as a control.

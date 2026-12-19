@@ -6,16 +6,22 @@ In the source viewer, drop a self-contained GLB and expand **Import report** bel
 
 For foliage, use `MASK` and start with `alphaCutoff` set to 0.5. If the leaf vanishes, check the exported base colour alpha and the threshold. A cutoff above one is legal and hides the entire surface. Use a boolean for `doubleSided` to show both sides. A name such as `CUTOUT` is not a supported alpha mode.
 
+## Import a JPEG from Blender
+
+For an opaque colour photo, keep Blender’s image setting on **Automatic**. Export a GLB. Open it in the viewer for a static preview, then [pack the mesh](../engine/assets/README.md#compile-a-static-gltf-scene) or [compile the rig](playback.md) for movement. The compilers decode JPEG before generating mip levels. The original lossy compression remains visible. Keep masks, normal and roughness maps as PNG.
+
+If conversion reports a truncated image or an oversized working set, re-export the source within 16,384 pixels per side and 16,777,216 total pixels. For browser preview use at most 4096 × 4096. Check the [tested scope](progress.md#compile-blender-jpeg-maps).
+
 ## Keep a fallback texture
 
-Export an embedded PNG in the glTF texture’s core `source` alongside any optional WebP or KTX2 alternative. The browser, [ordinary static compiler](../engine/assets/README.md#compile-a-static-gltf-scene) and [rig compiler](playback.md) can use that PNG without a compressed decoder. For a rig, compile the animation and collect its materials in the [same call](../engine/animation/README.md#compile-gltf). For a static mesh, use the commands below.
+Export an embedded PNG or JPEG in the glTF texture’s core `source` alongside any optional WebP or KTX2 alternative. The browser, [ordinary static compiler](../engine/assets/README.md#compile-a-static-gltf-scene) and [rig compiler](playback.md) can use the core image without a WebP or KTX2 decoder. For a rig, compile the animation and collect its materials in the [same call](../engine/animation/README.md#compile-gltf). For a static mesh, use the commands below.
 
 ```sh
 node engine/assets/compile.mjs models/plate.glb out/plate.pack
 node engine/materials/from-gltf.mjs models/plate.glb out/plate.materials.json rail plate --png
 ```
 
-If you supply a Basis directory to the compiler, use `--basis` in the second command to preserve the same image IDs. If a compressed extension is required, re-export with an optional alternative and a valid PNG or use the supported decoder. The browser also accepts JPEG fallbacks. For surface filtering, export ordinary PNG or JPEG maps without compression extensions.
+If you supply a Basis directory to the compiler, use `--basis` in the second command to preserve the same image IDs. If a compressed extension is required, re-export with an optional alternative and a valid core image or use the supported decoder. The `--png` switch selects the core image even if it is JPEG. For surface filtering, export ordinary PNG or JPEG maps without compression extensions.
 
 ## Check several exports
 

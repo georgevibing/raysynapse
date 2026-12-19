@@ -2,11 +2,13 @@
 
 [Build Night Shift](README.md#build-and-play) and look down at the counter. Follow the green marble veins to the brass rim, then turn toward the walnut benches. The floor alternates marble and pale fossil limestone. Both render paths use these finishes.
 
-`GAME_SURFACES=ON` embeds [four generated swatches](surfaces.bin) in the native executable and browser module. The 352,596-byte file contains indexed sRGB colour and nine mip levels per 256 × 256 tile. No image decoder or separate texture download is needed at runtime.
+`GAME_SURFACES=ON` uses [four generated swatches](surfaces.bin). The native executable embeds them. The 352,596-byte file contains indexed sRGB colour and nine mip levels per 256 × 256 tile. No image decoder or separate texture download is needed at runtime.
 
-During [scene assembly](scene.hpp), [surfaces.hpp](surfaces.hpp) replaces seven dedicated colour maps. Existing normal maps, metallic response, roughness and texture indices stay in place. The extension to the platform reuses the floor maps with an 85 cm repeat. Missing and shared colour maps keep their original bindings.
+During native [scene assembly](scene.hpp), [surfaces.hpp](surfaces.hpp) replaces seven dedicated colour maps. Existing normal maps, metallic response, roughness and texture indices stay in place. The extension to the platform reuses the floor maps with an 85 cm repeat. Missing and shared colour maps keep their original bindings.
 
-To compare with the original pack, configure the same build with `-DGAME_SURFACES=OFF` and rebuild. Header-only consumers also keep the originals. Neither path modifies the station pack.
+The web build [applies the same colours](bake-surfaces.mjs) to a copy of the pack before linking. That saves downloading seven maps the player would immediately replace. Deploy the player directory as a unit so the preload offsets, maps and scripts agree. A build error about a material or mip means the station layout changed. Check the source pack first. To keep the finishes and apply them at runtime instead, [rebuild with web baking off](measure/README.md#measure-the-first-download).
+
+To compare with the original pack, configure the same build with `-DGAME_SURFACES=OFF` and rebuild. Header-only consumers also keep the originals. The source pack stays intact in all modes.
 
 ## Bake your own tiles
 

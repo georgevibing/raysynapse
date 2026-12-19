@@ -5,7 +5,7 @@ import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { dequantize, tangents, unweld, weld } from '@gltf-transform/functions';
 import { MeshoptDecoder } from 'meshoptimizer';
 import { generateTangents } from 'mikktspace';
-import { interleave, readWithImageFallbacks } from '../assets/geometry.mjs';
+import { decodeJPEG, interleave, readWithImageFallbacks } from '../assets/geometry.mjs';
 import { texture, transcoder } from '../assets/textures.mjs';
 import { IDENTITY, writeRig } from './pack.mjs';
 
@@ -150,7 +150,8 @@ function geometry(root, bones, ids, preserveMaterial) {
       images[index].preserve ||= preserve;
       return index;
     }
-    assert(['image/png', 'image/ktx2'].includes(image.getMimeType()), 'Use PNG or KTX2 maps');
+    assert(['image/png', 'image/jpeg', 'image/ktx2'].includes(image.getMimeType()),
+      'Use PNG, JPEG or KTX2 maps');
     images.push({ image, kind, preserve, cutout });
     return images.length - 1;
   }
@@ -361,6 +362,7 @@ export async function compileRig(input, output, options = {}) {
     ids,
     preserveMaterial,
   );
+  for (const { image } of images) await decodeJPEG(image);
   const maps = images.map((entry) => (encodeImage ? encodeImage(entry) : entry.image));
   let basis;
   if (maps.some((entry) => entry.getMimeType() === 'image/ktx2')) {

@@ -40,7 +40,7 @@ For the browser activate Emscripten first. The command serves the page on 127.0.
 
 Open the printed address in desktop Chrome or Edge and press **Start shift**. Add `?play` to skip the start panel or `?drag` to look by dragging without pointer lock. `?scale=0.75` renders fewer pixels and `?scale=1.5` renders more. Join several with `&`, for example `?play&scale=0.75`.
 
-The web build [compresses the station and shaders](compress.mjs) after linking. It verifies the complete decoded body against the original before replacing `game.data`. Keep that file beside the scripts and serve it as binary. The [loader](station.mjs) accepts raw or gzip bytes, checks the expanded size and limits either representation to 256 MiB. A failed transfer, 30 seconds with no progress or a mismatched bundle shows an error. Check that the host published all the player files together, then use **Reload**.
+The web build [prepares the station finishes](surfaces.md) before linking and [compresses the station and shaders](compress.mjs) after linking. It verifies the complete decoded body against the original before replacing `game.data`. Keep that file beside the scripts and serve it as binary. The [loader](station.mjs) accepts raw or gzip bytes, checks the expanded size and limits either representation to 256 MiB. A failed transfer, 30 seconds with no progress or a mismatched bundle shows an error. Check that the host published all the player files together, then use **Reload**.
 
 ### Use make directly
 
@@ -50,7 +50,7 @@ The web build [compresses the station and shaders](compress.mjs) after linking. 
 | `make game-web` | Builds the WebGPU page into `out/game-web/player` |
 | `make game-serve` | Serves the built page on 127.0.0.1. Set `PORT=8081` to change the default 8080 |
 
-Each build copies the pack and both sets of shaders into the player. Rebuild after changing the pack. Pass `--pack PATH` to `game.exe` to try another compiled station without rebuilding.
+Each player includes the station and both sets of shaders. The web player includes only the final colour maps. Rebuild after changing the pack. Pass `--pack PATH` to `game.exe` to try another compiled station without rebuilding.
 
 To configure with CMake yourself, pass the absolute path of a compiled pack.
 

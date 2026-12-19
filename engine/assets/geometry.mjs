@@ -134,14 +134,23 @@ export function textureName(source, index) {
   return source.getName() || `Texture${index}`;
 }
 
+// Normalize the encoded image once. The existing per-use packing still
+// decides whether to filter its channels as colour or as linear data.
+export async function decodeJPEG(image) {
+  if (image.getMimeType() !== 'image/jpeg') return;
+  checkSurfaceImage(image.getImage(), 'image/jpeg');
+  await compressTexture(image, { targetFormat: 'png' });
+}
+
 // glTF Transform replaces texture.source with the extension source before it
-// assigns material maps. Select the core PNG first when no decoder is active.
+// assigns material maps. Select the core image first when no decoder is active.
 export async function readWithImageFallbacks(io, file, basisSource) {
   const input = typeof file === 'string' ? await io.readAsJSON(file) : await io.binaryToJSON(file);
   const { images = [], textures = [], extensionsRequired = [] } = input.json;
   const bypassed = new Set();
   for (const texture of textures) {
-    if (!Number.isInteger(texture.source) || images[texture.source]?.mimeType !== 'image/png')
+    if (!Number.isInteger(texture.source) ||
+        !['image/png', 'image/jpeg'].includes(images[texture.source]?.mimeType))
       continue;
     for (const [name, type] of [
       ['EXT_texture_webp', 'image/webp'],
@@ -151,7 +160,7 @@ export async function readWithImageFallbacks(io, file, basisSource) {
       if (!Number.isInteger(index) || images[index]?.mimeType !== type) continue;
       if (extensionsRequired.includes(name)) continue;
       if (type === 'image/ktx2') {
-        assert(basisSource !== 'ask', 'Match the scene pack. Use --basis for KTX2 or --png for its fallback.');
+        assert(basisSource !== 'ask', 'Match the scene pack. Use --basis for KTX2 or --png for its PNG or JPEG fallback.');
         if (basisSource === 'ktx2') continue;
       }
       delete texture.extensions[name];
@@ -290,9 +299,8 @@ export async function readGeometry(
   if (surfaceFiltering) {
     prepareTextures?.(textures);
     for (const image of textures) {
-      if (prepareTextures) checkSurfaceImage(image.getImage(), image.getMimeType());
-      if (image.getMimeType() === 'image/jpeg')
-        await compressTexture(image, { targetFormat: 'png' });
+      if (image.getMimeType() === 'image/jpeg') await decodeJPEG(image);
+      else if (prepareTextures) checkSurfaceImage(image.getImage(), image.getMimeType());
     }
   }
   const images = surfaceFiltering ? surfaceImages(textures, materials, records) : textures;

@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Document, NodeIO } from '@gltf-transform/core';
 import { PNG } from 'pngjs';
-import { alternateTextureGlbs } from '../assets/gltf-test-images.mjs';
+import { alternateTextureGlbs, jpegPair } from '../assets/gltf-test-images.mjs';
 import { compileRig } from './gltf.mjs';
 
 // Exercise the exporter path separately from the dependency-free studio fixture.
@@ -142,6 +142,21 @@ for await (const { extension, mime, mode, glb: bytes } of alternateTextureGlbs(d
   assert.deepEqual(names, ['rig/map0']);
   assert.deepEqual(encoded, [mime === 'image/ktx2' ? mime : 'image/png']);
 }
+const pair = await jpegPair(doc, io);
+const photoPack = join(output, 'photo.rig');
+await compileRig(pair.png, photoPack);
+const control = readFileSync(photoPack);
+const formats = [];
+await compileRig(pair.jpeg, photoPack, {
+  encodeImage({ image }) {
+    formats.push([image.getName(), image.getMimeType()]);
+    return image;
+  },
+});
+assert.deepEqual(formats, [['paint', 'image/png'], ['linear', 'image/png'], ['linear', 'image/png']]);
+assert.deepEqual(readFileSync(photoPack), control);
+await assert.rejects(compileRig(pair.truncated, photoPack), /JPEG/);
+assert.deepEqual(readFileSync(photoPack), control);
 joints[0] = 4;
 await assert.rejects(compileRig(await io.writeBinary(doc), packed), /Invalid skin weight or joint/);
 assert.deepEqual(readFileSync(packed), binary);

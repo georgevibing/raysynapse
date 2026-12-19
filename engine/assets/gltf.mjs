@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readGeometry, textureName } from './geometry.mjs';
+import { decodeJPEG, readGeometry, textureName } from './geometry.mjs';
 import { writePack } from './pack.mjs';
 import { texture, transcoder } from './textures.mjs';
 
@@ -10,7 +10,10 @@ export async function compileScene(input, output, options = {}) {
     ...options,
     basisSource: basisDirectory ? 'ktx2' : 'png',
   });
-  if (!options.surfaceFiltering) prepareTextures?.(scene.textures);
+  if (!options.surfaceFiltering) {
+    prepareTextures?.(scene.textures);
+    for (const image of scene.textures) await decodeJPEG(image);
+  }
   const basis = basisDirectory ? await transcoder(basisDirectory) : undefined;
   const albedo = new Set(scene.materials.map((m) => m.maps[0]).filter((i) => i >= 0));
   for (const { maps } of scene.materials) {

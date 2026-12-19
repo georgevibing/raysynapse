@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <span>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -16,6 +17,14 @@ namespace render = engine::render;
 #ifdef SHIFT_SURFACES
 enum Tile { marble, travertine, walnut, brass };
 
+#ifdef SHIFT_BAKED_SURFACES
+// The web build stages the same nine levels before linking. Never silently
+// display an older, unprepared map if the player and package get mixed.
+inline void install(render::Texture& map, Tile) {
+    if (map.width != 256 || map.height != 256 || map.levels != 9 || map.format != render::Format::srgb8)
+        throw std::runtime_error("Expected baked station surfaces. Rebuild and reload the web player.");
+}
+#else
 // Each material has a 256-entry sRGB palette and one index per texel, including
 // every mip through 1x1. Expand directly into the scene's existing upload slot.
 inline void install(render::Texture& map, Tile tile) {
@@ -34,6 +43,7 @@ inline void install(render::Texture& map, Tile tile) {
     }
     map = std::move(image);
 }
+#endif
 
 inline void apply(render::Scene& scene, const render::StaticRange& props) {
     // The exported hall has one dedicated albedo per finish. Skip missing

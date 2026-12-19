@@ -16,6 +16,7 @@ node examples/game/measure/run.mjs --adapter "RTX 4090" [options]
 
   --adapter TEXT      Required substring of the hardware adapter's name
   --switch-scale      Switch to 0.75 with V, return at 1. Default stays at 1
+  --limit-50mbps      Simulate a 50 Mbit/s download with --backend web
   --low-power         Prefer the low-power adapter. Still require --adapter to match
   --backend NAME      native, web, both (default)
   --mode NAME         check (default), time, probe
@@ -38,7 +39,7 @@ See examples/game/measure/README.md for scope and measurement limits.`
 const string = {type: "string"}, flag = {type: "boolean"}
 function parse() {
     const {values: v} = parseArgs({options: {
-        help: {...flag, short: "h"}, json: flag, strict: flag, "low-power": flag, "switch-scale": flag,
+        help: {...flag, short: "h"}, json: flag, strict: flag, "low-power": flag, "switch-scale": flag, "limit-50mbps": flag,
         adapter: string, backend: string, mode: string, renderer: string, runs: string,
         native: string, web: string, channel: string, out: string, timeout: string
     }})
@@ -46,6 +47,7 @@ function parse() {
     assert(v.adapter?.trim(), "Use --adapter with a hardware adapter name, e.g. --adapter 4090")
     const backend = v.backend ?? "both", mode = v.mode ?? "check", renderer = v.renderer ?? "both"
     assert(["both", "native", "web"].includes(backend), "Use --backend native, web or both")
+    if (v["limit-50mbps"]) assert.equal(backend, "web", "Use --limit-50mbps with --backend web")
     assert(["check", "time", "probe"].includes(mode), "Use --mode check, time or probe")
     assert(["both", "pipeline", "forward"].includes(renderer), "Use --renderer forward, pipeline or both")
     if (backend !== "web" && mode === "probe" && renderer === "forward")
@@ -60,6 +62,7 @@ function parse() {
     return {
         backend, renderer, mode, channel, out, timeout: Number(v.timeout ?? 180) * 1000, runs: Number(v.runs ?? 1),
         native: resolve(v.native ?? "out/game/player"), web: resolve(v.web ?? "out/game-web/player"),
+        limit50: Boolean(v["limit-50mbps"]),
         switchScale: Boolean(v["switch-scale"]), lowPower: Boolean(v["low-power"]), adapter: v.adapter.trim(), json: v.json, strict: v.strict
     }
 }
@@ -131,7 +134,8 @@ async function run(options) {
     const report = {
         status: "running", started: new Date().toISOString(), revision: revision(),
         host: {platform: platform(), release: release(), cpu: cpus()[0]?.model, node: process.version},
-        settings: {mode, runs, renderer, backend, switchScale: options.switchScale, lowPower: options.lowPower, adapter: options.adapter, channel: options.channel,
+        settings: {mode, runs, renderer, backend, downloadMbit: options.limit50 ? 50 : null,
+            switchScale: options.switchScale, lowPower: options.lowPower, adapter: options.adapter, channel: options.channel,
             resolution: [1920, 1080], renderScale: 1, smokeFrames: count, warmup, fixedStepSeconds: 1/60, budgetMs},
         players: {}, trials: []
     }

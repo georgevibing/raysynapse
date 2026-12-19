@@ -5,8 +5,9 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Document, NodeIO } from '@gltf-transform/core';
+import { compressTexture } from '@gltf-transform/functions';
 import { PNG } from 'pngjs';
-import { alternateTextureGlbs } from './gltf-test-images.mjs';
+import { alternateTextureGlbs, jpegPair } from './gltf-test-images.mjs';
 import { readGeometry } from './geometry.mjs';
 import { compileScene } from './gltf.mjs';
 import { texture } from './textures.mjs';
@@ -86,6 +87,44 @@ for await (const { extension, mime, mode, glb } of alternateTextureGlbs(d, io)) 
     await assert.rejects(compileScene(dual, target), /WebP|PNG|Basis/);
   }
   assert.deepEqual(readFileSync(target), previous);
+}
+
+const pair = await jpegPair(d, io);
+const photo = join(dir, 'photo.glb');
+const photoPack = join(dir, 'photo.pack');
+writeFileSync(photo, pair.png);
+assert.equal((await compileScene(photo, photoPack)).maps, 2);
+const control = readFileSync(photoPack);
+writeFileSync(photo, pair.jpeg);
+await compileScene(photo, photoPack);
+assert.deepEqual(readFileSync(photoPack), control);
+writeFileSync(photo, pair.truncated);
+await assert.rejects(compileScene(photo, photoPack), /JPEG/);
+assert.deepEqual(readFileSync(photoPack), control);
+await compileScene(photo, photoPack, {
+  prepareTextures([paint]) {
+    assert.equal(paint.getMimeType(), 'image/jpeg');
+    paint.setImage(pair.bytes);
+  },
+});
+assert.deepEqual(readFileSync(photoPack), control);
+writeFileSync(photo, pair.jpeg);
+await assert.rejects(compileScene(photo, photoPack, {
+  prepareTextures: ([paint]) => paint.setImage(pair.bytes.subarray(0, -2)),
+}), /JPEG/);
+assert.deepEqual(readFileSync(photoPack), control);
+
+// An optional compressed map may point to a core JPEG as well as a PNG.
+const poster = await io.readBinary(await io.writeBinary(d));
+await compressTexture(poster.getRoot().listTextures()[0], { targetFormat: 'jpeg' });
+await io.write(photo, poster);
+await compileScene(photo, photoPack);
+const core = readFileSync(photoPack);
+for await (const { mode, glb } of alternateTextureGlbs(poster, io)) {
+  if (mode !== 'optional') continue;
+  writeFileSync(photo, glb);
+  await compileScene(photo, photoPack);
+  assert.deepEqual(readFileSync(photoPack), core);
 }
 
 // A failed texture conversion must leave the last usable pack intact.
