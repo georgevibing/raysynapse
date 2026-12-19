@@ -6,7 +6,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Added
 
-- [Sun shadows over a whole level](docs/sun-shadows.md). `shadows::Options::sunDistance` fits 1 to 4 sun cascades to each view's camera, out to a distance in metres, on D3D12 and WebGPU. Edges hold still as the camera turns and walks, cascades blend and the shadow fades out at the distance. District uses three cascades over its streets, and the starter's Medium and High presets use three and four. Pages can now be 1024 texels on a side. A pipeline made with both `Quality::alternateRaster` and `Quality::shadowPages` now throws and names both settings.
+- [Sun shadows over a whole level](docs/sun-shadows.md). `shadows::Options::sunDistance` fits 1 to 4 sun cascades to each view's camera, out to a distance in metres, on D3D12 and WebGPU. Edges hold still as the camera turns and walks, cascades blend and the shadow fades out at the distance. District uses three cascades over its streets, and the starter's Medium and High presets use three and four. Pages can now be 1024 texels on a side. A pipeline made with both `Quality::alternateRaster` and `Quality::shadowPages` was already refused. The error now names both settings.
 - Play [Signal Crossing](examples/stage-check/README.md#signal-crossing) with `./dev crossing`. Match the rings while the district, suit, rear camera and resolution change together.
 - New games offer [automatic resolution and browser touch controls](docs/reach.md). Key 4 compares two [experimental motion filters](docs/lighting-motion.md).
 - [Stage reports rejected poses and limits bulk edit bytes](docs/stage-recovery.md). Live model and HUD saves reuse unchanged packs.
