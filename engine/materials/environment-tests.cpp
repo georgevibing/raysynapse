@@ -56,9 +56,88 @@ void limits() {
     require(p.rgba16f[0] == 0x3000 && p.rgba16f[1] == 0x5800 && p.rgba16f[2] == 0x7bff,
             "Incorrect HDR storage");
     auto bytes = encodeEnvironment(p);
-    auto copy = decodeEnvironment(bytes);
+    EnvironmentInfo info;
+    auto copy = decodeEnvironment(bytes, "sky.rse2", &info);
     require(copy.width == 128 && copy.height == 96 && p.rgba16f == copy.rgba16f, "Round-trip mismatch");
-    for (size_t offset : std::array<size_t, 6>{0, 4, 8, 16, 24, bytes.size() - 1}) {
+    require(info.magic == "RSE2" && info.version == 2 && info.requiredFeatures == 0 &&
+                info.toolRevision == kEnvironmentToolRevision,
+            "Unexpected RSE2 metadata");
+
+    // Verify legacy RSE1 (v1, 16-byte header) continues to decode cleanly.
+    {
+        std::vector<std::byte> rse1(16 + 2 * p.rgba16f.size());
+        auto word = [&](size_t o, uint32_t v) {
+            for (uint32_t i = 0; i < 4; i++)
+                rse1[o + i] = std::byte((v >> (i * 8)) & 255);
+        };
+        word(0, 0x31455352);
+        word(4, p.width);
+        word(8, p.height);
+        for (size_t i = 0; i < p.rgba16f.size(); i++) {
+            rse1[16 + 2 * i] = std::byte(p.rgba16f[i] & 255);
+            rse1[17 + 2 * i] = std::byte(p.rgba16f[i] >> 8);
+        }
+        word(12, ibl::checksum(std::span(rse1).subspan(16)));
+        EnvironmentInfo v1Info;
+        auto v1Copy = decodeEnvironment(rse1, "legacy.rse1", &v1Info);
+        require(v1Info.magic == "RSE1" && v1Info.version == 1 && v1Copy.rgba16f == p.rgba16f,
+                "Legacy RSE1 compatibility failed");
+    }
+
+    // Newer RSE3 version and unknown requiredFeatures must fail by name.
+    {
+        auto newer = bytes;
+        newer[3] = std::byte{'3'};
+        bool named = false;
+        try {
+            (void)decodeEnvironment(newer, "future.rse");
+        } catch (const std::invalid_argument& e) {
+            const std::string_view msg(e.what());
+            named = msg.find("future.rse") != std::string_view::npos &&
+                    msg.find("v3") != std::string_view::npos &&
+                    msg.find("v1..v2") != std::string_view::npos &&
+                    msg.find("bakeEnvironment") != std::string_view::npos;
+        }
+        require(named, "Newer RSE3 version must fail naming file, version, reader version and rebuild hint");
+
+        auto feat = bytes;
+        feat[8] = std::byte{1};
+        bool featNamed = false;
+        try {
+            (void)decodeEnvironment(feat, "hdr.rse");
+        } catch (const std::invalid_argument& e) {
+            const std::string_view msg(e.what());
+            featNamed = msg.find("hdr.rse") != std::string_view::npos &&
+                        msg.find("0x00000001") != std::string_view::npos &&
+                        msg.find("v1..v2") != std::string_view::npos &&
+                        msg.find("bakeEnvironment") != std::string_view::npos;
+        }
+        require(featNamed, "Unknown RSE2 feature bits must fail by name");
+    }
+
+    // Fuzz RSE2 with header truncations and deterministic bit flips.
+    for (size_t cut = 0; cut <= 64 && cut < bytes.size(); ++cut)
+        rejects([&] { (void)decodeEnvironment(std::span(bytes).first(cut)); });
+    uint64_t rng = 0x5253453246555a5aULL;
+    auto next = [&]() {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        return rng;
+    };
+    for (int trial = 0; trial < 500; ++trial) {
+        auto fuzz = bytes;
+        const size_t pos = static_cast<size_t>(next() % fuzz.size());
+        fuzz[pos] ^= std::byte(1u << (next() % 8));
+        try {
+            const auto decoded = decodeEnvironment(fuzz);
+            require(decoded.width == p.width && decoded.height == p.height && decoded.rgba16f == p.rgba16f,
+                    "Corrupted RSE2 payload decoded with altered texels");
+        } catch (const std::invalid_argument&) {
+        }
+    }
+
+    for (size_t offset : std::array<size_t, 7>{0, 4, 8, 16, 20, 24, bytes.size() - 1}) {
         bytes[offset] ^= std::byte{1};
         rejects([&] { decodeEnvironment(bytes); });
         bytes[offset] ^= std::byte{1};

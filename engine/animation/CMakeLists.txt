@@ -62,7 +62,7 @@ if(BUILD_TESTING)
         add_dependencies(engine-rig-tests engine-animation-pack)
         add_test(NAME engine-rig-tests COMMAND engine-rig-tests "${ribbon}")
         # Skinning contracts. Tests that read a pack take the ribbon fixture as argv[1].
-        foreach(component IN ITEMS skinning skin-range byte)
+        foreach(component IN ITEMS skinning skin-range byte stability)
             set(test engine-${component}-tests)
             add_executable(${test} ${component}-tests.cpp)
             check_animation(${test})
