@@ -2,6 +2,7 @@
 // GPU check for host surface shaders and HUD text. Draws fixed frames that check.mjs
 // compares. A dissolved object must leave the same image as a hidden one.
 #include <engine/device/pipeline.hpp>
+#include <engine/render/atmosphere.hpp>
 #include <engine/render/mesh.hpp>
 #include <engine/render/primitives.hpp>
 #include <engine/text/hud.hpp>
@@ -13,6 +14,8 @@
 #include <iostream>
 #include <iterator>
 #include <memory>
+#include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <algorithm>
@@ -162,35 +165,78 @@ struct Check {
 // Automatic exposure and HDR output. Emissive cards on black give exact scene
 // luminance: L cd/m2 for an emissive of L. check.mjs --exposure compares the
 // readings and captures with the CPU references in engine/device/output-tests.cpp.
+namespace exposure {
+enum Kind { card, spot, stepped, temporalAuto, temporalManual, toggle, toggleFresh, bloomAuto, bloomManual, targetAuto,
+            targetSwap, hdr, variant, refused };
+// Pipelines the steps need. Each is made when a step first asks for it.
+enum Setup { base, fourSamples, atmosphere, atmosphereFour };
+struct Step {
+    const char* name;
+    Kind kind;
+    float level; // Card luminance, frames per second for stepped
+    int frames;
+    bool trace = false; // Capture every frame.
+    Setup setup = base;
+};
+} // namespace exposure
+
 struct ExposureCheck {
-    enum Kind { card, spot, stepped, temporalAuto, temporalManual, temporalStep, temporalFresh, hdr };
-    struct Step {
-        const char* name;
-        Kind kind;
-        float level;  // Card luminance, or frames per second for stepped
-        int frames;
-    };
+    using enum exposure::Kind;
+    using enum exposure::Setup;
+    using Step = exposure::Step;
+    using Setup = exposure::Setup;
     static constexpr std::array steps{
-        Step{"card-low", card, 1 / 64.f, 12},     Step{"card-mid", card, 1, 12},
-        Step{"card-high", card, 64, 12},          Step{"spot", spot, 0, 12},
-        Step{"spot-emitter", spot, 1, 12},        Step{"step-30", stepped, 30, 70},
-        Step{"step-60", stepped, 60, 130},        Step{"temporal-auto", temporalAuto, 0, 90},
-        Step{"temporal-manual", temporalManual, 0, 90}, Step{"temporal-stepped", temporalStep, 0, 210},
-        Step{"temporal-fresh", temporalFresh, 0, 1},
+        Step{"card-low", card, 1 / 64.f, 12},
+        Step{"card-mid", card, 1, 12},
+        Step{"card-high", card, 64, 12},
+        Step{"spot", spot, 0, 12},
+        Step{"spot-emitter", spot, 1, 12},
+        Step{"step-30", stepped, 30, 70},
+        Step{"step-60", stepped, 60, 130},
+        // Jittered temporal history while the exposure adapts to a 4 EV step at frame 30,
+        // and the fresh reference: the same frames from a cut at the final gain.
+        Step{"temporal-auto", temporalAuto, 0, 45, true},
+        Step{"temporal-manual", temporalManual, 0, 45, true},
+        // Automatic to manual at frame 60, then HDR output on in manual at frame 90,
+        // and the fresh reference from a cut at the manual exposure.
+        Step{"toggle", toggle, 0, 93, true},
+        Step{"toggle-fresh", toggleFresh, 0, 33, true},
+        // Bloom while adapting to the same 4 EV step, and at the final gain without adapting.
+        Step{"bloom-auto", bloomAuto, 0, 45},
+        Step{"bloom-manual", bloomManual, 0, 45},
         // Two and twenty frames after the scene turns 4 EV brighter, for viewing.
-        Step{"adapt-flash", temporalStep, 0, 92}, Step{"adapt-tau", temporalStep, 0, 110},
+        Step{"adapt-flash", temporalAuto, 0, 32},
+        Step{"adapt-tau", temporalAuto, 0, 50},
+        // A render target meters its own view, and keeps no reading of a view it replaced.
+        Step{"target-auto", targetAuto, 0, 24},
+        Step{"target-swap", targetSwap, 0, 40},
         Step{"hdr-dark", hdr, .25f, 3},
-        Step{"hdr-mid", hdr, 1, 3},               Step{"hdr-bright", hdr, 16, 3},
+        Step{"hdr-mid", hdr, 1, 3},
+        Step{"hdr-bright", hdr, 16, 3},
+        // Other resolve programs: four scene samples, the atmosphere and both.
+        Step{"samples-4", variant, 1, 12, false, fourSamples},
+        Step{"atmosphere", variant, 1, 12, false, atmosphere},
+        Step{"atmosphere-4", variant, 1, 12, false, atmosphereFour},
+        Step{"dxr-refused", refused, 0, 1},
     };
-    static constexpr int settle = 10; // Frames before a step's change.
+    static constexpr int settle = 10;      // Frames before a step's change.
+    static constexpr int brighten = 30;    // Frame of the temporal steps' 4 EV step.
+    static constexpr int manualFrom = 60, hdrFrom = 90; // Frames of the toggles.
+    static constexpr unsigned targetWidth = 320, targetHeight = 180;
     render::Scene scene;
-    int cardNode = 0, spotNode = 0, emitterNode = 0, floorNode = 0, ballNode = 0, knotNode = 0;
+    int cardNode = 0, spotNode = 0, emitterNode = 0;
+    std::vector<std::pair<int, glm::vec3>> lit; // Temporal scene nodes and their emissive.
+    fs::path root;
+    bool debug = false;
+    Setup current = base;
+    std::unique_ptr<render::atmosphere::Atlas> air;
     std::unique_ptr<gpu::Pipeline> pipeline;
     gpu::Hud panel; // Drawn at paper white over HDR frames.
-    float lastGain = 1;
-    unsigned linearFrames = 0; // Mirrors the frame numbers readings carry.
+    float lastGain = 1, referenceGain = 1, toggleGain = 1;
+    unsigned viewFrames = 0; // Frames of the window view, as readings count them.
+    std::string refusal;
 
-    explicit ExposureCheck(const fs::path& root, bool debug) {
+    explicit ExposureCheck(const fs::path& directory, bool debugLayer) : root(directory), debug(debugLayer) {
         render::MeshBuilder b;
         const auto glow = [&](const char* name, glm::vec3 emissive) {
             return b.material({.name = name, .base = {0, 0, 0, 1}, .emissive = emissive, .roughness = 1});
@@ -199,25 +245,78 @@ struct ExposureCheck {
         cardNode = int(b.mesh(b.geometry(render::plane(12, 12)), glow("Card", glm::vec3(1)), at({0, 0, 0})).index());
         spotNode = int(b.mesh(b.geometry(render::plane(1.26f, 1.26f)), glow("Spot", glm::vec3(1)), at({-1, 0, .02f})).index());
         emitterNode = int(b.mesh(b.geometry(render::plane(.3f, .3f)), glow("Emitter", glm::vec3(16384)), at({2, 1, .04f})).index());
-        floorNode = int(b.mesh(b.geometry(render::plane(12, 12)), glow("Floor", glm::vec3(.5f)),
-                               glm::rotate(glm::mat4(1), -glm::half_pi<float>(), {1, 0, 0})).index());
-        ballNode = int(b.mesh(b.geometry(render::sphere(.8f, 48, 24)), glow("Ball", {2, .3f, .2f}), at({-1.1f, .9f, 0})).index());
-        knotNode = int(b.mesh(b.geometry(render::torus(.6f, .25f)), glow("Knot", {.2f, .5f, 2}), at({1.2f, .9f, .2f})).index());
+        const auto add = [&](int node, glm::vec3 emissive) { lit.emplace_back(node, emissive); };
+        add(int(b.mesh(b.geometry(render::plane(12, 12)), glow("Floor", glm::vec3(.5f)),
+                       glm::rotate(glm::mat4(1), -glm::half_pi<float>(), {1, 0, 0})).index()),
+            glm::vec3(.5f));
+        add(int(b.mesh(b.geometry(render::sphere(.8f, 48, 24)), glow("Ball", {2, .3f, .2f}), at({-1.1f, .9f, 0})).index()),
+            {2, .3f, .2f});
+        add(int(b.mesh(b.geometry(render::torus(.6f, .25f)), glow("Knot", {.2f, .5f, 2}), at({1.2f, .9f, .2f})).index()),
+            {.2f, .5f, 2});
+        // A screen of bars a few pixels wide over most of the view. Every neighbourhood
+        // then has edges, so the history clamp keeps history and rescaling errors show.
+        for (int i = 0; i < 140; ++i) {
+            const glm::vec3 emissive = i % 2 ? glm::vec3(1.5f, 1.4f, 1.2f) : glm::vec3(.6f, .8f, 1.2f);
+            add(int(b.mesh(b.geometry(render::plane(.02f, 3.2f)), glow("Bar", emissive),
+                           at({-3.5f + .05f * float(i), 1.4f, .5f})).index()),
+                emissive);
+        }
         scene = b.finish();
+        use(base);
+    }
+    void use(Setup setup) {
+        if (pipeline && setup == current)
+            return;
+        pipeline.reset(); // One pipeline per window.
         gpu::Config config{.width = width, .height = height, .shaderDirectory = root / "shaders", .canvas = "#view"};
         config.debug = debug;
         config.offscreenClear = {0, 0, 0, 1};
-        pipeline = std::make_unique<gpu::Pipeline>(scene, config, gpu::Quality{.photometric = true, .outputPass = true});
+        gpu::Quality quality{.photometric = true, .outputPass = true};
+        if (setup == fourSamples || setup == atmosphereFour)
+            quality.sceneSamples = 4;
+        if (setup == atmosphere || setup == atmosphereFour) {
+            if (!air)
+                air = std::make_unique<render::atmosphere::Atlas>(render::atmosphere::bake());
+            quality.atmosphere = air.get();
+        }
+        pipeline = std::make_unique<gpu::Pipeline>(scene, config, quality);
+        current = setup;
+        viewFrames = 0;
     }
     render::Material& material(int node) { return scene.materials[scene.draws[std::size_t(node)].material]; }
-    void show(std::initializer_list<int> nodes) {
+    void show(const std::vector<int>& nodes) {
         for (auto& n : scene.nodes)
             n.visible = false;
         for (const int n : nodes)
             scene.nodes[std::size_t(n)].visible = true;
     }
+    void showLit(float boost) {
+        std::vector<int> nodes;
+        for (const auto& [node, emissive] : lit) {
+            nodes.push_back(node);
+            material(node).emissive = emissive * boost;
+        }
+        show(nodes);
+    }
+    void showCard(float level) {
+        show({cardNode});
+        material(cardNode).emissive = glm::vec3(level);
+    }
     // Draw frame i of a step. Returns the newest reading as JSON.
     std::string draw(const Step& step, int i) {
+        if (step.kind == refused) {
+            pipeline.reset();
+            try {
+                gpu::Config config{.width = width, .height = height, .shaderDirectory = root / "shaders", .canvas = "#view"};
+                gpu::Pipeline traced(scene, config,
+                                     {.tracing = gpu::Tracing::automatic, .photometric = true, .outputPass = true});
+                refusal = "accepted";
+            } catch (const std::invalid_argument& e) {
+                refusal = e.what();
+            }
+            return "null";
+        }
+        use(step.setup);
         gpu::Lighting light;
         light.clear = {0, 0, 0, 1};
         light.ambient = glm::vec3(0);
@@ -226,78 +325,155 @@ struct ExposureCheck {
         gpu::Effects effects{.extent = 8, .indirect = 0, .feedback = 0, .reflections = 0, .samples = 1};
         effects.exposure = {.mode = gpu::ExposureMode::automatic, .seconds = 1 / 60.f};
         auto view = camera();
-        const glm::vec3 eye(0, 0, 5);
-        view.camera = {eye, {0, 0, -1}, .8f, float(width) / height, .1f, 40};
+        view.camera = {glm::vec3(0, 0, 5), {0, 0, -1}, .8f, float(width) / height, .1f, 40};
         view.cut = i == 0;
-        bool hdrOutput = false;
+        // The temporal steps: jittered, accumulating history.
+        auto moving = camera();
+        moving.sampling = render::Sampling::temporal;
+        moving.jitter = true;
+        moving.cut = i == 0;
         switch (step.kind) {
         case card:
-            show({cardNode});
-            material(cardNode).emissive = glm::vec3(step.level);
+            showCard(step.level);
             break;
         case spot:
-            show(step.level > 0 ? std::initializer_list<int>{spotNode, emitterNode} : std::initializer_list<int>{spotNode});
+            show(step.level > 0 ? std::vector<int>{spotNode, emitterNode} : std::vector<int>{spotNode});
+            material(emitterNode).emissive = glm::vec3(16384);
             break;
+        case bloomAuto:
+        case bloomManual: {
+            const float boost = i < brighten ? 1.f : 16.f;
+            show({cardNode, emitterNode});
+            material(cardNode).emissive = glm::vec3(.25f * boost);
+            // Far above the knee, where the extracted bloom saturates: the halo then
+            // scales with the ratio of the displayed gain to the extraction gain.
+            material(emitterNode).emissive = glm::vec3(512 * boost);
+            effects.finish = {.filmic = true, .bloom = 1}; // The strongest bloom, so the halo is measurable.
+            if (step.kind == bloomManual) {
+                if (i == 0)
+                    referenceGain = lastGain; // The final gain of bloom-auto.
+                effects.exposure.mode = gpu::ExposureMode::manual;
+                light.exposure = referenceGain;
+            }
+            break;
+        }
         case stepped:
-            show({cardNode});
-            material(cardNode).emissive = glm::vec3(i < settle ? 1.f : 16.f);
+            showCard(i < settle ? 1.f : 16.f);
             effects.exposure.seconds = 1 / step.level;
             break;
         case temporalAuto:
         case temporalManual:
-        case temporalStep:
-        case temporalFresh: {
-            show({floorNode, ballNode, knotNode});
-            view = camera();
-            view.cut = i == 0;
+            showLit(i < brighten ? 1.f : 16.f);
+            view = moving;
             effects.feedback = .9f;
-            const float scale = step.kind == temporalStep && i >= 90 ? 16.f : 1.f;
-            const float boost = step.kind == temporalFresh ? 16.f : scale;
-            material(floorNode).emissive = glm::vec3(.5f) * boost;
-            material(ballNode).emissive = glm::vec3(2, .3f, .2f) * boost;
-            material(knotNode).emissive = glm::vec3(.2f, .5f, 2) * boost;
-            if (step.kind == temporalManual || step.kind == temporalFresh) {
+            if (step.kind == temporalManual) {
+                if (i == 0)
+                    referenceGain = lastGain; // The final gain of temporal-auto.
                 effects.exposure.mode = gpu::ExposureMode::manual;
-                light.exposure = lastGain;
+                light.exposure = referenceGain;
             }
             break;
+        case toggle:
+        case toggleFresh: {
+            showLit(1);
+            view = moving;
+            effects.feedback = .9f;
+            const int from = step.kind == toggle ? 0 : manualFrom; // Frames as the toggle step counts them.
+            const int at = from + i;
+            if (i == 0)
+                pipeline->setOutput({});
+            if (at == manualFrom && step.kind == toggle)
+                toggleGain = 2 * lastGain; // The player picks one stop brighter than the adapted exposure.
+            if (at >= manualFrom) {
+                effects.exposure.mode = gpu::ExposureMode::manual;
+                light.exposure = toggleGain;
+            }
+            if (at == hdrFrom) // Headroom 1 shows the SDR picture, so only the history can differ.
+                pipeline->setOutput({.hdr = gpu::Hdr::always, .paperWhite = 203, .peak = 203});
+            break;
+        }
+        case targetAuto:
+        case targetSwap: {
+            // Odd frames: the window sees the dim card. Even frames: the target sees the bright one.
+            const bool swapped = step.kind == targetSwap && i >= 30;
+            if (i == 0 || (step.kind == targetSwap && i == 30)) {
+                const gpu::RenderTarget target{.width = swapped ? 256u : targetWidth,
+                                               .height = swapped ? 256u : targetHeight, .clearHint = {0, 0, 0, 1}};
+                pipeline->setTargets(std::span(&target, 1));
+            }
+            auto targetView = view;
+            targetView.width = swapped ? 256 : targetWidth;
+            targetView.height = swapped ? 256 : targetHeight;
+            targetView.camera.aspect = float(targetView.width) / float(targetView.height);
+            targetView.cut = i == 0 || (step.kind == targetSwap && i == 30);
+            if (step.kind == targetAuto && i % 2) {
+                showCard(1 / 64.f);
+                view.cut = i == 1;
+                break; // Drawn below as the window view.
+            }
+            showCard(swapped ? 1 / 64.f : 64.f);
+            pipeline->setHud({});
+            pipeline->renderTo(0, targetView, light, effects);
+            pipeline->present({});
+            return reading(0);
         }
         case hdr:
-            show({cardNode});
-            material(cardNode).emissive = glm::vec3(step.level);
+            showCard(step.level);
             effects.exposure.mode = gpu::ExposureMode::manual;
-            hdrOutput = true;
             if (i == 0)
                 pipeline->setOutput({.hdr = gpu::Hdr::always, .paperWhite = 203, .peak = 1000});
             panel.clear();
             panel.rect({20, 20, 120, 80}, {.2f, .6f, .9f, 1});
             pipeline->setHud(panel);
             break;
+        case variant:
+            showCard(step.level);
+            if (step.setup == atmosphere || step.setup == atmosphereFour) {
+                // The card fills the lower part of the view and the sky the upper.
+                view.camera = {glm::vec3(0, 1, 5), glm::normalize(glm::vec3(0, .9f, -1)), .8f, float(width) / height,
+                               .1f, 40};
+                light.direction = glm::normalize(glm::vec3(.3f, .4f, -.5f));
+                light.radiance = glm::vec3(4);
+            }
+            break;
+        case refused:
+            break;
         }
-        if (effects.exposure.mode == gpu::ExposureMode::automatic || hdrOutput)
-            ++linearFrames;
+        ++viewFrames;
         pipeline->draw(view, light, effects);
         return reading();
     }
-    std::string reading() {
-        const auto r = pipeline->exposure();
+    std::string reading(std::optional<unsigned> target = {}) {
+        const auto r = target ? pipeline->exposure(*target) : pipeline->exposure();
         if (!r)
             return "null";
-        if (r->gain > 0)
+        if (r->gain > 0 && !target)
             lastGain = r->gain;
         char text[160];
-        std::snprintf(text, sizeof(text), R"({"frame":%u,"ev100":%.6f,"gain":%.8g,"metered":%.6f})", r->frame,
-                      r->ev100, r->gain, r->metered);
+        std::snprintf(text, sizeof(text), R"({"frame":%llu,"ev100":%.6f,"gain":%.8g,"metered":%.6f})",
+                      (unsigned long long)r->frame, r->ev100, r->gain, r->metered);
         return text;
     }
     std::string output() const {
+        if (!pipeline) {
+            std::string quoted;
+            for (const char c : refusal)
+                quoted += c == '"' ? std::string("\\\"") : std::string(1, c);
+            return R"({"refused":")" + quoted + "\"}";
+        }
         const auto o = pipeline->output();
         char text[400];
         std::snprintf(text, sizeof(text),
-                      R"({"hdr":%s,"format":"%s","paperWhite":%g,"peak":%g,"displayPeak":%g,"reason":"%s","linearFrames":%u})",
+                      R"({"hdr":%s,"format":"%s","paperWhite":%g,"peak":%g,"displayPeak":%g,"reason":"%s","frames":%u})",
                       o.hdr ? "true" : "false", o.format.c_str(), o.paperWhite, o.peak, o.displayPeak,
-                      o.reason.c_str(), linearFrames);
+                      o.reason.c_str(), viewFrames);
         return text;
+    }
+    // A step's last reading: the window's, or the target's for the target steps.
+    std::string last(const Step& step) {
+        if (!pipeline)
+            return "null";
+        return step.kind == targetSwap ? reading(0) : reading();
     }
 };
 } // namespace
@@ -310,8 +486,9 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char* exposureFrame(int step, int frame) {
     try {
         if (!check)
             check = std::make_unique<ExposureCheck>("/", false);
-        if (step < 0) { // Poll after a step without drawing.
-            result = R"({"reading":)" + check->reading() + R"(,"output":)" + check->output() + "}";
+        if (step < 0) { // Poll after step -1 - step without drawing.
+            const auto& done = ExposureCheck::steps.at(std::size_t(-1 - step));
+            result = R"({"reading":)" + check->last(done) + R"(,"output":)" + check->output() + "}";
             return result.c_str();
         }
         result = R"({"reading":)" + check->draw(ExposureCheck::steps.at(std::size_t(step)), frame) + "}";
@@ -330,6 +507,9 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char* exposureStepName(int step) {
 extern "C" EMSCRIPTEN_KEEPALIVE int exposureStepFrames(int step) {
     return ExposureCheck::steps.at(std::size_t(step)).frames;
 }
+extern "C" EMSCRIPTEN_KEEPALIVE int exposureStepTrace(int step) {
+    return ExposureCheck::steps.at(std::size_t(step)).trace;
+}
 extern "C" EMSCRIPTEN_KEEPALIVE int drawFrame(int pages, int frame) try {
     static Check check("/", pages != 0, false);
     check.draw(Frame(frame));
@@ -347,13 +527,17 @@ int exposureMain(const fs::path& root, const fs::path& out, bool debug) {
     for (std::size_t s = 0; s < ExposureCheck::steps.size(); ++s) {
         const auto& step = ExposureCheck::steps[s];
         json << (s ? "," : "") << "\n{\"name\":\"" << step.name << "\",\"readings\":[";
-        for (int i = 0; i < step.frames; ++i)
+        for (int i = 0; i < step.frames; ++i) {
             json << (i ? "," : "") << check.draw(step, i);
-        const auto file = out / (std::string(step.name) + ".png");
-        check.pipeline->capture(file); // Waits for the frame, so the reading below is the last one.
-        if (step.kind == ExposureCheck::hdr)
-            check.pipeline->capture(out / (std::string(step.name) + ".pfm"));
-        json << "],\"final\":" << check.reading() << ",\"output\":" << check.output() << "}";
+            if (step.trace)
+                check.pipeline->capture(out / (std::string(step.name) + "-" + std::to_string(i) + ".png"));
+        }
+        if (check.pipeline) {
+            check.pipeline->capture(out / (std::string(step.name) + ".png")); // Waits, so the reading below is the last.
+            if (step.kind == ExposureCheck::hdr)
+                check.pipeline->capture(out / (std::string(step.name) + ".pfm"));
+        }
+        json << "],\"final\":" << check.last(step) << ",\"output\":" << check.output() << "}";
     }
     json << "]}\n";
     return json ? 0 : 1;

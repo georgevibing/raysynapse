@@ -76,8 +76,20 @@ async function captureExposure(player, out) {
     const steps = [];
     const count = await page.evaluate(() => window.exposureSteps());
     for (let i = 0; i < count; ++i) {
-      const step = await page.evaluate((s) => window.exposureStep(s), i);
-      writeFileSync(join(out, `${step.name}.png`), await page.locator('#view').screenshot());
+      const info = await page.evaluate((s) => window.exposureInfo(s), i);
+      let step;
+      if (info.trace) {
+        const readings = [];
+        for (let frame = 0; frame < info.frames; ++frame) {
+          readings.push(await page.evaluate(([s, f]) => window.exposureDraw(s, f), [i, frame]));
+          writeFileSync(join(out, `${info.name}-${frame}.png`), await page.locator('#view').screenshot());
+        }
+        step = await page.evaluate(([s, r]) => window.exposureFinish(s, r), [i, readings]);
+      } else {
+        step = await page.evaluate((s) => window.exposureStep(s), i);
+      }
+      if (step.output.refused === undefined)
+        writeFileSync(join(out, `${step.name}.png`), await page.locator('#view').screenshot());
       steps.push(step);
     }
     writeFileSync(join(out, 'exposure.json'), JSON.stringify({ steps }));
@@ -160,21 +172,101 @@ function checkExposure(dir) {
       `largest error ${worst.toFixed(3)} EV over ${all.length} readings`);
   }
 
-  // 4. Temporal history keeps up with adaptation.
-  for (const [a, b] of [['temporal-auto', 'temporal-manual'], ['temporal-stepped', 'temporal-fresh']]) {
-    const one = png(a), two = png(b);
-    let worst = 0, total = 0;
+  // 4. Jittered temporal history keeps up with adaptation and with the exposure toggles.
+  // RMS in display codes over every channel. Frozen before the first run: 1 code.
+  const limit = 1;
+  const rms = (one, two) => {
+    let sum = 0;
     for (let i = 0; i < one.data.length; i += 4)
-      for (let c = 0; c < 3; ++c) {
-        const d = Math.abs(one.data[i + c] - two.data[i + c]);
-        worst = Math.max(worst, d);
-        total += d;
-      }
-    assert(worst <= 2, `${a} and ${b} differ by ${worst} codes`);
-    results.push(`${a} matches ${b} within ${worst} codes (mean ${(total / (one.data.length * 0.75)).toFixed(4)})`);
+      for (let c = 0; c < 3; ++c) sum += (one.data[i + c] - two.data[i + c]) ** 2;
+    return Math.sqrt(sum / (one.data.length * 0.75));
+  };
+  const frames = (name) => Array.from({ length: step[name].readings.length }, (_, i) => png(`${name}-${i}`));
+  const auto = step['temporal-auto'], manual = step['temporal-manual'];
+  assert.equal(auto.final.frame, auto.output.frames, 'temporal-auto: the final reading is of its last frame');
+  assert(Math.abs(manual.final.gain / auto.final.gain - 1) < 1e-5, 'temporal-manual uses the final automatic gain');
+  const adapting = auto.final.metered - auto.final.ev100;
+  assert(Math.abs(adapting) > 0.1, `temporal-auto settled (${adapting.toFixed(3)} EV), so it no longer tests rescaling`);
+  const autoFrames = frames('temporal-auto'), manualFrames = frames('temporal-manual');
+  const reference = manualFrames.at(-1);
+  const series = {
+    auto: autoFrames.map((f) => +rms(f, reference).toFixed(3)),
+    manual: manualFrames.map((f) => +rms(f, reference).toFixed(3)),
+  };
+  const last = autoFrames.length - 1;
+  const below = (list) => list.findIndex((v, i) => list.slice(i).every((w) => w <= limit));
+  results.push(`temporal-auto ${adapting.toFixed(3)} EV from its target at frame ${last}; RMS to the fresh reference ` +
+    `${series.auto[last]} codes, under ${limit} from frame ${below(series.auto)}; temporal-manual under ${limit} from frame ${below(series.manual)}`);
+  results.push(`temporal-auto RMS by frame ${series.auto.join(' ')}`);
+  results.push(`temporal-manual RMS by frame ${series.manual.join(' ')}`);
+  assert(series.auto[last] <= limit && series.manual[last] <= limit,
+    `temporal-auto is ${series.auto[last]} codes RMS from a fresh reference at frame ${last}`);
+  // Automatic to manual at frame 60, HDR at 90. Each frame matches the fresh run from a cut at 60.
+  const toggled = frames('toggle'), fresh = frames('toggle-fresh');
+  const toggleRms = fresh.map((f, k) => +rms(toggled[60 + k], f).toFixed(3));
+  results.push(`toggle RMS to the fresh run by frame from 60: ${toggleRms.join(' ')}`);
+  const worstToggle = toggleRms.indexOf(Math.max(...toggleRms));
+  assert(toggleRms[worstToggle] <= limit, `toggle frame ${60 + worstToggle} is ${toggleRms[worstToggle]} codes RMS from the fresh run`);
+  assert(step.toggle.output.hdr && step['toggle-fresh'].output.hdr, 'toggle: HDR output was used');
+  writeFileSync(join(dir, 'temporal-series.json'), JSON.stringify({ limit, ...series, toggle: toggleRms }));
+
+  // Bloom extracted at the displayed gain while adapting. Frozen before the first run: 1.5 codes.
+  {
+    const one = png('bloom-auto'), two = png('bloom-manual');
+    assert(Math.abs(step['bloom-manual'].final.gain / step['bloom-auto'].final.gain - 1) < 1e-5, 'bloom-manual gain');
+    let sum = 0, count = 0, worst = 0;
+    for (let y = 42; y < 242; ++y)
+      for (let x = 635; x < 835; ++x)
+        for (let c = 0; c < 3; ++c) {
+          const d = one.data[(y * one.width + x) * 4 + c] - two.data[(y * one.width + x) * 4 + c];
+          sum += d * d;
+          ++count;
+          worst = Math.max(worst, Math.abs(d));
+        }
+    const halo = Math.sqrt(sum / count);
+    results.push(`bloom-auto halo ${halo.toFixed(3)} codes RMS from bloom-manual at the same gain, largest ${worst}`);
+    assert(halo <= 1.5, `bloom-auto halo is ${halo.toFixed(3)} codes RMS from bloom-manual`);
   }
 
-  // 5. HDR encoding: linear scRGB on D3D12, extended sRGB on a browser canvas.
+  // 5. Each render target meters its own view. A replaced target leaves no reading behind.
+  const target = step['target-auto'];
+  const targetReading = target.readings.filter((r, i) => i % 2 === 0 && r).at(-1);
+  assert(Math.abs(target.final.metered - step['card-low'].final.metered) < 0.05, 'target-auto: window meters the dim card');
+  assert(Math.abs(targetReading.metered - step['card-high'].final.metered) < 0.05, 'target-auto: target meters the bright card');
+  results.push(`target-auto window ${target.final.metered.toFixed(3)} EV, target ${targetReading.metered.toFixed(3)} EV`);
+  const swap = step['target-swap'];
+  const after = swap.readings.slice(30).filter(Boolean);
+  for (const r of after)
+    assert(Math.abs(r.metered - step['card-low'].final.metered) < 0.05 && r.frame <= 10,
+      `target-swap: a reading of the replaced target (${r.metered.toFixed(3)} EV, frame ${r.frame}) reached the new one`);
+  assert(swap.final && Math.abs(swap.final.metered - step['card-low'].final.metered) < 0.05, 'target-swap: final reading');
+  results.push(`target-swap ${after.length} readings after the swap, all of the new target (${swap.final.metered.toFixed(3)} EV)`);
+
+  // 6. Other resolve programs and the refused combination.
+  {
+    const image = png('samples-4');
+    let worst = 0;
+    for (let y = 170; y < 370; y += 4)
+      for (let x = 380; x < 580; x += 4) for (const c of pixel(image, x, y)) worst = Math.max(worst, Math.abs(c - grey));
+    assert(worst <= 2, `samples-4: card is ${worst} codes from mid-grey ${grey}`);
+    results.push(`samples-4 within ${worst} codes of ${grey}`);
+  }
+  for (const name of ['atmosphere', 'atmosphere-4']) {
+    const { final } = step[name];
+    assert(final && Number.isFinite(final.ev100), `${name}: no reading`);
+    const image = png(name);
+    let sum = 0;
+    for (let i = 0; i < image.data.length; i += 4) sum += (image.data[i] + image.data[i + 1] + image.data[i + 2]) / 3;
+    const mean = sum / (image.data.length / 4);
+    assert(mean > 20 && mean < 235, `${name}: mean code ${mean.toFixed(1)}`);
+    results.push(`${name} EV100 ${final.ev100.toFixed(3)}, mean code ${mean.toFixed(1)}`);
+  }
+  assert(Math.abs(step.atmosphere.final.metered - step['atmosphere-4'].final.metered) < 0.25, 'atmosphere: 4 samples meter alike');
+  const refusal = 'Quality::outputPass cannot be combined with Tracing::automatic or Tracing::required';
+  assert.equal(step['dxr-refused'].output.refused, refusal);
+  results.push(`dxr-refused: ${refusal}`);
+
+  // 7. HDR encoding: linear scRGB on D3D12, extended sRGB on a browser canvas.
   for (const [name, level] of [['hdr-dark', 0.25], ['hdr-mid', 1], ['hdr-bright', 16]]) {
     const { output, canvas } = step[name];
     assert(output.hdr, `${name}: HDR output was not used: ${output.reason}`);
@@ -211,7 +303,7 @@ function checkExposure(dir) {
     }
   }
   for (const line of results) console.log(line);
-  console.log('exposure: metering, emitter, adaptation, temporal and HDR checks passed');
+  console.log('exposure: metering, emitter, adaptation, temporal, toggle, target, variant and HDR checks passed');
   return step;
 }
 
