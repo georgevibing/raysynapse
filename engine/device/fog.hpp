@@ -1,0 +1,220 @@
+#pragma once
+// Volumetric fog for gpu::Pipeline: the medium a host describes, the froxel grid that lights it
+// and the constants both devices upload. Header-only and GPU-free, so the portable tests check
+// the same depth distribution and integration the shaders use. See docs/fog.md.
+#include "../render/camera.hpp"
+#include <glm/glm.hpp>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <stdexcept>
+#include <string>
+
+namespace engine::gpu {
+enum class FogShape : std::uint32_t { box, sphere };
+
+// A local patch of fog added to the global medium, such as mist over a pond or dust in a shaft.
+struct FogVolume {
+    FogShape shape = FogShape::box;
+    glm::vec3 center{0};  // World position in metres.
+    glm::vec3 size{1};    // Half extents of a box in metres. A sphere uses x as its radius.
+    float extinction = 0; // Added extinction per metre inside, in 1/m.
+    float falloff = 0;    // Metres inward from the boundary over which it fades in. Zero is a hard edge.
+    bool operator==(const FogVolume&) const = default;
+};
+
+inline constexpr unsigned maxFogVolumes = 8;
+
+// A participating medium lit by the sun, the local lights and the ambient light. Extinction is
+// absorption plus scattering per metre: light crossing d metres keeps exp(-extinction * d).
+// The default medium is empty, which turns the fog off.
+struct Fog {
+    float extinction = 0;      // 1/m everywhere in the grid.
+    glm::vec3 albedo{1};       // Share of extinction that scatters, per channel, 0 to 1.
+    float anisotropy = 0;      // Henyey-Greenstein g. Positive scatters forward, toward the light's direction.
+    float layerExtinction = 0; // 1/m of a height layer at layerHeight. Thins by e every layerFalloff above it.
+    float layerHeight = 0;     // World Y in metres where the layer has layerExtinction. Constant below.
+    float layerFalloff = 10;   // Metres per e-fold of the layer above layerHeight.
+    float distance = 64;       // Metres of view depth the grid covers. Beyond it the fog holds its last value.
+    std::array<FogVolume, maxFogVolumes> volumes{};
+    unsigned volumeCount = 0; // Volumes in use, from the start of the array.
+    bool operator==(const Fog&) const = default;
+    [[nodiscard]] bool enabled() const { return extinction > 0 || layerExtinction > 0 || volumeCount > 0; }
+};
+
+namespace detail {
+// Slices follow d(w) = k((1 + D/k)^w - 1) with k = D / fogPivot: about 0.11 D / slices thick at
+// the eye and 3.5 D / slices at the far end, between a linear and an exponential spacing.
+inline constexpr double fogPivot = 32;
+
+inline double fogSliceDepth(double w, double range) {
+    const double k = range / fogPivot;
+    return k * std::expm1(w * std::log1p(fogPivot));
+}
+inline double fogSliceCoordinate(double depth, double range) {
+    const double k = range / fogPivot;
+    return std::log1p(std::max(0., depth) / k) / std::log1p(fogPivot);
+}
+
+inline void validateFogGrid(unsigned tile, unsigned slices) {
+    if (tile == 0)
+        return;
+    if (tile < 4 || tile > 64)
+        throw std::invalid_argument("Quality::fogTile must be 0 (no fog) or 4 to 64 pixels");
+    if (slices < 8 || slices > 256)
+        throw std::invalid_argument("Quality::fogSlices must be 8 to 256");
+}
+
+inline void validateFog(const Fog& fog) {
+    const auto finite = [](float v) { return std::isfinite(v); };
+    const auto coefficient = [&](float v) { return finite(v) && v >= 0 && v <= 10; };
+    if (!coefficient(fog.extinction))
+        throw std::invalid_argument("Fog::extinction must be 0 to 10 per metre");
+    for (int c = 0; c < 3; ++c)
+        if (!(fog.albedo[c] >= 0 && fog.albedo[c] <= 1))
+            throw std::invalid_argument("Fog::albedo must be 0 to 1 in each channel");
+    if (!(std::abs(fog.anisotropy) <= .95f))
+        throw std::invalid_argument("Fog::anisotropy must be -0.95 to 0.95");
+    if (!coefficient(fog.layerExtinction))
+        throw std::invalid_argument("Fog::layerExtinction must be 0 to 10 per metre");
+    if (!finite(fog.layerHeight) || std::abs(fog.layerHeight) > 1e6f)
+        throw std::invalid_argument("Fog::layerHeight must be finite metres within 1e6");
+    if (!(fog.layerFalloff >= .01f && fog.layerFalloff <= 1e5f))
+        throw std::invalid_argument("Fog::layerFalloff must be 0.01 to 100000 metres");
+    if (!(fog.distance >= 1 && fog.distance <= 4096))
+        throw std::invalid_argument("Fog::distance must be 1 to 4096 metres");
+    if (fog.volumeCount > maxFogVolumes)
+        throw std::invalid_argument("Fog::volumeCount must be at most 8");
+    for (unsigned i = 0; i < fog.volumeCount; ++i) {
+        const auto& v = fog.volumes[i];
+        const auto name = "Fog::volumes[" + std::to_string(i) + "]";
+        if (v.shape != FogShape::box && v.shape != FogShape::sphere)
+            throw std::invalid_argument(name + ".shape must be box or sphere");
+        if (!finite(v.center.x) || !finite(v.center.y) || !finite(v.center.z) || glm::length(v.center) > 1e6f)
+            throw std::invalid_argument(name + ".center must be finite metres within 1e6");
+        const int axes = v.shape == FogShape::sphere ? 1 : 3;
+        for (int a = 0; a < axes; ++a)
+            if (!(v.size[a] > 0 && v.size[a] <= 1e5f))
+                throw std::invalid_argument(name + ".size must be above 0 and at most 100000 metres");
+        if (!coefficient(v.extinction))
+            throw std::invalid_argument(name + ".extinction must be 0 to 10 per metre");
+        if (!(v.falloff >= 0 && v.falloff <= 1e5f))
+            throw std::invalid_argument(name + ".falloff must be 0 to 100000 metres");
+    }
+}
+
+// Extinction per metre at a world point. Mirrors fogExtinction in fog.slang.
+inline double fogExtinction(const Fog& fog, glm::dvec3 p) {
+    double sum = fog.extinction;
+    if (fog.layerExtinction > 0)
+        sum += fog.layerExtinction * std::exp(-std::max(0., p.y - double(fog.layerHeight)) / fog.layerFalloff);
+    for (unsigned i = 0; i < fog.volumeCount; ++i) {
+        const auto& v = fog.volumes[i];
+        const auto d = glm::abs(p - glm::dvec3(v.center));
+        const double inside = v.shape == FogShape::sphere
+                                  ? double(v.size.x) - glm::length(p - glm::dvec3(v.center))
+                                  : std::min({double(v.size.x) - d.x, double(v.size.y) - d.y, double(v.size.z) - d.z});
+        if (inside <= 0)
+            continue;
+        sum += v.extinction * (v.falloff > 0 ? std::min(1., inside / v.falloff) : 1.);
+    }
+    return sum;
+}
+
+// Constants of the fog passes for one view and frame. 512 bytes, as fog.slang lays them out.
+struct alignas(16) FogFrame {
+    glm::vec4 grid;       // Froxels across, down and deep, then the tile in pixels.
+    glm::vec4 depth;      // Pivot k, 1 / log(1 + D/k), D in metres, 1 for an orthographic view.
+    glm::vec4 screen;     // View width and height in pixels, their inverses.
+    glm::vec4 medium;     // Extinction, layer extinction, layer height, 1 / layer falloff.
+    glm::vec4 albedo;     // Albedo, anisotropy.
+    glm::vec4 eye;        // Camera position, unused.
+    glm::vec4 forward;    // Unit forward, unused.
+    glm::vec4 right;      // Right times the half extent: at unit depth, or in metres when orthographic.
+    glm::vec4 up;         // Up times the half extent.
+    glm::vec4 previousEye, previousForward, previousRight, previousUp; // w of previousEye: 1 if valid.
+    glm::vec4 temporal;   // Jitter in froxels xyz, weight of the history.
+    glm::vec4 ambient;    // Lighting::ambient in radiance, the ratio of this gain to the history's.
+    glm::vec4 shapes;     // Volume count, bit mask of spheres, frame index, unused.
+    std::array<glm::vec4, 2 * maxFogVolumes> volumes; // Centre and extinction, size and falloff.
+};
+static_assert(sizeof(FogFrame) == 512);
+
+// Froxel counts for a view of width x height pixels.
+inline glm::uvec3 fogGrid(unsigned width, unsigned height, unsigned tile, unsigned slices) {
+    return {(width + tile - 1) / tile, (height + tile - 1) / tile, slices};
+}
+
+// One 16-step Halton (2, 3, 5) sequence. Each froxel adds its own fixed rotation in the shader.
+inline glm::vec3 fogJitter(std::uint64_t frame) {
+    const auto halton = [](std::uint64_t i, unsigned base) {
+        double f = 1, r = 0;
+        for (; i > 0; i /= base) {
+            f /= base;
+            r += f * double(i % base);
+        }
+        return float(r);
+    };
+    const auto i = frame % 16 + 1;
+    return {halton(i, 2), halton(i, 3), halton(i, 5)};
+}
+
+struct FogBasis {
+    glm::vec3 eye, forward, right, up;
+    bool orthographic;
+};
+inline FogBasis fogBasis(const render::Perspective& camera) {
+    const auto pose = camera.view();
+    const auto extent = camera.halfExtent();
+    return {camera.eye,
+            {-pose[0][2], -pose[1][2], -pose[2][2]},
+            glm::vec3(pose[0][0], pose[1][0], pose[2][0]) * extent.x,
+            glm::vec3(pose[0][1], pose[1][1], pose[2][1]) * extent.y,
+            camera.orthographic()};
+}
+
+// History weight of a reprojected froxel. The rest comes from this frame's jittered sample.
+inline constexpr float fogHistory = .9f;
+
+inline FogFrame fogFrame(const Fog& fog, glm::uvec3 grid, unsigned tile, glm::uvec2 screen,
+                         const render::Perspective& camera, const FogBasis* previous, glm::vec3 ambient,
+                         float exposureRatio, std::uint64_t frame) {
+    FogFrame f{};
+    const double range = fog.distance, k = range / fogPivot;
+    const auto basis = fogBasis(camera);
+    f.grid = {float(grid.x), float(grid.y), float(grid.z), float(tile)};
+    f.depth = {float(k), float(1 / std::log1p(fogPivot)), float(range), basis.orthographic ? 1.f : 0.f};
+    f.screen = {float(screen.x), float(screen.y), 1.f / float(screen.x), 1.f / float(screen.y)};
+    f.medium = {fog.extinction, fog.layerExtinction, fog.layerHeight, 1 / fog.layerFalloff};
+    f.albedo = {fog.albedo, fog.anisotropy};
+    f.eye = {basis.eye, 0};
+    f.forward = {basis.forward, 0};
+    f.right = {basis.right, 0};
+    f.up = {basis.up, 0};
+    if (previous && previous->orthographic == basis.orthographic) {
+        f.previousEye = {previous->eye, 1};
+        f.previousForward = {previous->forward, 0};
+        f.previousRight = {previous->right, 0};
+        f.previousUp = {previous->up, 0};
+    }
+    f.temporal = {fogJitter(frame), f.previousEye.w > 0 ? fogHistory : 0.f};
+    f.ambient = {ambient, exposureRatio};
+    unsigned spheres = 0;
+    for (unsigned i = 0; i < fog.volumeCount; ++i) {
+        const auto& v = fog.volumes[i];
+        spheres |= v.shape == FogShape::sphere ? 1u << i : 0u;
+        f.volumes[2 * i] = {v.center, v.extinction};
+        f.volumes[2 * i + 1] = {v.size, v.falloff};
+    }
+    f.shapes = {float(fog.volumeCount), float(spheres), float(frame % 65536), 0};
+    return f;
+}
+
+// Words the scene shaders read first in the integrated volume, as fog.slang lays them out.
+inline constexpr unsigned fogHeaderWords = 16;
+// Bytes of one view's volume: an RGBA16F value per froxel.
+inline std::uint64_t fogVolumeBytes(glm::uvec3 grid) {
+    return std::uint64_t(grid.x) * grid.y * grid.z * 8;
+}
+} // namespace detail
+} // namespace engine::gpu
