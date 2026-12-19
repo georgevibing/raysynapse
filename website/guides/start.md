@@ -26,7 +26,7 @@ In Pipeline, [share a colour grade](../../docs/night-shift.md#share-a-colour-gra
 
 ## Open a model
 
-1. Open the [model viewer](https://georgevibing.github.io/raysynapse/viewer/) in desktop Chromium with WebGPU enabled. You should see a rangefinder camera.
+1. Open the [current Studio viewer](https://georgevibing.github.io/raysynapse/studio/) in desktop Chromium with WebGPU enabled. You should see a rangefinder camera.
 2. Drag to orbit. Scroll to zoom. Press **Space** to sweep the light across the body and lens.
 3. Drop a self-contained `.glb` onto the canvas. The viewer processes the file locally. For a static perspective view, try [Use file camera](../../docs/import-report.md#check-a-blender-camera). Reload to restore the camera model.
 

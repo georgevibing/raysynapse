@@ -159,7 +159,7 @@ particle-lab-web: ## Build the particle editor with Emscripten and Slang
 particle-lab: particle-lab-web ## Open the printed localhost link to edit particles
 	node website/serve.mjs $(PORT) "$(BUILD)/particle-lab/player"
 
-site: coal-web particle-lab-web game-web orbit-web ## Build both WebGPU games, flights and searchable documentation
+site: coal-web particle-lab-web game-web orbit-web viewer-web ## Build the WebGPU games, Studio, flights and searchable documentation
 	emcmake cmake -S examples/worlds -B out/flight -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel
 	cmake --build out/flight
 	node website/build.mjs

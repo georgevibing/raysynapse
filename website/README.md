@@ -1,6 +1,6 @@
 # RaySynapse site
 
-The [site](https://georgevibing.github.io/raysynapse/) includes [Night Shift](../examples/game/README.md), [Tidal Relay](../examples/orbit/README.md), three custom WebGPU flights, a motion reel, the fire player, [Particle Lab](../examples/particle-lab/README.md), the alpha model viewer and documentation generated from the repository. No analytics, account or running server is required on Pages.
+The [site](https://georgevibing.github.io/raysynapse/) includes [Night Shift](../examples/game/README.md), [Tidal Relay](../examples/orbit/README.md), three custom WebGPU flights, a motion reel, the fire player, [Particle Lab](../examples/particle-lab/README.md), the [current Studio viewer](https://georgevibing.github.io/raysynapse/studio/), the pinned [alpha viewer](https://georgevibing.github.io/raysynapse/viewer/) and documentation generated from the repository. No analytics, account or running server is required on Pages.
 
 ## Develop locally
 
