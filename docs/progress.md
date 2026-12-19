@@ -2,6 +2,18 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Shadow a whole level from the sun
+
+**19 December 2026 · rendering S1 · Opt-in.** Based on `a3bb729`. Set `shadows::Options::sunDistance` with 1 to 4 `cascades` to fit the sun's shadow pages to each view's camera. See [sun shadows](sun-shadows.md). [District](../examples/district/README.md) uses three cascades of 1024 out to 90 m. The starter's Medium and High presets use three of 512 out to 40 m and four of 1024 out to 80 m. Low keeps one map.
+
+[Kit check](../examples/kit-check/README.md#sun-cascades-over-a-long-ground) passed on D3D12 with the debug layer and in Chromium 160 WebGPU, both on the RTX 4090. On a 480 m ground with posts at 2, 10, 40 and 120 m under a 35° sun, every footprint was 53–54% darker than the ground beside it, through the window, a render target, 4× samples and an orthographic camera. The 2 m post's edge was 1.5–1.6 cm wide. Turning 90° and walking 20 m in 120 steps each, the worst edge moved 0.15 texels between frames, with no lit or shadowed point changing sides. The largest step inside a blend band was 0.65 codes. A cut matched a fresh pipeline exactly. Dissolved casters matched hidden ones in every cascade. [Stage check](../examples/stage-check/README.md) passed with cascades and CPU or GPU skinning on both players. District's five scripted laps passed on both players with both views matching their single-view frames.
+
+With cascades off, kit check (24 frames), stage check (92 frames) and the starter's Low, Medium and High smoke captures were byte-identical to `a3bb729` on D3D12. Kit check and stage check were byte-identical in Chromium too.
+
+**Remaining failure.** From eye height a 4K image cannot resolve far texels on the ground, so stability was measured from 30 m and 8 m up. Edges in the 160 m cascade show one-texel steps. Each view redraws its cascades when its camera moves, so District draws up to six pages a frame. No frame-time claims were made.
+
+**Next check.** Measure cascade cost on the MacBook Air with the starter's Medium preset, and try a filter wide enough to hide far steps.
+
 ## Integrate the two game workflows
 
 **19 December 2026 · adoption P0.1, P1.1–P1.3 · rendering P1.2–P1.4, P2.4 and P3.3.** Combined the local game workflow at `190343f` with District and asynchronous WebGPU compilation at `ea15629`. Use the [new game's quality settings](reach.md) for both players. Windows and the browser now use the same Low, Medium and High names. A game reads `host::preset` and handles a change in `Game::choose`. The browser still exposes `game.quality` as a string, with sizes and reasons in `game.resolution`. Preferences are separate for each game. Previous site-wide choices reset once. The browser remains WebGPU-only.

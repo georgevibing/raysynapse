@@ -18,6 +18,7 @@ const pages = [
   ["Build a game", "crossing", "Signal Crossing", "examples/stage-check/README.md"],
   ["Build a game", "stage-recovery", "Recover animation and bound edits", "docs/stage-recovery.md"],
   ["Build a game", "reach", "Resolution and touch", "docs/reach.md"],
+  ["Build a game", "sun-shadows", "Sun shadows over a level", "docs/sun-shadows.md"],
   ["Build a game", "lighting-motion", "Small lights in motion", "docs/lighting-motion.md"],
   ["Build a game", "night-shift", "Play Night Shift", "docs/night-shift.md"],
   ["Build a game", "game", "Night Shift source", "examples/game/README.md"],
