@@ -21,14 +21,14 @@ static_assert(offsetof(Instance, world) == 0 && offsetof(Instance, inverseTransp
 enum class Sampling { single, temporal, progressive };
 
 struct ViewInput {
-    Perspective camera;
-    unsigned width, height;
-    float time = 0;
-    Sampling sampling = Sampling::single;
-    bool gpuDriven = false;
-    bool jitter = true;
+    Perspective camera;                     // Right-handed camera lens and pose.
+    unsigned width, height;                 // Drawable viewport dimensions in pixels.
+    float time = 0;                         // Elapsed time in seconds for shaders and motion.
+    Sampling sampling = Sampling::single;   // Single-frame, temporal TAA, or progressive sampling.
+    bool gpuDriven = false;                 // Forward Device::render only; rejected by Pipeline.
+    bool jitter = true;                     // Sub-pixel Halton jitter when Sampling::temporal.
     bool cut = false; // Discontinuity in host state, e.g. a lighting change.
-    unsigned period = 32;
+    unsigned period = 32;                   // Halton jitter sequence length in frames.
 };
 
 struct CutPolicy {
