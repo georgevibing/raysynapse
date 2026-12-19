@@ -187,6 +187,9 @@ assert.equal(lobeSection([{ name: 'Plain' }]).byteLength, 0);
 assert.throws(() => gltfLobes({ KHR_materials_transmission: { transmissionFactor: 2 } }, 'Bad'),
   /Material 'Bad': invalid KHR_materials_transmission.transmissionFactor/);
 assert.throws(() => gltfLobes({ KHR_materials_volume: { attenuationDistance: -1 } }, 'Bad'), /attenuationDistance/);
+// With the file, the message starts with its name.
+assert.throws(() => gltfLobes({ KHR_materials_sheen: { sheenRoughnessFactor: 3 } }, 'Cloth', 'sofa.glb'),
+  /^Error: sofa\.glb: Material 'Cloth': invalid KHR_materials_sheen\.sheenRoughnessFactor/);
 assert(gltfLobes({ KHR_materials_transmission: { transmissionFactor: 1 } }, 'Good'));
 // glTF index 0 is the infinite-index convention: stored as the 5 limit.
 assert.equal(gltfLobes({ KHR_materials_ior: { ior: 0 } }, 'Mirror').ior, 5);

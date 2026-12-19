@@ -13,6 +13,7 @@ import { MeshoptDecoder } from 'meshoptimizer';
 import { generateTangents } from 'mikktspace';
 import { checkSurfaceBounds, checkSurfaceImage, SurfaceMeshopt } from './surface-bounds.mjs';
 import { bakeSurfaceUVs, checkSurfaceSource, surfaceImages } from './surface-maps.mjs';
+import { basename } from 'node:path';
 import { gltfLobes } from './lobes.mjs';
 
 const surfaceExtensions = ALL_EXTENSIONS.map((e) =>
@@ -42,7 +43,7 @@ export function lobeExtensionJson(material) {
 
 // Render factors are linear. The caller can tune material values while
 // leaving decoding and the wire layout shared between games.
-function surface(material, textures, index, adjust, surfaceFiltering) {
+function surface(material, textures, index, adjust, surfaceFiltering, file) {
   const name = material.getName() || `Material${index}`;
   const base = [...material.getBaseColorFactor()];
   const emissiveGain =
@@ -73,7 +74,7 @@ function surface(material, textures, index, adjust, surfaceFiltering) {
   const both = material.getDoubleSided();
 
   // Transmission, volume, ior, sheen, specular and anisotropy factors. Null when neutral.
-  const lobes = gltfLobes(lobeExtensionJson(material), name);
+  const lobes = gltfLobes(lobeExtensionJson(material), name, file);
   const values = { name, base, emissive, rough, metal, scale, cutoff, maps, blend, both, lobes };
   adjust?.(values);
   return {
@@ -360,7 +361,7 @@ export async function readGeometry(
     for (const child of node.listChildren().toReversed()) pending.push([child, id, parity]);
   }
   const records = materials.map((m, i) =>
-    surface(m, textures, i, adjustMaterial, surfaceFiltering),
+    surface(m, textures, i, adjustMaterial, surfaceFiltering, typeof file === 'string' ? basename(file) : undefined),
   );
   if (surfaceFiltering) {
     prepareTextures?.(textures);

@@ -1,6 +1,7 @@
 // Offline conversion of a default glTF scene to a rig and shared mesh payload.
 import assert from 'node:assert/strict';
 import { statSync } from 'node:fs';
+import { basename } from 'node:path';
 import { NodeIO, Primitive } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { dequantize, tangents, unweld, weld } from '@gltf-transform/functions';
@@ -115,7 +116,7 @@ function deltas(target, first, count) {
   return storage.slice(0, length);
 }
 
-function geometry(root, bones, ids, preserveMaterial) {
+function geometry(root, bones, ids, preserveMaterial, file) {
   const bindings = [],
     morphs = [],
     draws = [],
@@ -204,7 +205,7 @@ function geometry(root, bones, ids, preserveMaterial) {
       Number(m?.getDoubleSided() ?? false),
     ];
     // Transmission, volume, ior, sheen, specular and anisotropy factors. Null when neutral.
-    const lobes = m ? gltfLobes(lobeExtensionJson(m), name) : null;
+    const lobes = m ? gltfLobes(lobeExtensionJson(m), name, file) : null;
     materials.set(m, surfaces.length);
     surfaces.push({ source: m, name, factors, slots, lobes });
     return surfaces.length - 1;
@@ -386,6 +387,7 @@ export async function compileRig(input, output, options = {}) {
     bones,
     ids,
     preserveMaterial,
+    typeof input === 'string' ? basename(input) : undefined,
   );
   // Only compiled clips count. Source channels may all point outside this scene.
   if (options.requireClip)

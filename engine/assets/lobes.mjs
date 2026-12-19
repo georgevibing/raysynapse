@@ -59,13 +59,13 @@ export function validateLobes(l, material) {
 }
 
 // glTF material extensions to lobes, or null when every lobe is neutral. Invalid values
-// throw naming the material and the glTF property.
-export function gltfLobes(extensions, material) {
+// throw naming the file when given, the material and the glTF property.
+export function gltfLobes(extensions, material, file) {
   if (!isObject(extensions)) return null;
   const l = neutralLobes();
   const read = (ext, key, fallback, check) => {
     const value = extensions[ext][key] ?? fallback;
-    if (!check(value)) throw new Error(`Material '${material}': invalid ${ext}.${key}`);
+    if (!check(value)) throw new Error(`${file ? `${file}: ` : ''}Material '${material}': invalid ${ext}.${key}`);
     return value;
   };
   const colour = (x) => Array.isArray(x) && x.length === 3 && x.every(unit);
