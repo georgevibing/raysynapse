@@ -35,6 +35,23 @@ Without supplied tangents the viewer separates shared vertices at mirrored UV bo
 
 Check the material name in the report before editing the mesh. The viewer stores normal scale from 0 to 8. A scale of 12 gives a warning and draws at 8. A negative scale blocks import. Occlusion strength, base color, roughness and metallic factors clamp to 0–1 with a warning. Emission after the strength multiplier caps at 65,504 per channel. Fix malformed numbers or color arrays in the exporter and rerun the report. An invalid replacement leaves the previous model available.
 
+## Keep the lettering on a glowing sign
+
+A single material with an `emissiveTexture` can turn an OPEN sign into a solid bright panel. The browser report flags `material.emissive_texture`. The default offline CLI warns and keeps uniform emission. Stop before replacing a good pack if strict preflight exits 2.
+
+For flat pixel artwork, make a standalone panel with one material per colour. From the repository root with Node 24 and the pinned dependencies, choose a new output name.
+
+```sh
+pnpm install --frozen-lockfile
+node examples/model-viewer/light-panel.mjs --example open.glb --strength 4
+node examples/model-viewer/batch-report.mjs --strict open.glb
+node engine/assets/compile.mjs open.glb out/open.pack
+```
+
+Drop `open.glb` in the source browser viewer or open `out/viewer/player/model-viewer.exe out/open.pack` on Windows. The source has warm lettering, a cyan outline and zero emission between them. The face points along +Z, with the origin at the bottom centre. Replace `--example` with `sign.png` and add `--width 1.5` for a 1.5 m panel. Use a separate output file. Reapply the sign transform in your scene.
+
+The [converter](../examples/model-viewer/light-panel.mjs) reads an opaque non-interlaced 8-bit PNG as sRGB (2 MiB, 512 × 512 maximum). Flatten layers and convert the profile to sRGB first. Use up to 32 solid colours and 4096 merged rectangles. If the tool rejects noisy edges, export the original flat design without dithering. Width is 0.01–100 m and linear strength is 0–1000. Both default to 1. This creates a new mesh with black base colour. There is no texture filtering or light source. Keep the original file for gradients, animation, tint, curved surfaces and distant mipmapped signs.
+
 ## Try the Meridian plate
 
 Make two copies of the same railway sign with Blender 5.1. Use a new output directory. The [Blender script](../examples/model-viewer/meridian.py) creates an editable `Meridian.blend`, a wave normal map and two self-contained models. The right half of the brass pattern mirrors the left.
@@ -137,7 +154,7 @@ To export a `.glb` that loads cleanly in the RaySynapse browser viewer:
 | `EXT_meshopt_compression` | Rejected | Import blocked | Disable meshopt compression on export |
 | Metallic-roughness PBR + `OPAQUE` / `MASK` / `BLEND` / `doubleSided` | Supported | Full PBR with mipmaps and ORM packing | — |
 | `KHR_materials_emissive_strength` | Supported | Multiplies `emissiveFactor` | — |
-| `emissiveTexture` | Approximated | Ignored; falls back to `emissiveFactor` | Split glowing parts onto a material with uniform `emissiveFactor` |
+| `emissiveTexture` | Approximated | Ignored; falls back to `emissiveFactor` | Split glowing parts by material or [convert a pixel sign](#keep-the-lettering-on-a-glowing-sign) |
 | Clearcoat, transmission, volume, sheen, specular, IOR, unlit (`KHR_materials_*`) | Approximated | Ignored; falls back to standard PBR | Tune Principled BSDF Base Color, Metallic, Roughness, Normal, Alpha |
 | Embedded PNG / JPEG (`≤ 4096×4096`, `≤ 256 MiB` total mipmapped) | Supported | Decoded locally; ORM auto-packed | — |
 | KTX2 (`KHR_texture_basisu`) / WebP (`EXT_texture_webp`) | Optional fallback only | An optional texture needs a valid PNG or JPEG in its core `source`. A required extension or missing fallback blocks import. | Export PNG or JPEG images in Blender |

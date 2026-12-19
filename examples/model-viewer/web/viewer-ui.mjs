@@ -37,6 +37,7 @@ import {
   applyStudioToModule,
   createStudioState,
   createTaaSettler,
+  usesTemporalSampling,
   cycleDebugMode,
   formatBloom,
   formatExposureEV,
@@ -567,7 +568,7 @@ function drawNow() {
   const sizeChanged = state.viewport.changed;
   const sizeLabel = `${state.activePlan.extent.width} × ${state.activePlan.extent.height}`;
   if (sizeChanged) {
-    taaSettler.arm(state.studio.enabled);
+    taaSettler.arm(usesTemporalSampling(state.studio));
     const rejected = state.viewport.rejected;
     el.canvas.classList.toggle('is-resize-fallback', Boolean(rejected));
     if (rejected) {
@@ -592,7 +593,7 @@ function requestDraw({ resetHistory = false } = {}) {
   if (resetHistory) {
     resetModuleHistory(state.module);
   }
-  taaSettler.arm(state.studio.enabled);
+  taaSettler.arm(usesTemporalSampling(state.studio));
   if (!rafId) {
     rafId = requestAnimationFrame(stepFrame);
   }
@@ -612,7 +613,7 @@ function stepFrame(now) {
       keepRunning = Boolean(state.module._rs_take_playing());
       if (!keepRunning) {
         syncSceneUI();
-        taaSettler.arm(state.studio.enabled);
+        taaSettler.arm(usesTemporalSampling(state.studio));
       }
     }
   } else if (playing) {
@@ -646,7 +647,7 @@ function stepFrame(now) {
     state.scene.refreshClipTime = false;
     syncSceneUI();
   }
-  const settling = drew && !state.fatal && taaSettler.consumeFrame(state.studio.enabled);
+  const settling = drew && !state.fatal && taaSettler.consumeFrame(usesTemporalSampling(state.studio));
   if (drew && (keepRunning || settling) && !state.fatal) {
     lastFrameTime = keepRunning ? now : 0;
     rafId = requestAnimationFrame(stepFrame);
@@ -1962,7 +1963,7 @@ async function start() {
   if (staged || rig) {
     requestDraw();
     // A paused seek has already submitted the first of the 16 Studio samples.
-    if (state.scene.take) taaSettler.consumeFrame(state.studio.enabled);
+    if (state.scene.take) taaSettler.consumeFrame(usesTemporalSampling(state.studio));
   }
 
   const readyQuality =

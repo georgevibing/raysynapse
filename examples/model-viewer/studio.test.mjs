@@ -5,6 +5,7 @@ import {
   computeVerticalFovDegrees,
   createStudioState,
   createTaaSettler,
+  usesTemporalSampling,
   cycleDebugMode,
   DEBUG_MODES,
   formatBloom,
@@ -64,19 +65,30 @@ describe('studio state defaults and optics', () => {
     assert.deepEqual(noop, { changed: false, enabled: false, shouldResetHistory: false });
   });
 
-  test('debug inspector cycles 0..5 with expected labels', () => {
-    assert.equal(DEBUG_MODES.length, 6);
+  test('debug inspector cycles 0..6 preserving index 5 and wrapping 5->6->0', () => {
+    assert.equal(DEBUG_MODES.length, 7);
+    assert.equal(STUDIO_LIMITS.maxDebug, 6);
     assert.deepEqual(
       DEBUG_MODES.map((m) => m.id),
-      ['off', 'luminance', 'motion', 'depth', 'history', 'clipping'],
+      ['off', 'luminance', 'motion', 'depth', 'history', 'clipping', 'normals'],
     );
+    assert.deepEqual(getDebugMode(5), { index: 5, id: 'clipping', label: 'HDR headroom' });
+    assert.deepEqual(getDebugMode(6), { index: 6, id: 'normals', label: 'Shaded normals' });
 
     const state = createStudioState();
+    assert.equal(state.debug, 0);
     const seen = [];
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 7; i++) {
       seen.push(cycleDebugMode(state).index);
     }
-    assert.deepEqual(seen, [1, 2, 3, 4, 5, 0]);
+    assert.deepEqual(seen, [1, 2, 3, 4, 5, 6, 0]);
+
+    assert.equal(setDebugMode(state, 5), true);
+    assert.equal(getDebugMode(state.debug).id, 'clipping');
+    assert.deepEqual(cycleDebugMode(state), { index: 6, id: 'normals', label: 'Shaded normals' });
+    assert.deepEqual(cycleDebugMode(state), { index: 0, id: 'off', label: 'Off' });
+
+    assert.equal(getDebugMode(7).index, 0);
     assert.equal(getDebugMode(99).index, 0);
     assert.equal(getDebugMode('bad').index, 0);
   });
@@ -146,11 +158,19 @@ describe('studio state defaults and optics', () => {
 
     assert.equal(setDebugMode(state, 3), true);
     assert.equal(state.debug, 3);
-    assert.equal(setDebugMode(state, -1), false);
+    assert.equal(setDebugMode(state, 6), true);
+    assert.equal(state.debug, 6);
     assert.equal(setDebugMode(state, 6), false);
+    assert.equal(setDebugMode(state, -1), false);
+    assert.equal(setDebugMode(state, 7), false);
     assert.equal(setDebugMode(state, 1.5), false);
     assert.equal(setDebugMode(state, '2.5'), false);
-    assert.equal(state.debug, 3);
+    assert.equal(setDebugMode(state, NaN), false);
+    assert.equal(setDebugMode(state, null), false);
+    assert.equal(setDebugMode(state, ''), false);
+    assert.equal(state.debug, 6);
+    assert.equal(createStudioState({ debug: 7 }).debug, 0);
+    assert.equal(createStudioState({ debug: 6 }).debug, 6);
   });
 
   test('resetStudioSettings restores defaults while preserving enabled state', () => {
@@ -181,6 +201,15 @@ describe('studio state defaults and optics', () => {
 describe('TAA settler, formatting and WASM bridge', () => {
   test('TAA settler runs requested settle frames only when studio is enabled', () => {
     const settler = createTaaSettler(4);
+    const state = createStudioState({ enabled: true, debug: 5 });
+    assert.equal(settler.arm(usesTemporalSampling(state)), 4);
+    cycleDebugMode(state);
+    assert.equal(settler.arm(usesTemporalSampling(state)), 0);
+    const values = [];
+    applyStudioToModule({ _rs_set_finish: (...args) => values.push(args.at(-1)) }, state);
+    assert.deepEqual(values, [6]);
+    cycleDebugMode(state);
+    assert.equal(usesTemporalSampling(state), true);
     assert.equal(settler.arm(false), 0);
     assert.equal(settler.consumeFrame(false), false);
 

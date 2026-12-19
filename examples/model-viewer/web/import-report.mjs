@@ -179,7 +179,7 @@ const FIX_CATALOG = Object.freeze({
     category: 'material',
     title: 'Use emissiveFactor instead of emissiveTexture',
     action:
-      'SCENE001 does not sample emissiveTexture. Split glowing regions onto a separate material slot using uniform emissiveFactor (plus KHR_materials_emissive_strength), or bake glow into baseColorTexture.',
+      'SCENE001 uses uniform emissiveFactor and KHR_materials_emissive_strength. Split glowing regions by material. For a flat, opaque pixel sign, run node examples/model-viewer/light-panel.mjs sign.png sign.glb.',
   }),
   'fix-material-alpha': Object.freeze({
     severity: 'rejected',

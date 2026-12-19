@@ -279,6 +279,20 @@ float4 catmullWeights(float f) {
 }
 Resolved psResolve(float4 position:SV_Position) {
     int2 pixel=int2(position.xy);
+    // Inspect the actual covered samples over black, without sky, colour
+    // transforms or temporal feedback. Never publish normals as history.
+    [branch] if(inspectingNormals()) {
+#ifdef FOUR_SAMPLES
+        float3 rgb=float3(0);
+        [unroll] for(int k=0;k<4;++k) rgb+=sceneColor.Load(pixel,k).rgb*.25;
+#else
+        float3 rgb=sceneColor.Load(int3(pixel,0)).rgb;
+#endif
+        Resolved inspection;
+        inspection.display=float4(rgb,1);
+        inspection.history=float4(0);
+        return inspection;
+    }
 #ifdef FOUR_SAMPLES
     float4 current=readScene(pixel);
     float4 mv=readMotion(pixel);

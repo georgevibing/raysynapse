@@ -21,6 +21,16 @@ node "$tool/convert.mjs" "$run/take"
 node examples/model-viewer/review.mjs "$run/take/web-viewer.review.json" --compact
 ```
 
+### Verify the normal inspector
+
+Build the metrics players above and [make the OPEN panel](import-report.md#keep-the-lettering-on-a-glowing-sign). This command checks a known +Z patch at the centre of the frame.
+
+```powershell
+node "$tool/runner.mjs" @players --pack out/open.pack --out "$run/normal-1" --mode control --frames 1 --trials 1 --warm 7 --variants default,debug6 --normal-center 0,0,1 --samples 1
+```
+
+Use `--mode preflight --samples 4` in a fresh directory for a timestamp check. The tiny 1× panel can take less than one browser timer step. Keep that run as an untimed image check. For pass costs use the hall above with `--variants default,studio,debug6 --route orbit --samples 4 --frames 360 --warm 60 --trials 3` and `--mode timing`. The supplied world vector must be unit length. The centre 3 × 3 pixels must match its encoding to one code value per channel. Omit `--normal-center` for a model whose central normal is unknown. The normal preflight always requires at least 100 unit-length samples, a visible response to the camera and, on a static pack, identical pixels as the light moves. The default control must still respond to light. Keep an insensitive view as a failed control and choose another pose before timing. Use `--mode capture` separately to inspect a whole motion path.
+
 ### Switch quality in motion
 
 Build the [counter](../examples/night-line/README.md#flip-the-counter-sign) web player with the hall, counter stage and sign rig. Use the Chromium setup above on RTX 4090 and a new output directory.

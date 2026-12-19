@@ -11,8 +11,9 @@ export const variants = {
   filmic: { ...identity, studio: true, ...grade },
   bloom: { ...identity, studio: true, bloom: 0.18 },
   cinema: { ...identity, studio: true, ...grade, bloom: 0.18 },
-  ...Object.fromEntries([1, 2, 3, 4, 5].map(debug => ['debug' + debug, { ...identity, studio: true, debug }])),
+  ...Object.fromEntries([1, 2, 3, 4, 5, 6].map(debug => ['debug' + debug, { ...identity, studio: true, debug }])),
 };
+export const expectsTemporal = look => look.studio && look.debug !== 6;
 export const sha = data => createHash('sha256').update(data).digest('hex');
 const close = (x, y) => Number.isFinite(x) && Math.abs(x - y) < 0.00004;
 const isVec3 = v => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
@@ -103,10 +104,11 @@ export function checkFrame(row, request, look, samples, timing, stage = null) {
   assert.equal(view.photometric, samples === 4);
   assert.equal(view.shadowResolution, 2048);
   assert(close(view.seconds, request.tick / 60), 'Wrong presentation time');
-  assert.equal(view.temporal, look.studio);
-  assert.equal(view.jitter, look.studio);
-  if (stage) assert.equal(view.recenter, look.studio, 'Stage reconstruction mode did not follow Studio');
-  assert(look.studio ? view.feedback > 0 : view.feedback === 0, 'Wrong temporal feedback');
+  const temporal = expectsTemporal(look);
+  assert.equal(view.temporal, temporal);
+  assert.equal(view.jitter, temporal);
+  if (stage) assert.equal(view.recenter, temporal, 'Stage reconstruction mode did not follow Studio');
+  assert(temporal ? view.feedback > 0 : view.feedback === 0, 'Wrong temporal feedback');
   assert.equal(view.filmic, look.filmic);
   assert.equal(view.debug, look.debug);
   for (const key of ['temperature', 'contrast', 'saturation', 'bloom'])
@@ -129,7 +131,7 @@ export function checkFrame(row, request, look, samples, timing, stage = null) {
     const delta = pose.slice(3).map((v, i) => v - eye[i]);
     forward = delta.map(v => v / Math.hypot(...delta));
     assert(eye.every((v, i) => close(Math.fround(v), view.eye[i])), 'Wrong take eye');
-    if (look.studio && start.cut && start.frame === frame)
+    if (temporal && start.cut && start.frame === frame)
       assert(view.historyReset, 'Camera cut reused history');
   }
   const direction = [Math.sin(a) * Math.cos(.56), Math.sin(.56), Math.cos(a) * Math.cos(.56)];
@@ -188,6 +190,27 @@ export function checkFrame(row, request, look, samples, timing, stage = null) {
     assert(Number.isSafeInteger(row.videoBytes) && row.videoBytes > 0);
   } else assert(!('gpuMs' in row), 'Uninstrumented control unexpectedly supplied GPU times');
 }
+export function checkNormals(rgba, center) {
+  assert.equal(rgba.length, width * height * 4);
+  // A transparent blend or an MSAA edge may have a shorter vector. Require
+  // a patch of opaque surfaces and refuse an all-black or neutral output.
+  let unit = 0;
+  for (let i = 0; i < rgba.length && unit < 100; i += 4) {
+    const x = rgba[i] / 127.5 - 1, y = rgba[i + 1] / 127.5 - 1, z = rgba[i + 2] / 127.5 - 1;
+    if (Math.abs(x * x + y * y + z * z - 1) <= 0.016) ++unit;
+  }
+  assert.equal(unit, 100, 'Expected 100 opaque unit normals in the proof frame');
+  if (!center) return;
+  for (let y = -1; y <= 1; ++y) {
+    for (let x = -1; x <= 1; ++x) {
+      const i = ((Math.floor(height / 2) + y) * width + Math.floor(width / 2) + x) * 4;
+      for (let k = 0; k < 3; ++k)
+        assert(Math.abs(rgba[i + k] - (center[k] + 1) * 127.5) <= 1,
+          'Incorrect world normal at the centre of the proof frame');
+    }
+  }
+}
+
 export function pixels(a, b) {
   assert.equal(a.length, b.length);
   assert.equal(a.length, width * height * 4);

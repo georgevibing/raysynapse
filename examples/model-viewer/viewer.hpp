@@ -582,7 +582,8 @@ class Viewer {
         const unsigned activeShadowResolution = qualitySession.plan().shadowResolution;
         // Preserve vertex alpha when a rig cannot pack previous positions. Fall back to
         // single-frame shading for that rig instead of reusing unrelated temporal history.
-        bool temporal = studioEnabled;
+        static_assert(kShadedNormalDebug == engine::gpu::Finish::shadedNormals);
+        bool temporal = usesTemporalSampling(studioEnabled, finishSettings.debug);
         if (clips.active()) {
             if (!clips.matches(*scene))
                 throw std::runtime_error("Dynamic draw ranges changed after attachment");

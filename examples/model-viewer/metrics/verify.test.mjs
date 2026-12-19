@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { width, height, variants, pixels, path, checkFrame, parseStage, summary, budgets } from './verify.mjs';
+import { width, height, variants, pixels, path, checkNormals, checkFrame, parseStage, summary, budgets } from './verify.mjs';
 
 function example() {
   const request = path(8, 'orbit').at(-1);
@@ -25,6 +25,27 @@ test('Guard the real view, lights, sampling and measured finish', () => {
     assert.throws(() => checkFrame({ ...row, view: { ...row.view, [k]:v } }, request, look, 1, true), k);
   }
   checkFrame({ ...row, view: { ...row.view, samples: 4, photometric: true } }, request, look, 4, true);
+});
+test('Normal proof rejects blank frames and a wrong axis even with a valid vector length', () => {
+  const rgba = new Uint8Array(width * height * 4);
+  assert.throws(() => checkNormals(rgba), /unit normals/);
+  for (let y = -5; y < 5; y++) for (let x = -5; x < 5; x++) {
+    const i = ((Math.floor(height / 2) + y) * width + Math.floor(width / 2) + x) * 4;
+    rgba.set([128, 127, 255, 255], i);
+  }
+  checkNormals(rgba, [0, 0, 1]);
+  assert.throws(() => checkNormals(rgba, [1, 0, 0]), /world normal/);
+});
+
+test('Normal inspection needs mode 6 with no temporal reconstruction', () => {
+  const { row, request } = example();
+  const look = variants.debug6;
+  Object.assign(row.view, look, { temporal: false, jitter: false, feedback: 0 });
+  checkFrame(row, request, look, 1, true);
+  for (const change of [{ debug: 5 }, { jitter: true }, { temporal: true }, { feedback: .9 }]) {
+    const view = { ...row.view, ...change };
+    assert.throws(() => checkFrame({ ...row, view }, request, look, 1, true));
+  }
 });
 test('Reject inferred, reversed and inconsistent sample data', () => {
   const { row, request, look } = example();

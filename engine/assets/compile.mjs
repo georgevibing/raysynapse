@@ -9,4 +9,17 @@ assert(
   input && output && !extra.length,
   'Usage: node compile.mjs source.glb scene.pack [basis-directory] [--surface-filtering]',
 );
-console.log(await compileScene(input, output, { basisDirectory, surfaceFiltering }));
+const options = { basisDirectory, surfaceFiltering };
+// This hook also selects the sidecar path in filtered builds. Keep the
+// filtered compiler's existing hard rejection of unsupported maps.
+if (!surfaceFiltering) {
+  let warned = false;
+  options.describeMaterial = (material) => {
+    if (!warned && material.getEmissiveTexture()) {
+      warned = true;
+      console.warn('SCENE001 ignores emissiveTexture. Only uniform emission survives. ' +
+        'Split glowing regions by material before export to preserve the pattern.');
+    }
+  };
+}
+console.log(await compileScene(input, output, options));

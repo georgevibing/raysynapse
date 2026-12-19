@@ -32,7 +32,7 @@ The counter camera has its own [HDR render target](../../docs/display.md). See h
 
 Check [viewer controls and import limits](../../examples/model-viewer/README.md#controls) if a file fails to load.
 
-Working from source? [Check several Blender exports](../../docs/import-report.md#check-several-exports) before packing, [export a lens sequence](../../docs/lens-reference.md#export-a-lens-sequence) for a capture tool or [find the slowest frames](../../docs/viewer-review.md#find-the-slowest-frames) in a completed benchmark.
+Working from source? [Check several Blender exports](../../docs/import-report.md#check-several-exports) before packing. For a surface issue, [inspect the mapped normal](../../docs/controls.md#check-a-shading-normal) or [convert an emissive sign](../../docs/import-report.md#keep-the-lettering-on-a-glowing-sign). You can also [export a lens sequence](../../docs/lens-reference.md#export-a-lens-sequence) for a capture tool or [find the slowest frames](../../docs/viewer-review.md#find-the-slowest-frames) in a completed benchmark.
 
 ## Fly through a world
 

@@ -210,6 +210,11 @@ void Pipeline::setLights(std::span<const render::lights::Light> lights, render::
 void Pipeline::checkProfile(const render::ViewInput& input, const Lighting& lighting,
                             const Effects& effects) const {
     detail::validateFinish(effects.finish);
+    if (effects.finish.debug == Finish::shadedNormals &&
+        (tracing() || effects.measurement != Measurement::none || effects.filterNormals ||
+         effects.jointFiltering || input.sampling != render::Sampling::single))
+        throw std::invalid_argument("Shaded normals require single-frame raster without meters or footprint "
+                                    "integration");
     effects.probes.validate();
     if (effects.probes != materials::Probes{} && !hasEnvironment)
         throw std::invalid_argument("Local probes require a baked environment");
@@ -370,7 +375,7 @@ void validateFinish(const Finish& finish) {
         !std::isfinite(finish.contrast) || finish.contrast < .5f || finish.contrast > 2.f ||
         !std::isfinite(finish.saturation) || finish.saturation < 0.f || finish.saturation > 2.f ||
         !std::isfinite(finish.bloom) || finish.bloom < 0.f || finish.bloom > 1.f || finish.debug < 0 ||
-        finish.debug > 5 || !(finish.focusDistance > 0 && std::isfinite(finish.focusDistance)) ||
+        finish.debug > Finish::shadedNormals || !(finish.focusDistance > 0 && std::isfinite(finish.focusDistance)) ||
         !(finish.defocus >= 0 && finish.defocus <= 32) || !(finish.shutter >= 0 && finish.shutter <= 1) ||
         !(finish.maxBlurPixels >= 1 && finish.maxBlurPixels <= 32))
         throw std::invalid_argument("Invalid display finish parameters");

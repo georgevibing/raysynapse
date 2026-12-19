@@ -6,13 +6,13 @@ import { join, resolve, extname, relative } from 'node:path';
 import { parseArgs } from 'node:util';
 import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { width, height, variants, sha, parseStage, path, checkFrame, pixels, summary, budgets } from './verify.mjs';
+import { width, height, variants, sha, parseStage, path, checkFrame, checkNormals, pixels, summary, budgets } from './verify.mjs';
 
 const require = createRequire(import.meta.url);
 const { PNG } = require('pngjs');
 const { values: options } = parseArgs({ options: {
   ...Object.fromEntries(['native', 'web', 'pack', 'stage', 'rig', 'out', 'mode', 'variants', 'api', 'samples', 'frames',
-    'warm', 'trials', 'route', 'poses', 'adapter', 'looks', 'capture-at', 'surface-stage', 'proof-at'].map(k => [k, { type: 'string' }])),
+    'warm', 'trials', 'route', 'poses', 'adapter', 'looks', 'capture-at', 'surface-stage', 'proof-at', 'normal-center'].map(k => [k, { type: 'string' }])),
   trace: { type: 'boolean' },
   headed: { type: 'boolean' },
 } });
@@ -51,6 +51,13 @@ const route = options.route ?? 'orbit';
 const looks = options.looks ? JSON.parse(readFileSync(options.looks)) : { ...variants };
 if (surfacePath) looks.surface = { ...looks.viewer, surface: true };
 const requested = (options.variants ?? 'default,cinema').split(',');
+const normalCenter = options['normal-center']?.split(',').map(s => s.trim() ? Number(s) : NaN);
+if (normalCenter) {
+  assert(mode !== 'capture' && requested.some(name => looks[name]?.debug === 6),
+    '--normal-center requires normal inspection in preflight, control or timing mode');
+  assert(normalCenter.length === 3 && Math.abs(Math.hypot(...normalCenter) - 1) < 1e-5,
+    '--normal-center expects a unit world normal x,y,z at the proof frame');
+}
 if (surfacePath) assert.deepEqual(requested, ['viewer', 'surface'], 'Pair --variants viewer,surface');
 const compareGPU = options.adapter ?? '4090';
 const captures = options['capture-at']?.split(',').map(Number);
@@ -113,7 +120,7 @@ const resolvePng = (dir, i) => join(dir, i + '.png');
 const hashRoute = sha(JSON.stringify(routeSteps));
 mkdirSync(destination);
 writeJson(join(destination, 'inputs.json'), { mode, trace: !!options.trace, samples, warm, frames, trials, route, width, height,
-  requested, looks, apis, packHash, hashRoute, programs, sources, routeSteps,
+  requested, looks, apis, packHash, hashRoute, programs, sources, routeSteps, normalCenter,
   proofAt, surfaceHash, surfacePath: surfacePath ? relative(destination, surfacePath) : null,
   stage, stagePath: stagePath ? relative(destination, stagePath) : null, stageHash,
   rigPath: rigPath ? relative(destination, rigPath) : null, rigHash,
@@ -302,6 +309,12 @@ for (const api of apis) {
     if (name === 'default') {
       assert(witnesses.cameraDelta.max >= 4, 'Camera did not change display');
       assert(witnesses.tickDelta.max >= 4, 'Clock or moving light did not change display');
+    }
+    if (looks[name].debug === 6) {
+      // The final pair changes only light and clock for static GLBs.
+      checkNormals(main.rgba, normalCenter);
+      assert(witnesses.cameraDelta.max >= 4, 'Normal view ignored the camera. Pick a visible edge');
+      if (!stage) assert.equal(witnesses.tickDelta.changed, 0, 'Light changed a static normal view');
     }
     assert(name === 'default' || activation.changed >= 100, 'Insensitive view or stale effect. Choose a better route');
   }

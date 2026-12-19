@@ -42,7 +42,12 @@ inline constexpr float kMaxSaturation = 2.0f;
 inline constexpr float kMinBloom = 0.0f;
 inline constexpr float kMaxBloom = 1.0f;
 inline constexpr int kMinFinishDebug = 0;
-inline constexpr int kMaxFinishDebug = 5;
+inline constexpr int kShadedNormalDebug = 6;
+inline constexpr int kMaxFinishDebug = kShadedNormalDebug;
+
+[[nodiscard]] constexpr bool usesTemporalSampling(bool studio, int debug) noexcept {
+    return studio && debug != kShadedNormalDebug;
+}
 
 struct OpticsSettings {
     float focalMm = kDefaultFocalMm;

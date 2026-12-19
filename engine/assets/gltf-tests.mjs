@@ -1,6 +1,7 @@
 // No checked-in artwork. Construct a plain glTF and verify the same card layout
 // as studio.mjs after geometry processing, mip generation and binary loading.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Document, NodeIO } from '@gltf-transform/core';
@@ -76,6 +77,21 @@ await assert.rejects(
   /test failure/,
 );
 assert.deepEqual(readFileSync(target), previous);
+
+// Emissive textures keep their original fallback, with one CLI warning
+// even when more than one material would lose its pattern.
+for (const mat of d.getRoot().listMaterials())
+  mat.setEmissiveFactor([1, 0.5, 0]).setEmissiveTexture(image);
+const sign = join(dir, 'sign.glb');
+const reference = join(dir, 'uniform.pack');
+const converted = join(dir, 'warned.pack');
+await io.write(sign, d);
+await compileScene(sign, reference);
+const cli = spawnSync(process.execPath, [join(import.meta.dirname, 'compile.mjs'), sign, converted],
+  { encoding: 'utf8' });
+assert.equal(cli.status, 0, cli.stderr);
+assert.equal(cli.stderr.match(/ignores emissiveTexture/g)?.length, 1);
+assert.deepEqual(readFileSync(converted), readFileSync(reference));
 
 // The untextured path accepts bare triangles and generates flat normals.
 for (const p of d

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { checkFrame, width, height, sha, summary, parseStage } from './verify.mjs';
+import { checkFrame, expectsTemporal, width, height, sha, summary, parseStage } from './verify.mjs';
 
 const [arg, ...extra] = process.argv.slice(2);
 if (!arg || extra.length) throw Error('Usage: node convert.mjs COMPLETED_TIMING_DIRECTORY');
@@ -59,7 +59,7 @@ for (const api of source.apis) {
     const first = read(check + 'frames.json');
     verifyHardware(first);
     const view = first.rows[frame].view;
-    const target = { width, height, samples, temporal: looks[name].studio,
+    const target = { width, height, samples, temporal: expectsTemporal(looks[name]),
       filmic: looks[name].filmic, debug: looks[name].debug, photometric: samples === 4 };
     const observed = Object.fromEntries(Object.keys(target).map(k => [k, view[k]]));
     const readout = [];

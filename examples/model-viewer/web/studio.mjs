@@ -8,6 +8,7 @@ export const DEBUG_MODES = Object.freeze([
   Object.freeze({ index: 3, id: 'depth', label: 'Depth' }),
   Object.freeze({ index: 4, id: 'history', label: 'History' }),
   Object.freeze({ index: 5, id: 'clipping', label: 'HDR headroom' }),
+  Object.freeze({ index: 6, id: 'normals', label: 'Shaded normals' }),
 ]);
 
 export const STUDIO_DEFAULTS = Object.freeze({
@@ -339,6 +340,10 @@ export function formatBloom(bloom) {
 export function formatFactor(value, fallback = 1) {
   const num = parseFiniteNumber(value);
   return (num === null ? fallback : num).toFixed(2);
+}
+
+export function usesTemporalSampling(state) {
+  return state.enabled && state.debug !== 6;
 }
 
 export function createTaaSettler(settleFrames = STUDIO_LIMITS.taaSettleFrames) {

@@ -148,7 +148,7 @@ EMSCRIPTEN_KEEPALIVE void rs_set_finish(int filmic, float temperature, float con
         const float c = std::isfinite(contrast) ? std::clamp(contrast, 0.5f, 1.8f) : 1.0f;
         const float s = std::isfinite(saturation) ? std::clamp(saturation, 0.0f, 2.0f) : 1.0f;
         const float b = std::isfinite(bloom) ? std::clamp(bloom, 0.0f, 1.0f) : 0.0f;
-        const int d = std::clamp(debug, 0, 5);
+        const int d = std::clamp(debug, 0, model_viewer::kMaxFinishDebug);
         webViewer().setFinish(filmic != 0, temp, c, s, b, d);
     } catch (...) {
     }
@@ -290,10 +290,10 @@ struct StudioControlState {
 };
 
 [[nodiscard]] const wchar_t* debugModeLabelW(int debugMode) noexcept {
-    constexpr std::array<const wchar_t*, 6> kLabels{
-        L"Off", L"Luminance", L"Motion", L"Depth", L"History", L"HDR headroom",
+    constexpr std::array<const wchar_t*, model_viewer::kMaxFinishDebug + 1> kLabels{
+        L"Off", L"Luminance", L"Motion", L"Depth", L"History", L"HDR headroom", L"Shaded normals",
     };
-    return kLabels[static_cast<size_t>(std::clamp(debugMode, 0, 5))];
+    return kLabels[static_cast<size_t>(std::clamp(debugMode, 0, model_viewer::kMaxFinishDebug))];
 }
 
 [[nodiscard]] std::wstring widenAscii(std::string_view text) {
@@ -328,9 +328,9 @@ struct StudioControlState {
     const char* begin = value.data();
     const char* end = begin + value.size();
     const auto [ptr, ec] = std::from_chars(begin, end, parsed);
-    if (ec != std::errc{} || ptr != end || parsed < 0 || parsed > 5) {
+    if (ec != std::errc{} || ptr != end || parsed < 0 || parsed > model_viewer::kMaxFinishDebug) {
         throw std::invalid_argument("Invalid --debug '" + std::string(value) +
-                                    "' (expected integer 0..5)");
+                                    "' (expected integer 0..6)");
     }
     return parsed;
 }
@@ -536,7 +536,7 @@ void printUsage() {
     std::puts(
         "Usage: model-viewer.exe [model.pack|model.rig] [--capture path.png] [--quality preset]\n"
         "                        [--no-shadows] [--benchmark] [--studio] [--tone neutral|filmic]\n"
-        "                        [--debug 0..5] [--bloom 0..1] [--exposure -4..4]\n"
+        "                        [--debug 0..6] [--bloom 0..1] [--exposure -4..4]\n"
         "                        [--temperature -1..1] [--contrast 0.5..1.8] [--saturation 0..2]\n"
         "\n"
         "Options:\n"
@@ -554,8 +554,8 @@ void printUsage() {
         "  --view yaw pitch zoom light Orbit angles in radians and zoom factor, then light azimuth in radians\n"
         "  --studio                    Enable Studio look (TAA, filmic, neutral balance, bloom 0.12)\n"
         "  --tone neutral|filmic       Select Studio tone curve and enable Studio (default: filmic)\n"
-        "  --debug 0..5                Select debug view (0 off, 1 luminance, 2 motion, 3 depth,\n"
-        "                              4 history, 5 HDR headroom)\n"
+        "  --debug 0..6                Select debug view (0 off, 1 luminance, 2 motion, 3 depth,\n"
+        "                              4 history, 5 HDR headroom, 6 shaded normals)\n"
         "  --bloom 0..1                Set bloom strength (default: 0.12 in Studio)\n"
         "  --exposure -4..4            Set exposure in EV and enable Studio (default: 0)\n"
         "  --temperature -1..1         Set white balance and enable Studio (default: 0)\n"
@@ -578,7 +578,7 @@ void printUsage() {
         "  U               Reload source inputs from disk (not available for --orrery)\n"
         "  Y               Toggle Studio look (keeps tone and bloom settings)\n"
         "  F               Toggle Studio tone curve (filmic / neutral)\n"
-        "  I               Cycle debug view (off, luminance, motion, depth, history, HDR headroom)\n"
+        "  I               Cycle debug view (off, luminance, motion, depth, history, HDR headroom, shaded normals)\n"
         "  B               Toggle bloom\n"
         "  - / =           Adjust lens focal length (-/+5 mm at 24 mm sensor)\n"
         "  [ / ]           Adjust exposure EV (-/+0.25 EV)\n"
@@ -1027,7 +1027,7 @@ class NativeWindow {
         if (key == 'I') {
             if (repeated)
                 return;
-            studioState.debug = (studioState.debug + 1) % 6;
+            studioState.debug = (studioState.debug + 1) % (model_viewer::kMaxFinishDebug + 1);
             studioState.studio = true;
             studioState.applyAll(*viewer);
             updateTitle();
@@ -1271,7 +1271,7 @@ int main(int argc, char** argv) try {
                 opts.shadows ? "on" : "off",
                 cli.studio.studio ? "on" : "off", stats.p50Ms, stats.p95Ms, stats.p99Ms);
             viewer.camera.lightAzimuth = originalLight;
-            if (cli.studio.studio) {
+            if (model_viewer::usesTemporalSampling(cli.studio.studio, cli.studio.debug)) {
                 viewer.resetHistory();
                 for (unsigned i = 0; i < kStudioCaptureSettleFrames; ++i)
                     viewer.drawNative(captureWidth, captureHeight, 0.0f);
@@ -1281,7 +1281,7 @@ int main(int argc, char** argv) try {
             viewer.capture(opts.capturePath);
             return 0;
         }
-        if (cli.studio.studio) {
+        if (model_viewer::usesTemporalSampling(cli.studio.studio, cli.studio.debug)) {
             for (unsigned i = 0; i < kStudioCaptureSettleFrames; ++i)
                 viewer.drawNative(captureWidth, captureHeight, 0.0f);
         } else {

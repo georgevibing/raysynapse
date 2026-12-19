@@ -559,6 +559,21 @@ function makeSimpleTriangleGlb() {
   return buildGlb(json, buf);
 }
 
+// Keep the base viewer tests runnable without installing optional asset tools.
+let panelTools = true;
+try {
+  import.meta.resolve('@gltf-transform/core');
+} catch (error) {
+  if (error.code !== 'ERR_MODULE_NOT_FOUND') throw error;
+  panelTools = false;
+}
+test('emissive sign survives both packers cell by cell', {
+  skip: !panelTools && 'Install asset tools with pnpm install --frozen-lockfile',
+}, async () => {
+  const { checkPanels } = await import('./light-panel.integration.mjs');
+  await checkPanels(parseAndValidateScene001);
+});
+
 describe('packGlb: valid GLB imports and SCENE001 layout', () => {
   test('matches engine/assets/pack.mjs byte-for-byte on equivalent indexed triangle', async () => {
     const glb = makeSimpleTriangleGlb();

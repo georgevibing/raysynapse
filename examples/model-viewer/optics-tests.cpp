@@ -150,7 +150,9 @@ void testFinishSanitizationAndApply() {
     static_assert(kMinContrast == 0.5f && kMaxContrast == 2.0f);
     static_assert(kMinSaturation == 0.0f && kMaxSaturation == 2.0f);
     static_assert(kMinBloom == 0.0f && kMaxBloom == 1.0f);
-    static_assert(kMinFinishDebug == 0 && kMaxFinishDebug == 5);
+    static_assert(kMinFinishDebug == 0 && kMaxFinishDebug == 6);
+    static_assert(usesTemporalSampling(true, 5) && !usesTemporalSampling(true, kShadedNormalDebug) &&
+                  !usesTemporalSampling(false, 0));
 
     const float nan = std::numeric_limits<float>::quiet_NaN();
     const auto clampedLow = sanitizeFinish(false, -5.0f, 0.1f, -1.0f, -0.5f, -3);
@@ -167,7 +169,7 @@ void testFinishSanitizationAndApply() {
     requireNear(clampedHigh.contrast, 2.0f, 1e-6f, "Contrast high clamp failed");
     requireNear(clampedHigh.saturation, 2.0f, 1e-6f, "Saturation high clamp failed");
     requireNear(clampedHigh.bloom, 1.0f, 1e-6f, "Bloom high clamp failed");
-    require(clampedHigh.debug == 5, "Debug high clamp failed");
+    require(clampedHigh.debug == 6, "Debug high clamp failed");
 
     const auto fallback = sanitizeFinish(true, nan, nan, nan, nan, 5);
     require(fallback.filmic && fallback.temperature == 0.0f && fallback.contrast == 1.0f &&
@@ -219,7 +221,7 @@ void testFinishSanitizationAndApply() {
     requireNear(withFinish.finish.contrast, 0.5f, 1e-6f, "applyStudioFinish did not clamp contrast");
     requireNear(withFinish.finish.saturation, 2.0f, 1e-6f, "applyStudioFinish did not clamp saturation");
     requireNear(withFinish.finish.bloom, 1.0f, 1e-6f, "applyStudioFinish did not clamp bloom");
-    require(withFinish.finish.debug == 5, "applyStudioFinish did not clamp debug");
+    require(withFinish.finish.debug == 6, "applyStudioFinish did not clamp debug");
 }
 
 void testOpticalAutoFrameAndDrawCounts() {

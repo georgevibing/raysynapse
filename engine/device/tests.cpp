@@ -549,7 +549,7 @@ void finish() {
         rejectFinish({.saturation = bad});
     for (float bad : {-0.01f, 1.01f, nan, inf, -inf})
         rejectFinish({.bloom = bad});
-    for (int bad : {-1, 6, 99})
+    for (int bad : {-1, 7, 99})
         rejectFinish({.debug = bad});
 
     for (float bad : {0.f, -1.f, nan, inf, -inf})
@@ -581,6 +581,14 @@ void finish() {
     require(!room.sharesHistory(base) && local.probes == room.probes &&
                 local.fog == glm::vec4(mist.fogColor, mist.fogDensity) &&
                 local.optics == glm::vec4(1.5f, 4.f, .25f, 16.f), "Room and lens uniform packing");
+
+    gpu::Effects normals = base;
+    normals.finish.debug = gpu::Finish::shadedNormals;
+    const auto inspected = gpu::detail::constants(packet, light, normals, 512, UINT32_MAX);
+    require(!base.sharesHistory(normals) && !normals.sharesHistory(base) && normals.sharesHistory(normals),
+            "Switching in or out of normal inspection must invalidate colour history");
+    require(inspected.finishBloom == glm::vec4(0, 6, 1, 0), "Expected shaded normal mode");
+
     auto stable = base;
     stable.recenter = true;
     const auto centred = gpu::detail::constants(packet, light, stable, 512, UINT32_MAX);

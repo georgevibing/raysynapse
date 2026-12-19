@@ -147,6 +147,14 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #endif
     Surface s=readSurface(i.uv,tint,i.normal,i.tangent,front,a);
 #endif
+    // Preserve material coverage and straight alpha. Bypass all lighting
+    // and exposure once the normal map and face orientation are known.
+    [branch] if(inspectingNormals()) {
+        Result inspection;
+        inspection.hdr=float4(saturate(s.n*.5+.5),s.base.a);
+        inspection.motion=float4(0);
+        return inspection;
+    }
     float3 d=frame.pointPosition.xyz-i.position;
     float3 direct=frame.radiance.rgb*litSurface(s,a,v,frame.direction.xyz);
 #ifdef PHOTOMETRIC
