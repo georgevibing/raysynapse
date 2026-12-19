@@ -6,8 +6,8 @@ Headers: `engine/text/fonts.hpp`, `engine/text/hud.hpp`
 
 ## Free Functions, Enums and Constants
 - `enum class engine::text::Align { left, center, right }`
-- `char32_t decode(std::string_view& utf8) noexcept` — Decode the sequence at the front and remove it.
-- `inline Layout draw(gpu::Hud& hud, Fonts& fonts, Fonts::Id font, std::string_view utf8, glm::vec2 origin, const Style& style = {}, glm::vec4 color = glm::vec4(1))` — Lay out text and add it to a HUD. Returns the layout for its size and counters.
+- `char32_t decode(std::string_view& utf8) noexcept` — Decode the sequence at the front and remove it. Returns U+FFFD for a malformed one, consuming the longest valid prefix or one byte.
+- `inline Layout draw(gpu::Hud& hud, Fonts& fonts, Fonts::Id font, std::string_view utf8, glm::vec2 origin, const Style& style = {}, glm::vec4 color = glm::vec4(1))` — Lay out text and add it to a HUD.
 - `inline Layout draw(gpu::Hud& hud, Fonts& fonts, Fonts::Id font, std::u8string_view utf8, glm::vec2 origin, const Style& style = {}, glm::vec4 color = glm::vec4(1))`
 
 ### `engine::text::Style`
@@ -22,17 +22,17 @@ Headers: `engine/text/fonts.hpp`, `engine/text/hud.hpp`
 - `glm::vec2 size{0}` — Widest line without trailing spaces, and the full height.
 - `unsigned lines = 0`
 - `unsigned missing = 0` — Characters no font in the chain has. Drawn as a box or U+FFFD.
-- `unsigned deferred = 0` — Glyphs that did not fit the sheet.
+- `unsigned deferred = 0` — Glyphs that did not fit the sheet. beginFrame makes room over the next frames, until one frame needs more than a sheet of GlyphSheet::maxSize can hold.
 - `unsigned unshaped = 0` — Characters from scripts that need shaping or right-to-left order.
 
 ### `engine::text::Fonts`
 - `using Id = unsigned`
 - `explicit Fonts(unsigned sheetSize = 1024)` — Size of the first sheet. It grows up to GlyphSheet::maxSize when one frame needs more.
-- `Id add(std::span<const std::byte> file, unsigned index = 0)` — Copies a .ttf, .otf or .ttc file.
-- `void fallback(Id font, Id next)` — Look in next when font lacks a character. Chains in call order.
+- `Id add(std::span<const std::byte> file, unsigned index = 0)` — Copies a .ttf, .otf or .ttc file. index selects a face in a collection. A variable font uses its default instance. Throws std::invalid_argument for a damaged file.
+- `void fallback(Id font, Id next)` — Look in next when font lacks a character.
 - `bool has(Id font, char32_t character) const` — Includes fallbacks.
-- `bool beginFrame()` — Call once per frame before building any HUD.
-- `Layout layout(Id font, std::string_view utf8, const Style& style = {})` — UTF-8. A malformed sequence becomes U+FFFD. Uses precomposed characters (NFC).
+- `bool beginFrame()` — Call once per frame before building any HUD. Returns true after starting an empty sheet, which happens when the current one is nearly full.
+- `Layout layout(Id font, std::string_view utf8, const Style& style = {})` — UTF-8.
 - `Layout layout(Id font, std::u8string_view utf8, const Style& style = {})`
 - `glm::vec2 measure(Id font, std::string_view utf8, const Style& style = {})` — Same result as layout().size without rasterizing.
 - `const std::shared_ptr<const render::GlyphSheet>& sheet() const noexcept`

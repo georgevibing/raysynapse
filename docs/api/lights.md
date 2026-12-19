@@ -7,18 +7,24 @@ Note: Internal shadow scheduler types (`Set`, `State`, `Update`) remain in `engi
 
 ## Free Functions, Enums and Constants
 - `enum class engine::render::lights::Method { exhaustive, tiled, clustered }`
+- `constexpr uint32_t MAX_LIGHTS = 4096`
+- `constexpr uint32_t MAX_BYTES = 4 * 1024 * 1024`
+- `constexpr uint32_t MAX_BYTES = 262144` — Depth32Float array including the page filter guard.
 - `constexpr uint32_t capacity(uint32_t size)`
+- `constexpr uint32_t MAX_FITTED = 4` — Camera-fitted sun cascades. Depth tolerance of fitted cascades in their own root texels, on top of Options::bias.
+- `constexpr float FADE = .1f`
+- `constexpr float TEXEL_BIAS = .5f`
 - `constexpr uint64_t residentBytes(uint32_t count, uint32_t size, uint32_t inFlight = 3)` — One array, one live table, a staging table per frame and one 256-byte draw constant per layer per frame.
 - `inline std::array<float, MAX_FITTED> sunSplits(uint32_t count, float nearClip, float distance, float blend)` — View depths in metres where fitted cascades 0..count-1 end.
 - `inline Slice sunSlice(const Perspective& camera, float from, float to)`
 - `inline bool needsCube(const lights::Light& light)` — A light whose spot is wider than 60 degrees, or a point light, needs a cube of six pages.
-- `inline uint32_t requirePages(uint32_t slots, const Options& options, std::span<const lights::Light> sources)` — Every selected source needs its whole root in the pool: one page per sun cascade, six for the legacy point light, six for a cube…
+- `inline uint32_t requirePages(uint32_t slots, const Options& options, std::span<const lights::Light> sources)` — Every selected source needs its whole root in the pool: one page per sun cascade, six for the legacy point light, six for a cube light and one for a spot. Throws naming Quality::shadowPages.
 - `inline void validateEnvironment(const Environment& p)` — Call once before staging caller-provided data.
-- `inline std::vector<std::byte> encodeEnvironment(const Environment& p)` — Offline packet.
+- `inline std::vector<std::byte> encodeEnvironment(const Environment& p)` — Offline packet. The 16-byte little-endian header stores magic/version, width, height and payload CRC-32.
 - `inline Environment decodeEnvironment(std::span<const std::byte> bytes)`
-- `inline Environment bakeEnvironment(uint32_t width, uint32_t height, std::span<const glm::vec3> linearLatLong, uint32_t tileSize = 128, uint32_t samples = 256)` — Offline operation.
+- `inline Environment bakeEnvironment(uint32_t width, uint32_t height, std::span<const glm::vec3> linearLatLong, uint32_t tileSize = 128, uint32_t samples = 256)` — Offline operation. Linear scene radiance with +Y up, +X at (0.5,0.5), +Z at (0.75,0.5). Equirectangular texel centres are half a pixel in.
 
-### `engine::render::lights::Light` — Same world-space metres and origin as the view.
+### `engine::render::lights::Light` — Same world-space metres and origin as the view. Linear RGB on-axis candela. radius limits near-source irradiance. A zero range means no distance cut. outer == 0 selects a point. Spot half-angles are radians from the emission axis.
 - `glm::vec3 position{}`
 - `float range{}`
 - `glm::vec3 intensity{}`
@@ -37,27 +43,27 @@ Note: Internal shadow scheduler types (`Set`, `State`, `Update`) remain in `engi
 
 ### `engine::render::lights::Stats`
 - `uint32_t lights{}` — references and maxOverlap count conservative XY assignments before depth filtering.
-- `uint32_t tiles{}` — references and maxOverlap count conservative XY assignments before depth filtering.
-- `uint32_t overflow{}` — references and maxOverlap count conservative XY assignments before depth filtering.
-- `uint32_t maxOverlap{}` — references and maxOverlap count conservative XY assignments before depth filtering.
-- `uint32_t references{}` — references and maxOverlap count conservative XY assignments before depth filtering.
-- `uint32_t bytes = 16` — references and maxOverlap count conservative XY assignments before depth filtering.
+- `uint32_t tiles{}`
+- `uint32_t overflow{}`
+- `uint32_t maxOverlap{}`
+- `uint32_t references{}`
+- `uint32_t bytes = 16`
 - `bool gridFallback{}`
 
 ### `engine::render::shadows::Options`
 - `std::vector<uint32_t> lights` — Indices into the current local light set.
 - `bool directional = false` — Existing directional and legacy point light.
-- `bool point = false` — Existing directional and legacy point light.
+- `bool point = false`
 - `uint32_t divisions = 2`
 - `uint32_t cascades = 2`
 - `bool cache = true`
 - `bool allPages = false`
 - `float bias = .0005f` — Minimum receiver offset in metres.
 - `float pointRadius = .01f` — Legacy point emitter radius for soft shadows only.
-- `std::array<uint32_t, 5> directionalDivisions{}` — Finest to coarsest. Zero inherits divisions. This leaves local projections independent of the directional screen-space footprint.
-- `std::vector<uint32_t> localDivisions{}` — Optional, parallel to lights. Zero inherits divisions. A local override applies to the spotlight projection or all six cube faces.
-- `bool refineDirectional = false` — Experimental pressure relief. Receiver bounds must enclose shading positions, including any extrapolation beyond triangle edges.
-- `float sunDistance = 0` — Sun shadows out to this view depth in metres, in `cascades` (1 to 4) maps fitted to each view's frustum every frame.
+- `std::array<uint32_t, 5> directionalDivisions{}` — Finest to coarsest. Zero inherits divisions.
+- `std::vector<uint32_t> localDivisions{}` — Optional, parallel to lights. Zero inherits divisions.
+- `bool refineDirectional = false` — Experimental pressure relief.
+- `float sunDistance = 0` — Sun shadows out to this view depth in metres, in `cascades` (1 to 4) maps fitted to each view's frustum every frame. Zero keeps the original cascades nested around Effects::center.
 - `float sunSplit = .75f` — Where fitted cascades split: 0 uniform, 1 logarithmic, between them a blend.
 - `static Options sun(uint32_t count, float distance)` — Sun shadows out to `distance` metres in `count` cascades fitted to each view, and nothing else.
 
@@ -76,7 +82,7 @@ Note: Internal shadow scheduler types (`Set`, `State`, `Update`) remain in `engi
 - `uint32_t draws{}`
 - `uint32_t bytes{}`
 
-### `engine::materials::Environment` — RSE1. One linear RGBA16F texture with 4 x 3 square tiles, no hardware mips. 0..9 hold GGX radiance, 10 irradiance / pi, 11 a dire…
+### `engine::materials::Environment` — RSE1. One linear RGBA16F texture with 4 x 3 square tiles, no hardware mips. Each square includes a one-texel seam margin on every side.
 - `uint32_t width{}`
 - `uint32_t height{}`
 - `std::vector<uint16_t> rgba16f`

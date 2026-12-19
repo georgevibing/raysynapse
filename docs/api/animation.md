@@ -6,12 +6,12 @@ Headers: `engine/animation/animation.hpp`, `engine/animation/graph.hpp`, `engine
 Note: Low-level track/morph asset structs (`Binding`, `Influence`, `Track`) remain in `engine/animation/animation.hpp`.
 
 ## Free Functions, Enums and Constants
-- `bool sampleCues(std::span<const Cue> cues, double from, double to, double loopDuration, std::vector<Cue>& out)` — Ordered source times in [0, loopDuration), or nonnegative for a one-shot (duration 0).
-- `enum class engine::animation::graph::Kind { number, flag, trigger }` — number holds any finite float, flag holds 0 or 1.
+- `bool sampleCues(std::span<const Cue> cues, double from, double to, double loopDuration, std::vector<Cue>& out)` — Ordered source times in [0, loopDuration), or nonnegative for a one-shot (duration 0). Names are borrowed, input and output must not alias. Rejects more than 4096 hits per call.
+- `enum class engine::animation::graph::Kind { number, flag, trigger }` — number holds any finite float, flag holds 0 or 1. A trigger is set by Animator::trigger and cleared at the end of the update in which a transition that tests it fires, in every layer that tests it, or after it has waited `lasts` seconds, or by Animator::reset.
 - `enum class engine::animation::graph::Is { greater, less, atLeast, atMost, set, clear }`
 - `enum class engine::animation::graph::Ease { linear, smooth, in, out }` — Shape of the blend weight over a transition. smooth is smoothstep.
 - `enum class engine::animation::graph::Blend { override, additive }`
-- `template <std::integral Index> requires(!std::same_as<Index, bool>) glm::mat4 attachment(const glm::mat4& actorWorld, std::span<const glm::mat4> joints, Index bone, const glm::mat4& offset = glm::mat4(1))` — World matrix of an attachment: actorWorld * joints[bone] * offset.
+- `template <std::integral Index> requires(!std::same_as<Index, bool>) glm::mat4 attachment(const glm::mat4& actorWorld, std::span<const glm::mat4> joints, Index bone, const glm::mat4& offset = glm::mat4(1))` — World matrix of an attachment: actorWorld * joints[bone] * offset. joints holds actor-space joint matrices, for example Player::joints(). offset is the attachment's pose in joint space. A negative or out-of-range bone throws std::out_of_range. A nonfinite or projective input or result throws std::invalid_argument.
 
 ### `engine::animation::Transform`
 - `glm::vec3 translation{0}`
@@ -38,20 +38,20 @@ Note: Low-level track/morph asset structs (`Binding`, `Influence`, `Track`) rema
 - `int clip(std::string_view name) const`
 - `int bone(std::string_view name) const`
 
-### `engine::animation::Player` — Each instance borrows an immutable Rig.
+### `engine::animation::Player` — Each instance borrows an immutable Rig. Allocate working storage only at bind time. Times are seconds.
 - `bool bind(const Rig& rig)`
 - `bool bound() const` — A moved-from player can be rebound without retaining a usable borrowed pose.
 - `bool boundTo(const Rig& asset) const`
 - `bool play(int clip, bool loop = true, float fadeSeconds = 0)`
-- `bool resumeFrom(const Player& prior)` — Resume on this player's bound rig, matching both live cursors by exact, unique clip names.
+- `bool resumeFrom(const Player& prior)` — Resume on this player's bound rig, matching both live cursors by exact, unique clip names. Retain normalized times, loop modes and fade timing. A zero-length loop starts at zero, a completed one-shot stays at the end. Frozen pose fades cannot be transferred.
 - `bool advance(double dt)`
-- `bool drive(std::span<const Transform> locals, std::span<const float> weights = {})` — Show a pose computed elsewhere, for example by an Animator, instead of clip playback.
+- `bool drive(std::span<const Transform> locals, std::span<const float> weights = {})` — Show a pose computed elsewhere, for example by an Animator, instead of clip playback. locals holds one transform per bone and weights one value per morph, or none to keep the rest weights. Layers, rotate, aim, reach and morph apply on top and expire at the next advance, as with clip playback: with Stage, put IK in the Animator before drive. A wrong count or a nonfinite value returns false and changes nothing.
 - `bool driven() const`
-- `bool seek(double seconds)` — Sample a clip absolutely, discarding fades. Looping samples wrap at the end.
+- `bool seek(double seconds)` — Sample a clip absolutely, discarding fades.
 - `double time() const`
 - `int clip() const`
 - `bool finished() const`
-- `bool layer(int clip, double seconds, float weight = 1, bool additive = false, int rootBone = -1, bool loop = false)` — Pose layers expire on the next sample.
+- `bool layer(int clip, double seconds, float weight = 1, bool additive = false, int rootBone = -1, bool loop = false)` — Pose layers expire on the next sample. Targets and poles are actor-space points.
 - `bool rotate(int bone, glm::quat localDelta, float weight = 1)`
 - `bool morph(std::string_view name, float value, float weight = 1)`
 - `bool retimeMorph(std::string_view name, double seconds)` — Resample matching tracks across meshes, preserving the original per-mesh curves.
@@ -60,7 +60,7 @@ Note: Low-level track/morph asset structs (`Binding`, `Influence`, `Track`) rema
 - `std::span<const Transform> locals() const`
 - `std::span<const glm::mat4> joints() const`
 - `std::span<const float> weights() const`
-- `bool writePalette(std::span<glm::mat4> matrices) const` — For custom GPU skinning. Write one joint-world * inverse-bind matrix per binding.
+- `bool writePalette(std::span<glm::mat4> matrices) const` — For custom GPU skinning.
 - `bool skin(std::span<Vertex> output, bool motion = false)` — Supply a distinct output with rig.vertices.size() vertices.
 - `glm::vec3 minimum() const`
 - `glm::vec3 maximum() const`
@@ -69,13 +69,13 @@ Note: Low-level track/morph asset structs (`Binding`, `Influence`, `Track`) rema
 - `std::string name{}`
 - `Kind kind = Kind::number`
 - `float initial = 0`
-- `float lasts = .25f` — Triggers only: seconds a trigger waits for a transition before it clears itself, counted in update time.
+- `float lasts = .25f` — Triggers only: seconds a trigger waits for a transition before it clears itself, counted in update time. Infinity waits until a transition consumes it.
 
-### `engine::animation::graph::Sample` — A blend-space sample. 1D spaces read at.x only.
+### `engine::animation::graph::Sample` — A blend-space sample.
 - `std::string clip{}`
 - `glm::vec2 at{0}`
 
-### `engine::animation::graph::State` — A state plays one clip, or a blend space when samples is not empty.
+### `engine::animation::graph::State` — A state plays one clip, or a blend space when samples is not empty. Name a second one in y for a 2D space. Samples share one normalized phase, so clips of different lengths stay in step.
 - `std::string name{}`
 - `std::string clip{}`
 - `std::vector<Sample> samples{}`
@@ -100,7 +100,7 @@ Note: Low-level track/morph asset structs (`Binding`, `Influence`, `Track`) rema
 - `int priority = 0` — Higher is tested first and may interrupt a lower one.
 - `bool syncPhase = false` — Start the destination at the source's normalized phase.
 
-### `engine::animation::graph::Mask` — Mask entries apply in order. With descendants the weight also covers the joint's subtree.
+### `engine::animation::graph::Mask` — Mask entries apply in order.
 - `std::string joint{}`
 - `float weight = 1`
 - `bool descendants = true`
@@ -114,7 +114,7 @@ Note: Low-level track/morph asset structs (`Binding`, `Influence`, `Track`) rema
 - `std::string weightScale{}` — Optional number parameter multiplied into weight, clamped to [0, 1].
 - `std::vector<Mask> mask{}` — Empty covers every joint.
 
-### `engine::animation::graph::Marker` — A named moment in a clip, in seconds within [0, duration].
+### `engine::animation::graph::Marker` — A named moment in a clip, in seconds within [0, duration]. Graph rejects a space where they differ.
 - `std::string clip{}`
 - `double time = 0`
 - `std::string name{}`
@@ -125,7 +125,7 @@ Note: Low-level track/morph asset structs (`Binding`, `Influence`, `Track`) rema
 - `std::string middle{}`
 - `std::string end{}`
 
-### `engine::animation::graph::Look` — Turn a chain toward a point, root first.
+### `engine::animation::graph::Look` — Turn a chain toward a point, root first. forward is the aiming axis in the last joint's space. limits holds one maximum turn in radians for every joint, or one value for all.
 - `std::string name{}`
 - `std::vector<std::string> chain{}`
 - `glm::vec3 forward{0, 0, 1}`
@@ -148,11 +148,11 @@ Note: Low-level track/morph asset structs (`Binding`, `Influence`, `Track`) rema
 - `double time = 0` — Seconds into the clip, the sample with the largest weight in a blend space.
 - `float at = 0` — Fraction of the update at which it fired, in [0, 1]. Events are sorted by it.
 
-### `engine::animation::RootMotion` — Root travel since the previous update, in the actor's frame at the start of that update.
+### `engine::animation::RootMotion` — Root travel since the previous update, in the actor's frame at the start of that update. Apply translation first, then turn by yaw (radians about +Y).
 - `glm::vec3 translation{0}`
 - `float yaw = 0`
 
-### `engine::animation::Graph` — An immutable compiled description.
+### `engine::animation::Graph` — An immutable compiled description. Building it allocates and throws std::invalid_argument with the offending name and what exists instead. It borrows the rig: keep the rig alive and unchanged at a stable address while the graph and its animators exist. Animators and their events borrow the graph, so it cannot be copied or moved: hold it in a unique_ptr or another stable place.
 - `Graph(const Rig& rig, const graph::Description& description)`
 - `const Rig& rig() const`
 - `int parameter(std::string_view name) const` — Indices for the per-frame calls. Each throws std::invalid_argument naming the miss.
@@ -164,9 +164,9 @@ Note: Low-level track/morph asset structs (`Binding`, `Influence`, `Track`) rema
 - `std::size_t limbs() const`
 - `std::size_t looks() const`
 - `std::string_view stateName(int layer, int state) const`
-- `void weights(int layer, int state, glm::vec2 at, std::span<float> out) const` — Blend-space weights at a point, one per sample in declaration order.
+- `void weights(int layer, int state, glm::vec2 at, std::span<float> out) const` — Blend-space weights at a point, one per sample in declaration order. Points outside a 1D range or a 2D hull clamp to the nearest edge.
 
-### `engine::animation::Animator` — One character's playback of a Graph.
+### `engine::animation::Animator` — One character's playback of a Graph. Construction and bind allocate every buffer it uses. Parameter edits, update, solve and apply never allocate. The graph must outlive the animator at the same address. Use an animator from one thread at a time.
 - `explicit Animator(const Graph& graph)`
 - `void bind(const Graph& graph, float blendSeconds = .2f)` — Switch to another graph, for example after a live reload.
 - `const Graph& graph() const`
@@ -184,9 +184,9 @@ Note: Low-level track/morph asset structs (`Binding`, `Influence`, `Track`) rema
 - `void reset(std::string_view trigger)`
 - `float get(int parameter) const`
 - `void reverseEvents(bool on)` — Fire markers when a state plays backward. Off by default.
-- `void reach(int limb, glm::vec3 target, glm::vec3 pole, float weight)` — IK goals in actor space. They persist until changed and start with weight 0.
+- `void reach(int limb, glm::vec3 target, glm::vec3 pole, float weight)` — IK goals in actor space.
 - `void look(int look, glm::vec3 target, float weight)`
-- `bool update(double seconds)` — Advance by seconds (finite, nonnegative), run transitions and blend every layer.
+- `bool update(double seconds)` — Advance by seconds (finite, nonnegative), run transitions and blend every layer. Returns false and changes nothing for an invalid time.
 - `void solve()` — Apply limbs, then looks, on top of the last update. Call after update and before apply.
 - `bool apply(Player& player) const` — Show the result on a player bound to the graph's rig. False for another rig.
 - `std::span<const Transform> locals() const`

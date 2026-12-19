@@ -8,7 +8,7 @@ Headers: `engine/render/gameplay.hpp`
 - `enum class engine::render::game::Motion { continuous, teleport }` — A teleport restarts the actor's motion history in every renderer.
 - `inline bool same(const std::optional<MeshHit>& a, const std::optional<MeshHit>& b) noexcept` — Same draw, triangle and bitwise distance, or both empty.
 
-### `engine::render::game::Style` — Per-actor look. Applied by World::policy and honoured by Picker.
+### `engine::render::game::Style` — Per-actor look.
 - `glm::vec3 tint{1}` — Multiplies the material base colour. Each channel in [0, 1].
 - `glm::vec3 flash{0}` — Added to the material emission. Each channel in [0, 65504].
 - `float opacity = 1` — [0, 1]. Below 1 draws transparent without shadows. 0 hides.
@@ -24,13 +24,13 @@ Headers: `engine/render/gameplay.hpp`
 - `std::uint32_t slot() const noexcept`
 - `std::uint32_t version() const noexcept`
 
-### `engine::render::game::Policy` — Pass to Renderer::prepare or gpu::Pipeline::draw.
+### `engine::render::game::Policy` — Pass to Renderer::prepare or gpu::Pipeline::draw. Borrows the World.
 - `std::uint32_t mask() const noexcept`
 - `const World& world() const noexcept`
 - `void configure(unsigned id, const Material& material, DrawStyle& style) const`
 - `std::uint64_t history(const Scene& scene, unsigned id) const`
 
-### `engine::render::game::World` — Gameplay calls stage changes.
+### `engine::render::game::World` — Gameplay calls stage changes. update() commits them to the scene and recomputes world matrices.
 - `explicit World(Scene& scene, std::uint32_t sceneLayers = 1u)`
 - `Pool pool(std::span<const std::uint32_t> roots)` — Each index is the root of one preallocated slot.
 - `std::optional<Actor> trySpawn(const Pool& pool, const glm::mat4& local, const Style& style = {})` — Returns no value only when the pool is full. Invalid input throws.
@@ -45,17 +45,17 @@ Headers: `engine/render/gameplay.hpp`
 - `std::uint32_t capacity(const Pool& pool) const`
 - `std::uint32_t live(const Pool& pool) const`
 - `std::optional<Actor> actor(std::size_t draw) const` — The current occupant of the slot that owns a draw. No value for scene draws and empty slots.
-- `void update()` — Checks the topology and the composed world of every live slot node that moved or activates.
+- `void update()` — Checks the topology and the composed world of every live slot node that moved or activates. A failure throws before any write, leaving the scene and committed state as they were and the changes staged.
 - `std::uint64_t revision() const noexcept` — Changes whenever update() moves a draw, (de)activates a slot or sees a new deformation revision.
 - `void touch() noexcept`
 - `Policy policy(std::uint32_t mask) const noexcept`
-- `std::uint32_t sceneLayers() const noexcept` — Layers of draws outside every pool. Applies at once.
+- `std::uint32_t sceneLayers() const noexcept` — Layers of draws outside every pool.
 - `void sceneLayers(std::uint32_t layers) noexcept`
 - `bool shows(std::size_t draw, std::uint32_t mask) const` — The committed gameplay rule shared by rendering and picking.
-- `bool visible(std::size_t draw, std::uint32_t mask) const` — shows() plus the node hierarchy, walked without allocation. Checks only the links it follows against the recorded topology.
+- `bool visible(std::size_t draw, std::uint32_t mask) const` — shows() plus the node hierarchy, walked without allocation.
 - `const Scene& scene() const noexcept`
 
-### `engine::render::game::Picker` — Indexed nearest-triangle picking over one World.
+### `engine::render::game::Picker` — Indexed nearest-triangle picking over one World. Storage is sized at construction and reused, so refit(), rebuild() and queries do not allocate except to report an error.
   - **`struct Stats`**
   - `std::size_t draws = 0`
   - `std::size_t nodes = 0`
@@ -63,12 +63,12 @@ Headers: `engine/render/gameplay.hpp`
   - `std::uint64_t revision = 0`
   - `bool stale = true`
 - `explicit Picker(const World& world)`
-- `void refit()` — Recompute bounds of every scene draw and active slot draw from the committed world matrices and refit the tree bottom up in O(n),…
-- `void rebuild()` — Rebuild the tree from the committed world.
+- `void refit()` — Recompute bounds of every scene draw and active slot draw from the committed world matrices and refit the tree bottom up in O(n), keeping its leaves.
+- `void rebuild()` — Rebuild the tree from the committed world. refit() keeps the tree shape, so call this after large relocations to restore query speed.
 - `bool stale() const noexcept`
 - `Stats stats() const noexcept`
 - `std::uint64_t rebuildCount() const noexcept` — Completed tree builds by refit() and rebuild() since construction.
-- `template <class Ignore> requires std::predicate<Ignore&, std::size_t> std::optional<MeshHit> raycast(const Ray& ray, std::uint32_t mask, Ignore&& ignore) const` — Nearest visible triangle among draws whose layers meet mask.
+- `template <class Ignore> requires std::predicate<Ignore&, std::size_t> std::optional<MeshHit> raycast(const Ray& ray, std::uint32_t mask, Ignore&& ignore) const` — Nearest visible triangle among draws whose layers meet mask. ignore(draw) returning true skips a draw. Throws when stale. Results equal linear().
 - `std::optional<MeshHit> raycast(const Ray& ray, std::uint32_t mask) const`
-- `template <class Ignore> requires std::predicate<Ignore&, std::size_t> std::optional<MeshHit> linear(const Ray& ray, std::uint32_t mask, Ignore&& ignore) const` — Reference result.
+- `template <class Ignore> requires std::predicate<Ignore&, std::size_t> std::optional<MeshHit> linear(const Ray& ray, std::uint32_t mask, Ignore&& ignore) const` — Reference result. Reads the live scene and needs no refit.
 - `std::optional<MeshHit> linear(const Ray& ray, std::uint32_t mask) const`

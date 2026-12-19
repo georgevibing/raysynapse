@@ -8,7 +8,7 @@ Note: Low-level binary `Reader` stays in `engine/assets/pack.hpp`.
 ## Free Functions, Enums and Constants
 - `render::Scene readScene(Reader& file, ReadOptions options = {})`
 - `render::Scene loadScene(const std::filesystem::path& path, ReadOptions options = {})`
-- `render::Scene loadScene(std::span<const std::byte> bytes, ReadOptions options = {})` — Same format, validation and limits as the file overload.
+- `render::Scene loadScene(std::span<const std::byte> bytes, ReadOptions options = {})` — Same format, validation and limits as the file overload. Reads the caller's bytes in place and keeps no reference after returning. Truncated or trailing bytes throw std::runtime_error.
 - `enum class engine::assets::Schedule : uint8_t { automatic, worker, cooperative }`
 - `enum class engine::assets::LoadStatus : uint8_t { idle, loading, ready, failed, cancelled }`
 - `inline auto sceneDecoder(ReadOptions options = {})` — Decode a scene pack from either a path or bytes.
@@ -17,8 +17,8 @@ Note: Low-level binary `Reader` stays in `engine/assets/pack.hpp`.
 - `uint32_t vertices = 0`
 - `uint32_t indices = 0`
 
-### `engine::assets::ReadOptions` — A host can wrap the versioned payload in its own file, validate an expected vertex count against a preceding record and request c…
-- `std::string_view magic = "SCENE001"` — A view. Copying these options does not copy the text, so its storage must stay valid and unchanged until the load returns. A defe…
+### `engine::assets::ReadOptions` — A host can wrap the versioned payload in its own file, validate an expected vertex count against a preceding record and request capacity for later appends.
+- `std::string_view magic = "SCENE001"` — A view. Copying these options does not copy the text, so its storage must stay valid and unchanged until the load returns.
 - `float coordinateLimit = std::numeric_limits<float>::max()`
 - `uint32_t minimumTextures = 0`
 - `uint32_t expectedVertices = 0`
@@ -28,15 +28,15 @@ Note: Low-level binary `Reader` stays in `engine/assets/pack.hpp`.
 ### `engine::assets::Cancelled` — Thrown by a reader whose load was cancelled through CancelScope. Plain loads never throw it.
 - `Cancelled()`
 
-### `engine::assets::CancelScope` — While a scope is alive, every read on its thread stops once the flag is set.
+### `engine::assets::CancelScope` — While a scope is alive, every read on its thread stops once the flag is set. Keep scopes on the stack and the flag alive until the scope ends.
 - `explicit CancelScope(const std::atomic<bool>& flag) noexcept`
 - `static void check()`
 
-### `engine::assets::Source` — One input for a background load.
+### `engine::assets::Source` — One input for a background load. Bytes are shared, never copied, and stay alive until the decode returns.
 - `Source() = default`
 - `static Source file(std::filesystem::path path)` — Throws std::invalid_argument for an empty path.
-- `static Source memory(std::vector<std::byte> bytes)` — Takes ownership without copying. An empty buffer is accepted and fails to decode.
-- `static Source memory(std::shared_ptr<const std::vector<std::byte>> bytes)` — Throws std::invalid_argument for a null buffer. The buffer must not change while queued.
+- `static Source memory(std::vector<std::byte> bytes)` — Takes ownership without copying.
+- `static Source memory(std::shared_ptr<const std::vector<std::byte>> bytes)` — Throws std::invalid_argument for a null buffer.
 - `bool valid() const noexcept`
 - `bool inMemory() const noexcept`
 - `const std::filesystem::path& path() const noexcept` — The original file path, kept for messages after cooperative staging. Empty for bytes.
@@ -48,13 +48,13 @@ Note: Low-level binary `Reader` stays in `engine/assets/pack.hpp`.
 - `uint64_t maxBytes = uint64_t{2} << 30` — Reject any source larger than this before reading it. Must be positive.
 - `size_t chunkBytes = size_t{4} << 20` — Cooperative mode reads at most this many file bytes per poll. Must be positive.
 
-### `engine::assets::Stream` — The decode callable runs on the worker, or inside poll() without one.
+### `engine::assets::Stream` — The decode callable runs on the worker, or inside poll() without one. It must not touch state owned by the render thread. Copying a view or pointer does not extend the life of its target, including the views in ReadOptions. It must be copyable.
 - `explicit Stream(StreamOptions options = {})` — Throws std::invalid_argument for a zero byte limit or chunk size.
-- `template <class Decode> uint64_t submit(Source source, Decode decode)` — Queue a decode of one source.
+- `template <class Decode> uint64_t submit(Source source, Decode decode)` — Queue a decode of one source. Throws std::invalid_argument for an invalid source.
 - `template <class Decode> uint64_t submitAll(std::vector<Source> sources, Decode decode)` — Queue a decode that needs several inputs, such as a static pack and a rig.
 - `LoadStatus poll()` — Call once per frame.
 - `std::optional<T> take()` — Consume a finished submission.
-- `void cancel()` — Drop queued work and stop the running decode at its next read. Never blocks.
+- `void cancel()` — Drop queued work and stop the running decode at its next read.
 - `const std::string& error() const noexcept`
 - `uint64_t ticket() const noexcept`
 - `bool threaded() const noexcept`

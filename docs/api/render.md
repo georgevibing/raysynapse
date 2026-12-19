@@ -8,7 +8,7 @@ Note: Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `We
 ## Free Functions, Enums and Constants
 - `inline glm::vec2 haltonJitter(unsigned sample)` — One-based Halton sample in pixel units, centred on the pixel.
 - `enum class engine::render::Sampling { single, temporal, progressive }`
-- `enum class engine::render::Format : std::uint32_t { rgba8 = 0, srgb8 = 1, rgba16f = 2, bc7 = 3, bc7srgb = 4, astc4x4 = 5, astc4x4srgb = 6, etc2 = 7, etc2srgb = 8, uastc = 9, uastcsrgb = 10 }` — Must match FORMAT in engine/assets/textures.mjs and engine/assets/pack.mjs.
+- `enum class engine::render::Format : std::uint32_t { rgba8 = 0, srgb8 = 1, rgba16f = 2, bc7 = 3, bc7srgb = 4, astc4x4 = 5, astc4x4srgb = 6, etc2 = 7, etc2srgb = 8, uastc = 9, uastcsrgb = 10 }` — cross-platform texture support. Values 5..10 are 4x4 16-byte block formats.
 - `constexpr bool isKnownFormat(Format format) noexcept`
 - `constexpr bool isSrgbFormat(Format format) noexcept`
 - `constexpr bool isBlockFormat(Format format) noexcept`
@@ -33,7 +33,7 @@ Note: Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `We
 - `glm::vec3 direction`
 - `float distance`
 
-### `engine::render::Perspective` — A right-handed view with a [0,1] depth range.
+### `engine::render::Perspective` — A right-handed view with a [0,1] depth range. The host chooses the pose, vertical field of view (radians), width/height ratio and clipping depths. A positive orthoHeight selects a parallel projection whose full vertical extent is orthoHeight world units. fovY is then ignored but must be finite. Zero keeps the perspective lens.
 - `glm::vec3 eye` — Camera world position in metres.
 - `glm::vec3 forward` — Unit look direction.
 - `float fovY` — Vertical field of view in radians (ignored when orthographic).
@@ -42,17 +42,17 @@ Note: Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `We
 - `float farClip` — Far clip plane distance along forward in metres (> nearClip).
 - `glm::vec3 up{0, 1, 0}`
 - `float orthoHeight = 0` — Positive selects orthographic projection with this vertical height in metres.
-  - **`struct Projection`** — Unjittered placement of a world point.
+  - **`struct Projection`** — Unjittered placement of a world point. uv has a top-left origin and is not clamped. depth is the distance along forward from the eye plane. inside is true within the image and between the clip planes inclusive.
   - `glm::vec2 uv`
   - `float depth`
   - `bool inside`
 - `bool orthographic() const`
-- `glm::vec2 halfExtent() const` — Image half extents at unit forward depth (perspective) or in world units (parallel). Shared by the matrices and the pick rays.
-- `bool valid() const` — The single acceptance rule for picking, projection and rendering.
+- `glm::vec2 halfExtent() const` — Image half extents at unit forward depth (perspective) or in world units (parallel).
+- `bool valid() const` — The single acceptance rule for picking, projection and rendering. Also rejects extents or matrices that overflow or collapse, including an eye so far out that eye + forward rounds back to eye. Results that overflow return no value.
 - `glm::mat4 view() const`
 - `glm::mat4 projection() const`
-- `std::optional<Ray> ray(float u, float v) const` — Top-left normalized coordinates.
-- `std::optional<Projection> project(glm::vec3 point) const` — Uses the same unjittered matrices as the rasterized image.
+- `std::optional<Ray> ray(float u, float v) const` — Top-left normalized coordinates. Use the unjittered lens so a stationary cursor keeps the same ray as temporal samples move across a pixel.
+- `std::optional<Projection> project(glm::vec3 point) const` — Uses the same unjittered matrices as the rasterized image. Returns no value for an invalid lens, a nonfinite point, a perspective point on or behind the eye plane or a result that overflows.
 
 ### `engine::render::Material` — Texture indices refer to the owning scene. A negative index means no map.
 - `std::string name` — Material identifier used by Stage::material() and retexture().
@@ -63,8 +63,8 @@ Note: Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `We
 - `float normalScale = 1` — Tangent-space normal map strength in [0, 8].
 - `float cutoff = 0` — Alpha-test threshold in [0, 1]. Zero disables cutout.
 - `int albedo = -1` — Scene texture indices; -1 means no map.
-- `int normal = -1` — Scene texture indices; -1 means no map.
-- `int orm = -1` — Scene texture indices; -1 means no map.
+- `int normal = -1`
+- `int orm = -1`
 - `bool blend = false` — Alpha-blended transparent surface (casts no shadow).
 - `bool doubleSided = false` — Disable back-face culling.
 - `bool wireframe = false` — Forward Device only; Pipeline rejects wireframe.
@@ -78,7 +78,7 @@ Note: Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `We
 ### `engine::render::ViewInput`
 - `Perspective camera` — Right-handed camera lens and pose.
 - `unsigned width` — Drawable viewport dimensions in pixels.
-- `unsigned height` — Drawable viewport dimensions in pixels.
+- `unsigned height`
 - `float time = 0` — Elapsed time in seconds for shaders and motion.
 - `Sampling sampling = Sampling::single` — Single-frame, temporal TAA, or progressive sampling.
 - `bool gpuDriven = false` — Forward Device::render only; rejected by Pipeline.
@@ -102,11 +102,11 @@ Note: Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `We
 
 ### `engine::render::Draw`
 - `std::uint32_t node` — indices address global vertex array
-- `std::uint32_t material` — indices address global vertex array
-- `std::uint32_t firstIndex` — indices address global vertex array
-- `std::uint32_t indexCount` — indices address global vertex array
+- `std::uint32_t material`
+- `std::uint32_t firstIndex`
+- `std::uint32_t indexCount`
 - `glm::vec3 minimum` — local bounds
-- `glm::vec3 maximum` — local bounds
+- `glm::vec3 maximum`
 
 ### `engine::render::Texture`
 - `std::string name`
@@ -123,21 +123,21 @@ Note: Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `We
 - `std::vector<std::uint32_t> indices`
 - `std::vector<Material> materials`
 - `std::vector<Texture> textures`
-  - **`struct Deformation`** — Optional contiguous range of CPU-skinned geometry. Each device tracks the most recent revision it uploaded independently.
+  - **`struct Deformation`** — Optional contiguous range of CPU-skinned geometry.
   - `std::uint32_t firstDraw = UINT32_MAX`
   - `std::uint32_t firstVertex = UINT32_MAX`
   - `std::uint64_t revision{}`
-    - **`struct Change`** — Optional bounded history of published vertex ranges.
+    - **`struct Change`** — Optional bounded history of published vertex ranges. Producers increment `revision` once per publication, then call record() for every vertex range written under that revision. history[index(r)] describes revision r only while r is within HISTORY of `recorded`, the last revision passed to record(). Readers trust it only when `revision == recorded`. A rollback that restores an unpublished revision number cannot be detected.
     - `std::uint32_t firstVertex{}` — count == 0: unrecorded or rejected
-    - `std::uint32_t count{}` — count == 0: unrecorded or rejected
+    - `std::uint32_t count{}`
   - `static constexpr std::size_t HISTORY = 16`
   - `static constexpr Change POISONED{UINT32_MAX, 0}`
   - `std::array<Change, HISTORY> history{}`
   - `std::uint64_t recorded{}`
   - `static constexpr std::size_t index(std::uint64_t r) noexcept`
-  - `bool record(std::uint32_t first, std::uint32_t count) noexcept` — Record [first, first + count) as changed by the current revision.
-- `const void* poser = nullptr` — The render::Skinning that poses the deformed part on the GPU, or null when the vertices in the scene are the ones to draw.
-- `bool instanceRuns = false` — Opt in before constructing a renderer or device.
+  - `bool record(std::uint32_t first, std::uint32_t count) noexcept` — Record [first, first + count) as changed by the current revision. Returns false for an empty, before-tail or overflowing range and poisons the current revision so that it, and later valid records under it, upload the whole tail. Returns false without effect before any publication.
+- `const void* poser = nullptr` — The render::Skinning that poses the deformed part on the GPU, or null when the vertices in the scene are the ones to draw. A device created without that setup would draw the rest pose, so it refuses the scene instead.
+- `bool instanceRuns = false` — Opt in before constructing a renderer or device. Keep opaque submission order so adjacent copies can use a single indexed instance range.
 - `bool preserveOpaqueOrder = false` — Also keep submission order for individual draws.
 - `void updateWorld()`
 - `void updateVisibility(std::vector<bool>& visible) const`
@@ -147,11 +147,11 @@ Note: Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `We
   - `std::uint32_t first = 0`
   - `std::uint32_t count = 0`
 - `std::span<const Range> vertices` — Appended or rewritten elements.
-- `std::span<const Range> indices` — Appended or rewritten elements.
+- `std::span<const Range> indices`
 - `std::span<const std::uint32_t> textures` — Appended or replaced images. Each index once.
 - `std::span<const Range> draws` — Draws that now show another mesh, or a new one.
 
-### `engine::render::CompressionSupport` — Device compressed texture capability set reported by D3D12 or WebGPU.
+### `engine::render::CompressionSupport` — Device compressed texture capability set reported by D3D12 or WebGPU. Both D3D12 (BC7_UNORM_SRGB) and WebGPU (texture-compression-{bc,astc,etc2}) guarantee sRGB format variants whenever the corresponding base feature is enabled.
 - `bool bc = false`
 - `bool astc = false`
 - `bool etc2 = false`
@@ -171,7 +171,7 @@ Note: Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `We
 - `TextureId texture(Texture t)`
 - `MaterialId material(Material m)`
 - `MaterialId material(Material m, Maps maps)`
-- `GeometryId geometry(Geometry data, std::span<const std::uint32_t> sections = {})` — Register once.
+- `GeometryId geometry(Geometry data, std::span<const std::uint32_t> sections = {})` — Register once. Cache bounds here, never per placement or per frame.
 - `NodeId group(glm::mat4 local = glm::mat4(1), std::optional<NodeId> parent = {}, std::string name = {})`
 - `NodeId mesh(const GeometryId& shape, const MaterialId& finish, glm::mat4 local = glm::mat4(1), std::optional<NodeId> parent = {}, std::string name = {})`
 - `NodeId mesh(Geometry data, const MaterialId& finish, glm::mat4 local = glm::mat4(1), std::optional<NodeId> parent = {}, std::string name = {})`

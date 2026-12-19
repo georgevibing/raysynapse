@@ -8,9 +8,9 @@ Headers: `engine/stage/stage.hpp`
 - `enum class engine::stage::Motion { continuous, teleport }`
 - `enum class engine::stage::UpdateError { none, invalidTime, invalidPlayer, invalidPose }`
 - `enum class engine::stage::Map { colour, normal, surface }` — Which texture of a material: its colour, its normal map, or occlusion, roughness and metal.
-- `enum class engine::stage::Skin { cpu, gpu }` — Where animated copies are posed.
+- `enum class engine::stage::Skin { cpu, gpu }` — Where animated copies are posed. That needs the skinning shader (engine_stage_skinning in CMake) and Quality::skinning = stage.skinning() on the device.
 
-### `engine::stage::Model` — A slot and its version identify a handle only inside the stage that issued it.
+### `engine::stage::Model` — A slot and its version identify a handle only inside the stage that issued it. Keep the full handle.
 - `std::uint32_t slot = UINT32_MAX`
 - `std::uint32_t version = 0`
 - `std::uint64_t owner = 0`
@@ -20,20 +20,20 @@ Headers: `engine/stage/stage.hpp`
 - `std::uint32_t version = 0`
 - `std::uint64_t owner = 0`
 
-### `engine::stage::Budget` — Upper bounds on what a stage holds at once.
+### `engine::stage::Budget` — Upper bounds on what a stage holds at once. Loading or spawning past one throws Full, which names the member, and changes nothing.
 - `std::uint64_t vertexBytes = 256ull << 20` — 64 bytes a vertex. Every animated copy has its own.
 - `std::uint64_t indexBytes = 128ull << 20` — 4 bytes an index.
 - `std::uint64_t textureBytes = 512ull << 20` — Resolved GPU texture bytes (mip levels included).
 - `std::uint32_t draws = 1u << 16` — Parts on the stage: one for each material of each copy.
 - `std::uint32_t materials = 4096`
-- `std::uint64_t editBytes = UINT64_MAX` — Bulk bytes in one sync, including relocations. Refusal keeps the entire edit queued.
-- `std::uint32_t gpuVertices = std::uint32_t(render::Skinning::MAX_VERTICES)` — GPU deformation tail, including gaps. Free ranges can be reused without growth.
+- `std::uint64_t editBytes = UINT64_MAX` — Bulk bytes in one sync, including relocations.
+- `std::uint32_t gpuVertices = std::uint32_t(render::Skinning::MAX_VERTICES)` — GPU deformation tail, including gaps.
 
 ### `engine::stage::Full`
 - `Full(std::string name, const std::string& message)`
 - `std::string budget` — The Budget member that was reached, for example "vertexBytes".
 
-### `engine::stage::UpdateReport` — A bad copy keeps its last complete pose. Unrelated copies still advance.
+### `engine::stage::UpdateReport` — A bad copy keeps its last complete pose.
 - `UpdateError error = UpdateError::none`
 - `Object first{}` — First failing copy. Empty for an invalid frame time.
 - `std::uint32_t failed = 0`
@@ -44,14 +44,14 @@ Headers: `engine/stage/stage.hpp`
 - `std::uint32_t models = 0`
 - `std::uint32_t objects = 0`
 - `std::uint32_t draws = 0` — Parts shown, and scene draws held for them.
-- `std::uint32_t drawSlots = 0` — Parts shown, and scene draws held for them.
+- `std::uint32_t drawSlots = 0`
 - `std::uint64_t vertexBytes = 0` — In use by loaded models.
-- `std::uint64_t indexBytes = 0` — In use by loaded models.
-- `std::uint64_t textureBytes = 0` — In use by loaded models.
+- `std::uint64_t indexBytes = 0`
+- `std::uint64_t textureBytes = 0`
 - `std::uint64_t sceneBytes = 0` — Vertex and index bytes the scene holds.
 - `std::uint32_t moves = 0` — Times animated storage moved up to make room for other models.
 
-### `engine::stage::ObjectInfo` — Read-only snapshot of one live object on a stage.
+### `engine::stage::ObjectInfo` — Read-only snapshot of one live object on a stage. Borrowed string_views (modelName, clipName) remain valid across other load(), spawn(), move() and remove() calls until the owning model is unloaded or the stage is destroyed.
 - `Object object{}`
 - `Model model{}`
 - `std::string_view modelName`
@@ -63,7 +63,7 @@ Headers: `engine/stage/stage.hpp`
 - `std::string_view clipName`
 - `double clipTime = 0`
 
-### `engine::stage::Policy` — Pass stage.policy() to the device's draw call. It places and colours every copy.
+### `engine::stage::Policy` — Pass stage.policy() to the device's draw call.
 - `void begin(const render::FrameView&, const render::Frustum&) const`
 - `inline const glm::mat4& world(const render::Scene&, unsigned id) const`
 - `inline void configure(unsigned id, const render::Material&, render::DrawStyle& style) const`
@@ -71,17 +71,17 @@ Headers: `engine/stage/stage.hpp`
 
 ### `engine::stage::Stage`
 - `explicit Stage(Budget budget = {}, Skin skin = Skin::cpu)`
-- `render::Scene& scene() noexcept` — Create devices from this scene. Change it only through the stage.
+- `render::Scene& scene() noexcept` — Create devices from this scene.
 - `const render::Scene& scene() const noexcept`
 - `Policy policy() const noexcept`
-- `const render::Skinning* skinning() const noexcept` — With Skin::gpu, give this to Quality::skinning of every device that draws the scene. Null with Skin::cpu.
+- `const render::Skinning* skinning() const noexcept` — With Skin::gpu, give this to Quality::skinning of every device that draws the scene.
 - `const Budget& budget() const noexcept`
 - `void budget(const Budget& next) noexcept`
 - `render::CompressionSupport textureSupport() const noexcept`
 - `void setTextureSupport(render::CompressionSupport support) noexcept`
-- `void reserve(std::uint64_t vertexBytes, std::uint32_t draws = 0)` — Make room now for models without a skeleton that are loaded later.
-- `Model load(std::span<const std::byte> pack, std::string name = {})` — Take a model the build compiled: a scene pack, or a rigged pack with a skeleton and clips.
-- `Model load(render::Scene&& mesh, std::string name = {})` — Take a mesh made in code, for example with render::MeshBuilder. It must not deform.
+- `void reserve(std::uint64_t vertexBytes, std::uint32_t draws = 0)` — Make room now for models without a skeleton that are loaded later. While animated copies are on the stage, a model that needs more room than is spare has every one of their vertices moved up first, and with a crowd that is a long frame. Call this before the crowd comes, with the most vertex bytes and parts such models hold at one time. Past a budget it throws Full and changes nothing.
+- `Model load(std::span<const std::byte> pack, std::string name = {})` — Take a model the build compiled: a scene pack, or a rigged pack with a skeleton and clips. The bytes are not kept. A file that cannot be read or does not fit a budget throws and leaves the stage as it was.
+- `Model load(render::Scene&& mesh, std::string name = {})` — Take a mesh made in code, for example with render::MeshBuilder.
 - `bool unload(Model model)` — Remove a model, every copy of it and what they stored. Returns false for a model that is already gone.
 - `Object spawn(Model model, const glm::mat4& at = glm::mat4(1))` — Add a copy of a model.
 - `bool remove(Object object)` — Every call below returns false, and does nothing, for an object that was removed.
@@ -89,29 +89,29 @@ Headers: `engine/stage/stage.hpp`
 - `bool loaded(Model model) const noexcept`
 - `bool visible(Object object) const noexcept`
 - `Model modelOf(Object object) const noexcept`
-- `std::string_view modelName(Model model) const noexcept` — Returned string_views remain valid across other load(), spawn(), move() and remove() calls until the owning model is unloaded or…
+- `std::string_view modelName(Model model) const noexcept` — Returned string_views remain valid across other load(), spawn(), move() and remove() calls until the owning model is unloaded or this stage is destroyed. Empty on stale or foreign handles.
 - `std::string_view clipName(Model model, int clip) const noexcept`
-- `std::vector<ObjectInfo> objects() const` — Snapshot every live object on the stage in slot order.
+- `std::vector<ObjectInfo> objects() const` — Snapshot every live object on the stage in slot order. Allocates only when called. Borrowed string_views stay valid until each object's owning model is unloaded or the stage is destroyed.
 - `bool move(Object object, const glm::mat4& at, Motion motion = Motion::continuous)` — A teleport draws no motion blur or reprojection across the jump.
 - `glm::mat4 where(Object object) const`
-- `bool tint(Object object, glm::vec3 colour)` — Multiplies the model's colour. {1, 1, 1} shows it as authored.
+- `bool tint(Object object, glm::vec3 colour)` — Multiplies the model's colour.
 - `bool glow(Object object, glm::vec3 light)` — Added light, in the units of Material::emissive.
-- `bool opacity(Object object, float value)` — 1 is solid and 0 is hidden. Anything between is drawn blended and casts no shadow.
+- `bool opacity(Object object, float value)` — 1 is solid and 0 is hidden.
 - `bool show(Object object, bool visible)`
-- `std::span<render::Material> materials(Model model)` — The materials of a model, shared by all its copies. Change values freely. Keep the three map indices as they are.
+- `std::span<render::Material> materials(Model model)` — The materials of a model, shared by all its copies.
 - `render::Material* material(Model model, std::string_view name)`
-- `bool retexture(Model model, std::string_view material, render::Texture&& image, Map map = Map::colour)` — Give one material of a model another texture while the game runs, for example a change of clothes.
-- `int clip(Model model, std::string_view name) const` — Clips of an animated model. -1 when the model has no clip of that name.
+- `bool retexture(Model model, std::string_view material, render::Texture&& image, Map map = Map::colour)` — Give one material of a model another texture while the game runs, for example a change of clothes. Every copy of the model shows it after the next sync, and the model keeps it until it is unloaded or the map is replaced again. Use an sRGB image for Map::colour and a linear one for the others. An image that cannot be used throws std::invalid_argument and a full texture budget throws Full. False for a model that is gone or a material it does not have.
+- `int clip(Model model, std::string_view name) const` — Clips of an animated model.
 - `std::size_t clips(Model model) const`
-- `double duration(Model model, int clip) const` — Seconds. 0 when the model has no such clip.
+- `double duration(Model model, int clip) const` — Seconds.
 - `bool play(Object object, int clip, bool loop = true, float fadeSeconds = .2f)`
 - `bool play(Object object, std::string_view name, bool loop = true, float fadeSeconds = .2f)`
 - `animation::Player* player(Object object)` — The player of an animated copy, for layers, aiming and reaching. Null for others.
-- `const animation::Rig* rig(Model model) const` — Skeleton and clips of an animated model, for building an animation::Graph.
+- `const animation::Rig* rig(Model model) const` — Skeleton and clips of an animated model, for building an animation::Graph. Null for other models. The address stays valid until the model is unloaded or replaced by a reload.
 - `bool animated(Model model) const`
-- `bool bounds(Model model, int clip, double seconds, glm::vec3& minimum, glm::vec3& maximum) const` — Bounds of an animated model at one moment of a clip, in its own space.
+- `bool bounds(Model model, int clip, double seconds, glm::vec3& minimum, glm::vec3& maximum) const` — Bounds of an animated model at one moment of a clip, in its own space. False for other models and clips.
 - `bool bounds(Model model, glm::vec3& minimum, glm::vec3& maximum) const` — Bounds of the model in its own space, for placing and sizing it.
-- `UpdateReport update(float seconds)` — Advance every animated copy and pose its vertices.
-- `std::uint64_t pendingEditBytes()` — Bulk bytes in the next sync, including each GPU spawn's rest and influence data.
-- `template <class Device> auto sync(Device& device) -> std::optional<decltype(device.edit(render::SceneEdit{}))>` — Tell the device that draws this scene what changed since the last sync.
+- `UpdateReport update(float seconds)` — Advance every animated copy and pose its vertices. Call once a frame before sync. Invalid time rejects the whole step.
+- `std::uint64_t pendingEditBytes()` — Bulk bytes in the next sync, including each GPU spawn's rest and influence data. Excludes GPU alignment, buffer growth and per-frame posing (including shape edits).
+- `template <class Device> auto sync(Device& device) -> std::optional<decltype(device.edit(render::SceneEdit{}))>` — Tell the device that draws this scene what changed since the last sync. Call it before drawing. If the device refuses the edit it throws, and the same edit is offered again next time.
 - `Stats stats() const noexcept`

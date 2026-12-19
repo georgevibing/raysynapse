@@ -6,14 +6,14 @@ Headers: `examples/starter/template/host/game.hpp`, `examples/starter/template/h
 Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStateJson`) remain in `host/world.hpp` and `host/state.hpp`.
 
 ## Free Functions, Enums and Constants
-- `enum class host::Key : unsigned { w, a, s, d, up, left, down, right, q, e, space, enter, shift, backtick, digit1, digit2, digit3, digit4, digit5, digit6 }` — Physical positions on a US keyboard. To add one, extend windows.cpp and web/host.js in the same order.
+- `enum class host::Key : unsigned { w, a, s, d, up, left, down, right, q, e, space, enter, shift, backtick, digit1, digit2, digit3, digit4, digit5, digit6 }` — Physical positions on a US keyboard.
 - `enum class host::Preset : unsigned { low, medium, high }` — How much the game asks of the computer.
-- `inline Preset preset = Preset::high` — The quality in use. The platform file sets it before createGame and before Game::choose.
+- `inline Preset preset = Preset::high` — The quality in use.
 - `inline std::string locale = "en-US"` — Pinned locale for deterministic automated captures (default "en-US").
 - `enum class host::Saved { values, models, shaders }` — What ./dev saw saved while the game runs.
 - `std::unique_ptr<Game> createGame(const engine::gpu::Config& config, const std::filesystem::path& content)` — Defined in main.cpp. content holds fonts/ and the imported models/.
 - `inline std::vector<std::byte> readFile(const std::filesystem::path& path)`
-- `inline engine::materials::Environment makeSky()` — A soft sky over a grey floor. It lights shadows and gives metal something to reflect.
+- `inline engine::materials::Environment makeSky()` — A soft sky over a grey floor.
 - `inline engine::render::Scene makeGround()` — Square tiles in two tones, so movement is visible.
 - `template <class MakeQuality> void restartRenderer(std::unique_ptr<engine::gpu::Pipeline>& pipeline, World& world, const engine::gpu::Config& config, MakeQuality&& quality)` — A saved shader is compiled into the renderer, so the renderer starts again on the same stage.
 - `inline const char* presetName(Preset value) noexcept`
@@ -24,12 +24,12 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `inline const Level& level()`
 - `inline bool cascades()` — A pipeline has either a second raster profile or shadow pages.
 - `inline engine::gpu::Quality quality(const engine::materials::Environment& sky)`
-- `inline void shadows(engine::gpu::Pipeline& pipeline)` — Call after every new pipeline. Without cascades the sun map follows effects.center.
+- `inline void shadows(engine::gpu::Pipeline& pipeline)` — Call after every new pipeline.
 - `inline void toggle(engine::gpu::Pipeline& pipeline)`
 
 ### `host::Input`
 - `std::uint32_t held = 0` — One bit for each Key.
-- `std::uint32_t edges = 0` — One bit for each Key.
+- `std::uint32_t edges = 0`
 - `glm::vec2 look{0}` — Radians dragged since the last frame. Right and up are positive.
 - `bool down(Key key) const`
 - `bool pressed(Key key) const` — This frame only.
@@ -42,8 +42,8 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `virtual void draw(unsigned width, unsigned height) = 0`
 - `virtual engine::gpu::Pipeline& renderer() = 0`
 - `virtual Input script(unsigned frame)` — Input for automated runs: --smoke and --tour on Windows, ?smoke=N in the browser.
-- `virtual void choose()` — The active host::preset changed. Rebuild what depends on it. A game that does not override this keeps the quality it started with.
-- `virtual void reload(Saved saved)` — Used by ./dev while the game runs. A packaged game never calls these. A model, a shader or game.json was saved.
+- `virtual void choose()` — The active host::preset changed. A game that does not override this keeps the quality it started with.
+- `virtual void reload(Saved saved)` — Used by ./dev while the game runs.
 - `virtual std::vector<float> save() const` — What to keep when a C++ edit restarts the game, and how to take it back.
 - `virtual void restore(std::span<const float> saved)`
 - `virtual void observeState(bool enabled)` — On-demand state snapshot hooks for ./dev check, ./dev shot and window.game.snapshot().
@@ -63,11 +63,11 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `glm::vec3 foot{0}` — Resting foot origin in model units, used to recover world placement.
 - `glm::mat4 fit{1}` — From the file's units to metres, standing on the origin.
 - `bool animated = false`
-- `std::vector<std::pair<std::string, int>> actions` — The actions game.json gives the player, each with its clip number. The build checked them.
+- `std::vector<std::pair<std::string, int>> actions` — The actions game.json gives the player, each with its clip number.
 - `std::vector<engine::render::Material> authored` — Materials as the file has them.
 - `int clipOf(std::string_view action) const`
 
-### `host::Words` — A line of text from game.json. Positions are in units of a window 720 tall.
+### `host::Words` — A line of text from game.json.
 - `std::u8string words`
 - `glm::vec2 at{0}`
 - `float size = 20`
@@ -78,19 +78,19 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `engine::stage::Stage stage`
 - `std::vector<Model> models` — The player first, then the scenery.
 - `glm::vec3 sky{.3f, .45f, .7f}` — From game.json. ./dev updates them while the game runs.
-- `glm::vec3 sunToward{.5f, 1, .45f}` — From game.json. ./dev updates them while the game runs.
-- `glm::vec3 sunLight{3.4f, 3.1f, 2.7f}` — From game.json. ./dev updates them while the game runs.
+- `glm::vec3 sunToward{.5f, 1, .45f}`
+- `glm::vec3 sunLight{3.4f, 3.1f, 2.7f}`
 - `std::vector<Words> text`
 - `explicit World(const std::filesystem::path& content)` — The build imports models/*.glb and describes the scene in content/models/scene.txt.
 - `static glm::mat4 placed(const Model& model, glm::vec3 position, float heading)` — Where a copy of the model stands at a position, turned around the vertical.
 - `void place(const Model& model, glm::vec3 position, float heading)`
-- `void play(const Model& model, std::string_view action, float fadeSeconds = .2f)` — Loop the clip of an action and blend into it.
+- `void play(const Model& model, std::string_view action, float fadeSeconds = .2f)` — Loop the clip of an action and blend into it. Call every frame with the action you want.
 - `void loop(const Model& model)` — Scenery loops the first clip of its file.
-- `engine::stage::UpdateReport animate(float seconds)` — Move every animated model forward. Draw with Effects::packedMotion so they leave no trail.
+- `engine::stage::UpdateReport animate(float seconds)` — Move every animated model forward.
 - `std::span<engine::render::Material> materials(const Model& model)` — Shared by every copy of the model.
-- `void reload(const std::filesystem::path& content, bool files)` — ./dev saved a model or game.json.
+- `void reload(const std::filesystem::path& content, bool files)` — ./dev saved a model or game.json. New models are loaded beside the old ones first, so a file that cannot be used throws before anything changed and the game goes on with what it had.
 
-### `host::FreeFlight` — Backtick flies from the current view and back. WASD moves, Q and E change height, dragging looks.
+### `host::FreeFlight` — Backtick flies from the current view and back.
 - `bool active() const`
 - `bool update(const Input& input, float seconds, const engine::render::Perspective& from)`
 - `engine::render::Perspective camera(float aspect) const`
@@ -99,7 +99,7 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `bool hdr = true`
 - `bool automatic = true`
 - `float seconds = 0` — note: seconds left to show what changed.
-- `float note = 0` — note: seconds left to show what changed.
+- `float note = 0`
 - `const engine::gpu::Pipeline* configured = nullptr` — The renderer with the current request.
 - `void update(const Input& input, float elapsed)`
 - `engine::gpu::Exposure exposure(bool allowed, float compensation) const`
@@ -118,14 +118,14 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `void vec3(std::string_view name, glm::vec3 value)`
 - `std::string finish() const`
 
-### `raster::Level` — What each host::Preset asks of the renderer: low, medium, high.
+### `raster::Level` — What each host::Preset asks of the renderer: low, medium, high. The host also limits pixel count.
 - `unsigned shadowMap` — Pixels along a side.
 - `float bloom` — Glow around bright things. Zero skips the pass.
 - `bool autoExposure` — Meter the view and adapt like an eye. Off uses Lighting::exposure.
-- `unsigned cascades = 0` — Sun shadows in cascades fitted to the camera, out to `sunDistance` metres.
-- `unsigned pageSize = 512` — Sun shadows in cascades fitted to the camera, out to `sunDistance` metres.
+- `unsigned cascades = 0` — Sun shadows in cascades fitted to the camera, out to `sunDistance` metres. Zero cascades keeps one sun map around the player. Each cascade holds a page of pageSize² × 4 bytes.
+- `unsigned pageSize = 512`
 - `float sunDistance = 0`
 
 ### `Moves`
-- `bool drive(host::World& world, const host::Model& model, const glm::mat4& placed, float seconds, float speed, float turn, glm::vec3 eye)` — Pose the player for this frame.
+- `bool drive(host::World& world, const host::Model& model, const glm::mat4& placed, float seconds, float speed, float turn, glm::vec3 eye)` — Pose the player for this frame. speed is 0 standing to 1 walking, turn is radians per second (left is positive) and eye is a point in the world the head follows. False when the model has no animation or its graph cannot be built: play a clip instead.
 - `std::string_view stateName() const`

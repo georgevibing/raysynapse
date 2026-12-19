@@ -11,7 +11,7 @@ Conventions: right-handed +Y up, metres, radians, linear RGB radiance, W moves t
 | [pipeline](pipeline.md) | `engine::device` | 164 | Photometric GPU pipeline with shadows, sun cascades, automatic exposure, HDR display output, custom shaders and multi-view targets. |
 | [device](device.md) | `engine::device` | 127 | Direct forward Device, Lighting, Config, TextureStats, UASTC pre-transcoding, Hud composition, RenderTarget and FrameStats. |
 | [render](render.md) | `engine::render` | 188 | Perspective/orthographic camera, ray picking, Scene, Material, ViewInput, Texture Format/CompressionSupport, MeshBuilder and raycast. |
-| [lights](lights.md) | `engine::render + engine::materials` | 82 | Point/spot lights, camera-fitted sun shadow cascades, shadow page options and baked IBL Environment. |
+| [lights](lights.md) | `engine::render + engine::materials` | 88 | Point/spot lights, camera-fitted sun shadow cascades, shadow page options and baked IBL Environment. |
 | [animation](animation.md) | `engine::animation` | 198 | Rig, clip Player, blend-space animation Graph and Animator (IK, look-at, events, root motion), and joint attachment(). |
 | [text](text.md) | `engine::text` | 38 | TrueType/OpenType font loading, fallback chains, wrapping layout and HUD text drawing. |
 | [assets](assets.md) | `engine::assets + engine::assets-stream` | 61 | Synchronous pack reading (`loadScene`), cancellation scopes and non-blocking background `Stream<T>`. |

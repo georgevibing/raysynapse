@@ -95,7 +95,7 @@ export const MODULES = Object.freeze([
       'engine/render/shadow-pages.hpp',
       'engine/materials/environment.hpp',
     ],
-    skipSymbols: new Set(['State', 'Update', 'validate', 'MAX_BYTES', 'GUARD', 'MAX_FITTED', 'FADE', 'TEXEL_BIAS', 'MAX_LIGHTS', 'Set']),
+    skipSymbols: new Set(['State', 'Update', 'validate', 'GUARD', 'Set']),
     note: 'Internal shadow scheduler types (`Set`, `State`, `Update`) remain in `engine/render/shadow-pages.hpp` and `engine/render/lights.hpp`.',
   },
   {
@@ -163,18 +163,65 @@ function cleanSpaces(text) {
     .trim();
 }
 
-function summarizeComment(lines, maxLen = 130) {
+const MAINTAINER_NOTE = /^(?:SPDX-|---|===|Must match\b|Values \d+\.\.\d+ preserve\b|See publish\.mjs\b|Like game::World\b)/i;
+
+const FACTUAL_SENTENCE = new RegExp(
+  [
+    // Throws, errors, refusal, return contracts
+    '\\b(?:throw|throws|thrown|invalid_argument|length_error|logic_error|out_of_range|runtime_error|Full|reject|rejects|refuse|refuses|returns? false|false for|false when|empty when|empty for|empty otherwise|null for|nullopt|no value|leaves? .* unchanged|changes nothing|before anything changes)\\b',
+    // Units, defaults, ranges, limits
+    '\\b(?:metres?|meters?|radians?|degrees?|seconds?|nits?|candela|EV100|EV\\b|bytes?|KiB|MiB|pixels?|texels?|Hz|1/s|linear|sRGB|default|zero|negative|positive|minimum|maximum|limit|limits|range|within|at least|at most|must be|needs?|requires?)\\b',
+    '\\[[0-9.-]+\\s*,\\s*[0-9.-]+\\]|\\([0-9.-]+\\s*,\\s*[0-9.-]+\\]',
+    // Lifetimes, borrows, ownership, invalidation, allocation, threading
+    '\\b(?:borrow|borrows|borrowed|outlive|outlives|lifetime|valid until|stays? valid|stay alive|keep .* alive|stable address|invalidate|invalidates|thread|allocate|allocates|never allocate|between frames|before drawing|before the next|after update|unloaded|destroyed|stale|foreign|released|expires?|expire)\\b',
+    // Coordinates, spaces, preconditions
+    '\\b(?:only when|exclusive with|cannot be|does not|ignored|optional|clamped|normalized|unwrapped|right-handed|top-left|actor-space|world-space|joint-space|per frame|per-frame|once a frame|every frame|wait|waits)\\b',
+  ].join('|'),
+  'i',
+);
+
+// Split prose into sentences without breaking on decimals (0.25), C++ scopes (::), or common abbreviations.
+function splitSentences(text) {
+  const sentences = [];
+  let start = 0;
+  for (let i = 0; i < text.length; ++i) {
+    if (text[i] === '.' && (i + 1 === text.length || text[i + 1] === ' ')) {
+      const prev = i > 0 ? text[i - 1] : '';
+      const next = i + 2 < text.length ? text[i + 2] : '';
+      // Do not split inside decimal literals like "0.25" or ellipses "..." or "e.g." / "i.e."
+      if (/\d/.test(prev) && /\d/.test(text[i + 1] ?? '')) continue;
+      if (prev === '.' || text[i + 1] === '.') continue;
+      if (/(?:e\.g|i\.e)$/i.test(text.slice(Math.max(0, i - 3), i + 1))) continue;
+      if (i + 1 === text.length || /[A-Z0-9`\[({+-]/.test(next)) {
+        const s = text.slice(start, i + 1).trim();
+        if (s) sentences.push(s);
+        start = i + 2;
+      }
+    }
+  }
+  const tail = text.slice(start).trim();
+  if (tail) sentences.push(tail);
+  return sentences;
+}
+
+// Keep every factual sentence from a header comment (units, defaults, limits, lifetimes,
+// borrows, invalidation, preconditions and throws) plus the opening summary sentence;
+// drop maintainer notes and narrative fluff without truncating facts.
+function summarizeComment(lines) {
   if (!lines || lines.length === 0) return '';
   const cleaned = lines
     .map((l) => l.replace(/^\s*\/\/\/?\s?/, '').trim())
-    .filter((l) => l && !l.startsWith('SPDX-') && !l.startsWith('---') && !l.startsWith('==='));
+    .filter((l) => l && !MAINTAINER_NOTE.test(l));
   if (cleaned.length === 0) return '';
   const joined = cleaned.join(' ').replace(/\s+/g, ' ').trim();
-  if (joined.length <= maxLen) return joined;
-  // Take first sentence if it fits reasonably, else truncate cleanly.
-  const dot = joined.indexOf('. ');
-  if (dot > 12 && dot <= maxLen) return joined.slice(0, dot + 1);
-  return joined.slice(0, maxLen - 1).trimEnd() + '…';
+  const sentences = splitSentences(joined).filter((s) => !MAINTAINER_NOTE.test(s));
+  if (sentences.length === 0) return '';
+  const kept = [];
+  for (let i = 0; i < sentences.length; ++i) {
+    const s = sentences[i];
+    if (i === 0 || FACTUAL_SENTENCE.test(s)) kept.push(s);
+  }
+  return kept.join(' ');
 }
 
 // Preprocess raw header source: drop ENGINE_STUDIO_BENCHMARK blocks and mark #ifndef __EMSCRIPTEN__ lines.
@@ -714,12 +761,15 @@ export function parseHeader(rawSource, relPath) {
                 else items.push(item);
               }
             } else {
-              // Field or variable(s)
-              for (const fieldDecl of parseFieldList(stripped)) {
-                const sig = fieldDecl.replace(/\s+/g, ' ').trim();
+              // Field or variable(s): attach a group/block comment only to the first declarator
+              // to prevent repeating the same note across sibling fields (M2).
+              const decls = parseFieldList(stripped);
+              for (let fi = 0; fi < decls.length; ++fi) {
+                const sig = decls[fi].replace(/\s+/g, ' ').trim();
                 const name = extractSignatureName(sig);
                 if (name) {
-                  const item = { kind: 'var', namespace: currentNamespace(), name, signature: sig, comment, winOnly: stmtWinOnly, file: relPath };
+                  const fieldComment = fi === 0 ? comment : '';
+                  const item = { kind: 'var', namespace: currentNamespace(), name, signature: sig, comment: fieldComment, winOnly: stmtWinOnly, file: relPath };
                   if (typeScope) typeScope.typeItem.members.push(item);
                   else items.push(item);
                 }
@@ -971,10 +1021,26 @@ export function checkDigest(rootDir, outDir = join(rootDir, 'docs/api')) {
   return { ok: diffs.length === 0 && stats.violations.length === 0, diffs, stats, files, modules };
 }
 
+const USAGE = `Usage: node tools/digest.mjs [--check] [--help]
+
+  (no flags)  Regenerate docs/api/*.md from public C++23 headers
+  --check     Verify docs/api/*.md matches fresh header extraction and line budgets
+  --help, -h  Print this help message without modifying any files`;
+
 const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
+  const args = process.argv.slice(2);
+  if (args.includes('--help') || args.includes('-h')) {
+    console.log(USAGE);
+    process.exit(0);
+  }
+  const unknown = args.filter((a) => a !== '--check');
+  if (unknown.length) {
+    console.error(`Unknown option: ${unknown[0]}\n\n${USAGE}`);
+    process.exit(1);
+  }
   const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-  const check = process.argv.includes('--check');
+  const check = args.includes('--check');
   if (check) {
     const res = checkDigest(rootDir);
     if (!res.ok) {
