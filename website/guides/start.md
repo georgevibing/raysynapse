@@ -14,9 +14,11 @@ Build [Relay](../../examples/relay/README.md) for a small application that owns 
 
 Try the [Night Line tutorial](../../examples/night-line/README.md) to build a Blender scene, play a ten-second camera take with **T** and compare Studio with the standard viewer. Try [blending actions on the ticket counter](../../examples/night-line/README.md#flip-the-counter-sign) with **M**. Requires a source build.
 
+For an edited animation, [compile with `--require-clip` and reload with U](../../docs/playback.md#reload-a-running-scene). A missing clip leaves the running file intact.
+
 ## Play Night Shift
 
-[Night Shift](../../docs/night-shift.md) is a small game in the Night Line station. Press **C** to meet the clerk and **C** again to return. Take the brass key, unlock the route lever and turn to watch the train leave. Use **W A S D** to move, **E** to interact, **F** for the flashlight and **backtick** to fly freely. [Play in your browser](https://georgevibing.github.io/raysynapse/night-shift/?pipeline) or use `./dev game -- --pipeline` for the Windows player. Use `./dev game` to compare with the forward renderer. Run `./dev list` (`dev.cmd list` on Windows) to see the tasks, then follow [from clone to fire and game](../../docs/build.md#from-clone-to-fire-and-game).
+[Night Shift](../../docs/night-shift.md) is a small game in the Night Line station. Press **C** to meet the clerk and **C** again to return. Take the brass key, unlock the route lever and turn to watch the train leave. Use **W A S D** to move, **E** to interact, **F** for the flashlight and **backtick** to fly freely. [Play in your browser](https://georgevibing.github.io/raysynapse/night-shift/?pipeline) or use `./dev game -- --pipeline` for the Windows player. Use `./dev game` to compare with the forward renderer. [Inspect hidden layers](../../docs/night-shift.md#find-overlapping-geometry) with `--pipeline --layers` and **I**. Run `./dev list` (`dev.cmd list` on Windows) to see the tasks, then follow [from clone to fire and game](../../docs/build.md#from-clone-to-fire-and-game).
 
 In Pipeline, [share a colour grade](../../docs/night-shift.md#share-a-colour-grade) with the browser controls and compare with **J**. The counter camera has its own [HDR render target](../../docs/display.md). See how the game [lights the room](../../docs/local-probes.md), adds [finish detail](../../examples/game/surfaces.md) and [measures a split frame](../../examples/game/measure/README.md).
 

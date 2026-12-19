@@ -131,6 +131,10 @@ RenderPipeline ScenePass::pipeline(const Program& program, bool transparent, boo
                             .depthWriteEnabled = !transparent,
                             .depthCompare = program.reversed ? CompareFunction::GreaterEqual
                                                              : CompareFunction::LessEqual};
+    if (program.countLayers) {
+        depth.depthWriteEnabled = false;
+        depth.depthCompare = CompareFunction::Always;
+    }
     depth.depthBias = program.bias.constant;
     depth.depthBiasSlopeScale = program.bias.slopeScale;
     depth.depthBiasClamp = program.bias.clamp;
@@ -138,6 +142,9 @@ RenderPipeline ScenePass::pipeline(const Program& program, bool transparent, boo
         .color = {BlendOperation::Add, BlendFactor::SrcAlpha, BlendFactor::OneMinusSrcAlpha},
         .alpha = {BlendOperation::Add, BlendFactor::One, BlendFactor::OneMinusSrcAlpha}};
 
+    const BlendState addition{
+        .color = {BlendOperation::Add, BlendFactor::One, BlendFactor::One},
+        .alpha = {BlendOperation::Add, BlendFactor::One, BlendFactor::Zero}};
     const BlendState invalidate{.color = {BlendOperation::Add, BlendFactor::Zero, BlendFactor::Zero},
                                 .alpha = {BlendOperation::Add, BlendFactor::Zero, BlendFactor::One}};
     std::array<ColorTargetState, 8> colors{};
@@ -145,6 +152,12 @@ RenderPipeline ScenePass::pipeline(const Program& program, bool transparent, boo
         throw std::invalid_argument("Too many color attachments");
     for (size_t i = 0; i < program.colors.size(); ++i) {
         colors[i].format = program.colors[i];
+        if (program.countLayers) {
+            colors[i].writeMask = i == 0 ? ColorWriteMask::Red : ColorWriteMask::None;
+            if (i == 0)
+                colors[i].blend = &addition;
+            continue;
+        }
         if (transparent && i == 0)
             colors[i].blend = &blend;
         if (transparent && i == 1 && program.invalidateMotion)

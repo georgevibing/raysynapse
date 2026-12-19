@@ -432,6 +432,14 @@ void options() {
     rejects([] {
         gpu::detail::validateQuality({.photometric = true, .shadowPages = 1, .jointFiltering = true});
     });
+    gpu::detail::validateQuality({.layerInspection = true});
+    gpu::detail::validateQuality({.sceneSamples = 4, .photometric = true, .sampleCutouts = true,
+                                  .layerInspection = true});
+    rejects([] { gpu::detail::validateQuality({.tracing = gpu::Tracing::automatic, .layerInspection = true}); });
+    rejects([] {
+        gpu::detail::validateQuality(
+            {.sceneSamples = 4, .photometric = true, .separateCoverage = true, .layerInspection = true});
+    });
     rejects([] { gpu::detail::validateQuality({.sampleCutouts = true}); });
     rejects([] { gpu::detail::validateQuality({.photometric = true, .sampleCutouts = true}); });
     rejects([] { gpu::detail::validateQuality({.sceneSamples = 4}); });
@@ -579,7 +587,7 @@ void finish() {
         rejectFinish({.saturation = bad});
     for (float bad : {-0.01f, 1.01f, nan, inf, -inf})
         rejectFinish({.bloom = bad});
-    for (int bad : {-1, 8, 99})
+    for (int bad : {-1, 9, 99})
         rejectFinish({.debug = bad});
 
     for (float bad : {0.f, -1.f, nan, inf, -inf})
@@ -626,6 +634,14 @@ void finish() {
     require(!base.sharesHistory(mip) && !mip.sharesHistory(base) && !normals.sharesHistory(mip) &&
                 !mip.sharesHistory(normals) && mip.sharesHistory(mip) && footprint.finishBloom.y == 7,
             "Albedo mip inspection must not reuse normals or scene history");
+
+    auto layers = base;
+    layers.finish.debug = gpu::Finish::layers;
+    gpu::detail::validateFinish(layers.finish);
+    require(!base.sharesHistory(layers) && !layers.sharesHistory(base) && !mip.sharesHistory(layers) &&
+                !layers.sharesHistory(normals) && layers.sharesHistory(layers) &&
+                gpu::detail::constants(packet, light, layers, 512, UINT32_MAX).finishBloom.y == 8,
+            "Layer counts must not enter colour history");
 
     auto stable = base;
     stable.recenter = true;

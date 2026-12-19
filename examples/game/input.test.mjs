@@ -77,6 +77,8 @@ test("movement keys map to axes in [-1, 1]", () => {
 
 test("edge keys fire once per press and ignore repeats", () => {
     const input = createInput()
+    assert.equal(BUTTONS.layers, 1 << 18)
+    assert.equal(EDGE_KEYS.KeyI, "layers")
     assert.equal(BUTTONS.portrait, 8192)
     assert.equal(EDGE_KEYS.KeyC, "portrait")
     for (const [code, name] of Object.entries(EDGE_KEYS)) {

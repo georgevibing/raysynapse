@@ -138,7 +138,7 @@ struct TransportStates {
     using Sides = std::array<Pipeline, 2>;
     ComPtr<ID3D12RootSignature> mesh, screen;
     Sides light, opaque, blended, caster;
-    std::optional<Sides> masked, integrated, alternate;
+    std::optional<Sides> masked, integrated, alternate, layers, maskedLayers;
     Pipeline resolve;
     void create(Context& ctx, const std::filesystem::path& dir, bool trace, const Quality& quality) {
         const bool physical = quality.photometric, pages = quality.shadowPages != 0,
@@ -167,6 +167,11 @@ struct TransportStates {
             coverage.emplace(pixel("coverage-" + scene));
             masked.emplace();
         }
+        if (quality.layerInspection) {
+            layers.emplace();
+            if (coverage)
+                maskedLayers.emplace();
+        }
         for (size_t side = 0; side < 2; ++side) {
             auto desc = graphics(mesh.Get(), vs, ps.code(), side != 0);
             desc.NumRenderTargets = 2;
@@ -188,6 +193,20 @@ struct TransportStates {
             }
             desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
             desc.BlendState.IndependentBlendEnable = TRUE;
+            if (layers) {
+                auto count = desc;
+                count.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+                auto& red = count.BlendState.RenderTarget[0];
+                red.BlendEnable = TRUE;
+                red.SrcBlend = red.DestBlend = D3D12_BLEND_ONE;
+                red.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_RED;
+                count.BlendState.RenderTarget[1].RenderTargetWriteMask = 0;
+                (*layers)[side] = build(ctx, count);
+                if (coverage) {
+                    count.PS = coverage->code();
+                    (*maskedLayers)[side] = build(ctx, count);
+                }
+            }
             auto& target = desc.BlendState.RenderTarget[0];
             target.BlendEnable = TRUE;
             target.SrcBlend = D3D12_BLEND_SRC_ALPHA;
@@ -870,12 +889,15 @@ struct Pipeline::Impl {
 #endif
         viewport(list, viewWidth, viewHeight);
         start(HDR, 0, glm::vec4(0));
-        detail::drawOpaque(packet.opaque, packet.instances, states.opaque, states.masked,
+        const bool inspect = effects.finish.debug == Finish::layers;
+        const auto& solid = inspect ? states.layers.value() : states.opaque;
+        const auto& cutouts = inspect ? states.maskedLayers : states.masked;
+        detail::drawOpaque(packet.opaque, packet.instances, solid, cutouts,
                            [&](auto ids, const auto& statesForPart) {
                                draw(ids, statesForPart, stats ? &stats->opaque : nullptr);
                            },
                            effects.jointFiltering ? &states.integrated.value() : nullptr);
-        draw(packet.transparent, states.blended, stats ? &stats->transparent : nullptr);
+        draw(packet.transparent, inspect ? solid : states.blended, stats ? &stats->transparent : nullptr);
         if (states.alternate)
             draw(packet.transparent, *states.alternate, stats ? &stats->transparent : nullptr);
         finish(HDR);

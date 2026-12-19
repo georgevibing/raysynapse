@@ -204,6 +204,27 @@ Set [Effects](pipeline.hpp) per frame. Use finite nonnegative strengths and dist
 
 **Temporal.** Select `Sampling::temporal` to accumulate linear HDR history. The [resolve](shaders/resolve.slang) removes projection jitter from motion, rejects depth mismatches and clamps history against a 3 × 3 neighbourhood in YCoCg. Motion and partial coverage reduce reuse. Blended fragments invalidate history at covered pixels. `Sampling::single` disables history. Both paths require filled, direct draws. Pipeline rejects progressive accumulation.
 
+## Inspect raster layers
+
+To find repeated camera coverage, opt in when creating a raster Pipeline. Use the same caller-owned scene, view, lights and ordinary effects for comparison.
+
+```cpp
+engine::gpu::Quality quality;
+quality.layerInspection = true;
+engine::gpu::Pipeline pipeline(scene, config, quality);
+view.sampling = engine::render::Sampling::single;
+auto inspect = effects;
+inspect.finish.debug = engine::gpu::Finish::layers;
+pipeline.draw(view, lights, inspect);
+pipeline.draw(view, lights, effects); // restore on the next frame
+```
+
+The [known-count control](../../examples/layer-check/README.md) runs with a photometric pipeline at 1× and 4×. The [game](../../docs/night-shift.md#find-overlapping-geometry) chooses this per camera. With the opt-in off there are no counting pipeline states. With it on, each sidedness gets one extra raster state and a second one when per-sample cutouts are available. No extra target, replay or readback. The HDR pass accumulates one unit per surviving triangle per sample in red, ignores depth and bypasses lighting. The resolve maps the sample mean to display codes, clears history and saturates at 64. Returning to the original view restarts history.
+
+Counts include occluded triangles in submitted draws and blended fragments even when nearly transparent. Clipping, culling, deformation and material discard still apply. The image excludes the shadow pass and HUD and cannot measure shader invocations, quad occupancy or frame time. At reduced scale the composed image may filter the colours. Inspect a native-resolution capture for exact values.
+
+Use raster tracing mode without separate transparent coverage. Request single-frame sampling, turn off meters and footprint integration and set `Quality::layerInspection` before using mode 8. Invalid combinations throw. Recreate the pipeline without the opt-in to release the diagnostic states. See the [fault injection and timing evidence](../../docs/progress.md#inspect-overlapping-draws).
+
 ## Meter light in a player
 
 This experimental profile works with any validated scene. Rebuild both the library and the player. Add `engine_stage_photometric(my_player)` after `engine_stage_pipeline(my_player)`. The ordinary profile still uses the original programs. D3D12 photometric players also need `physical-scene-vs.dxil` from that staging call. It limits arithmetic contraction in the current and previous camera transforms. Native page projections and receiver depths use matching arithmetic. WGSL has no corresponding contraction control. Check silhouette and shadow differences on each supported device. If a shader is missing, rebuild the executable with both staging calls and check its shader directory.

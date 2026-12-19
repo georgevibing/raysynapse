@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Document, NodeIO } from '@gltf-transform/core';
@@ -95,6 +96,47 @@ assert.equal(result.morphs, 1);
 assert.equal(result.clips, 1);
 assert.equal(result.maps, 1);
 const binary = readFileSync(packed);
+
+// Re-exporting with Animation disabled is valid for a static rig, but must
+// not silently replace the working animation in an open preview.
+const cli = (...args) =>
+  spawnSync(process.execPath, [join(import.meta.dirname, 'compile.mjs'), ...args], { encoding: 'utf8' });
+const source = readFileSync(glb);
+const noClip = await io.readBinary(source);
+const other = noClip.createNode('Off stage');
+noClip.createScene('Other').addChild(other);
+const [action] = noClip.getRoot().listAnimations();
+const [move, weights] = action.listChannels();
+move.setTargetNode(other);
+weights.dispose();
+await assert.rejects(compileRig(await io.writeBinary(noClip), packed, { requireClip: true }), /No animation clip/);
+assert.deepEqual(readFileSync(packed), binary);
+action.dispose();
+const still = join(output, 'still.glb');
+await io.write(still, noClip);
+assert.equal((await compileRig(still, join(output, 'still.rig'))).clips, 0);
+const refused = cli('--require-clip', still, packed);
+assert.equal(refused.status, 1);
+assert.match(refused.stderr, /still\.glb: No animation clip/);
+assert.match(refused.stderr, /compiled\.rig unchanged/);
+// A misplaced switch must not be interpreted as the optional Basis path.
+assert.notEqual(cli(still, packed, '--require-clip').status, 0);
+assert.deepEqual(readFileSync(packed), binary);
+await assert.rejects(compileRig(glb, glb), /different output/);
+assert.deepEqual(readFileSync(glb), source);
+const preview = join(output, 'live preview.rig');
+const accepted = cli('--require-clip', glb, preview);
+assert.equal(accepted.status, 0, accepted.stderr);
+assert.match(accepted.stdout, /Press U/);
+assert.deepEqual(readFileSync(preview), binary);
+const bufferPath = join(output, 'external.bin');
+writeFileSync(bufferPath, 'owned by the export');
+assert.match(cli('--require-clip', glb, bufferPath).stderr, /\.rig destination/);
+assert.equal(readFileSync(bufferPath, 'utf8'), 'owned by the export');
+// Fail inside the mesh writer, after the rig prefix has been written.
+await assert.rejects(compileRig(glb, preview, { requireClip: true, meshSignature: 'bad' }));
+assert.deepEqual(readFileSync(preview), binary);
+
 await checkUVSelection(doc, io, compileRig, join(output, 'shared-uv.rig'));
 assert.equal(binary.toString('ascii', 0, 8), 'SKIN0001');
 const seen = [];

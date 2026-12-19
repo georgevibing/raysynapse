@@ -70,6 +70,7 @@ enum Press : unsigned {
     pressStats = 1u << 15,
     pressKeep = 1u << 16,
     pressGrade = 1u << 17,
+    pressLayers = 1u << 18,
 };
 constexpr unsigned scaleMask = pressLow | pressNative | pressHigh | pressStartup;
 
@@ -99,6 +100,7 @@ shift::Input makeInput(float forward, float right, float up, float yaw, float pi
     input.stats = (buttons & pressStats) != 0;
     input.keep = (buttons & pressKeep) != 0;
     input.grade = (buttons & pressGrade) != 0;
+    input.layers = (buttons & pressLayers) != 0;
     if (buttons & pressLow)
         input.resolution = shift::Resolution::low;
     else if (buttons & pressNative)
@@ -195,7 +197,7 @@ gpu::Config makeConfig(unsigned width, unsigned height, fs::path shaders, void* 
 struct Display {
     bool pipeline = false, probes = true, lens = false, volumes = false, keepSplit = false;
     std::optional<shift::Grade> grade{};
-    bool varnish = false, ticketRun = false;
+    bool varnish = false, ticketRun = false, layers = false;
 };
 class Session {
   public:
@@ -205,12 +207,15 @@ class Session {
           ticketRun_(display.ticketRun) {
         game_.showVolumes(display.volumes);
         if (!display.pipeline) {
+            if (display.layers)
+                throw std::invalid_argument("Add --pipeline to select --layers");
             if (display.grade)
                 throw std::invalid_argument("Colour grading requires --pipeline");
             device_ = std::make_unique<gpu::Device>(game_.scene(), config);
             return;
         }
         gpu::Quality quality{.shadowResolution = 1024, .photometric = true};
+        quality.layerInspection = display.layers;
 #if defined(ENGINE_STUDIO_BENCHMARK) && !defined(__EMSCRIPTEN__)
         quality.benchmark = gpuProbe;
 #endif
@@ -219,7 +224,7 @@ class Session {
             atlas = night_probe::bake();
             quality.environment = &atlas;
         }
-        game_.configureLighting(display.probes, display.lens);
+        game_.configureLighting(display.probes, display.lens, display.layers);
         if (display.grade && !game_.setGrade(*display.grade))
             throw std::invalid_argument("Invalid colour grade. See game.exe --help for ranges");
         if (display.keepSplit)
@@ -301,6 +306,7 @@ class Session {
         return 0;
     }
     [[nodiscard]] bool gradeEnabled() const { return game_.gradeEnabled(); }
+    [[nodiscard]] bool layersEnabled() const { return game_.layersEnabled(); }
     bool toggleGrade() { return game_.toggleGrade(); }
     [[nodiscard]] bool splitReady() const { return pipeline_ && game_.splitReady(); }
     [[nodiscard]] double targetBytes(unsigned index) const { return game_.targetBytes(index); }
@@ -401,7 +407,8 @@ EMSCRIPTEN_KEEPALIVE int startGame(unsigned width, unsigned height, double scale
         session = std::make_unique<host::Session>(
             pack, host::makeConfig(width, height, "/shaders", nullptr, true, false), renderScale,
             host::Display{.pipeline = bool(flags & 1), .probes = !(flags & 2), .lens = bool(flags & 4),
-                          .volumes = bool(flags & 8), .varnish = bool(flags & 16), .ticketRun = bool(flags & 32)});
+                          .volumes = bool(flags & 8), .varnish = bool(flags & 16), .ticketRun = bool(flags & 32),
+                          .layers = bool(flags & 64)});
         adapterText = session->adapter();
         for (const auto& note : session->notes())
             notesText += (notesText.empty() ? "" : "\n") + note;
@@ -433,6 +440,7 @@ EMSCRIPTEN_KEEPALIVE int gameSetGrade(float ev, float temperature, float contras
 }
 EMSCRIPTEN_KEEPALIVE int gameTicketSurface() { return session ? session->ticketSurface() : 0; }
 EMSCRIPTEN_KEEPALIVE int gameGradeEnabled() { return session && session->gradeEnabled(); }
+EMSCRIPTEN_KEEPALIVE int gameLayers() { return session && session->layersEnabled(); }
 EMSCRIPTEN_KEEPALIVE int gameToggleGrade() { return session && session->toggleGrade(); }
 EMSCRIPTEN_KEEPALIVE int gameSplitReady() { return session && session->splitReady(); }
 EMSCRIPTEN_KEEPALIVE double gameTargetBytes(unsigned index) {
@@ -511,6 +519,7 @@ enum Scan : unsigned {
     scanE = 0x12,
     scanR = 0x13,
     scanT = 0x14,
+    scanI = 0x17,
     scanP = 0x19,
     scanA = 0x1E,
     scanS = 0x1F,
@@ -560,6 +569,8 @@ unsigned edgeFor(unsigned code) {
         return pressFreeze;
     case scanG:
         return pressStats;
+    case scanI:
+        return pressLayers;
     case scanJ:
         return pressGrade;
     case scanK:
@@ -628,6 +639,7 @@ Usage
 Options
   --pipeline       Photometric lights, shadows, probes and temporal anti-aliasing
   --keep-split     Reserve both camera layouts at startup with --pipeline
+  --layers         Inspect camera coverage before depth testing with --pipeline
   --exposure EV    Pipeline exposure offset from -4 to 4 stops (default 0)
   --temperature T  Pipeline white balance from -1 cool to 1 warm (default 0)
   --contrast C     Pipeline contrast from 0.5 to 1.8 (default 1.13)
@@ -666,6 +678,7 @@ Controls
   P freeze and fly or resume, G camera counts and storage
   K keep or release the spare camera layout with --pipeline
   J compare a supplied Pipeline grade with the original look, even while frozen
+  I toggle coverage in --layers mode, including while frozen
   Hold Z for 2x zoom. Keys 1/2/3 select 0.75x/1x/1.5x render scale
   0 restores the startup scale without restarting the shift
   Click locks the mouse. Right-drag looks without locking
@@ -705,6 +718,8 @@ Options parse(const std::vector<std::wstring>& args) {
             options.help = true;
         else if (arg == L"--keep-split")
             options.display.keepSplit = true;
+        else if (arg == L"--layers")
+            options.display.layers = true;
         else if (arg == L"--pipeline")
             options.display.pipeline = true;
         else if (arg == L"--low-power")
@@ -805,6 +820,8 @@ Options parse(const std::vector<std::wstring>& args) {
         throw std::invalid_argument("Choose either --forward or --pipeline");
     if (!options.display.pipeline && options.display.keepSplit)
         throw std::invalid_argument("Add --pipeline to select --keep-split");
+    if (!options.display.pipeline && options.display.layers)
+        throw std::invalid_argument("Add --pipeline to select --layers");
     if (!options.display.pipeline && options.display.grade)
         throw std::invalid_argument("Add --pipeline to apply a colour grade");
     if (!options.display.pipeline && (!options.display.probes || options.display.lens))
@@ -1181,6 +1198,8 @@ int runSmoke(const Options& options) {
                       << std::int64_t(session.targetBytes(0)) << ' ' << std::int64_t(session.targetBytes(1)) << ' '
                       << std::int64_t(session.targetBytes(2)) << '\n';
         }
+        if (options.display.layers)
+            std::cout << "Layers " << int(session.layersEnabled()) << '\n';
         samples.write(std::cout);
         if (const auto effective = session.limitedScale())
             scaleReport = std::format(" | scale {} (effective {:.5g}, main {}x{})", session.scale(),
@@ -1308,6 +1327,8 @@ class Player {
 
     void title(std::wstring_view status) {
         std::wstring line = L"Night Shift  |  " + std::wstring(status) + L"  |  " + adapter_ + L"  |  ";
+        if (options_.display.layers)
+            line += session_->layersEnabled() ? L"Layers on (I)  |  " : L"Layers off (I)  |  ";
         if (won_)
             line += L"Shift complete. R starts another";
         else if (window_.locked)

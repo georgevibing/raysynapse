@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<title>Layer inspection control</title>
+<style>body{margin:0}canvas{display:block}</style>
+<canvas id="probe" width="768" height="192" aria-label="Two rows of overlapping sheets"></canvas>
+<script type="module">
+const canvas = document.querySelector('#probe');
+window.errors = [];
+window.ready = (async () => {
+    const samples = Number(new URLSearchParams(location.search).get('samples') ?? 1);
+    if (![1, 4].includes(samples)) throw Error('Use ?samples=1 or ?samples=4');
+    const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' });
+    if (adapter?.info.isFallbackAdapter !== false) throw Error('Hardware WebGPU required');
+    const gpu = await adapter.requestDevice();
+    gpu.addEventListener('uncapturederror', e => window.errors.push(e.error.message));
+    gpu.lost.then(info => window.errors.push(info.message));
+    const { default: create } = await import('./layer-check.js');
+    const mod = await create({ canvas, preinitializedWebGPUDevice: gpu,
+                               printErr: message => console.error(message) });
+    window.draw = async phase => {
+        if (![0, 1, 2].includes(phase) || !mod._drawPanel(samples, phase))
+            throw Error('Panel failed at phase ' + phase);
+        await gpu.queue.onSubmittedWorkDone();
+        await new Promise(requestAnimationFrame);
+        if (window.errors.length) throw Error(window.errors.join('\n'));
+    };
+    await window.draw(1);
+    const { vendor, architecture, description, device, isFallbackAdapter } = adapter.info;
+    return { samples, vendor, architecture, description, device, isFallbackAdapter };
+})();
+window.ready.catch(error => {
+    console.error(error);
+    document.body.append(String(error));
+});
+</script>
+</html>

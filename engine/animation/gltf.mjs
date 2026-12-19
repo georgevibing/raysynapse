@@ -1,5 +1,6 @@
 // Offline conversion of a default glTF scene to a rig and shared mesh payload.
 import assert from 'node:assert/strict';
+import { statSync } from 'node:fs';
 import { NodeIO, Primitive } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { dequantize, tangents, unweld, weld } from '@gltf-transform/functions';
@@ -332,6 +333,16 @@ function preserveCoverage(mips, cutoff) {
 // texture compression, reserved names and the binary format identifiers.
 export async function compileRig(input, output, options = {}) {
   const { encodeImage, preserveMaterial, basisDirectory, texturePrefix = '' } = options;
+  if (options.requireClip)
+    assert(typeof output === 'string' && /\.rig$/i.test(output), 'Choose a .rig destination for animation preview');
+  if (typeof input === 'string') {
+    const target = statSync(output, { bigint: true, throwIfNoEntry: false });
+    if (target) {
+      const source = statSync(input, { bigint: true });
+      assert(source.dev !== target.dev || source.ino !== target.ino,
+        'Choose a different output file to avoid replacing the source model');
+    }
+  }
   await MeshoptDecoder.ready;
   const io = new NodeIO()
     .registerExtensions(ALL_EXTENSIONS)
@@ -364,6 +375,9 @@ export async function compileRig(input, output, options = {}) {
     ids,
     preserveMaterial,
   );
+  // Only compiled clips count. Source channels may all point outside this scene.
+  if (options.requireClip)
+    assert(clips.length, 'No animation clip in the selected scene. Export animation on its nodes and retry.');
   for (const { image } of images) await decodeJPEG(image);
   const maps = images.map((entry) => (encodeImage ? encodeImage(entry) : entry.image));
   let basis;

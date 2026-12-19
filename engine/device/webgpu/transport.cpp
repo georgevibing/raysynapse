@@ -32,7 +32,7 @@ struct Pipeline::Impl final : MapScene {
     wgpu::BindGroupLayout postLayout;
     wgpu::Sampler clamp;
     Sides lightStates, solids, blends;
-    std::optional<Sides> masked, integrated, alternate;
+    std::optional<Sides> masked, integrated, alternate, layers, maskedLayers;
     wgpu::RenderPipeline post;
 
     // Optional post-resolve HUD, created by the first nonempty setHud,
@@ -182,6 +182,11 @@ struct Pipeline::Impl final : MapScene {
         reverse = quality.reversedDepth;
         program.reversed = reverse;
         solids = pipelines(program);
+        if (quality.layerInspection) {
+            auto count = program;
+            count.countLayers = true;
+            layers = pipelines(count);
+        }
         if (quality.jointFiltering) {
             const auto shaderModule = load("joint-ps");
             Program joint{shaders, vs, shaderModule, outputs, "vsScene", "psScene"};
@@ -195,6 +200,10 @@ struct Pipeline::Impl final : MapScene {
             cutouts.samples = samples;
             cutouts.reversed = reverse;
             masked = pipelines(cutouts);
+            if (quality.layerInspection) {
+                cutouts.countLayers = true;
+                maskedLayers = pipelines(cutouts);
+            }
         }
         program.invalidateMotion = true;
         if (quality.separateCoverage) {
@@ -478,14 +487,18 @@ struct Pipeline::Impl final : MapScene {
              [&](auto& cmds) { draw(cmds, packet.shadows[0], lightStates); }, {0, 0, 0, 0});
         pass("Opaque and transparent", shading, scene.hdr.view, scene.motion.view, scene.depth.view,
              [&](auto& cmds) {
+                 const bool inspect = effects.finish.debug == Finish::layers;
+                 const auto& solid = inspect ? layers.value() : solids;
+                 const auto& cutouts = inspect ? maskedLayers : masked;
                  detail::drawOpaque(
-                     packet.opaque, packet.instances, solids, masked,
+                     packet.opaque, packet.instances, solid, cutouts,
                      [&](auto ids, const Sides& states) {
                          draw(cmds, ids, states, nullptr, stats ? &stats->opaque : nullptr);
                      },
                      effects.jointFiltering ? &integrated.value() : nullptr);
                  if (!packet.transparent.empty()) {
-                     draw(cmds, packet.transparent, blends, nullptr, stats ? &stats->transparent : nullptr);
+                     draw(cmds, packet.transparent, inspect ? solid : blends, nullptr,
+                          stats ? &stats->transparent : nullptr);
                      if (alternate)
                          draw(cmds, packet.transparent, *alternate, nullptr, stats ? &stats->transparent : nullptr);
                  }

@@ -48,6 +48,8 @@ struct Quality {
     // Borrowed for the pipeline lifetime; palettes are read at each draw.
     // Exclusive with computeBend. Requires engine_stage_skinning.
     const render::Skinning* skinning = nullptr;
+    // Create additive raster states for Finish::layers. No additional render targets.
+    bool layerInspection = false;
 };
 
 #ifdef ENGINE_STUDIO_BENCHMARK
@@ -65,14 +67,15 @@ enum class Measurement { none, illuminance, exposed };
 struct Finish {
     static constexpr int shadedNormals = 6; // Inspect the mapped world normal in raster mode.
     static constexpr int albedoMip = 7;     // Estimated base-colour footprint, single-frame raster.
+    static constexpr int layers = 8; // Rasterized coverage after material discard, before depth.
     bool filmic = false;
     float temperature = 0; // Normalized warm/cool white balance in [-1, 1].
     float contrast = 1;    // Display-linear contrast about 0.18 in [0.5, 2].
     float saturation = 1;  // Display-linear chroma scale in [0, 2].
     float bloom = 0;       // Local HDR bloom in [0, 1].
-    int debug = 0;         // 0=off, 1=luminance, 2=velocity, 3=depth, 4=history, 5=HDR headroom, 6=normals, 7=mip.
+    int debug = 0;         // 0=off, 1=luminance, 2=velocity, 3=depth, 4=history, 5=HDR headroom, 6=normals, 7=mip, 8=layers.
     float focusDistance = 1, defocus = 0, shutter = 0, maxBlurPixels = 12;
-    [[nodiscard]] bool inspectsSurface() const { return debug == shadedNormals || debug == albedoMip; }
+    [[nodiscard]] bool inspectsSurface() const { return debug == shadedNormals || debug == albedoMip || debug == layers; }
     bool operator==(const Finish&) const = default;
 };
 
@@ -265,7 +268,7 @@ class Pipeline final {
     unsigned width, height;
     size_t bendSize{};
     bool photometric = false, reversedDepth = false, directionalRefinement = false, hasEnvironment = false;
-    bool jointFiltering = false;
+    bool jointFiltering = false, layerInspection = false;
     float atmosphereHeight = 0;
     std::vector<render::lights::Light> sources;
     render::lights::Options selection;

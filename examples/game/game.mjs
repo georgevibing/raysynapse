@@ -5,6 +5,7 @@ import {BUTTONS, createInput, gradeFields, gradeURL, parseGrade, sizedCanvas} fr
 
 const $ = selector => document.querySelector(selector)
 const params = new URLSearchParams(location.search)
+const inspectLayers = params.has("layers")
 const canvas = $("#view")
 const input = createInput()
 const modeButtons = BUTTONS.freeze | BUTTONS.stats | BUTTONS.fly | BUTTONS.reset
@@ -18,7 +19,7 @@ const modeButtons = BUTTONS.freeze | BUTTONS.stats | BUTTONS.fly | BUTTONS.reset
 const status = window.nightShift = {
     state: "loading", adapter: "", error: "", notes: [], won: false, frames: 0,
     scale: 1, effectiveScale: 1, varnish: false, viewWidth: 0, viewHeight: 0, zoom: 1, frozen: false, stats: false,
-    keepSplit: false, splitReady: false
+    keepSplit: false, splitReady: false, layers: false
 }
 
 class PlayerError extends Error {
@@ -215,9 +216,10 @@ async function lockPointer() {
 function updateHint() {
     const locked = document.pointerLockElement === canvas
     document.body.classList.toggle("locked", locked)
-    $("#hint").textContent = status.frozen ? "Frozen · P to resume"
+    const hint = status.frozen ? "Frozen · P to resume"
         : status.won ? "Shift complete. Press R for another"
         : locked ? "Esc releases the mouse" : allowLock ? "Click to look · or drag" : "Drag to look"
+    $("#hint").textContent = inspectLayers ? (status.layers ? "Layers on" : "Layers off") + " · I to toggle · " + hint : hint
 }
 document.addEventListener("pointerlockchange", () => {
     if (document.pointerLockElement !== canvas) input.release()
@@ -337,6 +339,10 @@ function setupGrade() {
 
 function syncView(buttons = 0) {
     if (buttons & BUTTONS.grade && grade) syncGrade()
+    if (inspectLayers && (buttons & BUTTONS.layers)) {
+        status.layers = Boolean(runtime._gameLayers())
+        updateHint()
+    }
     const scale = runtime._gameRenderScale(), zoom = runtime._gameZoom()
     const viewWidth = runtime._gameViewWidth(), viewHeight = runtime._gameViewHeight()
     const layout = viewWidth !== status.viewWidth || viewHeight !== status.viewHeight ||
@@ -453,6 +459,8 @@ async function boot() {
     const pipeline = params.has("pipeline"), probes = !params.has("no-probes"), lens = params.has("lens")
     if (pipeline && params.has("forward"))
         throw new PlayerError("Conflicting renderers", "Choose ?pipeline or ?forward.")
+    if (!pipeline && inspectLayers)
+        throw new PlayerError("Pipeline required", "Use ?pipeline&layers to inspect camera coverage.")
     if (!pipeline && (!probes || lens))
         throw new PlayerError("Pipeline required", "Use ?pipeline&lens or ?pipeline&no-probes.")
     status.renderer = pipeline ? "pipeline" : "forward"
@@ -463,6 +471,7 @@ async function boot() {
     status.varnish = params.has("varnish")
     const flags = Number(pipeline) | Number(!probes) << 1 | Number(lens) << 2
         | Number(params.has("lines")) << 3 | Number(status.varnish) << 4 | Number(params.has("ticket-run")) << 5
+        | Number(inspectLayers) << 6
     status.scale = scale
     const opened = await openDevice()
     limit = Math.min(8192, opened.limit)
@@ -471,6 +480,10 @@ async function boot() {
     fitCanvas()
     if (runtime._startGame(canvas.width, canvas.height, scale, flags) < 0)
         throw new PlayerError("The station failed to load", message(runtime._gameFailure()))
+    if (inspectLayers) {
+        status.layers = Boolean(runtime._gameLayers())
+        $("#layers").hidden = false
+    }
     if (pipeline && params.has("keep-split")) runtime._setKeepSplit(1)
     if (!pipeline) $("#keep").textContent = "Unavailable in forward. Open with ?pipeline"
     syncView()

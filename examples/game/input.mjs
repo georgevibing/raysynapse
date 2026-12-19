@@ -5,7 +5,7 @@
 export const BUTTONS = Object.freeze({
     interact: 1, flashlight: 2, spawn: 4, remove: 8, fly: 16, reset: 32, split: 64, weather: 128,
     scaleLow: 256, scaleNative: 512, scaleHigh: 1024, scaleReset: 2048, zoom: 4096, portrait: 8192,
-    freeze: 16384, stats: 32768, keep: 1 << 16, grade: 1 << 17
+    freeze: 16384, stats: 32768, keep: 1 << 16, grade: 1 << 17, layers: 1 << 18
 })
 
 // Keep the camera and HUD at the same aspect ratio, even across several displays.
@@ -60,7 +60,7 @@ const SCALE_MASK = BUTTONS.scaleLow | BUTTONS.scaleNative | BUTTONS.scaleHigh | 
 export const EDGE_KEYS = Object.freeze({
     KeyE: "interact", KeyF: "flashlight", KeyN: "spawn", KeyX: "remove",
     Backquote: "fly", KeyR: "reset", KeyV: "split", KeyC: "portrait", KeyT: "weather",
-    KeyP: "freeze", KeyG: "stats", KeyK: "keep", KeyJ: "grade",
+    KeyP: "freeze", KeyG: "stats", KeyK: "keep", KeyJ: "grade", KeyI: "layers",
     Digit1: "scaleLow", Digit2: "scaleNative", Digit3: "scaleHigh", Digit0: "scaleReset"
 })
 

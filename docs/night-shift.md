@@ -90,6 +90,16 @@ The first reservation, a resize or an unmatched resolution can still pause the g
 
 The [camera counts](frame-stats.md#inspect-one-camera-in-pipeline) measure indexed draws and target area. They help separate geometry changes from resolution changes. To measure a slowdown use the [frame cost test](../examples/game/measure/README.md).
 
+### Find overlapping geometry
+
+[Open Night Shift with the layer view](https://georgevibing.github.io/raysynapse/night-shift/?pipeline&layers) or run `./dev.cmd game -- --pipeline --layers`. Press **I** to compare with the lit scene. **P** freezes the simulation while you fly. Use **V** during play to inspect two cameras. The monitor feed keeps its ordinary lighting.
+
+1. Face the counter. Blue and teal mark fewer layers. Gold and ivory mark many. The legend runs from black at zero to white at 64 or more. Counts between labels interpolate.
+2. Tap **N** several times and press **P** before the parcels settle. Fly toward the overlapping boxes. Compare the ties and wrappers with the open floor. Press **G** for draw counts, then **I** to check where the visible surfaces are.
+3. Before removing geometry, [measure the lit path](../examples/game/measure/README.md#inspect-camera-layers) with inspection disabled. Omit `--layers` or remove `&layers` from the address and restart.
+
+Each covered sample counts once per rasterized triangle surviving its material cutout. The test includes hidden surfaces and transparent layers before depth rejection. This can reveal stacked props behind a wall. It cannot tell you how many shader invocations ran or how many milliseconds you would save. [Use the API](../engine/device/README.md#inspect-raster-layers) with your own scene.
+
 ### Inspect printed ink
 
 [Open Night Shift with glossy ink](https://georgevibing.github.io/raysynapse/night-shift/?pipeline&varnish) or run `./dev.cmd game -- --pipeline --varnish`. Press **N**, look down, hold **Z** and move sideways. The print and arrow respond to the changing reflection while the paper stays matte. Press **F** to sweep the flashlight. Turn it off if close glare obscures the lettering. **X** removes the parcel. Omit `varnish` for the original surface. [Paint your own mask](fx.md#paint-roughness-under-a-mask).

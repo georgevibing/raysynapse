@@ -792,6 +792,29 @@ void liveGrade(shift::Game& game) {
     check(!game.gradeEnabled() && !game.status().frozen, "J should work during play too");
 }
 
+void layerView(shift::Game& game) {
+    const auto toggle = press(&shift::Input::layers);
+    game.step(toggle, tick);
+    check(!game.layersEnabled(), "I must do nothing on Pipeline without layer inspection");
+    game.configureLighting(false, true, true);
+    check(game.layersEnabled(), "Layer inspection should start enabled on request");
+    if (!game.status().split)
+        game.step(press(&shift::Input::split), tick);
+    game.step(press(&shift::Input::freeze), tick);
+    const auto ticks = game.status().ticks;
+    const auto eye = game.eye();
+    game.step(toggle, tick);
+    check(!game.layersEnabled() && game.status().frozen && game.status().split &&
+              game.status().ticks == ticks && game.eye() == eye,
+          "I must restore normal shading without moving the frozen split view");
+    game.step(toggle, tick);
+    check(game.layersEnabled() && game.status().ticks == ticks, "I must return to the same frozen frame");
+    game.step(press(&shift::Input::reset), tick);
+    check(game.layersEnabled() && !game.status().frozen, "R must preserve inspection");
+    game.step(toggle, tick);
+    check(!game.layersEnabled(), "I must work during ordinary play");
+}
+
 void keepPreference(shift::Game& game) {
     const auto toggle = press(&shift::Input::keep);
     const auto reset = press(&shift::Input::reset);
@@ -803,6 +826,8 @@ void keepPreference(shift::Game& game) {
     check(game.keepSplit() == startup, "The build option should only set the starting preference");
     game.step(toggle, tick);
     check(game.keepSplit() == startup, "K must not change a forward session");
+    game.step(press(&shift::Input::layers), tick);
+    check(!game.layersEnabled(), "I must not enable layer inspection on forward");
     check(!game.setGrade({1, 0, 1, 1}) && !game.toggleGrade(), "Forward must not accept a grade");
     game.configureLighting(false, false);
     game.setKeepSplit(false);
@@ -819,6 +844,7 @@ void keepPreference(shift::Game& game) {
     game.step(toggle, tick);
     check(!game.keepSplit(), "K should release a retained layout on the next draw");
     liveGrade(game);
+    layerView(game);
 }
 
 void modes(shift::Game& game) {

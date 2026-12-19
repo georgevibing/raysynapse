@@ -17,6 +17,7 @@ node examples/game/measure/run.mjs --adapter "RTX 4090" [options]
 
   --adapter TEXT      Required substring of the hardware adapter's name
   --keep-split        Require both layouts ready in --renderer pipeline trials
+  --layers            Inspect camera coverage with --renderer pipeline
   --switch-scale      Switch to 0.75 with V, return at 1. Default stays at 1
   --ticket FINISH     Inspect a parcel on the scripted route. Choose matte or gloss
   --limit-50mbps      Simulate a 50 Mbit/s download with --backend web
@@ -58,7 +59,7 @@ export function parse(args = process.argv.slice(2)) {
         ...fields,
         help: {...flag, short: "h"}, json: flag, strict: flag, "low-power": flag, "switch-scale": flag, "keep-split": flag, "limit-50mbps": flag,
         adapter: string, backend: string, mode: string, renderer: string, runs: string, ticket: {...string, multiple: true},
-        native: string, web: string, channel: string, out: string, timeout: string
+        native: string, web: string, channel: string, out: string, timeout: string, layers: flag
     }})
     if (v.help) return
     assert(v.adapter?.trim(), "Use --adapter with a hardware adapter name, e.g. --adapter 4090")
@@ -75,6 +76,7 @@ export function parse(args = process.argv.slice(2)) {
     if (values) assert.equal(renderer, "pipeline", "Use grade controls with --renderer pipeline")
     const grade = values ? Object.fromEntries(gradeFields.map(([key], i) => [key, values[i] || 0])) : undefined
     if (v["keep-split"]) assert.equal(renderer, "pipeline", "Use --keep-split with --renderer pipeline")
+    if (v.layers) assert.equal(renderer, "pipeline", "Use --layers with --renderer pipeline")
     if (backend !== "web" && mode === "probe" && renderer === "forward")
         throw Error("Forward GPU probes require --backend web")
     assert(/^[1-6]$/.test(v.runs ?? "1"), "Use --runs 1 to 6")
@@ -87,7 +89,7 @@ export function parse(args = process.argv.slice(2)) {
     return {
         backend, renderer, mode, grade, ticket, channel, out, timeout: Number(v.timeout ?? 180) * 1000, runs: Number(v.runs ?? 1),
         native: resolve(v.native ?? "out/game/player"), web: resolve(v.web ?? "out/game-web/player"),
-        limit50: Boolean(v["limit-50mbps"]), keepSplit: Boolean(v["keep-split"]),
+        limit50: Boolean(v["limit-50mbps"]), keepSplit: Boolean(v["keep-split"]), layers: v.layers,
         switchScale: Boolean(v["switch-scale"]), lowPower: Boolean(v["low-power"]), adapter: v.adapter.trim(), json: v.json, strict: v.strict
     }
 }
@@ -114,7 +116,7 @@ async function inventory(root, native) {
     return files
 }
 
-export function nativeArgs({renderer, count, mode, png, lowPower, switchScale, keepSplit, grade, ticket}) {
+export function nativeArgs({renderer, count, mode, png, lowPower, switchScale, keepSplit, grade, ticket, layers}) {
     const args = ["--" + renderer, "--size", "1920x1080", "--no-vsync", "--scale", "1",
         switchScale ? "--measure-switch" : "--measure", "--smoke", String(count)]
     if (keepSplit) args.push("--keep-split")
@@ -124,7 +126,13 @@ export function nativeArgs({renderer, count, mode, png, lowPower, switchScale, k
     if (grade) for (const [key, value] of Object.entries(grade)) args.push("--" + key, String(value))
     if (ticket) args.push("--ticket-run")
     if (ticket === "gloss") args.push("--varnish")
+    if (layers) args.push("--layers")
     return args
+}
+
+export function nativeLayers(stdout) {
+    const records = stdout.match(/^Layers .*$/gm)
+    return records?.length === 1 && records[0] === "Layers 1"
 }
 
 function nativeRun(root, options) {
@@ -145,7 +153,8 @@ function nativeRun(root, options) {
     const targets = kept && {requested: kept[1] === "1", ready: kept[2] === "1", bytes: kept.slice(3).map(Number)}
     const gradeEnabled = grade ? /^GradeEnabled 1$/m.test(stdout) : undefined
     const ticketSurface = options.ticket ? /^TicketSurface (matte|gloss)$/m.exec(stdout)?.[1] ?? null : undefined
-    return {card: {name}, targets, gradeEnabled, ticketSurface, layouts: layouts ? Number(layouts[1]) : null,
+    const layersEnabled = options.layers ? nativeLayers(stdout) : undefined
+    return {card: {name}, targets, gradeEnabled, ticketSurface, layersEnabled, layouts: layouts ? Number(layouts[1]) : null,
         samples: nativeSamples(stdout), notes: stderr.split(/\r?\n/).filter(Boolean)}
 }
 
@@ -173,7 +182,7 @@ async function run(options) {
     const report = {
         status: "running", started: new Date().toISOString(), revision: revision(),
         host: {platform: platform(), release: release(), cpu: cpus()[0]?.model, node: process.version},
-        settings: {mode, runs, renderer, backend, grade: options.grade, ticket: options.ticket,
+        settings: {mode, runs, renderer, backend, grade: options.grade, ticket: options.ticket, layers: options.layers,
             downloadMbit: options.limit50 ? 50 : null,
             keepSplit: options.keepSplit, switchScale: options.switchScale, lowPower: options.lowPower, adapter: options.adapter, channel: options.channel,
             resolution: [1920, 1080], renderScale: 1, smokeFrames: count, warmup, fixedStepSeconds: 1/60, budgetMs},
@@ -201,6 +210,7 @@ async function run(options) {
                     const raw = native ? nativeRun(root, args) : await browserRun(root, files, args)
                     writeFileSync(join(out, id + ".json"), JSON.stringify(raw) + "\n")
                     if (options.grade) assert.equal(raw.gradeEnabled, true, "Grade inactive or unreported for " + id)
+                    if (options.layers) assert.equal(raw.layersEnabled, true, "Layers inactive or unreported for " + id)
                     if (options.ticket) assert.equal(raw.ticketSurface, options.ticket,
                         id + " requested " + options.ticket + " ticket, saw " + (raw.ticketSurface ?? "no ticket surface"))
                     if (options.keepSplit) {
@@ -211,7 +221,7 @@ async function run(options) {
                     }
                     const summary = summarize(raw.samples, mode, options.switchScale)
                     const item = {id, api, renderer: path, trial, card: raw.card, browser: raw.browser, gradeEnabled: raw.gradeEnabled,
-                        ticketSurface: raw.ticketSurface, targets: raw.targets, layouts: raw.layouts,
+                        ticketSurface: raw.ticketSurface, layersEnabled: raw.layersEnabled, targets: raw.targets, layouts: raw.layouts,
                         notes: raw.notes, startupBodyBytes: raw.startupBodyBytes, summary}
                     if (png) {
                         const bytes = readFileSync(png)

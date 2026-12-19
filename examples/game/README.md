@@ -81,6 +81,7 @@ cmake --build out/game
 | C | Enter free flight facing the clerk, or return to your walking view |
 | Backtick | Fly while the game runs, or return to the previous camera |
 | P | Freeze the action and fly. Press P or backtick to resume |
+| I | Toggle [layers before depth rejection](../../docs/night-shift.md#find-overlapping-geometry) when started with `--pipeline --layers` |
 | G | Show camera counts and Pipeline target storage, or hide the panel |
 | K | Keep both camera layouts ready or release the spare images in Pipeline |
 | V | Follow the clerk in an overhead split view, or close the split |
@@ -156,6 +157,7 @@ In interactive play, `window.nightShift.frozen` and `window.nightShift.stats` re
 |---|---|
 | `--pack PATH` | Station pack. Defaults to `night-line.pack` beside the executable |
 | `--size WxH` | Initial client or smoke size, 16 to 8192 pixels per side. Defaults to 1280x720 |
+| `--layers` | Start the camera coverage view with Pipeline. Use `?pipeline&layers` in Chromium. Press I to restore shading. Omit the option for regular play. |
 | `--varnish` | Change roughness over printed ink only. Works with either renderer. |
 | `--ticket-run` | Start a smoke test with a [parcel inspection](measure/README.md#compare-printed-finishes). |
 | `--scale S` | Render the 3D views at 0.25 to 2 times the window size, in play and smoke runs. Defaults to 1 |

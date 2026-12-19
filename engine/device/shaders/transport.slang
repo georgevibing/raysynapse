@@ -168,7 +168,9 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         Result inspection;
         float3 rgb=saturate(s.n*.5+.5);
         [branch] if(inspectingMip()) rgb=albedoMipColor(du,dv);
-        inspection.hdr=float4(rgb,s.base.a);
+        // Count each surviving layer once, including a blended surface regardless
+        // of opacity. The diagnostic PSO adds red and skips the depth test.
+        inspection.hdr=inspectingLayers()?float4(1,0,0,0):float4(rgb,s.base.a);
         inspection.motion=float4(0);
         return inspection;
     }

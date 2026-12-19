@@ -14,10 +14,16 @@ Press **P** to pause or resume, **J** or **L** to pause and step ten percent in 
 
 ## Reload a running scene
 
-After editing a model in Blender, export it again. Compile a fresh rig outside the directory being served. For example, run `node engine/animation/compile.mjs out/counter/counter.glb out/next.rig`. Once the compiler succeeds, replace the original rig with the new file and press **U** in the viewer.
+In Blender, export the edited model as a GLB with **Animation** enabled. Keep the export outside the served directory. With the [compiler dependencies](../engine/animation/README.md#compile-gltf) installed, write directly to the rig the player uses. For example, refresh the [counter sign](../examples/night-line/README.md#flip-the-counter-sign) in a built web viewer.
 
-- **Windows** rereads the paths supplied at launch. Try the [animated sign](../examples/night-line/README.md#flip-the-counter-sign) or a standalone rig.
-- **Chromium** rereads the fixed files for `?stage`, `?rig` or `?stage&rig`. The combined view uses `demo.pack`, `demo.stage` and `demo.rig` beside `index.html`. Use a source build and serve all the matching player files together. Dropped GLBs, Pocket Cosmos and the built-in browser camera have no reloadable file set.
+```sh
+node engine/animation/compile.mjs --require-clip out/counter/counter.glb out/viewer-web/player/demo.rig
+```
+
+Wait for **Updated**, then press **U**. The compiler replaces the file in one step. If no clip targets the exported scene, it keeps the previous rig. Check the selected scene, action and Animation setting, export again and retry. A clip can hold a single pose. Step with **J/L** to check the movement.
+
+- **Windows** rereads the paths supplied at launch. To share the file above, open `out/viewer/player/model-viewer.exe out/viewer-web/player/demo.rig`. For another player path, change the output argument to match.
+- **Chromium** rereads the fixed files for `?stage`, `?rig` or `?stage&rig`. The combined view uses `demo.pack`, `demo.stage` and `demo.rig` beside `index.html`. If serving the counter example from `out/counter/web`, use `out/counter/web/demo.rig` as the output. Dropped GLBs, Pocket Cosmos and the built-in browser camera have no reloadable file set.
 
 **U** starts the first clip in the new orbit and leaves any take or flight. Quality and Studio settings carry over. Initial seek and pause arguments apply at startup. Finish replacing every matching file before pressing the key. The player reads them separately and rebuilds the scene synchronously. Expect a short pause. Use this while authoring.
 

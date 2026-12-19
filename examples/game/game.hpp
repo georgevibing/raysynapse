@@ -52,6 +52,7 @@ struct Input {
     bool freeze{}; // Pause the shift and fly from this view. Freeze or fly returns.
     bool keep{};   // Toggle Pipeline's spare camera layout, including during a pause.
     bool grade{};  // Compare the supplied grade with the authored look.
+    bool layers{}; // Inspect coverage if the Pipeline was created with inspection enabled.
     Resolution resolution{}; // Host command. Session passes the selected scale to draw().
 };
 
@@ -134,8 +135,9 @@ class Game {
         return views;
     }
     void showVolumes(bool enabled) { volumes = enabled; }
-    void configureLighting(bool room, bool lens) {
+    void configureLighting(bool room, bool lens, bool layerInspection = false) {
         pipelineView = true; // Session selects Pipeline before the first input frame.
+        allowLayers = showLayers = layerInspection;
         effects.probes = room ? night_probe::volume() : engine::materials::Probes{};
         effects.center = {0, 1.15f, 2.4f};
         effects.extent = 6.6f;
@@ -153,6 +155,7 @@ class Game {
         cut = true;
     }
     [[nodiscard]] bool won() const { return status_.step == Step::clear; }
+    [[nodiscard]] bool layersEnabled() const { return pipelineView && showLayers; }
 
     // Select all four values atomically, even while paused. R preserves this
     // session preference. J has no effect until a grade has been supplied.
@@ -315,6 +318,7 @@ class Game {
     engine::gpu::Effects effects;
     std::optional<Grade> selectedGrade;
     bool useGrade = false;
+    bool allowLayers = false, showLayers = false;
     float pipelineExposure = Grade{}.exposure();
     void applyGrade() {
         // All three cameras consume the same settings. Pipeline detects an
@@ -541,6 +545,10 @@ inline void Game::step(const Input& raw, float dt) {
     }
     if (in.grade)
         toggleGrade();
+    if (in.layers && pipelineView && allowLayers) {
+        showLayers = !showLayers;
+        cut = true;
+    }
     if (in.freeze || status_.frozen) {
         freezeStep(in, dt);
         return;
@@ -1391,9 +1399,12 @@ inline void Game::draw(Display& device, unsigned width, unsigned height, float r
         const auto index = target == playerTarget ? 0u : target == feedTarget ? 1u : 2u;
         auto* report = showCounts ? &counts[index] : nullptr;
         if constexpr (physical) {
-            view.sampling = target == feedTarget ? render::Sampling::single : render::Sampling::temporal;
+            const bool inspect = showLayers && target != feedTarget;
+            view.sampling = target == feedTarget || inspect ? render::Sampling::single : render::Sampling::temporal;
             auto grading = effects;
-            if (target != playerTarget)
+            if (inspect)
+                grading.finish.debug = engine::gpu::Finish::layers;
+            if (target != playerTarget || inspect)
                 grading.finish.shutter = grading.finish.defocus = 0;
             if (grading.finish.defocus > 0)
                 grading.finish.focusDistance = focusDistance();
@@ -1478,6 +1489,30 @@ inline void Game::overlay(const render::Perspective& lens, float width, float he
         hud.rect({x + edge, y + h, w - edge, edge}, {.015f, .025f, .025f, .65f * alpha});
         hud.rect({x, y, w, edge}, {.86f, .69f, .39f, .58f * alpha});
     };
+
+    // The inspection key replaces the temporary tutorial, even during frozen flight.
+    // Swatches are display values. Label each count so the key also works in grayscale.
+    if (layersEnabled() && height >= 180 && width >= 80) {
+        constexpr std::array names{"0"sv, "1"sv, "2"sv, "3"sv, "4"sv, "8"sv, "16"sv, "32"sv, "64+"sv};
+        constexpr std::array colors{0x000000, 0x2a3252, 0x365090, 0x26689e, 0x0e82a0,
+                                    0x2eac9c, 0xf0b24e, 0xffda8c, 0xfffaf2};
+        const float k = std::min(s, (width - 2 * pad) / 276);
+        const float y = height - pad - 15 * s;
+        if (k >= .75f) {
+            hud.rect({pad, y, 276 * k, 15 * k}, {.02f, .04f, .06f, .97f});
+            label("I LAYERS", pad + 5 * k, y + 4 * k, k, ivory);
+            for (std::size_t i = 0; i < names.size(); ++i) {
+                const float x = pad + (58 + 23 * float(i)) * k;
+                const auto rgb = colors[i];
+                hud.rect({x - k, y + 3 * k, 9 * k, 9 * k}, {.45f, .46f, .48f, 1});
+                hud.rect({x, y + 4 * k, 7 * k, 7 * k},
+                         {float(rgb >> 16) / 255, float((rgb >> 8) & 255) / 255, float(rgb & 255) / 255, 1});
+                label(names[i], x + 10 * k, y + 4 * k, k, ivory);
+            }
+        } else {
+            label("I LAYERS", pad, y + 4 * s, 1, ivory);
+        }
+    }
 
     // The inspection card replaces the objective. Keep the centre clear in flight.
     float headerBottom = pad + 2 * row + 10 * s;
@@ -1707,7 +1742,7 @@ inline void Game::overlay(const render::Perspective& lens, float width, float he
     const auto second = brief ? "K KEEP V SPLIT P FREEZE"sv : weatherHook ? "N PARCEL  X REMOVE  V SPLIT  T WEATHER  R RESET"sv
                                     : "N PARCEL  X REMOVE  V SPLIT  T DUST  R RESET"sv;
     const float fade = std::clamp((14 - time) / 2, 0.f, 1.f);
-    if (fade > 0) {
+    if (fade > 0 && !layersEnabled()) {
         const float scale = std::min(fit(first, s), fit(second, s));
         const auto span = std::max(font::width(first, scale), font::width(second, scale));
         plate(pad - 3 * s, height - pad - 2 * row - 3 * s, span + 6 * s, 2 * row + 4 * s, .83f * fade);

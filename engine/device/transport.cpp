@@ -43,6 +43,7 @@ void Device::prepareMaps(std::span<const MaterialMap> maps) const {
 void Pipeline::initShadows(const render::Scene& scene, const Quality& quality) {
     shadowScene = &scene;
     reversedDepth = quality.reversedDepth;
+    layerInspection = quality.layerInspection;
     hasEnvironment = quality.environment != nullptr;
     gpuDeformation = quality.computeBend || quality.skinning != nullptr;
     renderer.output().firstDynamic = scene.deform.firstDraw;
@@ -210,6 +211,8 @@ void Pipeline::setLights(std::span<const render::lights::Light> lights, render::
 void Pipeline::checkProfile(const render::ViewInput& input, const Lighting& lighting,
                             const Effects& effects) const {
     detail::validateFinish(effects.finish);
+    if (effects.finish.debug == Finish::layers && !layerInspection)
+        throw std::invalid_argument("Enable Quality::layerInspection when creating the raster pipeline");
     if (effects.finish.inspectsSurface() &&
         (tracing() || effects.measurement != Measurement::none || effects.filterNormals ||
          effects.jointFiltering || input.sampling != render::Sampling::single))
@@ -293,6 +296,8 @@ void validatePages(unsigned count, unsigned size, bool directionalRefinement,
     render::shadows::validate(count, size, options);
 }
 void validateQuality(const Quality& quality) {
+    if (quality.layerInspection && (quality.tracing != Tracing::raster || quality.separateCoverage))
+        throw std::invalid_argument("Layer inspection requires raster without separate transparent coverage");
     if (quality.differentialMotion) {
         if (!quality.photometric)
             throw std::invalid_argument("Differential motion requires photometric rendering");
@@ -375,7 +380,7 @@ void validateFinish(const Finish& finish) {
         !std::isfinite(finish.contrast) || finish.contrast < .5f || finish.contrast > 2.f ||
         !std::isfinite(finish.saturation) || finish.saturation < 0.f || finish.saturation > 2.f ||
         !std::isfinite(finish.bloom) || finish.bloom < 0.f || finish.bloom > 1.f || finish.debug < 0 ||
-        finish.debug > Finish::albedoMip || !(finish.focusDistance > 0 && std::isfinite(finish.focusDistance)) ||
+        finish.debug > Finish::layers || !(finish.focusDistance > 0 && std::isfinite(finish.focusDistance)) ||
         !(finish.defocus >= 0 && finish.defocus <= 32) || !(finish.shutter >= 0 && finish.shutter <= 1) ||
         !(finish.maxBlurPixels >= 1 && finish.maxBlurPixels <= 32))
         throw std::invalid_argument("Invalid display finish parameters");

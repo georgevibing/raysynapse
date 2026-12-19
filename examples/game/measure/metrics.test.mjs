@@ -2,8 +2,36 @@
 import {strict as assert} from "node:assert"
 import {test} from "node:test"
 import {warmup, duration, prefix, budgetMs, nativeSamples, stats, summarize} from "./metrics.mjs"
-import {confirmAdapter, passTimes, playerQuery} from "./webgpu.mjs"
-import {nativeArgs, parse} from "./run.mjs"
+import {browserLayers, confirmAdapter, passTimes, playerQuery} from "./webgpu.mjs"
+import {nativeArgs, nativeLayers, parse} from "./run.mjs"
+
+test("layers require an explicit Pipeline run on both APIs in every measurement mode", () => {
+    for (const mode of ["check", "time", "probe"]) {
+        const args = ["--adapter", "4090", "--mode", mode]
+        for (const renderer of [[], ["--renderer", "both"], ["--renderer", "forward"]])
+            assert.throws(() => parse([...args, ...renderer, "--layers"]), /--renderer pipeline/)
+        args.push("--renderer", "pipeline", "--keep-split", "--switch-scale")
+        const count = mode === "check" ? prefix : warmup + duration
+        const base = {...parse(args), count}
+        const request = {...parse([...args, "--layers"]), count}
+        assert.equal(base.layers, undefined)
+        assert.equal(request.layers, true)
+        assert(!nativeArgs(base).includes("--layers"))
+        assert.doesNotMatch(playerQuery(base), /layers/)
+        assert.deepEqual(nativeArgs(request), [...nativeArgs(base), "--layers"])
+        assert.equal(playerQuery(request), playerQuery(base) + "&layers")
+        assert.equal(nativeArgs(request).includes("--gpu-probe"), mode === "probe")
+    }
+})
+
+test("the layers result requires unambiguous end-of-run activation", () => {
+    assert(nativeLayers("Renderer pipeline\r\nLayers 1\r\nSmoke frames 252 of 252\r\n"))
+    for (const stdout of ["", "Layers 0", "Layers 10", "Layers 1\nLayers 0", "Requested Layers 1"])
+        assert.equal(nativeLayers(stdout), false)
+    assert(browserLayers({layers: true}, 1))
+    for (const [status, value] of [[{}, 1], [{layers: false}, 1], [{layers: true}, 0], [{layers: true}, undefined]])
+        assert.equal(browserLayers(status, value), false)
+})
 
 test("parcel inspection selects the same finish on native and web without changing ordinary runs", () => {
     for (const mode of ["check", "time", "probe"]) {

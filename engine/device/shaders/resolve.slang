@@ -277,6 +277,19 @@ float4 catmullWeights(float f) {
     float a=f*f,b=a*f;
     return float4(-.5*f+a-.5*b,1.-2.5*a+1.5*b,.5*f+2.*a-1.5*b,-.5*a+.5*b);
 }
+// Display codes, like the other surface inspectors. Interpolate *after*
+// averaging MSAA samples so a half-covered first layer reads half the single-layer code.
+float3 layerColor(float count) {
+    float3 c=float3(42,50,82)*saturate(count);
+    c=lerp(c,float3(54,80,144),saturate(count-1.));
+    c=lerp(c,float3(38,104,158),saturate(count-2.));
+    c=lerp(c,float3(14,130,160),saturate(count-3.));
+    c=lerp(c,float3(46,172,156),saturate((count-4.)*.25));
+    c=lerp(c,float3(240,178,78),saturate((count-8.)*.125));
+    c=lerp(c,float3(255,218,140),saturate((count-16.)*.0625));
+    return lerp(c,float3(255,250,242),saturate((count-32.)*.03125))/255.;
+}
+
 Resolved psResolve(float4 position:SV_Position) {
     int2 pixel=int2(position.xy);
     // Inspect the actual covered samples over black, without sky, colour
@@ -289,7 +302,7 @@ Resolved psResolve(float4 position:SV_Position) {
         float3 rgb=sceneColor.Load(int3(pixel,0)).rgb;
 #endif
         Resolved inspection;
-        inspection.display=float4(rgb,1);
+        inspection.display=float4(inspectingLayers()?layerColor(rgb.r):rgb,1);
         inspection.history=float4(0);
         return inspection;
     }

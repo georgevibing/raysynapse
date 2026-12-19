@@ -10,7 +10,8 @@ struct Constants {
 [[vk::binding(0,0)]] ConstantBuffer<Constants> frame : register(b0);
 // Mirrors Finish::inspectsSurface. The mode is uniform across a draw.
 bool inspectingMip() { return frame.finishBloom.y==7.; }
-bool inspectingSurface() { return frame.finishBloom.y==6. || inspectingMip(); }
+bool inspectingLayers() { return frame.finishBloom.y==8.; }
+bool inspectingSurface() { return frame.finishBloom.y>=6.; }
 float2 projectUV(float4 clip) {
     return clip.xy/max(1e-6,clip.w)*float2(.5,-.5)+.5;
 }
