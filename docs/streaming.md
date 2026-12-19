@@ -39,9 +39,31 @@ int main() {
 
 With a device, create it **after** reserving the stream. Call `device.render(packet)` after `prepare`, or let `pipeline.draw(view, light, effects, stream.policy())` prepare its own packet. Flush once on the render thread before the first view and submit before the next flush. Keep the scene alive at the same address. Never change stream state between recording and submitting a frame.
 
+## Animate vertices while pages change
+
+For a fixed mesh that bends, keep the index buffer and upload one contiguous pose. A second part of the same scene can keep replacing whole meshes and textures. [Tidal Relay](../examples/orbit/README.md#bend-the-wings) does this for the moving wings and the reef. Use the same path for a flag above a changing street, for example.
+
+1. Build static geometry first. Put the animated vertices and their draws last. Static draws must use only static vertices. Multiple animated draws can share vertices.
+2. Set each animated draw's local bounds to enclose **all poses** before creating the stream. Keep those bounds and indices fixed. Save the absolute draw and vertex offsets where the animated part begins.
+3. Give both offsets to the stream. It appends its own mesh pages. Keep the stream as the only writer of the deformation range for the life of the scene.
+
+```cpp
+using engine::render::MeshStream;
+MeshStream stream(scene, {.capacity = 12, .triangles = 144},
+                  MeshStream::Prefix{firstAnimatedDraw, firstAnimatedVertex});
+// Build the world and device here. Each time the pose changes, pass the
+// complete animated span in the original order, without any stream pages.
+stream.publishVertices(pose);
+stream.flush(64 * 1024);
+```
+
+Publish before updating the world and drawing. The vertices are copied. The source span can go out of scope. Use ordinary vertex colours in [0, 1], unit normals, orthogonal unit tangents and handedness ±1. The stream checks that each position fits the intersection of its draws' boxes. A rejected pose leaves the previous pose and revision intact. Correct the input or rebuild the scene with wider bounds. Do not mix in a separate animation writer, packed previous positions, compute skinning or GPU bending on the same range.
+
+The example's 64 KiB budget applies to pages. Count the pose separately at 64 bytes per vertex per publication. There is also a CPU bounds cache of two three-component vectors per animated vertex. The device may copy the whole dynamic range if the recorded history cannot describe all pending edits. Skip unchanged poses. For rigid objects use node transforms. Omit the prefix entirely for a page-only stream.
+
 ## Schedule changes
 
-- Finish the static scene first. The stream reserves the exclusive deformation suffix, including one hidden spare page. Every page has one root node, one draw and one fixed material slot. Keep these out of other pools and writers. Choose capacity before constructing a [World](gameplay.md), renderer or device.
+- Finish all fixed-topology content first. The stream owns the dynamic range, including the optional animated vertices and one hidden spare page. Every page has one root node, one draw and one fixed material slot. Keep these out of other pools and writers. Choose capacity before constructing a [World](gameplay.md), renderer or device.
 - `add(mesh, material, world)` returns a stable `MeshStream::Handle`. A new handle counts toward `live()` immediately and stays hidden until its first publication. `ready(id)` means some version is drawable. `draw(id)` returns its **current** physical draw ID, which can change on replacement.
 - `replace`, `material` and `maps` coalesce by handle. A partial replacement writes into a hidden page. The old version stays visible until the last triangle and its material and maps can all publish together. A newer mesh restarts that upload. `move(id, matrix)` moves the old and pending versions together. `remove` hides the mesh immediately, cancels pending work and invalidates the handle. Call `flush` even after the last removal to retire old map bindings.
 - For [background loads](loading.md), issue `auto ticket = stream.request(id)` before starting a decode. Deliver the geometry on the render thread with `stream.complete(ticket, mesh)`. It returns false for a stale, duplicate or superseded completion. A failed decode can leave the prior mesh visible. The host chooses what to load or evict, and owns file I/O and worker lifetimes.

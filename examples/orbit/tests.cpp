@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <exception>
 #include <iostream>
 #include <limits>
@@ -238,6 +239,96 @@ void gardens() {
             "Garden storage remains fixed");
 }
 
+// Independent vertical ray through the actual triangles. A mark's rectangular
+// projection can overlap another one even where its stencil is transparent.
+double topAt(vec2 point, std::span<const engine::render::Vertex> mesh, std::span<const std::uint32_t> indices,
+             const engine::render::Texture* stencil = nullptr) {
+    double top = -std::numeric_limits<double>::infinity();
+    for (std::size_t i = 0; i < indices.size(); i += 3) {
+        const auto& a = mesh[indices[i]];
+        const auto& b = mesh[indices[i + 1]];
+        const auto& c = mesh[indices[i + 2]];
+        const glm::dvec3 p(a.position), u = glm::dvec3(b.position) - p, v = glm::dvec3(c.position) - p;
+        const double det = u.x * v.z - u.z * v.x;
+        if (std::abs(det) < 1e-12)
+            continue;
+        const double x = point.x - p.x, z = point.y - p.z;
+        const double s = (x * v.z - z * v.x) / det, t = (z * u.x - x * u.z) / det;
+        if (s < -1e-5 || t < -1e-5 || s + t > 1.00001)
+            continue;
+        if (stencil) {
+            const auto uv = a.uv + float(s) * (b.uv - a.uv) + float(t) * (c.uv - a.uv);
+            const auto column = unsigned(uv.x * float(stencil->width)), row = unsigned(uv.y * float(stencil->height));
+            if (stencil->bytes.at(4 * (row * stencil->width + column) + 3) < 128)
+                continue;
+        }
+        top = std::max(top, p.y + s * u.y + t * v.y);
+    }
+    return top;
+}
+
+void flex() {
+    auto wings = art::flexWings();
+    const auto stencil = art::mantaStencil();
+    const std::vector initial(wings.vertices().begin(), wings.vertices().end());
+    const auto left = art::mantaWing(-1), right = art::mantaWing(1);
+    for (float time : {.4f, .8f, 1.2f, 0.f}) {
+        require(wings.pose(time) && !wings.pose(time), "Each wing pose publishes only once");
+        for (unsigned side : {0u, 1u}) {
+            const auto& rest = side ? right : left;
+            bool root = false;
+            float travel = 0;
+            for (std::size_t i = 0; i < rest.vertices.size(); ++i) {
+                const auto p = rest.vertices[i].position, q = wings.wing(side)[i].position;
+                if (std::abs(p.z) < .04001f) {
+                    require(p == q, "Flex keeps the wing hinge fixed");
+                    root = true;
+                }
+                travel = std::max(travel, std::abs(p.y - q.y));
+            }
+            require(root && travel > .01f, "Both wings bend away from the undeformed mesh");
+        }
+        const vec2 overlap(.045f, .52f);
+        double below = topAt(overlap, wings.wing(1), wings.indices(1));
+        require(std::isfinite(below), "The overlap probe hits the right wing");
+        for (unsigned layer : {0u, 1u}) {
+            const auto& ink = wings.mark(layer);
+            const float lift = layer ? .0028f : .0013f;
+            const auto start = wings.markStart(layer);
+            for (std::size_t i = 0; i < ink.vertices.size(); ++i) {
+                const auto& v = ink.vertices[i];
+                const auto& first = initial.at(start + i);
+                const auto anchor = first.position - lift * first.normal;
+                const auto p = v.position - lift * v.normal;
+                const double y = topAt({anchor.x, anchor.z}, wings.wing(1), wings.indices(1));
+                require(v.normal.y > 0 && std::abs(p.x - anchor.x) < 1e-6f && std::abs(p.z - anchor.z) < 1e-6f &&
+                            std::abs(p.y - y) < 1e-5 && v.uv == first.uv && wings.vertices()[start + i].position == v.position,
+                        "Each published mark stays on the dorsal surface without sliding or leaking through");
+            }
+            const double above = topAt(overlap, ink.vertices, ink.indices, &stencil);
+            require(above > below + .001, "At the painted overlap the pearl sits above the sweep above the skin");
+            below = above;
+        }
+    }
+    require(wings.vertices().size() == initial.size() &&
+                std::memcmp(initial.data(), wings.vertices().data(), wings.vertices().size_bytes()) == 0,
+            "Replaying time zero exactly restores skin, markings and lighting frames");
+
+    auto setup = art::build(true);
+    require(setup.wings.has_value(), "The real scene keeps the flex option active");
+    Gardens garden(setup.scene, {setup.firstDraw, setup.firstVertex});
+    MapSink sink;
+    sink.reject = false;
+    garden.tick(0, false, sink);
+    const auto revision = setup.scene.deform.revision;
+    setup.wings->pose(.4f);
+    const auto vertices = setup.wings->vertices();
+    garden.publishVertices(vertices);
+    require(revision && setup.scene.deform.revision == revision + 1 &&
+                std::memcmp(setup.scene.vertices.data() + setup.firstVertex, vertices.data(), vertices.size_bytes()) == 0,
+            "The live garden stream publishes the whole wing pair and markings after a page update");
+}
+
 void scenery() {
     namespace play = engine::render::game;
     auto scenery = art::build();
@@ -279,6 +370,7 @@ int main() {
         robustness();
         soak();
         gardens();
+        flex();
         scenery();
         std::cout << "Tidal Relay checks passed\n";
         return 0;

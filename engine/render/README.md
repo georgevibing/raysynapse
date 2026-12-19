@@ -12,7 +12,7 @@ For a game, set a positive `Perspective::orthoHeight` for an [orthographic camer
 
 Set `scene.instanceRuns = true` before constructing the renderer and device to retain authored opaque order. This can save draw calls on repeated geometry at the cost of front-to-back sorting. Transparent sorting still runs. For a matched individual-draw comparison set `scene.preserveOpaqueOrder = true` in both scenes and change only `instanceRuns`. Both flags default to false. For a custom sink, [encodeInstances](encode.hpp) passes the original first draw ID, first index, index count and instance count. A gap in visible IDs, a different index range or a new material ends a run. Keep instance data in original draw order. Set the flag to false and recreate both objects to restore individual submissions.
 
-For [live mesh replacement](../../docs/streaming.md), reserve `MeshStream` pages before binding the renderer. To inspect hit volumes or improve the order of overlapping glass, see [debug geometry and transparent sorting](../../docs/draw-tools.md).
+For [live mesh replacement](../../docs/streaming.md), reserve `MeshStream` pages before binding the renderer. Use an optional [`MeshStream::Prefix`](../../docs/streaming.md#animate-vertices-while-pages-change) for fixed-topology animation before those pages. Keep the stream as the only writer and call `publishVertices` with a complete pose inside the original bounds. To inspect hit volumes or improve the order of overlapping glass, see [debug geometry and transparent sorting](../../docs/draw-tools.md).
 
 ### Edit surface roughness
 

@@ -83,7 +83,9 @@ class Gardens {
 
   public:
     static constexpr std::size_t budget = 64 * 1024;
-    explicit Gardens(engine::render::Scene& scene) : pages(scene, {beds, pageTriangles, mapLimit}) {}
+    explicit Gardens(engine::render::Scene& scene, Stream::Prefix prefix = {})
+        : pages(scene, {beds, pageTriangles, mapLimit}, prefix) {}
+    void publishVertices(std::span<const engine::render::Vertex> wings) { pages.publishVertices(wings); }
     auto policy(auto base) const { return pages.policy(std::move(base)); }
 
     // One resident half of the 24 sectors follows the current. Evictions

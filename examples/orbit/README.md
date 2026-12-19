@@ -22,6 +22,16 @@ From the repository root, run `./dev orbit` or `./dev.cmd orbit` in PowerShell. 
 | Backtick | Enter free flight or return to the overhead view. Play waits. WASD moves, Q and E change height, dragging looks |
 | Escape | Quit on Windows |
 
+## Bend the wings
+
+Try `./dev.cmd orbit -- --flex --msaa4` or [play with both options in a browser](https://georgevibing.github.io/raysynapse/tidal-relay/?flex&msaa4). Start the game and watch for the mantas crossing the tow line. The turquoise sweep and cream spot on one fin follow its curve as the school banks. The opposite wing is unmarked. The surrounding reef continues to replace meshes.
+
+- **Flex** adds a travelling bend to the existing flaps. The school shares one deforming pair of fins, with individual flaps and steering. The [wing geometry](manta.hpp) uses [surface bindings](../../docs/fx.md#print-on-a-bending-mesh). The [pattern](reef.hpp) comes from an original 128 × 128 mask generated at startup. [Gardens](gardens.hpp) submits poses and page replacements through [one stream](../../docs/streaming.md#animate-vertices-while-pages-change).
+- **MSAA** uses four coverage samples to smooth edges. It uses more memory. It does not accumulate history or stabilize highlights within a triangle. Remove `--msaa4` or the `msaa4` query flag for one sample.
+- Drop `--flex` or the `flex` query flag to keep only rigid flapping. If the projection misses a replacement fin, the game keeps the rigid version. The smoke report shows the active `game.flex` and `game.samples`. The two options are independent and both start off.
+
+For the same delivery on Windows, run `out/orbit/player/orbit.exe --flex --msaa4 --size 1672x941 --smoke 900 --capture out/tow.png`. On the web use `?flex&msaa4&smoke=900`. Compare with the same seed and size without `flex`. Points and hull should agree. At the crowded delivery the newest score stays at its event, with older labels shifted clear if space permits.
+
 ## Rules worth knowing
 
 - Each buoy unloaded in one visit pays 50 points more than the one before. A long line earns more and is easier to cut.
@@ -74,7 +84,7 @@ cmake --build out/orbit --target orbit-tests --config Release
 ctest --test-dir out/orbit -C Release --output-on-failure
 ```
 
-After `make orbit-web`, use the [Playwright setup](../game/review.md#run-it) and run `node examples/orbit/review.mjs --adapter 4090 --out out/reef-check`. Supply the expected adapter and a new folder. The check saves the overhead route, runs a four-second soak and tests free flight, a portrait resize, return and restart. It also intercepts a missing `orbit.data` file and checks that **Reload** recovers. It rejects software rendering and records the browser and adapter in `report.json`.
+After `make orbit-web`, use the [Playwright setup](../game/review.md#run-it) and run `node examples/orbit/review.mjs --adapter 4090 --out out/reef-check`. Supply the expected adapter and a new folder. The check saves the stock route and the marked school at tick 900, runs a four-second soak and tests free flight, a portrait resize, return and restart with both options active. It also intercepts a missing `orbit.data` file and checks that **Reload** recovers. It rejects software rendering and records the browser and adapter in `report.json`.
 
 ## Run the streaming soak
 
@@ -102,9 +112,9 @@ The pilot plays in real time. Gardens moves through sectors at four times normal
 
 ## Limits
 
-- The scene uses one sample per pixel and no temporal filter, so thin edges can shimmer.
+- The default uses one sample per pixel. Neither setting uses temporal filtering, so thin edges can shimmer.
 - The sun shadow map covers the arena. Parts of the coral frame outside it receive no shadow.
 - Actor pools are fixed. A full particle pool drops decoration and never gameplay.
 - The best score lasts until the game closes. There is no sound or gamepad input.
 - The Windows picture pauses while the window is being dragged or resized.
-- A seed repeats on the same build. Compilers can differ in the last digit of trigonometry, so Windows and browser runs may diverge.
+- The same seed draws coral placement and particle parameters in a fixed order on both platforms. Floating-point differences can still accumulate during play.
