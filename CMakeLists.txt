@@ -21,4 +21,13 @@ if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING AND TARGET engine-assets AND TARGET en
         target_link_options(golden-assets-tests PRIVATE -sENVIRONMENT=node -sNODERAWFS=1 -sALLOW_MEMORY_GROWTH=1)
     endif()
     add_test(NAME golden-assets-tests COMMAND golden-assets-tests "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/golden")
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/node_modules/@gltf-transform/core/package.json")
+        find_program(RAYSYNAPSE_NODE node NO_CMAKE_FIND_ROOT_PATH)
+        if(RAYSYNAPSE_NODE)
+            add_test(
+                NAME import-matrix-tests
+                COMMAND "${RAYSYNAPSE_NODE}" --test "${CMAKE_CURRENT_SOURCE_DIR}/tools/import-matrix.test.mjs"
+                WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+        endif()
+    endif()
 endif()
