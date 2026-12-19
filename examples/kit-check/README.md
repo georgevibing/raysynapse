@@ -13,9 +13,23 @@ Run these in a Visual Studio x64 developer shell with `slangc` on PATH. The outp
 
 For WebGPU configure with `emcmake`, set `PLAYWRIGHT_PATH` to a Playwright package and run `node examples/kit-check/check.mjs --web out/kit-check-web/player out/kit-check-web/shots`.
 
-The check passes when all of these hold with the sun map and with shadow pages.
+The check passes when all of these hold with the sun map, with shadow pages and with [sun cascades](../../docs/sun-shadows.md).
 
 - A fully dissolved object matches a hidden one, shadow included.
 - A shader that is loaded but not selected matches the stock surface.
 - Toon and dissolve change the image.
 - The same text gives identical pixels through `Pipeline::setHud`, `Pipeline::present` and `Device::present`, also after new characters arrive and after the sheet overflows.
+
+## Sun cascades over a long ground
+
+The same run draws a 480 m ground with four 2 × 10 × 2 m posts 2, 10, 40 and 120 m away and a 160 m beam, under a sun 35° up, with four cascades of 1024 out to 160 m. [reach.mjs](reach.mjs) re-fits the cascades from the camera to know which one shades each point, then checks at 4K:
+
+- every post's shadow is at least 30% darker than the lit ground beside it, through the window, a render target, four samples and an orthographic camera,
+- the shadow edge of the 2 m post is at most 4 cm from 10% to 90%,
+- a dissolved post or beam leaves the same image as a hidden one, in every cascade,
+- turning 90° in 120 steps from 30 m up, and walking 20 m in 120 steps from 8 m up, no shadow edge moves more than a texel of its cascade between frames and no point away from an edge changes from lit to shadowed,
+- along the beam's shadow and the lit ground beside it, no step in a blend band between cascades exceeds 2 colour codes,
+- a cut to another place matches a new pipeline that never saw the first view.
+
+The thresholds are fixed. A failure names the frame, the point and its cascade.
+
