@@ -125,7 +125,7 @@ material.displacement = .25f; // In mesh units, like the function. Culling and s
 
 kit-check [compares a travelling wave](../examples/kit-check/README.md#moving-surfaces) with the analytic curve on both GPU backends.
 
-The design follows the vertex stage of shipped surface shader systems: Unity's [Shader Graph vertex block](https://docs.unity3d.com/Packages/com.unity.shadergraph@17.0/manual/Master-Stack.html) with its object-space position, and Unreal's [World Position Offset](https://dev.epicgames.com/documentation/en-us/unreal-engine/using-world-position-offset-in-unreal-engine), whose `Max World Position Offset Displacement` bounds culling and shadows in the same way as `displacement`. Both evaluate the previous frame's offset for motion vectors, as here.
+The hook works in the same space as shipped engines: the Position block of Unity's [Shader Graph vertex context](https://docs.unity3d.com/Packages/com.unity.shadergraph@17.0/manual/Built-In-Blocks.html) is an object-space position, and Godot's [`VERTEX` in `vertex()`](https://docs.godotengine.org/en/stable/tutorials/shaders/shader_reference/spatial_shader.html) is in model space by default. Both pages leave culling bounds and motion vectors to other settings.
 
 ## Where it does not apply
 
