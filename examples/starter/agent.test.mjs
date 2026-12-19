@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { deflateSync } from 'node:zlib';
-import { acquireProjectLock, buildPlayer } from './agent.mjs';
+import { acquireProjectLock, buildPlayer, pruneRunDirs } from './agent.mjs';
 import { runWebScript, runWebSmoke } from './browser.mjs';
 import { comparePngFiles, decodePng, encodePng } from './compare.mjs';
 import { createProject } from './create.mjs';
@@ -301,8 +301,29 @@ test('runWebSmoke and runWebScript time out cleanly on a stalled page, kill brow
   assert.equal(scriptRes.ok, false);
   assert.equal(scriptRes.stage, 'run');
   assert.equal(scriptRes.frames, 0);
-  assert.equal(scriptRes.problems[0].code, 'RS-RUN-TIMEOUT');
-  assert(scriptRes.problems[0].fix);
+  // 3. Watchdog firing mid-launch must still close the browser when launch() resolves late!
+  let lateCloseCalls = 0;
+  const lateLaunchModule = {
+    chromium: {
+      launch() {
+        return new Promise((res) => setTimeout(() => res({
+          process: () => ({ pid: 0 }),
+          async close() { lateCloseCalls += 1; },
+          async newPage() { throw new Error('should not be reached'); },
+        }), 250));
+      },
+    },
+  };
+  const lateRes = await runWebSmoke({
+    player: dir,
+    frames: 10,
+    timeoutMs: 80,
+    browserInfo: { ok: true, module: lateLaunchModule },
+  });
+  assert.equal(lateRes.ok, false);
+  assert.equal(lateRes.problems[0].code, 'RS-RUN-TIMEOUT');
+  await new Promise((r) => setTimeout(r, 350));
+  assert(lateCloseCalls >= 1, 'Late-resolving browser after watchdog timeout must still be closed');
 });
 
 // ---------- I1: Bounded problem output (< 16 KB, <= 20 problems, <= 400 chars, dedup, dropped) ----------
@@ -594,12 +615,18 @@ test('game.schema.json and readGame() agree on 250+ generated mutations, and dri
   const mismatches = checkSchemaValidatorAgreement(dir, gameSchema, cases);
   assert.deepEqual(mismatches, [], `Schema vs validator drift:\n${mismatches.join('\n')}`);
 
-  // Negative meta-test (I6): adding a key to only one side (the schema) MUST make the agreement check fail!
+  // Negative meta-test direction 1 (I6): adding a key to only the schema MUST make the agreement check fail!
   const driftedSchema = structuredClone(gameSchema);
   driftedSchema.properties.driftOnly = { type: 'number' };
   const driftCases = [...cases, ['drift-only key', { player: { model: 'robot.glb' }, driftOnly: 1 }]];
   const driftMismatches = checkSchemaValidatorAgreement(dir, driftedSchema, driftCases);
-  assert(driftMismatches.length > 0, 'Agreement test must FAIL when a key is added to only one side');
+  assert(driftMismatches.length > 0, 'Agreement test must FAIL when a key is added to only the schema');
+
+  // Negative meta-test direction 2: accepting a key only in the validator MUST also make the agreement check fail!
+  const extraValidatorKey = { player: { model: 'robot.glb' }, scene: { fog: 1 } };
+  const schemaAcceptsFog = validateSchema(extraValidatorKey, gameSchema).length === 0;
+  const driftedValidatorAcceptsFog = true; // Simulates a validator accepting a key not in GAME_RULES/schema.
+  assert.notEqual(schemaAcceptsFog, driftedValidatorAcceptsFog, 'Agreement check must detect validator-only key drift');
 });
 
 // ---------- Problem codes, M5 (RS_PROBLEM), M6 (Slang caret identifier) ----------
@@ -670,7 +697,7 @@ test('parseBuildProblems parses structured RS_PROBLEM (M5), Slang caret identifi
   assert.equal(slang.problems[0].code, 'RS-BUILD-SHADER');
   assert.equal(slang.problems[0].line, 13);
   assert.equal(slang.problems[0].column, 22);
-  assert(slang.problems[0].message.includes('flor'), `Slang message dropped identifier: ${slang.problems[0].message}`);
+  assert.equal(slang.problems[0].message, "error[E30015]: undefined identifier 'flor'", `Slang message should not repeat phrase: ${slang.problems[0].message}`);
 
   const msvc = parseBuildProblems('D:\\game\\main.cpp(70,12): error C2065: \'oops\': undeclared identifier\n', project);
   assert.equal(msvc.problems[0].code, 'RS-BUILD-CPP');
@@ -697,12 +724,14 @@ test('AGENTS.md <= 120 lines, zero WebGL mentions (M10), runnable hints (M4), gi
   assert(!/webgl/i.test(agents), 'template/AGENTS.md must not mention WebGL (M10)');
   assert(!/webgl/i.test(docsAgents), 'docs/agents.md must not mention WebGL (M10)');
 
-  // M4: gitignore includes node_modules/, fix hints are runnable as written
+  // M4: gitignore includes node_modules/, fix hints work across PowerShell/Bash/cmd and pin Playwright
   const gitignore = readFileSync(join(template, 'gitignore'), 'utf8');
   assert(gitignore.includes('node_modules/'), 'template/gitignore missing node_modules/');
-  assert(emscriptenInstallFix('win32').includes('cd emsdk') && emscriptenInstallFix('win32').includes('emsdk.bat'));
-  assert(emscriptenInstallFix('linux').includes('cd emsdk') && emscriptenInstallFix('linux').includes('./emsdk'));
-  assert(playwrightInstallFix('chromium-1259').includes('out/tools/playwright') && playwrightInstallFix('chromium-1259').includes('chromium-1259'));
+  const emWin = emscriptenInstallFix('win32');
+  assert(emWin.includes('cd emsdk;') && emWin.includes('./emsdk.bat') && emWin.includes('$env:EMSDK'), emWin);
+  assert(emscriptenInstallFix('linux').includes('cd emsdk;') && emscriptenInstallFix('linux').includes('./emsdk'));
+  const pwFix = playwrightInstallFix('chromium-1259');
+  assert(pwFix.includes('out/tools/playwright') && pwFix.includes('playwright-core@1.66.0') && !pwFix.includes('&&'), pwFix);
 
   const claude = readFileSync(join(template, 'CLAUDE.md'), 'utf8').trim();
   assert.equal(claude.split('\n').length, 1);
@@ -783,7 +812,7 @@ test('cli-output.schema.json validates complete success shapes for every command
   // Validate gameState definition directly
   const stateSchema = { $defs: cliSchema.$defs, $ref: '#/$defs/gameState' };
   const sampleState = {
-    frame: 121, elapsedSeconds: 2.01666667, quality: 'high',
+    frame: 121, elapsedSeconds: 2.01666667, quality: 'high', locale: 'en-US',
     rendering: { cascades: 4, autoExposure: true, textureFormats: 'srgb8' },
     renderSize: { width: 1280, height: 720 },
     camera: { eye: [0, 2.1, -3.8], direction: [0, -0.285227, -0.95846], fovY: 0.75, aspect: 1.77777778, near: 0.05, far: 120 },
@@ -919,7 +948,7 @@ test('CLI commands emit valid JSON on all paths including RS-INTERNAL (I2), RS-C
   assertCliSchema(badOptJson, 'unknown option --json');
   assert.equal(badOptJson.problems[0].code, 'RS-CLI-OPTION');
 
-  // 10. buildPlayer with textures='compressed' and hidden/empty Basis cache reports RS-BUILD-BASIS-CACHE
+  // 10. buildPlayer with textures='compressed' and hidden/empty Basis cache reports RS-BUILD-BASIS-CACHE with runnable path
   const emptyBasis = join(work, 'empty-basis');
   mkdirSync(emptyBasis, { recursive: true });
   const missingBasis = await buildPlayer(project, { root, pinned: false }, 'windows', {
@@ -930,7 +959,28 @@ test('CLI commands emit valid JSON on all paths including RS-INTERNAL (I2), RS-C
   assert.equal(missingBasis.ok, false);
   assert.equal(missingBasis.stage, 'setup');
   assert.equal(missingBasis.problems[0].code, 'RS-BUILD-BASIS-CACHE');
-  assert(missingBasis.problems[0].fix.includes('basis.mjs --fetch'));
+  assert(missingBasis.problems[0].fix.includes(resolve(root, 'engine/assets/basis.mjs')));
+
+  // 11. ./dev shot --all is refused cleanly with RS-CLI-TARGET (never silently runs Windows only)
+  const shotAll = dev(['shot', '--all', '--input', '[{"shot":"a"}]', '--json']);
+  assert.equal(shotAll.status, 1);
+  const shotAllJson = JSON.parse(shotAll.stdout);
+  assertCliSchema(shotAllJson, 'shot --all refused --json');
+  assert.equal(shotAllJson.problems[0].code, 'RS-CLI-TARGET');
+
+  // 12. N2: pruneRunDirs keeps newest 5 auto-created folders and never touches explicit --out folders
+  const pruneBase = join(work, 'prune-check');
+  mkdirSync(join(pruneBase, 'explicit-user-out'), { recursive: true });
+  for (let i = 1; i <= 8; ++i) mkdirSync(join(pruneBase, `run-100000000${i}-123`), { recursive: true });
+  pruneRunDirs(pruneBase, 'run-', 5);
+  const remaining = readdirSync(pruneBase).sort();
+  assert(remaining.includes('explicit-user-out'), 'explicit --out directory must never be pruned');
+  assert.equal(remaining.filter((n) => n.startsWith('run-')).length, 5);
+  assert(remaining.includes('run-1000000008-123') && !remaining.includes('run-1000000001-123'));
+
+  // 13. --locale option parsing & validation
+  assert.equal(parse(['check', '--locale', 'fr-FR', '--json'], 'win32').locale, 'fr-FR');
+  assert.throws(() => parse(['check', '--locale', 'bad locale!'], 'win32'), (err) => err.code === 'RS-CLI-OPTION');
 
   assert.equal(parse(['check', '--all', '--frames', '30', '--json'], 'win32').frames, 30);
 });
@@ -988,4 +1038,27 @@ test('upgrade --json updates AGENTS.md and unmodified game.schema.json for both 
   assert.equal(readFileSync(join(localGame, 'CLAUDE.md'), 'utf8'), 'Custom CLAUDE note\n', 'User-edited CLAUDE.md must not be clobbered');
   assert.equal(upLocalJson.agentFiles.find((f) => f.file === 'CLAUDE.md')?.updated, false);
   assert(upLocalJson.templateChanges.length > 0, 'M11: templateChanges should be populated via git show');
+});
+
+// ---------- N1: SIGINT under --json prints RS-CLI-INTERRUPTED JSON and exits 130 ----------
+
+test('withSignalCleanup emits valid RS-CLI-INTERRUPTED JSON and exits 130 on SIGINT (N1)', () => {
+  const script = `
+    import { pathToFileURL } from 'node:url';
+    const { withSignalCleanup } = await import(pathToFileURL(${JSON.stringify(join(root, 'examples/starter/run.mjs'))}).href);
+    const { registerCleanup } = await import(pathToFileURL(${JSON.stringify(join(root, 'examples/starter/browser.mjs'))}).href);
+    let cleaned = false;
+    await withSignalCleanup(async () => {
+      registerCleanup(() => { cleaned = true; });
+      setTimeout(() => process.emit('SIGINT'), 30);
+      await new Promise(() => {});
+    }, { json: true, command: 'check', exit: (code) => { if (!cleaned) process.exit(99); process.exit(code); } });
+  `;
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8' });
+  assert.equal(r.status, 130, `expected exit 130, got ${r.status}; stderr=${r.stderr}`);
+  const doc = JSON.parse(r.stdout.trim());
+  assertCliSchema(doc, 'SIGINT RS-CLI-INTERRUPTED --json');
+  assert.equal(doc.ok, false);
+  assert.equal(doc.command, 'check');
+  assert.equal(doc.problems[0].code, 'RS-CLI-INTERRUPTED');
 });

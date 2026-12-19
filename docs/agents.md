@@ -43,9 +43,10 @@ In PowerShell substitute `./dev.cmd`. Every problem reported in `problems` has a
 ## Path rules and concurrency
 
 - **Relative paths resolve against `cwd`.** Every command (`check --out`, `shot --input`, `shot --out`, `compare A B --out`) resolves relative paths from the current working directory (`process.cwd()`). All paths printed in JSON output are absolute.
-- **Per-run outputs.** When `--out` is omitted, `check` writes to `out/check/run-<timestamp>-<pid>/` and `shot` writes to `out/shots/<target>-<timestamp>-<pid>/`. Existing shot outputs in an explicit `--out` directory are deleted before the player starts so stale files are never reported as fresh.
+- **Per-run outputs and pruning.** When `--out` is omitted, `check` writes to `out/check/run-<timestamp>-<pid>/` and `shot` writes to `out/shots/<target>-<timestamp>-<pid>/`, automatically pruning older auto-created folders to keep the newest 5. Folders passed via `--out` are never pruned. Existing shot outputs in an explicit `--out` directory are deleted before the player starts so stale files are never reported as fresh.
 - **Project lock.** `check`, `shot`, `build` and `package` take `out/.dev-check.lock` (recording the active PID). A second concurrent run fails fast with `RS-CLI-BUSY` naming the active PID instead of corrupting Ninja/CMake state. Stale locks from dead processes are recovered automatically.
-- **Hard timeouts and clean shutdown.** `--timeout` bounds both build and run on Windows and Chromium. On timeout or `SIGINT`/`SIGTERM`, RaySynapse kills the player process tree, force-closes Chromium and its static server, frees the port, removes the lock, and reports `RS-RUN-TIMEOUT` with the last frame reached.
+- **Whole-command timeout and signal cleanup.** `--timeout SEC` (default 300 s; also reported in `timeoutSeconds`) bounds the entire command across build and run stages on both Windows and Chromium. On timeout, RaySynapse kills the player process tree, force-closes Chromium and its static server, frees the port, removes the lock, and prints `RS-RUN-TIMEOUT` with the last frame reached (exit 1). On `SIGINT`, `SIGTERM` or Windows `Ctrl-Break`, RaySynapse runs the same cleanup, prints one JSON object with code `RS-CLI-INTERRUPTED` under `--json`, and exits with code **130**.
+- **Pinned locale.** `check` and `shot` pin `--locale en-US` by default (override with `--locale <tag>` or `RAYSYNAPSE_LOCALE`), passing it to both Windows and Chromium and recording `locale` in state JSON. (Note: the starter template's own HUD cycles multilingual greetings every 2 seconds by elapsed time to exercise Unicode fallback fonts.)
 
 ## Commands and JSON shapes
 
@@ -248,6 +249,7 @@ After `./dev check` and at every `shot` step, both players write an identical pr
   "frame": 121,
   "elapsedSeconds": 2.01667,
   "quality": "high",
+  "locale": "en-US",
   "rendering": { "cascades": 4, "autoExposure": true, "textureFormats": "srgb8" },
   "renderSize": { "width": 1280, "height": 720 },
   "camera": {

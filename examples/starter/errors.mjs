@@ -12,16 +12,21 @@ export const MAX_MESSAGE_CHARS = 400;
 
 export function emscriptenInstallFix(platform = process.platform) {
   if (platform === 'win32') {
-    return 'Run: git clone https://github.com/emscripten-core/emsdk && cd emsdk && .\\emsdk.bat install 7.0.5 && .\\emsdk.bat activate 7.0.5 then set EMSDK to that emsdk folder (or keep it in %USERPROFILE%\\emsdk or out\\tools\\emsdk).';
+    return 'PowerShell: git clone https://github.com/emscripten-core/emsdk; cd emsdk; ./emsdk.bat install 7.0.5; ./emsdk.bat activate 7.0.5; $env:EMSDK="$PWD" (cmd.exe: use "&&" and set EMSDK=%CD%; Git Bash: use "./emsdk.bat" and export EMSDK="$PWD").';
   }
-  return 'Run: git clone https://github.com/emscripten-core/emsdk && cd emsdk && ./emsdk install 7.0.5 && ./emsdk activate 7.0.5 then export EMSDK="$PWD" (or keep it in ~/emsdk or out/tools/emsdk).';
+  return 'Run: git clone https://github.com/emscripten-core/emsdk; cd emsdk; ./emsdk install 7.0.5; ./emsdk activate 7.0.5; export EMSDK="$PWD" (or keep it in ~/emsdk or out/tools/emsdk).';
 }
 
+const CHROMIUM_PLAYWRIGHT_VERSION = Object.freeze({
+  'chromium-1259': '1.66.0',
+});
+
 export function playwrightInstallFix(installedChromium = null) {
+  const pinned = CHROMIUM_PLAYWRIGHT_VERSION[installedChromium] ?? '1.66.0';
   const matchNote = installedChromium
-    ? ` Installed browser folder detected (${installedChromium}); install the matching playwright-core version (for example playwright-core@1.66.0 for chromium-1259) or install both together.`
+    ? ` Detected ${installedChromium}; pinned playwright-core@${pinned} matches it.`
     : '';
-  return `Run: npm --prefix out/tools/playwright install --no-save playwright-core && npx --prefix out/tools/playwright playwright-core install chromium (or set PLAYWRIGHT_PATH to an existing playwright-core directory).${matchNote}`;
+  return `Run: npm --prefix out/tools/playwright install --no-save playwright-core@${pinned}; npx --prefix out/tools/playwright playwright-core install chromium (or set PLAYWRIGHT_PATH to an existing playwright-core directory).${matchNote}`;
 }
 
 export const CODES = Object.freeze({
@@ -49,6 +54,12 @@ export const CODES = Object.freeze({
     summary: 'Another check or shot is already running in this project',
     cause: 'A second ./dev check, ./dev shot or ./dev build started while another run holds the project lock in out/.dev-check.lock.',
     fix: 'Wait for the running command to finish or stop its PID, then rerun.',
+  },
+  'RS-CLI-INTERRUPTED': {
+    category: 'CLI',
+    summary: 'Command interrupted by signal (SIGINT/SIGTERM)',
+    cause: 'The command received SIGINT, SIGTERM or Ctrl-Break, stopped its child processes and browser, released the project lock, and exited with code 130.',
+    fix: 'Rerun the command when ready.',
   },
   'RS-INTERNAL': {
     category: 'CLI',
@@ -604,8 +615,15 @@ export function parseBuildProblems(output, project = '', { maxProblems = MAX_PRO
       }
       for (let j = i + 1; j <= Math.min(lines.length - 1, i + 4); ++j) {
         const caret = /\^+\s+(.+)$/.exec(lines[j]);
-        if (caret && !msg.includes(caret[1].trim())) {
-          msg = `${msg}: ${caret[1].trim()}`;
+        if (caret) {
+          const detail = caret[1].trim();
+          const colon = msg.lastIndexOf(':');
+          const tail = colon >= 0 ? msg.slice(colon + 1).trim() : '';
+          if (tail && detail.toLowerCase().startsWith(tail.toLowerCase())) {
+            msg = `${msg.slice(0, colon + 1)} ${detail}`;
+          } else if (!msg.includes(detail)) {
+            msg = `${msg}: ${detail}`;
+          }
           break;
         }
       }

@@ -36,6 +36,33 @@ import { compileScript, loadScript } from './script.mjs';
 
 const windows = process.platform === 'win32';
 const MAX_JSON_BYTES = 15500; // Strict margin under 16 KB (16384 bytes) for failed checks.
+export const MAX_KEPT_RUNS = 5;
+
+// Prune old auto-created per-run output directories (N2). Never touches an explicit --out folder.
+export function pruneRunDirs(parentDir, prefix, keep = MAX_KEPT_RUNS) {
+  if (!existsSync(parentDir)) return;
+  try {
+    const dirs = readdirSync(parentDir, { withFileTypes: true })
+      .filter((e) => e.isDirectory() && e.name.startsWith(prefix))
+      .map((e) => e.name)
+      .sort()
+      .reverse();
+    for (const stale of dirs.slice(keep)) {
+      rmSync(join(parentDir, stale), { recursive: true, force: true });
+    }
+  } catch {
+    // Non-fatal cleanup.
+  }
+}
+
+export function resolveBasisDir(env = process.env) {
+  return env.RAYSYNAPSE_BASIS_DIR ? resolve(process.cwd(), env.RAYSYNAPSE_BASIS_DIR) : defaultBasisCacheDir();
+}
+
+export function basisFetchFix(rendererRoot) {
+  const script = rendererRoot ? resolve(rendererRoot, 'engine/assets/basis.mjs') : 'engine/assets/basis.mjs';
+  return `Run: node "${script}" --fetch (or set RAYSYNAPSE_BASIS_DIR to a populated Basis cache folder).`;
+}
 
 // ---------- Project lock (I5) ----------
 
@@ -511,7 +538,7 @@ export async function buildPlayer(project, context, target, {
 
   // Always decide Basis transcoder + cache explicitly so a stale CMakeCache can never
   // pair compressed packs with ENGINE_BASIS_TRANSCODER=OFF.
-  const basisDir = env.RAYSYNAPSE_BASIS_DIR || defaultBasisCacheDir();
+  const basisDir = resolveBasisDir(env);
   const hasBasisCpp = existsSync(join(basisDir, 'transcoder/basisu_transcoder.cpp'));
   if (textures === 'compressed' && !hasBasisCpp) {
     const err = new ProblemError(
@@ -520,7 +547,7 @@ export async function buildPlayer(project, context, target, {
       {
         stage: 'setup',
         file: basisDir,
-        fix: 'Run "node engine/assets/basis.mjs --fetch" while online, or set RAYSYNAPSE_BASIS_DIR to a populated cache.',
+        fix: basisFetchFix(context.root),
       },
     );
     if (!capture) throw err;
@@ -667,12 +694,13 @@ function formatWindowsException(report, stage, frames, projectDir) {
   return makeProblem(code, { stage, file, line, message });
 }
 
-async function runWindowsPlayer({ project, player, args, reportPath, logPath, timeoutMs, log }) {
+async function runWindowsPlayer({ project, player, args, reportPath, logPath, timeoutMs, log, locale = 'en-US' }) {
   const exe = builtProgram(player);
   const absReport = resolve(reportPath);
   rmSync(absReport, { force: true });
   mkdirSync(dirname(absReport), { recursive: true });
-  const run = await spawnCaptured(exe, args, { cwd: project, env: process.env, timeoutMs, mirror: log, trackFrames: true });
+  const runEnv = { ...process.env, LANG: `${locale.replace('-', '_')}.UTF-8`, LC_ALL: `${locale.replace('-', '_')}.UTF-8` };
+  const run = await spawnCaptured(exe, args, { cwd: project, env: runEnv, timeoutMs, mirror: log, trackFrames: true });
   const rawLog = [run.stdout, run.stderr].filter(Boolean).join('\n');
   const debugProblems = parseD3D12DebugMessages(run.stderr);
   let report = null;
@@ -730,12 +758,18 @@ async function runWindowsPlayer({ project, player, args, reportPath, logPath, ti
 export async function runCheck(project, context, options = {}) {
   const projectDir = resolve(project);
   const frames = options.frames ?? 60;
-  // M2: explicit --out resolves against process.cwd(); I5: omitted --out uses a unique per-run dir.
+  const locale = options.locale || process.env.RAYSYNAPSE_LOCALE || 'en-US';
+  // M2: explicit --out resolves against process.cwd(); I5/N2: omitted --out uses a unique per-run dir and prunes old ones.
+  const autoOut = !options.out;
   const outDir = options.out
     ? resolve(process.cwd(), options.out)
     : resolve(projectDir, 'out/check', `run-${Date.now()}-${process.pid}`);
-  const buildTimeoutMs = (options.timeout ?? 300) * 1000;
-  const runTimeoutMs = Math.min(buildTimeoutMs, (options.runTimeout ?? 90) * 1000);
+  // Whole-command deadline shared across build and run stages (with a 90 s default run cap when --timeout is omitted).
+  const totalTimeoutSec = options.timeout ?? 300;
+  const totalTimeoutMs = totalTimeoutSec * 1000;
+  const commandDeadline = Date.now() + totalTimeoutMs;
+  const remainingMs = () => commandDeadline - Date.now();
+  const runCapMs = options.timeout !== undefined ? totalTimeoutMs : (options.runTimeout ?? 90) * 1000;
   const debug = options.debug !== false;
   const disableWebgpu = Boolean(options.disableWebgpu || process.env.RAYSYNAPSE_DISABLE_WEBGPU === '1');
   const maxPercent = options.maxPercent ?? 0.5;
@@ -744,6 +778,7 @@ export async function runCheck(project, context, options = {}) {
 
   const lock = acquireProjectLock(projectDir, 'check');
   try {
+    if (autoOut) pruneRunDirs(resolve(projectDir, 'out/check'), 'run-', MAX_KEPT_RUNS - 1);
     const doctorReport = await runDoctor(projectDir, context);
     let targets;
     if (options.all) targets = windows ? ['windows', 'web'] : ['web'];
@@ -753,7 +788,7 @@ export async function runCheck(project, context, options = {}) {
 
     const perPlayerMax = targets.length > 1 ? 10 : MAX_PROBLEMS;
     const players = {};
-    const allRawProblems = [];
+    const topSummaryProblems = [];
     let extraDropped = 0;
     let firstLog = null;
 
@@ -766,11 +801,24 @@ export async function runCheck(project, context, options = {}) {
           ok: false, stage: 'setup', frames: 0, medianMs: 0, worstMs: 0, adapter: '',
           screenshot: null, state: null, durationMs: Date.now() - t0, dropped: 0, problems: setupProblems,
         };
-        allRawProblems.push(...setupProblems);
+        topSummaryProblems.push(setupProblems[0]);
+        continue;
+      }
+      const leftForBuild = remainingMs();
+      if (leftForBuild <= 0) {
+        const timeoutProb = makeProblem('RS-RUN-TIMEOUT', {
+          stage: 'run',
+          message: `Whole-command timeout (${totalTimeoutSec} s) expired before starting ${target}.`,
+        });
+        players[target] = {
+          ok: false, stage: 'run', frames: 0, medianMs: 0, worstMs: 0, adapter: '',
+          screenshot: null, state: null, durationMs: Date.now() - t0, dropped: 0, problems: [timeoutProb],
+        };
+        topSummaryProblems.push(timeoutProb);
         continue;
       }
       const built = await buildPlayer(projectDir, context, target, {
-        clean: Boolean(options.clean), capture: true, timeoutMs: buildTimeoutMs, log,
+        clean: Boolean(options.clean), capture: true, timeoutMs: leftForBuild, log,
         cachedVsEnv: doctorReport._vsEnv, cachedStudio: doctorReport._studio,
         logFile: targetLogPath, maxProblems: perPlayerMax,
       });
@@ -784,7 +832,20 @@ export async function runCheck(project, context, options = {}) {
           ...(built.log ? { log: built.log } : {}),
           problems: built.problems,
         };
-        allRawProblems.push(...built.problems);
+        if (built.problems.length) topSummaryProblems.push(built.problems[0]);
+        continue;
+      }
+      const leftForRun = Math.min(runCapMs, remainingMs());
+      if (leftForRun <= 0) {
+        const timeoutProb = makeProblem('RS-RUN-TIMEOUT', {
+          stage: 'run',
+          message: `Whole-command timeout (${totalTimeoutSec} s) expired after building ${target}.`,
+        });
+        players[target] = {
+          ok: false, stage: 'run', frames: 0, medianMs: 0, worstMs: 0, adapter: '',
+          screenshot: null, state: null, durationMs: Date.now() - t0, dropped: 0, problems: [timeoutProb],
+        };
+        topSummaryProblems.push(timeoutProb);
         continue;
       }
       const pngPath = join(outDir, `${target}.png`);
@@ -800,11 +861,12 @@ export async function runCheck(project, context, options = {}) {
           '--capture', pngPath,
           '--state', statePath,
           '--report', reportPath,
+          '--locale', locale,
           ...(debug ? ['--debug'] : []),
         ];
         const res = await runWindowsPlayer({
           project: projectDir, player: built.player, args: winArgs,
-          reportPath, logPath: targetLogPath, timeoutMs: runTimeoutMs, log,
+          reportPath, logPath: targetLogPath, timeoutMs: leftForRun, log, locale,
         });
         const problems = [...res.problems];
         if (res.ok) {
@@ -828,8 +890,8 @@ export async function runCheck(project, context, options = {}) {
         };
       } else {
         const res = await runWebSmoke({
-          player: built.player, frames, outPng: pngPath, outState: statePath,
-          timeoutMs: runTimeoutMs, disableWebgpu, browserInfo: doctorReport._browser,
+          player: built.player, frames, locale, outPng: pngPath, outState: statePath,
+          timeoutMs: leftForRun, disableWebgpu, browserInfo: doctorReport._browser,
         });
         const bounded = boundProblems(res.problems, { maxProblems: perPlayerMax });
         const savedLog = !res.ok || bounded.problems.length
@@ -842,6 +904,7 @@ export async function runCheck(project, context, options = {}) {
           medianMs: res.medianMs,
           worstMs: res.worstMs,
           adapter: res.adapter,
+          ...(res.softwareAdapter ? { softwareAdapter: true } : {}),
           screenshot: res.screenshot,
           state: res.state,
           dropped: bounded.dropped,
@@ -852,7 +915,7 @@ export async function runCheck(project, context, options = {}) {
       if (!firstLog && run.log) firstLog = run.log;
       extraDropped += run.dropped ?? 0;
       players[target] = { ...run, durationMs: Date.now() - t0 };
-      allRawProblems.push(...run.problems);
+      if (run.problems.length) topSummaryProblems.push(run.problems[0]);
     }
 
     let comparison = null;
@@ -873,10 +936,11 @@ export async function runCheck(project, context, options = {}) {
         bbox: cmp.bbox,
         diffImage: cmp.diffImage,
       };
-      if (!cmp.ok) allRawProblems.push(...cmp.problems);
+      if (!cmp.ok && cmp.problems.length) topSummaryProblems.push(cmp.problems[0]);
     }
 
-    const topBounded = boundProblems(allRawProblems, { maxProblems: MAX_PROBLEMS });
+    // Keep top-level problems concise (summary per failing player/comparison; full per-player lists live in players[t].problems).
+    const topBounded = boundProblems(topSummaryProblems, { maxProblems: MAX_PROBLEMS });
     const totalDropped = topBounded.dropped + extraDropped;
     const ok = targets.every((t) => players[t]?.ok) && (!comparison || comparison.ok);
     const report = {
@@ -884,6 +948,7 @@ export async function runCheck(project, context, options = {}) {
       command: 'check',
       project: projectDir,
       targets,
+      timeoutSeconds: totalTimeoutSec,
       players,
       ...(comparison ? { comparison } : {}),
       dropped: totalDropped,
@@ -899,12 +964,17 @@ export async function runCheck(project, context, options = {}) {
 export async function runShot(project, context, options = {}) {
   const projectDir = resolve(project);
   const target = options.web ? 'web' : options.windows ? 'windows' : (windows ? 'windows' : 'web');
-  // M2: explicit --out and --input resolve against process.cwd(); I5: omitted --out gets unique dir.
+  const locale = options.locale || process.env.RAYSYNAPSE_LOCALE || 'en-US';
+  // M2: explicit --out and --input resolve against process.cwd(); I5/N2: omitted --out gets unique dir and prunes old ones.
+  const autoOut = !options.out;
   const outDir = options.out
     ? resolve(process.cwd(), options.out)
     : resolve(projectDir, 'out/shots', `${target}-${Date.now()}-${process.pid}`);
-  const buildTimeoutMs = (options.timeout ?? 300) * 1000;
-  const runTimeoutMs = Math.min(buildTimeoutMs, (options.runTimeout ?? 120) * 1000);
+  const totalTimeoutSec = options.timeout ?? 300;
+  const totalTimeoutMs = totalTimeoutSec * 1000;
+  const commandDeadline = Date.now() + totalTimeoutMs;
+  const remainingMs = () => commandDeadline - Date.now();
+  const runCapMs = options.timeout !== undefined ? totalTimeoutMs : (options.runTimeout ?? 120) * 1000;
   const debug = options.debug !== false;
   const disableWebgpu = Boolean(options.disableWebgpu || process.env.RAYSYNAPSE_DISABLE_WEBGPU === '1');
   const log = options.log ?? (() => {});
@@ -920,35 +990,45 @@ export async function runShot(project, context, options = {}) {
   } catch (error) {
     const problem = problemFromError(error, 'shot', 'RS-SHOT-SCRIPT-INVALID');
     return {
-      ok: false, command: 'shot', project: projectDir, target, stage: 'shot', outDir,
+      ok: false, command: 'shot', project: projectDir, target, stage: 'shot', outDir, timeoutSeconds: totalTimeoutSec,
       frames: 0, medianMs: 0, worstMs: 0, adapter: '', shots: [], dropped: 0, problems: [problem],
     };
   }
 
   const lock = acquireProjectLock(projectDir, 'shot');
   try {
+    if (autoOut) pruneRunDirs(resolve(projectDir, 'out/shots'), `${target}-`, MAX_KEPT_RUNS - 1);
     const doctorReport = await runDoctor(projectDir, context);
     const setupProblems = setupProblemsFor(doctorReport, target);
     if (setupProblems.length) {
       return {
-        ok: false, command: 'shot', project: projectDir, target, stage: 'setup', outDir,
+        ok: false, command: 'shot', project: projectDir, target, stage: 'setup', outDir, timeoutSeconds: totalTimeoutSec,
         frames: 0, medianMs: 0, worstMs: 0, adapter: '', shots: [], dropped: 0, problems: setupProblems,
       };
     }
 
     const logPath = join(outDir, `${target}.log`);
     const built = await buildPlayer(projectDir, context, target, {
-      clean: Boolean(options.clean), capture: true, timeoutMs: buildTimeoutMs, log,
+      clean: Boolean(options.clean), capture: true, timeoutMs: Math.max(1000, remainingMs()), log,
       cachedVsEnv: doctorReport._vsEnv, cachedStudio: doctorReport._studio,
       logFile: logPath,
     });
     if (!built.ok) {
       return fitJsonBudget({
-        ok: false, command: 'shot', project: projectDir, target, stage: built.stage, outDir,
+        ok: false, command: 'shot', project: projectDir, target, stage: built.stage, outDir, timeoutSeconds: totalTimeoutSec,
         frames: 0, medianMs: 0, worstMs: 0, adapter: '', shots: [],
         dropped: built.dropped,
         ...(built.log ? { log: built.log } : {}),
         problems: built.problems,
+      });
+    }
+
+    const leftForRun = Math.min(runCapMs, remainingMs());
+    if (leftForRun <= 0) {
+      return fitJsonBudget({
+        ok: false, command: 'shot', project: projectDir, target, stage: 'run', outDir, timeoutSeconds: totalTimeoutSec,
+        frames: 0, medianMs: 0, worstMs: 0, adapter: '', shots: [], dropped: 0,
+        problems: [makeProblem('RS-RUN-TIMEOUT', { stage: 'run', message: `Whole-command timeout (${totalTimeoutSec} s) expired after building ${target}.` })],
       });
     }
 
@@ -958,7 +1038,8 @@ export async function runShot(project, context, options = {}) {
         player: built.player,
         compiled,
         outDir,
-        timeoutMs: runTimeoutMs,
+        locale,
+        timeoutMs: leftForRun,
         disableWebgpu,
         browserInfo: doctorReport._browser,
       });
@@ -973,10 +1054,12 @@ export async function runShot(project, context, options = {}) {
         target,
         stage: res.stage,
         outDir,
+        timeoutSeconds: totalTimeoutSec,
         frames: res.frames,
         medianMs: res.medianMs,
         worstMs: res.worstMs,
         adapter: res.adapter,
+        ...(res.softwareAdapter ? { softwareAdapter: true } : {}),
         shots: res.shots,
         dropped: bounded.dropped,
         ...(savedLog ? { log: savedLog } : {}),
@@ -998,18 +1081,19 @@ export async function runShot(project, context, options = {}) {
       '--size', `${compiled.width}x${compiled.height}`,
       '--quality', compiled.quality,
       '--report', reportPath,
+      '--locale', locale,
       ...(debug ? ['--debug'] : []),
     ];
     const res = await runWindowsPlayer({
       project: projectDir, player: built.player, args,
-      reportPath, logPath, timeoutMs: runTimeoutMs, log,
+      reportPath, logPath, timeoutMs: leftForRun, log, locale,
     });
     rmSync(schedulePath, { force: true });
     rmSync(reportPath, { force: true });
 
     if (!res.ok) {
       return fitJsonBudget({
-        ok: false, command: 'shot', project: projectDir, target, stage: res.stage, outDir,
+        ok: false, command: 'shot', project: projectDir, target, stage: res.stage, outDir, timeoutSeconds: totalTimeoutSec,
         frames: res.frames, medianMs: res.medianMs, worstMs: res.worstMs,
         adapter: res.adapter, shots: [], dropped: res.dropped,
         ...(res.log ? { log: res.log } : {}),
@@ -1039,6 +1123,7 @@ export async function runShot(project, context, options = {}) {
       target,
       stage: bounded.problems.length ? 'run' : null,
       outDir,
+      timeoutSeconds: totalTimeoutSec,
       frames: res.frames || compiled.frames.length,
       medianMs: res.medianMs,
       worstMs: res.worstMs,

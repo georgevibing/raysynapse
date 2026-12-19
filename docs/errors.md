@@ -24,6 +24,7 @@ In `--json` mode each entry in `problems` has the shape:
 | `RS-CLI-TARGET` | Conflicting target flags (such as --windows with --web) were passed, or --windows was requested on a non-Windows host. | Choose one of --windows, --web or --all (use --web on macOS and Linux). |
 | `RS-CLI-ARGUMENT` | A command did not receive a required argument (such as a folder for new, two PNGs for compare, or --input for shot). | Supply the required arguments shown by ./dev help. |
 | `RS-CLI-BUSY` | A second ./dev check, ./dev shot or ./dev build started while another run holds the project lock in out/.dev-check.lock. | Wait for the running command to finish or stop its PID, then rerun. |
+| `RS-CLI-INTERRUPTED` | The command received SIGINT, SIGTERM or Ctrl-Break, stopped its child processes and browser, released the project lock, and exited with code 130. | Rerun the command when ready. |
 | `RS-INTERNAL` | An unhandled exception (such as a filesystem permission or path conflict error) occurred while executing the command. | Inspect the message and log file on disk, fix the path or permissions issue, and rerun. |
 
 ## Setup
@@ -42,7 +43,7 @@ In `--json` mode each entry in `problems` has the shape:
 | `RS-SETUP-EMSCRIPTEN` | EMSDK is unset and no emsdk installation was found on PATH, beside the checkout, in out/tools/emsdk or in the home directory. | Clone https://github.com/emscripten-core/emsdk, `cd emsdk`, run `emsdk install 7.0.5` and `emsdk activate 7.0.5`, and set `EMSDK` to that folder. |
 | `RS-SETUP-SLANG` | SLANGC points to a missing file, slangc could not be downloaded or unpacked, or its SHA-256 did not match. | Check SLANGC and network access, or download Slang 2026.24 from https://github.com/shader-slang/slang/releases/tag/v2026.24. |
 | `RS-SETUP-IMPORTER` | Installing @gltf-transform/core and pngjs in the renderer folder failed. | Run pnpm install --frozen-lockfile in the renderer folder (install pnpm with npm install --global pnpm). |
-| `RS-SETUP-BROWSER` | Playwright could not be loaded or its Chromium executable is not installed for headless WebGPU checks. | Run: npm --prefix out/tools/playwright install --no-save playwright-core && npx --prefix out/tools/playwright playwright-core install chromium (or set PLAYWRIGHT_PATH to an existing playwright-core directory). |
+| `RS-SETUP-BROWSER` | Playwright could not be loaded or its Chromium executable is not installed for headless WebGPU checks. | Run: npm --prefix out/tools/playwright install --no-save playwright-core@1.66.0; npx --prefix out/tools/playwright playwright-core install chromium (or set PLAYWRIGHT_PATH to an existing playwright-core directory). |
 | `RS-SETUP-PORT` | Another process is already listening on 127.0.0.1 at the chosen port. | Pass --port 0 to pick a free port automatically, or stop the other server. |
 | `RS-SETUP-PROJECT-DIR` | The target folder is inside the RaySynapse checkout, already contains files, or uses forbidden shell characters. | Choose a new or empty folder outside the RaySynapse checkout without quotes, $, ; or %. |
 

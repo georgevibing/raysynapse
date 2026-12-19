@@ -182,15 +182,17 @@ export function findBrowser(project, root, env = process.env) {
   };
 }
 
-function launchArgs(disableWebgpu, env = process.env) {
+function launchArgs(disableWebgpu, env = process.env, locale = 'en-US') {
   const extra = (env.RAYSYNAPSE_BROWSER_ARGS ?? '').split(/\s+/).filter(Boolean);
+  const langArg = locale ? [`--lang=${locale}`] : [];
   if (disableWebgpu) {
-    return ['--disable-blink-features=WebGPU', '--disable-gpu', ...extra];
+    return ['--disable-blink-features=WebGPU', '--disable-gpu', ...langArg, ...extra];
   }
   return [
     '--enable-unsafe-webgpu',
     '--force-high-performance-gpu',
     ...(process.platform === 'win32' ? ['--use-angle=d3d11'] : []),
+    ...langArg,
     ...extra,
   ];
 }
@@ -276,6 +278,7 @@ export async function runWebSmoke({
   width = 1280,
   height = 720,
   quality = 'high',
+  locale = 'en-US',
   outPng,
   outState,
   timeoutMs = 60000,
@@ -290,13 +293,22 @@ export async function runWebSmoke({
   if (outState) rmSync(resolve(outState), { force: true });
   try {
     return await runWithWatchdog(timeoutMs, async (ctx) => {
-      ctx.server = await startStaticServer(player);
-      ctx.browser = await browserInfo.module.chromium.launch({
+      const server = await startStaticServer(player);
+      if (ctx.timedOut) { await forceClose(null, server); throw new WatchdogTimeout(timeoutMs); }
+      ctx.server = server;
+      const browser = await browserInfo.module.chromium.launch({
         channel: 'chromium',
         headless: true,
-        args: launchArgs(disableWebgpu, env),
+        args: launchArgs(disableWebgpu, env, locale),
       });
-      const page = await ctx.browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
+      if (ctx.timedOut) { await forceClose(browser, ctx.server); throw new WatchdogTimeout(timeoutMs); }
+      ctx.browser = browser;
+      const context = browser.newContext
+        ? await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1, locale })
+        : null;
+      const page = context
+        ? await context.newPage()
+        : await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
       const consoleErrors = [], pageErrors = [];
       page.on('console', (msg) => {
         logLines.push(`[console:${msg.type()}] ${msg.text()}`);
@@ -312,7 +324,7 @@ export async function runWebSmoke({
           stage = 'run';
         }
       });
-      await page.goto(`http://127.0.0.1:${ctx.server.port}/?smoke=${frames}&quality=${encodeURIComponent(quality)}`, {
+      await page.goto(`http://127.0.0.1:${ctx.server.port}/?smoke=${frames}&quality=${encodeURIComponent(quality)}&locale=${encodeURIComponent(locale)}`, {
         timeout: ctx.remaining(),
       });
       stage = 'run';
@@ -395,6 +407,7 @@ export async function runWebScript({
   player,
   compiled,
   outDir,
+  locale = 'en-US',
   timeoutMs = 120000,
   disableWebgpu = false,
   browserInfo,
@@ -413,13 +426,22 @@ export async function runWebScript({
   const logLines = [];
   try {
     return await runWithWatchdog(timeoutMs, async (ctx) => {
-      ctx.server = await startStaticServer(player);
-      ctx.browser = await browserInfo.module.chromium.launch({
+      const server = await startStaticServer(player);
+      if (ctx.timedOut) { await forceClose(null, server); throw new WatchdogTimeout(timeoutMs); }
+      ctx.server = server;
+      const browser = await browserInfo.module.chromium.launch({
         channel: 'chromium',
         headless: true,
-        args: launchArgs(disableWebgpu, env),
+        args: launchArgs(disableWebgpu, env, locale),
       });
-      const page = await ctx.browser.newPage({ viewport: { width: compiled.width, height: compiled.height }, deviceScaleFactor: 1 });
+      if (ctx.timedOut) { await forceClose(browser, ctx.server); throw new WatchdogTimeout(timeoutMs); }
+      ctx.browser = browser;
+      const context = browser.newContext
+        ? await browser.newContext({ viewport: { width: compiled.width, height: compiled.height }, deviceScaleFactor: 1, locale })
+        : null;
+      const page = context
+        ? await context.newPage()
+        : await browser.newPage({ viewport: { width: compiled.width, height: compiled.height }, deviceScaleFactor: 1 });
       const consoleErrors = [], pageErrors = [];
       page.on('console', (msg) => {
         logLines.push(`[console:${msg.type()}] ${msg.text()}`);
@@ -429,7 +451,7 @@ export async function runWebScript({
         logLines.push(`[pageerror] ${error.message}`);
         pageErrors.push(error.message);
       });
-      await page.goto(`http://127.0.0.1:${ctx.server.port}/?script=1&quality=${encodeURIComponent(compiled.quality)}`, {
+      await page.goto(`http://127.0.0.1:${ctx.server.port}/?script=1&quality=${encodeURIComponent(compiled.quality)}&locale=${encodeURIComponent(locale)}`, {
         timeout: ctx.remaining(),
       });
       stage = 'run';
