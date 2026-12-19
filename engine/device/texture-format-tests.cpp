@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: MIT
+#include "../render/scene.hpp"
+#include "../render/map-charges.hpp"
+#include "../render/stream.hpp"
+#include "hud.hpp"
+
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+using namespace engine::render;
+using namespace engine::gpu;
+
+int failures = 0;
+
+void check(bool condition, const char* what) {
+    if (!condition) {
+        std::cerr << "FAIL: " << what << '\n';
+        ++failures;
+    }
+}
+
+template <class Error, class Fn>
+void rejectsContaining(Fn&& fn, std::string_view expectedA, std::string_view expectedB, const char* what) {
+    try {
+        fn();
+    } catch (const Error& e) {
+        const std::string msg = e.what();
+        if (msg.find(expectedA) != std::string::npos && msg.find(expectedB) != std::string::npos)
+            return;
+        std::cerr << "FAIL: " << what << " threw \"" << msg << "\" without \"" << expectedA << "\" and \"" << expectedB
+                  << "\"\n";
+        ++failures;
+        return;
+    } catch (const std::exception& e) {
+        std::cerr << "FAIL: " << what << " threw wrong exception type: " << e.what() << '\n';
+        ++failures;
+        return;
+    }
+    std::cerr << "FAIL: " << what << " did not throw\n";
+    ++failures;
+}
+
+void testSelection() {
+    // 1. BC only
+    const CompressionSupport bcOnly{.bc = true};
+    check(selectTextureFormat(Format::uastc, bcOnly) == Format::bc7, "BC only linear -> bc7");
+    check(selectTextureFormat(Format::uastcsrgb, bcOnly) == Format::bc7srgb, "BC only sRGB -> bc7srgb");
+    check(compressionSummary(bcOnly) == "bc7", "BC only summary");
+
+    // 2. ASTC only
+    const CompressionSupport astcOnly{.astc = true};
+    check(selectTextureFormat(Format::uastc, astcOnly) == Format::astc4x4, "ASTC only linear -> astc4x4");
+    check(selectTextureFormat(Format::uastcsrgb, astcOnly) == Format::astc4x4srgb, "ASTC only sRGB -> astc4x4srgb");
+    check(compressionSummary(astcOnly) == "astc4x4", "ASTC only summary");
+
+    // 3. ETC2 only
+    const CompressionSupport etc2Only{.etc2 = true};
+    check(selectTextureFormat(Format::uastc, etc2Only) == Format::etc2, "ETC2 only linear -> etc2");
+    check(selectTextureFormat(Format::uastcsrgb, etc2Only) == Format::etc2srgb, "ETC2 only sRGB -> etc2srgb");
+    check(compressionSummary(etc2Only) == "etc2", "ETC2 only summary");
+
+    // 4. BC and ASTC (UASTC prefers lossless ASTC 4x4 subset)
+    const CompressionSupport bcAndAstc{.bc = true, .astc = true};
+    check(selectTextureFormat(Format::uastc, bcAndAstc) == Format::astc4x4, "BC+ASTC linear -> astc4x4");
+    check(selectTextureFormat(Format::uastcsrgb, bcAndAstc) == Format::astc4x4srgb, "BC+ASTC sRGB -> astc4x4srgb");
+    check(compressionSummary(bcAndAstc) == "astc4x4", "BC+ASTC summary");
+
+    // 5. None -> uncompressed fallback and says so
+    const CompressionSupport none{};
+    check(selectTextureFormat(Format::uastc, none) == Format::rgba8, "None linear -> rgba8");
+    check(selectTextureFormat(Format::uastcsrgb, none) == Format::srgb8, "None sRGB -> srgb8");
+    check(compressionSummary(none).find("no hardware compression") != std::string::npos,
+          "None summary explains uncompressed fallback");
+
+    // 6. Forced uncompressed overrides BC/ASTC/ETC2 and says so
+    const CompressionSupport forced{.bc = true, .astc = true, .etc2 = true, .forceUncompressed = true};
+    check(selectTextureFormat(Format::uastc, forced) == Format::rgba8, "Forced linear -> rgba8");
+    check(selectTextureFormat(Format::uastcsrgb, forced) == Format::srgb8, "Forced sRGB -> srgb8");
+    check(compressionSummary(forced).find("forced uncompressed") != std::string::npos,
+          "Forced summary explains override");
+
+    // Native formats pass through unchanged
+    check(selectTextureFormat(Format::bc7, astcOnly) == Format::bc7, "Native bc7 unchanged");
+    check(selectTextureFormat(Format::rgba8, bcOnly) == Format::rgba8, "Native rgba8 unchanged");
+    check(supportsNativeFormat(Format::bc7, bcOnly) && !supportsNativeFormat(Format::astc4x4, bcOnly),
+          "Native support check BC");
+    check(supportsNativeFormat(Format::astc4x4, astcOnly) && !supportsNativeFormat(Format::bc7, astcOnly),
+          "Native support check ASTC");
+    check(supportsNativeFormat(Format::etc2, etc2Only) && !supportsNativeFormat(Format::uastc, bcAndAstc),
+          "Universal format requires transcoding");
+}
+
+void testSizesAndCharges() {
+    for (const auto fmt : {Format::bc7, Format::bc7srgb, Format::astc4x4, Format::astc4x4srgb, Format::etc2,
+                           Format::etc2srgb, Format::uastc, Format::uastcsrgb}) {
+        check(isKnownFormat(fmt) && isBlockFormat(fmt), "Block format metadata");
+        check(textureByteSize(fmt, 4, 4, 3) == 16 + 16 + 16, "4x4 full mip chain = 3 blocks");
+        check(textureByteSize(fmt, 20, 12, 1) == 5 * 3 * 16, "NPOT 4-aligned 20x12");
+        Texture t{"tex", 8, 8, 4, fmt, std::vector<std::uint8_t>(static_cast<std::size_t>(textureByteSize(fmt, 8, 8, 4)))};
+        check(map_detail::charge(t) == 65536, "Minimum 64 KiB resource charge");
+    }
+    const auto bogus = static_cast<Format>(99);
+    check(!isKnownFormat(bogus) && formatName(bogus) == "unknown(99)", "Unknown format named");
+    Texture bad{"bad", 4, 4, 1, bogus, std::vector<std::uint8_t>(16)};
+    rejectsContaining<std::invalid_argument>([&] { (void)map_detail::charge(bad); }, "unknown(99)", "format",
+                                             "charge rejects unknown format by name");
+}
+
+void testPaths() {
+    // HUD refuses every compressed format by name
+    for (const auto fmt : {Format::bc7, Format::bc7srgb, Format::astc4x4, Format::astc4x4srgb, Format::etc2,
+                           Format::etc2srgb, Format::uastc, Format::uastcsrgb}) {
+        check(engine::gpu::detail::hudMode(fmt) == engine::gpu::detail::hudUnsupported,
+              "HUD marks compressed unsupported");
+        Hud hud;
+        hud.sprite(0, {0, 0, 16, 16});
+        const std::vector<std::uint8_t> modes{engine::gpu::detail::hudMode(fmt)};
+        const std::vector<Format> formats{fmt};
+        rejectsContaining<std::invalid_argument>(
+            [&] { engine::gpu::detail::checkHud(hud.quads(), modes, {}, formats); }, "HUD sprite", formatName(fmt),
+            "HUD rejects compressed format by name");
+    }
+
+    // MeshStream accepts each compressed format only when its Limit flag is enabled, and names both format and path.
+    Scene scene;
+    MeshStream stream(scene, {.capacity = 2, .triangles = 4, .textureBytes = 1 << 20});
+    Geometry tri;
+    tri.vertices = {{{0, 0, 0}, {0, 0, 1}, {0, 0}, {1, 0, 0, 1}, {1, 1, 1, 1}},
+                    {{1, 0, 0}, {0, 0, 1}, {1, 0}, {1, 0, 0, 1}, {1, 1, 1, 1}},
+                    {{0, 1, 0}, {0, 0, 1}, {0, 1}, {1, 0, 0, 1}, {1, 1, 1, 1}}};
+    const auto handle = stream.add(tri);
+    for (const auto fmt : {Format::bc7srgb, Format::astc4x4srgb, Format::etc2srgb, Format::uastcsrgb}) {
+        Texture t{"albedo", 4, 4, 1, fmt, std::vector<std::uint8_t>(16)};
+        rejectsContaining<std::invalid_argument>([&] { stream.maps(handle, {.albedo = t}); }, "MeshStream",
+                                                 formatName(fmt), "MeshStream rejects disabled format by name");
+    }
+    Scene enabledScene;
+    MeshStream enabledStream(
+        enabledScene,
+        {.capacity = 2, .triangles = 4, .textureBytes = 1 << 20, .bc7 = true, .astc = true, .etc2 = true, .uastc = true});
+    const auto h2 = enabledStream.add(tri);
+    for (const auto [albedoFmt, linearFmt] : std::array<std::pair<Format, Format>, 4>{
+             {{Format::bc7srgb, Format::bc7},
+              {Format::astc4x4srgb, Format::astc4x4},
+              {Format::etc2srgb, Format::etc2},
+              {Format::uastcsrgb, Format::uastc}}}) {
+        Texture c{"c", 4, 4, 1, albedoFmt, std::vector<std::uint8_t>(16)};
+        Texture n{"n", 4, 4, 1, linearFmt, std::vector<std::uint8_t>(16)};
+        enabledStream.maps(h2, {.albedo = c, .normal = n});
+    }
+}
+} // namespace
+
+int main() {
+    testSelection();
+    testSizesAndCharges();
+    testPaths();
+    if (failures) {
+        std::cerr << failures << " texture format check(s) failed\n";
+        return 1;
+    }
+    std::cout << "All texture format selection and path checks passed\n";
+    return 0;
+}

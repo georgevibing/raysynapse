@@ -59,7 +59,7 @@ void validateSurface(const Scene& scene) {
             if (slot < 0)
                 return true;
             const auto format = scene.textures[static_cast<size_t>(slot)].format;
-            return (format == Format::srgb8 || format == Format::bc7srgb) == colour;
+            return isSrgbFormat(format) == colour;
         };
         require(transfer(m.albedo, true) && transfer(m.normal, false) && transfer(m.orm, false),
                 "Incorrect surface map colour space");
@@ -72,18 +72,14 @@ Texture readTexture(Reader& file) {
     t.width = file.count(16384);
     t.height = file.count(16384);
     t.format = file.scalar<Format>();
-    require(t.format <= Format::bc7srgb, "Invalid texture format");
+    if (!isKnownFormat(t.format))
+        throw std::runtime_error("Unsupported texture format " + formatName(t.format) + " in " + t.name);
     const auto full = std::bit_width(std::max(t.width, t.height));
     t.levels = file.count(full);
-    const bool bc = t.format == Format::bc7 || t.format == Format::bc7srgb;
-    require(!bc || (t.width % 4 == 0 && t.height % 4 == 0), "Misaligned BC7 image");
-    uint64_t bytes = 0;
-    for (uint32_t mip = 0; mip < t.levels; ++mip) {
-        const uint64_t w = std::max(t.width >> mip, 1u);
-        const uint64_t h = std::max(t.height >> mip, 1u);
-        // BC7 always stores whole 4x4 blocks, including the final 1x1 level.
-        bytes += bc ? ((w + 3) / 4) * ((h + 3) / 4) * 16 : w * h * (t.format == Format::rgba16f ? 8 : 4);
-    }
+    const bool block = isBlockFormat(t.format);
+    if (block && (t.width % 4 != 0 || t.height % 4 != 0))
+        throw std::runtime_error("Misaligned " + formatName(t.format) + " image: " + t.name);
+    const uint64_t bytes = textureByteSize(t.format, t.width, t.height, t.levels);
     require(bytes <= 512ULL * 1024 * 1024, "Texture too large for scene pack");
     file.array(t.bytes, static_cast<size_t>(bytes));
     return t;

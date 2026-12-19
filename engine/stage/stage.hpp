@@ -965,7 +965,7 @@ class Stage {
         if (index == none)
             return false;
         (void)render::map_detail::charge(image); // Checks the size, the format and the mip bytes.
-        const bool srgb = image.format == render::Format::srgb8 || image.format == render::Format::bc7srgb;
+        const bool srgb = render::isSrgbFormat(image.format);
         if (srgb != (map == Map::colour))
             throw std::invalid_argument("Use an sRGB image for the colour and a linear one for the other maps");
         const auto known = std::ranges::find_if(
