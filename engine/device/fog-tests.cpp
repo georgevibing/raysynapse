@@ -205,7 +205,33 @@ void constants() {
 }
 } // namespace
 
+// The sky's mean radiance: a constant irradiance tile gives that constant, and two halves of
+// the sphere with different values give their average, whatever the octahedral area.
+void environment() {
+    const unsigned size = 128; // At 32 texels the diamond's edge texels alone are 3% of the answer.
+    engine::materials::Environment e{4 * size, 3 * size, std::vector<uint16_t>(std::size_t(4 * size) * 3 * size * 4)};
+    const auto fill = [&](auto value) {
+        for (unsigned y = 0; y < size; ++y)
+            for (unsigned x = 0; x < size; ++x) {
+                const auto at = engine::materials::ibl::channel(size, 10, x, y);
+                const float u = (float(x) - .5f) / float(size - 2) * 2 - 1, v = (float(y) - .5f) / float(size - 2) * 2 - 1;
+                const glm::vec3 c = value(std::abs(u) + std::abs(v) < 1);
+                for (int k = 0; k < 3; ++k)
+                    e.rgba16f[at + k] = glm::packHalf1x16(c[k]);
+            }
+    };
+    fill([](bool) { return glm::vec3(.25f, .5f, 2); });
+    const auto flat = detail::environmentMean(e);
+    expect(std::abs(flat.x - .25f) < 1e-4f && std::abs(flat.y - .5f) < 1e-4f && std::abs(flat.z - 2) < 1e-3f,
+           "constant sky gives its radiance");
+    fill([](bool up) { return glm::vec3(up ? 1.f : 0.f); });
+    const auto half = detail::environmentMean(e);
+    expect(std::abs(half.x - .5f) < .01f, "half a sky gives half its radiance, got " + std::to_string(half.x));
+    rejects([] { (void)detail::environmentMean({128, 96, {}}); }, "Quality::environment");
+}
+
 int main() {
+    environment();
     depthDistribution();
     homogeneous();
     heightLayer();

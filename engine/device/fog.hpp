@@ -2,8 +2,10 @@
 // Volumetric fog for gpu::Pipeline: the medium a host describes, the froxel grid that lights it
 // and the constants both devices upload. Header-only and GPU-free, so the portable tests check
 // the same depth distribution and integration the shaders use. See docs/fog.md.
+#include "../materials/environment.hpp"
 #include "../render/camera.hpp"
 #include <glm/glm.hpp>
+#include <glm/gtc/packing.hpp>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -212,6 +214,38 @@ inline FogFrame fogFrame(const Fog& fog, glm::uvec3 grid, unsigned tile, glm::uv
 
 // Words the scene shaders read first in the integrated volume, as fog.slang lays them out.
 inline constexpr unsigned fogHeaderWords = 16;
+
+// The mean radiance of an environment over the whole sphere, from its irradiance tile. The mean
+// of irradiance / pi over all normals equals the mean radiance, so the fog scatters the sky as
+// a uniform ambient. Weighted by each octahedral texel's solid angle. Computed once at setup.
+inline glm::vec3 environmentMean(const materials::Environment& e) {
+    const auto s = materials::ibl::tileSize(e.width, e.height);
+    if (e.rgba16f.size() < std::size_t(e.width) * e.height * 4)
+        throw std::invalid_argument("Quality::environment has fewer texels than its size");
+    const auto direction = [](glm::vec2 uv) {
+        const glm::vec2 p = uv * 2.f - 1.f;
+        glm::vec3 n(p, 1 - std::abs(p.x) - std::abs(p.y));
+        if (n.z < 0)
+            n = glm::vec3((1.f - glm::abs(glm::vec2(n.y, n.x))) * glm::vec2(n.x >= 0 ? 1.f : -1.f, n.y >= 0 ? 1.f : -1.f), n.z);
+        return glm::normalize(n);
+    };
+    const unsigned inner = s - 2; // One texel of margin on each side.
+    const float step = 1.f / float(inner);
+    glm::dvec3 sum(0);
+    double weights = 0;
+    for (unsigned y = 0; y < inner; ++y)
+        for (unsigned x = 0; x < inner; ++x) {
+            const glm::vec2 uv((float(x) + .5f) * step, (float(y) + .5f) * step);
+            const glm::vec3 du = direction(uv + glm::vec2(step * .5f, 0)) - direction(uv - glm::vec2(step * .5f, 0));
+            const glm::vec3 dv = direction(uv + glm::vec2(0, step * .5f)) - direction(uv - glm::vec2(0, step * .5f));
+            const double w = glm::length(glm::cross(du, dv));
+            const auto at = materials::ibl::channel(s, 10, x + 1, y + 1);
+            sum += w * glm::dvec3(glm::unpackHalf1x16(e.rgba16f[at]), glm::unpackHalf1x16(e.rgba16f[at + 1]),
+                                  glm::unpackHalf1x16(e.rgba16f[at + 2]));
+            weights += w;
+        }
+    return weights > 0 ? glm::vec3(sum / weights) : glm::vec3(0);
+}
 // Bytes of one view's volume: an RGBA16F value per froxel.
 inline std::uint64_t fogVolumeBytes(glm::uvec3 grid) {
     return std::uint64_t(grid.x) * grid.y * grid.z * 8;

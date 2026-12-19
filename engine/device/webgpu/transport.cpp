@@ -29,6 +29,7 @@ struct Pipeline::Impl final : MapScene {
     std::vector<detail::PageFrame> transforms;
     Sides casters;
     bool hasEnvironment = false, reverse = false;
+    glm::vec3 fogSky{0}; // The environment's mean radiance, which fog scatters as its ambient.
     wgpu::BindGroup light;
     wgpu::BindGroupLayout lightLayout, sceneLayout, pageBindings;
     wgpu::Sampler clamp, pageCompare, pageNearest;
@@ -184,6 +185,8 @@ struct Pipeline::Impl final : MapScene {
         if (quality.photometric) {
             localData = buffer(wgpu::BufferUsage::Storage, render::lights::MAX_BYTES);
             hasEnvironment = quality.environment != nullptr;
+            if (quality.environment && quality.fogTile)
+                fogSky = detail::environmentMean(*quality.environment);
             environment = uploadAtlas(quality.environment);
             if (quality.shadowPages) {
                 makePages(cfg, quality);
@@ -789,7 +792,9 @@ struct Pipeline::Impl final : MapScene {
                 in.pageAtlas = pageDepth.texture.CreateView(&array);
                 in.pageCompare = pageCompare;
             }
-            in.ambient = hasEnvironment ? glm::vec3(0) : exposed.ambient;
+            in.ambient = exposed.ambient; // Surfaces add the environment to the ambient.
+            if (hasEnvironment)
+                in.ambient += fogSky * effects.environmentScale;
             in.gain = uniforms.reserved[1].x;
             in.cut = packet.view.reset;
             if (fog.encode(queue, encoder, outputSlot, fogged ? effects.fog : Fog{}, packet.camera,

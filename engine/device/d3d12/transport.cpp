@@ -409,6 +409,7 @@ struct Pipeline::Impl {
     UINT shadowSize = 0;
     bool reverse = false;
     bool hasEnvironment = false;
+    glm::vec3 fogSky{0}; // The environment's mean radiance, which fog scatters as its ambient.
     UINT firstMaterial = d3d12::RESERVED;
     const render::Scene& scene;
     detail::SkinUpload skin;
@@ -516,6 +517,8 @@ struct Pipeline::Impl {
         if (quality.photometric) {
             hasEnvironment = quality.environment != nullptr;
             const auto* env = quality.environment;
+            if (env && quality.fogTile)
+                fogSky = detail::environmentMean(*env);
             const std::array<uint16_t, 4> black{};
             environment = env ? uploadAtlas(context, env->width, env->height, env->rgba16f)
                               : uploadAtlas(context, 1, 1, black);
@@ -1042,7 +1045,9 @@ struct Pipeline::Impl {
         }
         in.owner = offscreen ? static_cast<const void*>(&offscreen->flights[offscreen->cursor])
                              : static_cast<const void*>(&slots[cursor]);
-        in.ambient = hasEnvironment ? glm::vec3(0) : exposed.ambient;
+        in.ambient = exposed.ambient; // Surfaces add the environment to the ambient.
+        if (hasEnvironment)
+            in.ambient += fogSky * effects.environmentScale;
         in.gain = frame.reserved[1].x;
         in.cut = packet.view.reset;
         return fog.record(context, list, slot, effects.fog, packet.camera, size, in);
