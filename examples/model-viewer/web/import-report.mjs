@@ -2,12 +2,25 @@
 // for the RaySynapse model viewer. Zero external dependencies, zero network access,
 // zero DOM globals, and zero image pixel decoding.
 
+import { lobeTextures } from './lobes.mjs';
+
 export const REPORT_SCHEMA_VERSION = 1;
+
+// Material lobes, drawn by the viewer with gpu::Quality::lobes. See lobes.mjs.
+const LOBE_EXTENSIONS = Object.freeze({
+  KHR_materials_transmission: 'see-through glass',
+  KHR_materials_volume: 'glass thickness and tint',
+  KHR_materials_ior: 'refraction index',
+  KHR_materials_sheen: 'cloth sheen',
+  KHR_materials_specular: 'specular strength and tint',
+  KHR_materials_anisotropy: 'brushed highlights',
+});
 
 export const SUPPORTED_EXTENSIONS = Object.freeze([
   'KHR_materials_emissive_strength',
   'KHR_texture_transform',
   'KHR_mesh_quantization',
+  ...Object.keys(LOBE_EXTENSIONS),
 ]);
 
 const SUPPORTED_EXTENSION_SET = new Set(SUPPORTED_EXTENSIONS);
@@ -85,12 +98,6 @@ const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
 
 const PBR_APPROX_EXTENSIONS = new Set([
   'KHR_materials_clearcoat',
-  'KHR_materials_transmission',
-  'KHR_materials_volume',
-  'KHR_materials_ior',
-  'KHR_materials_specular',
-  'KHR_materials_sheen',
-  'KHR_materials_anisotropy',
   'KHR_materials_iridescence',
   'KHR_materials_dispersion',
   'KHR_materials_pbrSpecularGlossiness',
@@ -1358,7 +1365,7 @@ function classifyUnsupportedExtension(extName, isRequired, builder) {
       category: 'extension',
       title: 'Advanced PBR material extensions',
       detail:
-        'Optional PBR extensions (clearcoat, transmission, sheen, volume, specular, IOR, etc.) fall back to metallic-roughness PBR.',
+        'Optional PBR extensions (clearcoat, iridescence, dispersion, specular-glossiness) fall back to metallic-roughness PBR.',
       example: cleanName,
       fixId: 'simplify-pbr-extensions',
     });
@@ -1499,6 +1506,15 @@ function analyzeGltfJson(json, binChunk, builder, fileInfo, packStats) {
       category: 'extension',
       title: 'Emissive strength (KHR_materials_emissive_strength)',
       detail: 'Emissive intensity multiplier is applied to emissiveFactor.',
+    });
+  }
+  for (const [name, what] of Object.entries(LOBE_EXTENSIONS)) {
+    if (!usedSet.has(name) && !requiredSet.has(name)) continue;
+    builder.addItem('supported', {
+      code: `extension.${name.slice('KHR_materials_'.length)}`,
+      category: 'extension',
+      title: `Material lobe (${name})`,
+      detail: `The ${what} factors are drawn. Their textures are not; the factor is used instead.`,
     });
   }
   if (usedSet.has('KHR_texture_transform') || requiredSet.has('KHR_texture_transform')) {
@@ -2008,6 +2024,15 @@ function analyzeGltfJson(json, binChunk, builder, fileInfo, packStats) {
           'emissiveTexture is not supported by SCENE001; materials fall back to uniform RGB emissiveFactor.',
         example: matName,
         fixId: 'replace-emissive-texture',
+      });
+    }
+    for (const slot of lobeTextures(mat.extensions)) {
+      builder.addItem('approximated', {
+        code: 'material.lobe_texture',
+        category: 'material',
+        title: 'Material lobe texture',
+        detail: `${sanitizeText(slot, 80)} is not drawn; its factor is used across the material.`,
+        example: matName,
       });
     }
 

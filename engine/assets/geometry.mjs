@@ -13,10 +13,32 @@ import { MeshoptDecoder } from 'meshoptimizer';
 import { generateTangents } from 'mikktspace';
 import { checkSurfaceBounds, checkSurfaceImage, SurfaceMeshopt } from './surface-bounds.mjs';
 import { bakeSurfaceUVs, checkSurfaceSource, surfaceImages } from './surface-maps.mjs';
+import { gltfLobes } from './lobes.mjs';
 
 const surfaceExtensions = ALL_EXTENSIONS.map((e) =>
   e === EXTMeshoptCompression ? SurfaceMeshopt : e,
 );
+
+// The lobe extensions of a glTF Transform material as glTF JSON, for gltfLobes.
+export function lobeExtensionJson(material) {
+  const json = {};
+  const ext = (name) => material.getExtension(name);
+  const t = ext('KHR_materials_transmission');
+  if (t) json.KHR_materials_transmission = { transmissionFactor: t.getTransmissionFactor() };
+  const ior = ext('KHR_materials_ior');
+  if (ior) json.KHR_materials_ior = { ior: ior.getIOR() };
+  const v = ext('KHR_materials_volume');
+  if (v)
+    json.KHR_materials_volume = { thicknessFactor: v.getThicknessFactor(), attenuationColor: v.getAttenuationColor(),
+      attenuationDistance: v.getAttenuationDistance() };
+  const s = ext('KHR_materials_sheen');
+  if (s) json.KHR_materials_sheen = { sheenColorFactor: s.getSheenColorFactor(), sheenRoughnessFactor: s.getSheenRoughnessFactor() };
+  const sp = ext('KHR_materials_specular');
+  if (sp) json.KHR_materials_specular = { specularFactor: sp.getSpecularFactor(), specularColorFactor: sp.getSpecularColorFactor() };
+  const a = ext('KHR_materials_anisotropy');
+  if (a) json.KHR_materials_anisotropy = { anisotropyStrength: a.getAnisotropyStrength(), anisotropyRotation: a.getAnisotropyRotation() };
+  return json;
+}
 
 // Render factors are linear. The caller can tune material values while
 // leaving decoding and the wire layout shared between games.
@@ -50,7 +72,9 @@ function surface(material, textures, index, adjust, surfaceFiltering) {
   const blend = material.getAlphaMode() === 'BLEND';
   const both = material.getDoubleSided();
 
-  const values = { name, base, emissive, rough, metal, scale, cutoff, maps, blend, both };
+  // Transmission, volume, ior, sheen, specular and anisotropy factors. Null when neutral.
+  const lobes = gltfLobes(lobeExtensionJson(material), name);
+  const values = { name, base, emissive, rough, metal, scale, cutoff, maps, blend, both, lobes };
   adjust?.(values);
   return {
     name,
@@ -65,6 +89,7 @@ function surface(material, textures, index, adjust, surfaceFiltering) {
     maps: values.maps,
     blend: values.blend,
     both: values.both,
+    ...(values.lobes ? { lobes: values.lobes } : {}),
   };
 }
 

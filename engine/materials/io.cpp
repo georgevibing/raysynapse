@@ -1,12 +1,15 @@
 #include "json.hpp"
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include <stdexcept>
 #include <unordered_set>
 
 namespace engine::materials {
 using detail::Json;
 namespace {
-constexpr auto FORMAT = "engine.materials.v1";
+// v2 adds the lobe fields. A library or snapshot without them is still written as v1.
+constexpr auto FORMAT = "engine.materials.v1", FORMAT_LOBES = "engine.materials.v2";
 void require(bool condition, const char* message) {
     if (!condition)
         throw std::invalid_argument(message);
@@ -55,6 +58,20 @@ Json fields(const Patch& p) {
     scalar(doc, "albedo", p.albedo);
     scalar(doc, "normal", p.normal);
     scalar(doc, "orm", p.orm);
+    const auto colour = [&](const char* id, const std::optional<glm::vec3>& v) {
+        if (v)
+            doc[id] = {v->r, v->g, v->b};
+    };
+    scalar(doc, "transmission", p.transmission);
+    scalar(doc, "ior", p.ior);
+    scalar(doc, "thickness", p.thickness);
+    colour("attenuationColour", p.attenuationColour);
+    if (p.attenuationDistance) // 0 means infinite, as in the scene pack.
+        doc["attenuationDistance"] = std::isinf(*p.attenuationDistance) ? 0.f : *p.attenuationDistance;
+    colour("sheenColour", p.sheenColour);
+    scalar(doc, "sheenRoughness", p.sheenRoughness);
+    scalar(doc, "specular", p.specular);
+    colour("specularColour", p.specularColour);
     return doc;
 }
 
@@ -86,8 +103,19 @@ Json detail::parse(std::string_view text, size_t maxBytes) {
     });
 }
 
+// Every field, lobes included, for the editor panel.
 Json detail::values(const Surface& value) {
-    return fields(Patch::complete(value));
+    auto p = Patch::complete(value);
+    p.transmission = value.transmission;
+    p.ior = value.ior;
+    p.thickness = value.thickness;
+    p.attenuationColour = value.attenuationColour;
+    p.attenuationDistance = value.attenuationDistance;
+    p.sheenColour = value.sheenColour;
+    p.sheenRoughness = value.sheenRoughness;
+    p.specular = value.specular;
+    p.specularColour = value.specularColour;
+    return fields(p);
 }
 
 Patch detail::patch(const Json& value) {
@@ -131,6 +159,25 @@ Patch detail::patch(const Json& value) {
             result.normal = v.get<std::string>();
         else if (id == "orm")
             result.orm = v.get<std::string>();
+        else if (id == "transmission")
+            result.transmission = number(v);
+        else if (id == "ior")
+            result.ior = number(v);
+        else if (id == "thickness")
+            result.thickness = number(v);
+        else if (id == "attenuationColour")
+            result.attenuationColour = vector<3>(v);
+        else if (id == "attenuationDistance") {
+            const auto d = number(v);
+            result.attenuationDistance = d == 0 ? std::numeric_limits<float>::infinity() : d;
+        } else if (id == "sheenColour")
+            result.sheenColour = vector<3>(v);
+        else if (id == "sheenRoughness")
+            result.sheenRoughness = number(v);
+        else if (id == "specular")
+            result.specular = number(v);
+        else if (id == "specularColour")
+            result.specularColour = vector<3>(v);
         else
             throw std::invalid_argument("Unknown material property: " + id);
     }
@@ -138,8 +185,12 @@ Patch detail::patch(const Json& value) {
 }
 
 namespace {
-constexpr auto SNAPSHOT = "engine.material-snapshot.v1";
-Library readMaterials(const Json& doc, const Scope& expected, bool complete) {
+constexpr auto SNAPSHOT = "engine.material-snapshot.v1", SNAPSHOT_LOBES = "engine.material-snapshot.v2";
+bool anyLobes(const Library& library) {
+    return std::ranges::any_of(library.definitions(), [](const auto& entry) { return entry.second.values.hasLobes(); });
+}
+// lobes: the document is v2. A v1 document with lobe fields is refused by name.
+Library readMaterials(const Json& doc, const Scope& expected, bool complete, bool lobes) {
     require(doc.at("project") == expected.project && doc.at("scene") == expected.scene,
             "Material library belongs to another project or scene");
     const auto& materials = doc.at("materials");
@@ -148,15 +199,24 @@ Library readMaterials(const Json& doc, const Scope& expected, bool complete) {
     Library library;
     for (const auto& [name, fields] : materials.items()) {
         if (complete) {
-            require(fields.is_object() && fields.size() == 15, "Incomplete material snapshot");
-            library.define(name, detail::patch(fields));
+            require(fields.is_object() && fields.size() >= 15, "Incomplete material snapshot");
+            const auto values = detail::patch(fields);
+            require(lobes || !values.hasLobes(), "Material lobe fields need engine.material-snapshot.v2");
+            require(values.base && values.emissive &&
+                        values.roughness && values.metallic && values.normalScale && values.coat &&
+                        values.anisotropy && values.rotation && values.alpha && values.cutoff &&
+                        values.doubleSided && values.unlit && values.albedo && values.normal && values.orm,
+                    "Incomplete material snapshot");
+            library.define(name, values);
             continue;
         }
         const auto parent = fields.value("extends", std::string{});
         require(!fields.contains("extends") || !parent.empty(), "Empty parent ID");
         auto overrides = fields;
         overrides.erase("extends");
-        library.define(name, detail::patch(overrides), parent);
+        const auto values = detail::patch(overrides);
+        require(lobes || !values.hasLobes(), "Material lobe fields need engine.materials.v2");
+        library.define(name, values, parent);
     }
     library.validateAll();
     return library;
@@ -200,15 +260,17 @@ std::map<std::string_view, size_t> indexDraws(const Policy& policy, std::span<co
 Library parseLibrary(std::string_view text, const Scope& expected) try {
     validateScope(expected);
     const auto doc = detail::parse(text, MAX_BYTES);
-    require(doc.size() == 4 && doc.at("format") == FORMAT, "Expected engine.materials.v1");
-    return readMaterials(doc, expected, false);
+    const bool lobes = doc.contains("format") && doc.at("format") == FORMAT_LOBES;
+    require(doc.size() == 4 && (lobes || doc.at("format") == FORMAT),
+            "Expected engine.materials.v1 or engine.materials.v2");
+    return readMaterials(doc, expected, false, lobes);
 } catch (const Json::exception&) {
     throw std::invalid_argument("Invalid material JSON or field type");
 }
 
 std::string serializeLibrary(const Library& library, const Scope& scope) {
     validateScope(scope);
-    return encode({{"format", FORMAT},
+    return encode({{"format", anyLobes(library) ? FORMAT_LOBES : FORMAT},
                    {"project", scope.project},
                    {"scene", scope.scene},
                    {"materials", writeMaterials(library)}});
@@ -279,6 +341,8 @@ std::string serializeSnapshot(const Policy& policy, const Scope& scope,
         slots.define(id, Patch::complete(value));
     }
     doc["materials"] = writeMaterials(slots);
+    if (anyLobes(slots))
+        doc["format"] = SNAPSHOT_LOBES;
     return encode(doc);
 } catch (const Json::exception&) {
     throw std::invalid_argument("Invalid UTF-8 in material snapshot");
@@ -288,7 +352,9 @@ void restoreSnapshot(Policy& policy, std::string_view text, const Scope& scope,
                      std::span<const std::string> drawIds) try {
     validateScope(scope);
     const auto doc = detail::parse(text, MAX_BYTES);
-    require(doc.size() == 6 && doc.at("format") == SNAPSHOT, "Expected engine.material-snapshot.v1");
+    const bool lobes = doc.contains("format") && doc.at("format") == SNAPSHOT_LOBES;
+    require(doc.size() == 6 && (lobes || doc.at("format") == SNAPSHOT),
+            "Expected engine.material-snapshot.v1 or engine.material-snapshot.v2");
     const auto& draws = doc.at("draws");
     const auto& instances = doc.at("instances");
     const auto& scene = policy.scene();
@@ -310,7 +376,7 @@ void restoreSnapshot(Policy& policy, std::string_view text, const Scope& scope,
         require(found != ids.end(), "Missing instance draw");
         splits.emplace_back(found->second, split.at(1).get<std::string>());
     }
-    detail::Snapshot::restore(policy, readMaterials(doc, scope, true), splits);
+    detail::Snapshot::restore(policy, readMaterials(doc, scope, true, lobes), splits);
 } catch (const Json::exception&) {
     throw std::invalid_argument("Invalid material snapshot JSON or field type");
 }

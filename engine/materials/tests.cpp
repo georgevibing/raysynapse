@@ -240,6 +240,67 @@ void snapshot() {
 #endif
 }
 
+// Lobe fields: v1 stays v1, lobes write v2, v1 with lobes is refused, apply reaches Material::lobes.
+void lobeFields(const Scope& scope) {
+    Library plain;
+    plain.define("Paint", {.roughness = .4f});
+    const auto v1 = serializeLibrary(plain, scope);
+    require(v1.contains("engine.materials.v1") && !v1.contains("transmission"), "Stock library stays v1");
+    Library glass;
+    Patch window{.roughness = .05f};
+    window.transmission = 1;
+    window.ior = 1.45f;
+    window.thickness = .02f;
+    window.attenuationColour = glm::vec3(.6f, .8f, 1);
+    window.attenuationDistance = .5f;
+    glass.define("Window", window);
+    Patch cloth;
+    cloth.sheenColour = glm::vec3(.8f, .2f, .2f);
+    cloth.sheenRoughness = .5f;
+    glass.define("Velvet", cloth, "Window");
+    Patch reset; // A child returns attenuation to infinite with 0 in JSON.
+    reset.attenuationDistance = std::numeric_limits<float>::infinity();
+    glass.define("Clear", reset, "Window");
+    const auto v2 = serializeLibrary(glass, scope);
+    require(v2.contains("engine.materials.v2"), "Lobes write v2");
+    const auto decoded = parseLibrary(v2, scope);
+    require(serializeLibrary(decoded, scope) == v2, "Lobe round trip");
+    const auto velvet = decoded.resolve("Velvet");
+    require(velvet.transmission == 1 && velvet.ior == 1.45f && velvet.attenuationDistance == .5f &&
+                velvet.sheenColour == glm::vec3(.8f, .2f, .2f) && velvet.sheenRoughness == .5f,
+            "Lobe inheritance");
+    require(std::isinf(decoded.resolve("Clear").attenuationDistance), "Infinite attenuation");
+    auto downgraded = v2;
+    downgraded.replace(downgraded.find("engine.materials.v2"), 19, "engine.materials.v1");
+    rejects([&] { (void)parseLibrary(downgraded, scope); });
+    auto newer = v2;
+    newer.replace(newer.find("engine.materials.v2"), 19, "engine.materials.v3");
+    rejects([&] { (void)parseLibrary(newer, scope); });
+    rejects([&] { (void)Patch{.ior = .5f}.apply(); });
+    rejects([&] {
+        Patch p;
+        p.sheenColour = glm::vec3(2, 0, 0);
+        (void)p.apply();
+    });
+    // Applied to a slot: Material::lobes carries the fields and the brush.
+    auto scene = studio();
+    Policy policy(scene);
+    auto surface = velvet;
+    surface.anisotropy = .5f;
+    surface.rotation = .25f;
+    policy.apply(0, surface);
+    const auto& l = scene.materials[0].lobes;
+    require(l.transmission == 1 && l.sheenRoughness == .5f && l.anisotropy == .5f && l.anisotropyRotation == .25f &&
+                policy.read(0) == surface,
+            "Lobes reach the material");
+    // glTF anisotropy from a pack reads back as the brush before any apply.
+    auto packed = studio();
+    packed.materials[0].lobes.anisotropy = .7f;
+    packed.materials[0].lobes.anisotropyRotation = 1;
+    Policy imported(packed);
+    require(imported.read(0).anisotropy == .7f && imported.read(0).rotation == 1, "Pack anisotropy is the brush");
+}
+
 void sidecar() {
     auto scene = studio();
     Policy policy(scene);
@@ -267,6 +328,7 @@ void sidecar() {
         bad["materials"]["Cover"] = malformed;
         rejects([&] { (void)parseLibrary(bad.dump(), scope); });
     }
+    lobeFields(scope);
 }
 #endif
 #ifdef MATERIAL_EDITOR_TESTS

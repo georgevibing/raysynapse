@@ -6,7 +6,8 @@ import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { dequantize, tangents, unweld, weld } from '@gltf-transform/functions';
 import { MeshoptDecoder } from 'meshoptimizer';
 import { generateTangents } from 'mikktspace';
-import { decodeJPEG, interleave, readWithImageFallbacks, selectUVs } from '../assets/geometry.mjs';
+import { decodeJPEG, interleave, lobeExtensionJson, readWithImageFallbacks, selectUVs } from '../assets/geometry.mjs';
+import { gltfLobes } from '../assets/lobes.mjs';
 import { texture, transcoder } from '../assets/textures.mjs';
 import { IDENTITY, writeRig } from './pack.mjs';
 
@@ -194,8 +195,10 @@ function geometry(root, bones, ids, preserveMaterial) {
       Number(m?.getAlphaMode() === 'BLEND'),
       Number(m?.getDoubleSided() ?? false),
     ];
+    // Transmission, volume, ior, sheen, specular and anisotropy factors. Null when neutral.
+    const lobes = m ? gltfLobes(lobeExtensionJson(m), name) : null;
     materials.set(m, surfaces.length);
-    surfaces.push({ source: m, name, factors, slots });
+    surfaces.push({ source: m, name, factors, slots, lobes });
     return surfaces.length - 1;
   }
   for (const { node } of bones) {
@@ -410,12 +413,13 @@ export async function compileRig(input, output, options = {}) {
       min: draw.min,
       max: draw.max,
     })),
-    materials: surfaces.map(({ name, factors, slots }) => ({
+    materials: surfaces.map(({ name, factors, slots, lobes }) => ({
       name,
       factors,
       maps: slots.slice(0, 3),
       blend: !!slots[3],
       both: !!slots[4],
+      ...(lobes ? { lobes } : {}),
     })),
     vertices: draws.map((draw) => draw.vertex),
     indices: draws.map((draw) => draw.index),

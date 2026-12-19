@@ -140,7 +140,61 @@ void verifyPlain(const std::filesystem::path& path) {
 }
 } // namespace
 
+// Packs from lobes-tests.mjs: the LOBES001 section loads into Material::lobes, a stock pack
+// has none, and a damaged section is refused.
+static void verifyLobes(const std::filesystem::path& dir) {
+    const auto scene = loadScene(dir / "all.pack");
+    const auto find = [&](std::string_view name) -> const engine::render::Material& {
+        const auto it = std::ranges::find(scene.materials, name, &engine::render::Material::name);
+        require(it != scene.materials.end(), "Missing lobe fixture material");
+        return *it;
+    };
+    const auto& glass = find("Glass").lobes;
+    require(glass.transmission == 1 && std::abs(glass.ior - 1.33f) < 1e-6f && glass.thickness == .5f &&
+                std::abs(glass.attenuationDistance - .4f) < 1e-6f && glass.attenuationColour.g == .5f,
+            "Glass lobes");
+    const auto& cloth = find("Cloth").lobes;
+    require(std::abs(cloth.sheenColour.r - .9f) < 1e-6f && std::abs(cloth.sheenRoughness - .6f) < 1e-6f &&
+                cloth.transmission == 0,
+            "Cloth lobes");
+    const auto& metal = find("Brushed metal").lobes;
+    require(std::abs(metal.anisotropy - .8f) < 1e-6f && metal.anisotropyRotation == .5f, "Brushed lobes");
+    require(!find("Floor").lobes.active(), "The floor is stock");
+    const auto plain = loadScene(dir / "plain.pack");
+    require(!plain.materials.front().lobes.active(), "A stock pack has no lobes");
+
+    std::ifstream input(dir / "all.pack", std::ios::binary);
+    const std::string bytes(std::istreambuf_iterator<char>(input), {});
+    const auto at = bytes.rfind("LOBES001");
+    require(at != std::string::npos, "Missing lobe section");
+    const auto invalid = (dir / "all.invalid").string();
+    const auto corrupt = [&](std::string data) {
+        std::ofstream(invalid, std::ios::binary).write(data.data(), static_cast<std::streamsize>(data.size()));
+        rejects([&] { (void)loadScene(invalid); });
+    };
+    corrupt(bytes.substr(0, bytes.size() - 1)); // Truncated
+    corrupt(bytes + "x");                       // Trailing data after the section
+    auto magic = bytes;
+    magic[at + 7] = '2'; // An unknown section version
+    corrupt(magic);
+    auto repeated = bytes; // The second record names the first record's material.
+    std::memcpy(repeated.data() + at + 12 + 72, repeated.data() + at + 12, 4);
+    corrupt(repeated);
+    auto ior = bytes; // ior 0.5 in the first record
+    const float half = .5f;
+    std::memcpy(ior.data() + at + 12 + 4 + 4, &half, 4);
+    corrupt(ior);
+    // Negative control: an unchanged copy loads.
+    std::ofstream(invalid, std::ios::binary).write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    (void)loadScene(invalid);
+    std::filesystem::remove(invalid);
+}
+
 int main(int argc, char** argv) try {
+    if (argc == 3 && std::string_view(argv[1]) == "--lobes") {
+        verifyLobes(argv[2]);
+        return 0;
+    }
     if (argc == 3 && std::string_view(argv[1]) == "--surfaces") {
         verifyFiltered(argv[2]);
         return 0;

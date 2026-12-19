@@ -66,6 +66,19 @@ void validate(const Surface& value) {
     for (const auto* id : {&value.albedo, &value.normal, &value.orm})
         if (!id->empty() && !named(*id))
             throw std::invalid_argument("Invalid texture name");
+    render::lobes::validate(lobes(value), "surface");
+}
+
+render::MaterialLobes lobes(const Surface& s) {
+    return {.transmission = s.transmission, .ior = s.ior, .thickness = s.thickness,
+            .attenuationColour = s.attenuationColour, .attenuationDistance = s.attenuationDistance,
+            .sheenColour = s.sheenColour, .sheenRoughness = s.sheenRoughness, .specular = s.specular,
+            .specularColour = s.specularColour, .anisotropy = s.anisotropy, .anisotropyRotation = s.rotation};
+}
+
+bool Patch::hasLobes() const {
+    return transmission || ior || thickness || attenuationColour || attenuationDistance || sheenColour ||
+           sheenRoughness || specular || specularColour;
 }
 
 glm::vec3 linearFromSrgb(glm::vec3 colour) {
@@ -83,9 +96,25 @@ bool accepts(render::Format format, bool colour) {
                   : format == Format::rgba8 || format == Format::rgba16f || format == Format::bc7;
 }
 
+// Lobe fields only where they differ from the default, so stock surfaces stay engine.materials.v1.
 Patch Patch::complete(const Surface& s) {
-    return {s.base,  s.emissive, s.roughness,   s.metallic, s.normalScale, s.coat,   s.anisotropy, s.rotation,
+    Patch p{s.base,  s.emissive, s.roughness,   s.metallic, s.normalScale, s.coat,   s.anisotropy, s.rotation,
             s.alpha, s.cutoff,   s.doubleSided, s.unlit,    s.albedo,      s.normal, s.orm};
+    const Surface neutral;
+    const auto differs = [](auto& field, const auto& value, const auto& fallback) {
+        if (value != fallback)
+            field = value;
+    };
+    differs(p.transmission, s.transmission, neutral.transmission);
+    differs(p.ior, s.ior, neutral.ior);
+    differs(p.thickness, s.thickness, neutral.thickness);
+    differs(p.attenuationColour, s.attenuationColour, neutral.attenuationColour);
+    differs(p.attenuationDistance, s.attenuationDistance, neutral.attenuationDistance);
+    differs(p.sheenColour, s.sheenColour, neutral.sheenColour);
+    differs(p.sheenRoughness, s.sheenRoughness, neutral.sheenRoughness);
+    differs(p.specular, s.specular, neutral.specular);
+    differs(p.specularColour, s.specularColour, neutral.specularColour);
+    return p;
 }
 
 Surface Patch::apply(Surface s) const {
@@ -119,6 +148,19 @@ Surface Patch::apply(Surface s) const {
         s.normal = *normal;
     if (orm)
         s.orm = *orm;
+    const auto set = [](auto& field, const auto& value) {
+        if (value)
+            field = *value;
+    };
+    set(s.transmission, transmission);
+    set(s.ior, ior);
+    set(s.thickness, thickness);
+    set(s.attenuationColour, attenuationColour);
+    set(s.attenuationDistance, attenuationDistance);
+    set(s.sheenColour, sheenColour);
+    set(s.sheenRoughness, sheenRoughness);
+    set(s.specular, specular);
+    set(s.specularColour, specularColour);
     validate(s);
     return s;
 }
@@ -180,6 +222,7 @@ struct Policy::Prepared {
         slot.albedo = albedo;
         slot.normal = normal;
         slot.orm = orm;
+        slot.lobes = lobes(surface);
         extension = {surface.anisotropy * glm::vec2(std::cos(surface.rotation), std::sin(surface.rotation)),
                      surface.anisotropy,
                      surface.rotation,
@@ -210,14 +253,17 @@ Surface Policy::read(size_t slot) const {
             throw std::invalid_argument("Invalid texture assignment");
         return source.textures[static_cast<size_t>(id)].name;
     };
-    return {s.base,
+    // The brush and glTF anisotropy are one setting: Material::lobes holds it after any apply.
+    const auto& l = s.lobes;
+    const bool brushed = ext.axis != glm::vec2(0) || !(l.anisotropy > 0);
+    Surface value{s.base,
             s.emissive,
             s.roughness,
             s.metallic,
             s.normalScale,
             s.coat < 0 ? 0.f : s.coat,
-            ext.strength,
-            ext.rotation,
+            brushed ? ext.strength : l.anisotropy,
+            brushed ? ext.rotation : l.anisotropyRotation,
             s.blend                        ? Alpha::blend
             : (s.cutoff > 0 || ext.masked) ? Alpha::mask
                                            : Alpha::opaque,
@@ -227,6 +273,16 @@ Surface Policy::read(size_t slot) const {
             texture(s.albedo),
             texture(s.normal),
             texture(s.orm)};
+    value.transmission = l.transmission;
+    value.ior = l.ior;
+    value.thickness = l.thickness;
+    value.attenuationColour = l.attenuationColour;
+    value.attenuationDistance = l.attenuationDistance;
+    value.sheenColour = l.sheenColour;
+    value.sheenRoughness = l.sheenRoughness;
+    value.specular = l.specular;
+    value.specularColour = l.specularColour;
+    return value;
 }
 
 void Policy::checkBindings() const {

@@ -18,6 +18,8 @@ import {
   validateGltfCamera,
 } from './import-report.mjs';
 import { extractCamera } from './glb-camera.mjs';
+// A byte copy of engine/assets/lobes.mjs. pack-glb.test.mjs keeps them identical.
+import { gltfLobes, LOBE_EXTENSIONS, lobeSection, lobeTextures } from './lobes.mjs';
 
 export { buildImportReportFromError, formatImportReportText, formatImportSummary, inspectGlb };
 
@@ -1357,7 +1359,7 @@ function parseMaterial(json, matIndex, warn) {
       throw new Error(`Material "${name}": invalid extensions object`);
     }
     for (const ext of Object.keys(mat.extensions)) {
-      if (ext !== 'KHR_materials_emissive_strength') {
+      if (ext !== 'KHR_materials_emissive_strength' && !LOBE_EXTENSIONS.includes(ext)) {
         warn(
           `Material "${name}" uses unsupported extension "${ext}"; falling back to standard PBR`,
         );
@@ -1367,6 +1369,10 @@ function parseMaterial(json, matIndex, warn) {
 
   const { base, emissive, roughness, metallic, normalScale, occlusionStrength } =
     readMaterialFactors(mat, name, warn);
+  // Transmission, volume, ior, sheen, specular and anisotropy factors. Their textures are not drawn.
+  const lobes = gltfLobes(mat.extensions, name);
+  for (const slot of lobeTextures(mat.extensions))
+    warn(`Material "${name}" uses ${slot}, which is not drawn; its factor is used`);
   const pbr = mat.pbrMetallicRoughness ?? {};
   if (mat.emissiveTexture !== undefined) {
     warn(`Material "${name}" uses emissiveTexture, which is not supported by SCENE001`);
@@ -1419,6 +1425,7 @@ function parseMaterial(json, matIndex, warn) {
     factors: [...base, ...emissive, roughness, metallic, normalScale, cutoff],
     blend,
     both,
+    lobes,
     opaque,
     baseBinding,
     normalBinding,
@@ -2281,6 +2288,9 @@ function serializeScene001({
   for (const name of encodedMatNames) totalBytes += 4 + name.byteLength + 11 * 4 + 5 * 4;
   totalBytes += vertexCount * 64;
   totalBytes += indexCount * 4;
+  // Optional LOBES001 section after the textures, as in engine/assets/pack.mjs.
+  const lobes = lobeSection(materials);
+  totalBytes += lobes.byteLength;
   for (let i = 0; i < textures.length; i++) {
     const tex = textures[i];
     totalBytes += 4 + encodedTexNames[i].byteLength + 16;
@@ -2388,6 +2398,7 @@ function serializeScene001({
     writeU32(t.mips.length);
     for (const mip of t.mips) writeBytes(mip);
   }
+  writeBytes(lobes);
 
   if (pos !== totalBytes) {
     throw new Error('Internal serialization size mismatch');
@@ -2714,6 +2725,7 @@ async function packParsedGlb({ json, binChunk }, warn, includeCamera) {
       maps: [albedoId, normalId, ormId],
       blend: mat.blend,
       both: mat.both,
+      ...(mat.lobes ? { lobes: mat.lobes } : {}),
     });
   }
 

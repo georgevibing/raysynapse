@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../render/renderer.hpp"
+#include <limits>
 #include <map>
 #include <optional>
 #include <span>
@@ -16,13 +17,24 @@ struct Surface {
     glm::vec4 base{1};     // Linear reflectance and opacity.
     glm::vec3 emissive{0}; // Linear radiance.
     float roughness = 1, metallic = 0, normalScale = 1, coat = 0;
+    // The brush: render::MaterialLobes::anisotropy and anisotropyRotation (KHR_materials_anisotropy).
     float anisotropy = 0, rotation = 0; // Radians about the shading normal.
     Alpha alpha = Alpha::opaque;
     float cutoff = .5f;
     bool doubleSided = false, unlit = false;
     std::string albedo, normal, orm; // Scene texture names. Empty means unmapped.
+    // The other render::MaterialLobes fields, with the same units, defaults and ranges.
+    // Drawn with gpu::Quality::lobes. Written as engine.materials.v2 when any differs.
+    float transmission = 0, ior = 1.5f, thickness = 0;
+    glm::vec3 attenuationColour{1};
+    float attenuationDistance = std::numeric_limits<float>::infinity(); // Metres. JSON 0 means infinite.
+    glm::vec3 sheenColour{0};
+    float sheenRoughness = 0, specular = 1;
+    glm::vec3 specularColour{1};
     bool operator==(const Surface&) const = default;
 };
+// The surface's lobes, brush included.
+[[nodiscard]] render::MaterialLobes lobes(const Surface&);
 
 // Omitted fields inherit. An explicitly empty map removes an inherited map.
 struct Patch {
@@ -33,6 +45,13 @@ struct Patch {
     std::optional<float> cutoff;
     std::optional<bool> doubleSided, unlit;
     std::optional<std::string> albedo, normal, orm;
+    std::optional<float> transmission, ior, thickness;
+    std::optional<glm::vec3> attenuationColour;
+    std::optional<float> attenuationDistance;
+    std::optional<glm::vec3> sheenColour;
+    std::optional<float> sheenRoughness, specular;
+    std::optional<glm::vec3> specularColour;
+    [[nodiscard]] bool hasLobes() const; // Any field beyond engine.materials.v1.
     [[nodiscard]] Surface apply(Surface inherited = {}) const;
     [[nodiscard]] static Patch complete(const Surface&);
 };

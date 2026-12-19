@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { closeSync, mkdirSync, openSync, renameSync, rmSync, writeSync } from 'node:fs';
 import { endianness } from 'node:os';
 import { dirname } from 'node:path';
+import { lobeSection } from './lobes.mjs';
 
 function count(n, max, min = 1) {
   assert(Number.isInteger(n) && n >= min && n <= max, 'Invalid scene record count');
@@ -152,6 +153,9 @@ function emit(fd, { nodes, draws, materials, vertices, indices, textures = [] },
     write(chunk);
   }
   for (const source of textures) image(typeof source === 'function' ? source() : source);
+  // Optional LOBES001 section. Absent unless a material has lobes.
+  const lobes = lobeSection(materials);
+  if (lobes.byteLength) write(lobes);
   return { vertexCount, indexCount };
 }
 

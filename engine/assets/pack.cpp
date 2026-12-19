@@ -4,6 +4,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <limits>
 #include <string_view>
 
 namespace engine::assets {
@@ -100,6 +101,43 @@ Scene loadScene(std::span<const std::byte> bytes, ReadOptions options) {
     return readScene(file, options);
 }
 
+// The optional LOBES001 section after the textures (engine/assets/lobes.mjs). One record per
+// material with lobes: its index and 17 floats. attenuationDistance 0 means infinite.
+static void readLobes(Reader& file, std::vector<render::Material>& materials) {
+    // Anything else after the textures is still refused as trailing data.
+    require(file.left() >= 12, "Trailing data in asset pack");
+    const auto magic = file.scalar<std::array<char, 8>>();
+    require(std::string_view(magic.data(), magic.size()) == "LOBES001", "Trailing data in asset pack");
+    const auto records = file.count(static_cast<uint32_t>(materials.size()));
+    file.requireBytes(uint64_t(records) * (4 + 17 * 4));
+    std::vector<bool> seen(materials.size());
+    for (uint32_t r = 0; r < records; ++r) {
+        const auto index = file.count(static_cast<uint32_t>(materials.size()) - 1, 0);
+        require(!seen[index], "Repeated material lobes");
+        seen[index] = true;
+        render::MaterialLobes l;
+        l.transmission = file.scalar<float>();
+        l.ior = file.scalar<float>();
+        l.thickness = file.scalar<float>();
+        l.attenuationColour = file.scalar<glm::vec3>();
+        l.attenuationDistance = file.scalar<float>();
+        if (l.attenuationDistance == 0)
+            l.attenuationDistance = std::numeric_limits<float>::infinity();
+        l.sheenColour = file.scalar<glm::vec3>();
+        l.sheenRoughness = file.scalar<float>();
+        l.specular = file.scalar<float>();
+        l.specularColour = file.scalar<glm::vec3>();
+        l.anisotropy = file.scalar<float>();
+        l.anisotropyRotation = file.scalar<float>();
+        try {
+            render::lobes::validate(l, materials[index].name);
+        } catch (const std::invalid_argument& e) {
+            throw std::runtime_error(e.what());
+        }
+        materials[index].lobes = l;
+    }
+}
+
 Scene readScene(Reader& file, ReadOptions options) {
     const auto header = file.scalar<std::array<char, 8>>();
     require(std::string_view(header.data(), header.size()) == options.magic, "Unsupported scene pack");
@@ -176,6 +214,8 @@ Scene readScene(Reader& file, ReadOptions options) {
     scene.textures.reserve(textures);
     for (uint32_t i = 0; i < textures; ++i)
         scene.textures.push_back(readTexture(file));
+    if (file.left())
+        readLobes(file, scene.materials);
     file.finish();
     if (options.validateSurface)
         validateSurface(scene);

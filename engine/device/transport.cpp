@@ -355,7 +355,10 @@ void detail::checkShaders(const render::Scene& scene, std::size_t count) {
         if (material.shader < -1 || (material.shader >= 0 && size_t(material.shader) >= count))
             throw std::invalid_argument("Material shader index is outside Quality::shaders");
         render::lobes::validate(material.lobes, material.name);
-        if (material.shader >= 0 && material.lobes.active())
+        // The brush (anisotropy) is shared with host shaders through Instance::detail.
+        auto layered = material.lobes;
+        layered.anisotropy = 0;
+        if (material.shader >= 0 && layered.active())
             throw std::invalid_argument("Material '" + material.name +
                                         "' sets both Material::shader and Material::lobes. A host surface "
                                         "shader draws without the lobes");
