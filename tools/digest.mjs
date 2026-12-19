@@ -1,0 +1,998 @@
+// Header-driven API digest generator for RaySynapse.
+// Reads public C++23 headers under engine/ and examples/starter/template/ and writes
+// concise Markdown reference files under docs/api/ plus an index.
+// Zero third-party dependencies.
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const BUDGETS = Object.freeze({
+  indexMaxLines: 120,
+  moduleMaxLines: 400,
+  totalMaxLines: 2500,
+});
+
+export const MODULES = Object.freeze([
+  {
+    id: 'host',
+    title: 'Starter Host',
+    target: 'starter template',
+    include: '#include "host/world.hpp" // + game.hpp, hud.hpp, state.hpp, raster.hpp, moves.hpp',
+    summary: 'Game base class, input, world loading, presets, HUD overlay, free flight and state snapshot.',
+    headers: [
+      'examples/starter/template/host/game.hpp',
+      'examples/starter/template/host/world.hpp',
+      'examples/starter/template/host/hud.hpp',
+      'examples/starter/template/host/state.hpp',
+      'examples/starter/template/raster.hpp',
+      'examples/starter/template/moves.hpp',
+    ],
+    skipSymbols: new Set([
+      'PackStamp', 'Description', 'Fit', 'fit', 'readDescription',
+      'appendJsonString', 'appendJsonNumber', 'appendJsonVec3',
+      'ObjectState', 'StateSnapshot', 'fillState', 'serializeStateJson',
+      'minimumSize', 'maximumSize', 'scripted', 'Observed',
+    ]),
+    note: 'Internal serialization helpers (`Description`, `PackStamp`, `serializeStateJson`) remain in `host/world.hpp` and `host/state.hpp`.',
+  },
+  {
+    id: 'stage',
+    title: 'Stage',
+    target: 'engine::stage',
+    include: '#include <engine/stage/stage.hpp>',
+    summary: 'Load, spawn, move, tint, retexture, animate and unload models at run time with handles and budgets.',
+    headers: ['engine/stage/stage.hpp'],
+    skipSymbols: new Set(),
+  },
+  {
+    id: 'pipeline',
+    title: 'Pipeline, Exposure and HDR Output',
+    target: 'engine::device',
+    include: '#include <engine/device/pipeline.hpp>',
+    summary: 'Photometric GPU pipeline with shadows, sun cascades, automatic exposure, HDR display output, custom shaders and multi-view targets.',
+    headers: ['engine/device/pipeline.hpp', 'engine/device/output.hpp'],
+    skipSymbols: new Set(['lightView']),
+  },
+  {
+    id: 'device',
+    title: 'Forward Device, HUD and Frame Stats',
+    target: 'engine::device',
+    include: '#include <engine/device/device.hpp>',
+    summary: 'Direct forward Device, Lighting, Config, TextureStats, UASTC pre-transcoding, Hud composition, RenderTarget and FrameStats.',
+    headers: [
+      'engine/device/device.hpp',
+      'engine/device/hud.hpp',
+      'engine/device/frame-stats.hpp',
+    ],
+    skipSymbols: new Set(['Uniforms', 'makeUniforms', 'validateLighting', 'HudQuad']),
+    note: 'Low-level uniform packing (`Uniforms`, `HudQuad`) remains in `engine/device/device.hpp` and `engine/device/hud.hpp`.',
+  },
+  {
+    id: 'render',
+    title: 'Render Core, Camera, Materials and Textures',
+    target: 'engine::render',
+    include: '#include <engine/render/camera.hpp> // + scene.hpp, material.hpp, frame.hpp, texture-format.hpp, mesh.hpp',
+    summary: 'Perspective/orthographic camera, ray picking, Scene, Material, ViewInput, Texture Format/CompressionSupport, MeshBuilder and raycast.',
+    headers: [
+      'engine/render/camera.hpp',
+      'engine/render/material.hpp',
+      'engine/render/frame.hpp',
+      'engine/render/scene.hpp',
+      'engine/render/texture-format.hpp',
+      'engine/render/mesh.hpp',
+    ],
+    skipSymbols: new Set(['Instance', 'CutPolicy', 'FrameView', 'ShadowView', 'FramePacket', 'checkPoser', 'Deformation']),
+    note: 'Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `Weather`, `Fx`) stays in `engine/render/README.md`.',
+  },
+  {
+    id: 'lights',
+    title: 'Local Lights, Shadow Pages and Environment',
+    target: 'engine::render + engine::materials',
+    include: '#include <engine/render/lights.hpp> // + shadow-pages.hpp, materials/environment.hpp',
+    summary: 'Point/spot lights, camera-fitted sun shadow cascades, shadow page options and baked IBL Environment.',
+    headers: [
+      'engine/render/lights.hpp',
+      'engine/render/shadow-pages.hpp',
+      'engine/materials/environment.hpp',
+    ],
+    skipSymbols: new Set(['State', 'Update', 'validate', 'MAX_BYTES', 'GUARD', 'MAX_FITTED', 'FADE', 'TEXEL_BIAS', 'MAX_LIGHTS', 'Set']),
+    note: 'Internal shadow scheduler types (`Set`, `State`, `Update`) remain in `engine/render/shadow-pages.hpp` and `engine/render/lights.hpp`.',
+  },
+  {
+    id: 'animation',
+    title: 'Animation, Graph and Attachments',
+    target: 'engine::animation',
+    include: '#include <engine/animation/graph.hpp> // + animation.hpp, attachments.hpp',
+    summary: 'Rig, clip Player, blend-space animation Graph and Animator (IK, look-at, events, root motion), and joint attachment().',
+    headers: [
+      'engine/animation/animation.hpp',
+      'engine/animation/graph.hpp',
+      'engine/animation/attachments.hpp',
+    ],
+    skipSymbols: new Set(['Binding', 'Influence', 'Delta', 'Morph', 'Channel', 'Interpolation', 'Track', 'Clip', 'sampleTrack']),
+    note: 'Low-level track/morph asset structs (`Binding`, `Influence`, `Track`) remain in `engine/animation/animation.hpp`.',
+  },
+  {
+    id: 'text',
+    title: 'Unicode HUD Text',
+    target: 'engine::text',
+    include: '#include <engine/text/hud.hpp>',
+    summary: 'TrueType/OpenType font loading, fallback chains, wrapping layout and HUD text drawing.',
+    headers: ['engine/text/fonts.hpp', 'engine/text/hud.hpp'],
+    skipSymbols: new Set(),
+  },
+  {
+    id: 'assets',
+    title: 'Asset Packs and Background Streaming',
+    target: 'engine::assets + engine::assets-stream',
+    include: '#include <engine/assets/stream.hpp>',
+    summary: 'Synchronous pack reading (`loadScene`), cancellation scopes and non-blocking background `Stream<T>`.',
+    headers: ['engine/assets/pack.hpp', 'engine/assets/stream.hpp'],
+    skipSymbols: new Set(['require', 'Reader']),
+    note: 'Low-level binary `Reader` stays in `engine/assets/pack.hpp`.',
+  },
+  {
+    id: 'gameplay',
+    title: 'Pooled Actors and BVH Picking',
+    target: 'engine::render',
+    include: '#include <engine/render/gameplay.hpp>',
+    summary: 'Fixed-topology pooled `game::World`, per-actor `Style` and BVH-accelerated `Picker` for custom loops.',
+    headers: ['engine/render/gameplay.hpp'],
+    skipSymbols: new Set(),
+  },
+]);
+
+const SKIP_NAMESPACES = new Set(['detail', 'ibl', 'mesh_detail', 'attachment_detail', 'map_detail']);
+
+function cleanSpaces(text) {
+  return text
+    .replace(/\r?\n/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/\s*([(,;{}])\s*/g, (_, ch) => (ch === ',' ? ', ' : ch === ';' ? ';' : ch === '(' ? '(' : ` ${ch} `))
+    .replace(/\(\s+/g, '(')
+    .replace(/\s+\)/g, ')')
+    .replace(/\s+;/g, ';')
+    .replace(/\s+,/g, ',')
+    .replace(/\{\s*\}/g, '{}')
+    .replace(/\s+\{/g, '{')
+    .replace(/([A-Za-z0-9_>])\s*<\s*/g, '$1<')
+    .replace(/\s*>\s*\(/g, '>(')
+    .replace(/::\s+/g, '::')
+    .replace(/\s+::/g, '::')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function summarizeComment(lines, maxLen = 130) {
+  if (!lines || lines.length === 0) return '';
+  const cleaned = lines
+    .map((l) => l.replace(/^\s*\/\/\/?\s?/, '').trim())
+    .filter((l) => l && !l.startsWith('SPDX-') && !l.startsWith('---') && !l.startsWith('==='));
+  if (cleaned.length === 0) return '';
+  const joined = cleaned.join(' ').replace(/\s+/g, ' ').trim();
+  if (joined.length <= maxLen) return joined;
+  // Take first sentence if it fits reasonably, else truncate cleanly.
+  const dot = joined.indexOf('. ');
+  if (dot > 12 && dot <= maxLen) return joined.slice(0, dot + 1);
+  return joined.slice(0, maxLen - 1).trimEnd() + '…';
+}
+
+// Preprocess raw header source: drop ENGINE_STUDIO_BENCHMARK blocks and mark #ifndef __EMSCRIPTEN__ lines.
+function preprocessHeader(raw) {
+  const lines = raw.replace(/\r\n/g, '\n').split('\n');
+  const out = [];
+  const stack = []; // { skip: bool, winOnly: bool }
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (/^#\s*if/.test(trimmed)) {
+      const parentSkip = stack.some((s) => s.skip);
+      const isBench = /ENGINE_STUDIO_BENCHMARK/.test(trimmed);
+      const isWinOnly = /^#\s*ifndef\s+__EMSCRIPTEN__\b/.test(trimmed);
+      stack.push({ skip: parentSkip || isBench, winOnly: isWinOnly });
+      out.push({ text: '', winOnly: false });
+      continue;
+    }
+    if (/^#\s*else\b/.test(trimmed)) {
+      if (stack.length) {
+        const top = stack[stack.length - 1];
+        const parentSkip = stack.slice(0, -1).some((s) => s.skip);
+        top.skip = parentSkip || !top.skip;
+        top.winOnly = false;
+      }
+      out.push({ text: '', winOnly: false });
+      continue;
+    }
+    if (/^#\s*endif\b/.test(trimmed)) {
+      stack.pop();
+      out.push({ text: '', winOnly: false });
+      continue;
+    }
+    if (/^#\s*(pragma|include|define|undef)\b/.test(trimmed)) {
+      out.push({ text: '', winOnly: false });
+      continue;
+    }
+    const skip = stack.some((s) => s.skip);
+    const winOnly = stack.some((s) => s.winOnly);
+    out.push({ text: skip ? '' : line, winOnly });
+  }
+  return out;
+}
+
+function isDigitSep(str, i) {
+  return str[i] === "'" && i > 0 && i + 1 < str.length && /[0-9a-fA-F]/.test(str[i - 1]) && /[0-9a-fA-F]/.test(str[i + 1]);
+}
+
+// Strip string/char literals and comments for brace counting, returning code + trailing comment.
+function splitLineComment(line) {
+  let inStr = false;
+  let inChar = false;
+  let esc = false;
+  for (let i = 0; i < line.length; ++i) {
+    const c = line[i];
+    if (esc) { esc = false; continue; }
+    if (c === '\\' && (inStr || inChar)) { esc = true; continue; }
+    if (!inChar && c === '"') { inStr = !inStr; continue; }
+    if (!inStr && c === "'" && !isDigitSep(line, i)) { inChar = !inChar; continue; }
+    if (!inStr && !inChar && c === '/' && line[i + 1] === '/') {
+      return { code: line.slice(0, i), comment: line.slice(i + 2).trim() };
+    }
+  }
+  return { code: line, comment: '' };
+}
+
+function deltaBraces(code) {
+  let delta = 0;
+  let inStr = false;
+  let inChar = false;
+  let esc = false;
+  for (let i = 0; i < code.length; ++i) {
+    const c = code[i];
+    if (esc) { esc = false; continue; }
+    if (c === '\\' && (inStr || inChar)) { esc = true; continue; }
+    if (!inChar && c === '"') { inStr = !inStr; continue; }
+    if (!inStr && c === "'" && !isDigitSep(code, i)) { inChar = !inChar; continue; }
+    if (!inStr && !inChar) {
+      if (c === '{') ++delta;
+      else if (c === '}') --delta;
+    }
+  }
+  return delta;
+}
+
+function findCharOutside(str, target, start = 0) {
+  let paren = 0, angle = 0, brace = 0, bracket = 0;
+  let inStr = false, inChar = false, esc = false;
+  for (let i = start; i < str.length; ++i) {
+    const c = str[i];
+    if (esc) { esc = false; continue; }
+    if (c === '\\' && (inStr || inChar)) { esc = true; continue; }
+    if (!inChar && c === '"') { inStr = !inStr; continue; }
+    if (!inStr && c === "'" && !isDigitSep(str, i)) { inChar = !inChar; continue; }
+    if (inStr || inChar) continue;
+    if (c === target && paren === 0 && brace === 0 && bracket === 0 && (target !== ',' || angle === 0)) return i;
+    if (c === '(') ++paren;
+    else if (c === ')') --paren;
+    else if (c === '{') ++brace;
+    else if (c === '}') --brace;
+    else if (c === '[') ++bracket;
+    else if (c === ']') --bracket;
+    else if (c === '<') ++angle;
+    else if (c === '>' && angle > 0) --angle;
+  }
+  return -1;
+}
+
+function splitTopLevel(str, sep = ',') {
+  const parts = [];
+  let start = 0;
+  while (start <= str.length) {
+    const idx = findCharOutside(str, sep, start);
+    if (idx < 0) {
+      parts.push(str.slice(start));
+      break;
+    }
+    parts.push(str.slice(start, idx));
+    start = idx + 1;
+  }
+  return parts;
+}
+
+function stripAttributes(text) {
+  return text.replace(/\[\[[^\]]*\]\]\s*/g, '').trim();
+}
+
+function parseFieldList(decl) {
+  // Given e.g. "float minimum = -6, maximum = 18;" or "glm::vec3 sky{.3f, .45f, .7f}, sunToward{.5f, 1, .45f};"
+  const clean = stripAttributes(decl.replace(/;\s*$/, '').trim());
+  const parts = splitTopLevel(clean, ',').map((p) => p.trim()).filter(Boolean);
+  if (parts.length <= 1) return [clean];
+  // Extract base type from the first declarator (everything before identifier).
+  const first = parts[0];
+  const m = first.match(/^(.+?)([*&]*\s*[A-Za-z_]\w*(?:\s*\[[^\]]*\])?(?:\s*(?:=|\{)[\s\S]*)?)$/);
+  if (!m) return [clean];
+  const baseType = m[1].trim();
+  const out = [first];
+  for (let i = 1; i < parts.length; ++i) {
+    out.push(`${baseType} ${parts[i]}`);
+  }
+  return out;
+}
+
+function stripTemplateAndRequires(s) {
+  let rest = stripAttributes(s);
+  if (rest.startsWith('template')) {
+    const lt = rest.indexOf('<');
+    if (lt >= 0) {
+      let depth = 0;
+      for (let i = lt; i < rest.length; ++i) {
+        if (rest[i] === '<') ++depth;
+        else if (rest[i] === '>') { --depth; if (depth === 0) { rest = rest.slice(i + 1).trim(); break; } }
+      }
+    }
+  }
+  if (/^requires\b/.test(rest)) {
+    rest = rest.slice('requires'.length).trim();
+    if (rest.startsWith('(')) {
+      let depth = 0;
+      for (let i = 0; i < rest.length; ++i) {
+        if (rest[i] === '(') ++depth;
+        else if (rest[i] === ')') { --depth; if (depth === 0) { rest = rest.slice(i + 1).trim(); break; } }
+      }
+    } else {
+      // Single concept constraint like `requires std::predicate<Ignore&, std::size_t>`
+      // Advance past identifier/template args until next declaration keyword/attribute/return type
+      const m = rest.match(/^[A-Za-z_][\w:]*(?:<[^>]*>)?\s+([\s\S]*)$/);
+      if (m) rest = m[1].trim();
+    }
+  }
+  return stripAttributes(rest);
+}
+
+function isOutOfLineMemberDef(sig) {
+  const s = stripTemplateAndRequires(sig);
+  const paren = findCharOutside(s, '(');
+  if (paren <= 0) return false;
+  const head = s.slice(0, paren).trim();
+  // Match qualified declarator `ClassName::method` at the end of head (not return type `glm::vec3 foo`)
+  return /[A-Za-z_]\w*::[~A-Za-z_]\w*$/.test(head);
+}
+
+function extractSignatureName(sig) {
+  const s = stripTemplateAndRequires(sig);
+  // Enum
+  let m = s.match(/^enum(?:\s+class|\s+struct)?\s+([A-Za-z_]\w*)/);
+  if (m) return m[1];
+  // Using alias
+  m = s.match(/^using\s+([A-Za-z_]\w*)\s*=/);
+  if (m) return m[1];
+  // Function / method: identifier right before '(' (skip operator overloads)
+  const paren = findCharOutside(s, '(');
+  if (paren > 0) {
+    const head = s.slice(0, paren).trim();
+    const op = head.match(/\b(operator\s*[^\s(]+)$/);
+    if (op) return op[1].replace(/\s+/g, ' ');
+    const fn = head.match(/([~A-Za-z_]\w*)$/);
+    if (fn) return fn[1];
+  }
+  // Field / variable: identifier before '=', '{', '[', ';'
+  const beforeInit = s.split(/[={[]/)[0].trim();
+  const id = beforeInit.match(/([A-Za-z_]\w*)$/);
+  return id ? id[1] : '';
+}
+
+function normalizeFuncSignature(rawDecl) {
+  let s = stripAttributes(rawDecl).replace(/\s*;\s*$/, '').trim();
+  // Remove member initializer list `: foo(bar), ...` on constructors if present
+  const headOffset = (() => {
+    const stripped = stripTemplateAndRequires(s);
+    const idx = s.indexOf(stripped);
+    return idx >= 0 ? idx : 0;
+  })();
+  const closeParen = (() => {
+    const open = findCharOutside(s, '(', headOffset);
+    if (open < 0) return -1;
+    let depth = 0;
+    for (let i = open; i < s.length; ++i) {
+      if (s[i] === '(') ++depth;
+      else if (s[i] === ')') { --depth; if (depth === 0) return i; }
+    }
+    return -1;
+  })();
+  if (closeParen > 0) {
+    const tail = s.slice(closeParen + 1);
+    const colon = findCharOutside(tail, ':');
+    // Only strip single ':' (not '::') when preceded by whitespace or ')'
+    if (colon >= 0 && tail[colon + 1] !== ':' && tail[colon - 1] !== ':') {
+      s = s.slice(0, closeParen + 1) + tail.slice(0, colon);
+    }
+  }
+  return s
+    .replace(/\r?\n/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/\s*,\s*/g, ', ')
+    .replace(/\(\s+/g, '(')
+    .replace(/\s+\)/g, ')')
+    .replace(/\s+;/g, ';')
+    .trim();
+}
+
+/**
+ * Parse a single C++23 header file and return structured public declarations.
+ */
+export function parseHeader(rawSource, relPath) {
+  const lines = preprocessHeader(rawSource);
+  const items = []; // top-level public items: { kind: 'type'|'enum'|'func'|'var'|'alias', namespace, name, signature, comment, members, winOnly, file }
+
+  const scopes = []; // { kind: 'namespace'|'type'|'body', name, access, typeItem, skip }
+  let pendingComments = [];
+  let stmt = '';
+  let stmtWinOnly = false;
+  let stmtComment = '';
+  let inTemplatePrefix = false;
+
+  const currentNamespace = () =>
+    scopes
+      .filter((s) => s.kind === 'namespace' && s.name)
+      .map((s) => s.name)
+      .join('::');
+
+  const isSkipped = () => scopes.some((s) => s.skip);
+  const currentTypeScope = () => {
+    for (let i = scopes.length - 1; i >= 0; --i) {
+      if (scopes[i].kind === 'body') return null;
+      if (scopes[i].kind === 'type') return scopes[i];
+    }
+    return null;
+  };
+  const insideBody = () => scopes.some((s) => s.kind === 'body');
+
+  const flushPending = () => {
+    const c = summarizeComment(pendingComments);
+    pendingComments = [];
+    return c;
+  };
+
+  for (let idx = 0; idx < lines.length; ++idx) {
+    const { text: rawLine, winOnly } = lines[idx];
+    const { code: rawCode, comment: lineComment } = splitLineComment(rawLine);
+    const trimmed = rawCode.trim();
+
+    if (insideBody()) {
+      const d = deltaBraces(rawCode);
+      if (d !== 0) {
+        if (d > 0) {
+          for (let k = 0; k < d; ++k) scopes.push({ kind: 'body', skip: true });
+        } else {
+          for (let k = 0; k < -d && scopes.length; ++k) scopes.pop();
+        }
+      }
+      if (!insideBody()) pendingComments = [];
+      continue;
+    }
+
+    if (!trimmed) {
+      if (lineComment) {
+        if (!stmt) pendingComments.push(lineComment);
+        else if (!stmtComment) stmtComment = lineComment;
+      } else if (!stmt) {
+        // Blank line resets detached comments (file headers, section breaks)
+        pendingComments = [];
+      }
+      continue;
+    }
+
+    // Access specifiers inside a class/struct
+    const typeScope = currentTypeScope();
+    if (!stmt && typeScope && /^(public|private|protected)\s*:/.test(trimmed)) {
+      const m = trimmed.match(/^(public|private|protected)\s*:(.*)$/);
+      typeScope.access = m[1];
+      pendingComments = [];
+      const rest = m[2].trim();
+      if (!rest) continue;
+      // Rare inline member after public: — fall through with rest
+    }
+
+    // Ignore stray closing brace(s) ending a namespace or type
+    if (!stmt && trimmed.startsWith('}')) {
+      const closes = (trimmed.match(/\}/g) || []).length;
+      for (let k = 0; k < closes && scopes.length; ++k) scopes.pop();
+      pendingComments = [];
+      continue;
+    }
+
+    // Accumulate statement across lines
+    if (!stmt) {
+      stmt = trimmed;
+      stmtWinOnly = winOnly;
+      stmtComment = lineComment;
+      inTemplatePrefix = /^template\s*</.test(trimmed);
+    } else {
+      stmt += ' ' + trimmed;
+      if (lineComment && !stmtComment) stmtComment = lineComment;
+    }
+
+    // Skip static_assert, friend, using namespace
+    if (/^(static_assert|friend|using\s+namespace)\b/.test(stmt)) {
+      if (stmt.endsWith(';') && deltaBraces(stmt) === 0) {
+        stmt = ''; stmtComment = ''; pendingComments = [];
+      }
+      continue;
+    }
+
+    // Namespace opening
+    const nsMatch = stmt.match(/^namespace\s+([A-Za-z_][\w:]*)\s*\{$/);
+    if (nsMatch) {
+      const nsName = nsMatch[1];
+      const skip = isSkipped() || nsName.split('::').some((seg) => SKIP_NAMESPACES.has(seg));
+      scopes.push({ kind: 'namespace', name: nsName, skip });
+      stmt = ''; stmtComment = ''; pendingComments = [];
+      continue;
+    }
+    if (/^namespace\s*\{$/.test(stmt)) {
+      scopes.push({ kind: 'namespace', name: '', skip: true });
+      stmt = ''; stmtComment = ''; pendingComments = [];
+      continue;
+    }
+
+    // Check if template prefix needs more lines (e.g., template <class T>\n struct Foo {)
+    if (inTemplatePrefix && !stmt.includes('{') && !stmt.includes(';')) {
+      continue;
+    }
+    inTemplatePrefix = false;
+
+    const cleanStmt = stripAttributes(stmt);
+
+    // Enum declaration (single-line or multi-line)
+    const enumMatch = cleanStmt.match(/^enum(?:\s+(class|struct))?\s+([A-Za-z_]\w*)(?:\s*:\s*([^{;]+?))?\s*\{([\s\S]*)$/);
+    if (enumMatch) {
+      // Collect until closing '};'
+      let fullEnum = cleanStmt;
+      const enumComment = flushPending() || stmtComment;
+      let j = idx;
+      let depth = deltaBraces(rawCode);
+      if (depth > 0) {
+        // Need remaining lines until matching '}'
+        const enumLines = [rawCode];
+        while (j + 1 < lines.length && depth > 0) {
+          ++j;
+          const next = splitLineComment(lines[j].text);
+          enumLines.push(next.code);
+          depth += deltaBraces(next.code);
+        }
+        fullEnum = stripAttributes(enumLines.join(' '));
+        idx = j;
+      }
+      const em = fullEnum.match(/^enum(?:\s+(class|struct))?\s+([A-Za-z_]\w*)(?:\s*:\s*([^{]+?))?\s*\{([\s\S]*)\}\s*;?/);
+      if (em && !isSkipped() && (!typeScope || typeScope.access === 'public')) {
+        const enumKind = em[1] ? `enum ${em[1]}` : 'enum';
+        const enumName = em[2];
+        const underlying = em[3] ? ` : ${em[3].trim()}` : '';
+        const values = em[4]
+          .split(',')
+          .map((v) => v.trim())
+          .filter(Boolean)
+          .map((v) => v.replace(/\s+/g, ' '));
+        const item = {
+          kind: 'enum',
+          namespace: currentNamespace(),
+          name: enumName,
+          signature: `${enumKind} ${enumName}${underlying} { ${values.join(', ')} }`,
+          values: values.map((v) => v.split(/\s*=/)[0].trim()),
+          comment: enumComment,
+          winOnly: stmtWinOnly,
+          file: relPath,
+        };
+        if (typeScope) typeScope.typeItem.members.push(item);
+        else items.push(item);
+      }
+      stmt = ''; stmtComment = ''; pendingComments = [];
+      continue;
+    }
+
+    // Class / Struct opening
+    const typeMatch = cleanStmt.match(/^(?:(template\s*<[^>]*>)\s+)?(struct|class)\s+(?:alignas\([^)]*\)\s+)?([A-Za-z_]\w*)(?:\s+final)?(?:\s*:\s*([^{;]+?))?\s*\{(.*)$/);
+    if (typeMatch) {
+      const tpl = typeMatch[1] ? typeMatch[1].replace(/\s+/g, ' ') + ' ' : '';
+      const kw = typeMatch[2];
+      const name = typeMatch[3];
+      const bases = typeMatch[4] ? ` : ${typeMatch[4].trim().replace(/\s+/g, ' ')}` : '';
+      const afterBrace = typeMatch[5].trim();
+      const comment = flushPending() || stmtComment;
+      const visible = !isSkipped() && (!typeScope || typeScope.access === 'public');
+      const typeItem = {
+        kind: 'type',
+        namespace: currentNamespace(),
+        parentType: typeScope ? typeScope.typeItem.name : '',
+        name,
+        signature: `${tpl}${kw} ${name}${bases}`,
+        comment,
+        members: [],
+        winOnly: stmtWinOnly,
+        file: relPath,
+      };
+      if (visible) {
+        if (typeScope) typeScope.typeItem.members.push(typeItem);
+        else items.push(typeItem);
+      }
+      const d = deltaBraces('{' + afterBrace);
+      if (d > 0) {
+        scopes.push({
+          kind: 'type',
+          name,
+          access: kw === 'struct' ? 'public' : 'private',
+          typeItem,
+          skip: !visible,
+        });
+        // Handle rare single-line struct with member + '}' on same line
+      }
+      stmt = ''; stmtComment = ''; pendingComments = [];
+      continue;
+    }
+
+    // Forward declaration of class/struct: skip
+    if (/^(?:template\s*<[^>]*>\s+)?(?:struct|class)\s+[A-Za-z_]\w*\s*;$/.test(cleanStmt)) {
+      stmt = ''; stmtComment = ''; pendingComments = [];
+      continue;
+    }
+
+    // Complete statement ending with ';' OR opening a function body '{'
+    const braceIdx = findCharOutside(stmt, '{');
+    const semiIdx = findCharOutside(stmt, ';');
+    const declAfterTpl = stripTemplateAndRequires(stmt);
+    const declOffset = Math.max(0, stmt.indexOf(declAfterTpl));
+    const parenIdx = findCharOutside(stmt, '(', declOffset);
+    const eqIdx = findCharOutside(stmt, '=', declOffset);
+
+    // Function with inline body `{ ... }` (brace comes after `)` and NOT after `=` as an initializer)
+    const isFuncWithBody = parenIdx >= 0 && braceIdx > parenIdx && (eqIdx < 0 || eqIdx > braceIdx || eqIdx < parenIdx);
+    if (isFuncWithBody) {
+      const sigPart = stmt.slice(0, braceIdx).trim();
+      const bodyPart = stmt.slice(braceIdx);
+      const comment = flushPending() || stmtComment;
+      const visible = !isSkipped() && (!typeScope || typeScope.access === 'public');
+      if (visible) {
+        const sig = normalizeFuncSignature(sigPart);
+        const name = extractSignatureName(sig);
+        const skipCtorDtorNoise =
+          name.startsWith('~') ||
+          /^operator\s*==/.test(name) ||
+          /=\s*delete\b/.test(sig) ||
+          (!typeScope && isOutOfLineMemberDef(sig));
+        if (name && !skipCtorDtorNoise) {
+          const item = {
+            kind: 'func',
+            namespace: currentNamespace(),
+            name,
+            signature: sig,
+            comment,
+            winOnly: stmtWinOnly,
+            file: relPath,
+          };
+          if (typeScope) typeScope.typeItem.members.push(item);
+          else items.push(item);
+        }
+      }
+      const d = deltaBraces(bodyPart);
+      if (d > 0) {
+        for (let k = 0; k < d; ++k) scopes.push({ kind: 'body', skip: true });
+      }
+      stmt = ''; stmtComment = ''; pendingComments = [];
+      continue;
+    }
+
+    // Declaration ending with ';' (prototype, field, constant, using alias)
+    if (semiIdx >= 0 && deltaBraces(stmt) === 0) {
+      const comment = flushPending() || stmtComment;
+      const visible = !isSkipped() && (!typeScope || typeScope.access === 'public');
+      if (visible) {
+        const stripped = stripAttributes(stmt);
+        const isDeleted = /=\s*delete\s*;$/.test(stripped);
+        const isDefaultOp = /operator\s*==.*=\s*default\s*;$/.test(stripped);
+        const isUsing = /^using\s+/.test(stripped);
+        const isDtor = /^~[A-Za-z_]\w*\s*\(/.test(stripped) || /^virtual\s+~[A-Za-z_]\w*\s*\(/.test(stripped);
+        if (!isDeleted && !isDefaultOp && !isDtor) {
+          if (isUsing) {
+            if (/^using\s+[A-Za-z_]\w*\s*=/.test(stripped)) {
+              const sig = normalizeFuncSignature(stripped);
+              const name = extractSignatureName(sig);
+              const item = { kind: 'alias', namespace: currentNamespace(), name, signature: sig, comment, winOnly: stmtWinOnly, file: relPath };
+              if (typeScope) typeScope.typeItem.members.push(item);
+              else items.push(item);
+            }
+          } else {
+            // Distinguish function declaration from field/variable declaration:
+            const p = findCharOutside(stripped, '(', Math.max(0, stripped.indexOf(stripTemplateAndRequires(stripped))));
+            const eq = findCharOutside(stripped, '=');
+            const b = findCharOutside(stripped, '{');
+            const isFunc = p >= 0 && (eq < 0 || eq > p) && (b < 0 || b > p);
+            if (isFunc) {
+              const sig = normalizeFuncSignature(stripped);
+              const name = extractSignatureName(sig);
+              if (name && (typeScope || !isOutOfLineMemberDef(sig))) {
+                const item = { kind: 'func', namespace: currentNamespace(), name, signature: sig, comment, winOnly: stmtWinOnly, file: relPath };
+                if (typeScope) typeScope.typeItem.members.push(item);
+                else items.push(item);
+              }
+            } else {
+              // Field or variable(s)
+              for (const fieldDecl of parseFieldList(stripped)) {
+                const sig = fieldDecl.replace(/\s+/g, ' ').trim();
+                const name = extractSignatureName(sig);
+                if (name) {
+                  const item = { kind: 'var', namespace: currentNamespace(), name, signature: sig, comment, winOnly: stmtWinOnly, file: relPath };
+                  if (typeScope) typeScope.typeItem.members.push(item);
+                  else items.push(item);
+                }
+              }
+            }
+          }
+        }
+      }
+      stmt = ''; stmtComment = ''; pendingComments = [];
+      continue;
+    }
+  }
+
+  return items;
+}
+
+function formatLine(sig, comment, winOnly) {
+  const tag = winOnly ? ' *(Windows only)*' : '';
+  return `- \`${sig}\`${tag}${comment ? ` — ${comment}` : ''}`;
+}
+
+function renderType(typeItem, indent = '') {
+  const lines = [];
+  const nsPrefix = typeItem.namespace && !indent ? `${typeItem.namespace}::` : '';
+  const heading = indent ? `${indent}- **\`${typeItem.signature}\`**` : `### \`${nsPrefix}${typeItem.name}\``;
+  if (indent) {
+    lines.push(`${heading}${typeItem.comment ? ` — ${typeItem.comment}` : ''}`);
+  } else {
+    lines.push(`${heading}${typeItem.comment ? ` — ${typeItem.comment}` : ''}`);
+  }
+  for (const m of typeItem.members) {
+    if (m.kind === 'type') {
+      lines.push(...renderType(m, indent + '  '));
+    } else {
+      lines.push(`${indent}${formatLine(m.signature, m.comment, m.winOnly)}`);
+    }
+  }
+  return lines;
+}
+
+export function extractDigest(rootDir) {
+  const modules = [];
+  for (const mod of MODULES) {
+    const items = [];
+    for (const rel of mod.headers) {
+      const full = join(rootDir, rel);
+      const raw = readFileSync(full, 'utf8');
+      const parsed = parseHeader(raw, rel).filter((item) => !mod.skipSymbols.has(item.name));
+      items.push(...parsed);
+    }
+    modules.push({ ...mod, items });
+  }
+  return modules;
+}
+
+export function renderDigest(rootDir) {
+  const modules = extractDigest(rootDir);
+  const files = new Map();
+
+  for (const mod of modules) {
+    const lines = [
+      `<!-- Generated by tools/digest.mjs from public headers. Do not edit by hand. -->`,
+      `# ${mod.title}`,
+      ``,
+      `Target: \`${mod.target}\` · \`${mod.include}\``,
+      `Headers: ${mod.headers.map((h) => `\`${h}\``).join(', ')}`,
+    ];
+    if (mod.note) lines.push(`Note: ${mod.note}`);
+    lines.push('');
+
+    const freeItems = mod.items.filter((i) => i.kind !== 'type');
+    const types = mod.items.filter((i) => i.kind === 'type');
+
+    if (freeItems.length) {
+      lines.push('## Free Functions, Enums and Constants');
+      for (const item of freeItems) {
+        const nsPrefix = item.namespace ? `${item.namespace}::` : '';
+        const sig = item.kind === 'enum'
+          ? item.signature.replace(/^(enum(?:\s+\w+)?\s+)/, `$1${nsPrefix}`)
+          : item.signature;
+        lines.push(formatLine(sig, item.comment, item.winOnly));
+      }
+      lines.push('');
+    }
+
+    for (const t of types) {
+      lines.push(...renderType(t));
+      lines.push('');
+    }
+
+    // Trim trailing blank lines to one final newline
+    while (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
+    files.set(`${mod.id}.md`, lines.join('\n') + '\n');
+  }
+
+  // Render index.md
+  const indexLines = [
+    `<!-- Generated by tools/digest.mjs from public headers. Do not edit by hand. -->`,
+    `# RaySynapse API Digest`,
+    ``,
+    `Check this digest before calling a function; if it is not here, it does not exist.`,
+    `Conventions: right-handed +Y up, metres, radians, linear RGB radiance, W moves toward -Z, yaw 0 faces +Z.`,
+    ``,
+    `| Module | Target | Lines | Summary |`,
+    `|---|---|---:|---|`,
+  ];
+  for (const mod of modules) {
+    const content = files.get(`${mod.id}.md`);
+    const lineCount = content.trimEnd().split('\n').length;
+    indexLines.push(`| [${mod.id}](${mod.id}.md) | \`${mod.target}\` | ${lineCount} | ${mod.summary} |`);
+  }
+  indexLines.push('');
+  indexLines.push(`## Quick Lookup`);
+  indexLines.push(`- In a generated game: run \`./dev docs\`, \`./dev docs <module>\`, or \`./dev docs <symbol>\` (add \`--json\` for structured output).`);
+  indexLines.push(`- Working copy-paste patterns: [recipes](../recipes/index.md).`);
+  indexLines.push(`- Lower-level pass encoding, LOD, weather and particle systems: see \`engine/README.md\`.`);
+  files.set('index.md', indexLines.join('\n') + '\n');
+
+  return { files, modules };
+}
+
+export function measureBudgets(files) {
+  const indexLines = files.get('index.md').trimEnd().split('\n').length;
+  const moduleLines = {};
+  let totalLines = indexLines;
+  for (const [name, content] of files) {
+    if (name === 'index.md') continue;
+    const n = content.trimEnd().split('\n').length;
+    moduleLines[name] = n;
+    totalLines += n;
+  }
+  const violations = [];
+  if (indexLines > BUDGETS.indexMaxLines) {
+    violations.push(`index.md has ${indexLines} lines (budget <= ${BUDGETS.indexMaxLines})`);
+  }
+  for (const [name, n] of Object.entries(moduleLines)) {
+    if (n > BUDGETS.moduleMaxLines) {
+      violations.push(`${name} has ${n} lines (budget <= ${BUDGETS.moduleMaxLines})`);
+    }
+  }
+  if (totalLines > BUDGETS.totalMaxLines) {
+    violations.push(`total digest has ${totalLines} lines (budget <= ${BUDGETS.totalMaxLines})`);
+  }
+  return { indexLines, moduleLines, totalLines, violations };
+}
+
+export function collectSymbols(modules) {
+  const names = new Set();
+  const qualified = new Set();
+  const signatures = []; // { module, qualifiedName, name, signature, file }
+
+  const walk = (modId, item, typePath = []) => {
+    const ns = item.namespace ? item.namespace.split('::') : [];
+    const parts = [...ns, ...typePath, item.name];
+    const q = parts.join('::');
+    names.add(item.name);
+    qualified.add(q);
+    // Also add short suffixes like Stage::spawn, gpu::Pipeline::setSunCascades, animation::Graph::parameter
+    for (let i = 1; i < parts.length; ++i) {
+      qualified.add(parts.slice(i).join('::'));
+    }
+    signatures.push({ module: modId, qualifiedName: q, name: item.name, signature: item.signature, file: item.file, kind: item.kind });
+    if (item.kind === 'enum' && Array.isArray(item.values)) {
+      for (const v of item.values) {
+        names.add(v);
+        qualified.add(`${q}::${v}`);
+        qualified.add(`${item.name}::${v}`);
+      }
+    }
+    if (item.members) {
+      for (const m of item.members) walk(modId, m, [...typePath, item.name]);
+    }
+  };
+
+  for (const mod of modules) {
+    for (const item of mod.items) walk(mod.id, item);
+  }
+  return { names, qualified, signatures };
+}
+
+export function verifyDocSymbols(markdownText, symbols) {
+  // Check every qualified engine::... or host::... symbol reference in prose or C++ code blocks
+  // against the extracted digest symbols. Covers namespaces represented in the digest.
+  const COVERED_NS = new Set(['stage', 'gpu', 'animation', 'text', 'assets']);
+  const SKIP_TAIL = new Set(['detail', 'std', 'glm']);
+  const missing = [];
+  const seen = new Set();
+
+  // Match engine::ns::Sym or engine::ns::Type::member or host::Sym / host::Type::member
+  const rx = /\b(?:engine::(stage|gpu|animation|text|assets)::([A-Za-z_]\w*(?:::[A-Za-z_]\w*)*)|host::([A-Za-z_]\w*(?:::[A-Za-z_]\w*)*))/g;
+  for (const m of markdownText.matchAll(rx)) {
+    const isHost = !m[1];
+    const ns = isHost ? 'host' : `engine::${m[1]}`;
+    const rest = isHost ? m[3] : m[2];
+    if (!isHost && !COVERED_NS.has(m[1])) continue;
+    const parts = rest.split('::');
+    if (SKIP_TAIL.has(parts[0])) continue;
+    // Ignore nested namespaces like engine::animation::graph alone (check the symbol inside it)
+    if (rest === 'graph' || rest === 'lights' || rest === 'shadows' || rest === 'game') continue;
+    const full = `${ns}::${rest}`;
+    if (seen.has(full)) continue;
+    seen.add(full);
+    // Accept exact qualified match OR parent type + member match
+    if (symbols.qualified.has(full) || symbols.qualified.has(rest)) continue;
+    // Also check if rest is `graph::Type::member`
+    if (parts.length >= 2 && symbols.qualified.has(parts.slice(-2).join('::'))) continue;
+    missing.push(full);
+  }
+  return missing;
+}
+
+export function writeDigest(rootDir, outDir = join(rootDir, 'docs/api')) {
+  const { files, modules } = renderDigest(rootDir);
+  const stats = measureBudgets(files);
+  mkdirSync(outDir, { recursive: true });
+  // Remove stale .md files not in current module set
+  for (const existing of readdirSync(outDir)) {
+    if (existing.endsWith('.md') && !files.has(existing)) {
+      rmSync(join(outDir, existing), { force: true });
+    }
+  }
+  for (const [name, content] of files) {
+    writeFileSync(join(outDir, name), content, 'utf8');
+  }
+  return { files, modules, stats };
+}
+
+export function checkDigest(rootDir, outDir = join(rootDir, 'docs/api')) {
+  const { files, modules } = renderDigest(rootDir);
+  const stats = measureBudgets(files);
+  const diffs = [];
+  let existing = [];
+  try {
+    existing = readdirSync(outDir).filter((f) => f.endsWith('.md')).sort();
+  } catch {
+    diffs.push(`Missing digest directory: ${outDir}`);
+  }
+  const expected = [...files.keys()].sort();
+  for (const name of expected) {
+    const path = join(outDir, name);
+    let actual = null;
+    try { actual = readFileSync(path, 'utf8').replace(/\r\n/g, '\n'); } catch { /* missing */ }
+    if (actual === null) diffs.push(`Missing file: ${name}`);
+    else if (actual !== files.get(name)) diffs.push(`Stale file: ${name}`);
+  }
+  for (const name of existing) {
+    if (!files.has(name)) diffs.push(`Unexpected extra file: ${name}`);
+  }
+  return { ok: diffs.length === 0 && stats.violations.length === 0, diffs, stats, files, modules };
+}
+
+const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+  const check = process.argv.includes('--check');
+  if (check) {
+    const res = checkDigest(rootDir);
+    if (!res.ok) {
+      for (const d of res.diffs) console.error(d);
+      for (const v of res.stats.violations) console.error('Budget violation:', v);
+      console.error('Run: node tools/digest.mjs');
+      process.exit(1);
+    }
+    console.log(`API digest is up to date (${res.stats.totalLines} lines across ${res.files.size} files; index ${res.stats.indexLines} lines).`);
+  } else {
+    const res = writeDigest(rootDir);
+    if (res.stats.violations.length) {
+      for (const v of res.stats.violations) console.error('Budget violation:', v);
+      process.exit(1);
+    }
+    console.log(`Wrote docs/api/ (${res.stats.totalLines} lines across ${res.files.size} files; index ${res.stats.indexLines} lines).`);
+    for (const [name, n] of Object.entries(res.stats.moduleLines)) {
+      console.log(`  ${name.padEnd(16)} ${String(n).padStart(4)} lines`);
+    }
+  }
+}
