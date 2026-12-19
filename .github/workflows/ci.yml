@@ -92,7 +92,9 @@ jobs:
           version: 12.29.0
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Test offline glTF conversion
-        run: node engine/assets/gltf-tests.mjs out/offline
+        run: |
+          node engine/assets/gltf-tests.mjs out/offline
+          node engine/animation/gltf-tests.mjs out/offline-rig
 
       - name: Run model viewer Node tests
         shell: bash

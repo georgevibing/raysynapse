@@ -299,6 +299,7 @@ function frame(now) {
 // the last frame when a run of 180 or more has not cleared the shift. ?measure
 // restarts on tick 191 and repeats the scripted shift from tick 192.
 function smoke(total, measuring) {
+    const switchScale = params.get("measure") === "switch"
     let index = 0, cpuTotal = 0, won = false
     const width = canvas.width, height = canvas.height
     // Collect only on request, and publish once to avoid traffic during a run.
@@ -306,7 +307,7 @@ function smoke(total, measuring) {
     const tick = () => {
         if (stopped) return
         const start = performance.now()
-        const code = runtime._smokeGame(index, total, width, height, Number(measuring))
+        const code = runtime._smokeGame(index, total, width, height, Number(measuring), Number(switchScale))
         const elapsed = performance.now() - start
         cpuTotal += elapsed
         if (code < 0) return fail("Smoke run failed", message(runtime._gameFailure()) || "Unknown failure")

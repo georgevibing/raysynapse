@@ -12,6 +12,18 @@ function route() {
     })
 }
 
+test("changing resolution with the camera checks both extents in warmup and play", () => {
+    const rows = route()
+    for (const start of [0, warmup]) {
+        for (let tick = 36; tick < 72; tick++) rows[start + tick].splice(2, 2, 720, 810)
+    }
+    assert.throws(() => summarize(rows, "time"), /Main view/)
+    assert.deepEqual(summarize(rows.slice(0, prefix), "check", true).view, [720, 810])
+    summarize(rows, "time", true)
+    rows[warmup + 72][3] = 810
+    assert.throws(() => summarize(rows, "time", true), /height/)
+})
+
 test("nearest ranks, original stall times and exact frame budget", () => {
     const s = stats(Array.from({length: 100}, (_, i) => 100 - i))
     assert.deepEqual([s.mean, s.p50, s.p95, s.p99, s.max], [50.5, 50, 95, 99, 100])

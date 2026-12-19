@@ -42,13 +42,18 @@ void renderScale() {
     using engine::gpu::Pipeline;
     constexpr std::uint64_t feedPixels = 320 * 240;
     constexpr std::uint64_t safeBytes = std::uint64_t(720) << 20;
-    const auto full = Game::splitTargets(1920, 1080, 1);
+    const auto full = Game::splitTargets(1920, 1080, {1, 1});
     check(full && (*full)[1].width == 1920 && (*full)[2].width == 960 && (*full)[3].width == 960,
           "Both camera layouts should fit at 1080p");
-    const auto odd = Game::splitTargets(1921, 1080, 1);
+    const auto paired = Game::splitTargets(1920, 1080, {1, .75f});
+    check(paired && (*paired)[1].width == 1920 && (*paired)[1].height == 1080 &&
+              (*paired)[2].width == 720 && (*paired)[3].width == 720 && (*paired)[3].height == 810,
+          "Retain the full camera when split views request a different resolution");
+    check(!Game::splitTargets(3840, 2160, {1, 1.5f}), "Count the larger split views against the limit");
+    const auto odd = Game::splitTargets(1921, 1080, {1, 1});
     check(odd && (*odd)[2].width == 961 && (*odd)[3].width == 960, "Keep the extra pixel on the right");
-    check(!Game::splitTargets(63, 1080, 1) && !Game::splitTargets(1920, 0, 1) &&
-              !Game::splitTargets(3840, 2160, 1.5f),
+    check(!Game::splitTargets(63, 1080, {1, 1}) && !Game::splitTargets(1920, 0, {1, 1}) &&
+              !Game::splitTargets(3840, 2160, {1.5f, 1.5f}),
           "Refuse a spare view if split is unavailable or both layouts exceed the budget");
     for (const bool split : {false, true}) {
         const unsigned views = split ? 2 : 1;

@@ -14,6 +14,10 @@ node examples/game/measure/run.mjs --adapter 4090 --backend native --renderer pi
 
 Start from the builds below. For WebGPU reconfigure `out/game-web` instead and pass `--backend web`. Check the image and the `layouts` count in `report.json`. The count measures successful target requests, including possible unchanged layouts. A 1080p run should configure one set with reuse enabled and four for the short check with it disabled. During the full route expect one or five. Compare ticks 36 and 72 using `--mode time` in a fresh folder. Keep the same warmup, sample count, adapter and camera.
 
+To change resolution on the same tick as the camera switch, add `--switch-scale` to the measurement command. The scripted route presses **V + 1** at tick 36 and **V + 2** at 72. At 1080p the player view changes from 1920 × 1080 to 720 × 810 per half and back. The HUD stays at the window size. The native player accepts `--measure-switch` and the browser accepts `?pipeline&measure=switch` for direct runs. The ordinary route still uses scale 1 throughout.
+
+With reuse enabled the first new size replaces the set once. The player remembers the outgoing size for the return. Expect two layout requests including startup if the sizes fit. Check the first switch separately in the warmup samples. The second pass through the same cuts measures reuse. With reuse off expect five requests over a full run.
+
 The monitor, player, split player and counter must all fit the 720 MiB estimate. The player keeps 48 MiB of headroom under the 768 MiB target limit. If the set is too large or the adapter rejects its size, the original layout draws only the views needed for that frame. Resizing can allocate again. Turn the option off to save memory.
 
 ## Run a short comparison
@@ -55,7 +59,7 @@ The player steps exactly 1/60 s per tick. The first 191 ticks visit the counter,
 | Ticks | What to inspect |
 | --- | --- |
 | 0–35 | Counter and flashlight |
-| 36–71 | Split with a second 960 × 1080 view |
+| 36–71 | Split into two 960 × 1080 views, or 720 × 810 each with `--switch-scale` |
 | 72–109 | Return to one view, dust on and off |
 | 110–179 | Win and first movement of the train |
 | 180–281 | Portrait and salute |

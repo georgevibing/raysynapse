@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Document, NodeIO } from '@gltf-transform/core';
 import { PNG } from 'pngjs';
+import { alternateTextureGlbs } from '../assets/gltf-test-images.mjs';
 import { compileRig } from './gltf.mjs';
 
 // Exercise the exporter path separately from the dependency-free studio fixture.
@@ -108,6 +109,39 @@ await compileRig(glb, packed, {
 assert.deepEqual(seen, ['map0']);
 assert.deepEqual(readFileSync(packed), binary);
 await assert.rejects(compileRig(glb, packed, { meshSignature: 'bad' }));
+for await (const { extension, mime, mode, glb: bytes } of alternateTextureGlbs(doc, io)) {
+  const file = join(output, `${extension}-${mode}.glb`);
+  writeFileSync(file, bytes);
+  for (const source of [file, new Uint8Array(bytes)]) {
+    // Rig packs include bound maps only. An unused texture may still refer to the alternative.
+    if (mode === 'optional' || mode === 'shared') {
+      assert.equal((await compileRig(source, packed)).maps, 1);
+    } else {
+      await assert.rejects(compileRig(source, packed), /PNG|Basis/);
+    }
+    assert.deepEqual(readFileSync(packed), binary);
+  }
+  if (mode !== 'optional') continue;
+  if (mime === 'image/ktx2') {
+    // A pass-through hook selected the compressed map. It still needs a decoder.
+    await assert.rejects(compileRig(file, packed, { encodeImage: ({ image }) => image }), /Basis/);
+    assert.deepEqual(readFileSync(packed), binary);
+  }
+  const names = [];
+  const encoded = [];
+  await compileRig(file, join(output, 'custom.rig'), {
+    texturePrefix: 'rig/',
+    encodeImage({ image }) {
+      encoded.push(image.getMimeType());
+      return white;
+    },
+    describeMaterial(source, record, textures) {
+      names.push(textures[record.maps[0]].getName());
+    },
+  });
+  assert.deepEqual(names, ['rig/map0']);
+  assert.deepEqual(encoded, [mime === 'image/ktx2' ? mime : 'image/png']);
+}
 joints[0] = 4;
 await assert.rejects(compileRig(await io.writeBinary(doc), packed), /Invalid skin weight or joint/);
 assert.deepEqual(readFileSync(packed), binary);

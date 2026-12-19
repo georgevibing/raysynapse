@@ -56,6 +56,8 @@ node engine/animation/ribbon.mjs out/ribbon.rig
 node engine/animation/compile.mjs models/arm.glb out/arm.rig
 ```
 
+If the export includes an optional WebP or KTX2 texture, keep the embedded PNG fallback. The rig compiler can use it without a decoder. For KTX2 output, append the trusted Basis transcoder directory. Rebuild the [matching material library](../engine/animation/README.md#compile-gltf) if the chosen image has a different name. A required WebP map needs re-export as PNG.
+
 In a C++23 viewer, enable `ENGINE_BUILD_ASSETS` and `ENGINE_BUILD_ANIMATION` before adding the engine in CMake. Link `engine::animation` alongside `engine::device`. Load the scene before creating the pipeline. For WebAssembly, first mount the same bytes at the path you pass to `loadRig`.
 
 ```cpp

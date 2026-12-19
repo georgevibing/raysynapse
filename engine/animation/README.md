@@ -102,7 +102,11 @@ Install the [offline compiler dependencies](../assets/README.md#compile-a-static
 node engine/animation/compile.mjs models/arm.glb out/arm.rig
 ```
 
-For KTX2 append a trusted Basis transcoder directory as the third argument. The compiler atomically replaces the output on success. A conversion failure leaves the prior file in place. Rebuild from source to revert an edit. Add `-DENGINE_TEST_GLTF=ON` to the CMake invocation to generate a [GLB with joints and a cubic morph](gltf-tests.mjs) and run it through the same [reader checks](import-tests.cpp) as the procedural ribbon.
+For KTX2 append a trusted Basis transcoder directory as the third argument. Without a decoder, an optional `KHR_texture_basisu` or `EXT_texture_webp` map can use its embedded core PNG. Keep the PNG in `texture.source` and declare its MIME type. Required extensions never silently switch to the PNG. The compiler has no WebP decoder.
+
+The `encodeImage` hook receives the selected KTX2 when one exists. Return a supported PNG or supply `basisDirectory` for KTX2 output. A pass-through hook still needs that transcoder. Map names come from the selected image or a generated index. Give alternatives the same logical name when saved bindings must survive a decoder change. Generate the material sidecar with the same compile.
+
+The compiler atomically replaces the output on success. A conversion failure leaves the prior file in place. Rebuild from source to revert an edit. Add `-DENGINE_TEST_GLTF=ON` to the CMake invocation to generate a [GLB with joints and a cubic morph](gltf-tests.mjs) and run it through the same [reader checks](import-tests.cpp) as the procedural ribbon.
 
 - Use the default glTF 2.0 scene or the first available scene. Keep mesh instances and joint ancestors in that tree. Use unique names for addressed bones and clips. Bake constraints and shear into local translation, quaternion rotation and scale. The host owns world placement, root motion policy, semantic joint aliases and event mappings.
 - Export triangles with positions and authored normals. Include UV0 for mapped surfaces. The compiler decodes Meshopt, dequantizes attributes and generates missing UV tangents using MikkTSpace. Supply paired `JOINTS_0` and `WEIGHTS_0` and optionally set 1. Up to eight nonzero influences are sorted and normalized. Each skin has independent inverse binds. Unskinned attachments receive one rigid binding.

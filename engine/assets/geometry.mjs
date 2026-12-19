@@ -136,8 +136,8 @@ export function textureName(source, index) {
 
 // glTF Transform replaces texture.source with the extension source before it
 // assigns material maps. Select the core PNG first when no decoder is active.
-async function readStatic(io, file, basisSource) {
-  const input = await io.readAsJSON(file);
+export async function readWithImageFallbacks(io, file, basisSource) {
+  const input = typeof file === 'string' ? await io.readAsJSON(file) : await io.binaryToJSON(file);
   const { images = [], textures = [], extensionsRequired = [] } = input.json;
   const bypassed = new Set();
   for (const texture of textures) {
@@ -197,7 +197,7 @@ export async function readGeometry(
     checkSurfaceBounds(input, !!prepareTextures);
     doc = await io.readJSON(input);
   } else if (prepareTextures) doc = await io.read(file);
-  else doc = await readStatic(io, file, basisSource);
+  else doc = await readWithImageFallbacks(io, file, basisSource);
   const root = doc.getRoot();
   assert(
     root.listSkins().length === 0 && root.listAnimations().length === 0,

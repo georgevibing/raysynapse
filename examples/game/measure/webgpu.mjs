@@ -6,6 +6,7 @@ import {once} from "node:events"
 import {createRequire} from "node:module"
 import {extname, isAbsolute, join} from "node:path"
 import {pipeline} from "node:stream"
+import {counterVisible} from "./metrics.mjs"
 
 const software = /swiftshader|llvmpipe|lavapipe|basic render|software|\bwarp\b/i
 const vendorId = {amd: 0x1002, intel: 0x8086, nvidia: 0x10de}
@@ -176,7 +177,7 @@ export async function browserRun(root, files, options) {
         })
         page.on("requestfailed", req => errors.push(req.url() + " failed"))
         await page.addInitScript(observe, {probe, check: mode === "check", count})
-        await page.goto("http://127.0.0.1:" + server.address().port + "/?measure&smoke=" + count + "&" + renderer + (options.lowPower ? "&low-power" : ""),
+        await page.goto("http://127.0.0.1:" + server.address().port + "/?measure" + (options.switchScale ? "=switch" : "") + "&smoke=" + count + "&" + renderer + (options.lowPower ? "&low-power" : ""),
             {waitUntil: "domcontentloaded"})
         await page.waitForFunction(() => ["smoke-done", "failed"].includes(window.nightShift?.state),
             null, {polling: 250})
@@ -198,8 +199,8 @@ export async function browserRun(root, files, options) {
         const {samples, width, height} = status.smoke
         assert.equal(status.renderer, renderer, "Unexpected renderer or fallback")
         assert.equal(status.frames, count)
-        assert.deepEqual([width, height, status.scale], [1920, 1080, 1])
-        if (passes) passes.forEach((list, i) => samples[i].push(...passTimes(list, renderer, samples[i][2] === 960)))
+        assert.deepEqual([width, height, status.scale], [1920, 1080, options.switchScale && mode === "check" ? .75 : 1])
+        if (passes) passes.forEach((list, i) => samples[i].push(...passTimes(list, renderer, counterVisible(i))))
         const first = samples[0][0] + samples[0][1]
         const loaded = resources.filter(r => r.endMs <= first)
         for (const file of ["index.html", "game.mjs", "input.mjs", "station.mjs", "game.js", "game.wasm", "game.data"]) {
@@ -208,7 +209,7 @@ export async function browserRun(root, files, options) {
         }
         if (png) {
             await page.screenshot({path: png})
-            passTimes(result.lastPasses, renderer, true)
+            passTimes(result.lastPasses, renderer, counterVisible(samples.length - 1))
         }
         assert.deepEqual(errors, [], "Browser errors: " + errors.join(" | "))
         return {

@@ -5,7 +5,7 @@ import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { dequantize, tangents, unweld, weld } from '@gltf-transform/functions';
 import { MeshoptDecoder } from 'meshoptimizer';
 import { generateTangents } from 'mikktspace';
-import { interleave } from '../assets/geometry.mjs';
+import { interleave, readWithImageFallbacks } from '../assets/geometry.mjs';
 import { texture, transcoder } from '../assets/textures.mjs';
 import { IDENTITY, writeRig } from './pack.mjs';
 
@@ -335,7 +335,8 @@ export async function compileRig(input, output, options = {}) {
   const io = new NodeIO()
     .registerExtensions(ALL_EXTENSIONS)
     .registerDependencies({ 'meshopt.decoder': MeshoptDecoder });
-  const doc = typeof input === 'string' ? await io.read(input) : await io.readBinary(input);
+  // A custom encoder can consume KTX2 before the packer. WebP isn't a supported rig map.
+  const doc = await readWithImageFallbacks(io, input, encodeImage || basisDirectory ? 'ktx2' : 'png');
   const root = doc.getRoot();
   await doc.transform(dequantize());
   // Avoid expanding every morph to triangle corners when Blender already supplied tangents.

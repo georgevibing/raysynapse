@@ -237,12 +237,15 @@ class Session {
         return game_.won();
     }
     // Advance the scripted run by one fixed step.
-    bool smoke(unsigned index, unsigned width, unsigned height, bool measuring) {
+    bool smoke(unsigned index, unsigned width, unsigned height, bool measuring, bool switchScale) {
         if (measuring && index + 1 == warmupFrames)
             return frame(shift::Input{.reset = true}, smokeStep, width, height);
         if (measuring && index >= warmupFrames)
             index -= warmupFrames;
-        return frame(scripted(game_, index), smokeStep, width, height);
+        auto input = scripted(game_, index);
+        if (switchScale && input.split)
+            input.resolution = index == 36 ? shift::Resolution::low : shift::Resolution::native;
+        return frame(input, smokeStep, width, height);
     }
     [[nodiscard]] std::string adapter() const { return pipeline_ ? pipeline_->adapter() : device_->adapter(); }
     [[nodiscard]] float scale() const { return scale_; }
@@ -344,7 +347,7 @@ EMSCRIPTEN_KEEPALIVE int stepGame(double dt, unsigned width, unsigned height, fl
 // Call with frame from 0 to total - 1 on a fresh game. The last frame fails
 // when a run long enough to win has not cleared the shift.
 EMSCRIPTEN_KEEPALIVE int smokeGame(unsigned frame, unsigned total, unsigned width, unsigned height,
-                                   int measuring) {
+                                   int measuring, int switchScale) {
     if (!total || total > host::maxSmokeFrames || frame >= total) {
         failure = "Smoke frame outside 1 to 100000 frames";
         return -1;
@@ -354,7 +357,7 @@ EMSCRIPTEN_KEEPALIVE int smokeGame(unsigned frame, unsigned total, unsigned widt
         return -1;
     }
     const int code = drive(width, height, [&](host::Session& game) {
-        return game.smoke(frame, width, height, measuring != 0);
+        return game.smoke(frame, width, height, measuring != 0, switchScale != 0);
     });
     if (code < 0 || frame + 1 < total)
         return code;
@@ -492,7 +495,7 @@ struct Options {
     unsigned limit = 0; // Frames per second. 0 is uncapped.
     float scale = 1;
     bool vsync = true, fps = false, visible = false, debug = false, help = false;
-    bool measure = false, gpuProbe = false, lowPower = false;
+    bool measure = false, switchScale = false, gpuProbe = false, lowPower = false;
     Display display;
 };
 
@@ -521,6 +524,7 @@ Options
                    From 180 frames on, exit with 1 unless the shift is cleared
   --measure        Warm up, restart at tick 191 and report per-frame samples
                    Defaults to 912 frames. Use --smoke N for a shorter prefix
+  --measure-switch Run --measure with V+1 at tick 36 and V+2 at tick 72
   --gpu-probe      Serialize Pipeline timestamps with --measure (GAME_GPU_PROBE build)
   --capture FILE   Save the last smoke frame as PNG. Uses --smoke 120 if absent
   --visible        Show the window during --smoke. Cannot be combined with --capture
@@ -605,8 +609,10 @@ Options parse(const std::vector<std::wstring>& args) {
             options.vsync = false;
         else if (arg == L"--fps")
             options.fps = true;
-        else if (arg == L"--measure")
+        else if (arg == L"--measure" || arg == L"--measure-switch") {
             options.measure = true;
+            options.switchScale = options.switchScale || arg == L"--measure-switch";
+        }
         else if (arg == L"--gpu-probe")
             options.gpuProbe = true;
         else if (arg == L"--visible")
@@ -984,7 +990,7 @@ int runSmoke(const Options& options) {
                 break;
             }
             const auto start = Clock::now();
-            won = session.smoke(frames, options.width, options.height, options.measure);
+            won = session.smoke(frames, options.width, options.height, options.measure, options.switchScale);
             const auto elapsed = Clock::now() - start;
             cpu += std::chrono::duration<double, std::milli>(elapsed).count();
             if (options.measure) {

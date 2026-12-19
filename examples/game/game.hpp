@@ -105,14 +105,19 @@ class Game {
     }
     // Reserve the monitor and both layouts only if they fit at full requested quality.
     using SplitTargets = std::array<engine::gpu::RenderTarget, 4>;
-    static std::optional<SplitTargets> splitTargets(unsigned width, unsigned height, float scale) {
+    struct Scales {
+        float full, split;
+
+        [[nodiscard]] float forView(bool divided) const { return divided ? split : full; }
+    };
+    static std::optional<SplitTargets> splitTargets(unsigned width, unsigned height, Scales scales) {
         if (width < 64 || !height)
             return {};
         using engine::gpu::Pipeline;
         const SplitTargets views{{{feedWidth, feedHeight},
-                                  viewImage<Pipeline>(width, height, scale, false),
-                                  viewImage<Pipeline>(width - width / 2, height, scale, true),
-                                  viewImage<Pipeline>(width / 2, height, scale, true)}};
+                                  viewImage<Pipeline>(width, height, scales.full, false),
+                                  viewImage<Pipeline>(width - width / 2, height, scales.split, true),
+                                  viewImage<Pipeline>(width / 2, height, scales.split, true)}};
         std::uint64_t total = 0;
         for (const auto& view : views)
             total += std::uint64_t(view.width) * view.height;
@@ -252,7 +257,7 @@ class Game {
     unsigned renderedWidth = 0, renderedHeight = 0;
     float shownScale = 0;
     bool shownSplit = false;
-    bool keepSplit = false;
+    std::optional<Scales> keptScales;
     unsigned changedLayouts = 0;
     float viewAspect = 16.f / 9; // First-person view. Keeps the key in frame.
 
@@ -1146,36 +1151,36 @@ inline void Game::draw(Display& device, unsigned width, unsigned height, float r
     const auto mainImage = viewImage<Display>(mainWidth, height, renderScale, split);
     const auto sideImage = split ? viewImage<Display>(width - mainWidth, height, renderScale, true)
                                  : engine::gpu::RenderTarget{};
-    const bool resize = display != &device || shownWidth != width || shownHeight != height ||
-                        shownScale != renderScale;
-    if (resize || shownSplit != split) {
+    const bool resize = display != &device || shownWidth != width || shownHeight != height;
+    if (resize || shownScale != renderScale || shownSplit != split) {
         const auto clear = lighting().clear;
-        if constexpr (std::is_same_v<Display, engine::gpu::Pipeline>) {
-            if (resize) {
-                keepSplit = false;
+        std::optional<Scales> next;
 #ifdef SHIFT_KEEP_SPLIT_TARGETS
-                if (width >= 64) {
-                    auto views = splitTargets(width, height, renderScale);
-                    if (views) {
-                        (*views)[feedTarget].material = station.props.feedMaterial;
-                        for (auto& target : *views)
-                            target.clearHint = clear;
-                        try {
-                            device.setTargets(*views);
-                            keepSplit = true;
-                            ++changedLayouts;
-                        } catch (const std::length_error&) {
-                            // Adapter allocation padding can exceed the estimate.
-                            // The budget check runs before replacing the old set.
-                        }
+        if constexpr (std::is_same_v<Display, engine::gpu::Pipeline>) {
+            if (!resize && keptScales && keptScales->forView(split) == renderScale) {
+                next = keptScales;
+            } else {
+                // A simultaneous camera and resolution change is a request for
+                // two distinct sizes. Keep the outgoing one for the return cut.
+                const bool pair = !resize && shownSplit != split;
+                const Scales scales{pair && split ? shownScale : renderScale,
+                                    pair && !split ? shownScale : renderScale};
+                if (auto views = splitTargets(width, height, scales)) {
+                    (*views)[feedTarget].material = station.props.feedMaterial;
+                    for (auto& target : *views)
+                        target.clearHint = clear;
+                    try {
+                        device.setTargets(*views);
+                        next = scales;
+                        ++changedLayouts;
+                    } catch (const std::length_error&) {
+                        // Adapter padding exceeded the estimate. Retry only the active views.
                     }
                 }
-#endif
             }
-        } else {
-            keepSplit = false;
         }
-        if (!keepSplit) {
+#endif
+        if (!next) {
             const std::array views{
                 engine::gpu::RenderTarget{feedWidth, feedHeight, station.props.feedMaterial, clear},
                 engine::gpu::RenderTarget{mainImage.width, mainImage.height, UINT32_MAX, clear},
@@ -1183,6 +1188,7 @@ inline void Game::draw(Display& device, unsigned width, unsigned height, float r
             device.setTargets(std::span(views).first(split ? 3u : 2u));
             ++changedLayouts;
         }
+        keptScales = next;
         display = &device;
         shownWidth = width;
         shownHeight = height;
@@ -1192,7 +1198,7 @@ inline void Game::draw(Display& device, unsigned width, unsigned height, float r
         renderedHeight = mainImage.height;
         cut = true;
     }
-    const View playerTarget = keepSplit && split ? splitPlayerTarget : mainTarget;
+    const View playerTarget = keptScales && split ? splitPlayerTarget : mainTarget;
     // Match the carried key and dust exclusion to the new lenses.
     const float aspect = float(mainWidth) / float(height);
     const bool refit = status_.holding && aspect != viewAspect;

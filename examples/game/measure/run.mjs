@@ -15,6 +15,7 @@ const usage = `Night Shift 1080p hardware comparison
 node examples/game/measure/run.mjs --adapter "RTX 4090" [options]
 
   --adapter TEXT      Required substring of the hardware adapter's name
+  --switch-scale      Switch to 0.75 with V, return at 1. Default stays at 1
   --low-power         Prefer the low-power adapter. Still require --adapter to match
   --backend NAME      native, web, both (default)
   --mode NAME         check (default), time, probe
@@ -37,7 +38,7 @@ See examples/game/measure/README.md for scope and measurement limits.`
 const string = {type: "string"}, flag = {type: "boolean"}
 function parse() {
     const {values: v} = parseArgs({options: {
-        help: {...flag, short: "h"}, json: flag, strict: flag, "low-power": flag,
+        help: {...flag, short: "h"}, json: flag, strict: flag, "low-power": flag, "switch-scale": flag,
         adapter: string, backend: string, mode: string, renderer: string, runs: string,
         native: string, web: string, channel: string, out: string, timeout: string
     }})
@@ -59,7 +60,7 @@ function parse() {
     return {
         backend, renderer, mode, channel, out, timeout: Number(v.timeout ?? 180) * 1000, runs: Number(v.runs ?? 1),
         native: resolve(v.native ?? "out/game/player"), web: resolve(v.web ?? "out/game-web/player"),
-        lowPower: Boolean(v["low-power"]), adapter: v.adapter.trim(), json: v.json, strict: v.strict
+        switchScale: Boolean(v["switch-scale"]), lowPower: Boolean(v["low-power"]), adapter: v.adapter.trim(), json: v.json, strict: v.strict
     }
 }
 
@@ -85,9 +86,9 @@ async function inventory(root, native) {
     return files
 }
 
-function nativeRun(root, {renderer, count, mode, timeout, adapter, png, lowPower}) {
+function nativeRun(root, {renderer, count, mode, timeout, adapter, png, lowPower, switchScale}) {
     const args = ["--" + renderer, "--size", "1920x1080", "--no-vsync", "--scale", "1",
-        "--measure", "--smoke", String(count)]
+        switchScale ? "--measure-switch" : "--measure", "--smoke", String(count)]
     if (lowPower) args.push("--low-power")
     if (png) args.push("--capture", png)
     if (mode === "probe") args.push("--gpu-probe")
@@ -130,7 +131,7 @@ async function run(options) {
     const report = {
         status: "running", started: new Date().toISOString(), revision: revision(),
         host: {platform: platform(), release: release(), cpu: cpus()[0]?.model, node: process.version},
-        settings: {mode, runs, renderer, backend, lowPower: options.lowPower, adapter: options.adapter, channel: options.channel,
+        settings: {mode, runs, renderer, backend, switchScale: options.switchScale, lowPower: options.lowPower, adapter: options.adapter, channel: options.channel,
             resolution: [1920, 1080], renderScale: 1, smokeFrames: count, warmup, fixedStepSeconds: 1/60, budgetMs},
         players: {}, trials: []
     }
@@ -155,7 +156,7 @@ async function run(options) {
                     save()
                     const raw = native ? nativeRun(root, args) : await browserRun(root, files, args)
                     writeFileSync(join(out, id + ".json"), JSON.stringify(raw) + "\n")
-                    const summary = summarize(raw.samples, mode)
+                    const summary = summarize(raw.samples, mode, options.switchScale)
                     const item = {id, api, renderer: path, trial, card: raw.card, browser: raw.browser,
                         layouts: raw.layouts, notes: raw.notes, startupBodyBytes: raw.startupBodyBytes, summary}
                     if (png) {

@@ -8,7 +8,7 @@ For foliage, use `MASK` and start with `alphaCutoff` set to 0.5. If the leaf van
 
 ## Keep a fallback texture
 
-For an opaque or cutout static asset, export a PNG in the glTF texture’s core `source` alongside any optional WebP or KTX2 alternative. The browser and the [ordinary static compiler](../engine/assets/README.md#compile-a-static-gltf-scene) can use that PNG without a compressed decoder.
+Export an embedded PNG in the glTF texture’s core `source` alongside any optional WebP or KTX2 alternative. The browser, [ordinary static compiler](../engine/assets/README.md#compile-a-static-gltf-scene) and [rig compiler](playback.md) can use that PNG without a compressed decoder. For a rig, compile the animation and collect its materials in the [same call](../engine/animation/README.md#compile-gltf). For a static mesh, use the commands below.
 
 ```sh
 node engine/assets/compile.mjs models/plate.glb out/plate.pack

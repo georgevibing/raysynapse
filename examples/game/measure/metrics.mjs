@@ -12,6 +12,11 @@ const ranges = {
     lever: [110, 180], portrait: [180, 282], turn: [282, 343], departure: [343, duration]
 }
 
+export function counterVisible(index) {
+    const tick = index >= warmup ? index - warmup : index
+    return tick >= 36 && tick < 72
+}
+
 export function stats(values) {
     const sorted = values.toSorted((a, b) => a - b)
     const n = sorted.length
@@ -31,7 +36,7 @@ export function nativeSamples(stdout) {
 
 // End-to-end intervals attribute waits before submission to the incoming frame.
 // The last warmup completion supplies the left edge of the first interval.
-export function summarize(rows, mode) {
+export function summarize(rows, mode, switchScale = false) {
     assert.equal(rows?.length, mode === "check" ? prefix : warmup + duration, "Unexpected frame count")
     const probe = mode === "probe"
     const cpu = [], wall = [], gpu = [], light = [], scene = [], resolve = [], setup = []
@@ -43,8 +48,10 @@ export function summarize(rows, mode) {
         assert(row.every((x,j) => (j === 9 && x === null) || (Number.isFinite(x) && x >= 0)),
             "Invalid measurement at " + i)
         const tick = i >= warmup ? i - warmup : i
-        assert.equal(width, tick >= 36 && tick < 72 ? 960 : 1920, "Main view mismatch at " + i)
-        assert.equal(height, 1080, "Main view height at " + i)
+        const split = counterVisible(i)
+        const scale = split && switchScale ? .75 : 1
+        assert.equal(width, (split ? 960 : 1920) * scale, "Main view mismatch at " + i)
+        assert.equal(height, 1080 * scale, "Main view height at " + i)
         assert([0, 1].includes(won))
         if (tick >= 179 && i !== warmup - 1) assert.equal(won, 1, "Shift did not clear by tick " + i)
         if (tick === 0 || i === warmup - 1) assert.equal(won, 0, "Shift did not restart")
