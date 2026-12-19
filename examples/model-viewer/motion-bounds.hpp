@@ -18,7 +18,9 @@ namespace model_viewer {
         const glm::vec3 p{(c & 1) ? local->maximum.x : local->minimum.x,
                           (c & 2) ? local->maximum.y : local->minimum.y,
                           (c & 4) ? local->maximum.z : local->minimum.z};
-        const glm::vec3 q(world * glm::vec4(p, 1));
+        const float lift = player.stampLift();
+        const glm::vec3 margin{(c & 1) ? lift : -lift, (c & 2) ? lift : -lift, (c & 4) ? lift : -lift};
+        const glm::vec3 q(world * glm::vec4(p + margin, 1));
         if (!isFiniteVec3(q)) throw std::invalid_argument("Nonfinite actor bounds");
         result.minimum = glm::min(result.minimum, q);
         result.maximum = glm::max(result.maximum, q);

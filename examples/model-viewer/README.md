@@ -51,6 +51,15 @@ Pass a compiled `.rig` alone or add `--rig actor.rig` to a staged pack. Try the 
 
 After recompiling, press **Shift+U** to [reload the same named action](../../docs/playback.md#reload-a-running-scene) at the same percentage through its motion, even if the clip order changed. The window title or browser inspector shows the selected action. During a blend, the viewer matches both actions by their unique names and continues the fade. If you pressed **M** twice in quick succession, let the interrupted blend finish before retrying. Press **U** to start the first clip instead.
 
+To mark a moving surface, try the [stamped ticket](../night-line/README.md#bend-the-ticket). A stage can add one `rig-stamp` to a `rig-surface` draw with independent vertices. The box clips a solid strip of ink in the local rest pose. Its vertices follow the same triangles through each pose. The last line below specifies the centre, outward normal, three half extents, roll in radians, surface lift, linear RGB and roughness. Use metres and the same Y-up axes as the rig. The initial up direction is −Z, with a fallback for parallel faces.
+
+```text
+rig-surface 22
+rig-stamp 0.057 0.01242 0.004  0 1 0  0.029 0.00185 0.0003  0.59 0.00009  0.46 0.018 0.012 0.36
+```
+
+Keep the box shallow enough to miss nearby faces. Lift must fit inside the box depth. If the projection misses, check the selected draw, local coordinates and face direction. Remove `rig-stamp` to restore the original surface. This adds a separate solid draw and leaves the receiver material unchanged.
+
 A rejected reload leaves the current scene available. Success returns to orbit and retains quality and colour settings. See [match a graded capture](../../docs/controls.md#match-a-graded-capture) for the Windows flags.
 
 ## Controls

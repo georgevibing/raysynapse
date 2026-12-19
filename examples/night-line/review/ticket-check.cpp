@@ -11,6 +11,7 @@
 
 #include "engine/animation/import.hpp"
 #include "engine/animation/surface.hpp"
+#include "engine/render/decal-binding.hpp"
 #include <charconv>
 #include <filesystem>
 #include <span>
@@ -18,6 +19,7 @@
 #include "engine/animation/motion-bounds.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <fstream>
@@ -134,6 +136,45 @@ std::vector<uint32_t> matchBind(const std::vector<engine::render::Vertex>& verts
     }
     return map;
 }
+
+// ticket.py records only the interior of the printed face. Locate each ink corner
+// there independently of the decal clipper's stored triangle and weights.
+struct InkPoint {
+    std::array<size_t, 3> rows;
+    glm::dvec3 weights;
+};
+
+std::vector<InkPoint> matchInk(const engine::render::fx::Geometry& ink, std::span<const uint32_t> indices,
+                               std::span<const Sample> rest, std::span<const uint32_t> map, size_t count,
+                               double lift) {
+    std::vector<size_t> rows(count, rest.size());
+    for (size_t i = 0; i < map.size(); ++i)
+        rows[map[i]] = i;
+    const auto det = [](glm::dvec3 a, glm::dvec3 b) { return a.x * b.z - a.z * b.x; };
+    std::vector<InkPoint> result;
+    for (const auto& corner : ink.vertices) {
+        const auto p = glm::dvec3(corner.position) - lift * glm::dvec3(corner.normal);
+        const auto before = result.size();
+        for (size_t j = 0; j + 2 < indices.size(); j += 3) {
+            const auto a = rows[indices[j]], b = rows[indices[j + 1]], c = rows[indices[j + 2]];
+            if (a == rest.size() || b == rest.size() || c == rest.size())
+                continue;
+            const auto ab = rest[b].pos - rest[a].pos, ac = rest[c].pos - rest[a].pos, ap = p - rest[a].pos;
+            const double area = det(ab, ac);
+            if (std::abs(area) < 1e-14)
+                continue;
+            const double u = det(ap, ac) / area, v = det(ab, ap) / area;
+            if (std::min({1 - u - v, u, v}) < -1e-5 || glm::length(ap - u * ab - v * ac) > kBindTol)
+                continue;
+            result.push_back({{a, b, c}, {1 - u - v, u, v}});
+            break;
+        }
+        if (result.size() == before)
+            fail("Ink outside Blender's tracked interior at corner " + std::to_string(before));
+    }
+    if (result.empty()) fail("Missing cancellation stripe");
+    return result;
+}
 } // namespace
 
 int main(int argc, char** argv) try {
@@ -154,6 +195,7 @@ int main(int argc, char** argv) try {
         fail("Rig vertex count outside supported limit (1..100000)");
 
     engine::animation::SurfaceFrames frames;
+    std::span<const uint32_t> paper;
     if (argc == 4) {
         uint32_t part = 0;
         const std::string_view token(argv[3]);
@@ -165,12 +207,27 @@ int main(int argc, char** argv) try {
         const auto indices = std::span(scene.indices).subspan(draw.firstIndex, draw.indexCount);
         if (!frames.bind(rig.vertices, indices, actor.firstVertex))
             fail("Invalid geometry or shared mirror seam");
+        if (part == 22) paper = indices;
     }
     const auto bounds = engine::animation::clipBounds(rig);
     if (!bounds) fail("Missing clip envelope");
     if (k != 121 || n != 3325 || std::abs(rig.clips[0].duration - 2.) > kTimeTol)
         fail("Expected the complete two-second ticket sample set");
     const auto map = matchBind(rig.vertices, samples, n);
+    engine::render::fx::DecalBinding stamp;
+    std::vector<InkPoint> ink;
+    constexpr float lift = .00009f;
+    double worstInk = 0, worstLift = 0;
+    if (!paper.empty()) {
+        // Same actor-local stripe as ticket-stamp.stage, on the standalone rig at vertex base zero.
+        if (actor.firstVertex != 0) fail("Expected ticket at vertex base zero");
+        engine::render::fx::DecalSpec spec;
+        spec.box = engine::render::fx::DecalBox::fromNormal(
+            {.057f, .01242f, .004f}, {0, 1, 0}, {.029f, .00185f, .0003f}, {0, 0, -1}, .59f);
+        spec.surfaceOffset = lift;
+        stamp.bind(rig.vertices, paper, spec);
+        ink = matchInk(stamp.geometry(), paper, std::span(samples).first(n), map, rig.vertices.size(), lift);
+    }
     std::vector<uint8_t> morphed(rig.vertices.size(), 0), animMorph(rig.morphs.size(), 0);
     for (const auto& m : rig.morphs)
         for (const auto& d : m.deltas)
@@ -219,6 +276,26 @@ int main(int argc, char** argv) try {
 
         if (argc == 4 && !frames.update(std::span(scene.vertices).subspan(actor.firstVertex, rig.vertices.size())))
             fail("Frame reconstruction failed");
+        if (!ink.empty()) {
+            stamp.update(scene.vertices);
+            if (stamp.geometry().vertices.size() != ink.size()) fail("Ink topology changed");
+            for (size_t i = 0; i < ink.size(); ++i) {
+                const auto& [rows, w] = ink[i];
+                const auto& a = samples[tick * n + rows[0]];
+                const auto& b = samples[tick * n + rows[1]];
+                const auto& c = samples[tick * n + rows[2]];
+                const auto ref = w.x * a.pos + w.y * b.pos + w.z * c.pos;
+                const auto normal = glm::normalize(w.x * a.normal + w.y * b.normal + w.z * c.normal);
+                const auto& v = stamp.geometry().vertices[i];
+                const auto delta = glm::dvec3(v.position) - ref;
+                const double slip = glm::length(delta - double(lift) * glm::dvec3(v.normal));
+                const double liftError = std::abs(glm::dot(delta, normal) - lift);
+                if (!std::isfinite(slip) || !std::isfinite(liftError) || slip > kPosTol || liftError > kPosTol)
+                    fail("Ink outside tolerance at tick " + std::to_string(tick) + " corner " + std::to_string(i));
+                worstInk = std::max(worstInk, slip);
+                worstLift = std::max(worstLift, liftError);
+            }
+        }
         glm::vec3 frameMin(std::numeric_limits<float>::max()), frameMax(-std::numeric_limits<float>::max());
         for (size_t v = 0; v < rig.vertices.size(); ++v) {
             const auto& vtx = scene.vertices[actor.firstVertex + v];
@@ -299,6 +376,9 @@ int main(int argc, char** argv) try {
     if (!timePass)
         std::cout << " first=(tick=" << firstTime.tick << ')';
     std::cout << " | coverage: " << tag(covPass) << '\n';
+    if (!ink.empty())
+        std::cout << "ink: PASS corners=" << ink.size() << " ticks=" << k << " surface_error=" << worstInk
+                  << "m lift_error=" << worstLift << "m\n";
     return (posPass && normPass && boundsPass && motionPass && timePass && covPass) ? 0 : 1;
 } catch (const std::exception& error) {
     std::cerr << "FAIL: " << error.what() << '\n';

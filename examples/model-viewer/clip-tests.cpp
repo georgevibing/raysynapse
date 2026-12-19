@@ -903,6 +903,51 @@ void testSurfaceFrames(const std::filesystem::path& ribbon) {
     require(p.surfaceSpan() == 0, "Surface leaked after clear");
 }
 
+void testMovingStamp(const std::filesystem::path& ribbon) {
+    auto scene = makeStaticTriangleScene();
+    ClipPlayer player;
+    model_viewer::RigStamp ink{
+        engine::render::fx::DecalBox::fromNormal({0, .32f, .3f}, {0, 0, 1}, {.11f, .09f, .02f}),
+        .001f, {.5f, .05f, .03f}, .4f};
+    requireThrows([&] { player.attachRig(scene, ribbon, {.stamp = ink}); },
+                  "Stamp without receiver accepted");
+    player.attachRig(scene, ribbon, {.packedMotion = true, .surfaceDraw = 0, .stamp = ink});
+    const auto& mark = scene.draws.back();
+    const auto first = player.actor()->firstVertex + player.actor()->rig.vertices.size();
+    require(scene.draws.size() == 3 && first < scene.vertices.size() &&
+                mark.node == player.actor()->node && scene.materials.at(mark.material).roughness == ink.roughness,
+            "Stamp draw or receiver lost");
+    const auto rest = scene.vertices;
+    const auto revision = scene.deform.revision;
+    require(player.step(scene, 1.) && scene.deform.revision == revision + 1,
+            "Stamp must share the actor upload");
+    // The upper ribbon panel stretches linearly from its fixed centre seam
+    // to the translated and morphed tip. The old projection box stays behind.
+    for (auto i = first; i < rest.size(); ++i) {
+        const auto& v = scene.vertices[i];
+        const auto p = rest[i].position;
+        requireNearVec3(v.position, p + glm::vec3(.84f, .12f, 0) * (p.y / .65f), 1e-5f,
+                        "Stamp drifted across a deformed triangle");
+        requireNear(v.position.z, .301f, 1e-5f, "Stamp lift changed");
+        require(v.uv == rest[i].uv && glm::vec3(v.color) == p && v.color.w == 16777215.f,
+                "Stamp UVs or packed motion changed");
+        require(glm::all(glm::greaterThanEqual(v.position, mark.minimum)) &&
+                    glm::all(glm::lessThanEqual(v.position, mark.maximum)),
+                "Moving stamp left its draw bounds");
+    }
+    require(player.seek(.25) && player.publish(scene), "Stamp seek failed");
+    for (auto i = first; i < rest.size(); ++i)
+        require(glm::vec3(scene.vertices[i].color) == scene.vertices[i].position, "Stamp retained pre-cut motion");
+    require(player.setPackedMotion(false) && player.publish(scene) &&
+                scene.vertices.back().color == glm::vec4(1), "Stamp tint leaked packed motion");
+    const auto held = scene.deform.revision;
+    require(player.step(scene, 0.) && scene.deform.revision == held, "Stationary stamp uploaded");
+    ink.box.center.y = 5.f;
+    requireThrows([&] { (void)player.loadRig(ribbon, {.surfaceDraw = 0, .stamp = ink}); },
+                  "Missed stamp accepted");
+    require(player.matches(scene) && player.step(scene, .1), "Rejected stamp replaced live rig");
+}
+
 void testMotionBoundsRejectsNoActor(const std::filesystem::path& ribbon) {
     auto scene = makeStaticTriangleScene();
     ClipPlayer inactive, detached;
@@ -928,6 +973,7 @@ int main(int argc, char** argv) try {
     testRestOnlyAndPackedLimits(argv[1]);
     testMixedRanges(argv[1]);
     testSurfaceFrames(argv[1]);
+    testMovingStamp(argv[1]);
     testMotionBoundsContainmentAndNoSideEffects(argv[1]);
     testClipBoundsArithmetic();
     testMotionBoundsRejectsNoActor(argv[1]);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "shot-track.hpp"
+#include "rig-stamp.hpp"
 #include <engine/render/lights.hpp>
 #include <algorithm>
 #include <charconv>
@@ -9,6 +10,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -30,6 +32,7 @@ struct Stage {
     glm::vec3 key{1};
     bool enabled = false;
     int surfaceDraw = -1;
+    std::optional<RigStamp> stamp;
     bool effects = false;
     glm::vec3 decal{}, emitter{}, rigOrigin{0};
 
@@ -83,6 +86,16 @@ struct Stage {
                 if (parsed.ec != std::errc{} || parsed.ptr != end || draw > 2147483647u)
                     throw std::invalid_argument("rig-surface needs one nonnegative draw index");
                 result.surfaceDraw = static_cast<int>(draw);
+            } else if (kind == "rig-stamp" && !result.stamp) {
+                auto triple = [&](float lo, float hi) {
+                    return glm::vec3{number(lo, hi), number(lo, hi), number(lo, hi)};
+                };
+                const auto center = triple(-10000, 10000);
+                const auto normal = triple(-1, 1);
+                const auto half = triple(.000001f, 10000);
+                const auto roll = number(-6.29f, 6.29f);
+                const auto box = engine::render::fx::DecalBox::fromNormal(center, normal, half, {0, 0, -1}, roll);
+                result.stamp = RigStamp{box, number(0, std::min(.1f, half.z)), triple(0, 1), number(0, 1)};
             } else if (kind == "rig-origin" && !haveRigOrigin) {
                 result.rigOrigin = {number(-10000, 10000), number(-10000, 10000), number(-10000, 10000)};
                 haveRigOrigin = true;
@@ -122,6 +135,8 @@ struct Stage {
             if (row >> kind) throw std::invalid_argument("Unexpected stage fields");
         }
         if (!input.eof() || !result.enabled) throw std::invalid_argument("Stage requires a view");
+        if (result.stamp && result.surfaceDraw < 0)
+            throw std::invalid_argument("rig-stamp requires rig-surface");
         return result;
     }
 
