@@ -195,11 +195,41 @@ endforeach()
 add_custom_target(engine-output-shaders DEPENDS ${outputs})
 set_property(TARGET engine-output-shaders PROPERTY FILES "${outputs}")
 
+# Ambient occlusion: horizon and filter programs for one and four scene samples.
+# Staged only by engine_stage_ambient_occlusion. See docs/ambient-occlusion.md.
+set(occlusion "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ambient-occlusion.slang")
+set(occlusions)
+foreach(suffix IN ITEMS "" 4)
+    set(flags)
+    if(suffix)
+        set(flags -DFOUR_SAMPLES=1)
+    endif()
+    engine_shader(horizon "${dir}" ambient-occlusion-horizon${suffix} "${occlusion}" horizonPass compute
+                  -DHORIZON=1 ${flags})
+    engine_shader(filter "${dir}" ambient-occlusion-filter${suffix} "${occlusion}" filterPass compute
+                  -DFILTER=1 ${flags})
+    list(APPEND occlusions "${horizon}" "${filter}")
+endforeach()
+# Camera programs that read the field. Quality::ambientOcclusion selects them instead of the
+# stock ones, which stay unchanged.
+foreach(profile IN ITEMS physical atmosphere)
+    set(flags -DPHOTOMETRIC=1 -DOCCLUSION=1)
+    if(profile STREQUAL "atmosphere")
+        list(APPEND flags -DATMOSPHERE=1)
+    endif()
+    engine_shader(scene "${dir}" ${profile}-occlusion-scene-ps "${advanced}" psScene fragment ${flags})
+    engine_shader(center "${dir}" ${profile}-occlusion-center-pages-ps "${advanced}" psScene fragment ${flags}
+                  -DSHADOW_PAGES=1 -DCENTER_PAGES=1)
+    list(APPEND occlusions "${scene}" "${center}")
+endforeach()
+add_custom_target(engine-ambient-occlusion-shaders DEPENDS ${occlusions})
+set_property(TARGET engine-ambient-occlusion-shaders PROPERTY FILES "${occlusions}")
+
 add_custom_target(engine-pipeline-shaders DEPENDS ${passes})
 set_property(TARGET engine-pipeline-shaders PROPERTY FILES "${passes}")
 if(PROJECT_IS_TOP_LEVEL)
     add_dependencies(engine-device engine-forward-shaders engine-hud-shaders engine-pipeline-shaders
-                     engine-output-shaders)
+                     engine-output-shaders engine-ambient-occlusion-shaders)
 endif()
 if(BUILD_TESTING)
     add_executable(engine-device-tests tests.cpp)
@@ -227,10 +257,18 @@ function(engine_stage_shaders target shaders)
     set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS ${files})
     if(EMSCRIPTEN)
         set_property(TARGET ${target} PROPERTY CXX_SCAN_FOR_MODULES OFF)
-        foreach(file IN LISTS files)
-            get_filename_component(name "${file}" NAME)
-            target_link_options(${target} PRIVATE "SHELL:--preload-file \"${file}@/shaders/${name}\"")
-        endforeach()
+        # Copy into one folder and preload it once. A preload per file outgrew the Windows
+        # command line once a host staged about fifty programs.
+        get_target_property(folder ${target} ENGINE_SHADER_FOLDER)
+        if(NOT folder)
+            set(folder "${CMAKE_CURRENT_BINARY_DIR}/${target}-shaders")
+            set_property(TARGET ${target} PROPERTY ENGINE_SHADER_FOLDER "${folder}")
+            file(MAKE_DIRECTORY "${folder}")
+            target_link_options(${target} PRIVATE "SHELL:--preload-file \"${folder}@/shaders\"")
+        endif()
+        add_custom_command(TARGET ${target} PRE_LINK
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${files} "${folder}"
+            VERBATIM)
     else()
         add_custom_command(TARGET ${target} POST_BUILD
             COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:${target}>/shaders"
@@ -272,6 +310,12 @@ function(engine_stage_output target)
     engine_stage_shaders(${target} engine-output-shaders)
 endfunction()
 
+# Ambient occlusion. Pair with Quality::ambientOcclusion, and stage host surface shaders with
+# engine_stage_material(... OCCLUSION). See docs/ambient-occlusion.md.
+function(engine_stage_ambient_occlusion target)
+    engine_stage_shaders(${target} engine-ambient-occlusion-shaders)
+endfunction()
+
 function(engine_stage_joint_filtering target)
     engine_stage_shaders(${target} engine-joint-filtering-shaders)
 endfunction()
@@ -282,11 +326,12 @@ endfunction()
 
 # Compile a host's surface shader for every pass that draws it. NAME goes into
 # Quality::shaders. FILTERS lists the PageFilter programs to build, soft by default.
-# SOURCE defines materialSurface and materialColor. See docs/shaders.md.
+# SOURCE defines materialSurface and materialColor. OCCLUSION also builds the programs that
+# Quality::ambientOcclusion draws with. See docs/shaders.md and docs/ambient-occlusion.md.
 function(engine_stage_material target)
-    cmake_parse_arguments(PARSE_ARGV 1 arg "" "NAME;SOURCE" "FILTERS")
+    cmake_parse_arguments(PARSE_ARGV 1 arg "OCCLUSION" "NAME;SOURCE" "FILTERS")
     if(NOT arg_NAME MATCHES "^[a-z0-9_]+$" OR NOT arg_SOURCE OR arg_UNPARSED_ARGUMENTS)
-        message(FATAL_ERROR "Use engine_stage_material(<target> NAME <a-z0-9_> SOURCE <file.slang> [FILTERS soft compact hard])")
+        message(FATAL_ERROR "Use engine_stage_material(<target> NAME <a-z0-9_> SOURCE <file.slang> [FILTERS soft compact hard] [OCCLUSION])")
     endif()
     cmake_path(ABSOLUTE_PATH arg_SOURCE BASE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" NORMALIZE)
     if(NOT EXISTS "${arg_SOURCE}")
@@ -326,6 +371,13 @@ function(engine_stage_material target)
         endif()
         list(APPEND files "${ps}")
     endforeach()
+    if(arg_OCCLUSION)
+        engine_shader(scene "${dir}" ${stem}-occlusion-scene-ps "${shaders}/transport.slang" psScene fragment
+                      ${options} -DOCCLUSION=1)
+        engine_shader(center "${dir}" ${stem}-occlusion-center-pages-ps "${shaders}/transport.slang" psScene
+                      fragment ${options} ${pages} -DOCCLUSION=1)
+        list(APPEND files "${scene}" "${center}")
+    endif()
     add_custom_target(${target}-${stem} DEPENDS ${files})
     set_property(TARGET ${target}-${stem} PROPERTY FILES "${files}")
     engine_stage_shaders(${target} ${target}-${stem})
