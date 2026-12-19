@@ -52,6 +52,24 @@ Take the key, tilt up to the grille and hold **Z**. The scene magnifies to 2× w
 
 The [player guide](../examples/game/README.md#controls) lists every control and [render scale limit](../examples/game/README.md#render-scale).
 
+### Share a colour grade
+
+1. Open Night Shift with `?pipeline`. Press **H** for **Controls**. Release the pointer with **Esc** if necessary. Change **Exposure EV**, **Temperature**, **Contrast** and **Saturation**. The cameras update together while the scene runs. **P** freezes the action for comparison.
+2. Select **Share grade**. The new link contains the four slider values and opens a fresh shift. Copy its address to reuse the grade. Time, player position, graphics options and debugging flags stay out of the link.
+3. Close Controls and press **J** to compare the original and the edit. Resetting the shift keeps the selection. Reload without grade parameters to discard the edit.
+
+Try the same edit on Windows and the web.
+
+```sh
+out/game/player/game.exe --pipeline --exposure -0.5 --temperature -0.4 --contrast 1.22 --saturation 0.78
+```
+
+Append `?pipeline&exposure=-0.5&temperature=-0.4&contrast=1.22&saturation=0.78` to the browser player. Expect a darker, cooler station with less saturated colours. On Windows supply the flags at launch and compare with **J**. The web panel prints the flags for the current edit.
+
+These controls use the [Studio ranges](controls.md#match-a-graded-capture). Exposure shifts the example's base by −4 to +4 stops. Temperature is a relative adjustment from −1 to 1. Contrast ranges from 0.5 to 1.8 and saturation from 0 to 2. Missing fields use 0, 0, 1.13 and 1.07 respectively. The same numbers can look different under another light, curve or bloom setting. The counter monitor is a rendered image inside the main view and passes through both finishes. The HUD stays independent.
+
+Use Pipeline. Invalid browser parameters leave the original grade in place with a warning. Fix the URL and reload. Windows rejects invalid values at startup. [Check both players](../examples/game/measure/README.md) with a fixed route.
+
 ### Switch cameras without rebuilding targets
 
 If you use **V** often, start Night Shift with `--pipeline --keep-split` on Windows or `?pipeline&keep-split` in the browser. Or press **K** once in Pipeline before you need the second view. This reserves both layouts at the current resolution. The extra cameras render only when visible.

@@ -66,6 +66,17 @@ node examples/game/measure/run.mjs --adapter 4090 --mode probe --out out/game-me
 - Use `--backend native` or `--backend web` to isolate one API. Select `--renderer pipeline` or `--renderer forward` for one path. For a nondefault build, point `--native` or `--web` at its **player** directory. Use a fresh `--out` for every command.
 - `--strict` sets exit code 3 when measured thresholds are missed. Otherwise a completed measurement exits with 0 even on a miss. Setup, rendering and validation failures exit with 1. `--json` prints the report on stdout. Run `node examples/game/measure/run.mjs --help` for all options.
 
+## Compare a colour grade
+
+Use the same Pipeline player for both checks. Look for a darker, warmer station in both halves of the second image. Check that the HUD stays legible.
+
+```powershell
+node examples/game/measure/run.mjs --adapter 4090 --renderer pipeline --mode check --out out/game-measure/original
+node examples/game/measure/run.mjs --adapter 4090 --renderer pipeline --mode check --exposure -0.5 --temperature 0.25 --contrast 1.2 --saturation 1.25 --out out/game-measure/grade
+```
+
+Use any subset of the four controls with `--renderer pipeline` in `check`, `time` or `probe`. Omitted values default to 0 EV, temperature 0, contrast 1.13 and saturation 1.07. Supply each control once. In `report.json`, `settings.grade` records the request and `trials[].gradeEnabled` confirms it was active after the last frame. If activation is missing, rebuild both players from this revision before timing. Runs without grade options omit both fields.
+
 ## What to read first
 
 Open `report.json`. Check the package hashes, adapter, browser, settings and trial order. Compare each trial's `summary.windows.all` and `misses`, then open the named sections to locate a stall. The raw per-trial JSON preserves samples and browser resource sizes. The runner fingerprints staged content before and after the batch. A dirty checkout's HEAD identifies its base revision only.

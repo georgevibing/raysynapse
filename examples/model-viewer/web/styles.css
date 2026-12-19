@@ -664,6 +664,17 @@ kbd {
   color: var(--ink-3);
 }
 
+.uses-file-camera .control-row {
+  display: none;
+}
+#file-camera-info {
+  overflow-wrap: anywhere;
+  margin-bottom: 6px;
+}
+#btn-file-camera {
+  width: 100%;
+  margin-bottom: 12px;
+}
 .group-note {
   font: 450 10.5px/1.2 var(--font-mono);
   color: var(--ink-3);

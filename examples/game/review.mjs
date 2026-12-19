@@ -690,6 +690,23 @@ function interactive({viewport, pipeline}) {
             check(await evaluate(() => !window.nightShift.keepSplit && !window.nightShift.splitReady &&
                 [0, 1, 2].every(i => window.Module._gameTargetBytes(i) === -1)), "Forward reported Pipeline targets")
         }
+        if (pipeline) {
+            check(await evaluate(() => !window.nightShift.gradeEnabled && !window.Module._gameGradeEnabled()),
+                "A fresh shift should start with the authored look")
+            await guard(page.keyboard.press("KeyH"), "Opening Controls to grade")
+            await guard(page.locator("#sliders input").first().fill("-0.5"), "Setting exposure")
+            await wait(() => window.nightShift.gradeEnabled && window.Module._gameGradeEnabled() &&
+                new URL(document.querySelector("#share").href).searchParams.get("exposure") === "-0.5",
+                undefined, "Exposure edit and share link")
+            await guard(page.keyboard.press("KeyH"), "Closing Controls")
+            await wait(() => document.activeElement === document.querySelector("#view"), undefined, "Canvas focus")
+            await inspect("graded")
+            for (const enabled of [false, true, false]) {
+                await press("grade")
+                check(await evaluate(active => window.nightShift.gradeEnabled === active &&
+                    Boolean(window.Module._gameGradeEnabled()) === active, enabled), "J did not switch the grade")
+            }
+        }
         stage.resizes = []
         for (const [label, size] of [["narrow", NARROW], ["restored", viewport]]) {
             await resize(size, 1)

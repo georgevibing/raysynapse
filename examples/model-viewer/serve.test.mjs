@@ -23,6 +23,7 @@ function createFixture(t, { optional = true } = {}) {
     'viewer.js': Buffer.from('export default async function createViewer() { return {}; }\n'),
     'viewer.wasm': WASM_MAGIC,
     'pack-glb.mjs': Buffer.from('export async function packGlb() { return {}; }\n'),
+    'glb-camera.mjs': Buffer.from('export const extractCamera = () => null;\n'),
     'viewer-ui.mjs': Buffer.from('export const ui = true;\n'),
     'styles.css': Buffer.from('canvas { display: block; }\n'),
     'studio.mjs': Buffer.from('export const studio = true;\n'),

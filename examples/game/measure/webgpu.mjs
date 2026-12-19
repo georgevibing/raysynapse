@@ -137,6 +137,12 @@ export function passTimes(passes, renderer, split) {
     return [light, scene, resolve, gpu, null]
 }
 
+export function playerQuery({count, renderer, switchScale, keepSplit, lowPower, grade}) {
+    return "?measure" + (switchScale ? "=switch" : "") + "&smoke=" + count + "&" + renderer +
+        (keepSplit ? "&keep-split" : "") + (lowPower ? "&low-power" : "") +
+        (grade ? "&" + new URLSearchParams(grade) : "")
+}
+
 // Only serve the staged player files enumerated by the parent. Never resolve a
 // URL to an arbitrary path. No compression, cache reuse or network dependency.
 export async function browserRun(root, files, options) {
@@ -188,11 +194,11 @@ export async function browserRun(root, files, options) {
         })
         page.on("requestfailed", req => errors.push(req.url() + " failed"))
         await page.addInitScript(observe, {probe, check: mode === "check", count})
-        await page.goto("http://127.0.0.1:" + server.address().port + "/?measure" + (options.switchScale ? "=switch" : "") + "&smoke=" + count + "&" + renderer + (options.keepSplit ? "&keep-split" : "") + (options.lowPower ? "&low-power" : ""),
+        await page.goto("http://127.0.0.1:" + server.address().port + "/" + playerQuery(options),
             {waitUntil: "domcontentloaded"})
         await page.waitForFunction(() => ["smoke-done", "failed"].includes(window.nightShift?.state),
             null, {polling: 250})
-        const result = await page.evaluate(async () => {
+        const result = await page.evaluate(async graded => {
             const status = window.nightShift
             if (status.error) throw Error(status.error)
             const qa = window.measureShift
@@ -206,12 +212,14 @@ export async function browserRun(root, files, options) {
             const m = window.Module
             const targets = m?._gameTargetBytes ? {requested: Boolean(m._gameKeepSplit()),
                 ready: Boolean(m._gameSplitReady()), bytes: [0, 1, 2].map(i => m._gameTargetBytes(i))} : null
-            return {status, targets, info: qa.info, resources, passes, lastPasses: qa.lastPasses}
-        })
+            const gradeEnabled = graded ? m?._gameGradeEnabled?.() === 1 : undefined
+            return {status, targets, gradeEnabled, info: qa.info, resources, passes, lastPasses: qa.lastPasses}
+        }, Boolean(options.grade))
         const {status, info, resources, passes} = result
         const card = confirmAdapter(gpu, info, adapter)
         const {samples, width, height} = status.smoke
         assert.equal(status.renderer, renderer, "Unexpected renderer or fallback")
+        if (options.grade) assert.deepEqual(status.grade, Object.values(options.grade), "Unexpected browser grade")
         assert.equal(status.frames, count)
         assert.deepEqual([width, height, status.scale], [1920, 1080, options.switchScale && mode === "check" ? .75 : 1])
         if (passes) passes.forEach((list, i) => samples[i].push(...passTimes(list, renderer, counterVisible(i))))
@@ -230,7 +238,8 @@ export async function browserRun(root, files, options) {
         }
         assert.deepEqual(errors, [], "Browser errors: " + errors.join(" | "))
         return {
-            card, targets: result.targets, layouts: status.smoke.layouts ?? null, browser: browser.version(), notes: status.notes, warnings, lastPasses: result.lastPasses,
+            card, targets: result.targets, gradeEnabled: result.gradeEnabled, layouts: status.smoke.layouts ?? null,
+            browser: browser.version(), notes: status.notes, warnings, lastPasses: result.lastPasses,
             startupBodyBytes: loaded.reduce((n, item) => n + item.bytes, 0), resources, samples, passes
         }
     } finally {

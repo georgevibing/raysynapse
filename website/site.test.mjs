@@ -51,7 +51,7 @@ test("drawing guides are searchable and the viewer ships all its modules", () =>
   const index = readFileSync(output+"search.json","utf8");
   for (const id of ["drawing","meshes","primitives","paths"])
     assert.ok(index.includes("docs/"+id+"/"), id);
-  for (const name of ["camera","import-report","pack-glb","quality","studio","viewer-ui"])
+  for (const name of ["camera","glb-camera","import-report","pack-glb","quality","studio","viewer-ui"])
     assert.ok(statSync(output+"viewer/"+name+".mjs").size>0, name);
   assert.match(readFileSync(output+"docs/drawing/index.html","utf8"), /viewer\/\?orrery/);
 });

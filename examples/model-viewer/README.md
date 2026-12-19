@@ -70,9 +70,11 @@ On viewports narrower than `1350 px`, the **Controls** panel starts collapsed; o
 
 ## Local GLB import and limits
 
+In the web viewer, [use an exported perspective camera](../../docs/import-report.md#check-a-blender-camera) under **Controls → Camera**. The default opens in orbit. Camera metadata stays separate from the packed mesh.
+
 Drop or pick a single self-contained `.glb` up to **32 MiB** (`web/pack-glb.mjs`). Packing stays local with no server upload. Expand the [import report](../../docs/import-report.md) below the asset name to see limitations or save the JSON. The viewer keeps the previous scene on a file validation error. Reload the page after device loss.
 
-[Convert a glowing pixel sign](../../docs/import-report.md#keep-the-lettering-on-a-glowing-sign) when the report warns about lost emission maps. [Try a Blender camera](../../docs/import-report.md#check-a-blender-camera) to see which framing is omitted. The static viewer warns when it discards extra UV sets and identifies the set it keeps. [Check a mirrored normal map](../../docs/import-report.md#check-a-normal-map) under a moving light and correct clamped material factors before shipping. [Build the Meridian plate](../../docs/import-report.md#try-the-meridian-plate) with Blender to compare supplied and generated tangents on the same surface.
+[Convert a glowing pixel sign](../../docs/import-report.md#keep-the-lettering-on-a-glowing-sign) when the report warns about lost emission maps. The static viewer warns when it discards extra UV sets and identifies the set it keeps. [Check a mirrored normal map](../../docs/import-report.md#check-a-normal-map) under a moving light and correct clamped material factors before shipping. [Build the Meridian plate](../../docs/import-report.md#try-the-meridian-plate) with Blender to compare supplied and generated tangents on the same surface.
 
 - **Supported:** static triangles, `KHR_materials_emissive_strength`, `KHR_texture_transform`, `KHR_mesh_quantization`, PNG/JPEG images (up to `4096×4096`).
 - **Unsupported / fallbacks:** external `.gltf` and external URIs are rejected; `KHR_draco_mesh_compression` and `EXT_meshopt_compression` are rejected; `SCENE001` keeps **one UV set per primitive** (bake the surface maps onto one UV set with the same transform before export); the viewer warns on `emissiveTexture` and uses the RGB `emissiveFactor`; other optional `KHR_*` extensions warn and fall back to standard PBR; animations, skins, and morphs import rest/bind pose.

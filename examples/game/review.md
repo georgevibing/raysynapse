@@ -4,6 +4,8 @@ Pass `--pipeline` to check the photometric player. Both the scripted shift and i
 
 `review.mjs` runs a built [Night Shift](README.md) page in headless Chromium on the real GPU. It lets the game's autopilot win a scripted shift, then starts a second shift and presses the controls. Any failed check gives a nonzero exit status.
 
+A Pipeline run also edits exposure in Controls, checks the share link and presses **J** to compare and restore the original settings. See `interactive-graded.png` and the input events in the report.
+
 After the ordinary stages, look for `recovery` and `slowStart` in the report. The checks use separate pages and save a screenshot of each recovery control.
 
 - Return a 404 for the first `game.data` request. Clicking **Reload** must start one successful download and render a frame.

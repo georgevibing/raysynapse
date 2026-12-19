@@ -4,7 +4,7 @@ import {fileURLToPath} from "node:url"
 import {test} from "node:test"
 import {gzipSync} from "node:zlib"
 import {decodePackage, maxStationBytes} from "./station.mjs"
-import {BUTTONS, EDGE_KEYS, HANDLED_KEYS, HELD_KEYS, createInput} from "./input.mjs"
+import {BUTTONS, EDGE_KEYS, HANDLED_KEYS, HELD_KEYS, createInput, gradeURL, parseGrade} from "./input.mjs"
 
 test("the web station accepts gzip and raw packs, and rejects corrupt or oversized bodies", async () => {
     const original = Uint8Array.from({length: 73051}, (_, i) => (i * 13) & 255)
@@ -16,6 +16,31 @@ test("the web station accepts gzip and raw packs, and rejects corrupt or oversiz
     await assert.rejects(decodePackage(packed.buffer))
     new DataView(packed.buffer).setUint32(packed.length - 4, maxStationBytes + 1, true)
     await assert.rejects(decodePackage(packed.buffer), /expanded/)
+})
+
+test("a grade is optional, bounded and preserved across a clean link", () => {
+    const read = query => parseGrade(new URLSearchParams(query))
+    assert.equal(read("pipeline"), null)
+    assert.deepEqual(read("temperature=-.25"), [0, -0.25, 1.13, 1.07])
+    const values = read("temperature=1&exposure=-4&contrast=1.8&saturation=0")
+    assert.deepEqual(values, [-4, 1, 1.8, 0])
+    const shared = new URL(gradeURL("https://example.org/game/?forward&smoke=1#test", values))
+    assert.ok(shared.searchParams.has("pipeline"))
+    assert.deepEqual(parseGrade(shared.searchParams), values)
+    assert.doesNotMatch(shared.href, /smoke|forward|#/)
+    assert.equal(parseGrade(new URL(gradeURL(shared, null)).searchParams), null)
+    for (const q of ["exposure=", "exposure=1&exposure=0", "contrast=0.49", "temperature=1.1",
+        "exposure=Infinity", "exposure=0xf", "saturation=2.1", "contrast=1x", "saturation=1e999"])
+        assert.throws(() => read(q), RangeError)
+    assert.throws(() => gradeURL(shared, [0, 0, 1, NaN]), RangeError)
+})
+
+test("J compares the current grade once per press", () => {
+    const input = createInput()
+    input.keyDown("KeyJ")
+    assert.equal(input.take(0).buttons, 1 << 17)
+    input.keyDown("KeyJ", true)
+    assert.equal(input.take(0).buttons, 0)
 })
 
 test("movement keys map to axes in [-1, 1]", () => {

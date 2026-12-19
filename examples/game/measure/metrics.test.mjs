@@ -2,7 +2,33 @@
 import {strict as assert} from "node:assert"
 import {test} from "node:test"
 import {warmup, duration, prefix, budgetMs, nativeSamples, stats, summarize} from "./metrics.mjs"
-import {confirmAdapter, passTimes} from "./webgpu.mjs"
+import {confirmAdapter, passTimes, playerQuery} from "./webgpu.mjs"
+import {nativeArgs, parse} from "./run.mjs"
+
+test("the same Pipeline grade reaches both players for check, time and probe", () => {
+    for (const mode of ["check", "time", "probe"]) {
+        const args = ["--adapter", "4090", "--renderer", "pipeline", "--mode", mode, "--switch-scale", "--keep-split"]
+        const count = mode === "check" ? prefix : warmup + duration
+        const base = {...parse(args), count}
+        const request = {...parse([...args, "--exposure", "-.5", "--temperature=-1", "--saturation", "2"]), count}
+        assert.equal(base.grade, undefined)
+        assert.deepEqual(request.grade, {exposure: -.5, temperature: -1, contrast: 1.13, saturation: 2})
+        const query = "?measure=switch&smoke=" + count + "&pipeline&keep-split"
+        assert.equal(playerQuery(base), query)
+        assert.equal(playerQuery(request), query + "&exposure=-0.5&temperature=-1&contrast=1.13&saturation=2")
+        assert.deepEqual(nativeArgs(request), [...nativeArgs(base), "--exposure", "-0.5", "--temperature", "-1",
+            "--contrast", "1.13", "--saturation", "2"])
+        assert.equal(nativeArgs(request).includes("--gpu-probe"), mode === "probe")
+    }
+})
+
+test("a grade requires Pipeline and a single bounded decimal per control", () => {
+    for (const renderer of ["both", "forward"])
+        assert.throws(() => parse(["--adapter", "4090", "--renderer", renderer, "--contrast", "1"]), /--renderer pipeline/)
+    for (const args of [["--contrast", "1.2x"], ["--temperature", "NaN"], ["--saturation", "2.01"],
+        ["--exposure", "-4.1"], ["--temperature", "0", "--temperature", "1"]])
+        assert.throws(() => parse(["--adapter", "4090", "--renderer", "pipeline", ...args]), /needs one value/)
+})
 
 function route() {
     return Array.from({length: warmup + duration}, (_, i) => {

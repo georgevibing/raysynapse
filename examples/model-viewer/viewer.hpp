@@ -1,5 +1,6 @@
 #pragma once
 
+#include "import-camera.hpp"
 #include "motion-bounds.hpp"
 #include "optics.hpp"
 #include "quality-plan.hpp"
@@ -187,6 +188,45 @@ class Viewer {
             pipeline->reset();
     }
 
+    // Validate before changing the selected camera or discarding history.
+    bool setImportCamera(std::optional<ImportCamera> next) {
+        if (camera.isFlying())
+            lastError = "Exit free flight before changing the imported camera";
+        else if (next && !hasScene())
+            lastError = "Load a model before selecting its camera";
+        else if (next && (stage.enabled || shotPlayer.active()))
+            lastError = "Use the stage camera controls for a take";
+        else if (next && !next->view(bounds, float(renderWidth) / float(renderHeight)))
+            lastError = "Invalid imported perspective. Check the camera axes, field of view and clipping planes";
+        else {
+            if (next || importedCamera) {
+                importedCamera = next;
+                resetHistory();
+            }
+            lastError.clear();
+            return true;
+        }
+        return false;
+    }
+
+    void webFly(float dx, float dy, float dz) noexcept {
+        const bool toggle = dx == 0 && dy == 0 && dz == 0;
+        if (importedCamera && !camera.isFlying()) {
+            if (!toggle)
+                return;
+            ImportCamera::startFlight(camera);
+            resetHistory();
+            return;
+        }
+        if (toggle && !camera.isFlying() && shotPlayer.active()) {
+            enterTakeFlight();
+            return;
+        }
+        camera.webFly(dx, dy, dz);
+        if (toggle && importedCamera)
+            resetHistory();
+    }
+
     const Stage& presentation() const noexcept { return stage; }
     const ShotPlayer& take() const noexcept { return shotPlayer; }
     bool seekTake(unsigned frame) noexcept {
@@ -232,6 +272,7 @@ class Viewer {
     }
 
     void resetCamera() noexcept {
+        importedCamera.reset();
         shotPlayer = {};
         camera.resetAll();
         if (stage.enabled) {
@@ -359,9 +400,16 @@ class Viewer {
                 return false;
             }
             const float aspect = static_cast<float>(renderWidth) / static_cast<float>(renderHeight);
-            const auto perspective =
-                camera.resolveWebPerspective(bounds, aspect, yawRad, pitchRad, zoomFactor, activeFovY());
-            submitDraw(perspective, lightAzimuthRad, webTime);
+            if (importedCamera) {
+                const auto perspective = importedCamera->resolve(camera, bounds, aspect, yawRad, pitchRad);
+                if (!perspective)
+                    throw std::invalid_argument("Imported camera cannot fit this viewport. Return to orbit");
+                submitDraw(*perspective, lightAzimuthRad, webTime);
+            } else {
+                const auto perspective =
+                    camera.resolveWebPerspective(bounds, aspect, yawRad, pitchRad, zoomFactor, activeFovY());
+                submitDraw(perspective, lightAzimuthRad, webTime);
+            }
             lastError.clear();
             return true;
         } catch (const std::exception& e) {
@@ -510,6 +558,10 @@ class Viewer {
         if (!scene)
             return true;
         const auto& next = transition.plan;
+        if (importedCamera && !importedCamera->view(bounds, float(next.extent.width) / float(next.extent.height))) {
+            lastError = "Imported camera cannot fit this viewport. Return to orbit before resizing";
+            return false;
+        }
         try {
             if (!pipeline || transition.rebuildPipeline) {
                 pipeline.reset();
@@ -707,6 +759,7 @@ class Viewer {
     std::unique_ptr<engine::render::Scene> scene;
     std::unique_ptr<engine::gpu::Pipeline> pipeline;
     ModelBounds bounds;
+    std::optional<ImportCamera> importedCamera;
     SceneDrawCounts sceneCounts;
     QualitySession qualitySession;
     int activeQuality = static_cast<int>(QualityTier::standard);

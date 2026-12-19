@@ -685,6 +685,73 @@ void freezeDust(shift::Game& game) {
         check(centre(q) == before[q], "The original dust order and positions must return exactly");
 }
 
+void gradeControls() {
+    using shift::Grade;
+    constexpr Grade stock{};
+    check(stock.valid() && stock.exposure() == 1.12f && stock.temperature == 0 &&
+              stock.contrast == 1.13f && stock.saturation == 1.07f,
+          "Omitted controls must preserve the authored Night Shift grade");
+    constexpr Grade low{-4, -1, .5f, 0}, high{4, 1, 1.8f, 2};
+    check(low.valid() && high.valid() && low.exposure() == 1.12f / 16 && high.exposure() == 1.12f * 16,
+          "Studio endpoints should use the same exposure stops");
+    Grade value;
+    const auto& options = shift::gradeOptions;
+    check(options[0].parse(value, "-.5") && options[1].parse(value, "0.25") &&
+              options[2].parse(value, "1.8") && options[3].parse(value, "0") &&
+              value == Grade{-.5f, .25f, 1.8f, 0},
+          "Parsing one grade field should preserve all other fields");
+    const auto saved = value;
+    for (const auto& option : options)
+        for (auto token : {"", " 1", "1.0x", "1 ", "nan", "-inf", "1e999", "0x1"})
+            check(!option.parse(value, token) && value == saved, "A malformed grade token must be atomic");
+    check(!options[0].parse(value, "4.0000001") && !options[1].parse(value, "-1.00001") &&
+              !options[2].parse(value, "1.80000001") && !options[3].parse(value, "-.00001") &&
+              value == saved,
+          "Reject out-of-range grade values before narrowing");
+    engine::gpu::Finish finish;
+    finish.bloom = .14f;
+    finish.shutter = .32f;
+    finish.defocus = 3.f;
+    const auto expected = finish;
+    value.apply(finish);
+    check(finish.temperature == .25f && finish.contrast == 1.8f && finish.saturation == 0,
+          "The supplied display settings should replace the existing values");
+    stock.apply(finish);
+    auto original = expected;
+    original.contrast = 1.13f;
+    original.saturation = 1.07f;
+    check(finish == original, "Restoring the original grade changed unrelated finish fields");
+}
+
+void liveGrade(shift::Game& game) {
+    using shift::Grade;
+    const auto toggle = press(&shift::Input::grade);
+    const auto reset = press(&shift::Input::reset);
+    check(!game.toggleGrade() && !game.gradeEnabled(), "J requires an explicit grade");
+    constexpr Grade selected{1, -.25f, 1.25f, .8f};
+    check(game.setGrade(selected) && game.gradeEnabled() && game.currentGrade() == selected,
+          "A Pipeline grade should become active immediately");
+    const float nan = std::numeric_limits<float>::quiet_NaN(), inf = std::numeric_limits<float>::infinity();
+    for (const auto bad : {Grade{nan, 0, 1, 1}, Grade{0, inf, 1, 1}, Grade{0, 0, nan, 1},
+                           Grade{0, 0, 1, -inf}, Grade{-5, 0, 1, 1}, Grade{0, -2, 1, 1},
+                           Grade{0, 0, .49f, 1}, Grade{0, 0, 1, 2.1f}})
+        check(!game.setGrade(bad) && game.gradeEnabled() && game.currentGrade() == selected,
+              "An invalid live edit should preserve the last valid grade");
+    game.step(press(&shift::Input::freeze), tick);
+    const auto ticks = game.status().ticks;
+    game.step(toggle, tick);
+    check(game.status().frozen && game.status().ticks == ticks && !game.gradeEnabled() &&
+              game.currentGrade() == Grade{},
+          "J must restore the authored grade without advancing the shot");
+    check(!game.setGrade({0, 0, 1, nan}) && !game.gradeEnabled(), "Invalid input enabled a disabled grade");
+    game.step(toggle, tick);
+    check(game.status().ticks == ticks && game.currentGrade() == selected, "J lost the saved grade");
+    game.step(reset, tick);
+    check(game.gradeEnabled() && game.currentGrade() == selected, "R must preserve an applied grade");
+    game.step(toggle, tick);
+    check(!game.gradeEnabled() && !game.status().frozen, "J should work during play too");
+}
+
 void keepPreference(shift::Game& game) {
     const auto toggle = press(&shift::Input::keep);
     const auto reset = press(&shift::Input::reset);
@@ -696,6 +763,7 @@ void keepPreference(shift::Game& game) {
     check(game.keepSplit() == startup, "The build option should only set the starting preference");
     game.step(toggle, tick);
     check(game.keepSplit() == startup, "K must not change a forward session");
+    check(!game.setGrade({1, 0, 1, 1}) && !game.toggleGrade(), "Forward must not accept a grade");
     game.configureLighting(false, false);
     game.setKeepSplit(false);
     game.step(press(&shift::Input::freeze), tick);
@@ -710,6 +778,7 @@ void keepPreference(shift::Game& game) {
     check(game.keepSplit() && !game.status().frozen, "R should preserve the player's target preference");
     game.step(toggle, tick);
     check(!game.keepSplit(), "K should release a retained layout on the next draw");
+    liveGrade(game);
 }
 
 void modes(shift::Game& game) {
@@ -775,6 +844,7 @@ void play(const char* name, render::Scene hall, bool projected) {
 int main(int argc, char** argv) {
     try {
         renderScale();
+        gradeControls();
         cutaway();
         play("Stub hall with terrazzo", stubHall("Terrazzo 0"), true);
         play("Stub hall with plain floor", stubHall("Concrete"), false);

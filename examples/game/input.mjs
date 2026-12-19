@@ -5,15 +5,50 @@
 export const BUTTONS = Object.freeze({
     interact: 1, flashlight: 2, spawn: 4, remove: 8, fly: 16, reset: 32, split: 64, weather: 128,
     scaleLow: 256, scaleNative: 512, scaleHigh: 1024, scaleReset: 2048, zoom: 4096, portrait: 8192,
-    freeze: 16384, stats: 32768, keep: 1 << 16
+    freeze: 16384, stats: 32768, keep: 1 << 16, grade: 1 << 17
 })
+
+// Match the four Studio controls. Defaults belong to this station, not the renderer.
+export const gradeFields = [
+    ["exposure", "Exposure EV", -4, 4, 0],
+    ["temperature", "Temperature", -1, 1, 0],
+    ["contrast", "Contrast", 0.5, 1.8, 1.13],
+    ["saturation", "Saturation", 0, 2, 1.07]
+]
+
+export function parseGrade(params) {
+    if (!gradeFields.some(([key]) => params.has(key))) return null
+    return gradeFields.map(([key, label, low, high, initial]) => {
+        if (!params.has(key)) return initial
+        const values = params.getAll(key)
+        const token = values[0]
+        const number = Number(token)
+        if (values.length !== 1 || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(token)
+            || !Number.isFinite(number) || number < low || number > high)
+            throw new RangeError(label + " needs one value from " + low + " to " + high)
+        return number
+    })
+}
+
+// A share link starts a normal shift, without automation or other launch parameters.
+export function gradeURL(source, values) {
+    const url = new URL(source)
+    url.hash = ""
+    url.search = "?pipeline"
+    if (values) {
+        if (values.length !== gradeFields.length) throw new RangeError("Incomplete grade")
+        gradeFields.forEach(([key], i) => url.searchParams.set(key, String(values[i])))
+        parseGrade(url.searchParams)
+    }
+    return url.href
+}
 
 const SCALE_MASK = BUTTONS.scaleLow | BUTTONS.scaleNative | BUTTONS.scaleHigh | BUTTONS.scaleReset
 
 export const EDGE_KEYS = Object.freeze({
     KeyE: "interact", KeyF: "flashlight", KeyN: "spawn", KeyX: "remove",
     Backquote: "fly", KeyR: "reset", KeyV: "split", KeyC: "portrait", KeyT: "weather",
-    KeyP: "freeze", KeyG: "stats", KeyK: "keep",
+    KeyP: "freeze", KeyG: "stats", KeyK: "keep", KeyJ: "grade",
     Digit1: "scaleLow", Digit2: "scaleNative", Digit3: "scaleHigh", Digit0: "scaleReset"
 })
 

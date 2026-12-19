@@ -1055,7 +1055,7 @@ describe('import-report: glTF 2.0 core cameras', () => {
       { type: 'orthographic', orthographic: { xmag: 2.5, ymag: 1.5, znear: 0, zfar: 50 } },
       { type: 'orthographic', orthographic: { xmag: -2.5, ymag: -1.5, znear: 0.25, zfar: 20 } }, // SHOULD > 0
     ];
-    const expectedMsg = 'The viewer ignores cameras and uses its own framing. First camera at nodes[1].camera.';
+    const expectedMsg = 'The pack omits cameras. The web viewer opens in orbit and can use a supported file camera separately. First camera at nodes[1].camera.';
     for (const cam of validCams) {
       const glb = makeCameraGlb([cam]);
       const rep = inspectGlb(glb);

@@ -65,6 +65,8 @@ cmake --build out/game
 
 ## Controls
 
+[Edit a colour grade](../../docs/night-shift.md#share-a-colour-grade) under **H** in web Pipeline, or supply `--exposure`, `--temperature`, `--contrast` and `--saturation` to `game.exe --pipeline`. Press **J** to compare with the original after setting a grade.
+
 | Input | Action |
 |---|---|
 | WASD | Move |

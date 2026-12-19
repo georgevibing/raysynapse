@@ -6,6 +6,7 @@
 
 #include "scene.hpp"
 #include "clerk.hpp"
+#include "grade.hpp"
 #include "probes.hpp"
 #include <engine/device/pipeline.hpp>
 #include <engine/device/debug.hpp>
@@ -50,6 +51,7 @@ struct Input {
     bool stats{};  // Toggle per-camera CPU command counts.
     bool freeze{}; // Pause the shift and fly from this view. Freeze or fly returns.
     bool keep{};   // Toggle Pipeline's spare camera layout, including during a pause.
+    bool grade{};  // Compare the supplied grade with the authored look.
     Resolution resolution{}; // Host command. Session passes the selected scale to draw().
 };
 
@@ -143,13 +145,32 @@ class Game {
         effects.continuousLighting = true;
         effects.environmentScale = room ? .55f : 1.f;
         effects.finish.bloom = .14f;
-        effects.finish.contrast = 1.13f;
-        effects.finish.saturation = 1.07f;
+        applyGrade();
         effects.finish.shutter = lens ? .32f : 0;
         effects.finish.defocus = lens ? 3.f : 0;
         cut = true;
     }
     [[nodiscard]] bool won() const { return status_.step == Step::clear; }
+
+    // Select all four values atomically, even while paused. R preserves this
+    // session preference. J has no effect until a grade has been supplied.
+    [[nodiscard]] bool setGrade(Grade value) {
+        if (!pipelineView || !value.valid())
+            return false;
+        selectedGrade = value;
+        useGrade = true;
+        applyGrade();
+        return true;
+    }
+    [[nodiscard]] bool gradeEnabled() const { return pipelineView && useGrade; }
+    [[nodiscard]] Grade currentGrade() const { return gradeEnabled() ? *selectedGrade : Grade{}; }
+    bool toggleGrade() {
+        if (pipelineView && selectedGrade) {
+            useGrade = !useGrade;
+            applyGrade();
+        }
+        return gradeEnabled();
+    }
 
     [[nodiscard]] const Status& status() const { return status_; }
     [[nodiscard]] bool counting() const { return showCounts; }
@@ -290,6 +311,16 @@ class Game {
     bool volumes = false;
     render::DebugLines outlines;
     engine::gpu::Effects effects;
+    std::optional<Grade> selectedGrade;
+    bool useGrade = false;
+    float pipelineExposure = Grade{}.exposure();
+    void applyGrade() {
+        // All three cameras consume the same settings. Pipeline detects an
+        // exposure change and resets linear history. Finish-only edits keep it.
+        const auto value = currentGrade();
+        value.apply(effects.finish);
+        pipelineExposure = value.exposure();
+    }
     const void* display = nullptr;
     glm::vec3 lanternAnchor{};
     void lightRoom(engine::gpu::Pipeline&, engine::gpu::Lighting&) const;
@@ -506,6 +537,8 @@ inline void Game::step(const Input& raw, float dt) {
         setKeepSplit(!keepSplit());
         reportKeep = !showCounts && !status_.frozen && !in.freeze;
     }
+    if (in.grade)
+        toggleGrade();
     if (in.freeze || status_.frozen) {
         freezeStep(in, dt);
         return;
@@ -1247,7 +1280,7 @@ inline void Game::lightRoom(engine::gpu::Pipeline& pipeline, engine::gpu::Lighti
     light.spotOuterCos = -1;
     light.spotInnerCos = -1;
     light.radiance = glm::vec3(1.34f, 2.12f, 3.74f);
-    light.exposure = 1.12f;
+    light.exposure = pipelineExposure;
     pipeline.setLights(std::span(bulbs).first(count));
 }
 

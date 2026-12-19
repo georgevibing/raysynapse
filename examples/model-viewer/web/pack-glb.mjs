@@ -17,6 +17,7 @@ import {
   SUPPORTED_EXTENSIONS as extensionNames,
   validateGltfCamera,
 } from './import-report.mjs';
+import { extractCamera } from './glb-camera.mjs';
 
 export { buildImportReportFromError, formatImportReportText, formatImportSummary, inspectGlb };
 
@@ -2415,14 +2416,14 @@ export async function packGlb(arrayBuffer, options = {}) {
   let parsedGlb = null;
   try {
     parsedGlb = readGlbContainer(arrayBuffer, warn);
-    const { bytes, stats } = await packParsedGlb(parsedGlb, warn);
+    const packed = await packParsedGlb(parsedGlb, warn, options?.camera === true);
     const report = inspectGlb(arrayBuffer, {
       fileName: options?.fileName,
       packWarnings,
-      packStats: stats,
+      packStats: packed.stats,
       parsedGlb,
     });
-    return { bytes, stats, warnings, report };
+    return { ...packed, warnings, report };
   } catch (err) {
     if (err && typeof err === 'object') {
       err.report = buildImportReportFromError(arrayBuffer, err, {
@@ -2435,7 +2436,7 @@ export async function packGlb(arrayBuffer, options = {}) {
   }
 }
 
-async function packParsedGlb({ json, binChunk }, warn) {
+async function packParsedGlb({ json, binChunk }, warn, includeCamera) {
   const { used, required } = validateAssetAndExtensions(json, warn);
   const hasQuantization = used.has('KHR_mesh_quantization') || required.has('KHR_mesh_quantization');
 
@@ -2777,5 +2778,8 @@ async function packParsedGlb({ json, binChunk }, warn) {
     triangles: totalDrawnIndices / 3,
     materials: finalMaterials.length,
   };
+  // Only the host can choose to apply this view. SCENE001 keeps its own ABI
+  // and the import report still describes the default orbit framing.
+  if (includeCamera) return { bytes, stats, ...extractCamera(json, orderedNodes) };
   return { bytes, stats };
 }

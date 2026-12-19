@@ -1067,7 +1067,7 @@ class ContainerError extends Error {
 export const CAMERA_ERROR_CODE = 'scene.invalid_camera';
 
 export function formatCameraOmittedMessage(firstPath) {
-  return `The viewer ignores cameras and uses its own framing. First camera at ${firstPath}.`;
+  return `The pack omits cameras. The web viewer opens in orbit and can use a supported file camera separately. First camera at ${firstPath}.`;
 }
 
 export function createCameraError(message) {
@@ -1654,7 +1654,7 @@ function analyzeGltfJson(json, binChunk, builder, fileInfo, packStats) {
       builder.addItem('approximated', {
         code: 'scene.cameras_omitted',
         category: 'scene',
-        title: 'glTF cameras omitted',
+        title: 'Cameras separate from the pack',
         detail: formatCameraOmittedMessage(firstCameraPath),
         count: cameraNodeCount,
         example: firstCameraPath,

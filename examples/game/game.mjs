@@ -1,7 +1,7 @@
 // Night Shift browser host. Owns WebGPU startup, the canvas, input and frame
 // pacing. Gameplay and rendering run in game.wasm through stepGame.
 import {decodePackage, maxStationBytes} from "./station.mjs"
-import {BUTTONS, createInput} from "./input.mjs"
+import {BUTTONS, createInput, gradeFields, gradeURL, parseGrade} from "./input.mjs"
 
 const $ = selector => document.querySelector(selector)
 const params = new URLSearchParams(location.search)
@@ -245,6 +245,11 @@ canvas.addEventListener("contextmenu", event => event.preventDefault())
 window.addEventListener("keydown", event => {
     if (event.ctrlKey || event.metaKey || event.altKey) return
     const locked = document.pointerLockElement === canvas
+    if (event.code === "KeyJ" && !locked && event.target instanceof Element && $("#grade").contains(event.target)) {
+        if (!event.repeat && grade) $("#compare").click()
+        event.preventDefault()
+        return
+    }
     if (!locked && event.target instanceof Element && event.target.closest("input,select,textarea,button,summary,a"))
         return
     if (input.keyDown(event.code, event.repeat)) event.preventDefault()
@@ -270,7 +275,71 @@ function setWon(won) {
 
 const formatFactor = value => Number(value.toFixed(3)) + "×"
 let canvasWidth = 0, canvasHeight = 0
+// Keep grade changes out of the frame loop and out of keyboard movement.
+let grade = null
+function syncGrade() {
+    const enabled = status.gradeEnabled = Boolean(runtime._gameGradeEnabled())
+    status.grade = grade && [...grade]
+    $("#compare").disabled = !grade
+    $("#compare").textContent = enabled ? "View original" : grade ? "View edit" : "Original"
+    $("#share").href = gradeURL(location.href, enabled ? grade : null)
+    $("#flags").textContent = enabled
+        ? "--pipeline " + gradeFields.map(([key], i) => "--" + key + " " + grade[i]).join(" ") : "--pipeline"
+}
+
+function setupGrade() {
+    const custom = gradeFields.some(([key]) => params.has(key))
+    if (status.renderer !== "pipeline") {
+        if (custom) status.notes.push("Colour controls require ?pipeline. Using the original look.")
+        return
+    }
+    const panel = $("#grade")
+    const knobs = gradeFields.map(([, title, low, high, initial], index) => {
+        const label = document.createElement("label")
+        const slider = document.createElement("input")
+        const value = document.createElement("output")
+        Object.assign(slider, {type: "range", min: low, max: high, step: "any", value: initial})
+        slider.setAttribute("aria-label", title)
+        label.append(title, slider, value)
+        $("#sliders").append(label)
+        const update = () => {
+            const next = grade ? [...grade] : gradeFields.map(field => field[4])
+            next[index] = Number(Number(slider.value).toFixed(2))
+            apply(next)
+        }
+        slider.addEventListener("input", update)
+        return {slider, value, initial}
+    })
+    function apply(values) {
+        if (values && !runtime._gameSetGrade(...values)) return
+        if (!values && runtime._gameGradeEnabled()) runtime._gameToggleGrade()
+        if (values) {
+            grade = values
+            $("#grade-error").textContent = ""
+        }
+        knobs.forEach(({slider, value, initial}, i) => {
+            const current = grade ? grade[i] : initial
+            slider.value = String(current)
+            value.value = String(current)
+        })
+        syncGrade()
+    }
+    $("#compare").addEventListener("click", () => {
+        runtime._gameToggleGrade()
+        syncGrade()
+    })
+    try {
+        apply(parseGrade(params))
+    } catch (error) {
+        status.notes.push(error.message + ". Using the original look.")
+        $("#grade-error").textContent = status.notes.at(-1)
+        apply(null)
+    }
+    panel.hidden = false
+}
+
 function syncView(buttons = 0) {
+    if (buttons & BUTTONS.grade && grade) syncGrade()
     const scale = runtime._gameRenderScale(), zoom = runtime._gameZoom()
     const viewWidth = runtime._gameViewWidth(), viewHeight = runtime._gameViewHeight()
     const layout = viewWidth !== status.viewWidth || viewHeight !== status.viewHeight ||
@@ -405,6 +474,7 @@ async function boot() {
     status.notes = message(runtime._gameNotes()).split("\n").filter(Boolean)
     if (!pipeline && params.has("keep-split"))
         status.notes.push("Ignoring keep-split in forward. Use ?pipeline&keep-split.")
+    setupGrade()
     for (const note of status.notes) console.warn("Night Shift warning. " + note)
     $("#progress").textContent = ""
     updateHint()

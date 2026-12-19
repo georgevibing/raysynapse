@@ -79,7 +79,7 @@ The [converter](../examples/model-viewer/light-panel.mjs) reads an opaque non-in
 
 ## Try the Meridian plate
 
-Make two copies of the same railway sign with Blender 5.1. Use a new output directory. The [Blender script](../examples/model-viewer/meridian.py) creates an editable `Meridian.blend`, a wave normal map and two self-contained models. The right half of the brass pattern mirrors the left.
+Make two tangent controls and a framed copy of the same railway sign with Blender 5.1. Use a new output directory. The [Blender script](../examples/model-viewer/meridian.py) creates an editable `Meridian.blend`, a wave normal map and three self-contained models. The right half of the brass pattern mirrors the left.
 
 ```sh
 blender -b --factory-startup --python-exit-code 1 --python examples/model-viewer/meridian.py -- out/meridian
@@ -99,11 +99,30 @@ Compare the two files **within each player**. The browser currently preserves mo
 
 ## Check a Blender camera
 
-1. Select the meshes and a perspective or orthographic camera in Blender. Export a self-contained glTF Binary with cameras enabled. Keep the file below 32 MiB.
-2. Open it in the source WebGPU viewer. The viewer frames the geometry itself. Expand **Import report** and check the first referenced camera path. Save the JSON and look for `scene.cameras_omitted` in `report.features.approximated`. Its count covers the referenced nodes in the active scene.
-3. Export again without cameras. Compare the view and the report. The geometry should match and the camera warning should disappear. Use a [stage take](optics.md#stage-camera-takes) for authored movement in the viewer.
+1. Export a self-contained glTF Binary with cameras enabled, below 32 MiB. Use a static perspective camera with zero lens shift. For a known input, [build the Meridian plate](#try-the-meridian-plate) and open `framed.glb`.
+2. Drop the GLB in the [browser viewer](../examples/model-viewer/README.md#browser-webgpu). Start in orbit. In **Controls → Camera**, choose **Use file camera**. Expect the slightly rolled close-up of the brass plate. Resize the window. The viewer keeps the whole authored frame, revealing more of the model on the longer axis.
+3. Press backtick to fly from the shot. Press it again to return. The file lens controls the framing until **Return to orbit** restores your earlier inspection angle and Studio lens controls. **R** restores the starting orbit and light. For animated shots use a [stage take](optics.md#stage-camera-takes).
 
-A missing projection, invalid reference or impossible near/far range produces `scene.invalid_camera`. The current model stays visible. Check the named node or projection field, correct the source and retry. A perspective camera may omit the far plane. The viewer checks active references and follows the [glTF camera rules](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#camera). Use a full validator for the rest of the file.
+The first usable static perspective camera in active-scene traversal order wins. The label shows its name and vertical field of view. If the file has no cameras, the button stays hidden. Orthographic, reflected, sheared or animated views can stay in orbit with an explanation. A missing projection, invalid reference or impossible near/far range produces `scene.invalid_camera`. The current model stays visible. Check the named node, fix the file and retry. The [glTF projection](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#camera) has no Blender shift or focus controls.
+
+For your own web host, request camera metadata separately from geometry.
+
+```js
+import { packGlb } from './pack-glb.mjs'
+const { bytes, camera, cameraHint } = await packGlb(await file.arrayBuffer(), { camera: true })
+if (camera) console.log(camera.eye, camera.forward, camera.up, camera.yfov)
+else console.log(cameraHint)
+```
+
+The pose uses world metres, local −Z forward and +Y up, including parent transforms and roll. The vertical field of view is in radians. A missing aspect uses the viewport. For an omitted far plane the viewer chooses a finite distance covering the model bounds. The binary pack still contains only the original scene data. The `scene.cameras_omitted` report counts active camera references excluded from that pack. Desktop pack loads keep the normal orbit view.
+
+To replay the shot with Playwright, build the WebGPU viewer and set `VIEWER_PLAYWRIGHT` to an installed Playwright module if needed. Use a new directory for the captures.
+
+```sh
+node examples/model-viewer/review/file-camera.mjs --player out/viewer-web/player --file out/meridian/framed.glb --out out/camera-run
+```
+
+Compare the plate in `file.png`, `flight.png` and `return.png`. The framing should stay still as the controls change. Check that the portrait view shows the whole frame.
 
 ## UI wiring and API
 

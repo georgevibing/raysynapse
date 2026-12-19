@@ -11,7 +11,8 @@ The rangefinder is generated locally from its model script.
 
 - **Source** [meridian.py](meridian.py), original RaySynapse contributor work under [MIT](../../LICENSE), 18 December 2026.
 - **Method** Blender 5.1 primitives, editable lettering with the built-in typeface and a procedural normal field made with Blender's bundled NumPy. No downloaded inputs.
-- **Use** [Compare generated tangents with Blender](../../docs/import-report.md#try-the-meridian-plate) on ordinary and mirrored UVs. The optional generator writes `Meridian.blend`, `wave.png`, `authored.glb` and `generated.glb` into a new local directory. These files stay outside the player.
+- **Use** [Compare generated tangents with Blender](../../docs/import-report.md#try-the-meridian-plate) on ordinary and mirrored UVs. The optional generator writes `Meridian.blend`, `wave.png`, `authored.glb`, `generated.glb` and `framed.glb` into a new local directory. These files stay outside the player.
+- **Camera** On 19 December 2026 the generator added an original parented perspective view with roll to `framed.glb` for the [camera check](../../docs/import-report.md#check-a-blender-camera). Same licence and inputs.
 - **Test inputs** SHA-256 of `wave.png` was `6e191ee034c2ff907981d59843aee8e4438e492eb1ea88db321b25e327e9ef9a`. Small floating-point differences on untextured parts can change GLB hashes between exports.
 
 ## Hero asset

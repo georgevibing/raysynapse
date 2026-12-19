@@ -216,3 +216,39 @@ for name, flag in [("authored", True), ("generated", False)]:
         export_cameras=False,
         export_lights=False,
     )
+
+# Keep both tangent controls unchanged. Add one optional, rolled shot for the
+# camera import tutorial. Blender exports the parent and the camera's local pose.
+from mathutils import Vector, Quaternion
+
+scene = bpy.context.scene
+scene.render.resolution_x, scene.render.resolution_y = 1600, 900
+scene.render.resolution_percentage = 100
+mount = bpy.data.objects.new("Camera mount", None)
+scene.collection.objects.link(mount)
+mount.location = (0.0, 0.0, 0.088)
+mount.rotation_euler.z = 0.17
+bpy.ops.object.camera_add()
+camera = scene.camera = bpy.context.object
+camera.name = "Meridian close-up"
+camera.parent = mount
+camera.location = (-0.215, -0.65, 0.116)
+camera.rotation_mode = 'QUATERNION'
+aim = (Vector((0, -0.022, 0)) - camera.location).to_track_quat('-Z', 'Y')
+camera.rotation_quaternion = aim @ Quaternion((0, 0, 1), -0.068)
+camera.data.lens = 45
+camera.data.clip_start = 0.01
+camera.data.clip_end = 10
+bpy.context.view_layer.update()
+bpy.ops.export_scene.gltf(
+    filepath=str(output / "framed.glb"),
+    export_format="GLB",
+    export_apply=True,
+    export_yup=True,
+    export_normals=True,
+    export_tangents=True,
+    export_texcoords=True,
+    export_animations=False,
+    export_cameras=True,
+    export_lights=False,
+)

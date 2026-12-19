@@ -48,6 +48,8 @@ The checker needs settled, equally sized RGB or RGBA PNGs of the same view at th
 
 ## Match a graded capture
 
+To use these controls during play, [grade Night Shift and share a link](night-shift.md#share-a-colour-grade).
+
 Match the browser sliders on Windows with `--exposure` (-4 to 4 EV), `--temperature` (-1 to 1), `--contrast` (0.5 to 1.8) and `--saturation` (0 to 2). The defaults in that order are 0, 0, 1 and 1. Each flag enables Studio. To see the grade by itself, keep the same tone curve and disable bloom in both captures.
 
 ```powershell

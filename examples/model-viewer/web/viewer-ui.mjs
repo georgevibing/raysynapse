@@ -86,6 +86,8 @@ const el = {
   sceneMeta: document.getElementById('scene-meta'),
   assetStats: document.getElementById('asset-stats'),
   cameraModeLabel: document.getElementById('camera-mode-label'),
+  importCamera: document.getElementById('btn-file-camera'),
+  importHint: document.getElementById('file-camera-info'),
   renderRes: document.getElementById('render-res'),
   qualityTop: document.getElementById('quality-top'),
   qualityPanel: document.getElementById('quality-panel'),
@@ -449,8 +451,22 @@ function syncCameraUI() {
   el.flightBanner.hidden = !flying;
   el.flightSpeed.textContent = `${camera.flightSpeed.toFixed(2)}×`;
   el.btnFlyDock.setAttribute('aria-pressed', String(flying));
-  el.cameraModeLabel.textContent = flying ? 'Flight' : state.scene.take ? 'Take' : 'Orbit';
-  const locked = Boolean(state.scene.take);
+  const { importedCamera, cameraHint, usingCamera } = state.scene;
+  el.importCamera.hidden = !importedCamera;
+  document.getElementById('group-camera').closest('section').classList.toggle('uses-file-camera', Boolean(usingCamera));
+  el.importCamera.disabled = flying;
+  for (const control of [el.rangeFocal, el.btnFocalDec, el.btnFocalInc]) {
+    if (control) control.disabled = Boolean(usingCamera);
+  }
+  if (el.rangeFocal) el.rangeFocal.closest('.control-row').hidden = Boolean(usingCamera);
+  el.importCamera.textContent = usingCamera ? 'Return to orbit' : 'Use file camera';
+  el.importCamera.setAttribute('aria-pressed', String(Boolean(usingCamera)));
+  el.importHint.hidden = !(importedCamera || cameraHint);
+  el.importHint.textContent = importedCamera
+    ? importedCamera.name + ' · ' + radToDeg(importedCamera.yfov).toFixed(1) + '° vertical'
+    : cameraHint || '';
+  el.cameraModeLabel.textContent = flying ? 'Flight' : state.scene.take ? 'Take' : usingCamera ? 'File' : 'Orbit';
+  const locked = Boolean(state.scene.take || usingCamera);
   for (const control of [el.rangeYaw, el.btnYawDec, el.btnYawInc, el.rangePitch, el.btnPitchDec,
       el.btnPitchInc, el.rangeZoom, el.btnZoomIn, el.btnZoomInc, el.btnZoomOut, el.btnZoomDec]) {
     control.disabled = locked;
@@ -760,6 +776,23 @@ function handleToggleLight() {
   requestDraw();
 }
 
+function toggleImportedCamera() {
+  const { module: mod, scene, camera } = state;
+  if (!mod || state.fatal || camera.flying || !scene.importedCamera) return;
+  const c = scene.importedCamera;
+  const ok = scene.usingCamera ? mod._rs_clear_import_camera()
+    : mod._rs_set_import_camera(...c.eye, ...c.forward, ...c.up, c.yfov, c.aspect ?? 0, c.znear, c.zfar ?? 0);
+  if (!ok) {
+    showToast(readModuleError(mod) || 'Cannot use this camera. The previous view is still active.', 'error');
+    return;
+  }
+  scene.usingCamera = !scene.usingCamera;
+  clearTransientInput();
+  syncCameraUI();
+  announce(scene.usingCamera ? 'Using camera ' + c.name : 'Returned to orbit camera.');
+  requestDraw({ resetHistory: true });
+}
+
 function handleToggleFlight() {
   if (!state.module || state.fatal) return;
   const result = toggleFlight(state.camera);
@@ -767,7 +800,7 @@ function handleToggleFlight() {
   if (result.shouldToggleFly) {
     toggleNativeFlight();
   }
-  if (state.scene.take) {
+  if (state.scene.take || state.scene.usingCamera) {
     if (result.flying) {
       state.camera.yaw = state.module._rs_flight_yaw();
       state.camera.pitch = state.module._rs_flight_pitch();
@@ -778,7 +811,7 @@ function handleToggleFlight() {
   announce(
     result.flying
       ? 'Free flight enabled. Move mouse to look and use W A S D to move.'
-      : state.scene.take ? 'Returned to camera take.' : 'Returned to orbit camera.',
+      : state.scene.take ? 'Returned to camera take.' : state.scene.usingCamera ? 'Returned to file camera.' : 'Returned to orbit camera.',
   );
   requestDraw({ resetHistory: !result.flying });
 }
@@ -796,6 +829,7 @@ function handleResetView() {
   if (result.shouldToggleFly) {
     toggleNativeFlight();
   }
+  if (state.scene.usingCamera && state.module._rs_clear_import_camera()) state.scene.usingCamera = false;
   if (state.scene.take) {
     state.module._rs_take_key('T'.charCodeAt(0));
     state.scene.take = false;
@@ -872,7 +906,7 @@ async function loadGlbFile(file) {
 
     const tools = await getPackGlb();
     format = tools.format;
-    const packed = await tools.packGlb(buffer, { fileName: file.name });
+    const packed = await tools.packGlb(buffer, { fileName: file.name, camera: true });
     inspection = packed.report;
     if (!(packed?.bytes instanceof Uint8Array) || packed.bytes.byteLength === 0) {
       throw new Error('GLB packer produced empty scene data. Previous scene preserved.');
@@ -896,8 +930,12 @@ async function loadGlbFile(file) {
     resetCamera(state.camera);
     clearTransientInput();
 
+    // The pack still omits camera nodes, but the viewer can apply one directly.
+    // Keep diagnostics in the saved report. Don't obscure a usable shot with a warning.
+    const cameras = inspection?.features?.approximated?.find(item => item.code === 'scene.cameras_omitted');
+    const handled = packed.camera && cameras?.count === 1 ? cameras.detail : null;
     const warnings = Array.isArray(packed.warnings)
-      ? packed.warnings.map((w) => String(w).trim()).filter(Boolean)
+      ? packed.warnings.map((w) => String(w).trim()).filter(w => w && w !== handled)
       : [];
 
     state.scene = {
@@ -906,6 +944,8 @@ async function loadGlbFile(file) {
       fileName: file.name,
       fileBytes: file.size,
       stats: packed.stats ?? null,
+      importedCamera: packed.camera,
+      cameraHint: cameras ? packed.cameraHint : '',
       warnings,
     };
 
@@ -1147,7 +1187,7 @@ function wirePointerControls() {
     const prev = activePointers.get(e.pointerId);
     if (!prev) return;
 
-    if (state.scene.take) return;
+    if (state.scene.take || state.scene.usingCamera) return;
     if (activePointers.size === 1) {
       const dx = e.clientX - prev.x;
       const dy = e.clientY - prev.y;
@@ -1219,7 +1259,7 @@ function wirePointerControls() {
       if (state.camera.flying) {
         adjustFlightSpeed(state.camera, e.deltaY, e.deltaMode);
         syncCameraUI();
-      } else if (!state.scene.take) {
+      } else if (!state.scene.take && !state.scene.usingCamera) {
         zoomByWheel(state.camera, e.deltaY, e.deltaMode);
         syncCameraUI();
         requestDraw();
@@ -1406,7 +1446,7 @@ function wireKeyboardControls() {
       return;
     }
 
-    if (document.activeElement === el.canvas && !state.camera.flying && !state.scene.take) {
+    if (document.activeElement === el.canvas && !state.camera.flying && !state.scene.take && !state.scene.usingCamera) {
       let handled = true;
       if (e.code === 'ArrowLeft') orbitBy(state.camera, 18, 0);
       else if (e.code === 'ArrowRight') orbitBy(state.camera, -18, 0);
@@ -1567,6 +1607,7 @@ function wireToolbarAndInspector() {
   });
   el.btnStudioReset?.addEventListener('click', handleResetStudio);
 
+  el.importCamera.addEventListener('click', toggleImportedCamera);
   el.btnFlyDock.addEventListener('click', handleToggleFlight);
   el.btnExitFlight.addEventListener('click', handleExitFlight);
   el.btnResetDock.addEventListener('click', handleResetView);

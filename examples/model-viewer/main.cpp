@@ -112,13 +112,32 @@ EMSCRIPTEN_KEEPALIVE int rs_draw(int widthPx, int heightPx, float yawRad, float 
     }
 }
 
+EMSCRIPTEN_KEEPALIVE int rs_set_import_camera(float ex, float ey, float ez, float fx, float fy, float fz,
+                                             float ux, float uy, float uz, float yfov, float aspect,
+                                             float znear, float zfar) {
+    try {
+        g_fallbackError.clear();
+        const model_viewer::ImportCamera next{{ex, ey, ez}, {fx, fy, fz}, {ux, uy, uz}, yfov, aspect, znear, zfar};
+        return webViewer().setImportCamera(next);
+    } catch (...) {
+        g_fallbackError = "Unable to select the imported camera";
+        return 0;
+    }
+}
+
+EMSCRIPTEN_KEEPALIVE int rs_clear_import_camera() {
+    try {
+        g_fallbackError.clear();
+        return webViewer().setImportCamera(std::nullopt);
+    } catch (...) {
+        g_fallbackError = "Unable to return to the orbit camera";
+        return 0;
+    }
+}
+
 EMSCRIPTEN_KEEPALIVE void rs_fly(float dx, float dy, float dz) {
     try {
-        auto& viewer = webViewer();
-        if (dx == 0 && dy == 0 && dz == 0 && viewer.take().active() && !viewer.camera.isFlying())
-            viewer.enterTakeFlight();
-        else
-            viewer.camera.webFly(dx, dy, dz);
+        webViewer().webFly(dx, dy, dz);
     } catch (...) {
     }
 }
