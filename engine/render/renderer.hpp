@@ -291,8 +291,9 @@ class Renderer {
             }
             DrawStyle style{m.base, m.emissive};
             style.detail.z = std::max(0.f, m.coat);
-            // Transmissive surfaces cast no sun, page or local shadow. See lobes.hpp.
-            style.castsShadow = !m.blend && !(m.lobes.transmission > 0);
+            // Transmissive lobed surfaces cast 1 - transmission x (1 - metallic) of a shadow with
+            // Quality::lobes and a full one without. See lobes::shadowStrength.
+            style.castsShadow = !m.blend;
             style.detail.w = m.unlit ? 1.f : 0.f;
             if (m.lobes.anisotropy > 0) // glTF direction times strength, read like the brush.
                 style.detail = {m.lobes.anisotropy * std::cos(m.lobes.anisotropyRotation),

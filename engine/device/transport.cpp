@@ -9,8 +9,27 @@
 #include <glm/ext/matrix_transform.hpp>
 
 namespace engine::gpu {
+namespace detail {
+// The forward Device draws the stock surface. It keeps glTF anisotropy as the stock brush
+// and refuses the lobes it would drop. See docs/meshes.md#glass-cloth-and-brushed-metal.
+void checkForwardLobes(const render::Scene& scene) {
+    for (const auto& m : scene.materials) {
+        const auto& l = m.lobes;
+        const char* field = l.transmission > 0                                        ? "transmission"
+                            : l.ior != 1.5f                                            ? "ior"
+                            : l.sheenColour != glm::vec3(0)                            ? "sheenColour"
+                            : l.specular != 1 || l.specularColour != glm::vec3(1)      ? "specular"
+                                                                                       : nullptr;
+        if (field)
+            throw std::invalid_argument("Material '" + m.name + "': the forward Device does not draw MaterialLobes::" +
+                                        field + ". Use a Pipeline with Quality::lobes");
+    }
+}
+} // namespace detail
+
 void Device::initMaps([[maybe_unused]] const render::Scene& scene, bool enabled) {
     render::checkPoser(scene, nullptr); // The forward Device has no GPU skinning.
+    detail::checkForwardLobes(scene);
     if (!enabled)
         return;
 #ifndef ENGINE_MATERIAL_MAPS

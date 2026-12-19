@@ -18,6 +18,19 @@ float4 vertexColor(float4 packed) {
 #ifdef LOBES
 #include "lobes.slang"
 #endif
+#ifdef LOBE_SHADOW
+// Shadow of a transmissive lobed surface (Quality::lobes): strength 1 - transmission x
+// (1 - metallic), from the factors. An ordered 4 x 4 dither over shadow texels keeps that
+// share of the caster in 1/16 steps, and the shadow filters average it. Mirrored by
+// render::lobes::shadowStrength. The transmission factor is the low half of normal.w.z.
+bool lobeShadowCut(Instance a,float2 texel) {
+    uint2 p=uint2(texel)&3u;
+    uint x=p.x^p.y;
+    uint rank=((x&1u)<<3)|((p.y&1u)<<2)|(x&2u)|((p.y>>1)&1u);
+    float through=f16tof32(asuint(a.normal.w.z))*(1-saturate(a.surface.y));
+    return (float(rank)+.5)/16.<through;
+}
+#endif
 
 #ifndef WEB
 struct Draw { uint id; };

@@ -1177,6 +1177,31 @@ void lobes() {
     scene.materials[2].shader = -1;
     scene.materials[3].lobes.ior = .5f;
     rejects([&] { gpu::detail::checkShaders(scene, 1); });
+
+    // The forward Device refuses each lobe it would drop, naming the material and field.
+    const auto forward = [&](auto change, const char* field) {
+        render::Scene one;
+        one.materials.resize(2);
+        one.materials[1].name = "Window";
+        change(one.materials[1].lobes);
+        try {
+            gpu::detail::checkForwardLobes(one);
+        } catch (const std::invalid_argument& e) {
+            const std::string text = e.what();
+            require(text.contains("Window") && text.contains(std::string("MaterialLobes::") + field), text.c_str());
+            return;
+        }
+        throw std::runtime_error(std::string("The forward Device accepted ") + field);
+    };
+    forward([](auto& l) { l.transmission = .5f; }, "transmission");
+    forward([](auto& l) { l.ior = 1.33f; }, "ior");
+    forward([](auto& l) { l.sheenColour = glm::vec3(.2f); }, "sheenColour");
+    forward([](auto& l) { l.specularColour.g = .5f; }, "specular");
+    // Negative control: glTF anisotropy and the stock surface are drawn and accepted.
+    render::Scene brushed;
+    brushed.materials.resize(1);
+    brushed.materials[0].lobes.anisotropy = .8f;
+    gpu::detail::checkForwardLobes(brushed);
 }
 
 int main() try {

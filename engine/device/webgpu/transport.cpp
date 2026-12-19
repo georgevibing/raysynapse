@@ -490,7 +490,7 @@ struct Pipeline::Impl final : MapScene {
             const wgpu::RenderPassDescriptor desc{.label = "Shadow page", .depthStencilAttachment = &z};
             auto pass = encoder.BeginRenderPass(&desc);
             pass.SetBindGroup(0, pageGroups[index++]);
-            detail::splitShaders(page.draws, scene, !hosts.empty(), [&](auto ids, int shader) {
+            detail::splitShaders(page.draws, scene, !hosts.empty(), lobeProgram, [&](auto ids, int shader) {
                 draw(pass, ids, shader < 0 ? casters : hosts[size_t(shader)].caster);
             });
             pass.End();
@@ -525,7 +525,8 @@ struct Pipeline::Impl final : MapScene {
         camera.window.write = 0;
     }
 
-    // Last host slot. The sun map and shadow pages draw lobed materials as stock.
+    // Last host slot. Its sun map and shadow page programs thin out the shadow of a
+    // transmissive surface.
     template <class Prepare>
     void createLobes(const Quality& quality, const wgpu::ShaderModule& vs, std::span<const wgpu::TextureFormat> outputs,
                      Prepare&& prepare) {
@@ -546,8 +547,14 @@ struct Pipeline::Impl final : MapScene {
         const std::string pass = quality.shadowPages ? detail::pageProgram(quality) : "scene";
         const auto surface = shader(shaderDirectory, ("lobes-" + pass + "-ps").c_str());
         auto& set = hosts.emplace_back();
-        set.light = lightStates;
-        set.caster = casters;
+        set.light = pipelines({pipelineLayout({lightLayout, materialLayout}), shader(shaderDirectory, "light-vs"),
+                               shader(shaderDirectory, "lobes-light-ps"), outputs, "vsLight", "psLight"});
+        if (quality.shadowPages) {
+            Program depth{pageLayout, shader(shaderDirectory, "page-vs"), shader(shaderDirectory, "lobes-page-ps"), {},
+                          "vsPage", "psPage"};
+            depth.reversed = true;
+            set.caster = pipelines(depth);
+        }
         Program colour{shaders, vs, surface, outputs, "vsScene", "psScene"};
         colour.reversed = reverse;
         prepare([&](Camera& view) {
@@ -837,7 +844,7 @@ struct Pipeline::Impl final : MapScene {
         const bool custom = !hosts.empty();
         pass("Reflective shadow map", light, sun.normals.view, sun.flux.view, sun.depth.view,
              [&](auto& cmds) {
-                 detail::splitShaders(packet.shadows[0], scene, custom, [&](auto ids, int shader) {
+                 detail::splitShaders(packet.shadows[0], scene, custom, lobeProgram, [&](auto ids, int shader) {
                      draw(cmds, ids, shader < 0 ? lightStates : hosts[size_t(shader)].light);
                  });
              },

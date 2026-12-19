@@ -330,6 +330,16 @@ inline double transmittedWeight(const Decoded& l, double nv, double roughness, d
     const double sheen = std::max(0.0, 1 - max3(l.sheen) * sheenAlbedoAt(nv, l.sheenRoughness));
     return l.transmission * (1 - metal) * dielectricRemainder(l, nv, alpha) * sheen * coatPassed(nv, roughness, coat);
 }
+// Share of the sun, page and local shadow a transmissive lobed surface casts with
+// Quality::lobes: 1 - transmission x (1 - metallic), from the factors (no maps), in 1/16 steps
+// of an ordered dither the shadow filters average. Grey only: no coloured shadows.
+inline double shadowStrength(double transmission, double metallic) {
+    const double through = saturate(transmission) * (1 - saturate(metallic));
+    int cut = 0;
+    for (int rank = 0; rank < 16; ++rank)
+        cut += (rank + .5) / 16 < through;
+    return 1 - cut / 16.0;
+}
 // Blur level of the transmitted scene colour, from the glTF sample viewer.
 inline double transmissionLevel(double width, double roughness, double ior) {
     return std::log2(width) * roughness * std::clamp(ior * 2 - 2, 0.0, 1.0);

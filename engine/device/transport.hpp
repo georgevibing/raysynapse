@@ -68,6 +68,9 @@ inline std::vector<uint8_t> movingShaders(const std::filesystem::path& directory
 
 // Throws when a material selects a shader the pipeline does not have.
 void checkShaders(const render::Scene& scene, std::size_t count);
+// The forward Device: throws naming the material and the MaterialLobes field for transmission,
+// ior, sheen or specular, which it would not draw. glTF anisotropy draws as the stock brush.
+void checkForwardLobes(const render::Scene& scene);
 
 // Throws when a listed texture is outside the scene or has a size, mip count or block
 // layout no device accepts. Byte counts are checked by the device that uploads them.

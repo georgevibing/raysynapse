@@ -20,6 +20,9 @@ LightSample psLight(Varying i,bool front:SV_IsFrontFace) {
 #ifdef MATERIAL
     hostSurface(s,a,i.position,i.normal,i.tangent,i.uv,i.color,front);
 #endif
+#ifdef LOBE_SHADOW
+    if(lobeShadowCut(a,i.clip.xy)) discard;
+#endif
     float cosine=saturate(dot(s.n,frame.direction.xyz));
     float3 reflected=frame.radiance.rgb*s.base.rgb*(1-s.metal)*cosine/PI;
 #ifdef ATMOSPHERE

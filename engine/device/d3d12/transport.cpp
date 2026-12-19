@@ -311,10 +311,26 @@ struct TransportStates {
             }
         }
         if (quality.lobes) {
-            // Last host slot. The sun map and shadow pages draw lobed materials as stock.
+            // Last host slot. Its sun map and shadow page programs thin out the shadow of a
+            // transmissive surface. Lobes refuse ray tracing, so the sun map exists.
             auto& lobed = hosts.emplace_back();
-            lobed.light = light;
-            lobed.caster = caster;
+            const Shader lightVs(dir / "light-vs.dxil"), lightPs(dir / "lobes-light-ps.dxil");
+            for (size_t side = 0; side < 2; ++side) {
+                auto desc = graphics(mesh.Get(), lightVs, lightPs.code(), side != 0);
+                desc.NumRenderTargets = 2;
+                desc.RTVFormats[0] = desc.RTVFormats[1] = HDR_FORMAT;
+                lobed.light[side] = build(ctx, desc);
+            }
+            if (pages) {
+                const Shader pageVs(dir / "page-vs.dxil"), pagePs(dir / "lobes-page-ps.dxil");
+                for (size_t side = 0; side < 2; ++side) {
+                    auto depth = graphics(mesh.Get(), pageVs, pagePs.code(), side != 0);
+                    depth.NumRenderTargets = 0;
+                    depth.RTVFormats[0] = DXGI_FORMAT_UNKNOWN;
+                    depth.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
+                    lobed.caster[side] = build(ctx, depth);
+                }
+            }
             const Shader surface(dir / ("lobes-" + scene + "-ps.dxil"));
             if (quality.layerInspection)
                 lobed.layers.emplace();
@@ -1260,7 +1276,7 @@ struct Pipeline::Impl {
                     list.ClearDepthStencilView(layer, D3D12_CLEAR_FLAG_DEPTH, 0, 0, 0, nullptr);
                     list.SetGraphicsRootConstantBufferView(FRAME, matrices + update.slot *
                                                                                  sizeof(detail::PageFrame));
-                    detail::splitShaders(update.draws, scene, custom, [&](auto ids, int shader) {
+                    detail::splitShaders(update.draws, scene, custom, lobeProgram, [&](auto ids, int shader) {
                         drawWith(maps, ids, shader < 0 ? states.caster : states.hosts[size_t(shader)].caster);
                     });
                 }
@@ -1301,7 +1317,7 @@ struct Pipeline::Impl {
         } else {
             viewport(list, resolution, resolution);
             start(NORMALS, 1, glm::vec4(0));
-            detail::splitShaders(packet.shadows[0], scene, custom, [&](auto ids, int shader) {
+            detail::splitShaders(packet.shadows[0], scene, custom, lobeProgram, [&](auto ids, int shader) {
                 draw(ids, shader < 0 ? states.light : states.hosts[size_t(shader)].light);
             });
             finish(NORMALS);
