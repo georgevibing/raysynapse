@@ -1,6 +1,7 @@
 // Your game. Change this file first. Window, input and loading code is in host/.
 #include "host/game.hpp"
 #include "host/hud.hpp"
+#include "host/state.hpp"
 #include "host/world.hpp"
 #include "moves.hpp"
 #include "raster.hpp"
@@ -31,6 +32,8 @@ class MyGame final : public host::Game {
     materials::Environment sky = host::makeSky(); // Lights the shadows. The renderer reads it while it draws.
     std::unique_ptr<gpu::Pipeline> pipeline;
 
+    void restart() { host::restartRenderer(pipeline, *world, config, [&] { return quality(); }); raster::shadows(*pipeline); }
+
     gpu::Quality quality() const {
         auto q = raster::quality(sky, world->stage.scene());
         q.shaders = {"toon", "dissolve"};
@@ -50,21 +53,17 @@ class MyGame final : public host::Game {
         raster::shadows(*pipeline);
     }
     gpu::Pipeline& renderer() override { return *pipeline; }
+    void inspect(host::StateSnapshot& out) const override { host::fillState(out, *world, observed, moves.stateName()); }
     // A preset change rebuilds the renderer with the new shadows.
-    void choose() override {
-        host::restartRenderer(pipeline, *world, config, [&] { return quality(); });
-        raster::shadows(*pipeline);
-    }
+    void choose() override { restart(); }
 
     // ./dev calls this when you save a model, a shader or game.json while the game runs.
     // Position, camera and look stay. A file that cannot be used throws and nothing changes.
     void reload(host::Saved saved) override {
         world->reload(content, saved != host::Saved::values); // Unchanged models keep their copies.
         std::erase_if(copies, [&](auto copy) { return !world->stage.alive(copy); }); // Gone with the model they copied.
-        if (saved == host::Saved::shaders) {
-            host::restartRenderer(pipeline, *world, config, [&] { return quality(); });
-            raster::shadows(*pipeline);
-        }
+        if (saved == host::Saved::shaders)
+            restart();
     }
     // Kept when a C++ edit restarts the game. Add what your game must not lose.
     std::vector<float> save() const override { return {position.x, position.z, heading, float(look), time}; }
@@ -169,7 +168,7 @@ class MyGame final : public host::Game {
         pipeline->setHud(hud.draw(width, height, time, world->text, motionFilter, animation, problem,
                                   output.status(*pipeline, raster::level().autoExposure)));
         (void)world->stage.sync(*pipeline); // Send what was loaded, spawned or removed since the last frame.
-        pipeline->draw(view, light, effects, world->stage.policy());
+        observed.draw(*pipeline, view, light, effects, world->stage.policy(), raster::cascades() ? raster::level().cascades : 0);
     }
 };
 

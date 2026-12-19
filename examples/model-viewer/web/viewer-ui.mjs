@@ -1093,8 +1093,10 @@ async function initWebGPU() {
   }
 
   const requiredFeatures = [];
-  if (adapter.features?.has('texture-compression-bc')) {
-    requiredFeatures.push('texture-compression-bc');
+  for (const feature of ['texture-compression-bc', 'texture-compression-astc', 'texture-compression-etc2']) {
+    if (adapter.features?.has(feature)) {
+      requiredFeatures.push(feature);
+    }
   }
 
   const requiredLimits = {};

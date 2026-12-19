@@ -28,6 +28,8 @@ For a working hardware player follow [Build the studio](device/README.md#build-t
 
 For render-thread texture edits, opt into [live material maps](device/README.md#replace-material-textures-between-frames) with `ENGINE_MATERIAL_MAPS` and enable the desired renderer at construction. The default is off.
 
+For cross-device compressed textures (`Format::uastc` / `Format::uastcsrgb`), opt into `ENGINE_BASIS_TRANSCODER` (default `OFF`) so `engine::device` transcodes universal UASTC 4×4 packs at upload time to ASTC 4×4, BC7, ETC2 RGBA8 or RGBA8 based on the active GPU's capabilities. See [Compressed textures for every WebGPU device](assets/README.md#compressed-textures-for-every-webgpu-device).
+
 Choose [Device](device/device.hpp) for a single forward pass or [Pipeline](device/pipeline.hpp) for dynamic shadows, single-bounce indirect light, optional inline DXR and temporal filtering. Stage the matching shaders. For a flexible mesh use the optional [analytic bend](device/README.md#bend-a-flexible-mesh) on the same vertices as rendering and ray tracing. The [lighting example](sample/lighting.hpp) connects a clip, a material library, a scene and a surface. The [material guide](materials/README.md) explains the optional development panel and JSON interchange.
 
 ## Try it without the game

@@ -6,6 +6,7 @@
 #include "host/world.hpp"
 
 #include <engine/assets/stream.hpp>
+#include <engine/device/transcode.hpp>
 #include <engine/text/hud.hpp>
 
 #include <algorithm>
@@ -260,8 +261,13 @@ class District final : public host::Game {
     // exists, and joins the scene in a frame of its own. That keeps each frame's upload small.
     void request(int index) {
         const int file = (index % side * 7 + index / side * 3) % packs;
+        const auto support = pipeline->compressionSupport();
         (void)loads.submit(assets::Source::file(content / "blocks" / ("block-" + std::to_string(file) + ".pack")),
-                           assets::sceneDecoder());
+                           [decode = assets::sceneDecoder(), support](const assets::Source& source) {
+                               auto scene = decode(source);
+                               gpu::prepareSceneTextures(scene, support);
+                               return scene;
+                           });
         blocks[index].state = Block::loading;
         pending = index;
         due = tick + decodeFrames;
@@ -405,6 +411,7 @@ class District final : public host::Game {
         quality.pageSize = 1024;
         pipeline = std::make_unique<gpu::Pipeline>(stage.scene(), config, quality);
         pipeline->setSunCascades(3, 90);
+        stage.setTextureSupport(pipeline->compressionSupport());
         std::cout << "district posing=" << (onCpu ? "cpu" : "gpu") << " loading="
                   << (loads.threaded() ? "worker" : "steps") << (burst ? " burst" : "") << std::endl;
         if (!loads.fallback().empty())

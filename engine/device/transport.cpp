@@ -342,7 +342,10 @@ void detail::checkImages(const render::Scene& scene, std::span<const std::uint32
         if (id >= scene.textures.size())
             throw std::invalid_argument("Edited textures are outside the scene");
         const auto& image = scene.textures[id];
-        const bool block = image.format == render::Format::bc7 || image.format == render::Format::bc7srgb;
+        if (!render::isKnownFormat(image.format))
+            throw std::invalid_argument("Pipeline::edit does not support texture format " +
+                                        render::formatName(image.format) + " in " + image.name);
+        const bool block = render::isBlockFormat(image.format);
         if (!image.width || !image.height || !image.levels ||
             image.levels > static_cast<unsigned>(std::bit_width(std::max(image.width, image.height))) ||
             (block && (image.width % 4 || image.height % 4)))

@@ -1,4 +1,5 @@
 {
+  "$schema": "./game.schema.json",
   "player": {
     "model": "robot.glb",
     "actions": { "idle": "Idle", "walk": "Walk", "turn": "Turn" }

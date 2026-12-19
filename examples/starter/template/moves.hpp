@@ -60,6 +60,9 @@ class Moves {
         }
         return animator->update(seconds) && (animator->solve(), animator->apply(*player));
     }
+    [[nodiscard]] std::string_view stateName() const {
+        return graph && animator && graph->layers() ? graph->stateName(0, animator->state(0)) : std::string_view{};
+    }
 
   private:
     // Turns of the Turn clip for each radian the robot turns: wheel track over wheel radius, per 2 pi.

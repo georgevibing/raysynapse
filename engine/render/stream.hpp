@@ -38,6 +38,9 @@ class MeshStream {
         bool doubleSided = false;     // Both devices bake sidedness at construction.
         unsigned maxTextureDimension2D = 8192; // Raise only for a device with larger textures.
         bool bc7 = false;                      // Requires BC compression on the created device.
+        bool astc = false;                     // Requires ASTC 4x4 compression on the created device.
+        bool etc2 = false;                     // Requires ETC2 compression on the created device.
+        bool uastc = false;                    // Requires ENGINE_BASIS_TRANSCODER on the created device.
     };
     class Handle {
         friend class MeshStream;
@@ -261,12 +264,22 @@ class MeshStream {
             mesh_detail::check(texture.width <= limits.maxTextureDimension2D &&
                                    texture.height <= limits.maxTextureDimension2D,
                                "Stream texture exceeds maxTextureDimension2D");
-            mesh_detail::check(limits.bc7 || (texture.format != Format::bc7 && texture.format != Format::bc7srgb),
-                               "Enable BC7 only on a device with BC texture compression");
+            if ((texture.format == Format::bc7 || texture.format == Format::bc7srgb) && !limits.bc7)
+                throw std::invalid_argument("MeshStream map batch rejected format " + formatName(texture.format) +
+                                            ": set Limits::bc7 on a device with BC texture compression");
+            if ((texture.format == Format::astc4x4 || texture.format == Format::astc4x4srgb) && !limits.astc)
+                throw std::invalid_argument("MeshStream map batch rejected format " + formatName(texture.format) +
+                                            ": set Limits::astc on a device with ASTC texture compression");
+            if ((texture.format == Format::etc2 || texture.format == Format::etc2srgb) && !limits.etc2)
+                throw std::invalid_argument("MeshStream map batch rejected format " + formatName(texture.format) +
+                                            ": set Limits::etc2 on a device with ETC2 texture compression");
+            if (isUniversalFormat(texture.format) && !limits.uastc)
+                throw std::invalid_argument("MeshStream map batch rejected format " + formatName(texture.format) +
+                                            ": set Limits::uastc with ENGINE_BASIS_TRANSCODER");
             charge += map_detail::charge(texture);
             if (charge > map_detail::limit)
                 throw std::length_error("Stream texture charge exceeds 96 MiB");
-            const bool srgb = texture.format == Format::srgb8 || texture.format == Format::bc7srgb;
+            const bool srgb = isSrgbFormat(texture.format);
             mesh_detail::check(srgb == (t == &maps.albedo) && texture.name.size() <= 255,
                                "Expected a short texture name, sRGB albedo and linear normal and ORM maps");
             result += texture.bytes.size();

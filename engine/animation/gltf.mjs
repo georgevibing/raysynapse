@@ -8,7 +8,15 @@ import { MeshoptDecoder } from 'meshoptimizer';
 import { generateTangents } from 'mikktspace';
 import { decodeJPEG, interleave, lobeExtensionJson, readWithImageFallbacks, selectUVs } from '../assets/geometry.mjs';
 import { gltfLobes } from '../assets/lobes.mjs';
-import { texture, transcoder } from '../assets/textures.mjs';
+import {
+  compressMipsToUastc,
+  describeTextureCost,
+  encoder,
+  sourceFormatLabel,
+  texture,
+  transcoder,
+  validateTextureMode,
+} from '../assets/textures.mjs';
 import { IDENTITY, writeRig } from './pack.mjs';
 
 function hierarchy(scene) {
@@ -336,6 +344,7 @@ function preserveCoverage(mips, cutoff) {
 // texture compression, reserved names and the binary format identifiers.
 export async function compileRig(input, output, options = {}) {
   const { encodeImage, preserveMaterial, basisDirectory, texturePrefix = '' } = options;
+  const textureMode = validateTextureMode(options.textures ?? 'fast');
   if (options.requireClip)
     assert(typeof output === 'string' && /\.rig$/i.test(output), 'Choose a .rig destination for animation preview');
   if (typeof input === 'string') {
@@ -381,13 +390,13 @@ export async function compileRig(input, output, options = {}) {
   // Only compiled clips count. Source channels may all point outside this scene.
   if (options.requireClip)
     assert(clips.length, 'No animation clip in the selected scene. Export animation on its nodes and retry.');
+  const originalMimes = images.map(({ image }) => image.getMimeType());
   for (const { image } of images) await decodeJPEG(image);
   const maps = images.map((entry) => (encodeImage ? encodeImage(entry) : entry.image));
-  let basis;
-  if (maps.some((entry) => entry.getMimeType() === 'image/ktx2')) {
-    assert(basisDirectory, 'KTX2 input requires a Basis transcoder directory');
-    basis = await transcoder(basisDirectory);
-  }
+  const hasKtx2 = maps.some((entry) => entry.getMimeType() === 'image/ktx2');
+  const basis = hasKtx2 || basisDirectory ? await transcoder(basisDirectory) : undefined;
+  const basisEncoder = textureMode === 'compressed' ? await encoder() : undefined;
+  const legacyBc7 = Boolean(basisDirectory && options.textures === undefined);
   const rig = {
     bones: bones.map(({ node, parent }, i) => ({
       name: node.getName() || `Bone${i}`,
@@ -401,6 +410,7 @@ export async function compileRig(input, output, options = {}) {
     morphs,
     clips,
   };
+  const keepUncompressed = new Set(options.uncompressedTextures ?? []);
   const textureNames = images.map(
     ({ image }, index) => `${texturePrefix}${image.getName() || `map${index}`}`,
   );
@@ -424,9 +434,25 @@ export async function compileRig(input, output, options = {}) {
     vertices: draws.map((draw) => draw.vertex),
     indices: draws.map((draw) => draw.index),
     textures: images.map(({ kind, cutout }, index) => () => {
-      const map = texture(basis, maps[index], kind === 'base');
-      if (cutout && map.format === 1) preserveCoverage(map.mips, cutout);
-      return { name: textureNames[index], ...map };
+      const srgb = kind === 'base';
+      const srcFormat = sourceFormatLabel(maps[index], originalMimes[index]);
+      const rawName = images[index].image.getName() || `map${index}`;
+      const effectiveMode =
+        keepUncompressed.has(textureNames[index]) || keepUncompressed.has(rawName)
+          ? 'fast'
+          : textureMode;
+      const baseMap = texture(basis, maps[index], srgb, {
+        mode: cutout && effectiveMode === 'compressed' ? 'fast' : effectiveMode,
+        basisEncoder,
+        legacyBc7,
+        originalMime: originalMimes[index],
+      });
+      if (cutout && baseMap.format === 1) preserveCoverage(baseMap.mips, cutout);
+      const finalMap =
+        cutout && effectiveMode === 'compressed' && baseMap.format === 1
+          ? compressMipsToUastc(basisEncoder, baseMap, srgb)
+          : baseMap;
+      return { name: textureNames[index], ...finalMap, sourceFormat: srcFormat };
     }),
   };
   if (options.describeMaterial) {
@@ -441,6 +467,7 @@ export async function compileRig(input, output, options = {}) {
   const counts = writeRig(output, rig, mesh, options);
   return {
     ...counts,
+    textures: counts.textures.map(describeTextureCost),
     draws: draws.length,
     maps: images.length,
     bones: bones.length,

@@ -21,6 +21,7 @@ export const SUPPORTED_EXTENSIONS = Object.freeze([
   'KHR_texture_transform',
   'KHR_mesh_quantization',
   ...Object.keys(LOBE_EXTENSIONS),
+  'KHR_texture_basisu',
 ]);
 
 const SUPPORTED_EXTENSION_SET = new Set(SUPPORTED_EXTENSIONS);
@@ -490,7 +491,7 @@ function sniffImageHeaderBounded(bytes) {
     return { kind: 'corrupt', mime: 'image/jpeg', width, height };
   }
 
-  // KTX2: AB 4B 54 58
+  // KTX2: AB 4B 54 58 20 32 30 BB 0D 0A 1A 0A (80-byte header)
   if (
     bytes.byteLength >= 12 &&
     bytes[0] === 0xab &&
@@ -498,7 +499,32 @@ function sniffImageHeaderBounded(bytes) {
     bytes[2] === 0x54 &&
     bytes[3] === 0x58
   ) {
-    return { kind: 'ktx2', mime: 'image/ktx2', width: 0, height: 0 };
+    if (
+      bytes.byteLength < 80 ||
+      bytes[4] !== 0x20 ||
+      bytes[5] !== 0x32 ||
+      bytes[6] !== 0x30 ||
+      bytes[7] !== 0xbb ||
+      bytes[8] !== 0x0d ||
+      bytes[9] !== 0x0a ||
+      bytes[10] !== 0x1a ||
+      bytes[11] !== 0x0a
+    ) {
+      return { kind: 'corrupt', mime: 'image/ktx2', width: 0, height: 0 };
+    }
+    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const width = dv.getUint32(20, true);
+    const height = dv.getUint32(24, true);
+    const levels = Math.max(1, dv.getUint32(40, true));
+    const dfdOffset = dv.getUint32(48, true);
+    const dfdLength = dv.getUint32(52, true);
+    let codec = 'basis';
+    if (dfdOffset >= 80 && dfdLength >= 28 && dfdOffset + dfdLength <= bytes.byteLength) {
+      const model = dv.getUint8(dfdOffset + 12);
+      if (model === 166) codec = 'uastc';
+      else if (model === 163) codec = 'etc1s';
+    }
+    return { kind: 'ktx2', mime: 'image/ktx2', width, height, levels, codec };
   }
 
   // WebP: RIFF....WEBP
@@ -1296,15 +1322,12 @@ function classifyUnsupportedExtension(extName, isRequired, builder) {
     return;
   }
   if (extName === 'KHR_texture_basisu') {
-    builder.addItem(isRequired ? 'rejected' : 'approximated', {
-      code: isRequired ? 'texture.ktx2' : 'extension.basisu_optional',
+    builder.addItem('supported', {
+      code: 'texture.ktx2',
       category: 'texture',
-      title: isRequired ? 'KTX2 / BasisU textures (required)' : 'KTX2 / BasisU textures (optional)',
-      detail: isRequired
-        ? 'Required KHR_texture_basisu (KTX2) textures are not supported; only embedded PNG and JPEG are supported.'
-        : 'Optional KHR_texture_basisu is ignored; the importer uses the fallback PNG/JPEG image source if present.',
+      title: 'KTX2 / Basis Universal textures (KHR_texture_basisu)',
+      detail: 'Basis ETC1S and UASTC KTX2 textures are transcoded locally.',
       example: cleanName,
-      fixId: 'convert-textures-png-jpeg',
     });
     return;
   }
@@ -1392,7 +1415,7 @@ function classifyUnsupportedExtension(extName, isRequired, builder) {
   });
 }
 
-function analyzeGltfJson(json, binChunk, builder, fileInfo, packStats) {
+function analyzeGltfJson(json, binChunk, builder, fileInfo, packStats, textureMode = 'fast') {
   const stats = emptyStats(packStats);
   const extInfo = emptyExtensions();
 
@@ -1703,8 +1726,12 @@ function analyzeGltfJson(json, binChunk, builder, fileInfo, packStats) {
       }
       activeTextures.add(slot.index);
       const tex = rawTextures[slot.index];
-      if (needsImage && isNonNegInt(tex.source) && tex.source < rawImages.length) {
-        activeImages.add(tex.source);
+      const basisuSource = tex.extensions?.KHR_texture_basisu?.source;
+      const chosenImage = isNonNegInt(basisuSource) && basisuSource < rawImages.length
+        ? basisuSource
+        : tex.source;
+      if (needsImage && isNonNegInt(chosenImage) && chosenImage < rawImages.length) {
+        activeImages.add(chosenImage);
       }
     };
     for (const matIdx of activeMaterials) {
@@ -1732,7 +1759,18 @@ function analyzeGltfJson(json, binChunk, builder, fileInfo, packStats) {
 
   let pngCount = 0;
   let jpegCount = 0;
+  let ktx2Count = 0;
   let estimatedTexBytes = 0;
+  const inspectedTextures = [];
+  const blockChainBytes = (w, h, levels) => {
+    let total = 0, cw = w, ch = h;
+    for (let l = 0; l < levels; ++l) {
+      total += Math.ceil(cw / 4) * Math.ceil(ch / 4) * 16;
+      cw = Math.max(1, cw >> 1);
+      ch = Math.max(1, ch >> 1);
+    }
+    return total;
+  };
 
   for (let i = 0; i < imgScan; i++) {
     if (activeImages && !activeImages.has(i)) continue;
@@ -1759,17 +1797,6 @@ function analyzeGltfJson(json, binChunk, builder, fileInfo, packStats) {
     }
 
     const declaredMime = typeof img.mimeType === 'string' ? img.mimeType.toLowerCase() : null;
-    if (declaredMime === 'image/ktx2') {
-      builder.addItem('rejected', {
-        code: 'texture.ktx2',
-        category: 'texture',
-        title: 'KTX2 texture format',
-        detail: `Image "${imgLabel}" uses KTX2; only embedded PNG and JPEG are supported.`,
-        example: imgLabel,
-        fixId: 'convert-textures-png-jpeg',
-      });
-      continue;
-    }
     if (declaredMime === 'image/webp') {
       builder.addItem('rejected', {
         code: 'texture.webp',
@@ -1794,16 +1821,7 @@ function analyzeGltfJson(json, binChunk, builder, fileInfo, packStats) {
           const slice = binChunk.subarray(off, off + bv.byteLength);
           const sniff = sniffImageHeaderBounded(slice);
 
-          if (sniff.kind === 'ktx2') {
-            builder.addItem('rejected', {
-              code: 'texture.ktx2',
-              category: 'texture',
-              title: 'KTX2 texture format',
-              detail: `Image "${imgLabel}" payload is KTX2; only embedded PNG and JPEG are supported.`,
-              example: imgLabel,
-              fixId: 'convert-textures-png-jpeg',
-            });
-          } else if (sniff.kind === 'webp') {
+          if (sniff.kind === 'webp') {
             builder.addItem('rejected', {
               code: 'texture.webp',
               category: 'texture',
@@ -1812,7 +1830,7 @@ function analyzeGltfJson(json, binChunk, builder, fileInfo, packStats) {
               example: imgLabel,
               fixId: 'convert-textures-png-jpeg',
             });
-          } else if (sniff.kind === 'png' || sniff.kind === 'jpeg') {
+          } else if (sniff.kind === 'png' || sniff.kind === 'jpeg' || sniff.kind === 'ktx2') {
             if (declaredMime && declaredMime !== sniff.mime) {
               builder.addItem('rejected', {
                 code: 'texture.mime_mismatch',
@@ -1840,15 +1858,36 @@ function analyzeGltfJson(json, binChunk, builder, fileInfo, packStats) {
               });
             } else {
               if (sniff.kind === 'png') pngCount++;
-              else jpegCount++;
-              estimatedTexBytes += mipChainByteLength(sniff.width, sniff.height);
+              else if (sniff.kind === 'jpeg') jpegCount++;
+              else ktx2Count++;
+              const fullLevels = Math.floor(Math.log2(Math.max(sniff.width, sniff.height))) + 1;
+              const rgbaBytes = mipChainByteLength(sniff.width, sniff.height);
+              estimatedTexBytes += rgbaBytes;
+              const aligned = sniff.width % 4 === 0 && sniff.height % 4 === 0;
+              const compressedBytes = aligned ? blockChainBytes(sniff.width, sniff.height, fullLevels) : rgbaBytes;
+              const compressedMode = textureMode === 'compressed' && aligned;
+              inspectedTextures.push({
+                name: imgLabel,
+                width: sniff.width,
+                height: sniff.height,
+                levels: fullLevels,
+                sourceFormat: sniff.kind === 'ktx2' ? `ktx2 (${sniff.codec})` : sniff.kind,
+                storedFormat: compressedMode ? 'uastc/uastcsrgb' : 'rgba8/srgb8',
+                storedBytes: compressedMode ? compressedBytes : rgbaBytes,
+                gpuBytes: compressedMode
+                  ? { bc: compressedBytes, astc: compressedBytes, etc2: rgbaBytes, uncompressed: rgbaBytes }
+                  : { bc: rgbaBytes, astc: rgbaBytes, etc2: rgbaBytes, uncompressed: rgbaBytes },
+                compressedGpuBytes: compressedBytes,
+              });
             }
           } else {
             builder.addItem('rejected', {
-              code: 'texture.unsupported_or_corrupt',
+              code: sniff.mime === 'image/ktx2' ? 'texture.ktx2' : 'texture.unsupported_or_corrupt',
               category: 'texture',
-              title: 'Unsupported or corrupt image payload',
-              detail: `Image "${imgLabel}" is not a valid PNG or JPEG payload.`,
+              title: sniff.mime === 'image/ktx2' ? 'Corrupt KTX2 payload' : 'Unsupported or corrupt image payload',
+              detail: sniff.mime === 'image/ktx2'
+                ? `Image "${imgLabel}" is a truncated or invalid KTX2 payload.`
+                : `Image "${imgLabel}" is not a valid PNG, JPEG, or KTX2 payload.`,
               example: imgLabel,
               fixId: 'fix-image-payload',
             });
@@ -1870,15 +1909,8 @@ function analyzeGltfJson(json, binChunk, builder, fileInfo, packStats) {
           example: imgLabel,
           fixId: 'convert-textures-png-jpeg',
         });
-      } else if (lowerUri.includes('image/ktx2')) {
-        builder.addItem('rejected', {
-          code: 'texture.ktx2',
-          category: 'texture',
-          title: 'KTX2 texture format',
-          detail: `Image "${imgLabel}" uses a KTX2 data URI; only PNG and JPEG are supported.`,
-          example: imgLabel,
-          fixId: 'convert-textures-png-jpeg',
-        });
+      } else if (lowerUri.startsWith('data:image/ktx2;base64,')) {
+        ktx2Count++;
       } else {
         builder.addItem('rejected', {
           code: 'texture.unsupported_or_corrupt',
@@ -1892,16 +1924,18 @@ function analyzeGltfJson(json, binChunk, builder, fileInfo, packStats) {
     }
   }
 
-  if (pngCount > 0 || jpegCount > 0) {
+  if (pngCount > 0 || jpegCount > 0 || ktx2Count > 0) {
     const parts = [];
     if (pngCount > 0) parts.push(`${pngCount} PNG`);
     if (jpegCount > 0) parts.push(`${jpegCount} JPEG`);
+    if (ktx2Count > 0) parts.push(`${ktx2Count} KTX2`);
+    const totalImages = pngCount + jpegCount + ktx2Count;
     builder.addItem('supported', {
       code: 'texture.embedded_images',
       category: 'texture',
-      title: 'Embedded PNG/JPEG textures',
-      detail: `${parts.join(' and ')} embedded ${pngCount + jpegCount === 1 ? 'image' : 'images'} within 4096x4096.`,
-      count: pngCount + jpegCount,
+      title: 'Embedded PNG/JPEG/KTX2 textures',
+      detail: `${parts.join(', ')} embedded ${totalImages === 1 ? 'image' : 'images'} within 4096x4096.`,
+      count: totalImages,
     });
   }
 
@@ -1925,13 +1959,15 @@ function analyzeGltfJson(json, binChunk, builder, fileInfo, packStats) {
     if (activeTextures && !activeTextures.has(i)) continue;
     const tex = rawTextures[i];
     if (!isPlainObject(tex)) continue;
-    if (!isNonNegInt(tex.source) || tex.source >= rawImages.length) {
+    const basisuSource = tex.extensions?.KHR_texture_basisu?.source;
+    const resolvedSource = isNonNegInt(basisuSource) && basisuSource < rawImages.length ? basisuSource : tex.source;
+    if (!isNonNegInt(resolvedSource) || resolvedSource >= rawImages.length) {
       const extension = ['KHR_texture_basisu', 'EXT_texture_webp'].find(name => hasOwn(tex.extensions, name));
       builder.addItem('rejected', {
         code: extension === 'KHR_texture_basisu' ? 'texture.ktx2'
           : extension === 'EXT_texture_webp' ? 'texture.webp' : 'texture.invalid',
-        category: 'texture', title: 'Missing PNG or JPEG fallback',
-        detail: `Texture ${i} has no usable core image source. Export an embedded PNG or JPEG.`,
+        category: 'texture', title: 'Missing usable texture image source',
+        detail: `Texture ${i} has no usable image source. Export an embedded PNG, JPEG, or KTX2.`,
         example: extension, fixId: 'convert-textures-png-jpeg',
       });
     }
@@ -2379,7 +2415,7 @@ function analyzeGltfJson(json, binChunk, builder, fileInfo, packStats) {
     }
   }
 
-  return { stats, extInfo };
+  return { stats, extInfo, textures: inspectedTextures };
 }
 
 /**
@@ -2417,6 +2453,7 @@ export function inspectGlb(input, options = {}) {
 
   let stats = emptyStats(opts.packStats ?? null);
   let extInfo = emptyExtensions();
+  let inspectedTextures = [];
 
   try {
     let parsed = null;
@@ -2438,9 +2475,11 @@ export function inspectGlb(input, options = {}) {
         builder,
         fileInfo,
         opts.packStats ?? null,
+        opts.textures === 'compressed' ? 'compressed' : 'fast',
       );
       stats = analyzed.stats;
       extInfo = analyzed.extInfo;
+      inspectedTextures = analyzed.textures ?? [];
     }
 
     if (Array.isArray(opts.packWarnings)) {
@@ -2464,7 +2503,27 @@ export function inspectGlb(input, options = {}) {
     classifyPackError(msg || 'Unexpected error while inspecting GLB', builder);
   }
 
-  return builder.build(fileInfo, stats, extInfo, Boolean(opts.packStats));
+  const built = builder.build(fileInfo, stats, extInfo, Boolean(opts.packStats));
+  const textureMode = opts.textures === 'compressed' ? 'compressed' : 'fast';
+  const textures = Array.isArray(opts.packTextures) ? opts.packTextures : inspectedTextures;
+  const textureTotals = {
+    count: textures.length,
+    storedBytes: 0,
+    gpuBytes: { bc: 0, astc: 0, etc2: 0, uncompressed: 0 },
+    packagedBytes: 0,
+  };
+  for (const t of textures) {
+    textureTotals.storedBytes += t.storedBytes ?? 0;
+    textureTotals.gpuBytes.bc += t.gpuBytes?.bc ?? t.storedBytes ?? 0;
+    textureTotals.gpuBytes.astc += t.gpuBytes?.astc ?? t.storedBytes ?? 0;
+    textureTotals.gpuBytes.etc2 += t.gpuBytes?.etc2 ?? t.storedBytes ?? 0;
+    textureTotals.gpuBytes.uncompressed += t.gpuBytes?.uncompressed ?? t.storedBytes ?? 0;
+    textureTotals.packagedBytes += t.compressedGpuBytes ?? t.gpuBytes?.bc ?? t.storedBytes ?? 0;
+  }
+  built.textureMode = textureMode;
+  built.textures = textures;
+  built.textureTotals = textureTotals;
+  return built;
 }
 
 /**
@@ -2635,6 +2694,47 @@ export function formatImportReportText(report, options = {}) {
     out.push(`Author fixes (${report.fixes.length}):`);
     for (const fix of report.fixes) {
       out.push(`- ${fix.title}: ${fix.action}`);
+    }
+  }
+
+  if (Array.isArray(report.textures) && report.textures.length > 0) {
+    const fmtBytes = (b) => {
+      if (!Number.isFinite(b) || b < 0) return '0 B';
+      if (b < 1024) return `${Math.round(b)} B`;
+      if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KiB`;
+      return `${(b / (1024 * 1024)).toFixed(2)} MiB`;
+    };
+    const totals = report.textureTotals ?? {
+      count: report.textures.length,
+      storedBytes: report.textures.reduce((s, t) => s + (t.storedBytes ?? 0), 0),
+      gpuBytes: {
+        bc: report.textures.reduce((s, t) => s + (t.gpuBytes?.bc ?? t.storedBytes ?? 0), 0),
+        astc: report.textures.reduce((s, t) => s + (t.gpuBytes?.astc ?? t.storedBytes ?? 0), 0),
+        etc2: report.textures.reduce((s, t) => s + (t.gpuBytes?.etc2 ?? t.storedBytes ?? 0), 0),
+        uncompressed: report.textures.reduce((s, t) => s + (t.gpuBytes?.uncompressed ?? t.storedBytes ?? 0), 0),
+      },
+    };
+    out.push('');
+    out.push(`Textures (${totals.count}):`);
+    for (const t of report.textures) {
+      const dim = t.width && t.height ? ` (${t.width}x${t.height}${t.levels ? `, ${t.levels} mips` : ''})` : '';
+      const stored = Array.isArray(t.storedFormats) ? t.storedFormats.join('/') : (t.storedFormat ?? 'unknown');
+      out.push(
+        `  ${t.name || 'Texture'}${dim}: source=${t.sourceFormat ?? 'unknown'}, stored=${stored} (${fmtBytes(t.storedBytes)}), ` +
+          `GPU BC=${fmtBytes(t.gpuBytes?.bc ?? t.storedBytes)}, ASTC=${fmtBytes(t.gpuBytes?.astc ?? t.storedBytes)}, ` +
+          `uncompressed=${fmtBytes(t.gpuBytes?.uncompressed ?? t.storedBytes)}`,
+      );
+    }
+    out.push(
+      `  Total: stored=${fmtBytes(totals.storedBytes)}, GPU BC=${fmtBytes(totals.gpuBytes.bc)}, ` +
+        `ASTC=${fmtBytes(totals.gpuBytes.astc)}, uncompressed=${fmtBytes(totals.gpuBytes.uncompressed)}`,
+    );
+    if (report.textureMode !== 'compressed' && totals.packagedBytes && totals.packagedBytes < totals.storedBytes) {
+      out.push(
+        `  Packaged (--textures compressed): stored=${fmtBytes(totals.packagedBytes)}, ` +
+          `GPU BC=${fmtBytes(totals.packagedBytes)}, ASTC=${fmtBytes(totals.packagedBytes)}, ` +
+          `uncompressed=${fmtBytes(totals.gpuBytes.uncompressed)}`,
+      );
     }
   }
 

@@ -12,7 +12,7 @@ const HELP = [
   [/different texture mappings/i, 'Connect one Mapping node to every texture of that material, or bake the textures onto one UV layout.'],
   [/texture transform|UV set|TEXCOORD/i, 'Export with one UV map for all the textures of a material.'],
   [/TRIANGLES|triangle/i, 'Export triangle meshes. Points and lines are not supported.'],
-  [/ktx2|basis/i, 'KTX2 textures need a PNG or JPEG copy in the file. Export textures as PNG, JPEG or WebP.'],
+  [/ktx2|basis/i, 'Re-export the KTX2 texture with Basis ETC1S or UASTC, or export as PNG or JPEG.'],
   [/webp|image/i, 'Export textures as PNG or JPEG.'],
   [/typed array|Invalid glTF|JSON|magic|glb|bounds of the DataView/i, 'The file is damaged or is not a GLB. Export it again as glTF Binary (.glb).'],
 ];
@@ -108,9 +108,6 @@ export function foresee(json) {
   const refused = [], notes = [], used = json.extensionsUsed ?? [], required = json.extensionsRequired ?? [];
   const unknown = required.filter((name) => !READ.includes(name));
   if (unknown.length) refused.push(`It requires ${unknown.join(', ')}, which cannot be read`);
-  const images = json.images ?? [], plain = (index) => ['image/png', 'image/jpeg'].includes(images[index]?.mimeType);
-  if ((json.textures ?? []).some((texture) => Number.isInteger(texture.extensions?.KHR_texture_basisu?.source) && !plain(texture.source)))
-    refused.push('It has KTX2 textures without a PNG or JPEG copy');
   const primitives = (json.meshes ?? []).flatMap((mesh) => mesh.primitives ?? []);
   if (primitives.some((primitive) => (primitive.mode ?? 4) !== 4)) refused.push('It has points, lines or triangle strips. Export TRIANGLES');
   const meshes = [...shown].filter((index) => Number.isInteger(nodes[index].mesh));
@@ -146,8 +143,49 @@ export function foreseeLines(name, json) {
   return lines;
 }
 
+export function formatBytes(bytes) {
+  if (!Number.isFinite(bytes) || bytes < 0) return '0 B';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
+}
+
+// Compute totals across per-texture cost entries produced by the compiler or browser packer.
+export function textureCostTotals(textures = []) {
+  const totals = { count: textures.length, storedBytes: 0, gpuBytes: { bc: 0, astc: 0, etc2: 0, uncompressed: 0 } };
+  for (const t of textures) {
+    totals.storedBytes += t.storedBytes ?? 0;
+    totals.gpuBytes.bc += t.gpuBytes?.bc ?? t.storedBytes ?? 0;
+    totals.gpuBytes.astc += t.gpuBytes?.astc ?? t.storedBytes ?? 0;
+    totals.gpuBytes.etc2 += t.gpuBytes?.etc2 ?? t.storedBytes ?? 0;
+    totals.gpuBytes.uncompressed += t.gpuBytes?.uncompressed ?? t.storedBytes ?? 0;
+  }
+  return totals;
+}
+
+// Shared per-texture cost report lines used by both the CLI model importer and the browser viewer.
+export function formatTextureCosts(textures = []) {
+  if (!textures.length) return [];
+  const totals = textureCostTotals(textures);
+  const lines = [`Textures (${totals.count}):`];
+  for (const t of textures) {
+    const dim = t.width && t.height ? ` (${t.width}x${t.height}${t.levels ? `, ${t.levels} mips` : ''})` : '';
+    const stored = Array.isArray(t.storedFormats) ? t.storedFormats.join('/') : (t.storedFormat ?? 'unknown');
+    lines.push(
+      `  ${t.name || 'Texture'}${dim}: source=${t.sourceFormat ?? 'unknown'}, stored=${stored} (${formatBytes(t.storedBytes)}), ` +
+      `GPU BC=${formatBytes(t.gpuBytes?.bc ?? t.storedBytes)}, ASTC=${formatBytes(t.gpuBytes?.astc ?? t.storedBytes)}, ` +
+      `uncompressed=${formatBytes(t.gpuBytes?.uncompressed ?? t.storedBytes)}`,
+    );
+  }
+  lines.push(
+    `  Total: stored=${formatBytes(totals.storedBytes)}, GPU BC=${formatBytes(totals.gpuBytes.bc)}, ` +
+    `ASTC=${formatBytes(totals.gpuBytes.astc)}, uncompressed=${formatBytes(totals.gpuBytes.uncompressed)}`,
+  );
+  return lines;
+}
+
 // What every tool prints after an import. name is the path shown to the developer.
-export function report(name, { draws, dropped = [], clips = [], frozen, actions, leftOut = [] }) {
+export function report(name, { draws, dropped = [], clips = [], frozen, actions, leftOut = [], textures = [] }) {
   const plays = clips.length ? `, plays ${clips.join(', ')}` : '';
   const lines = [`${name} imported, ${draws} ${draws === 1 ? 'draw' : 'draws'}${plays}`];
   const bound = Object.keys(actions ?? {});
@@ -156,6 +194,7 @@ export function report(name, { draws, dropped = [], clips = [], frozen, actions,
   if (frozen) lines.push(`${name}: It stands still because its animation could not be used. ${frozen}`);
   for (const note of dropped) lines.push(`${name}: ${NOTES[note]}`);
   if (leftOut.length) lines.push(`${name}: ${leftOutLine(leftOut)}`);
+  for (const line of formatTextureCosts(textures)) lines.push(`${name}: ${line}`);
   return lines;
 }
 

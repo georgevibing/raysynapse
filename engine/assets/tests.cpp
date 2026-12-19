@@ -86,6 +86,18 @@ void verify(const std::filesystem::path& path) {
         corrupt(changed, strict);
     };
     replace(format, uint32_t{}); // Albedo cannot be linear here.
+    {
+        std::string unknownFmt = bytes;
+        const uint32_t bogus = 99u;
+        std::memcpy(&unknownFmt.at(format), &bogus, sizeof(bogus));
+        bool named = false;
+        try {
+            (void)loadScene(std::as_bytes(std::span(unknownFmt)));
+        } catch (const std::runtime_error& e) {
+            named = std::string_view(e.what()).find("unknown(99)") != std::string_view::npos;
+        }
+        require(named, "Unknown texture format must be rejected by name");
+    }
     replace(format - 8, 16385u, false);
     replace(format + 4, 33u, false);
     replace(map + 4, int32_t{}); // Normal map cannot point at the sRGB image.

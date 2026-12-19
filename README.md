@@ -34,7 +34,7 @@ In PowerShell you can also use `./dev.cmd`. For the browser use `node dev.mjs --
 
 One command creates a character you steer with **W A S D**, blending between its walk and idle clips under a sun with shadows. It comes with text in six scripts and two surface shaders written in Slang. Put your own `.glb` in `models/`, name it in `game.json` and edit `main.cpp`. While `./dev` runs, [each save shows up in the running game](examples/starter/README.md#change-it-while-it-runs) on Windows and in the browser. Press **Space** to leave a copy of the character behind. Models are [loaded, spawned and removed during play](docs/stage.md) with nothing sized ahead. [Play it in your browser](https://georgevibing.github.io/raysynapse/starter/) or read the [starter guide](examples/starter/README.md).
 
-The game pins a renderer revision in `raysynapse.json`. Commit it with your game so a teammate can restore the same version. [Learn how to share a build](examples/starter/README.md) or [compare rendering paths](docs/game-api.md#which-draw-call-should-i-use).
+The game pins a renderer revision in `raysynapse.json`. Commit it with your game so a teammate can restore the same version. [Learn how to share a build](examples/starter/README.md), [build a game with an AI agent](docs/agents.md) or [compare rendering paths](docs/game-api.md#which-draw-call-should-i-use).
 
 On a touch screen, steer with one thumb and tap **Space** with the other. The [quality selector](docs/reach.md) starts at Auto. Run **`./dev crossing`** for a second game. [Signal Crossing](examples/stage-check/README.md#signal-crossing) shows how to stream small sections of a course, change a GPU-animated character's outfit and draw a live mirror in one frame.
 
