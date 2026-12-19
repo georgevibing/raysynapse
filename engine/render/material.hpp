@@ -20,19 +20,23 @@ struct Material {
     // forward Device draws the stock surface. Parameters are the host shader's own data.
     int shader = -1;
     glm::vec4 parameters{0};
-    // Farthest a host shader's materialVertex moves any vertex of this material, in metres.
-    // Culling and shadow caster selection grow every draw's bounds by it. 0 means it does not
-    // move. Moving further than declared is the host's error. See docs/shaders.md.
+    // Farthest a host shader's materialVertex moves any vertex of this material, in mesh units:
+    // the space the function works in, before the draw's world transform. Culling and shadow
+    // caster selection grow every draw's world bounds by it times the largest stretch of that
+    // transform. 0 means it does not move. At most maxDisplacement. Moving further than
+    // declared is the host's error. See docs/shaders.md.
     float displacement = 0;
+    static constexpr float maxDisplacement = 1.e4f;
 
     [[nodiscard]] glm::vec4 surfaceFactors() const {
         return {roughness, metallic, normal < 0 ? 0.f : normalScale, cutoff};
     }
-    // Throws std::invalid_argument naming the material when displacement is negative or not finite.
+    // Throws std::invalid_argument naming the material when displacement is negative, not
+    // finite or above maxDisplacement.
     void checkDisplacement() const {
-        if (!(displacement >= 0 && std::isfinite(displacement)))
+        if (!(displacement >= 0 && displacement <= maxDisplacement))
             throw std::invalid_argument("Material::displacement of " + name +
-                                        " must be a finite number of metres, 0 or more");
+                                        " must be from 0 to 10000 mesh units");
     }
 };
 } // namespace engine::render

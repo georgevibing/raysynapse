@@ -115,14 +115,15 @@ struct Recorded : render::FramePacket<1> {
     }
 };
 
-// A thin plate just outside the right edge of the view and of the sun's box. Displacement
-// that covers the gap keeps it as a draw and as a caster. Picking is unaffected elsewhere.
+// A thin plate whose world bounds start 0.1 m outside the right edge of the view and of the
+// sun's box, under a uniform scale of 0.1, 1 and 10 and a non-uniform one. A mesh-space reach
+// that becomes 0.2 m in the world keeps it as a draw and as a caster. 0.02 m does not.
 void padding() {
-    auto scene = [](float displacement) {
+    const auto scene = [](glm::vec3 scale, float displacement) {
         render::MeshBuilder b;
         auto m = b.material({.name = "plate", .displacement = displacement});
-        auto box = b.geometry(render::box(1, 1, .02f));
-        (void)b.mesh(box, m, glm::translate(glm::mat4(1), {7.6f, 0, 0}));
+        auto box = b.geometry(render::box(1 / scale.x, 1 / scale.y, .02f / scale.z));
+        (void)b.mesh(box, m, glm::scale(glm::translate(glm::mat4(1), {7.6f, 0, 0}), scale));
         return b.finish();
     };
     // 90 degree view from z = 7: half width 7 at z = 0. The plate starts at x = 7.1.
@@ -131,26 +132,60 @@ void padding() {
                                  .height = 64};
     const render::ShadowView sun{glm::orthoRH_ZO(-7.f, 7.f, -7.f, 7.f, .1f, 50.f) *
                                  glm::lookAtRH(glm::vec3(0, 0, 20), glm::vec3(0), glm::vec3(0, 1, 0))};
-    for (const float displacement : {0.f, .02f, .2f}) {
-        auto s = scene(displacement);
-        render::Renderer<1, Recorded> renderer(s);
-        renderer.output().padding.assign(1, -1);
-        renderer.output().moves.assign(1, 2);
-        const auto& frame = renderer.prepare(view, {sun});
-        const bool covered = displacement > .1f;
-        require(frame.padding[0] == displacement, "DrawStyle::padding starts at Material::displacement");
-        require((frame.opaque.size() == 1) == covered, covered ? "displacement keeps the draw" : "an uncovered draw is culled");
-        require((frame.shadows[0].size() == 1) == covered,
-                covered ? "displacement keeps the caster" : "an uncovered caster is culled");
-        require(frame.moves[0] == 0, "no motion state without a moving shader");
+    for (const glm::vec3 scale : {glm::vec3(1), glm::vec3(.1f), glm::vec3(10), glm::vec3(.5f, 2, 1)}) {
+        const float stretch = std::max({scale.x, scale.y, scale.z});
+        for (const float world : {0.f, .02f, .2f}) {
+            auto s = scene(scale, world / stretch);
+            render::Renderer<1, Recorded> renderer(s);
+            renderer.output().padding.assign(1, -1);
+            renderer.output().moves.assign(1, 2);
+            const auto& frame = renderer.prepare(view, {sun});
+            const bool covered = world > .1f;
+            require(std::abs(frame.padding[0] - world) <= 1e-5f * (1 + world),
+                    "DrawStyle::padding starts at Material::displacement times the largest scale");
+            require((frame.opaque.size() == 1) == covered,
+                    covered ? "displacement keeps the draw" : "an uncovered draw is culled");
+            require((frame.shadows[0].size() == 1) == covered,
+                    covered ? "displacement keeps the caster" : "an uncovered caster is culled");
+            require(frame.moves[0] == 0, "no motion state without a moving shader");
+        }
+    }
+    // Any mesh-space move of at most d stays inside the padded world box, also under rotation,
+    // non-uniform scale and shear.
+    std::uint32_t seed = 7;
+    const auto next = [&] {
+        seed = seed * 1664525u + 1013904223u;
+        return float(seed >> 8) / 16777216.f * 2 - 1;
+    };
+    const glm::vec3 lo(-.5f, -1, -.25f), hi(.5f, 1, .25f);
+    for (int t = 0; t < 200; ++t) {
+        glm::mat4 world(1);
+        for (int c = 0; c < 3; ++c)
+            for (int r = 0; r < 3; ++r)
+                world[c][r] = next() * (t % 3 == 0 ? 10.f : t % 3 == 1 ? .1f : 1.f);
+        world[3] = glm::vec4(next() * 5, next() * 5, next() * 5, 1);
+        if (std::abs(glm::determinant(glm::mat3(world))) < 1e-6f)
+            continue;
+        const Material m{.name = "random", .displacement = .3f};
+        auto box = render::worldBounds(lo, hi, world);
+        box.half += render::displacementPadding(m, world);
+        for (int k = 0; k < 50; ++k) {
+            const glm::vec3 p(lo.x + (next() + 1) * .5f * (hi.x - lo.x), lo.y + (next() + 1) * .5f * (hi.y - lo.y),
+                              lo.z + (next() + 1) * .5f * (hi.z - lo.z));
+            const auto move = glm::normalize(glm::vec3(next(), next(), next())) * m.displacement;
+            const auto moved = glm::vec3(world * glm::vec4(p + move, 1));
+            require(glm::all(glm::lessThanEqual(glm::abs(moved - box.center), box.half * 1.0001f + 1e-5f)),
+                    "a declared move leaves the padded world bounds");
+        }
     }
     // Inputs are checked by name, when building and when a material is edited later.
-    for (const float bad : {-.1f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()}) {
+    for (const float bad : {-.1f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(),
+                            Material::maxDisplacement * 2}) {
         const auto built = throws<std::invalid_argument>(
-            [&] { (void)scene(bad); }, "MeshBuilder rejects a bad displacement");
+            [&] { (void)scene(glm::vec3(1), bad); }, "MeshBuilder rejects a bad displacement");
         require(built.find("Material::displacement") != std::string::npos && built.find("plate") != std::string::npos,
                 "the build error names the setting and the material");
-        auto s = scene(0);
+        auto s = scene(glm::vec3(1), 0);
         render::Renderer<1, Recorded> renderer(s);
         renderer.output().padding.assign(1, -1);
         renderer.output().moves.assign(1, 0);
@@ -162,6 +197,16 @@ void padding() {
         s.materials[0].displacement = 0;
         require(renderer.prepare(view, {sun}).opaque.empty(), "a corrected material prepares again");
     }
+    // A finite reach under a huge scale is named too.
+    auto huge = scene(glm::vec3(1), Material::maxDisplacement);
+    huge.nodes[0].local = glm::scale(glm::mat4(1), glm::vec3(1e36f));
+    huge.updateWorld();
+    render::Renderer<1, Recorded> renderer(huge);
+    renderer.output().padding.assign(1, -1);
+    renderer.output().moves.assign(1, 0);
+    const auto overflow = throws<std::invalid_argument>([&] { (void)renderer.prepare(view, {sun}); },
+                                                        "an overflowing world reach is rejected");
+    require(overflow.find("plate") != std::string::npos, "the overflow names the material");
 }
 } // namespace
 
