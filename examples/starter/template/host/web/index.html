@@ -14,9 +14,11 @@
     #steps { margin: 0; padding: 0; max-width: 34em; list-style: none; color: #c9d6e3; }
     #bar { width: min(280px, 70vw); }
     #download { color: #fff; }
+    h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   </style>
 </head>
 <body>
+  <h1>@GAME_TITLE@</h1>
   <canvas id="view" tabindex="0" aria-label="@GAME_TITLE@. Move with WASD or arrow keys"></canvas>
   <div id="cover" role="status">
     <p id="message">Loading</p>
