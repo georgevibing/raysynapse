@@ -7,7 +7,7 @@
 // small shader-only fault fails (the frozen 3 codes let a view-only sheen fault through at
 // 0.91); transmissive shadows within 0.1 of 1 - transmission x (1 - metallic); a moving host
 // shader on a lobed material draws the same bytes as without the lobes; and the glass pane
-// shows the moved silhouette within 1 px.
+// shows the moved silhouette within 1 px; the globe within 3 codes of the bounded offset.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -16,7 +16,7 @@ import { PNG } from 'pngjs';
 const ROWS = ['row', 'row-4x', 'row-pages', 'row-target', 'row-output', 'row-off', 'row-blend', 'row-cutout',
   'row-cascades'];
 const SHADOWS = ['shadow', 'shadow-pages', 'shadow-cascades', 'shadow-off'];
-export const STEPS = [...ROWS, 'furnace', 'slab', 'slab-4x', ...SHADOWS, 'host-plain', 'host-stock', 'host-bare',
+export const STEPS = [...ROWS, 'furnace', 'slab', 'slab-4x', 'globe', ...SHADOWS, 'host-plain', 'host-stock', 'host-bare',
   'host-flat'];
 // Mean codes per sphere: the frozen limit and the tighter one added in fix round 1.
 const FROZEN = 3, TIGHT = 0.5;
@@ -256,6 +256,13 @@ export function checkLobes(dir, references = dir) {
     assert(colour.count > 1000 && colour.ratio.every((r) => Math.abs(r - 1) <= 0.05), `${step}: tint ${colour.ratio}`);
     assert(plain.ratio.some((r) => Math.abs(r - 1) > 0.05), `${step}: negative control passed, tint ignores absorption`);
   }
+  // The globe: the bounded screen offset against its CPU mirror, and the unbounded one.
+  const [globe] = compare(read('globe'), ref('globe'), ref('globe.mask'));
+  const [loose] = compare(read('globe'), ref('globe-unbounded'), ref('globe.mask'));
+  lines.push(`globe: ${globe.mean.toFixed(2)} codes from the bounded offset (negative control, unbounded: ` +
+    `${loose.mean.toFixed(2)})`);
+  assert(globe.mean <= FROZEN && globe.black === 0, `globe: ${globe.mean.toFixed(2)} codes from the CPU reference`);
+  assert(loose.mean > FROZEN, 'negative control passed, the offset is not bounded');
   const refusals = JSON.parse(readFileSync(join(dir, 'refused.json'), 'utf8'));
   for (const { name, message } of refusals) {
     lines.push(`refused ${name}: ${message}`);

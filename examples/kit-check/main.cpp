@@ -819,6 +819,10 @@ int lobesMain(const fs::path& root, const fs::path& out, bool debug) {
     std::ofstream(out / "slab.json") << slab.json;
     std::ofstream(out / "slab-negative.json") << check.slabReference(1).json; // No refraction.
     check.slabReference(0, true).colour.write(out / "slab-untinted.ppm");     // No absorption.
+    auto globe = check.globeReference(true);
+    globe.colour.write(out / "globe.ppm");
+    globe.mask.write(out / "globe.mask.ppm");
+    check.globeReference(false).colour.write(out / "globe-unbounded.ppm");
     const auto yard = check.yardReference();
     yard.mask.write(out / "yard.mask.ppm");
     std::ofstream(out / "yard.json") << yard.json;

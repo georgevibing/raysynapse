@@ -38,6 +38,7 @@ enum class Setup {
     furnace,
     slab,
     slab4,
+    globe,
     shadow,
     shadowPages,
     shadowCascades,
@@ -63,6 +64,7 @@ constexpr std::array steps{Step{"row", Setup::row},
                            Step{"furnace", Setup::furnace},
                            Step{"slab", Setup::slab},
                            Step{"slab-4x", Setup::slab4},
+                           Step{"globe", Setup::globe},
                            Step{"shadow", Setup::shadow},
                            Step{"shadow-pages", Setup::shadowPages},
                            Step{"shadow-cascades", Setup::shadowCascades},
@@ -71,7 +73,7 @@ constexpr std::array steps{Step{"row", Setup::row},
                            Step{"host-stock", Setup::hostStock},
                            Step{"host-bare", Setup::hostBare},
                            Step{"host-flat", Setup::hostFlat}};
-inline bool isSlab(Setup s) { return s == Setup::slab || s == Setup::slab4; }
+inline bool isSlab(Setup s) { return s == Setup::slab || s == Setup::slab4 || s == Setup::globe; }
 // The yard: shadows of lobed casters on a lit floor, a moving host shader and a glass pane.
 inline bool isYard(Setup s) { return s >= Setup::shadow; }
 inline bool isRow(Setup s) { return s != Setup::furnace && !isSlab(s) && !isYard(s); }
@@ -82,14 +84,15 @@ constexpr float blendAlpha = .6f, cutAlpha = .3f, cutoff = .5f;
 inline bool cutAway(Setup s, std::size_t ball) { return s == Setup::rowCutout && ball % 2 == 0; }
 
 // Yard casters: their shadow strength is render::lobes::shadowStrength(transmission, metal).
+// The glass is a thick sphere: its view of the floor shows the bounded screen offset.
 struct Caster {
     const char* name;
-    float transmission, metal;
+    float transmission, metal, thickness;
     glm::vec3 sheen;
 };
-constexpr std::array casters{Caster{"opaque", 0, 0, {0, 0, 0}}, Caster{"glass", 1, 0, {0, 0, 0}},
-                             Caster{"half", .5f, 0, {0, 0, 0}}, Caster{"metal glass", 1, .5f, {0, 0, 0}},
-                             Caster{"cloth", 0, 0, {.8f, .8f, .8f}}};
+constexpr std::array casters{Caster{"opaque", 0, 0, 0, {0, 0, 0}}, Caster{"glass", 1, 0, .8f, {0, 0, 0}},
+                             Caster{"half", .5f, 0, 0, {0, 0, 0}}, Caster{"metal glass", 1, .5f, 0, {0, 0, 0}},
+                             Caster{"cloth", 0, 0, 0, {.8f, .8f, .8f}}};
 constexpr glm::vec3 yardCentre{0, 20, 0};
 constexpr float yardHeight = .9f, yardSpacing = 1.6f;
 inline glm::vec3 casterCentre(std::size_t i) {
@@ -174,7 +177,11 @@ struct Check {
     render::Scene scene;
     std::vector<Ball> row, white;
     std::size_t firstBall = 0, slabNode = 0, toonNode = 0, controlNode = 0;
-    std::size_t firstYard = 0, yardEnd = 0, waveNode = 0, paneNode = 0;
+    std::size_t firstYard = 0, yardEnd = 0, waveNode = 0, paneNode = 0, globeNode = 0;
+    // A thick glass sphere on the checker. Near its rim the volume path reaches five
+    // thicknesses, so the bounded screen offset decides what it shows.
+    static constexpr glm::vec3 globeCentre{-.6f, -10 + radius, .2f};
+    static constexpr float globeThickness = .8f;
     std::unique_ptr<materials::Environment> environment;
     std::unique_ptr<gpu::Pipeline> pipeline;
     std::optional<Setup> current;
@@ -237,6 +244,10 @@ struct Check {
         slabNode = b.mesh(b.geometry(render::box(2, slabThickness, 2)), b.material(glass),
                           glm::translate(glm::mat4(1), glm::vec3(0, -10 + slabThickness / 2, 0)))
                        .index();
+        render::Material globe{.name = "Globe", .base = {1, 1, 1, 1}, .roughness = 0};
+        globe.lobes = slabLobes();
+        globe.lobes.thickness = globeThickness;
+        globeNode = b.mesh(sphere, b.material(globe), glm::translate(glm::mat4(1), globeCentre)).index();
         // The yard: a lit floor, the casters, the wave ball and a thin glass pane.
         firstYard = b.mesh(b.geometry(render::plane(12, 8)),
                            b.material({.name = "Floor", .base = {.8f, .8f, .8f, 1}, .roughness = 1}),
@@ -246,6 +257,7 @@ struct Check {
             render::Material m{.name = casters[i].name, .base = {.9f, .9f, .9f, 1}, .roughness = .3f,
                                .metallic = casters[i].metal};
             m.lobes.transmission = casters[i].transmission;
+            m.lobes.thickness = casters[i].thickness;
             m.lobes.sheenColour = casters[i].sheen;
             b.mesh(sphere, b.material(m), glm::translate(glm::mat4(1), casterCentre(i)));
         }
@@ -353,6 +365,8 @@ struct Check {
             wave.parameters.x = 0;
         show(!slab && !yard, yard);
         scene.nodes[paneNode].visible = yard && setup != Setup::hostBare && setup != Setup::hostFlat;
+        scene.nodes[globeNode].visible = setup == Setup::globe;
+        scene.nodes[slabNode].visible = slab && setup != Setup::globe;
         if (furnace) {
             scene.nodes[toonNode].visible = false;
             scene.nodes[controlNode].visible = true;
@@ -553,6 +567,68 @@ struct Check {
         colour.write(out);
         auto maskPath = out;
         mask.write(maskPath.replace_extension(".mask.ppm"));
+    }
+
+    // The globe over the checker, as the shader draws it: the refracted volume path projected
+    // to the screen, moved at most maxScreenOffset of the shorter side, the unrefracted pixel
+    // when that leaves the view, and the copy read bilinearly there. `bounded = false` is the
+    // negative control: the offset of fix round 0, clamped only to the view.
+    struct Globe {
+        Image colour, mask;
+    };
+    Globe globeReference(bool bounded) const {
+        Globe g;
+        using namespace render::lobes;
+        auto lobes = slabLobes();
+        lobes.thickness = globeThickness;
+        const auto d = decode(pack(lobes));
+        const auto view = slabView();
+        const auto checker = [&](glm::dvec3 q) {
+            const int i = int(std::floor(q.x / square + 12)), j = int(std::floor(q.z / square + 12));
+            return (i + j) % 2 ? glm::dvec3(lightSquare) : glm::dvec3(darkSquare);
+        };
+        const auto copy = [&](int x, int y) { // The opaque checker at a texel centre.
+            x = std::clamp(x, 0, int(W) - 1), y = std::clamp(y, 0, int(H) - 1);
+            const auto ray = view.camera.ray((x + .5f) / W, (y + .5f) / H);
+            const glm::dvec3 o(ray->origin), dir(ray->direction);
+            return checker(o + dir * ((-10 - o.y) / dir.y));
+        };
+        const double reach = maxScreenOffset * std::min(W, H);
+        for (unsigned y = 0; y < H; ++y)
+            for (unsigned x = 0; x < W; ++x) {
+                const auto ray = view.camera.ray((x + .5f) / W, (y + .5f) / H);
+                const glm::dvec3 o(ray->origin), dir(ray->direction), c(globeCentre);
+                const double b = glm::dot(o - c, dir), k = glm::dot(o - c, o - c) - double(radius) * radius;
+                if (b * b - k < 0) {
+                    g.colour.set(x, y, display(copy(int(x), int(y))));
+                    continue;
+                }
+                const glm::dvec3 p = o + dir * (-b - std::sqrt(b * b - k)), n = glm::normalize(p - c), v = -dir;
+                const glm::dvec3 path = volumePath(v, n, d.ior, d.thickness);
+                const glm::dvec2 origin(x + .5, y + .5);
+                glm::dvec2 pixel = origin;
+                if (const auto at = view.camera.project(glm::vec3(p + path)))
+                    pixel = glm::dvec2(at->uv) * glm::dvec2(W, H);
+                if (bounded) {
+                    const glm::dvec2 shift = pixel - origin;
+                    if (glm::length(shift) > reach)
+                        pixel = origin + shift * (reach / glm::length(shift));
+                    if (pixel.x < 0 || pixel.y < 0 || pixel.x >= W || pixel.y >= H)
+                        pixel = origin;
+                }
+                pixel = glm::clamp(pixel, glm::dvec2(.5), glm::dvec2(W - .5, H - .5));
+                const glm::dvec2 q = pixel - .5, base = glm::floor(q), f = q - base;
+                const int bx = int(base.x), by = int(base.y);
+                const glm::dvec3 behind = glm::mix(glm::mix(copy(bx, by), copy(bx + 1, by), f.x),
+                                                   glm::mix(copy(bx, by + 1), copy(bx + 1, by + 1), f.x), f.y);
+                const glm::dvec3 hdr = behind * transmittance(d.sigma, glm::length(path)) *
+                                       transmittedWeight(d, nv(n, v), 0, 0);
+                g.colour.set(x, y, display(hdr));
+                // Away from the silhouette, where coverage and the sphere's tessellation differ.
+                if (glm::dot(n, v) > .15)
+                    g.mask.set(x, y, {1, 0, 0});
+            }
+        return g;
     }
 
     // The yard floor: mask red = caster index + 1 in the core of its shadow, green 255 where the
