@@ -56,7 +56,8 @@ float4 psHud(HudVarying i) : SV_Target0 {
     return saturate(i.color * texel);
 #else
     float4 shown = saturate(i.color * texel);
-    // An scRGB window takes linear light. Paper white is the scale's value.
+    // An scRGB window takes linear light. Paper white is the scale's value. The branch is uniform
+    // and an SDR window never takes it (reserved is 0), so its pixels are those of before.
     if (hud.reserved != 0u)
         shown.rgb = float3(srgbDecode(shown.r), srgbDecode(shown.g), srgbDecode(shown.b)) * asfloat(hud.reserved);
     return shown;

@@ -287,6 +287,9 @@ struct Pipeline::Impl final : MapScene {
                 set.caster = pipelines(depth);
             }
         }
+        if (quality.outputPass) // Before the resolve pipelines, which take its state layout.
+            mapping.create(gpu, shader(cfg.shaderDirectory, "output-meter"), shader(cfg.shaderDirectory, "output-adapt"),
+                           shader(cfg.shaderDirectory, "output-vs"), shader(cfg.shaderDirectory, "output-ps"));
         constexpr std::array targets{OUTPUT, HDR};
         const auto resolve = load("resolve-vs");
         prepare([&](Camera& view) {
@@ -305,14 +308,11 @@ struct Pipeline::Impl final : MapScene {
                                   "vsResolve", "psResolve", true});
             if (quality.outputPass) {
                 static constexpr std::array linearTargets{HDR, HDR};
-                view.postLinear = pipeline({pipelineLayout({view.postLayout}), resolve,
+                view.postLinear = pipeline({pipelineLayout({view.postLayout, mapping.viewStateLayout()}), resolve,
                                             load(view.samples == 4 ? "linear-resolve4-ps" : "linear-resolve-ps"),
                                             linearTargets, "vsResolve", "psResolve", true});
             }
         });
-        if (quality.outputPass)
-            mapping.create(gpu, shader(cfg.shaderDirectory, "output-meter"), shader(cfg.shaderDirectory, "output-adapt"),
-                           shader(cfg.shaderDirectory, "output-vs"), shader(cfg.shaderDirectory, "output-ps"));
         resize(cfg.width, cfg.height);
     }
 
@@ -636,13 +636,17 @@ struct Pipeline::Impl final : MapScene {
         const unsigned viewHeight = target ? target->shape.height : size.height;
         Lighting exposed = lights;
         wgpu::TextureView linearTarget;
-        if (linear) {
-            mapping.poll([&](unsigned at, const ExposureReading& reading) { track.read(at, reading); });
-            const float pre = track.begin(outputSlot, lights.exposure, packet.exposureCut);
-            if (automatic)
-                exposed.exposure = pre;
-            linearTarget = mapping.prepare(outputSlot, viewWidth, viewHeight);
+        float historyScale = 1;
+        if (mapping.ready()) {
+            // Every frame of the view, so the history scale stays current across paths.
+            mapping.poll([&](unsigned at, std::uint32_t generation, const ExposureReading& reading) {
+                track.read(at, generation, reading);
+            });
+            exposed.exposure = track.begin(outputSlot, lights.exposure, packet.exposureCut, automatic);
+            historyScale = track.historyScale(outputSlot, exposed.exposure);
         }
+        if (linear)
+            linearTarget = mapping.prepare(outputSlot, viewWidth, viewHeight);
         auto uniforms = detail::constants(packet, exposed, effects, sun.resolution, skin.firstDraw());
         checkMaps();
         // Reject CPU tail revisions and unsupported packing before acquiring.
@@ -681,7 +685,8 @@ struct Pipeline::Impl final : MapScene {
         detail::OutputFrame finalPass{};
         if (linear) {
             const auto pre = exposed.exposure;
-            uniforms.temporal.w = track.historyScale(outputSlot, pre);
+            // Positive while adapting: the resolve then extracts bloom at the displayed gain.
+            uniforms.temporal.w = automatic && !packet.exposureCut ? historyScale : -historyScale;
             const bool hdrView = !target && hdrActive;
             finalPass = detail::outputFrame(effects.exposure, {uniforms.finishTone, detail::finishEnabled(effects.finish)},
                                             pre, packet.exposureCut, outputSlot, viewWidth, viewHeight, hdrView,
@@ -768,11 +773,13 @@ struct Pipeline::Impl final : MapScene {
              images.history[images.write].view, {},
              [&](auto& cmds) {
                  cmds.SetPipeline(linear ? camera.postLinear : camera.post);
+                 if (linear)
+                     cmds.SetBindGroup(1, mapping.viewState(outputSlot));
                  cmds.Draw(3);
              },
              {0, 0, 0, 0});
         if (linear)
-            mapping.encode(queue, encoder, finalPass, output, !target && hdrActive);
+            mapping.encode(queue, encoder, finalPass, output, !target && hdrActive, track.generation(outputSlot));
         if (!target && overlay && !overlay->quads.empty()) {
             if (hdrActive)
                 overlay->pass.enableHdr();
@@ -861,7 +868,9 @@ OutputState Pipeline::outputState() const {
 }
 std::optional<ExposureReading> Pipeline::reading(unsigned slot) const {
     auto& impl = *impl_;
-    impl.mapping.poll([&](unsigned at, const ExposureReading& r) { impl.track.read(at, r); });
+    impl.mapping.poll([&](unsigned at, std::uint32_t generation, const ExposureReading& r) {
+        impl.track.read(at, generation, r);
+    });
     return impl.track.latest(slot);
 }
 void Pipeline::resize(unsigned w, unsigned h) {

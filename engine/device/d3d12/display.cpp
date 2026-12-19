@@ -98,13 +98,16 @@ void Display::encode(Context& context, Descriptors& rtvs, bool hdr) {
     resize(context, rtvs, width, height, &black);
 }
 
-Display::Capability Display::probe() {
+Display::Capability Display::probe() noexcept try {
     if (!window)
         return {false, 0, "An offscreen display has no monitor"};
-    if (!probing || !probing->IsCurrent()) {
-        probing.Reset();
-        check(CreateDXGIFactory2(0, IID_PPV_ARGS(&probing)), "Create DXGI factory for display checks");
-    }
+    const HMONITOR monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+    if (probing && probing->IsCurrent() && probed && monitor == probedMonitor)
+        return *probed;
+    probed.reset();
+    probing.Reset();
+    if (FAILED(CreateDXGIFactory2(0, IID_PPV_ARGS(&probing))))
+        return {false, 0, "Windows could not list the displays", true};
     RECT box{};
     if (!GetWindowRect(window, &box))
         return {false, 0, "The window has no position"};
@@ -129,12 +132,21 @@ Display::Capability Display::probe() {
         }
     }
     if (!best)
-        return {false, 0, "No display output was found"};
+        return {false, 0, "No display output was found", true};
     DXGI_OUTPUT_DESC1 desc{};
-    check(best->GetDesc1(&desc), "Read display colour space");
+    if (FAILED(best->GetDesc1(&desc)))
+        return {false, 0, "Windows could not describe the display", true};
+    probedMonitor = monitor;
     if (desc.ColorSpace != DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020)
-        return {false, desc.MaxLuminance, "The display is not in HDR mode. Turn on Use HDR in Windows display settings"};
-    return {true, desc.MaxLuminance, {}};
+        probed = Capability{false, desc.MaxLuminance,
+                            "The display is not in HDR mode. Turn on Use HDR in Windows display settings"};
+    else
+        probed = Capability{true, desc.MaxLuminance, {}};
+    return *probed;
+} catch (const std::exception& e) {
+    return {false, 0, std::string("Display check failed: ") + e.what(), true};
+} catch (...) {
+    return {false, 0, "Display check failed", true};
 }
 
 void Display::present(Context& context, bool vsync) {

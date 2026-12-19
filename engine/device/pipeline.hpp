@@ -446,7 +446,10 @@ class Pipeline final {
             compared.exposure = lighting.exposure;
         const bool exposureCut = input.cut || history.exposureFresh || history.size != glm::uvec2(w, h) ||
                                  history.effects.exposure.mode != effects.exposure.mode;
+        // Manual and automatic exposure store history at different pre-exposures and the
+        // stock resolve cannot rescale it, so a change of mode starts history again.
         input.cut |= !effects.sharesHistory(history.effects) || lighting.exposure != compared.exposure ||
+                     history.effects.exposure.mode != effects.exposure.mode ||
                      selection.reconstructSpots != history.reconstruction ||
                      (!effects.continuousLighting && (lighting != compared || history.lightsChanged));
         // The policy is caller code. Replacing targets or shadow options from it

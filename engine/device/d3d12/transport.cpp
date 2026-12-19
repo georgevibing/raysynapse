@@ -138,6 +138,8 @@ ComPtr<ID3D12RootSignature> transportSignature(ID3D12Device& gpu, bool physical,
 struct TransportStates {
     using Sides = std::array<Pipeline, 2>;
     ComPtr<ID3D12RootSignature> mesh, screen;
+    ComPtr<ID3D12RootSignature> screenLinear; // screen plus the view's exposure state, last parameter.
+    UINT linearState = 0;                     // Root parameter of that state.
     Sides light, opaque, blended, caster;
     std::optional<Sides> masked, integrated, alternate, layers, maskedLayers;
     Pipeline resolve;
@@ -313,7 +315,14 @@ struct TransportStates {
         desc.RTVFormats[1] = HDR_FORMAT;
         resolve = build(ctx, desc);
         if (quality.outputPass) {
+            const std::array linearParams{descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 0), table(inputs), table(air),
+                                          descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 4)};
+            std::vector<D3D12_ROOT_PARAMETER> chosen(linearParams.begin(), linearParams.begin() + (sky ? 3 : 2));
+            chosen.push_back(linearParams[3]);
+            linearState = UINT(chosen.size() - 1);
+            screenLinear = signature(*ctx.gpu.Get(), chosen, samplers);
             const Shader linearPs(pixel(samples == 4 ? "linear-resolve4" : "linear-resolve"));
+            desc.pRootSignature = screenLinear.Get();
             desc.PS = linearPs.code();
             desc.RTVFormats[0] = HDR_FORMAT;
             resolveLinear = build(ctx, desc);
@@ -532,8 +541,16 @@ struct Pipeline::Impl {
     // Decide SDR or HDR for the window and switch the swap chain when it changes.
     void evaluate() {
         const bool wanted = request.hdr != Hdr::off;
+        static_assert(noexcept(display.probe()), "A display check must never throw out of a frame");
         const auto found = wanted ? display.probe() : d3d12::Display::Capability{};
-        const bool use = mapping.ready() && (request.hdr == Hdr::always || (request.hdr == Hdr::available && found.hdr));
+        // A failed display query keeps what is shown and asks again at the next check.
+        const bool use = found.failed && request.hdr == Hdr::available
+                             ? hdrActive
+                             : mapping.ready() && (request.hdr == Hdr::always || (request.hdr == Hdr::available && found.hdr));
+        if (found.failed && request.hdr == Hdr::available) {
+            state.reason = found.reason; // Keep the format and peak in use.
+            return;
+        }
         if (use != display.hdr()) {
             display.encode(context, rtvs, use);
             rendered = false;
@@ -997,13 +1014,20 @@ struct Pipeline::Impl {
         const UINT outputSlot = offscreen ? 1 + packet.target : 0;
         Lighting exposed = lights;
         D3D12_CPU_DESCRIPTOR_HANDLE linearTarget{};
-        if (linear) {
-            mapping.poll(context, [&](UINT at, const ExposureReading& reading) { track.read(at, reading); });
-            const float pre = track.begin(outputSlot, lights.exposure, packet.exposureCut);
+        float historyScale = 1;
+        if (mapping.ready()) {
+            // Every frame of the view, so the history scale stays current across paths. The reading
+            // this frame stores must be here, so scripted runs repeat their pixels.
             if (automatic)
-                exposed.exposure = pre;
-            linearTarget = mapping.prepare(context, outputSlot, viewWidth, viewHeight);
+                mapping.await(context, outputSlot, track.wanted(outputSlot));
+            mapping.poll(context, [&](UINT at, std::uint32_t generation, const ExposureReading& reading) {
+                track.read(at, generation, reading);
+            });
+            exposed.exposure = track.begin(outputSlot, lights.exposure, packet.exposureCut, automatic);
+            historyScale = track.historyScale(outputSlot, exposed.exposure);
         }
+        if (linear)
+            linearTarget = mapping.prepare(context, outputSlot, viewWidth, viewHeight);
         auto frame = detail::constants(packet, exposed, effects, resolution, skin.firstDraw());
         if (localData)
             detail::configurePhotometry(frame, effects, hasEnvironment, packet.lightWords.size() > 4,
@@ -1021,7 +1045,8 @@ struct Pipeline::Impl {
         detail::OutputFrame finalPass{};
         if (linear) {
             const auto pre = exposed.exposure;
-            frame.temporal.w = track.historyScale(outputSlot, pre);
+            // Positive while adapting: the resolve then extracts bloom at the displayed gain.
+            frame.temporal.w = automatic && !packet.exposureCut ? historyScale : -historyScale;
             const bool hdrView = !offscreen && hdrActive;
             const auto& f = effects.finish;
             finalPass = detail::outputFrame(
@@ -1252,16 +1277,18 @@ struct Pipeline::Impl {
             transition(list, mapping.image(outputSlot), READ, DRAWING);
         const D3D12_CPU_DESCRIPTOR_HANDLE resolved[]{linear ? linearTarget : shown, rtv(HISTORY0 + historyWrite)};
         list.OMSetRenderTargets(2, resolved, FALSE, nullptr);
-        list.SetGraphicsRootSignature(states.screen.Get());
+        list.SetGraphicsRootSignature(linear ? states.screenLinear.Get() : states.screen.Get());
         list.SetPipelineState(linear ? states.resolveLinear.Get() : states.resolve.Get());
         list.SetGraphicsRootConstantBufferView(0, base);
         list.SetGraphicsRootDescriptorTable(1, active.gpu(raster->srv + POST_INPUTS + 3 * historyWrite));
         if (atmosphere)
             list.SetGraphicsRootDescriptorTable(2, active.gpu(firstMaterial - 1));
+        if (linear)
+            list.SetGraphicsRootShaderResourceView(states.linearState, mapping.stateFor(list, outputSlot));
         list.DrawInstanced(3, 1, 0, 0);
         transition(list, feedback, DRAWING, READ);
         if (linear)
-            mapping.record(list, finalPass, shown, !offscreen && hdrActive);
+            mapping.record(list, finalPass, shown, !offscreen && hdrActive, track.generation(outputSlot));
         if (!offscreen && overlay && !overlay->quads.empty()) {
             // After display mapping, before presentation. Slot::begin retired this ring.
             auto& ring = overlay->rings[cursor];
@@ -1408,7 +1435,9 @@ OutputState Pipeline::outputState() const {
 std::optional<ExposureReading> Pipeline::reading(unsigned slot) const {
     auto& impl = *impl_;
     if (impl.mapping.ready())
-        impl.mapping.poll(impl.context, [&](UINT at, const ExposureReading& r) { impl.track.read(at, r); });
+        impl.mapping.poll(impl.context, [&](UINT at, std::uint32_t generation, const ExposureReading& r) {
+            impl.track.read(at, generation, r);
+        });
     return impl.track.latest(slot);
 }
 void Pipeline::resize(unsigned w, unsigned h) {

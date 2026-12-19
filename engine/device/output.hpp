@@ -5,6 +5,7 @@
 #include <glm/glm.hpp>
 #include <cmath>
 #include <cstdint>
+#include <array>
 #include <cstring>
 #include <optional>
 #include <stdexcept>
@@ -117,34 +118,65 @@ static_assert(sizeof(OutputFrame) == 112);
 // CPU side of the output pass for each view slot: slot 0 is the window, 1 + i
 // render target i. Chooses the pre-exposure the scene passes store, the scale
 // that brings the previous history to it and keeps the newest GPU reading.
+//
+// The pre-exposure of frame n is the GPU reading of frame n - latency when it has
+// arrived, which it has whenever the GPU keeps up. The scene passes then do not
+// depend on when a readback lands, so a scripted run draws the same pixels.
 struct OutputTrack {
+    static constexpr std::uint64_t latency = 3, window = 8;
     struct View {
         float used = 0;                 // Pre-exposure of the previous frame.
         std::uint64_t frames = 0, cut = 0;
+        std::uint32_t generation = 0;   // Bumped by forget. Readings of an older one are dropped.
         bool hasReading = false;
         ExposureReading latest{};
+        std::array<ExposureReading, window> recent{}; // By frame % window.
     };
     std::vector<View> views;
     explicit OutputTrack(std::size_t slots = 17) : views(slots) {}
 
-    // Start a frame. The newest reading taken after the last cut gives the
-    // pre-exposure, otherwise the host's Lighting::exposure.
-    float begin(unsigned slot, float host, bool cut) {
+    // Start a frame of a view: call once for every frame the view draws. A manual view
+    // stores the host's Lighting::exposure. An automatic one stores the reading of
+    // frame n - latency, or the newest earlier one, taken at or after the last cut.
+    float begin(unsigned slot, float host, bool cut, bool automatic) {
         auto& v = views.at(slot);
         ++v.frames;
         if (cut)
             v.cut = v.frames;
-        return v.hasReading && v.latest.frame >= v.cut ? v.latest.gain : host;
+        if (!automatic || v.frames <= latency)
+            return host;
+        const auto want = v.frames - latency;
+        if (want < v.cut)
+            return host;
+        const auto& exact = v.recent[want % window];
+        if (exact.frame == want && exact.gain > 0)
+            return exact.gain;
+        const ExposureReading* best = nullptr;
+        for (const auto& r : v.recent)
+            if (r.gain > 0 && r.frame >= v.cut && r.frame < want && (!best || r.frame > best->frame))
+                best = &r;
+        return best ? best->gain : host;
     }
-    // Multiply the stored history by this to express it at the new pre-exposure.
+    // Multiply the stored history by this to express it at the new pre-exposure. Call on
+    // every frame after begin, so a frame without the output pass keeps the scale current.
     float historyScale(unsigned slot, float pre) {
         auto& v = views.at(slot);
         const float scale = v.used > 0 ? pre / v.used : 1.f;
         v.used = pre;
         return scale;
     }
-    void read(unsigned slot, const ExposureReading& reading) {
+    [[nodiscard]] std::uint32_t generation(unsigned slot) const { return views.at(slot).generation; }
+    // The frame whose reading the next begin() of an automatic view wants, 0 if none.
+    [[nodiscard]] std::uint64_t wanted(unsigned slot) const {
+        const auto& v = views.at(slot);
+        return v.frames + 1 > latency ? v.frames + 1 - latency : 0;
+    }
+    // A reading from the GPU, stamped with the generation that recorded it.
+    void read(unsigned slot, std::uint32_t generation, const ExposureReading& reading) {
         auto& v = views.at(slot);
+        if (generation != v.generation || reading.frame == 0 || reading.frame > v.frames)
+            return;
+        v.recent[reading.frame % window] = reading;
         if (!v.hasReading || reading.frame > v.latest.frame) {
             v.latest = reading;
             v.hasReading = true;
@@ -154,7 +186,13 @@ struct OutputTrack {
         const auto& v = views.at(slot);
         return v.hasReading ? std::optional(v.latest) : std::nullopt;
     }
-    void forget(unsigned slot) { views.at(slot) = {}; }
+    // The slot shows another view from now on. Readings still on their way are dropped.
+    void forget(unsigned slot) {
+        auto& v = views.at(slot);
+        const auto next = v.generation + 1;
+        v = {};
+        v.generation = next;
+    }
 };
 
 struct OutputFinish {

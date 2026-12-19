@@ -1,6 +1,7 @@
 #pragma once
 
 #include "context.hpp"
+#include <optional>
 #include <string>
 
 namespace engine::gpu::d3d12 {
@@ -27,10 +28,12 @@ class Display {
         bool hdr = false;
         float peak = 0; // Nits the display reports, zero if none.
         std::string reason;
+        bool failed = false; // The query itself failed. Keep the current format and ask again later.
     };
     // HDR state of the display that holds most of the window. Refreshes the
-    // DXGI factory when the display set changed.
-    Capability probe();
+    // DXGI factory when the display set changed. Never throws: a failed query
+    // comes back with failed set and the reason.
+    Capability probe() noexcept;
 
   private:
     ComPtr<IDXGISwapChain3> swap;
@@ -39,6 +42,10 @@ class Display {
     HWND window = nullptr;
     UINT width = 0, height = 0;
     ComPtr<IDXGIFactory6> probing;
+    // The last answer, reused while the factory is current and the window stays on the
+    // same monitor. Windows makes the factory stale when displays or their HDR mode change.
+    HMONITOR probedMonitor = nullptr;
+    std::optional<Capability> probed;
 };
 
 } // namespace engine::gpu::d3d12

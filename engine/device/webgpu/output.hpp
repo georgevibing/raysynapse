@@ -17,7 +17,8 @@ namespace engine::webgpu {
 class OutputPass {
   public:
     static constexpr unsigned SLOTS = 1 + unsigned(gpu::maxTargets);
-    static constexpr unsigned SPARE = 8; // Readback buffers that may be in flight.
+    static constexpr unsigned SPARE = 8;    // Readback buffers that may be in flight.
+    static constexpr unsigned STRIDE = 256; // Bytes of state per view slot, as output.slang lays them out.
 
     void create(const wgpu::Device& device, const wgpu::ShaderModule& meterModule,
                 const wgpu::ShaderModule& adaptModule, const wgpu::ShaderModule& vs, const wgpu::ShaderModule& ps) {
@@ -59,15 +60,28 @@ class OutputPass {
         constants = gpu.CreateBuffer(&frames);
         const BufferDescriptor histogram{.usage = BufferUsage::Storage, .size = gpu::detail::outputBins * 8};
         bins = gpu.CreateBuffer(&histogram); // WebGPU zeroes new buffers.
-        const BufferDescriptor state{.usage = BufferUsage::Storage | BufferUsage::CopySrc, .size = SLOTS * 32};
+        const BufferDescriptor state{.usage = BufferUsage::Storage | BufferUsage::CopySrc, .size = SLOTS * STRIDE};
         states = gpu.CreateBuffer(&state);
+        // The linear resolve reads its view's state as bind group 1.
+        const BindGroupLayoutEntry viewState{.binding = 0, .visibility = FRAGMENT,
+                                             .buffer = {.type = BufferBindingType::ReadOnlyStorage}};
+        const BindGroupLayoutDescriptor stateShape{.entryCount = 1, .entries = &viewState};
+        stateLayout = gpu.CreateBindGroupLayout(&stateShape);
         views.resize(SLOTS);
         adaptGroups.resize(SLOTS);
-        for (unsigned i = 0; i < SLOTS; ++i)
+        stateGroups.resize(SLOTS);
+        for (unsigned i = 0; i < SLOTS; ++i) {
             adaptGroups[i] = group(adaptLayout, {slice(i), bind(2, bins), bind(3, states)});
+            auto entry = bind(0, states);
+            entry.offset = i * STRIDE;
+            entry.size = 32;
+            stateGroups[i] = group(stateLayout, {entry});
+        }
         inbox = std::make_shared<Inbox>();
     }
     [[nodiscard]] bool ready() const { return bool(meter); }
+    [[nodiscard]] const wgpu::BindGroupLayout& viewStateLayout() const { return stateLayout; }
+    [[nodiscard]] const wgpu::BindGroup& viewState(unsigned slot) const { return stateGroups.at(slot); }
     void enableHdr() {
         if (!hdr)
             hdr = show(HDR);
@@ -100,8 +114,9 @@ class OutputPass {
 
     // After the resolve pass. Writes the view's constants, meters and adapts when
     // automatic, then maps the linear image into output.
+    // generation stamps the reading so a slot given to another view drops it.
     void encode(const wgpu::Queue& queue, const wgpu::CommandEncoder& encoder, const gpu::detail::OutputFrame& frame,
-                const wgpu::TextureView& output, bool hdrOutput) {
+                const wgpu::TextureView& output, bool hdrOutput, std::uint32_t generation) {
         const unsigned slot = frame.view.x;
         auto& view = views.at(slot);
         queue.WriteBuffer(constants, slot * 256, &frame, sizeof(frame));
@@ -116,8 +131,9 @@ class OutputPass {
             pass.End();
             pending = take();
             if (pending.buffer) {
-                encoder.CopyBufferToBuffer(states, slot * 32, pending.buffer, 0, 32);
+                encoder.CopyBufferToBuffer(states, slot * STRIDE, pending.buffer, 0, 32);
                 pending.slot = slot;
+                pending.generation = generation;
             }
         }
         if (hdrOutput && !hdr)
@@ -139,24 +155,27 @@ class OutputPass {
         auto box = inbox;
         auto buffer = pending.buffer;
         const unsigned slot = pending.slot;
+        const auto generation = pending.generation;
         pending = {};
         buffer.MapAsync(wgpu::MapMode::Read, 0, 32, wgpu::CallbackMode::AllowSpontaneous,
-                        [box, buffer, slot](wgpu::MapAsyncStatus status, wgpu::StringView) {
+                        [box, buffer, slot, generation](wgpu::MapAsyncStatus status, wgpu::StringView) {
                             if (status == wgpu::MapAsyncStatus::Success) {
                                 float values[8];
                                 std::memcpy(values, buffer.GetConstMappedRange(0, 32), sizeof(values));
-                                buffer.Unmap();
-                                box->readings.push_back({slot, gpu::detail::parseReading(values)});
-                                box->idle.push_back(buffer);
+                                box->readings.push_back({slot, generation, gpu::detail::parseReading(values)});
                             }
+                            // A failed map keeps the buffer usable: unmapping an unmapped buffer is allowed.
+                            if (buffer.GetMapState() == wgpu::BufferMapState::Mapped)
+                                buffer.Unmap();
+                            box->idle.push_back(buffer);
                         });
     }
     // Readings that arrived since the last call.
     template <class Read> void poll(Read&& read) {
         if (!inbox)
             return;
-        for (const auto& [slot, reading] : inbox->readings)
-            read(slot, reading);
+        for (const auto& [slot, generation, reading] : inbox->readings)
+            read(slot, generation, reading);
         inbox->readings.clear();
     }
 
@@ -167,22 +186,28 @@ class OutputPass {
         wgpu::BindGroup meter, show;
     };
     struct Inbox {
-        std::vector<std::pair<unsigned, gpu::ExposureReading>> readings;
+        struct Arrived {
+            unsigned slot;
+            std::uint32_t generation;
+            gpu::ExposureReading reading;
+        };
+        std::vector<Arrived> readings;
         std::vector<wgpu::Buffer> idle;
     };
     struct Pending {
         wgpu::Buffer buffer;
         unsigned slot = 0;
+        std::uint32_t generation = 0;
     };
     wgpu::Device gpu;
     wgpu::ComputePipeline meter, adapt;
     wgpu::RenderPipeline sdr, hdr;
-    wgpu::BindGroupLayout meterLayout, adaptLayout, showLayout;
+    wgpu::BindGroupLayout meterLayout, adaptLayout, showLayout, stateLayout;
     wgpu::PipelineLayout showPipelineLayout;
     wgpu::ShaderModule vertexModule, pixelModule;
     wgpu::Buffer constants, bins, states;
     std::vector<View> views;
-    std::vector<wgpu::BindGroup> adaptGroups;
+    std::vector<wgpu::BindGroup> adaptGroups, stateGroups;
     std::shared_ptr<Inbox> inbox;
     Pending pending;
     unsigned created = 0;

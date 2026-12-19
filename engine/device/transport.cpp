@@ -454,6 +454,8 @@ void validateQuality(const Quality& quality) {
     }
     if (quality.outputPass && !quality.photometric)
         throw std::invalid_argument("Quality::outputPass requires Quality::photometric");
+    if (quality.outputPass && quality.tracing != Tracing::raster)
+        throw std::invalid_argument("Quality::outputPass cannot be combined with Tracing::automatic or Tracing::required");
     if (quality.layerInspection && (quality.tracing != Tracing::raster || quality.separateCoverage))
         throw std::invalid_argument("Layer inspection requires raster without separate transparent coverage");
     if (quality.differentialMotion) {

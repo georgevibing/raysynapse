@@ -6,6 +6,14 @@
 [[vk::binding(5,0)]] Texture2D<float4> atmosphereAtlas : register(t3);
 #endif
 
+// Bloom extraction exposure relative to the stored pre-exposure. 1 except in the
+// output pass variant, where it follows the gain the view displayed last frame.
+static float bloomExposureScale=1.;
+#ifdef LINEAR_OUTPUT
+// This view's exposure state: x EV100, y gain, z metered, w valid. See output.slang.
+[[vk::binding(0,1)]] StructuredBuffer<float4> exposureStates : register(t4);
+#endif
+
 float3 sceneUnits(float3 stored) {
 #ifdef PHOTOMETRIC
     return stored/frame.reserved[1].w;
@@ -114,7 +122,7 @@ float3 coveredBloom(int2 p,float3 clearGlow) {
         float coverage=1.;
         if(texel.a<1. && motion.Load(int3(p,0)).w==0.) coverage=saturate(texel.a);
 #endif
-        float3 c=max(0,sceneUnits(texel.rgb)*frame.ambientExposure.w);
+        float3 c=max(0,sceneUnits(texel.rgb)*(frame.ambientExposure.w*bloomExposureScale));
         float peak=max(c.r,max(c.g,c.b));
         sum+=c*coveredGain(peak,coverage)+clearGlow*(1.-coverage);
     }
@@ -130,7 +138,7 @@ float3 opticalBloom(int2 pixel,float3 center) {
 #ifdef ATMOSPHERE
         float3 clearGlow=0;
 #else
-        float3 background=max(0,frame.clear.rgb*frame.ambientExposure.w);
+        float3 background=max(0,frame.clear.rgb*(frame.ambientExposure.w*bloomExposureScale));
         float3 clearGlow=background*bloomGain(max(background.r,max(background.g,background.b)));
 #endif
         float3 sum=0;
@@ -151,7 +159,7 @@ float3 opticalBloom(int2 pixel,float3 center) {
         [unroll] for(int x=-2;x<=2;++x) {
             int2 p=int2(bloomIndex(pixel.x+x,size.x),bloomIndex(pixel.y+y,size.y));
             float3 tap=x==0 && y==0 ? center : bloomPixel(p);
-            float3 c=max(0,tap*frame.ambientExposure.w);
+            float3 c=max(0,tap*(frame.ambientExposure.w*bloomExposureScale));
             float peak=max(c.r,max(c.g,c.b));
             sum+=c*(bloomGain(peak)*bloomWeight(x)*bloomWeight(y));
         }
@@ -465,7 +473,7 @@ Resolved psResolve(float4 position:SV_Position) {
 #ifdef LINEAR_OUTPUT
             // Automatic exposure changes the pre-exposure between frames. Bring the
             // stored history to this frame's scale instead of discarding it.
-            float3 old=yCoCg(reuse.rgb/reuse.w*frame.temporal.w);
+            float3 old=yCoCg(reuse.rgb/reuse.w*abs(frame.temporal.w));
 #else
             float3 old=yCoCg(reuse.rgb/reuse.w);
 #endif
@@ -514,13 +522,18 @@ Resolved psResolve(float4 position:SV_Position) {
     {
         // The output pass meters the alpha and maps the colour for the display.
         float3 exposed=max(float3(0,0,0),value*frame.ambientExposure.w);
+        // A positive temporal.w marks an adapting view: extract bloom at the gain it
+        // displayed last frame rather than at the pre-exposure, which lags behind it.
+        float4 state=exposureStates[0];
+        if(frame.temporal.w>0. && state.w>0. && frame.reserved[1].x>0.)
+            bloomExposureScale=state.y/frame.reserved[1].x;
         float luminance=dot(exposed,float3(.2126,.7152,.0722));
         int debugMode=int(frame.finishBloom.y+.5);
         if(frame.finishBloom.z>0. && debugMode>0) {
             o.display=float4(finishDebug(debugMode,exposed,mv,historyWeight),-1);
         } else {
             [branch] if(frame.finishBloom.z>0. && frame.finishBloom.x>0.)
-                exposed+=opticalBloom(pixel,bloomCenter)*(frame.finishBloom.x*.25);
+                exposed+=opticalBloom(pixel,bloomCenter)*(frame.finishBloom.x*.25/bloomExposureScale);
             o.display=float4(exposed,luminance);
         }
     }

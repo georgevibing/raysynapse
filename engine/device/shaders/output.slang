@@ -6,6 +6,7 @@ static const uint OUTPUT_BINS=128u;
 static const float METER_FLOOR=-14.f; // log2 cd/m2 of the darkest voting pixel
 static const float METER_SPAN=32.f;   // log2 range covered by the bins
 static const float FRACTION_SCALE=255.f;
+static const uint STATE_STRIDE=16u; // float4 per view slot: 256 bytes, a WebGPU storage offset.
 
 // Bin position of a scene luminance in cd/m2, or a negative value for a pixel
 // too dark to vote. The integer part is the bin, the rest the place inside it.
@@ -100,7 +101,7 @@ void adaptExposure(uint index:SV_GroupIndex) {
             kept+=taken;
         }
     }
-    uint slot=output.view.x*2u;
+    uint slot=output.view.x*STATE_STRIDE;
     float4 last=states[slot];
     bool valid=last.w>0. && output.exposure.z==0.;
     float metered, target;
@@ -146,7 +147,7 @@ float4 psOutput(float4 position:SV_Position):SV_Target0 {
         return float4(lin*output.display.z,1);
 #endif
     }
-    float gain=output.exposure.y>0. ? states[output.view.x*2u].y : output.exposure.x;
+    float gain=output.exposure.y>0. ? states[output.view.x*STATE_STRIDE].y : output.exposure.x;
     float3 exposed=max(0,c.rgb*(gain/output.exposure.x));
     if(!hdr) {
         if(output.display.w>0.) return float4(toFinishedDisplay(exposed,output.tone),1);

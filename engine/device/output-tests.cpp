@@ -179,14 +179,8 @@ void curve() {
         expect(std::abs(outputMath::outputGrey(card, filmic, 1, 1000 / 203.f) / sdr - 1) < .01,
                "a metered card keeps its SDR level");
     }
-    // Display value 1 is paper white. scRGB 1 is 80 nits, so the output scale
-    // is paperWhite / 80 and the encoding is linear.
-    for (const double paperWhite : {80., 203., 400.}) {
-        const double scale = paperWhite / detail::scRgbWhite;
-        expect(std::abs(1 * scale * 80 - paperWhite) / paperWhite < .01, "paper white maps to its nits");
-        // Peak 1000 nits at headroom 1000 / paperWhite.
-        expect(std::abs((1000 / paperWhite) * scale * 80 - 1000) < 1e-9, "headroom reaches the peak in nits");
-    }
+    // Paper white in scRGB (display value 1 times paperWhite / 80) is measured on the GPU:
+    // kit-check --exposure reads the HDR captures back to one FP16 code.
     // Extended sRGB: 0.5 encodes to about 0.735 and 1 to 1. Values above 1 grow.
     expect(std::abs(outputMath::srgbEncode(1) - 1) < 1e-6f && std::abs(outputMath::srgbEncode(.5f) - .7354f) < 1e-3f,
            "sRGB encoding");
@@ -197,20 +191,68 @@ void curve() {
 }
 
 void tracking() {
-    detail::OutputTrack track(3);
-    expect(track.begin(1, .5f, true) == .5f, "first frame uses the host exposure");
-    expect(track.historyScale(1, .5f) == 1, "no history scale before a frame");
-    track.read(1, {3, .1f, 3, 1});
-    expect(track.begin(1, .5f, false) == .1f, "a reading after the cut becomes the pre-exposure");
-    expect(std::abs(track.historyScale(1, .1f) - .2f) < 1e-7f, "history rescales by the ratio");
-    track.read(1, {4, .05f, 4, 1});
-    expect(track.latest(1)->gain == .1f, "an older or equal frame does not replace a reading");
-    (void)track.begin(1, .5f, true); // frame 3 cuts
-    expect(track.begin(1, .5f, false) == .5f, "readings before a cut are ignored");
-    track.read(1, {2, .2f, 2, 3});
-    expect(track.begin(1, .5f, false) == .2f, "a reading at the cut is used");
-    track.forget(1);
-    expect(!track.latest(1), "forget clears the slot");
+    using Reading = ExposureReading;
+    constexpr auto lag = detail::OutputTrack::latency;
+    {
+        detail::OutputTrack track(3);
+        // Manual views always store the host exposure, whatever readings exist.
+        expect(track.begin(1, .5f, true, false) == .5f, "manual frame uses the host exposure");
+        expect(track.historyScale(1, .5f) == 1, "no history scale before a frame");
+        track.read(1, track.generation(1), {0, .1f, 0, 1});
+        expect(track.begin(1, .5f, false, false) == .5f, "manual ignores readings");
+    }
+    {
+        // Automatic: frame n stores the reading of frame n - latency, so the stored values
+        // do not depend on when readings arrive.
+        detail::OutputTrack early(3), late(3);
+        std::vector<float> a, b;
+        for (std::uint64_t n = 1; n <= 12; ++n) {
+            const auto reading = [&](std::uint64_t f) { return Reading{0, 1.f / float(f + 1), 0, f}; };
+            a.push_back(early.begin(1, 1, n == 1, true));
+            early.read(1, early.generation(1), reading(n)); // Arrives at once.
+            b.push_back(late.begin(1, 1, n == 1, true));
+            if (n > 2)
+                late.read(1, late.generation(1), reading(n - 2)); // Arrives two frames late.
+        }
+        expect(a == b, "pre-exposure does not depend on reading arrival within the latency");
+        for (std::uint64_t n = 1; n <= 12; ++n)
+            expect(a[n - 1] == (n <= lag ? 1.f : 1.f / float(n - lag + 1)), "frame n stores the reading of n - latency");
+    }
+    {
+        detail::OutputTrack track(3);
+        for (int n = 0; n < 6; ++n)
+            (void)track.begin(1, 1, n == 0, true);
+        track.read(1, track.generation(1), {0, .25f, 0, 2});
+        expect(track.begin(1, 1, false, true) == .25f, "a missing reading falls back to the newest older one");
+        (void)track.begin(1, 1, true, true); // Frame 8 cuts.
+        for (int n = 0; n < 3; ++n)
+            expect(track.begin(1, .5f, false, true) == .5f, "readings before a cut are ignored");
+        track.read(1, track.generation(1), {0, .2f, 0, 8});
+        expect(track.begin(1, .5f, false, true) == .2f, "the reading of the cut frame is used");
+        track.read(1, track.generation(1), {0, .3f, 0, 99});
+        expect(track.latest(1)->gain == .2f, "a reading of a frame not drawn yet is dropped");
+    }
+    {
+        // History scale follows every frame, also frames drawn without the output pass.
+        detail::OutputTrack track(3);
+        (void)track.historyScale(0, .1f);   // Automatic frame at .1.
+        (void)track.historyScale(0, .4f);   // Manual SDR frame at .4, no output pass.
+        expect(track.historyScale(0, .4f) == 1, "switching on HDR in manual keeps the history scale at 1");
+    }
+    {
+        // A slot given to another view drops readings still on their way.
+        detail::OutputTrack track(3);
+        const auto old = track.generation(2);
+        for (int n = 0; n < 40; ++n)
+            (void)track.begin(2, 1, n == 0, true);
+        track.forget(2);
+        expect(track.generation(2) != old, "forget starts a new generation");
+        (void)track.begin(2, 1, true, true);
+        track.read(2, old, {9, .001f, 9, 1});
+        expect(!track.latest(2), "a reading of the replaced view is dropped");
+        track.read(2, track.generation(2), {-3, 16, -3, 1});
+        expect(track.latest(2) && track.latest(2)->metered == -3, "a reading of the new view is kept");
+    }
     float state[8]{1.5f, .25f, 1.f, 1.f, 0, 0, 0, 0};
     const unsigned frame = 77;
     std::memcpy(state + 4, &frame, 4);

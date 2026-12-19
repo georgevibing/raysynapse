@@ -17,7 +17,8 @@ namespace engine::gpu::d3d12 {
 class OutputPass {
   public:
     static constexpr UINT SLOTS = 1 + UINT(maxTargets);
-    static constexpr UINT RING = 64; // Readback entries of 32 bytes.
+    static constexpr UINT RING = 64;    // Readback entries of 32 bytes.
+    static constexpr UINT STRIDE = 256; // Bytes of state per view slot, as output.slang lays them out.
 
     void create(Context& context, const std::filesystem::path& directory) {
         const D3D12_DESCRIPTOR_RANGE image{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0, 0, 0};
@@ -45,7 +46,7 @@ class OutputPass {
         const auto uav = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
         bins = context.buffer(detail::outputBins * 2 * 4, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT,
                               L"Exposure histogram", uav);
-        states = context.buffer(SLOTS * 32, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT,
+        states = context.buffer(SLOTS * STRIDE, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT,
                                 L"Exposure states", uav);
         readback = context.buffer(RING * 32, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_HEAP_TYPE_READBACK,
                                   L"Exposure readback");
@@ -93,7 +94,9 @@ class OutputPass {
 
     // After the resolve: the linear image is in the render target state and the
     // output target is bound for drawing. Leaves the linear image readable.
-    void record(List& list, const detail::OutputFrame& frame, D3D12_CPU_DESCRIPTOR_HANDLE output, bool hdrOutput) {
+    // generation stamps the reading so a slot given to another view drops it.
+    void record(List& list, const detail::OutputFrame& frame, D3D12_CPU_DESCRIPTOR_HANDLE output, bool hdrOutput,
+                std::uint32_t generation) {
         const UINT slot = frame.view.x;
         auto& linear = *images.at(slot).Get();
         constexpr auto shaderRead =
@@ -110,24 +113,25 @@ class OutputPass {
             list.SetComputeRootDescriptorTable(1, heap.gpu(slot));
             list.SetComputeRootUnorderedAccessView(2, bins->GetGPUVirtualAddress());
             list.SetComputeRootUnorderedAccessView(3, state.GetGPUVirtualAddress());
-            transition(list, *bins.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-            transition(list, state, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            move(list, *bins.Get(), binsState, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            move(list, state, statesState, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
             list.SetPipelineState(meter.Get());
             list.Dispatch((frame.view.y / 2 + 16) / 16, (frame.view.z / 2 + 16) / 16, 1);
             uavBarrier(list, *bins.Get());
             list.SetPipelineState(adapt.Get());
             list.Dispatch(1, 1, 1);
             uavBarrier(list, state);
-            transition(list, state, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-                       D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_COPY_SOURCE);
+            uavBarrier(list, *bins.Get()); // Cleared for the next view in this list.
+            move(list, state, statesState, readable);
             // Keep the reading without waiting. Skip it if the ring entry is still on its way.
             auto& entry = ring[next];
             if (!entry.pending) {
-                list.CopyBufferRegion(readback.Get(), next * 32, &state, slot * 32, 32);
-                entry = {0, slot, true, true};
+                list.CopyBufferRegion(readback.Get(), next * 32, &state, slot * STRIDE, 32);
+                entry = {0, slot, generation, frame.frame.x, true, true};
                 next = (next + 1) % RING;
             }
         }
+        move(list, state, statesState, readable);
         list.SetGraphicsRootSignature(root.Get());
         list.SetGraphicsRoot32BitConstants(0, words, &frame, 0);
         list.SetGraphicsRootDescriptorTable(1, heap.gpu(slot));
@@ -139,8 +143,25 @@ class OutputPass {
         transition(list, linear, shaderRead, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     }
 
+    // Wait until the reading of one frame of a view is on the CPU, if it was submitted and is
+    // still on the GPU. The frame's own slot would be waited for before reuse in any case.
+    void await(Context& context, UINT slot, std::uint64_t frame) {
+        for (const auto& entry : ring)
+            if (entry.pending && !entry.unsubmitted && entry.slot == slot && entry.frame == std::uint32_t(frame)) {
+                context.wait(entry.serial);
+                return;
+            }
+    }
+
+    // Before a resolve that reads the view's state: GPU address of its 256 bytes.
+    D3D12_GPU_VIRTUAL_ADDRESS stateFor(List& list, UINT slot) {
+        move(list, *states.Get(), statesState, readable);
+        return states->GetGPUVirtualAddress() + UINT64(slot) * STRIDE;
+    }
+
     // The list holding the entries recorded since the last call was submitted.
     void submitted(UINT64 serial) {
+        binsState = statesState = D3D12_RESOURCE_STATE_COMMON;
         for (auto& entry : ring)
             if (entry.pending && entry.unsubmitted) {
                 entry.serial = serial;
@@ -149,6 +170,7 @@ class OutputPass {
     }
     // A failed submission records nothing that will ever finish.
     void abandon() {
+        binsState = statesState = D3D12_RESOURCE_STATE_COMMON;
         for (auto& entry : ring)
             if (entry.unsubmitted)
                 entry = {};
@@ -168,7 +190,7 @@ class OutputPass {
                 continue;
             float values[8];
             std::memcpy(values, mapped.data() + i * 32, sizeof(values));
-            read(entry.slot, detail::parseReading(values));
+            read(entry.slot, entry.generation, detail::parseReading(values));
             entry = {};
         }
     }
@@ -177,8 +199,20 @@ class OutputPass {
     struct Entry {
         UINT64 serial = 0;
         UINT slot = 0;
+        std::uint32_t generation = 0; // OutputTrack generation of the slot when recorded.
+        std::uint32_t frame = 0;      // The view's frame number, low 32 bits.
         bool pending = false, unsubmitted = false;
     };
+    // States of the two buffers in the list being recorded. Buffers decay to COMMON
+    // when a list finishes, so every list starts from COMMON.
+    D3D12_RESOURCE_STATES binsState = D3D12_RESOURCE_STATE_COMMON, statesState = D3D12_RESOURCE_STATE_COMMON;
+    void move(List& list, ID3D12Resource& resource, D3D12_RESOURCE_STATES& now, D3D12_RESOURCE_STATES wanted) {
+        if (now != wanted)
+            transition(list, resource, now, wanted);
+        now = wanted;
+    }
+    static constexpr auto readable = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE |
+                                     D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_COPY_SOURCE;
     ComPtr<ID3D12RootSignature> root;
     Pipeline meter, adapt, sdr, hdr;
     Resource bins, states, readback;
@@ -194,15 +228,15 @@ class OutputPass {
         list.ResourceBarrier(1, &barrier);
     }
     void zero(List& list, Context& context) {
-        const UINT64 bytes = SLOTS * 32 + detail::outputBins * 8;
+        const UINT64 bytes = SLOTS * STRIDE + detail::outputBins * 8;
         auto upload = context.buffer(bytes, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD,
                                      L"Exposure reset");
         {
             const Mapping mapped(*upload.Get());
             std::memset(mapped.data(), 0, size_t(bytes));
         }
-        list.CopyBufferRegion(states.Get(), 0, upload.Get(), 0, SLOTS * 32);
-        list.CopyBufferRegion(bins.Get(), 0, upload.Get(), SLOTS * 32, detail::outputBins * 8);
+        list.CopyBufferRegion(states.Get(), 0, upload.Get(), 0, SLOTS * STRIDE);
+        list.CopyBufferRegion(bins.Get(), 0, upload.Get(), SLOTS * STRIDE, detail::outputBins * 8);
         staging = std::move(upload);
     }
     Resource staging;
