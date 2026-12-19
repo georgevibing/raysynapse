@@ -12,7 +12,7 @@ cd ../my-game
 ./dev
 ```
 
-In PowerShell type `./dev.cmd`. A robot appears and drives with **W A S D**. To play your own model, put its `.glb` in `models/`, delete `robot.glb` and run again. Add `--web` for the browser player, or [play the unchanged starter](https://georgevibing.github.io/raysynapse/starter/) first.
+In PowerShell type `./dev.cmd`. A robot appears and drives with **W A S D**. To play your own model, put its `.glb` in `models/`, name it and its clips in `game.json` and run again. The build tells you if a clip is missing. Add `--web` for the browser player, or [play the unchanged starter](https://georgevibing.github.io/raysynapse/starter/) first.
 
 ```sh
 ./dev package

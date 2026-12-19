@@ -16,14 +16,15 @@ Move with WASD or the arrow keys. Press 1, 2 or 3 for the standard, toon and dis
 | Change | Where |
 | --- | --- |
 | Rules, camera, light and text | [main.cpp](main.cpp) |
-| Animation | `model.play("walk")` in [main.cpp](main.cpp) loops the first clip whose name contains that word |
-| Models | Put `.glb` files in [models](models), delete `robot.glb` and run again. The first by name is the player |
+| The player and its actions | [game.json](game.json) names the player's file in [models](models) and the clip each action plays |
+| Animation | `model.play("walk")` in [main.cpp](main.cpp) blends to the clip that `game.json` gives the action `walk` |
+| Scenery | Every other `.glb` in [models](models). Adding one never changes the player |
 | Surface shaders | [shaders](shaders), then the name in `CMakeLists.txt` and in `Quality::shaders` |
 | Fonts | [fonts](fonts), then the file name in `main.cpp` |
 | Keys, window and loading | [host](host) |
 | Title | `raysynapse.json` |
 
-Each model is scaled so its longest side is 1.6 m. The player uses clips named like `Walk` and `Idle`, or the first clip in the file. The build prints the names it found. Export walks in place, without forward movement.
+Each model is scaled so its longest side is 1.6 m. The build prints the clips it found in each file. If `game.json` asks for a clip the file does not have, for example after an action was renamed in Blender, the build stops, lists the clips the file does have and keeps the game you built last. Export walks in place, without forward movement.
 
 `NotoSansCJK-sample.ttf` holds only the characters of the sample greetings. Replace it with a full font before writing your own Japanese, Chinese or Korean text. Missing characters show as a box.
 
@@ -85,7 +86,8 @@ Both settings use the same device and reserve extra GPU memory at startup. If th
 
 - **A tool is missing.** The message names it and how to install it. `./dev doctor` lists them all. Windows needs Node.js 24, git and Visual Studio 2022 or newer with Desktop development with C++. The browser build needs Node.js 24, git, CMake, Ninja and Emscripten.
 - **The renderer cannot be fetched.** Check the connection and that `renderer.revision` in `raysynapse.json` is a commit that exists at `renderer.repository`.
-- **A model is rejected.** A failed model import keeps the last working player. Fix the file named in the message or move it outside `models/` and run again. Check the printed clips too. An accepted still model can replace animation.
+- **A model is rejected.** A failed model import keeps the last working player. Fix the file named in the message or move it outside `models/` and run again.
+- **A clip or the player's file is not found.** The message lists the clips or files that exist. Change the name in Blender or in `game.json`.
 - **An edit does not show up.** Files restored from an archive can carry old dates, and the build then skips them. Run `./dev build --clean`.
 - **A build is interrupted.** Keep the last working player. If the error names a backup folder, recover those files first. Retry with one build at a time per target.
 - **The folders moved.** Correct or delete `raysynapse.local.json`.

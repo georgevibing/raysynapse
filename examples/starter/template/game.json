@@ -1,0 +1,9 @@
+{
+  "player": {
+    "model": "robot.glb",
+    "actions": {
+      "idle": "Idle",
+      "walk": "Walk"
+    }
+  }
+}

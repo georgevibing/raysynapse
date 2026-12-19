@@ -12,6 +12,29 @@
 | [Run Night Shift](night-shift.md) with `./dev.cmd game -- --pipeline`. Change resolution, press V and return. | [Six Windows switches](#keep-the-camera-switch-under-one-frame) took 3.16–3.43 ms with prepared layouts. The [filtered sphere](#keep-the-route-signal-visible) stayed visible in all 153 browser frames at quarter scale. The [moving lantern](#read-the-lantern-in-motion) changed colour without a trail. | [Rebuilding stalled both players](#change-coverage-during-play). [Prepared coverage and shadows](#keep-the-quality-switch-on-one-device) passed. Compare complete presets on a moving route. Measure the halo separately from source visibility, retain the first frames after a cut and include the cost of the spare layout. |
 | [Bend the ticket](../examples/night-line/README.md#bend-the-ticket) and [play effects beside a rig](fx-runtime.md#repeat-the-range-check). | All 452 corners of the [print](#keep-the-ink-on-the-paper) followed the paper for 121 ticks. [Tidal Relay](#animate-a-surface-while-the-world-streams) adds overlapping marks during live streaming. [Live replacement](#live-asset-replacement) rejected a bad import while keeping the previous scene. | [The stamped take survived an edit](#edit-a-blender-take-without-losing-the-frame). Combine imported motion, decals, particles and camera edits. Repeat in an unrelated application, including motion vectors, shadow checks and off controls. |
 
+## Name the player and trust the import
+
+**19 December 2026 · Adoption P0.2 · Passed on the RTX 4090.** The [adoption review](roadmap.md#make-it-easy-to-adopt) found that the starter picked its player by file name order and played the first clip when a name did not match, so a renamed action played the wrong animation without a word. The browser viewer and the game also gave different answers about the same file.
+
+**What changed.** [`game.json`](../examples/starter/README.md#use-your-own-model) names the player's model and the clip of each action, and the build checks both. The model import moved into the renderer as [`engine/animation/model.mjs`](../engine/animation/README.md#import-a-model-for-play), used by games and by the viewer, with one report. It now reads Draco and WebP, moves a shared texture transform into the UVs and keeps the pattern of a glow texture in the alpha of the ORM map, which the shaders multiply into emission.
+
+**Replay.** Create a game with `./dev.cmd new ../my-game` and build it. Copy any other `.glb` into `models/` under a name that sorts before `robot.glb` and build again. Rename the Walk action in the robot's file and build. Then set `"walk": "Pace"` in `game.json` and build. For the viewer run `node engine/animation/model.mjs model.glb out/model` and open the file it names with `out/viewer/player/model-viewer.exe`.
+
+| Check | Result |
+|---|---|
+| `a-barrel.glb` added before `robot.glb` | The robot stayed the player on D3D12 and in Chromium. The model list starts with `robot.pack idle=0 walk=1` |
+| Walk renamed to Pace in the file | The build stopped with `has no clip named "Walk" for the action "walk"` and `Its clips are "Idle", "Pace"`. The player built before still ran and drew the same frame 150 byte for byte |
+| `"walk": "Pace"` in `game.json` | Built, and frame 150 matched the frame from before the rename byte for byte |
+| `game.json` names `Robot.glb` | The build stopped, listed the three files in `models/` and suggested `robot.glb` |
+| Animated box with a glow texture and a texture transform of offset 0.25, rotation 45° and scale 2 | Only the rings glow, in their own colour, tiled and turned with the base pattern. D3D12, Chromium and the Windows viewer show the same |
+| The same box with Draco geometry, and with WebP textures and no PNG copy | Both imported with their clip. The Draco one was played on D3D12 and in Chromium |
+| A glow texture with an orange half and a blue half | Imported. The pattern glows in one averaged colour and the report says so |
+| KTX2 textures without a PNG or JPEG copy | Refused before compiling, with the reason and what to export instead. Checked by the importer test |
+| Viewer example scene, before and after the shader change | The D3D12 capture is byte for byte the same |
+| Browser viewer, robot dropped | The report starts with `In a game` and `robot.glb plays Idle, Walk`, the importer's own line |
+
+**Limits.** A glow texture becomes a pattern in one colour. Several glow colours on one material are averaged, and the report asks for one material per colour. KTX2 needs a PNG or JPEG copy in the file. There is no Basis decoder in the import. The browser viewer still packs a dropped file as a still in the page. It now states what the game import does, and the Windows viewer shows it. Transmission, clear coat, sheen and similar extensions are listed and not drawn. All runs used one RTX 4090 with D3D12 and Chromium 160.
+
 ## Clone a game and rebuild it with its own renderer
 
 **19 December 2026 · Adoption P0.1 · Passed on the RTX 4090.** An [adoption review](roadmap.md#make-it-easy-to-adopt) of `372bca4` built a fresh starter in 38 s and played it on both backends. It also found that the project followed a path to a checkout, the Windows program needed an installed C++ runtime, there was no package step and the tests that import models could skip in CI. This change makes [a generated game stand alone](../examples/starter/README.md#the-renderer-is-pinned).

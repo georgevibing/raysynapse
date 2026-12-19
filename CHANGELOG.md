@@ -6,6 +6,8 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Added
 
+- [`game.json`](examples/starter/README.md#use-your-own-model) names the player's model and the clip each action plays. Other models are scenery, so adding one never changes the player. A clip that is missing after a rename stops the build, which lists the clips the file has and keeps the last working game.
+- Games and the viewer [import models the same way](engine/animation/README.md#import-a-model-for-play) through `engine/animation/model.mjs` and print the same report. It now reads Draco geometry and WebP images, keeps a texture offset, rotation and scale shared by a material's maps, and keeps the pattern of a glow texture. Material extras that are not drawn are listed. The browser viewer's import report starts with what a game will do with the dropped file.
 - A project made with `./dev new` now [stands alone](examples/starter/README.md#the-renderer-is-pinned). `raysynapse.json` pins one renderer commit, `./dev` restores it into the project and `./dev upgrade` moves it. `./dev package` writes `dist/windows/<Name>.exe` with its files, a static `dist/web` folder and an archive of each. `./dev serve` tests the web folder from a subfolder. The Windows program no longer needs the Visual C++ runtime installed and opens without a console window.
 - The browser player [checks WebGPU before the large download](examples/starter/README.md#share-it) and tells the player what to do in their browser. It shows download progress and can link to a Windows build.
 - [create-raysynapse](packages/create-raysynapse/README.md) creates the same project without a checkout. It is assembled and tested from its packed archive in CI and is not published to npm yet.
@@ -19,6 +21,8 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Changed
 
+- The alpha of a material's ORM map now [scales its emission](docs/meshes.md#paint-and-texture). Maps with an alpha of 255, and materials without an ORM map, look as before. Set the alpha to 255 in any ORM map of your own that left it at another value on a glowing material.
+- A starter project needs `game.json`. Projects created earlier keep choosing the first model by name with their own files. To adopt it, copy `game.json`, `CMakeLists.txt`, `host/world.hpp` and the `play` lines of `main.cpp` from a new project.
 - New projects start with `./dev` in place of `node run.mjs`, and `host/web/host.mjs` became `host.js` so that every web host serves it. Projects created earlier keep working with the checkout named in their `"root"`. To adopt the pin, create a new project and copy your `main.cpp`, `models/`, `shaders/` and `fonts/` into it.
 
 ## [0.1.0-alpha.3](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.3) · 2026-12-18

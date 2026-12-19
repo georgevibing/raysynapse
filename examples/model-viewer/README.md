@@ -83,6 +83,20 @@ Editing a finish activates Studio. On Windows try `--studio --bloom 0.12 --debug
 
 On viewports narrower than `1350 px`, the **Controls** panel starts collapsed; open it from the dock. `prefers-reduced-motion: reduce` stops an active light sweep.
 
+## Check a model for a game
+
+Games import a `.glb` with [engine/animation/model.mjs](../../engine/animation/model.mjs). Run the same import here to see the model as a game will show it, with its clips, glow and texture mapping.
+
+```sh
+pnpm install --frozen-lockfile
+node engine/animation/model.mjs hero.glb out/hero
+out/viewer/player/model-viewer.exe out/hero.rig
+```
+
+The command prints what it kept, what it left out and what to fix, and writes `out/hero.rig` for a model with animation or `out/hero.pack` for a still one. Press **N** and **M** to step through the clips. The [starter guide](../starter/README.md#what-an-export-can-contain) lists what an export can contain.
+
+A file dropped on the browser viewer is packed in the page as a still, which is quicker and leaves out animation, compression and glow textures. Its import report starts with **In a game** and the lines the importer above would print, so both places give the same answer about the file.
+
 ## Local GLB import and limits
 
 In the web viewer, [use an exported perspective camera](../../docs/import-report.md#check-a-blender-camera) under **Controls → Camera**. The default opens in orbit. Camera metadata stays separate from the packed mesh.

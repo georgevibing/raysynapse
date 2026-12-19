@@ -22,7 +22,7 @@ for (const [module,file,short] of [
 copyFileSync("LICENSE",output+"/license.txt");
 // Only ship player files. Never copy a build tree, a review or a local cache.
 // Preserve the verified release under /viewer/. Studio follows the current source.
-for (const [name,route,modules] of [["viewer","studio",["camera.mjs","glb-camera.mjs","import-report.mjs","pack-glb.mjs",
+for (const [name,route,modules] of [["viewer","studio",["camera.mjs","glb-camera.mjs","import-report.mjs","model-report.mjs","pack-glb.mjs",
                                                       "quality.mjs","studio.mjs","styles.css","viewer-ui.mjs"]],
                                   ["game","night-shift",["game.mjs","input.mjs","station.mjs"]],
                                   ["orbit","tidal-relay",["orbit.mjs"]]]) {

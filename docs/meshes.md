@@ -77,7 +77,7 @@ auto ink = b.material({.name="ink", .roughness=.65f}, {.albedo=swatch});
 b.mesh(kite, ink, glm::translate(glm::mat4(1), {-1.5f,0,0}));
 ```
 
-Supply tightly packed mips in descending size, one or more levels. Use sRGB8 or sRGB BC7 for albedo. Use linear RGBA8, RGBA16F or BC7 for normal and ORM (occlusion, roughness, metallic). BC7 needs base dimensions divisible by four and device support. Use RGBA8 for a portable fallback. The builder checks dimensions up to 16,384 per axis, mip lengths and format, with a 512 MiB limit per texture. Your device may have lower limits. See [asset preparation](../engine/assets/README.md) for image import.
+Supply tightly packed mips in descending size, one or more levels. Use sRGB8 or sRGB BC7 for albedo. Use linear RGBA8, RGBA16F or BC7 for normal and ORM (occlusion, roughness, metallic). BC7 needs base dimensions divisible by four and device support. Use RGBA8 for a portable fallback. The alpha of the ORM map scales the material's emission, so a glow can follow a pattern. Write 255 there for an even glow. A material without an ORM map glows evenly. The builder checks dimensions up to 16,384 per axis, mip lengths and format, with a 512 MiB limit per texture. Your device may have lower limits. See [asset preparation](../engine/assets/README.md) for image import.
 
 ## Place, animate and pick
 

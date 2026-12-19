@@ -78,6 +78,13 @@ if(EMSCRIPTEN)
             VERBATIM)
         list(APPEND staged_web "${dst}")
     endforeach()
+    # What a game import will do with a dropped file, in the importer's own words.
+    add_custom_command(
+        OUTPUT "${player_dir}/model-report.mjs"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${engine_root}/animation/model-report.mjs" "${player_dir}/model-report.mjs"
+        DEPENDS "${engine_root}/animation/model-report.mjs"
+        VERBATIM)
+    list(APPEND staged_web "${player_dir}/model-report.mjs")
     if(staged_web)
         add_custom_target(model-viewer-web-assets DEPENDS ${staged_web})
         add_dependencies(model-viewer model-viewer-web-assets)

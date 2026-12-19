@@ -15,12 +15,12 @@ using glm::vec2, glm::vec3, glm::vec4;
 class MyGame final : public host::Game {
     enum Look { standard = -1, toon = 0, dissolve = 1 };
 
-    host::World world; // The ground and every .glb in models/.
+    host::World world; // The ground and every .glb in models/. game.json names the player.
     text::Fonts fonts;
     text::Fonts::Id font;
     gpu::Hud hud;
     host::FreeFlight flight;
-    vec3 position{0}; // Of the first model. WASD moves it.
+    vec3 position{0}; // Of the player. WASD moves it.
     float heading = .5f, time = 0, resting = 0;
     Look look = standard;
     float lookTime = 0; // Seconds since the look changed.
@@ -77,10 +77,10 @@ class MyGame final : public host::Game {
         }
         for (std::size_t i = 0; i < world.models.size(); ++i) {
             auto& model = world.models[i];
-            // Any clip name works here. A model without animation hops instead.
-            model.play(i == 0 && speed > 0 ? "walk" : "idle");
-            const float hop = model.motion ? 0 : std::abs(std::sin(time * 9)) * .08f * speed;
-            // The first model plays. The others stand behind it, left and right.
+            // The player is first. game.json lists its actions and their clips. Scenery loops its first clip.
+            i ? model.loop() : model.play(speed > 0 ? "walk" : "idle");
+            // A player without animation hops instead. Scenery stands behind it, left and right.
+            const float hop = model.motion || i ? 0 : std::abs(std::sin(time * 9)) * .08f * speed;
             const vec3 seat(float((i + 1) / 2) * (i % 2 ? 2.4f : -2.4f), 0, -2);
             world.place(model, i ? seat : position + vec3(0, hop, 0), i ? time * .5f + float(i) : heading);
             for (auto& material : world.materials(model)) {

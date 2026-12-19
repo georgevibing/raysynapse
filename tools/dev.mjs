@@ -899,7 +899,7 @@ export async function main(argv, host = createHost()) {
         const dev = host.platform === "win32" ? "./dev.cmd" : "./dev";
         host.out([`Created ${title} in ${folder}`, "", `  cd "${folder}"`, `  ${dev}                  Build and play`,
           `  ${dev} --web            Play in the browser`, `  ${dev} package          Write dist/ to share`, "",
-          "Edit main.cpp. Put .glb models in models/. See README.md there."].join("\n"));
+          "Edit main.cpp. Put .glb models in models/ and name the player in game.json. See README.md there."].join("\n"));
         return 0;
       } catch (error) {
         throw error.user ? new DevError(error.message) : error;

@@ -59,7 +59,7 @@ void example(engine::render::Scene& scene, const engine::render::ViewInput& view
 | Field | Default | Meaning |
 |---|---|---|
 | `base` | `[1,1,1,1]` | Linear RGBA, each 0–1. Multiplies vertex colour and albedo. |
-| `emissive` | `[0,0,0]` | Linear RGB radiance, each 0–65504. |
+| `emissive` | `[0,0,0]` | Linear RGB radiance, each 0–65504. The alpha of the `orm` map scales it. |
 | `roughness`, `metallic` | `1`, `0` | Factors in 0–1 multiplying ORM green and blue. |
 | `normalScale` | `1` | Tangent normal XY multiplier, 0–8. |
 | `coat` | `0` | Strength in 0–1 of the secondary clear coat lobe. Film width follows roughness. |
@@ -67,7 +67,7 @@ void example(engine::render::Scene& scene, const engine::render::ViewInput& view
 | `alpha`, `cutoff` | `"opaque"`, `0.5` | `opaque`, `mask` or `blend`. Mask discards below the 0–1 cutoff. |
 | `doubleSided`, `unlit` | `false`, `false` | Disable back-face culling or use base plus emission without direct lighting. |
 | `albedo` | `""` | sRGB base colour and linear alpha, sRGB8 or BC7 sRGB. |
-| `normal`, `orm` | `""`, `""` | Linear tangent normal and packed occlusion / roughness / metallic, RGBA8, RGBA16F or BC7. |
+| `normal`, `orm` | `""`, `""` | Linear tangent normal and packed occlusion / roughness / metallic, RGBA8, RGBA16F or BC7. Alpha of `orm` is the emission pattern, 1 for an even glow. |
 
 The default device uses the single packed UV pair. The [ordinary glTF importers](../../docs/import-report.md#keep-the-right-uv-map) map the material's shared source set to UV0 before collecting the sidecar. Packed occlusion must use that same set. Use white in ORM red when there is no occlusion. [Brush orientation](surface.slang) falls back to isotropic shading for a degenerate tangent. `Instance.detail.xy` holds the brush direction times strength, `.z` the coat and `.w` the unlit flag. These lanes belong to this policy and the corresponding [surface shader](../device/shaders/mesh.slang). Assign different meanings only in matching custom passes. The host retains its existing draw IDs, packed material records and instance stride.
 

@@ -8,10 +8,10 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { inflateRawSync } from 'node:zlib';
 import { checkout, createProject, repositoryUrl, revisionOf } from './create.mjs';
-import { advise, importModel, packOcclusion, settle } from './import.mjs';
+import { ImportError, advise, bakeTransforms, bindActions, failure, foresee, foreseeLines, glbJson, importForGame, importModel, packGlow, packOcclusion, readGame, report, settle } from './import.mjs';
 import { fileName, foreign, imports, packageWeb, packageWindows, serveFolder, zip } from './package.mjs';
 import { SLANG, parse } from './run.mjs';
-import { publishModels } from './publish.mjs';
+import { gameList, publishModels } from './publish.mjs';
 import { check } from './template/host/web/support.js';
 
 const template = join(import.meta.dirname, 'template');
@@ -31,7 +31,7 @@ const pin = { repository: 'https://github.com/example/renderer.git', revision: '
 test('a project is complete, named and pinned to one renderer revision', (t) => {
   const { folder, title } = createProject(join(temporary(t), 'my-first_game'), { renderer: pin });
   assert.equal(title, 'My first game');
-  for (const file of ['main.cpp', 'raster.hpp', 'CMakeLists.txt', 'dev', 'dev.cmd', 'dev.mjs', 'README.md', '.gitignore', '.gitattributes', 'raysynapse.json',
+  for (const file of ['main.cpp', 'raster.hpp', 'CMakeLists.txt', 'dev', 'dev.cmd', 'dev.mjs', 'README.md', '.gitignore', '.gitattributes', 'raysynapse.json', 'game.json',
     'models/robot.glb', 'fonts/NotoSans.ttf', 'fonts/OFL.txt', 'shaders/toon.slang', 'shaders/dissolve.slang', 'host/web/host.js', 'host/web/support.js'])
     assert(existsSync(join(folder, file)), file);
   assert.deepEqual(JSON.parse(readFileSync(join(folder, 'raysynapse.json'), 'utf8')), { title, renderer: pin });
@@ -374,6 +374,96 @@ test('a failed replacement keeps the complete last playable model set until reco
   assert.equal(read('unlisted.pack'), 'unrelated');
 });
 
+test('game.json names the player and the clip of each action', (t) => {
+  const project = temporary(t);
+  const write = (value) => writeFileSync(join(project, 'game.json'), typeof value === 'string' ? value : JSON.stringify(value));
+  assert.throws(() => readGame(project), /game\.json is missing/);
+  write('{ "player": ');
+  assert.throws(() => readGame(project), /not valid JSON/);
+  for (const bad of [{}, { player: {} }, { player: { model: 'models/robot.glb' } }, { player: { model: 'robot.fbx' } }])
+    assert.throws(() => (write(bad), readGame(project)), /player\.model/, JSON.stringify(bad));
+  for (const actions of [['Walk'], { 'two words': 'Walk' }, { walk: 3 }, { walk: '' }])
+    assert.throws(() => (write({ player: { model: 'robot.glb', actions } }), readGame(project)), /player\.actions/, JSON.stringify(actions));
+  write({ player: { model: 'robot.glb' } });
+  assert.deepEqual(readGame(project), { player: { model: 'robot.glb', actions: {} } });
+  // The template's own file is valid and asks for the clips the sample robot has.
+  assert.deepEqual(readGame(template), { player: { model: 'robot.glb', actions: { idle: 'Idle', walk: 'Walk' } } });
+});
+
+test('a renamed clip stops the import and names what the file offers', () => {
+  const actions = { idle: 'Idle', walk: 'Walk' };
+  assert.deepEqual(bindActions('models/robot.glb', actions, ['Walk', 'Idle']), { idle: 1, walk: 0 });
+  assert.deepEqual(bindActions('models/rock.glb', {}, []), {});
+  const renamed = (() => { try { bindActions('models/robot.glb', actions, ['Idle', 'Pace']); } catch (error) { return error; } })();
+  assert(renamed instanceof ImportError);
+  assert.match(renamed.message, /models\/robot\.glb has no clip named "Walk" for the action "walk"\./);
+  assert.match(renamed.steps.join('\n'), /Its clips are "Idle", "Pace"\.[^]*game\.json/);
+  assert.doesNotMatch(renamed.message, /"Idle" for/); // The action that still matches is not reported.
+  const cased = (() => { try { bindActions('models/robot.glb', actions, ['idle', 'Walk']); } catch (error) { return error; } })();
+  assert.match(cased.message, /case sensitive\. It has "idle"/);
+  const still = (() => { try { bindActions('models/robot.glb', actions, [], 'More than eight influences on a vertex'); } catch (error) { return error; } })();
+  assert.match(still.message, /no animation the game can play/);
+  assert.match(still.steps.join('\n'), /eight influences[^]*"actions": \{\}/);
+  // Every tool prints these lines, so a viewer and a game say the same thing.
+  assert.deepEqual(failure('models/robot.glb', renamed).slice(0, 2),
+    ['models/robot.glb was not imported. models/robot.glb has no clip named "Walk" for the action "walk".', 'Its clips are "Idle", "Pace".']);
+  assert.deepEqual(report('models/robot.glb', { draws: 17, clips: ['Idle', 'Walk'], dropped: ['glow'], actions: { idle: 0, walk: 1 } }),
+    ['models/robot.glb imported, 17 draws, plays Idle, Walk', 'models/robot.glb: The player. idle plays Idle, walk plays Walk',
+      'models/robot.glb: Its glow texture was skipped. Put it on the same UV map as the other textures as a PNG, JPEG or WebP, or give glowing parts their own material with a plain emission colour.']);
+  assert.deepEqual(report('models/vase.glb', { draws: 2, leftOut: ['see-through glass', 'lights'] }),
+    ['models/vase.glb imported, 2 draws', 'models/vase.glb: It also asks for see-through glass, lights. Those are not shown.']);
+  assert.deepEqual(report('models/barrel.glb', { draws: 1 }), ['models/barrel.glb imported, 1 draw']);
+});
+
+test('adding a model never changes the player, and a wrong name lists the files', (t) => {
+  const stage = temporary(t);
+  writeFileSync(join(stage, 'robot.pack.json'), JSON.stringify({ clips: ['Idle', 'Walk'], actions: { idle: 0, walk: 1 } }));
+  const game = { player: { model: 'robot.glb', actions: { idle: 'Idle', walk: 'Walk' } } };
+  // a-barrel sorts first. The player still leads the list with its actions.
+  assert.equal(gameList(['a-barrel.pack', 'robot.pack', 'zebra.pack'], stage, game), 'robot.pack\tidle=0\twalk=1\na-barrel.pack\nzebra.pack\n');
+  assert.throws(() => gameList(['a-barrel.pack', 'Robot.pack'], stage, game), (error) => error instanceof ImportError &&
+    /names robot\.glb as the player, but models\/ holds a-barrel\.glb, Robot\.glb/.test(error.message) && /Use "Robot\.glb"/.test(error.steps[0]));
+  assert.throws(() => gameList([], stage, game), /models\/ is empty/);
+
+  const project = temporary(t), output = join(project, 'player-models');
+  writeFileSync(join(project, 'game.json'), JSON.stringify(game));
+  writeFileSync(join(stage, 'list.txt'), 'a-barrel.pack\nrobot.pack\n');
+  writeFileSync(join(stage, 'a-barrel.pack'), 'prop');
+  writeFileSync(join(stage, 'robot.pack'), 'actor');
+  publishModels(stage, output, project);
+  assert.equal(readFileSync(join(output, 'list.txt'), 'utf8'), 'robot.pack\tidle=0\twalk=1\na-barrel.pack\n');
+  // A later failure keeps this set, and the next good one removes what is no longer listed.
+  writeFileSync(join(project, 'game.json'), JSON.stringify({ player: { model: 'hero.glb' } }));
+  assert.throws(() => publishModels(stage, output, project), /names hero\.glb/);
+  assert.equal(readFileSync(join(output, 'list.txt'), 'utf8'), 'robot.pack\tidle=0\twalk=1\na-barrel.pack\n');
+  writeFileSync(join(project, 'game.json'), JSON.stringify(game));
+  writeFileSync(join(stage, 'list.txt'), 'robot.pack\n');
+  publishModels(stage, output, project);
+  assert(!existsSync(join(output, 'a-barrel.pack')));
+});
+
+test('the game import binds the sample robot and refuses it after a rename', converter, async (t) => {
+  const project = temporary(t), stage = join(project, 'stage'), robot = join(project, 'models/robot.glb');
+  mkdirSync(join(project, 'models'));
+  cpSync(join(template, 'models/robot.glb'), robot);
+  cpSync(join(template, 'game.json'), join(project, 'game.json'));
+  const good = await importForGame(robot, join(stage, 'robot.pack'), project);
+  assert.deepEqual(good.actions, { idle: 0, walk: 1 });
+  assert.deepEqual(JSON.parse(readFileSync(join(stage, 'robot.pack.json'), 'utf8')), { clips: ['Idle', 'Walk'], actions: { idle: 0, walk: 1 } });
+  // Scenery gets no actions, whatever clips it has.
+  cpSync(robot, join(project, 'models/a-copy.glb'));
+  assert.equal((await importForGame(join(project, 'models/a-copy.glb'), join(stage, 'a-copy.pack'), project)).actions, undefined);
+  assert.equal(JSON.parse(readFileSync(join(stage, 'a-copy.pack.json'), 'utf8')).actions, null);
+
+  const io = new gltf.NodeIO(), doc = await io.read(robot);
+  doc.getRoot().listAnimations().find((animation) => animation.getName() === 'Walk').setName('Pace');
+  await io.write(robot, doc);
+  await assert.rejects(importForGame(robot, join(stage, 'robot.pack'), project), (error) => error instanceof ImportError &&
+    /no clip named "Walk" for the action "walk"/.test(error.message) && /"Idle", "Pace"/.test(error.steps[0]));
+  // Nothing half-made is left for the install step to pick up.
+  assert(!existsSync(join(stage, 'robot.pack')) && !existsSync(join(stage, 'robot.pack.json')));
+});
+
 test('imports the sample model and rejects a damaged one with advice', converter, async (t) => {
   const folder = temporary(t), robot = join(template, 'models/robot.glb');
   const { clips } = await importModel(robot, join(folder, 'robot.pack'));
@@ -539,4 +629,173 @@ test('occlusion reaches the packed red channel and a missing map means none', co
   assert.deepEqual([...both.data.subarray(8, 12)], [255, 60, 70, 255]);
   shaded.setMetallicRoughnessTexture(surface).setOcclusionTexture(shade).getOcclusionTextureInfo().setTexCoord(1);
   assert.equal(await packOcclusion(doc, { PNG: png, decodeJPEG: async () => {} }), true);
+});
+
+// A square with a colour map and a glow map. Each option changes one thing an export can do.
+function glowing({ move = [0.25, 0, Math.PI / 2, 2, 2], glowMove = move, tints = [[255, 128, 0]], second = false } = {}) {
+  const doc = new gltf.Document(), buffer = doc.createBuffer();
+  const accessor = (type, ...values) => doc.createAccessor().setType(type).setArray(new Float32Array(values)).setBuffer(buffer);
+  const image = (paint) => {
+    const out = new png({ width: 4, height: 4 });
+    for (let i = 0; i < 16; ++i) out.data.set(paint(i % 4, i >> 2), i * 4);
+    return png.sync.write(out);
+  };
+  const texture = (name, paint) => doc.createTexture(name).setMimeType('image/png').setImage(image(paint));
+  // The left half glows at full strength, the next column at half, the rest is dark.
+  const glow = texture('glow', (x) => [...(tints[x % tints.length]).map((c) => (x === 0 ? c : x === 1 ? Math.round(c * 0.735) : 0)), 255]);
+  const material = doc.createMaterial('Panel').setBaseColorTexture(texture('paint', () => [200, 200, 200, 255]))
+    .setEmissiveTexture(glow).setEmissiveFactor([2, 2, 2]);
+  return { doc, material, glow, accessor, texture, finish(io, file) {
+    const primitive = doc.createPrimitive().setMaterial(material)
+      .setAttribute('POSITION', accessor('VEC3', 0, 0, 0, 1, 0, 0, 0, 1, 0))
+      .setAttribute('NORMAL', accessor('VEC3', 0, 0, 1, 0, 0, 1, 0, 0, 1))
+      .setAttribute('TEXCOORD_0', accessor('VEC2', 0, 0, 1, 0, 0, 1));
+    if (second) primitive.setAttribute('TEXCOORD_1', accessor('VEC2', 0, 0, .5, 0, 0, .5));
+    doc.createScene().addChild(doc.createNode('Panel').setMesh(doc.createMesh().addPrimitive(primitive)));
+    return { primitive, write: () => io.write(file, doc) };
+  }, async transform(extensions) {
+    const extension = doc.createExtension(extensions.KHRTextureTransform).setRequired(true);
+    const make = ([x, y, turn, sx, sy]) => extension.createTransform().setOffset([x, y]).setRotation(turn).setScale([sx, sy]);
+    if (move) material.getBaseColorTextureInfo().setExtension('KHR_texture_transform', make(move));
+    if (glowMove) material.getEmissiveTextureInfo().setExtension('KHR_texture_transform', make(glowMove));
+  } };
+}
+
+test('a texture offset, rotation and scale move into the UVs', converter, async (t) => {
+  const extensions = await import('@gltf-transform/extensions');
+  const made = glowing();
+  await made.transform(extensions);
+  const { primitive } = made.finish();
+  assert.deepEqual(bakeTransforms(made.doc), []);
+  // glTF: u' = cos*sx*u + sin*sy*v + x, v' = -sin*sx*u + cos*sy*v + y. A quarter turn, doubled, moved right.
+  const uv = [...primitive.getAttribute('TEXCOORD_0').getArray()].map((x) => Math.round(x * 1e6) / 1e6);
+  assert.deepEqual(uv, [0.25, 0, 0.25, -2, 2.25, 0]);
+  assert.equal(made.material.getBaseColorTextureInfo().getExtension('KHR_texture_transform'), null);
+  assert(!made.doc.getRoot().listExtensionsUsed().length);
+
+  // A glow with its own mapping cannot share the UVs. It is skipped and said so.
+  const apart = glowing({ glowMove: [0, 0, 0, 3, 3] });
+  await apart.transform(extensions);
+  apart.finish();
+  assert.deepEqual(bakeTransforms(apart.doc), ['glow']);
+  assert.deepEqual([apart.material.getEmissiveTexture(), ...apart.material.getEmissiveFactor()], [null, 0, 0, 0]);
+
+  // Colour and normal maps that disagree would be wrong either way, so the import stops.
+  const torn = glowing({ glowMove: null });
+  torn.material.setNormalTexture(torn.texture('bumps', () => [128, 128, 255, 255]));
+  await torn.transform(extensions);
+  torn.finish();
+  assert.throws(() => bakeTransforms(torn.doc), /textures of Panel use different texture mappings/);
+  assert.match(advise('The textures of Panel use different texture mappings'), /one Mapping node/);
+
+  const folder = temporary(t), io = new gltf.NodeIO().registerExtensions(extensions.ALL_EXTENSIONS);
+  const whole = glowing();
+  await whole.transform(extensions);
+  await whole.finish(io, join(folder, 'panel.glb')).write();
+  assert.deepEqual((await importModel(join(folder, 'panel.glb'), join(folder, 'panel.pack'))).dropped, []);
+});
+
+test('a glow texture keeps its pattern in the surface map and its colour in the factor', converter, async () => {
+  const tools = { PNG: png, decodeJPEG: async () => {} };
+  const made = glowing();
+  made.finish();
+  assert.deepEqual(await packGlow(made.doc, tools), []);
+  const packed = png.sync.read(Buffer.from(made.material.getMetallicRoughnessTexture().getImage()));
+  // No surface map before, so occlusion, roughness and metallic stay at one. Alpha holds the pattern.
+  const near = (data) => [...data].map((x) => (Math.abs(x - 128) < 3 ? 'half' : x)); // The second column is half as bright in linear light.
+  assert.deepEqual(near(packed.data.subarray(0, 16)), [255, 255, 255, 255, 255, 255, 255, 'half', 255, 255, 255, 0, 255, 255, 255, 0]);
+  assert.equal(made.material.getEmissiveTexture(), null);
+  assert.equal(made.material.getOcclusionTexture(), made.material.getMetallicRoughnessTexture());
+  // sRGB 255, 128, 0 is linear 1, 0.216, 0. The factor of two is kept.
+  const factor = made.material.getEmissiveFactor();
+  assert(Math.abs(factor[0] - 2) < 0.01 && Math.abs(factor[1] - 0.432) < 0.01 && factor[2] === 0, factor.join(' '));
+
+  // An existing surface map keeps its three channels.
+  const rough = glowing();
+  rough.material.setMetallicRoughnessTexture(rough.texture('surface', () => [255, 90, 200, 255]));
+  rough.finish();
+  assert.equal(await packOcclusion(rough.doc, tools), false);
+  assert.deepEqual(await packGlow(rough.doc, tools), []);
+  const both = png.sync.read(Buffer.from(rough.material.getMetallicRoughnessTexture().getImage()));
+  assert.deepEqual(near(both.data.subarray(0, 8)), [255, 90, 200, 255, 255, 90, 200, 'half']);
+
+  // Two colours cannot share one factor. The pattern stays and the note says what happened.
+  const mixed = glowing({ tints: [[255, 128, 0], [0, 64, 255]] });
+  mixed.finish();
+  assert.deepEqual(await packGlow(mixed.doc, tools), ['glowColour']);
+  assert(mixed.material.getEmissiveFactor().every((x) => x > 0));
+
+  // On another UV map the pattern would land in the wrong place, so it is skipped.
+  const apart = glowing({ second: true });
+  apart.material.getEmissiveTextureInfo().setTexCoord(1);
+  apart.finish();
+  assert.deepEqual(await packGlow(apart.doc, tools), ['glow']);
+  assert.deepEqual(apart.material.getEmissiveFactor(), [0, 0, 0]);
+
+  const dark = glowing({ tints: [[0, 0, 0]] });
+  dark.finish();
+  assert.deepEqual([await packGlow(dark.doc, tools), dark.material.getEmissiveFactor()], [[], [0, 0, 0]]);
+});
+
+test('Draco geometry and WebP textures import without another export', converter, async (t) => {
+  const extensions = await import('@gltf-transform/extensions');
+  const { compressTexture, draco } = await import('@gltf-transform/functions');
+  const draco3d = (await import('draco3dgltf')).default;
+  const folder = temporary(t);
+  const io = new gltf.NodeIO().registerExtensions(extensions.ALL_EXTENSIONS)
+    .registerDependencies({ 'draco3d.encoder': await draco3d.createEncoderModule(), 'draco3d.decoder': await draco3d.createDecoderModule() });
+  const robot = await io.read(join(template, 'models/robot.glb'));
+  await robot.transform(draco());
+  await io.write(join(folder, 'squeezed.glb'), robot);
+  assert(glbJson(readFileSync(join(folder, 'squeezed.glb'))).extensionsRequired.includes('KHR_draco_mesh_compression'));
+  const plain = await importModel(join(template, 'models/robot.glb'), join(folder, 'plain.pack'));
+  const squeezed = await importModel(join(folder, 'squeezed.glb'), join(folder, 'squeezed.pack'));
+  assert.deepEqual([squeezed.draws, squeezed.clips], [plain.draws, ['Idle', 'Walk']]);
+
+  const made = glowing({ move: null });
+  made.doc.createExtension(extensions.EXTTextureWebP).setRequired(true);
+  for (const texture of made.doc.getRoot().listTextures()) await compressTexture(texture, { targetFormat: 'webp', lossless: true });
+  await made.finish(io, join(folder, 'web.glb')).write();
+  assert.deepEqual(glbJson(readFileSync(join(folder, 'web.glb'))).images.map((image) => image.mimeType), ['image/webp', 'image/webp']);
+  assert.deepEqual((await importModel(join(folder, 'web.glb'), join(folder, 'web.pack'))).dropped, []);
+});
+
+test('the same words say what an import will do before it runs', converter, async (t) => {
+  const robot = glbJson(readFileSync(join(template, 'models/robot.glb')));
+  assert.deepEqual(foresee(robot), { clips: ['Idle', 'Walk'], refused: [], notes: [], leftOut: [] });
+  assert.deepEqual(foreseeLines('robot.glb', robot), ['robot.glb plays Idle, Walk']);
+  assert.equal(glbJson(new Uint8Array(40)), null);
+  // The names match what the import gives duplicate, unnamed and unshown clips.
+  const folder = temporary(t), io = new gltf.NodeIO();
+  await io.write(join(folder, 'swing.glb'), swinging());
+  const swing = glbJson(readFileSync(join(folder, 'swing.glb')));
+  assert.deepEqual(foresee(swing).clips, (await importModel(join(folder, 'swing.glb'), join(folder, 'swing.pack'))).clips);
+
+  const json = { scenes: [{ nodes: [0] }], nodes: [{ mesh: 0, skin: 0 }], meshes: [{ primitives: [{ attributes: {}, targets: [{}] }] }],
+    extensionsUsed: ['KHR_materials_transmission', 'KHR_lights_punctual'], materials: [{ emissiveTexture: { index: 0 } }] };
+  assert.deepEqual(foresee(json), { clips: [], refused: [], notes: ['skeleton', 'shapes'], leftOut: ['see-through glass', 'lights'] });
+  assert.deepEqual(foreseeLines('vase.glb', json).slice(-2), ['vase.glb: Its glow texture is kept as a pattern in one colour.',
+    'vase.glb: It also asks for see-through glass, lights. Those are not shown.']);
+  // A refusal is the first line the importer would print, with the same advice.
+  const squeezed = { textures: [{ extensions: { KHR_texture_basisu: { source: 0 } } }], images: [{ mimeType: 'image/ktx2' }] };
+  assert.deepEqual(foreseeLines('crate.glb', squeezed), ['crate.glb cannot be imported. It has KTX2 textures without a PNG or JPEG copy.',
+    'KTX2 textures need a PNG or JPEG copy in the file. Export textures as PNG, JPEG or WebP.']);
+  // The import refuses the same file with the same first line.
+  const source = readFileSync(join(template, 'models/robot.glb')), length = source.readUInt32LE(12);
+  const edited = { ...robot, extensionsUsed: ['KHR_texture_basisu'], images: [{ mimeType: 'image/ktx2', bufferView: 0 }],
+    textures: [{ extensions: { KHR_texture_basisu: { source: 0 } } }] };
+  const text = Buffer.from(JSON.stringify(edited).padEnd(Math.ceil(JSON.stringify(edited).length / 4) * 4));
+  const head = Buffer.alloc(20), rest = source.subarray(20 + length);
+  head.writeUInt32LE(0x46546c67, 0);
+  head.writeUInt32LE(2, 4);
+  head.writeUInt32LE(20 + text.length + rest.length, 8);
+  head.writeUInt32LE(text.length, 12);
+  head.writeUInt32LE(0x4e4f534a, 16);
+  writeFileSync(join(folder, 'crate.glb'), Buffer.concat([head, text, rest]));
+  const refusal = await importModel(join(folder, 'crate.glb'), join(folder, 'crate.pack')).then(() => null, (error) => error);
+  assert.deepEqual(failure('crate.glb', refusal).map((line) => line.replace('could not be', 'cannot be')), foreseeLines('crate.glb', edited));
+  assert.match(foresee({ extensionsRequired: ['VENDOR_shiny'] }).refused[0], /requires VENDOR_shiny/);
+  assert.match(foresee({ meshes: [{ primitives: [{ mode: 1 }] }] }).refused[0], /TRIANGLES/);
+  assert.deepEqual(failure('crate.glb', Error(foresee(squeezed).refused[0])).slice(0, 2).map((line) => line.replace('could not be', 'cannot be')),
+    foreseeLines('crate.glb', squeezed));
 });

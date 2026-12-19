@@ -85,7 +85,9 @@ struct Surface {
 };
 
 // Keep the entry point's interpolation attributes out of helper structures in WGSL.
-Surface readSurface(float2 uv,float4 color,float3 normal,float4 tangent,bool front,Instance a
+// The alpha of the ORM map scales the caller's copy of the emission, so a glow can follow a
+// pattern. A map without alpha reads as one and leaves the emission even.
+Surface readSurface(float2 uv,float4 color,float3 normal,float4 tangent,bool front,inout Instance a
 #ifdef SAMPLE_CUTOUTS
                     ,float2 du=float2(0),float2 dv=float2(0)
 #endif
@@ -93,11 +95,11 @@ Surface readSurface(float2 uv,float4 color,float3 normal,float4 tangent,bool fro
     Surface s;
 #ifdef SAMPLE_CUTOUTS
     s.base=color;
-    float3 maps=orm.SampleGrad(wrap,uv,du,dv).rgb;
+    float4 maps=orm.SampleGrad(wrap,uv,du,dv);
     float3 m=normalMap.SampleGrad(wrap,uv,du,dv).xyz*2-1;
 #else
     s.base=albedo.Sample(wrap,uv)*color*a.base;
-    float3 maps=orm.Sample(wrap,uv).rgb;
+    float4 maps=orm.Sample(wrap,uv);
     float3 m=normalMap.Sample(wrap,uv).xyz*2-1;
 #ifdef PHOTOMETRIC
     // Resolve near-Nyquist normal detail before selecting the GGX lobe.
@@ -140,6 +142,7 @@ Surface readSurface(float2 uv,float4 color,float3 normal,float4 tangent,bool fro
 #endif
     s.metal=saturate(a.surface.y*maps.b);
     s.ao=maps.r;
+    a.emissive.rgb*=maps.a;
     s.brush=materialBrush(a.detail,s.n,t,tangent.w*(front?1:-1));
     return s;
 }

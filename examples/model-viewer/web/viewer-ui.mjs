@@ -863,15 +863,32 @@ async function getPackGlb() {
   }
 }
 
+// What a game import does with the same file. It keeps clips, which this page's quick
+// preview leaves out, so say so in the importer's own words. Empty when the shared report
+// is missing from an older copy of the page.
+async function gameImportText(name, buffer) {
+  try {
+    const { foreseeLines, glbJson } = await import('./model-report.mjs');
+    const json = glbJson(buffer);
+    if (!json) return '';
+    const lines = foreseeLines(name, json);
+    return ['In a game', ...lines.map((line) => '  ' + line),
+      '  This page previews the rest pose. A game, or node engine/animation/model.mjs with the',
+      '  Windows viewer, imports the file as described here.'].join('\n');
+  } catch {
+    return '';
+  }
+}
+
 // All strings in the report can originate from the dropped file.
-function showImportReport(report, format, failure = '') {
+function showImportReport(report, format, failure = '', game = '') {
   const panel = document.getElementById('import-report');
   panel.hidden = !report && !failure;
   panel.open = Boolean(failure);
   panel.querySelector('summary').textContent = failure
     ? 'Last import failed'
     : 'Import report' + (report ? ' - ' + report.summary.badge : '');
-  panel.querySelector('pre').textContent = [failure, report && format(report)].filter(Boolean).join('\n');
+  panel.querySelector('pre').textContent = [failure, game, report && format(report)].filter(Boolean).join('\n\n');
   const save = panel.querySelector('button');
   save.hidden = !report;
   save.onclick = report ? () => {
@@ -899,7 +916,7 @@ async function loadGlbFile(file) {
   showToast(`Packing "${file.name}" locally…`, 'busy');
 
   let wroteInputPack = false;
-  let inspection, format;
+  let inspection, format, game = '';
   try {
     const buffer = await file.arrayBuffer();
     if (!hasGlbHeader(buffer)) {
@@ -908,6 +925,7 @@ async function loadGlbFile(file) {
       );
     }
 
+    game = await gameImportText(file.name, buffer);
     const tools = await getPackGlb();
     format = tools.format;
     const packed = await tools.packGlb(buffer, { fileName: file.name, camera: true });
@@ -965,13 +983,13 @@ async function loadGlbFile(file) {
     } else {
       hideToast();
     }
-    showImportReport(inspection, format);
+    showImportReport(inspection, format, '', game);
     announce(`Loaded ${state.scene.name}`);
     if (state.studioTouched) applyStudioToModule(state.module, state.studio);
     requestDraw({ resetHistory: true });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    showImportReport(error?.report ?? inspection, format, message);
+    showImportReport(error?.report ?? inspection, format, message, game);
     showToast(message, 'error');
     requestDraw();
   } finally {

@@ -99,7 +99,7 @@ The prebuilt browser archive (`raysynapse-0.1.0-alpha.3-web.zip`) includes a `li
 
 Core pack writing (`engine/assets/pack.mjs`), procedural fixtures and `examples/model-viewer` scripts (`model.mjs`, `serve.mjs`) use built-in Node.js modules only.
 
-Offline glTF compilation (`engine/assets/compile.mjs`, `engine/animation/compile.mjs` and `-DENGINE_TEST_GLTF=ON`) is optional in a source checkout and is one workflow that needs `pnpm install --frozen-lockfile`. It uses packages pinned in `package.json` and `pnpm-lock.yaml`, namely `@gltf-transform/core`, `@gltf-transform/extensions` and `@gltf-transform/functions` (`4.5.1`), `meshoptimizer` (`1.0.1`), `mikktspace` (`1.1.1`) and `pngjs` (`7.0.0`). They run offline in Node.js and are not linked into C++ or WebAssembly binaries. Inspect `node_modules/` in a source checkout before bundling any JavaScript tooling.
+Offline glTF compilation (`engine/assets/compile.mjs`, `engine/animation/compile.mjs` and `-DENGINE_TEST_GLTF=ON`) is optional in a source checkout and is one workflow that needs `pnpm install --frozen-lockfile`. It uses packages pinned in `package.json` and `pnpm-lock.yaml`, namely `@gltf-transform/core`, `@gltf-transform/extensions` and `@gltf-transform/functions` (`4.5.1`), `meshoptimizer` (`1.0.1`), `mikktspace` (`1.1.1`), `pngjs` (`7.0.0`) and `draco3dgltf` (`1.5.9`, Apache-2.0, the Draco decoder used by `engine/animation/model.mjs`). They run offline in Node.js and are not linked into C++ or WebAssembly binaries. Inspect `node_modules/` in a source checkout before bundling any JavaScript tooling.
 
 The optional Basis Universal KTX2 transcoder (`engine/assets/textures.mjs`) is not included or downloaded and loads only when a user passes a local directory path on the command line.
 

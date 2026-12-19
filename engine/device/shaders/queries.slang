@@ -68,8 +68,10 @@ float3 incoming(float3 p,float3 d,float distance,float rough) {
     float lod=log2(1+8*rough*q.CommittedRayT());
     uint j=offsets[id].y;
     float3 base=maps[NonUniformResourceIndex(j)].SampleLevel(wrap,h.uv,lod).rgb*h.c.rgb*obj.base.rgb;
+    // The alpha of the ORM map scales the emission, as in readSurface.
+    float4 surface=maps[NonUniformResourceIndex(j+2)].SampleLevel(wrap,h.uv,lod);
+    obj.emissive.rgb*=surface.a;
     if(obj.detail.w>0)return base+obj.emissive.rgb;
-    float3 surface=maps[NonUniformResourceIndex(j+2)].SampleLevel(wrap,h.uv,lod).rgb;
     float metal=saturate(surface.b*obj.surface.y);
     float width=saturate(surface.g*obj.surface.x);
     float3 start=x+n*max(frame.filterData.z,.0001);

@@ -111,7 +111,7 @@ const creation = (host) => ({
         remember(host, folder);
         session.out(`Created ${folder}`);
         session.out('Press Esc, then open it from the Play list.');
-        session.out('Edit main.cpp. Put .glb models in models/.');
+        session.out('Edit main.cpp. Put .glb models in models/ and name the player in game.json.');
         return 0;
       },
     };

@@ -82,7 +82,7 @@ auto changes = stream.flush(64 * 1024, pipeline);
 pipeline.draw(view, light, effects, stream.policy());
 ```
 
-Use tightly packed mip chains, sRGB albedo and linear normals and ORM. Omitted channels return to white or flat. `stream.maps(id, {})` clears all three. The stream copies the pixels. It reserves a flat normal binding at construction and applies normal scale only when that channel is populated.
+Use tightly packed mip chains, sRGB albedo and linear normals and ORM. Omitted channels return to white or flat. The alpha of the ORM map scales emission, so write 255 there for an even glow. `stream.maps(id, {})` clears all three. The stream copies the pixels. It reserves a flat normal binding at construction and applies normal scale only when that channel is populated.
 
 Set `Limits::maxTextureDimension2D` to fit the created device (default 8192, maximum 16384). Use `Limits::bc7 = true` only with BC compression enabled on that device. On WebGPU check the device's texture limit and `texture-compression-bc` feature when choosing these options.
 

@@ -19,6 +19,7 @@ export const ALLOWED_FILES = Object.freeze({
   'studio.mjs': 'text/javascript; charset=utf-8',
   'quality.mjs': 'text/javascript; charset=utf-8',
   'import-report.mjs': 'text/javascript; charset=utf-8',
+  'model-report.mjs': 'text/javascript; charset=utf-8',
   'glb-camera.mjs': 'text/javascript; charset=utf-8',
   'pack-glb.mjs': 'text/javascript; charset=utf-8',
   'viewer-ui.mjs': 'text/javascript; charset=utf-8',

@@ -24,6 +24,7 @@
     "@gltf-transform/core": "4.5.1",
     "@gltf-transform/extensions": "4.5.1",
     "@gltf-transform/functions": "4.5.1",
+    "draco3dgltf": "1.5.9",
     "marked": "18.4.2",
     "meshoptimizer": "1.0.1",
     "mikktspace": "1.1.1",

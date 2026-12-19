@@ -46,6 +46,9 @@ engine_stage_hud(game)
 engine_stage_material(game NAME toon SOURCE shaders/toon.slang)
 engine_stage_material(game NAME dissolve SOURCE shaders/dissolve.slang)
 
+if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/game.json")
+    message(FATAL_ERROR "game.json is missing. It names the player model and its actions. README.md shows an example.")
+endif()
 # Import every model and copy the fonts. New and removed files are noticed on each build.
 find_program(NODE_EXECUTABLE node REQUIRED NO_CMAKE_FIND_ROOT_PATH)
 set(importer "${engine}/examples/starter/import.mjs")
@@ -62,9 +65,10 @@ foreach(model IN LISTS models)
     # Replacing a GLB from an archive can move its modification time backwards.
     file(SHA256 "${source}" digest)
     file(GENERATE OUTPUT "${stage}/${pack}.sha256" CONTENT "${digest}")
+    # game.json names the player and the clips its actions need. A missing clip stops here.
     add_custom_command(OUTPUT "${stage}/${pack}"
-        COMMAND "${NODE_EXECUTABLE}" "${importer}" "${source}" "${stage}/${pack}"
-        DEPENDS "${source}" "${stage}/${pack}.sha256" "${importer}"
+        COMMAND "${NODE_EXECUTABLE}" "${importer}" "${source}" "${stage}/${pack}" --project "${CMAKE_CURRENT_SOURCE_DIR}"
+        DEPENDS "${source}" "${stage}/${pack}.sha256" "${importer}" "${CMAKE_CURRENT_SOURCE_DIR}/game.json"
         COMMENT "Importing models/${model}" VERBATIM)
     list(APPEND packs "${stage}/${pack}")
     list(APPEND files "${content}/models/${pack}")
@@ -73,8 +77,8 @@ endforeach()
 file(GENERATE OUTPUT "${stage}/list.txt" CONTENT "${names}")
 set(publisher "${engine}/examples/starter/publish.mjs")
 add_custom_command(OUTPUT ${files}
-    COMMAND "${NODE_EXECUTABLE}" "${publisher}" "${stage}" "${content}/models"
-    DEPENDS ${packs} "${stage}/list.txt" "${publisher}"
+    COMMAND "${NODE_EXECUTABLE}" "${publisher}" "${stage}" "${content}/models" "${CMAKE_CURRENT_SOURCE_DIR}"
+    DEPENDS ${packs} "${stage}/list.txt" "${publisher}" "${CMAKE_CURRENT_SOURCE_DIR}/game.json"
     COMMENT "Installing the complete model set" VERBATIM)
 foreach(font IN LISTS fonts)
     cmake_path(GET font FILENAME name)

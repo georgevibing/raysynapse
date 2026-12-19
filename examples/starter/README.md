@@ -81,24 +81,67 @@ Projects created before the pin stored a path as `"root"` and start with `node r
 
 ## Use your own model
 
-Put a `.glb` in `models/`, delete `robot.glb` and run again. With several files the first by name is the player and the others stand behind it. No code changes are needed.
+Put your `.glb` in `models/` and name it in `game.json`. That file says which model you play and which clip each action uses.
 
-The player walks with the first clip whose name contains `walk` and rests with the first that contains `idle`. Case does not matter. Without a match the first clip in the file plays. To use another clip, ask for it in [main.cpp](template/main.cpp).
+```json
+{
+  "player": {
+    "model": "hero.glb",
+    "actions": { "idle": "Breathe", "walk": "Stride" }
+  }
+}
+```
+
+Run `./dev` again. The build prints what it did.
+
+```text
+models/hero.glb imported, 9 draws, plays Breathe, Stride, Wave
+models/hero.glb: The player. idle plays Breathe, walk plays Stride
+```
+
+- Every other `.glb` in `models/` is scenery. Adding `barrel.glb` never changes the player, whatever its name.
+- Clip names are the action names from Blender, matched exactly. To add an action, add a line such as `"jump": "Hop"` and ask for it in [main.cpp](template/main.cpp).
+- A player with no animation needs `"actions": {}`. It hops instead of walking.
 
 ```cpp
-model.play(jumping ? "jump" : speed > 0 ? "walk" : "idle"); // Blends for 0.2 s when the clip changes.
+model.play(jumping ? "jump" : speed > 0 ? "walk" : "idle"); // Blends for 0.2 s when the action changes.
 ```
 
 `model.motion->player` is an [engine::animation::Player](../../engine/animation/README.md). Use it to layer clips, aim a bone, reach for a target or play a clip once.
 
-The importer prepares common exports.
+### When a clip is renamed
 
-- Occlusion in a separate image is packed with roughness and metalness. If it uses another UV map than the other textures it is skipped with a note.
-- Skeletons, shape keys and moving objects play when the file has animation. The build prints the clip names.
-- A character without animation stands in its rest pose.
-- If an animation cannot be used, the model stands still and the build says why. The usual cause is more than eight bones on one vertex.
-- Glow textures are skipped with a note.
-- Mirrored transforms, damaged files and unsupported features stop the build. The message names the file and the fix.
+If the next export renames `Stride` to `Pace`, the build stops and names both sides.
+
+```text
+models/hero.glb was not imported. models/hero.glb has no clip named "Stride" for the action "walk".
+Its clips are "Breathe", "Pace", "Wave".
+Fix the action name in Blender and export again, or change "player.actions" in game.json.
+```
+
+The game you built last still runs with the old model. Fix either side and run `./dev` again. The same happens when `game.json` names a file that is not in `models/`. The message lists the files that are.
+
+### What an export can contain
+
+The importer reads ordinary Blender exports as they are.
+
+| In the file | In the game |
+| --- | --- |
+| Skeletons, shape keys and moving objects with actions | Played. The build prints the clip names |
+| A character without actions | Stands in its rest pose |
+| A Mapping node, or a texture offset, rotation or scale, shared by the textures of a material | Kept. It is moved into the UVs |
+| Different mappings on the colour, normal and roughness textures of one material | The build stops and asks for one Mapping node |
+| A glow (emission) texture | Its pattern is kept and glows in one colour. With several colours the build says they were averaged |
+| A glow or occlusion texture on another UV map than the rest | Skipped with a note |
+| Occlusion in its own image | Packed with roughness and metalness |
+| Draco or Meshopt compression | Read |
+| PNG, JPEG and WebP textures | Read |
+| KTX2 textures | Read only when the file also holds a PNG or JPEG copy. Otherwise the build stops and says so |
+| Glass, clear coat, sheen and similar material extras, lights, cameras | Not shown. The build lists them |
+| More than eight bones on one vertex, or another animation the game cannot play | The model stands still and the build says why |
+| Mirrored transforms, points and lines, damaged files | The build stops. The message names the file and the fix |
+
+The [model viewer](../model-viewer/README.md#check-a-model-for-a-game) uses the same importer and prints the same lines, so a model can be checked before it goes into a game.
 
 ## Resize and recover
 

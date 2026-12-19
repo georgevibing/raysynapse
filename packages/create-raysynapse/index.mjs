@@ -31,7 +31,7 @@ async function main(args) {
   const dev = process.platform === 'win32' ? './dev.cmd' : './dev';
   console.log([`Created ${title} in ${folder}`, `It builds with RaySynapse ${renderer.revision.slice(0, 12)}, fetched on the first run.`, '',
     `  cd "${relative(process.cwd(), folder) || '.'}"`, `  ${dev}                  Build and play`, `  ${dev} --web            Play in the browser`,
-    `  ${dev} package          Write dist/ to share`, '', 'Edit main.cpp. Put .glb models in models/. See README.md there.'].join('\n'));
+    `  ${dev} package          Write dist/ to share`, '', 'Edit main.cpp. Put .glb models in models/ and name the player in game.json. See README.md there.'].join('\n'));
 }
 
 try {

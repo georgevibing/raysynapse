@@ -2,7 +2,7 @@
 
 The browser model viewer packs local `.glb` files on the client via [pack-glb.mjs](../examples/model-viewer/web/pack-glb.mjs) and builds a bounded compatibility report via [import-report.mjs](../examples/model-viewer/web/import-report.mjs). All inspection stays local in memory with zero network access and zero pixel decoding during preflight.
 
-In the source viewer, drop a self-contained GLB and expand **Import report** below the asset name. Check warnings before deciding to use the result. Save the JSON to keep the file summary and any load error together. Fix the export and try the same file again. Choosing the built-in example clears the report. The report is a metadata estimate. Packing and device upload can still fail.
+In the source viewer, drop a self-contained GLB and expand **Import report** below the asset name. The report starts with **In a game**, the lines the [shared model import](../examples/model-viewer/README.md#check-a-model-for-a-game) prints for the same file. That import plays clips, reads Draco, Meshopt and WebP and keeps glow patterns. The rest of the report describes the quicker still preview on this page. Check warnings before deciding to use the result. Save the JSON to keep the file summary and any load error together. Fix the export and try the same file again. Choosing the built-in example clears the report. The report is a metadata estimate. Packing and device upload can still fail.
 
 For foliage, use `MASK` and start with `alphaCutoff` set to 0.5. If the leaf vanishes, check the exported base colour alpha and the threshold. A cutoff above one is legal and hides the entire surface. Use a boolean for `doubleSided` to show both sides. A name such as `CUTOUT` is not a supported alpha mode.
 
@@ -62,7 +62,7 @@ Check the material name in the report before editing the mesh. The viewer stores
 
 ## Keep the lettering on a glowing sign
 
-A single material with an `emissiveTexture` can turn an OPEN sign into a solid bright panel. The browser report flags `material.emissive_texture`. The default offline CLI warns and keeps uniform emission. Stop before replacing a good pack if strict preflight exits 2.
+A single material with an `emissiveTexture` can turn an OPEN sign into a solid bright panel in the browser preview. The browser report flags `material.emissive_texture`, and its **In a game** lines say what the [shared model import](../engine/animation/README.md#import-a-model-for-play) does instead. That import keeps the pattern and glows in one colour, so a sign with a single lettering colour needs no conversion. The steps below are for a sign with several colours, or for `engine/assets/compile.mjs`, which warns and keeps uniform emission. Stop before replacing a good pack if strict preflight exits 2.
 
 For flat pixel artwork, make a standalone panel with one material per colour. From the repository root with Node 24 and the pinned dependencies, choose a new output name.
 

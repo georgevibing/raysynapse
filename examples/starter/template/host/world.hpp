@@ -36,18 +36,6 @@ inline std::vector<std::byte> readFile(const std::filesystem::path& path) {
 struct Motion {
     engine::animation::Actor actor;
     engine::animation::Player player;
-
-    // The first clip whose name contains the word in any case, or the first clip in the file.
-    [[nodiscard]] int find(std::string_view word) const {
-        const auto same = [](char a, char b) {
-            const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? char(c + 32) : c; };
-            return lower(a) == lower(b);
-        };
-        const auto& clips = actor.rig.clips;
-        const auto found = std::ranges::find_if(
-            clips, [&](const auto& clip) { return !std::ranges::search(clip.name, word, same).empty(); });
-        return found == clips.end() ? 0 : int(found - clips.begin());
-    }
 };
 
 struct Model {
@@ -56,13 +44,29 @@ struct Model {
     std::uint32_t firstMaterial = 0, materialCount = 0;
     float scale = 1; // Metres in the world for each unit in the file.
     std::unique_ptr<Motion> motion; // Empty for a model without animation.
+    // The actions game.json gives the player, each with its clip number. The build checked them.
+    std::vector<std::pair<std::string, int>> actions;
 
-    // Loop a clip and blend into it. Call every frame with the clip you want. Only a change has an effect.
-    void play(std::string_view word, float fadeSeconds = .2f) {
+    [[nodiscard]] int clipOf(std::string_view action) const {
+        const auto found = std::ranges::find(actions, action, [](const auto& entry) -> std::string_view { return entry.first; });
+        return found == actions.end() ? -1 : found->second;
+    }
+    // Loop the clip of an action and blend into it. Call every frame with the action you want.
+    // Only a change has an effect. Add new actions under "player.actions" in game.json.
+    void play(std::string_view action, float fadeSeconds = .2f) {
         if (!motion)
             return;
-        if (const int clip = motion->find(word); clip != motion->player.clip())
+        const int clip = clipOf(action);
+        if (clip < 0)
+            throw std::runtime_error("No action \"" + std::string(action) + "\" for " + name +
+                                     ". Add it under player.actions in game.json.");
+        if (clip != motion->player.clip())
             motion->player.play(clip, true, fadeSeconds);
+    }
+    // Scenery loops the first clip of its file.
+    void loop() {
+        if (motion && motion->player.clip() != 0)
+            motion->player.play(0, true, 0);
     }
 };
 
@@ -154,9 +158,8 @@ inline Fit fit(engine::render::Scene& model) {
 }
 
 // Stand on the first frame of the resting clip. Take the largest pose, so a model that grows still fits.
-inline Fit fit(Motion& motion) {
+inline Fit fit(Motion& motion, int clip) {
     auto& player = motion.player;
-    const auto clip = motion.find("idle");
     bool ready = player.bind(motion.actor.rig) && player.play(clip);
     auto pose = motion.actor.rig.vertices;
     Fit result{};
@@ -170,7 +173,8 @@ inline Fit fit(Motion& motion) {
     return result;
 }
 
-// CMake imports models/*.glb and lists the results in content/models/list.txt.
+// The build imports models/*.glb and lists the results in content/models/list.txt. The player
+// named in game.json comes first, followed by its actions as action=clip.
 inline World loadWorld(const std::filesystem::path& content) {
     using namespace engine::render;
     World world{makeGround(), {}};
@@ -179,13 +183,24 @@ inline World loadWorld(const std::filesystem::path& content) {
     if (!list)
         throw std::runtime_error("Cannot read the model list. Build the project again.");
     std::vector<std::vector<std::byte>> files;
-    for (std::string name; std::getline(list, name);) {
-        if (!name.empty() && name.back() == '\r')
-            name.pop_back();
-        if (name.empty())
+    for (std::string line; std::getline(list, line);) {
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+        if (line.empty())
             continue;
-        files.push_back(readFile(content / "models" / std::filesystem::path(std::u8string(name.begin(), name.end()))));
-        world.models.push_back({.name = name});
+        Model model;
+        for (std::size_t at = 0; at <= line.size();) {
+            const auto end = std::min(line.find('\t', at), line.size());
+            const auto part = line.substr(at, end - at);
+            const auto equals = part.find('=');
+            if (at == 0)
+                model.name = part;
+            else if (equals != part.npos)
+                model.actions.emplace_back(part.substr(0, equals), std::stoi(part.substr(equals + 1)));
+            at = end + 1;
+        }
+        files.push_back(readFile(content / "models" / std::filesystem::path(std::u8string(model.name.begin(), model.name.end()))));
+        world.models.push_back(std::move(model));
     }
     // Animated vertices are uploaded every frame and must follow all the fixed ones.
     for (const bool animated : {false, true})
@@ -205,7 +220,10 @@ inline World loadWorld(const std::filesystem::path& content) {
                 model.motion = std::make_unique<Motion>();
                 auto& actor = model.motion->actor = engine::animation::appendActor(scene, bytes);
                 scene.nodes[actor.node].parent = int(model.node + 1);
-                space = fit(*model.motion);
+                for (const auto& [action, clip] : model.actions)
+                    if (clip < 0 || std::size_t(clip) >= actor.rig.clips.size())
+                        throw std::runtime_error("The model list does not match " + model.name + ". Build the project again.");
+                space = fit(*model.motion, std::max(model.clipOf("idle"), 0));
             } else {
                 auto still = engine::assets::loadScene(bytes);
                 space = fit(still);

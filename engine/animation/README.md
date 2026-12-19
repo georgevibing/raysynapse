@@ -95,6 +95,28 @@ For a code-authored rig construct parent-first bones, bindings, rest vertices an
 
 `locals()`, `joints()` and `weights()` expose views of the current pose. `player.skin(output)` takes exactly one distinct output vertex per rest vertex. `minimum()` and `maximum()` refer to the last successful skin. For a custom GPU path, `player.writePalette(matrices)` takes one `glm::mat4` per **binding**, in binding order. Each matrix is the actor-space joint transform multiplied by its inverse bind. Apply morphs before skinning. The host owns palette upload, shaders, bounds and GPU synchronization on that path.
 
+## Import a model for play
+
+`model.mjs` is the import that games and the viewer share. It reads an ordinary export, prepares what the compilers below need and writes a rig for a model with animation or a static pack for a still one.
+
+```sh
+node engine/animation/model.mjs hero.glb out/hero
+```
+
+```text
+hero.glb imported, 9 draws, plays Breathe, Stride, Wave
+Wrote out/hero.rig
+```
+
+From a script, call `importModel(input, output)` and print `report(name, result)`, or `failure(name, error)` after a refusal. The result has `draws`, `clips`, the notes in `dropped`, `leftOut` and `frozen` when the animation could not be used and the model was imported as a still.
+
+- Before compiling, it decodes Draco and Meshopt geometry and WebP images, moves a texture transform shared by a material's maps into the UVs, packs separate occlusion into the surface map and keeps the pattern of a glow texture in that map's alpha, which [scales emission](../../docs/meshes.md#paint-and-texture).
+- A glow texture with several colours glows in their average colour, and the report says so. A glow or occlusion map on another UV map is skipped with a note.
+- KTX2 images are used only through a PNG or JPEG copy in the file. Extensions the renderer does not draw, such as transmission and sheen, are listed as left out. A required extension it cannot read stops the import.
+- [model-report.mjs](model-report.mjs) has no dependencies. `foresee(json)` gives the clips, refusals and notes from the glTF JSON alone, and `foreseeLines` words them the same way for a page.
+
+The [starter importer](../../examples/starter/import.mjs) adds the game's own rule on top, the player and the clip of each action from `game.json`.
+
 ## Compile glTF
 
 Install the [offline compiler dependencies](../assets/README.md#compile-a-static-gltf-scene) where Node can resolve them from `engine`. Use the same Node command on Windows and for browser assets.
