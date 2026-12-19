@@ -2,9 +2,19 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## What works together
+
+**19 December 2026 · Phases 1 and 2.** Source checkpoint `a2f6490` includes the [game starter](#start-a-game-shade-it-and-label-it) from `94f688e`, the [bending print](#keep-the-ink-on-the-paper) from `3fd03fb` and the text tests in CI. The [roadmap](roadmap.md#work-order) now tracks surface shaders and HUD text as P1.6 and P1.7. Each result below belongs to the build and workload in its linked test. Both combined runs are still open.
+
+| Try it | Evidence so far | Next decision |
+|---|---|---|
+| [Create a game](../examples/starter/README.md) with `./dev.cmd new ../my-game`. Run `cd ../my-game`, replace `models/robot.glb` with your GLB and run `node run.mjs` or `node run.mjs --web`. Press 1, 2 and 3. | [Stock, toon and dissolve](#start-a-game-shade-it-and-label-it) work with text on Windows and the web. [Relay](#reload-both-sides-of-a-blend) preserved ten poses through a live blend on each backend. | The starter imports the rest pose. Verify a playing rig, matching shadows, fallback fonts and a rejected edit in the same project. |
+| [Run Night Shift](night-shift.md) with `./dev.cmd game -- --pipeline`. Change resolution, press V and return. | [Six Windows switches](#keep-the-camera-switch-under-one-frame) took 3.16–3.43 ms with prepared layouts. The [filtered sphere](#keep-the-route-signal-visible) stayed visible in all 153 browser frames at quarter scale. The [moving lantern](#read-the-lantern-in-motion) changed colour without a trail. | Compare complete presets on a moving route. Measure the halo separately from source visibility, retain the first frames after a cut and include the cost of the spare layout. |
+| [Bend the ticket](../examples/night-line/README.md#bend-the-ticket) and [play effects beside a rig](fx-runtime.md#repeat-the-range-check). | All 452 corners of the [print](#keep-the-ink-on-the-paper) followed the paper for 121 ticks. [Live replacement](#live-asset-replacement) rejected a bad import while keeping the previous scene. | Record one continuous take with imported motion, decals, particles and camera edits. Repeat in an unrelated application, including motion vectors, shadow checks and off controls. |
+
 ## Start a game, shade it and label it
 
-**19 December 2026 · P2.5, P3.1 · Usable.** From `5f2a8cd`. A developer can now [create a project](../examples/starter/README.md), drop in a GLB, give it a [surface shader](shaders.md) and write [Unicode text](text.md) without editing the engine.
+**19 December 2026 · P1.6, P1.7, P2.5, P3.1 · Usable in the starter, Experimental for production.** From `5f2a8cd`. A developer can now [create a project](../examples/starter/README.md), drop in a GLB, give it a [surface shader](shaders.md) and write [Unicode text](text.md) without editing the engine.
 
 - **First run.** On a clean copy of the source with the compilers installed, `./dev new` to a rendered Windows frame took 18 s, including the Slang download. The browser build took a further 10 s. Ryzen 9 7900X with a warm pnpm store, so expect longer on a laptop. The goal was ten minutes.
 - **Models.** Checked with the generated robot and five [Khronos samples](https://github.com/KhronosGroup/glTF-Sample-Assets). Damaged Helmet, Box Textured, Cesium Man and Animated Morph Cube import, the last two in their rest pose. Negative Scale Test and a truncated file stop the build with a fix. An empty `models/` folder shows a hint on screen.
