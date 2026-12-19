@@ -7,6 +7,7 @@
 #include "../render/shadow-pages.hpp"
 #include "../render/renderer.hpp"
 #include "../render/transparency.hpp"
+#include "vertex-motion.hpp"
 
 namespace engine::render::atmosphere {
 struct Atlas;
@@ -312,9 +313,13 @@ class Pipeline final {
         std::span<const render::shadows::Update> changes;
         unsigned firstDynamic = UINT32_MAX;
         render::BendProfile bend{};
-        void classify(unsigned id, bool visible, const render::Material&, const render::DrawStyle& style) {
+        detail::VertexMotion motion;
+        void classify(unsigned id, bool visible, const render::Material& material, const render::DrawStyle& style,
+                      bool restart) {
+            // A moving surface can change with time alone, so its shadow pages are redrawn every frame.
+            const bool moves = motion.update(id, material, style, restart, instances[id]);
             if (!casters.empty())
-                casters[id] = {visible, style.castsShadow, style.padding, id >= firstDynamic};
+                casters[id] = {visible, style.castsShadow, style.padding, id >= firstDynamic || moves};
             if (masks.empty())
                 return;
             // Keep occlusion and shading independent, even outside both view frusta.
@@ -364,10 +369,11 @@ class Pipeline final {
         bool reconstruction = false;
     } direct;
     struct View {
-        View(const render::Scene& scene, bool pages) : renderer(scene) {
+        View(const render::Scene& scene, bool pages, const detail::VertexMotion& motion) : renderer(scene) {
             renderer.output().firstDynamic = scene.deform.firstDraw;
             if (pages)
                 renderer.output().casters.resize(scene.draws.size());
+            renderer.output().motion.configure(motion.shaders(), scene.draws.size());
         }
         render::Renderer<1, Packet> renderer;
         History history;

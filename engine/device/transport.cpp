@@ -177,7 +177,7 @@ void Pipeline::setTargets(std::span<const RenderTarget> list) {
     std::vector<std::unique_ptr<View>> next;
     next.reserve(list.size());
     for (size_t i = 0; i < list.size(); ++i)
-        next.emplace_back(std::make_unique<View>(*shadowScene, shadowSet != nullptr));
+        next.emplace_back(std::make_unique<View>(*shadowScene, shadowSet != nullptr, renderer.output().motion));
     configureTargets(list);
     targets.swap(specs);
     views.swap(next);
@@ -248,6 +248,7 @@ SceneStorage Pipeline::edit(const render::SceneEdit& change) {
             for (auto id = r.first; id < r.first + r.count; ++id)
                 view.restart(id);
         view.output().firstDynamic = scene.deform.firstDraw;
+        view.output().motion.grow(count);
         if (shadowSet)
             view.output().casters.resize(count);
     };
@@ -542,7 +543,7 @@ Constants constants(const render::FramePacket<1>& packet, const Lighting& lighti
             glm::vec4(glm::normalize(lighting.direction), 0),
             glm::vec4(lighting.radiance, 0),
             glm::vec4(lighting.pointPosition, 1),
-            glm::vec4(lighting.pointIntensity, 0),
+            glm::vec4(lighting.pointIntensity, view.previousTime), // w: last time for materialVertex.
             view.screen,
             {float(resolution), effects.extent, effects.bias, effects.shadows ? effects.penumbra : -1.f},
             {effects.indirect, effects.bounceRadius, effects.reflections, float(effects.samples)},

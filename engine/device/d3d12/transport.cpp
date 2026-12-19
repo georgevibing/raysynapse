@@ -266,11 +266,19 @@ struct TransportStates {
                 return Shader(dir / (detail::materialProgram(name, pass) + ".dxil"));
             };
             auto& host = hosts.emplace_back();
-            const Shader surface(program(scene.c_str())), sunVs(dir / "light-vs.dxil"), sun(program("light"));
+            // A host shader staged with VERTEX moves vertices in every pass that draws it.
+            const bool moves = detail::movesVertices(dir, name);
+            const auto vertexProgram = [&](const char* pass, const char* stock) {
+                return dir / (moves ? detail::materialVertexProgram(name, pass) + ".dxil" : stock);
+            };
+            const std::optional<Shader> cameraVs = moves ? std::optional<Shader>(vertexProgram("scene", "")) : std::nullopt;
+            const Shader& surfaceVs = cameraVs ? *cameraVs : vs;
+            const Shader surface(program(scene.c_str())), sunVs(vertexProgram("light", "light-vs.dxil")),
+                sun(program("light"));
             if (quality.layerInspection)
                 host.layers.emplace();
             for (size_t side = 0; side < 2; ++side) {
-                auto desc = graphics(mesh.Get(), vs, surface.code(), side != 0);
+                auto desc = graphics(mesh.Get(), surfaceVs, surface.code(), side != 0);
                 desc.NumRenderTargets = 2;
                 desc.RTVFormats[0] = desc.RTVFormats[1] = HDR_FORMAT;
                 desc.SampleDesc.Count = samples;
@@ -287,7 +295,7 @@ struct TransportStates {
                 host.light[side] = build(ctx, reflected);
             }
             if (pages) {
-                const Shader pageVs(dir / "page-vs.dxil"), pagePs(program("page"));
+                const Shader pageVs(vertexProgram("page", "page-vs.dxil")), pagePs(program("page"));
                 for (size_t side = 0; side < 2; ++side) {
                     auto depth = graphics(mesh.Get(), pageVs, pagePs.code(), side != 0);
                     depth.NumRenderTargets = 0;
@@ -399,6 +407,7 @@ struct Pipeline::Impl {
     unsigned width = 0, height = 0, write = 0;
     size_t cursor = 0;
     bool rendered = false;
+    std::vector<uint8_t> moving; // Host shaders with materialVertex, by Quality::shaders index.
 
 #ifdef ENGINE_STUDIO_BENCHMARK
     [[nodiscard]] size_t latestSlot() const {
@@ -414,6 +423,7 @@ struct Pipeline::Impl {
           scene(scene), skin(scene) {
         using namespace d3d12;
         detail::validateQuality(quality);
+        moving = detail::movingShaders(config.shaderDirectory, quality);
         checkExtent(config.width, config.height);
         shaderDirectory = config.shaderDirectory;
         vsync = config.vsync;
@@ -990,7 +1000,7 @@ struct Pipeline::Impl {
                 std::memcpy(data.data(), packet.shadowWords.data(), packet.shadowWords.size_bytes());
                 auto* transforms = static_cast<std::byte*>(data.data()) + render::shadows::MAX_BYTES;
                 for (const auto& change : packet.changes) {
-                    const detail::PageFrame constant{change.matrix, {frame.temporal.z, 0, 0, 0}};
+                    const detail::PageFrame constant{change.matrix, {frame.temporal.z, frame.eyeTime.w, 0, 0}};
                     std::memcpy(transforms + change.slot * sizeof(constant), &constant, sizeof(constant));
                 }
                 list.CopyBufferRegion(localData.Get(), render::lights::MAX_BYTES, &upload, 0,
@@ -1226,6 +1236,7 @@ Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
       height(config.height), bendSize(quality.computeBend ? impl_->skin.bindPose().size() : 0),
       photometric(quality.photometric), jointFiltering(quality.jointFiltering) {
     initShadows(scene, quality);
+    renderer.output().motion.configure(impl_->moving, scene.draws.size());
     if (tracing())
         renderer.output().masks.resize(scene.draws.size());
 }

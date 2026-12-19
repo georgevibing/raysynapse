@@ -75,6 +75,7 @@ struct Pipeline::Impl final : MapScene {
     std::vector<MaterialMaps> bound;
     DisplayTargets display;
     bool mapsEnabled = false, deformsOnDevice = false, bent = false;
+    std::vector<uint8_t> moving; // Host shaders with materialVertex, by Quality::shaders index.
 
     // The textures outlive the caller's CPU bake. Environment and sky
     // share the same single-level RGBA16F upload convention.
@@ -111,6 +112,7 @@ struct Pipeline::Impl final : MapScene {
     Impl(render::Scene& scene, const Config& cfg, Quality quality)
         : MapScene(scene, cfg.canvas, sizeof(detail::Constants), quality.materialMaps), skin(scene), scene(scene) {
         detail::validateQuality(quality);
+        moving = detail::movingShaders(cfg.shaderDirectory, quality);
         if (quality.tracing == Tracing::required)
             throw std::invalid_argument("Inline ray queries are unavailable on WebGPU");
         const auto maps = render::bindMaterials(scene);
@@ -249,10 +251,16 @@ struct Pipeline::Impl final : MapScene {
                 return shader(cfg.shaderDirectory, detail::materialProgram(name, pass.c_str()).c_str());
             };
             auto& set = hosts.emplace_back();
-            set.light = pipelines({pipelineLayout({lightLayout, materialLayout}), load("light-vs"), host("light"),
-                                   outputs, "vsLight", "psLight"});
+            // A host shader staged with VERTEX moves vertices in every pass that draws it.
+            const bool moves = detail::movesVertices(cfg.shaderDirectory, name);
+            const auto moved = [&](const char* pass, const char* stock) {
+                return moves ? shader(cfg.shaderDirectory, detail::materialVertexProgram(name, pass).c_str())
+                             : shader(cfg.shaderDirectory, stock);
+            };
+            set.light = pipelines({pipelineLayout({lightLayout, materialLayout}), moved("light", "light-vs"),
+                                   host("light"), outputs, "vsLight", "psLight"});
             const auto surface = host(quality.shadowPages ? detail::pageProgram(quality) : "scene");
-            Program colour{shaders, vs, surface, outputs, "vsScene", "psScene"};
+            Program colour{shaders, moves ? moved("scene", "") : vs, surface, outputs, "vsScene", "psScene"};
             colour.reversed = reverse;
             prepare([&](Camera& view) {
                 auto& states = view.surfaces.emplace_back();
@@ -270,7 +278,7 @@ struct Pipeline::Impl final : MapScene {
                 set.layers = pipelines(count);
             }
             if (quality.shadowPages) {
-                const auto pageVs = shader(cfg.shaderDirectory, "page-vs");
+                const auto pageVs = moved("page", "page-vs");
                 const auto pagePs = host("page");
                 Program depth{pageLayout, pageVs, pagePs, {}, "vsPage", "psPage"};
                 depth.reversed = true;
@@ -397,7 +405,7 @@ struct Pipeline::Impl final : MapScene {
         casters = pipelines(program);
     }
 
-    void updatePages(const wgpu::CommandEncoder& encoder, const Packet& packet, float packed) {
+    void updatePages(const wgpu::CommandEncoder& encoder, const Packet& packet, float packed, float time) {
         queue.WriteBuffer(pageTable, 0, packet.shadowWords.data(), packet.shadowWords.size_bytes());
         if (packet.changes.empty())
             return;
@@ -405,7 +413,7 @@ struct Pipeline::Impl final : MapScene {
         unsigned index = 0;
         for (const auto& page : packet.changes) {
             transforms[index].matrix = page.matrix;
-            transforms[index++].motion = {packed, 0, 0, 0};
+            transforms[index++].motion = {packed, time, 0, 0};
         }
         queue.WriteBuffer(pageMatrices, 0, transforms.data(), index * sizeof(detail::PageFrame));
         index = 0;
@@ -618,7 +626,7 @@ struct Pipeline::Impl final : MapScene {
         } else if (packet.bend.count)
             bends.encode(queue, encoder, vertices, 0, skin.offset(), packet.bend);
         if (pageTable)
-            updatePages(encoder, packet, uniforms.temporal.z);
+            updatePages(encoder, packet, uniforms.temporal.z, uniforms.eyeTime.w);
         // Cached shadow pages above always use the original materials. A target
         // with a material does too and never samples its own attachment.
         const FeedScope feeds(materials, display.monitor, target && target->shape.material == UINT32_MAX);
@@ -711,6 +719,7 @@ Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
       height(config.height), bendSize(quality.computeBend ? impl_->skin.bindPose().size() : 0),
       photometric(quality.photometric), jointFiltering(quality.jointFiltering) {
     initShadows(scene, quality);
+    renderer.output().motion.configure(impl_->moving, scene.draws.size());
 }
 Pipeline::~Pipeline() = default;
 std::string Pipeline::adapter() const {
