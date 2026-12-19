@@ -1,0 +1,43 @@
+# Hills
+
+The starter's robot walks over hills that this game generates. A path is painted into the terrain's weight map, four ground layers blend by those weights, and the robot leaves tracks as it walks. The sun casts shadows in cascades. It runs on Windows and in the browser from the same [main.cpp](main.cpp).
+
+The ground is the renderer's [heightfield terrain](../../docs/terrain.md). Everything else is the game's: the heights, the path, the weights, the four layer colours in [shaders/ground.slang](shaders/ground.slang) and how the robot stands on a slope. The window, keyboard and web page are the [starter](../starter/README.md)'s host.
+
+## Play it
+
+```sh
+./dev hills          # Windows
+./dev hills --web    # Chromium, Edge or another browser with WebGPU
+```
+
+| Key | What happens |
+|---|---|
+| **W** **S** | Walk forwards and back |
+| **A** **D** | Turn |
+| **1** | Stop or start leaving tracks |
+| **2** | Dig: lower a 4 m square under the robot by half a metre |
+| **`** | Fly the camera with WASD, Q, E and the mouse. Press it again to return |
+
+The line under the title shows how many terrain chunks are drawn, their triangles and how many were rewritten this frame. Walking rewrites a chunk now and then as the detail follows the camera. Each track and each dig rewrites the few chunks it touches.
+
+## What each part uses
+
+- **Terrain.** `makeGround` fills 513 × 513 heights half a metre apart, 256 m square, and an RGBA8 weight map: red grass, green rock on slopes steeper than about 30°, blue the path, alpha dry earth on the tops. `stage::TerrainModel` puts it on the Stage as one static model of 256 chunk slots. `update` picks the chunks for the camera each frame, before `stage.sync`.
+- **Layers.** The terrain writes the weights into each vertex colour. [ground.slang](shaders/ground.slang) normalizes them and blends four colours and roughnesses. The layers are colours, not textures: a host surface shader cannot sample a texture.
+- **Standing on a slope.** `placed` samples `terrain.height` under the four wheels and tilts the robot to the plane through them. On curved ground a wheel can sit a little off that plane: the scripted walk prints the largest gap, under 4 mm.
+- **Tracks and digging.** `TerrainModel::paint` and `TerrainModel::edit` change a few samples. Both check their input first and change nothing on failure.
+
+## Check it
+
+```sh
+make hills && node examples/hills/check.mjs out/hills/player out/hills-frames
+make hills-web && node examples/hills/check.mjs --web out/hills-web/player out/hills-web-frames
+```
+
+The check plays a scripted walk and three fixed views (the robot on a slope, a ridge against the sky, the hills from above), saves each last frame and requires every reported frame to stay within the 2 px error limit without running out of chunk slots, and every wheel within 2 cm of the robot's ground plane. The browser run fails on any WebGPU error.
+
+## Limits
+
+- Under sun cascades, slopes turned from the camera in low sun show dark specks along triangle edges. The single sun map (the low preset) does not. See the [parked issue](../../docs/roadmap.md#parked-issues).
+- Layer colours blur with distance: a coarse chunk carries its weights filtered over its cells. A 2 m path stays visible but softens beyond about 100 m.
