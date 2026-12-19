@@ -24,6 +24,7 @@ target_link_libraries(district PRIVATE engine::device engine::stage engine::text
 set_target_properties(district PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${player}")
 engine_stage_pipeline(district)
 engine_stage_photometric(district)
+engine_stage_output(district) # Quality::outputPass: automatic exposure.
 engine_stage_hud(district)
 engine_stage_skinning(district)
 

@@ -126,6 +126,7 @@ void Pipeline::setShadowPages(const render::shadows::Options& options) {
     if (!shadowSet)
         throw std::logic_error("Reserve a shadow page pool on the photometric raster pipeline");
     detail::validatePages(pageCount, pageSize, directionalRefinement, options);
+    (void)render::shadows::requirePages(pageCount, options, sources);
     if (options != shadowOptions) {
         if (batch || preparing)
             throw std::logic_error("Present offscreen views before changing shadow pages");
@@ -149,8 +150,47 @@ bool Pipeline::selectRaster(RasterProfile profile) {
 
 void Pipeline::reset() {
     renderer.reset();
-    for (auto& view : views)
+    direct.exposureFresh = true;
+    for (auto& view : views) {
         view->renderer.reset();
+        view->history.exposureFresh = true;
+    }
+}
+
+void Pipeline::setOutput(const Output& output) {
+    detail::validateOutput(output);
+    if (output.hdr != Hdr::off && !outputPass)
+        throw std::invalid_argument("Output::hdr requires Quality::outputPass");
+    if (batch || preparing)
+        throw std::logic_error("Present the active batch before changing the output");
+    applyOutput(output);
+    hdrRequested = output.hdr != Hdr::off;
+}
+
+OutputState Pipeline::output() const {
+    return outputState();
+}
+
+std::optional<ExposureReading> Pipeline::manualReading(const History& history) const {
+    if (!history.frames)
+        return std::nullopt;
+    const double ev = detail::evOf(history.light.exposure);
+    return ExposureReading{float(ev), history.light.exposure, float(ev), history.frames};
+}
+
+std::optional<ExposureReading> Pipeline::exposure() const {
+    if (direct.effects.exposure.mode == ExposureMode::manual)
+        return manualReading(direct);
+    return reading(0);
+}
+
+std::optional<ExposureReading> Pipeline::exposure(unsigned target) const {
+    if (target >= views.size())
+        throw std::invalid_argument("Render target out of range");
+    const auto& history = views[target]->history;
+    if (history.effects.exposure.mode == ExposureMode::manual)
+        return manualReading(history);
+    return reading(1 + target);
 }
 
 void Pipeline::setTriangleOrder(std::optional<render::TriangleOrderLimits> limits) {
@@ -197,7 +237,23 @@ void Pipeline::present(const Hud& hud, glm::vec4 clear) {
     batch = false;
 }
 
-void Pipeline::prepareShadows(Packet& packet, const Lighting& light, const Effects& effects) {
+void Pipeline::setSunCascades(unsigned cascades, float distance) {
+    auto options = shadowOptions;
+    if (cascades == 0) {
+        options.directional = false;
+        options.sunDistance = 0;
+    } else {
+        options.directional = true;
+        options.cascades = cascades;
+        options.sunDistance = distance;
+        if (!(distance > 0))
+            throw std::invalid_argument("Pipeline::setSunCascades needs a positive distance in metres");
+    }
+    setShadowPages(options);
+}
+
+void Pipeline::prepareShadows(Packet& packet, const Lighting& light, const Effects& effects,
+                              const render::Perspective& camera, unsigned target) {
     if (pendingMasks) {
         for (auto& state : mapState) {
             state.revision += state.overrideAlpha || state.pendingAlpha;
@@ -218,7 +274,8 @@ void Pipeline::prepareShadows(Packet& packet, const Lighting& light, const Effec
     const bool active = effects.shadows && effects.measurement != Measurement::illuminance;
     shadowSet->build(pageCount, pageSize, active ? shadowOptions : render::shadows::Options{}, *shadowScene,
                      packet.instances, packet.casters, sources, light.direction, light.pointPosition,
-                     effects.center, effects.extent, packet.view);
+                     effects.center, effects.extent, packet.view, &camera,
+                     target == UINT32_MAX ? 0u : target + 1);
     packet.shadowWords = shadowSet->words();
     packet.changes = shadowSet->updates();
 }
@@ -274,6 +331,8 @@ void Pipeline::setLights(std::span<const render::lights::Light> lights, render::
     render::lights::validate(lights, options);
     if (options == selection && std::ranges::equal(sources, lights))
         return;
+    if (shadowSet)
+        (void)render::shadows::requirePages(pageCount, shadowOptions, lights);
     sources.assign(lights.begin(), lights.end());
     selection = options;
     reconstructedList = options.reconstructSpots && !lights.empty() &&
@@ -308,6 +367,13 @@ void Pipeline::checkShaders(const render::Scene& scene) const {
 void Pipeline::checkProfile(const render::ViewInput& input, const Lighting& lighting,
                             const Effects& effects) const {
     detail::validateFinish(effects.finish);
+    detail::validateExposure(effects.exposure);
+    const bool automatic = effects.exposure.mode == ExposureMode::automatic;
+    if (automatic && !outputPass)
+        throw std::invalid_argument("Effects::exposure automatic requires Quality::outputPass");
+    if ((automatic || hdrRequested) && effects.measurement != Measurement::none)
+        throw std::invalid_argument(
+            "Effects::measurement cannot be combined with automatic exposure or HDR output");
     if (effects.finish.debug == Finish::layers && !layerInspection)
         throw std::invalid_argument("Enable Quality::layerInspection when creating the raster pipeline");
     if (effects.finish.inspectsSurface() &&
@@ -398,6 +464,9 @@ void validatePages(unsigned count, unsigned size, bool directionalRefinement,
 }
 void validateQuality(const Quality& quality) {
     if (const auto& other = quality.alternateRaster) {
+        if (quality.shadowPages)
+            throw std::invalid_argument("Quality::alternateRaster does not support Quality::shadowPages. Choose one "
+                                        "raster profile when shadow pages or fitted sun cascades are on");
         if (!quality.photometric || quality.tracing != Tracing::raster || quality.computeBend ||
             quality.shadowPages || quality.materialMaps || quality.atmosphere ||
             quality.sampleCutouts || quality.jointFiltering || quality.differentialMotion ||
@@ -411,6 +480,10 @@ void validateQuality(const Quality& quality) {
         if (*other == RasterProfile{quality.sceneSamples, quality.shadowResolution})
             throw std::invalid_argument("Choose a distinct alternate raster profile or omit it");
     }
+    if (quality.outputPass && !quality.photometric)
+        throw std::invalid_argument("Quality::outputPass requires Quality::photometric");
+    if (quality.outputPass && quality.tracing != Tracing::raster)
+        throw std::invalid_argument("Quality::outputPass cannot be combined with Tracing::automatic or Tracing::required");
     if (quality.layerInspection && (quality.tracing != Tracing::raster || quality.separateCoverage))
         throw std::invalid_argument("Layer inspection requires raster without separate transparent coverage");
     if (quality.differentialMotion) {

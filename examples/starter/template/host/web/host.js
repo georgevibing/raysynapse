@@ -5,7 +5,7 @@ const canvas = document.getElementById('view');
 const params = new URLSearchParams(location.search);
 // In the order of host::Key in game.hpp.
 const KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight', 'KeyQ', 'KeyE',
-  'Space', 'Enter', 'ShiftLeft', 'Backquote', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'];
+  'Space', 'Enter', 'ShiftLeft', 'Backquote', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6'];
 // In the order of host::Preset in game.hpp. raster.hpp holds the shadow and bloom settings.
 const PRESETS = ['low', 'medium', 'high'];
 const SAVED = 'quality:' + location.pathname, SLOW = 'quality.slow:' + location.pathname;

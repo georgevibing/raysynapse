@@ -16,7 +16,7 @@ namespace host {
 // Physical positions on a US keyboard. To add one, extend windows.cpp and web/host.js in the same order.
 enum class Key : unsigned {
     w, a, s, d, up, left, down, right, q, e, space, enter, shift, backtick, digit1, digit2, digit3, digit4,
-    digit5
+    digit5, digit6
 };
 
 // How much the game asks of the computer. The web page picks one from what the browser
@@ -93,8 +93,6 @@ inline Input scripted(unsigned frame) {
         input.edges = bit(Key::digit2);
     if (frame == 120)
         input.edges = bit(Key::digit3);
-    if (frame == 240)
-        input.edges = bit(Key::digit5);
     if (frame == 300)
         input.edges = bit(Key::digit1);
     return input;

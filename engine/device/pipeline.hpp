@@ -1,6 +1,7 @@
 #pragma once
 #include "device.hpp"
 #include "frame-stats.hpp"
+#include "output.hpp"
 #include <optional>
 #include "../materials/probes.hpp"
 #include "../render/bend.hpp"
@@ -68,6 +69,9 @@ struct Quality {
     std::vector<std::string> shaders{};
     // Reserve a second profile for direct photometric raster draws on the same display.
     std::optional<RasterProfile> alternateRaster{};
+    // Reserve the output pass for Effects::exposure automatic and setOutput HDR. Requires
+    // photometric raster and engine_stage_output. See docs/exposure.md and docs/hdr-display.md.
+    bool outputPass = false;
 };
 
 #ifdef ENGINE_STUDIO_BENCHMARK
@@ -144,6 +148,8 @@ struct Effects {
     materials::Probes probes{};
     // Photometric raster only. Fade borderline reprojections before rejecting them.
     bool guardHistory = false;
+    // Manual by default. Automatic needs Quality::outputPass. See docs/exposure.md.
+    Exposure exposure{};
     bool operator==(const Effects&) const = default;
 
     [[nodiscard]] float motionStart(unsigned firstDynamic, std::size_t drawCount) const {
@@ -161,6 +167,7 @@ struct Effects {
             (finish.inspectsSurface() || previous.finish.inspectsSurface()))
             return false;
         previous.finish = finish;
+        previous.exposure = exposure; // The output pass rescales history as exposure adapts.
         return *this == previous;
     }
 };
@@ -213,6 +220,20 @@ class Pipeline final {
     // Excludes shared resources, transient replacements and driver overhead.
     [[nodiscard]] std::uint64_t targetStorage(unsigned index) const noexcept;
     void present(const Hud& hud, glm::vec4 clear = {0, 0, 0, 1});
+    // Choose SDR or HDR for the window between frames. Takes effect at the next draw,
+    // which rebuilds the swap chain or reconfigures the canvas when the format changes.
+    // Throws std::invalid_argument for invalid nits, or HDR without Quality::outputPass.
+    // An HDR request the display cannot show stays in SDR. output() says why.
+    void setOutput(const Output& output);
+    // What the window presents now. HDR availability is checked again at each resize
+    // and every 30 draws, so moving the window to another display or toggling Windows
+    // HDR is followed.
+    [[nodiscard]] OutputState output() const;
+    // The newest exposure the GPU has finished for the window or a render target. Never
+    // waits. Manual views report Lighting::exposure. Empty before the first result.
+    [[nodiscard]] std::optional<ExposureReading> exposure() const;
+    [[nodiscard]] std::optional<ExposureReading> exposure(unsigned target) const;
+
     // Copy a HUD composited after the display resolve on every later draw.
     // Sprites and text only. An empty Hud removes it. Stage engine_stage_hud.
     void setHud(const Hud& hud);
@@ -247,8 +268,14 @@ class Pipeline final {
 
     // Only the selected sources use the page pool. The sun retains the
     // reflective-map fallback when it is not selected. See shadows::Options.
-    // Window and target views share one pool. Change options between frames.
+    // Window and target views share one pool. Change options between frames. A pool too
+    // small for the selection throws std::invalid_argument naming Quality::shadowPages.
     void setShadowPages(const render::shadows::Options& options);
+    // Sun shadows out to `distance` metres in 1 to 4 cascades fitted to each view's camera,
+    // keeping the local lights already selected. Reserve Quality::shadowPages of at least
+    // `cascades` for each view that draws them. Zero cascades turns them off.
+    // See docs/sun-shadows.md.
+    void setSunCascades(unsigned cascades, float distance);
     [[nodiscard]] render::shadows::Stats shadowStats() const {
         return shadowSet ? shadowSet->stats() : render::shadows::Stats{};
     }
@@ -304,6 +331,7 @@ class Pipeline final {
     struct Packet : render::FramePacket<1> {
         unsigned target = UINT32_MAX;
         glm::vec2 clipPlanes{};
+        bool exposureCut = false; // First frame, resize, reset or ViewInput::cut of this view.
         std::span<const uint32_t> lightWords;
         bool reconstructSpots = false;
         bool plainSpots = false;
@@ -358,7 +386,7 @@ class Pipeline final {
     void prepareMaps(std::span<const MaterialMap> maps) const;
     void commitMaps(std::span<const MaterialMap> maps) noexcept;
     void initShadows(const render::Scene&, const Quality&);
-    void prepareShadows(Packet&, const Lighting&, const Effects&);
+    void prepareShadows(Packet&, const Lighting&, const Effects&, const render::Perspective&, unsigned target);
     void checkShaders(const render::Scene&) const;
     void checkProfile(const render::ViewInput&, const Lighting&, const Effects&) const;
     render::Bend lastBend{};
@@ -367,6 +395,9 @@ class Pipeline final {
         Lighting light;
         bool lightsChanged = false;
         bool reconstruction = false;
+        bool exposureFresh = true;
+        glm::uvec2 size{};
+        std::uint64_t frames = 0;
     } direct;
     struct View {
         View(const render::Scene& scene, bool pages, const detail::VertexMotion& motion) : renderer(scene) {
@@ -394,6 +425,12 @@ class Pipeline final {
     std::vector<std::unique_ptr<View>> views;
     void configureTargets(std::span<const RenderTarget> list);
     void presentTargets(const Hud& hud, glm::vec4 clear);
+    bool outputPass = false, hdrRequested = false;
+    void applyOutput(const Output& output);
+    [[nodiscard]] OutputState outputState() const;
+    // Slot 0 is the window, slot 1 + i render target i.
+    [[nodiscard]] std::optional<ExposureReading> reading(unsigned slot) const;
+    [[nodiscard]] std::optional<ExposureReading> manualReading(const History& history) const;
     template <class Policy>
     void run(render::Renderer<1, Packet>& active, History& history, unsigned target, unsigned w,
              unsigned h, render::ViewInput input, const Lighting& lighting, const Effects& effects,
@@ -414,9 +451,19 @@ class Pipeline final {
         checkProfile(input, lighting, effects);
         checkShaders(active.source());
         const auto sun = lightView(lighting, effects);
-        input.cut |= !effects.sharesHistory(history.effects) || lighting.exposure != history.light.exposure ||
+        // Automatic exposure adapts every frame. Its pre-exposure is not a lighting change.
+        const bool adapting = effects.exposure.mode == ExposureMode::automatic;
+        auto compared = history.light;
+        if (adapting)
+            compared.exposure = lighting.exposure;
+        const bool exposureCut = input.cut || history.exposureFresh || history.size != glm::uvec2(w, h) ||
+                                 history.effects.exposure.mode != effects.exposure.mode;
+        // Manual and automatic exposure store history at different pre-exposures and the
+        // stock resolve cannot rescale it, so a change of mode starts history again.
+        input.cut |= !effects.sharesHistory(history.effects) || lighting.exposure != compared.exposure ||
+                     history.effects.exposure.mode != effects.exposure.mode ||
                      selection.reconstructSpots != history.reconstruction ||
-                     (!effects.continuousLighting && (lighting != history.light || history.lightsChanged));
+                     (!effects.continuousLighting && (lighting != compared || history.lightsChanged));
         // The policy is caller code. Replacing targets or shadow options from it
         // would destroy or desynchronize the view being prepared.
         const auto& packet = [&]() -> decltype(auto) {
@@ -433,6 +480,7 @@ class Pipeline final {
                 lastOrder = order->order(active.output().transparent, packet.instances, input.camera);
             active.output().target = target;
             active.output().clipPlanes = {input.camera.nearClip, input.camera.farClip};
+            active.output().exposureCut = exposureCut;
             if (photometric) {
                 localSet.build(packet.view, sources, selection);
                 active.output().lightWords = localSet.words();
@@ -440,7 +488,7 @@ class Pipeline final {
                 active.output().plainSpots = reconstructedList && shadowOptions.lights.empty();
             }
             if (shadowSet)
-                prepareShadows(active.output(), lighting, effects);
+                prepareShadows(active.output(), lighting, effects, input.camera, target);
             if (submit(packet, lighting, effects, stats)) {
                 if (stats) {
                     const auto pixels = std::uint64_t(w) * h;
@@ -470,6 +518,9 @@ class Pipeline final {
         history.reconstruction = selection.reconstructSpots;
         history.effects = effects;
         history.light = lighting;
+        history.exposureFresh = false;
+        history.size = {w, h};
+        ++history.frames;
     }
 
 

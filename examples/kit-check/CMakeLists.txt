@@ -18,6 +18,8 @@ target_link_libraries(kit-check PRIVATE engine::device engine::text)
 engine_stage_forward(kit-check)
 engine_stage_pipeline(kit-check)
 engine_stage_photometric(kit-check)
+engine_stage_output(kit-check)
+engine_stage_atmosphere(kit-check) # The exposure check's atmosphere steps.
 engine_stage_material(kit-check NAME toon SOURCE "${starter}/shaders/toon.slang")
 engine_stage_material(kit-check NAME dissolve SOURCE "${starter}/shaders/dissolve.slang")
 engine_stage_material(kit-check NAME wave SOURCE wave.slang VERTEX)

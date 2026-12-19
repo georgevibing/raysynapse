@@ -5,8 +5,11 @@
 #include "bend.hpp"
 #include "skinning.hpp"
 #include "overlay.hpp"
+#include "output.hpp"
 #include "targets.hpp"
+#include <emscripten/emscripten.h>
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 
 namespace engine::gpu {
@@ -50,7 +53,7 @@ struct Pipeline::Impl final : MapScene {
         unsigned samples;
         ViewImages window; // Direct path. Active depth is shared with ScenePass.
         wgpu::BindGroupLayout postLayout;
-        Prepared post;
+        Prepared post, postLinear; // postLinear feeds the output pass.
         Sides solids, blends;
         struct Surface {
             Sides opaque, blended;
@@ -76,6 +79,13 @@ struct Pipeline::Impl final : MapScene {
     DisplayTargets display;
     bool mapsEnabled = false, deformsOnDevice = false, bent = false;
     std::vector<uint8_t> moving; // Host shaders with materialVertex, by Quality::shaders index.
+    // Quality::outputPass: automatic exposure and the extended-range canvas.
+    webgpu::OutputPass mapping;
+    detail::OutputTrack track{webgpu::OutputPass::SLOTS};
+    Output request;
+    OutputState state{.format = "bgra8unorm sRGB"};
+    bool hdrActive = false;
+    unsigned checks = 0;
 
     // The textures outlive the caller's CPU bake. Environment and sky
     // share the same single-level RGBA16F upload convention.
@@ -285,6 +295,9 @@ struct Pipeline::Impl final : MapScene {
                 set.caster = pipelines(depth);
             }
         }
+        if (quality.outputPass) // Before the resolve pipelines, which take its state layout.
+            mapping.create(gpu, shader(cfg.shaderDirectory, "output-meter"), shader(cfg.shaderDirectory, "output-adapt"),
+                           shader(cfg.shaderDirectory, "output-vs"), shader(cfg.shaderDirectory, "output-ps"));
         constexpr std::array targets{OUTPUT, HDR};
         const auto resolve = load("resolve-vs");
         prepare([&](Camera& view) {
@@ -301,8 +314,41 @@ struct Pipeline::Impl final : MapScene {
             view.post = pipeline({pipelineLayout({view.postLayout}), resolve,
                                   load(view.samples == 4 ? "resolve4-ps" : "resolve-ps"), targets,
                                   "vsResolve", "psResolve", true});
+            if (quality.outputPass) {
+                static constexpr std::array linearTargets{HDR, HDR};
+                view.postLinear = pipeline({pipelineLayout({view.postLayout, mapping.viewStateLayout()}), resolve,
+                                            load(view.samples == 4 ? "linear-resolve4-ps" : "linear-resolve-ps"),
+                                            linearTargets, "vsResolve", "psResolve", true});
+            }
         });
         resize(cfg.width, cfg.height);
+    }
+
+    // Decide SDR or HDR for the canvas. The browser's dynamic-range query guards it.
+    void evaluate() {
+        const bool wanted = request.hdr != Hdr::off;
+        const bool high = wanted && EM_ASM_INT({
+            return typeof matchMedia == 'function' && matchMedia('(dynamic-range: high)').matches ? 1 : 0;
+        });
+        const bool use = mapping.ready() && (request.hdr == Hdr::always || (request.hdr == Hdr::available && high));
+        if (use != hdrSurface) {
+            if (use) {
+                mapping.enableHdr();
+                if (overlay)
+                    overlay->pass.enableHdr();
+            }
+            encodeSurface(use);
+        }
+        hdrActive = use;
+        const float peak = request.peak > 0 ? request.peak : detail::fallbackPeak;
+        state = {.hdr = use,
+                 .format = use ? "rgba16float extended sRGB (1 = system SDR white)" : "bgra8unorm sRGB",
+                 .paperWhite = use ? request.paperWhite : 0,
+                 .peak = use ? std::max(peak, request.paperWhite) : 0,
+                 .displayPeak = 0,
+                 .reason = wanted && !use ? std::string(mapping.ready() ? "The browser reports a standard dynamic range display"
+                                                                        : "Quality::outputPass is off")
+                                          : std::string{}};
     }
 
     // Every group that reads the frame and instance buffers. Made again when an edit
@@ -532,6 +578,11 @@ struct Pipeline::Impl final : MapScene {
         }
         if (overlay)
             overlay->pass.setFeeds(feeds);
+        for (unsigned i = 1; i < webgpu::OutputPass::SLOTS; ++i) {
+            track.forget(i);
+            if (mapping.ready())
+                mapping.release(i);
+        }
         std::swap(display, next);
         // Release large attachments now instead of at the next garbage collection.
         for (const auto& old : next.items)
@@ -552,8 +603,10 @@ struct Pipeline::Impl final : MapScene {
         }
         auto encoder = gpu.CreateCommandEncoder();
         const wgpu::Color background{clear.r, clear.g, clear.b, clear.a};
+        if (hdrActive)
+            overlay->pass.enableHdr();
         overlay->pass.encode(queue, encoder, output.CreateView(), size, hud.quads(), modes, sceneViews,
-                             &background, hud.glyphSheet());
+                             &background, hud.glyphSheet(), hdrActive);
         ScenePass::submit(encoder);
         display.recorded = 0;
     }
@@ -581,7 +634,28 @@ struct Pipeline::Impl final : MapScene {
     bool record(const Packet& packet, const Lighting& lights, const Effects& effects, FrameStats::Totals* stats) {
         auto* const target = select(packet);
         auto& images = target ? target->scene : camera.window;
-        auto uniforms = detail::constants(packet, lights, effects, sun.resolution, skin.firstDraw());
+        if (!target && request.hdr == Hdr::available && ++checks % 30 == 0)
+            evaluate();
+        // The output pass takes over the display mapping for automatic exposure and an HDR canvas.
+        const bool automatic = effects.exposure.mode == ExposureMode::automatic;
+        const bool linear = mapping.ready() && (automatic || (!target && hdrActive));
+        const unsigned outputSlot = target ? 1 + packet.target : 0;
+        const unsigned viewWidth = target ? target->shape.width : size.width;
+        const unsigned viewHeight = target ? target->shape.height : size.height;
+        Lighting exposed = lights;
+        wgpu::TextureView linearTarget;
+        float historyScale = 1;
+        if (mapping.ready()) {
+            // Every frame of the view, so the history scale stays current across paths.
+            mapping.poll([&](unsigned at, std::uint32_t generation, const ExposureReading& reading) {
+                track.read(at, generation, reading);
+            });
+            exposed.exposure = track.begin(outputSlot, lights.exposure, packet.exposureCut, automatic);
+            historyScale = track.historyScale(outputSlot, exposed.exposure);
+        }
+        if (linear)
+            linearTarget = mapping.prepare(outputSlot, viewWidth, viewHeight);
+        auto uniforms = detail::constants(packet, exposed, effects, sun.resolution, skin.firstDraw());
         checkMaps();
         // Reject CPU tail revisions and unsupported packing before acquiring.
         const auto skinning = skins.profile(effects.packedMotion, effects.firstPackedDraw);
@@ -616,6 +690,17 @@ struct Pipeline::Impl final : MapScene {
             detail::reverseDepth(uniforms, packet.clipPlanes);
         if (pageTable)
             uniforms.reserved[2].x = 1;
+        detail::OutputFrame finalPass{};
+        if (linear) {
+            const auto pre = exposed.exposure;
+            // Positive while adapting: the resolve then extracts bloom at the displayed gain.
+            uniforms.temporal.w = automatic && !packet.exposureCut ? historyScale : -historyScale;
+            const bool hdrView = !target && hdrActive;
+            finalPass = detail::outputFrame(effects.exposure, {uniforms.finishTone, detail::finishEnabled(effects.finish)},
+                                            pre, packet.exposureCut, outputSlot, viewWidth, viewHeight, hdrView,
+                                            hdrView ? state.peak / state.paperWhite : 1.f, 1.f,
+                                            track.views[outputSlot].frames);
+        }
         writeFrame(std::as_bytes(std::span(&uniforms, 1)), packet.instances);
         auto encoder = gpu.CreateCommandEncoder();
         // An unchanged still pose records nothing. Views recorded for one present share the
@@ -692,16 +777,26 @@ struct Pipeline::Impl final : MapScene {
                  }
              },
              {0, 0, 0, 0});
-        pass("Temporal resolve", images.resolve[images.write], output, images.history[images.write].view, {},
+        pass("Temporal resolve", images.resolve[images.write], linear ? linearTarget : output,
+             images.history[images.write].view, {},
              [&](auto& cmds) {
-                 cmds.SetPipeline(camera.post);
+                 cmds.SetPipeline(linear ? camera.postLinear : camera.post);
+                 if (linear)
+                     cmds.SetBindGroup(1, mapping.viewState(outputSlot));
                  cmds.Draw(3);
              },
              {0, 0, 0, 0});
-        if (!target && overlay && !overlay->quads.empty())
+        if (linear)
+            mapping.encode(queue, encoder, finalPass, output, !target && hdrActive, track.generation(outputSlot));
+        if (!target && overlay && !overlay->quads.empty()) {
+            if (hdrActive)
+                overlay->pass.enableHdr();
             overlay->pass.encode(queue, encoder, output, size, overlay->quads, modes, sceneViews, nullptr,
-                                 overlay->sheet);
+                                 overlay->sheet, hdrActive);
+        }
         ScenePass::submit(encoder);
+        if (linear)
+            mapping.submitted();
         submission.submitted();
         skin.committed();
         skins.committed();
@@ -718,6 +813,7 @@ Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
     : impl_(std::make_unique<Impl>(scene, config, quality)), renderer(scene), width(config.width),
       height(config.height), bendSize(quality.computeBend ? impl_->skin.bindPose().size() : 0),
       photometric(quality.photometric), jointFiltering(quality.jointFiltering) {
+    outputPass = quality.outputPass;
     initShadows(scene, quality);
     renderer.output().motion.configure(impl_->moving, scene.draws.size());
 }
@@ -772,10 +868,27 @@ std::uint64_t Pipeline::targetStorage(unsigned index) const noexcept {
 void Pipeline::presentTargets(const Hud& hud, glm::vec4 clear) {
     impl_->presentTargets(hud, clear);
 }
+void Pipeline::applyOutput(const Output& output) {
+    impl_->request = output;
+    impl_->evaluate();
+}
+OutputState Pipeline::outputState() const {
+    return impl_->state;
+}
+std::optional<ExposureReading> Pipeline::reading(unsigned slot) const {
+    auto& impl = *impl_;
+    impl.mapping.poll([&](unsigned at, std::uint32_t generation, const ExposureReading& r) {
+        impl.track.read(at, generation, r);
+    });
+    return impl.track.latest(slot);
+}
 void Pipeline::resize(unsigned w, unsigned h) {
     impl_->resize(w, h);
-    if (w != width || h != height)
+    if (w != width || h != height) {
         reset();
+        if (impl_->request.hdr == Hdr::available)
+            impl_->evaluate(); // A resize often follows a move to another display.
+    }
     width = w;
     height = h;
 }

@@ -48,6 +48,32 @@ int bloomIndex(int i,int extent) {
     i=max(i,-1-i);
     return max(0,min(i,2*extent-1-i));
 }
+// Output pass. Keep the SDR curve s and lift only its top toward the headroom
+// W = peak / paper white: h = s * (1 + (W - 1) * s^3), applied to the brightest
+// channel. W = 1 is the SDR curve, a metered card moves by under 1% at a
+// 1000-nit peak and 203-nit paper white, h reaches W as s
+// reaches 1 and more headroom never darkens a value. Contrast grading pivots in
+// paper-white units and leaves values above paper white alone. Grey values only;
+// the shader applies the same steps per colour.
+float outputLift(float sdr,float headroom) {
+    float s=min(max(sdr,0.f),1.f);
+    return 1.f+(headroom-1.f)*s*s*s;
+}
+float outputGrey(float exposed,float filmic,float contrast,float headroom) {
+    float n=max(exposed,0.f);
+    float s=min(max(filmic>.5f ? n*shoulderGain(n) : n/(1.f+n),0.f),1.f);
+    float mapped=s*outputLift(s,headroom);
+    return mapped<1.f ? contrastLuma(mapped,contrast) : mapped;
+}
+// Extended sRGB transfer for the float browser canvas. Monotonic above 1.
+float srgbEncode(float linear) {
+    float x=max(linear,0.f);
+    return x<=.0031308f ? 12.92f*x : 1.055f*pow(x,1.f/2.4f)-.055f;
+}
+float srgbDecode(float encoded) {
+    float x=max(encoded,0.f);
+    return x<=.04045f ? x/12.92f : pow((x+.055f)/1.055f,2.4f);
+}
 
 #ifndef __cplusplus
 // Both targets are UNORM. Apply display encoding exactly once.
@@ -83,5 +109,23 @@ float3 toFinishedDisplay(float3 linear,float4 tone) {
         mapped=target+(mapped-y)*chromaGain(y,target,lo,hi,tone.w);
     }
     return linearToSrgb(mapped);
+}
+// Display-linear output of the output pass: 1 is paper white, the curve approaches
+// the headroom. Headroom 1 gives the same mapping as toFinishedDisplay before encoding.
+float3 toOutputDisplay(float3 linear,float4 tone,float headroom) {
+    float3 c=max(0,linear);
+    if(tone.y!=0.) c=whiteBalance(c,tone.y);
+    float3 mapped=saturate(tone.x>.5 ? filmicShoulder(c) : c/(1.+c));
+    mapped*=outputLift(max(mapped.r,max(mapped.g,mapped.b)),headroom);
+    if(tone.z!=1. || tone.w!=1.) {
+        float y=clamp(dot(mapped,float3(.2126,.7152,.0722)),0.,headroom);
+        float target=y<1. ? contrastLuma(y,tone.z) : y;
+        float lo=min(mapped.r,min(mapped.g,mapped.b));
+        float hi=max(mapped.r,max(mapped.g,mapped.b));
+        // chromaGain with the ceiling at the headroom instead of 1.
+        float gain=min(tone.w*(target/max(y,1e-12)),min(target/max(y-lo,1e-12),(headroom-target)/max(hi-y,1e-12)));
+        mapped=target+(mapped-y)*gain;
+    }
+    return clamp(mapped,0.,headroom);
 }
 #endif

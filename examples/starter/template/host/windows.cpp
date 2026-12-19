@@ -28,6 +28,8 @@ constexpr const char* usage = R"(Options
   --quality NAME  auto, low, medium or high. F5 through F8 change it during play
   --no-vsync      Do not wait for the display
   --debug         Enable the D3D12 debug layer from Windows Graphics Tools
+  --hdr-probe N   Play N scripted frames in the window, press 5 at a third and two thirds
+                  of them and print the output state every 30 frames and after each press
 )";
 
 std::string narrow(std::wstring_view text) {
@@ -50,6 +52,7 @@ fs::path playerFolder() {
 
 struct Options {
     unsigned width = 1280, height = 720, smoke = 0, tour = 0;
+    bool hdrProbe = false; // The tour presses 5 twice and reports Pipeline::output().
     fs::path capture;
     fs::path live, resume; // Given by ./dev. See live.hpp.
     bool vsync = true, debug = false, help = false;
@@ -86,6 +89,8 @@ Options parse(int argc, wchar_t** argv) {
             out.smoke = number(next());
         else if (arg == L"--tour")
             out.tour = number(next());
+        else if (arg == L"--hdr-probe")
+            out.tour = number(next()), out.hdrProbe = true;
         else if (arg == L"--capture")
             out.capture = fs::path(next());
         else if (arg == L"--live")
@@ -125,9 +130,9 @@ std::unique_ptr<host::Game> start(const Options& options, HWND window) {
 }
 
 // Physical scan codes in the order of host::Key. Extended keys are offset by 0x100.
-constexpr std::array<unsigned, 19> scans{0x11, 0x1E, 0x1F, 0x20, 0x148, 0x14B, 0x150, 0x14D, 0x10, 0x12,
-                                         0x39, 0x1C, 0x2A, 0x29,  0x02,  0x03,  0x04,  0x05,  0x06};
-static_assert(scans.size() == unsigned(host::Key::digit5) + 1);
+constexpr std::array<unsigned, 20> scans{0x11, 0x1E, 0x1F, 0x20, 0x148, 0x14B, 0x150, 0x14D, 0x10, 0x12,
+                                         0x39, 0x1C, 0x2A, 0x29,  0x02,  0x03,  0x04,  0x05,  0x06, 0x07};
+static_assert(scans.size() == unsigned(host::Key::digit6) + 1);
 
 struct Window {
     std::optional<host::Preset> quality;
@@ -281,7 +286,11 @@ void play(const Options& options) {
         selectQuality(*game, choice);
         // A tour plays the game's own script in place of the keyboard.
         const auto input = window.take();
-        game->update(options.tour ? game->script(frame) : input, std::min(seconds, .1f));
+        auto played = options.tour ? game->script(frame) : input;
+        const bool press = options.hdrProbe && (frame == options.tour / 3 || frame == 2 * options.tour / 3);
+        if (press)
+            played.edges |= 1u << unsigned(host::Key::digit5);
+        game->update(played, std::min(seconds, .1f));
         const auto [w, h] = host::renderSize(width, height, choice);
         if (w != lastWidth || h != lastHeight || window.quality != lastChoice) {
             const auto title = widen(GAME_TITLE) + (window.quality ? L" | " : L" | Auto ") + tierName(choice) +
@@ -293,6 +302,12 @@ void play(const Options& options) {
         }
         game->draw(w, h);
         live.drawn();
+        if (options.hdrProbe && (frame % 30 == 0 || frame == options.tour / 3 + 2 || frame == 2 * options.tour / 3 + 2)) {
+            const auto state = game->renderer().output();
+            std::cout << "hdr-probe frame=" << frame << " hdr=" << state.hdr << " format=" << state.format
+                      << " peak=" << state.peak << " displayPeak=" << state.displayPeak
+                      << " paperWhite=" << state.paperWhite << " reason=\"" << state.reason << '"' << std::endl;
+        }
         if (options.tour && ++frame == options.tour)
             break;
     }

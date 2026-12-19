@@ -46,6 +46,7 @@ if(WIN32)
     set_target_properties(game PROPERTIES OUTPUT_NAME playtest)
 endif()
 engine_stage_pipeline(game)
+engine_stage_output(game)
 engine_stage_photometric(game)
 engine_stage_hud(game)
 # Your surface shaders. List the same names in Quality::shaders in main.cpp.

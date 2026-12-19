@@ -25,6 +25,7 @@ class MyGame final : public host::Game {
     float heading = .5f, time = 0, resting = 0;
     Look look = standard;
     bool motionFilter = false;
+    host::OutputSwitch output; // 5 switches HDR, 6 automatic exposure.
     stage::UpdateReport animation;
     float lookTime = 0; // Seconds since the look changed.
     materials::Environment sky = host::makeSky(); // Lights the shadows. The renderer reads it while it draws.
@@ -46,18 +47,25 @@ class MyGame final : public host::Game {
   public:
     MyGame(const gpu::Config& config, const std::filesystem::path& content)
         : config(config), content(content), world(std::make_unique<host::World>(content)),
-          hud(content), pipeline(std::make_unique<gpu::Pipeline>(world->stage.scene(), config, quality())) {}
+          hud(content), pipeline(std::make_unique<gpu::Pipeline>(world->stage.scene(), config, quality())) {
+        raster::shadows(*pipeline);
+    }
     gpu::Pipeline& renderer() override { return *pipeline; }
-    // A preset change rebuilds the renderer with the new shadow resolution.
-    void choose() override { host::restartRenderer(pipeline, *world, config, [&] { return quality(); }); }
+    // A preset change rebuilds the renderer with the new shadows.
+    void choose() override {
+        host::restartRenderer(pipeline, *world, config, [&] { return quality(); });
+        raster::shadows(*pipeline);
+    }
 
     // ./dev calls this when you save a model, a shader or game.json while the game runs.
     // Position, camera and look stay. A file that cannot be used throws and nothing changes.
     void reload(host::Saved saved) override {
         world->reload(content, saved != host::Saved::values); // Unchanged models keep their copies.
         std::erase_if(copies, [&](auto copy) { return !world->stage.alive(copy); }); // Gone with the model they copied.
-        if (saved == host::Saved::shaders)
+        if (saved == host::Saved::shaders) {
             host::restartRenderer(pipeline, *world, config, [&] { return quality(); });
+            raster::shadows(*pipeline);
+        }
     }
     // Kept when a C++ edit restarts the game. Add what your game must not lose.
     std::vector<float> save() const override { return {position.x, position.z, heading, float(look), time}; }
@@ -85,6 +93,7 @@ class MyGame final : public host::Game {
             motionFilter = !motionFilter;
             pipeline->reset(); // A fair comparison starts without history from the other setting.
         }
+        output.update(input, seconds);
 
         // Backtick flies the camera. Press it again to return.
         const bool flying = flight.update(input, seconds, camera(1));
@@ -142,7 +151,7 @@ class MyGame final : public host::Game {
         light.direction = glm::normalize(world->sunToward);
         light.radiance = world->sunLight;
         gpu::Effects effects;
-        effects.center = position; // The sun's shadow follows the player.
+        effects.center = position; // The sun map follows the player. Cascades follow the camera.
         effects.extent = 12;
         effects.bias = .01f;
         effects.indirect = effects.bounceRadius = effects.reflections = 0;
@@ -150,8 +159,11 @@ class MyGame final : public host::Game {
         effects.packedMotion = true; // Animated models report how they moved, so they leave no trail.
         effects.environmentScale = .6f;
         effects.finish = {.filmic = true, .contrast = 1.05f, .saturation = 1.1f, .bloom = raster::level().bloom};
-        effects.finish.coverageBloom = motionFilter;
-        effects.guardHistory = motionFilter;
+        effects.finish.coverageBloom = effects.guardHistory = motionFilter;
+        // Medium and High meter the view (raster.hpp). Mean metering pulls every scene to mid-grey, so a bright
+        // scene needs positive compensation: this one meters at EV100 1.57 and was lit for EV100 -0.26, so +1.8 EV.
+        effects.exposure = output.exposure(raster::level().autoExposure, 1.8f);
+        output.apply(*pipeline);
         const float aspect = float(width) / float(height);
         auto shot = flight.active() ? flight.camera(aspect) : camera(aspect);
         // Keep at least the horizontal field of a 3:5 window as the player turns.
@@ -160,7 +172,8 @@ class MyGame final : public host::Game {
         const render::ViewInput view{.camera = shot, .width = width, .height = height, .time = time,
                                      .sampling = render::Sampling::temporal};
         pipeline->resize(width, height);
-        pipeline->setHud(hud.draw(width, height, time, world->text, motionFilter, animation, problem));
+        pipeline->setHud(hud.draw(width, height, time, world->text, motionFilter, animation, problem,
+                                  output.status(*pipeline, raster::level().autoExposure)));
         (void)world->stage.sync(*pipeline); // Send what was loaded, spawned or removed since the last frame.
         pipeline->draw(view, light, effects, world->stage.policy());
     }
