@@ -6,7 +6,15 @@
 //  - a flat card is within 1 code of the card without bloom (constant-field response);
 //  - the black field more than 400 pixels from the emitter stays at code 0 (no dark leakage);
 //  - every refused combination names both options.
-// The original local filter is measured on the same pan and reported, not limited.
+// Added in the first review round, before their first run:
+//  - the 1x and 4x profiles of Quality::alternateRaster, switched during the pan both ways,
+//    keep the same 3% limit across all 32 frames;
+//  - after the local filter, a resize and a resize back, the pyramid's next frame is byte for
+//    byte the frame of a fresh pyramid (the linear image it was made for is gone);
+//  - with the sun in view no pixel the frame without bloom lights turns black (non-finite).
+// The original local filter is measured on the same pan and reported, not limited. So are
+// squares of 0.375 to 2 pixels and a sphere drawn with render::filterEmissiveSphere.
+// Absolute halo energy is gated by the finish probe (docs/finish-oracle.md), not here.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -79,13 +87,51 @@ export function checkBloom(dir) {
   for (const s of steps.filter((s) => s.name.endsWith('-hdr'))) assert(s.output.hdr, `${s.name} used no HDR output`);
   // Rasterized squares of other sizes with the same light: the pyramid keeps what the raster
   // covers, so a square that misses samples at some phases pulses. Reported, not limited.
-  for (const size of ['0.375', '2']) for (const samples of ['1x', '4x']) {
+  for (const size of ['0.375', '0.5', '0.75', '2']) for (const samples of ['1x', '4x']) {
     const step = `size${size}-${samples}-pyramid`;
     if (!names.includes(step)) continue;
     const halo = haloSeries(dir, step, `size${size}-${samples}-off`);
     table.push({ step, ...halo });
     results.push(`${step}: halo ${halo.mean.toFixed(4)}, worst phase ${(100 * halo.worst).toFixed(2)}% from the mean, ` +
       `peak to peak ${(100 * halo.peakToPeak).toFixed(2)}%${halo.worst > 0.03 ? ' (over 3%: the raster misses the square at some phases)' : ''}`);
+  }
+  // A sphere drawn with render::filterEmissiveSphere: its coverage keeps the light of every phase.
+  for (const samples of ['1x', '4x']) {
+    const step = `filtered-${samples}-pyramid`;
+    if (!names.includes(step)) continue;
+    const halo = haloSeries(dir, step, `filtered-${samples}-off`);
+    table.push({ step, ...halo });
+    results.push(`${step}: halo ${halo.mean.toFixed(4)}, worst phase ${(100 * halo.worst).toFixed(2)}% from the mean, ` +
+      `peak to peak ${(100 * halo.peakToPeak).toFixed(2)}%`);
+  }
+  // The prepared profiles switched mid-pan: 1x for frames 0-7 and 24-31, 4x for 8-23.
+  {
+    const halo = haloSeries(dir, 'switch-pyramid', 'switch-off');
+    table.push({ step: 'switch-pyramid', ...halo });
+    results.push(`switch-pyramid (1x, 4x at frame 8, 1x at 24): halo ${halo.mean.toFixed(4)}, worst frame ` +
+      `${(100 * halo.worst).toFixed(2)}% from the mean, peak to peak ${(100 * halo.peakToPeak).toFixed(2)}%`);
+    assert(halo.mean > 0.05, 'switch-pyramid shows no halo');
+    assert(halo.worst <= 0.03, `switch-pyramid: a frame is ${(100 * halo.worst).toFixed(2)}% from the mean halo energy`);
+    const leak = far(dir, 'switch-pyramid');
+    assert.equal(leak, 0, `switch-pyramid: code ${leak} more than 400 pixels from the emitter`);
+  }
+  // A replaced linear image: frame 4 follows a resize and a resize back with the local filter.
+  for (const [frame, fresh] of [[0, 0], [4, 16]])
+    assert(readFileSync(join(dir, `lifetime-${frame}.png`)).equals(readFileSync(join(dir, `pan-1x-pyramid-auto-${fresh}.png`))),
+      `lifetime frame ${frame} differs from pan-1x-pyramid-auto frame ${fresh}: the pyramid read a replaced image`);
+  results.push('lifetime: the pyramid after a resize and back is byte for byte a fresh pyramid');
+  // The sun in view: the sky blooms, and nothing turns black.
+  {
+    const off = PNG.sync.read(readFileSync(join(dir, 'sun-off-2.png'))), on = PNG.sync.read(readFileSync(join(dir, 'sun-pyramid-2.png')));
+    let black = 0, lift = 0, peak = 0;
+    for (let i = 0; i < off.data.length; i += 4) {
+      const lit = off.data[i] + off.data[i + 1] + off.data[i + 2] > 0, dark = on.data[i] + on.data[i + 1] + on.data[i + 2] === 0;
+      if (lit && dark) ++black;
+      lift += on.data[i + 1] - off.data[i + 1];
+      peak = Math.max(peak, off.data[i + 1]);
+    }
+    results.push(`sun in view: brightest green code ${peak} without bloom, mean green change ${(lift / (off.data.length / 4)).toFixed(2)} codes, ${black} pixels turned black`);
+    assert.equal(black, 0, `The pyramid turned ${black} lit pixels black with the sun in view`);
   }
   // Constant field: the energy-conserving mix leaves a flat card as it was.
   {
@@ -108,7 +154,8 @@ export function checkBloom(dir) {
   assert.equal(gain('meter-pyramid'), gain('meter-off'), 'The pyramid changed the metered exposure');
   const refusals = steps.find((s) => s.name === 'refused').refusals;
   for (const expected of ['requires Quality::bloomPyramid', 'Quality::bloomPyramid requires Quality::outputPass',
-    'pyramid cannot be combined with Finish::coverageBloom', 'pyramid cannot be combined with Effects::measurement'])
+    'pyramid cannot be combined with Finish::coverageBloom', 'pyramid cannot be combined with Effects::measurement',
+    'measurement at bloom 0: accepted'])
     assert(refusals.includes(expected), `Missing refusal: ${expected}\n${refusals}`);
   results.push('refusals: ' + refusals.trim().split('\n').join('; '));
   return { results, table };
