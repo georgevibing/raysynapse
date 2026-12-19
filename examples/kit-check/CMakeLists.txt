@@ -16,12 +16,14 @@ engine_stage_pipeline(kit-check)
 engine_stage_photometric(kit-check)
 engine_stage_material(kit-check NAME toon SOURCE "${starter}/shaders/toon.slang")
 engine_stage_material(kit-check NAME dissolve SOURCE "${starter}/shaders/dissolve.slang")
+engine_stage_material(kit-check NAME wave SOURCE wave.slang VERTEX)
+engine_stage_skinning(kit-check) # The vertex check poses a bar on the GPU.
 if(MSVC)
     target_compile_options(kit-check PRIVATE /W4 /utf-8)
 endif()
 if(EMSCRIPTEN)
     target_link_options(kit-check PRIVATE -sALLOW_MEMORY_GROWTH=1 -sENVIRONMENT=web
-        -sNO_EXIT_RUNTIME=1 -sMODULARIZE=1 -sEXPORT_ES6=1 --no-entry
+        -sNO_EXIT_RUNTIME=1 -sMODULARIZE=1 -sEXPORT_ES6=1 --no-entry -sEXPORTED_RUNTIME_METHODS=UTF8ToString
         "SHELL:--preload-file \"${starter}/fonts@/fonts\"")
     configure_file(index.html "${folder}/index.html" COPYONLY)
 else()

@@ -10,6 +10,7 @@ import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import { PNG } from 'pngjs';
+import * as vertex from './vertex.mjs';
 
 const FRAMES = ['whole', 'half', 'gone', 'hidden', 'stock', 'toon', 'text', 'late', 'flood', 'after', 'feed', 'device'];
 const PANEL = [10, 10, 440, 310]; // Opaque HUD panel that holds the multilingual text.
@@ -48,6 +49,20 @@ async function capture(player, out) {
       }
       await page.close();
     }
+    // Surface shaders that move vertices. One page per mode.
+    let shapes = '';
+    for (const [index, mode] of vertex.MODES.entries()) {
+      const page = await browser.newPage({ viewport: { width: 960, height: 540 }, deviceScaleFactor: 1 });
+      await page.goto(`http://127.0.0.1:${port}/?vertex=${index}`);
+      console.log(`vertex ${mode}`, JSON.stringify(await page.evaluate(() => window.ready)));
+      for (const [i, name] of (mode === 'skin' ? vertex.SKIN_FRAMES : vertex.FRAMES).entries()) {
+        await page.evaluate((frame) => window.draw(frame), i);
+        writeFileSync(join(out, `vertex-${mode}-${name}.png`), await page.locator('#view').screenshot());
+      }
+      shapes += await page.evaluate(() => window.vertexLog());
+      await page.close();
+    }
+    writeFileSync(join(out, 'vertex.jsonl'), shapes);
   } finally {
     await browser.close();
     server.kill();
@@ -83,6 +98,7 @@ function check(dir) {
     assert(lit > 3000 && lit < 20000, `${mode}: ${lit} text pixels`);
     console.log(`${mode}: dissolve, toon and text passed (${lit} text pixels)`);
   }
+  vertex.check(dir);
 }
 
 const args = process.argv.slice(2);

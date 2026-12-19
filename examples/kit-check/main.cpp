@@ -6,6 +6,8 @@
 #include <engine/render/primitives.hpp>
 #include <engine/text/hud.hpp>
 
+#include "vertex.hpp"
+
 #include <array>
 #include <cstdio>
 #include <fstream>
@@ -70,7 +72,7 @@ struct Check {
         font = fonts.add(read(root / "fonts/NotoSans.ttf"));
         fonts.fallback(font, fonts.add(read(root / "fonts/NotoSansCJK-sample.ttf")));
         gpu::Quality quality{.photometric = true, .shadowPages = pages ? 24u : 0u};
-        quality.shaders = {"toon", "dissolve"};
+        quality.shaders = {"toon", "dissolve", "wave"}; // The wave moves vertices but is never selected here.
         pipeline = std::make_unique<gpu::Pipeline>(scene, config, quality);
         if (pages) {
             // One spotlight from the side. Its cached pages must follow the parameters.
@@ -166,6 +168,23 @@ extern "C" EMSCRIPTEN_KEEPALIVE int drawFrame(int pages, int frame) try {
     std::cerr << e.what() << '\n';
     return 0;
 }
+// One vertex mode per page load. The log holds the analytic shapes of the frames drawn so far.
+std::unique_ptr<vertex::Check> moving;
+std::string movingLog;
+extern "C" EMSCRIPTEN_KEEPALIVE int drawVertex(int mode, int frame) try {
+    if (!moving)
+        moving = std::make_unique<vertex::Check>(
+            gpu::Config{.width = width, .height = height, .shaderDirectory = "/shaders", .canvas = "#view"}, mode);
+    moving->draw(unsigned(frame));
+    return 1;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 0;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE const char* vertexLog() {
+    movingLog = moving ? moving->log.str() : std::string();
+    return movingLog.c_str();
+}
 #else
 int main(int argc, char** argv) try {
     const bool debug = argc == 3 && std::string_view(argv[2]) == "--debug";
@@ -182,6 +201,20 @@ int main(int argc, char** argv) try {
             const auto file = out / ((pages ? "pages-" : "sun-") + std::string(frames[i]) + ".png");
             check.pipeline ? check.pipeline->capture(file) : check.device->capture(file);
         }
+    }
+    std::ofstream shapes(out / "vertex.jsonl");
+    for (int mode = 0; mode < int(vertex::modes.size()); ++mode) {
+        const auto root = fs::absolute(argv[0]).parent_path();
+        vertex::Check check({.width = width, .height = height, .shaderDirectory = root / "shaders", .debug = debug},
+                            mode);
+        std::cout << "vertex " << vertex::modes[std::size_t(mode)] << ' ' << check.pipeline->adapter() << '\n';
+        const auto count = mode == 3 ? vertex::skinFrames.size() : vertex::frames.size();
+        for (std::size_t i = 0; i < count; ++i) {
+            check.draw(unsigned(i));
+            const std::string name = mode == 3 ? vertex::skinFrames[i] : vertex::frames[i];
+            check.pipeline->capture(out / ("vertex-" + std::string(vertex::modes[std::size_t(mode)]) + "-" + name + ".png"));
+        }
+        shapes << check.log.str();
     }
     return 0;
 } catch (const std::exception& e) {

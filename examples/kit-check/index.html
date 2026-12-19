@@ -7,7 +7,9 @@
 <canvas id="view" width="960" height="540" aria-label="Two shapes on a floor with multilingual text"></canvas>
 <script type="module">
 const canvas = document.querySelector('#view');
-const pages = Number(new URLSearchParams(location.search).has('pages'));
+const query = new URLSearchParams(location.search);
+const pages = Number(query.has('pages'));
+const vertex = query.has('vertex') ? Number(query.get('vertex')) : -1; // A mode of vertex.hpp.
 window.errors = [];
 window.ready = (async () => {
     const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' });
@@ -18,13 +20,15 @@ window.ready = (async () => {
     const { default: create } = await import('./kit-check.js');
     const mod = await create({ canvas, preinitializedWebGPUDevice: gpu,
                                printErr: message => { console.error(message); window.errors.push(message); } });
+    window.vertexLog = () => mod.UTF8ToString(mod._vertexLog());
     window.draw = async frame => {
-        if (!mod._drawFrame(pages, frame)) throw Error('Frame ' + frame + ' failed. ' + window.errors.join('\n'));
+        const drawn = vertex >= 0 ? mod._drawVertex(vertex, frame) : mod._drawFrame(pages, frame);
+        if (!drawn) throw Error('Frame ' + frame + ' failed. ' + window.errors.join('\n'));
         await gpu.queue.onSubmittedWorkDone();
         await new Promise(requestAnimationFrame);
         if (window.errors.length) throw Error(window.errors.join('\n'));
     };
-    await window.draw(5);
+    if (vertex < 0) await window.draw(5);
     const { vendor, architecture, description } = adapter.info;
     return { vendor, architecture, description };
 })();
