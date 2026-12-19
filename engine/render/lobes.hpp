@@ -179,6 +179,13 @@ inline glm::dvec3 dielectricF0(const Decoded& l) {
     return glm::min(square((l.ior - 1) / (l.ior + 1)) * l.specularColour, glm::dvec3(1)) * l.specular;
 }
 
+// Dielectric Fresnel at the cosine lh between light and half vector: Schlick from F0 to the
+// specular strength, the KHR_materials_specular definition.
+inline glm::dvec3 dielectricFresnel(const Decoded& l, double lh) {
+    const auto f0 = dielectricF0(l);
+    return f0 + (l.specular - f0) * pow5(1 - saturate(lh));
+}
+
 // Sheen directional albedo, bilinear in (sqrt(cos), roughness) like the shader.
 inline double sheenAlbedoAt(double cosine, double roughness) {
     const double x = std::sqrt(saturate(cosine)) * 31, y = saturate(roughness) * 31;
@@ -201,12 +208,19 @@ inline double charlieLambda(double cosine, double alpha) {
     return std::abs(cosine) < .5 ? std::exp(charlieL(cosine, alpha))
                                  : std::exp(2 * charlieL(.5, alpha) - charlieL(1 - cosine, alpha));
 }
+// Light-side terminator softening, Estevez and Kulla 2017 eq. 4: Lambda(cos)^(1 + 2(1 - cos)^8).
+// It is the one non-reciprocal step. Pass soften = false for the reciprocal core term.
+inline double charlieLightLambda(double nl, double alpha, bool soften = true) {
+    const double lambda = charlieLambda(nl, alpha);
+    return soften ? std::pow(lambda, 1 + 2 * std::pow(1 - nl, 8)) : lambda;
+}
 // Charlie sheen BRDF times the cosine nl. nv and nl are already clamped like the shader.
-inline double sheenTerm(double nv, double nl, double nh, double roughness) {
+inline double sheenTerm(double nv, double nl, double nh, double roughness, bool soften = true) {
     const double alpha = square(std::max(roughness, .072));
-    const double visibility = 1 / ((1 + charlieLambda(nv, alpha) + charlieLambda(nl, alpha)) * 4 * nv);
+    const double visibility =
+        1 / ((1 + charlieLambda(nv, alpha) + charlieLightLambda(nl, alpha, soften)) * 4 * nv);
     // Keep the sheen albedo at or below one where the fitted visibility exceeds it, the same
-    // way for both directions so the term stays reciprocal.
+    // way for both directions so the core term stays reciprocal.
     const double peak = std::max({1.0, sheenAlbedoAt(nv, roughness), sheenAlbedoAt(nl, roughness)});
     return charlieDistribution(nh, roughness) * visibility / peak;
 }
@@ -243,7 +257,7 @@ struct Frame {
 // Mirror of lobeBrdf in lobes.slang, times the cosine. Coat as in surface.slang. With glTF
 // anisotropy pass roughness = sqrt(gltfBrush().alpha) and its stretch.
 inline glm::dvec3 brdf(glm::dvec3 pigment, double roughness, double metal, const Frame& frame, glm::dvec3 v,
-                       glm::dvec3 l, double coat, double stretch, const Decoded& lobe) {
+                       glm::dvec3 l, double coat, double stretch, const Decoded& lobe, bool soften = true) {
     const auto h = glm::normalize(l + v);
     const double nl = saturate(glm::dot(frame.n, l)), nv = std::max(glm::dot(frame.n, v), .001);
     const double nh = saturate(glm::dot(frame.n, h));
@@ -264,12 +278,13 @@ inline glm::dvec3 brdf(glm::dvec3 pigment, double roughness, double metal, const
     }
     const auto f0 = dielectricF0(lobe);
     const double w = pow5(1 - lh);
-    const glm::dvec3 f = glm::mix(f0 + (lobe.specular - f0) * w, pigment + (1.0 - pigment) * w, metal);
+    const glm::dvec3 f = glm::mix(dielectricFresnel(lobe, lh), pigment + (1.0 - pigment) * w, metal);
     const double cosine = std::min(nl, nv);
     const double remainder = (1 - max3(f0)) - (lobe.specular - max3(f0)) * fresnelFit(cosine, alpha);
     glm::dvec3 base = pigment * ((1 - metal) * (1 - lobe.transmission) * remainder / pi) + f * (masking * d);
     if (max3(lobe.sheen) > 0) {
-        const double sheen = sheenTerm(nv, std::max(nl, 1e-5), nh, lobe.sheenRoughness) / std::max(nl, 1e-5);
+        const double sheen =
+            sheenTerm(nv, std::max(nl, 1e-5), nh, lobe.sheenRoughness, soften) / std::max(nl, 1e-5);
         base = lobe.sheen * sheen + base * sheenScale(lobe, nv, nl);
     }
     if (coat > 0) {

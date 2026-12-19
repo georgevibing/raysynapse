@@ -53,11 +53,13 @@ float charlieL(float x,float alpha) {
 float charlieLambda(float cosine,float alpha) {
     return abs(cosine)<.5 ? exp(charlieL(cosine,alpha)) : exp(2*charlieL(.5,alpha)-charlieL(1-cosine,alpha));
 }
-// Charlie sheen BRDF times nl, with its albedo held at or below one.
+// Charlie sheen BRDF times nl, with its albedo held at or below one. The light side softens
+// the terminator as Estevez and Kulla 2017 eq. 4: Lambda^(1+2(1-cos)^8).
 float sheenTerm(float nv,float nl,float nh,float roughness) {
     float alpha=square(max(roughness,.072)), inverse=1/alpha;
     float d=(2+inverse)*pow(max(0.,1-nh*nh),inverse*.5)/(2*PI);
-    float visibility=1/((1+charlieLambda(nv,alpha)+charlieLambda(nl,alpha))*4*nv);
+    float light=pow(charlieLambda(nl,alpha),1+2*pow(1-nl,8));
+    float visibility=1/((1+charlieLambda(nv,alpha)+light)*4*nv);
     return d*visibility/max(1.,max(sheenAlbedoAt(nv,roughness),sheenAlbedoAt(nl,roughness)));
 }
 float sheenScale(Lobes l,float nv,float nl) {

@@ -93,7 +93,9 @@ dvec3 reference(const Inputs& in, dvec3 n, dvec3 t, dvec3 b, dvec3 v, dvec3 l) {
         const double r = o.sheenRoughness, a = std::max(r, .072) * std::max(r, .072);
         const double eV = lobes::sheenAlbedoAt(nv, r), eL = lobes::sheenAlbedoAt(nl, r);
         const double lc = std::max(nl, 1e-5);
-        const double sheenF = charlieD(nh, r) / ((1 + charlieLambdaRef(nv, a) + charlieLambdaRef(lc, a)) * 4 * nv * lc);
+        // Light-side terminator softening, Estevez and Kulla 2017 eq. 4.
+        const double lightLambda = std::pow(charlieLambdaRef(lc, a), 1 + 2 * std::pow(1 - lc, 8));
+        const double sheenF = charlieD(nh, r) / ((1 + charlieLambdaRef(nv, a) + lightLambda) * 4 * nv * lc);
         const double scale = std::max(0.0, 1 - sheenPeak * std::max(eV, eL));
         f = o.sheen * sheenF / std::max({1.0, eV, eL}) + f * scale;
     }
@@ -287,7 +289,8 @@ FurnaceResult furnace(double gain) {
     return result;
 }
 
-double reciprocity(bool broken) {
+// The core term without the light-side terminator softening, which is non-reciprocal by design.
+double reciprocity(bool broken, bool soften = false) {
     double worst = 0;
     const Frame3 fr;
     for (const auto& lobe : lobeCases())
@@ -298,7 +301,8 @@ double reciprocity(bool broken) {
                         for (double phi : {.5, 2.0, 3.5}) {
                             const dvec3 v = direction(tv, 0), l = direction(tl, phi);
                             auto eval = [&](dvec3 a, dvec3 b) {
-                                dvec3 value = lobes::brdf({.8, .5, .3}, r, 0, {fr.n, fr.t, fr.b}, a, b, coat, 1.6, lobe);
+                                dvec3 value =
+                                    lobes::brdf({.8, .5, .3}, r, 0, {fr.n, fr.t, fr.b}, a, b, coat, 1.6, lobe, soften);
                                 if (broken && lobe.sheen.x > 0) { // View-only albedo scaling, as glTF.
                                     const double c = lobes::max3(lobe.sheen);
                                     const double ev = lobes::sheenAlbedoAt(a.z, lobe.sheenRoughness);
@@ -323,10 +327,13 @@ double exactFresnel(double c, double eta) {
     return .5 * (s * s + p * p);
 }
 
+constexpr std::array<double, 7> indices{1.0, 1.1, 1.33, 1.5, 1.8, 2.4, 5.0};
+constexpr std::array<double, 11> angles{0.0, .15, .3, .45, .6, .75, .9, 1.05, 1.2, 1.35, 1.5};
+
 double refraction(double fakeIor) {
     double worst = 0;
-    for (double ior : {1.0, 1.1, 1.33, 1.5, 2.4, 5.0})
-        for (double theta : {0.0, .3, .7, 1.1, 1.5}) {
+    for (double ior : indices)
+        for (double theta : angles) {
             const dvec3 n{0, 0, 1}, incident = -direction(theta, .8);
             const dvec3 t = lobes::refract(incident, n, 1 / (ior * fakeIor));
             // Snell: sin(out) = sin(in) / ior, on the far side, in the plane of incidence.
@@ -341,6 +348,35 @@ double refraction(double fakeIor) {
         }
     // Leaving a denser medium past the critical angle: total internal reflection.
     require(glm::length(lobes::refract(-direction(1.2, 0), {0, 0, 1}, 1.5)) == 0, "Total internal reflection");
+    return worst;
+}
+
+// Fresnel over the direction grid. Returns the worst relative error of lobes.hpp against an
+// independent Schlick evaluation (the glTF definition the shader implements). When `table` is
+// set, also prints the relative error of that Schlick term against the exact dielectric at every
+// grid point that misses 1e-4, and returns the count of misses in `misses`.
+double fresnel(double fakeIor, bool table, int* misses = nullptr) {
+    double worst = 0;
+    int count = 0;
+    for (double ior : indices)
+        for (double theta : angles) {
+            Decoded lobe;
+            lobe.ior = ior;
+            const double lh = std::cos(theta);
+            const double r = (ior * fakeIor - 1) / (ior * fakeIor + 1), f0 = r * r;
+            const double schlick = f0 + (1 - f0) * std::pow(1 - lh, 5);
+            const double got = lobes::dielectricFresnel(lobe, lh).x;
+            worst = std::max(worst, std::abs(got - schlick) / schlick);
+            const double exact = exactFresnel(lh, 1 / ior);
+            const double rel = ior == 1 ? std::abs(got - exact) : std::abs(got - exact) / exact;
+            if (table && rel > 1e-4) {
+                ++count;
+                std::printf("  Fresnel miss: ior %.2f at %4.1f deg, Schlick %.6f, exact %.6f, rel %.2e\n", ior,
+                            theta * 180 / pi, got, exact, rel);
+            }
+        }
+    if (misses)
+        *misses = count;
     return worst;
 }
 
@@ -490,11 +526,19 @@ int main() try {
     report("white furnace, reflected plus transmitted", heat.worst, 1.02);
     control("3% energy gain", furnace(1.03).worst, 1.02);
 
-    report("reciprocity, max relative error", reciprocity(false), 1e-4);
+    report("reciprocity of the core term, max relative error", reciprocity(false), 1e-4);
     control("view-only sheen albedo scaling", reciprocity(true), 1e-4);
+    control("with the sheen terminator softening, which breaks reciprocity by design", reciprocity(false, true), 1e-4);
 
     report("refraction and normal-incidence Fresnel, max error", refraction(1), 1e-9);
     control("index off by 1%", refraction(1.01), 1e-9);
+    // The frozen check compares Fresnel with the exact dielectric on the grid. The lobe is the
+    // KHR_materials_specular Schlick term, exact at normal incidence only. Print every miss.
+    int misses = 0;
+    report("Fresnel against independent Schlick on the grid, max relative error", fresnel(1, true, &misses), 1e-4);
+    control("index off by 1%", fresnel(1.01, false), 1e-4);
+    std::cout << "Fresnel against the exact dielectric: " << misses << " of " << indices.size() * angles.size()
+              << " grid points miss 1e-4 relative (listed above); the glTF Schlick definition, not a defect\n";
 
     report("Beer-Lambert, max relative error", beerLambert(1), 1e-5);
     control("absorption off by 1%", beerLambert(1.01), 1e-5);
