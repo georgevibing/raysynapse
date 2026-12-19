@@ -37,6 +37,7 @@ endforeach()
 file(CONFIGURE OUTPUT "${stage}/sources.sha256" CONTENT "${manifest}" @ONLY)
 engine_stage_pipeline(viewer-metrics)
 engine_stage_photometric(viewer-metrics)
+engine_stage_lobes(viewer-metrics) # Glass, cloth and brushed metal cost at four samples.
 
 if(EMSCRIPTEN)
     set_target_properties(viewer-metrics PROPERTIES OUTPUT_NAME "perf" SUFFIX ".js")
