@@ -153,11 +153,9 @@ class MyGame final : public host::Game {
         effects.packedMotion = true; // Animated models report how they moved, so they leave no trail.
         effects.environmentScale = .6f;
         effects.finish = {.filmic = true, .contrast = 1.05f, .saturation = 1.1f, .bloom = raster::level().bloom};
-        effects.finish.coverageBloom = motionFilter;
-        effects.guardHistory = motionFilter;
-        // Medium and High meter the view (raster.hpp). The meter aims the average at mid-grey;
-        // Mean metering pulls every scene to mid-grey, so a bright scene needs positive compensation.
-        // This one meters at EV100 1.57 and was lit for Lighting::exposure 1 (EV100 -0.26): +1.8 EV.
+        effects.finish.coverageBloom = effects.guardHistory = motionFilter;
+        // Medium and High meter the view (raster.hpp). Mean metering pulls every scene to mid-grey, so a bright
+        // scene needs positive compensation: this one meters at EV100 1.57 and was lit for EV100 -0.26, so +1.8 EV.
         effects.exposure = output.exposure(raster::level().autoExposure, 1.8f);
         output.apply(*pipeline);
         const float aspect = float(width) / float(height);
