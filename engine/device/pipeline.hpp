@@ -160,6 +160,14 @@ struct Effects {
 
 render::ShadowView lightView(const Lighting& light, const Effects& effects);
 
+// What one scene edit cost on the GPU.
+struct SceneStorage {
+    std::uint64_t uploaded = 0; // Bytes staged by this edit.
+    std::uint64_t reserved = 0; // Vertex and index bytes now allocated, spare room included.
+    std::uint64_t retiring = 0; // Replaced storage still held for frames in flight.
+    bool grew = false;          // A buffer or table was replaced by a larger one.
+};
+
 // Opaque, non-owning identity. Copies cannot keep device storage alive.
 class MaterialMapVersion {
     friend class Pipeline;
@@ -202,6 +210,16 @@ class Pipeline final {
     // A stale, foreign or unsubmitted version returns false without changing state.
     [[nodiscard]] MaterialMapVersion cacheMaterialMaps(std::span<const MaterialMap> maps);
     [[nodiscard]] bool selectMaterialMaps(const MaterialMapVersion& version, bool enabled);
+
+    // The caller appended to the scene or rewrote part of it. Call between frames, after
+    // changing the arrays and before the next draw. Returns without waiting for the GPU:
+    // frames already submitted finish with the old data, and storage they still read is
+    // released when they are done. Buffers and tables grow by doubling. Throws
+    // std::invalid_argument before anything changes when the edit is not usable, and
+    // std::length_error naming the limit when the scene outgrows the device. D3D12 reports
+    // texture data that does not match its size as std::runtime_error, also before any change.
+    // Needs Tracing::raster, CPU deformation and Quality::materialMaps = false.
+    SceneStorage edit(const render::SceneEdit& change);
 
     // Copies the sources. The view determines clustering at draw time.
     void setLights(std::span<const render::lights::Light> lights, render::lights::Options options = {});
@@ -309,6 +327,8 @@ class Pipeline final {
     std::vector<MapState> mapState;
     bool pendingMasks{};
     std::shared_ptr<const std::vector<unsigned>> cachedAlbedo;
+    std::vector<uint64_t> drawRevision; // Bumped when an edit gives a draw another mesh.
+    SceneStorage store(const render::SceneEdit& change);
     bool selectResidentMaps(bool enabled);
     void prepareMaps(std::span<const MaterialMap> maps) const;
     void commitMaps(std::span<const MaterialMap> maps) noexcept;

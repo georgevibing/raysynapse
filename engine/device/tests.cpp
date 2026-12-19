@@ -84,6 +84,19 @@ void bindings() {
     rejects([&] { resolveTextures(scene, std::array{"missing"}); });
     scene.materials[1].albedo = 10;
     rejects([&] { bindMaterials(scene); });
+    // After an edit the device resolves materials without touching the scene.
+    scene.materials[1].albedo = -1;
+    scene.materials.push_back({.name = "late", .normal = 0});
+    const Scene& fixed = scene;
+    const auto later = boundMaterials(fixed);
+    require(later.size() == 3 && later[0] == first[0] && later[1] == first[1] && later[2] == MaterialMaps{1, 0, 1} &&
+                scene.textures.size() == 3,
+            "Resolve appended materials against the maps a device added");
+    scene.materials[2].orm = 3;
+    rejects([&] { boundMaterials(fixed); });
+    scene.materials[2].orm = -1;
+    scene.textures[2].bytes[0] = 127;
+    rejects([&] { boundMaterials(fixed); });
 }
 
 void bends() {
@@ -214,6 +227,47 @@ void transport() {
     scene.deform.firstDraw = 1;
     scene.vertices.resize(5);
     rejects([&] { upload.changed(); });
+}
+
+// A device follows a scene that grew or moved the start of its tail, and keeps what it
+// had not sent yet.
+void skinGrowth() {
+    using namespace engine;
+    using Vertex = render::Vertex;
+    render::Scene scene;
+    scene.vertices.resize(8);
+    scene.draws.resize(2);
+    gpu::detail::SkinUpload upload(scene); // No tail yet.
+    require(upload.changed().empty() && upload.firstDraw() == UINT32_MAX, "A fixed scene sends no poses");
+    scene.vertices.resize(20);
+    scene.draws.resize(4);
+    scene.deform.firstVertex = 12;
+    scene.deform.firstDraw = 3;
+    rejects([&] { (void)upload.changed(); });
+    upload.rebind();
+    require(upload.changed().empty() && upload.firstDraw() == 3 && upload.offset() == 12 * sizeof(Vertex),
+            "A new tail is resident after the edit that sent it");
+    ++scene.deform.revision;
+    require(scene.deform.record(14, 2), "Publish one actor");
+    // The tail moves down and the scene grows before the device drew that revision.
+    scene.vertices.resize(30);
+    scene.draws.resize(6);
+    scene.deform.firstVertex = 10;
+    scene.deform.firstDraw = 2;
+    upload.rebind();
+    const auto r = upload.ranges();
+    require(r.size() == 1 && r.items[0].offset == 14 * sizeof(Vertex) && r.items[0].bytes.size() == 2 * sizeof(Vertex) &&
+                upload.changed().size() == 20 * sizeof(Vertex),
+            "An unsent revision survives growth");
+    upload.committed();
+    require(upload.ranges().empty(), "Sent once");
+    scene.vertices.resize(29);
+    rejects([&] { upload.rebind(); });
+    scene.vertices.resize(30);
+    scene.deform.firstDraw = 6;
+    rejects([&] { upload.rebind(); });
+    scene.deform.firstDraw = UINT32_MAX;
+    rejects([&] { upload.rebind(); });
 }
 
 // Recorded actor ranges become bounded queued copies; anything unprovable uploads the tail.
@@ -1024,6 +1078,7 @@ int main() try {
     bends();
     transport();
     skinRanges();
+    skinGrowth();
     opaqueRuns();
     options();
     submission();

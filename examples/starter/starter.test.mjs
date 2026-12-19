@@ -301,7 +301,7 @@ test('an unsupported browser is told what to do before anything downloads', asyn
 
 test('the file a developer edits stays short', () => {
   const lines = readFileSync(join(template, 'main.cpp'), 'utf8').split('\n').length;
-  assert(lines < 165, `main.cpp has ${lines} lines`);
+  assert(lines < 180, `main.cpp has ${lines} lines`);
 });
 
 test('options choose a player and pass the rest through', () => {

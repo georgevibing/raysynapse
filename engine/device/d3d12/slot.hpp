@@ -2,6 +2,7 @@
 #include "display.hpp"
 #include "geometry.hpp"
 #include "../transport.hpp"
+#include <bit>
 #include <cstring>
 #include <stdexcept>
 namespace engine::gpu::d3d12 {
@@ -39,8 +40,10 @@ struct Slot {
         static_assert(sizeof(frame) % D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT == 0);
         if (allocator)
             context.wait(serial);
-        if (!upload)
-            upload = context.buffer(sizeof(frame) + instances.size_bytes(), D3D12_RESOURCE_STATE_GENERIC_READ,
+        // A scene edit can add draws. The wait above covers the buffer being replaced.
+        const UINT64 bytes = sizeof(frame) + instances.size_bytes();
+        if (!upload || upload->GetDesc().Width < bytes)
+            upload = context.buffer(upload ? std::bit_ceil(bytes) : bytes, D3D12_RESOURCE_STATE_GENERIC_READ,
                                     D3D12_HEAP_TYPE_UPLOAD, L"View and draw instances");
         const Mapping mapped(*upload.Get());
         if (!allocator) {

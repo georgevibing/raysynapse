@@ -15,8 +15,9 @@ namespace {
 // survives each submission. It can only be released after its fence has completed.
 class Upload {
   public:
-    explicit Upload(Context& ctx, bool defer = false)
-        : context(ctx), allocator(ctx.allocator()), list(ctx.commandList(*allocator.Get())), deferred(defer) {
+    explicit Upload(Context& ctx, bool defer = false, bool anySize = false)
+        : context(ctx), allocator(ctx.allocator()), list(ctx.commandList(*allocator.Get())), deferred(defer),
+          unbounded(anySize) {
     }
 
     Upload(Context& ctx, std::unique_ptr<UploadBatch> completed)
@@ -33,6 +34,18 @@ class Upload {
     std::unique_ptr<UploadBatch> detach() {
         return std::make_unique<UploadBatch>(
             UploadBatch{std::move(allocator), std::move(list), std::move(staging)});
+    }
+
+    List& commands() { return *list.Get(); }
+    [[nodiscard]] UINT64 staged() const { return stagedBytes; }
+    [[nodiscard]] size_t pending() const { return staging.size(); }
+
+    // Copy into part of a buffer the caller has put in COPY_DEST.
+    void write(ID3D12Resource& target, UINT64 offset, std::span<const std::byte> bytes) {
+        auto& host = stage(bytes.size());
+        const Mapping mapped(host);
+        std::memcpy(mapped.data(), bytes.data(), bytes.size());
+        list->CopyBufferRegion(&target, offset, &host, 0, bytes.size());
     }
 
     void flush() {
@@ -137,7 +150,7 @@ class Upload {
 
   private:
     ID3D12Resource& stage(UINT64 bytes) {
-        if (stagedBytes + bytes > detail::MapSet::limit) {
+        if (!unbounded && stagedBytes + bytes > detail::MapSet::limit) {
             if (deferred)
                 throw std::invalid_argument("Replacement staging overflow");
             flush();
@@ -156,8 +169,13 @@ class Upload {
     ComPtr<List> list;
     std::vector<Resource> staging, reusable;
     UINT64 stagedBytes = 0;
-    bool deferred;
+    bool deferred, unbounded = false;
 };
+
+// Twice what is needed, so repeated appends replace a buffer only now and then.
+UINT64 roomFor(UINT64 bytes) {
+    return bytes > (UINT64(1) << 31) ? UINT32_MAX : std::bit_ceil(bytes);
+}
 } // namespace
 
 std::shared_ptr<Bindings> Geometry::replacePlanned(Context& context,
@@ -231,6 +249,8 @@ void Geometry::upload(Context& context, Descriptors& heap, const render::Scene& 
     indices = uploader.geometry(indexBytes, D3D12_RESOURCE_STATE_INDEX_BUFFER, L"Scene indices");
     vbv = {vertices->GetGPUVirtualAddress(), static_cast<UINT>(vertexBytes.size()), sizeof(Vertex)};
     ibv = {indices->GetGPUVirtualAddress(), static_cast<UINT>(indexBytes.size()), DXGI_FORMAT_R32_UINT};
+    vertexCapacity = vertexBytes.size();
+    indexCapacity = indexBytes.size();
     draws = scene.draws;
     instanceRuns = scene.instanceRuns;
     if (layout.hitRecords) {
@@ -261,7 +281,189 @@ void Geometry::upload(Context& context, Descriptors& heap, const render::Scene& 
         for (const auto texture : materials[i])
             bind(next++, texture);
     }
+    tableFirst = first;
+    tableEnd = next;
+    maps.assign(materials.begin(), materials.end());
     context.diagnostics();
+}
+
+UINT64 Geometry::collect(const Context& context) {
+    UINT64 held = 0;
+    std::erase_if(retired, [&](const Retired& item) {
+        if (!context.finished(item.serial)) {
+            held += item.bytes;
+            return false;
+        }
+        if (item.table != UINT32_MAX)
+            spareTables.push_back(item.table);
+        return true;
+    });
+    return held;
+}
+
+SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Scene& scene,
+                           const render::SceneEdit& change) {
+    constexpr UINT limit = D3D12_MAX_SHADER_VISIBLE_DESCRIPTOR_HEAP_SIZE_TIER_1;
+    constexpr auto vertexState =
+        D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER | D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
+    constexpr auto indexState = D3D12_RESOURCE_STATE_INDEX_BUFFER | D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
+    if (hitDraws)
+        throw std::logic_error("Scene edits need Tracing::raster. Create a new pipeline for a ray traced scene");
+    const UINT64 vertexBytes = scene.vertices.size() * sizeof(Vertex);
+    const UINT64 indexBytes = scene.indices.size() * sizeof(uint32_t);
+    const UINT64 vertexUsed = vbv.SizeInBytes, indexUsed = ibv.SizeInBytes;
+    if (vertexBytes < vertexUsed || indexBytes < indexUsed || scene.draws.size() < draws.size() ||
+        scene.materials.size() < materialOffset.size() || scene.textures.size() < textures.size())
+        throw std::invalid_argument("A scene can only grow under its device");
+    if (vertexBytes > UINT32_MAX || indexBytes > UINT32_MAX)
+        throw std::length_error("Scene vertices or indices exceed the 4 GiB buffer limit");
+    if (scene.materials.size() > (limit - tableFirst) / 3)
+        throw std::length_error("Scene materials exceed the descriptor limit of this device");
+    // Appended elements that are not listed stay unwritten until a later edit lists them.
+    const auto inside = [](std::span<const render::SceneEdit::Range> ranges, size_t count) {
+        return std::ranges::all_of(ranges, [&](const auto& r) { return r.first <= count && r.count <= count - r.first; });
+    };
+    if (!inside(change.vertices, scene.vertices.size()) || !inside(change.indices, scene.indices.size()))
+        throw std::invalid_argument("Edited vertices or indices are outside the scene");
+    std::vector<uint8_t> replaced(scene.textures.size(), 0);
+    for (const auto id : change.textures) {
+        if (id >= scene.textures.size() || replaced[id])
+            throw std::invalid_argument("List each edited texture once");
+        replaced[id] = 1;
+    }
+    for (size_t id = textures.size(); id < scene.textures.size(); ++id)
+        if (!replaced[id])
+            throw std::invalid_argument("List every appended texture");
+    const auto bindings = render::boundMaterials(scene);
+
+    // Allocate everything that can fail first. Nothing the frames read has changed yet.
+    SceneChange result;
+    Upload upload(context, true, true);
+    auto& list = upload.commands();
+    const UINT64 serial = context.latest() + 1; // This edit's own submission.
+    std::vector<Retired> leaving;
+    Resource nextVertices, nextIndices;
+    if (vertexBytes > vertexCapacity)
+        nextVertices = context.buffer(roomFor(vertexBytes), D3D12_RESOURCE_STATE_COMMON,
+                                      D3D12_HEAP_TYPE_DEFAULT, L"Scene vertices");
+    if (indexBytes > indexCapacity)
+        nextIndices = context.buffer(roomFor(indexBytes), D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT,
+                                     L"Scene indices");
+    std::vector<Resource> images(textures);
+    images.resize(scene.textures.size());
+    for (size_t id = 0; id < images.size(); ++id) {
+        if (!replaced[id])
+            continue;
+        if (images[id]) {
+            const auto old = images[id]->GetDesc();
+            leaving.push_back(
+                {serial, images[id], {}, UINT32_MAX, context.gpu->GetResourceAllocationInfo(0, 1, &old).SizeInBytes});
+        }
+        images[id] = upload.image(scene.textures[id], id, {});
+    }
+    // Materials that are new, bound differently or showing a replaced image get a table
+    // no submitted frame refers to.
+    std::vector<UINT> offsets(materialOffset);
+    offsets.resize(bindings.size(), UINT32_MAX);
+    std::vector<UINT> spare(spareTables);
+    UINT end = tableEnd;
+    for (UINT m = 0; m < bindings.size(); ++m) {
+        const bool known = m < maps.size();
+        if (known && bindings[m] == maps[m] &&
+            std::ranges::none_of(bindings[m], [&](unsigned id) { return replaced[id] != 0; }))
+            continue;
+        if (known)
+            leaving.push_back({serial, {}, {}, offsets[m], 0});
+        if (!spare.empty()) {
+            offsets[m] = spare.back();
+            spare.pop_back();
+        } else {
+            offsets[m] = end;
+            end += 3;
+        }
+        result.materials.push_back(m);
+    }
+    if (end > limit) // Tables of replaced materials stay reserved until their frames are done.
+        throw std::length_error("Scene materials exceed the descriptor limit of this device");
+    Descriptors nextHeap;
+    if (end > heap.count()) {
+        const UINT64 room = std::bit_ceil(UINT64(end));
+        nextHeap.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+                        static_cast<UINT>(std::min<UINT64>(room, limit)));
+    }
+
+    // Record the copies. From here on only std::bad_alloc or a lost device can interrupt.
+    const auto fill = [&](Resource& live, Resource& next, UINT64 used, D3D12_RESOURCE_STATES state,
+                          std::span<const render::SceneEdit::Range> ranges, std::span<const std::byte> source,
+                          size_t stride) {
+        if (ranges.empty() && !next)
+            return;
+        // Staging below can run out of memory. The live buffer stays in place until it cannot.
+        auto& target = next ? next : live;
+        if (next) {
+            transition(list, *live.Get(), state, D3D12_RESOURCE_STATE_COPY_SOURCE);
+            list.CopyBufferRegion(next.Get(), 0, live.Get(), 0, used);
+        } else {
+            transition(list, *live.Get(), state, D3D12_RESOURCE_STATE_COPY_DEST);
+        }
+        for (const auto& r : ranges)
+            if (r.count)
+                upload.write(*target.Get(), UINT64(r.first) * stride, source.subspan(r.first * stride, r.count * stride));
+        transition(list, *target.Get(), D3D12_RESOURCE_STATE_COPY_DEST, state);
+    };
+    fill(vertices, nextVertices, vertexUsed, vertexState, change.vertices,
+         std::as_bytes(std::span(scene.vertices)), sizeof(Vertex));
+    fill(indices, nextIndices, indexUsed, indexState, change.indices, std::as_bytes(std::span(scene.indices)),
+         sizeof(uint32_t));
+    leaving.reserve(leaving.size() + 8 + upload.pending());
+    const auto adopt = [&](Resource& live, Resource& next) {
+        if (!next)
+            return;
+        leaving.push_back({serial, live, {}, UINT32_MAX, live->GetDesc().Width});
+        live = std::move(next);
+        result.grew = true;
+    };
+    adopt(vertices, nextVertices);
+    adopt(indices, nextIndices);
+    vertexCapacity = vertices->GetDesc().Width;
+    indexCapacity = indices->GetDesc().Width;
+    vbv = {vertices->GetGPUVirtualAddress(), static_cast<UINT>(vertexBytes), sizeof(Vertex)};
+    ibv = {indices->GetGPUVirtualAddress(), static_cast<UINT>(indexBytes), DXGI_FORMAT_R32_UINT};
+    result.uploaded = upload.staged();
+    auto batch = upload.detach();
+    if (context.submit(*batch->list.Get()) != serial)
+        throw std::logic_error("Scene edit submitted out of order");
+    leaving.push_back({serial, batch->allocator, {}, UINT32_MAX, result.uploaded});
+    leaving.push_back({serial, batch->list, {}, UINT32_MAX, 0});
+    for (auto& host : batch->staging)
+        leaving.push_back({serial, host, {}, UINT32_MAX, 0});
+
+    textures = std::move(images);
+    if (nextHeap.get()) {
+        leaving.push_back({serial, {}, std::move(heap), UINT32_MAX, 0});
+        heap = std::move(nextHeap);
+        result.heapReplaced = result.grew = true;
+        result.materials.resize(bindings.size());
+        for (UINT m = 0; m < bindings.size(); ++m)
+            result.materials[m] = m;
+    }
+    for (const auto m : result.materials)
+        for (UINT j = 0; j < 3; ++j)
+            context.gpu->CreateShaderResourceView(textures.at(bindings[m][j]).Get(), nullptr,
+                                                  heap.cpu(offsets[m] + j));
+    materialOffset = std::move(offsets);
+    spareTables = std::move(spare);
+    tableEnd = end;
+    maps = bindings;
+    twoSided.resize(maps.size());
+    for (size_t m = 0; m < maps.size(); ++m)
+        twoSided[m] = scene.materials[m].doubleSided;
+    draws = scene.draws;
+    instanceRuns = scene.instanceRuns;
+    retired.insert(retired.end(), std::make_move_iterator(leaving.begin()),
+                   std::make_move_iterator(leaving.end()));
+    context.diagnostics();
+    return result;
 }
 
 } // namespace engine::gpu::d3d12

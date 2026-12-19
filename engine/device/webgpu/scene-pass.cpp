@@ -34,7 +34,8 @@ TextureFormat format(Format f) {
 ScenePass::ScenePass(const render::Scene& scene, std::string_view selector, size_t frameBytes,
                      size_t extraInstances)
     : gpu(Device::Acquire(emscripten_webgpu_get_device())), instance(CreateInstance()), draws(scene.draws),
-      instanceRuns(scene.instanceRuns), triangles(scene.indices), uniformSize(frameBytes), instanceCapacity(draws.size() + extraInstances) {
+      instanceRuns(scene.instanceRuns), triangles(scene.indices), uniformSize(frameBytes),
+      instanceCapacity(draws.size() + extraInstances), spareInstances(extraInstances) {
     if (!gpu || !instance || selector.empty())
         throw std::invalid_argument("Provide a WebGPU device and canvas selector");
     if (gpu.GetLimits(&limits) != Status::Success)
@@ -315,8 +316,13 @@ std::vector<TextureView> ScenePass::uploadScene(const render::Scene& scene,
         if (d.material >= maps.size() || d.indexCount % 3 || d.firstIndex > triangles.size() ||
             d.indexCount > triangles.size() - d.firstIndex)
             throw std::invalid_argument("Invalid indexed triangle range or material");
-    vertices = buffer(BufferUsage::Vertex, scene.vertices.size() * sizeof(Vertex), scene.vertices.data());
-    indices = buffer(BufferUsage::Index, triangles.size_bytes(), triangles.data());
+    // A later edit copies these into larger buffers on the device.
+    vertices = buffer(BufferUsage::Vertex | BufferUsage::CopySrc, scene.vertices.size() * sizeof(Vertex),
+                      scene.vertices.data());
+    indices = buffer(BufferUsage::Index | BufferUsage::CopySrc, triangles.size_bytes(), triangles.data());
+    vertexCount = scene.vertices.size();
+    vertexCapacity = vertices.GetSize();
+    indexCapacity = indices.GetSize();
     std::vector<TextureView> views(scene.textures.size());
 
     // Grouping is a host decision. Validate ownership before allocating GPU arrays.
@@ -365,6 +371,141 @@ std::vector<TextureView> ScenePass::uploadScene(const render::Scene& scene,
         materials.push_back({material, scene.materials[i].doubleSided});
     }
     return views;
+}
+
+ScenePass::Growth ScenePass::edit(const render::Scene& scene, const render::SceneEdit& change,
+                                  std::span<const MaterialMaps> before, std::span<const MaterialMaps> after,
+                                  std::vector<TextureView>& views) {
+    // The spans may point at freed storage by now. Only their sizes are read.
+    const size_t oldIndices = triangles.size(), oldDraws = draws.size(), oldTextures = views.size();
+    if (materials.empty() || before.size() != materials.size() || after.size() != scene.materials.size())
+        throw std::invalid_argument("Invalid material bindings");
+    if (scene.vertices.size() < vertexCount || scene.indices.size() < oldIndices || scene.draws.size() < oldDraws ||
+        scene.materials.size() < materials.size() || scene.textures.size() < oldTextures)
+        throw std::invalid_argument("A scene edit can grow or rewrite the scene, not shrink it");
+    const auto inside = [](std::span<const render::SceneEdit::Range> ranges, size_t size) {
+        return std::ranges::all_of(ranges, [&](auto r) { return r.first <= size && r.count <= size - r.first; });
+    };
+    if (!inside(change.vertices, scene.vertices.size()) || !inside(change.indices, scene.indices.size()))
+        throw std::invalid_argument("Edited vertices or indices are outside the scene");
+    std::vector<bool> touched(scene.textures.size());
+    for (const auto id : change.textures) {
+        if (id >= touched.size() || touched[id])
+            throw std::invalid_argument("List each edited texture once");
+        touched[id] = true;
+        const auto& src = scene.textures[id];
+        if (!src.width || !src.height || !src.levels || src.width > limits.maxTextureDimension2D ||
+            src.height > limits.maxTextureDimension2D ||
+            src.levels > static_cast<unsigned>(std::bit_width(std::max(src.width, src.height))))
+            throw std::invalid_argument("Texture " + src.name + " exceeds WebGPU texture limits");
+        const bool bc = src.format == Format::bc7 || src.format == Format::bc7srgb;
+        if (bc && (!gpu.HasFeature(FeatureName::TextureCompressionBC) || src.width % 4 || src.height % 4))
+            throw std::invalid_argument("BC7 requires support and block-aligned dimensions");
+        (void)format(src.format);
+        uint64_t expected = 0;
+        for (unsigned mip = 0; mip < src.levels; ++mip) {
+            const uint64_t block = bc ? 4 : 1, bytes = bc ? 16 : src.format == Format::rgba16f ? 8 : 4;
+            expected += ((std::max(1u, src.width >> mip) + block - 1) / block) * bytes *
+                        ((std::max(1u, src.height >> mip) + block - 1) / block);
+        }
+        if (expected != src.bytes.size())
+            throw std::invalid_argument("Unexpected mip data in " + src.name);
+    }
+    for (size_t id = oldTextures; id < touched.size(); ++id)
+        if (!touched[id])
+            throw std::invalid_argument("List every appended texture in the edit");
+    for (const auto& ids : after)
+        for (const auto id : ids)
+            if (id >= touched.size() || (id < oldTextures && !touched[id] && !views[id]))
+                throw std::invalid_argument("Material binding requires a 2D texture");
+    const uint64_t vertexBytes = uint64_t(scene.vertices.size()) * sizeof(Vertex);
+    const uint64_t indexBytes = uint64_t(scene.indices.size()) * sizeof(uint32_t);
+    const uint64_t most = limits.maxBufferSize & ~3ull;
+    const auto fits = [&](uint64_t bytes, const char* what) {
+        if (bytes > most)
+            throw std::length_error(std::string("Scene ") + what + " need " + std::to_string(bytes) +
+                                    " bytes. This WebGPU device allows " + std::to_string(most) +
+                                    " in one buffer (maxBufferSize)");
+    };
+    fits(vertexBytes, "vertices");
+    fits(indexBytes, "indices");
+    const uint64_t instanceLimit = std::min<uint64_t>(most, limits.maxStorageBufferBindingSize) / sizeof(render::Instance);
+    const uint64_t wanted = uint64_t(scene.draws.size()) + spareInstances;
+    if (wanted > instanceLimit)
+        throw std::length_error("Scene draws need " + std::to_string(wanted) + " instances. This WebGPU device allows " +
+                                std::to_string(instanceLimit) + " (maxStorageBufferBindingSize)");
+
+    Growth result;
+    CommandEncoder encoder;
+    std::array<Buffer, 2> old;
+    const auto grow = [&](Buffer& held, uint64_t& capacity, uint64_t used, uint64_t need, BufferUsage type, Buffer& retired) {
+        if (need <= capacity)
+            return;
+        const BufferDescriptor desc{.usage = type | BufferUsage::CopySrc | BufferUsage::CopyDst,
+                                    .size = std::min(std::bit_ceil(need), most)};
+        auto next = gpu.CreateBuffer(&desc);
+        if (!next)
+            throw std::runtime_error("WebGPU could not allocate a scene buffer");
+        if (!encoder)
+            encoder = gpu.CreateCommandEncoder();
+        encoder.CopyBufferToBuffer(held, 0, next, 0, used);
+        result.retiring += capacity;
+        result.grew = true;
+        retired = std::exchange(held, std::move(next));
+        capacity = desc.size;
+    };
+    grow(vertices, vertexCapacity, uint64_t(vertexCount) * sizeof(Vertex), vertexBytes, BufferUsage::Vertex, old[0]);
+    grow(indices, indexCapacity, uint64_t(oldIndices) * sizeof(uint32_t), indexBytes, BufferUsage::Index, old[1]);
+    if (encoder) {
+        const auto commands = encoder.Finish();
+        queue.Submit(1, &commands);
+        // The queue keeps a destroyed buffer until the copy above has run.
+        for (auto& buffer : old)
+            if (buffer)
+                buffer.Destroy();
+    }
+    // Queue writes follow the copy, so listed ranges win over what was copied.
+    for (const auto r : change.vertices)
+        if (r.count) {
+            queue.WriteBuffer(vertices, uint64_t(r.first) * sizeof(Vertex), scene.vertices.data() + r.first,
+                              size_t(r.count) * sizeof(Vertex));
+            result.uploaded += uint64_t(r.count) * sizeof(Vertex);
+        }
+    for (const auto r : change.indices)
+        if (r.count) {
+            queue.WriteBuffer(indices, uint64_t(r.first) * sizeof(uint32_t), scene.indices.data() + r.first,
+                              size_t(r.count) * sizeof(uint32_t));
+            result.uploaded += uint64_t(r.count) * sizeof(uint32_t);
+        }
+    views.resize(scene.textures.size());
+    for (const auto id : change.textures) {
+        const auto& src = scene.textures[id];
+        auto target = image({src.width, src.height, 1}, format(src.format),
+                            TextureUsage::TextureBinding | TextureUsage::CopyDst, src.levels);
+        upload(target.texture, src, 0);
+        views[id] = target.view;
+        result.uploaded += src.bytes.size();
+    }
+    materials.resize(after.size());
+    for (size_t i = 0; i < after.size(); ++i) {
+        const auto& ids = after[i];
+        if (i >= before.size() || before[i] != ids || touched[ids[0]] || touched[ids[1]] || touched[ids[2]])
+            materials[i].maps =
+                group(materialLayout, {bind(0, views[ids[0]]), bind(1, views[ids[1]]), bind(2, views[ids[2]])});
+        materials[i].doubleSided = scene.materials[i].doubleSided;
+    }
+    if (wanted > instanceCapacity) {
+        instanceCapacity = size_t(std::min<uint64_t>(std::bit_ceil(wanted), instanceLimit));
+        instances = buffer(BufferUsage::Storage, sizeof(render::Instance) * instanceCapacity);
+        result.instances = true;
+    }
+    draws = scene.draws;
+    triangles = scene.indices;
+    vertexCount = scene.vertices.size();
+    // Edge lists are rebuilt for the new draws by the next updateWires.
+    wireframe.clear();
+    wireOffsets.clear();
+    return result;
 }
 
 void ScenePass::writeFrame(std::span<const std::byte> uniforms, std::span<const render::Instance> items) {

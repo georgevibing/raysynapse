@@ -60,6 +60,9 @@ class HudPass {
         state = std::move(nextState);
     }
 
+    // Scene textures were replaced or added. Their groups are made again on first use.
+    void forget() { textureGroups.clear(); }
+
     // Unorm views of the current render targets, in target order.
     void setFeeds(std::span<const wgpu::TextureView> views) {
         feedGroups.clear();

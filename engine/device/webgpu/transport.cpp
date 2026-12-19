@@ -26,7 +26,9 @@ struct Pipeline::Impl final : MapScene {
     Sides casters;
     bool hasEnvironment = false, reverse = false;
     wgpu::BindGroup light;
-    wgpu::Sampler clamp;
+    wgpu::BindGroupLayout lightLayout, sceneLayout, pageBindings;
+    wgpu::Sampler clamp, pageCompare, pageNearest;
+    bool lit = false;
     Sides lightStates;
     std::optional<Sides> masked, integrated, alternate, layers, maskedLayers;
     // Keep the sun map and camera independent. A profile that changes only
@@ -144,9 +146,8 @@ struct Pipeline::Impl final : MapScene {
         }
         if (quality.atmosphere)
             atmosphere = uploadAtlas(quality.atmosphere);
-        const auto lightLayout = skyLayout(11, uniform(0, BOTH), storage(1, BOTH), sampler(2));
-        light = skyGroup(lightLayout, 11, bind(0, frame), bind(1, instances), bind(2, wrap));
-        wgpu::BindGroupLayout sceneLayout;
+        lightLayout = skyLayout(11, uniform(0, BOTH), storage(1, BOTH), sampler(2));
+        lit = quality.photometric;
         if (quality.photometric) {
             localData = buffer(wgpu::BufferUsage::Storage, render::lights::MAX_BYTES);
             hasEnvironment = quality.environment != nullptr;
@@ -156,36 +157,22 @@ struct Pipeline::Impl final : MapScene {
                 const wgpu::SamplerDescriptor depthFilter{.magFilter = wgpu::FilterMode::Linear,
                                                           .minFilter = wgpu::FilterMode::Linear,
                                                           .compare = wgpu::CompareFunction::GreaterEqual};
-                const auto compare = gpu.CreateSampler(&depthFilter);
+                pageCompare = gpu.CreateSampler(&depthFilter);
                 const wgpu::SamplerDescriptor point{};
-                const auto nearest = gpu.CreateSampler(&point);
+                pageNearest = gpu.CreateSampler(&point);
                 auto gather = sampler(10);
                 gather.sampler.type = wgpu::SamplerBindingType::NonFiltering;
-                const wgpu::TextureViewDescriptor array{.dimension = wgpu::TextureViewDimension::e2DArray};
                 sceneLayout = skyLayout(11, uniform(0, BOTH), storage(1, BOTH), sampler(2), sampled(3),
                                         sampled(4), storage(5, FRAGMENT), sampled(6), storage(7, FRAGMENT),
                                         sampled(8, true, true), sampler(9, true), gather);
-                sun.shading = skyGroup(
-                    sceneLayout, 11, bind(0, frame), bind(1, instances), bind(2, wrap), bind(3, sun.normals.view),
-                    bind(4, sun.flux.view), bind(5, localData), bind(6, environment.view), bind(7, pageTable),
-                    bind(8, pageDepth.texture.CreateView(&array)), bind(9, compare), bind(10, nearest));
             } else {
                 sceneLayout = skyLayout(11, uniform(0, BOTH), storage(1, BOTH), sampler(2), sampled(3),
                                         sampled(4), storage(5, FRAGMENT), sampled(6));
-                const auto bindSun = [&](Sun& map) {
-                    map.shading = skyGroup(sceneLayout, 11, bind(0, frame), bind(1, instances), bind(2, wrap),
-                                           bind(3, map.normals.view), bind(4, map.flux.view), bind(5, localData),
-                                           bind(6, environment.view));
-                };
-                bindSun(sun);
-                if (spareSun)
-                    bindSun(*spareSun);
             }
         } else {
             sceneLayout = layout({uniform(0, BOTH), storage(1, BOTH), sampler(2), sampled(3), sampled(4)});
-            sun.shading = group(sceneLayout, {bind(0, frame), bind(1, instances), bind(2, wrap),
-                                              bind(3, sun.normals.view), bind(4, sun.flux.view)});
         }
+        bindScene();
         const wgpu::SamplerDescriptor sampling{.magFilter = wgpu::FilterMode::Linear,
                                                .minFilter = wgpu::FilterMode::Linear};
         clamp = gpu.CreateSampler(&sampling);
@@ -308,6 +295,76 @@ struct Pipeline::Impl final : MapScene {
         resize(cfg.width, cfg.height);
     }
 
+    // Every group that reads the frame and instance buffers. Made again when an edit
+    // replaces the instance buffer.
+    void bindScene() {
+        light = skyGroup(lightLayout, 11, bind(0, frame), bind(1, instances), bind(2, wrap));
+        if (!lit) {
+            sun.shading = group(sceneLayout, {bind(0, frame), bind(1, instances), bind(2, wrap),
+                                              bind(3, sun.normals.view), bind(4, sun.flux.view)});
+        } else if (pageTable) {
+            const wgpu::TextureViewDescriptor array{.dimension = wgpu::TextureViewDimension::e2DArray};
+            sun.shading = skyGroup(
+                sceneLayout, 11, bind(0, frame), bind(1, instances), bind(2, wrap), bind(3, sun.normals.view),
+                bind(4, sun.flux.view), bind(5, localData), bind(6, environment.view), bind(7, pageTable),
+                bind(8, pageDepth.texture.CreateView(&array)), bind(9, pageCompare), bind(10, pageNearest));
+        } else {
+            const auto bindSun = [&](Sun& map) {
+                map.shading = skyGroup(sceneLayout, 11, bind(0, frame), bind(1, instances), bind(2, wrap),
+                                       bind(3, map.normals.view), bind(4, map.flux.view), bind(5, localData),
+                                       bind(6, environment.view));
+            };
+            bindSun(sun);
+            if (spareSun)
+                bindSun(*spareSun);
+        }
+        pageGroups.clear();
+        for (unsigned i = 0; i < pageLayers.size(); ++i) {
+            auto range = bind(0, pageMatrices);
+            range.offset = sizeof(detail::PageFrame) * i;
+            range.size = sizeof(detail::PageFrame);
+            pageGroups.push_back(group(pageBindings, {range, bind(1, instances), bind(2, wrap)}));
+        }
+    }
+
+    // Scene materials with the feeds of `items` shown on theirs. Empty without feeds.
+    std::vector<SurfaceMaterial> monitorMaterials(std::span<const DisplayTarget> items) const {
+        std::vector<SurfaceMaterial> monitor;
+        if (std::ranges::none_of(items, [](const auto& t) { return t.shape.material != UINT32_MAX; }))
+            return monitor;
+        monitor = materials;
+        for (const auto& target : items) {
+            const auto m = target.shape.material;
+            if (m != UINT32_MAX)
+                monitor[m].maps = group(materialLayout, {bind(0, target.albedo), bind(1, sceneViews[bound[m][1]]),
+                                                         bind(2, sceneViews[bound[m][2]])});
+        }
+        return monitor;
+    }
+
+    SceneStorage edit(const render::SceneEdit& change) {
+        checkMaps();
+        if (mapsEnabled || deformsOnDevice)
+            throw std::logic_error("Scene edits need CPU deformation and Quality::materialMaps = false");
+        if (display.recorded > 0)
+            throw std::logic_error("Present the recorded views before editing the scene");
+        (void)detail::SkinUpload{scene};
+        const auto maps = render::boundMaterials(scene);
+        const auto result = ScenePass::edit(scene, change, bound, maps, sceneViews);
+        skin.rebind();
+        bound = maps;
+        modes.resize(scene.textures.size());
+        for (const auto id : change.textures)
+            modes[id] = detail::hudMode(scene.textures[id].format);
+        if (result.instances)
+            bindScene();
+        if (overlay && !change.textures.empty())
+            overlay->pass.forget();
+        if (!display.monitor.empty())
+            display.monitor = monitorMaterials(display.items);
+        return {result.uploaded, reserved(), result.retiring, result.grew};
+    }
+
     void createOverlay() {
         auto next = std::make_unique<Overlay>();
         next->pass.create(gpu, queue, shader(shaderDirectory, "hud-vs"), shader(shaderDirectory, "hud-ps"));
@@ -323,17 +380,13 @@ struct Pipeline::Impl final : MapScene {
         pageTable = buffer(wgpu::BufferUsage::Storage, render::shadows::MAX_BYTES);
         pageMatrices = buffer(wgpu::BufferUsage::Uniform, sizeof(detail::PageFrame) * count);
         transforms.resize(count);
-        const auto bindings = layout({uniform(0, BOTH), storage(1, BOTH), sampler(2)});
+        pageBindings = layout({uniform(0, BOTH), storage(1, BOTH), sampler(2)});
         for (unsigned i = 0; i < count; ++i) {
             const wgpu::TextureViewDescriptor layer{
                 .dimension = wgpu::TextureViewDimension::e2D, .baseArrayLayer = i, .arrayLayerCount = 1};
             pageLayers.push_back(pageDepth.texture.CreateView(&layer));
-            auto range = bind(0, pageMatrices);
-            range.offset = sizeof(detail::PageFrame) * i;
-            range.size = sizeof(detail::PageFrame);
-            pageGroups.push_back(group(bindings, {range, bind(1, instances), bind(2, wrap)}));
         }
-        pageLayout = pipelineLayout({bindings, materialLayout});
+        pageLayout = pipelineLayout({pageBindings, materialLayout});
         const auto vs = shader(cfg.shaderDirectory, "page-vs"), ps = shader(cfg.shaderDirectory, "page-ps");
         Program program{pageLayout, vs, ps, {}, "vsPage", "psPage"};
         program.reversed = true;
@@ -464,16 +517,7 @@ struct Pipeline::Impl final : MapScene {
             }
             ScenePass::submit(encoder);
             next.rendered.assign(list.size(), 0);
-            if (std::ranges::any_of(list, [](const auto& t) { return t.material != UINT32_MAX; })) {
-                next.monitor = materials;
-                for (const auto& target : next.items) {
-                    const auto m = target.shape.material;
-                    if (m != UINT32_MAX)
-                        next.monitor[m].maps = group(
-                            materialLayout, {bind(0, target.albedo), bind(1, sceneViews[bound[m][1]]),
-                                             bind(2, sceneViews[bound[m][2]])});
-                }
-            }
+            next.monitor = monitorMaterials(next.items);
         }
         if (overlay)
             overlay->pass.setFeeds(feeds);
@@ -671,6 +715,9 @@ bool Pipeline::tracing() const {
 }
 void Pipeline::switchRaster() {
     impl_->switchRaster();
+}
+SceneStorage Pipeline::store(const render::SceneEdit& change) {
+    return impl_->edit(change);
 }
 void Pipeline::setMaterialMaps(std::span<const MaterialMap> maps) {
     prepareMaps(maps);

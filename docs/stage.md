@@ -1,0 +1,136 @@
+# Load, spawn and remove models while the game runs
+
+`engine::stage::Stage` puts models on screen and changes them during play. You load a model once, spawn as many copies as you like, and move, recolour, animate or remove each copy through a small handle. Nothing is sized ahead. Storage grows when models arrive, and what a removed model used goes to the next one.
+
+The stage is optional and lives in one header, [engine/stage/stage.hpp](../engine/stage/stage.hpp). It only fills a `render::Scene` and tells the renderer what changed. The calls it builds on stay public, so you can [do the same by hand](../engine/device/README.md#edit-a-scene-under-its-pipeline) where you need other rules.
+
+## Try it
+
+Create a game with `./dev new ../my-game` and run `./dev` in it. [The starter](../examples/starter/README.md) is built on the stage. Press Space to put a copy of the player behind it. The ninth copy removes the oldest. Save another `.glb` into `models/` while it runs and the model appears without a pause.
+
+## Put a mesh on the stage
+
+Start with a mesh you build yourself. The stage takes any static `render::Scene`, for example one made with [MeshBuilder](meshes.md).
+
+```cpp
+#include <engine/render/mesh.hpp>
+#include <engine/render/primitives.hpp>
+#include <engine/stage/stage.hpp>
+
+using namespace engine;
+
+stage::Stage stage;
+gpu::Pipeline pipeline(stage.scene(), config, {.photometric = true}); // An empty stage is enough to start.
+
+render::MeshBuilder builder;
+const auto shape = builder.geometry(render::box(1, 1, 1)); // Or your own triangles.
+(void)builder.mesh(shape, builder.material({.name = "Crate", .base = {.8f, .5f, .2f, 1}}));
+const stage::Model crate = stage.load(builder.finish(), "crate");
+
+const stage::Object first = stage.spawn(crate, glm::translate(glm::mat4(1), glm::vec3(2, .5f, 0)));
+const stage::Object second = stage.spawn(crate, glm::translate(glm::mat4(1), glm::vec3(-2, .5f, 0)));
+(void)stage.tint(second, {.4f, .7f, 1});
+
+// Every frame:
+(void)stage.move(first, glm::translate(glm::mat4(1), glm::vec3(2, .5f + height, 0)));
+stage.update(seconds);                                 // Advances animated copies.
+(void)stage.sync(pipeline);                            // Sends what was loaded, spawned or removed.
+pipeline.draw(view, light, effects, stage.policy());   // The policy places and colours every copy.
+```
+
+Link `engine::stage` in CMake. It brings the pack reader and the animation runtime with it.
+
+```cmake
+set(ENGINE_BUILD_DEVICE ON)
+set(ENGINE_BUILD_ASSETS ON)
+set(ENGINE_BUILD_ANIMATION ON)
+add_subdirectory(path/to/raysynapse/engine engine)
+target_link_libraries(my-game PRIVATE engine::device engine::stage)
+```
+
+Create the pipeline with ordinary raster settings. Scene edits need `Tracing::raster`, CPU animation and `Quality::materialMaps = false`. Shadow pages, [surface shaders](shaders.md), render targets and a [second raster profile](../engine/device/README.md#prepare-a-second-raster-profile) all work with them.
+
+## Load a model file
+
+Compile a `.glb` at build time with the [shared import](../engine/animation/README.md#import-a-model-for-play) and hand the bytes of its output to the stage. A model with a skeleton or shape keys becomes an animated model. Any other becomes a static one. A starter project does the import for every file in `models/`.
+
+```sh
+node engine/animation/model.mjs robot.glb out/robot    # Writes out/robot.rig, or out/robot.pack for a still model.
+```
+
+```cpp
+const stage::Model robot = stage.load(readFile("out/robot.rig"), "robot"); // Your file reader, as std::byte.
+const stage::Object hero = stage.spawn(robot);
+(void)stage.play(hero, "Walk");                 // By clip name, or by number.
+(void)stage.play(hero, "Idle", true, .3f);      // Loop, and blend over 0.3 s.
+```
+
+The bytes are not kept. A file that cannot be read throws and leaves the stage as it was.
+
+Copies of a static model share one mesh. The stage keeps them next to each other in the scene, so the renderer draws a run of copies in one call. Every animated copy has its own skeleton pose and its own vertices, and plays its own clip.
+
+## Change a copy
+
+| Call | What it does |
+|---|---|
+| `spawn(model, at)` | Adds a copy. `at` is its transform in the world |
+| `move(object, at)` | Places it. The renderer sees continuous motion from the last place |
+| `move(object, at, stage::Motion::teleport)` | Places it without motion blur or reprojection across the jump |
+| `tint(object, {r, g, b})` | Multiplies the colour of every material. `{1, 1, 1}` is the model as made |
+| `glow(object, {r, g, b})` | Adds light, in the units of `Material::emissive` |
+| `opacity(object, value)` | 1 is solid and 0 is hidden. Between them the copy is blended and casts no shadow |
+| `show(object, visible)` | Hides or shows it and keeps everything else |
+| `play(object, clip, loop, fadeSeconds)` | Starts a clip on an animated copy |
+| `player(object)` | The copy's `animation::Player`, for [layers, aiming and reaching](../engine/animation/README.md#control-playback) |
+| `remove(object)` | Takes the copy away |
+| `unload(model)` | Removes the model, every copy of it and its textures |
+| `materials(model)`, `material(model, "Name")` | The model's materials, shared by all its copies. Change colours, roughness, `shader` and `parameters` freely. Keep the three map numbers |
+| `bounds(model, low, high)` | The model's size in its own units, to scale and stand it. With a clip and a time it gives the bounds of that pose |
+
+A handle to a removed copy or an unloaded model is stale. Every call above returns `false` for it and changes nothing, also after its slot was given to something new. `alive(object)` and `loaded(model)` ask directly. Only `spawn` with an unloaded model throws, because it has no handle to return.
+
+## Budgets
+
+A stage has upper bounds, so a bug that spawns for ever stops with a clear message before it fills the graphics memory. Pass your own to the constructor or change them later with `stage.budget(next)`.
+
+| `Budget` member | Default | Counts |
+|---|---|---|
+| `vertexBytes` | 256 MiB | 64 bytes a vertex. Every animated copy has its own |
+| `indexBytes` | 128 MiB | 4 bytes an index |
+| `textureBytes` | 512 MiB | Texture data as stored in the models, mip levels included |
+| `draws` | 65,536 | One for each material of each copy |
+| `materials` | 4,096 | Across loaded models |
+
+Loading or spawning past a bound throws `stage::Full` and changes nothing. Its `budget` member is the name of the bound, and the message says how much is in use.
+
+```cpp
+try {
+    enemies.push_back(stage.spawn(robot, place));
+} catch (const stage::Full& full) {
+    // full.budget == "vertexBytes"
+    // "The vertex budget of 256 MiB is full: 250 MiB in use and 9 MiB more needed. Remove something or raise Budget::vertexBytes"
+}
+```
+
+`stage.stats()` reports models, copies, draws and the bytes in use. The device has its own limits. D3D12 allows 4 GiB in one buffer and a WebGPU device reports its own in `maxBufferSize`. An edit past one throws `std::length_error` that names the limit, and the scene on the device stays as it was.
+
+## What it costs
+
+Measured on one RTX 4090 workstation with Windows D3D12 and Chromium WebGPU. See the [test log](progress.md#spawn-and-remove-models-without-a-pause) for the full tables.
+
+- **Moving many copies.** 5,000 separately moving copies of 16 models cost 0.8 ms of main-thread time a frame in Chromium.
+- **Growing.** Loading three models never seen before and spawning fifteen copies, in a scene that had to grow every time, took one frame of at most 11 ms while the scene held up to 20 MiB and at most 21 ms up to 100 MiB on D3D12. Chromium took at most 8 ms and 16 ms. A usual frame was 6.9 ms.
+- **Memory while growing.** Vertex and index storage doubles when it runs out. The old buffers stay until the GPU has finished the frames that read them, so for a frame or two both are held.
+
+## Limits
+
+- One stage serves one pipeline at a time. A pipeline created later uploads the whole scene itself.
+- Everything loaded or spawned since the last `sync` is sent in that one call. A very large model arrives in one frame. Spread several over a few frames if a pause shows.
+- GPU skinning, bends, ray tracing and live material maps cannot be combined with scene edits yet. `Pipeline::edit` throws and names them.
+- A model keeps the shape of its file. Parts cannot be moved separately unless the file animates them.
+- On D3D12 a HUD sprite can show a scene texture only if the scene had it when the HUD was first used.
+- The stage does not manage lights, cameras, sound or physics.
+
+## Check it
+
+`engine-stage-tests` covers handles, budgets, reuse and 4,000 random operations without a GPU. `make portable` runs it. [stage-check](../examples/stage-check/README.md) grows a scene on a GPU and compares the frames with a scene uploaded at once, on D3D12 and WebGPU.

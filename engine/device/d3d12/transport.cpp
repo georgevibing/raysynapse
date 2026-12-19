@@ -610,6 +610,70 @@ struct Pipeline::Impl {
         if (atmosphere)
             context.gpu->CreateShaderResourceView(atmosphere.Get(), nullptr, table.cpu(firstMaterial - 1));
     }
+    void targetTables(d3d12::TargetView& target, std::span<const UINT> materials) {
+        using namespace d3d12;
+        const auto albedo = feedView(true);
+        // A monitor's own view keeps the scene textures, so it never samples its attachment.
+        const bool monitors = target.shape.material == UINT32_MAX;
+        for (const auto m : materials)
+            for (UINT j = 0; j < 3; ++j) {
+                ID3D12Resource* feed = nullptr;
+                if (monitors && j == 0)
+                    for (const auto& other : views->targets)
+                        if (other.shape.material == m)
+                            feed = other.images[TargetView::COLOR].Get();
+                context.gpu->CreateShaderResourceView(feed ? feed : geometry.textures.at(bound[m][j]).Get(),
+                                                      feed ? &albedo : nullptr,
+                                                      target.heap.cpu(geometry.materialOffset[m] + j));
+            }
+    }
+    SceneStorage edit(const render::SceneEdit& change) {
+        using namespace d3d12;
+        requireUsable();
+        if (rays || sets || gpuDeformation)
+            throw std::logic_error("Scene edits need Tracing::raster, CPU deformation and Quality::materialMaps = false");
+        (void)detail::SkinUpload{scene}; // The tail must describe the edited scene.
+        (void)geometry.collect(context);
+        const auto result = geometry.edit(context, heap, scene, change);
+        const auto serial = context.latest();
+        skin.rebind();
+        bound = geometry.maps;
+        if (result.heapReplaced) {
+            reservedViews(heap);
+            if (alternate) {
+                for (UINT i = 0; i < COUNT; ++i)
+                    if (surface(*alternate, i, nullptr))
+                        context.gpu->CreateShaderResourceView(surface(*alternate, i, nullptr).Get(), nullptr,
+                                                              heap.cpu(alternate->srv + i));
+                postViews(*alternate, heap);
+            }
+        }
+        if (views) {
+            std::vector<UINT> all(geometry.materialOffset.size());
+            for (UINT m = 0; m < all.size(); ++m)
+                all[m] = m;
+            for (auto& target : views->targets) {
+                if (target.heap.count() == heap.count()) {
+                    targetTables(target, result.materials);
+                    continue;
+                }
+                Descriptors next;
+                next.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, heap.count());
+                geometry.retired.push_back({serial, {}, std::move(target.heap), UINT32_MAX, 0});
+                target.heap = std::move(next);
+                reservedViews(target.heap, &target);
+                targetTables(target, all);
+            }
+            views->hud.refresh(context, geometry.textures, change.textures);
+        }
+        if (overlay)
+            overlay->pass.refresh(context, geometry.textures, change.textures);
+        context.diagnostics();
+        UINT64 retiring = 0;
+        for (const auto& item : geometry.retired)
+            retiring += item.bytes;
+        return {result.uploaded, geometry.vertexCapacity + geometry.indexCapacity, retiring, result.grew};
+    }
     void replaceMaps(std::span<const MaterialMap> maps) {
         if (!sets || sets->budget.failed())
             throw std::logic_error("Material map edits unavailable");
@@ -726,7 +790,7 @@ struct Pipeline::Impl {
         if (std::ranges::equal(list, v.targets, {}, {}, &TargetView::shape))
             return;
         const auto& offsets = geometry.materialOffset;
-        const UINT descriptors = offsets.back() + 3;
+        const UINT descriptors = heap.count(); // Same layout as the window table, spare room included.
         if (descriptors > D3D12_MAX_SHADER_VISIBLE_DESCRIPTOR_HEAP_SIZE_TIER_1 / list.size())
             throw std::length_error("Too many materials for this number of pipeline render targets");
         const auto samples = primary.profile.sceneSamples;
@@ -840,6 +904,8 @@ struct Pipeline::Impl {
 
     bool record(const Packet& packet, const Lighting& lights, const Effects& effects, FrameStats::Totals* stats) {
         using namespace d3d12;
+        if (!geometry.retired.empty())
+            (void)geometry.collect(context);
         if (sets && sets->budget.failed())
             throw std::logic_error("Recreate the pipeline after a failed submission");
         requireUsable();
@@ -1180,6 +1246,9 @@ bool Pipeline::selectResidentMaps(bool enabled) {
         return false;
     sets.hidden = !enabled;
     return true;
+}
+SceneStorage Pipeline::store(const render::SceneEdit& change) {
+    return impl_->edit(change);
 }
 void Pipeline::setHud(const Hud& hud) {
     auto& impl = *impl_;

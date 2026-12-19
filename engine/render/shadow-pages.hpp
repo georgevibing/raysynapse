@@ -235,7 +235,8 @@ inline void Set::gather(const Scene& scene, std::span<const Instance> instances,
     if (count > UINT32_MAX || instances.size() < count || states.size() != count ||
         !detail::finite(view.viewProjection))
         throw std::invalid_argument("Invalid shadow draw count or view");
-    if (owner != &scene || objects.size() != count) {
+    // A grown scene keeps its cached pages. New casters invalidate only what they touch.
+    if (owner != &scene || objects.size() > count) {
         slots.clear();
         objects.clear();
         demand.clear();

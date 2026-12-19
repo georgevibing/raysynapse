@@ -41,6 +41,10 @@ inline constexpr size_t maxShaders = 16;
 // Throws when a material selects a shader the pipeline does not have.
 void checkShaders(const render::Scene& scene, std::size_t count);
 
+// Throws when a listed texture is outside the scene or has a size, mip count or block
+// layout no device accepts. Byte counts are checked by the device that uploads them.
+void checkImages(const render::Scene& scene, std::span<const std::uint32_t> ids);
+
 // Split an ordered pass where the host shader changes. Instanced runs share a
 // material, so a split never divides one. Emit receives -1 for stock surfaces.
 template <class Emit>
@@ -152,5 +156,8 @@ class SkinUpload {
     unsigned firstDraw() const { return draw; }
     size_t offset() const { return size_t(first) * sizeof(render::Vertex); }
     void committed() { revision = scene.deform.revision; }
+    // Accept a scene that grew or moved the start of its tail. Unsent revisions stay queued.
+    // Vertices the tail now covers must already be on the device.
+    void rebind();
 };
 } // namespace engine::gpu::detail

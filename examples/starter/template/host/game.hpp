@@ -34,6 +34,13 @@ struct Input {
     }
 };
 
+// What ./dev saw saved while the game runs.
+enum class Saved {
+    values,  // Only numbers and words in game.json.
+    models,  // A model, or the list of models in game.json.
+    shaders, // A surface shader, and perhaps the rest too.
+};
+
 // Thrown when a reload leaves no renderer. Everything else a reload throws keeps the game running.
 struct Lost : std::runtime_error {
     using std::runtime_error::runtime_error;
@@ -47,8 +54,8 @@ class Game {
     virtual engine::gpu::Pipeline& renderer() = 0;
 
     // Used by ./dev while the game runs. A packaged game never calls these.
-    // A model, a shader or game.json was saved. With everything false only game.json values changed.
-    virtual void reload(bool everything) { (void)everything; }
+    // A model, a shader or game.json was saved.
+    virtual void reload(Saved saved) { (void)saved; }
     // What to keep when a C++ edit restarts the game, and how to take it back.
     [[nodiscard]] virtual std::vector<float> save() const { return {}; }
     virtual void restore(std::span<const float> saved) { (void)saved; }

@@ -13,6 +13,7 @@ const pages = [
   ["Start here", "overview", "Build and install", "docs/build.md"],
   ["Start here", "dev", "Developer commands", "docs/dev.md"],
   ["Start here", "integration", "CMake integration", "engine/README.md"],
+  ["Build a game", "stage", "Load and spawn models", "docs/stage.md"],
   ["Build a game", "night-shift", "Play Night Shift", "docs/night-shift.md"],
   ["Build a game", "game", "Night Shift source", "examples/game/README.md"],
   ["Build a game", "clerk-motion", "Animate the clerk", "examples/game/author/kimodo/README.md"],

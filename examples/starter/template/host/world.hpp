@@ -3,11 +3,9 @@
 
 #include "game.hpp"
 
-#include <engine/animation/skin-range.hpp>
-#include <engine/assets/pack.hpp>
-#include <engine/render/append.hpp>
 #include <engine/materials/environment.hpp>
 #include <engine/render/mesh.hpp>
+#include <engine/stage/stage.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -32,45 +30,24 @@ inline std::vector<std::byte> readFile(const std::filesystem::path& path) {
     return {bytes.begin(), bytes.end()};
 }
 
-// Skeleton, shape keys and clips of one model. The player can also layer clips, aim bones and
-// reach for targets. See engine/animation/README.md in the RaySynapse checkout.
-struct Motion {
-    engine::animation::Actor actor;
-    engine::animation::Player player;
-};
-
+// One model of game.json and the copy of it the game shows.
 struct Model {
     std::string name;
-    std::uint32_t node = 0; // Move this node. The model stands on it, scaled to the size game.json gives it.
-    std::uint32_t firstMaterial = 0, materialCount = 0;
+    engine::stage::Model model;   // The file. world.stage.spawn(model.model) adds another copy at any time.
+    engine::stage::Object object; // The copy game.json placed. Move, tint, hide or remove it through world.stage.
     float size = 1.6f;   // Metres along its longest side.
     float scale = 1;     // Metres in the world for each unit in the file.
     glm::vec3 at{0};     // Where game.json puts scenery. The player moves itself.
     float turn = 0;      // Radians around the vertical.
-    std::unique_ptr<Motion> motion; // Empty for a model without animation.
+    glm::mat4 fit{1};    // From the file's units to metres, standing on the origin.
+    bool animated = false;
     // The actions game.json gives the player, each with its clip number. The build checked them.
     std::vector<std::pair<std::string, int>> actions;
+    std::vector<engine::render::Material> authored; // Materials as the file has them.
 
     [[nodiscard]] int clipOf(std::string_view action) const {
         const auto found = std::ranges::find(actions, action, [](const auto& entry) -> std::string_view { return entry.first; });
         return found == actions.end() ? -1 : found->second;
-    }
-    // Loop the clip of an action and blend into it. Call every frame with the action you want.
-    // Only a change has an effect. Add new actions under "player.actions" in game.json.
-    void play(std::string_view action, float fadeSeconds = .2f) {
-        if (!motion)
-            return;
-        const int clip = clipOf(action);
-        if (clip < 0)
-            throw std::runtime_error("No action \"" + std::string(action) + "\" for " + name +
-                                     ". Add it under player.actions in game.json.");
-        if (clip != motion->player.clip())
-            motion->player.play(clip, true, fadeSeconds);
-    }
-    // Scenery loops the first clip of its file.
-    void loop() {
-        if (motion && motion->player.clip() != 0)
-            motion->player.play(0, true, 0);
     }
 };
 
@@ -153,63 +130,6 @@ inline Description readDescription(const std::filesystem::path& content) {
     return out;
 }
 
-struct World {
-    engine::render::Scene scene;
-    std::vector<Model> models; // The player first, then the scenery.
-    // From game.json. ./dev updates them while the game runs.
-    glm::vec3 sky{.3f, .45f, .7f}, sunToward{.5f, 1, .45f}, sunLight{3.4f, 3.1f, 2.7f};
-    std::vector<Words> text;
-    std::vector<engine::render::Material> authored; // Materials as the files have them.
-
-    void place(const Model& model, glm::vec3 position, float heading) {
-        scene.nodes[model.node].local =
-            glm::rotate(glm::translate(glm::mat4(1), position), heading, glm::vec3(0, 1, 0));
-    }
-    // Move every animated model forward. Draw with Effects::packedMotion so they leave no trail.
-    void animate(float seconds) {
-        for (auto& model : models)
-            if (model.motion && !(model.motion->player.advance(seconds) &&
-                                  engine::animation::skinRange(scene, model.motion->actor, model.motion->player, true)))
-                throw std::runtime_error("Cannot animate " + model.name);
-    }
-    std::span<engine::render::Material> materials(const Model& model) {
-        return std::span(scene.materials).subspan(model.firstMaterial, model.materialCount);
-    }
-    // Take the values that need no new geometry: sky, sun, text, positions and material values.
-    // False when the models themselves changed and the world has to be loaded again.
-    bool restyle(const Description& d) {
-        if (d.models.size() != models.size())
-            return false;
-        for (std::size_t i = 0; i < models.size(); ++i)
-            if (d.models[i].name != models[i].name || d.models[i].size != models[i].size || d.models[i].actions != models[i].actions)
-                return false;
-        sky = d.sky, sunToward = d.sunToward, sunLight = d.sunLight, text = d.text;
-        for (std::size_t i = 0; i < models.size(); ++i)
-            models[i].at = d.models[i].at, models[i].turn = d.models[i].turn;
-        for (auto& model : models) {
-            for (std::uint32_t m = model.firstMaterial; m < model.firstMaterial + model.materialCount; ++m) {
-                auto& material = scene.materials[m];
-                const auto& from = authored[m];
-                material.base = from.base, material.roughness = from.roughness, material.metallic = from.metallic,
-                material.emissive = from.emissive;
-                for (const auto& finish : d.finishes) {
-                    if (finish.model != model.name || finish.name != material.name)
-                        continue;
-                    if (finish.mask & 1)
-                        material.base = finish.colour;
-                    if (finish.mask & 2)
-                        material.roughness = finish.roughness;
-                    if (finish.mask & 4)
-                        material.metallic = finish.metallic;
-                    if (finish.mask & 8)
-                        material.emissive = finish.glow;
-                }
-            }
-        }
-        return true;
-    }
-};
-
 // A soft sky over a grey floor. It lights shadows and gives metal something to reflect.
 inline engine::materials::Environment makeSky() {
     constexpr unsigned width = 64, height = 32;
@@ -262,110 +182,150 @@ inline Fit fit(glm::vec3 low, glm::vec3 high) {
     return {{(low.x + high.x) / 2, low.y, (low.z + high.z) / 2}, std::max({size.x, size.y, size.z})};
 }
 
-inline Fit fit(engine::render::Scene& model) {
-    model.updateWorld();
-    glm::vec3 low(std::numeric_limits<float>::max()), high(-low);
-    for (const auto& draw : model.draws)
-        for (int corner = 0; corner < 8; ++corner) {
-            const glm::vec3 p(corner & 1 ? draw.maximum.x : draw.minimum.x,
-                              corner & 2 ? draw.maximum.y : draw.minimum.y,
-                              corner & 4 ? draw.maximum.z : draw.minimum.z);
-            const auto q = glm::vec3(model.nodes[draw.node].world * glm::vec4(p, 1));
-            low = glm::min(low, q);
-            high = glm::max(high, q);
-        }
-    return fit(low, high);
-}
+// Everything on screen. The stage loads, places and removes models while the game runs and
+// nothing is sized ahead. See docs/stage.md in the RaySynapse repository.
+struct World {
+    engine::stage::Stage stage;
+    std::vector<Model> models; // The player first, then the scenery.
+    // From game.json. ./dev updates them while the game runs.
+    glm::vec3 sky{.3f, .45f, .7f}, sunToward{.5f, 1, .45f}, sunLight{3.4f, 3.1f, 2.7f};
+    std::vector<Words> text;
 
-// Stand on the first frame of the resting clip. Take the largest pose, so a model that grows still fits.
-inline Fit fit(Motion& motion, int clip) {
-    auto& player = motion.player;
-    bool ready = player.bind(motion.actor.rig) && player.play(clip);
-    auto pose = motion.actor.rig.vertices;
-    Fit result{};
-    for (int i = 7; i >= 0 && ready; --i) {
-        ready = player.seek(motion.actor.rig.clips[std::size_t(clip)].duration * i / 8) && player.skin(pose);
-        const auto now = fit(player.minimum(), player.maximum());
-        result = {now.foot, std::max(result.size, now.size)};
+    // The build imports models/*.glb and describes the scene in content/models/scene.txt.
+    explicit World(const std::filesystem::path& content) {
+        (void)stage.spawn(stage.load(makeGround(), "ground"));
+        reload(content, true);
     }
-    if (!ready)
-        throw std::runtime_error("The animation cannot be played");
-    return result;
-}
 
-// The build imports models/*.glb and describes the scene in content/models/scene.txt.
-inline World loadWorld(const std::filesystem::path& content) {
-    using namespace engine::render;
-    const auto description = readDescription(content);
-    World world{makeGround(), {}};
-    auto& scene = world.scene;
-    std::vector<std::vector<std::byte>> files;
-    for (const auto& placed : description.models) {
-        Model model;
-        model.name = placed.name, model.size = placed.size, model.actions = placed.actions;
-        files.push_back(readFile(content / "models" / std::filesystem::path(std::u8string(model.name.begin(), model.name.end()))));
-        world.models.push_back(std::move(model));
+    // Where a copy of the model stands at a position, turned around the vertical.
+    [[nodiscard]] static glm::mat4 placed(const Model& model, glm::vec3 position, float heading) {
+        return glm::rotate(glm::translate(glm::mat4(1), position), heading, glm::vec3(0, 1, 0)) * model.fit;
     }
-    // Animated vertices are uploaded every frame and must follow all the fixed ones.
-    for (const bool animated : {false, true})
-        for (std::size_t i = 0; i < files.size(); ++i) {
-            constexpr std::string_view signature = "SKIN0001";
-            const auto& bytes = files[i];
-            auto& model = world.models[i];
-            if (std::ranges::equal(std::span(bytes).first(std::min(bytes.size(), signature.size())),
-                                   std::as_bytes(std::span(signature))) != animated)
-                continue;
-            model.node = std::uint32_t(scene.nodes.size());
-            scene.nodes.push_back({model.name, -1});
-            scene.nodes.push_back({model.name + " fit", int(model.node)});
-            model.firstMaterial = std::uint32_t(scene.materials.size());
-            Fit space{};
-            if (animated) {
-                model.motion = std::make_unique<Motion>();
-                auto& actor = model.motion->actor = engine::animation::appendActor(scene, bytes);
-                scene.nodes[actor.node].parent = int(model.node + 1);
+    void place(const Model& model, glm::vec3 position, float heading) {
+        (void)stage.move(model.object, placed(model, position, heading));
+    }
+    // Loop the clip of an action and blend into it. Call every frame with the action you want.
+    // Only a change has an effect. Add new actions under "player.actions" in game.json.
+    void play(const Model& model, std::string_view action, float fadeSeconds = .2f) {
+        auto* player = stage.player(model.object);
+        if (!player)
+            return; // No animation in this model.
+        const int clip = model.clipOf(action);
+        if (clip < 0)
+            throw std::runtime_error("No action \"" + std::string(action) + "\" for " + model.name +
+                                     ". Add it under player.actions in game.json.");
+        if (clip != player->clip())
+            (void)player->play(clip, true, fadeSeconds);
+    }
+    // Scenery loops the first clip of its file.
+    void loop(const Model& model) {
+        if (auto* player = stage.player(model.object); player && player->clip() != 0)
+            (void)player->play(0, true, 0);
+    }
+    // Move every animated model forward. Draw with Effects::packedMotion so they leave no trail.
+    void animate(float seconds) { stage.update(seconds); }
+    // Shared by every copy of the model.
+    std::span<engine::render::Material> materials(const Model& model) { return stage.materials(model.model); }
+
+    // ./dev saved a model or game.json. With files false only values in game.json changed. New
+    // models are loaded beside the old ones first, so a file that cannot be used throws before
+    // anything changed and the game goes on with what it had.
+    void reload(const std::filesystem::path& content, bool files) {
+        const auto description = readDescription(content);
+        if (!files && restyle(description))
+            return;
+        auto next = admit(content, description);
+        for (const auto& old : models)
+            (void)stage.unload(old.model);
+        models = std::move(next);
+        (void)restyle(description);
+    }
+
+  private:
+    std::vector<Model> admit(const std::filesystem::path& content, const Description& description) {
+        std::vector<Model> next;
+        try {
+            for (const auto& placed : description.models) {
+                auto& model = next.emplace_back();
+                model.name = placed.name, model.size = placed.size, model.actions = placed.actions;
+                const auto file = std::filesystem::path(std::u8string(model.name.begin(), model.name.end()));
+                model.model = stage.load(readFile(content / "models" / file), model.name);
+                model.animated = stage.animated(model.model);
+                const int clips = int(stage.clips(model.model));
                 for (const auto& [action, clip] : model.actions)
-                    if (clip < 0 || std::size_t(clip) >= actor.rig.clips.size())
+                    if (clip < 0 || clip >= clips)
                         throw std::runtime_error("The model list does not match " + model.name + ". Build the project again.");
-                space = fit(*model.motion, std::max(model.clipOf("idle"), 0));
-            } else {
-                auto still = engine::assets::loadScene(bytes);
-                space = fit(still);
-                (void)appendStatic(scene, std::move(still), int(model.node + 1));
+                glm::vec3 low, high;
+                (void)stage.bounds(model.model, low, high);
+                Fit space = fit(low, high);
+                // Stand on the first frame of the resting clip. Take the largest pose, so a model that grows still fits.
+                const int rest = std::max(model.clipOf("idle"), 0);
+                for (int i = 7; i >= 0 && clips; --i) {
+                    if (!stage.bounds(model.model, rest, stage.duration(model.model, rest) * i / 8, low, high))
+                        throw std::runtime_error("The animation of " + model.name + " cannot be played");
+                    const auto now = fit(low, high);
+                    space = {now.foot, i == 7 ? now.size : std::max(space.size, now.size)};
+                }
+                model.scale = model.size / std::max(space.size, 1e-6f);
+                model.fit = glm::translate(glm::scale(glm::mat4(1), glm::vec3(model.scale)), -space.foot);
+                model.object = stage.spawn(model.model, model.fit);
+                const auto materials = stage.materials(model.model);
+                model.authored.assign(materials.begin(), materials.end());
             }
-            model.scale = model.size / std::max(space.size, 1e-6f);
-            scene.nodes[model.node + 1].local =
-                glm::translate(glm::scale(glm::mat4(1), glm::vec3(model.scale)), -space.foot);
-            model.materialCount = std::uint32_t(scene.materials.size()) - model.firstMaterial;
+        } catch (...) {
+            for (const auto& model : next)
+                (void)stage.unload(model.model);
+            throw;
         }
-    world.authored = scene.materials;
-    if (!world.restyle(description))
-        throw std::runtime_error("The scene does not match its models. Build the project again.");
-    // The second pass gives every vertex a previous position equal to its first one.
-    world.animate(0);
-    world.animate(0);
-    scene.updateWorld();
-    return world;
-}
+        return next;
+    }
+    // Take the values that need no new geometry: sky, sun, text, positions and material values.
+    // False when the models themselves changed and have to be loaded again.
+    bool restyle(const Description& d) {
+        if (d.models.size() != models.size())
+            return false;
+        for (std::size_t i = 0; i < models.size(); ++i)
+            if (d.models[i].name != models[i].name || d.models[i].size != models[i].size || d.models[i].actions != models[i].actions)
+                return false;
+        sky = d.sky, sunToward = d.sunToward, sunLight = d.sunLight, text = d.text;
+        for (std::size_t i = 0; i < models.size(); ++i)
+            models[i].at = d.models[i].at, models[i].turn = d.models[i].turn;
+        for (auto& model : models) {
+            const auto materials = stage.materials(model.model);
+            for (std::size_t m = 0; m < materials.size(); ++m) {
+                auto& material = materials[m];
+                const auto& from = model.authored[m];
+                material.base = from.base, material.roughness = from.roughness, material.metallic = from.metallic,
+                material.emissive = from.emissive;
+                for (const auto& finish : d.finishes) {
+                    if (finish.model != model.name || finish.name != material.name)
+                        continue;
+                    if (finish.mask & 1)
+                        material.base = finish.colour;
+                    if (finish.mask & 2)
+                        material.roughness = finish.roughness;
+                    if (finish.mask & 4)
+                        material.metallic = finish.metallic;
+                    if (finish.mask & 8)
+                        material.emissive = finish.glow;
+                }
+            }
+        }
+        return true;
+    }
+};
 
-// Swap in what is on disk now. A file that cannot be used throws before anything changes, and
-// the game goes on with what it had. One window holds one renderer, so the old one goes first.
+// A saved shader is compiled into the renderer, so the renderer starts again on the same
+// stage. One window holds one renderer, so the old one goes first.
 template <class MakeQuality>
-void replaceWorld(std::unique_ptr<World>& world, std::unique_ptr<engine::gpu::Pipeline>& pipeline,
-                  const std::filesystem::path& content, const engine::gpu::Config& config, MakeQuality&& quality) {
-    auto next = std::make_unique<World>(loadWorld(content));
+void restartRenderer(std::unique_ptr<engine::gpu::Pipeline>& pipeline, World& world, const engine::gpu::Config& config,
+                     MakeQuality&& quality) {
     pipeline.reset();
     try {
-        pipeline = std::make_unique<engine::gpu::Pipeline>(next->scene, config, quality());
-    } catch (...) {
-        try {
-            pipeline = std::make_unique<engine::gpu::Pipeline>(world->scene, config, quality());
-        } catch (const std::exception& error) {
-            throw Lost(error.what()); // Nothing left to draw with. The game closes with this message.
-        }
-        throw;
+        pipeline = std::make_unique<engine::gpu::Pipeline>(world.stage.scene(), config, quality());
+    } catch (const std::exception& error) {
+        throw Lost(error.what()); // Nothing left to draw with. The game closes with this message.
     }
-    world = std::move(next);
 }
 
 // Backtick flies from the current view and back. WASD moves, Q and E change height, dragging looks.

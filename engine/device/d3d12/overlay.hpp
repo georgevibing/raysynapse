@@ -10,6 +10,7 @@
 #include <bit>
 #include <cstring>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace engine::gpu::d3d12 {
@@ -109,23 +110,25 @@ class HudPass {
         heap.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 2 + count + UINT(maxTargets));
         nullView(context, 0);
         sourceModes.assign(count, detail::hudUnsupported);
-        for (UINT i = 0; i < count; ++i) {
-            const auto info = textures[i]->GetDesc();
-            if (info.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D && info.DepthOrArraySize == 1)
-                sourceModes[i] = info.Format == DXGI_FORMAT_R8G8B8A8_UNORM        ? detail::hudLinear
-                                 : info.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB ? detail::hudSrgb
-                                                                                  : detail::hudUnsupported;
-            if (sourceModes[i] != detail::hudUnsupported)
-                context.gpu->CreateShaderResourceView(textures[i].Get(), nullptr, heap.cpu(1 + i));
-            else
-                nullView(context, 1 + i);
-        }
+        for (UINT i = 0; i < count; ++i)
+            source(context, textures, i);
         textureCount = count;
         for (UINT i = 0; i <= maxTargets; ++i)
             nullView(context, 1 + count + i);
         root = std::move(nextRoot);
         state = std::move(nextState);
         context.diagnostics();
+    }
+
+    // Scene images replaced by an edit. Images added after creation have no HUD slot.
+    void refresh(Context& context, std::span<const Resource> textures, std::span<const uint32_t> ids) {
+        if (std::ranges::none_of(ids, [&](uint32_t id) { return id < textureCount; }))
+            return;
+        if (std::exchange(sourced, false))
+            context.drain(); // A frame in flight may still read one of these slots.
+        for (const auto id : ids)
+            if (id < textureCount)
+                source(context, textures, id);
     }
 
     // Only while no submitted list can read the slot.
@@ -138,6 +141,19 @@ class HudPass {
         }
         const auto view = feedView(false);
         context.gpu->CreateShaderResourceView(color, &view, heap.cpu(1 + textureCount + index));
+    }
+
+    void source(Context& context, std::span<const Resource> textures, UINT i) {
+        const auto info = textures[i]->GetDesc();
+        sourceModes[i] = detail::hudUnsupported;
+        if (info.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D && info.DepthOrArraySize == 1)
+            sourceModes[i] = info.Format == DXGI_FORMAT_R8G8B8A8_UNORM        ? detail::hudLinear
+                             : info.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB ? detail::hudSrgb
+                                                                              : detail::hudUnsupported;
+        if (sourceModes[i] != detail::hudUnsupported)
+            context.gpu->CreateShaderResourceView(textures[i].Get(), nullptr, heap.cpu(1 + i));
+        else
+            nullView(context, 1 + i);
     }
 
     // The output must be in the render target state. Validate quads first.
@@ -164,8 +180,10 @@ class HudPass {
             UINT slot = 0;
             if (key == HudQuad::glyphs)
                 slot = 1 + textureCount + UINT(maxTargets);
-            else if (key != HudQuad::none)
+            else if (key != HudQuad::none) {
                 slot = (key & HudQuad::feed) ? 1 + textureCount + (key & ~HudQuad::feed) : 1 + key;
+                sourced = sourced || !(key & HudQuad::feed);
+            }
             list.SetGraphicsRootDescriptorTable(2, heap.gpu(slot));
             list.SetGraphicsRoot32BitConstant(0, static_cast<UINT>(first), 2);
             list.DrawInstanced(6, static_cast<UINT>(count), 0, 0);
@@ -178,6 +196,7 @@ class HudPass {
     Descriptors heap;
     std::vector<uint8_t> sourceModes;
     UINT textureCount = 0;
+    bool sourced = false; // A quad showed a scene image since the last refresh.
     Resource glyphs;
     detail::GlyphUploads uploads;
 

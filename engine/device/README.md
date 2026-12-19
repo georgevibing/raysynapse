@@ -464,9 +464,51 @@ pipe.draw(input, light, effects, engine::render::ScenePolicy{}, &field);
 
 The [field](../render/README.md#local-bend-field) is borrowed for this call. The pipeline remembers the prior parameters for motion vectors, computes the current vertices before lighting, and refits the moving ray geometry on DXR. Camera cuts and changes to the pivot, scale, reach, vertical gains or collar discard prior positions. A single pipeline uses one field for the whole tail. Keep its revision fixed and disable CPU skinning there. For mixed or independent streams, use the lower-level device passes and provide a separate field per range. Keep the CPU skinning path for poses driven by a skeleton.
 
+## Edit a scene under its pipeline
+
+A pipeline follows a scene that grows. Append vertices, indices, textures, materials, nodes and draws to your `render::Scene`, or rewrite existing ones in place, then describe what changed in a `render::SceneEdit` and call `Pipeline::edit`. Only the listed ranges are sent. When a buffer is too small the pipeline allocates one of at least twice the size, copies the old contents on the GPU and releases the old buffer when no submitted frame reads it. Shaders, render targets, a [second raster profile](#prepare-a-second-raster-profile), temporal history and cached shadow pages stay as they are.
+
+```cpp
+#include "engine/render/append.hpp"
+
+// `scene` already draws under `pipeline`. `mesh` is another render::Scene of yours, for
+// example from MeshBuilder or a loaded pack. appendStatic adds it and says where it went.
+const auto part = engine::render::appendStatic(scene, std::move(mesh));
+scene.updateWorld();
+
+const engine::render::SceneEdit::Range vertices{part.firstVertex, part.vertexCount};
+const engine::render::SceneEdit::Range indices{part.firstIndex, part.indexCount};
+std::vector<std::uint32_t> textures(part.textureCount);
+for (std::uint32_t i = 0; i < part.textureCount; ++i)
+    textures[i] = part.firstTexture + i;
+const engine::gpu::SceneStorage storage =
+    pipeline.edit({.vertices = {&vertices, 1}, .indices = {&indices, 1}, .textures = textures});
+pipeline.draw(input, light, effects);
+```
+
+You can also write the arrays yourself. `appendStatic` is only a convenience for whole meshes.
+
+| `SceneEdit` member | List here |
+|---|---|
+| `vertices`, `indices` | Every range you appended or rewrote. An appended element you leave out stays unwritten on the device, so do not draw it before a later edit lists it |
+| `textures` | Each texture you appended or replaced, once. Every appended texture must be listed |
+| `draws` | Existing draws that now show another mesh. Their motion vectors and cached shadows start again. Appended draws need no entry |
+
+Materials, nodes and draws are read from the scene on every edit and need no entry of their own. The call returns `SceneStorage` with the bytes it sent, the vertex and index bytes now reserved, the bytes of replaced storage still waiting for frames in flight and whether anything grew.
+
+- **Only grow.** Never erase or reorder elements. To take something away, hide its draw and give its vertices, indices and draw to the next mesh. Keep the white and flat textures the constructor appended.
+- **Between frames.** Call it after changing the arrays and before the next draw, and not between `renderTo` and `present`.
+- **Animation.** The [animated tail](#lifetime-and-inputs) may appear or start earlier with an edit. List the vertices it newly covers. Poses published before the edit are still sent.
+- **Settings.** Edits need `Tracing::raster`, CPU animation and `Quality::materialMaps = false`. With ray tracing, [GPU skinning](../../docs/skinning.md), a [bend](#bend-a-flexible-mesh) or live material maps the call throws `std::logic_error` and names them.
+- **Errors.** An unusable edit throws `std::invalid_argument` before anything changes. On D3D12 a texture whose data does not match its size throws `std::runtime_error`, also before anything changes. A scene that outgrows the device throws `std::length_error` that names the limit: 4 GiB for one buffer on D3D12, the adapter's `maxBufferSize` and `maxStorageBufferBindingSize` on WebGPU.
+- **HUD.** On D3D12 a HUD sprite can show a scene texture only if the scene had it when the HUD was first used. WebGPU has no such limit.
+- **Your own renderer.** `render::Renderer::grow()` follows the same growth for a CPU renderer you keep yourself, and `restart(id)` marks a draw that shows another mesh.
+
+On the RTX 4090 an edit that grew a 45 MiB scene to 69 MiB took one frame of 17 to 19 ms on D3D12 and 13 to 16 ms in Chromium, against 230 ms to create a new pipeline for the small starter scene. See the [measurements](../../docs/progress.md#spawn-and-remove-models-without-a-pause). The [stage](../../docs/stage.md) does this bookkeeping for whole models, with handles, reuse of freed storage and budgets. [stage-check](../../examples/stage-check/README.md) compares a grown scene with one uploaded at once.
+
 ## Lifetime and inputs
 
-1. Finalize scene topology, animation ranges and bindings before constructing a view. [Map binding](../render/bindings.hpp) may append shared white and flat-normal defaults. Keep the scene in place and the window or canvas valid through destruction. Rebuild on changes to topology, texture contents, map selection or sidedness.
+1. Finalize scene topology, animation ranges and bindings before constructing a view. [Map binding](../render/bindings.hpp) may append shared white and flat-normal defaults. Keep the scene in place and the window or canvas valid through destruction. To add meshes, textures or draws later, [edit the scene](#edit-a-scene-under-its-pipeline). Rebuild to remove elements, reorder them or change sidedness.
 2. Update transforms, visibility, factors and lighting between frames. Keep world transforms nonsingular and orientation preserving. Bake mirrored geometry before import. Call `scene.updateWorld()` after local edits. Use one Device or Pipeline per surface on one thread. Consume borrowed packets before preparing another frame.
 3. [Animation](../animation/README.md) uses a contiguous tail of vertices and draws. Publish the pose before drawing. Each device uploads the tail when its revision changes. Use ordinary vertex colour with Device. With Pipeline and `packedMotion` set, use `actor.skin(scene, player, true)` and seed the new pose twice on a seek. This encoding sacrifices vertex alpha. To preserve fading particles before the opaque rig, set `Effects::firstPackedDraw` to the first rig draw and leave `scene.deform.firstDraw` at the common tail. The default retains whole-tail packing. See the [mixed example](../../docs/fx-runtime.md).
 4. Skip zero extents. Update the canvas drawing buffer and call `resize(w, h)` with physical pixels, then update camera aspect and input dimensions. Pipeline resets history on resize, camera cuts, changes to lights or effects and skipped surface submissions. Render targets keep their own size, so call `setTargets` when they should follow the window. Call `reset()` or set `input.cut` on teleports, material edits and other discontinuities.

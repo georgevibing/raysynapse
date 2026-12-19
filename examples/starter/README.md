@@ -20,7 +20,7 @@ cd ../my-game
 
 In PowerShell use `./dev.cmd`. The first run downloads a pinned [Slang](https://github.com/shader-slang/slang) compiler and installs the model importer with pnpm. Later runs rebuild only what changed.
 
-A robot drives with WASD and blends between its Idle and Walk clips. Press 1, 2 or 3 for the standard, toon and dissolve looks. Press backtick to fly and again to return.
+A robot drives with WASD and blends between its Idle and Walk clips. Press Space to leave a blue copy of it behind. Press 1, 2 or 3 for the standard, toon and dissolve looks. Press backtick to fly and again to return.
 
 Leave `./dev` running while you work. [Saving a file changes the running game](#change-it-while-it-runs).
 
@@ -41,17 +41,17 @@ With `./dev` or `./dev --web` running, edit the project and save. Nothing else i
 | Save | Path into the game | Time on the test computer, Windows and Chromium |
 | --- | --- | --- |
 | `game.json` values | Written to the scene file and applied in place | 0.4 to 0.5 s and 0.4 s |
-| A `.glb` | Imported, then the scene and the renderer are built again around the same game | 0.7 s and 0.4 s for the robot. 1.3 s and 1.7 s when the file is new to the project |
-| A `.slang` surface shader | Compiled, then the renderer is built again | 1.3 to 1.5 s and 0.8 s |
-| C++, `host/`, `CMakeLists.txt`, fonts | Built, then the game restarts and `restore()` receives what `save()` returned | 5.0 to 5.5 s and 6.2 s until the game plays again |
+| A `.glb` | Imported, then loaded into the running scene beside what is already there. The renderer is not rebuilt | 0.4 to 0.7 s and 0.4 s for the robot. 1.1 to 1.2 s and 1.7 s when the file is new to the project |
+| A `.slang` surface shader | Compiled, then the renderer is built again | 1.1 to 1.9 s and 0.8 to 0.9 s |
+| C++, `host/`, `CMakeLists.txt`, fonts | Built, then the game restarts and `restore()` receives what `save()` returned | 5.0 to 7.5 s and 6.2 to 6.4 s until the game plays again |
 
-The times were measured with the unchanged starter on one computer with an RTX 4090 and are not a promise for other content. A larger model takes longer to import.
+The times were measured with the unchanged starter on one computer with an RTX 4090 and are not a promise for other content. A larger model takes longer to import. Most of a model's time is the import and the wait for the file to settle. Inside the Windows game the new model was loaded and on screen 16 to 31 ms after the game was told.
 
 **When a save is wrong** the game keeps running with what it had and shows the reason in yellow. Try it. Rename the Walk action in Blender, or put a typing mistake into `game.json`. The message names the file and what to change. Save a good version and it clears.
 
-**What stays.** Position, heading, the chosen look and the clock survive every kind of save, including the restart. The fly camera returns to the player after a restart. Animation starts its clip again when a model is replaced.
+**What stays.** Position, heading, the chosen look and the clock survive every kind of save, including the restart. The fly camera returns to the player after a restart. Animation starts its clip again when a model is replaced, and copies made with Space go when their model is replaced.
 
-**How it works.** `./dev` watches the project folder and builds only the content or shader targets. It then writes a short command file that the running game reads, described in [host/live.hpp](template/host/live.hpp). The game answers once the frame with the change is on screen, which is where the printed time ends. In the browser the page fetches the changed files into the running program. `Game::reload` in [main.cpp](template/main.cpp) decides what a reload does in your game. The same idea drives [reloading a scene in the viewer](../../docs/playback.md#reload-a-running-scene).
+**How it works.** `./dev` watches the project folder and builds only the content or shader targets. It then writes a short command file that the running game reads, described in [host/live.hpp](template/host/live.hpp). The game answers once the frame with the change is on screen, which is where the printed time ends. In the browser the page fetches the changed files into the running program. `Game::reload` in [main.cpp](template/main.cpp) decides what a reload does in your game. It is told whether values, models or shaders were saved. The same idea drives [reloading a scene in the viewer](../../docs/playback.md#reload-a-running-scene).
 
 A packaged game has no watcher and no command file. Start `game.exe` yourself and it never looks for one.
 
@@ -141,10 +141,24 @@ models/hero.glb: The player. idle plays Breathe, walk plays Stride
 - A player with no animation needs `"actions": {}`. It hops instead of walking.
 
 ```cpp
-model.play(jumping ? "jump" : speed > 0 ? "walk" : "idle"); // Blends for 0.2 s when the action changes.
+world->play(model, jumping ? "jump" : speed > 0 ? "walk" : "idle"); // Blends for 0.2 s when the action changes.
 ```
 
-`model.motion->player` is an [engine::animation::Player](../../engine/animation/README.md). Use it to layer clips, aim a bone, reach for a target or play a clip once.
+`world->stage.player(model.object)` is an [engine::animation::Player](../../engine/animation/README.md). Use it to layer clips, aim a bone, reach for a target or play a clip once.
+
+## Add and remove models during play
+
+The sample keeps its models on a [stage](../../docs/stage.md), which loads, copies, moves, recolours and removes models while the game runs. Nothing is sized ahead. Space in the sample is these lines of [main.cpp](template/main.cpp).
+
+```cpp
+const auto& player = world->models.front();
+const auto copy = world->stage.spawn(player.model, world->placed(player, behind, heading)); // Another robot.
+(void)world->stage.tint(copy, vec3(.5f, .75f, 1)); // Blue. {1, 1, 1} is the model as made.
+// Later:
+(void)world->stage.remove(copy);
+```
+
+`world->stage.load(bytes)` takes a model file your game reads at any time, for example for the next level. A handle to something already removed is refused and nothing breaks. See [the stage guide](../../docs/stage.md) for every call, the budgets and what it costs.
 
 ### When a clip is renamed
 
@@ -219,4 +233,4 @@ Assemble it from a commit that is on the public repository. A game cannot fetch 
 
 ## Limits
 
-There is no physics or sound in the template. Clips play in place, so export walks without forward movement. Animated vertices are computed on the CPU each frame. For a crowd read about [GPU skinning](../../docs/skinning.md). Live editing replaces whole models and rebuilds the renderer, so a very large scene pauses for the import. A new shader name still needs `CMakeLists.txt` and `Quality::shaders`, which is a restart. The browser player needs WebGPU. The Windows package has no installer, icon or code signature, so Windows may ask before the first start.
+There is no physics or sound in the template. Clips play in place, so export walks without forward movement. Animated vertices are computed on the CPU each frame. For a crowd read about [GPU skinning](../../docs/skinning.md). Live editing replaces whole models. A saved shader rebuilds the renderer, which took about 0.25 s here. A new shader name still needs `CMakeLists.txt` and `Quality::shaders`, which is a restart. The browser player needs WebGPU. The Windows package has no installer, icon or code signature, so Windows may ask before the first start.

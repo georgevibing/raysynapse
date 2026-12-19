@@ -210,6 +210,73 @@ struct Printing : ScenePolicy {
     }
 };
 
+// A scene may grow under its renderer. Earlier draws keep their motion, and a draw that
+// is new or shows another mesh starts without any.
+void checkGrowth() {
+    auto scene = studio();
+    Renderer<> renderer(scene);
+    auto input = view();
+    (void)renderer.prepare(input);
+    scene.nodes[1].local = at(.25f, 3);
+    scene.nodes[3].local = at(.25f, 2);
+    scene.nodes.push_back({"proof", -1, at(-.25f, 4)});
+    scene.updateWorld();
+    scene.materials.emplace_back();
+    scene.draws.push_back({4, 2, 0, 3, {-.5f, -.5f, 0}, {.5f, .5f, 0}});
+    renderer.grow();
+    renderer.restart(2);
+    const auto& packet = renderer.prepare(input);
+    check(packet.instances.size() == 4 && packet.wireframe.size() == 3 && !packet.view.reset,
+          "Grow the frame storage and keep the camera history");
+    check(packet.instances[0].world == at(.25f, 3) && packet.instances[0].previous == at(0, 3),
+          "An earlier draw keeps its motion across growth");
+    check(packet.instances[2].world == at(.25f, 2) && packet.instances[2].previous == at(.25f, 2),
+          "A restarted draw has no motion");
+    check(packet.instances[3].world == at(-.25f, 4) && packet.instances[3].previous == at(-.25f, 4) &&
+              packet.opaque == std::vector<unsigned>{0, 3},
+          "An appended draw is drawn and has no motion");
+    scene.nodes[4].local = at(0, 4);
+    scene.updateWorld();
+    check(renderer.prepare(input).instances[3].previous == at(-.25f, 4), "An appended draw moves from the next frame");
+
+    try {
+        renderer.restart(4);
+        check(false, "Restarted a draw the renderer does not hold");
+    } catch (const std::out_of_range&) {
+    }
+    scene.draws.push_back({9, 0, 0, 3, {}, {}});
+    rejects([&] { renderer.grow(); }, "Accepted a draw on a missing node");
+    scene.draws.back().node = 4;
+    scene.draws.back().indexCount = 6;
+    rejects([&] { renderer.grow(); }, "Accepted a draw past the indices");
+    scene.draws.pop_back();
+    scene.nodes.push_back({"late", 7});
+    rejects([&] { renderer.grow(); }, "Accepted a node before its parent");
+    scene.nodes.pop_back();
+    scene.draws.pop_back();
+    rejects([&] { renderer.grow(); }, "Accepted a scene that shrank");
+    scene.draws.push_back({4, 2, 0, 3, {-.5f, -.5f, 0}, {.5f, .5f, 0}});
+    Renderer<> trailing(scene, 2);
+    scene.draws.push_back({4, 2, 0, 3, {-.5f, -.5f, 0}, {.5f, .5f, 0}});
+    rejects([&] { trailing.grow(); }, "Accepted growth under trailing host instances");
+
+    // A device asks every renderer first, so a refusal comes before anything changed.
+    scene.draws.pop_back();
+    Renderer<> held(scene);
+    scene.nodes.push_back({"spare", -1});
+    scene.updateWorld();
+    held.checkGrowth();
+    held.grow();
+    scene.nodes.pop_back();
+    rejects([&] { held.checkGrowth(); }, "Accepted a scene that lost a node");
+    scene.nodes.push_back({"spare", -1});
+    scene.updateWorld();
+    // A view that is not prepared for a long time still takes restarts.
+    for (int i = 0; i < 100000; ++i)
+        held.restart(unsigned(i) % unsigned(scene.draws.size()));
+    check(held.prepare(input).instances.size() == scene.draws.size(), "A view prepared late lost its draws");
+}
+
 void checkPasses() {
     auto scene = studio();
     Renderer<2> renderer(scene, 1);
@@ -350,6 +417,7 @@ int main() try {
     checkAssembly();
     checkAssemblyErrors();
     checkHistory();
+    checkGrowth();
     checkPasses();
     checkBillboards();
     checkBend();

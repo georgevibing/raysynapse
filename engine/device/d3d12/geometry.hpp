@@ -44,8 +44,30 @@ struct Bindings {
     std::vector<uint8_t> overridden;
 };
 
+// Storage an edit replaced. Submitted frames may still read it, so keep each entry
+// until `serial` has finished. A table is three descriptors that can then be reused.
+struct Retired {
+    UINT64 serial = 0;
+    ComPtr<IUnknown> object;
+    Descriptors heap;
+    UINT table = UINT32_MAX;
+    UINT64 bytes = 0;
+};
+
+struct SceneChange {
+    UINT64 uploaded = 0;         // Bytes staged for this edit.
+    bool grew = false;           // A buffer was replaced by a larger one.
+    bool heapReplaced = false;   // The caller must write its reserved views again.
+    std::vector<UINT> materials; // Materials whose table was written.
+};
+
 struct Geometry {
     Resource vertices, indices, hitDraws;
+    UINT64 vertexCapacity = 0, indexCapacity = 0; // Bytes allocated. The views cover the part in use.
+    UINT tableFirst = 0, tableEnd = 0;            // Material tables occupy [tableFirst, tableEnd).
+    std::vector<UINT> spareTables;
+    std::vector<render::MaterialMaps> maps;       // Texture of every material slot.
+    std::vector<Retired> retired;
     D3D12_VERTEX_BUFFER_VIEW vbv{};
     D3D12_INDEX_BUFFER_VIEW ibv{};
     std::vector<render::Draw> draws;
@@ -62,6 +84,13 @@ struct Geometry {
                                              const detail::MapSet& plan, UINT prefix,
                                              std::shared_ptr<Bindings> next,
                                              ID3D12QueryHeap* start = nullptr) const;
+
+    // Apply a caller's scene edit without waiting for the GPU. Throws std::invalid_argument
+    // before anything changes. Old buffers, tables and images go to `retired`.
+    SceneChange edit(Context& context, Descriptors& heap, const render::Scene& scene,
+                     const render::SceneEdit& change);
+    // Release what no submitted frame can read any more. Returns the bytes still held.
+    UINT64 collect(const Context& context);
 
     void bind(List& list) const {
         list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);

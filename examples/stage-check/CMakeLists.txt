@@ -1,0 +1,41 @@
+cmake_minimum_required(VERSION 3.28)
+project(StageCheck LANGUAGES CXX)
+set(RAYSYNAPSE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." CACHE PATH "RaySynapse checkout")
+set(ENGINE_BUILD_DEVICE ON)
+set(ENGINE_BUILD_ASSETS ON)
+set(ENGINE_BUILD_ANIMATION ON)
+set(BUILD_TESTING OFF)
+add_subdirectory("${RAYSYNAPSE_ROOT}/engine" renderer)
+
+set(folder "${CMAKE_CURRENT_BINARY_DIR}/player")
+add_executable(stage-check main.cpp)
+set_target_properties(stage-check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${folder}")
+target_link_libraries(stage-check PRIVATE engine::device engine::stage)
+engine_stage_forward(stage-check)
+engine_stage_pipeline(stage-check)
+engine_stage_photometric(stage-check)
+if(MSVC)
+    target_compile_options(stage-check PRIVATE /W4 /utf-8)
+endif()
+
+# The animated model is the engine's own small rig fixture.
+find_program(STAGE_CHECK_NODE node REQUIRED NO_CMAKE_FIND_ROOT_PATH)
+set(rig "${CMAKE_CURRENT_BINARY_DIR}/ribbon.rig")
+add_custom_command(OUTPUT "${rig}"
+    COMMAND "${STAGE_CHECK_NODE}" "${RAYSYNAPSE_ROOT}/engine/animation/ribbon.mjs" "${rig}"
+    DEPENDS "${RAYSYNAPSE_ROOT}/engine/animation/ribbon.mjs" "${RAYSYNAPSE_ROOT}/engine/animation/pack.mjs"
+            "${RAYSYNAPSE_ROOT}/engine/assets/pack.mjs"
+    COMMENT "Packing the animated fixture"
+    VERBATIM)
+add_custom_target(stage-check-rig DEPENDS "${rig}")
+add_dependencies(stage-check stage-check-rig)
+if(EMSCRIPTEN)
+    target_link_options(stage-check PRIVATE -sALLOW_MEMORY_GROWTH=1 -sENVIRONMENT=web
+        -sNO_EXIT_RUNTIME=1 -sMODULARIZE=1 -sEXPORT_ES6=1 --no-entry
+        "SHELL:--preload-file \"${rig}@/ribbon.rig\"")
+    set_property(TARGET stage-check APPEND PROPERTY LINK_DEPENDS "${rig}")
+    configure_file(index.html "${folder}/index.html" COPYONLY)
+else()
+    add_custom_command(TARGET stage-check POST_BUILD COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+        "${rig}" "${folder}/ribbon.rig" VERBATIM)
+endif()

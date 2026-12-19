@@ -2,6 +2,7 @@
 
 #include "material.hpp"
 #include <array>
+#include <span>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -117,5 +118,22 @@ struct Scene {
             visible[i] = node.visible && (node.parent < 0 || visible[static_cast<std::size_t>(node.parent)]);
         }
     }
+};
+
+// What the caller appended to a scene, or rewrote in place, since a device last saw it.
+// Arrays may grow and never shrink. Nodes, draws and materials are small and are read
+// again whole, so list only the bulk data to upload. A device that accepts edits keeps
+// every earlier index valid, and frames already submitted finish with the old data.
+struct SceneEdit {
+    struct Range {
+        std::uint32_t first = 0, count = 0;
+    };
+    // Appended or rewritten elements. Appended ones left out stay unwritten on the device
+    // until a later edit lists them, so do not draw them before.
+    std::span<const Range> vertices, indices;
+    std::span<const std::uint32_t> textures;  // Appended or replaced images. Each index once.
+    // Draws that now show another mesh, or a new one. Their motion history restarts and
+    // cached shadows of them are drawn again. Appended draws are included automatically.
+    std::span<const Range> draws;
 };
 } // namespace engine::render

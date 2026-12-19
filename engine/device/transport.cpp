@@ -3,6 +3,7 @@
 #include "../render/atmosphere.hpp"
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <glm/ext/matrix_clip_space.hpp>
 #include <glm/ext/matrix_transform.hpp>
@@ -205,12 +206,56 @@ void Pipeline::prepareShadows(Packet& packet, const Lighting& light, const Effec
         for (size_t i = 0; i < packet.casters.size(); ++i)
             packet.casters[i].revision = mapState[shadowScene->draws[i].material].revision;
     }
+    for (size_t i = 0; i < drawRevision.size(); ++i)
+        packet.casters[i].revision += drawRevision[i];
     const bool active = effects.shadows && effects.measurement != Measurement::illuminance;
     shadowSet->build(pageCount, pageSize, active ? shadowOptions : render::shadows::Options{}, *shadowScene,
                      packet.instances, packet.casters, sources, light.direction, light.pointPosition,
                      effects.center, effects.extent, packet.view);
     packet.shadowWords = shadowSet->words();
     packet.changes = shadowSet->updates();
+}
+
+SceneStorage Pipeline::edit(const render::SceneEdit& change) {
+    if (batch || preparing)
+        throw std::logic_error("Edit the scene between frames");
+    const auto& scene = renderer.source();
+    if (tracing() || gpuDeformation || !mapState.empty())
+        throw std::logic_error("Scene edits need Tracing::raster, CPU deformation and Quality::materialMaps = false");
+    const auto before = renderer.output().instances.size();
+    const auto count = scene.draws.size();
+    if (count < before || count > UINT32_MAX)
+        throw std::invalid_argument("A scene can only grow under its device");
+    for (const auto& r : change.draws)
+        if (r.first > count || r.count > count - r.first)
+            throw std::invalid_argument("Edited draws are outside the scene");
+    render::checkTopology(scene);
+    detail::checkShaders(scene, shaderCount);
+    detail::checkImages(scene, change.textures);
+    // Everything that can refuse the edit has to do it before the device changes.
+    renderer.checkGrowth();
+    for (const auto& view : views)
+        view->renderer.checkGrowth();
+    const auto storage = store(change);
+    const auto refresh = [&](render::Renderer<1, Packet>& view) {
+        view.grow();
+        for (const auto& r : change.draws)
+            for (auto id = r.first; id < r.first + r.count; ++id)
+                view.restart(id);
+        view.output().firstDynamic = scene.deform.firstDraw;
+        if (shadowSet)
+            view.output().casters.resize(count);
+    };
+    refresh(renderer);
+    for (auto& view : views)
+        refresh(view->renderer);
+    if (shadowSet) {
+        drawRevision.resize(count);
+        for (const auto& r : change.draws)
+            for (auto id = r.first; id < r.first + r.count; ++id)
+                ++drawRevision[id];
+    }
+    return storage;
 }
 
 void Pipeline::setLights(std::span<const render::lights::Light> lights, render::lights::Options options) {
@@ -226,6 +271,19 @@ void Pipeline::setLights(std::span<const render::lights::Light> lights, render::
     direct.lightsChanged = true;
     for (auto& view : views)
         view->history.lightsChanged = true;
+}
+
+void detail::checkImages(const render::Scene& scene, std::span<const std::uint32_t> ids) {
+    for (const auto id : ids) {
+        if (id >= scene.textures.size())
+            throw std::invalid_argument("Edited textures are outside the scene");
+        const auto& image = scene.textures[id];
+        const bool block = image.format == render::Format::bc7 || image.format == render::Format::bc7srgb;
+        if (!image.width || !image.height || !image.levels ||
+            image.levels > static_cast<unsigned>(std::bit_width(std::max(image.width, image.height))) ||
+            (block && (image.width % 4 || image.height % 4)))
+            throw std::invalid_argument("Texture " + image.name + " has an unusable size or mip count");
+    }
 }
 
 void detail::checkShaders(const render::Scene& scene, std::size_t count) {
@@ -493,6 +551,19 @@ SkinUpload::SkinUpload(const render::Scene& source)
     if ((first == UINT32_MAX) != (draw == UINT32_MAX) ||
         (first != UINT32_MAX && (first >= count || draw >= scene.draws.size())))
         throw std::invalid_argument("Deformation must describe an existing vertex and draw range");
+}
+void SkinUpload::rebind() {
+    const auto& deform = scene.deform;
+    if ((deform.firstVertex == UINT32_MAX) != (deform.firstDraw == UINT32_MAX) ||
+        (deform.firstVertex != UINT32_MAX &&
+         (deform.firstVertex >= scene.vertices.size() || deform.firstDraw >= scene.draws.size())))
+        throw std::invalid_argument("Deformation must describe an existing vertex and draw range");
+    if (scene.vertices.size() < count || scene.draws.size() < draws)
+        throw std::invalid_argument("A scene can only grow under its device");
+    count = scene.vertices.size();
+    draws = scene.draws.size();
+    first = deform.firstVertex;
+    draw = deform.firstDraw;
 }
 std::span<const std::byte> SkinUpload::changed() const {
     if (count != scene.vertices.size() || draws != scene.draws.size() ||

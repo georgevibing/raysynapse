@@ -245,7 +245,8 @@ export async function develop({ project, folder, player, web, port, extra, make,
     const fetched = [...shaders.map((name) => ({ from: 'game-materials/' + name, to: '/shaders/' + basename(name) })),
       ...files.map((name) => ({ from: 'player/content/' + name, to: '/content/' + name }))];
     for (const file of fetched) sinceLink.set(file.to, file.from);
-    await report(send([`reload ${look ? 'look' : 'all'}`], fetched), batch, saved);
+    // A game made before "models" existed takes it as "all".
+    await report(send([`reload ${look ? 'look' : shaders.length ? 'all' : 'models'}`], fetched), batch, saved);
   }
 
   let moved = false; // The running program was renamed to make room for a new one.

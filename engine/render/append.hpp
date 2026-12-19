@@ -70,7 +70,8 @@ inline void checkStatic(const Scene& scene, int parent, std::vector<glm::mat4>& 
 } // namespace detail
 
 // Assemble at load time, before creating any rig, device, renderer or editor
-// that borrows storage. All roots attach to parent, or stay roots for -1.
+// that borrows storage, or later for a gpu::Pipeline, which takes the returned
+// ranges through Pipeline::edit. All roots attach to parent, or stay roots for -1.
 inline StaticRange appendStatic(Scene& host, Scene&& attachment, int parent = -1) {
     if (&host == &attachment || parent < -1 ||
         (parent >= 0 && static_cast<std::size_t>(parent) >= host.nodes.size()))

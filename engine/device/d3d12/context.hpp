@@ -34,6 +34,7 @@ class Descriptors {
     [[nodiscard]] ID3D12DescriptorHeap* get() const { return heap.Get(); }
     [[nodiscard]] D3D12_CPU_DESCRIPTOR_HANDLE cpu(UINT index) const;
     [[nodiscard]] D3D12_GPU_DESCRIPTOR_HANDLE gpu(UINT index) const;
+    [[nodiscard]] UINT count() const { return size; }
 
   private:
     ComPtr<ID3D12DescriptorHeap> heap;
@@ -58,6 +59,9 @@ class Context {
     // Submissions own all referenced resources until their fence completes.
     [[nodiscard]] UINT64 submit(List& list);
     void wait(UINT64 serial);
+    // The latest submission, and whether one has finished on the GPU. Neither waits.
+    [[nodiscard]] UINT64 latest() const { return submitted; }
+    [[nodiscard]] bool finished(UINT64 serial) const { return fence->GetCompletedValue() >= serial; }
     void drain();
     void diagnostics();
     [[nodiscard]] UINT64 allocated() const;

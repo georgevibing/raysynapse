@@ -2,6 +2,7 @@
 
 #include "draw-queue.hpp"
 #include "frame.hpp"
+#include <algorithm>
 #include <concepts>
 #include <cstring>
 #include <stdexcept>
@@ -107,6 +108,19 @@ inline void advance(FrameView& out, const ViewInput& in, const ViewInput& last, 
 }
 } // namespace detail
 
+// Parent-first nodes from `firstNode` on, and every draw inside the scene's arrays.
+inline void checkTopology(const Scene& scene, size_t firstNode = 0) {
+    for (size_t i = firstNode; i < scene.nodes.size(); ++i) {
+        const int parent = scene.nodes[i].parent;
+        if (parent < -1 || (parent >= 0 && static_cast<size_t>(parent) >= i))
+            throw std::invalid_argument("Nodes must be parent first");
+    }
+    for (const auto& d : scene.draws)
+        if (d.material >= scene.materials.size() || d.node >= scene.nodes.size() ||
+            d.firstIndex > scene.indices.size() || d.indexCount > scene.indices.size() - d.firstIndex)
+            throw std::invalid_argument("Invalid scene draw");
+}
+
 // One instance per view. The scene and its validated topology must outlive
 // the renderer. Output is borrowed until the next prepare on this instance.
 template <size_t Layers = 0, class Packet = FramePacket<Layers>>
@@ -117,6 +131,7 @@ class Renderer {
     std::vector<bool> visible;
     std::vector<std::uint64_t> stamps; // Last policy history value per draw.
     std::vector<std::uint8_t> hosted;  // Draws whose normal matrix carries host parameters.
+    std::vector<unsigned> reborn;      // Appended or reused draws that start without motion.
     Packet packet{};
     ViewInput previous{};
     CutPolicy cuts;
@@ -134,15 +149,7 @@ class Renderer {
         const auto count = scene.draws.size();
         if (count > UINT32_MAX || extraInstances > UINT32_MAX - count)
             throw std::invalid_argument("Too many render instances");
-        for (size_t i = 0; i < scene.nodes.size(); ++i) {
-            const int parent = scene.nodes[i].parent;
-            if (parent < -1 || (parent >= 0 && static_cast<size_t>(parent) >= i))
-                throw std::invalid_argument("Nodes must be parent first");
-        }
-        for (const auto& d : scene.draws)
-            if (d.material >= scene.materials.size() || d.node >= scene.nodes.size() ||
-                d.firstIndex > scene.indices.size() || d.indexCount > scene.indices.size() - d.firstIndex)
-                throw std::invalid_argument("Invalid scene draw");
+        checkTopology(scene);
         packet.wireframe.resize(scene.materials.size());
         packet.instances.resize(count + extraInstances);
         packet.opaque.reserve(count);
@@ -155,6 +162,57 @@ class Renderer {
     Renderer& operator=(const Renderer&) = delete;
     void reset() { fresh = true; }
 
+    // After the caller appended nodes, draws or materials to the scene. Earlier draws keep
+    // their history and appended draws start without motion. Trailing host instances are
+    // not moved, so use this only with extraInstances == 0.
+    void grow() {
+        checkGrowth();
+        const auto count = scene.draws.size(), before = depths.size();
+        reborn.reserve(reborn.size() + count - before);
+        depths.resize(count);
+        visible.resize(scene.nodes.size());
+        stamps.resize(count);
+        hosted.resize(count);
+        packet.wireframe.resize(scene.materials.size());
+        packet.instances.resize(count);
+        packet.opaque.reserve(count);
+        packet.transparent.reserve(count);
+        for (auto& shadow : packet.shadows)
+            shadow.reserve(count);
+        for (size_t id = before; id < count; ++id)
+            reborn.push_back(static_cast<unsigned>(id));
+        compact();
+    }
+    // Throws what grow() would throw and changes nothing. Call it before committing other
+    // state to the grown scene.
+    void checkGrowth() const {
+        const auto count = scene.draws.size(), before = depths.size();
+        if (count < before || scene.nodes.size() < visible.size() ||
+            scene.materials.size() < packet.wireframe.size() || packet.instances.size() != before)
+            throw std::invalid_argument("A scene can only grow under a renderer without trailing instances");
+        if (count > UINT32_MAX)
+            throw std::invalid_argument("Too many render instances");
+        checkTopology(scene, visible.size());
+    }
+    // The draw shows another mesh from the next frame. It starts without motion.
+    void restart(unsigned id) {
+        if (id >= depths.size())
+            throw std::out_of_range("Draw");
+        reborn.push_back(id);
+        compact();
+    }
+
+  private:
+    // A view that is not prepared for a while keeps each restarted draw once.
+    void compact() {
+        if (reborn.size() <= depths.size() + 64)
+            return;
+        std::ranges::sort(reborn);
+        const auto repeated = std::ranges::unique(reborn);
+        reborn.erase(repeated.begin(), repeated.end());
+    }
+
+  public:
     // Hosts may initialize extension fields and trailing instances, without
     // changing the sizes or history of the renderer's own buffers.
     Packet& output() { return packet; }
@@ -235,6 +293,9 @@ class Renderer {
             queue.submit(id, d, world, mode, style.castsShadow && style.castsShadowMap, style.padding);
         }
         queue.finish(!packet.gpuDriven && !scene.instanceRuns && !scene.preserveOpaqueOrder);
+        for (const auto id : reborn)
+            packet.instances[id].previous = packet.instances[id].world;
+        reborn.clear();
         previous = input;
         fresh = false;
         return packet;

@@ -12,6 +12,44 @@
 | [Run Night Shift](night-shift.md) with `./dev.cmd game -- --pipeline`. Change resolution, press V and return. | [Six Windows switches](#keep-the-camera-switch-under-one-frame) took 3.16–3.43 ms with prepared layouts. The [filtered sphere](#keep-the-route-signal-visible) stayed visible in all 153 browser frames at quarter scale. The [moving lantern](#read-the-lantern-in-motion) changed colour without a trail. | [Rebuilding stalled both players](#change-coverage-during-play). [Prepared coverage and shadows](#keep-the-quality-switch-on-one-device) passed. Compare complete presets on a moving route. Measure the halo separately from source visibility, retain the first frames after a cut and include the cost of the spare layout. |
 | [Bend the ticket](../examples/night-line/README.md#bend-the-ticket) and [play effects beside a rig](fx-runtime.md#repeat-the-range-check). | All 452 corners of the [print](#keep-the-ink-on-the-paper) followed the paper for 121 ticks. [Tidal Relay](#animate-a-surface-while-the-world-streams) adds overlapping marks during live streaming. [Live replacement](#live-asset-replacement) rejected a bad import while keeping the previous scene. | [The stamped take survived an edit](#edit-a-blender-take-without-losing-the-frame). Combine imported motion, decals, particles and camera edits. Repeat in an unrelated application, including motion vectors, shadow checks and off controls. |
 
+## Spawn and remove models without a pause
+
+**19 December 2026 · Adoption P1.1 · Passed on the RTX 4090.** The [adoption review](roadmap.md#make-it-easy-to-adopt) found that a game had to describe its whole scene before the renderer was created. Adding a model meant a new pipeline, and each object that moved alone cost its own draw.
+
+**What changed.** A pipeline now follows a scene that grows. [`Pipeline::edit`](../engine/device/README.md#edit-a-scene-under-its-pipeline) takes the ranges the caller appended or rewrote and sends only those. Buffers double when they run out, the old contents are copied on the GPU and the old buffer is released when no submitted frame reads it. The optional [stage](stage.md) builds on it. It loads a model, spawns copies, moves, tints, animates and removes them through handles, reuses what removed models held and keeps copies of one model together so they draw in one call. The starter keeps its models on a stage. Space leaves a copy of the player behind, and a saved model is loaded into the running scene in place of a new renderer.
+
+**Why growth in place.** Replacing the pipeline for the starter scene took 37 to 52 ms to destroy and 173 to 183 ms to create on D3D12. About 5 ms of that depended on the scene. The rest was shaders, pipeline states and targets that an edit keeps.
+
+**Replay.** Press Space in a new game. For the measurements build [stage-check](../examples/stage-check/README.md), then run `stage-check.exe <new folder> --debug` with `node examples/stage-check/check.mjs <folder>`, `check.mjs --web` for Chromium and `stage-check.exe --play` for the timings.
+
+| Step, each in one frame: three models never seen before, fifteen new copies, older ones removed and unloaded | Scene after | Sent | Reserved | Old storage waiting | Worst frame, D3D12 | Worst frame, Chromium |
+|---|---|---|---|---|---|---|
+| 0 to 4 | 0.03 to 2.2 MiB | 0.04 to 2.6 MiB | up to 3 MiB | up to 3.9 MiB | 7.0 to 9.4 ms | 7.0 to 7.1 ms |
+| 5 | 8.4 MiB | 8.0 MiB | 10 MiB | 11.1 MiB | 8.5 to 10.6 ms | 7.2 to 7.6 ms |
+| 6 | 19.0 MiB | 7.7 MiB | 20 MiB | 18.0 MiB | 8.4 to 10.3 ms | 7.0 to 7.1 ms |
+| 7 | 45.3 MiB | 24.3 MiB | 80 MiB | 45.3 MiB | 18.0 to 20.9 ms | 13.4 to 15.2 ms |
+| 8 | 69.4 MiB | 24.3 MiB | 96 MiB | 44.3 MiB | 16.8 to 19.1 ms | 13.0 to 16.2 ms |
+| 9 | 101.6 MiB | 24.5 MiB | 160 MiB | 88.6 MiB | 17.4 to 18.8 ms | 8.7 to 9.9 ms |
+
+A usual frame was 6.9 ms on the 144 Hz display, with vertical sync. Each range covers several runs, with the sun map and with shadow pages. Storage grew in every step. No frame passed 33 ms on either player, with the sun map or with shadow pages. With the Direct3D debug layer on, the worst was 22 ms. Old storage waits for the frames that still read it and is then released, so the most held at once was 160 MiB reserved beside 88.6 MiB waiting, in step 9.
+
+**Same picture.** The grown scene was compared with the same scene uploaded at once by a new pipeline. All frames matched pixel for pixel on D3D12 and on Chromium, with the sun map and with shadow pages, through a render target and with the [second raster profile](../engine/device/README.md#prepare-a-second-raster-profile). After everything was removed the frame matched the empty stage, and filling it again matched the first time. A frame that accumulated temporal history across an edit matched one without the edit. A scene edited by hand, without the stage, matched as well. The Direct3D debug layer and WebGPU reported no errors.
+
+| 5,000 copies of 16 models, each moving alone, Chromium, main thread each frame | Median | 95th percentile |
+|---|---|---|
+| RaySynapse, one draw each, as measured in the review | 3.1 ms | |
+| RaySynapse stage | 0.79 ms | 0.96 ms |
+| three.js BatchedMesh, WebGL 2 | 1.61 ms | |
+| three.js BatchedMesh, WebGPU | 2.02 ms | |
+
+At 10,000 copies the stage took 1.52 ms, three.js 3.10 ms with WebGL 2 and 3.99 ms with WebGPU. This is the time in script and WebAssembly for one frame, not frame rate, on one workstation.
+
+**In the starter.** In a new project a saved model was loaded and on screen 16 to 31 ms after the Windows game was told, 9 to 10 ms of it reading the file. Before, the renderer was rebuilt, about 235 ms. A saved shader still rebuilds it. All 19 saves of [the live editing check](#change-a-running-game-by-saving-a-file) ended as expected again on both players, in new projects. Model and `game.json` saves reached the screen in 0.4 to 1.2 s on Windows and 0.4 to 1.7 s in Chromium, where the time is mostly the import and the wait for the file to settle.
+
+**Refused clearly.** A handle to a removed copy or an unloaded model returns `false`, also after its slot was reused. 4,000 random operations in `engine-stage-tests` kept the scene valid. A full budget throws `stage::Full` that names the `Budget` member and changes nothing. An edit that shrinks the scene, leaves the scene's range or skips a new texture throws before anything changes.
+
+**Limits.** Edits need raster rendering, CPU animation and no live material maps. With ray tracing, GPU skinning or a bend the call throws and names it. That is the subject of [P1.2](roadmap.md#make-it-easy-to-adopt). Everything changed since the last frame is sent in one call. Refilling the whole 82 to 94 MiB scene in one edit took 37 to 44 ms on D3D12, so a game that loads that much at once should spread it over frames. Every animated copy has its own vertices. On D3D12 a HUD sprite cannot show a scene texture added after the HUD was first used. One workstation, one GPU.
+
 ## Change a running game by saving a file
 
 **19 December 2026 · Adoption P0.3 · Passed on the RTX 4090.** The [adoption review](roadmap.md#make-it-easy-to-adopt) measured 9.2 s on Windows and 15.0 s in the browser to rebuild after one changed line of text, and the game then had to be started again from the beginning. Nothing reached a running game.

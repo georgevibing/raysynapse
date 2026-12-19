@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<title>Scene edit and stage check</title>
+<style>body{margin:0}canvas{display:block}</style>
+<canvas id="view" width="960" height="540" aria-label="Rows of shapes that arrive and leave on a floor"></canvas>
+<script type="module">
+const canvas = document.querySelector('#view');
+const pages = Number(new URLSearchParams(location.search).has('pages'));
+window.errors = [];
+window.ready = (async () => {
+    const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' });
+    if (adapter?.info.isFallbackAdapter !== false) throw Error('Hardware WebGPU required');
+    const gpu = await adapter.requestDevice();
+    gpu.addEventListener('uncapturederror', e => window.errors.push(e.error.message));
+    gpu.lost.then(info => window.errors.push(info.message));
+    const { default: create } = await import('./stage-check.js');
+    const mod = await create({ canvas, preinitializedWebGPUDevice: gpu,
+                               printErr: message => { console.error(message); window.errors.push(message); } });
+    const settle = async () => {
+        await gpu.queue.onSubmittedWorkDone();
+        await new Promise(requestAnimationFrame);
+        if (window.errors.length) throw Error(window.errors.join('\n'));
+    };
+    window.draw = async phase => {
+        if (mod._drawPhase(pages, phase) !== 1) throw Error('Phase ' + phase + ' failed. ' + window.errors.join('\n'));
+        await settle();
+    };
+    // The same steps once per displayed frame. The player prints the longest frame after each.
+    window.play = () => new Promise((done, fail) => {
+        const frame = () => {
+            const state = mod._playFrame(pages);
+            if (state === 1) requestAnimationFrame(frame);
+            else if (state === 0) settle().then(done, fail);
+            else fail(Error('Play failed. ' + window.errors.join('\n')));
+        };
+        requestAnimationFrame(frame);
+    });
+    const { vendor, architecture, description } = adapter.info;
+    return { vendor, architecture, description };
+})();
+window.ready.catch(error => {
+    console.error(error);
+    document.body.append(String(error));
+});
+</script>
+</html>

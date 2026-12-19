@@ -9,7 +9,7 @@
 
 In PowerShell type `./dev.cmd`. Anywhere, `node dev.mjs` does the same.
 
-Move with WASD or the arrow keys. Press 1, 2 or 3 for the standard, toon and dissolve looks. Backtick flies the camera with WASD, Q, E and dragging. Press it again to return. Escape closes the Windows player.
+Move with WASD or the arrow keys. Space leaves a blue copy of the player behind, up to eight. Press 1, 2 or 3 for the standard, toon and dissolve looks. Backtick flies the camera with WASD, Q, E and dragging. Press it again to return. Escape closes the Windows player.
 
 ## Change it while it runs
 
@@ -18,7 +18,7 @@ Leave `./dev` or `./dev --web` running and save a file. The game on screen follo
 | Save | What happens |
 | --- | --- |
 | [game.json](game.json) | Sky, sun, text, where scenery stands and material values change in place, in well under a second |
-| A `.glb` in [models](models) | The model is imported again and replaced. That covers its mesh, textures, materials and clips |
+| A `.glb` in [models](models) | The model is imported again and replaced without a pause. That covers its mesh, textures, materials and clips |
 | A `.slang` file in [shaders](shaders) | The shader is compiled again and used from the next frame |
 | `main.cpp`, anything in [host](host), `CMakeLists.txt` | The game is built again and restarts where it was |
 
@@ -37,7 +37,8 @@ In the browser, open the address `./dev --web` prints and leave the tab open. On
 | Rules and camera | [main.cpp](main.cpp) |
 | The player and its actions | [game.json](game.json) names the player's file in [models](models) and the clip each action plays |
 | Sky, sun, scenery, material values and text | [game.json](game.json), described below |
-| Animation | `model.play("walk")` in [main.cpp](main.cpp) blends to the clip that `game.json` gives the action `walk` |
+| Animation | `world->play(model, "walk")` in [main.cpp](main.cpp) blends to the clip that `game.json` gives the action `walk` |
+| Models that come and go | `world->stage` in [main.cpp](main.cpp) loads, copies, moves, tints and removes models during play. Space shows it. The [stage guide](https://github.com/georgevibing/raysynapse/blob/main/docs/stage.md) lists every call |
 | Scenery | Every other `.glb` in [models](models). Adding one never changes the player |
 | Surface shaders | [shaders](shaders), then the name in `CMakeLists.txt` and in `Quality::shaders` |
 | Fonts | [fonts](fonts), then the file name in `main.cpp` |

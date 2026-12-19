@@ -1,0 +1,900 @@
+#pragma once
+// Put models on screen and change them while the game runs. A Stage owns one scene, loads
+// models into it at any time, and gives each copy a handle that moves, recolours, animates
+// and removes it. Nothing is sized in advance: storage grows as models arrive, and what a
+// removed model used is handed to the next one. The device that draws the scene is told
+// what changed through its edit() call.
+//
+// This layer is optional. It only fills a render::Scene and describes edits, so the same
+// can be done by hand. See docs/stage.md.
+
+#include "../animation/import.hpp"
+#include "../assets/pack.hpp"
+#include "../render/renderer.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+#include <memory>
+#include <optional>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace engine::stage {
+struct Model {
+    std::uint32_t slot = UINT32_MAX, version = 0;
+    bool operator==(const Model&) const = default;
+};
+struct Object {
+    std::uint32_t slot = UINT32_MAX, version = 0;
+    bool operator==(const Object&) const = default;
+};
+
+// Upper bounds on what a stage holds at once. Raise or lower them for your game. Loading or
+// spawning past one throws Full, which names the member, and changes nothing.
+struct Budget {
+    std::uint64_t vertexBytes = 256ull << 20;  // 64 bytes a vertex. Every animated copy has its own.
+    std::uint64_t indexBytes = 128ull << 20;   // 4 bytes an index.
+    std::uint64_t textureBytes = 512ull << 20; // As stored in the model, mip levels included.
+    std::uint32_t draws = 1u << 16;            // Parts on the stage: one for each material of each copy.
+    std::uint32_t materials = 4096;
+};
+
+class Full : public std::length_error {
+  public:
+    Full(std::string name, const std::string& message) : std::length_error(message), budget(std::move(name)) {}
+    std::string budget; // The Budget member that was reached, for example "vertexBytes".
+};
+
+enum class Motion { continuous, teleport };
+
+struct Stats {
+    std::uint32_t models = 0, objects = 0;
+    std::uint32_t draws = 0, drawSlots = 0; // Parts shown, and scene draws held for them.
+    std::uint64_t vertexBytes = 0, indexBytes = 0, textureBytes = 0; // In use by loaded models.
+    std::uint64_t sceneBytes = 0;                                    // Vertex and index bytes the scene holds.
+    std::uint32_t moves = 0; // Times animated storage moved up to make room for other models.
+};
+
+class Stage;
+
+// Pass stage.policy() to the device's draw call. It places and colours every copy.
+class Policy {
+  public:
+    void begin(const render::FrameView&, const render::Frustum&) const {}
+    inline const glm::mat4& world(const render::Scene&, unsigned id) const;
+    inline void configure(unsigned id, const render::Material&, render::DrawStyle& style) const;
+    inline std::uint64_t history(const render::Scene& scene, unsigned id) const;
+
+  private:
+    friend class Stage;
+    explicit Policy(const Stage& owner) : stage(&owner) {}
+    const Stage* stage;
+};
+
+class Stage {
+    static constexpr std::uint32_t none = UINT32_MAX;
+    using Range = render::SceneEdit::Range;
+
+    // Free ranges inside a region that grows at its end. First fit, joined when returned.
+    class Arena {
+        std::vector<Range> spare;
+
+      public:
+        [[nodiscard]] bool take(std::uint32_t count, std::uint32_t& first) {
+            for (auto it = spare.begin(); it != spare.end(); ++it) {
+                if (it->count < count)
+                    continue;
+                first = it->first;
+                it->first += count;
+                it->count -= count;
+                if (!it->count)
+                    spare.erase(it);
+                return true;
+            }
+            return false;
+        }
+        void give(Range r) {
+            if (!r.count)
+                return;
+            auto it = std::ranges::lower_bound(spare, r.first, {}, &Range::first);
+            it = spare.insert(it, r);
+            if (it + 1 != spare.end() && it->first + it->count == (it + 1)->first) {
+                it->count += (it + 1)->count;
+                spare.erase(it + 1);
+            }
+            if (it != spare.begin() && (it - 1)->first + (it - 1)->count == it->first) {
+                (it - 1)->count += it->count;
+                spare.erase(it);
+            }
+        }
+        void shift(std::uint32_t by) {
+            for (auto& r : spare)
+                r.first += by;
+        }
+    };
+
+    struct Part {
+        std::uint32_t firstIndex = 0, indexCount = 0, material = 0;
+        glm::vec3 minimum{0}, maximum{0};
+        glm::mat4 rest{1};
+        bool placed = false;              // rest is not the identity.
+        std::vector<Range> chunks;        // Scene draws holding copies of this part.
+        std::vector<std::uint32_t> spare; // Unused draws in those chunks, lowest last.
+    };
+    struct Asset {
+        std::uint32_t version = 0;
+        bool alive = false;
+        std::string name;
+        std::vector<Part> parts;
+        Range vertices, indices, materials, textures; // Static models own vertices and indices.
+        std::uint64_t textureBytes = 0;
+        std::uint32_t objects = 0;
+        // Animated models keep one skeleton and their mesh. Every copy gets its own vertices.
+        std::unique_ptr<animation::Rig> rig;
+        std::vector<std::uint32_t> triangles;
+    };
+    struct Look {
+        glm::vec3 tint{1};
+        float opacity = 1;
+        glm::vec3 glow{0};
+        bool visible = true;
+    };
+    struct Pose {
+        animation::Player player;
+        Range vertices, indices, draws;
+        bool rested = false; // Time passed while it was hidden, so its last pose is old.
+    };
+    struct Thing {
+        std::uint32_t version = 0;
+        bool alive = false;
+        std::uint32_t model = none;
+        glm::mat4 at{1};
+        Look look;
+        std::vector<std::uint32_t> slots; // One scene draw for each part of a static model.
+        std::unique_ptr<Pose> pose;
+    };
+    struct Shown {
+        glm::vec3 tint{1};
+        float opacity = 1;
+        glm::vec3 glow{0};
+        std::uint32_t on = 0;
+    };
+
+    render::Scene scene_;
+    Budget budget_;
+    std::vector<Asset> assets;
+    std::vector<Thing> things;
+    std::vector<std::uint32_t> spareAssets, spareThings, posed;
+    // Static models come first and animated copies last, in both vertices and draws: devices
+    // treat everything from the start of the animated part as changing every frame.
+    Arena fixedVertices, movingVertices, triangles, fixedDraws, movingDraws, materialSlots, textureSlots;
+    std::uint32_t firstMovingVertex = none, firstMovingDraw = none;
+    // What the policy reads, one entry for each scene draw.
+    std::vector<glm::mat4> worlds;
+    std::vector<Shown> shown;
+    std::vector<std::uint64_t> stamps;
+    std::uint64_t stamp = 0;
+    // What devices have not been told yet.
+    std::vector<Range> editVertices, editIndices, editDraws;
+    std::vector<std::uint32_t> editTextures;
+    bool grown = false;
+    std::uint64_t usedVertices = 0, usedIndices = 0, usedTextures = 0;
+    std::uint32_t usedDraws = 0, usedMaterials = 0, liveObjects = 0, liveModels = 0, shownDraws = 0, moves = 0;
+
+    friend class Policy;
+
+    template <class T> static void room(std::vector<T>& v, std::size_t more) {
+        if (v.capacity() - v.size() < more)
+            v.reserve(std::max(v.capacity() * 2, v.size() + more));
+    }
+    [[noreturn]] static void full(const char* name, const char* what, std::uint64_t limit, std::uint64_t used,
+                                  std::uint64_t wanted, std::string_view unit) {
+        const auto show = [&](std::uint64_t v) {
+            return unit == "MiB" ? std::to_string((v + (1u << 20) - 1) >> 20) : std::to_string(v);
+        };
+        throw Full(name, std::string("The ") + what + " budget of " + show(limit) + " " + std::string(unit) +
+                             " is full: " + show(used) + " in use and " + show(wanted) +
+                             " more needed. Remove something or raise Budget::" + name);
+    }
+    template <class Limit>
+    static void fits(const char* name, const char* what, Limit limit, Limit used, std::uint64_t wanted,
+                     std::string_view unit) {
+        if (wanted > limit - std::min(limit, used))
+            full(name, what, limit, used, wanted, unit);
+    }
+    static render::Texture blank() { return {"free", 1, 1, 1, render::Format::rgba8, {255, 255, 255, 255}}; }
+
+    [[nodiscard]] Asset* find(Model m) {
+        return m.slot < assets.size() && assets[m.slot].alive && assets[m.slot].version == m.version
+                   ? &assets[m.slot]
+                   : nullptr;
+    }
+    [[nodiscard]] const Asset* find(Model m) const { return const_cast<Stage*>(this)->find(m); }
+    [[nodiscard]] Thing* find(Object o) {
+        return o.slot < things.size() && things[o.slot].alive && things[o.slot].version == o.version
+                   ? &things[o.slot]
+                   : nullptr;
+    }
+    [[nodiscard]] const Thing* find(Object o) const { return const_cast<Stage*>(this)->find(o); }
+
+    void touchDraws(Range r) {
+        if (r.count)
+            editDraws.push_back(r);
+    }
+    void resizeDraws(std::size_t count) {
+        room(scene_.draws, count - scene_.draws.size());
+        room(worlds, count - worlds.size());
+        const auto hidden = scene_.draws.front();
+        scene_.draws.resize(count, hidden);
+        worlds.resize(count, glm::mat4(1));
+        shown.resize(count);
+        stamps.resize(count);
+        grown = true;
+    }
+    void clearDraws(Range r) {
+        for (auto id = r.first; id < r.first + r.count; ++id) {
+            scene_.draws[id] = scene_.draws.front();
+            shownDraws -= shown[id].on;
+            shown[id] = {};
+        }
+        touchDraws(r);
+    }
+
+    // Room opened below the animated part grows with the stage, so it is rarely moved.
+    static std::uint32_t growth(std::uint32_t count, std::uint32_t split) {
+        return std::max({count, split / 2, std::uint32_t(256)});
+    }
+    void moveVertices(std::uint32_t by) {
+        const auto old = firstMovingVertex, end = std::uint32_t(scene_.vertices.size());
+        room(scene_.vertices, by);
+        scene_.vertices.resize(end + by);
+        std::copy_backward(scene_.vertices.begin() + old, scene_.vertices.begin() + end, scene_.vertices.end());
+        for (const auto id : posed) {
+            auto& pose = *things[id].pose;
+            pose.vertices.first += by;
+            for (auto i = pose.indices.first; i < pose.indices.first + pose.indices.count; ++i)
+                scene_.indices[i] += by;
+            editIndices.push_back(pose.indices);
+        }
+        movingVertices.shift(by);
+        firstMovingVertex = scene_.deform.firstVertex = old + by;
+        editVertices.push_back({old + by, end - old});
+        fixedVertices.give({old, by});
+        grown = true;
+        ++moves;
+    }
+    void moveDraws(std::uint32_t by) {
+        const auto old = firstMovingDraw, end = std::uint32_t(scene_.draws.size());
+        resizeDraws(end + by);
+        for (auto id = end; id-- > old;) {
+            scene_.draws[id + by] = scene_.draws[id];
+            worlds[id + by] = worlds[id];
+            shown[id + by] = shown[id];
+            stamps[id + by] = ++stamp;
+        }
+        for (auto id = old; id < old + by; ++id) {
+            scene_.draws[id] = scene_.draws.front();
+            shown[id] = {};
+        }
+        for (const auto id : posed)
+            things[id].pose->draws.first += by;
+        movingDraws.shift(by);
+        firstMovingDraw = scene_.deform.firstDraw = old + by;
+        touchDraws({old, end + by - old});
+        fixedDraws.give({old, by});
+        ++moves;
+    }
+    std::uint32_t takeFixedVertices(std::uint32_t count) {
+        std::uint32_t first = 0;
+        if (fixedVertices.take(count, first))
+            return first;
+        if (firstMovingVertex == none) {
+            first = std::uint32_t(scene_.vertices.size());
+            room(scene_.vertices, count);
+            scene_.vertices.resize(first + count);
+            grown = true;
+            return first;
+        }
+        moveVertices(growth(count, firstMovingVertex));
+        (void)fixedVertices.take(count, first);
+        return first;
+    }
+    std::uint32_t takeFixedDraws(std::uint32_t count) {
+        std::uint32_t first = 0;
+        if (fixedDraws.take(count, first))
+            return first;
+        if (firstMovingDraw == none) {
+            first = std::uint32_t(scene_.draws.size());
+            resizeDraws(first + count);
+            return first;
+        }
+        moveDraws(growth(count, firstMovingDraw));
+        (void)fixedDraws.take(count, first);
+        return first;
+    }
+    template <class T>
+    std::uint32_t takeEnd(Arena& arena, std::vector<T>& items, std::uint32_t count, const T& fill) {
+        std::uint32_t first = 0;
+        if (arena.take(count, first))
+            return first;
+        first = std::uint32_t(items.size());
+        room(items, count);
+        items.resize(first + count, fill);
+        grown = true;
+        return first;
+    }
+
+    void show(std::uint32_t id, const Thing& thing) {
+        const std::uint32_t on = thing.look.visible && thing.look.opacity > 0 ? 1 : 0;
+        shownDraws += on;
+        shownDraws -= shown[id].on;
+        shown[id] = {thing.look.tint, thing.look.opacity, thing.look.glow, on};
+    }
+    void restyle(const Thing& thing) {
+        for (const auto id : thing.slots)
+            show(id, thing);
+        if (thing.pose)
+            for (auto id = thing.pose->draws.first; id < thing.pose->draws.first + thing.pose->draws.count; ++id)
+                show(id, thing);
+    }
+    void place(const Thing& thing, bool restart) {
+        const auto& asset = assets[thing.model];
+        for (std::size_t i = 0; i < thing.slots.size(); ++i) {
+            const auto id = thing.slots[i];
+            worlds[id] = asset.parts[i].placed ? thing.at * asset.parts[i].rest : thing.at;
+            if (restart)
+                stamps[id] = ++stamp;
+        }
+        if (thing.pose)
+            for (auto id = thing.pose->draws.first; id < thing.pose->draws.first + thing.pose->draws.count; ++id) {
+                worlds[id] = thing.at;
+                if (restart)
+                    stamps[id] = ++stamp;
+            }
+    }
+    static void checkPlace(const glm::mat4& at) {
+        const float d = glm::determinant(glm::mat3(at));
+        if (!std::isfinite(d) || std::abs(d) < 1e-30f || !std::isfinite(at[3].x + at[3].y + at[3].z))
+            throw std::invalid_argument("An object needs a finite transform that keeps its volume");
+    }
+    bool skin(Pose& pose) {
+        const auto out = std::span(scene_.vertices).subspan(pose.vertices.first, pose.vertices.count);
+        if (!pose.player.skin(out, true))
+            return false;
+        for (auto id = pose.draws.first; id < pose.draws.first + pose.draws.count; ++id) {
+            scene_.draws[id].minimum = pose.player.minimum();
+            scene_.draws[id].maximum = pose.player.maximum();
+        }
+        return true;
+    }
+    void releasePose(Pose& pose) {
+        clearDraws(pose.draws);
+        movingDraws.give(pose.draws);
+        movingVertices.give(pose.vertices);
+        triangles.give(pose.indices);
+    }
+    void release(Thing& thing) {
+        auto& asset = assets[thing.model];
+        const auto index = std::uint32_t(&thing - things.data());
+        for (std::size_t i = 0; i < thing.slots.size(); ++i) {
+            const auto id = thing.slots[i];
+            shownDraws -= shown[id].on;
+            shown[id].on = 0;
+            asset.parts[i].spare.push_back(id);
+        }
+        usedDraws -= std::uint32_t(thing.slots.size());
+        if (thing.pose) {
+            auto& pose = *thing.pose;
+            releasePose(pose);
+            usedDraws -= pose.draws.count;
+            usedVertices -= std::uint64_t(pose.vertices.count) * sizeof(render::Vertex);
+            usedIndices -= std::uint64_t(pose.indices.count) * sizeof(std::uint32_t);
+            std::erase(posed, index);
+        }
+        const auto version = thing.version + 1; // Handles to the removed object stop matching.
+        thing = Thing{};
+        thing.version = version;
+        spareThings.push_back(index);
+        --asset.objects;
+        --liveObjects;
+    }
+
+  public:
+    explicit Stage(Budget budget = {}) : budget_(budget) {
+        // A scene a device can be created from before any model arrives: one hidden triangle,
+        // one plain material and the two maps devices fall back to.
+        scene_.instanceRuns = true;
+        scene_.nodes.push_back({"stage", -1});
+        scene_.vertices.resize(3);
+        scene_.indices = {0, 1, 2};
+        scene_.materials.push_back({.name = "free"});
+        scene_.textures.push_back({"white", 1, 1, 1, render::Format::rgba8, {255, 255, 255, 255}});
+        scene_.textures.push_back({"flat", 1, 1, 1, render::Format::rgba8, {128, 128, 255, 255}});
+        scene_.draws.push_back({0, 0, 0, 3, glm::vec3(0), glm::vec3(0)});
+        worlds.assign(1, glm::mat4(1));
+        shown.resize(1);
+        stamps.resize(1);
+    }
+    Stage(const Stage&) = delete;
+    Stage& operator=(const Stage&) = delete;
+
+    // Create devices from this scene. Change it only through the stage.
+    [[nodiscard]] render::Scene& scene() noexcept { return scene_; }
+    [[nodiscard]] const render::Scene& scene() const noexcept { return scene_; }
+    [[nodiscard]] Policy policy() const noexcept { return Policy(*this); }
+    [[nodiscard]] const Budget& budget() const noexcept { return budget_; }
+    void budget(const Budget& next) noexcept { budget_ = next; }
+
+    // Take a model the build compiled: a scene pack, or a rigged pack with a skeleton and
+    // clips. The bytes are not kept. A file that cannot be read or does not fit a budget
+    // throws and leaves the stage as it was.
+    [[nodiscard]] Model load(std::span<const std::byte> pack, std::string name = {}) {
+        constexpr std::string_view rigged = "SKIN0001";
+        render::Scene source;
+        if (pack.size() >= rigged.size() &&
+            std::equal(rigged.begin(), rigged.end(), reinterpret_cast<const char*>(pack.data()))) {
+            auto actor = animation::appendActor(source, pack);
+            return admit(std::move(source), std::make_unique<animation::Rig>(std::move(actor.rig)), std::move(name));
+        }
+        return admit(assets::loadScene(pack), nullptr, std::move(name));
+    }
+    // Take a mesh made in code, for example with render::MeshBuilder. It must not deform.
+    [[nodiscard]] Model load(render::Scene&& mesh, std::string name = {}) {
+        if (mesh.deform.firstDraw != UINT32_MAX || mesh.deform.firstVertex != UINT32_MAX)
+            throw std::invalid_argument("Load an animated model from its rigged pack");
+        render::checkTopology(mesh);
+        for (const auto index : mesh.indices)
+            if (index >= mesh.vertices.size())
+                throw std::invalid_argument("The mesh has an index outside its vertices");
+        for (const auto& m : mesh.materials)
+            for (const int map : {m.albedo, m.normal, m.orm})
+                if (map < -1 || (map >= 0 && std::size_t(map) >= mesh.textures.size()))
+                    throw std::invalid_argument("The mesh has a material without its texture");
+        return admit(std::move(mesh), nullptr, std::move(name));
+    }
+
+  private:
+    Model admit(render::Scene&& source, std::unique_ptr<animation::Rig> rig, std::string name) {
+        const bool animated = rig != nullptr;
+        Asset next;
+        next.name = std::move(name);
+        next.rig = std::move(rig);
+        if (!animated)
+            source.updateWorld();
+        if (source.draws.empty() || source.materials.empty())
+            throw std::runtime_error("The model has nothing to draw");
+        std::uint64_t images = 0;
+        for (const auto& t : source.textures)
+            images += t.bytes.size();
+        const std::uint64_t vertexBytes = animated ? 0 : source.vertices.size() * sizeof(render::Vertex);
+        const std::uint64_t indexBytes = animated ? 0 : source.indices.size() * sizeof(std::uint32_t);
+        fits("vertexBytes", "vertex", budget_.vertexBytes, usedVertices, vertexBytes, "MiB");
+        fits("indexBytes", "index", budget_.indexBytes, usedIndices, indexBytes, "MiB");
+        fits("textureBytes", "texture", budget_.textureBytes, usedTextures, images, "MiB");
+        fits("materials", "material", budget_.materials, usedMaterials, source.materials.size(), "materials");
+
+        // Nothing below fails except for memory.
+        next.materials = {takeEnd(materialSlots, scene_.materials, std::uint32_t(source.materials.size()), {}),
+                          std::uint32_t(source.materials.size())};
+        next.textures.count = std::uint32_t(source.textures.size());
+        if (next.textures.count)
+            next.textures.first = takeEnd(textureSlots, scene_.textures, next.textures.count, blank());
+        for (std::uint32_t i = 0; i < next.textures.count; ++i) {
+            scene_.textures[next.textures.first + i] = std::move(source.textures[i]);
+            editTextures.push_back(next.textures.first + i);
+        }
+        for (std::uint32_t i = 0; i < next.materials.count; ++i) {
+            auto material = std::move(source.materials[i]);
+            for (auto* map : {&material.albedo, &material.normal, &material.orm})
+                if (*map >= 0)
+                    *map += int(next.textures.first);
+            scene_.materials[next.materials.first + i] = std::move(material);
+        }
+        next.textureBytes = images;
+        std::uint32_t firstIndex = 0;
+        if (animated) {
+            next.triangles = std::move(source.indices);
+        } else {
+            next.vertices = {takeFixedVertices(std::uint32_t(source.vertices.size())),
+                             std::uint32_t(source.vertices.size())};
+            std::ranges::copy(source.vertices, scene_.vertices.begin() + next.vertices.first);
+            next.indices.count = std::uint32_t(source.indices.size());
+            next.indices.first = firstIndex = takeEnd(triangles, scene_.indices, next.indices.count, 0u);
+            for (std::uint32_t i = 0; i < next.indices.count; ++i)
+                scene_.indices[firstIndex + i] = source.indices[i] + next.vertices.first;
+            editVertices.push_back(next.vertices);
+            editIndices.push_back(next.indices);
+        }
+        next.parts.reserve(source.draws.size());
+        for (const auto& draw : source.draws) {
+            Part part;
+            part.firstIndex = draw.firstIndex + firstIndex;
+            part.indexCount = draw.indexCount;
+            part.material = draw.material + next.materials.first;
+            part.minimum = draw.minimum;
+            part.maximum = draw.maximum;
+            if (!animated) {
+                part.rest = source.nodes[draw.node].world;
+                part.placed = part.rest != glm::mat4(1);
+            }
+            next.parts.push_back(std::move(part));
+        }
+        usedVertices += vertexBytes;
+        usedIndices += indexBytes;
+        usedTextures += images;
+        usedMaterials += next.materials.count;
+        std::uint32_t slot = 0;
+        if (spareAssets.empty()) {
+            slot = std::uint32_t(assets.size());
+            assets.emplace_back();
+        } else {
+            slot = spareAssets.back();
+            spareAssets.pop_back();
+        }
+        next.version = assets[slot].version;
+        next.alive = true;
+        assets[slot] = std::move(next);
+        ++liveModels;
+        return {slot, assets[slot].version};
+    }
+
+  public:
+    // Remove a model, every copy of it and what they stored. Returns false for a model that
+    // is already gone.
+    bool unload(Model model) {
+        auto* asset = find(model);
+        if (!asset)
+            return false;
+        for (auto& thing : things)
+            if (thing.alive && thing.model == model.slot)
+                release(thing);
+        for (auto& part : asset->parts)
+            for (const auto chunk : part.chunks) {
+                clearDraws(chunk);
+                fixedDraws.give(chunk);
+            }
+        for (auto i = asset->textures.first; i < asset->textures.first + asset->textures.count; ++i) {
+            scene_.textures[i] = blank(); // Devices drop the image when they see the small one.
+            editTextures.push_back(i);
+        }
+        for (auto i = asset->materials.first; i < asset->materials.first + asset->materials.count; ++i)
+            scene_.materials[i] = {.name = "free"};
+        fixedVertices.give(asset->vertices);
+        triangles.give(asset->indices);
+        materialSlots.give(asset->materials);
+        textureSlots.give(asset->textures);
+        usedVertices -= std::uint64_t(asset->vertices.count) * sizeof(render::Vertex);
+        usedIndices -= std::uint64_t(asset->indices.count) * sizeof(std::uint32_t);
+        usedTextures -= asset->textureBytes;
+        usedMaterials -= asset->materials.count;
+        const auto version = asset->version + 1;
+        *asset = Asset{};
+        asset->version = version;
+        spareAssets.push_back(model.slot);
+        --liveModels;
+        return true;
+    }
+
+    // Add a copy of a model. Copies of a static model share its mesh and are drawn together.
+    // Every animated copy has its own skeleton pose and vertices.
+    [[nodiscard]] Object spawn(Model model, const glm::mat4& at = glm::mat4(1)) {
+        auto* asset = find(model);
+        if (!asset)
+            throw std::invalid_argument("This model was unloaded. Load it again before spawning");
+        checkPlace(at);
+        const auto parts = std::uint32_t(asset->parts.size());
+        fits("draws", "draw", budget_.draws, usedDraws, parts, "draws");
+        Thing thing;
+        thing.alive = true;
+        thing.model = model.slot;
+        thing.at = at;
+        const std::uint32_t slot = spareThings.empty() ? std::uint32_t(things.size()) : spareThings.back();
+        if (asset->rig) {
+            const auto vertices = std::uint32_t(asset->rig->vertices.size());
+            const auto indices = std::uint32_t(asset->triangles.size());
+            const std::uint64_t vertexBytes = std::uint64_t(vertices) * sizeof(render::Vertex);
+            const std::uint64_t indexBytes = std::uint64_t(indices) * sizeof(std::uint32_t);
+            fits("vertexBytes", "vertex", budget_.vertexBytes, usedVertices, vertexBytes, "MiB");
+            fits("indexBytes", "index", budget_.indexBytes, usedIndices, indexBytes, "MiB");
+            auto pose = std::make_unique<Pose>();
+            if (!pose->player.bind(*asset->rig))
+                throw std::runtime_error("The skeleton of " + asset->name + " cannot be played");
+            if (!asset->rig->clips.empty())
+                (void)pose->player.play(0);
+            if (firstMovingVertex == none) {
+                firstMovingVertex = scene_.deform.firstVertex = std::uint32_t(scene_.vertices.size());
+                firstMovingDraw = scene_.deform.firstDraw = std::uint32_t(scene_.draws.size());
+            }
+            pose->vertices = {takeEnd(movingVertices, scene_.vertices, vertices, render::Vertex{}), vertices};
+            pose->indices = {takeEnd(triangles, scene_.indices, indices, 0u), indices};
+            pose->draws.count = parts;
+            if (!movingDraws.take(parts, pose->draws.first)) {
+                pose->draws.first = std::uint32_t(scene_.draws.size());
+                resizeDraws(pose->draws.first + parts);
+            }
+            for (std::uint32_t i = 0; i < indices; ++i)
+                scene_.indices[pose->indices.first + i] = asset->triangles[i] + pose->vertices.first;
+            for (std::uint32_t i = 0; i < parts; ++i) {
+                const auto& part = asset->parts[i];
+                scene_.draws[pose->draws.first + i] = {0, part.material, part.firstIndex + pose->indices.first,
+                                                       part.indexCount, part.minimum, part.maximum};
+            }
+            // Twice, so every vertex starts with a previous position equal to its first one.
+            if (!skin(*pose) || !skin(*pose)) {
+                releasePose(*pose);
+                throw std::runtime_error("The animation of " + asset->name + " cannot be played");
+            }
+            editVertices.push_back(pose->vertices);
+            editIndices.push_back(pose->indices);
+            touchDraws(pose->draws);
+            usedVertices += vertexBytes;
+            usedIndices += indexBytes;
+            thing.pose = std::move(pose);
+            posed.push_back(slot);
+        } else {
+            thing.slots.reserve(parts);
+            for (auto& part : asset->parts) {
+                if (part.spare.empty()) {
+                    // A few at first and more as copies arrive, so copies sit next to each other
+                    // and a device can draw a run of them at once.
+                    constexpr std::uint32_t sizes[] = {1, 3, 4, 8, 16};
+                    const auto count = part.chunks.size() < std::size(sizes) ? sizes[part.chunks.size()] : 32u;
+                    const Range chunk{takeFixedDraws(count), count};
+                    for (auto id = chunk.first + count; id-- > chunk.first;) {
+                        scene_.draws[id] = {0, part.material, part.firstIndex, part.indexCount, part.minimum,
+                                            part.maximum};
+                        part.spare.push_back(id);
+                    }
+                    part.chunks.push_back(chunk);
+                    touchDraws(chunk);
+                }
+                thing.slots.push_back(part.spare.back());
+                part.spare.pop_back();
+            }
+        }
+        usedDraws += parts;
+        if (slot == things.size())
+            things.emplace_back();
+        else
+            spareThings.pop_back();
+        thing.version = things[slot].version;
+        things[slot] = std::move(thing);
+        place(things[slot], true);
+        restyle(things[slot]);
+        ++asset->objects;
+        ++liveObjects;
+        return {slot, things[slot].version};
+    }
+
+    // Every call below returns false, and does nothing, for an object that was removed.
+    bool remove(Object object) {
+        auto* thing = find(object);
+        if (!thing)
+            return false;
+        release(*thing);
+        return true;
+    }
+    [[nodiscard]] bool alive(Object object) const noexcept { return find(object) != nullptr; }
+    [[nodiscard]] bool loaded(Model model) const noexcept { return find(model) != nullptr; }
+
+    // A teleport draws no motion blur or reprojection across the jump.
+    bool move(Object object, const glm::mat4& at, Motion motion = Motion::continuous) {
+        auto* thing = find(object);
+        if (!thing)
+            return false;
+        checkPlace(at);
+        thing->at = at;
+        place(*thing, motion == Motion::teleport);
+        return true;
+    }
+    [[nodiscard]] glm::mat4 where(Object object) const {
+        const auto* thing = find(object);
+        return thing ? thing->at : glm::mat4(1);
+    }
+    // Multiplies the model's colour. {1, 1, 1} shows it as authored.
+    bool tint(Object object, glm::vec3 colour) {
+        auto* thing = find(object);
+        if (!thing)
+            return false;
+        thing->look.tint = glm::clamp(colour, glm::vec3(0), glm::vec3(1));
+        restyle(*thing);
+        return true;
+    }
+    // Added light, in the units of Material::emissive.
+    bool glow(Object object, glm::vec3 light) {
+        auto* thing = find(object);
+        if (!thing)
+            return false;
+        thing->look.glow = glm::max(light, glm::vec3(0));
+        restyle(*thing);
+        return true;
+    }
+    // 1 is solid and 0 is hidden. Anything between is drawn blended and casts no shadow.
+    bool opacity(Object object, float value) {
+        auto* thing = find(object);
+        if (!thing)
+            return false;
+        thing->look.opacity = std::clamp(value, 0.f, 1.f);
+        restyle(*thing);
+        return true;
+    }
+    bool show(Object object, bool visible) {
+        auto* thing = find(object);
+        if (!thing)
+            return false;
+        thing->look.visible = visible;
+        restyle(*thing);
+        return true;
+    }
+
+    // The materials of a model, shared by all its copies. Change values freely. Keep the
+    // three map indices as they are.
+    [[nodiscard]] std::span<render::Material> materials(Model model) {
+        const auto* asset = find(model);
+        return asset ? std::span(scene_.materials).subspan(asset->materials.first, asset->materials.count)
+                     : std::span<render::Material>{};
+    }
+    [[nodiscard]] render::Material* material(Model model, std::string_view name) {
+        for (auto& m : materials(model))
+            if (m.name == name)
+                return &m;
+        return nullptr;
+    }
+
+    // Clips of an animated model. -1 when the model has no clip of that name.
+    [[nodiscard]] int clip(Model model, std::string_view name) const {
+        const auto* asset = find(model);
+        if (asset && asset->rig)
+            for (std::size_t i = 0; i < asset->rig->clips.size(); ++i)
+                if (asset->rig->clips[i].name == name)
+                    return int(i);
+        return -1;
+    }
+    [[nodiscard]] std::size_t clips(Model model) const {
+        const auto* asset = find(model);
+        return asset && asset->rig ? asset->rig->clips.size() : 0;
+    }
+    // Seconds. 0 when the model has no such clip.
+    [[nodiscard]] double duration(Model model, int clip) const {
+        const auto* asset = find(model);
+        return asset && asset->rig && clip >= 0 && std::size_t(clip) < asset->rig->clips.size()
+                   ? double(asset->rig->clips[std::size_t(clip)].duration)
+                   : 0;
+    }
+    bool play(Object object, int clip, bool loop = true, float fadeSeconds = .2f) {
+        auto* thing = find(object);
+        return thing && thing->pose && thing->pose->player.play(clip, loop, fadeSeconds);
+    }
+    bool play(Object object, std::string_view name, bool loop = true, float fadeSeconds = .2f) {
+        const auto* thing = find(object);
+        return thing && play(object, clip({thing->model, assets[thing->model].version}, name), loop, fadeSeconds);
+    }
+    // The player of an animated copy, for layers, aiming and reaching. Null for others.
+    [[nodiscard]] animation::Player* player(Object object) {
+        auto* thing = find(object);
+        return thing && thing->pose ? &thing->pose->player : nullptr;
+    }
+    [[nodiscard]] bool animated(Model model) const {
+        const auto* asset = find(model);
+        return asset && asset->rig;
+    }
+    // Bounds of an animated model at one moment of a clip, in its own space. Use it to size
+    // a character by the pose it rests in. False for other models and clips.
+    [[nodiscard]] bool bounds(Model model, int clip, double seconds, glm::vec3& minimum, glm::vec3& maximum) const {
+        const auto* asset = find(model);
+        if (!asset || !asset->rig)
+            return false;
+        animation::Player player;
+        auto pose = asset->rig->vertices;
+        if (!(player.bind(*asset->rig) && player.play(clip) && player.seek(seconds) && player.skin(pose)))
+            return false;
+        minimum = player.minimum();
+        maximum = player.maximum();
+        return true;
+    }
+    // Bounds of the model in its own space, for placing and sizing it.
+    [[nodiscard]] bool bounds(Model model, glm::vec3& minimum, glm::vec3& maximum) const {
+        const auto* asset = find(model);
+        if (!asset)
+            return false;
+        minimum = glm::vec3(std::numeric_limits<float>::max());
+        maximum = -minimum;
+        for (const auto& part : asset->parts)
+            for (int corner = 0; corner < 8; ++corner) {
+                const glm::vec3 p(corner & 1 ? part.maximum.x : part.minimum.x,
+                                  corner & 2 ? part.maximum.y : part.minimum.y,
+                                  corner & 4 ? part.maximum.z : part.minimum.z);
+                const auto q = glm::vec3(part.rest * glm::vec4(p, 1));
+                minimum = glm::min(minimum, q);
+                maximum = glm::max(maximum, q);
+            }
+        return true;
+    }
+
+    // Advance every animated copy and pose its vertices. Call once a frame before sync.
+    void update(float seconds) {
+        bool published = false;
+        for (const auto id : posed) {
+            auto& pose = *things[id].pose;
+            (void)pose.player.advance(seconds);
+            if (!shown[pose.draws.first].on) {
+                pose.rested = true;
+                continue;
+            }
+            if (!skin(pose))
+                continue;
+            if (std::exchange(pose.rested, false)) {
+                // Shown again after a pause: appear in the new pose without a streak from the old one.
+                (void)skin(pose);
+                for (auto draw = pose.draws.first; draw < pose.draws.first + pose.draws.count; ++draw)
+                    stamps[draw] = ++stamp;
+            }
+            if (!published)
+                ++scene_.deform.revision;
+            published = true;
+            (void)scene_.deform.record(pose.vertices.first, pose.vertices.count);
+        }
+    }
+
+    // Tell the device that draws this scene what changed since the last sync. Call it before
+    // drawing. Returns what the device reports, or nothing when there was nothing to send. If
+    // the device refuses the edit it throws, and the same edit is offered again next time.
+    // A stage serves one device at a time. A device created later uploads the whole scene
+    // itself, and the first sync sends it what was still pending again, which is harmless.
+    template <class Device>
+    auto sync(Device& device) -> std::optional<decltype(device.edit(render::SceneEdit{}))> {
+        if (!grown && editVertices.empty() && editIndices.empty() && editDraws.empty() && editTextures.empty())
+            return std::nullopt;
+        std::ranges::sort(editTextures);
+        editTextures.erase(std::unique(editTextures.begin(), editTextures.end()), editTextures.end());
+        auto result = device.edit(render::SceneEdit{editVertices, editIndices, editTextures, editDraws});
+        editVertices.clear();
+        editIndices.clear();
+        editDraws.clear();
+        editTextures.clear();
+        grown = false;
+        return result;
+    }
+
+    [[nodiscard]] Stats stats() const noexcept {
+        return {liveModels,
+                liveObjects,
+                shownDraws,
+                std::uint32_t(scene_.draws.size()),
+                usedVertices,
+                usedIndices,
+                usedTextures,
+                scene_.vertices.size() * sizeof(render::Vertex) + scene_.indices.size() * sizeof(std::uint32_t),
+                moves};
+    }
+};
+
+inline const glm::mat4& Policy::world(const render::Scene&, unsigned id) const {
+    return stage->worlds[id];
+}
+inline void Policy::configure(unsigned id, const render::Material&, render::DrawStyle& style) const {
+    const auto& look = stage->shown[id];
+    if (!look.on) {
+        style.visible = false;
+        return;
+    }
+    style.base = glm::vec4(glm::vec3(style.base) * look.tint, style.base.a * look.opacity);
+    style.emissive += look.glow;
+    if (look.opacity < 1) {
+        style.cutoffScale *= look.opacity; // Match base alpha so a cutout keeps its mask.
+        style.blend = true;
+        style.castsShadow = false;
+    }
+}
+inline std::uint64_t Policy::history(const render::Scene& scene, unsigned id) const {
+    if (&scene != &stage->scene_)
+        throw std::invalid_argument("Stage policy used with a device of another scene");
+    return stage->stamps[id];
+}
+} // namespace engine::stage

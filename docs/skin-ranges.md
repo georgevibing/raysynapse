@@ -2,7 +2,7 @@
 
 CPU-skinned actors share one contiguous deformation tail starting at `scene.deform.firstVertex`. By default every publication (`++scene.deform.revision`) makes each device copy the whole tail. When many actors share a scene and only some change in a frame, record the changed vertex ranges. D3D12 raster and WebGPU then copy only those ranges. Ray tracing still refits after any copy.
 
-This is the CPU path. [GPU skinning](skinning.md) is the experimental alternative and uses this path as its [fallback](skinning.md#cpu-fallback). Do not publish ranges to a pipeline that owns the tail through GPU skinning or bends. The topology stays fixed, so changing the vertex count, draw count or tail start requires a new device.
+This is the CPU path. [GPU skinning](skinning.md) is the experimental alternative and uses this path as its [fallback](skinning.md#cpu-fallback). Do not publish ranges to a pipeline that owns the tail through GPU skinning or bends. The vertex count, draw count and tail start change only through a [scene edit](../engine/device/README.md#edit-a-scene-under-its-pipeline). Changing them any other way requires a new device.
 
 ## Publish actors
 

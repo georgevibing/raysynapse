@@ -120,6 +120,17 @@ class ScenePass {
     // receives the array view. Other IDs in that list have no standalone view.
     std::vector<wgpu::TextureView> uploadScene(const render::Scene& scene, std::span<const MaterialMaps> maps,
                                                std::span<const std::span<const unsigned>> arrays = {});
+    struct Growth {
+        uint64_t uploaded = 0, retiring = 0; // bytes
+        bool grew = false;                   // The vertex or index buffer was replaced.
+        bool instances = false;              // The instance buffer was replaced. Rebuild groups that bind it.
+    };
+    // Follow scene arrays that grew or were rewritten in place. `before` holds the bindings
+    // of the materials already uploaded and `after` those of every material now. Nothing
+    // changes when this throws.
+    Growth edit(const render::Scene& scene, const render::SceneEdit& change, std::span<const MaterialMaps> before,
+                std::span<const MaterialMaps> after, std::vector<wgpu::TextureView>& views);
+    uint64_t reserved() const { return vertexCapacity + indexCapacity; }
     void validateMap(const render::Texture& source) const;
     wgpu::TextureView uploadMap(const render::Texture& source) const;
     void writeFrame(std::span<const std::byte> uniforms, std::span<const render::Instance> items);
@@ -130,7 +141,8 @@ class ScenePass {
   private:
     wgpu::Limits limits;
     std::span<const uint32_t> triangles;
-    size_t uniformSize, instanceCapacity;
+    size_t uniformSize, instanceCapacity, spareInstances, vertexCount = 0;
+    uint64_t vertexCapacity = 0, indexCapacity = 0; // bytes
     std::vector<bool> wireframe;
     std::vector<uint32_t> wireOffsets;
     wgpu::Buffer wireIndices;

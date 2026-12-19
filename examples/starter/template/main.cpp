@@ -18,6 +18,7 @@ class MyGame final : public host::Game {
     gpu::Config config;
     std::filesystem::path content;
     std::unique_ptr<host::World> world; // The ground and every .glb in models/, as game.json arranges them.
+    std::vector<stage::Object> copies; // Left behind with Space.
     text::Fonts fonts;
     text::Fonts::Id font;
     gpu::Hud hud;
@@ -43,9 +44,9 @@ class MyGame final : public host::Game {
 
   public:
     MyGame(const gpu::Config& config, const std::filesystem::path& content)
-        : config(config), content(content), world(std::make_unique<host::World>(host::loadWorld(content))),
+        : config(config), content(content), world(std::make_unique<host::World>(content)),
           font(fonts.add(host::readFile(content / "fonts/NotoSans.ttf"))),
-          pipeline(std::make_unique<gpu::Pipeline>(world->scene, config, quality())) {
+          pipeline(std::make_unique<gpu::Pipeline>(world->stage.scene(), config, quality())) {
         // Characters missing from the first font come from the next one.
         fonts.fallback(font, fonts.add(host::readFile(content / "fonts/NotoSansCJK-sample.ttf")));
     }
@@ -53,9 +54,11 @@ class MyGame final : public host::Game {
 
     // ./dev calls this when you save a model, a shader or game.json while the game runs.
     // Position, camera and look stay. A file that cannot be used throws and nothing changes.
-    void reload(bool everything) override {
-        if (everything || !world->restyle(host::readDescription(content)))
-            host::replaceWorld(world, pipeline, content, config, [&] { return quality(); });
+    void reload(host::Saved saved) override {
+        world->reload(content, saved != host::Saved::values); // New models arrive without a pause.
+        std::erase_if(copies, [&](auto copy) { return !world->stage.alive(copy); }); // Gone with the model they copied.
+        if (saved == host::Saved::shaders)
+            host::restartRenderer(pipeline, *world, config, [&] { return quality(); });
     }
     // Kept when a C++ edit restarts the game. Add what your game must not lose.
     std::vector<float> save() const override { return {position.x, position.z, heading, float(look), time}; }
@@ -92,12 +95,24 @@ class MyGame final : public host::Game {
         } else if ((resting += seconds) > 1) {
             heading += .6f * seconds; // Show every side while nobody plays.
         }
+        // Space puts a copy of the player behind it and removes the oldest of eight. The stage
+        // adds and removes models at any time. See docs/stage.md in the RaySynapse repository.
+        if (!flying && input.pressed(host::Key::space)) {
+            const auto& player = world->models.front();
+            const vec3 behind = position - vec3(std::sin(heading), 0, std::cos(heading)) * 1.2f;
+            copies.push_back(world->stage.spawn(player.model, world->placed(player, behind, heading)));
+            (void)world->stage.tint(copies.back(), vec3(.5f, .75f, 1));
+            if (copies.size() > 8) {
+                (void)world->stage.remove(copies.front());
+                copies.erase(copies.begin());
+            }
+        }
         for (std::size_t i = 0; i < world->models.size(); ++i) {
             auto& model = world->models[i];
             // The player is first. game.json lists its actions and their clips. Scenery loops its first clip.
-            i ? model.loop() : model.play(speed > 0 ? "walk" : "idle");
+            i ? world->loop(model) : world->play(model, speed > 0 ? "walk" : "idle");
             // A player without animation hops instead. Scenery stands where game.json puts it.
-            const float hop = model.motion || i ? 0 : std::abs(std::sin(time * 9)) * .08f * speed;
+            const float hop = model.animated || i ? 0 : std::abs(std::sin(time * 9)) * .08f * speed;
             world->place(model, i ? model.at : position + vec3(0, hop, 0), i ? model.turn : heading);
             for (auto& material : world->materials(model)) {
                 material.shader = look;
@@ -149,10 +164,10 @@ class MyGame final : public host::Game {
             shot.fovY = 2 * std::atan(.6f * std::tan(shot.fovY * .5f) / aspect);
         const render::ViewInput view{.camera = shot, .width = width, .height = height, .time = time,
                                      .sampling = render::Sampling::temporal};
-        world->scene.updateWorld();
         pipeline->resize(width, height);
         pipeline->setHud(hud);
-        pipeline->draw(view, light, effects);
+        (void)world->stage.sync(*pipeline); // Send what was loaded, spawned or removed since the last frame.
+        pipeline->draw(view, light, effects, world->stage.policy());
     }
 };
 

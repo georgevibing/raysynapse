@@ -109,7 +109,7 @@ render::Scene makeStand(render::Scene prints) {
 
 The operation consumes the attachment, keeps the host's existing IDs and returns a [StaticRange](append.hpp). Each collection has a first index and count, such as `firstVertex` and `vertexCount`. Shared draw ranges stay shared. All worlds are recomputed from local transforms. Local visibility survives reparenting, and the next `updateVisibility` or `prepare` evaluates inherited visibility.
 
-Complete assembly before adding a deformation range or binding a renderer, device or editor. Appending can relocate scene storage. Reserve geometry space in advance when loading a large host. Each call checks both scenes' topology, texture references, transforms and triangle ranges. Aliasing, invalid bindings or parents, and existing deformation state throw `std::invalid_argument` before consuming either scene. Validate vertex attributes and texture payloads in your loader.
+Complete assembly before adding a deformation range or binding a renderer or editor. Appending can relocate scene storage. A `gpu::Pipeline` accepts static meshes appended later through [`Pipeline::edit`](../device/README.md#edit-a-scene-under-its-pipeline). Reserve geometry space in advance when loading a large host. Each call checks both scenes' topology, texture references, transforms and triangle ranges. Aliasing, invalid bindings or parents, and existing deformation state throw `std::invalid_argument` before consuming either scene. Validate vertex attributes and texture payloads in your loader.
 
 ### Facing the camera
 
@@ -135,7 +135,7 @@ if (auto streak = Billboard::axial(b - a, eye - a)) {
 
 ## Ownership and validation
 
-- Keep one [Renderer](renderer.hpp) per view and prepare it serially. The scene must outlive it. Keep node, draw, vertex, index and material topology stable. Replace the renderer on topology changes, even when counts match. Call `scene.updateWorld()` after updating local transforms. Values such as visibility and roughness can change between frames.
+- Keep one [Renderer](renderer.hpp) per view and prepare it serially. The scene must outlive it. Keep node, draw, vertex, index and material topology stable. After appending to the scene call `Renderer::grow()`, and `restart(id)` for a draw that now shows another mesh. A [pipeline does both](../device/README.md#edit-a-scene-under-its-pipeline) in `Pipeline::edit`. Replace the renderer on any other topology change, even when counts match. Call `scene.updateWorld()` after updating local transforms. Values such as visibility and roughness can change between frames.
 - Validate loaded data before use. Parents precede children, roots use `-1`, indices address the global vertex array, local bounds enclose the mesh and world transforms must be finite and invertible. Check texture references, vertex indices and buffer limits in the loader. Construction checks parent order, draw references and index ranges. Invalid views and detected topology changes throw `std::invalid_argument`.
 - `prepare` returns a borrowed [frame packet](frame.hpp) valid until the next call or destruction. Copy uploads into storage protected by your GPU fences. Never retain references for asynchronous work. Output and scratch vectors reuse capacity. Sorting can use temporary storage.
 

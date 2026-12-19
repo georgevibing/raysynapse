@@ -6,6 +6,9 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Added
 
+- [Load, spawn and remove models while the game runs](docs/stage.md) with `engine::stage::Stage`. Handles move, tint, animate and remove each copy, nothing is sized ahead and a full budget throws an error that names it. Copies of one model draw in one call. 5,000 separately moving copies cost 0.8 ms of main-thread time a frame in Chromium on the test computer.
+- [`Pipeline::edit`](engine/device/README.md#edit-a-scene-under-its-pipeline) lets a scene grow under its pipeline on D3D12 and WebGPU. Appended or rewritten vertices, indices, textures, materials and draws are sent without a new pipeline. Shadow pages, temporal history, render targets and the second raster profile are kept. It needs raster rendering, CPU animation and no live material maps.
+- The starter keeps its models on a stage. Space leaves a copy of the player behind, and a saved model is loaded into the running game without rebuilding the renderer.
 - [Saving a file changes the running game](examples/starter/README.md#change-it-while-it-runs). With `./dev` or `./dev --web` running, a saved `game.json`, model or surface shader reaches the screen without a restart, and a C++ edit rebuilds and restarts the game where it was. A save that cannot be used keeps the game as it was and shows the reason in the window.
 - `game.json` now also [describes the scene](examples/starter/README.md#change-it-while-it-runs). It holds the sky, the sun, where scenery stands, material values by name and the lines of text on screen. A misspelt setting stops the build and names what belongs there.
 - [`game.json`](examples/starter/README.md#use-your-own-model) names the player's model and the clip each action plays. Other models are scenery, so adding one never changes the player. A clip that is missing after a rename stops the build, which lists the clips the file has and keeps the last working game.
@@ -23,6 +26,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Changed
 
+- A starter project's `host/world.hpp` is built on the stage, and `Game::reload` receives `host::Saved` in place of a `bool`. Projects created earlier keep their own files and still build and play. To adopt it, create a new project and move your game rules into its `main.cpp`. Use `world->play(model, "walk")` in place of `model.play("walk")`, `world->place(model, at, turn)` to position a model and `world->stage.player(model.object)` in place of `model.motion->player`.
 - A starter project reads its sun, sky and key list from `game.json`, and scenery stands still where `game.json` puts it. Projects created earlier keep their own files and still build and play. They do not follow saves. To adopt live editing, create a new project and copy your `models/`, `shaders/`, `fonts/` and the game rules from your `main.cpp` into it.
 - The alpha of a material's ORM map now [scales its emission](docs/meshes.md#paint-and-texture). Maps with an alpha of 255, and materials without an ORM map, look as before. Set the alpha to 255 in any ORM map of your own that left it at another value on a glowing material.
 - A starter project needs `game.json`. Projects created earlier keep choosing the first model by name with their own files. To adopt it, copy `game.json`, `CMakeLists.txt`, `host/world.hpp` and the `play` lines of `main.cpp` from a new project.

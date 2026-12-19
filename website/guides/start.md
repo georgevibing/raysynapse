@@ -22,7 +22,7 @@ Add `--web` for the browser player, or [play the unchanged starter](https://geor
 ./dev package
 ```
 
-This writes `dist/windows/MyGame.exe` with its files and a `dist/web` folder for any HTTPS web host. The game names the exact renderer commit it builds with, so a clone of the game alone rebuilds the same players. The [starter guide](../../examples/starter/README.md) lists the tools to install first and explains sharing, hosting and upgrades. Then [write a surface shader](../../docs/shaders.md) or [add text in your own font](../../docs/text.md).
+This writes `dist/windows/MyGame.exe` with its files and a `dist/web` folder for any HTTPS web host. The game names the exact renderer commit it builds with, so a clone of the game alone rebuilds the same players. The [starter guide](../../examples/starter/README.md) lists the tools to install first and explains sharing, hosting and upgrades. Then [spawn and remove models during play](../../docs/stage.md), [write a surface shader](../../docs/shaders.md) or [add text in your own font](../../docs/text.md).
 
 ## See what it can do
 

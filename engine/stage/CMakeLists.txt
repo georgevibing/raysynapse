@@ -1,0 +1,16 @@
+# Optional: load, spawn, move, recolour, animate and remove models while the game runs.
+add_library(engine-stage INTERFACE)
+add_library(engine::stage ALIAS engine-stage)
+target_link_libraries(engine-stage INTERFACE engine::animation engine::assets)
+
+if(BUILD_TESTING)
+    add_executable(engine-stage-tests tests.cpp)
+    check_animation(engine-stage-tests)
+    target_link_libraries(engine-stage-tests PRIVATE engine::stage)
+    if(EMSCRIPTEN)
+        target_link_options(engine-stage-tests PRIVATE -sENVIRONMENT=node -sNODERAWFS=1 -sALLOW_MEMORY_GROWTH=1)
+    endif()
+    add_dependencies(engine-stage-tests engine-animation-pack)
+    get_property(ribbon TARGET engine-animation-pack PROPERTY PACK_PATH)
+    add_test(NAME engine-stage-tests COMMAND engine-stage-tests "${ribbon}")
+endif()
