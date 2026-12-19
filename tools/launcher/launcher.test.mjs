@@ -16,8 +16,9 @@ import { paint, render } from './screen.mjs';
 const press = (state, ...names) => names.map((name) => navigate(state, { name, sequence: name })).at(-1);
 const text = (frame) => frame.map((row) => row.map((cell) => cell[0]).join('')).join('\n');
 // The real Makefile and checkout, with no tools and no builds unless listed.
-function bare(tools = [], built = false) {
+function bare(tools = [], built = false, platform = process.platform) {
   const host = createHost();
+  host.platform = platform;
   host.env = { PATH: tools.length ? '/tools' : '' };
   host.isExecutable = (file) => tools.some((tool) => new RegExp(`[\\\\/]${tool}(\\.exe)?$`).test(file));
   const real = host.isFile;
@@ -28,12 +29,15 @@ function bare(tools = [], built = false) {
 }
 
 test('every player that dev knows is in the menu with a command', () => {
-  const { items } = library(bare([], true));
-  assert.equal(new Set(items.map((item) => item.id)).size, items.length);
-  for (const name of Object.keys(TARGETS)) {
-    const item = items.find(({ id }) => id === name);
-    assert(item, name);
-    for (const player of item.fields.player) assert(item.plan({ ...item.values, player }).commands.length, name);
+  for (const platform of ['win32', 'linux', 'darwin']) {
+    const { items } = library(bare([], true, platform));
+    assert.equal(new Set(items.map((item) => item.id)).size, items.length);
+    for (const name of Object.keys(TARGETS)) {
+      const item = items.find(({ id }) => id === name);
+      assert(item, name);
+      assert.equal(item.fields.player.includes('native'), platform === 'win32' && Boolean(TARGETS[name].native), name);
+      for (const player of item.fields.player) assert(item.plan({ ...item.values, player }).commands.length, name);
+    }
   }
 });
 
@@ -47,8 +51,8 @@ test('an entry says whether it is ready, needs a build or needs tools', () => {
   assert.equal(find(bare(['make', 'cmake', 'ninja', 'emcmake', 'slangc'])).plan(values).state, 'build');
 });
 
-test('choices reach the player and survive a restart', () => {
-  const state = menu(library(bare([], true)).items);
+for (const platform of ['win32', 'linux']) test(`choices reach the ${platform} player and survive a restart`, () => {
+  const state = menu(library(bare([], true, platform)).items);
   assert.equal(selected(state).group, 0);
   state.index = results(state).findIndex(({ id }) => id === 'game');
   const game = selected(state);

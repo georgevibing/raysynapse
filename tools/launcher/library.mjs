@@ -53,7 +53,8 @@ function player(name, host, context) {
         missing: plan.missing.map((gap) => gap.label),
         advice: plan.missing.flatMap((gap) => gap.hint),
         notes: plan.notes,
-        commands: [...plan.steps.map((step) => step.command), plan.run.command].filter(Boolean).map((command) => formatCommand(command, host)),
+        commands: [...plan.steps.map((step) => step.command), plan.run.command].filter(Boolean).map((command) => formatCommand(command, host))
+          .concat(plan.run.url ? `Open ${plan.run.url}` : []),
         async run(session) {
           await session.prepare?.({ download: true, log: session.out });
           const real = { ...request(values), dryRun: false };
