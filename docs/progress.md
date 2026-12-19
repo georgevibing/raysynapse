@@ -2,6 +2,30 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Heightfield terrain
+
+**20 December 2026 · rendering P3.2, adoption P1.1 · branch `baseline/terrain` from `4767ffd`.** Added [heightfield terrain](terrain.md): `render::Terrain`, `TerrainScene` and `stage::TerrainModel`, with `Stage::reshape` and `Stage::show(object, part, visible)`, a kit-check mode and the [Hills](../examples/hills/README.md) example. RTX 4090, D3D12 with the debug layer and Chromium WebGPU. Timings are indicative: other work shared the machine.
+
+| Check | Result |
+|---|---|
+| CPU: heights at samples, finest level | 0 mm on two hills, a terraced courtyard and a 101 × 101 grid, at chunks of 8 and 32 |
+| CPU: cracks between neighbours | 0 m uncovered over every neighbouring pair (1,468 pairs, 16 level combinations on the hills; 6,780 pairs, 25 combinations on the courtyard). Controls: skirts of zero depth leave 0.62 m and 2.25 m; the last skirt segment missing leaves 0.41 m and 1.28 m |
+| CPU: `height()` and rays | 0.001 mm from the mesh; bilinear would be 32.9 mm off. 10,000 random rays against brute force: 0 disagree on both fixtures. Control: the level-1 surface disagrees on 1,150 and 642 of 2,000 |
+| CPU: edits and paint | Every changed chunk marked (0 unmarked); marking only chunks that hold a sample would miss 2 (edit) and 1 (paint). Chunk errors after an edit equal a fresh build. Refused edits change nothing |
+| CPU: inputs | NaN height, zero spacing, wrong-size weight map, short heights, a non-unit camera and a second scene on one terrain are refused naming the field |
+| Hardware: cracks in a 24-frame flight | 0 clear-colour pixels inside the ground in the fixed scene, 4× samples, the single sun map and a Stage, on both backends. Control: skirts off gives 1,184 pixels (3,435 at 4×) in 24 of 24 frames |
+| Hardware: popping | Ridge silhouette within 1 px of the finest level, limit 3 px (`pixelError` + 1). Control: at a 16 px error it moves 5 px |
+| Hardware: shadow holes, four cascades and the sun map | 0 lit pixels deep inside 7,249 traced-shadow pixels. Control: without shadows all 7,249 are holes. Dark pixels deep in traced light: 65 of 27,933 with cascades, 43 at 4×, 0 with the sun map ([parked](roadmap.md#parked-issues)) |
+| Hardware: layer weights on a flat patch | 0 codes from materials of the same colours, limit 2. Control: red and blue swapped is 126 codes off |
+| Hardware: render target, Stage | Target 0 codes from the window. Stage within 2 codes of the fixed scene except at most 1 seam pixel in 7 of 27 frames (up to 30 codes): draw order decides a skirt's depth tie; without skirts the frames are equal |
+| Off path | Existing kit-check frames byte-identical to `4767ffd`: 616 of 616 files on D3D12 and on WebGPU |
+| Cost, 1 km at 1 m | 26.6 MiB geometry, 256 draws at most. 142, 151 and 76 draws at 2, 30 and 300 m up. Build 17.5 ms; a 64 × 64 edit 0.3 ms and 0.45 MiB. GPU 0.07 to 0.27 ms added at 1672 × 941 |
+| Hills, both players | Scripted walk, slope, ridge and far views: within 2 px, no slot limit, wheel gap at most 3.2 mm, tracks painted |
+
+Failed trials: starting each skirt 1/1024 of a cell inside its chunk and 1/8192 below the surface, to stop the seam ties, opened single-pixel holes along the skirt's top in the flight (1 pixel in a frame); reverted. A larger `Effects::bias` (0.04 m) did not change the specks under cascades. The weight check first failed because four reference scenes shared one `Terrain`; a second scene is now refused.
+
+Remaining: layers are blended by a host surface shader from the vertex colour, not by the stock material path with textures. No morphing between levels. Ray tracing and the forward Device were not run with terrain.
+
 ## Build, run and check a game from an AI agent
 
 **19 December 2026 · adoption P0.1–P0.3, P1.1 · branch `baseline/agent` · revision `c3ae5da`.** Added [agent-first starter tooling](agents.md) to every generated game (`./dev check`, `./dev shot`, `./dev compare`, upgraded `./dev doctor`, `--json` across all commands, `game.schema.json`, `AGENTS.md`, `CLAUDE.md`, stable `RS-*` codes in [docs/errors.md](errors.md)), plus generic read-only object inspection (`Stage::objects()`, `visible()`, `modelOf()`, `modelName()`, `clipName()`) on `engine::stage::Stage`. Activation: create a project with `./dev new <folder> --json` or `create-raysynapse --json` and run `./dev check --all --json` or `./dev shot --input <script> --json`. Ordinary gameplay leaves state observation off at zero cost.
