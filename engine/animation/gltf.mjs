@@ -407,6 +407,7 @@ export async function compileRig(input, output, options = {}) {
     morphs,
     clips,
   };
+  const keepUncompressed = new Set(options.uncompressedTextures ?? []);
   const textureNames = images.map(
     ({ image }, index) => `${texturePrefix}${image.getName() || `map${index}`}`,
   );
@@ -431,15 +432,20 @@ export async function compileRig(input, output, options = {}) {
     textures: images.map(({ kind, cutout }, index) => () => {
       const srgb = kind === 'base';
       const srcFormat = sourceFormatLabel(maps[index], originalMimes[index]);
+      const rawName = images[index].image.getName() || `map${index}`;
+      const effectiveMode =
+        keepUncompressed.has(textureNames[index]) || keepUncompressed.has(rawName)
+          ? 'fast'
+          : textureMode;
       const baseMap = texture(basis, maps[index], srgb, {
-        mode: cutout && textureMode === 'compressed' ? 'fast' : textureMode,
+        mode: cutout && effectiveMode === 'compressed' ? 'fast' : effectiveMode,
         basisEncoder,
         legacyBc7,
         originalMime: originalMimes[index],
       });
       if (cutout && baseMap.format === 1) preserveCoverage(baseMap.mips, cutout);
       const finalMap =
-        cutout && textureMode === 'compressed' && baseMap.format === 1
+        cutout && effectiveMode === 'compressed' && baseMap.format === 1
           ? compressMipsToUastc(basisEncoder, baseMap, srgb)
           : baseMap;
       return { name: textureNames[index], ...finalMap, sourceFormat: srcFormat };

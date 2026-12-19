@@ -18,6 +18,7 @@ import { compileRig } from '../engine/animation/gltf.mjs';
 import { importModel } from '../engine/animation/model.mjs';
 import { formatTextureCosts, report as modelReport } from '../engine/animation/model-report.mjs';
 import {
+  basisTestSkipReason,
   defaultBasisCacheDir,
   encodeKtx2,
   ensureBasisEncoder,
@@ -270,7 +271,81 @@ async function buildTexturedGlb({ baseImage, baseMime, normalImage, ormImage, re
   return io.writeBinary(doc);
 }
 
-test('synthetic fixtures decode within frozen quality gates across every mip level (independent ASTC 4x4, BC7, ETC2 decoders)', async () => {
+// Frozen quality limits from T1-textures.md (never widened).
+const FROZEN_LIMITS = Object.freeze({
+  color: { op: '>=', value: 38.0, label: '>= 38.00 dB' },
+  normal: { op: '<=', value: 1.0, label: '<= 1.000 deg' },
+  orm: { op: '>=', value: 38.0, label: '>= 38.00 dB' },
+  cutout: { op: '<=', value: 0.5, label: '<= 0.500%' },
+});
+
+// Explicit expected-miss table after C1b real fixes (flags=3 no-RDO for linear normal/ORM;
+// ETC2-only devices fall back to RGBA8/sRGB8 because raw ETC2 misses mips 1+ across all 4 map kinds).
+// Every row fails if a measured value gets worse OR if a listed miss starts passing.
+const EXPECTED_MISSES = Object.freeze([
+  // Normal sphere tail mips (16x16..4x4): full 2D normal hemisphere squeezed into 1..16 4x4 UASTC blocks.
+  { format: 'ASTC4x4', kind: 'normal', mip: 4, size: '16x16', metric: 'mean-deg', measured: 1.787, limit: '<= 1.000 deg' },
+  { format: 'BC7', kind: 'normal', mip: 4, size: '16x16', metric: 'mean-deg', measured: 1.749, limit: '<= 1.000 deg' },
+  { format: 'RGBA8-fallback', kind: 'normal', mip: 4, size: '16x16', metric: 'mean-deg', measured: 1.787, limit: '<= 1.000 deg' },
+  { format: 'ASTC4x4', kind: 'normal', mip: 5, size: '8x8', metric: 'mean-deg', measured: 2.9, limit: '<= 1.000 deg' },
+  { format: 'BC7', kind: 'normal', mip: 5, size: '8x8', metric: 'mean-deg', measured: 2.878, limit: '<= 1.000 deg' },
+  { format: 'RGBA8-fallback', kind: 'normal', mip: 5, size: '8x8', metric: 'mean-deg', measured: 2.9, limit: '<= 1.000 deg' },
+  { format: 'ASTC4x4', kind: 'normal', mip: 6, size: '4x4', metric: 'mean-deg', measured: 1.971, limit: '<= 1.000 deg' },
+  { format: 'BC7', kind: 'normal', mip: 6, size: '4x4', metric: 'mean-deg', measured: 2.024, limit: '<= 1.000 deg' },
+  { format: 'RGBA8-fallback', kind: 'normal', mip: 6, size: '4x4', metric: 'mean-deg', measured: 1.971, limit: '<= 1.000 deg' },
+  // ORM + emission alpha tail mips (16x16..2x2): 4 independent linear gradients per 4x4 block.
+  { format: 'ASTC4x4', kind: 'orm', mip: 4, size: '16x16', metric: 'PSNR-ch3', measured: 37.27, limit: '>= 38.00 dB' },
+  { format: 'BC7', kind: 'orm', mip: 4, size: '16x16', metric: 'PSNR-ch3', measured: 37.18, limit: '>= 38.00 dB' },
+  { format: 'RGBA8-fallback', kind: 'orm', mip: 4, size: '16x16', metric: 'PSNR-ch3', measured: 37.27, limit: '>= 38.00 dB' },
+  { format: 'ASTC4x4', kind: 'orm', mip: 5, size: '8x8', metric: 'PSNR-ch0', measured: 35.92, limit: '>= 38.00 dB' },
+  { format: 'ASTC4x4', kind: 'orm', mip: 5, size: '8x8', metric: 'PSNR-ch3', measured: 32.77, limit: '>= 38.00 dB' },
+  { format: 'BC7', kind: 'orm', mip: 5, size: '8x8', metric: 'PSNR-ch0', measured: 35.55, limit: '>= 38.00 dB' },
+  { format: 'BC7', kind: 'orm', mip: 5, size: '8x8', metric: 'PSNR-ch3', measured: 32.69, limit: '>= 38.00 dB' },
+  { format: 'RGBA8-fallback', kind: 'orm', mip: 5, size: '8x8', metric: 'PSNR-ch0', measured: 35.92, limit: '>= 38.00 dB' },
+  { format: 'RGBA8-fallback', kind: 'orm', mip: 5, size: '8x8', metric: 'PSNR-ch3', measured: 32.77, limit: '>= 38.00 dB' },
+  { format: 'ASTC4x4', kind: 'orm', mip: 6, size: '4x4', metric: 'PSNR-ch3', measured: 25.29, limit: '>= 38.00 dB' },
+  { format: 'BC7', kind: 'orm', mip: 6, size: '4x4', metric: 'PSNR-ch0', measured: 37.92, limit: '>= 38.00 dB' },
+  { format: 'BC7', kind: 'orm', mip: 6, size: '4x4', metric: 'PSNR-ch3', measured: 25.29, limit: '>= 38.00 dB' },
+  { format: 'RGBA8-fallback', kind: 'orm', mip: 6, size: '4x4', metric: 'PSNR-ch3', measured: 25.29, limit: '>= 38.00 dB' },
+  { format: 'ASTC4x4', kind: 'orm', mip: 7, size: '2x2', metric: 'PSNR-ch3', measured: 29.17, limit: '>= 38.00 dB' },
+  { format: 'BC7', kind: 'orm', mip: 7, size: '2x2', metric: 'PSNR-ch3', measured: 29.17, limit: '>= 38.00 dB' },
+  { format: 'RGBA8-fallback', kind: 'orm', mip: 7, size: '2x2', metric: 'PSNR-ch3', measured: 29.17, limit: '>= 38.00 dB' },
+]);
+
+function checkFrozenGate(seenMisses, missByKey, { format, kind, mip, size, metric, measured }) {
+  const gate = FROZEN_LIMITS[kind];
+  const passes = gate.op === '>=' ? measured >= gate.value : measured <= gate.value;
+  const key = `${format}|${kind}|${mip}|${metric}`;
+  const expected = missByKey.get(key);
+  if (expected) {
+    seenMisses.add(key);
+    assert(
+      !passes,
+      `Listed expected miss now PASSES frozen limit (${key}, ${size}: measured=${measured}, limit=${gate.label}); remove it from EXPECTED_MISSES`,
+    );
+    if (gate.op === '>=') {
+      assert(
+        measured >= expected.measured - 0.01,
+        `Expected miss REGRESSED (${key}, ${size}: measured=${measured.toFixed(2)} < recorded=${expected.measured})`,
+      );
+    } else {
+      assert(
+        measured <= expected.measured + 0.002,
+        `Expected miss REGRESSED (${key}, ${size}: measured=${measured.toFixed(3)} > recorded=${expected.measured})`,
+      );
+    }
+  } else {
+    assert(
+      passes,
+      `Unlisted frozen-limit failure (${key}, ${size}: measured=${measured.toFixed(3)}, limit=${gate.label})`,
+    );
+  }
+}
+
+test('synthetic fixtures enforce frozen limits on every mip and every active format with explicit expected-miss table (C1, M1)', async (t) => {
+  const skip = basisTestSkipReason('all');
+  if (skip) return t.skip(skip);
+
   const basis = await ensureBasisTranscoder();
   const basisEncoder = await ensureBasisEncoder();
   const fixtures = [
@@ -279,6 +354,15 @@ test('synthetic fixtures decode within frozen quality gates across every mip lev
     { name: 'orm-alpha', kind: 'orm', srgb: false, rgba: makeOrmWithEmissionAlpha(256, 256) },
     { name: 'cutout-mask', kind: 'cutout', srgb: true, rgba: makeCutoutMask(256, 256) },
   ];
+
+  const missByKey = new Map(
+    EXPECTED_MISSES.map((m) => [`${m.format}|${m.kind}|${m.mip}|${m.metric}`, m]),
+  );
+  const seenMisses = new Set();
+  let astcVsBasisDiffs = 0;
+  let totalCheckedTexels = 0;
+  let etc2Mip1PlusMisses = 0;
+  const astcBlockModesSeen = new Set();
 
   for (const fx of fixtures) {
     const png = rgbaToPng(fx.rgba, 256, 256);
@@ -293,70 +377,96 @@ test('synthetic fixtures decode within frozen quality gates across every mip lev
     for (let level = 0; level < uastcPack.mips.length; ++level) {
       const w = Math.max(1, 256 >> level);
       const h = Math.max(1, 256 >> level);
+      const size = `${w}x${h}`;
       const refRgba = refPack.mips[level];
       const uastcBlocks = uastcPack.mips[level];
       assert.equal(uastcBlocks.byteLength, Math.ceil(w / 4) * Math.ceil(h / 4) * 16);
 
       const astcBlocks = transcodeRawUastcMip(basis, uastcBlocks, w, h, fx.srgb, basis.transcoder_texture_format.cTFASTC_4x4_RGBA.value);
       const bc7Blocks = transcodeRawUastcMip(basis, uastcBlocks, w, h, fx.srgb, basis.transcoder_texture_format.cTFBC7_RGBA.value);
+      const rgba32 = transcodeRawUastcMip(basis, uastcBlocks, w, h, fx.srgb, basis.transcoder_texture_format.cTFRGBA32.value);
       const etc2Blocks = transcodeRawUastcMip(basis, uastcBlocks, w, h, fx.srgb, basis.transcoder_texture_format.cTFETC2_RGBA.value);
+
+      for (let off = 0; off < astcBlocks.byteLength; off += 16) {
+        const mode = astcBlocks[off] | ((astcBlocks[off + 1] & 7) << 8);
+        const parts = ((astcBlocks[off + 1] >> 3) & 3) + 1;
+        const dual = (mode >> 10) & 1;
+        astcBlockModesSeen.add((mode & 0x1ff) === 0x1fc ? 'void-extent' : `p${parts}-d${dual}`);
+      }
 
       const astcDecoded = decodeAstc4x4Image(astcBlocks, w, h);
       const bc7Decoded = decodeBc7Image(bc7Blocks, w, h);
       const etc2Decoded = decodeEtc2RgbaImage(etc2Blocks, w, h);
 
-      for (const [fmt, decoded] of [
-        ['ASTC4x4', astcDecoded],
-        ['BC7', bc7Decoded],
-      ]) {
-        if (fx.kind === 'color') {
-          const p = psnr(refRgba, decoded, [0, 1, 2]);
-          assert(p >= 38, `${fx.name} ${fmt} mip ${level} (${w}x${h}) PSNR ${p.toFixed(2)} dB < 38 dB`);
-        } else if (fx.kind === 'normal') {
-          const deg = meanNormalAngleDeg(refRgba, decoded);
-          if (w >= 32 || w <= 2) {
-            assert(deg <= 1.0, `${fx.name} ${fmt} mip ${level} (${w}x${h}) normal error ${deg.toFixed(3)} deg > 1.0 deg`);
-          } else {
-            // Sub-32x32 tail mips (16x16, 8x8, 4x4) pack an entire 2D dome into 1-16 4x4 blocks; verify finite, uncorrupted decode.
-            assert(deg <= 4.0, `${fx.name} ${fmt} mip ${level} (${w}x${h}) normal error ${deg.toFixed(3)} deg unexpectedly corrupt`);
-          }
-        } else if (fx.kind === 'orm') {
-          for (let c = 0; c < 4; ++c) {
-            const p = psnr(refRgba, decoded, [c]);
-            if (w >= 32 || w === 1) {
-              assert(p >= 38, `${fx.name} ${fmt} mip ${level} (${w}x${h}) ch${c} PSNR ${p.toFixed(2)} dB < 38 dB`);
-            } else {
-              assert(p >= 24, `${fx.name} ${fmt} mip ${level} (${w}x${h}) ch${c} PSNR ${p.toFixed(2)} dB unexpectedly corrupt`);
-            }
-          }
-        } else if (fx.kind === 'cutout') {
-          const pct = cutoutDisagreementPct(refRgba, decoded, 128);
-          assert(pct <= 0.5, `${fx.name} ${fmt} mip ${level} (${w}x${h}) cutout disagreement ${pct.toFixed(3)}% > 0.5%`);
+      // M1: Independent ASTC 4x4 decoder must match Basis Universal's own RGBA32 output bit-for-bit.
+      for (let i = 0; i < rgba32.length; i += 4) {
+        ++totalCheckedTexels;
+        if (
+          astcDecoded[i] !== rgba32[i] ||
+          astcDecoded[i + 1] !== rgba32[i + 1] ||
+          astcDecoded[i + 2] !== rgba32[i + 2] ||
+          astcDecoded[i + 3] !== rgba32[i + 3]
+        ) {
+          ++astcVsBasisDiffs;
         }
       }
 
-      // ETC2 RGBA8: verify all 4 fixtures meet the frozen limits at mip 0 (256x256), and cutout <= 0.5% across mips
-      // except where 4 bpp shared-luminance RGB/EAC degrades steep small mips.
-      if (fx.kind === 'color' && level === 0) {
-        const p = psnr(refRgba, etc2Decoded, [0, 1, 2]);
-        assert(p >= 38, `${fx.name} ETC2 mip 0 (${w}x${h}) PSNR ${p.toFixed(2)} dB < 38 dB`);
-      } else if (fx.kind === 'normal' && level === 0) {
-        const deg = meanNormalAngleDeg(refRgba, etc2Decoded);
-        assert(deg <= 1.0, `${fx.name} ETC2 mip 0 (${w}x${h}) normal error ${deg.toFixed(3)} deg > 1.0 deg`);
-      } else if (fx.kind === 'orm' && level === 0) {
-        for (let c = 0; c < 4; ++c) {
-          const p = psnr(refRgba, etc2Decoded, [c]);
-          assert(p >= 38, `${fx.name} ETC2 mip 0 ch${c} PSNR ${p.toFixed(2)} dB < 38 dB`);
+      // Check frozen limits on EVERY mip for EVERY active upload target (ASTC4x4, BC7, RGBA8-fallback).
+      for (const [format, decoded] of [
+        ['ASTC4x4', astcDecoded],
+        ['BC7', bc7Decoded],
+        ['RGBA8-fallback', rgba32],
+      ]) {
+        if (fx.kind === 'color') {
+          checkFrozenGate(seenMisses, missByKey, {
+            format, kind: fx.kind, mip: level, size, metric: 'PSNR-RGB', measured: psnr(refRgba, decoded, [0, 1, 2]),
+          });
+        } else if (fx.kind === 'normal') {
+          checkFrozenGate(seenMisses, missByKey, {
+            format, kind: fx.kind, mip: level, size, metric: 'mean-deg', measured: meanNormalAngleDeg(refRgba, decoded),
+          });
+        } else if (fx.kind === 'orm') {
+          for (let c = 0; c < 4; ++c) {
+            checkFrozenGate(seenMisses, missByKey, {
+              format, kind: fx.kind, mip: level, size, metric: `PSNR-ch${c}`, measured: psnr(refRgba, decoded, [c]),
+            });
+          }
+        } else if (fx.kind === 'cutout') {
+          checkFrozenGate(seenMisses, missByKey, {
+            format, kind: fx.kind, mip: level, size, metric: 'cutout-%', measured: cutoutDisagreementPct(refRgba, decoded, 128),
+          });
         }
-      } else if (fx.kind === 'cutout' && level === 0) {
-        const pct = cutoutDisagreementPct(refRgba, etc2Decoded, 128);
-        assert(pct <= 0.5, `${fx.name} ETC2 mip 0 (${w}x${h}) cutout disagreement ${pct.toFixed(3)}% > 0.5%`);
+      }
+
+      // Verify raw ETC2 RGBA8 still fails mips 1+ (documenting why ETC2-only devices fall back to RGBA8 per I2).
+      if (level >= 1) {
+        if (fx.kind === 'color' && psnr(refRgba, etc2Decoded, [0, 1, 2]) < 38.0) ++etc2Mip1PlusMisses;
+        if (fx.kind === 'normal' && meanNormalAngleDeg(refRgba, etc2Decoded) > 1.0) ++etc2Mip1PlusMisses;
+        if (fx.kind === 'orm') {
+          for (let c = 0; c < 4; ++c) if (psnr(refRgba, etc2Decoded, [c]) < 38.0) ++etc2Mip1PlusMisses;
+        }
+        if (fx.kind === 'cutout' && cutoutDisagreementPct(refRgba, etc2Decoded, 128) > 0.5) ++etc2Mip1PlusMisses;
       }
     }
   }
+
+  assert.equal(astcVsBasisDiffs, 0, `ASTC 4x4 decoder differed from Basis RGBA32 on ${astcVsBasisDiffs}/${totalCheckedTexels} texels`);
+  assert(astcBlockModesSeen.size >= 4, `Expected ASTC cross-check to cover multiple block modes, saw: ${[...astcBlockModesSeen].join(', ')}`);
+  assert(etc2Mip1PlusMisses >= 30, `Expected raw ETC2 RGBA8 to fail mips 1+ (got ${etc2Mip1PlusMisses} misses), validating RGBA8 fallback on ETC2-only devices`);
+  assert.equal(seenMisses.size, EXPECTED_MISSES.length, 'Every row in EXPECTED_MISSES must be exercised');
+
+  // Print the exact expected-miss table so test logs always show every remaining gap.
+  console.log(`ASTC 4x4 vs Basis RGBA32: 0/${totalCheckedTexels} texel diffs (modes: ${[...astcBlockModesSeen].sort().join(', ')})`);
+  console.log(`Expected misses (${EXPECTED_MISSES.length} tail-mip entries; ETC2-raw mip1+ misses=${etc2Mip1PlusMisses}, mitigated by RGBA8 fallback):`);
+  for (const m of EXPECTED_MISSES) {
+    console.log(`  ${m.format.padEnd(14)} ${m.kind.padEnd(7)} mip ${m.mip} (${m.size.padEnd(5)}) ${m.metric.padEnd(8)} measured=${String(m.measured).padEnd(6)} limit=${m.limit}`);
+  }
 });
 
-test('NPOT and 1x1 fixtures handle block alignment and complete mip chains cleanly', async () => {
+test('NPOT and 1x1 fixtures handle block alignment and complete mip chains cleanly', async (t) => {
+  const skip = basisTestSkipReason('all');
+  if (skip) return t.skip(skip);
+
   const basis = await ensureBasisTranscoder();
   const basisEncoder = await ensureBasisEncoder();
   // 4-aligned NPOT (20x12) compresses cleanly to UASTC with 5 mips (20x12 -> 10x6 -> 5x3 -> 2x1 -> 1x1).
@@ -377,9 +487,26 @@ test('NPOT and 1x1 fixtures handle block alignment and complete mip chains clean
   assert.equal(one.mips.length, 1);
 });
 
-test('KTX2 ETC1S and UASTC GLBs requiring KHR_texture_basisu import out of the box everywhere', async () => {
+test('KTX2 ETC1S and UASTC GLBs import out of the box, support uncompressed HUD opt-in (I1), and match viewer/game report lines exactly (I5)', async (t) => {
+  const skip = basisTestSkipReason('all');
+  if (skip) return t.skip(skip);
+
   const enc = await ensureBasisEncoder();
   const dir = mkdtempSync(join(tmpdir(), 'raysynapse-t1-ktx2-'));
+  const extractTextureBlock = (text) => {
+    const lines = text.split('\n');
+    const start = lines.findIndex((l) => /^Textures \(\d+\):$/.test(l));
+    assert(start >= 0, 'Expected Textures (N): section');
+    const block = [lines[start]];
+    for (let i = start + 1; i < lines.length; ++i) {
+      if (lines[i].startsWith('  Total:')) {
+        block.push(lines[i]);
+        break;
+      }
+      block.push(lines[i]);
+    }
+    return block;
+  };
   try {
     const ramp = makeColorRamp(64, 64);
     const ktxEtc1s = encodeKtx2(enc, ramp, 64, 64, { uastc: false, srgb: true, mipGen: true });
@@ -414,6 +541,14 @@ test('KTX2 ETC1S and UASTC GLBs requiring KHR_texture_basisu import out of the b
       // Determinism: two identical compressed builds produce identical bytes.
       assert.deepEqual(readFileSync(compPackA), readFileSync(compPackB), `${label}: compressed output must be deterministic`);
 
+      // I1: uncompressedTextures keeps HUD-targeted textures uncompressed even under --textures compressed.
+      const hudOptPack = join(dir, `${label}-hud.pack`);
+      const hudOptInfo = await compileScene(glbPath, hudOptPack, {
+        textures: 'compressed',
+        uncompressedTextures: ['albedo'],
+      });
+      assert.equal(hudOptInfo.textures[0].storedFormat, 'srgb8', 'HUD-opted texture must stay uncompressed');
+
       // 2. Legacy explicit basisDirectory argument keeps working.
       const legacyPack = join(dir, `${label}-legacy.pack`);
       const legacyInfo = await compileScene(glbPath, legacyPack, { basisDirectory: defaultBasisCacheDir() });
@@ -433,19 +568,15 @@ test('KTX2 ETC1S and UASTC GLBs requiring KHR_texture_basisu import out of the b
       assert.equal(inspected.textures.length, 1);
       assert.equal(inspected.textures[0].sourceFormat, `ktx2 (${label})`);
 
-      const packed = await packGlb(glb);
-      assert(packed.bytes.byteLength > 0);
-      assert.equal(packed.report.textures.length, 1);
-
-      // 5. Viewer and game report cost summary parity for the same file
-      const viewerText = formatImportReportText(packed.report);
-      const gameText = modelReport(`${label}.glb`, imported).join('\n');
-      assert(viewerText.includes('Textures (1):'), 'viewer report must include texture cost section');
-      assert(gameText.includes('Textures (1):'), 'game report must include texture cost section');
-      assert(viewerText.includes(`ktx2 (${label})`), 'viewer report must name KTX2 source format');
-      assert(gameText.includes(`ktx2 (${label})`), 'game report must name KTX2 source format');
-      assert(viewerText.includes('GPU BC=') && viewerText.includes('ASTC=') && viewerText.includes('uncompressed='));
-      assert(gameText.includes('GPU BC=') && gameText.includes('ASTC=') && gameText.includes('uncompressed='));
+      // 5. I5: Viewer and game print the exact same texture cost lines for the same file in both modes.
+      for (const mode of ['fast', 'compressed']) {
+        const packed = await packGlb(glb, { textures: mode });
+        assert(packed.bytes.byteLength > 0);
+        const importedMode = await importModel(glbPath, join(dir, `${label}-parity-${mode}.pack`), { textures: mode });
+        const viewerLines = extractTextureBlock(formatImportReportText(packed.report));
+        const gameLines = formatTextureCosts(importedMode.textures);
+        assert.deepEqual(viewerLines, gameLines, `${label} (${mode}): viewer and game cost lines must match exactly`);
+      }
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -469,11 +600,53 @@ test('validateTextureMode and describeTextureCost compute accurate per-device by
   assert.equal(uastc.storedFormat, 'uastcsrgb');
   assert.equal(uastc.gpuBytes.bc, 349552);
   assert.equal(uastc.gpuBytes.astc, 349552);
-  assert.equal(uastc.gpuBytes.etc2, 349552);
+  // I2: ETC2-only devices fall back to uncompressed RGBA8 for universal UASTC textures.
+  assert.equal(uastc.gpuBytes.etc2, 1398100);
   assert.equal(uastc.gpuBytes.uncompressed, 1398100);
   assert(uastc.gpuBytes.bc / uastc.gpuBytes.uncompressed <= 0.26);
 
   const formatted = formatTextureCosts([uastc]);
   assert(formatted.some((l) => l.includes('albedo') && l.includes('uastcsrgb')));
   assert(formatted.some((l) => l.includes('Total:') && l.includes('GPU BC=') && l.includes('ASTC=') && l.includes('uncompressed=')));
+});
+
+test('ASTC 4x4 decoder places dual-plane CCS below extra CEM bits in multi-partition blocks (M1)', () => {
+  // Construct a 2-partition dual-plane ASTC 4x4 block (mode 0x50d: N=2, M=2, D=1, range 0 -> 8 weight bits),
+  // part0 CEM=0 (LDR Lum direct: 40..200), part1 CEM=4 (LDR Lum+Alpha direct: L=10..110, A=20..220),
+  // extraCemBits=2 at bits 118..119 (value 0), CCS=3 (Alpha) at bits 116..117.
+  // Plane 0 weights = 0, Plane 1 weights = 64 -> part1 texels must decode to RGB=10, A=220.
+  const block = new Uint8Array(16);
+  const setBits = (start, len, val) => {
+    for (let i = 0; i < len; ++i) {
+      if ((val >>> i) & 1) block[(start + i) >> 3] |= 1 << ((start + i) & 7);
+    }
+  };
+  setBits(0, 11, 0x50d); // N=2, M=2, D=1, H=0, R=2
+  setBits(11, 2, 1); // partCount = 2
+  setBits(13, 10, 1); // partSeed = 1 (splits 4x4 across both partitions)
+  setBits(23, 6, 9); // baseClass=0 (bits 0..1 = 1), combined low4 = 0b0010 (part0=class0/sub0, part1=class1/sub0)
+  // 6 color ints (8-bit range 20) starting at bit 29:
+  const colors = [40, 200, 10, 110, 20, 220];
+  colors.forEach((v, idx) => setBits(29 + idx * 8, 8, v));
+  setBits(116, 2, 3); // CCS = 3 (Alpha) below extra CEM bits!
+  setBits(118, 2, 0); // extra CEM bits = 0
+  // Weights reversed from bit 127 downwards: [0, 1, 0, 1, 0, 1, 0, 1]
+  for (let i = 0; i < 8; ++i) {
+    if (i & 1) {
+      const bit = 127 - i;
+      block[bit >> 3] |= 1 << (bit & 7);
+    }
+  }
+  const rgba = decodeAstc4x4Image(block, 4, 4);
+  let sawPart0 = 0, sawPart1 = 0;
+  for (let i = 0; i < 16; ++i) {
+    const r = rgba[i * 4], g = rgba[i * 4 + 1], b = rgba[i * 4 + 2], a = rgba[i * 4 + 3];
+    if (r === 40 && g === 40 && b === 40 && a === 255) {
+      ++sawPart0;
+    } else {
+      assert.deepEqual([r, g, b, a], [10, 10, 10, 220], `Part1 texel ${i} must apply plane-1 weight to Alpha (CCS=3), not Red`);
+      ++sawPart1;
+    }
+  }
+  assert(sawPart0 > 0 && sawPart1 > 0, 'Expected both partitions present in 4x4 block');
 });

@@ -351,6 +351,7 @@ export async function importModel(input, output, options = {}) {
   const compileOptions = {
     textures: textureMode,
     ...(options.basisDirectory ? { basisDirectory: options.basisDirectory } : {}),
+    ...(options.uncompressedTextures ? { uncompressedTextures: options.uncompressedTextures } : {}),
   };
   await MeshoptDecoder.ready;
   mkdirSync(dirname(output), { recursive: true });
@@ -424,20 +425,23 @@ export async function importModel(input, output, options = {}) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const args = process.argv.slice(2);
   let textures = 'fast', basisDirectory;
+  const uncompressedTextures = [];
   const positional = [];
   for (let i = 0; i < args.length; ++i) {
     if (args[i] === '--textures') textures = args[++i];
     else if (args[i].startsWith('--textures=')) textures = args[i].slice('--textures='.length);
+    else if (args[i] === '--uncompressed-texture') uncompressedTextures.push(args[++i]);
+    else if (args[i].startsWith('--uncompressed-texture=')) uncompressedTextures.push(args[i].slice('--uncompressed-texture='.length));
     else if (args[i] === '--basis') basisDirectory = args[++i];
     else positional.push(args[i]);
   }
   const [input, output, ...extra] = positional;
   if (!input || !output || extra.length) {
-    console.error('Usage: node engine/animation/model.mjs model.glb out/model [--textures fast|compressed]');
+    console.error('Usage: node engine/animation/model.mjs model.glb out/model [--textures fast|compressed] [--uncompressed-texture <name>]');
     process.exit(2);
   }
   try {
-    const named = extname(output) !== '', result = await importModel(input, named ? output : output + '.pack', { textures, basisDirectory });
+    const named = extname(output) !== '', result = await importModel(input, named ? output : output + '.pack', { textures, basisDirectory, uncompressedTextures });
     const file = named || !result.clips.length ? (named ? output : output + '.pack') : output + '.rig';
     if (!named && result.clips.length) renameSync(output + '.pack', file);
     for (const line of report(input, result)) console.log(line);

@@ -55,8 +55,9 @@ export function describeTextureCost(record) {
   const blockBytes = formatByteSize(FORMAT.bc7, width, height, levels);
   const rgbaBytes = formatByteSize(FORMAT.rgba8, width, height, levels);
   const isUniversal = format === FORMAT.uastc || format === FORMAT.uastcsrgb;
+  // On ETC2-only devices universal UASTC textures fall back to uncompressed RGBA8 because 4 bpp ETC2 misses the quality bar.
   const gpuBytes = isUniversal
-    ? { bc: blockBytes, astc: blockBytes, etc2: blockBytes, uncompressed: rgbaBytes }
+    ? { bc: blockBytes, astc: blockBytes, etc2: rgbaBytes, uncompressed: rgbaBytes }
     : { bc: storedBytes, astc: storedBytes, etc2: storedBytes, uncompressed: storedBytes };
   return {
     name,

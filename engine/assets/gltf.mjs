@@ -14,6 +14,7 @@ import {
 export async function compileScene(input, output, options = {}) {
   const { basisDirectory, extraTextures = [], prepareTextures, magic } = options;
   const textureMode = validateTextureMode(options.textures ?? 'fast');
+  const keepUncompressed = new Set(options.uncompressedTextures ?? []);
   const scene = await readGeometry(input, {
     ...options,
     basisSource: basisDirectory ? 'ktx2' : 'png',
@@ -41,19 +42,25 @@ export async function compileScene(input, output, options = {}) {
     ? scene.textures.map((t, i) => () => {
         const map = t.encode();
         const srgb = map.format === 1;
+        const name = map.name ?? `Texture${i}`;
+        const effectiveMode = keepUncompressed.has(name) ? 'fast' : textureMode;
         const encoded =
-          textureMode === 'compressed' ? compressMipsToUastc(basisEncoder, map, srgb) : map;
+          effectiveMode === 'compressed' ? compressMipsToUastc(basisEncoder, map, srgb) : map;
         return { ...encoded, sourceFormat: originalMimes[i] === 'image/jpeg' ? 'jpeg' : 'png' };
       })
-    : scene.textures.map((source, i) => () => ({
-        name: textureName(source, i),
-        ...texture(basis, source, albedo.has(i), {
-          mode: textureMode,
-          basisEncoder,
-          legacyBc7,
-          originalMime: originalMimes[i],
-        }),
-      }));
+    : scene.textures.map((source, i) => () => {
+        const name = textureName(source, i);
+        const effectiveMode = keepUncompressed.has(name) ? 'fast' : textureMode;
+        return {
+          name,
+          ...texture(basis, source, albedo.has(i), {
+            mode: effectiveMode,
+            basisEncoder,
+            legacyBc7,
+            originalMime: originalMimes[i],
+          }),
+        };
+      });
   const counts = writePack(
     output,
     { ...scene, textures: [...images, ...extraTextures] },

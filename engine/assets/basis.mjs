@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { compileFunction } from 'node:vm';
 
 export const BASIS = Object.freeze({
@@ -23,6 +24,23 @@ export const BASIS = Object.freeze({
       ['webgl/encoder/build/basis_encoder.js', 'basis_encoder.js', '2c0aa2a648b6fc6006e116074a1dd075d6aaf1adb34d4bfd9818acd79e96537e'],
       ['webgl/encoder/build/basis_encoder.wasm', 'basis_encoder.wasm', 'dea2778b6d1705b4fdf12053e94cda0ac1cc4340a7e06911778a003ba785808a'],
       ['LICENSE', 'LICENSE', 'c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4'],
+    ]),
+    cpp: Object.freeze([
+      ['LICENSE', 'LICENSE', 'c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4'],
+      ['transcoder/basisu.h', 'transcoder/basisu.h', '0311f200fa1c425ddf1e6e86caf0046cf28f9802d5ab6034a73ee7863bffbd42'],
+      ['transcoder/basisu_astc_hdr_core.h', 'transcoder/basisu_astc_hdr_core.h', 'ec31bcf53d56804d43c434b81a81beb15204c437e9447c9fa29d5834ea01d795'],
+      ['transcoder/basisu_astc_helpers.h', 'transcoder/basisu_astc_helpers.h', '4a11d2065286221db2216b89facf70a2c012e2da280ad7e1df8f9ce31f6a4f01'],
+      ['transcoder/basisu_containers.h', 'transcoder/basisu_containers.h', 'c75d5121309edd787459dd12802f0cc7869a04a27060d97fd20c91ff20d15ead'],
+      ['transcoder/basisu_containers_impl.h', 'transcoder/basisu_containers_impl.h', 'e3a1d12fb7e9ed76fd162cac6adaac2a6c7b0b6dd4236e7cb0fe957c5660d2ca'],
+      ['transcoder/basisu_file_headers.h', 'transcoder/basisu_file_headers.h', 'dd580a30d3a5acffdcc8da699415c2d7b7c3b9e84cb3f41225e3904d7940db0e'],
+      ['transcoder/basisu_transcoder.cpp', 'transcoder/basisu_transcoder.cpp', '25f3c0549f80b3b3c5002ec6be2385139b6e80b153bc29a979d4ed2d6fc082fd'],
+      ['transcoder/basisu_transcoder.h', 'transcoder/basisu_transcoder.h', '211d88019398154db054c0a3348b450b941547f3dc2add5687a0f93850578746'],
+      ['transcoder/basisu_transcoder_internal.h', 'transcoder/basisu_transcoder_internal.h', '2c425e649a383c80dc79f9988fc3720231642609e68a96f60dcd43a0e96ab401'],
+      ['transcoder/basisu_transcoder_tables_astc.inc', 'transcoder/basisu_transcoder_tables_astc.inc', '7dd41c648d3ed8e7d511eb4af865669c4dd50b8ecead62a68fca471138c46e1a'],
+      ['transcoder/basisu_transcoder_tables_astc_0_255.inc', 'transcoder/basisu_transcoder_tables_astc_0_255.inc', 'f41acb498be64349c48600e965664f4bec1161781169e3ec3411827c490ef4f8'],
+      ['transcoder/basisu_transcoder_tables_bc7_m5_alpha.inc', 'transcoder/basisu_transcoder_tables_bc7_m5_alpha.inc', '4d713b839594f429d95f329d60f8ad495e932619111b5dfddffb688e3634b495'],
+      ['transcoder/basisu_transcoder_tables_bc7_m5_color.inc', 'transcoder/basisu_transcoder_tables_bc7_m5_color.inc', 'e6f63d3ebce0ac84d801ec54614b6a4eeda3be3e994f3abbfc732377cfe5a531'],
+      ['transcoder/basisu_transcoder_uastc.h', 'transcoder/basisu_transcoder_uastc.h', '9f8fa061e1f6e9ae1169b091b6040271a1baf1f426557e3635d73cc408ead81d'],
     ]),
   }),
 });
@@ -80,7 +98,28 @@ export function defaultBasisCacheDir() {
   return resolve(import.meta.dirname, '../../out/tools/basis-1.50.0.2');
 }
 
-async function fetchPinned(dir, list) {
+function fileListFor(kind) {
+  if (kind === 'all') return [...BASIS.files.transcoder, ...BASIS.files.encoder, ...BASIS.files.cpp];
+  const list = BASIS.files[kind];
+  assert(list, `Unknown Basis file set "${kind}"`);
+  return list;
+}
+
+// Synchronous zero-network check: true iff every pinned file for `kind` exists in cache and matches SHA-256.
+export function hasCachedBasis(kind = 'transcoder', { dir, cacheDir } = {}) {
+  const target = dir ? resolve(dir) : resolve(cacheDir ?? defaultBasisCacheDir());
+  if (dir) {
+    return existsSync(join(target, 'basis_transcoder.js')) && existsSync(join(target, 'basis_transcoder.wasm'));
+  }
+  for (const [, localName, expectedHash] of fileListFor(kind)) {
+    const dest = join(target, localName);
+    if (!existsSync(dest)) return false;
+    if (sha256(readFileSync(dest)) !== expectedHash) return false;
+  }
+  return true;
+}
+
+async function fetchPinned(dir, list, { offline = process.env.RAYSYNAPSE_OFFLINE === '1' } = {}) {
   mkdirSync(dir, { recursive: true });
   for (const [remotePath, localName, expectedHash] of list) {
     const dest = join(dir, localName);
@@ -89,6 +128,13 @@ async function fetchPinned(dir, list) {
       if (actual === expectedHash) continue;
       throw new Error(`Cached Basis Universal file ${dest} failed SHA-256 verification (got ${actual})`);
     }
+    if (offline) {
+      throw new Error(
+        `Basis Universal file ${localName} is not cached in ${dir} (offline mode). ` +
+        `Run "node engine/assets/basis.mjs --fetch" when online to populate the cache.`,
+      );
+    }
+    mkdirSync(dirname(dest), { recursive: true });
     const url = BASIS.baseUrl + remotePath;
     const reply = await fetch(url);
     if (!reply.ok) throw new Error(`Failed to download ${url}: HTTP ${reply.status}`);
@@ -132,19 +178,31 @@ async function loadModule(dir, scriptName) {
   }
 }
 
-export async function ensureBasisTranscoder({ dir, cacheDir } = {}) {
-  const targetDir = dir ? resolve(dir) : await fetchPinned(cacheDir ?? defaultBasisCacheDir(), BASIS.files.transcoder);
+export async function ensureBasisTranscoder({ dir, cacheDir, offline } = {}) {
+  const targetDir = dir
+    ? resolve(dir)
+    : await fetchPinned(cacheDir ?? defaultBasisCacheDir(), BASIS.files.transcoder, { offline });
   return loadModule(targetDir, 'basis_transcoder.js');
 }
 
-export async function ensureBasisEncoder({ cacheDir } = {}) {
-  const targetDir = await fetchPinned(cacheDir ?? defaultBasisCacheDir(), BASIS.files.encoder);
+export async function ensureBasisEncoder({ cacheDir, offline } = {}) {
+  const targetDir = await fetchPinned(cacheDir ?? defaultBasisCacheDir(), BASIS.files.encoder, { offline });
   return loadModule(targetDir, 'basis_encoder.js');
 }
 
+export async function ensureBasisCpp({ cacheDir, offline } = {}) {
+  return fetchPinned(cacheDir ?? defaultBasisCacheDir(), BASIS.files.cpp, { offline });
+}
+
+export async function fetchAllBasis({ cacheDir, offline } = {}) {
+  return fetchPinned(cacheDir ?? defaultBasisCacheDir(), fileListFor('all'), { offline });
+}
+
 // Encode one RGBA8 mip level into raw UASTC 4x4 LDR blocks (16 bytes per 4x4 block).
+// Uses level 3 (cPackUASTCLevelSlower, no RDO) for linear normal/ORM maps and level 2 for sRGB colour.
 // Deterministic for identical inputs and options.
-export function encodeUastcMip(encoder, rgba, width, height, { srgb = false, flags = 2 } = {}) {
+export function encodeUastcMip(encoder, rgba, width, height, { srgb = false, flags } = {}) {
+  const level = flags ?? (srgb ? 2 : 3);
   assert(rgba.byteLength === width * height * 4, 'Expected tightly packed RGBA8 mip pixels');
   const raw = rgba instanceof Uint8Array && rgba.byteOffset === 0 && rgba.byteLength === rgba.buffer.byteLength
     ? rgba
@@ -155,7 +213,7 @@ export function encodeUastcMip(encoder, rgba, width, height, { srgb = false, fla
     enc.setKTX2UASTCSupercompression(false);
     enc.setKTX2SRGBTransferFunc(Boolean(srgb));
     enc.setUASTC(true);
-    enc.setPackUASTCFlags(flags);
+    enc.setPackUASTCFlags(level);
     enc.setPerceptual(Boolean(srgb));
     enc.setMipGen(false);
     enc.setYFlip(false);
@@ -210,5 +268,33 @@ export function encodeKtx2(
     return new Uint8Array(out.slice(0, written));
   } finally {
     enc.delete();
+  }
+}
+
+// Helper for tests: return null when the requested Basis cache is present, or a skip reason when
+// absent outside CI. Under CI (process.env.CI), throws instead of skipping so CI never hides gaps.
+export function basisTestSkipReason(kind = 'all', cacheDir) {
+  if (hasCachedBasis(kind, cacheDir)) return null;
+  const dir = cacheDir ? resolve(cacheDir) : defaultBasisCacheDir();
+  const reason = `Basis Universal cache (${kind}) is absent in ${dir}; pre-fetch with: node engine/assets/basis.mjs --fetch`;
+  if (process.env.CI)
+    throw new Error(`${reason} (CI refuses to skip Basis tests)`);
+  return reason;
+}
+
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+  const args = process.argv.slice(2);
+  if (args.includes('--fetch')) {
+    const idx = args.indexOf('--fetch');
+    const dirArg = args[idx + 1] && !args[idx + 1].startsWith('-') ? args[idx + 1] : undefined;
+    const outDir = await fetchAllBasis({ cacheDir: dirArg });
+    console.log(`Fetched Basis Universal ${BASIS.version} (Wasm + C++ transcoder) into ${outDir}`);
+  } else if (args.includes('--check')) {
+    const dir = defaultBasisCacheDir();
+    const ok = hasCachedBasis('all', dir);
+    console.log(ok ? `Basis cache ready: ${dir}` : `Basis cache incomplete: ${dir}`);
+    process.exitCode = ok ? 0 : 1;
+  } else {
+    console.log('Usage: node engine/assets/basis.mjs --fetch [cacheDir] | --check');
   }
 }

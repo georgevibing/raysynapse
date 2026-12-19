@@ -637,14 +637,7 @@ function unquantizeAstcColor(v, rangeIdx) {
     } else if (bits === 3) {
       const b = (v >> 1) & 1,
         c = (v >> 2) & 1;
-      B = (c << 8) | (b << 7) | (c << 3) | (b << 2) | 3; // {c,b,0,0,0,c,b,1,1}? Wait: let's check exact bit positions!
-      // Khronos Table 111 (9-bit B):
-      // b=2 (0..11): {b,0,0,0,b,0,1,1,0} = (b<<8)|(b<<4)|6  (Wait: 0x116 = 256+16+6! Correct!)
-      // b=3 (0..23): {c,b,0,0,0,c,b,1,0} = (c<<8)|(b<<7)|(c<<3)|(b<<2)|2!
-      // b=4 (0..47): {d,c,b,0,0,0,d,c,b} = (d<<8)|(c<<7)|(b<<6)|(d<<2)|(c<<1)|b!
-      // b=5 (0..95): {e,d,c,b,0,0,0,e,d} = (e<<8)|(d<<7)|(c<<6)|(b<<5)|(e<<1)|d!
-      // b=6 (0..191):{f,e,d,c,b,0,0,0,f} = (f<<8)|(e<<7)|(d<<6)|(c<<5)|(b<<4)|f!
-      B = (c << 8) | (b << 7) | (c << 3) | (b << 2) | 2;
+      B = (c << 8) | (b << 7) | (c << 3) | (b << 2) | (c << 1) | b; // {c,b,0,0,0,c,b,c,b}
       C = 44;
     } else if (bits === 4) {
       const b = (v >> 1) & 1,
@@ -679,7 +672,7 @@ function unquantizeAstcColor(v, rangeIdx) {
     } else if (bits === 3) {
       const b = (v >> 1) & 1,
         c = (v >> 2) & 1;
-      B = (c << 8) | (b << 7) | (c << 2) | (b << 1) | 1; // {c,b,0,0,0,0,c,b,1}
+      B = (c << 8) | (b << 7) | (c << 2) | (b << 1) | c; // {c,b,0,0,0,0,c,b,c}
       C = 26;
     } else if (bits === 4) {
       const b = (v >> 1) & 1,
@@ -932,7 +925,7 @@ function decodeAstcBlockMode(mode) {
   return { N, M, rangeIdx, D };
 }
 
-function decodeAstc4x4Block(src, off, dst, dstStride, width, height, bx, by) {
+function decodeAstc4x4Block(src, off, dst, dstStride, width, height, bx, by, srgb = false) {
   const block = src.subarray(off, off + 16);
   const mode = block[0] | ((block[1] & 7) << 8);
 
@@ -962,15 +955,10 @@ function decodeAstc4x4Block(src, off, dst, dstStride, width, height, bx, by) {
   let partSeed = 0;
   let cems = new Uint8Array(partCount);
   let extraCemBits = 0;
-  let extraCemBase = 0;
 
   // Weight bits live at the top of the 128-bit block, stored bit-reversed!
   const weightCount = bm.N * bm.M * (bm.D ? 2 : 1);
   const weightBits = biseBitCount(weightCount, bm.rangeIdx);
-
-  // Dual-plane channel selector sits right below the weight bits (2 bits).
-  const ccsStart = 128 - weightBits - (bm.D ? 2 : 0);
-  const ccs = bm.D ? getBits128(block, ccsStart, 2) : -1;
 
   if (partCount === 1) {
     cems[0] = getBits128(block, bitPos, 4);
@@ -986,7 +974,8 @@ function decodeAstc4x4Block(src, off, dst, dstStride, width, height, bx, by) {
     } else {
       const baseClass = (cemField & 3) - 1;
       extraCemBits = 3 * partCount - 4;
-      extraCemBase = ccsStart - extraCemBits;
+      // Extra CEM bits sit immediately below the weight bits (Khronos DFS Section 18.8).
+      const extraCemBase = 128 - weightBits - extraCemBits;
       const combined = (cemField >> 2) | (getBits128(block, extraCemBase, extraCemBits) << 4);
       const classOff = new Uint8Array(partCount);
       for (let p = 0; p < partCount; ++p) classOff[p] = (combined >> p) & 1;
@@ -997,10 +986,13 @@ function decodeAstc4x4Block(src, off, dst, dstStride, width, height, bx, by) {
     }
   }
 
+  // Dual-plane channel selector sits immediately below the extra CEM bits (or weight bits if none).
+  const ccsStart = 128 - weightBits - extraCemBits - (bm.D ? 2 : 0);
+  const ccs = bm.D ? getBits128(block, ccsStart, 2) : -1;
+
   let totalColorInts = 0;
   for (let p = 0; p < partCount; ++p) totalColorInts += ((cems[p] >> 2) + 1) * 2;
-  const colorEndBit = extraCemBits ? extraCemBase : ccsStart;
-  const colorAvailBits = colorEndBit - bitPos;
+  const colorAvailBits = ccsStart - bitPos;
 
   // Pick largest BISE range whose encoded bit count fits in colorAvailBits (max rangeIdx = 20 -> 255).
   let colorRange = 20;
@@ -1063,20 +1055,23 @@ function decodeAstc4x4Block(src, off, dst, dstStride, width, height, bx, by) {
       const o = (py * dstStride + px) * 4;
       for (let c = 0; c < 4; ++c) {
         const w = bm.D && c === ccs ? w1 : w0;
-        dst[o + c] = ((64 - w) * e0[c] + w * e1[c] + 32) >> 6;
+        // Khronos DFS Section 18.18: 16-bit LDR interpolation.
+        const le = srgb ? (e0[c] << 8) | 0x80 : (e0[c] << 8) | e0[c];
+        const he = srgb ? (e1[c] << 8) | 0x80 : (e1[c] << 8) | e1[c];
+        dst[o + c] = (((64 - w) * le + w * he + 32) >> 6) >> 8;
       }
     }
   }
 }
 
-export function decodeAstc4x4Image(blocks, width, height) {
+export function decodeAstc4x4Image(blocks, width, height, { srgb = false } = {}) {
   const out = new Uint8Array(width * height * 4);
   const bxCount = Math.ceil(width / 4);
   const byCount = Math.ceil(height / 4);
   let off = 0;
   for (let by = 0; by < byCount; ++by) {
     for (let bx = 0; bx < bxCount; ++bx) {
-      decodeAstc4x4Block(blocks, off, out, width, width, height, bx * 4, by * 4);
+      decodeAstc4x4Block(blocks, off, out, width, width, height, bx * 4, by * 4, srgb);
       off += 16;
     }
   }
