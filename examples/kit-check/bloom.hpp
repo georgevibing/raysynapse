@@ -31,7 +31,9 @@ struct Step {
     Route route;
     Setup setup;
     int frames = 32;
+    int size = 1; // Emitter side: 0 is 0.375 pixels, 1 one pixel, 2 two pixels. The same light in each.
 };
+constexpr std::array sides{.375f, 1.f, 2.f};
 constexpr float strength = .5f; // Finish::bloom of both filters: the pyramid mixes in 1/8 of its blur.
 
 struct Check {
@@ -65,13 +67,23 @@ struct Check {
         Step{"meter-off", none, metered, base},
         Step{"meter-local", local, metered, base},
         Step{"meter-pyramid", pyramid, metered, base},
+        // Rasterized squares of other sizes, with the light of the one-pixel square.
+        Step{"size0.375-1x-off", none, manual, base, 32, 0},
+        Step{"size0.375-1x-pyramid", pyramid, manual, base, 32, 0},
+        Step{"size0.375-4x-off", none, manual, fourSamples, 32, 0},
+        Step{"size0.375-4x-pyramid", pyramid, manual, fourSamples, 32, 0},
+        Step{"size2-1x-off", none, manual, base, 32, 2},
+        Step{"size2-1x-pyramid", pyramid, manual, base, 32, 2},
+        Step{"size2-4x-off", none, manual, fourSamples, 32, 2},
+        Step{"size2-4x-pyramid", pyramid, manual, fourSamples, 32, 2},
         Step{"flat-off", none, flat, base, 3},
         Step{"flat-pyramid", pyramid, flat, base, 3},
         Step{"refused", pyramid, refused, base, 1},
     };
     static constexpr unsigned width = 960, height = 540;
     render::Scene scene;
-    int cardNode = 0, emitterNode = 0;
+    int cardNode = 0;
+    std::array<int, 3> emitterNodes{};
     fs::path root;
     bool debug = false;
     Setup current = base;
@@ -87,8 +99,11 @@ struct Check {
         };
         cardNode = int(b.mesh(b.geometry(render::plane(12, 12)), glow("Card", glm::vec3(.5f)), glm::mat4(1)).index());
         // One pixel wide at the camera below: 2 * 5 * tan(0.4) / 540 metres.
-        emitterNode = int(b.mesh(b.geometry(render::plane(pixel, pixel)), glow("Emitter", glm::vec3(64)),
-                                 glm::translate(glm::mat4(1), {0, 0, .04f})).index());
+        for (std::size_t s = 0; s < sides.size(); ++s) {
+            const float side = sides[s] * pixel;
+            emitterNodes[s] = int(b.mesh(b.geometry(render::plane(side, side)), glow("Emitter", glm::vec3(64 / (sides[s] * sides[s]))),
+                                         glm::translate(glm::mat4(1), {0, 0, .04f})).index());
+        }
         scene = b.finish();
         use(base);
     }
@@ -134,7 +149,7 @@ struct Check {
         render::ViewInput view{.camera = {glm::vec3(0, 0, 5), {0, 0, -1}, .8f, float(width) / height, .1f, 40},
                                .width = width, .height = height, .sampling = render::Sampling::single,
                                .jitter = false, .cut = i == 0};
-        auto& emitter = scene.nodes[std::size_t(emitterNode)];
+        auto& emitter = scene.nodes[std::size_t(emitterNodes[std::size_t(step.size)])];
         for (auto& n : scene.nodes)
             n.visible = false;
         if (step.route == refused) {

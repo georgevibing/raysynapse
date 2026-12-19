@@ -77,6 +77,16 @@ export function checkBloom(dir) {
   const auto = steps.filter((s) => s.name.endsWith('-auto'));
   for (const s of auto) assert(Math.abs(s.output.gain - 1) < 1e-3, `${s.name} gain ${s.output.gain}`);
   for (const s of steps.filter((s) => s.name.endsWith('-hdr'))) assert(s.output.hdr, `${s.name} used no HDR output`);
+  // Rasterized squares of other sizes with the same light: the pyramid keeps what the raster
+  // covers, so a square that misses samples at some phases pulses. Reported, not limited.
+  for (const size of ['0.375', '2']) for (const samples of ['1x', '4x']) {
+    const step = `size${size}-${samples}-pyramid`;
+    if (!names.includes(step)) continue;
+    const halo = haloSeries(dir, step, `size${size}-${samples}-off`);
+    table.push({ step, ...halo });
+    results.push(`${step}: halo ${halo.mean.toFixed(4)}, worst phase ${(100 * halo.worst).toFixed(2)}% from the mean, ` +
+      `peak to peak ${(100 * halo.peakToPeak).toFixed(2)}%${halo.worst > 0.03 ? ' (over 3%: the raster misses the square at some phases)' : ''}`);
+  }
   // Constant field: the energy-conserving mix leaves a flat card as it was.
   {
     const a = PNG.sync.read(readFileSync(join(dir, 'flat-off-2.png'))), b = PNG.sync.read(readFileSync(join(dir, 'flat-pyramid-2.png')));
