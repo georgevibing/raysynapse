@@ -57,6 +57,10 @@ EMSCRIPTEN_KEEPALIVE unsigned rs_recoveries() { return webViewer().recoveryCount
 EMSCRIPTEN_KEEPALIVE int rs_has_scene() { return webViewer().hasScene(); }
 
 EMSCRIPTEN_KEEPALIVE float rs_view(int field) {
+    // Reset returns to the newly authored orbit even if reload kept the live camera.
+    const auto& stage = webViewer().presentation();
+    if (stage.enabled)
+        return field == 0 ? stage.yaw : field == 1 ? stage.pitch : field == 2 ? stage.zoom : stage.azimuth;
     const auto& camera = webViewer().camera;
     return field == 0 ? camera.yaw : field == 1 ? camera.pitch : field == 2 ? camera.zoom : camera.lightAzimuth;
 }
@@ -625,7 +629,7 @@ void printUsage() {
         "  K               Rewind the clip\n"
         "  R               Reset camera and light\n"
         "  U               Reload source inputs from disk (not available for --orrery)\n"
-        "  Shift+U         Reload the same named action at its current phase and play state\n"
+        "  Shift+U         Keep the named action and active camera take (same cut and move keys)\n"
         "  Y               Toggle Studio look (keeps tone and bloom settings)\n"
         "  F               Toggle Studio tone curve (filmic / neutral)\n"
         "  I / Shift+I     Next / previous debug view\n"
@@ -733,13 +737,15 @@ class NativeWindow {
                 reloadRequested = false;
                 const auto before = Clock::now();
                 if (reloadSource(*viewer, keepClipRequested)) {
-                    cursorReleased = false;
-                    clearInput();
-                    releaseFlightCursor();
-                    stagePaused = viewer->presentation().enabled && viewer->playback().clipCount() &&
-                                  !viewer->playback().playing();
-                    animationSeconds = 0.0;
-                    startTime = Clock::now();
+                    if (!viewer->take().active()) {
+                        cursorReleased = false;
+                        clearInput();
+                        releaseFlightCursor();
+                        stagePaused = viewer->presentation().enabled && viewer->playback().clipCount() &&
+                                      !viewer->playback().playing();
+                        animationSeconds = 0.0;
+                        startTime = Clock::now();
+                    }
                     resizeFailed = false;
                     qualityNotice.clear();
                     reloadNotice = L"Reloaded";
@@ -864,7 +870,7 @@ class NativeWindow {
         }
         if (canReload) status += L"  |  U reload";
         if (clips.clipCount()) {
-            if (canReload) status += L", Shift+U keep action";
+            if (canReload) status += viewer->take().active() ? L", Shift+U keep take" : L", Shift+U keep action";
             if (clips.clipCount() > 1) status += L"  N cut, M blend, Shift previous";
             if (!viewer->take().active()) {
                 status += clips.playing() ? L"  P pause" : L"  P play";

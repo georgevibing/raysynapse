@@ -12,6 +12,26 @@ Build the [viewer](../examples/model-viewer/README.md) from source. Start with t
 
 For a still, run `out/viewer/player/model-viewer.exe --quality cinematic --capture out/cinematic.png`. Repeat with `high` and another filename. **Y** toggles the [Studio finish and temporal sampling](optics.md) independently. [Night Line](../examples/night-line/README.md) requires four photometric samples in every preset. Its High and Cinematic images are equivalent. In the source viewer, switching between them updates the label and preserves a settled frame and the ongoing take. [Check both in motion](viewer-review.md#switch-quality-in-motion). Use keys 1 and 3 there to compare resolution and shadow budgets. Reference requires offline scene-linear integration and a convergence check. The command line rejects it.
 
+## Change coverage during gameplay
+
+In a [new game](../examples/starter/README.md), set `switchQuality = true` in [raster.hpp](../examples/starter/template/raster.hpp). Rebuild with `node run.mjs` or `node run.mjs --web`. Move the character, press **2** to try a custom shader and press **Enter** twice. Compare the moving outline and the contact shadow. The lower setting has visibly coarser shadows. The game keeps its animation, text and camera.
+
+These are two raster settings at one window size. The viewer presets above also affect other settings. To use the [same API](../engine/device/README.md#prepare-a-second-raster-profile) in another application, supply your own scene and device configuration.
+
+```cpp
+using namespace engine;
+constexpr gpu::RasterProfile low{1, 512}, high{4, 2048};
+gpu::Quality options{.shadowResolution = low.shadowResolution, .photometric = true};
+options.sceneSamples = low.sceneSamples;
+options.alternateRaster = high;
+gpu::Pipeline renderer(scene, config, options);
+
+// On a button edge between frames
+const bool selected = renderer.selectRaster(renderer.rasterProfile() == low ? high : low);
+```
+
+Check `selected` before updating the menu. A request outside the prepared pair returns false and keeps the active setting. Both sets of resources stay ready. Allow for [more startup time and memory](progress.md#keep-the-quality-switch-on-one-device). If memory is tight, omit the alternate profile at startup. Set the starter switch back to `false` and rebuild to restore its original 1×/2048 setting.
+
 ## When a window resize fails
 
 The interactive browser viewer keeps the last working resolution if the device restores the previous pipeline. It displays the actual size and fits the picture inside the window. Movement continues. Resize again or select another quality preset to retry. If restoration fails, reload the page at a smaller size. Startup, fixed captures and timing tools still require the requested output. [Run the recovery check](viewer-review.md#exercise-a-failed-resize).

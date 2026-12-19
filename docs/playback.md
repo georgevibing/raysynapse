@@ -29,9 +29,25 @@ To compare edits, press **N** to select an action and **L** to pause and step. C
 
 Give actions unique, stable names in Blender. **Shift+U** matches the full compiled name exactly, including case. Generated names such as `Clip0` can follow export order. If the selected name is missing, blank or ambiguous, the old scene remains active. Restore the name and retry or use **U** to accept the new first clip.
 
-Both shortcuts return to orbit and keep quality and Studio settings. To test a transition, press **M** and then **Shift+U** during the fade. Both named clips keep their own progress and the fade keeps its elapsed time. If either name changed, restore it. Interrupting a fade with another blend leaves a mixed pose without a source clip. Resume playback, let it finish and retry, or use **U** to restart. Try the same edit in [Relay](../examples/relay/README.md) with **Space** and **Shift+U**. During a take it follows the take's play or pause state, including a hold in flight. Initial seek and pause arguments apply at startup. Finish replacing all files before reloading. The player reads them separately and rebuilds synchronously. Expect a short pause.
+To test a transition, press **M** and then **Shift+U** during the fade. Both named clips keep their own progress and the fade keeps its elapsed time. If either name changed, restore it. Interrupting a fade with another blend leaves a mixed pose without a source clip. Resume playback, let it finish and retry, or use **U** to restart. Try the same edit in [Relay](../examples/relay/README.md) with **Space** and **Shift+U**.
+
+Both shortcuts keep quality and Studio settings. **U** always returns to orbit. **Shift+U** keeps an active camera take on an animated rig. Outside a take it returns to orbit. Initial seek and pause arguments apply at startup. Finish replacing all files before reloading. The player reads them separately and rebuilds synchronously. Expect a short pause.
 
 If validation fails, correct the file indicated by the title or notification and retry. If a device failure also prevents restoration of the previous pipeline, relaunch with known-good files. The [reload check](viewer-review.md#check-a-live-replacement) exercises both refusal and recovery.
+
+### Keep the camera take through an edit
+
+1. Build the [bending ticket](../examples/night-line/README.md#bend-the-ticket). Use a copy of `ticket.stage` and start at `--studio --shot-frame 38` on Windows or [frame 38 in Chromium](http://127.0.0.1:8081/?stage&rig&still&shot=38) with the copy named `demo.stage`.
+2. Press **Shift+U**. The take stays paused at frame 38. After Studio settles, replace the stage copy with [ticket-stamp.stage](../examples/night-line/ticket-stamp.stage) and press **Shift+U** again. The cancellation stripe should appear on the same bend. Step back with **J** and forward with **L**.
+3. Resume with **P**. Press **backtick** to hold the take in free flight. **Shift+U** keeps the flight view and the held frame. **Backtick** returns to the take and resumes it if it was playing. **T** returns to the previous orbit clock.
+
+Keep all `cut` and `move` keys identical, including frame numbers, eye positions and targets. A changed or missing camera track during a take leaves the old scene active. Restore the keys and retry, or press **U** to accept the new track and **T** to play it from the start.
+
+For the [Chromium reload check](viewer-review.md#check-a-live-replacement), put the original ticket in a fresh player copy at `out/ticket/web` and run the following. Inspect the changed image alongside the restored one. The check also tries a broken rig and a stage without a camera track.
+
+```sh
+node examples/model-viewer/review/reload.mjs --player out/ticket/web --stage examples/night-line/ticket-stamp.stage --rig out/ticket/arc/ticket.rig --shot 38 --out out/review-ticket
+```
 
 ## Check a rig before opening the player
 

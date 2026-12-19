@@ -237,11 +237,25 @@ void testTakeClock() {
     req(!player.playing() && player.frame() == 300, "hold last");
     req(player.key(track, 'T') && !player.active(), "exit");
 }
+void testTakeReplacement() {
+    const ShotKey start{0, {0, 0, 1}, {0, 0, 0}, true};
+    const ShotKey end{60, {1, 0, 1}, {0, 0, 0}, false};
+    const auto track = makeTrack({start, end});
+    req(track == makeTrack({start, end}), "identical take refused");
+    req(track != ShotTrack{} && track != makeTrack({start}), "missing or truncated take accepted");
+    // At frame zero all these edits would look identical. They change the subsequent move.
+    for (const ShotKey &edit : {ShotKey{61, end.eye, end.target, false},
+                                {60, end.eye, end.target, true},
+                                {60, {2, 0, 1}, end.target, false},
+                                {60, end.eye, {1, 0, 0}, false}})
+        req(track != makeTrack({start, edit}), "changed camera key accepted");
+}
 } // namespace
 
 int main() {
     try {
         testTakeClock();
+        testTakeReplacement();
         testEmptyAndFirstKey();
         testSmoothstepAndPrecision();
         testCutsAndSeeks();

@@ -310,6 +310,9 @@ class Viewer {
                 rig ? nextClips.loadRig(packPath, options, prior) : engine::assets::loadScene(packPath, {.validateSurface = true}));
             nextScene->updateWorld();
             auto nextStage = Stage::read(stagePath, *nextScene);
+            const bool keepTake = keepClip && shotPlayer.active();
+            if (keepTake && nextStage.shots != stage.shots)
+                throw std::invalid_argument("Camera take changed. Restore the cut and move keys or press U to restart");
             auto nextBounds = rig ? motionBounds(nextClips, *nextScene) : computeModelBounds(*nextScene);
             SceneEffects nextEffects;
             if (varnish && !nextStage.effects)
@@ -328,8 +331,6 @@ class Viewer {
                 nextClips.attachActor(*nextScene, std::move(actor), options, prior);
                 nextBounds = motionBounds(nextClips, *nextScene);
             }
-            if (keepClip && shotPlayer.active())
-                (void)nextClips.setPlaying(shotPlayer.playing() && !camera.isFlying());
             const SceneDrawCounts nextCounts = computeSceneDrawCounts(*nextScene);
             (void)engine::render::bindMaterials(*nextScene);
 
@@ -359,8 +360,6 @@ class Viewer {
                 auto nextPipeline = makePipeline(*nextScene, transition.plan, nextStage);
                 failedViewport.reset();
                 clips = std::move(nextClips);
-                previousTime = webTime = 0.0f;
-                previousTake = false;
                 stage = std::move(nextStage);
                 sceneEffects = std::move(nextEffects);
                 scene = std::move(nextScene);
@@ -371,8 +370,15 @@ class Viewer {
                 sceneCounts = nextCounts;
                 frameCounter = 0;
                 lastStats = {};
-                historyTracker.invalidate();
-                resetCamera();
+                if (keepTake) {
+                    // The resumed actor already owns the last submitted pose, including any fade.
+                    // Switching clocks here would seek again and discard both animation cursors.
+                    resetHistory();
+                } else {
+                    previousTime = webTime = 0.0f;
+                    previousTake = false;
+                    resetCamera();
+                }
                 lastError.clear();
                 return true;
             } catch (const std::exception& uploadError) {

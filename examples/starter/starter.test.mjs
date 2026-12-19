@@ -24,7 +24,7 @@ const converter = { skip: (!gltf || !png) && 'Run pnpm install first' };
 test('a project is complete, named and points back to the checkout', (t) => {
   const { folder, title } = createProject(join(temporary(t), 'my-first_game'));
   assert.equal(title, 'My first game');
-  for (const file of ['main.cpp', 'CMakeLists.txt', 'run.mjs', 'README.md', '.gitignore', 'raysynapse.json',
+  for (const file of ['main.cpp', 'raster.hpp', 'CMakeLists.txt', 'run.mjs', 'README.md', '.gitignore', 'raysynapse.json',
     'models/robot.glb', 'fonts/NotoSans.ttf', 'fonts/OFL.txt', 'shaders/toon.slang', 'shaders/dissolve.slang'])
     assert(existsSync(join(folder, file)), file);
   const settings = JSON.parse(readFileSync(join(folder, 'raysynapse.json'), 'utf8'));

@@ -111,6 +111,14 @@ On Windows pass the executable directory and an HWND. Leave the window null for 
 
 For the forward path stage `engine_stage_forward(my_player)` and keep a `render::Renderer<>` and `gpu::Device` on the same scene. Use `device.render(renderer.prepare(input), light)` with `Sampling::single`. To apply a material policy, call `renderer.prepare(input, {}, policy)` or `pipeline.draw(input, light, effects, policy)`.
 
+## Prepare a second raster profile
+
+Use [the starter example](../../docs/quality-plan.md#change-coverage-during-gameplay) for changes to scene MSAA (1 or 4) and directional map edge (32–8192). Set `Quality::alternateRaster` to a different pair before constructing the Pipeline. Call `selectRaster` between frames, outside drawing and target batches. A real switch invalidates view history and retains the device, display, scene and HUD. Reselecting the active pair succeeds without resetting history. Unsupported selections return false. Query `rasterProfile()` for the effective pair. With no alternate, only the original pair can be selected.
+
+Use direct photometric raster with fixed maps and CPU animation. Host surface shaders work. Invalid pairs and incompatible configurations throw at setup. Leave tracing, GPU deformation, shadow pages, replaceable material maps, atmosphere, cutout sampling, joint filtering, differential motion, separate coverage and layer inspection off. Render targets require a separate Pipeline. Both profiles use the current render size.
+
+For each distinct sample count S, reserve `(20 × S + 16) × width × height` bytes for scene colour, motion, depth and two histories. Add `20 × edge²` per distinct light map. Include presentation, scene resources and driver overhead separately. A resize can overlap the old and new allocations. If creation or device resize fails, recreate with a smaller extent or a single profile. Do not retry allocation inside a frame loop. Stage both shader variants with the [photometric build](../../examples/starter/template/CMakeLists.txt).
+
 ## Draw several views
 
 Both APIs draw into your own targets with `setTargets`, `renderTo` and `present`. With the Pipeline, each target keeps separate cuts and temporal history, and perspective and orthographic cameras can share a frame. Add `engine_stage_photometric(my_player)` and `engine_stage_hud(my_player)` after `engine_stage_pipeline(my_player)`, then create the pipeline with `Quality{.photometric = true}`.

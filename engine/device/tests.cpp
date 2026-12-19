@@ -419,6 +419,31 @@ void opaqueRuns() {
 
 void options() {
     using namespace engine;
+    const gpu::Quality prepared{.shadowResolution = 512, .photometric = true,
+                                .shaders = {"toon", "dissolve"},
+                                .alternateRaster = gpu::RasterProfile{4, 2048}};
+    gpu::detail::validateQuality(prepared);
+    auto variant = prepared;
+    variant.alternateRaster = gpu::RasterProfile{1, 2048};
+    gpu::detail::validateQuality(variant); // Shadow-only change.
+    variant.alternateRaster = gpu::RasterProfile{4, 512};
+    gpu::detail::validateQuality(variant); // Coverage-only change.
+    const auto invalidProfile = [&](auto edit) {
+        auto q = prepared;
+        edit(q);
+        rejects([&] { gpu::detail::validateQuality(q); });
+    };
+    invalidProfile([](auto& q) { q.alternateRaster = gpu::RasterProfile{1, 512}; });
+    invalidProfile([](auto& q) { q.alternateRaster->sceneSamples = 2; });
+    invalidProfile([](auto& q) { q.alternateRaster->shadowResolution = 31; });
+    invalidProfile([](auto& q) { q.alternateRaster->shadowResolution = 8193; });
+    invalidProfile([](auto& q) { q.photometric = false; });
+    invalidProfile([](auto& q) { q.tracing = gpu::Tracing::automatic; });
+    invalidProfile([](auto& q) { q.shadowPages = 1; });
+    invalidProfile([](auto& q) { q.layerInspection = true; });
+    invalidProfile([](auto& q) { q.materialMaps = true; });
+    invalidProfile([](auto& q) { q.computeBend = true; });
+
     gpu::detail::validateQuality({.sceneSamples = 4, .photometric = true, .shadowPages = 224});
     gpu::detail::validateQuality({.sceneSamples = 4, .photometric = true, .sampleCutouts = true});
     gpu::detail::validateQuality({.photometric = true, .jointFiltering = true});

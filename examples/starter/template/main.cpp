@@ -1,6 +1,7 @@
 // Your game. Change this file first. Window, input and loading code is in host/.
 #include "host/game.hpp"
 #include "host/world.hpp"
+#include "raster.hpp"
 
 #include <engine/text/hud.hpp>
 
@@ -26,7 +27,7 @@ class MyGame final : public host::Game {
     gpu::Pipeline pipeline;
 
     static gpu::Quality quality(const materials::Environment& sky) {
-        gpu::Quality q{.shadowResolution = 2048, .photometric = true, .environment = &sky};
+        auto q = raster::quality(sky);
         q.shaders = {"toon", "dissolve"};
         return q;
     }
@@ -47,6 +48,8 @@ class MyGame final : public host::Game {
     gpu::Pipeline& renderer() override { return pipeline; }
 
     void update(const host::Input& input, float seconds) override {
+        if (raster::switchQuality && input.pressed(host::Key::enter))
+            raster::toggle(pipeline);
         time += seconds;
         lookTime += seconds;
         const auto choose = [&](host::Key key, Look next) {
@@ -131,10 +134,7 @@ class MyGame final : public host::Game {
         // Keep at least the horizontal field of a 3:5 window as the player turns.
         if (aspect < .6f)
             shot.fovY = 2 * std::atan(.6f * std::tan(shot.fovY * .5f) / aspect);
-        const render::ViewInput view{.camera = shot,
-                                     .width = width,
-                                     .height = height,
-                                     .time = time,
+        const render::ViewInput view{.camera = shot, .width = width, .height = height, .time = time,
                                      .sampling = render::Sampling::temporal};
         world.scene.updateWorld();
         pipeline.resize(width, height);

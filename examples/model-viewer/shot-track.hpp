@@ -36,6 +36,7 @@ struct ShotPose {
 class ShotTrack {
   public:
     ShotTrack() = default;
+    bool operator==(const ShotTrack&) const = default;
 
     void add(ShotKey key) {
         if (keys_.size() >= kMaxShotKeys)
@@ -82,7 +83,11 @@ class ShotTrack {
     }
 
   private:
-    struct Entry { ShotKey key{}; unsigned shot = 0; };
+    struct Entry {
+        ShotKey key{};
+        unsigned shot = 0;
+        bool operator==(const Entry&) const = default;
+    };
 
     [[nodiscard]] static bool validPoint(glm::dvec3 p) noexcept {
         return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z) &&

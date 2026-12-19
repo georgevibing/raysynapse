@@ -23,6 +23,11 @@ enum class Tracing { raster, automatic, required };
 // Edge filter for shadow pages, from best looking to cheapest. Fixed when the pipeline
 // is created. Hard ignores emitter radius and penumbra on pages only.
 enum class PageFilter { soft, compact, hard };
+// Multisample coverage and directional shadow-map edge in pixels.
+struct RasterProfile {
+    unsigned sceneSamples = 1, shadowResolution = 1024;
+    bool operator==(const RasterProfile&) const = default;
+};
 struct Quality {
     unsigned shadowResolution = 1024;
     Tracing tracing = Tracing::raster;
@@ -59,6 +64,8 @@ struct Quality {
     // Host surface shaders selected by Material::shader, in index order. Stage each name with
     // engine_stage_material. Requires photometric raster. See docs/shaders.md.
     std::vector<std::string> shaders{};
+    // Reserve a second profile for direct photometric raster draws on the same display.
+    std::optional<RasterProfile> alternateRaster{};
 };
 
 #ifdef ENGINE_STUDIO_BENCHMARK
@@ -169,6 +176,9 @@ class Pipeline final {
     [[nodiscard]] std::string adapter() const;
     [[nodiscard]] bool tracing() const;
     void resize(unsigned width, unsigned height);
+    [[nodiscard]] RasterProfile rasterProfile() const noexcept { return activeRaster; }
+    // Select between frames. False leaves the current profile and history intact.
+    [[nodiscard]] bool selectRaster(RasterProfile profile);
     void reset();
     // Declare persistent offscreen views before recording a batch. Each target has
     // independent camera cuts and linear history. Present consumes the batch.
@@ -276,6 +286,9 @@ class Pipeline final {
     };
     render::Renderer<1, Packet> renderer;
     unsigned width, height;
+    RasterProfile activeRaster;
+    std::optional<RasterProfile> spareRaster;
+    void switchRaster();
     size_t bendSize{};
     bool photometric = false, reversedDepth = false, directionalRefinement = false, hasEnvironment = false;
     bool jointFiltering = false, layerInspection = false;

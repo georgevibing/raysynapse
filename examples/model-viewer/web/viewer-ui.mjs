@@ -400,7 +400,9 @@ function syncSceneUI() {
       detail.push('N cut', 'M blend (250 ms)', 'Shift for previous');
     }
     if (scene.demo) detail.push('U reload files');
-    if (scene.demo && scene.rig && state.module._rs_clip_count()) detail.push('Shift+U keep action');
+    if (scene.demo && scene.rig && state.module._rs_clip_count()) {
+      detail.push(scene.take ? 'Shift+U keep take' : 'Shift+U keep action');
+    }
     if (scene.stats) {
       if (Number.isFinite(scene.stats.vertices)) {
         detail.push(`${formatCount(scene.stats.vertices)} vertices`);
@@ -629,7 +631,8 @@ function stepFrame(now) {
   const playing = state.scene.stagePose ? !state.scene.paused : state.scene.rig && state.module._rs_clip_playing();
   if (state.scene.take) {
     if (!state.camera.flying && state.module._rs_take_playing()) {
-      state.module._rs_take_advance(dt);
+      // Hold the frame while fetching an edit, just as the native file read does.
+      if (!state.loadingScene) state.module._rs_take_advance(dt);
       keepRunning = Boolean(state.module._rs_take_playing());
       if (!keepRunning) {
         syncSceneUI();
@@ -1800,9 +1803,13 @@ async function loadDemo(mod, still, staged, rig, reload = false, keepClip = fals
       zoom: mod._rs_view(2),
       lightAzimuth: mod._rs_view(3),
     };
+    const take = keepClip && Boolean(state.scene.take);
     state.scene = {
       isExample: false, name: 'Night Line', fileName: 'demo.pack', fileBytes: size,
-      warnings: [], stagePose, rig, seconds: 0, paused: keepClip ? !mod._rs_clip_playing() : still,
+      warnings: [], stagePose, rig, take,
+      // T restores the orbit clock, which can be paused independently of a running take.
+      seconds: take ? state.scene.seconds : 0,
+      paused: take ? state.scene.paused : keepClip ? !mod._rs_clip_playing() : still,
       hasTake: Boolean(mod._rs_has_take()),
       demo: { staged, rig },
     };
@@ -1881,16 +1888,18 @@ async function reloadDemo(keepClip = false) {
   }
   if (state.fatal) return;
 
-  // Successful _rs_load resets C++ to the stage orbit with flight, take and clock cleared.
-  resetCamera(state.camera);
-  if (state.scene.stagePose) Object.assign(state.camera, state.scene.stagePose);
-  clearTransientInput();
+  if (!state.scene.take) {
+    resetCamera(state.camera);
+    if (state.scene.stagePose) Object.assign(state.camera, state.scene.stagePose);
+    clearTransientInput();
+  }
   if (state.studioTouched) applyStudioToModule(state.module, state.studio);
   state.viewport.rejected = null;
   state.activePlan = readQualityPlan(state.module);
   syncQualityUI();
   syncCameraUI();
-  const done = `Reloaded ${files} · ${keepClip ? 'Shift+U keeps this action' : 'U reloads again'}`;
+  const action = state.scene.take ? 'Kept camera take' : keepClip ? 'Shift+U keeps this action' : 'U reloads again';
+  const done = `Reloaded ${files} · ${action}`;
   showToast(done, 'info');
   announce(done);
   setTimeout(() => {

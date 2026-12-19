@@ -326,7 +326,23 @@ struct Pipeline::Impl {
         detail::MapBudget<d3d12::Bindings, d3d12::FRAME_COUNT> budget;
     };
     std::unique_ptr<MapSets> sets;
-    d3d12::TransportStates states;
+    struct WindowImages {
+        d3d12::Resource depth;
+        std::array<d3d12::Resource, d3d12::COUNT - d3d12::HDR> color;
+    };
+    // Keep the display, scene and flight slots common. Each prepared profile
+    // has a disjoint descriptor range, even when it shares some images.
+    struct Raster {
+        RasterProfile profile;
+        d3d12::TransportStates states;
+        WindowImages window;
+        std::array<d3d12::Resource, d3d12::HDR> light;
+        d3d12::Resource lightDepth;
+        UINT srv = 0, rtv = d3d12::FRAME_COUNT, dsv = 0;
+    };
+    Raster primary;
+    std::unique_ptr<Raster> alternate;
+    Raster* raster = &primary;
     std::array<d3d12::Slot, d3d12::FRAME_COUNT> slots;
 #ifdef ENGINE_STUDIO_BENCHMARK
     std::array<d3d12::StudioTimestamps, d3d12::FRAME_COUNT> timestamps;
@@ -352,15 +368,13 @@ struct Pipeline::Impl {
         targetSum.videoBytes = std::max(targetSum.videoBytes, view.videoBytes);
     }
 #endif
-    std::array<d3d12::Resource, d3d12::COUNT> images;
-    d3d12::Resource depth, lightDepth, environment, localData, atmosphere;
+    d3d12::Resource environment, localData, atmosphere;
     std::array<d3d12::Resource, d3d12::FRAME_COUNT> localUpload;
     d3d12::Resource shadowDepth;
     std::array<d3d12::Resource, d3d12::FRAME_COUNT> shadowUpload;
     UINT shadowSize = 0;
     bool reverse = false;
     bool hasEnvironment = false;
-    UINT samples = 1;
     UINT firstMaterial = d3d12::RESERVED;
     const render::Scene& scene;
     detail::SkinUpload skin;
@@ -381,7 +395,7 @@ struct Pipeline::Impl {
     bool gpuDeformation = false;
     std::filesystem::path shaderDirectory;
     bool vsync = true;
-    unsigned width = 0, height = 0, write = 0, resolution;
+    unsigned width = 0, height = 0, write = 0;
     size_t cursor = 0;
     bool rendered = false;
 
@@ -396,7 +410,7 @@ struct Pipeline::Impl {
     Impl(render::Scene& scene, const Config& config, Quality quality)
         : context(config.debug, config.preferLowPower ? DXGI_GPU_PREFERENCE_MINIMUM_POWER
                                                         : DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE),
-          scene(scene), skin(scene), resolution(quality.shadowResolution) {
+          scene(scene), skin(scene) {
         using namespace d3d12;
         detail::validateQuality(quality);
         checkExtent(config.width, config.height);
@@ -410,15 +424,32 @@ struct Pipeline::Impl {
             for (auto& timer : timestamps)
                 timer.create(context);
 #endif
-        samples = quality.sceneSamples;
         reverse = quality.reversedDepth;
-        states.create(context, config.shaderDirectory, trace, quality);
+        primary.profile = {quality.sceneSamples, quality.shadowResolution};
+        primary.states.create(context, config.shaderDirectory, trace, quality);
         if (quality.photometric)
             ++firstMaterial;
         if (quality.shadowPages)
             ++firstMaterial;
         if (quality.atmosphere)
             ++firstMaterial;
+        if (quality.alternateRaster) {
+            alternate = std::make_unique<Raster>();
+            alternate->profile = *quality.alternateRaster;
+            alternate->srv = firstMaterial;
+            alternate->rtv += COUNT;
+            alternate->dsv = 2;
+            firstMaterial += RESERVED;
+            if (alternate->profile.sceneSamples == primary.profile.sceneSamples) {
+                alternate->states = primary.states;
+            } else {
+                auto other = quality;
+                other.sceneSamples = alternate->profile.sceneSamples;
+                other.shadowResolution = alternate->profile.shadowResolution;
+                other.alternateRaster.reset();
+                alternate->states.create(context, config.shaderDirectory, false, other);
+            }
+        }
         auto bindings = render::bindMaterials(scene);
         geometry.upload(context, heap, scene, bindings, {.reserved = firstMaterial, .hitRecords = trace});
         if (quality.materialMaps) {
@@ -453,8 +484,9 @@ struct Pipeline::Impl {
             (void)skin.bindPose();
             skins.create(context, config.shaderDirectory, *quality.skinning, scene, slots.size());
         }
-        rtvs.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, FRAME_COUNT + COUNT);
-        dsv.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 2 + quality.shadowPages);
+        const UINT profiles = alternate ? 2 : 1;
+        rtvs.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, FRAME_COUNT + profiles * COUNT);
+        dsv.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 2 * profiles + quality.shadowPages);
         if (quality.shadowPages)
             allocatePages(quality.shadowPages, quality.pageSize);
         if (trace) {
@@ -468,9 +500,9 @@ struct Pipeline::Impl {
                 slot.acceleration = context.buffer(rays->stagingBytes(), D3D12_RESOURCE_STATE_GENERIC_READ,
                                                    D3D12_HEAP_TYPE_UPLOAD, L"TLAS updates");
         } else {
-            lightDepth = makeDepth(resolution, resolution, 1);
-            color(NORMALS, resolution, resolution);
-            color(FLUX, resolution, resolution);
+            lightTargets(primary);
+            if (alternate)
+                lightTargets(*alternate);
         }
         display.create(context, static_cast<HWND>(config.window), config.width, config.height);
         resize(config.width, config.height);
@@ -516,50 +548,61 @@ struct Pipeline::Impl {
             std::fprintf(stderr, "%s\n", e.what());
         }
     }
-    d3d12::Resource makeDepth(unsigned w, unsigned h, UINT slot) {
+    d3d12::Resource makeDepth(unsigned w, unsigned h, UINT samples, bool sceneDepth) {
         using namespace d3d12;
         D3D12_CLEAR_VALUE clear{};
         clear.Format = DEPTH_FORMAT;
-        clear.DepthStencil = {slot == 0 && reverse ? 0.f : 1.f, 0};
+        clear.DepthStencil = {sceneDepth && reverse ? 0.f : 1.f, 0};
         auto desc = imageDesc(w, h, DEPTH_FORMAT, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
-        if (slot == 0)
-            desc.SampleDesc.Count = samples;
-        auto image =
-            context.create(desc, D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_HEAP_TYPE_DEFAULT, L"Depth", &clear);
-        context.gpu->CreateDepthStencilView(image.Get(), nullptr, dsv.cpu(slot));
-        return image;
+        desc.SampleDesc.Count = samples;
+        return context.create(desc, D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_HEAP_TYPE_DEFAULT, L"Depth", &clear);
     }
-    void color(UINT index, unsigned w, unsigned h) {
+    d3d12::Resource makeColor(unsigned w, unsigned h, UINT samples) {
         using namespace d3d12;
         D3D12_CLEAR_VALUE clear{};
         clear.Format = HDR_FORMAT;
         auto desc = imageDesc(w, h, HDR_FORMAT, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
-        if (index == HDR || index == MOTION)
-            desc.SampleDesc.Count = samples;
-        images[index] = context.create(desc, READ, D3D12_HEAP_TYPE_DEFAULT, L"Lighting and history", &clear);
-        context.gpu->CreateRenderTargetView(images[index].Get(), nullptr, rtvs.cpu(FRAME_COUNT + index));
-        context.gpu->CreateShaderResourceView(images[index].Get(), nullptr, heap.cpu(index));
+        desc.SampleDesc.Count = samples;
+        return context.create(desc, READ, D3D12_HEAP_TYPE_DEFAULT, L"Lighting and history", &clear);
+    }
+    void colorViews(const Raster& set, UINT index) {
+        auto* image = surface(set, index, nullptr).Get();
+        context.gpu->CreateRenderTargetView(image, nullptr, rtvs.cpu(set.rtv + index));
+        context.gpu->CreateShaderResourceView(image, nullptr, heap.cpu(set.srv + index));
+    }
+    void lightTargets(Raster& set) {
+        using namespace d3d12;
+        const auto size = set.profile.shadowResolution;
+        const bool shared = &set != &primary && size == primary.profile.shadowResolution;
+        set.lightDepth = shared ? primary.lightDepth : makeDepth(size, size, 1, false);
+        context.gpu->CreateDepthStencilView(set.lightDepth.Get(), nullptr, dsv.cpu(set.dsv + 1));
+        for (UINT i = NORMALS; i <= FLUX; ++i) {
+            set.light[i] = shared ? primary.light[i] : makeColor(size, size, 1);
+            colorViews(set, i);
+        }
     }
     // A target replaces only the view-sized images. The light map is shared.
-    [[nodiscard]] d3d12::Resource& surface(UINT index, d3d12::TargetView* offscreen) {
-        return offscreen && index >= d3d12::HDR ? offscreen->images[index - d3d12::HDR] : images[index];
+    static const d3d12::Resource& surface(const Raster& set, UINT index, d3d12::TargetView* offscreen) {
+        if (index < d3d12::HDR)
+            return set.light[index];
+        return offscreen ? offscreen->images[index - d3d12::HDR] : set.window.color[index - d3d12::HDR];
     }
-    void postViews(const d3d12::Descriptors& table, d3d12::TargetView* offscreen = nullptr) {
+    void postViews(const Raster& set, const d3d12::Descriptors& table, d3d12::TargetView* offscreen = nullptr) {
         using namespace d3d12;
         for (UINT i = 0; i < 2; ++i) {
             const UINT fields[] = {HDR, MOTION, HISTORY0 + 1 - i};
             for (UINT slot = 0; slot < 3; ++slot)
-                context.gpu->CreateShaderResourceView(surface(fields[slot], offscreen).Get(), nullptr,
-                                                      table.cpu(POST_INPUTS + 3 * i + slot));
+                context.gpu->CreateShaderResourceView(surface(set, fields[slot], offscreen).Get(), nullptr,
+                                                      table.cpu(set.srv + POST_INPUTS + 3 * i + slot));
         }
     }
     // Recreate SRVs from resources. Shader-visible heaps cannot be copy sources.
     void reservedViews(const d3d12::Descriptors& table, d3d12::TargetView* offscreen = nullptr) {
         using namespace d3d12;
         for (UINT i = 0; i < COUNT; ++i)
-            if (surface(i, offscreen))
-                context.gpu->CreateShaderResourceView(surface(i, offscreen).Get(), nullptr, table.cpu(i));
-        postViews(table, offscreen);
+            if (surface(primary, i, offscreen))
+                context.gpu->CreateShaderResourceView(surface(primary, i, offscreen).Get(), nullptr, table.cpu(i));
+        postViews(primary, table, offscreen);
         if (environment)
             context.gpu->CreateShaderResourceView(environment.Get(), nullptr, table.cpu(RESERVED));
         if (shadowDepth)
@@ -589,18 +632,46 @@ struct Pipeline::Impl {
             return next;
         });
     }
+    void windowImages(WindowImages& next, unsigned w, unsigned h, UINT samples) {
+        using namespace d3d12;
+        next.depth = makeDepth(w, h, samples, true);
+        for (UINT i = HDR; i < COUNT; ++i)
+            next.color[i - HDR] = makeColor(w, h, i == HDR || i == MOTION ? samples : 1);
+    }
+    void windowViews(const Raster& set) {
+        using namespace d3d12;
+        context.gpu->CreateDepthStencilView(set.window.depth.Get(), nullptr, dsv.cpu(set.dsv));
+        for (UINT i = HDR; i < COUNT; ++i)
+            colorViews(set, i);
+        postViews(set, heap);
+    }
     void resize(unsigned w, unsigned h) {
         using namespace d3d12;
         if (w == width && h == height)
             return;
+        // On the dual path, fail a target allocation before touching either
+        // live profile. A shadow-only change can share the window images.
+        WindowImages first, second;
+        if (alternate) {
+            checkExtent(w, h);
+            windowImages(first, w, h, primary.profile.sceneSamples);
+            if (alternate->profile.sceneSamples == primary.profile.sceneSamples)
+                second = first;
+            else
+                windowImages(second, w, h, alternate->profile.sceneSamples);
+        }
         // Only presentTargets clears the window. The hint matches its usual opaque black.
         const D3D12_CLEAR_VALUE black{OUTPUT_FORMAT, {{0, 0, 0, 1}}};
         display.resize(context, rtvs, w, h, &black);
         rendered = false;
-        depth = makeDepth(w, h, 0);
-        for (UINT index = HDR; index < COUNT; ++index)
-            color(index, w, h);
-        postViews(heap);
+        if (alternate) {
+            primary.window = std::move(first);
+            alternate->window = std::move(second);
+            windowViews(*alternate);
+        } else {
+            windowImages(primary.window, w, h, primary.profile.sceneSamples);
+        }
+        windowViews(primary);
         // Display::resize drained the queue before releasing the old targets.
         // Spare tables get a fresh prefix on the next edit.
         if (sets && sets->budget.active())
@@ -658,6 +729,7 @@ struct Pipeline::Impl {
         const UINT descriptors = offsets.back() + 3;
         if (descriptors > D3D12_MAX_SHADER_VISIBLE_DESCRIPTOR_HEAP_SIZE_TIER_1 / list.size())
             throw std::length_error("Too many materials for this number of pipeline render targets");
+        const auto samples = primary.profile.sceneSamples;
         const auto bytes = checkTargetMemory(context, list, samples);
 
         // Build the whole replacement first. A failure here leaves the current set intact.
@@ -777,6 +849,8 @@ struct Pipeline::Impl {
         const UINT viewWidth = offscreen ? offscreen->shape.width : width;
         const UINT viewHeight = offscreen ? offscreen->shape.height : height;
         const UINT historyWrite = offscreen ? offscreen->write : write;
+        const auto& states = raster->states;
+        const auto resolution = raster->profile.shadowResolution;
         auto frame = detail::constants(packet, lights, effects, resolution, skin.firstDraw());
         if (localData)
             detail::configurePhotometry(frame, effects, hasEnvironment, packet.lightWords.size() > 4,
@@ -933,13 +1007,13 @@ struct Pipeline::Impl {
             list.SetGraphicsRootDescriptorTable(DEPTH_PAGES, active.gpu(RESERVED + 1));
         }
         const auto rtv = [&](UINT i) {
-            return offscreen && i >= HDR ? offscreen->rtvs.cpu(i - HDR) : rtvs.cpu(FRAME_COUNT + i);
+            return offscreen && i >= HDR ? offscreen->rtvs.cpu(i - HDR) : rtvs.cpu(raster->rtv + i);
         };
         const auto start = [&](UINT id, UINT zslot, const glm::vec4& clear) {
             for (UINT i = id; i <= id + 1; ++i)
-                transition(list, *surface(i, offscreen).Get(), READ, DRAWING);
+                transition(list, *surface(*raster, i, offscreen).Get(), READ, DRAWING);
             const auto first = rtv(id);
-            const auto z = offscreen && zslot == 0 ? offscreen->dsv.cpu(0) : dsv.cpu(zslot);
+            const auto z = offscreen && zslot == 0 ? offscreen->dsv.cpu(0) : dsv.cpu(raster->dsv + zslot);
             list.OMSetRenderTargets(2, &first, TRUE, &z);
             constexpr float black[4]{};
             list.ClearRenderTargetView(first, &clear.x, 0, nullptr);
@@ -949,7 +1023,7 @@ struct Pipeline::Impl {
         };
         const auto finish = [&](UINT id) {
             for (UINT i = id; i <= id + 1; ++i)
-                transition(list, *surface(i, offscreen).Get(), DRAWING, READ);
+                transition(list, *surface(*raster, i, offscreen).Get(), DRAWING, READ);
         };
         if (rays) {
             list.SetGraphicsRootShaderResourceView(HIERARCHY, rays->address());
@@ -964,7 +1038,7 @@ struct Pipeline::Impl {
                 draw(ids, shader < 0 ? states.light : states.hosts[size_t(shader)].light);
             });
             finish(NORMALS);
-            list.SetGraphicsRootDescriptorTable(SUN, active.gpu(NORMALS));
+            list.SetGraphicsRootDescriptorTable(SUN, active.gpu(raster->srv + NORMALS));
         }
 #ifdef ENGINE_STUDIO_BENCHMARK
         timer.mark(list, StudioTimestamps::SCENE_START);
@@ -1004,7 +1078,7 @@ struct Pipeline::Impl {
         const UINT index = offscreen ? 0 : display.acquire();
         auto& target = offscreen ? *offscreen->images[TargetView::COLOR].Get() : display.surface(index);
         const auto idle = offscreen ? READ : PRESENTING;
-        auto& feedback = *surface(HISTORY0 + historyWrite, offscreen).Get();
+        auto& feedback = *surface(*raster, HISTORY0 + historyWrite, offscreen).Get();
         transition(list, target, idle, DRAWING);
         transition(list, feedback, READ, DRAWING);
         const D3D12_CPU_DESCRIPTOR_HANDLE outputs[]{
@@ -1014,7 +1088,7 @@ struct Pipeline::Impl {
         list.SetGraphicsRootSignature(states.screen.Get());
         list.SetPipelineState(states.resolve.Get());
         list.SetGraphicsRootConstantBufferView(0, base);
-        list.SetGraphicsRootDescriptorTable(1, active.gpu(POST_INPUTS + 3 * historyWrite));
+        list.SetGraphicsRootDescriptorTable(1, active.gpu(raster->srv + POST_INPUTS + 3 * historyWrite));
         if (atmosphere)
             list.SetGraphicsRootDescriptorTable(2, active.gpu(firstMaterial - 1));
         list.DrawInstanced(3, 1, 0, 0);
@@ -1084,6 +1158,13 @@ std::string Pipeline::adapter() const {
 }
 bool Pipeline::tracing() const {
     return bool(impl_->rays);
+}
+void Pipeline::switchRaster() {
+    // The queue keeps its order and both profiles stay alive until drain.
+    // No fence, descriptor edits, shader creation or allocation on selection.
+    auto& p = *impl_;
+    p.raster = p.raster == &p.primary ? p.alternate.get() : &p.primary;
+    p.write = 0;
 }
 void Pipeline::setMaterialMaps(std::span<const MaterialMap> maps) {
     prepareMaps(maps);

@@ -18,28 +18,45 @@ struct Pipeline::Impl final : MapScene {
     detail::SkinUpload skin;
     webgpu::BendPass bends;
     webgpu::SkinPass skins;
-    unsigned resolution;
-    Image sunDepth, normals, flux, environment, atmosphere;
+    Image environment, atmosphere;
     wgpu::Buffer localData, pageTable, pageMatrices;
     std::vector<wgpu::TextureView> pageLayers;
     std::vector<wgpu::BindGroup> pageGroups;
     std::vector<detail::PageFrame> transforms;
     Sides casters;
     bool hasEnvironment = false, reverse = false;
-    unsigned samples = 1;
-    ViewImages window; // Direct path. Shares its depth with ScenePass.
-    wgpu::BindGroup light, shading;
-    wgpu::BindGroupLayout postLayout;
+    wgpu::BindGroup light;
     wgpu::Sampler clamp;
-    Sides lightStates, solids, blends;
+    Sides lightStates;
     std::optional<Sides> masked, integrated, alternate, layers, maskedLayers;
-    wgpu::RenderPipeline post;
-    // One set per host shader, in Quality::shaders order.
+    // Keep the sun map and camera independent. A profile that changes only
+    // one dimension reuses the other set, including its shader states.
+    struct Sun {
+        unsigned resolution;
+        Image depth, normals, flux;
+        wgpu::BindGroup shading;
+    };
+    Sun sun;
+    std::optional<Sun> spareSun;
+    // Both host lists follow Quality::shaders order.
     struct Host {
-        Sides light, opaque, blended, caster;
+        Sides light, caster;
         std::optional<Sides> layers;
     };
     std::vector<Host> hosts;
+    struct Camera {
+        unsigned samples;
+        ViewImages window; // Direct path. Active depth is shared with ScenePass.
+        wgpu::BindGroupLayout postLayout;
+        wgpu::RenderPipeline post;
+        Sides solids, blends;
+        struct Surface {
+            Sides opaque, blended;
+        };
+        std::vector<Surface> surfaces;
+    };
+    Camera camera;
+    std::optional<Camera> spareCamera;
     const render::Scene& scene;
 
     // Optional post-resolve HUD, created by the first nonempty setHud,
@@ -83,9 +100,14 @@ struct Pipeline::Impl final : MapScene {
                                : group(schema, {entries...});
     }
 
+    Sun makeSun(unsigned resolution) const {
+        const wgpu::Extent3D extent{resolution, resolution, 1};
+        return {resolution, image(extent, DEPTH, ATTACH), image(extent, HDR, ATTACH),
+                image(extent, HDR, ATTACH), {}};
+    }
+
     Impl(render::Scene& scene, const Config& cfg, Quality quality)
-        : MapScene(scene, cfg.canvas, sizeof(detail::Constants), quality.materialMaps), scene(scene), skin(scene),
-          resolution(quality.shadowResolution) {
+        : MapScene(scene, cfg.canvas, sizeof(detail::Constants), quality.materialMaps), skin(scene), scene(scene) {
         detail::validateQuality(quality);
         if (quality.tracing == Tracing::required)
             throw std::invalid_argument("Inline ray queries are unavailable on WebGPU");
@@ -112,10 +134,14 @@ struct Pipeline::Impl final : MapScene {
             (void)skin.bindPose();
             skins.create(gpu, queue, shader(cfg.shaderDirectory, "skin"), *quality.skinning, scene);
         }
-        const wgpu::Extent3D sunSize{resolution, resolution, 1};
-        sunDepth = image(sunSize, DEPTH, ATTACH);
-        normals = image(sunSize, HDR, ATTACH);
-        flux = image(sunSize, HDR, ATTACH);
+        sun = makeSun(quality.shadowResolution);
+        camera.samples = quality.sceneSamples;
+        if (const auto& other = quality.alternateRaster) {
+            if (other->shadowResolution != sun.resolution)
+                spareSun = makeSun(other->shadowResolution);
+            if (other->sceneSamples != camera.samples)
+                spareCamera.emplace().samples = other->sceneSamples;
+        }
         if (quality.atmosphere)
             atmosphere = uploadAtlas(quality.atmosphere);
         const auto lightLayout = skyLayout(11, uniform(0, BOTH), storage(1, BOTH), sampler(2));
@@ -139,32 +165,27 @@ struct Pipeline::Impl final : MapScene {
                 sceneLayout = skyLayout(11, uniform(0, BOTH), storage(1, BOTH), sampler(2), sampled(3),
                                         sampled(4), storage(5, FRAGMENT), sampled(6), storage(7, FRAGMENT),
                                         sampled(8, true, true), sampler(9, true), gather);
-                shading = skyGroup(
-                    sceneLayout, 11, bind(0, frame), bind(1, instances), bind(2, wrap), bind(3, normals.view),
-                    bind(4, flux.view), bind(5, localData), bind(6, environment.view), bind(7, pageTable),
+                sun.shading = skyGroup(
+                    sceneLayout, 11, bind(0, frame), bind(1, instances), bind(2, wrap), bind(3, sun.normals.view),
+                    bind(4, sun.flux.view), bind(5, localData), bind(6, environment.view), bind(7, pageTable),
                     bind(8, pageDepth.texture.CreateView(&array)), bind(9, compare), bind(10, nearest));
             } else {
                 sceneLayout = skyLayout(11, uniform(0, BOTH), storage(1, BOTH), sampler(2), sampled(3),
                                         sampled(4), storage(5, FRAGMENT), sampled(6));
-                shading = skyGroup(sceneLayout, 11, bind(0, frame), bind(1, instances), bind(2, wrap),
-                                   bind(3, normals.view), bind(4, flux.view), bind(5, localData),
-                                   bind(6, environment.view));
+                const auto bindSun = [&](Sun& map) {
+                    map.shading = skyGroup(sceneLayout, 11, bind(0, frame), bind(1, instances), bind(2, wrap),
+                                           bind(3, map.normals.view), bind(4, map.flux.view), bind(5, localData),
+                                           bind(6, environment.view));
+                };
+                bindSun(sun);
+                if (spareSun)
+                    bindSun(*spareSun);
             }
         } else {
             sceneLayout = layout({uniform(0, BOTH), storage(1, BOTH), sampler(2), sampled(3), sampled(4)});
-            shading = group(sceneLayout, {bind(0, frame), bind(1, instances), bind(2, wrap),
-                                          bind(3, normals.view), bind(4, flux.view)});
+            sun.shading = group(sceneLayout, {bind(0, frame), bind(1, instances), bind(2, wrap),
+                                              bind(3, sun.normals.view), bind(4, sun.flux.view)});
         }
-        samples = quality.sceneSamples;
-        auto colorInput = [this](unsigned binding) {
-            auto entry = sampled(binding);
-            if (samples > 1) {
-                entry.texture.multisampled = true;
-                entry.texture.sampleType = wgpu::TextureSampleType::UnfilterableFloat;
-            }
-            return entry;
-        };
-        postLayout = skyLayout(5, uniform(0, FRAGMENT), colorInput(1), colorInput(2), sampled(3), sampler(4));
         const wgpu::SamplerDescriptor sampling{.magFilter = wgpu::FilterMode::Linear,
                                                .minFilter = wgpu::FilterMode::Linear};
         clamp = gpu.CreateSampler(&sampling);
@@ -186,10 +207,19 @@ struct Pipeline::Impl final : MapScene {
                                                             : "scene-vs";
         const auto vs = load(vertex), ps = load(quality.differentialMotion ? "motion-scene-ps" : scenePass);
         Program program{shaders, vs, ps, outputs, "vsScene", "psScene"};
-        program.samples = samples;
+        program.samples = camera.samples;
         reverse = quality.reversedDepth;
         program.reversed = reverse;
-        solids = pipelines(program);
+        const auto prepare = [&](auto create) {
+            create(camera);
+            if (spareCamera)
+                create(*spareCamera);
+        };
+        prepare([&](Camera& view) {
+            auto opaque = program;
+            opaque.samples = view.samples;
+            view.solids = pipelines(opaque);
+        });
         if (quality.layerInspection) {
             auto count = program;
             count.countLayers = true;
@@ -198,14 +228,14 @@ struct Pipeline::Impl final : MapScene {
         if (quality.jointFiltering) {
             const auto shaderModule = load("joint-ps");
             Program joint{shaders, vs, shaderModule, outputs, "vsScene", "psScene"};
-            joint.samples = samples;
+            joint.samples = camera.samples;
             joint.reversed = reverse;
             integrated = pipelines(joint);
         }
         if (quality.sampleCutouts) {
             const auto coverage = load("coverage-" + scenePass);
             Program cutouts{shaders, vs, coverage, outputs, "vsScene", "psScene"};
-            cutouts.samples = samples;
+            cutouts.samples = camera.samples;
             cutouts.reversed = reverse;
             masked = pipelines(cutouts);
             if (quality.layerInspection) {
@@ -220,7 +250,11 @@ struct Pipeline::Impl final : MapScene {
             alternate = pipelines(program, true);
             program.mask = 0x5u;
         }
-        blends = pipelines(program, true);
+        prepare([&](Camera& view) {
+            auto transparent = program;
+            transparent.samples = view.samples;
+            view.blends = pipelines(transparent, true);
+        });
         for (const auto& name : quality.shaders) {
             const auto host = [&](const std::string& pass) {
                 return shader(cfg.shaderDirectory, detail::materialProgram(name, pass.c_str()).c_str());
@@ -230,17 +264,22 @@ struct Pipeline::Impl final : MapScene {
                                    outputs, "vsLight", "psLight"});
             const auto surface = host(quality.shadowPages ? detail::pageProgram(quality) : "scene");
             Program colour{shaders, vs, surface, outputs, "vsScene", "psScene"};
-            colour.samples = samples;
             colour.reversed = reverse;
-            set.opaque = pipelines(colour);
+            prepare([&](Camera& view) {
+                auto& states = view.surfaces.emplace_back();
+                auto material = colour;
+                material.samples = view.samples;
+                states.opaque = pipelines(material);
+                material.invalidateMotion = true;
+                material.emitterPass = true; // Host shaders are always photometric.
+                states.blended = pipelines(material, true);
+            });
             if (quality.layerInspection) {
                 auto count = colour;
+                count.samples = camera.samples;
                 count.countLayers = true;
                 set.layers = pipelines(count);
             }
-            colour.invalidateMotion = true;
-            colour.emitterPass = true; // Host shaders are always photometric.
-            set.blended = pipelines(colour, true);
             if (quality.shadowPages) {
                 const auto pageVs = shader(cfg.shaderDirectory, "page-vs");
                 const auto pagePs = host("page");
@@ -250,9 +289,22 @@ struct Pipeline::Impl final : MapScene {
             }
         }
         constexpr std::array targets{OUTPUT, HDR};
-        post = pipeline({pipelineLayout({postLayout}), load("resolve-vs"),
-                         load(samples == 4 ? "resolve4-ps" : "resolve-ps"), targets, "vsResolve", "psResolve",
-                         true});
+        const auto resolve = load("resolve-vs");
+        prepare([&](Camera& view) {
+            const auto colorInput = [&](unsigned binding) {
+                auto entry = sampled(binding);
+                if (view.samples > 1) {
+                    entry.texture.multisampled = true;
+                    entry.texture.sampleType = wgpu::TextureSampleType::UnfilterableFloat;
+                }
+                return entry;
+            };
+            view.postLayout = skyLayout(5, uniform(0, FRAGMENT), colorInput(1), colorInput(2), sampled(3),
+                                        sampler(4));
+            view.post = pipeline({pipelineLayout({view.postLayout}), resolve,
+                                  load(view.samples == 4 ? "resolve4-ps" : "resolve-ps"), targets,
+                                  "vsResolve", "psResolve", true});
+        });
         resize(cfg.width, cfg.height);
     }
 
@@ -320,21 +372,38 @@ struct Pipeline::Impl final : MapScene {
         if (!w || !h)
             throw std::invalid_argument("Invalid pipeline extent");
         // Render targets keep their own size, images and history.
-        if (!configure(w, h, samples))
+        if (!configure(w, h, camera.samples))
             return;
-        window = {};
-        window = viewImages(size, depth);
+        camera.window = {};
+        camera.window = viewImages(camera, size, depth);
+        if (spareCamera) {
+            spareCamera->window = {};
+            spareCamera->window = viewImages(*spareCamera, size,
+                                             image(size, DEPTH, ATTACH, 1, spareCamera->samples));
+        }
     }
 
-    ViewImages viewImages(wgpu::Extent3D extent, const Image& sceneDepth) const {
+    void switchRaster() {
+        // All previous frames were submitted on the same queue. Both sets
+        // stay resident. configure() also needs the current depth sample count.
+        if (spareSun)
+            std::swap(sun, *spareSun);
+        if (spareCamera) {
+            std::swap(camera, *spareCamera);
+            depth = camera.window.depth;
+        }
+        camera.window.write = 0;
+    }
+
+    ViewImages viewImages(const Camera& view, wgpu::Extent3D extent, const Image& sceneDepth) const {
         ViewImages v;
-        v.hdr = image(extent, HDR, ATTACH, 1, samples);
-        v.motion = image(extent, HDR, ATTACH, 1, samples);
+        v.hdr = image(extent, HDR, ATTACH, 1, view.samples);
+        v.motion = image(extent, HDR, ATTACH, 1, view.samples);
         v.depth = sceneDepth;
         for (auto& buffer : v.history)
             buffer = image(extent, HDR, ATTACH);
         for (unsigned i = 0; i < 2; ++i)
-            v.resolve[i] = skyGroup(postLayout, 5, bind(0, frame), bind(1, v.hdr.view),
+            v.resolve[i] = skyGroup(view.postLayout, 5, bind(0, frame), bind(1, v.hdr.view),
                                     bind(2, v.motion.view), bind(3, v.history[1 - i].view), bind(4, clamp));
         return v;
     }
@@ -350,7 +419,7 @@ struct Pipeline::Impl final : MapScene {
         if (gpu.GetLimits(&supported) != wgpu::Status::Success)
             throw std::runtime_error("WebGPU device limits unavailable");
         detail::validateTargets(list, materials.size(), supported.maxTextureDimension2D);
-        validateTargetMemory(list, samples);
+        validateTargetMemory(list, camera.samples);
         if (display.recorded > 0)
             throw std::logic_error("Present the recorded views before changing targets");
         if (!list.empty() && deformsOnDevice)
@@ -382,7 +451,7 @@ struct Pipeline::Impl final : MapScene {
                 target.view = target.texture.CreateView();
                 const wgpu::TextureViewDescriptor albedo{.format = decoded};
                 target.albedo = target.texture.CreateView(&albedo);
-                target.scene = viewImages(extent, image(extent, DEPTH, ATTACH, 1, samples));
+                target.scene = viewImages(camera, extent, image(extent, DEPTH, ATTACH, 1, camera.samples));
                 // Opaque black until the first view, so monitors never read undefined alpha.
                 auto color = attachment(target.view);
                 color.clearValue = {0, 0, 0, 1};
@@ -456,8 +525,8 @@ struct Pipeline::Impl final : MapScene {
     // and light buffers stay ordered with it, so views need no extra copies.
     bool record(const Packet& packet, const Lighting& lights, const Effects& effects, FrameStats::Totals* stats) {
         auto* const target = select(packet);
-        auto& images = target ? target->scene : window;
-        auto uniforms = detail::constants(packet, lights, effects, resolution, skin.firstDraw());
+        auto& images = target ? target->scene : camera.window;
+        auto uniforms = detail::constants(packet, lights, effects, sun.resolution, skin.firstDraw());
         checkMaps();
         // Reject CPU tail revisions and unsupported packing before acquiring.
         const auto skinning = skins.profile(effects.packedMotion, effects.firstPackedDraw);
@@ -524,24 +593,25 @@ struct Pipeline::Impl final : MapScene {
             commands.End();
         };
         const bool custom = !hosts.empty();
-        pass("Reflective shadow map", light, normals.view, flux.view, sunDepth.view,
+        pass("Reflective shadow map", light, sun.normals.view, sun.flux.view, sun.depth.view,
              [&](auto& cmds) {
                  detail::splitShaders(packet.shadows[0], scene, custom, [&](auto ids, int shader) {
                      draw(cmds, ids, shader < 0 ? lightStates : hosts[size_t(shader)].light);
                  });
              },
              {0, 0, 0, 0});
-        pass("Opaque and transparent", shading, images.hdr.view, images.motion.view, images.depth.view,
+        pass("Opaque and transparent", sun.shading, images.hdr.view, images.motion.view, images.depth.view,
              [&](auto& cmds) {
                  const bool inspect = effects.finish.debug == Finish::layers;
-                 const auto& solid = inspect ? layers.value() : solids;
+                 const auto& solid = inspect ? layers.value() : camera.solids;
                  const auto& cutouts = inspect ? maskedLayers : masked;
                  auto* const opaqueStats = stats ? &stats->opaque : nullptr;
                  auto* const transparentStats = stats ? &stats->transparent : nullptr;
                  detail::splitShaders(packet.opaque, scene, custom, [&](auto run, int shader) {
                      if (shader >= 0) {
-                         const auto& host = hosts[size_t(shader)];
-                         draw(cmds, run, inspect ? host.layers.value() : host.opaque, nullptr, opaqueStats);
+                         const auto index = size_t(shader);
+                         draw(cmds, run, inspect ? hosts[index].layers.value() : camera.surfaces[index].opaque,
+                              nullptr, opaqueStats);
                          return;
                      }
                      detail::drawOpaque(
@@ -552,10 +622,11 @@ struct Pipeline::Impl final : MapScene {
                  if (!packet.transparent.empty()) {
                      detail::splitShaders(packet.transparent, scene, custom, [&](auto run, int shader) {
                          if (shader >= 0) {
-                             const auto& host = hosts[size_t(shader)];
-                             draw(cmds, run, inspect ? host.layers.value() : host.blended, nullptr, transparentStats);
+                             const auto index = size_t(shader);
+                             draw(cmds, run, inspect ? hosts[index].layers.value() : camera.surfaces[index].blended,
+                                  nullptr, transparentStats);
                          } else {
-                             draw(cmds, run, inspect ? solid : blends, nullptr, transparentStats);
+                             draw(cmds, run, inspect ? solid : camera.blends, nullptr, transparentStats);
                          }
                      });
                      if (alternate)
@@ -565,7 +636,7 @@ struct Pipeline::Impl final : MapScene {
              {0, 0, 0, 0});
         pass("Temporal resolve", images.resolve[images.write], output, images.history[images.write].view, {},
              [&](auto& cmds) {
-                 cmds.SetPipeline(post);
+                 cmds.SetPipeline(camera.post);
                  cmds.Draw(3);
              },
              {0, 0, 0, 0});
@@ -598,6 +669,9 @@ std::string Pipeline::adapter() const {
 bool Pipeline::tracing() const {
     return false;
 }
+void Pipeline::switchRaster() {
+    impl_->switchRaster();
+}
 void Pipeline::setMaterialMaps(std::span<const MaterialMap> maps) {
     prepareMaps(maps);
     impl_->replace(maps);
@@ -625,7 +699,7 @@ void Pipeline::configureTargets(std::span<const RenderTarget> list) {
 }
 std::uint64_t Pipeline::targetStorage(unsigned index) const noexcept {
     const auto& items = impl_->display.items;
-    return index < items.size() ? webgpu::targetBytes(items[index].shape, impl_->samples) : 0;
+    return index < items.size() ? webgpu::targetBytes(items[index].shape, impl_->camera.samples) : 0;
 }
 void Pipeline::presentTargets(const Hud& hud, glm::vec4 clear) {
     impl_->presentTargets(hud, clear);

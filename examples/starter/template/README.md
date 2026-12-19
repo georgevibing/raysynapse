@@ -25,6 +25,12 @@ Each model is scaled so its longest side is 1.6 m. The player uses clips named l
 
 `NotoSansCJK-sample.ttf` holds only the characters of the sample greetings. Replace it with a full font before writing your own Japanese, Chinese or Korean text. Missing characters show as a box.
 
+## Switch quality during play
+
+Set `switchQuality` to `true` in [raster.hpp](raster.hpp) and rerun either command above. Walk with WASD and press **Enter** to go from one sample per pixel and a 512 × 512 shadow map to 4× MSAA and a 2048 × 2048 map. Look at the moving silhouette and its shadow. Press **Enter** again to return.
+
+Both settings use the same device and reserve extra GPU memory at startup. If the player cannot allocate it, set `switchQuality` back to `false` and rebuild. This restores the original single profile with one sample per pixel and a 2048 × 2048 shadow map.
+
 ## If something stops
 
 - **A tool is missing.** The message names it and how to install it. Windows needs Node.js 24 and Visual Studio 2022 or newer with Desktop development with C++. The browser build needs Node.js 24, CMake, Ninja and Emscripten.

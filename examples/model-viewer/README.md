@@ -60,7 +60,7 @@ rig-stamp 0.057 0.01242 0.004  0 1 0  0.029 0.00185 0.0003  0.59 0.00009  0.46 0
 
 Keep the box shallow enough to miss nearby faces. Lift must fit inside the box depth. If the projection misses, check the selected draw, local coordinates and face direction. Remove `rig-stamp` to restore the original surface. This adds a separate solid draw and leaves the receiver material unchanged.
 
-A rejected reload leaves the current scene available. Success returns to orbit and retains quality and colour settings. See [match a graded capture](../../docs/controls.md#match-a-graded-capture) for the Windows flags.
+During an active take on an animated rig, **Shift+U** [keeps the camera and frame](../../docs/playback.md#keep-the-camera-take-through-an-edit), including a hold in flight. Keep the same `cut` and `move` keys. A rejected reload leaves the current scene available. To accept an edited camera track, use **U** to restart in orbit and **T** to play it. Both shortcuts retain quality and colour settings. See [match a graded capture](../../docs/controls.md#match-a-graded-capture) for the Windows flags.
 
 ## Controls
 

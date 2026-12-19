@@ -41,6 +41,8 @@ void Device::prepareMaps(std::span<const MaterialMap> maps) const {
 }
 
 void Pipeline::initShadows(const render::Scene& scene, const Quality& quality) {
+    activeRaster = {quality.sceneSamples, quality.shadowResolution};
+    spareRaster = quality.alternateRaster;
     shadowScene = &scene;
     reversedDepth = quality.reversedDepth;
     layerInspection = quality.layerInspection;
@@ -128,6 +130,19 @@ void Pipeline::setShadowPages(const render::shadows::Options& options) {
     }
 }
 
+bool Pipeline::selectRaster(RasterProfile profile) {
+    if (batch || preparing)
+        throw std::logic_error("Change the raster profile between frames");
+    if (activeRaster == profile)
+        return true;
+    if (spareRaster != profile)
+        return false;
+    switchRaster();
+    std::swap(activeRaster, *spareRaster);
+    reset();
+    return true;
+}
+
 void Pipeline::reset() {
     renderer.reset();
     for (auto& view : views)
@@ -150,6 +165,8 @@ void Pipeline::setTargets(std::span<const RenderTarget> list) {
     detail::validateTargets(list, shadowScene->materials.size(), 16384);
     if (std::ranges::equal(list, targets))
         return;
+    if (!list.empty() && spareRaster)
+        throw std::logic_error("Prepared raster profiles require direct rendering without offscreen targets");
     if (!list.empty() && (!photometric || tracing() || !mapState.empty() || bendSize))
         throw std::logic_error("Use photometric raster with CPU deformation and fixed maps for render targets");
     std::vector<RenderTarget> specs(list.begin(), list.end());
@@ -308,6 +325,20 @@ void validatePages(unsigned count, unsigned size, bool directionalRefinement,
     render::shadows::validate(count, size, options);
 }
 void validateQuality(const Quality& quality) {
+    if (const auto& other = quality.alternateRaster) {
+        if (!quality.photometric || quality.tracing != Tracing::raster || quality.computeBend ||
+            quality.skinning || quality.shadowPages || quality.materialMaps || quality.atmosphere ||
+            quality.sampleCutouts || quality.jointFiltering || quality.differentialMotion ||
+            quality.separateCoverage || quality.layerInspection)
+            throw std::invalid_argument(
+                "Prepared profiles require direct photometric raster with CPU poses and fixed maps");
+        if (other->sceneSamples != 1 && other->sceneSamples != 4)
+            throw std::invalid_argument("Use one or four alternate scene samples");
+        if (other->shadowResolution < 32 || other->shadowResolution > 8192)
+            throw std::invalid_argument("Alternate light map resolution must be 32 to 8192");
+        if (*other == RasterProfile{quality.sceneSamples, quality.shadowResolution})
+            throw std::invalid_argument("Choose a distinct alternate raster profile or omit it");
+    }
     if (quality.layerInspection && (quality.tracing != Tracing::raster || quality.separateCoverage))
         throw std::invalid_argument("Layer inspection requires raster without separate transparent coverage");
     if (quality.differentialMotion) {

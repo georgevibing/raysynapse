@@ -2,6 +2,8 @@
 
 Create a small project with your own animated model moving on screen. It includes a sun with shadows, text in several scripts and two custom surface shaders. The same code runs on Windows and in the browser.
 
+Try [two prepared quality settings](../../docs/quality-plan.md#change-coverage-during-gameplay) if your game needs to change shadow detail and coverage during a frame sequence. This is off by default.
+
 ## Create and run
 
 From a RaySynapse checkout:
