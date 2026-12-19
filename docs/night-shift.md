@@ -2,6 +2,12 @@
 
 Night Shift is a short first-person game at a railway ticket counter. Finish one shift, change a prop, then drive the game from your own program. The rules and drawing live in [`game.hpp`](../examples/game/game.hpp). A host supplies the window, input and a [Pipeline or Device](../engine/device/README.md).
 
+## Keep the signal visible at a distance
+
+[Play with Pipeline](https://georgevibing.github.io/raysynapse/night-shift/?pipeline) or run `./dev.cmd game -- --pipeline`. Look for the small red light by the lever. Walk backward with **S**, then move sideways. The glass turns green when you set the route. At a distance the player spreads its emission over the pixels it covers, even if the original sphere fits between sample locations.
+
+For a deliberately small image use `?pipeline&scale=0.25` or add `--scale 0.25`. Compare with `&no-emitter-filter` in the browser or `--no-emitter-filter` on Windows. The brass arm can still cover the light. The original mesh remains in close views, the security feed and the forward renderer. See [the motion comparison](progress.md#keep-the-route-signal-visible).
+
 ## Finish a shift
 
 Install the tools listed in the [player guide](../examples/game/README.md#build-and-play), then run this from the repository root.
@@ -75,9 +81,11 @@ Use Pipeline. Invalid browser parameters leave the original grade in place with 
 
 ### Switch cameras without rebuilding targets
 
-If you use **V** often, start Night Shift with `--pipeline --keep-split` on Windows or `?pipeline&keep-split` in the browser. Or press **K** once in Pipeline before you need the second view. This reserves both layouts at the current resolution. The extra cameras render only when visible.
+On a fresh Windows build, start Night Shift with `--pipeline`. It prepares both camera layouts when the window and full rendered view each fit within 2,073,600 pixels. At 1920×1080 with scale 1 this costs about 84 MiB extra. Only visible cameras draw. Above that limit, with `--low-power` or in the browser, the game starts with the active layout alone.
 
-1. Press **G**. Look for **K ON** and a nonzero idle size. Toggle **V** twice. A matching layout stays ready through the switch.
+Press **K** to override the automatic choice until you quit. Use `--pipeline --active-only` on Windows to save memory or `--pipeline --keep-split` to request both layouts at any size. Use `?pipeline&keep-split` in the browser. An existing CMake cache keeps its ON or OFF preference. Reconfigure with `-DGAME_KEEP_SPLIT_TARGETS:STRING=AUTO` for automatic selection.
+
+1. Press **G**. If the spare is off, press **K**. Look for **K ON** and a nonzero idle size. Toggle **V** twice. A matching layout stays ready through the switch.
 2. Press **K** again to free the spare images. Idle falls to zero. Resetting the shift keeps your choice.
 3. If you see **K ACTIVE ONLY**, the extra layout did not fit. Play continues with just the current views. Press **1** to reduce internal resolution or shrink the window. The game retries on the next layout change.
 

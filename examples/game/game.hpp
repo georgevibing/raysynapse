@@ -15,6 +15,7 @@
 #include <engine/animation/attachments.hpp>
 #include <engine/device/device.hpp>
 #include <engine/device/pacing.hpp>
+#include <engine/render/emitter.hpp>
 #include <engine/render/gameplay.hpp>
 #include <engine/render/renderer.hpp>
 
@@ -80,6 +81,34 @@ struct Status {
     std::string_view message; // Current toast, empty once it fades.
 };
 
+// The route signal has one centered sphere under its actor root. Keep the
+// original mesh for picking and let each camera decide its own footprint.
+struct SignalPolicy : Cutaway::Policy {
+    unsigned lampDraw;
+    mutable const render::FrameView* camera = nullptr;
+
+    static unsigned findLamp(const Station& station) {
+        const auto& scene = station.scene;
+        for (unsigned id = 0; id < scene.draws.size(); ++id)
+            if (std::cmp_equal(scene.nodes[scene.draws[id].node].parent, station.props.signalLamp))
+                return id;
+        return UINT32_MAX;
+    }
+
+    void begin(const render::FrameView& view, const render::Frustum& frustum) const {
+        Cutaway::Policy::begin(view, frustum);
+        camera = &view;
+    }
+    void configure(unsigned id, const render::Material& material, render::DrawStyle& style) const {
+        Cutaway::Policy::configure(id, material, style); // Applies the current red or green emission.
+        if (id == lampDraw && camera) {
+            const auto& scene = world().scene();
+            const auto center = glm::vec3(scene.nodes[scene.draws[id].node].world[3]);
+            render::filterEmissiveSphere(style, *camera, center, props::lever::lampRadius);
+        }
+    }
+};
+
 class Game {
   public:
     explicit Game(const std::filesystem::path& stationPack, bool varnish = false)
@@ -139,9 +168,10 @@ class Game {
     // the same pages, so cameras reuse them and redraw only where casters differ.
     static constexpr unsigned shadowPages = 3, shadowPageSize = 512;
     void configureLighting(bool room, bool lens, bool layerInspection = false,
-                           bool spotShadows = false) {
+                           bool spotShadows = false, bool filter = true) {
         localShadows = spotShadows;
         pipelineView = true; // Session selects Pipeline before the first input frame.
+        lampDraw = filter ? SignalPolicy::findLamp(station) : UINT32_MAX;
         allowLayers = showLayers = layerInspection;
         effects.probes = room ? night_probe::volume() : engine::materials::Probes{};
         effects.center = {0, 1.15f, 2.4f};
@@ -161,6 +191,7 @@ class Game {
     }
     [[nodiscard]] bool won() const { return status_.step == Step::clear; }
     [[nodiscard]] bool layersEnabled() const { return pipelineView && showLayers; }
+    [[nodiscard]] bool emitterFilter() const { return lampDraw != UINT32_MAX; }
 
     // Select all four values atomically, even while paused. R preserves this
     // session preference. J has no effect until a grade has been supplied.
@@ -208,7 +239,19 @@ class Game {
     [[nodiscard]] unsigned layoutChanges() const { return changedLayouts; }
     // The preference survives a restart. An oversized layout can leave it on
     // while only the active views fit. Inspect the result after draw().
-    void setKeepSplit(bool enabled) { keepRequested = enabled; }
+    // A user choice supersedes automatic sizing, including after a resize.
+    void setKeepSplit(bool enabled) {
+        autoKeep = false;
+        keepRequested = enabled;
+    }
+    // Only the Windows example opts in. Never reduce resolution to fit a spare.
+    void prepareSmallViews() { autoKeep = true; }
+    static bool smallViews(unsigned width, unsigned height, float scale) {
+        if (width < 64 || !height || std::uint64_t(width) * height > 1920u * 1080u)
+            return false;
+        const auto image = viewImage<engine::gpu::Pipeline>(width, height, scale, false);
+        return std::uint64_t(image.width) * image.height <= 1920u * 1080u;
+    }
     [[nodiscard]] bool keepSplit() const { return keepRequested; }
     [[nodiscard]] bool splitReady() const { return keptScales.has_value(); }
     // Active (including the monitor), idle, total. Forward has no charge report.
@@ -324,6 +367,7 @@ class Game {
     std::optional<Grade> selectedGrade;
     bool useGrade = false;
     bool allowLayers = false, showLayers = false;
+    unsigned lampDraw = UINT32_MAX;
     float pipelineExposure = Grade{}.exposure();
     void applyGrade() {
         // All three cameras consume the same settings. Pipeline detects an
@@ -344,7 +388,7 @@ class Game {
 #else
     bool keepRequested = false;
 #endif
-    bool pipelineView = false, shownKeep = false;
+    bool pipelineView = false, shownKeep = false, autoKeep = false;
     std::array<std::uint64_t, 4> storage{};
     std::array<std::uint64_t, 3> charges{};
     std::optional<Scales> keptScales;
@@ -1320,6 +1364,8 @@ inline void Game::draw(Display& device, unsigned width, unsigned height, float r
         return;
     }
     constexpr bool physical = std::is_same_v<Display, engine::gpu::Pipeline>;
+    if (physical && autoKeep)
+        keepRequested = smallViews(width, height, renderScale);
     const bool retain = physical && keepRequested;
     const bool split = status_.split && width >= 64;
     const unsigned mainWidth = split ? width / 2 : width;
@@ -1338,7 +1384,8 @@ inline void Game::draw(Display& device, unsigned width, unsigned height, float r
             } else {
                 // A simultaneous camera and resolution change is a request for
                 // two distinct sizes. Keep the outgoing one for the return cut.
-                const bool pair = !resize && shownSplit != split;
+                const bool pair = !resize && shownSplit != split &&
+                                  (!autoKeep || smallViews(width, height, shownScale));
                 const Scales scales{pair && split ? shownScale : renderScale,
                                     pair && !split ? shownScale : renderScale};
                 if (auto views = splitTargets(width, height, scales)) {
@@ -1411,11 +1458,12 @@ inline void Game::draw(Display& device, unsigned width, unsigned height, float r
         render::ViewInput view{
             .camera = lens, .width = viewWidth, .height = viewHeight, .time = time, .cut = cut};
         auto visible = station.cutaway.policy(actors.policy(mask), clerkMotion.anchor, target == sideTarget);
-        const auto policy = render::weather::Policy(station.scene, visible, nullptr, &station.dust.quads());
         const auto index = target == playerTarget ? 0u : target == feedTarget ? 1u : 2u;
         auto* report = showCounts ? &counts[index] : nullptr;
         if constexpr (physical) {
             const bool inspect = showLayers && target != feedTarget;
+            const SignalPolicy signal{visible, target != feedTarget && !inspect ? lampDraw : UINT32_MAX};
+            const auto policy = render::weather::Policy(station.scene, signal, nullptr, &station.dust.quads());
             view.sampling = target == feedTarget || inspect ? render::Sampling::single : render::Sampling::temporal;
             auto grading = effects;
             if (inspect)
@@ -1426,6 +1474,7 @@ inline void Game::draw(Display& device, unsigned width, unsigned height, float r
                 grading.finish.focusDistance = focusDistance();
             device.renderTo(target, view, light, grading, policy, report);
         } else {
+            const auto policy = render::weather::Policy(station.scene, visible, nullptr, &station.dust.quads());
             const auto& packet = renderer.prepare(view, {}, policy);
             device.renderTo(target, packet, light);
             if (report) {

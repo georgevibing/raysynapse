@@ -73,8 +73,28 @@ bool parallelProjection() {return all(float3(frame.vp.x.w,frame.vp.y.w,frame.vp.
 float3 cameraZ() {return float3(frame.vp.x.z,frame.vp.y.z,frame.vp.z.z);}
 float rowScale(float3 r) {return max(max(abs(r.x),abs(r.y)),max(abs(r.z),1e-30));}
 
+// The WebGPU opaque and transparent pipelines share one module. Only
+// transparent draws can carry a footprint. Specialize at pipeline creation.
+#ifdef WEB
+[[vk::constant_id(12)]] const bool emitterPass = false;
+#else
+static const bool emitterPass = true;
+#endif
+
 Varying vsScene(Input v,uint id:SV_InstanceID) {
     Varying o=vertex(v,id,frame.vp);
+    // The photometric path shares this vertex entry with standard raster.
+    // Enlarge only the support of a declared small emitter. Leave clip Z
+    // and W alone so the rasterizer still tests the surface against depth.
+    float4 footprint=instances[o.id].detail;
+    [branch] if(emitterPass && footprint.w==2. && frame.reserved[1].w>0.) {
+        float2 center=(footprint.xy*frame.screen.zw-.5)*float2(2,-2)*o.clip.w;
+        // Bound both diagonals of the filtered square, with margin for a
+        // tessellated silhouette. The pixel shader evaluates the true weight.
+        o.clip.xy-=float2(2,-2)*frame.jitter.xy*o.clip.w;
+        float scale=1.6*(1.+2./max(footprint.z,1e-6));
+        o.clip.xy=center+(o.clip.xy-center)*scale;
+    }
 #ifdef PRECISE_CAMERA
     // Use the same arithmetic on the history path as on the current clip.
     precise float4 previous=frame.previous.apply(o.previous);
@@ -123,6 +143,19 @@ float3 albedoMipColor(float2 du,float2 dv) {
 
 #ifdef SAMPLE_CUTOUTS
 #include "cutouts.slang"
+#endif
+
+#ifdef PHOTOMETRIC
+// Projected equal-area square convolved with a separable unit tent. See
+// render::emitterCoverage. Evaluate before exposure and before the halo.
+float2 emitterIntegral(float2 t) {
+    float2 q=clamp(t,-1.,1.);
+    return .5+q*(1.-.5*abs(q));
+}
+float emitterWeight(float2 distancePx,float widthPx) {
+    float2 w=emitterIntegral(distancePx+.5*widthPx)-emitterIntegral(distancePx-.5*widthPx);
+    return saturate(w.x)*saturate(w.y);
+}
 #endif
 
 struct Result {
@@ -371,6 +404,19 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #endif
 #ifdef PHOTOMETRIC
     light*=frame.reserved[1].w;
+#endif
+    // Keep texture sampling in uniform flow on WebGPU. A fragment-local
+    // return or discard before readSurface invalidates implicit derivatives.
+#ifdef PHOTOMETRIC
+    [branch] if(emitterPass && a.detail.w==2.) {
+        float alpha=a.base.a*emitterWeight(i.clip.xy-a.detail.xy,a.detail.z);
+        if(alpha<=0.) discard;
+        Result source;
+        float3 exposed=a.emissive.rgb*frame.reserved[1].x*frame.reserved[1].w;
+        source.hdr=float4(frame.reserved[0].y==1?float3(0):min(exposed,65000.),alpha);
+        source.motion=float4(0);
+        return source;
+    }
 #endif
     Result o;
     o.hdr=float4(min(light,65000),s.base.a);

@@ -21,6 +21,7 @@ node examples/game/measure/run.mjs --adapter "RTX 4090" [options]
   --local-shadows     Cast spotlight shadows in --renderer pipeline trials
   --compact-shadows   The same with the cheaper soft filter
   --hard-shadows      The same with the cheapest, sharp filter
+  --no-emitter-filter Compare the original signal lamp with --renderer pipeline
   --switch-scale      Switch to 0.75 with V, return at 1. Default stays at 1
   --ticket FINISH     Inspect a parcel on the scripted route. Choose matte or gloss
   --limit-50mbps      Simulate a 50 Mbit/s download with --backend web
@@ -62,7 +63,7 @@ export function parse(args = process.argv.slice(2)) {
         ...fields,
         help: {...flag, short: "h"}, json: flag, strict: flag, "low-power": flag, "switch-scale": flag, "keep-split": flag, "local-shadows": flag, "compact-shadows": flag, "hard-shadows": flag, "limit-50mbps": flag,
         adapter: string, backend: string, mode: string, renderer: string, runs: string, ticket: {...string, multiple: true},
-        native: string, web: string, channel: string, out: string, timeout: string, layers: flag
+        native: string, web: string, channel: string, out: string, timeout: string, layers: flag, "no-emitter-filter": flag
     }})
     if (v.help) return
     assert(v.adapter?.trim(), "Use --adapter with a hardware adapter name, e.g. --adapter 4090")
@@ -83,6 +84,7 @@ export function parse(args = process.argv.slice(2)) {
     const filters = ["local", "compact", "hard"].filter(name => v[name + "-shadows"])
     assert(filters.length < 2, "Choose one of --local-shadows, --compact-shadows and --hard-shadows")
     if (filters.length) assert.equal(renderer, "pipeline", "Use shadow options with --renderer pipeline")
+    if (v["no-emitter-filter"]) assert.equal(renderer, "pipeline", "Use --no-emitter-filter with --renderer pipeline")
     if (backend !== "web" && mode === "probe" && renderer === "forward")
         throw Error("Forward GPU probes require --backend web")
     assert(/^[1-6]$/.test(v.runs ?? "1"), "Use --runs 1 to 6")
@@ -96,6 +98,7 @@ export function parse(args = process.argv.slice(2)) {
         backend, renderer, mode, grade, ticket, channel, out, timeout: Number(v.timeout ?? 180) * 1000, runs: Number(v.runs ?? 1),
         native: resolve(v.native ?? "out/game/player"), web: resolve(v.web ?? "out/game-web/player"),
         limit50: Boolean(v["limit-50mbps"]), keepSplit: Boolean(v["keep-split"]), localShadows: filters[0], layers: v.layers,
+        noEmitterFilter: v["no-emitter-filter"],
         switchScale: Boolean(v["switch-scale"]), lowPower: Boolean(v["low-power"]), adapter: v.adapter.trim(), json: v.json, strict: v.strict
     }
 }
@@ -122,7 +125,7 @@ async function inventory(root, native) {
     return files
 }
 
-export function nativeArgs({renderer, count, mode, png, lowPower, switchScale, keepSplit, localShadows, grade, ticket, layers}) {
+export function nativeArgs({renderer, count, mode, png, lowPower, switchScale, keepSplit, localShadows, grade, ticket, layers, noEmitterFilter}) {
     const args = ["--" + renderer, "--size", "1920x1080", "--no-vsync", "--scale", "1",
         switchScale ? "--measure-switch" : "--measure", "--smoke", String(count)]
     if (keepSplit) args.push("--keep-split")
@@ -134,7 +137,15 @@ export function nativeArgs({renderer, count, mode, png, lowPower, switchScale, k
     if (ticket) args.push("--ticket-run")
     if (ticket === "gloss") args.push("--varnish")
     if (layers) args.push("--layers")
+    if (noEmitterFilter) args.push("--no-emitter-filter")
     return args
+}
+
+export function nativeEmitterFilter(stdout) {
+    const records = stdout.match(/^EmitterFilter .*$/gm)
+    if (!records) return undefined // Older baseline.
+    assert(records.length === 1 && /^EmitterFilter [01]$/.test(records[0]), "Invalid EmitterFilter report")
+    return records[0] === "EmitterFilter 1"
 }
 
 export function nativeLayers(stdout) {
@@ -163,6 +174,7 @@ function nativeRun(root, options) {
     const ticketSurface = options.ticket ? /^TicketSurface (matte|gloss)$/m.exec(stdout)?.[1] ?? null : undefined
     const layersEnabled = options.layers ? nativeLayers(stdout) : undefined
     return {card: {name}, targets, shadowPages, gradeEnabled, ticketSurface, layersEnabled, layouts: layouts ? Number(layouts[1]) : null,
+        emitterFilter: renderer === "pipeline" ? nativeEmitterFilter(stdout) : undefined,
         samples: nativeSamples(stdout), notes: stderr.split(/\r?\n/).filter(Boolean)}
 }
 
@@ -191,6 +203,7 @@ async function run(options) {
         status: "running", started: new Date().toISOString(), revision: revision(),
         host: {platform: platform(), release: release(), cpu: cpus()[0]?.model, node: process.version},
         settings: {mode, runs, renderer, backend, grade: options.grade, ticket: options.ticket, layers: options.layers,
+            noEmitterFilter: options.noEmitterFilter,
             downloadMbit: options.limit50 ? 50 : null,
             keepSplit: options.keepSplit, localShadows: options.localShadows, switchScale: options.switchScale, lowPower: options.lowPower, adapter: options.adapter, channel: options.channel,
             resolution: [1920, 1080], renderScale: 1, smokeFrames: count, warmup, fixedStepSeconds: 1/60, budgetMs},
@@ -220,6 +233,8 @@ async function run(options) {
                     if (options.grade) assert.equal(raw.gradeEnabled, true, "Grade inactive or unreported for " + id)
                     if (options.layers) assert.equal(raw.layersEnabled, true, "Layers inactive or unreported for " + id)
                     if (options.localShadows) assert(raw.shadowPages > 0, "Local shadows inactive or unreported for " + id)
+                    if (options.noEmitterFilter || raw.emitterFilter !== undefined)
+                        assert.equal(raw.emitterFilter, !options.noEmitterFilter, "Signal filter setting mismatch for " + id)
                     if (options.ticket) assert.equal(raw.ticketSurface, options.ticket,
                         id + " requested " + options.ticket + " ticket, saw " + (raw.ticketSurface ?? "no ticket surface"))
                     if (options.keepSplit) {
@@ -231,6 +246,7 @@ async function run(options) {
                     const summary = summarize(raw.samples, mode, options.switchScale)
                     const item = {id, api, renderer: path, trial, card: raw.card, browser: raw.browser, gradeEnabled: raw.gradeEnabled,
                         ticketSurface: raw.ticketSurface, layersEnabled: raw.layersEnabled, targets: raw.targets, layouts: raw.layouts, shadowPages: raw.shadowPages,
+                        emitterFilter: raw.emitterFilter,
                         notes: raw.notes, startupBodyBytes: raw.startupBodyBytes, summary}
                     if (png) {
                         const bytes = readFileSync(png)

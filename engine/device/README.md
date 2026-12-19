@@ -204,6 +204,12 @@ Set [Effects](pipeline.hpp) per frame. Use finite nonnegative strengths and dist
 
 **Temporal.** Select `Sampling::temporal` to accumulate linear HDR history. The [resolve](shaders/resolve.slang) removes projection jitter from motion, rejects depth mismatches and clamps history against a 3 × 3 neighbourhood in YCoCg. Motion and partial coverage reduce reuse. Blended fragments invalidate history at covered pixels. `Sampling::single` disables history. Both paths require filled, direct draws. Pipeline rejects progressive accumulation.
 
+## Filter a distant luminous sphere
+
+For the photometric raster Pipeline, call [filterEmissiveSphere](../render/emitter.hpp) on the draw style for a small spherical emitter. [Supply the centre and radius for this camera](../render/README.md#keep-small-signals-visible). The shared scene vertex shader expands the footprint. The physical scene fragment shader integrates the light and uses the existing transparent blend state and opaque depth test. The shader keeps its original depth values on the expanded mesh. Occlusion at a thin edge is approximate. Alpha invalidates motion history there. No new attachment or light-list entry is needed. On WebGPU the existing transparent pair sets override 12 in both shader stages. Opaque draws leave it off. Rebuild the modules and host together.
+
+This option only reconstructs the source before the bloom threshold. It does not preserve the halo of an arbitrarily dim source. Use ordinary geometry for other device paths, metering, layers, surface inspection, atmospheric views and ray tracing.
+
 ## Inspect raster layers
 
 To find repeated camera coverage, opt in when creating a raster Pipeline. Use the same caller-owned scene, view, lights and ordinary effects for comparison.

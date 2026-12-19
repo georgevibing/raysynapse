@@ -98,7 +98,7 @@ Keys follow physical positions, so WASD works on other layouts too. Click the vi
 
 Press **N** and tap **P** as the parcel falls. Fly around the suspended ticket with **WASD**, **Space** and **Q**. Look with the mouse or arrow keys and hold **Z** to zoom. The game ignores interactions while frozen. Press **P** or **backtick** to restore your previous camera and zoom and continue the drop. This also works from live free flight. **R** resets the shift.
 
-With Pipeline, press **K** before switching views often. Start with `--pipeline --keep-split` on Windows or `?pipeline&keep-split` on the web to move the reservation to startup. The default is off. [Check available layouts and recover](../../docs/night-shift.md#switch-cameras-without-rebuilding-targets) if the status says **K ACTIVE ONLY**. Use **K** again to give back the extra memory.
+With Pipeline, a fresh Windows build prepares both views up to 1080p pixel count by default, except with `--low-power`. Use `--pipeline --active-only` to save memory. Use `--pipeline --keep-split` on Windows or `?pipeline&keep-split` on the web to request both at startup. [Check available layouts and recover](../../docs/night-shift.md#switch-cameras-without-rebuilding-targets) if the status says **K ACTIVE ONLY**. Use **K** again to give back the extra memory.
 
 Press **G** to see draws and target pixels for the main camera and the counter monitor. During play, press **V** to add the overhead camera. Compare **2** at native resolution with **1** at 0.75×. The main and overhead pixel counts fall while the monitor stays at 320 × 240. **0** restores the starting scale. Pixel counts measure target area, so they cannot tell you how many times a pixel was shaded or how long a frame took. Press **G** again to stop counting.
 
@@ -160,6 +160,7 @@ In interactive play, `window.nightShift.frozen` and `window.nightShift.stats` re
 | `--pack PATH` | Station pack. Defaults to `night-line.pack` beside the executable |
 | `--size WxH` | Initial client or smoke size, 16 to 8192 pixels per side. Defaults to 1280x720 |
 | `--layers` | Start the camera coverage view with Pipeline. Use `?pipeline&layers` in Chromium. Press I to restore shading. Omit the option for regular play. |
+| `--no-emitter-filter` | Compare the distant red or green route signal with its original mesh. Use `?pipeline&no-emitter-filter` in Chromium. Pipeline filters the tiny lamp by default in the main and split views. The monitor feed, layer inspection and forward renderer always use the mesh. |
 | `--varnish` | Change roughness over printed ink only. Works with either renderer. |
 | `--ticket-run` | Start a smoke test with a [parcel inspection](measure/README.md#compare-printed-finishes). |
 | `--scale S` | Render the 3D views at 0.25 to 2 times the window size, in play and smoke runs. Defaults to 1 |

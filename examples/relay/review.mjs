@@ -44,6 +44,7 @@ try {
     await press('c');await wait('Uncached');await press('c');
     await press('Space'); await wait('Reply');
     await press('p');await wait('paused');
+    await press('Shift+u');await wait('Reply paused');await shot('kept-ui');
     await press('1');await wait('Low');
     await press('2');await wait('High');
     await press('Backquote'); await wait('Flight');
@@ -72,13 +73,16 @@ try {
       const timing=timed && timingProbe(gpu,false), payload=trackPayload(gpu);
       const status=()=>m.UTF8ToString(m._status());
       function check(ok){if(!ok||errors.length) throw Error(errors.join(' ') || status());}
-      const load=window.loadFile=async (i,bad=false)=>{
+      const load=window.loadFile=async (i,bad=false,keep=false)=>{
         const file=i?'spare.rig':'relay.rig';
         m.FS.writeFile('/'+file,bad?new TextEncoder().encode('SKIN0001'):new Uint8Array(await (await fetch(file)).arrayBuffer()));
-        check(!!m._load(i)!==bad);
+        const start=performance.now();
+        check(!!(keep?m._loadRig(i,1):m._load(i))!==bad);
+        return performance.now()-start;
       };
       check(m._init(canvas.width,canvas.height));
       await load(0);
+      window.keep=()=>m._loadRig(0,1);
       window.hold=(code,down)=>check(m._key(code,down));
       window.look=(dx,dy)=>m._look(dx,dy);
       window.key=code=>{check(m._key(code,1));check(m._key(code,0));};
@@ -115,10 +119,20 @@ try {
       await shot('rejected');await shot('low',[49]);await shot('returned',[50]);await page.evaluate(async()=>{window.key(192);window.hold(87,1);await window.frame(.04);window.hold(87,0);});
       await shot('forward');await page.evaluate(()=>window.look(7,3));await shot('flight');
       await shot('orbit',[192]);await shot('transition',[32]);
-      for(let i=3;i<=27;i+=3)save('blend-'+i,await page.evaluate(async()=>{
-        await window.frame(1/60); await window.frame(1/60); await window.frame(1/60);
-        return window.frame(0,true);
-      }));
+      for(const take of ['blend','reload']){
+        if(take==='reload')await page.evaluate(()=>[82,76,76,32].forEach(window.key));
+        for(let i=1;i<=27;i++){
+          await page.evaluate(()=>window.frame(1/60));
+          if(i===6&&take==='reload'){
+            await shot('before-reload');
+            console.log('Reload ms',await page.evaluate(()=>window.loadFile(0,false,true)));
+          }
+          if(i%3===0||i===7)await shot(take+'-'+i);
+        }
+      }
+      await shot('interrupted',[32,32,80]);
+      assert.equal(await page.evaluate(()=>window.keep()),0);
+      await shot('kept');
       await page.evaluate(()=>window.loadFile(1));await shot('spare');
       await page.evaluate(()=>window.loadFile(0));await shot('restored');
     }else{

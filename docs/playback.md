@@ -20,14 +20,18 @@ In Blender, export the edited model as a GLB with **Animation** enabled. Keep th
 node engine/animation/compile.mjs --require-clip out/counter/counter.glb out/viewer-web/player/demo.rig
 ```
 
-Wait for **Updated**, then press **U**. The compiler replaces the file in one step. If no clip targets the exported scene, it keeps the previous rig. Check the selected scene, action and Animation setting, export again and retry. A clip can hold a single pose. Step with **J/L** to check the movement.
+Wait for **Updated**, then press **Shift+U** to keep the current action or **U** to start the first clip. The compiler replaces the file in one step. If no clip targets the exported scene, it keeps the previous rig. Check the selected scene, action and Animation setting, export again and retry. A clip can hold a single pose. Step with **J/L** to check the movement.
 
 - **Windows** rereads the paths supplied at launch. To share the file above, open `out/viewer/player/model-viewer.exe out/viewer-web/player/demo.rig`. For another player path, change the output argument to match.
 - **Chromium** rereads the fixed files for `?stage`, `?rig` or `?stage&rig`. The combined view uses `demo.pack`, `demo.stage` and `demo.rig` beside `index.html`. If serving the counter example from `out/counter/web`, use `out/counter/web/demo.rig` as the output. Dropped GLBs, Pocket Cosmos and the built-in browser camera have no reloadable file set.
 
-**U** starts the first clip in the new orbit and leaves any take or flight. Quality and Studio settings carry over. Initial seek and pause arguments apply at startup. Finish replacing every matching file before pressing the key. The player reads them separately and rebuilds the scene synchronously. Expect a short pause. Use this while authoring.
+To compare edits, press **N** to select an action and **L** to pause and step. Check its name in the window title or browser inspector. Reorder the actions in Blender, export, recompile and press **Shift+U**. The clip number can change. The name, playback speed, play or pause state and fraction of the clip stay the same. Halfway through a two-second action becomes two seconds into a four-second edit. A zero-duration clip starts at zero.
 
-If validation fails, the current scene stays available. Correct the file indicated by the title or notification and press **U** again. If a device failure also prevents restoration of the previous pipeline, relaunch with known-good files. The [reload check](viewer-review.md#check-a-live-replacement) exercises both refusal and recovery.
+Give actions unique, stable names in Blender. **Shift+U** matches the full compiled name exactly, including case. Generated names such as `Clip0` can follow export order. If the selected name is missing, blank or ambiguous, the old scene remains active. Restore the name and retry or use **U** to accept the new first clip.
+
+Both shortcuts return to orbit and keep quality and Studio settings. To test a transition, press **M** and then **Shift+U** during the fade. Both named clips keep their own progress and the fade keeps its elapsed time. If either name changed, restore it. Interrupting a fade with another blend leaves a mixed pose without a source clip. Resume playback, let it finish and retry, or use **U** to restart. Try the same edit in [Relay](../examples/relay/README.md) with **Space** and **Shift+U**. During a take it follows the take's play or pause state, including a hold in flight. Initial seek and pause arguments apply at startup. Finish replacing all files before reloading. The player reads them separately and rebuilds synchronously. Expect a short pause.
+
+If validation fails, correct the file indicated by the title or notification and retry. If a device failure also prevents restoration of the previous pipeline, relaunch with known-good files. The [reload check](viewer-review.md#check-a-live-replacement) exercises both refusal and recovery.
 
 ## Check a rig before opening the player
 

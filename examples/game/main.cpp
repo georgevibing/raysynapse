@@ -200,6 +200,7 @@ struct Display {
     bool varnish = false, ticketRun = false, layers = false;
     bool localShadows = false;
     gpu::PageFilter shadowFilter = gpu::PageFilter::soft;
+    bool emitterFilter = true, activeOnly = false;
 };
 class Session {
   public:
@@ -231,11 +232,18 @@ class Session {
             atlas = night_probe::bake();
             quality.environment = &atlas;
         }
-        game_.configureLighting(display.probes, display.lens, display.layers, display.localShadows);
+        game_.configureLighting(display.probes, display.lens, display.layers, display.localShadows,
+                                display.emitterFilter);
         if (display.grade && !game_.setGrade(*display.grade))
             throw std::invalid_argument("Invalid colour grade. See game.exe --help for ranges");
-        if (display.keepSplit)
+        if (display.activeOnly)
+            game_.setKeepSplit(false);
+        else if (display.keepSplit)
             game_.setKeepSplit(true);
+#ifdef SHIFT_AUTO_SPLIT_TARGETS
+        else if (!config.preferLowPower)
+            game_.prepareSmallViews();
+#endif
         pipeline_ = std::make_unique<gpu::Pipeline>(game_.scene(), config, quality);
     }
     const char* renderer() const { return pipeline_ ? "pipeline" : "forward"; }
@@ -316,6 +324,7 @@ class Session {
     [[nodiscard]] bool layersEnabled() const { return game_.layersEnabled(); }
     // Resident local shadow pages after the last view. Zero with the option off.
     [[nodiscard]] unsigned shadowPages() const { return pipeline_ ? pipeline_->shadowStats().pages : 0; }
+    [[nodiscard]] bool emitterFilter() const { return game_.emitterFilter(); }
     bool toggleGrade() { return game_.toggleGrade(); }
     [[nodiscard]] bool splitReady() const { return pipeline_ && game_.splitReady(); }
     [[nodiscard]] double targetBytes(unsigned index) const { return game_.targetBytes(index); }
@@ -421,7 +430,8 @@ EMSCRIPTEN_KEEPALIVE int startGame(unsigned width, unsigned height, double scale
                           .localShadows = bool(flags & (128 | 256 | 512)),
                           .shadowFilter = flags & 512   ? engine::gpu::PageFilter::hard
                                           : flags & 256 ? engine::gpu::PageFilter::compact
-                                                        : engine::gpu::PageFilter::soft});
+                                                        : engine::gpu::PageFilter::soft,
+                          .emitterFilter = !(flags & 1024)});
         adapterText = session->adapter();
         for (const auto& note : session->notes())
             notesText += (notesText.empty() ? "" : "\n") + note;
@@ -455,6 +465,7 @@ EMSCRIPTEN_KEEPALIVE int gameTicketSurface() { return session ? session->ticketS
 EMSCRIPTEN_KEEPALIVE unsigned gameShadowPages() { return session ? session->shadowPages() : 0; }
 EMSCRIPTEN_KEEPALIVE int gameGradeEnabled() { return session && session->gradeEnabled(); }
 EMSCRIPTEN_KEEPALIVE int gameLayers() { return session && session->layersEnabled(); }
+EMSCRIPTEN_KEEPALIVE int gameEmitterFilter() { return session && session->emitterFilter(); }
 EMSCRIPTEN_KEEPALIVE int gameToggleGrade() { return session && session->toggleGrade(); }
 EMSCRIPTEN_KEEPALIVE int gameSplitReady() { return session && session->splitReady(); }
 EMSCRIPTEN_KEEPALIVE double gameTargetBytes(unsigned index) {
@@ -653,7 +664,9 @@ Usage
 Options
   --pipeline       Photometric lights, shadows, probes and temporal anti-aliasing
   --keep-split     Reserve both camera layouts at startup with --pipeline
+  --active-only    Skip the automatic 1080p camera reservation with --pipeline
   --layers         Inspect camera coverage before depth testing with --pipeline
+  --no-emitter-filter  Use the original route signal mesh at every distance
   --exposure EV    Pipeline exposure offset from -4 to 4 stops (default 0)
   --temperature T  Pipeline white balance from -1 cool to 1 warm (default 0)
   --contrast C     Pipeline contrast from 0.5 to 1.8 (default 1.13)
@@ -736,8 +749,12 @@ Options parse(const std::vector<std::wstring>& args) {
             options.help = true;
         else if (arg == L"--keep-split")
             options.display.keepSplit = true;
+        else if (arg == L"--active-only")
+            options.display.activeOnly = true;
         else if (arg == L"--layers")
             options.display.layers = true;
+        else if (arg == L"--no-emitter-filter")
+            options.display.emitterFilter = false;
         else if (arg == L"--pipeline")
             options.display.pipeline = true;
         else if (arg == L"--low-power")
@@ -842,6 +859,8 @@ Options parse(const std::vector<std::wstring>& args) {
         throw std::invalid_argument("--visible only applies to --smoke");
     if (forward && options.display.pipeline)
         throw std::invalid_argument("Choose either --forward or --pipeline");
+    if (options.display.activeOnly && (!options.display.pipeline || options.display.keepSplit))
+        throw std::invalid_argument("Use --active-only with --pipeline and without --keep-split");
     if (!options.display.pipeline && options.display.keepSplit)
         throw std::invalid_argument("Add --pipeline to select --keep-split");
     if (!options.display.pipeline && options.display.layers)
@@ -1138,6 +1157,8 @@ Paths locate(const Options& options) {
 }
 
 void warn(const Session& session) {
+    if (std::string_view(session.renderer()) == "pipeline")
+        std::cout << "EmitterFilter " << int(session.emitterFilter()) << '\n';
     for (const auto& note : session.notes())
         std::cerr << "Night Shift warning. " << note << '\n';
 }

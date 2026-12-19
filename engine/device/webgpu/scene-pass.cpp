@@ -165,14 +165,22 @@ RenderPipeline ScenePass::pipeline(const Program& program, bool transparent, boo
         else if (transparent && i != 0)
             colors[i].writeMask = ColorWriteMask::None;
     }
+    // Matches transport.slang. Specialize the existing blend pair without
+    // changing shader packaging, the pipeline count or the draw loop.
+    const ConstantEntry emitter{.key = "12", .value = 1.0};
+    const auto* constants = transparent && program.emitterPass ? &emitter : nullptr;
     const FragmentState fragment{.module = program.fragment,
                                  .entryPoint = program.ps,
+                                 .constantCount = constants ? 1u : 0u,
+                                 .constants = constants,
                                  .targetCount = program.colors.size(),
                                  .targets = program.colors.empty() ? nullptr : colors.data()};
     RenderPipelineDescriptor desc{
         .layout = program.layout,
         .vertex = {.module = program.vertex,
                    .entryPoint = program.vs,
+                   .constantCount = constants ? 1u : 0u,
+                   .constants = constants,
                    .bufferCount = post ? 0u : 1u,
                    .buffers = post ? nullptr : &vertices},
         .primitive = {.topology = lines ? PrimitiveTopology::LineList : PrimitiveTopology::TriangleList,

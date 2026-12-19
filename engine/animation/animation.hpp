@@ -86,6 +86,12 @@ class Player {
     [[nodiscard]] bool bound() const { return rig && !world.empty(); }
     [[nodiscard]] bool boundTo(const Rig& asset) const { return bound() && rig == &asset; }
     bool play(int clip, bool loop = true, float fadeSeconds = 0);
+    // Resume on this player's bound rig, matching both live cursors by exact, unique clip names.
+    // Retain normalized times, loop modes and fade timing. A zero-length loop starts at zero,
+    // a completed one-shot stays at the end. Frozen pose fades cannot be transferred.
+    // Refusal leaves this player untouched. The host owns speed, pause and motion history.
+    // Reapply layers, morph overrides and IK, then skin to refresh bounds and seed new history.
+    bool resumeFrom(const Player& prior);
     bool advance(double dt);
     // Sample a clip absolutely, discarding fades. Looping samples wrap at the end.
     bool seek(double seconds);

@@ -20,7 +20,7 @@
     .eyebrow { margin:0 0 2px; font-size:9.5px; letter-spacing:.2em; text-transform:uppercase; color:var(--brass); }
     .plaque h1 { margin:0; font:500 18px/1.15 Georgia,'Times New Roman',serif; letter-spacing:.04em; }
     .plaque span { font-size:11px; color:var(--muted); letter-spacing:.03em; }
-    .pill { top:14px; right:16px; max-width:min(52vw,460px); padding:7px 12px; border-radius:999px; display:flex; align-items:center; gap:8px; font:12px/1.3 ui-monospace,Consolas,monospace; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .pill { top:14px; right:16px; box-sizing:border-box; max-width:min(52vw,512px); padding:7px 12px; border-radius:14px; display:flex; align-items:center; gap:8px; font:12px/1.3 ui-monospace,Consolas,monospace; overflow-wrap:anywhere; }
     .dot { width:7px; height:7px; flex:none; border-radius:50%; background:var(--brass); box-shadow:0 0 8px rgba(212,173,100,.6); }
     .pill.warn { border-color:rgba(226,120,109,.55); color:#ffd4cf; }
     .pill.warn .dot { background:var(--warn); box-shadow:0 0 8px rgba(226,120,109,.7); }
@@ -49,7 +49,7 @@
     <span><kbd>Drag</kbd>Orbit</span><span><kbd>Space</kbd>Blend clip</span><span><kbd>P</kbd>Pause</span>
     <span><kbd>J</kbd><kbd>L</kbd>Step 0.1s</span><span><kbd>B</kbd>Lamp</span><span><kbd>C</kbd>Cache</span><span><kbd>1</kbd><kbd>2</kbd>Low/High</span>
     <span><kbd>`</kbd>Flight (<kbd>WASD</kbd><kbd>QE</kbd>)</span><span><kbd>Tab</kbd>Switch key</span>
-    <span><kbd>U</kbd>Reload</span><span><kbd>R</kbd>Reset</span>
+    <span><kbd>U</kbd>Reload</span><span><kbd>Shift+U</kbd>Keep playback</span><span><kbd>R</kbd>Reset</span>
   </footer>
   <section id="fatal" class="fatal" role="alert" aria-live="assertive" hidden>
     <div class="fatal-card">

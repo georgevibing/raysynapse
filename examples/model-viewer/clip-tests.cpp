@@ -316,14 +316,35 @@ void testClipSwitchesAndScrub(const std::filesystem::path& ribbon) {
     require(player.selectClip(1, 0.25f) && player.step(scene, 0.0625), "Fast switch failed");
     requireNearVec3(tip.position, {0.668671875f, 0.7118359375f, 0.3f}, 1e-4f, "Wrong quarter fade");
     const auto previous = tip.position;
+
+    // Replace at 25% of the blend. Restoring only "lift" jumps to the unmixed tip.
+    auto incoming = *player.actor();
+    std::swap(incoming.rig.clips[0], incoming.rig.clips[1]);
+    auto edited = scene;
+    edited.vertices.back().position = {9, 8, 7}; // Unrelated history must never enter the first frame.
+    ClipPlayer resumed;
+    resumed.attachActor(edited, incoming, {.packedMotion = true}, &player);
+    const auto& newTip = edited.vertices.at(resumed.actor()->firstVertex + 5);
+    require(resumed.clipIndex() == 0 && resumed.clipName() == "lift" && !resumed.looping() && resumed.consumeCut(),
+            "Reordered replacement lost the selected action or history cut");
+    requireNearVec3(newTip.position, previous, 1e-6f, "Reload dropped the outgoing action");
+    requireNearVec3(glm::vec3(newTip.color), previous, 1e-6f, "Reload retained unrelated motion");
+
     require(player.step(scene, 0.0625) && !player.pendingCut(), "Fast switch reset history");
     const glm::vec3 halfway{0.5325f, 0.71875f, 0.3f};
     requireNearVec3(tip.position, halfway, 1e-4f, "Wrong live midpoint at 125 ms");
     requireNearVec3(glm::vec3(tip.color), previous, 1e-4f, "Lost previous tip during fade");
+    require(resumed.step(edited, .0625) && !resumed.pendingCut(), "First moving frame failed after reload");
+    requireNearVec3(newTip.position, tip.position, 1e-6f, "Reload drifted on the first moving frame");
+    requireNearVec3(glm::vec3(newTip.color), previous, 1e-6f, "First moving frame lost the previous tip");
 
     // Interrupt at the midpoint. The second fade starts from the visible blend.
     require(player.selectClip(0, 0.25f) && player.step(scene, 0), "Reverse switch failed");
     requireNearVec3(tip.position, halfway, 1e-4f, "Interrupted fade jumped");
+    const auto revision = edited.deform.revision;
+    requireThrows([&] { resumed.attachActor(edited, incoming, {}, &player); }, "Interrupted blend was resumed");
+    require(edited.deform.revision == revision && resumed.clipName() == "lift" && resumed.time() == .125,
+            "Rejected reload changed the destination");
     require(player.setPlaying(false) && player.step(scene, 0.5) && player.time() == 0,
             "Paused fade consumed playback time");
     requireNearVec3(tip.position, halfway, 1e-4f, "Paused blend moved");
@@ -465,6 +486,50 @@ void testValidationAndErrorRecovery(const std::filesystem::path& ribbon) {
     require(!moved.active() && moved.clipCount() == 0, "clear() did not reset ClipPlayer");
 }
 
+void testNamedReload(const std::filesystem::path& ribbon) {
+    ClipPlayer player;
+    requireThrows([&] { (void)player.reloadOptions(); }, "Inactive player accepted named reload");
+    auto original = player.loadRig(ribbon, {.speed = .5});
+    require(player.seek(.5) && player.setPlaying(false) && player.publish(original), "Cannot pause at 25%");
+    const auto keep = player.reloadOptions();
+    auto stage = makeStaticTriangleScene();
+    auto next = engine::animation::appendActor(stage, ribbon);
+    next.rig.clips.front().name = "Bend";
+    requireThrows([&] { player.attachActor(stage, next, keep); }, "Case-insensitive match accepted");
+    next.rig.clips.front().name = "bend";
+    next.rig.clips.push_back(next.rig.clips.front());
+    requireThrows([&] { player.attachActor(stage, next, keep); }, "Ambiguous replacement accepted");
+    require(!player.playing() && player.time() == .5 && player.clipName() == "bend" && player.matches(original),
+            "Rejected action replaced the working playback");
+
+    // Plain reload accepts index zero even when names do not identify a unique source.
+    for (const char* name : {"bend", "", "  "}) {
+        auto copy = stage;
+        auto actor = next;
+        actor.rig.clips[0].name = name;
+        ClipPlayer plain;
+        plain.attachActor(copy, std::move(actor));
+        require(plain.playing() && plain.clipIndex() == 0 && plain.time() == 0, "Plain reload changed");
+        requireThrows([&] { (void)plain.reloadOptions(); }, "Ambiguous or blank source action accepted");
+    }
+
+    next.rig.clips[0].name = "other";
+    auto& longer = next.rig.clips[1];
+    longer.duration *= 2;
+    for (auto& track : longer.tracks)
+        for (auto& t : track.times) t *= 2;
+    player.attachActor(stage, std::move(next), {}, &player);
+    require(player.clipIndex() == 1 && player.clipName() == "bend" && !player.playing() && player.time() == 1,
+            "Named reload lost phase, name or pause");
+    requireNearVec3(stage.vertices.back().position, original.vertices.back().position, 1e-5f,
+                    "Retimed action did not publish the same first pose");
+    require(player.setPlaying(true), "Cannot resume reloaded clip");
+    auto restored = player.loadRig(ribbon, {}, &player);
+    require(player.playing() && player.time() == .5 && player.speed() == .5 &&
+                player.step(restored, .25) && player.time() == .625,
+            "Playing action did not resume after reload");
+}
+
 void testRestOnlyAndPackedLimits(const std::filesystem::path& ribbon) {
     engine::render::Scene scene;
     auto actor = engine::animation::appendActor(scene, ribbon);
@@ -476,6 +541,7 @@ void testRestOnlyAndPackedLimits(const std::filesystem::path& ribbon) {
     requireThrows([&] { player.attachActor(scene, actor, {.packedMotion = true}); },
                   "Initial motion packing silently dropped alpha");
     player.attachActor(scene, std::move(actor));
+    requireThrows([&] { (void)player.reloadOptions(); }, "Rest-only actor accepted named reload");
     require(player.active() && !player.playing() && !player.setPlaying(true) && !player.seek(1.0) &&
                 player.clipIndex() == -1 && player.clipCount() == 0 && player.duration() == 0.0,
             "Rest-only rig should stay at the bind pose");
@@ -858,6 +924,7 @@ int main(int argc, char** argv) try {
     testClipSwitchesAndScrub(argv[1]);
     testCutAndSeekMotionResetThroughPipeline(argv[1]);
     testValidationAndErrorRecovery(argv[1]);
+    testNamedReload(argv[1]);
     testRestOnlyAndPackedLimits(argv[1]);
     testMixedRanges(argv[1]);
     testSurfaceFrames(argv[1]);

@@ -137,11 +137,12 @@ export function passTimes(passes, renderer, split) {
     return [light, scene, resolve, gpu, null]
 }
 
-export function playerQuery({count, renderer, switchScale, keepSplit, localShadows, lowPower, grade, ticket, layers}) {
+export function playerQuery({count, renderer, switchScale, keepSplit, localShadows, lowPower, grade, ticket, layers, noEmitterFilter}) {
     return "?measure" + (switchScale ? "=switch" : "") + "&smoke=" + count + "&" + renderer +
         (keepSplit ? "&keep-split" : "") + (localShadows ? "&" + localShadows + "-shadows" : "") + (lowPower ? "&low-power" : "") +
         (grade ? "&" + new URLSearchParams(grade) : "") +
-        (ticket ? "&ticket-run" : "") + (ticket === "gloss" ? "&varnish" : "") + (layers ? "&layers" : "")
+        (ticket ? "&ticket-run" : "") + (ticket === "gloss" ? "&varnish" : "") + (layers ? "&layers" : "") +
+        (noEmitterFilter ? "&no-emitter-filter" : "")
 }
 
 export function browserLayers(status, runtimeValue) {
@@ -249,6 +250,7 @@ export async function browserRun(root, files, options) {
         return {
             card, targets: result.targets, shadowPages: result.shadowPages, gradeEnabled: result.gradeEnabled, ticketSurface: result.ticketSurface,
             layersEnabled: options.layers ? browserLayers(status, result.layerState) : undefined,
+            emitterFilter: renderer === "pipeline" ? status.emitterFilter : undefined,
             layouts: status.smoke.layouts ?? null,
             browser: browser.version(), notes: status.notes, warnings, lastPasses: result.lastPasses,
             startupBodyBytes: loaded.reduce((n, item) => n + item.bytes, 0), resources, samples, passes

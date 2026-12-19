@@ -88,6 +88,78 @@ void timeline() {
     check(!sampleCues(cues, 0, 1e8, 1, hits) && hits.empty(), "bounded cue work");
 }
 
+void resumePlayback() {
+    auto rig = arm(), edited = rig;
+    std::swap(edited.clips[0], edited.clips[1]);
+    Player live, staged;
+    check(live.bind(rig) && live.play(0) && live.seek(1.5) && live.play(1, false, 1) &&
+              live.advance(.25) && staged.bind(edited) && staged.resumeFrom(live),
+          "resume a running fade by name");
+    // The outgoing push loops during the fade. The incoming turn must stop on its final step.
+    for (double step : {0., .375, .5}) {
+        if (step > 0)
+            check(live.advance(step) && staged.advance(step), "advance both players");
+        check(staged.clip() == 0 && staged.time() == live.time() &&
+                  staged.finished() == live.finished() &&
+                  close(glm::vec3(staged.joints()[2][3]), glm::vec3(live.joints()[2][3])) &&
+                  staged.weights()[0] == live.weights()[0],
+              "both cursors and the fade continue after reordering");
+    }
+
+    auto shorter = rig;
+    shorter.vertices[0].position.z = 1;
+    shorter.clips[0].duration = 1;
+    for (auto& track : shorter.clips[0].tracks)
+        track.times.back() = 1;
+    auto vertices = shorter.vertices;
+    check(live.play(0, false) && live.seek(1) && staged.bind(shorter) && staged.resumeFrom(live) &&
+              staged.time() == .5 && !staged.finished() && staged.skin(vertices) &&
+              close(vertices[0].position, {3, .625f, 1}), // Cubic tangent remains one unit per second.
+          "changed duration preserves phase on the new mesh");
+    const auto atEdit = vertices[0].position;
+    check(staged.skin(vertices, true) && close(glm::vec3(vertices[0].color), atEdit) &&
+              staged.advance(.5) && staged.skin(vertices, true) && staged.finished() &&
+              close(vertices[0].position, {4, 1, 1}) && close(glm::vec3(vertices[0].color), atEdit),
+          "seed zero motion then pack the replacement pose as previous");
+    check(live.seek(2) && staged.resumeFrom(live) && staged.time() == 1 && staged.finished(),
+          "a completed one-shot stays at the new endpoint");
+
+    auto hold = rig;
+    hold.clips[0].duration = 3;
+    check(live.bind(hold) && staged.bind(hold) && live.play(0) && live.seek(.9) &&
+              staged.resumeFrom(live) && staged.time() == .9,
+          "unchanged duration preserves exact seconds without a phase round trip");
+}
+
+void refusePlayback() {
+    auto rig = arm();
+    Player live;
+    check(live.bind(rig) && live.play(0) && live.play(1, false, 1) && live.advance(.25),
+          "prepare live fade");
+    auto refuse = [&](const Rig& replacement) {
+        Player staged;
+        check(staged.bind(replacement) && staged.play(0, false) && staged.seek(.5) &&
+                  !staged.resumeFrom(live) && staged.boundTo(replacement) && staged.clip() == 0 &&
+                  staged.time() == .5 && close(staged.locals()[0].translation, {.5f, 0, 0}) &&
+                  staged.advance(1.5) && staged.finished(),
+              "failed resume preserves the staged cursor, pose and loop flag");
+    };
+    auto bad = rig;
+    bad.clips[0].name = "Push";
+    refuse(bad); // Outgoing name missing even though the incoming clip matches.
+    bad = rig;
+    bad.clips.push_back(rig.clips[1]);
+    refuse(bad);
+    check(live.play(0, true, 1), "interrupt fade");
+    refuse(rig);
+    check(live.bind(bad) && live.play(1), "play duplicate source clip by index");
+    refuse(rig);
+    auto blank = rig;
+    blank.clips[0].name = " ";
+    check(live.bind(blank) && live.play(0), "play unnamed clip by index");
+    refuse(blank);
+}
+
 void skinRuns() {
     auto rig = arm();
     rig.clips.clear();
@@ -169,6 +241,8 @@ void deformation() {
 
 int main() try {
     timeline();
+    resumePlayback();
+    refusePlayback();
     skinRuns();
     deformation();
     return 0;

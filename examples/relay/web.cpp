@@ -22,8 +22,11 @@ EMSCRIPTEN_KEEPALIVE int init(unsigned w, unsigned h) {
         return 1;
     });
 }
+EMSCRIPTEN_KEEPALIVE int loadRig(int which, int keepPlayback) {
+    return checked([&] { return app->load(which ? "/spare.rig" : "/relay.rig", keepPlayback != 0); });
+}
 EMSCRIPTEN_KEEPALIVE int load(int which) {
-    return checked([&] { return app->load(which ? "/spare.rig" : "/relay.rig"); });
+    return loadRig(which, 0);
 }
 EMSCRIPTEN_KEEPALIVE int frame(double dt, unsigned w, unsigned h) {
     return checked([&] {

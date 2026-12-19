@@ -89,7 +89,7 @@ async function initWebGPU() {
   return device;
 }
 
-async function loadRig(idx, startup = false) {
+async function loadRig(idx, { startup = false, keepPlayback = false } = {}) {
   const file = RIGS[idx];
   if (!file || !mod || fatal) return false;
   const seq = ++loadSeq;
@@ -106,7 +106,8 @@ async function loadRig(idx, startup = false) {
     if (seq !== loadSeq || fatal) return false;
     if (!bytes.byteLength) throw new Error(`${file} is empty`);
     mod.FS.writeFile(`/${file}`, bytes);
-    const ok = Boolean(mod._load(idx));
+    // Keep playing during fetch. Transfer the live pose at installation time.
+    const ok = Boolean(mod._loadRig(idx, Number(keepPlayback)));
     lastTime = 0;
     if (!ok) throw new Error(readStatus() || `${file} rejected`);
     active = idx; note = ''; lastCppStatus = readStatus();
@@ -142,7 +143,7 @@ function wireEvents() {
     if (!vk) return;
     e.preventDefault();
     if (vk === 9) { if (!e.repeat) void loadRig(active ^ 1); return; }
-    if (vk === 85) { if (!e.repeat) void loadRig(active); return; }
+    if (vk === 85) { if (!e.repeat) void loadRig(active, { keepPlayback: e.shiftKey }); return; }
     if (e.repeat && vk !== 74 && vk !== 76) return;
     note = ''; safe(() => { if (!mod._key(vk, 1)) throw Error(readStatus()); syncHud(); });
   });
@@ -214,13 +215,13 @@ async function start() {
   const createRelay = typeof m.default === 'function' ? m.default : m.createRelay;
   if (typeof createRelay !== 'function') throw new Error('relay.js did not export createRelay.');
   mod = await createRelay({ canvas, preinitializedWebGPUDevice: device, printErr: (t) => t && console.error('[relay]', t) });
-  for (const fn of ['_init', '_load', '_status', '_frame', '_key', '_look', '_blur', '_flying', 'UTF8ToString'])
+  for (const fn of ['_init', '_loadRig', '_status', '_frame', '_key', '_look', '_blur', '_flying', 'UTF8ToString'])
     if (typeof mod?.[fn] !== 'function') throw new Error(`relay.js is missing ${fn}.`);
   if (typeof mod.FS?.writeFile !== 'function') throw new Error('relay.js is missing FS.writeFile.');
   const [w, h] = frameSize(true);
   canvas.width = w; canvas.height = h;
   if (!mod._init(w, h)) throw new Error(readStatus() || 'Renderer initialization failed.');
-  if (!(await loadRig(0, true))) return;
+  if (!(await loadRig(0, { startup: true }))) return;
   if (!mod._frame(0, w, h)) throw new Error(readStatus() || 'Initial frame failed.');
   await device.queue.onSubmittedWorkDone();
   if (fatal || window.errors.length) throw new Error(window.errors[0] || 'WebGPU validation error.');

@@ -18,6 +18,19 @@ For [live mesh replacement](../../docs/streaming.md), reserve `MeshStream` pages
 
 Before upload, call [`applyRoughnessMask`](roughness.hpp) on a linear RGBA8 ORM texture with a base-resolution coverage span and a multiplier in [0, 1]. Each mip keeps its own green value outside the covered area. The other channels and geometry stay intact. The operation takes a CPU copy of the coverage and performs no uploads. Sharing a texture or UVs shares the edit. See [the two-pixel example](../../docs/fx.md#paint-roughness-under-a-mask) for application order, layout and error handling.
 
+## Keep small signals visible
+
+Include `<engine/render/emitter.hpp>` and give a photometric raster camera a single-sided opaque sphere, with uniform emission and no textures. In your draw policy retain the current `FrameView` from `begin`. Apply material and gameplay overrides first. Pass the fresh draw style, the current world-space centre and radius to the helper in `configure`.
+
+```cpp
+if (id == indicator && style.visible)
+    engine::render::filterEmissiveSphere(style, view, center, radius);
+```
+
+See [the per-camera policy](../../examples/game/game.hpp) for a working example. Only request this on normal colour views. Use a convex mesh like `sphere(radius, 16, 8)` with a uniform world scale. The radius argument includes that scale. Use the same length units as the camera. The helper uses the view height and projection, so match the camera aspect to the render size.
+
+A projected radius of at most 1.5 pixels selects a square with the projected disc's on-axis area. Each pixel receives a tent-weighted fraction. This sets the draw to transparent, disables casting and indirect drawing, and reserves all of `style.detail`. Apply it last. A false return leaves the supplied style untouched. Start with a new style for each frame and view. Do not copy the adjusted style to another camera. Skip the call to restore ordinary rendering. Use full geometry for nearby lights and for materials whose texture, reflections or shadow must survive at this scale. See [device limits](../device/README.md#filter-a-distant-luminous-sphere).
+
 ## Physical lighting inputs
 
 The [optional spot controls](../device/README.md#experimental-coverage-and-selection) extend the light upload. For an empty list keep the four zero words. Otherwise word 7 is the second grid's positive axial depth threshold as float bits, or zero. Both the threshold and the 256 depth slices use clip W for perspective. For [parallel views](../../docs/cameras.md#light-a-parallel-view), supply the matching eye in `FrameView::eyeTime.xyz` and standard 0–1 depth. Measure distance along the normalized spatial Z row of the view-projection matrix from the eye plane. Clip W stays one for XY projection.

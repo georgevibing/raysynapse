@@ -37,6 +37,16 @@ struct Instrument {
     Instrument(const Instrument&) = delete;
     Instrument& operator=(const Instrument&) = delete;
 
+    // Both actions must stay unambiguous, including the next Space press.
+    bool uniqueActions() const {
+        const auto& actions = actor.rig.clips;
+        const auto unique = [&](const char* name) {
+            return std::count_if(actions.begin(), actions.end(),
+                                 [&](const auto& clip) { return clip.name == name; }) == 1;
+        };
+        return unique("Call") && unique("Reply");
+    }
+
     void pose(bool sampled) {
         if (!sampled || !(reuse ? cache.publish() : actor.skin(scene, player)))
             throw std::runtime_error("Cannot pose the telegraph key");

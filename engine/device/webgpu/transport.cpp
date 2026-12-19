@@ -214,6 +214,7 @@ struct Pipeline::Impl final : MapScene {
             }
         }
         program.invalidateMotion = true;
+        program.emitterPass = quality.photometric;
         if (quality.separateCoverage) {
             program.mask = 0xau;
             alternate = pipelines(program, true);
@@ -238,6 +239,7 @@ struct Pipeline::Impl final : MapScene {
                 set.layers = pipelines(count);
             }
             colour.invalidateMotion = true;
+            colour.emitterPass = true; // Host shaders are always photometric.
             set.blended = pipelines(colour, true);
             if (quality.shadowPages) {
                 const auto pageVs = shader(cfg.shaderDirectory, "page-vs");

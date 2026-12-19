@@ -19,7 +19,7 @@ The [Chromium download rule](https://chromedevtools.github.io/devtools-protocol/
 
 ## Keep both camera layouts ready
 
-Compare a camera switch with and without a ready set of images. Use the same Pipeline player for both runs. Build with the standard settings below. `GAME_KEEP_SPLIT_TARGETS` now controls the starting preference only and defaults to off.
+Compare a camera switch with and without a ready set of images. Use the same Pipeline player for both runs. Configure the Windows build with `cmake -S examples/game -B out/game -DGAME_KEEP_SPLIT_TARGETS:STRING=OFF` and run `cmake --build out/game` before this comparison. The browser starts with the active layout alone on a fresh build. To restore the Windows default, replace `OFF` with `AUTO`, rebuild and repeat the first command in a fresh output folder. Expect one layout at 1080p. [Automatic selection](../../../docs/night-shift.md#switch-cameras-without-rebuilding-targets) keeps the active layout alone for large views and low power.
 
 ```powershell
 node examples/game/measure/run.mjs --adapter 4090 --renderer pipeline --mode check --out out/game-measure/active
@@ -65,6 +65,8 @@ node examples/game/measure/run.mjs --adapter 4090 --mode probe --out out/game-me
 - Add `--runs 3` for repeated comparisons. The order alternates forward then Pipeline, Pipeline then forward, forward then Pipeline. Inspect every run and retain outliers. Keep the display refresh, power mode, drivers, compiler settings and background load fixed and record them beside the report.
 - Use `--backend native` or `--backend web` to isolate one API. Select `--renderer pipeline` or `--renderer forward` for one path. For a nondefault build, point `--native` or `--web` at its **player** directory. Use a fresh `--out` for every command.
 - `--strict` sets exit code 3 when measured thresholds are missed. Otherwise a completed measurement exits with 0 even on a miss. Setup, rendering and validation failures exit with 1. `--json` prints the report on stdout. Run `node examples/game/measure/run.mjs --help` for all options.
+
+To compare the route signal, repeat a `--renderer pipeline` run with `--no-emitter-filter` in a fresh folder. Check `trials[].emitterFilter` for the configured setting. It does not indicate whether the lamp was small enough to filter on a given frame. Older players omit the field and cannot verify an explicit bypass.
 
 ## Inspect camera layers
 

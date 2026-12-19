@@ -3,7 +3,31 @@ import {strict as assert} from "node:assert"
 import {test} from "node:test"
 import {warmup, duration, prefix, budgetMs, nativeSamples, stats, summarize} from "./metrics.mjs"
 import {browserLayers, confirmAdapter, passTimes, playerQuery} from "./webgpu.mjs"
-import {nativeArgs, nativeLayers, parse} from "./run.mjs"
+import {nativeArgs, nativeEmitterFilter, nativeLayers, parse} from "./run.mjs"
+
+test("the signal filter bypass reaches both Pipeline players and reports its configuration", () => {
+    for (const mode of ["check", "time", "probe"]) {
+        const args = ["--adapter", "4090", "--mode", mode]
+        assert.throws(() => parse([...args, "--no-emitter-filter"]), /--renderer pipeline/)
+        args.push("--renderer", "pipeline")
+        const count = mode === "check" ? prefix : warmup + duration
+        const base = {...parse(args), count}
+        const bypass = {...parse([...args, "--no-emitter-filter"]), count}
+        const combined = {...parse([...args, "--hard-shadows", "--no-emitter-filter"]), count}
+        assert.match(playerQuery(combined), /&hard-shadows(?:&|$)/)
+        assert.match(playerQuery(combined), /&no-emitter-filter(?:&|$)/)
+        assert(nativeArgs(combined).includes("--hard-shadows"))
+        assert(nativeArgs(combined).includes("--no-emitter-filter"))
+        assert(!nativeArgs(base).includes("--no-emitter-filter"))
+        assert.doesNotMatch(playerQuery(base), /no-emitter-filter/)
+        assert.deepEqual(nativeArgs(bypass), [...nativeArgs(base), "--no-emitter-filter"])
+        assert.equal(playerQuery(bypass), playerQuery(base) + "&no-emitter-filter")
+    }
+    assert.equal(nativeEmitterFilter("EmitterFilter 1\r\nRenderer pipeline\r\n"), true)
+    assert.equal(nativeEmitterFilter("EmitterFilter 0\n"), false)
+    assert.equal(nativeEmitterFilter("Renderer pipeline\n"), undefined)
+    assert.throws(() => nativeEmitterFilter("EmitterFilter 1\nEmitterFilter 0"))
+})
 
 test("layers require an explicit Pipeline run on both APIs in every measurement mode", () => {
     for (const mode of ["check", "time", "probe"]) {
