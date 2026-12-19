@@ -14,7 +14,7 @@ struct DrawStyle {
     glm::vec3 emissive;
     glm::vec4 detail{};
     bool visible = true, castsShadow = true, indirect = true;
-    float padding = 0;
+    float padding = 0; // Metres added to the draw's bounds. Starts as Material::displacement. Add to it.
     // Restrict only the direct ShadowView queues. A clipped background can
     // receive projected shadows while remaining a caster in local pages and rays.
     bool castsShadowMap = true;
@@ -231,8 +231,10 @@ class Renderer {
             packet.refreshShadows[i] = shadows[i].refresh;
             packet.shadowVP[i] = shadows[i].viewProjection;
         }
-        for (size_t i = 0; i < scene.materials.size(); ++i)
+        for (size_t i = 0; i < scene.materials.size(); ++i) {
+            scene.materials[i].checkDisplacement();
             packet.wireframe[i] = scene.materials[i].wireframe;
+        }
         packet.gpuDriven =
             input.gpuDriven && std::ranges::none_of(packet.wireframe, [](bool w) { return w; });
         scene.updateVisibility(visible);
@@ -271,6 +273,7 @@ class Renderer {
             style.detail.w = m.unlit ? 1.f : 0.f;
             style.blend = m.blend;
             style.parameters = m.parameters;
+            style.padding = m.displacement;
             policy.configure(id, m, style);
             inst.base = style.base;
             inst.emissive = glm::vec4(style.emissive, m.reflection);
@@ -283,7 +286,10 @@ class Renderer {
                 inst.inverseTranspose[3] = style.parameters;
             // Keep instance history and ray-visible data current even offscreen.
             const bool enabled = visible[d.node] && style.visible;
-            if constexpr (requires { packet.classify(id, enabled, m, style); })
+            // A packet that keeps per-draw history can also take the restart flag.
+            if constexpr (requires { packet.classify(id, enabled, m, style, restart); })
+                packet.classify(id, enabled, m, style, restart);
+            else if constexpr (requires { packet.classify(id, enabled, m, style); })
                 packet.classify(id, enabled, m, style);
             if (!enabled)
                 continue;
