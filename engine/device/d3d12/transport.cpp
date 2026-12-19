@@ -10,6 +10,7 @@
 #include "overlay.hpp"
 #include "output.hpp"
 #include "targets.hpp"
+#include "ambient-occlusion.hpp"
 #include <algorithm>
 #include <bit>
 #include <cstdio>
@@ -94,7 +95,9 @@ struct StudioTimestamps {
 };
 #endif
 
-ComPtr<ID3D12RootSignature> transportSignature(ID3D12Device& gpu, bool physical, bool pages, bool sky) {
+// With ambient occlusion the signature ends with its field, at root parameter *field.
+ComPtr<ID3D12RootSignature> transportSignature(ID3D12Device& gpu, bool physical, bool pages, bool sky,
+                                               bool occlusion, UINT* field) {
     const D3D12_DESCRIPTOR_RANGE material{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 1, 0, 0};
     const D3D12_DESCRIPTOR_RANGE fields{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 4, 0, 0};
     const D3D12_DESCRIPTOR_RANGE maps{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, UINT_MAX, 10, 0, 0};
@@ -132,7 +135,14 @@ ComPtr<ID3D12RootSignature> transportSignature(ID3D12Device& gpu, bool physical,
                 D3D12_TEXTURE_ADDRESS_MODE_WRAP),
         compare, sampler(2, D3D12_FILTER_MIN_MAG_MIP_POINT, D3D12_TEXTURE_ADDRESS_MODE_CLAMP)};
     const size_t count = sky ? params.size() : size_t(pages ? ATMOSPHERE : physical ? PAGE_TABLE : LOCALS);
-    return signature(gpu, std::span(params).first(count), std::span(samplers).first(pages ? 3 : 1));
+    std::vector<D3D12_ROOT_PARAMETER> used(params.begin(), params.begin() + std::ptrdiff_t(count));
+    if (occlusion) {
+        auto parameter = srv(5);
+        parameter.Descriptor.RegisterSpace = 1;
+        *field = UINT(used.size());
+        used.push_back(parameter);
+    }
+    return signature(gpu, used, std::span(samplers).first(pages ? 3 : 1));
 }
 
 struct TransportStates {
@@ -140,6 +150,7 @@ struct TransportStates {
     ComPtr<ID3D12RootSignature> mesh, screen;
     ComPtr<ID3D12RootSignature> screenLinear; // screen plus the view's exposure state, last parameter.
     UINT linearState = 0;                     // Root parameter of that state.
+    UINT occlusionField = 0;                  // Root parameter of the ambient occlusion field, if reserved.
     Sides light, opaque, blended, caster;
     std::optional<Sides> masked, integrated, alternate, layers, maskedLayers;
     Pipeline resolve;
@@ -181,13 +192,13 @@ struct TransportStates {
         const bool physical = quality.photometric, pages = quality.shadowPages != 0,
                    sky = quality.atmosphere != nullptr;
         const UINT samples = quality.sceneSamples;
-        mesh = transportSignature(*ctx.gpu.Get(), physical, pages, sky);
+        mesh = transportSignature(*ctx.gpu.Get(), physical, pages, sky, quality.ambientOcclusion, &occlusionField);
         const auto pixel = [&](std::string name) {
             return dir / ((sky ? "atmosphere-" : physical ? "physical-" : "") + name + "-ps.dxil");
         };
-        const std::string scene = trace   ? "ray"
-                                  : pages ? detail::pageProgram(quality)
-                                          : "scene";
+        // Ambient occlusion has its own camera programs. The stock ones stay as they are.
+        const std::string scene = std::string(quality.ambientOcclusion ? "occlusion-" : "") +
+                                  (trace ? "ray" : pages ? detail::pageProgram(quality) : "scene");
         const auto vertex = quality.differentialMotion      ? "physical-motion-scene-vs.dxil"
                             : quality.directionalRefinement ? "pages-scene-vs.dxil"
                             : physical                      ? "physical-scene-vs.dxil"
@@ -415,6 +426,9 @@ struct Pipeline::Impl {
     // Quality::outputPass: automatic exposure and HDR for the window.
     d3d12::OutputPass mapping;
     detail::OutputTrack track{d3d12::OutputPass::SLOTS};
+    // Quality::ambientOcclusion: the camera depth is typeless so the pass can read it.
+    d3d12::OcclusionPass occlusion;
+    bool readableDepth = false;
     Output request;
     OutputState state;
     bool hdrActive = false;
@@ -531,6 +545,10 @@ struct Pipeline::Impl {
             if (alternate)
                 lightTargets(*alternate);
         }
+        if (quality.ambientOcclusion) {
+            occlusion.create(context, config.shaderDirectory, quality.sceneSamples);
+            readableDepth = true;
+        }
         display.create(context, static_cast<HWND>(config.window), config.width, config.height);
         resize(config.width, config.height);
         if (quality.outputPass)
@@ -621,6 +639,8 @@ struct Pipeline::Impl {
         clear.DepthStencil = {sceneDepth && reverse ? 0.f : 1.f, 0};
         auto desc = imageDesc(w, h, DEPTH_FORMAT, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
         desc.SampleDesc.Count = samples;
+        if (sceneDepth && readableDepth)
+            desc.Format = DXGI_FORMAT_R32_TYPELESS;
         return context.create(desc, D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_HEAP_TYPE_DEFAULT, L"Depth", &clear);
     }
     d3d12::Resource makeColor(unsigned w, unsigned h, UINT samples) {
@@ -774,7 +794,7 @@ struct Pipeline::Impl {
     }
     void windowViews(const Raster& set) {
         using namespace d3d12;
-        context.gpu->CreateDepthStencilView(set.window.depth.Get(), nullptr, dsv.cpu(set.dsv));
+        depthStencilView(*context.gpu.Get(), *set.window.depth.Get(), dsv.cpu(set.dsv));
         for (UINT i = HDR; i < COUNT; ++i)
             colorViews(set, i);
         postViews(set, heap);
@@ -853,6 +873,8 @@ struct Pipeline::Impl {
                     track.forget(i);
                     if (mapping.ready())
                         mapping.release(i);
+                    if (occlusion.ready())
+                        occlusion.release(i);
                 }
                 for (UINT i = 0; i < maxTargets; ++i)
                     views->hud.setFeed(context, i, nullptr);
@@ -879,7 +901,7 @@ struct Pipeline::Impl {
         std::vector<TargetView> next;
         next.reserve(list.size());
         for (size_t i = 0; i < list.size(); ++i) {
-            next.push_back(createTarget(context, list[i], samples, reverse, descriptors));
+            next.push_back(createTarget(context, list[i], samples, reverse, descriptors, readableDepth));
             next.back().imageBytes = bytes[i];
         }
         const auto albedo = feedView(true);
@@ -910,6 +932,8 @@ struct Pipeline::Impl {
             track.forget(i);
             if (mapping.ready())
                 mapping.release(i);
+            if (occlusion.ready())
+                occlusion.release(i);
         }
         v.targets = std::move(next);
         v.drawn = std::move(drawn);
@@ -1078,6 +1102,11 @@ struct Pipeline::Impl {
             if (!views->drawn[packet.target])
                 frame.temporal.x = 0;
         }
+        const bool accumulate = packet.view.sampling == render::Sampling::temporal;
+        if (occlusion.ready())
+            frame.occlusion = occlusion.prepare(context, outputSlot, viewWidth, viewHeight, effects.ambientOcclusion,
+                                                packet.view.reset || (offscreen && !views->drawn[packet.target]),
+                                                accumulate);
         auto& list = slot.begin(context, frame, packet.instances);
         if (offscreen)
             views->failed = true; // Cleared once this view is submitted.
@@ -1149,6 +1178,11 @@ struct Pipeline::Impl {
             list.SetGraphicsRootShaderResourceView(LOCALS, localData->GetGPUVirtualAddress());
             list.SetGraphicsRootDescriptorTable(ATLAS, active.gpu(RESERVED));
         }
+        // Any buffer serves while the field is off: the shader reads it only with a strength.
+        if (occlusion.ready())
+            list.SetGraphicsRootShaderResourceView(states.occlusionField, frame.occlusion.x > 0
+                                                                              ? occlusion.field(outputSlot)
+                                                                              : localData->GetGPUVirtualAddress());
         if (atmosphere)
             list.SetGraphicsRootDescriptorTable(ATMOSPHERE, active.gpu(firstMaterial - 1));
         geometry.bind(list);
@@ -1262,6 +1296,16 @@ struct Pipeline::Impl {
         if (states.alternate)
             draw(packet.transparent, *states.alternate, stats ? &stats->transparent : nullptr);
         finish(HDR);
+        if (occlusion.ready() && occlusion.running()) {
+            auto& depth = offscreen ? *offscreen->images[TargetView::DEPTH].Get() : *raster->window.depth.Get();
+            occlusion.record(context, list, outputSlot, UINT(offscreen ? offscreen->cursor : cursor), depth,
+                             *surface(*raster, MOTION, offscreen).Get(),
+                             detail::occlusionFrame(frame.vp, glm::vec3(frame.eyeTime), glm::vec2(frame.jitter.z, frame.jitter.w),
+                                                    viewWidth, viewHeight, effects.ambientOcclusion,
+                                                    occlusion.history(), accumulate, unsigned(frame.temporal.y), reverse),
+                             effects.ambientOcclusion);
+            list.SetDescriptorHeaps(1, heaps);
+        }
 #ifdef ENGINE_STUDIO_BENCHMARK
         timer.mark(list, StudioTimestamps::RESOLVE_START);
 #endif
@@ -1352,6 +1396,7 @@ Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
       height(config.height), bendSize(quality.computeBend ? impl_->skin.bindPose().size() : 0),
       photometric(quality.photometric), jointFiltering(quality.jointFiltering) {
     outputPass = quality.outputPass;
+    occlusionReserved = quality.ambientOcclusion;
     initShadows(scene, quality);
     if (tracing())
         renderer.output().masks.resize(scene.draws.size());
