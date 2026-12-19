@@ -292,6 +292,7 @@ After `./dev check` and at every `shot` step, both players write an identical pr
     { "handle": "0:0", "name": "ground", "model": "ground", "position": [0, 0, 0], "yaw": 0, "scale": [1, 1, 1], "visible": true, "clip": null, "graphState": null },
     { "handle": "1:0", "name": "player", "model": "robot.pack", "position": [0, 0, -8], "yaw": 3.14159, "scale": [0.761905, 0.761905, 0.761905], "visible": true, "clip": null, "graphState": "move" }
   ],
+  "hud": { "hostOverlay": true, "problemChannel": true, "lines": ["Hello!", "WASD move"] },
   "game": {}
 }
 ```
@@ -314,17 +315,19 @@ void state(host::StateWriter& out) const override {
 - **Codex, Gemini CLI, Cursor and other AGENTS-aware tools** read `AGENTS.md` automatically at the project root.
 - **Playwright for headless browser checks**: install `playwright-core` and Chromium into `out/tools/playwright` (`npm --prefix out/tools/playwright install --no-save playwright-core && npx --prefix out/tools/playwright playwright-core install chromium`) or set `PLAYWRIGHT_PATH` to an existing `playwright-core` folder matching the installed Chromium build (for example `playwright-core@1.66.0` for `chromium-1259`). `./dev doctor --json` detects installed `ms-playwright/chromium-*` folders and prints exact platform-specific commands.
 
-## Linux containers without a GPU (software WebGPU)
+## Machines without a GPU (Linux containers)
 
-Browser rendering stays **WebGPU-only** everywhere. On Linux hosts and cloud CI containers where `/dev/dri/renderD*` is absent or inaccessible (or when `RAYSYNAPSE_SOFTWARE_GPU=1` is set), `./dev doctor`, `./dev check --web --json` and `./dev shot --web` automatically launch headless Chromium with Dawn's Vulkan SwiftShader software WebGPU adapter (`--enable-unsafe-webgpu --enable-features=Vulkan --use-vulkan=swiftshader --enable-unsafe-swiftshader --ignore-gpu-blocklist --disable-gpu-sandbox`), and `support.js` retries `requestAdapter({ forceFallbackAdapter: true })` only when the hardware adapter request returns `null`.
+Browser rendering stays **WebGPU-only** everywhere. **Headless `./dev check --web`, `./dev shot --web` and running the game on a machine without a hardware GPU do not work yet.** Chromium's Dawn Vulkan SwiftShader software WebGPU adapter currently loses the graphics device after 3–7 frames (tracked in [docs/roadmap.md#parked-issues](roadmap.md#parked-issues)) and reports `RS-RUN-SOFTWARE-ADAPTER` with `device.lost` `reason` and `message` instead of a shader error.
 
-Whenever Chromium runs on a software WebGPU adapter, JSON output sets `softwareAdapter: true` (in `players.web.softwareAdapter` for `check`, top-level `softwareAdapter` for `shot`, and `checks.gpu.softwareAdapter` for `doctor`) and text output adds `[software WebGPU; timings not hardware-representative]` so nobody mistakes CPU-emulated frame times for real GPU performance. Use `--frames 10 --timeout 180` on slow CI CPUs.
+- **What works without a GPU:** `./dev build --web`, `./dev build --windows` (on Windows), compiling C++23 and Slang shaders, importing models (`game.json` validation), `./dev docs`, `./dev doctor --json`, `./dev compare`, and the portable Node test suite.
+- **What needs a hardware GPU:** `./dev check`, `./dev shot`, and running either player.
 
 ## Limits
 
-- Browser rendering is WebGPU-only and requires desktop Chromium with a hardware or Linux SwiftShader software WebGPU adapter.
+- Browser rendering is WebGPU-only and requires desktop Chromium with a hardware WebGPU adapter. Software WebGPU (Linux SwiftShader) loses the device after a few frames and is not usable yet (see [roadmap.md#parked-issues](roadmap.md#parked-issues)).
+- The starter HUD greeting at `y=22` cycles through 6 languages every 2 s by elapsed time (not OS locale), so captures at 2–4 s show `"Γειά σου!"` even when `state.locale` is `"en-US"`.
 - Headless browser runs require Playwright (`PLAYWRIGHT_PATH` or installed in `out/tools/playwright` or `node_modules`).
 - `./dev check --windows` enables the D3D12 debug layer by default, which requires the Windows Graphics Tools optional feature (`--no-debug` skips it on machines without Graphics Tools).
 - Runtime C++ exceptions report the phase (`createGame`, `Game::update`, `Game::draw`, `capture`), frame reached and exception message; exact source file and line are included only when debug symbols provide them, otherwise the message states plainly that the source location is unavailable.
-- Frame timings reported by `check` and `shot` are indicative single-run measurements (and software WebGPU timings on Linux containers are not hardware-representative); do not treat them as serial GPU benchmarks while other builds share the GPU.
+- Frame timings reported by `check` and `shot` are indicative single-run measurements; do not treat them as serial GPU benchmarks while other builds share the GPU.
 - `docs/errors.md` and `game.schema.json` cover starter tools and `game.json`; custom CMake targets or third-party tools report generic `RS-BUILD-FAILED` until parsed.

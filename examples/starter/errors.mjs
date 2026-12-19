@@ -305,6 +305,12 @@ export const CODES = Object.freeze({
     cause: 'The WebGPU device emitted an uncapturederror event or lost the graphics device during execution.',
     fix: 'Inspect the WebGPU validation message, fix the shader/binding/pipeline issue, and rerun ./dev check --web --json.',
   },
+  'RS-RUN-SOFTWARE-ADAPTER': {
+    category: 'Run',
+    summary: 'Software WebGPU adapter lost the graphics device',
+    cause: 'Chromium\'s software WebGPU adapter (SwiftShader) on a machine without a GPU lost the graphics device after a few frames (known limitation tracked in docs/roadmap.md#parked-issues).',
+    fix: 'Known limitation (docs/roadmap.md#parked-issues, Linux software WebGPU). Without a GPU you can still build both players (./dev build), compile shaders, run ./dev doctor, ./dev docs and Node tests; run ./dev check and ./dev shot on a machine with a hardware GPU.',
+  },
   'RS-RUN-TIMEOUT': {
     category: 'Run',
     summary: 'Command timed out',

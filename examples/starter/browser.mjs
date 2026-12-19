@@ -242,7 +242,7 @@ export function launchArgs(disableWebgpu, env = process.env, locale = 'en-US', {
   ];
 }
 
-function classifyWebFailure(state, consoleErrors, pageErrors) {
+export function classifyWebFailure(state, consoleErrors, pageErrors, { softwareAdapter = false } = {}) {
   const problems = [];
   if (state?.support && state.support.ok === false) {
     const fix = Array.isArray(state.support.steps) && state.support.steps.length
@@ -258,6 +258,22 @@ function classifyWebFailure(state, consoleErrors, pageErrors) {
   const stage = (state?.frames ?? 0) > 0 || /Game::(?:update|draw)/.test(state?.failurePhase ?? '') ? 'run' : 'start';
   const errorText = String(state?.error ?? '');
   const phase = state?.failurePhase || (stage === 'run' ? 'Game::update' : 'createGame');
+  const lost = state?.deviceLost;
+  const isSoftwareDeviceLoss = softwareAdapter && (
+    Boolean(lost) ||
+    /device was lost|Device was destroyed|Instance reference no longer exists/i.test(errorText) ||
+    consoleErrors.some((e) => /device was lost|Device was destroyed|Instance reference no longer exists/i.test(e))
+  );
+  if (isSoftwareDeviceLoss) {
+    const reason = lost?.reason || 'unknown';
+    const detail = lost?.message || errorText || consoleErrors.find((e) => /device|lost|destroyed/i.test(e)) || '';
+    const frameNote = Number.isInteger(state?.frames) ? ` at frame ${state.frames}` : '';
+    problems.push(makeProblem('RS-RUN-SOFTWARE-ADAPTER', {
+      stage,
+      message: `Software WebGPU adapter lost the graphics device${frameNote} (device.lost reason: ${reason}${detail ? `; message: ${detail}` : ''}).`,
+    }));
+    return { stage, problems };
+  }
   if (/Graphics error\.|device was lost|uncaptured/i.test(errorText)) {
     problems.push(makeProblem('RS-RUN-WEBGPU-ERROR', { stage, message: errorText }));
   } else if (errorText) {
@@ -382,6 +398,7 @@ export async function runWebSmoke({
         frames: window.game?.frames ?? 0,
         error: window.game?.error ?? '',
         failurePhase: window.game?.failurePhase ?? '',
+        deviceLost: window.game?.deviceLost ?? null,
         support: window.game?.support ?? null,
         adapter: window.game?.adapter ?? null,
         timing: window.game?.timing ?? null,
@@ -390,7 +407,7 @@ export async function runWebSmoke({
       const adapterName = [info.adapter?.vendor, info.adapter?.architecture, info.adapter?.description].filter(Boolean).join(' ');
       const softwareAdapter = detectSoftwareAdapter(info);
       if (info.state !== 'done' || pageErrors.length || consoleErrors.some((e) => /uncaptured|validation|Graphics error/i.test(e))) {
-        const failed = classifyWebFailure(info, consoleErrors, pageErrors);
+        const failed = classifyWebFailure(info, consoleErrors, pageErrors, { softwareAdapter });
         return {
           ok: false,
           stage: failed.stage,
@@ -515,6 +532,7 @@ export async function runWebScript({
         frames: window.game?.frames ?? 0,
         error: window.game?.error ?? '',
         failurePhase: window.game?.failurePhase ?? '',
+        deviceLost: window.game?.deviceLost ?? null,
         support: window.game?.support ?? null,
         adapter: window.game?.adapter ?? null,
       }));
@@ -522,7 +540,7 @@ export async function runWebScript({
       adapterName = [info.adapter?.vendor, info.adapter?.architecture, info.adapter?.description].filter(Boolean).join(' ');
       const softwareAdapter = detectSoftwareAdapter(info);
       if (info.state !== 'script') {
-        const failed = classifyWebFailure(info, consoleErrors, pageErrors);
+        const failed = classifyWebFailure(info, consoleErrors, pageErrors, { softwareAdapter });
         return { ok: false, stage: failed.stage, frames: info.frames, medianMs: 0, worstMs: 0, adapter: adapterName, softwareAdapter, shots: [], rawLog: logLines.join('\n'), problems: failed.problems };
       }
 
@@ -548,7 +566,7 @@ export async function runWebScript({
           info = await readInfo().catch(() => info);
           lastFrame = Math.max(lastFrame, info.frames ?? i);
           if (evalErr && !info.error) info = { ...info, error: evalErr };
-          const failed = classifyWebFailure(info, consoleErrors, pageErrors);
+          const failed = classifyWebFailure(info, consoleErrors, pageErrors, { softwareAdapter });
           return { ok: false, stage: failed.stage, frames: lastFrame, medianMs: 0, worstMs: 0, adapter: adapterName, softwareAdapter, shots, rawLog: logLines.join('\n'), problems: failed.problems };
         }
         lastFrame = i + 1;

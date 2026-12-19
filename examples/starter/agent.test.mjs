@@ -12,7 +12,7 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { deflateSync } from 'node:zlib';
 import { AUTO_RUN_SENTINEL, absoluteBasisMessage, acquireProjectLock, buildPlayer, pruneRunDirs } from './agent.mjs';
-import { detectSoftwareAdapter, launchArgs, runWebScript, runWebSmoke } from './browser.mjs';
+import { classifyWebFailure, detectSoftwareAdapter, launchArgs, runWebScript, runWebSmoke } from './browser.mjs';
 import { check as checkWebSupport } from './template/host/web/support.js';
 import { comparePngFiles, decodePng, encodePng } from './compare.mjs';
 import { createProject } from './create.mjs';
@@ -1227,4 +1227,25 @@ test('Linux software WebGPU uses Dawn Vulkan SwiftShader (WebGPU-only), flags so
   assert.equal(res.slow, true);
   assert.equal(calls.length, 2);
   assert.equal(calls[1].forceFallbackAdapter, true);
+
+  // I7: software adapter device loss reports RS-RUN-SOFTWARE-ADAPTER with device.lost reason/message and parked-issue fix
+  const swLost = classifyWebFailure(
+    { frames: 4, error: 'The graphics device was lost (reason: destroyed).', deviceLost: { reason: 'destroyed', message: 'Device was destroyed.' } },
+    [],
+    [],
+    { softwareAdapter: true },
+  );
+  assert.equal(swLost.stage, 'run');
+  assert.equal(swLost.problems[0].code, 'RS-RUN-SOFTWARE-ADAPTER');
+  assert(swLost.problems[0].message.includes('destroyed') && swLost.problems[0].message.includes('Device was destroyed.'), swLost.problems[0].message);
+  assert(swLost.problems[0].fix.includes('docs/roadmap.md#parked-issues'), swLost.problems[0].fix);
+
+  // Hardware WebGPU device loss still reports RS-RUN-WEBGPU-ERROR (negative control)
+  const hwLost = classifyWebFailure(
+    { frames: 4, error: 'The graphics device was lost (reason: unknown).', deviceLost: { reason: 'unknown', message: 'GPU reset' } },
+    [],
+    [],
+    { softwareAdapter: false },
+  );
+  assert.equal(hwLost.problems[0].code, 'RS-RUN-WEBGPU-ERROR');
 });
