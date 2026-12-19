@@ -1134,6 +1134,14 @@ void lobes() {
 #ifdef ENGINE_MATERIAL_MAPS // Otherwise refused earlier for the build.
     refused({.photometric = true, .materialMaps = true}, "Quality::materialMaps");
 #endif
+    gpu::Quality bend{.photometric = true};
+    bend.computeBend = true;
+    refused(bend, "Quality::computeBend");
+    // validateQuality only tests the pointer. The storage is never read as a Skinning.
+    alignas(render::Skinning) const std::byte storage[sizeof(render::Skinning)]{};
+    gpu::Quality skinned{.photometric = true};
+    skinned.skinning = reinterpret_cast<const render::Skinning*>(storage);
+    refused(skinned, "Quality::skinning");
     gpu::Quality many{.photometric = true};
     for (int i = 0; i < 16; ++i)
         many.shaders.push_back("s" + std::to_string(i));
@@ -1161,8 +1169,11 @@ void lobes() {
     require(gpu::detail::anyTransmissive(ids, scene) && !gpu::detail::anyTransmissive(std::span(ids).first(2), scene),
             "Transmissive draws found");
     gpu::detail::checkShaders(scene, 1);
-    scene.materials[2].shader = 0;
-    rejects([&] { gpu::detail::checkShaders(scene, 1); }); // A host shader owns the lobe lanes.
+    scene.materials[2].shader = 0; // A host shader wins and draws without the lobes.
+    gpu::detail::checkShaders(scene, 1);
+    runs.clear();
+    gpu::detail::splitShaders(ids, scene, true, 1, collect);
+    require(runs == std::vector<std::pair<int, size_t>>{{-1, 1}, {0, 1}, {1, 1}, {0, 2}, {1, 1}}, "Host wins");
     scene.materials[2].shader = -1;
     scene.materials[3].lobes.ior = .5f;
     rejects([&] { gpu::detail::checkShaders(scene, 1); });

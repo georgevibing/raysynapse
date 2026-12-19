@@ -354,14 +354,9 @@ void detail::checkShaders(const render::Scene& scene, std::size_t count) {
     for (const auto& material : scene.materials) {
         if (material.shader < -1 || (material.shader >= 0 && size_t(material.shader) >= count))
             throw std::invalid_argument("Material shader index is outside Quality::shaders");
+        // A host surface shader owns the instance lanes, so it draws the material without its
+        // lobes. A game can switch a lobed model to a host shader and back.
         render::lobes::validate(material.lobes, material.name);
-        // The brush (anisotropy) is shared with host shaders through Instance::detail.
-        auto layered = material.lobes;
-        layered.anisotropy = 0;
-        if (material.shader >= 0 && layered.active())
-            throw std::invalid_argument("Material '" + material.name +
-                                        "' sets both Material::shader and Material::lobes. A host surface "
-                                        "shader draws without the lobes");
     }
 }
 void Pipeline::checkShaders(const render::Scene& scene) const {
@@ -573,6 +568,8 @@ void validateQuality(const Quality& quality) {
             {quality.pageFilter != PageFilter::soft, "Quality::pageFilter compact or hard"},
             {quality.materialMaps, "Quality::materialMaps"},
             {quality.computeBend, "Quality::computeBend"},
+            // Not run on hardware yet. CPU skinning (Stage without Quality::skinning) works.
+            {quality.skinning != nullptr, "Quality::skinning"},
         };
         for (const auto& [on, name] : refused)
             if (on)

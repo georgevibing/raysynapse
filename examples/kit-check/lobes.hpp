@@ -275,21 +275,15 @@ struct Check {
         current.reset();
         gpu::Config config{.width = W, .height = H, .shaderDirectory = root / "shaders", .canvas = "#view"};
         std::string json = "[";
-        const auto attempt = [&](const char* name, gpu::Quality quality, bool hostMaterial = false) {
+        const auto attempt = [&](const char* name, gpu::Quality quality) {
             quality.photometric = true;
             quality.lobes = true;
             std::string message = "accepted";
-            const auto shader = material(firstBall + 1).shader;
-            if (hostMaterial)
-                material(firstBall + 1).shader = 0;
             try {
                 gpu::Pipeline refused(scene, config, quality);
-                if (hostMaterial)
-                    refused.draw(rowView());
             } catch (const std::invalid_argument& e) {
                 message = e.what();
             }
-            material(firstBall + 1).shader = shader;
             std::string quoted;
             for (const char c : message)
                 quoted += c == '"' ? std::string("\\\"") : std::string(1, c);
@@ -297,9 +291,9 @@ struct Check {
         };
         attempt("tracing", {.tracing = gpu::Tracing::automatic});
         attempt("sample-cutouts", {.sceneSamples = 4, .sampleCutouts = true});
-        gpu::Quality host;
-        host.shaders = {"toon"};
-        attempt("host-material", host, true);
+        gpu::Quality joint;
+        joint.jointFiltering = true;
+        attempt("joint-filtering", joint);
         return json + "]";
     }
 
