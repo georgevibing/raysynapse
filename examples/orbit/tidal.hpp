@@ -43,9 +43,12 @@ struct Controls {
 class Game {
   public:
     // A window of nullptr renders offscreen on Windows.
-    Game(const gpu::Config& config, std::uint32_t seed)
-        : rules_(seed), art_(art::build()), width_(config.width), height_(config.height) {
-        gardens_.emplace(art_.scene);
+    Game(const gpu::Config& config, std::uint32_t seed, bool flex = false, bool msaa4 = false)
+        : rules_(seed), art_(art::build(flex)), width_(config.width), height_(config.height), samples_(msaa4 ? 4u : 1u) {
+        if (art_.wings)
+            gardens_.emplace(art_.scene, render::MeshStream::Prefix{art_.firstDraw, art_.firstVertex});
+        else
+            gardens_.emplace(art_.scene);
         world_.emplace(art_.scene);
         tugPool_ = world_->pool(art_.tug);
         buoyPool_ = world_->pool(art_.buoys);
@@ -67,7 +70,7 @@ class Game {
         present(0);
         pipe_ = std::make_unique<gpu::Pipeline>(art_.scene, config,
                                                 gpu::Quality{.shadowResolution = 2048,
-                                                             .sceneSamples = 1,
+                                                             .sceneSamples = samples_,
                                                              .photometric = true,
                                                              .reversedDepth = false,
                                                              .materialMaps = true});
@@ -105,6 +108,7 @@ class Game {
     }
 
     void stress(bool enabled) { stress_ = enabled; }
+    [[nodiscard]] bool flexEnabled() const { return art_.wings.has_value(); }
     [[nodiscard]] const Rules& rules() const { return rules_; }
     [[nodiscard]] bool flying() const { return flying_; }
     [[nodiscard]] std::string adapter() const { return pipe_->adapter(); }
@@ -139,6 +143,8 @@ class Game {
         number("actors", actors());
         number("spawned", spawned_);
         number("frames", frames_);
+        number("samples", samples_);
+        number("flex", int(flexEnabled()));
         gardens_->report(number);
         s += std::string(",\"paused\":") + flag(rules_.paused) + ",\"flying\":" + flag(flying_) +
              ",\"orthographic\":" + flag(!flying_) + "}";
@@ -172,7 +178,7 @@ class Game {
 
     Rules rules_;
     art::Scenery art_;
-    unsigned width_, height_;
+    unsigned width_, height_, samples_;
     std::optional<Gardens> gardens_;
     bool stress_ = false;
     std::optional<play::World> world_;
@@ -184,7 +190,8 @@ class Game {
     std::array<Slot, maxTow> ropes_{};
     std::array<Fish, art::fishCount> fish_{};
     std::vector<Mote> motes_;
-    std::array<Popup, 12> popups_{};
+    static constexpr std::size_t popupLimit = 12;
+    std::array<Popup, popupLimit> popups_{};
     std::size_t nextPopup_ = 0;
     art::Dice dice_{77777};
     gpu::Hud hud_;
@@ -234,15 +241,20 @@ class Game {
     void burst(vec2 p, int count, float speed, vec3 tint, float size, float glow = .4f) {
         for (int i = 0; i < count; ++i) {
             const float angle = dice_(0, 2 * pi), push = speed * dice_(.35f, 1);
+            const float radius = size * dice_(.5f, 1.1f), life = dice_(.45f, 1.f);
             mote(lift(p, .3f), {std::cos(angle) * push, dice_(.5f, 2.4f), std::sin(angle) * push}, tint,
-                 dice_(.45f, 1.f), size * dice_(.5f, 1.1f), 2.4f, glow);
+                 life, radius, 2.4f, glow);
         }
     }
     void plankton(float age = 0) {
         const auto& c = art::palette();
-        const vec3 p(dice_(-18, 18), dice_(-.4f, .9f), dice_(-11, 11));
-        mote(p, {dice_(-.2f, .2f), dice_(.02f, .12f), dice_(-.2f, .2f)}, dice_(0, 1) < .75f ? c.turquoise : c.yellow,
-             dice_(4, 7), dice_(.022f, .05f), 0, .5f);
+        // Draw in a fixed order. Only braced initializer elements are
+        // sequenced left to right, ordinary call arguments are not.
+        const float z = dice_(-11, 11), y = dice_(-.4f, .9f);
+        const vec3 p{dice_(-18, 18), y, z};
+        const float radius = dice_(.022f, .05f), life = dice_(4, 7);
+        const auto tint = dice_(0, 1) < .75f ? c.turquoise : c.yellow;
+        mote(p, {dice_(-.2f, .2f), dice_(.02f, .12f), dice_(-.2f, .2f)}, tint, life, radius, 0, .5f);
         if (!motes_.empty())
             motes_.back().age = std::min(age, motes_.back().life * .8f);
     }
@@ -416,6 +428,8 @@ class Game {
         const float ready = rules_.towed > 0 ? 1.5f + .9f * std::sin(clock_ * 6) : .7f;
         scene.materials[art_.dockMaterial].emissive = c.turquoise * (ready + 2.5f * relayPop_);
         scene.materials[art_.polypMaterial].emissive = c.turquoise * (1.9f + .7f * std::sin(clock_ * 1.6f));
+        if (art_.wings && world_->live(mantaPool_) && art_.wings->pose(clock_))
+            gardens_->publishVertices(art_.wings->vertices());
         world_->update();
         for (auto& p : popups_)
             p.age += dt;
@@ -435,14 +449,17 @@ class Game {
             due(wakeDue_, tug.dash > 0 ? 130.f : 9 + speed * 4, [&] {
                 const vec2 way(std::cos(tug.heading), std::sin(tug.heading));
                 const vec2 side = vec2(-way.y, way.x) * dice_(-.35f, .35f), back = side * 2.f - way * dice_(.4f, 1.6f);
+                const float radius = dice_(.05f, .12f), life = dice_(.5f, 1.1f);
+                const auto tint = glm::mix(c.cream, c.turquoise, dice_(0, .7f));
                 mote(lift(tug.at - way * .95f + side, .05f), {back.x, dice_(.1f, .5f), back.y},
-                     glm::mix(c.cream, c.turquoise, dice_(0, .7f)), dice_(.5f, 1.1f), dice_(.05f, .12f), 1.2f, .12f);
+                     tint, life, radius, 1.2f, .12f);
             });
         for (std::size_t i = 0; i < rules_.vents.size(); ++i)
             if (rules_.ventCharge(i) > 0)
                 due(ventDue_, 22, [&] {
+                    const float radius = dice_(.05f, .1f), life = dice_(.4f, .8f);
                     mote(lift(ventSites[i], .3f), {dice_(-.6f, .6f), dice_(.8f, 2), dice_(-.6f, .6f)}, c.pink,
-                         dice_(.4f, .8f), dice_(.05f, .1f), 1, .8f);
+                         life, radius, 1, .8f);
                 });
         const auto flow = rules_.flow();
         for (std::size_t i = 0; i < motes_.size();) {
@@ -532,7 +549,7 @@ class Game {
         fx.bias = .03f;
         fx.penumbra = 2.5f;
         fx.indirect = fx.bounceRadius = fx.reflections = fx.feedback = 0;
-        fx.samples = 1;
+        fx.samples = samples_;
         fx.finish = {.filmic = true, .contrast = 1.05f, .saturation = 1.2f, .bloom = .35f};
         const render::ViewInput view{
             .camera = lens(), .width = width_, .height = height_, .time = clock_, .jitter = false};
@@ -567,13 +584,51 @@ class Game {
         const float s = std::max(1.f, std::floor(std::min(h / 300, w / 400) + .35f)); // Whole texels stay crisp.
         const float pad = 6 * s, line = 10 * s;
         const auto& r = rules_;
-        for (const auto& p : popups_) {
-            if (p.age > 1.1f)
+        // Anchor newest awards first. Move older ones only along their rise axis,
+        // to the nearest clear edge of another label or the tide announcement.
+        struct Box {
+            float left, right, top, bottom;
+        };
+        std::array<Box, popupLimit + 1> occupied{};
+        std::size_t used = 0;
+        if (!flying_ && r.phase == Phase::play && !r.paused && banner_ > 0) {
+            const float half = shift::font::width("BRING 00 LIGHTS TO THE RELAY", s) * .5f;
+            occupied[used++] = {w * .5f - half, w * .5f + half, h * .3f, h * .3f + 38 * s};
+        }
+        const float top = flying_ ? pad : 2 * pad + 2 * line + 3 * s;
+        const float bottom = h - line - pad;
+        for (std::size_t i = 0; i < popupLimit; ++i) {
+            const auto& p = popups_[(nextPopup_ + popupLimit - 1 - i) % popupLimit];
+            if (p.age >= 1.1f)
                 continue;
             const auto spot = camera.project(p.at + vec3(0, p.age * 1.2f, -p.age));
-            if (spot && spot->inside)
-                label(p.text, spot->uv.x * w - shift::font::width(p.text, s) * .5f, spot->uv.y * h, s,
-                      glm::sqrt(p.tint), std::clamp((1.1f - p.age) * 3, 0.f, 1.f));
+            if (!spot || !spot->inside || top + line > bottom)
+                continue;
+            const float width = shift::font::width(p.text, s);
+            const float x = std::clamp(spot->uv.x * w - width * .5f, pad, std::max(pad, w - pad - width));
+            const float anchor = std::clamp(spot->uv.y * h, top, bottom - line);
+            float y = -1;
+            auto offer = [&](float row) {
+                if (row < top || row + line > bottom || (y >= 0 && std::abs(row - anchor) >= std::abs(y - anchor)))
+                    return;
+                for (std::size_t j = 0; j < used; ++j) {
+                    const auto& b = occupied[j];
+                    if (x < b.right + 2 * s && x + width + 2 * s > b.left && row < b.bottom && row + line > b.top)
+                        return;
+                }
+                y = row;
+            };
+            offer(anchor);
+            if (y < 0) {
+                for (std::size_t j = 0; j < used; ++j) {
+                    offer(occupied[j].top - line);
+                    offer(occupied[j].bottom);
+                }
+            }
+            if (y >= 0) {
+                occupied[used++] = {x, x + width, y, y + line};
+                label(p.text, x, y, s, glm::sqrt(p.tint), std::clamp((1.1f - p.age) * 3, 0.f, 1.f));
+            }
         }
         if (flying_) {
             hud_.rect({0, h - line - pad, w, line + pad}, {.02f, .1f, .15f, .7f});

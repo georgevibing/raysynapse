@@ -242,7 +242,7 @@ async function boot() {
     })
     if (stopped) return
     fitCanvas()
-    if (runtime._startOrbit(canvas.width, canvas.height, seed) < 0)
+    if (runtime._startOrbit(canvas.width, canvas.height, seed, +params.has("flex"), +params.has("msaa4")) < 0)
         throw new PlayerError("The game failed to start", message(runtime._orbitFailure()))
     status.adapter = message(runtime._orbitAdapter())
     readGame()

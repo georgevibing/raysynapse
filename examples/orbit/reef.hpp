@@ -4,6 +4,7 @@
 #pragma once
 
 #include "../game/font.hpp"
+#include "manta.hpp"
 #include "rules.hpp"
 
 #include <engine/render/mesh.hpp>
@@ -17,6 +18,7 @@
 #include <cmath>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -410,6 +412,11 @@ inline Geometry mantaWing(float side) {
     }
     return g;
 }
+inline MantaWings flexWings() {
+    const auto& c = palette();
+    return {mantaWing(-1), mantaWing(1), glm::mix(c.turquoise, c.cream, .16f), c.cream};
+}
+
 inline Geometry fishBody() {
     const auto& c = palette();
     Geometry g;
@@ -558,6 +565,35 @@ inline float causticLine(float u, float v) { // Tiling distance to a cell border
     return std::exp(-(second - first) * 9);
 }
 
+// One alpha stencil for both marks. The first square is a tapered, bowed
+// brushstroke, the second is a slightly pinched teardrop and two satellites.
+// The unpainted wing samples a solid white strip. Transparent gutters keep
+// it out of both ends of the stencils under wrapping and minification.
+// Integrate four samples per texel before the mip chain. Colour is on the mesh.
+inline Texture mantaStencil() {
+    return paint("Manta markings", 128, Format::srgb8, [](float u, float v) {
+        if (v >= .5f)
+            return vec4(1, 1, 1, std::abs(v - .75f) < .125f ? 1.f : 0.f);
+        auto coverage = [&](float x, float y) {
+            if (u < .5f) {
+                const float along = x / .91f;
+                const float across = (y - .18f + .56f * along * along) / (.53f - .22f * along);
+                return along * along + across * across < 1;
+            }
+            const float across = (y - .08f * x) / (.62f - .19f * x);
+            return x * x + across * across < .55f ||
+                   glm::length(glm::vec2(x - .74f, y + .42f)) < .12f ||
+                   glm::length(glm::vec2(x - .44f, y + .68f)) < .085f;
+        };
+        float alpha = 0;
+        for (const float dx : {-.0078125f, .0078125f})
+            for (const float dy : {-.0078125f, .0078125f})
+                if (coverage(4 * u - (u < .5f ? 1.f : 3.f) + dx, 4 * v - 1 + dy))
+                    alpha += .25f;
+        return vec4(1, 1, 1, alpha);
+    });
+}
+
 // Where the game finds things in the finished scene. A pool lists slot roots.
 // Children follow their root directly in the order given beside each pool.
 struct Scenery {
@@ -570,9 +606,11 @@ struct Scenery {
     std::vector<std::uint32_t> buoys;  // body, lamp, halo
     std::vector<std::uint32_t> mantas; // body, left wing, right wing, eyes
     std::vector<std::uint32_t> pulses, ropes, motes, fish;
+    std::optional<MantaWings> wings;
+    std::uint32_t firstDraw{}, firstVertex{};
 };
 
-inline Scenery build() {
+inline Scenery build(bool flex = false) {
     const auto& c = palette();
     Scenery out;
     MeshBuilder b;
@@ -661,7 +699,10 @@ inline Scenery build() {
     }
     Dice dice{4242};
     const auto frame = [&](vec2 p, std::size_t i) {
-        const auto m = glm::scale(turned({p.x, 0, p.y}, dice(0, 2 * pi), {0, 1, 0}), vec3(dice(.8f, 1.15f)));
+        // Keep the seed reproducible across C++ argument evaluation orders.
+        const float scale = dice(.8f, 1.15f);
+        const float angle = dice(0, 2 * pi);
+        const auto m = glm::scale(turned({p.x, 0, p.y}, angle, {0, 1, 0}), vec3(scale));
         b.mesh(variants[i % 4].stone, stone, m, {}, "Frame reef");
         b.mesh(variants[i % 4].glow, polyp, m, {}, "Frame polyps");
     };
@@ -704,7 +745,24 @@ inline Scenery build() {
         b.mesh(lamp, amber, at({0, .42f, 0}, vec3(.2f)), root);
         b.mesh(halo, amber, at({0, -.12f, 0}), root);
     }
-    const auto mantaShape = b.geometry(mantaBody()), left = b.geometry(mantaWing(-1)), right = b.geometry(mantaWing(1));
+    const auto mantaShape = b.geometry(mantaBody());
+    if (flex) {
+        try {
+            out.wings.emplace(flexWings());
+        } catch (const std::invalid_argument&) {
+            // A replacement wing can miss the projection. Keep the original
+            // rigid geometry and expose the effective mode through the game.
+        }
+    }
+    std::optional<MeshBuilder::GeometryId> left, right;
+    auto patterned = skin;
+    if (out.wings) {
+        patterned = b.material({.name = "Manta skin with markings", .roughness = .42f, .cutoff = .45f},
+                               {.albedo = b.texture(mantaStencil())});
+    } else {
+        left = b.geometry(mantaWing(-1));
+        right = b.geometry(mantaWing(1));
+    }
     Geometry pair;
     for (int side = -1; side <= 1; side += 2)
         append(pair, bead(), at({.36f, .1f, .16f * float(side)}, vec3(.055f)));
@@ -713,8 +771,15 @@ inline Scenery build() {
         root = b.group(mat4(1), {}, "Manta");
         out.mantas.push_back(root.index());
         b.mesh(mantaShape, skin, mat4(1), root);
-        b.mesh(left, skin, mat4(1), root);
-        b.mesh(right, skin, mat4(1), root);
+        if (out.wings) {
+            // Preserve the node slots. The two wing draws go into the
+            // deformation range after the remaining static art.
+            b.group(mat4(1), root);
+            b.group(mat4(1), root);
+        } else {
+            b.mesh(*left, skin, mat4(1), root);
+            b.mesh(*right, skin, mat4(1), root);
+        }
         b.mesh(eyeShape, eyes, mat4(1), root);
     }
     const auto ring = b.geometry(hoop(1, .03f, 96, 8));
@@ -733,6 +798,11 @@ inline Scenery build() {
         out.motes.push_back(b.mesh(speck, mote, mat4(1), {}, "Mote").index());
 
     out.scene = b.finish();
+    if (out.wings) {
+        out.firstDraw = static_cast<std::uint32_t>(out.scene.draws.size());
+        out.firstVertex = static_cast<std::uint32_t>(out.scene.vertices.size());
+        out.wings->appendTo(out.scene, out.mantas, skin.index(), patterned.index());
+    }
     out.scene.instanceRuns = true; // Pool slots are adjacent copies of one mesh.
     return out;
 }

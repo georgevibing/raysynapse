@@ -114,7 +114,7 @@ tidal::Game& active() {
 } // namespace
 
 extern "C" {
-EMSCRIPTEN_KEEPALIVE int startOrbit(unsigned width, unsigned height, unsigned seed) {
+EMSCRIPTEN_KEEPALIVE int startOrbit(unsigned width, unsigned height, unsigned seed, int flex, int msaa4) {
     game.reset();
     failure.clear();
     summary.clear();
@@ -122,7 +122,7 @@ EMSCRIPTEN_KEEPALIVE int startOrbit(unsigned width, unsigned height, unsigned se
     return guarded([&] {
         host::checkExtent(width, height);
         game = std::make_unique<tidal::Game>(host::makeConfig(width, height, "/shaders", nullptr, true, false),
-                                             seed ? seed : host::defaultSeed);
+                                             seed ? seed : host::defaultSeed, flex != 0, msaa4 != 0);
         return 0;
     });
 }
@@ -194,6 +194,8 @@ constexpr std::string_view usage = R"(Tidal Relay for Windows D3D12
                   From 900 frames on, exit with 1 unless a buoy was delivered
   --soak SECONDS  Stream at up to 60 Hz for 1 to 1800 s, offscreen, then print JSON
   --capture FILE  Save the last smoke frame as PNG. Uses --smoke 600 if absent
+  --flex          Bend marked manta wings while the reef streams
+  --msaa4         Use four coverage samples per pixel instead of one
   --no-vsync      Present without waiting for vertical sync
   --debug         Enable the D3D12 debug layer from Windows Graphics Tools
   --help          Show this text
@@ -239,7 +241,7 @@ struct Options {
     fs::path capture;
     unsigned width = 1280, height = 720, smoke = 0, soak = 0;
     std::uint32_t seed = defaultSeed;
-    bool vsync = true, debug = false, help = false;
+    bool vsync = true, debug = false, help = false, flex = false, msaa4 = false;
 };
 std::uint32_t parseCount(std::wstring_view value, std::wstring_view option) {
     const auto digits = narrow(value);
@@ -261,6 +263,10 @@ Options parse(const std::vector<std::wstring>& args) {
         };
         if (arg == L"--help" || arg == L"-h" || arg == L"/?")
             out.help = true;
+        else if (arg == L"--flex")
+            out.flex = true;
+        else if (arg == L"--msaa4")
+            out.msaa4 = true;
         else if (arg == L"--no-vsync")
             out.vsync = false;
         else if (arg == L"--debug")
@@ -305,7 +311,7 @@ Options parse(const std::vector<std::wstring>& args) {
 
 int runSoak(const Options& options) {
     tidal::Game game(makeConfig(options.width, options.height, shaderDirectory(), nullptr, false, options.debug),
-                     options.seed);
+                     options.seed, options.flex, options.msaa4);
     std::cerr << "Adapter " << game.adapter() << '\n';
     game.stress(true);
     Soak run(options.soak, options.width, options.height);
@@ -322,7 +328,7 @@ int runSmoke(const Options& options) {
         fs::create_directories(options.capture.parent_path());
     tidal::Game game(
         makeConfig(options.width, options.height, shaderDirectory(), nullptr, options.vsync, options.debug),
-        options.seed);
+        options.seed, options.flex, options.msaa4);
     const auto begin = Clock::now();
     for (unsigned i = 0; i < options.smoke; ++i)
         smokeFrame(game, i, options.width, options.height);
@@ -492,7 +498,7 @@ void play(const Options& options) {
     const auto build = [&](unsigned width, unsigned height) {
         game.reset();
         game = std::make_unique<tidal::Game>(
-            makeConfig(width, height, shaders, window.handle, options.vsync, options.debug), options.seed);
+            makeConfig(width, height, shaders, window.handle, options.vsync, options.debug), options.seed, options.flex, options.msaa4);
         std::cout << "Adapter " << game->adapter() << '\n';
     };
     build(options.width, options.height);

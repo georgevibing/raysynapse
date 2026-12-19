@@ -2,6 +2,7 @@
 #include "stream.hpp"
 #include "gameplay.hpp"
 #include "primitives.hpp"
+#include <cstring>
 #include <iostream>
 #include <limits>
 
@@ -342,6 +343,97 @@ void validation() {
     rejects([&] { stream.replace(newId, face()); });
 }
 
+void animatedPrefix() {
+    MeshBuilder builder;
+    const auto look = builder.material({});
+    for (float x : {-4.f, 0.f, 4.f})
+        builder.mesh(face(x), look);
+    auto scene = builder.finish();
+    // Keep draw zero static. The two animated draws have disjoint local bounds.
+    constexpr MeshStream::Prefix prefix{1, 3};
+    constexpr MeshStream::Limits limits{1, 2};
+    std::vector<Vertex> pose(scene.vertices.begin() + 3, scene.vertices.end());
+    {
+        auto copy = scene;
+        MeshStream ordinary(copy, limits);
+        rejects([&] { ordinary.publishVertices(pose); });
+        require(!copy.deform.revision, "Ordinary stream accepted animated vertices");
+    }
+    const MeshStream::Prefix malformed[]{{3, 9}, {3, 3}, {1, 9}, {1, 2}, {1, 4}};
+    for (const auto bad : malformed) {
+        rejects([&] { MeshStream invalid(scene, limits, bad); });
+        require(scene.draws.size() == 3 && scene.vertices.size() == 9 && scene.indices.size() == 9 &&
+                    scene.deform.firstVertex == UINT32_MAX && scene.deform.firstDraw == UINT32_MAX,
+                "Failed prefix reservation changed the scene");
+    }
+    auto crossed = scene;
+    crossed.indices[2] = 3; // A static draw reads the animated range.
+    rejects([&] { MeshStream invalid(crossed, limits, prefix); });
+    crossed = scene;
+    crossed.indices[3] = 2; // An animated draw reads the static range.
+    rejects([&] { MeshStream invalid(crossed, limits, prefix); });
+
+    MeshStream stream(scene, limits, prefix);
+    const auto* storage = scene.vertices.data();
+    const auto indices = scene.indices;
+    const auto& d = scene.deform;
+    require(d.firstDraw == 1 && d.firstVertex == 3 && !d.revision, "Wrong combined upload suffix");
+    auto expected = d.history;
+    std::uint64_t revision = 0;
+    const auto changed = [&](unsigned first, unsigned count) {
+        expected[Scene::Deformation::index(++revision)] = {first, count};
+        require(d.revision == revision && d.recorded == revision && d.history == expected,
+                "Page and animation publication must share one ordered history");
+    };
+    const auto id = stream.add(face());
+    require(!stream.flush(triangle).published && !stream.ready(id), "Page should still be partial");
+    changed(9, 3);
+    const auto before = scene.vertices;
+    pose[0].position.y = -.5f; // A partial copy would already change the first vertex.
+    pose[2].uv = {.75f, .5f};
+    pose[5].color.x = .25f;
+    rejects([&] { stream.publishVertices(std::span(pose).first(5)); });
+    rejects([&] { stream.publishVertices(before); });
+    const auto invalid = [&](auto edit) {
+        auto bad = pose;
+        edit(bad.back());
+        rejects([&] { stream.publishVertices(bad); });
+    };
+    invalid([](Vertex& v) { v.position.x = 0; }); // Inside the union but outside this draw.
+    invalid([](Vertex& v) { v.position.z = std::numeric_limits<float>::quiet_NaN(); });
+    invalid([](Vertex& v) { v.uv.y = std::numeric_limits<float>::infinity(); });
+    invalid([](Vertex& v) { v.color.w = 1.1f; });
+    invalid([](Vertex& v) { v.normal = glm::vec3(v.tangent); });
+    invalid([](Vertex& v) { v.tangent.w = 0; });
+    require(scene.vertices.data() == storage && !std::memcmp(storage, before.data(), before.size() * sizeof(Vertex)) &&
+                d.history == expected && d.revision == revision && d.recorded == revision && stream.pending() == 1,
+            "Rejected pose changed geometry, upload history or pending pages");
+
+    stream.publishVertices(pose);
+    changed(3, 6);
+    require(scene.vertices.data() == storage && !std::memcmp(storage, before.data(), triangle) &&
+                !std::memcmp(storage + 3, pose.data(), 2 * triangle) && !std::memcmp(storage + 9, before.data() + 9, 4 * triangle),
+            "Pose did not replace exactly the animated prefix");
+    require(stream.flush(triangle).published == 1 && stream.draw(id) == 3, "Lost partial page across pose");
+    changed(12, 3);
+    stream.replace(id, face(8));
+    for (unsigned i = 0; i < Scene::Deformation::HISTORY; ++i) {
+        pose[0].position.y = i % 2 ? -.5f : -.25f;
+        require(scene.vertices[3].position.y != pose[0].position.y, "Stream borrowed the caller's vertex array");
+        stream.publishVertices(pose);
+        changed(3, 6);
+    }
+    require(stream.flush(2 * triangle).published == 1 && stream.draw(id) == 4, "Page swap after history wrap");
+    changed(15, 6);
+    require(scene.vertices.data() == storage && scene.indices == indices &&
+                !std::memcmp(storage + 3, pose.data(), 2 * triangle), "Page swap damaged the animated prefix");
+    ++scene.deform.revision;
+    rejects([&] { stream.publishVertices(pose); });
+    --scene.deform.revision;
+    scene.indices.pop_back();
+    rejects([&] { stream.publishVertices(pose); });
+}
+
 void gameplay() {
     MeshBuilder builder;
     builder.mesh(face(), builder.material({}));
@@ -417,6 +509,7 @@ int main() try {
     textures();
     mapLimits();
     validation();
+    animatedPrefix();
     gameplay();
     churn();
     std::cout << "Live mesh stream: budgets, pages, maps, policy and 108000 simulated ticks passed\n";

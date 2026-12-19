@@ -11,6 +11,8 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstring>
+#include <type_traits>
 #include <numeric>
 #include <optional>
 #include <span>
@@ -21,6 +23,14 @@
 namespace engine::render {
 class MeshStream {
   public:
+    // A fixed-topology, animated suffix of the input scene, immediately
+    // before the pages reserved by this stream. Both offsets are absolute.
+    // Set conservative local draw bounds for the entire animation before
+    // construction. Keep indices and bounds fixed for the stream lifetime.
+    struct Prefix {
+        std::uint32_t firstDraw = UINT32_MAX;
+        std::uint32_t firstVertex = UINT32_MAX;
+    };
     struct Limits {
         unsigned capacity;            // Live and pending handles together.
         unsigned triangles;           // Maximum per mesh.
@@ -101,14 +111,66 @@ class MeshStream {
         return next.fetch_add(1, std::memory_order_relaxed) + 1;
     }
 
+    Prefix prefix;
+    struct Bounds {
+        glm::vec3 low{-1e12f}, high{1e12f};
+    };
+    // A shared vertex must stay inside every draw that uses it. Intersect
+    // those boxes once so that publishing a pose costs O(vertices), even
+    // when the same geometry is instanced by many draws.
+    std::vector<Bounds> bounds;
+    void validatePose(std::span<const Vertex> vertices) const {
+        using namespace mesh_detail;
+        check(!bounds.empty() && vertices.size() == bounds.size(), "Expected the complete animated prefix");
+        for (std::size_t i = 0; i < vertices.size(); ++i) {
+            const auto& v = vertices[i];
+            attributes(v);
+            frame(v);
+            check(glm::all(glm::greaterThanEqual(v.position, bounds[i].low)) &&
+                      glm::all(glm::lessThanEqual(v.position, bounds[i].high)),
+                  "Animated vertex outside its fixed draw bounds");
+        }
+    }
+
+    void preparePrefix() {
+        using namespace mesh_detail;
+        if (prefix.firstDraw == none && prefix.firstVertex == none) {
+            prefix = {firstDraw, firstVertex};
+            return;
+        }
+        check(prefix.firstDraw < firstDraw && prefix.firstVertex < firstVertex,
+              "Expected a nonempty prefix of animated draws and vertices");
+        bounds.resize(firstVertex - prefix.firstVertex);
+        for (unsigned i = 0; i < firstDraw; ++i) {
+            const auto& draw = scene.draws[i];
+            const bool animated = i >= prefix.firstDraw;
+            check(draw.firstIndex <= firstIndex && draw.indexCount <= firstIndex - draw.firstIndex,
+                  "Draw exceeds the input index buffer");
+            if (animated)
+                check(bounded(draw.minimum) && bounded(draw.maximum) &&
+                          glm::all(glm::lessThanEqual(draw.minimum, draw.maximum)),
+                      "Invalid bounds on animated draw");
+            for (auto index : std::span(scene.indices).subspan(draw.firstIndex, draw.indexCount)) {
+                check(index < firstVertex && (index >= prefix.firstVertex) == animated,
+                      "Keep static and animated draw vertices separate");
+                if (animated) {
+                    auto& box = bounds[index - prefix.firstVertex];
+                    box.low = glm::max(box.low, draw.minimum);
+                    box.high = glm::min(box.high, draw.maximum);
+                }
+            }
+        }
+        validatePose(std::span(scene.vertices).subspan(prefix.firstVertex));
+    }
+
     void topology() const {
         const auto pages = limits.capacity + 1;
         mesh_detail::check(
             scene.nodes.size() == firstNode + pages && scene.materials.size() == firstMaterial + pages &&
                 scene.draws.size() == firstDraw + pages &&
                 scene.vertices.size() == firstVertex + pages * stride &&
-                scene.indices.size() == firstIndex + pages * stride && scene.deform.firstDraw == firstDraw &&
-                scene.deform.firstVertex == firstVertex && scene.deform.revision == lastRevision &&
+                scene.indices.size() == firstIndex + pages * stride && scene.deform.firstDraw == prefix.firstDraw &&
+                scene.deform.firstVertex == prefix.firstVertex && scene.deform.revision == lastRevision &&
                 scene.deform.recorded == lastRevision &&
                 (flat < 0 || static_cast<std::size_t>(flat) < scene.textures.size()),
             "Scene topology changed after MeshStream construction");
@@ -376,7 +438,8 @@ class MeshStream {
     }
 
   public:
-    explicit MeshStream(Scene& source, Limits requested)
+    explicit MeshStream(Scene& source, Limits requested) : MeshStream(source, requested, {}) {}
+    MeshStream(Scene& source, Limits requested, Prefix animated)
         : scene(source), limits(requested), firstNode(static_cast<unsigned>(source.nodes.size())),
           firstDraw(static_cast<unsigned>(source.draws.size())),
           firstMaterial(static_cast<unsigned>(source.materials.size())),
@@ -397,6 +460,8 @@ class MeshStream {
                   source.nodes.size() <= drawLimit - pages && source.draws.size() <= drawLimit - pages &&
                   (!limits.textureBytes || source.textures.size() < 4096),
               "Stream exceeds scene limits");
+        prefix = animated;
+        preparePrefix();
         stride = limits.triangles * 3;
         const auto vertices = static_cast<std::size_t>(total);
         // Reserve all fallible storage first. Index, draw and material IDs
@@ -430,11 +495,23 @@ class MeshStream {
             source.draws.push_back(
                 {firstNode + j, firstMaterial + j, firstIndex + j * stride, stride, {}, {}});
         }
-        source.deform.firstVertex = firstVertex;
-        source.deform.firstDraw = firstDraw;
+        source.deform.firstVertex = prefix.firstVertex;
+        source.deform.firstDraw = prefix.firstDraw;
     }
     MeshStream(const MeshStream&) = delete;
     MeshStream& operator=(const MeshStream&) = delete;
+
+    // Single writer for both sources. A complete pose is independent of
+    // flush() and its page budget. Do not edit the scene storage directly.
+    void publishVertices(std::span<const Vertex> vertices) {
+        topology();
+        validatePose(vertices);
+        mesh_detail::check(lastRevision < UINT64_MAX, "Deformation revision exhausted");
+        static_assert(std::is_trivially_copyable_v<Vertex>);
+        std::memmove(scene.vertices.data() + prefix.firstVertex, vertices.data(), vertices.size_bytes());
+        lastRevision = ++scene.deform.revision;
+        (void)scene.deform.record(prefix.firstVertex, static_cast<unsigned>(vertices.size()));
+    }
 
     [[nodiscard]] unsigned capacity() const noexcept { return limits.capacity; }
     [[nodiscard]] unsigned live() const noexcept {

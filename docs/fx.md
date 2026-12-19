@@ -80,6 +80,8 @@ The projector creates a separate surface draw. It does not write into the receiv
 
 ## Print on a bending mesh
 
+See [Tidal Relay](../examples/orbit/README.md#bend-the-wings) for two overlapping markings on a moving fin while the surrounding reef streams in. Its [finite vertex range](streaming.md#animate-vertices-while-pages-change) uses ordinary colours and a camera without temporal history.
+
 Use [DecalBinding](../engine/render/decal-binding.hpp) for a label that should follow a skinned or morphed mesh. Define the box in the receiver's local rest pose, select only its front triangles and bind once. Each index must refer to the supplied vertex span.
 
 ```cpp
