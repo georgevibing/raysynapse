@@ -1,4 +1,4 @@
-import {copyFileSync, existsSync, readFileSync, mkdirSync, writeFileSync} from "node:fs";
+import {copyFileSync, cpSync, existsSync, readdirSync, readFileSync, mkdirSync, writeFileSync} from "node:fs";
 import {posix as path} from "node:path";
 import {Marked, Renderer} from "marked";
 import {brand, head, icon, site, repo} from "./layout.mjs";
@@ -7,6 +7,8 @@ const pages = [
   ["Start here", "", "Get started", "website/guides/start.md"],
   ["Start here", "starter", "Start your own game", "examples/starter/README.md"],
   ["Start here", "agents", "Build a game with an AI agent", "docs/agents.md"],
+  ["Start here", "api", "API digest", "docs/api/index.md"],
+  ["Start here", "recipes", "Starter recipes", "docs/recipes/index.md"],
   ["Start here", "errors", "Starter error codes", "docs/errors.md"],
   ["Start here", "game-api", "Choose a rendering path", "docs/game-api.md"],
   ["Start here", "drawing", "Draw a planet", "docs/drawing.md"],
@@ -148,6 +150,9 @@ export function docs(output) {
     const page = pages.find(p => p[3] === location || p[3] === location + "/README.md");
     if (gameFrames.has(location)) return root + gameFrames.get(location);
     if (location === "docs/rangefinder.png") return root + "media/viewer.webp";
+    if (/^docs\/(?:api|recipes)\/[^/]+\.md$/.test(location) && existsSync(location)) {
+      return root + location + (hash ? "#" + hash : "");
+    }
     return (page ? relative(page[1]) : repo + "/blob/main/" + location) + (hash ? "#" + hash : "");
   };
   const parser = new Marked();
@@ -169,7 +174,8 @@ export function docs(output) {
     table(token) {return '<div class="table">'+Renderer.prototype.table.call(this,token)+'</div>';},
     code(token) {return `<div class="snippet"><button aria-label="Copy code">${icon("copy")}</button>${Renderer.prototype.code.call(this,token)}</div>`;}
   }});
-  const body = parser.parse(readFileSync(source,"utf8"));
+  const rawMarkdown = readFileSync(source,"utf8");
+  const body = parser.parse(rawMarkdown);
   const jump = (other,dir) => other ? `<a href="${relative(other[1])}"><small>${dir}</small>${other[2]}</a>` : '<span></span>';
   const html = head(name+" — RaySynapse Docs",root,"docs","Learn how to build and use RaySynapse. "+name+".") + `
 <header><button id="nav" aria-expanded="false" aria-label="Documentation menu">${icon("menu")}</button>
@@ -187,7 +193,123 @@ ${pages.map(([section,slug,label],j)=> (section!==pages[j-1]?.[0]?`<p class="mic
 <script type="module" src="${root}docs.mjs"></script></body></html>`;
   mkdirSync(output+"/"+route(id),{recursive:true});
   writeFileSync(output+"/"+route(id)+"index.html",html);
+  // Plain Markdown copy beside every HTML guide for browsing agents.
+  writeFileSync(output+"/"+route(id)+"index.md",rawMarkdown);
  }
  writeFileSync(output+"/search.json", JSON.stringify(index));
+ writeLlmsArtifacts(output);
  console.log("Generated",pages.length,"guides and",index.length,"search results");
+}
+
+function firstSummaryLine(markdown, fallback) {
+  const lines = markdown.replace(/\r\n/g, "\n").split("\n");
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("<!--") || trimmed.startsWith("Target:") || trimmed.startsWith("Headers:") || trimmed.startsWith("Note:") || trimmed.startsWith("```") || trimmed.startsWith("|")) continue;
+    return trimmed.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").slice(0, 160);
+  }
+  return fallback;
+}
+
+export function writeLlmsArtifacts(output) {
+  // Copy raw API digest and starter recipes Markdown files into out/site/docs/{api,recipes}/.
+  for (const dir of ["docs/api", "docs/recipes"]) {
+    if (!existsSync(dir)) continue;
+    mkdirSync(output + "/" + dir, { recursive: true });
+    cpSync(dir, output + "/" + dir, { recursive: true });
+  }
+
+  const apiFiles = existsSync("docs/api")
+    ? readdirSync("docs/api").filter((f) => f.endsWith(".md") && f !== "index.md").sort()
+    : [];
+  const recipeFiles = existsSync("docs/recipes")
+    ? readdirSync("docs/recipes").filter((f) => f.endsWith(".md") && f !== "index.md").sort()
+    : [];
+
+  // llms-full.txt: complete header-generated API digest + all compiled recipes concatenated.
+  const fullParts = [
+    "# RaySynapse — Complete API Digest and Starter Recipes",
+    "",
+    "Generated from public C++23 headers and compiled starter recipes. Browser rendering is WebGPU-only.",
+    "",
+  ];
+  if (existsSync("docs/api/index.md")) {
+    fullParts.push(readFileSync("docs/api/index.md", "utf8").trimEnd(), "", "---", "");
+  }
+  for (const f of apiFiles) {
+    fullParts.push(readFileSync("docs/api/" + f, "utf8").trimEnd(), "", "---", "");
+  }
+  if (existsSync("docs/recipes/index.md")) {
+    fullParts.push(readFileSync("docs/recipes/index.md", "utf8").trimEnd(), "", "---", "");
+  }
+  for (const f of recipeFiles) {
+    fullParts.push(readFileSync("docs/recipes/" + f, "utf8").trimEnd(), "", "---", "");
+  }
+  writeFileSync(output + "/llms-full.txt", fullParts.join("\n") + "\n");
+
+  // llms.txt: llmstxt.org layout (title, one-paragraph summary, sections of links with one-line descriptions).
+  const llms = [
+    "# RaySynapse",
+    "",
+    "> RaySynapse is a C++23 real-time 3D game renderer shipping the same C++ code, glTF models and Slang shaders on Windows Direct3D 12 and browser WebGPU (WebGPU-only). Every guide is served as plain Markdown (`index.md`) beside its HTML page; load `llms-full.txt` for the complete API digest and compiled starter recipes in one file.",
+    "",
+    "## Full reference",
+    "- [Complete API digest and recipes](llms-full.txt): All header-generated API module digests and compiled starter recipes concatenated into one file.",
+    "",
+    "## API digest",
+    "- [API digest index](docs/api/index.md): Module table, CMake targets, units and lookup commands.",
+  ];
+  for (const f of apiFiles) {
+    const id = f.slice(0, -3);
+    const md = readFileSync("docs/api/" + f, "utf8");
+    const heading = /^#\s+(.+)$/m.exec(md)?.[1]?.trim() ?? id;
+    llms.push(`- [${heading}](docs/api/${f}): Public C++23 API digest for \`${id}\`.`);
+  }
+  llms.push("", "## Starter recipes", "- [Starter recipes index](docs/recipes/index.md): Complete list of compiled starter recipes.");
+  for (const f of recipeFiles) {
+    const id = f.slice(0, -3);
+    const md = readFileSync("docs/recipes/" + f, "utf8");
+    const heading = /^#\s+(.+)$/m.exec(md)?.[1]?.trim() ?? id;
+    const desc = firstSummaryLine(md, heading);
+    llms.push(`- [${heading}](docs/recipes/${f}): ${desc}`);
+  }
+  llms.push("", "## Guides");
+  for (const [group, id, name, source] of pages) {
+    if (id === "api" || id === "recipes") continue;
+    const mdPath = route(id) + "index.md";
+    const desc = firstSummaryLine(readFileSync(source, "utf8"), `${group} — ${name}`);
+    llms.push(`- [${name}](${mdPath}): ${desc}`);
+  }
+  writeFileSync(output + "/llms.txt", llms.join("\n") + "\n");
+}
+
+// Verify llms.txt layout, every link resolves inside output, llms-full.txt exists, and every HTML guide has a sibling index.md.
+export function validateLlmsSite(output) {
+  const errors = [];
+  const llmsPath = output + "/llms.txt";
+  const fullPath = output + "/llms-full.txt";
+  if (!existsSync(llmsPath)) return ["Missing llms.txt"];
+  if (!existsSync(fullPath)) errors.push("Missing llms-full.txt");
+  const llms = readFileSync(llmsPath, "utf8");
+  if (!/^# RaySynapse\b/m.test(llms)) errors.push("llms.txt missing '# RaySynapse' title");
+  if (!/^> /m.test(llms)) errors.push("llms.txt missing blockquote summary");
+  let linkCount = 0;
+  for (const [, href] of llms.matchAll(/\[[^\]]+\]\(([^)\s]+)\)/g)) {
+    ++linkCount;
+    if (/^https?:\/\//i.test(href)) continue;
+    const cleanHref = decodeURIComponent(href.split(/[?#]/)[0]);
+    const target = output + "/" + cleanHref + (cleanHref.endsWith("/") ? "index.html" : "");
+    if (!existsSync(target)) errors.push(`Broken llms.txt link: ${href}`);
+  }
+  if (linkCount < 40) errors.push(`llms.txt has too few links (${linkCount})`);
+  for (const [, id] of pages) {
+    const mdCopy = output + "/" + route(id) + "index.md";
+    if (!existsSync(mdCopy)) errors.push(`Missing plain Markdown copy: ${mdCopy}`);
+  }
+  if (existsSync(fullPath)) {
+    const fullText = readFileSync(fullPath, "utf8");
+    if (!fullText.includes("engine::stage::Stage")) errors.push("llms-full.txt missing API digest content");
+    if (!fullText.includes("setSunCascades")) errors.push("llms-full.txt missing sun cascades recipe/digest");
+  }
+  return errors;
 }
