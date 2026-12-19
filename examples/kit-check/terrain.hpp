@@ -8,6 +8,10 @@
 //              lit and shadowed pixels traced on the CPU against the drawn chunks. No lit pixel
 //              may sit deep inside a traced shadow. shadow-off draws the same without shadows.
 //   target     The shadow view through a render target, which must match the window.
+//   weights    A flat patch whose weight map holds four constant quadrants, drawn unlit and white,
+//              so its colour is the weights. weights-0 to 3 draw the patch without weights in
+//              four materials of the quadrants' colours; each quadrant must match within 2 codes.
+//              weights-swapped swaps red and blue in the map and must fail that comparison.
 // Modes: fixed scene with cascades, the same at 4 samples, the single sun map, and a Stage.
 #pragma once
 #include <engine/device/pipeline.hpp>
@@ -41,7 +45,8 @@ inline std::vector<std::string> frames(int mode) {
     for (const char* name : {"ridge", "shadow", "shadow-off"})
         out.emplace_back(name);
     if (std::string_view(modes[std::size_t(mode)]) == "fixed")
-        for (const char* name : {"ridge-fine", "ridge-coarse", "target"})
+        for (const char* name : {"ridge-fine", "ridge-coarse", "target", "weights", "weights-swapped", "weights-0",
+                                 "weights-1", "weights-2", "weights-3"})
             out.emplace_back(name);
     return out;
 }
@@ -63,6 +68,24 @@ inline std::vector<float> hills(std::uint32_t n) {
 constexpr std::uint32_t samples = 257;
 constexpr glm::vec3 origin{-128, 0, -128};
 
+// The weight patch: 65 by 65 samples at 1 m, flat, far from the hills.
+constexpr std::uint32_t patch = 65;
+constexpr glm::vec3 patchOrigin{400, 0, 400};
+constexpr std::array<std::array<std::uint8_t, 4>, 4> quadrants{
+    {{230, 40, 10, 255}, {20, 200, 60, 128}, {90, 90, 250, 0}, {128, 160, 32, 64}}};
+// Quadrant q covers columns (q % 2) * 32 to +32 and rows (q / 2) * 32 to +32.
+inline std::vector<std::uint8_t> weightMap(bool swap) {
+    std::vector<std::uint8_t> map;
+    for (std::uint32_t r = 0; r < patch; ++r)
+        for (std::uint32_t c = 0; c < patch; ++c) {
+            auto w = quadrants[(c >= 32 ? 1 : 0) + (r >= 32 ? 2 : 0)];
+            if (swap)
+                std::swap(w[0], w[2]);
+            map.insert(map.end(), w.begin(), w.end());
+        }
+    return map;
+}
+
 inline render::Perspective look(glm::vec3 eye, glm::vec3 at) {
     return {eye, glm::normalize(at - eye), .9f, float(width) / height, .1f, 600};
 }
@@ -76,6 +99,12 @@ inline render::Perspective camera(const render::Terrain& t, const std::string& n
         const float yaw = glm::radians(-30.f + 50.f * f);
         const glm::vec3 ahead(std::sin(yaw + .8f), -.18f, -std::cos(yaw + .8f));
         return look(eye, eye + ahead);
+    }
+    if (name.starts_with("weights")) {
+        // Straight down onto the patch centre: 1 m is about 6.7 pixels.
+        render::Perspective down{patchOrigin + glm::vec3(32, 83, 32), {0, -1, 0}, .9f, float(width) / height, .1f, 600};
+        down.up = {0, 0, -1};
+        return down;
     }
     if (name.starts_with("ridge")) {
         // From the low ground, the first hill's crest against the sky.
@@ -96,7 +125,17 @@ struct Check {
     render::Terrain terrain{grid, {.chunk = 16, .pixelError = pixelError}};
     render::Terrain fine{grid, {.chunk = 16, .pixelError = .05f, .chunks = 400}};
     render::Terrain coarse{grid, {.chunk = 16, .pixelError = coarseError}};
-    std::unique_ptr<render::TerrainScene> main, finest, rough;
+    std::vector<float> flat = std::vector<float>(std::size_t(patch) * patch, 0.f);
+    std::vector<std::uint8_t> map = weightMap(false), swappedMap = weightMap(true);
+    render::Terrain weighted{{patch, patch, 1, patchOrigin, flat, {}, 1, map}, {.chunk = 16}};
+    render::Terrain swapped{{patch, patch, 1, patchOrigin, flat, {}, 1, swappedMap}, {.chunk = 16}};
+    // One terrain for each reference scene: a terrain feeds one scene.
+    std::array<render::Terrain, 4> plain{render::Terrain{{patch, patch, 1, patchOrigin, flat}, {.chunk = 16}},
+                                         render::Terrain{{patch, patch, 1, patchOrigin, flat}, {.chunk = 16}},
+                                         render::Terrain{{patch, patch, 1, patchOrigin, flat}, {.chunk = 16}},
+                                         render::Terrain{{patch, patch, 1, patchOrigin, flat}, {.chunk = 16}}};
+    std::unique_ptr<render::TerrainScene> main, finest, rough, painted, swappedScene;
+    std::array<std::unique_ptr<render::TerrainScene>, 4> references;
     std::unique_ptr<stage::Stage> stage;
     std::unique_ptr<stage::TerrainModel> model;
     std::unique_ptr<gpu::Pipeline> pipeline;
@@ -119,6 +158,16 @@ struct Check {
             if (name == "fixed") {
                 finest = std::make_unique<render::TerrainScene>(scene, fine, 0);
                 rough = std::make_unique<render::TerrainScene>(scene, coarse, 0);
+                // Unlit white shows the weights; unlit quadrant colours are the reference.
+                scene.materials.push_back({.name = "Weights", .base = glm::vec4(1), .unlit = true});
+                painted = std::make_unique<render::TerrainScene>(scene, weighted, 1);
+                swappedScene = std::make_unique<render::TerrainScene>(scene, swapped, 1);
+                for (std::size_t q = 0; q < 4; ++q) {
+                    const auto& w = quadrants[q];
+                    scene.materials.push_back({.name = "Quadrant " + std::to_string(q),
+                                               .base = {w[0] / 255.f, w[1] / 255.f, w[2] / 255.f, 1}, .unlit = true});
+                    references[q] = std::make_unique<render::TerrainScene>(scene, plain[q], std::uint32_t(2 + q));
+                }
             }
             pipeline = std::make_unique<gpu::Pipeline>(scene, config, quality);
         }
@@ -143,9 +192,16 @@ struct Check {
             record(model->update(view, height));
             (void)stage->sync(*pipeline);
         } else {
-            const std::array<std::pair<render::TerrainScene*, render::Terrain*>, 3> all{
-                {{main.get(), &terrain}, {finest.get(), &fine}, {rough.get(), &coarse}}};
-            auto* active = frame == "ridge-fine" ? finest.get() : frame == "ridge-coarse" ? rough.get() : main.get();
+            const std::array<std::pair<render::TerrainScene*, render::Terrain*>, 9> all{
+                {{main.get(), &terrain}, {finest.get(), &fine}, {rough.get(), &coarse}, {painted.get(), &weighted},
+                 {swappedScene.get(), &swapped}, {references[0].get(), &plain[0]}, {references[1].get(), &plain[1]},
+                 {references[2].get(), &plain[2]}, {references[3].get(), &plain[3]}}};
+            auto* active = frame == "ridge-fine"        ? finest.get()
+                           : frame == "ridge-coarse"    ? rough.get()
+                           : frame == "weights"         ? painted.get()
+                           : frame == "weights-swapped" ? swappedScene.get()
+                           : frame.starts_with("weights-") ? references[std::size_t(frame.back() - '0')].get()
+                                                        : main.get();
             for (const auto& [other, source] : all)
                 if (other && other != active)
                     for (std::uint32_t s = 0; s < source->slots(); ++s)

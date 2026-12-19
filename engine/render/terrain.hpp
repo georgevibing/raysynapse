@@ -138,6 +138,17 @@ class Terrain {
             bytes += w.size() * sizeof(glm::u16vec4);
         return bytes;
     }
+    // One TerrainScene or stage::TerrainModel draws a terrain: they share its chunk slots. They
+    // call these; attach throws if another already draws it. A copy of a terrain is not attached.
+    void attach(const void* by) {
+        if (drawer_.by && drawer_.by != by)
+            throw std::invalid_argument("Terrain already feeds a TerrainScene or TerrainModel. Give each its own Terrain");
+        drawer_.by = by;
+    }
+    void detach(const void* by) noexcept {
+        if (drawer_.by == by)
+            drawer_.by = nullptr;
+    }
     // Whether Heights::weights was given: vertex colours carry layer weights.
     [[nodiscard]] bool weighted() const noexcept { return !weight_.empty(); }
     // Layer weights a chunk of `level` carries at sample (c, r), 0 to 1. Level 0 is the caller's map;
@@ -606,6 +617,12 @@ class Terrain {
     glm::vec3 origin_{0};
     std::vector<float> height_;
     std::vector<std::vector<glm::u16vec4>> weight_; // [level][sample of the level], 65535 = 1.
+    struct Drawer {
+        const void* by = nullptr;
+        Drawer() = default;
+        Drawer(const Drawer&) noexcept {}
+        Drawer& operator=(const Drawer&) noexcept { return *this; }
+    } drawer_;
     std::vector<float> tileError_; // [level][tile]: the level's mesh against the finest, over one leaf tile.
     std::vector<Level> levels_;
     std::vector<Node> nodes_;
@@ -902,6 +919,8 @@ class TerrainScene {
         const auto slots = terrain.slots(), V = terrain.chunkVertices(), I = terrain.chunkIndices();
         if (!slots)
             return;
+        terrain.attach(this); // Throws before the scene changes; attached again below.
+        terrain.detach(this);
         firstNode_ = std::uint32_t(scene.nodes.size());
         firstDraw_ = std::uint32_t(scene.draws.size());
         firstVertex_ = std::uint32_t(scene.vertices.size());
@@ -917,7 +936,9 @@ class TerrainScene {
         }
         vertexRanges_.reserve(slots);
         drawRanges_.reserve(slots);
+        terrain.attach(this);
     }
+    ~TerrainScene() { terrain_.detach(this); }
     TerrainScene(const TerrainScene&) = delete;
     TerrainScene& operator=(const TerrainScene&) = delete;
 
@@ -936,6 +957,17 @@ class TerrainScene {
     TerrainCost edit(std::uint32_t column, std::uint32_t row, std::uint32_t columns, std::uint32_t rows,
                      std::span<const float> metres) {
         (void)terrain_.edit(column, row, columns, rows, metres);
+        return changed();
+    }
+    // Change layer weights (Terrain::paint). Throws before anything changes.
+    TerrainCost paint(std::uint32_t column, std::uint32_t row, std::uint32_t columns, std::uint32_t rows,
+                      std::span<const std::uint8_t> rgba) {
+        (void)terrain_.paint(column, row, columns, rows, rgba);
+        return changed();
+    }
+
+  private:
+    TerrainCost changed() {
         TerrainCost cost;
         cost.rebuilt = std::uint32_t(terrain_.pending().size());
         cost.bytes = std::uint64_t(cost.rebuilt) * terrain_.chunkVertices() * sizeof(Vertex);
@@ -946,6 +978,7 @@ class TerrainScene {
         return cost;
     }
 
+  public:
     // What the device has not been sent yet. Valid until the next update, edit or sync.
     [[nodiscard]] SceneEdit edit() const noexcept { return {vertexRanges_, {}, {}, drawRanges_}; }
     // Send the pending change through device.edit(). A throwing device keeps it pending.

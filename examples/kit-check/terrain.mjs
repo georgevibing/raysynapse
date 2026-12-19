@@ -24,7 +24,9 @@ const frames = (mode) => {
   const out = [];
   for (let i = 0; i < 24; ++i) out.push(`flight-${String(i).padStart(2, '0')}`);
   out.push('ridge', 'shadow', 'shadow-off');
-  if (mode === 'fixed') out.push('ridge-fine', 'ridge-coarse', 'target');
+  if (mode === 'fixed')
+    out.push('ridge-fine', 'ridge-coarse', 'target', 'weights', 'weights-swapped', 'weights-0', 'weights-1',
+      'weights-2', 'weights-3');
   return out;
 };
 
@@ -190,8 +192,31 @@ export function check(dir) {
     seam = Math.max(seam, d.pixels);
     frames_ += d.pixels > 0;
   }
+  // Weights: each quadrant's centre, 5 m each way and 11 m from its borders, against a
+  // material of the quadrant's colour. 6.73 pixels a metre from 83 m up.
+  const quadrant = (img, q) => {
+    const cx = 480 + (q % 2 ? 108 : -108), cy = 270 + (q >= 2 ? 108 : -108);
+    const out = [];
+    for (let y = cy - 34; y <= cy + 34; ++y)
+      for (let x = cx - 34; x <= cx + 34; ++x) out.push(...img.subarray((y * W + x) * 4, (y * W + x) * 4 + 3));
+    return out;
+  };
+  const weights = read(dir, 'fixed', 'weights'), swapped = read(dir, 'fixed', 'weights-swapped');
+  let blend = 0, control = 0;
+  for (let q = 0; q < 4; ++q) {
+    const ref = quadrant(read(dir, 'fixed', `weights-${q}`), q);
+    const a = quadrant(weights, q), b = quadrant(swapped, q);
+    for (let i = 0; i < ref.length; ++i) {
+      blend = Math.max(blend, Math.abs(a[i] - ref[i]));
+      control = Math.max(control, Math.abs(b[i] - ref[i]));
+    }
+  }
+  assert(blend <= SAME, `terrain weights differ from their colours by ${blend} codes`);
+  assert(control > SAME, `the weight check cannot see red and blue swapped (${control} codes)`);
+  lines.push(`weights: four quadrants within ${blend} codes of materials of their colours (limit ${SAME}); ` +
+    `with red and blue swapped ${control} codes`);
   lines.push(`render target within ${target.worst} codes of the window; Stage within ${SAME} codes of the fixed ` +
     `scene except at most ${seam} seam pixels in ${frames_} frames (largest ${worst} codes)`);
   for (const line of lines) console.log(line);
-  console.log('terrain: cracks, popping, shadow holes, render target and Stage passed');
+  console.log('terrain: cracks, popping, shadow holes, weights, render target and Stage passed');
 }

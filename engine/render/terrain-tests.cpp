@@ -628,6 +628,16 @@ void checkScene() {
     }, "single-sided");
     rejects([&] { TerrainScene bad(scene, t, 3); }, "material index");
     TerrainScene ground(scene, t, 0);
+    // A terrain feeds one scene: a second would never be written. Refused before the scene changes.
+    {
+        const auto draws = scene.draws.size();
+        rejects([&] { TerrainScene twice(scene, t, 0); }, "already feeds");
+        check(scene.draws.size() == draws, "A refused second TerrainScene changed the scene");
+        Terrain copy = t; // A copy is free to feed another scene.
+        Scene other;
+        other.materials.push_back(scene.materials[0]);
+        TerrainScene second(other, copy, 0);
+    }
     check(scene.draws.size() == t.slots() && scene.vertices.size() == std::size_t(t.slots()) * t.chunkVertices(),
           "TerrainScene storage");
     Renderer<> renderer(scene);

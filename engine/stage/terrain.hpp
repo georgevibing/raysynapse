@@ -29,6 +29,8 @@ class TerrainModel {
         const auto slots = terrain.slots(), V = terrain.chunkVertices(), I = terrain.chunkIndices();
         if (!slots)
             return;
+        terrain.attach(this); // Throws before the stage changes; attached again below.
+        terrain.detach(this);
         render::Scene scene;
         scene.nodes.push_back({"Terrain"});
         scene.materials.push_back(std::move(material));
@@ -46,7 +48,9 @@ class TerrainModel {
             (void)stage.show(object_, s, false);
         shown_.assign(slots, 0);
         scratch_.resize(V);
+        terrain.attach(this);
     }
+    ~TerrainModel() { terrain_.detach(this); }
     TerrainModel(const TerrainModel&) = delete;
     TerrainModel& operator=(const TerrainModel&) = delete;
 
@@ -66,6 +70,17 @@ class TerrainModel {
     render::TerrainCost edit(std::uint32_t column, std::uint32_t row, std::uint32_t columns, std::uint32_t rows,
                              std::span<const float> metres) {
         (void)terrain_.edit(column, row, columns, rows, metres);
+        return changed();
+    }
+    // Change layer weights (Terrain::paint). Throws before anything changes.
+    render::TerrainCost paint(std::uint32_t column, std::uint32_t row, std::uint32_t columns, std::uint32_t rows,
+                              std::span<const std::uint8_t> rgba) {
+        (void)terrain_.paint(column, row, columns, rows, rgba);
+        return changed();
+    }
+
+  private:
+    render::TerrainCost changed() {
         render::TerrainCost cost;
         cost.rebuilt = std::uint32_t(terrain_.pending().size());
         cost.bytes = std::uint64_t(cost.rebuilt) * terrain_.chunkVertices() * sizeof(render::Vertex);
@@ -76,7 +91,6 @@ class TerrainModel {
         return cost;
     }
 
-  private:
     Stage& stage_;
     render::Terrain& terrain_;
     Model model_{};
