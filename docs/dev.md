@@ -102,6 +102,16 @@ The first build of `night-line`, `game` or `relay` needs Blender 5.1 and one `pn
 
 Night Line and Night Shift share `out/night-line/night-line.pack`. Relay keeps two rigs in `out/relay-models`. Later builds reuse matching files without Blender.
 
+### Offline builds and the Basis Universal cache
+
+Default builds (`make check`, `make portable`, and starter `./dev` with `--textures fast`) run offline once Slang and `pnpm install --frozen-lockfile` are present. No network fetch happens during a default build or test.
+
+Compressed texture packaging (`--textures compressed` / `./dev package`) and KTX2 decoding (`KHR_texture_basisu`) use pinned **Basis Universal `v1_50_0_2`** files (Apache-2.0, ~3.98 MB total across 4 Wasm files, 14 C++ transcoder files and `LICENSE`, each verified by SHA-256) in one shared cache folder: `out/tools/basis-1.50.0.2/` (override with `RAYSYNAPSE_BASIS_DIR` or CMake `-DENGINE_BASIS_CACHE_DIR=...`).
+
+- **Pre-fetch while online:** run `node engine/assets/basis.mjs --fetch` (or `--fetch <dir>`). Both the Node.js Wasm tools and CMake (`-DENGINE_BASIS_TRANSCODER=ON`) read from that same folder.
+- **When downloads happen:** `./dev package` populates the unified cache on first run if files are missing. A default starter `./dev` build keeps `ENGINE_BASIS_TRANSCODER` off unless the cache already holds `transcoder/basisu_transcoder.cpp` or `--textures compressed` is requested.
+- **Offline tests:** when the cache is absent locally, Basis-dependent Node tests skip with a printed reason (`pre-fetch with: node engine/assets/basis.mjs --fetch`). Under `CI`, missing cache files fail the test instead of skipping. Set `RAYSYNAPSE_OFFLINE=1` to forbid any Basis network fetch.
+
 ## Options
 
 | Option | Effect |
