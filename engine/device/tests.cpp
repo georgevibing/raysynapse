@@ -1187,10 +1187,19 @@ void lobes() {
     gpu::Quality bend{.photometric = true};
     bend.computeBend = true;
     refused(bend, "Quality::computeBend");
-    // validateQuality only tests the pointer. It is never read.
-    gpu::Quality skinned{.photometric = true};
+    // GPU skinning draws with lobes. validateQuality only tests the pointer. It is never read.
+    gpu::Quality skinned{.photometric = true, .lobes = true};
     skinned.skinning = reinterpret_cast<const render::Skinning*>(&skinned);
-    refused(skinned, "Quality::skinning");
+    validateQuality(skinned);
+    // Screen reflections would take 16 of 16 WebGPU sampled textures; lobes have no reflection variant.
+    gpu::Quality reflecting{.photometric = true};
+    reflecting.screenReflections = true;
+    validateQuality(reflecting);
+    refused(reflecting, "Quality::screenReflections");
+    // Ambient occlusion draws with lobes: lobed surfaces are not occluded (docs/ambient-occlusion.md).
+    gpu::Quality occluded{.photometric = true, .lobes = true};
+    occluded.ambientOcclusion = true;
+    validateQuality(occluded);
     gpu::Quality many{.photometric = true};
     for (int i = 0; i < 16; ++i)
         many.shaders.push_back("s" + std::to_string(i));
