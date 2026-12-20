@@ -13,7 +13,7 @@ import {restamp} from "../packaging/release.mjs";
 const read = file => readFileSync(file, "utf8").replaceAll("\r\n","\n");
 test("package, clone instructions and hosted pages point to the public project", () => {
   assert.equal(repo, "https://github.com/georgevibing/raysynapse");
-  assert.equal(site, "https://georgevibing.github.io/raysynapse/");
+  assert.equal(site, "https://raysynapse.com/");
   assert.equal(metadata.bugs, repo+"/issues");
   assert.ok(home().includes(`content="${site}media/share.jpg"`));
   for (const file of ["docs/examples.md","docs/tour.md"]) {

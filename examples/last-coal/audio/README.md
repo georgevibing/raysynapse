@@ -1,6 +1,6 @@
 # Mix the fire
 
-[Open The Last Coal](https://georgevibing.github.io/raysynapse/last-coal/) and press **M**. If the scene is paused, press **Play**. Scroll close to the bowl, trigger a gust and cut the fuel. Listen for the last dry pops after the flame dies. Press **M** again to hear the scene without music, then once more for silence.
+[Open The Last Coal](https://raysynapse.com/last-coal/) and press **M**. If the scene is paused, press **Play**. Scroll close to the bowl, trigger a gust and cut the fuel. Listen for the last dry pops after the flame dies. Press **M** again to hear the scene without music, then once more for silence.
 
 ## Follow the scene
 
@@ -24,7 +24,7 @@ Read `fire`, `embers`, `wind` and `score` as linear gains. Apply `pan` (−1 lef
 
 ## If you hear nothing
 
-The players start silent. The browser requests 2.60 MiB on the first click. Keep the tab visible or the Windows player in front. Press **R** to rewind all four tracks. If a track or playback device fails, the fire keeps running. Restore the four MP3s under `player/audio/`, check the output device and press **M** to retry. Windows needs Media Foundation and XAudio2. Native debug and capture runs stay silent. The [18-second film](https://georgevibing.github.io/raysynapse/media/last-coal.mp4) has its own stereo mix and volume control.
+The players start silent. The browser requests 2.60 MiB on the first click. Keep the tab visible or the Windows player in front. Press **R** to rewind all four tracks. If a track or playback device fails, the fire keeps running. Restore the four MP3s under `player/audio/`, check the output device and press **M** to retry. Windows needs Media Foundation and XAudio2. Native debug and capture runs stay silent. The [18-second film](https://raysynapse.com/media/last-coal.mp4) has its own stereo mix and volume control.
 
 ## Rebuild the soundtrack
 

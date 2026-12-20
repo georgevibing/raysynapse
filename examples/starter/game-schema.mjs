@@ -46,7 +46,7 @@ export function buildGameSchema() {
   const R = GAME_RULES;
   return {
     $schema: 'https://json-schema.org/draft/2020-12/schema',
-    $id: 'https://georgevibing.github.io/raysynapse/schemas/game.schema.json',
+    $id: 'https://raysynapse.com/schemas/game.schema.json',
     title: 'RaySynapse game.json',
     description: 'Declarative player, scene, material overrides and HUD text for a RaySynapse starter game.',
     type: 'object',

@@ -10,7 +10,7 @@ For an API change, show the call in a game loop, name the owner of the data and 
 
 ## Get help or share an idea
 
-- **Need help?** [Search the guides](https://georgevibing.github.io/raysynapse/docs/) or [ask a question](https://github.com/georgevibing/raysynapse/issues/new). Tell us what you tried and where you got stuck.
+- **Need help?** [Search the guides](https://raysynapse.com/docs/) or [ask a question](https://github.com/georgevibing/raysynapse/issues/new). Tell us what you tried and where you got stuck.
 - **Found a bug?** [Send a bug report](https://github.com/georgevibing/raysynapse/issues/new?template=bug.yml). For a rendering issue, the built-in [viewer model](examples/model-viewer/README.md) or a [flight](examples/worlds/README.md) with a timeline position makes a useful test case.
 - **Have a feature in mind?** [Describe your use case](https://github.com/georgevibing/raysynapse/issues/new?template=feature.yml) before starting a large change, especially one affecting public APIs, shader bindings or pack formats.
 - **Suspect a vulnerability?** [Report it privately](SECURITY.md). Keep sensitive details out of public issues and pull requests.

@@ -174,7 +174,7 @@ After a failure, isolate the first wrong signal in fuel, flow, emission, transmi
 
 ### Existing RaySynapse qualification
 
-Follow the [project qualification guide](https://georgevibing.github.io/raysynapse/docs/qualification/). The RTX 4090 is the production target. Integrated graphics can inform future reduced tiers.
+Follow the [project qualification guide](https://raysynapse.com/docs/qualification/). The RTX 4090 is the production target. Integrated graphics can inform future reduced tiers.
 
 - Test D3D12 raster and Chromium hardware WebGPU at 1672 × 941 with 4× MSAA. Verify the active effect, sample count, camera and tick through the timing entry point. Keep readbacks out of timing.
 - Interleave at least three trials per variant on each backend. Each trial has at least 60 warmup and 360 measured frames. Every trial must pass GPU p95 ≤16.67 ms and p99 <20 ms, CPU submission p95 ≤4 ms and p99 ≤8 ms, and total explicit GPU payload below 1 GiB.

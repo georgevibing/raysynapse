@@ -1,6 +1,6 @@
 # Heliopause
 
-[Enter the basin](https://georgevibing.github.io/raysynapse/?world=heliopause). Move the timeline to pause. Press **Space** to play from that point.
+[Enter the basin](https://raysynapse.com/?world=heliopause). Move the timeline to pause. Press **Space** to play from that point.
 
 | Time | What to look for |
 | --- | --- |

@@ -5,7 +5,7 @@ import {existsSync, readFileSync, readdirSync, statSync} from "node:fs";
 import {spawn} from "node:child_process";
 import {once} from "node:events";
 import {site, worlds} from "./layout.mjs";
-import {validateLlmsSite} from "./docs.mjs";
+import {groups, hiddenGroups, pages, validateLlmsSite} from "./docs.mjs";
 
 const base = site;
 const output = "out/site/";
@@ -260,4 +260,129 @@ test("the local player can seek to the end of the reel", {timeout: 10000}, async
 
 test("llms.txt, llms-full.txt and plain Markdown guide copies resolve cleanly", () => {
   assert.deepEqual(validateLlmsSite("out/site"), []);
+});
+
+// AGENTS.md, "The site keeps one look and tracks nobody".
+test("the landing page keeps its sections in order, stays short and links privacy", () => {
+  const home = readFileSync(output+"index.html","utf8");
+  const page = home.slice(home.indexOf("<header"), home.indexOf("<dialog"));
+  const headings = [...page.matchAll(/<h[12][^>]*>([\s\S]*?)<\/h[12]>/g)]
+    .map(match => match[1].replace(/<[^>]+>/g,"").replace(/&#8209;/g,"-").replace(/&nbsp;/g," "));
+  assert.deepEqual(headings.slice(0,6), ["A renderer for real-time 3D games.", "One game. Two screens.",
+    "You keep the game. It draws the frame.", "Made for agents.", "Play what it draws.", "Three commands to a game you can play."]);
+  const words = page.replace(/<script[\s\S]*?<\/script>|<svg[\s\S]*?<\/svg>|<pre[\s\S]*?<\/pre>/g," ")
+    .replace(/<[^>]+>/g," ").replace(/&[a-z#0-9]+;/g," ").split(/\s+/).filter(Boolean);
+  assert.ok(words.length <= 480, "The landing page has "+words.length+" words. Move detail into a guide.");
+  assert.match(home, /href="(?:\.\/)?docs\/privacy\/"/);
+  assert.match(home, /href="(?:\.\/)?docs\/agents\/"/);
+  assert.match(home, /href="llms\.txt"/);
+  // A scene with its own shaders says so beside the picture.
+  assert.match(home, /adds its own shaders/);
+  assert.match(home, />Experimental</);
+});
+test("no page asks another server for anything and the privacy page says so", () => {
+  const loads = [];
+  for (const file of readdirSync(output,{recursive:true}).map(s => s.replaceAll("\\","/"))) {
+    if (!/\.(?:html|css)$/.test(file)) continue;
+    const text = readFileSync(output+file,"utf8");
+    for (const match of text.matchAll(/<(?:script|img|video|audio|source|iframe|embed|object|link)\b[^>]*?\b(?:src|href|data|poster)="(https?:[^"]+)"|url\(\s*["']?(https?:[^"')]+)|@import\s+["'](https?:[^"']+)/g)) {
+      if (/^<link\b[^>]*rel="canonical"/.test(match[0])) continue;
+      loads.push(file+" loads "+(match[1] ?? match[2] ?? match[3]));
+    }
+    assert.doesNotMatch(text, /googletagmanager|google-analytics|gtag\(|plausible\.io|document\.cookie\s*=/, file);
+  }
+  assert.deepEqual(loads, []);
+  const privacy = readFileSync(output+"docs/privacy/index.html","utf8");
+  for (const promise of ["No cookies", "No analytics", "Nothing from other servers"]) assert.ok(privacy.includes(promise), promise);
+  assert.match(readFileSync(output+"docs/fog/index.html","utf8"), /href="\.\.\/\.\.\/docs\/privacy\/"/);
+});
+// AGENTS.md, "Guides have one shape".
+test("the guide map keeps five groups, one plain line per guide and the records out of the sidebar", () => {
+  assert.deepEqual(groups.filter(group => !hiddenGroups.has(group)), ["Start","Features","Reference","Examples","Project"]);
+  const guidance = readFileSync("AGENTS.md","utf8");
+  for (const rule of ["## The site keeps one look and tracks nobody", "## Guides have one shape", "Start, Features, Reference, Examples, Project"])
+    assert.ok(guidance.includes(rule), "AGENTS.md states: "+rule);
+  const listed = pages.filter(([group]) => !hiddenGroups.has(group));
+  for (const [, id, title, , , summary] of listed) {
+    assert.ok(title.length <= 32, id+" title is too long for the sidebar");
+    assert.ok(summary.length >= 6 && summary.length <= 72 && /[.?]$/.test(summary), id+" needs one short line in the map");
+    assert.doesNotMatch(title+" "+summary, /\b(?:P\d\.\d|phase \d|alpha|beta|WIP|TODO)\b/i, id);
+  }
+  const sidebar = readFileSync(output+"docs/fog/index.html","utf8").split('id="chapters"')[1].split("</nav>")[0];
+  assert.equal([...sidebar.matchAll(/<summary>/g)].length, 5);
+  for (const [group, id] of pages) assert.equal(sidebar.includes('docs/'+id+'/"'), !hiddenGroups.has(group), id);
+  const map = readFileSync(output+"docs/index.html","utf8");
+  for (const [, id] of listed) assert.ok(map.includes('href="../docs/'+id+'/"'), id+" is missing from the map");
+  // Every record stays reachable: from its index page and from search.
+  const records = readFileSync(output+"docs/records/index.html","utf8");
+  const search = readFileSync(output+"search.json","utf8");
+  for (const [group, id] of pages.filter(page => page[0] === "Engineering record")) {
+    assert.ok(records.includes('docs/'+id+'/"'), id);
+    assert.ok(search.includes('"docs/'+id+'/#'), id);
+  }
+  // The API reference is real pages, one per module, made from the headers.
+  for (const name of readdirSync("docs/api").filter(file => file.endsWith(".md") && file !== "index.md"))
+    assert.match(readFileSync(output+"docs/api-"+name.slice(0,-3)+"/index.html","utf8"), /<h1 id=/, name);
+  for (const name of readdirSync("docs/recipes").filter(file => file.endsWith(".md") && file !== "index.md"))
+    assert.ok(existsSync(output+"docs/recipe-"+name.slice(0,-3)+"/index.html"), name);
+});
+test("search engines and assistants can find, read and describe every page", () => {
+  const home = readFileSync(output+"index.html","utf8");
+  const graph = html => JSON.parse(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/.exec(html)[1])["@graph"];
+  const title = /<title>([^<]+)<\/title>/.exec(home)[1];
+  const description = /<meta name="description" content="([^"]+)"/.exec(home)[1];
+  assert.ok(title.startsWith("RaySynapse") && title.length <= 60, title);
+  assert.ok(description.startsWith("RaySynapse is an open-source C++ renderer") && description.length >= 110 && description.length <= 160, description);
+  // The page says in plain words what the thing is, and names both platforms.
+  assert.match(home, /<p>RaySynapse is an open-source C\+\+ renderer\./);
+  for (const word of ["Direct3D 12", "WebGPU", "Windows", "browser", "agents"]) assert.ok(home.includes(word), word);
+  assert.equal(home.match(/<h1[ >]/g).length, 1);
+  assert.ok(home.includes('<link rel="canonical" href="'+site+'">'));
+  assert.ok(home.includes('<meta property="og:url" content="'+site+'">'));
+  assert.match(home, /<link rel="alternate" type="text\/plain" href="llms\.txt"/);
+  assert.match(home, /<link rel="preload" as="image" href="media\/choir\.webp"[^>]*fetchpriority="high">/);
+  const types = new Map(graph(home).map(entry => [entry["@type"], entry]));
+  assert.deepEqual([...types.keys()], ["WebSite", "SoftwareSourceCode", "SoftwareApplication"]);
+  const version = JSON.parse(readFileSync("package.json","utf8")).version;
+  assert.equal(types.get("SoftwareSourceCode").version, version);
+  assert.equal(types.get("SoftwareApplication").softwareVersion, version);
+  assert.equal(types.get("SoftwareSourceCode").codeRepository, "https://github.com/georgevibing/raysynapse");
+  // Every picture is described or marked as decoration, and reserves its space.
+  for (const [image] of home.matchAll(/<img\b[^>]*>/g)) {
+    assert.match(image, /\balt="/, image);
+    assert.match(image, /\bwidth="\d+"/, image);
+  }
+  const titles = new Set();
+  for (const [group, id, name] of [...pages, ["", "", "Guides"]]) {
+    const address = id ? "docs/"+id+"/" : "docs/";
+    const html = readFileSync(output+address+"index.html","utf8");
+    assert.ok(html.includes('<link rel="canonical" href="'+site+address+'">'), address);
+    assert.match(html, /<link rel="alternate" type="text\/markdown" href="index\.md"/, address);
+    assert.ok(existsSync(output+address+"index.md"), address);
+    const text = /<meta name="description" content="([^"]+)"/.exec(html)[1];
+    assert.ok(text.length >= 6 && text.length <= 160, address+" description: "+text);
+    const page = /<title>([^<]+)<\/title>/.exec(html)[1];
+    assert.ok(!titles.has(page), "two pages are titled "+page);
+    titles.add(page);
+    const [article, crumbs] = graph(html);
+    assert.equal(article["@type"], "TechArticle");
+    assert.equal(article.url, site+address);
+    assert.equal(crumbs.itemListElement.at(-1).item, site+address);
+  }
+  const robots = readFileSync(output+"robots.txt","utf8");
+  assert.match(robots, /^User-agent: \*\nAllow: \/$/m);
+  assert.doesNotMatch(robots, /Disallow/);
+  assert.ok(robots.includes("Sitemap: "+site+"sitemap.xml") && robots.includes(site+"llms.txt"));
+  const listed = [...readFileSync(output+"sitemap.xml","utf8").matchAll(/<loc>([^<]+)<\/loc>/g)].map(match => match[1]);
+  assert.equal(new Set(listed).size, listed.length);
+  for (const address of [site, site+"docs/", site+"docs/fog/", site+"docs/api-pipeline/", site+"docs/privacy/", site+"night-shift/", site+"viewer/"])
+    assert.ok(listed.includes(address), address);
+  for (const address of listed) {
+    assert.ok(address.startsWith(site), address);
+    assert.doesNotMatch(readFileSync(output+address.slice(site.length)+"index.html","utf8"), /content="noindex"/, address);
+  }
+  const lost = readFileSync(output+"404.html","utf8");
+  assert.match(lost, /content="noindex"/);
+  assert.match(lost, /href="\/docs\/"/);
+  assert.doesNotMatch(lost, /rel="canonical"/);
 });

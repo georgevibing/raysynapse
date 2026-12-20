@@ -1,6 +1,6 @@
 # Draw a planet
 
-[Open Pocket Cosmos](https://georgevibing.github.io/raysynapse/viewer/?orrery) in desktop Chromium. Drag the brass ring almost edge-on, then press **Space**. Watch the highlight slide over the blue enamel. Press **R** to reset. Backtick toggles free flight. Return to the rangefinder with the example button or open the viewer without a query string.
+[Open Pocket Cosmos](https://raysynapse.com/viewer/?orrery) in desktop Chromium. Drag the brass ring almost edge-on, then press **Space**. Watch the highlight slide over the blue enamel. Press **R** to reset. Backtick toggles free flight. Return to the rangefinder with the example button or open the viewer without a query string.
 
 ## Build the first two shapes
 
@@ -47,7 +47,7 @@ for (int i = 0; i < 144; ++i) {
 }
 ```
 
-Put this before `finish()` in the small example. Set `scene.instanceRuns = true` on the result before constructing the renderer and device. One index range can then cover all visible consecutive marks. A hidden mark splits the run. The GPU still shades each visible copy. With no repeated geometry, keeping the default opaque depth sort can be faster. The example sets `preserveOpaqueOrder` in both modes to keep depth ties identical. Compare `--orrery --single-draws` on Windows or [the single-draw view](https://georgevibing.github.io/raysynapse/viewer/?orrery&single) on the web. See [instance ordering](../engine/render/README.md#draw-meshes).
+Put this before `finish()` in the small example. Set `scene.instanceRuns = true` on the result before constructing the renderer and device. One index range can then cover all visible consecutive marks. A hidden mark splits the run. The GPU still shades each visible copy. With no repeated geometry, keeping the default opaque depth sort can be faster. The example sets `preserveOpaqueOrder` in both modes to keep depth ties identical. Compare `--orrery --single-draws` on Windows or [the single-draw view](https://raysynapse.com/viewer/?orrery&single) on the web. See [instance ordering](../engine/render/README.md#draw-meshes).
 
 ## Coming from Three.js
 

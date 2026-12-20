@@ -1,33 +1,48 @@
-@font-face{font-family:Manrope;src:url(manrope.woff2) format('woff2');font-style:normal;font-weight:200 800;font-display:swap}
+/* Shared by the landing page and the guides. Colours come from the renderer's own frames:
+   the green water and the orange lanterns of the Drowned Choir. Type is one family, Archivo:
+   wide for headlines, like a film frame, and normal for reading. */
+@font-face{font-family:Archivo;src:url(archivo.woff2) format('woff2');font-style:normal;font-weight:100 900;font-stretch:62% 125%;font-display:swap}
 @font-face{font-family:Plex;src:url(plex.woff2) format('woff2');font-weight:500;font-display:swap}
-:root{color-scheme:dark;--paper:#f7f6f1;--bg:#0b0c0e;--accent:#ff854e;--line:#ffffff24;--dim:#b3b4ba;--gutter:clamp(22px,5.25vw,120px);--mono:Plex,Consolas,monospace;font:16px/1.6 Manrope,Arial,sans-serif;background:var(--bg);color:var(--paper);scroll-behavior:smooth;scroll-padding-top:95px}
+:root{color-scheme:dark;
+  --water:#0a2226;--deep:#06171a;--shoal:#123238;--chalk:#f2efe6;--mist:#a3b8b6;--ember:#ff8047;--glass:#86d9d0;
+  --line:#f2efe624;--soft:#f2efe60d;--on-ember:#1d0d05;
+  --gutter:clamp(20px,5vw,96px);--mono:Plex,Consolas,monospace;--wide:112%;
+  font:17px/1.6 Archivo,Arial,sans-serif;background:var(--water);color:var(--chalk);
+  scroll-behavior:smooth;scroll-padding-top:92px;-webkit-text-size-adjust:100%}
 *{box-sizing:border-box}
-body,h1,h2,h3,p,figure,ul{margin:0}
-::selection{background:#ff985e;color:#171009}
+body,h1,h2,h3,h4,p,figure,ul,ol,dl,dd{margin:0}
+::selection{background:var(--ember);color:var(--on-ember)}
 a,button,input,select{font:inherit;color:inherit}
 a{text-decoration:none}
 button{border:none;background:none;padding:0;cursor:pointer}
-svg{display:block;width:1.25em;height:1.25em;flex:none}
+svg{display:block;width:1.2em;height:1.2em;flex:none}
 button,a{touch-action:manipulation}
 button:disabled{opacity:.5;cursor:progress}
-:focus-visible{outline:2px solid #ffab7b;outline-offset:5px}
+:focus-visible{outline:2px solid var(--glass);outline-offset:4px;border-radius:2px}
 img,video{display:block;max-width:100%}
 [hidden]{display:none!important}
-.skip{position:fixed;top:-8rem;left:1.5rem;background:var(--paper);padding:10px;color:#101010;z-index:101}
+.skip{position:fixed;top:-8rem;left:1.5rem;background:var(--chalk);padding:10px 14px;color:var(--deep);z-index:101;font-weight:600}
 .skip:focus{top:12px}
-.brand{font-size:21px;font-weight:800;letter-spacing:-.055em;display:inline-flex;align-items:center;gap:10px;line-height:1}
-.brand img{width:32px;height:32px}
-.micro{font:500 11px/1.4 var(--mono);letter-spacing:.13em;text-transform:uppercase}
-.btn,.circle{display:inline-flex;align-items:center;justify-content:center;flex:none;font-weight:700;gap:12px;font-size:14px;min-height:48px;padding:0 23px;border:1px solid #ffffff50;border-radius:100px;transition:background .22s,color .22s,transform .22s,border-color .22s}
-.circle{width:44px;height:44px;min-height:0;padding:0}
-.btn:hover,.circle:hover{background:#ffffff18;border-color:#fff9;transform:translateY(-2px)}
-.btn:active,.circle:active{transform:translateY(1px)}
-.orange{background:var(--accent);border-color:transparent;color:#180e09}
-.orange:hover{background:#ffa071;border-color:transparent}
-.btn svg{width:18px;height:18px}
-kbd{font:500 .8em var(--mono);border:1px solid var(--line);border-radius:5px;display:inline-block;padding:2px 6px}
-dialog{background:#111316;color:var(--paper);border:1px solid var(--line);border-radius:18px;padding:0}
-dialog::backdrop{background:#020305d9;backdrop-filter:blur(12px)}
+/* Headlines use the wide cut. */
+.wide{font-stretch:var(--wide);letter-spacing:-.012em}
+.brand{font-size:19px;font-weight:650;font-stretch:var(--wide);display:inline-flex;align-items:center;gap:11px;line-height:1}
+.brand img{width:26px;height:26px}
+.btn,.circle{display:inline-flex;align-items:center;justify-content:center;flex:none;font-weight:600;gap:10px;font-size:15px;min-height:48px;padding:0 22px;border:1px solid var(--line);border-radius:4px;transition:background .18s,border-color .18s}
+.circle{width:44px;height:44px;min-height:0;padding:0;border-radius:50%}
+.btn:hover,.circle:hover{background:var(--soft);border-color:#f2efe670}
+.btn.go{background:var(--ember);border-color:transparent;color:var(--on-ember)}
+.btn.go:hover{background:#ff9968}
+.btn svg{width:17px;height:17px}
+kbd{font:500 .8em var(--mono);border:1px solid var(--line);border-radius:4px;display:inline-block;padding:1px 6px}
+dialog{background:var(--deep);color:var(--chalk);border:1px solid var(--line);border-radius:6px;padding:0}
+dialog::backdrop{background:#020a0cdd;backdrop-filter:blur(10px)}
 body:has(dialog[open]){overflow:hidden}
 dialog:focus{outline:none}
+/* The same footer closes every page. */
+.foot{border-top:1px solid var(--line);padding:44px var(--gutter) 52px;display:grid;grid-template-columns:minmax(0,1.3fr) repeat(3,minmax(0,1fr));gap:36px 28px;font-size:15px}
+.foot p{color:var(--mist);max-width:32ch;margin-top:14px}
+.foot h2{font-size:15px;font-weight:600;margin-bottom:12px}
+.foot a:not(.brand){display:block;color:var(--mist);padding:5px 0}
+.foot a:not(.brand):hover{color:var(--chalk)}
+@media(max-width:760px){.foot{grid-template-columns:1fr 1fr}.foot>div:first-child{grid-column:1/-1}}
 @media(prefers-reduced-motion:reduce){*,:before,:after{scroll-behavior:auto!important;animation-duration:0s!important;transition:none!important}}

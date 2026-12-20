@@ -20,7 +20,7 @@ Leave `./dev` running while you work. Save `game.json`, a model, a shader or `ma
 
 The starter picks an initial quality level. Use **F5–F8** on Windows or the [browser selector](reach.md) to change it. With touch, use the stick and Space together. For a second example try [Signal Crossing](../examples/stage-check/README.md#signal-crossing) with a live camera, a changing course and GPU animation.
 
-Add `--web` for the browser player, or [play the unchanged starter](https://georgevibing.github.io/raysynapse/starter/) first. The page picks a quality for the device and takes touch. See [which devices and browsers were run](devices.md).
+Add `--web` for the browser player, or [play the unchanged starter](https://raysynapse.com/starter/) first. The page picks a quality for the device and takes touch. See [which devices and browsers were run](devices.md).
 
 ```sh
 ./dev package
@@ -32,13 +32,13 @@ With both toolchains on Windows this writes `dist/windows/MyGame.exe` with its f
 
 From the checkout run `make start`. It opens a menu that builds and launches [every game and demo](dev.md), with no developer shell. Or try them in the browser first.
 
-[Build a ringed planet](drawing.md) from a sphere and a torus, or [open Pocket Cosmos](https://georgevibing.github.io/raysynapse/viewer/?orrery) in the viewer. Use [MeshBuilder](meshes.md) to place your own triangles, share materials and pick a face under the cursor.
+[Build a ringed planet](drawing.md) from a sphere and a torus, or [open Pocket Cosmos](https://raysynapse.com/viewer/?orrery) in the viewer. Use [MeshBuilder](meshes.md) to place your own triangles, share materials and pick a face under the cursor.
 
 To create an effect, [emit particles from your own points or lines](fx-runtime.md). Your application decides how to draw each particle. For compute work, see [GPU particles](gpu-particles.md) and [grid transport](flow.md).
 
-[Open Particle Lab](https://georgevibing.github.io/raysynapse/particle-lab/). Open **Graph** and connect a second **Burst** to the first one’s **Next** input. Pause and press **Step**. Save the settings as JSON. The [walkthrough](../examples/particle-lab/README.md) connects each control to its C++ or WebGPU call.
+[Open Particle Lab](https://raysynapse.com/particle-lab/). Open **Graph** and connect a second **Burst** to the first one’s **Next** input. Pause and press **Step**. Save the settings as JSON. The [walkthrough](../examples/particle-lab/README.md) connects each control to its C++ or WebGPU call.
 
-[Light a wood fire](https://georgevibing.github.io/raysynapse/last-coal/?hearth&scatter&refraction&water&shore) in desktop WebGPU. Press **P** to compare the reflections and **B** to compare how the flame catches on the wood. Press **M** for [sound and music](../examples/last-coal/audio/README.md). Choose **Gust**, then **Cut fuel** and listen as the flame dies. Follow [The Last Coal](../examples/last-coal/README.md) to run it on Windows or change the source.
+[Light a wood fire](https://raysynapse.com/last-coal/?hearth&scatter&refraction&water&shore) in desktop WebGPU. Press **P** to compare the reflections and **B** to compare how the flame catches on the wood. Press **M** for [sound and music](../examples/last-coal/audio/README.md). Choose **Gust**, then **Cut fuel** and listen as the flame dies. Follow [The Last Coal](../examples/last-coal/README.md) to run it on Windows or change the source.
 
 Build [Relay](../examples/relay/README.md) for a small application that owns its own scene and inputs. Watch the contacts on the left. Press **Space** to change the rhythm and **Tab** to replace the entire key.
 
@@ -48,19 +48,19 @@ For a Blender edit, [compile with `--require-clip`](playback.md#reload-a-running
 
 ## Play Night Shift
 
-[Night Shift](night-shift.md) is a small game in the Night Line station. Press **C** to meet the clerk and **C** again to return. Take the brass key, unlock the route lever and turn to watch the train leave. Use **W A S D** to move, **E** to interact, **F** for the flashlight and **backtick** to fly freely. [Play in your browser](https://georgevibing.github.io/raysynapse/night-shift/?pipeline) or use `./dev game -- --pipeline` for the Windows player. Use `./dev game` to compare with the forward renderer. [Inspect hidden layers](night-shift.md#find-overlapping-geometry) with `--pipeline --layers` and **I**. Run `make start` to pick it from the menu, or follow [from clone to fire and game](build.md#from-clone-to-fire-and-game).
+[Night Shift](night-shift.md) is a small game in the Night Line station. Press **C** to meet the clerk and **C** again to return. Take the brass key, unlock the route lever and turn to watch the train leave. Use **W A S D** to move, **E** to interact, **F** for the flashlight and **backtick** to fly freely. [Play in your browser](https://raysynapse.com/night-shift/?pipeline) or use `./dev game -- --pipeline` for the Windows player. Use `./dev game` to compare with the forward renderer. [Inspect hidden layers](night-shift.md#find-overlapping-geometry) with `--pipeline --layers` and **I**. Run `make start` to pick it from the menu, or follow [from clone to fire and game](build.md#from-clone-to-fire-and-game).
 
 In Pipeline, [share a colour grade](night-shift.md#share-a-colour-grade) with the browser controls and compare with **J**. The counter camera has its own [HDR render target](display.md). See how the game [lights the room](local-probes.md), adds [finish detail](../examples/game/surfaces.md) and [measures a split frame](../examples/game/measure/README.md).
 
-Try [glossy ink](https://georgevibing.github.io/raysynapse/night-shift/?pipeline&varnish). Press **N** to drop a parcel and look down while holding **Z**. [Paint a roughness mask](fx.md#paint-roughness-under-a-mask) on your own material.
+Try [glossy ink](https://raysynapse.com/night-shift/?pipeline&varnish). Press **N** to drop a parcel and look down while holding **Z**. [Paint a roughness mask](fx.md#paint-roughness-under-a-mask) on your own material.
 
 ## Rescue buoys in Tidal Relay
 
-[Play over WebGPU](https://georgevibing.github.io/raysynapse/tidal-relay/) or run `./dev orbit`. Use the arrows to tow lights to the beacon and **Space** to dash. The [game source](../examples/orbit/README.md) combines an orthographic camera with [streamed mesh and texture edits](streaming.md). It builds without Blender.
+[Play over WebGPU](https://raysynapse.com/tidal-relay/) or run `./dev orbit`. Use the arrows to tow lights to the beacon and **Space** to dash. The [game source](../examples/orbit/README.md) combines an orthographic camera with [streamed mesh and texture edits](streaming.md). It builds without Blender.
 
 ## Open a model
 
-1. Open the [current Studio viewer](https://georgevibing.github.io/raysynapse/studio/) in desktop Chromium with WebGPU enabled. You should see a rangefinder camera.
+1. Open the [current Studio viewer](https://raysynapse.com/studio/) in desktop Chromium with WebGPU enabled. You should see a rangefinder camera.
 2. Drag to orbit. Scroll to zoom. Press **Space** to sweep the light across the body and lens.
 3. Drop a self-contained `.glb` onto the canvas. The viewer processes the file locally. For a static perspective view, try [Use file camera](engineering/import-report.md#check-a-blender-camera). Reload to restore the camera model.
 
@@ -70,7 +70,7 @@ Working from source? [Check several Blender exports](engineering/import-report.m
 
 ## Fly through a world
 
-Open [Heliopause](https://georgevibing.github.io/raysynapse/?world=heliopause) and click the diamond under the timeline. The gate freezes at the eclipse. Select **Fly freely**. Move the mouse to look around. Use **W A S D** to move and **Q E** for height. Press **R** to return to the start.
+Open [Heliopause](https://raysynapse.com/?world=heliopause) and click the diamond under the timeline. The gate freezes at the eclipse. Select **Fly freely**. Move the mouse to look around. Use **W A S D** to move and **Q E** for height. Press **R** to return to the start.
 
 The [flights](../examples/worlds/README.md) use the C++ render core with custom WebGPU passes. The viewer uses the mesh and material pipeline in [engine::device](../engine/device/README.md).
 

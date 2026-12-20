@@ -1,6 +1,6 @@
 # The Drowned Choir
 
-[Enter the flooded cathedral](https://georgevibing.github.io/raysynapse/?world=choir). The 18-second [camera path](choir.mjs) starts at the waterline and rises past the lamps.
+[Enter the flooded cathedral](https://raysynapse.com/?world=choir). The 18-second [camera path](choir.mjs) starts at the waterline and rises past the lamps.
 
 | Time | What to watch |
 | --- | --- |

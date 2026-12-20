@@ -2,7 +2,7 @@
 
 For an existing project, [install RaySynapse with vcpkg, Conan 2 or CMake](distribution.md). Follow this page to build the full renderer checkout and its tools.
 
-[Open the hosted viewer](https://georgevibing.github.io/raysynapse/viewer/) for a quick look. Download the [release and checksums](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.5) to work locally.
+[Open the hosted viewer](https://raysynapse.com/viewer/) for a quick look. Download the [release and checksums](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.5) to work locally.
 
 ## Try the viewer
 

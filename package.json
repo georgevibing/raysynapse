@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0-alpha.5",
   "description": "A modular C++23 renderer for Direct3D 12 and WebGPU",
-  "homepage": "https://georgevibing.github.io/raysynapse/",
+  "homepage": "https://raysynapse.com/",
   "repository": "github:georgevibing/raysynapse",
   "bugs": "https://github.com/georgevibing/raysynapse/issues",
   "license": "MIT",
@@ -19,6 +19,7 @@
     "pack:studio": "node engine/assets/studio.mjs out/studio.pack"
   },
   "devDependencies": {
+    "@fontsource-variable/archivo": "5.3.1",
     "@fontsource-variable/manrope": "5.3.2",
     "@fontsource/ibm-plex-mono": "5.3.2",
     "@gltf-transform/core": "4.5.1",

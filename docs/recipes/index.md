@@ -1,11 +1,13 @@
 # Starter Recipes
 
-Short, copy-paste tasks for `examples/starter/` (`main.cpp`, `game.json`, `shaders/`). Every recipe compiles against the starter template on Windows and Emscripten. With both players available, `node --test --test-name-pattern="all recipes" examples/starter/recipes.test.mjs` runs the same 26 examples on Windows and hardware Chromium WebGPU. Set `RAYSYNAPSE_REQUIRE_GPU=1` to fail on a missing player. The browser test checks the documented false return from native screenshot capture.
+Short tasks for a starter game. Paste the code into `main.cpp`, `game.json` or `shaders/`. Every recipe compiles on Windows and in the browser.
+
+To build and run all of them yourself, use `node --test --test-name-pattern="all recipes" examples/starter/recipes.test.mjs`. Set `RAYSYNAPSE_REQUIRE_GPU=1` to fail when a player is missing.
 
 ## Choose a topic
 
-- [Make a game](https://georgevibing.github.io/raysynapse/docs/starter/), [build a level](https://georgevibing.github.io/raysynapse/docs/levels/) or [set up a character](https://georgevibing.github.io/raysynapse/docs/animation-graph/).
-- [Feature matrix and costs](https://georgevibing.github.io/raysynapse/docs/features/) · [Tier edits](https://georgevibing.github.io/raysynapse/docs/choose/) · [Compatibility](https://georgevibing.github.io/raysynapse/docs/game-api/#which-features-work-together) · [Error codes](https://georgevibing.github.io/raysynapse/docs/errors/).
+- [Make a game](https://raysynapse.com/docs/starter/), [build a level](https://raysynapse.com/docs/levels/) or [set up a character](https://raysynapse.com/docs/animation-graph/).
+- [Feature matrix and costs](https://raysynapse.com/docs/features/) · [Tier edits](https://raysynapse.com/docs/choose/) · [Compatibility](https://raysynapse.com/docs/game-api/#which-features-work-together) · [Error codes](https://raysynapse.com/docs/errors/).
 
 ## Scene, movement and animation
 - [place-a-model](place-a-model.md) — Load a model in `game.json`, spawn copies with `Stage::spawn`, and remove them with `Stage::remove`.

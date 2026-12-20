@@ -1,9 +1,9 @@
 import {createHash} from "node:crypto";
-import {cpSync, copyFileSync, mkdirSync, existsSync, readFileSync, writeFileSync} from "node:fs";
+import {cpSync, copyFileSync, mkdirSync, existsSync, readdirSync, readFileSync, writeFileSync} from "node:fs";
 import {execFileSync} from "node:child_process";
 import {home} from "./home.mjs";
 import {docs} from "./docs.mjs";
-import {repo, version, worlds, site} from "./layout.mjs";
+import {brand, foot, head, repo, version, worlds, site} from "./layout.mjs";
 import {writeNotices} from "../examples/starter/package.mjs";
 import viewer from "./viewer.json" with {type: "json"};
 
@@ -13,7 +13,7 @@ mkdirSync(output+"/viewer", {recursive:true});
 cpSync("website/static",output,{recursive:true});
 cpSync("website/media",output+"/media",{recursive:true});
 for (const [module,file,short] of [
-  ["@fontsource-variable/manrope","manrope-latin-wght-normal","manrope"],
+  ["@fontsource-variable/archivo","archivo-latin-standard-normal","archivo"],
   ["@fontsource/ibm-plex-mono","ibm-plex-mono-latin-500-normal","plex"]
 ]) {
   const pkg = "node_modules/"+module;
@@ -69,7 +69,7 @@ for (const file of ["index.html","editor.mjs","preset.mjs","gpu.mjs","graph.mjs"
   const src="out/particle-lab/player/"+file;
   const dest=output+"/particle-lab/"+file;
   if (file==="index.html") {
-    writeFileSync(dest,readFileSync(src,"utf8").replaceAll('href="https://georgevibing.github.io/raysynapse/','href="../'));
+    writeFileSync(dest,readFileSync(src,"utf8").replaceAll('href="https://raysynapse.com/','href="../'));
   } else copyFileSync(src,dest);
 }
 for (const file of ["flight.mjs","flight.wasm"]) copyFileSync("out/flight/"+file,output+"/worlds/"+file);
@@ -78,10 +78,10 @@ for (const file of ["render.mjs","pass.wgsl","drift.wgsl","lens.wgsl","foundry.m
 }
 for(const file of ["player.mjs","index.html"]) {
   const path=output+"/last-coal/"+file;
-  writeFileSync(path,readFileSync(path,"utf8").replaceAll("https://georgevibing.github.io/raysynapse/docs/","../docs/")
-    .replaceAll('href="https://georgevibing.github.io/raysynapse/"','href="../"')
-    .replaceAll('url("https://georgevibing.github.io/raysynapse/media/last-coal.webp")','url("../media/last-coal.webp")')
-    .replaceAll("https://georgevibing.github.io/raysynapse/media/last-coal.mp4","../media/last-coal.mp4"));
+  writeFileSync(path,readFileSync(path,"utf8").replaceAll("https://raysynapse.com/docs/","../docs/")
+    .replaceAll('href="https://raysynapse.com/"','href="../"')
+    .replaceAll('url("https://raysynapse.com/media/last-coal.webp")','url("../media/last-coal.webp")')
+    .replaceAll("https://raysynapse.com/media/last-coal.mp4","../media/last-coal.mp4"));
 }
 if (viewer.version !== version) throw new Error("The viewer pin must match package.json");
 const filename = `raysynapse-${version}-web.zip`;
@@ -102,3 +102,13 @@ if (process.platform === "win32") execFileSync((process.env.SystemRoot ?? "C:\\W
 else execFileSync("unzip",["-qo",archive,"-d",output+"/viewer"]);
 writeFileSync(output+"/index.html",home());
 docs(output);
+// Search engines and assistants: every page is listed and nothing is closed to them.
+const listed = readdirSync(output,{recursive:true}).map(file => String(file).replaceAll("\\","/"))
+  .filter(file => file.endsWith("index.html") && !/^(?:viewer|studio)\/.+\//.test(file)).map(file => file.slice(0,-10)).sort();
+writeFileSync(output+"/sitemap.xml",'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'+
+  listed.map(page => "<url><loc>"+site+page+"</loc></url>").join("\n")+"\n</urlset>\n");
+writeFileSync(output+"/robots.txt","# Everyone may read this site, search engines and AI assistants included.\n# A short guide for language models: "+site+"llms.txt\nUser-agent: *\nAllow: /\n\nSitemap: "+site+"sitemap.xml\n");
+// GitHub Pages serves this for an address that does not exist, at any depth.
+writeFileSync(output+"/404.html",head("Page not found. RaySynapse","/","docs","This page does not exist.",{hidden:true})+
+  `<header class="bar">${brand("/")}</header><main id="main" class="lost"><h1 class="wide">This page does not exist.</h1><p>It may have moved. Start from one of these.</p>
+<p><a class="btn go" href="/">Home</a> <a class="btn" href="/docs/">Guides</a> <a class="btn" href="/docs/api/">API reference</a></p></main>${foot("/")}</body></html>`);

@@ -2,7 +2,7 @@
 
 Pilot a wind-up tug through a glowing reef. Collect stranded buoys, tow them to the lighthouse in the middle and clear five tides before the clock or the hull runs out. All meshes, textures and lettering are generated from code.
 
-[Play in a WebGPU browser](https://georgevibing.github.io/raysynapse/tidal-relay/) · [See the source](main.cpp)
+[Play in a WebGPU browser](https://raysynapse.com/tidal-relay/) · [See the source](main.cpp)
 
 ## Build and play
 
@@ -24,7 +24,7 @@ From the repository root, run `./dev orbit` or `./dev.cmd orbit` in PowerShell. 
 
 ## Bend the wings
 
-Try `./dev.cmd orbit -- --flex --msaa4` or [play with both options in a browser](https://georgevibing.github.io/raysynapse/tidal-relay/?flex&msaa4). Start the game and watch for the mantas crossing the tow line. The turquoise sweep and cream spot on one fin follow its curve as the school banks. The opposite wing is unmarked. The surrounding reef continues to replace meshes.
+Try `./dev.cmd orbit -- --flex --msaa4` or [play with both options in a browser](https://raysynapse.com/tidal-relay/?flex&msaa4). Start the game and watch for the mantas crossing the tow line. The turquoise sweep and cream spot on one fin follow its curve as the school banks. The opposite wing is unmarked. The surrounding reef continues to replace meshes.
 
 - **Flex** adds a travelling bend to the existing flaps. The school shares one deforming pair of fins, with individual flaps and steering. The [wing geometry](manta.hpp) uses [surface bindings](../../docs/fx.md#print-on-a-bending-mesh). The [pattern](reef.hpp) comes from an original 128 × 128 mask generated at startup. [Gardens](gardens.hpp) submits poses and page replacements through [one stream](../../docs/streaming.md#animate-vertices-while-pages-change).
 - **MSAA** uses four coverage samples to smooth edges. It uses more memory. It does not accumulate history or stabilize highlights within a triangle. Remove `--msaa4` or the `msaa4` query flag for one sample.

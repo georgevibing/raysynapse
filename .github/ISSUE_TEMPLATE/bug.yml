@@ -26,7 +26,7 @@ body:
     attributes:
       label: RaySynapse version or page
       description: A release tag, commit hash or link to the page you used is enough.
-      placeholder: https://georgevibing.github.io/raysynapse/?world=heliopause
+      placeholder: https://raysynapse.com/?world=heliopause
     validations:
       required: true
   - type: textarea

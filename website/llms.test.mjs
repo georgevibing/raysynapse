@@ -23,8 +23,8 @@ test('site docs build writes valid llms.txt, llms-full.txt and plain Markdown co
   // M1: engineering records live under ## Optional, not ## Guides, and descriptions are clean sentences.
   const guidesSection = llms.split('## Guides')[1].split('## Optional')[0];
   const optionalSection = llms.split('## Optional')[1];
-  assert(!guidesSection.includes('Production roadmap') && !guidesSection.includes('Test log'), 'Records must be under ## Optional');
-  assert(optionalSection.includes('Production roadmap') && optionalSection.includes('Test log'), 'Records missing from ## Optional');
+  assert(!guidesSection.includes('[Acceptance tests]') && !guidesSection.includes('[Test log]'), 'Records must be under ## Optional');
+  assert(optionalSection.includes('[Acceptance tests]') && optionalSection.includes('[Test log]'), 'Records missing from ## Optional');
   assert(!llms.includes('[Developer commands](docs/dev/index.md): make start'), 'Command snippet leaked into description');
   assert(!llms.includes('[Light meter](docs/meter/index.md): Follow '), 'Truncated instruction leaked into description');
 

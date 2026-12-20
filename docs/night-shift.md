@@ -4,7 +4,7 @@ Night Shift is a short first-person game at a railway ticket counter. Finish one
 
 ## Keep the signal visible at a distance
 
-[Play with Pipeline](https://georgevibing.github.io/raysynapse/night-shift/?pipeline) or run `./dev.cmd game -- --pipeline`. Look for the small red light by the lever. Walk backward with **S**, then move sideways. The glass turns green when you set the route. At a distance the player spreads its emission over the pixels it covers, even if the original sphere fits between sample locations.
+[Play with Pipeline](https://raysynapse.com/night-shift/?pipeline) or run `./dev.cmd game -- --pipeline`. Look for the small red light by the lever. Walk backward with **S**, then move sideways. The glass turns green when you set the route. At a distance the player spreads its emission over the pixels it covers, even if the original sphere fits between sample locations.
 
 For a deliberately small image use `?pipeline&scale=0.25` or add `--scale 0.25`. Compare with `&no-emitter-filter` in the browser or `--no-emitter-filter` on Windows. The brass arm can still cover the light. The original mesh remains in close views, the security feed and the forward renderer. See [the motion comparison](progress.md#keep-the-route-signal-visible).
 
@@ -20,7 +20,7 @@ In PowerShell use `./dev.cmd game`. Add `--web` for the browser player.
 
 ## Turn on the station lights
 
-1. Run `./dev game -- --pipeline` or [open the WebGPU game](https://georgevibing.github.io/raysynapse/night-shift/?pipeline). Press **V**. Look for the moving reflection on the key, the clerk on the right and a live image on the monitor.
+1. Run `./dev game -- --pipeline` or [open the WebGPU game](https://raysynapse.com/night-shift/?pipeline). Press **V**. Look for the moving reflection on the key, the clerk on the right and a live image on the monitor.
 2. In [the host](../examples/game/main.cpp), follow `Session` from the pack to `Quality::photometric`. The [room bake](../examples/game/probes.hpp) describes what the station reflects. Compare it with `--pipeline --no-probes` at the same camera.
 3. In [the game](../examples/game/game.hpp), find `lightRoom`. Halve the first pendant’s candela values, rebuild and look at the brass under the sign. Watch Tally’s lantern change colour with the signal. Each frame updates the small light list once.
 4. Follow `draw` from the monitor through the player camera and optional side view. Each [target](display.md) keeps its own history. `present` composes their display images and draws the interface at full resolution. Use `--lines` for [debug geometry](draw-tools.md).
@@ -101,7 +101,7 @@ The [camera counts](frame-stats.md#inspect-one-camera-in-pipeline) measure index
 
 ### Find overlapping geometry
 
-[Open Night Shift with the layer view](https://georgevibing.github.io/raysynapse/night-shift/?pipeline&layers) or run `./dev.cmd game -- --pipeline --layers`. Press **I** to compare with the lit scene. **P** freezes the simulation while you fly. Use **V** during play to inspect two cameras. The monitor feed keeps its ordinary lighting.
+[Open Night Shift with the layer view](https://raysynapse.com/night-shift/?pipeline&layers) or run `./dev.cmd game -- --pipeline --layers`. Press **I** to compare with the lit scene. **P** freezes the simulation while you fly. Use **V** during play to inspect two cameras. The monitor feed keeps its ordinary lighting.
 
 1. Face the counter. Blue and teal mark fewer layers. Gold and ivory mark many. The legend runs from black at zero to white at 64 or more. Counts between labels interpolate.
 2. Tap **N** several times and press **P** before the parcels settle. Fly toward the overlapping boxes. Compare the ties and wrappers with the open floor. Press **G** for draw counts, then **I** to check where the visible surfaces are.
@@ -111,7 +111,7 @@ Each covered sample counts once per rasterized triangle surviving its material c
 
 ### Inspect printed ink
 
-[Open Night Shift with glossy ink](https://georgevibing.github.io/raysynapse/night-shift/?pipeline&varnish) or run `./dev.cmd game -- --pipeline --varnish`. Press **N**, look down, hold **Z** and move sideways. The print and arrow respond to the changing reflection while the paper stays matte. Press **F** to sweep the flashlight. Turn it off if close glare obscures the lettering. **X** removes the parcel. Omit `varnish` for the original surface. [Paint your own mask](fx.md#paint-roughness-under-a-mask).
+[Open Night Shift with glossy ink](https://raysynapse.com/night-shift/?pipeline&varnish) or run `./dev.cmd game -- --pipeline --varnish`. Press **N**, look down, hold **Z** and move sideways. The print and arrow respond to the changing reflection while the paper stays matte. Press **F** to sweep the flashlight. Turn it off if close glare obscures the lettering. **X** removes the parcel. Omit `varnish` for the original surface. [Paint your own mask](fx.md#paint-roughness-under-a-mask).
 
 ## Change a prop
 

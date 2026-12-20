@@ -1,8 +1,8 @@
 # World flights
 
-Open [Heliopause](https://georgevibing.github.io/raysynapse/?world=heliopause), [The Drowned Choir](https://georgevibing.github.io/raysynapse/?world=choir) or [Blue Meridian](https://georgevibing.github.io/raysynapse/?world=meridian) in a browser with WebGPU. The flights loop every 18 seconds. The reel works without WebGPU.
+Open [Heliopause](https://raysynapse.com/?world=heliopause), [The Drowned Choir](https://raysynapse.com/?world=choir) or [Blue Meridian](https://raysynapse.com/?world=meridian) in a browser with WebGPU. The flights loop every 18 seconds. The reel works without WebGPU.
 
-On the [home page](https://georgevibing.github.io/raysynapse/), select a thumbnail. The small round play button previews the whole flight in nine seconds. Choose **Enter world** for the interactive scene. The diamond below the timeline pauses at the main event. Press backtick to move closer, then press **R** to return.
+On the [home page](https://raysynapse.com/), select a thumbnail. The small round play button previews the whole flight in nine seconds. Choose **Enter world** for the interactive scene. The diamond below the timeline pauses at the main event. Press backtick to move closer, then press **R** to return.
 
 | Flight | Pause at | Look for |
 | --- | --- | --- |

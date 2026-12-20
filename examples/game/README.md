@@ -8,7 +8,7 @@ A short first-person game at the Night Line ticket counter. The same [gameplay h
 
 ## Light the station
 
-[Play the Pipeline version](https://georgevibing.github.io/raysynapse/night-shift/?pipeline) in desktop Chromium or [open the forward player](https://georgevibing.github.io/raysynapse/night-shift/). The games use the current source on `main`.
+[Play the Pipeline version](https://raysynapse.com/night-shift/?pipeline) in desktop Chromium or [open the forward player](https://raysynapse.com/night-shift/). The games use the current source on `main`.
 
 | Try this | Native player | Web query |
 |---|---|---|

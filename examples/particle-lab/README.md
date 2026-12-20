@@ -1,6 +1,6 @@
 # Particle Lab
 
-[Open the live editor](https://georgevibing.github.io/raysynapse/particle-lab/). It starts with a two-second preview. Everything runs locally. The controls and the glow material belong to this example. The underlying [particle API](../../docs/fx-runtime.md) starts empty.
+[Open the live editor](https://raysynapse.com/particle-lab/). It starts with a two-second preview. Everything runs locally. The controls and the glow material belong to this example. The underlying [particle API](../../docs/fx-runtime.md) starts empty.
 
 ## Make your first effect
 

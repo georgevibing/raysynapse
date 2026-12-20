@@ -6,6 +6,9 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Added
 
+- [raysynapse.com](https://raysynapse.com/) has a new landing page and restyled guides. The guides open on a [map](https://raysynapse.com/docs/) with five groups, the [API reference](docs/api/index.md) and every [recipe](docs/recipes/index.md) are pages you can read and search, and test logs moved to an [engineering record](website/guides/records.md) outside the sidebar. Every link now uses `https://raysynapse.com/`. The old address redirects.
+- Search engines and assistants get a canonical address, a description and structured data on every page, plus `sitemap.xml`, `robots.txt` and a Markdown copy of every guide beside `llms.txt`.
+- A [privacy page](website/guides/privacy.md): no cookies, no analytics and nothing loaded from another server. The site test checks every built page.
 - Try [temporal reconstruction](docs/lighting-motion.md) at native resolution, 67% or 50% per axis on both players. Read the active filter and scene size after each draw. The opt-in tracks posed vertices, rejects replaced surfaces and reports the selected history size for each view. Existing sampling and lighting defaults stay in place.
 - [Select output-sized or twice-resolution history](docs/lighting-motion.md) on either player. Scaled views can use ambient occlusion, screen reflections, fog tiles or atmosphere. The receiver cache was withdrawn after stationary lighting regressions. Thin detail remains experimental.
 - [Compare the AMD FSR 2.2.1 reference](examples/kit-check/README.md#amd-fsr-221-reference-on-windows) in an optional D3D12 test build.
