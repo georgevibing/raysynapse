@@ -13,9 +13,9 @@ A new starter project already has a level: `levels/yard.glb`, named by `"level":
 ## Set up the scene
 
 - **Units and axes.** Use metric units with a unit scale of 1, so 1 Blender unit is 1 metre. Blender's Z points up. The exporter turns it into glTF's +Y up when **+Y Up** is ticked, which is the default. The player walks on the ground plane at height 0.
-- **Copies.** Duplicate an object with **Alt+D** (linked duplicate) when you want another copy of it. Linked duplicates share one mesh, so the game loads that mesh once and draws all its copies in one call. **Shift+D** makes a separate mesh, which costs another load and another draw. The import report lists the placements of every model.
+- **Copies.** Duplicate an object with **Alt+D** (linked duplicate) when you want another copy of it. Linked duplicates share one mesh, so the game loads that mesh once and draws its copies together: one call per model while all its copies are on screen, a few more when some are out of view and culling splits the run. **Shift+D** makes a separate mesh, which costs another load and another draw. The import report lists the placements of every model.
 - **Materials.** One material per mesh keeps a model at one draw for all its copies. Each extra material on a mesh adds a draw.
-- **Transforms.** Moves, rotations, scale that differs per axis, parents and mirrored objects (a negative scale) are all kept. A mirrored copy faces the right way. If its mesh has a normal map, bumps along one direction turn the wrong way. Apply the scale (**Ctrl+A > Scale**) on such an object.
+- **Transforms.** Moves, rotations, scale that differs per axis, parents and mirrored objects (a negative scale) are all kept. A mirrored copy faces the right way and its normal map's bumps turn with it, so a mirrored linked duplicate stays a copy of the same model.
 - **Characters and moving things.** A level holds scenery. A skinned mesh in a level is refused by name: export characters into `models/` and place them from your game. An object with animation stands still where the file puts it, and the report names it.
 
 ## Lights
@@ -37,7 +37,15 @@ So a sun of strength 3 and lamps of 100 to 200 W suit the starter. Standard (rea
 - A spot light lights fully inside its inner cone and fades to nothing at its outer cone. The fade is the squared ramp KHR_lights_punctual recommends. A spot wider than 180 degrees cannot be exported as glTF, and the import refuses a cone where the inner angle is not smaller than the outer one.
 - **The sun.** The level's first sun replaces the sun in `game.json` while the level is shown. A level without a sun uses the one in `game.json`. Further suns are listed in the report and not shown.
 - **How many.** Every quality preset draws up to 4096 point and spot lights. A level with more is refused at import, naming the count. Point and spot lights cast no shadows in the starter. Only the sun does.
-- **Light colour from nodes.** If a light uses a node tree, the exporter takes its colour and strength from the tree's Emission node instead of the light's panel. In our Blender 5.1 run, lights made from a script came out white with a sun strength of 1 even with nodes turned off. Check the colours and strengths in the import report after every export.
+- **Set colour on the Emission node in Blender 5.** Every light in Blender 5 has a node tree, whether you add it from **Add > Light** or from a script, and the glTF exporter reads the light's colour from that tree's **Emission** node. For a sun it reads the strength from that node too. The node starts white with strength 1, so a light coloured only in the light's panel exports white, and every sun exports at 1 lux. Select the light, open the **Shader Editor**, and set the Emission node's **Color**, and for a sun its **Strength**, to the values you want. Point and spot power still comes from **Power** in the light's panel. The same from a script:
+
+  ```python
+  emission = next(n for n in light.data.node_tree.nodes if n.type == 'EMISSION')
+  emission.inputs['Color'].default_value = (*light.data.color, 1)
+  if light.data.type == 'SUN': emission.inputs['Strength'].default_value = light.data.energy
+  ```
+
+  [blender-level.py](../examples/starter/review/blender-level.py) does this for its sun, lamp and spot, and [blender-level.mjs](../examples/starter/review/blender-level.mjs) checks that the level holds their colours and the sun's 3 lux. If the report shows every light white and the sun at 1 lux, the Emission nodes were left at their defaults.
 
 ## Cameras
 
@@ -67,7 +75,7 @@ The engine gives them no meaning. Your game decides what they mean. The starter 
 | Include | **Custom Properties** on, **Cameras** on, **Punctual Lights** on (all three are off by default) |
 | Transform | +Y Up on |
 | Data > Mesh | Apply Modifiers on |
-| Data > Lighting | Lighting Mode: **Unitless** |
+| Data > Lighting | Lighting Mode: **Unitless** (`'COMPAT'` in a script) |
 | Data > Mesh | GPU Instances off |
 | Animation | off |
 
@@ -91,9 +99,16 @@ levels/yard.glb: camera "Overview": 51.6° high, 0.1 to 120 m
 levels/yard.glb: "Spawn": spawn = "player"
 ```
 
-If you expected one model and see several, an object was duplicated with Shift+D. If a light is far brighter than you expected, the export used Standard units. A refusal names the object and what to change, carries the problem code `RS-LEVEL-INVALID` ([problem codes](errors.md)) and leaves the last working level in the game. A `"level"` in `game.json` that names no file in `levels/` stops with `RS-LEVEL-MISSING`.
+If you expected one model and see several, an object was duplicated with Shift+D. If a light is far brighter than you expected, the export used Standard units. If every light is white and the sun is 1 lux, set the Emission nodes (see [Lights](#lights)). A refusal names the object and what to change, carries the problem code `RS-LEVEL-INVALID` ([problem codes](errors.md)) and leaves the last working level in the game. A `"level"` in `game.json` that names no file in `levels/` stops with `RS-LEVEL-MISSING`.
 
 The [import support matrix](import-support.md) has an **In a level** column for every glTF feature.
+
+## What it costs
+
+- **Import.** Each mesh becomes one model, imported as a `models/` file would be. The yard (5 meshes, 13 KB) takes about half a second on a desktop, and its `.level` is 17 KB.
+- **Loading.** One `Stage::load` for each model and one spawn for each placement. A copy of the model data stays with the level so it can build again, so a level costs about twice its packs in memory.
+- **Saving while the game runs.** The new level is built beside the old one, then the old one is removed, so the Stage's [budgets](stage.md#budgets) must hold both levels for a moment. A level that cannot be built is refused, and the old one stays. The next build after a live save, for example after a shader edit, imports the changed level once more, about half a second for the yard. `./dev` imports it live outside the build, as it does for models.
+- **Each frame.** One draw for each model and material while all copies are on screen. The point and spot lights go to the renderer every frame, which costs a comparison while they do not change.
 
 ## What is not supported
 
@@ -119,4 +134,4 @@ for (const auto node : level.having("spawn")) { /* level.nodes()[node].position(
 level.clear(stage); // Removes the level's models and copies. Everything else on the stage stays.
 ```
 
-`bytes` is the file's content, owned by you. `readLevel` copies it, and the `Level` keeps the model packs so it can build again. `build` counts against the stage's [budgets](stage.md). If a load or spawn throws, for example `stage::Full`, everything the level had added is taken back before the exception passes on. Each model's copies are spawned one after another, so the renderer draws them in one run. The format is frozen as `LEVEL001` ([format stability](releases.md#compiled-asset-format-stability-0x)).
+`bytes` is the file's content, owned by you. `readLevel` copies it, and the `Level` keeps the model packs so it can build again, about twice the packs in memory. `build` counts against the stage's [budgets](stage.md). If a load or spawn throws, for example `stage::Full`, everything the level had added is taken back before the exception passes on. Each model's copies are spawned one after another, so the renderer draws them in one run while they are all on screen. The format is frozen as `LEVEL001` ([format stability](releases.md#compiled-asset-format-stability-0x)).

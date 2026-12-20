@@ -178,7 +178,7 @@ world->play(model, jumping ? "jump" : speed > 0 ? "walk" : "idle"); // Blends fo
 
 ## Use your own level
 
-The project ships `levels/yard.glb`, which [yard.mjs](yard.mjs) wrote, and `"level": "yard.glb"` in `game.json`. Lay out your own in Blender with linked duplicates (Alt+D), lights and cameras, give an empty the custom property `spawn` = `player`, and export it into `levels/` with **Custom Properties**, **Cameras** and **Punctual Lights** ticked and Lighting Mode **Unitless**. The build prints what the level holds:
+The project ships `levels/yard.glb`, which [yard.mjs](yard.mjs) wrote, and `"level": "yard.glb"` in `game.json`. Lay out your own in Blender with linked duplicates (Alt+D), lights and cameras, give an empty the custom property `spawn` = `player`, and export it into `levels/` with **Custom Properties**, **Cameras** and **Punctual Lights** ticked and Lighting Mode **Unitless**. In Blender 5 set each light's colour, and the sun's strength, on its Emission node in the Shader Editor, or it exports white. The build prints what the level holds:
 
 ```text
 levels/yard.glb imported as a level: 5 models, 21 placements, 6 lights, 2 cameras
