@@ -89,6 +89,11 @@ export function createProject(target, options = {}) {
   const credits = gameCredits(from);
   mkdirSync(folder, { recursive: true });
   cpSync(template, folder, { recursive: true });
+  // Ship the offline API digest and recipes beside the pinned renderer under .raysynapse/ (git-ignored, excluded from dist/).
+  const apiSource = options.api ?? (from?.root ? join(from.root, 'docs/api') : join(here, 'api'));
+  const recipesSource = options.recipes ?? (from?.root ? join(from.root, 'docs/recipes') : join(here, 'recipes'));
+  if (existsSync(apiSource)) cpSync(apiSource, join(folder, '.raysynapse/api'), { recursive: true });
+  if (existsSync(recipesSource)) cpSync(recipesSource, join(folder, '.raysynapse/recipes'), { recursive: true });
   writeFileSync(join(folder, 'RAYSYNAPSE.md'), credits);
   // Stored without the dot, so they do not affect this repository or an npm package.
   for (const name of ['gitignore', 'gitattributes']) renameSync(join(folder, name), join(folder, '.' + name));

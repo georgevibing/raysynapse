@@ -19,10 +19,14 @@ struct Ray {
 // extent is orthoHeight world units. fovY is then ignored but must be finite.
 // Zero keeps the perspective lens. Clip depths always measure along forward.
 struct Perspective {
-    glm::vec3 eye, forward; // unit direction
-    float fovY, aspect, nearClip, farClip;
+    glm::vec3 eye;       // Camera world position in metres.
+    glm::vec3 forward;   // Unit look direction.
+    float fovY;          // Vertical field of view in radians (ignored when orthographic).
+    float aspect;        // Viewport width / height ratio.
+    float nearClip;      // Near clip plane distance along forward in metres (> 0).
+    float farClip;       // Far clip plane distance along forward in metres (> nearClip).
     glm::vec3 up{0, 1, 0};
-    float orthoHeight = 0;
+    float orthoHeight = 0; // Positive selects orthographic projection with this vertical height in metres.
 
     // Unjittered placement of a world point. uv has a top-left origin and is
     // not clamped. depth is the distance along forward from the eye plane.

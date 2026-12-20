@@ -12,16 +12,21 @@ export const MAX_MESSAGE_CHARS = 400;
 
 export function emscriptenInstallFix(platform = process.platform) {
   if (platform === 'win32') {
-    return 'Run: git clone https://github.com/emscripten-core/emsdk && cd emsdk && .\\emsdk.bat install 7.0.5 && .\\emsdk.bat activate 7.0.5 then set EMSDK to that emsdk folder (or keep it in %USERPROFILE%\\emsdk or out\\tools\\emsdk).';
+    return 'PowerShell: git clone https://github.com/emscripten-core/emsdk; cd emsdk; ./emsdk.bat install 7.0.5; ./emsdk.bat activate 7.0.5; $env:EMSDK="$PWD" (cmd.exe: use "&&" and set EMSDK=%CD%; Git Bash: use "./emsdk.bat" and export EMSDK="$PWD").';
   }
-  return 'Run: git clone https://github.com/emscripten-core/emsdk && cd emsdk && ./emsdk install 7.0.5 && ./emsdk activate 7.0.5 then export EMSDK="$PWD" (or keep it in ~/emsdk or out/tools/emsdk).';
+  return 'Run: git clone https://github.com/emscripten-core/emsdk; cd emsdk; ./emsdk install 7.0.5; ./emsdk activate 7.0.5; export EMSDK="$PWD" (or keep it in ~/emsdk or out/tools/emsdk).';
 }
 
+const CHROMIUM_PLAYWRIGHT_VERSION = Object.freeze({
+  'chromium-1259': '1.66.0',
+});
+
 export function playwrightInstallFix(installedChromium = null) {
+  const pinned = CHROMIUM_PLAYWRIGHT_VERSION[installedChromium] ?? '1.66.0';
   const matchNote = installedChromium
-    ? ` Installed browser folder detected (${installedChromium}); install the matching playwright-core version (for example playwright-core@1.66.0 for chromium-1259) or install both together.`
+    ? ` Detected ${installedChromium}; pinned playwright-core@${pinned} matches it.`
     : '';
-  return `Run: npm --prefix out/tools/playwright install --no-save playwright-core && npx --prefix out/tools/playwright playwright-core install chromium (or set PLAYWRIGHT_PATH to an existing playwright-core directory).${matchNote}`;
+  return `Run: npm --prefix out/tools/playwright install --no-save playwright-core@${pinned}; npx --prefix out/tools/playwright playwright-core install chromium (or set PLAYWRIGHT_PATH to an existing playwright-core directory).${matchNote}`;
 }
 
 export const CODES = Object.freeze({
@@ -49,6 +54,18 @@ export const CODES = Object.freeze({
     summary: 'Another check or shot is already running in this project',
     cause: 'A second ./dev check, ./dev shot or ./dev build started while another run holds the project lock in out/.dev-check.lock.',
     fix: 'Wait for the running command to finish or stop its PID, then rerun.',
+  },
+  'RS-CLI-INTERRUPTED': {
+    category: 'CLI',
+    summary: 'Command interrupted by signal (SIGINT/SIGTERM)',
+    cause: 'The command received SIGINT, SIGTERM or Ctrl-Break, stopped its child processes and browser, released the project lock, and exited with code 130.',
+    fix: 'Rerun the command when ready.',
+  },
+  'RS-DOCS-NOT-FOUND': {
+    category: 'CLI',
+    summary: 'API digest module, recipe or symbol not found',
+    cause: 'The topic passed to ./dev docs did not match any offline API module, recipe or symbol, or .raysynapse/api is missing.',
+    fix: 'Run ./dev docs to list available modules and recipes, or ./dev upgrade to refresh .raysynapse/api.',
   },
   'RS-INTERNAL': {
     category: 'CLI',
@@ -287,6 +304,12 @@ export const CODES = Object.freeze({
     summary: 'WebGPU validation error or device loss',
     cause: 'The WebGPU device emitted an uncapturederror event or lost the graphics device during execution.',
     fix: 'Inspect the WebGPU validation message, fix the shader/binding/pipeline issue, and rerun ./dev check --web --json.',
+  },
+  'RS-RUN-SOFTWARE-ADAPTER': {
+    category: 'Run',
+    summary: 'Software WebGPU adapter lost the graphics device',
+    cause: 'Chromium\'s software WebGPU adapter (SwiftShader) on a machine without a GPU lost the graphics device after a few frames (known limitation tracked in docs/roadmap.md#parked-issues).',
+    fix: 'Known limitation (docs/roadmap.md#parked-issues, Linux software WebGPU). Without a GPU you can still build both players (./dev build), compile shaders, run ./dev doctor, ./dev docs and Node tests; run ./dev check and ./dev shot on a machine with a hardware GPU.',
   },
   'RS-RUN-TIMEOUT': {
     category: 'Run',
@@ -604,8 +627,15 @@ export function parseBuildProblems(output, project = '', { maxProblems = MAX_PRO
       }
       for (let j = i + 1; j <= Math.min(lines.length - 1, i + 4); ++j) {
         const caret = /\^+\s+(.+)$/.exec(lines[j]);
-        if (caret && !msg.includes(caret[1].trim())) {
-          msg = `${msg}: ${caret[1].trim()}`;
+        if (caret) {
+          const detail = caret[1].trim();
+          const colon = msg.lastIndexOf(':');
+          const tail = colon >= 0 ? msg.slice(colon + 1).trim() : '';
+          if (tail && detail.toLowerCase().startsWith(tail.toLowerCase())) {
+            msg = `${msg.slice(0, colon + 1)} ${detail}`;
+          } else if (!msg.includes(detail)) {
+            msg = `${msg}: ${detail}`;
+          }
           break;
         }
       }

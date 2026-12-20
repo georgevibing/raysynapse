@@ -34,6 +34,7 @@ constexpr const char* usage = R"(Options
   --script FILE   Play a compiled input schedule from FILE (overrides Game::script)
   --out DIR       Output directory for --script screenshots and state files
   --report FILE   Write a JSON summary (adapter, frame timings or failure) to FILE
+  --locale TAG    Pin capture locale tag (default en-US)
   --quality NAME  auto, low, medium or high. F5 through F8 change it during play
   --no-vsync      Do not wait for the display
   --uncompressed-textures  Transcode universal textures to RGBA8 instead of BC7
@@ -66,6 +67,7 @@ struct Options {
     bool hdrProbe = false; // The tour presses 5 twice and reports Pipeline::output().
     fs::path capture, frames, state, script, outDir, report;
     fs::path live, resume; // Given by ./dev. See live.hpp.
+    std::string locale = "en-US";
     bool vsync = true, debug = false, help = false, uncompressedTextures = false;
     std::optional<host::Preset> quality;
     bool qualitySet = false; // Scripted captures keep their original size unless explicitly overridden.
@@ -116,6 +118,8 @@ Options parse(int argc, wchar_t** argv) {
             out.outDir = fs::path(next());
         else if (arg == L"--report")
             out.report = fs::path(next());
+        else if (arg == L"--locale")
+            out.locale = narrow(next());
         else if (arg == L"--live")
             out.live = fs::path(next());
         else if (arg == L"--resume")
@@ -147,6 +151,7 @@ std::unique_ptr<host::Game> start(const Options& options, HWND window) {
     config.debug = options.debug;
     config.forceUncompressedTextures = options.uncompressedTextures;
     host::preset = options.quality.value_or(host::Preset::high);
+    host::locale = options.locale.empty() ? "en-US" : options.locale;
     auto game = host::createGame(config, folder / "content");
     if (!options.resume.empty())
         game->restore(host::Live::saved(options.resume));
