@@ -19,6 +19,7 @@ engine_stage_forward(kit-check)
 engine_stage_pipeline(kit-check)
 engine_stage_photometric(kit-check)
 engine_stage_output(kit-check)
+engine_stage_fog(kit-check) # The fog check.
 engine_stage_bloom(kit-check) # kit-check --bloom: the bloom pyramid.
 engine_stage_atmosphere(kit-check) # The exposure check's atmosphere steps.
 engine_stage_page_filters(kit-check) # kit-check --receiver: compact and hard page filters.

@@ -14,6 +14,7 @@ const reach = query.has('reach') ? Number(query.get('reach')) : -1;
 if (reach >= 0) [canvas.width, canvas.height] = [3840, 2160];
 const vertex = query.has('vertex') ? Number(query.get('vertex')) : -1; // A mode of vertex.hpp.
 const receiver = query.has('receiver') ? Number(query.get('receiver')) : -1; // A setup of receiver.hpp.
+const fog = query.has('fog'); // The shots of fog.hpp, in order.
 window.errors = [];
 window.ready = (async () => {
     const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' });
@@ -27,8 +28,10 @@ window.ready = (async () => {
     if (reach >= 0) window.frames = JSON.parse(mod.UTF8ToString(mod._reachFrames(reach)));
     if (receiver >= 0) window.frames = JSON.parse(mod.UTF8ToString(mod._receiverFrames(receiver)));
     window.vertexLog = () => mod.UTF8ToString(mod._vertexLog());
+    window.fogLog = () => mod.UTF8ToString(mod._fogLog());
+    if (fog && query.has('games')) mod._fogGames(); // Effects::center moves 1 mm a frame.
     window.draw = async frame => {
-        const drawn = reach >= 0 ? mod._drawReach(reach, frame) : receiver >= 0 ? mod._drawReceiver(receiver, frame)
+        const drawn = fog ? mod._drawFog(frame) : reach >= 0 ? mod._drawReach(reach, frame) : receiver >= 0 ? mod._drawReceiver(receiver, frame)
                     : vertex >= 0 ? mod._drawVertex(vertex, frame) : mod._drawFrame(sun, frame);
         if (!drawn) throw Error('Frame ' + frame + ' failed. ' + window.errors.join('\n'));
         await gpu.queue.onSubmittedWorkDone();
@@ -73,7 +76,7 @@ window.ready = (async () => {
         const { vendor, architecture, description } = adapter.info;
         return { vendor, architecture, description };
     }
-    if (reach < 0 && vertex < 0 && receiver < 0) await window.draw(5);
+    if (reach < 0 && vertex < 0 && receiver < 0 && !fog) await window.draw(5);
     const { vendor, architecture, description } = adapter.info;
     return { vendor, architecture, description };
 })();

@@ -6,6 +6,7 @@
 #include "skinning.hpp"
 #include "overlay.hpp"
 #include "output.hpp"
+#include "fog.hpp"
 #include "targets.hpp"
 #include <emscripten/emscripten.h>
 #include <algorithm>
@@ -28,6 +29,7 @@ struct Pipeline::Impl final : MapScene {
     std::vector<detail::PageFrame> transforms;
     Sides casters;
     bool hasEnvironment = false, reverse = false;
+    glm::vec3 fogSky{0}; // The environment's mean radiance, which fog scatters as its ambient.
     wgpu::BindGroup light;
     wgpu::BindGroupLayout lightLayout, sceneLayout, pageBindings;
     wgpu::Sampler clamp, pageCompare, pageNearest;
@@ -83,6 +85,10 @@ struct Pipeline::Impl final : MapScene {
     // Quality::outputPass: automatic exposure and the extended-range canvas.
     webgpu::OutputPass mapping;
     detail::OutputTrack track{webgpu::OutputPass::SLOTS};
+    // Quality::fogTile: volumetric fog. Every photometric scene program without atmosphere reads
+    // binding 12: the pass's volume, or fogOff without the pass.
+    webgpu::FogPass fog;
+    wgpu::Buffer fogOff;
     Output request;
     OutputState state{.format = "bgra8unorm sRGB"};
     bool hdrActive = false;
@@ -107,6 +113,14 @@ struct Pipeline::Impl final : MapScene {
     // layouts and resource counts for every other shader family.
     template <class... E> wgpu::BindGroupLayout skyLayout(unsigned slot, const E&... entries) const {
         return atmosphere.view ? layout({entries..., sampled(slot)}) : layout({entries...});
+    }
+    // The photometric scene layout and its groups: the atmosphere atlas, or the fog volume.
+    template <class... E> wgpu::BindGroupLayout sceneSchema(const E&... entries) const {
+        return atmosphere.view ? skyLayout(11, entries...) : layout({entries..., storage(12, FRAGMENT)});
+    }
+    template <class... E> wgpu::BindGroup sceneGroup(const wgpu::BindGroupLayout& schema, const E&... entries) const {
+        return atmosphere.view ? skyGroup(schema, 11, entries...)
+                               : group(schema, {entries..., bind(12, fog.ready() ? fog.volumeBuffer() : fogOff)});
     }
     template <class... E>
     wgpu::BindGroup skyGroup(const wgpu::BindGroupLayout& schema, unsigned slot, const E&... entries) const {
@@ -171,6 +185,8 @@ struct Pipeline::Impl final : MapScene {
         if (quality.photometric) {
             localData = buffer(wgpu::BufferUsage::Storage, render::lights::MAX_BYTES);
             hasEnvironment = quality.environment != nullptr;
+            if (quality.environment && quality.fogTile)
+                fogSky = detail::environmentMean(*quality.environment);
             environment = uploadAtlas(quality.environment);
             if (quality.shadowPages) {
                 makePages(cfg, quality);
@@ -182,13 +198,23 @@ struct Pipeline::Impl final : MapScene {
                 pageNearest = gpu.CreateSampler(&point);
                 auto gather = sampler(10);
                 gather.sampler.type = wgpu::SamplerBindingType::NonFiltering;
-                sceneLayout = skyLayout(11, uniform(0, BOTH), storage(1, BOTH), sampler(2), sampled(3),
-                                        sampled(4), storage(5, FRAGMENT), sampled(6), storage(7, FRAGMENT),
-                                        sampled(8, true, true), sampler(9, true), gather);
+                sceneLayout = sceneSchema(uniform(0, BOTH), storage(1, BOTH), sampler(2), sampled(3),
+                                          sampled(4), storage(5, FRAGMENT), sampled(6), storage(7, FRAGMENT),
+                                          sampled(8, true, true), sampler(9, true), gather);
             } else {
-                sceneLayout = skyLayout(11, uniform(0, BOTH), storage(1, BOTH), sampler(2), sampled(3),
-                                        sampled(4), storage(5, FRAGMENT), sampled(6));
+                sceneLayout = sceneSchema(uniform(0, BOTH), storage(1, BOTH), sampler(2), sampled(3),
+                                          sampled(4), storage(5, FRAGMENT), sampled(6));
             }
+            if (!atmosphere.view)
+                fogOff = webgpu::FogPass::offHeader(gpu);
+            if (quality.fogTile)
+                fog.create(gpu,
+                           {shader(cfg.shaderDirectory, quality.shadowPages ? "fog-pages-inject" : "fog-inject"),
+                            shader(cfg.shaderDirectory, "fog-temporal"), shader(cfg.shaderDirectory, "fog-integrate"),
+                            shader(cfg.shaderDirectory, "fog-sky-vs"),
+                            shader(cfg.shaderDirectory, "fog-sky-ps")},
+                           sceneLayout, quality.shadowPages != 0, quality.sceneSamples, quality.fogTile,
+                           quality.fogSlices);
         } else {
             sceneLayout = layout({uniform(0, BOTH), storage(1, BOTH), sampler(2), sampled(3), sampled(4)});
         }
@@ -368,13 +394,13 @@ struct Pipeline::Impl final : MapScene {
                                               bind(3, sun.normals.view), bind(4, sun.flux.view)});
         } else if (pageTable) {
             const wgpu::TextureViewDescriptor array{.dimension = wgpu::TextureViewDimension::e2DArray};
-            sun.shading = skyGroup(
-                sceneLayout, 11, bind(0, frame), bind(1, instances), bind(2, wrap), bind(3, sun.normals.view),
+            sun.shading = sceneGroup(
+                sceneLayout, bind(0, frame), bind(1, instances), bind(2, wrap), bind(3, sun.normals.view),
                 bind(4, sun.flux.view), bind(5, localData), bind(6, environment.view), bind(7, pageTable),
                 bind(8, pageDepth.texture.CreateView(&array)), bind(9, pageCompare), bind(10, pageNearest));
         } else {
             const auto bindSun = [&](Sun& map) {
-                map.shading = skyGroup(sceneLayout, 11, bind(0, frame), bind(1, instances), bind(2, wrap),
+                map.shading = sceneGroup(sceneLayout, bind(0, frame), bind(1, instances), bind(2, wrap),
                                        bind(3, map.normals.view), bind(4, map.flux.view), bind(5, localData),
                                        bind(6, environment.view));
             };
@@ -594,6 +620,8 @@ struct Pipeline::Impl final : MapScene {
             track.forget(i);
             if (mapping.ready())
                 mapping.release(i);
+            if (fog.ready())
+                fog.release(i);
         }
         std::swap(display, next);
         // Release large attachments now instead of at the next garbage collection.
@@ -760,6 +788,26 @@ struct Pipeline::Impl final : MapScene {
                  });
              },
              {0, 0, 0, 0});
+        // After the sun map, which the fog samples, and before the scene that reads the volume.
+        const bool fogged = fog.ready() && effects.fog.enabled() && effects.measurement != Measurement::illuminance &&
+                            effects.finish.debug != Finish::layers;
+        if (fog.ready()) {
+            webgpu::FogPass::Inputs in{.frame = frame, .lights = localData, .pageTable = pageTable,
+                                       .normals = sun.normals.view};
+            if (pageTable) {
+                const wgpu::TextureViewDescriptor array{.dimension = wgpu::TextureViewDimension::e2DArray};
+                in.pageAtlas = pageDepth.texture.CreateView(&array);
+                in.pageCompare = pageCompare;
+            }
+            in.ambient = exposed.ambient; // Surfaces add the environment to the ambient.
+            if (hasEnvironment)
+                in.ambient += fogSky * effects.environmentScale;
+            in.gain = uniforms.reserved[1].x;
+            in.cut = packet.exposureCut; // Not view.reset: see detail::fogCut.
+            if (fog.encode(queue, encoder, outputSlot, fogged ? effects.fog : Fog{}, packet.camera,
+                           {viewWidth, viewHeight}, in))
+                bindScene(); // The volume grew.
+        }
         pass("Opaque and transparent", sun.shading, images.hdr.view, images.motion.view, images.depth.view,
              [&](auto& cmds) {
                  const bool inspect = effects.finish.debug == Finish::layers;
@@ -779,6 +827,8 @@ struct Pipeline::Impl final : MapScene {
                          [&](auto ids, const Sides& states) { draw(cmds, ids, states, nullptr, opaqueStats); },
                          effects.jointFiltering ? &integrated.value() : nullptr);
                  });
+                 if (fogged) // The background has no surface to carry the fog in front of it.
+                     fog.background(cmds, reverse);
                  if (!packet.transparent.empty()) {
                      detail::splitShaders(packet.transparent, scene, custom, [&](auto run, int shader) {
                          if (shader >= 0) {
@@ -831,6 +881,7 @@ Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
       height(config.height), bendSize(quality.computeBend ? impl_->skin.bindPose().size() : 0),
       photometric(quality.photometric), jointFiltering(quality.jointFiltering) {
     outputPass = quality.outputPass;
+    fogTile = quality.fogTile;
     bloomPyramid = quality.bloomPyramid;
     initShadows(scene, quality);
     renderer.output().motion.configure(impl_->moving, scene.draws.size());
