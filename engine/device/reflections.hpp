@@ -114,6 +114,7 @@ struct ReflectionHit {
     glm::vec2 pixel{0};
     float travelled = -1; // 0 to 1 of the clipped segment's world length over maxDistance.
     float lengthPixels = 0;
+    float confidence = 0; // 1 at the surface, falling to 0 at thickness behind it.
     [[nodiscard]] bool hit() const { return travelled >= 0; }
 };
 
@@ -201,9 +202,17 @@ inline ReflectionHit reflectionMarch(glm::vec3 origin, glm::vec3 direction, cons
                 else
                     lo = mid;
             }
-            if (scene(hi) <= 0 || rayDepth(hi) > scene(hi) + c.limits.z + scene(hi) * (1.f / 512))
-                hi = s;
+            // Exact at the refined sample: outside [surface, surface + thickness] the ray passed
+            // behind something, so the march goes on. Confidence falls across the window
+            // (FidelityFX SSSR).
+            const float d = scene(hi), behind = rayDepth(hi) - d, bias = d * (1.f / 512);
+            if (!(d > 0) || behind < -bias || behind > c.limits.z + bias) {
+                previous = s;
+                continue;
+            }
             ReflectionHit result;
+            const float t = std::clamp(std::max(0.f, behind) / c.limits.z, 0.f, 1.f);
+            result.confidence = 1 - t * t * (3 - 2 * t);
             result.pixel = at(hi);
             const float k = k0 + (k1 - k0) * hi;
             // World distance along the clipped segment from the image parameter.

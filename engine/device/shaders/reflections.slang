@@ -26,6 +26,7 @@ struct ReflectionHit {
     float2 pixel;
     float travelled; // Share of maxDistance, negative for a miss.
     float lengthPixels;
+    float confidence; // 1 at the surface, falling to 0 at thickness behind it.
 };
 
 float reflectDither(float2 pixel,float frame) {
@@ -47,6 +48,7 @@ ReflectionHit reflectionMarch(float3 origin,float3 direction,float2 extent,float
     none.pixel=0;
     none.travelled=-1;
     none.lengthPixels=0;
+    none.confidence=0;
     const float wMin=1e-3;
     float len=reflection.limits.y;
     float4 c0=reflection.source.apply(float4(origin,1));
@@ -97,9 +99,18 @@ ReflectionHit reflectionMarch(float3 origin,float3 direction,float2 extent,float
                 if(m>0 && reflectRayDepth(z0,z1,k0,k1,mid)>=m-m*(1./512)) hi=mid;
                 else lo=mid;
             }
+            // Exact at the refined sample: outside [surface, surface + thickness] the ray passed
+            // behind something, so the march goes on. Confidence falls across the window
+            // (FidelityFX SSSR).
             float h=reflectDepth(p0+delta*hi,extent);
-            if(!(h>0) || reflectRayDepth(z0,z1,k0,k1,hi)>h+thickness+h*(1./512)) hi=s;
+            float behind=reflectRayDepth(z0,z1,k0,k1,hi)-h;
+            if(!(h>0) || behind<-h*(1./512) || behind>thickness+h*(1./512)) {
+                previous=s;
+                previousRay=ray;
+                continue;
+            }
             ReflectionHit result;
+            result.confidence=1-smoothstep(0.,thickness,max(0.,behind));
             result.pixel=p0+delta*hi;
             float k=k0+(k1-k0)*hi;
             result.travelled=hi*k1/k*len/reflection.limits.y;
@@ -133,7 +144,7 @@ float4 reflectRay(float3 origin,float3 direction,float2 extent,float dither,uint
     float4 full=float4(reflectHistory.SampleLevel(reflectClamp,uv,0).rgb,1);
     float4 coarse=reflectPyramid.SampleLevel(reflectClamp,uv,max(0.,level-1));
     float4 c=level<1 ? lerp(full,coarse,level) : coarse;
-    float w=fade*saturate(c.a);
+    float w=fade*hit.confidence*saturate(c.a);
     return float4(c.rgb/max(c.a,1e-4)*w,w);
 }
 
