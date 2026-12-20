@@ -40,7 +40,8 @@ for (const order of ['terrain-first', 'lobed-first'])
   for (const samples of ['', '-4x'])
     for (const sun of ['', '-cascades']) VARIANTS.push({ order, name: `ground-${order}${samples}${sun}` });
 export const GROUND_STEPS = [...VARIANTS.flatMap(({ name }) => [name, `${name}-bare`, `${name}-alone`]),
-  'ground-pane-tinted', 'ground-fog', 'ground-fog-bare', 'ground-fog-cascades', 'ground-fog-cascades-bare', 'ground-shadows', 'ground-shadows-alone', 'ground-ridge',
+  'ground-pane-tinted', 'ground-fog', 'ground-fog-bare', 'ground-fog-cascades', 'ground-fog-cascades-bare',
+  'ground-fog-4x', 'ground-fog-4x-bare', 'ground-fog-pages', 'ground-fog-pages-bare', 'ground-density', 'ground-density-bare', 'ground-shadows', 'ground-shadows-alone', 'ground-ridge',
   'ground-ridge-flat'];
 // Mean codes per sphere: the frozen limit and the tighter one added in fix round 1.
 // Added in fix round 2: the sheen sphere within 0.2 codes, which the sheen terminator without
@@ -305,6 +306,16 @@ function ground(read, ref, references) {
   lines.push(`ground-fog-cascades: pane within ${cascaded.worst} codes of the fogged frame without it over ${cascaded.count} px`);
   assert(cascaded.count > 2000 && cascaded.worst <= GROUND, `ground-fog-cascades: through the pane ${cascaded.worst} codes`);
   assert(clearAir.worst > GROUND, 'negative control passed: the fog frame shows no fog');
+  // Added in the GPU skinning round, with the same limit: fog at 4 samples and with a local
+  // light's shadow pages, and Lighting::fogDensity, with its own control.
+  for (const step of ['ground-fog-4x', 'ground-fog-pages', 'ground-density']) {
+    const seen = worstWhere(read(step), read(`${step}-bare`), mask, 0, 50);
+    lines.push(`${step}: pane within ${seen.worst} codes of the frame without it over ${seen.count} px`);
+    assert(seen.count > 2000 && seen.worst <= GROUND, `${step}: through the pane ${seen.worst} codes`);
+  }
+  const thinAir = worstWhere(read('ground-density-bare'), read('ground-terrain-first-bare'), mask, 0, 60);
+  lines.push(`ground-density: negative control, distance fog against none on the terrain: ${thinAir.worst} codes`);
+  assert(thinAir.worst > GROUND, 'negative control passed: the distance fog frame shows no fog');
   for (const r of balls('ground-fog')) assert.equal(r.black, 0, `ground-fog: ${r.ball} has black pixels`);
   // Shadows on the terrain, from above: 1 - shadow core / the same pixels, terrain alone.
   const above = ref('ground-shadows.mask');

@@ -30,7 +30,9 @@ enum GroundFlag : unsigned {
     ridgeFlag = 128,
     flatRidgeFlag = 256,
     tintedPane = 512,
-    overhead = 1024
+    overhead = 1024,
+    densityFlag = 2048, // Lighting::fogDensity instead of volumetric fog.
+    localPages = 4096   // A point light with shadow pages (Quality::shadowPages 24).
 };
 struct GroundStep {
     std::string name;
@@ -56,6 +58,14 @@ inline std::vector<GroundStep> groundSteps() {
     out.push_back({"ground-fog-bare", terrainFirst | withObjects | foggedFlag});
     out.push_back({"ground-fog-cascades", terrainFirst | withObjects | withPane | foggedFlag | cascades});
     out.push_back({"ground-fog-cascades-bare", terrainFirst | withObjects | foggedFlag | cascades});
+    // Added in the GPU skinning round: fog at 4 samples and with a local light's shadow pages,
+    // and the distance fog of Lighting::fogDensity.
+    out.push_back({"ground-fog-4x", terrainFirst | withObjects | withPane | foggedFlag | msaa});
+    out.push_back({"ground-fog-4x-bare", terrainFirst | withObjects | foggedFlag | msaa});
+    out.push_back({"ground-fog-pages", terrainFirst | withObjects | withPane | foggedFlag | localPages});
+    out.push_back({"ground-fog-pages-bare", terrainFirst | withObjects | foggedFlag | localPages});
+    out.push_back({"ground-density", terrainFirst | withObjects | withPane | densityFlag});
+    out.push_back({"ground-density-bare", terrainFirst | withObjects | densityFlag});
     // Shadows on the terrain, seen from behind: from the row camera the spheres hide their own.
     out.push_back({"ground-shadows", terrainFirst | withObjects | withPane | overhead});
     out.push_back({"ground-shadows-alone", terrainFirst | lobesOffFlag | overhead});
@@ -169,7 +179,7 @@ struct GroundCheck {
     }
 
     void use(unsigned flags, std::unique_ptr<gpu::Pipeline>& pipeline) {
-        const unsigned key = flags & (msaa | cascades | lobesOffFlag | foggedFlag);
+        const unsigned key = flags & (msaa | cascades | lobesOffFlag | foggedFlag | localPages);
         if (current == key && pipeline)
             return;
         pipeline.reset();
@@ -184,9 +194,19 @@ struct GroundCheck {
             quality.shadowPages = 4;
         if (flags & foggedFlag)
             quality.fogTile = 8;
+        if (flags & localPages)
+            quality.shadowPages = 24;
         pipeline = std::make_unique<gpu::Pipeline>(scene, config, quality);
         if (flags & cascades)
             pipeline->setSunCascades(3, 40);
+        if (flags & localPages) {
+            // A warm point light above and behind the pane, its shadow in pages.
+            const render::lights::Light lamp{.position = {1.5f, 2.5f, -1.5f}, .range = 8, .intensity = {6, 4.5f, 3}};
+            pipeline->setLights(std::span(&lamp, 1));
+            render::shadows::Options options;
+            options.lights = {0};
+            pipeline->setShadowPages(options);
+        }
         (void)pipeline->setTerrainLayers(nearMaterial, layers, nearGround);
         (void)pipeline->setTerrainLayers(farMaterial, layers, farGround);
         (void)pipeline->setTerrainLayers(ridgeMaterial, layers, ridgeGround);
@@ -220,6 +240,10 @@ struct GroundCheck {
         gpu::Effects effects{.extent = 8, .indirect = 0, .feedback = 0, .reflections = 0, .samples = 1};
         if (flags & foggedFlag)
             effects.fog.extinction = fogExtinction;
+        if (flags & densityFlag) {
+            light.fogDensity = fogExtinction;
+            light.fogColor = {.5f, .55f, .6f};
+        }
         pipeline->draw(view, light, effects);
     }
 

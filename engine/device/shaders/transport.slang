@@ -455,8 +455,14 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     // the fog in front of this surface, which `light` holds, is taken out of it.
     [branch] if(s.lobe.transmission>0 && a.detail.w==0 && !meter) {
         float3 front=0;
+#ifndef ATMOSPHERE
+        [branch] if(frame.fog.w>0) { // Lighting::fogDensity, as above, exposed.
+            float path=parallel ? max(0.,axialDepth) : length(i.position-frame.eyeTime.xyz);
+            front=frame.fog.rgb*frame.reserved[1].x*frame.reserved[1].w*(1-exp(-frame.fog.w*path));
+        }
+#endif
 #ifdef VOLUME_FOG
-        front=volume.rgb*frame.reserved[1].w;
+        front+=volume.rgb*frame.reserved[1].w;
 #endif
         o.hdr.rgb=min(o.hdr.rgb+lobeTransmission(s.lobe,a,s.base.rgb,s.rough,s.metal,s.n,v,i.position,i.clip.xy,
                                                        axialDepth,front),65000);
