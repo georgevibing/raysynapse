@@ -36,7 +36,7 @@ const auto active = pipeline.temporalState();
 
 Read `active.technique`, `active.width` and `active.height` after each draw. A monitor and the main camera each keep their own history. Keep each view on the same target. Set `view.cut = true` for one frame when teleporting. Use the same exposure and camera when comparing the settings.
 
-The new filter follows a surface using its motion and checks the previous depth before reusing colour. A thin ridge can keep its previous sample as the camera moves. A new mesh at the same depth starts fresh. For moving actors, supply [previous poses](skinning.md). For a [moving material](shaders.md), describe the displacement using position, time and parameters. If an edit replaces the surface, restart its history. Keep [indirect light](indirect-light.md) off for normal play.
+The new filter follows a surface using its motion and checks the previous depth before reusing colour. A thin ridge can keep its previous sample as the camera moves. To keep it through a missed frame, the filter needs a separate surface behind it. This keeps a moving shadow from leaving dots on flat ground. A new mesh at the same depth starts fresh. For moving actors, supply [previous poses](skinning.md). For a [moving material](shaders.md), describe the displacement using position, time and parameters. If an edit replaces the surface, restart its history. Keep [indirect light](indirect-light.md) off for normal play.
 
 ### Use pyramid bloom for moving lights
 

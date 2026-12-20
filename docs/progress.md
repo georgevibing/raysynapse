@@ -34,7 +34,7 @@ Reject both. Keep dilated nearest motion where the neighbourhood agrees. Test ea
 
 ### Finer history
 
-The output-sized fallback moved the lock out of depth. It matched every scored value in the previous shared run on each player. Where memory and binding limits allow, the [opt-in](lighting-motion.md#cost) follows four colour and depth samples per output pixel. The separate lock carries coverage and the brightness and depth behind the ridge. It expires after eight frames without a new observation, or sooner on inconsistent depth, motion or shading.
+The output-sized fallback moved the lock out of depth. It matched every scored value in the previous shared run on each player. Where memory and binding limits allow, the [opt-in](lighting-motion.md#cost) follows four colour and depth samples per output pixel. The separate lock carries coverage and the brightness and depth behind the ridge. Only a separate surface in front of that depth can keep a lock through a missed observation. It expires after eight frames without a new observation, or sooner on inconsistent depth, motion or shading.
 
 The first version followed the rear surface under a detected ridge. Native 1× gave 0.22395 motion error, 81.88% contrast and 1,512 lost. At 50% the grille still collapsed to one or two black bars. The error ratio reached 0.76041, above 0.70. Each player missed 234 gates including controls. Following the rear surface whenever the neighbourhood moved together removed those bars. This second version is the experimental enhanced tier. Its 50% contrast fell from 71.22% to 66.30% and it lost more tiles. The slats still fade. Across all readings 76 improved on Windows and 77 in Chromium, with 102 worse on each. Keep this trade visible. Neither version changes stock.
 
@@ -47,9 +47,29 @@ The first version followed the rear surface under a detected ridge. Native 1× g
 
 Pairs give D3D12 then WebGPU. Motion met the limit at all three scales. Contrast and lost counts earned **reference parity** at all three. So did top-edge jumps at native and 67%, and reveal and still at 50%. All these still miss the original limits. The 67% still and 50% top edge also missed reference parity. Keep FSR in the test host. It offered no clear win. In the 120-frame pan, 117, 267 and 307 of 6,912,000 pixel-frames per scale differed by more than two codes between players. Peaks were 34, 56 and 67. The 67% peak at (211,120) on frame 10 is on the bright wire.
 
-At 4× there is no vendor reference. All three motion ratios still exceeded 0.70. Native, 67% and 50% gave 1.080 / 1.280 / 1.346, contrast 79.04% / 60.18% / 51.56%, and 3,917 or 3,918 / 9,258 / 15,589 lost tile-frames. The three top-edge changes were 1 / 4 / 4 against three. Uniform reveal peaks reached 0.491 / 2.318 / 8.318 against two. Both sample counts gave zero bright trails, zero target cross-talk and zero cold-start error after manual exposure changes, cuts and resizes. Detail can still disappear after the reset.
+At 4× there is no vendor reference. All three motion ratios still exceeded 0.70. Native, 67% and 50% gave 1.080 / 1.280 / 1.346, contrast 79.04% / 60.12% / 51.27%, and 3,917 or 3,918 / 9,283 or 9,282 / 15,610 lost tile-frames. The three top-edge changes were 1 / 4 / 4 against three. Uniform reveal peaks reached 0.491 / 2.318 / 8.318 against two. Both sample counts gave zero bright trails, zero target cross-talk and zero cold-start error after manual exposure changes, cuts and resizes. Detail can still disappear after the reset.
 
 A code review caught a Windows budget error for multiple offscreen views. With 170 MiB left after the attachments, the first 1080p view could take a large pair and leave too little for the second. Reserve all smaller pairs against both DXGI headroom and the 768 MiB total before upgrades. A compile-time test models this case. It does not simulate a change to the driver budget during allocation.
+
+### History selection and full-size motion
+
+On the RTX 4090, both 1920 × 1080 players chose `supersampled` at native and 67%. The nine 120-frame wire clips include stock and a D3D12 FSR comparison. Around the turn on frames 58–62, the bright line across the dark card breaks into dashes on stock and stays continuous with the larger history. The narrow upright is faint. The grille has more distinct slats at native and still loses contrast at 67%.
+
+At 2560 × 1440 the larger pair needs 294,912,000 bytes. It exceeds the 256 MiB window allowance. Each binding also exceeds the D3D12 128 MiB cap. Both players reported `shared` with 58,982,400 bytes. At native, 67% and 50%, all 48 automatic fallback images matched the forced output-sized pair byte for byte. An earlier D3D12 trial produced four buffer creation messages on the reference host and twelve on the large view. Creating the buffers in COMMON and transitioning them explicitly removed message 1328. Preserve the earlier images and logs.
+
+### Moving shadows on flat ground
+
+Independent review of `119e377` found a new dotted trail below the antenna shadow in District and holes in the shadow by the yard wheel. A thin cast shadow could seed a persistent ridge. Its motion belongs to the caster, but the history follows the stationary receiver. Retain the current ridge observation and require a distinct supporting depth before carrying detail through a miss. This uses the existing surface match tolerance and leaves the filtering weights and the two earlier reveal and slat decisions alone.
+
+On both original players the yard at tick 140 changed red from 63 to 138 at (1024,751) at native and 62 to 132 at (1019,768) at 67%. District at 127 changed 110 to 61 at (755,953) and 110 to 65 at (753,956). Over ticks 60–149, measure positive red error in the yard rectangle [984,1028) × [750,775) and negative error in District [738,781) × [949,1003). Include centres whose 7 × 7 stock red range spans at most two codes. The peaks were 75 / 83 and 53 / 56 codes. The Windows correction returned all four peaks to one, as did the D3D12 reference. This local comparison isolates the regression. It cannot certify moving shadows elsewhere.
+
+Against the prior finer grid, eight chart readings improved and 56 worsened on D3D12, nine improved and 55 worsened on WebGPU. Native turning-sun contrast at one sample fell from 60.66% to 60.59%. Four-sample 67% lost counts rose from 9,258 by 25 on Windows and 24 in Chromium. No previously met limit or reference comparison changed to a miss. The one-sample pan figures above stayed unchanged. Retain the correction for the visible shadow failure with all original gates still in force.
+
+### Combined effects in the starter
+
+At `119e377` run the [combined check](../examples/starter/README.md#check-the-combined-effects) and [scaled options and exposure checks](../examples/kit-check/README.md). After 60 frames on each player the starter reported `supersampled` at 858 × 483 into 1280 × 720, four cascades, automatic exposure, ambient occlusion, screen reflections and fog tiles. Receiver history stayed off. Only 12 pixels of 921,600 differed by over two codes between players, worst nine at (680,520). The lamp poles still have steps.
+
+The 67% options check passed 30 allowed configurations, four expected refusals and five diffuse modes on each API. Removing occlusion from the pair changed 15,474 / 15,488 pixels. Removing reflections changed 36,942 on each. With both, 52 pixels differed by over two codes between APIs, peak 16 at (552,197). Reflections alone reached 22 codes at (547,453). The crease still shows speckles and a streak under the ball. The sky at one and four samples matched within one code, at EV100 1.376 and 1.374. The full exposure test agreed to 0.0001 EV. All 321 images per player without reconstruction matched the earlier composition run byte for byte. These comparisons establish activation. Offscreen reflections and motion quality remain open.
 
 ### P4.1 receiver withdrawal
 

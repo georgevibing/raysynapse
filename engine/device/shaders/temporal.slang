@@ -124,7 +124,11 @@ Reconstruction reconstruct(float2 outPixel,int2 home,float3 centre,float4 mv) {
     // A replacement can seed the next frame, blended samples cannot.
     result.depth=mv.z!=0 && mv.w>0 ? mv.w : 0.;
     bool hit=thin && coherent && result.depth>0;
-    result.detail=float4(hit ? 8. : 0.,hit ? 1. : 0.,surround,hit ? backNow : 0.);
+    // A shadow crossing a flat receiver moves independently of its motion
+    // vector. Only a separate surface in front of the supporting plane can
+    // justify keeping a ridge after the current observation disappears.
+    bool separate=backNow-mv.w>=max(.005,.015*mv.w);
+    result.detail=float4(hit && separate ? 8. : 0.,hit ? 1. : 0.,surround,hit ? backNow : 0.);
     result.weight=0.;
     // Mixed surfaces may share camera motion. Never transport a foreground
     // velocity onto a differently moving background or across a respawn.
@@ -163,7 +167,7 @@ Reconstruction reconstruct(float2 outPixel,int2 home,float3 centre,float4 mv) {
         // occluder. Require a matching front or back surface in this frame.
         bool nearFront=abs(distance-front.z)<max(.005,.015*front.z);
         bool nearBack=abs(distance-backDepth)<max(.005,.015*backDepth);
-        bool observed=prior.x>0. && prior.y>0. && prior.w>0.;
+        bool observed=prior.y>0. && prior.w>0.;
         bool bridge=coherent && ((thin && nearBack) || (observed && nearFront));
         if(distance>0 && (match || bridge)) {
             sum+=tap.rgb*w;
