@@ -4,6 +4,8 @@ Use the [starter](../examples/starter/README.md) to play, then [choose your feat
 
 ## Starter tiers
 
+For an existing C++ project, [install the SDK](distribution.md) and pick the modules you need. The [installed example](../examples/installed/README.md) shows the forward path on both devices. A package only stages the shader profiles the application requests.
+
 | Select | Sun shadows | Exposure and bloom | Materials |
 |---|---|---|---|
 | Low · F6 | One 512² map | Manual, no bloom | Plain surfaces, 1280 × 720 cap |

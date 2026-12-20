@@ -44,6 +44,9 @@ jobs:
           cmake --build out/core --config Release --parallel
           ctest --test-dir out/core -C Release --output-on-failure --no-tests=error
 
+      - name: Install, move and consume the C++ SDK without a renderer checkout
+        run: cmake -P packaging/test.cmake
+
       # The stage needs the pack reader and the animation runtime, which the core build leaves out.
       - name: Test loading, spawning, golden fixtures and fuzz stability on the CPU
         shell: bash
@@ -107,6 +110,7 @@ jobs:
 
       - name: Test offline glTF conversion and import support matrix
         run: |
+          node --test examples/installed/preflight.test.mjs examples/light-room/room.test.mjs
           node engine/assets/gltf-tests.mjs out/offline
           node engine/animation/gltf-tests.mjs out/offline-rig
           node --test tools/import-matrix.test.mjs

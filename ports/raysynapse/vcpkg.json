@@ -1,0 +1,75 @@
+{
+  "name": "raysynapse",
+  "version-semver": "0.1.0-cpp.1",
+  "description": "C++23 frame preparation with optional static game and rendering modules",
+  "homepage": "https://github.com/georgevibing/raysynapse",
+  "license": "MIT",
+  "dependencies": [
+    "glm",
+    {
+      "name": "vcpkg-cmake",
+      "host": true
+    },
+    {
+      "name": "vcpkg-cmake-config",
+      "host": true
+    }
+  ],
+  "features": {
+    "animation": {
+      "description": "Skeletal animation, blending and skinning"
+    },
+    "assets": {
+      "description": "Pack reader and asset streaming"
+    },
+    "device": {
+      "description": "D3D12 or WebGPU device and stock shaders",
+      "supports": "(windows & !uwp) | emscripten",
+      "dependencies": [
+        {
+          "name": "shader-slang",
+          "host": true
+        }
+      ]
+    },
+    "editor": {
+      "description": "Look editing and history",
+      "dependencies": [
+        "nlohmann-json"
+      ]
+    },
+    "material-json": {
+      "description": "Material sidecars",
+      "dependencies": [
+        "nlohmann-json",
+        {
+          "name": "raysynapse",
+          "features": [
+            "materials"
+          ]
+        }
+      ]
+    },
+    "materials": {
+      "description": "Material definitions and instances"
+    },
+    "stage": {
+      "description": "Scene management with assets and animation",
+      "dependencies": [
+        {
+          "name": "raysynapse",
+          "features": [
+            "animation",
+            "assets"
+          ]
+        }
+      ]
+    },
+    "text": {
+      "description": "Unicode HUD text",
+      "dependencies": [
+        "stb"
+      ]
+    }
+  }
+}

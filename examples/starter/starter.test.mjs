@@ -428,6 +428,17 @@ test('every package carries the licences of what is built into it', (t) => {
   assert(Object.keys(unzip(readFileSync(windows.archive))).includes('TidalRelay2/licenses/NOTICES.txt'));
   // A renderer folder without its licence is said, not hidden.
   assert.deepEqual(writeNotices(join(project, 'elsewhere'), { project, title: 'x', web: false, renderer: join(project, 'no-renderer') }), ['RaySynapse renderer', 'stb_truetype']);
+  // A player built somewhere else names its build folder. A library CMake was pointed at with
+  // FETCHCONTENT_SOURCE_DIR is read from there.
+  const away = join(project, 'away'), shared = join(project, 'shared-stb');
+  mkdirSync(join(away, '_deps/glm-src'), { recursive: true });
+  mkdirSync(shared, { recursive: true });
+  writeFileSync(join(away, '_deps/glm-src/copying.txt'), 'GLM away');
+  writeFileSync(join(shared, 'stb_truetype.h'), 'code\nThis software is available under 2 licenses\nstb terms\n*/\n');
+  writeFileSync(join(away, 'CMakeCache.txt'), `FETCHCONTENT_SOURCE_DIR_GLM:PATH=\nFETCHCONTENT_SOURCE_DIR_STB_TRUETYPE:PATH=${shared.replaceAll('\\', '/')}\n`);
+  assert.deepEqual(writeNotices(join(project, 'hosted'), { project, title: 'x', web: false, build: away }), ['Basis Universal']);
+  assert.equal(readFileSync(join(project, 'hosted/licenses/GLM.txt'), 'utf8'), 'GLM away');
+  assert.match(readFileSync(join(project, 'hosted/licenses/stb_truetype.txt'), 'utf8'), /^This software is available under 2 licenses\nstb terms/);
 });
 
 test('an unsupported browser is told what to do before anything downloads', async () => {

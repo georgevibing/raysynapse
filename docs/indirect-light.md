@@ -6,6 +6,8 @@ Medium and High already give you sun cascades, automatic exposure, subtle bloom 
 
 ## Light a small scene
 
+Use the renderer source that includes the light room. The original C++ SDK 0.1.0-cpp.1 and alpha 4 predate these shaders.
+
 Press **2** in the [example](../examples/light-room/main.cpp) for shared visibility or **3** for automatic selection. Press **1** to check the unlit ceiling. Move the block with Space and the emitter with **4**. For a custom loop, stage `engine_stage_pipeline(game)` and `engine_stage_photometric(game)` and any optional camera or material shaders, then call `engine_stage_diffuse_grid(game)` last. Create the Pipeline with `q.photometric = true; q.diffuseGrid = true;`. If a `grid-` program is missing, move the staging call after the material and lobe calls, then rebuild and relink the player. Before drawing, set these fields on your Effects.
 
 ```cpp

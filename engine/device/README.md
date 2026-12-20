@@ -70,7 +70,22 @@ In the interactive lighting view press **Play** to loop the bend. **Pause** free
 
 ## Integrate a player
 
-In the CMake file defining `my_player`, enable the libraries before adding the directory. Stage the shaders for each API you use.
+With a device package installed for the target toolchain, define your executable, link the device and stage the programs for the API you use. See the [standalone first draw](../../examples/installed/CMakeLists.txt).
+
+```cmake
+find_package(RaySynapse CONFIG REQUIRED COMPONENTS device)
+add_executable(my_player main.cpp)
+target_link_libraries(my_player PRIVATE RaySynapse::device)
+engine_stage_forward(my_player) # Device, including HUD
+```
+
+For `Pipeline`, use `engine_stage_pipeline(my_player)` and the helpers for the features you enable. Call both if you use both APIs. The package includes compiled stock programs. A game using only these programs can build without Slang on its path. Custom [surface shaders](../../docs/shaders.md) and `engine_stage_terrain_layers` compile in the game build and need `slangc` on PATH or `-DSLANGC=<path-to-compiler>`. The package includes the shader sources for these helpers.
+
+To produce the package, enable `RAYSYNAPSE_INSTALL` and `ENGINE_BUILD_DEVICE`, supply GLM and the host Slang compiler, build the default target and then install. Use a separate build directory and install prefix for each toolchain. Choose Windows for DXIL or Emscripten for WGSL. If a shader is missing, check the staging calls, reinstall the matching package including its data directory and relink the player.
+
+To [check staging](tests/installed/CMakeLists.txt), configure `engine/device/tests/installed` as a separate CMake project. Set `RaySynapse_DIR` and `glm_DIR` to the directories containing the installed package configurations. Use `emcmake cmake` for the WebGPU build, including when preparing a header-only GLM package. Build the default target. It checks every staged stock program against its installed hash and compiles custom materials with Slang. Run the first draw separately to check rendering.
+
+For a source checkout, enable the libraries before adding the directory. Use the same staging calls.
 
 ```cmake
 set(ENGINE_BUILD_DEVICE ON)

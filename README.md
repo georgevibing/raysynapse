@@ -102,7 +102,7 @@ Stock-pipeline examples use only what a new game gets. Custom-pass examples add 
 | Make my first game | [Starter guide](examples/starter/README.md) |
 | See what the renderer does | [Take the tour](docs/tour.md) · [Feature matrix](docs/features.md) |
 | Decide whether it fits my project | [Is RaySynapse right for your game?](docs/fit.md) |
-| Add it to an engine I already have | [Build and integrate](docs/build.md) · [Choose an API](docs/game-api.md) · [Modules](engine/README.md#choose-modules) |
+| Add it to an engine I already have | [Install with vcpkg or Conan](docs/distribution.md) · [Build from source](docs/build.md) · [Choose an API](docs/game-api.md) · [Modules](engine/README.md#choose-modules) |
 | Build a level in Blender | [Levels](docs/levels.md) · [What imports](docs/import-support.md) |
 | Let an AI agent build the game | [Agent guide](docs/agents.md) · [Error codes](docs/errors.md) |
 | Reach more devices | [Quality tiers](docs/reach.md) · [Device support](docs/devices.md) |

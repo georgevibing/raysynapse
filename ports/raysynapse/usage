@@ -1,0 +1,12 @@
+RaySynapse provides a C++23 CMake package.
+
+    find_package(RaySynapse CONFIG REQUIRED)
+    target_link_libraries(app PRIVATE RaySynapse::render)
+
+For a hardware player, enable the device feature and use
+
+    find_package(RaySynapse CONFIG REQUIRED COMPONENTS device)
+    target_link_libraries(app PRIVATE RaySynapse::device)
+    engine_stage_forward(app)
+
+https://github.com/georgevibing/raysynapse/blob/main/docs/distribution.md

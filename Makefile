@@ -41,6 +41,7 @@ check: hills
 endif
 
 test: ## Run the tool, example and release Node tests. No compiler or GPU
+	node --test examples/installed/preflight.test.mjs examples/light-room/room.test.mjs
 	node tools/run-tests.mjs "tools/*.test.mjs" "tools/launcher/*.test.mjs" "examples/starter/*.test.mjs" "packages/create-raysynapse/*.test.mjs" "examples/game/input.test.mjs" "examples/game/measure/*.test.mjs" "examples/particle-lab/*.test.mjs" "examples/model-viewer/*.test.mjs" "examples/night-line/*.test.mjs" "examples/last-coal/review/*.test.mjs" "examples/last-coal/surfaces/*.test.mjs" "examples/model-viewer/metrics/*.test.mjs" "examples/model-viewer/finish-probe/*.test.mjs"
 	node tools/run-tests.mjs website/release.test.mjs website/llms.test.mjs
 

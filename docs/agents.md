@@ -1,6 +1,6 @@
 # Build a game with an AI agent
 
-Every project created with `./dev new <folder>` (or `npm create raysynapse <folder>`) ships with structured, non-interactive tooling designed for AI coding agents (Claude Code, Codex, Gemini CLI, Cursor and similar). Every command accepts `--json`, prints one JSON object to stdout, sends human progress logs to stderr only, uses absolute file paths, bounds execution with timeouts and returns a nonzero exit code on failure.
+Every project created with `./dev new <folder>` ships with structured, non-interactive tooling designed for AI coding agents (Claude Code, Codex, Gemini CLI, Cursor and similar). The [npm creator is planned](distribution.md#distribution-tracker). Every command accepts `--json`, prints one JSON object to stdout, sends human progress logs to stderr only, uses absolute file paths, bounds execution with timeouts and returns a nonzero exit code on failure.
 
 Browser rendering stays **WebGPU-only**. When WebGPU or an adapter is unavailable, `./dev check --web --json` reports `RS-RUN-WEBGPU-UNAVAILABLE` with actionable browser steps before downloading the game payload.
 

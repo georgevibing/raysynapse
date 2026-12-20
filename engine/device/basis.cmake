@@ -57,7 +57,7 @@ basis_file(transcoder/basisu_transcoder_tables_bc7_m5_color.inc e6f63d3ebce0ac84
 basis_file(transcoder/basisu_transcoder_uastc.h 9f8fa061e1f6e9ae1169b091b6040271a1baf1f426557e3635d73cc408ead81d)
 
 add_library(engine-basis-transcoder STATIC "${BASIS_ROOT}/transcoder/basisu_transcoder.cpp")
-target_include_directories(engine-basis-transcoder SYSTEM PUBLIC "${BASIS_ROOT}/transcoder")
+target_include_directories(engine-basis-transcoder SYSTEM PUBLIC "$<BUILD_INTERFACE:${BASIS_ROOT}/transcoder>")
 target_compile_definitions(engine-basis-transcoder PUBLIC
     BASISD_SUPPORT_KTX2=0
     BASISD_SUPPORT_KTX2_ZSTD=0

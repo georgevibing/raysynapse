@@ -4,7 +4,7 @@ Compare [diffuse lighting](../../docs/indirect-light.md) on the same level in Wi
 
 ## Run
 
-Follow the [starter prerequisites](../starter/README.md#what-you-need). From the renderer root, choose an empty folder outside the checkout and run
+Use a source checkout containing this example. The alpha 4 release and the original C++ SDK 0.1.0-cpp.1 predate the grid shaders. Follow the [starter prerequisites](../starter/README.md#what-you-need). From the renderer root, choose an empty folder outside the checkout and run
 
 ```sh
 node examples/light-room/create.mjs ../light-room

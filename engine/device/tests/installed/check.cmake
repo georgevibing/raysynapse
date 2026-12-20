@@ -1,0 +1,22 @@
+file(GLOB programs RELATIVE "${stock}" "${stock}/*.${format}")
+if(NOT programs)
+    message(FATAL_ERROR "No ${format} programs in ${stock}")
+endif()
+foreach(file IN LISTS programs)
+    file(SHA256 "${stock}/${file}" expected)
+    file(SHA256 "${staged}/${file}" actual)
+    if(NOT actual STREQUAL expected)
+        message(FATAL_ERROR "Staged program differs from package: ${file}")
+    endif()
+endforeach()
+foreach(name IN ITEMS material-test-scene-vs material-test-occlusion-scene-ps material-test-compact-pages-ps
+                      material-terrain_layers-hard-pages-ps grid-material-test-occlusion-scene-ps
+                      grid-material-test-compact-pages-ps grid-material-terrain_layers-hard-pages-ps
+                      grid-physical-scene-ps grid-atmosphere-center-pages-ps diffuse-seed diffuse-filter)
+    file(SIZE "${staged}/${name}.${format}" size)
+    if(NOT size)
+        message(FATAL_ERROR "Empty staged program: ${name}")
+    endif()
+endforeach()
+list(LENGTH programs count)
+message(STATUS "Checked ${count} stock ${format} programs and custom materials")

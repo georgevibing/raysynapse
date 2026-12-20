@@ -1,0 +1,55 @@
+name: C++ package downloads
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'sdk-')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check release hashes and extract the published SDK
+        shell: bash
+        run: |
+          version=$(jq -r '."version-semver"' ports/raysynapse/vcpkg.json)
+          tag="sdk-$version"
+          base="https://github.com/georgevibing/raysynapse/releases/download/$tag"
+          sdk="raysynapse-$version"
+          echo "SDK=$RUNNER_TEMP/$sdk" >> "$GITHUB_ENV"
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          sha=$(awk '/^    SHA512 / {print $2}' ports/raysynapse/portfile.cmake)
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 "$base/$sdk.tar.gz" -o "$sdk.tar.gz"
+          echo "$sha  $sdk.tar.gz" | sha512sum -c
+          tar -xzf "$sdk.tar.gz"
+      - name: Install using the public vcpkg registry
+        shell: bash
+        run: |
+          url=https://github.com/georgevibing/raysynapse.git
+          pin=$(git ls-remote "$url" "refs/tags/$TAG^{}" | cut -f1)
+          test "${#pin}" = 40
+          cd "$SDK/examples/first-frame"
+          echo '{"builtin-baseline":"9818f30a97c7d9a6e00fc86708cd065773d16ec8","dependencies":["raysynapse"]}' > vcpkg.json
+          jq -n --arg url "$url" --arg pin "$pin" '{registries:[{kind:"git",repository:$url,baseline:$pin,packages:["raysynapse"]}]}' > vcpkg-configuration.json
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRAYSYNAPSE_USE_PACKAGE=ON \
+            -DCMAKE_TOOLCHAIN_FILE="$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+          cmake --build build
+          ctest --test-dir build -V --no-tests=error
+      - name: Build and consume the Conan recipe
+        shell: bash
+        run: |
+          python3 -m venv "$RUNNER_TEMP/conan"
+          source "$RUNNER_TEMP/conan/bin/activate"
+          pip install conan==2.35.0
+          conan profile detect
+          cd "$SDK"
+          conan create packaging/conan -s compiler.cppstd=23 -c tools.cmake.cmaketoolchain:generator=Ninja --build=missing

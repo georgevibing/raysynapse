@@ -1,0 +1,22 @@
+# Generated from the backend's shader groups. Resolve all paths at use time.
+if(("@backend@" STREQUAL "D3D12" AND (NOT WIN32 OR EMSCRIPTEN)) OR
+   ("@backend@" STREQUAL "WebGPU" AND NOT EMSCRIPTEN))
+    message(FATAL_ERROR "This RaySynapse device package targets @backend@. Select a package built for your toolchain (Windows D3D12 or Emscripten WebGPU).")
+endif()
+if(TARGET RaySynapse::engine-forward-shaders)
+    return()
+endif()
+
+function(_raysynapse_stock group)
+    set(files ${ARGN})
+    list(TRANSFORM files PREPEND "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/programs/")
+    add_library(RaySynapse::${group} INTERFACE IMPORTED)
+    set_property(TARGET RaySynapse::${group} PROPERTY FILES "${files}")
+endfunction()
+@stock_groups@
+foreach(name IN ITEMS @grid_names@)
+    set_property(GLOBAL PROPERTY "ENGINE_GRID_PREBUILT_${CMAKE_CURRENT_LIST_DIR}/programs/${name}"
+                 "${CMAKE_CURRENT_LIST_DIR}/programs/grid-${name}")
+endforeach()
+include("${CMAKE_CURRENT_LIST_DIR}/compile.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/stage.cmake")
