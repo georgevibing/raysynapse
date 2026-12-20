@@ -8,6 +8,7 @@
 
 #include <engine/device/pipeline.hpp>
 #include <engine/render/atmosphere.hpp>
+#include <engine/render/bend.hpp>
 #include <engine/render/mesh.hpp>
 #include <engine/render/primitives.hpp>
 #include <cstdio>
@@ -23,13 +24,21 @@ enum Kind {
     display,  // Ambient only, display codes.
     direct,   // Sun only, no ambient, environment or bounce: occlusion must change nothing.
     moving,   // Jittered history for 120 frames, still or panning. Every frame is captured.
-    settled,  // One frame of the pan, held until history settles.
+    settled,  // One frame of the pan or the roll, held until history settles.
     refused,  // Combinations the pipeline must refuse.
+    cutting,  // Three frames at one view, then a cut and one more frame. Every frame is captured.
 };
-// Pipelines. Each is made when a step first asks for it.
-enum Setup { base, four, sky, cascades };
-// Views of the analytic scene.
-enum View { open90, open45, open15, open5, crease, ortho, post, still, pan, target, shaders, skyView };
+// Pipelines. Each is made when a step first asks for it. bent owns a bend (Quality::computeBend).
+enum Setup { base, four, sky, cascades, bent };
+// Views of the analytic scene. roll keeps the camera still while the ball rolls along the wall.
+// contact shows the floor, the wall and the ball; bare the same without the ball. displaced
+// draws a box moved onto the floor by its vertex function, placed the box there itself.
+// bend draws a stalk bent by the pipeline or on the CPU (bentCpu), straight leaves it straight.
+enum View { open90, open45, open15, open5, crease, ortho, post, still, pan, target, shaders, skyView, roll, contact,
+            bare, displaced, placed, raised, bend, bentCpu, straight };
+// How the cutting steps cut at their fourth frame.
+enum Cut { teleport, turn, flag, pipelineReset, resize, firstTarget };
+inline constexpr std::array cutNames{"teleport", "turn", "flag", "reset", "resize", "target"};
 struct Step {
     std::string name;
     Kind kind;
@@ -37,7 +46,10 @@ struct Step {
     bool on;
     int frames;
     Setup setup = base;
-    int at = 0; // Pan frame of a settled step.
+    int at = 0;         // Frame of a settled step.
+    bool reset = false; // effects.center moves 1 mm a frame, so the renderer resets every frame, as games run.
+    int cut = -1;       // Cut of a cutting step.
+    gpu::OcclusionQuality tier = gpu::OcclusionQuality::medium;
 };
 inline constexpr unsigned width = 960, height = 540;
 inline constexpr int sequence = 120, settle = 24;
@@ -47,9 +59,10 @@ inline constexpr std::array checkpoints{20, 40, 60, 80, 100, 119}; // Pan frames
 inline const std::vector<Step>& steps() {
     static const std::vector<Step> list = [] {
         std::vector<Step> s;
-        const auto both = [&](const std::string& name, Kind kind, View view, int frames, Setup setup = base, int at = 0) {
+        const auto both = [&](const std::string& name, Kind kind, View view, int frames, Setup setup = base, int at = 0,
+                              bool reset = false) {
             for (const bool on : {true, false})
-                s.push_back({name + (on ? "-on" : "-off"), kind, view, on, frames, setup, at});
+                s.push_back({name + (on ? "-on" : "-off"), kind, view, on, frames, setup, at, reset});
         };
         both("open-90", measured, open90, 3);
         both("open-45", measured, open45, 3);
@@ -60,10 +73,43 @@ inline const std::vector<Step>& steps() {
         both("crease-4x", measured, crease, 3, four);
         both("post", display, post, 3);
         both("direct", direct, crease, 3);
-        both("still", moving, still, sequence);
-        both("pan", moving, pan, sequence);
-        for (const int at : checkpoints)
-            both("settled-" + std::to_string(at), settled, pan, settle, base, at);
+        // Motion twice: as the pipeline keeps history, and as games run it today, with the
+        // renderer resetting every frame because effects.center follows the player.
+        for (const bool reset : {false, true}) {
+            const std::string run = reset ? "-reset" : "";
+            both("still" + run, moving, still, sequence, base, 0, reset);
+            both("pan" + run, moving, pan, sequence, base, 0, reset);
+            for (const int at : checkpoints)
+                both("settled" + run + "-" + std::to_string(at), settled, pan, settle, base, at, reset);
+            both("roll" + run, moving, roll, sequence, base, 0, reset);
+            for (const int at : checkpoints)
+                both("rolled" + run + "-" + std::to_string(at), settled, roll, settle, base, at, reset);
+        }
+        // Each real cut drops the field for one frame. The off view is the reference.
+        for (int cut = 0; cut < int(cutNames.size()); ++cut)
+            s.push_back({std::string("cut-") + cutNames[std::size_t(cut)], cutting, crease, true, 5, base, 0, false, cut});
+        s.push_back({"cut-off", display, crease, false, 3});
+        // 4 x: the floor beside the ball is no lighter than the floor further out.
+        both("contact", display, contact, 6);
+        both("contact-4x", display, contact, 6, four);
+        s.push_back({"bare-off", display, bare, false, 3});
+        s.push_back({"bare-4x-off", display, bare, false, 3, four});
+        // Direct light stays the same at 4 x and with a local light.
+        both("direct-4x", direct, crease, 3, four);
+        both("direct-local", direct, contact, 3);
+        // A box moved onto the floor by its vertex function, against a box placed there.
+        for (const Setup setup : {base, four}) {
+            const std::string at = setup == four ? "-4x" : "";
+            both("displaced" + at, display, displaced, 6, setup);
+            both("placed" + at, display, placed, 6, setup);
+        }
+        both("raised", display, raised, 6); // Where the box rests before its vertex function: a control.
+        // A stalk bent by the pipeline, against the same bend on the CPU and no bend.
+        both("bend", display, bend, 6, bent);
+        both("bend-cpu", display, bentCpu, 6);
+        both("straight", display, straight, 6);
+        s.push_back({"tier-low-on", display, crease, true, 6, base, 0, false, -1, gpu::OcclusionQuality::low});
+        s.push_back({"tier-high-on", display, crease, true, 6, base, 0, false, -1, gpu::OcclusionQuality::high});
         // Every other path the pipeline supports with occlusion: each must darken the crease.
         both("variant-4x", display, crease, 6, four);
         both("variant-atmosphere", display, skyView, 6, sky);
@@ -84,6 +130,8 @@ inline glm::vec3 panForward(int frame) {
     return glm::normalize(glm::vec3(std::sin(yaw) * .9f, -.45f, -std::cos(yaw) * .9f));
 }
 inline glm::vec3 panEye(int frame) { return {-.6f + .02f * panTime(frame), 1.6f, 0}; }
+// The ball rolls 1 cm a frame along the wall and back.
+inline glm::vec3 rollAt(int frame) { return {.8f - .01f * panTime(frame), .4f, -2.5f}; }
 
 inline render::Perspective lens(View view, int frame) {
     const float aspect = float(width) / height;
@@ -124,7 +172,8 @@ inline render::Perspective lens(View view, int frame) {
 struct OcclusionCheck {
     using Step = occlusion::Step;
     engine::render::Scene scene;
-    int floorNode = 0, wallNode = 0, postNode = 0, farNode = 0, ballNode = 0, cardNode = 0;
+    int floorNode = 0, wallNode = 0, postNode = 0, farNode = 0, ballNode = 0, cardNode = 0, boxNode = 0, stalkNode = 0;
+    std::vector<engine::render::Vertex> stalkBind; // The stalk's vertices before any bend.
     std::filesystem::path root;
     bool debug = false;
     occlusion::Setup current = occlusion::base;
@@ -151,7 +200,33 @@ struct OcclusionCheck {
         const auto cut = b.material({.name = "Cutout", .base = {.3f, .5f, .3f, 1}, .roughness = 1, .cutoff = .5f,
                                      .doubleSided = true});
         cardNode = int(b.mesh(b.geometry(render::plane(.8f, .8f)), cut, at({-.6f, .4f, -2.6f})).index());
+        // A box the wave shader (wave.slang, shader 1) moves down onto the floor beside the wall.
+        boxNode = int(b.mesh(b.geometry(render::box(.3f, .3f, .3f)), b.material({.name = "Box", .base = {.4f, .4f, .6f, 1},
+                                                                                  .roughness = 1}),
+                             at(boxHigh)).index());
         scene = b.finish();
+        // The stalk is the deformed tail: bent by the pipeline (computeBend) or on the CPU.
+        const auto shape = render::box(.1f, 1.2f, .1f);
+        scene.deform.firstDraw = std::uint32_t(scene.draws.size());
+        scene.deform.firstVertex = std::uint32_t(scene.vertices.size());
+        const auto first = std::uint32_t(scene.indices.size()), offset = std::uint32_t(scene.vertices.size());
+        for (const auto index : shape.indices)
+            scene.indices.push_back(offset + index);
+        stalkBind = shape.vertices;
+        scene.vertices.insert(scene.vertices.end(), stalkBind.begin(), stalkBind.end());
+        scene.nodes.push_back({.name = "Stalk"});
+        scene.nodes.back().local = at(stalkAt);
+        scene.materials.push_back({.name = "Stalk", .base = {.5f, .5f, .5f, 1}, .roughness = 1});
+        stalkNode = int(scene.nodes.size() - 1);
+        scene.draws.push_back({std::uint32_t(stalkNode), std::uint32_t(scene.materials.size() - 1), first,
+                               std::uint32_t(shape.indices.size()), glm::vec3(-1.5f), glm::vec3(1.5f)});
+        scene.updateWorld();
+    }
+    static constexpr glm::vec3 boxHigh{2.2f, 1.f, -2.6f}, boxLow{2.2f, .15f, -2.6f}, stalkAt{1.6f, .6f, -2.6f};
+    // The stalk leans by bending above a collar at its foot.
+    static engine::render::Bend stalkBend() {
+        return {.pivotScale = {0, -.6f, 0, 1}, .reach = {1 / 1.2f, -10, .3f, .2f}, .top = {0, .5f, 0, 0},
+                .collar = .02f};
     }
 
     void use(occlusion::Setup setup) {
@@ -163,8 +238,14 @@ struct OcclusionCheck {
                            .canvas = "#view"};
         config.debug = debug;
         gpu::Quality quality{.photometric = true, .outputPass = true, .ambientOcclusion = true};
-        if (setup != occlusion::sky) // Host shaders do not take the atmosphere.
+        if (setup == occlusion::base || setup == occlusion::four)
+            quality.shaders = {"toon", "wave"};
+        if (setup == occlusion::cascades || setup == occlusion::bent) // A bend refuses a moving shader.
             quality.shaders = {"toon"};
+        quality.computeBend = setup == occlusion::bent;
+        // The bend pipeline takes the stalk's vertices as its bind pose.
+        std::copy(stalkBind.begin(), stalkBind.end(), scene.vertices.begin() + scene.deform.firstVertex);
+        ++scene.deform.revision;
         if (setup == occlusion::four)
             quality.sceneSamples = 4;
         if (setup == occlusion::sky) {
@@ -189,6 +270,16 @@ struct OcclusionCheck {
         auto& ball = scene.materials[scene.draws[std::size_t(ballNode)].material];
         ball.shader = current == occlusion::sky ? -1 : 0;
     }
+    // The box high up and moved down by wave.slang (shift mode), placed low, or left high.
+    void placeBox(occlusion::View view) {
+        auto& m = scene.materials[scene.draws[std::size_t(boxNode)].material];
+        const bool shader = view == occlusion::displaced && (current == occlusion::base || current == occlusion::four);
+        m.shader = shader ? 1 : -1;
+        m.parameters = {boxLow.y - boxHigh.y, 0, 0, glm::half_pi<float>()};
+        m.displacement = shader ? boxHigh.y - boxLow.y : 0;
+        scene.nodes[std::size_t(boxNode)].local = glm::translate(glm::mat4(1), view == occlusion::placed ? boxLow : boxHigh);
+        scene.updateWorld();
+    }
 
     // Draw frame i of a step.
     void draw(const Step& step, int i) {
@@ -198,6 +289,12 @@ struct OcclusionCheck {
             refusals = refuse();
             return;
         }
+        if (step.kind == cutting && step.cut == resize && i == 0) {
+            use(step.setup);
+            pipeline->resize(width - 160, height - 90);
+        }
+        if (step.kind == cutting && step.cut == firstTarget && i == 0)
+            pipeline.reset(); // Targets from an earlier step would not be fresh.
         use(step.setup);
         gpu::Lighting light;
         light.clear = {0, 0, 0, 1};
@@ -205,11 +302,71 @@ struct OcclusionCheck {
         light.ambient = glm::vec3(1);
         light.exposure = .6f;
         gpu::Effects effects{.extent = 30, .indirect = 0, .feedback = 0, .reflections = 0, .samples = 1};
-        effects.ambientOcclusion = {.enabled = step.on, .radius = radius};
-        render::ViewInput view{.camera = lens(step.view, step.kind == settled ? step.at : i),
-                               .width = width, .height = height, .sampling = render::Sampling::single,
-                               .jitter = false, .cut = i == 0};
+        effects.ambientOcclusion = {.enabled = step.on, .radius = radius, .quality = step.tier};
+        // As District and the walking starter do today: every Effects change resets history.
+        if (step.reset)
+            effects.center = glm::vec3(.001f * float(i), 0, 0);
+        const int frame = step.kind == settled ? step.at : i;
+        render::ViewInput view{.camera = lens(step.view, frame), .width = width, .height = height,
+                               .sampling = render::Sampling::single, .jitter = false, .cut = i == 0};
         show({floorNode, wallNode, ballNode, cardNode});
+        scene.nodes[std::size_t(ballNode)].local = glm::translate(glm::mat4(1), step.view == roll ? rollAt(frame) : rollAt(0));
+        scene.updateWorld();
+        if (step.kind == cutting) {
+            // Frames 0 to 2 at the view before the cut, already occluded; frame 3 cuts.
+            view.cut = i == 0;
+            if (i < 3 && step.cut == teleport)
+                view.camera.eye.x += .4f;
+            if (i < 3 && step.cut == turn) {
+                const float a = glm::radians(25.f);
+                const auto f = view.camera.forward;
+                view.camera.forward = glm::normalize(glm::vec3(f.x * std::cos(a) - f.z * std::sin(a), f.y,
+                                                               f.x * std::sin(a) + f.z * std::cos(a)));
+            }
+            if (i == 3 && step.cut == flag)
+                view.cut = true;
+            if (i == 3 && step.cut == pipelineReset)
+                pipeline->reset();
+            if (i == 3 && step.cut == resize)
+                pipeline->resize(width, height);
+            if (i < 3 && step.cut == resize) {
+                view.width = width - 160;
+                view.height = height - 90;
+                view.camera.aspect = float(view.width) / float(view.height);
+            }
+        }
+        switch (step.view) {
+        case contact:
+            show({floorNode, wallNode, ballNode});
+            break;
+        case bare:
+            show({floorNode, wallNode});
+            break;
+        case displaced:
+        case placed:
+        case raised:
+            show({floorNode, wallNode, boxNode});
+            placeBox(step.view);
+            break;
+        case bend:
+        case bentCpu:
+        case straight: {
+            show({floorNode, wallNode, stalkNode});
+            const auto field = stalkBend();
+            auto& node = scene.nodes[std::size_t(stalkNode)];
+            node.local = glm::translate(glm::mat4(1), stalkAt) * (step.view == straight ? glm::mat4(1) : field.carrier());
+            if (step.view == bentCpu && i == 0) {
+                const auto out = std::span(scene.vertices).subspan(scene.deform.firstVertex, stalkBind.size());
+                std::copy(stalkBind.begin(), stalkBind.end(), out.begin());
+                field.apply(stalkBind, out);
+                ++scene.deform.revision;
+            }
+            scene.updateWorld();
+            break;
+        }
+        default:
+            break;
+        }
         switch (step.kind) {
         case measured:
             if (step.view <= open5)
@@ -227,6 +384,13 @@ struct OcclusionCheck {
             light.ambient = glm::vec3(0);
             light.radiance = glm::vec3(3);
             light.direction = glm::normalize(glm::vec3(.4f, 1, .6f));
+            if (step.view == contact) { // A local light instead of the sun.
+                light.radiance = glm::vec3(0);
+                light.pointPosition = {.2f, .6f, -2};
+                light.pointIntensity = glm::vec3(2);
+            }
+            break;
+        case cutting:
             break;
         case moving:
         case settled:
@@ -245,10 +409,16 @@ struct OcclusionCheck {
             light.radiance = glm::vec3(1);
             light.direction = glm::normalize(glm::vec3(.4f, 1, .6f));
         }
-        if (step.view == target) {
+        if (step.view == bend) {
+            const auto field = stalkBend();
+            effects.packedMotion = true; // A bend pipeline requires it.
+            pipeline->draw(view, light, effects, render::ScenePolicy{}, &field);
+            return;
+        }
+        if (step.view == target || (step.kind == cutting && step.cut == firstTarget && i >= 3)) {
             // A render target with its own history, shown full screen.
             const gpu::RenderTarget shape{width, height};
-            if (i == 0)
+            if (i == 0 || (step.kind == cutting && i == 3))
                 pipeline->setTargets(std::span(&shape, 1));
             pipeline->renderTo(0, view, light, effects);
             gpu::Hud hud;
@@ -290,8 +460,26 @@ struct OcclusionCheck {
         q.differentialMotion = true;
         attempt("differentialMotion", q);
         q = on;
-        q.computeBend = true;
-        attempt("computeBend", q);
+        q.tracing = gpu::Tracing::automatic;
+        attempt("tracing", q);
+        q = on;
+        q.jointFiltering = true;
+        attempt("jointFiltering", q);
+        q = on;
+        q.materialMaps = true;
+        attempt("materialMaps", q);
+        q = on;
+        q.sampleCutouts = true;
+        attempt("sampleCutouts", q);
+        q = on;
+        q.separateCoverage = true;
+        attempt("separateCoverage", q);
+        q = on;
+        q.directionalRefinement = true;
+        attempt("directionalRefinement", q);
+        q = on;
+        q.pageFilter = gpu::PageFilter::compact;
+        attempt("pageFilter", q);
         q = on;
         q.photometric = false;
         attempt("photometric", q);

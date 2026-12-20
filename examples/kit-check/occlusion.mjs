@@ -26,9 +26,9 @@ const BAND = 0.05; // Metres of distance to the crease per monotonic band.
 const POST_COLUMNS = [464, 497]; // The post's silhouette at 960 x 540, widened by 2 pixels each side.
 const WALL_ROWS = 250; // Rows above this see only the far wall.
 // The pan leaves out pixels whose colour without occlusion moved more than this against the
-// settled view, and the side strips where content leaves the screen: a settled view there has
-// already lost the occluders off screen. Both added after the first run, with the sideways move.
-const PAN_MOVED = 2, PAN_BORDER = 160;
+// settled view: they are edges that moved, not occlusion. Added after the first run, with the
+// sideways move, as were side strips of 160 pixels (fix round 1: the horizon's reach, below).
+const PAN_MOVED = 2;
 const VARIANT_DARKER = 1000; // Pixels at least 3 codes darker with occlusion on, in each variant.
 const WIDTH = 960, HEIGHT = 540;
 
@@ -138,26 +138,26 @@ export function occlusion(dir) {
     if (count || lit < 10000) fail(`direct: ${count} bytes differ with ${lit} lit pixels`);
   }
 
-  // 5. A still view does not flicker.
-  {
-    // The largest standard deviation of the three channels.
-    const deviation = (name) => {
-      const sum = new Float64Array(3 * WIDTH * HEIGHT), squares = new Float64Array(3 * WIDTH * HEIGHT);
-      const n = 120 - FLICKER_FROM;
-      for (let f = FLICKER_FROM; f < 120; ++f) {
-        const data = read(dir, `${name}-${f}`);
-        for (let i = 0; i < sum.length; ++i) {
-          const c = data[4 * Math.floor(i / 3) + (i % 3)];
-          sum[i] += c;
-          squares[i] += c * c;
-        }
+  // 5. A still view does not flicker: with history, and with the renderer resetting every frame.
+  // The largest standard deviation of the three channels.
+  const deviation = (name) => {
+    const sum = new Float64Array(3 * WIDTH * HEIGHT), squares = new Float64Array(3 * WIDTH * HEIGHT);
+    const n = 120 - FLICKER_FROM;
+    for (let f = FLICKER_FROM; f < 120; ++f) {
+      const data = read(dir, `${name}-${f}`);
+      for (let i = 0; i < sum.length; ++i) {
+        const c = data[4 * Math.floor(i / 3) + (i % 3)];
+        sum[i] += c;
+        squares[i] += c * c;
       }
-      const out = new Float64Array(WIDTH * HEIGHT);
-      for (let i = 0; i < sum.length; ++i)
-        out[Math.floor(i / 3)] = Math.max(out[Math.floor(i / 3)], Math.sqrt(Math.max(0, squares[i] / n - (sum[i] / n) ** 2)));
-      return out;
-    };
-    const on = deviation('still-on'), off = deviation('still-off');
+    }
+    const out = new Float64Array(WIDTH * HEIGHT);
+    for (let i = 0; i < sum.length; ++i)
+      out[Math.floor(i / 3)] = Math.max(out[Math.floor(i / 3)], Math.sqrt(Math.max(0, squares[i] / n - (sum[i] / n) ** 2)));
+    return out;
+  };
+  for (const run of ['still', 'still-reset']) {
+    const on = deviation(`${run}-on`), off = deviation(`${run}-off`);
     let worst = 0, count = 0, measured = 0;
     for (let i = 0; i < on.length; ++i) {
       if (off[i] > STILL_EDGE) continue;
@@ -165,22 +165,26 @@ export function occlusion(dir) {
       worst = Math.max(worst, on[i]);
       if (on[i] > FLICKER_CODES) ++count;
     }
-    results.still = { measured, worst: +worst.toFixed(3), above: count };
-    if (count) fail(`still: ${count} of ${measured} pixels deviate more than ${FLICKER_CODES} code, worst ${worst.toFixed(3)}`);
+    results[run] = { measured, worst: +worst.toFixed(3), above: count };
+    if (count) fail(`${run}: ${count} of ${measured} pixels deviate more than ${FLICKER_CODES} code, worst ${worst.toFixed(3)}`);
   }
 
-  // 6. No trailing dark ghost while panning.
-  {
+  // 6. No trailing dark ghost while panning or while the ball rolls, against the same frame held
+  // until it settles. The verdict leaves out a strip as wide as the farthest horizon sample
+  // (a quarter of the height) at each side: there the settled view has lost occluders off the
+  // screen. Earlier forms of the measure are reported beside it.
+  const REACH = Math.round(0.25 * HEIGHT);
+  const ghost = (moving, settled, border, moved) => {
     const ghosts = {};
     let total = 0, worst = 0;
     for (const at of [20, 40, 60, 80, 100, 119]) {
-      const panOn = read(dir, `pan-on-${at}`), panOff = read(dir, `pan-off-${at}`);
-      const restOn = read(dir, `settled-${at}-on`), restOff = read(dir, `settled-${at}-off`);
+      const panOn = read(dir, `${moving}-on-${at}`), panOff = read(dir, `${moving}-off-${at}`);
+      const restOn = read(dir, `${settled}-${at}-on`), restOff = read(dir, `${settled}-${at}-off`);
       let count = 0;
       for (let i = 1; i < panOn.length; i += 4) {
         const x = ((i - 1) / 4) % WIDTH;
-        if (x < PAN_BORDER || x >= WIDTH - PAN_BORDER) continue;
-        if ([-1, 0, 1].some((c) => Math.abs(panOff[i + c] - restOff[i + c]) > PAN_MOVED)) continue;
+        if (x < border || x >= WIDTH - border) continue;
+        if (moved && [-1, 0, 1].some((c) => Math.abs(panOff[i + c] - restOff[i + c]) > PAN_MOVED)) continue;
         const extra = (panOff[i] - panOn[i]) - (restOff[i] - restOn[i]);
         worst = Math.max(worst, extra);
         if (extra > GHOST_CODES) ++count;
@@ -188,13 +192,61 @@ export function occlusion(dir) {
       ghosts[at] = count;
       total += count;
     }
-    results.pan = { ghosts, worst };
-    if (total) fail(`pan: ${total} pixels darker than settled by more than ${GHOST_CODES} codes, worst ${worst}`);
+    return { total, worst, ghosts };
+  };
+  // The change of occlusion's darkening at one pixel from frame to frame, in green codes: noise
+  // and flicker in motion. Pixels whose colour without occlusion moved more than PAN_MOVED are left out.
+  const flicker = (moving) => {
+    const changes = [];
+    for (let f = 31; f < 120; ++f) {
+      const on0 = read(dir, `${moving}-on-${f - 1}`), off0 = read(dir, `${moving}-off-${f - 1}`);
+      const on1 = read(dir, `${moving}-on-${f}`), off1 = read(dir, `${moving}-off-${f}`);
+      for (let i = 1; i < on1.length; i += 4 * 7) {
+        const x = ((i - 1) / 4) % WIDTH;
+        if (x < REACH || x >= WIDTH - REACH || Math.abs(off1[i] - off0[i]) > PAN_MOVED) continue;
+        changes.push(Math.abs((off1[i] - on1[i]) - (off0[i] - on0[i])));
+      }
+    }
+    changes.sort((a, b) => a - b);
+    const mean = changes.reduce((s, x) => s + x, 0) / changes.length;
+    return { samples: changes.length, mean: +mean.toFixed(3), p99: changes[Math.floor(0.99 * changes.length)],
+             worst: changes.at(-1) };
+  };
+  for (const [moving, settled] of [['pan', 'settled'], ['pan-reset', 'settled-reset'], ['roll', 'rolled'],
+                                   ['roll-reset', 'rolled-reset']]) {
+    const verdict = ghost(moving, settled, REACH, true);
+    results[moving] = {
+      ghosts: verdict.ghosts, total: verdict.total, worst: verdict.worst,
+      strips: (() => { const all = ghost(moving, settled, 0, true); return { total: all.total - verdict.total }; })(),
+      asFirstCommitted: (({ total, worst }) => ({ total, worst }))(ghost(moving, settled, 160, true)),
+      withoutStrips: (({ total, worst }) => ({ total, worst }))(ghost(moving, settled, 0, true)),
+      withoutMovedExclusion: (({ total, worst }) => ({ total, worst }))(ghost(moving, settled, REACH, false)),
+      flicker: flicker(moving),
+    };
+    if (verdict.total) fail(`${moving}: ${verdict.total} pixels darker than settled by more than ${GHOST_CODES} codes, worst ${verdict.worst}`);
+  }
+  // A single frame's field against fifteen accumulated: the noise a walking game sees today.
+  {
+    const diffs = [];
+    for (const at of [20, 60, 100]) {
+      const single = read(dir, `settled-reset-${at}-on`), singleOff = read(dir, `settled-reset-${at}-off`);
+      const many = read(dir, `settled-${at}-on`), manyOff = read(dir, `settled-${at}-off`);
+      for (let i = 1; i < single.length; i += 4) {
+        const x = ((i - 1) / 4) % WIDTH;
+        if (x < REACH || x >= WIDTH - REACH) continue;
+        // The moving origin of the reset run moves some silhouettes by a pixel.
+        if ([-1, 0, 1].some((c) => Math.abs(singleOff[i + c] - manyOff[i + c]) > PAN_MOVED)) continue;
+        diffs.push(Math.abs((singleOff[i] - single[i]) - (manyOff[i] - many[i])));
+      }
+    }
+    diffs.sort((a, b) => a - b);
+    results.singleFrame = { mean: +(diffs.reduce((s, x) => s + x, 0) / diffs.length).toFixed(3),
+                            p99: diffs[Math.floor(0.99 * diffs.length)], worst: diffs.at(-1) };
   }
 
   // 7. Every other supported path darkens the crease and never brightens.
-  for (const name of ['variant-4x', 'variant-atmosphere', 'variant-cascades', 'variant-target', 'variant-shaders']) {
-    const on = read(dir, `${name}-on`), off = read(dir, `${name}-off`);
+  const darkening = (onName, offName) => {
+    const on = read(dir, onName), off = read(dir, offName);
     let darker = 0, brighter = 0;
     for (let i = 0; i < on.length; i += 4) {
       const d = Math.max(off[i] - on[i], off[i + 1] - on[i + 1], off[i + 2] - on[i + 2]);
@@ -202,30 +254,132 @@ export function occlusion(dir) {
       if (d >= 3) ++darker;
       if (b > 1) ++brighter;
     }
-    results[name] = { darker, brighter };
+    return { darker, brighter };
+  };
+  for (const name of ['variant-4x', 'variant-atmosphere', 'variant-cascades', 'variant-target', 'variant-shaders']) {
+    const { darker, brighter } = (results[name] = darkening(`${name}-on`, `${name}-off`));
+    if (darker < VARIANT_DARKER || brighter) fail(`${name}: ${darker} pixels darker, ${brighter} brighter`);
+  }
+  for (const name of ['tier-low', 'tier-high']) {
+    const { darker, brighter } = (results[name] = darkening(`${name}-on`, 'variant-shaders-off'));
     if (darker < VARIANT_DARKER || brighter) fail(`${name}: ${darker} pixels darker, ${brighter} brighter`);
   }
 
   // 8. Refusals name both settings.
   {
     const refusals = JSON.parse(readFileSync(join(dir, 'refused.json'), 'utf8'));
+    const pair = (other) => ['Quality::ambientOcclusion', other];
     const wanted = {
-      alternateRaster: ['Quality::ambientOcclusion', 'Quality::alternateRaster'],
-      differentialMotion: ['Quality::ambientOcclusion', 'Quality::differentialMotion'],
-      computeBend: ['Quality::ambientOcclusion', 'Quality::computeBend'],
-      photometric: ['Quality::ambientOcclusion', 'Quality::photometric'],
+      alternateRaster: pair('Quality::alternateRaster'), differentialMotion: pair('Quality::differentialMotion'),
+      tracing: pair('Tracing::automatic'), jointFiltering: pair('Quality::jointFiltering'),
+      materialMaps: pair('Quality::materialMaps'), sampleCutouts: pair('Quality::sampleCutouts'),
+      separateCoverage: pair('Quality::separateCoverage'), directionalRefinement: pair('Quality::directionalRefinement'),
+      pageFilter: pair('PageFilter::compact'), photometric: pair('Quality::photometric'),
       effects: ['Effects::ambientOcclusion', 'Quality::ambientOcclusion'],
     };
+    // A build without material maps (the browser player) refuses them before occlusion is asked.
+    const unbuilt = { materialMaps: 'Build with ENGINE_MATERIAL_MAPS' };
     for (const { case: name, message } of refusals)
-      if (!wanted[name].every((word) => message.includes(word))) fail(`refused ${name}: "${message}"`);
+      if (!wanted[name].every((word) => message.includes(word)) && !(unbuilt[name] && message.includes(unbuilt[name])))
+        fail(`refused ${name}: "${message}"`);
     results.refused = refusals.length;
     if (refusals.length !== Object.keys(wanted).length) fail(`refused: ${refusals.length} cases`);
+  }
+
+  // 9. A real cut shows no occlusion on its own frame and occlusion again on the next.
+  {
+    const differing = (a, b) => {
+      let n = 0;
+      for (let i = 0; i < a.length; ++i) if (a[i] !== b[i]) ++n;
+      return n;
+    };
+    results.cuts = {};
+    for (const cut of ['teleport', 'turn', 'flag', 'reset', 'resize', 'target']) {
+      const reference = cut === 'target' ? 'variant-target-off' : 'cut-off';
+      const atCut = differing(read(dir, `cut-${cut}-3`), read(dir, reference));
+      const after = darkening(`cut-${cut}-4`, reference);
+      results.cuts[cut] = { atCut, after: after.darker };
+      if (atCut || after.darker < VARIANT_DARKER || after.brighter)
+        fail(`cut-${cut}: ${atCut} bytes differ from no occlusion at the cut, ${after.darker} pixels darker after it`);
+    }
+  }
+
+  // 10. Four samples: no light outline where the ball meets the floor. In the middle 60% of the
+  // ball's columns, the pixels at its lower rim, where 4 x samples mix the ball and the floor,
+  // are no lighter than both the ball 2 pixels up and the floor 2 pixels down. Without
+  // occlusion a mixed pixel lies between the two.
+  const OUTLINE_CODES = 2;
+  for (const [name, bareName] of [['contact', 'bare-off'], ['contact-4x', 'bare-4x-off']]) {
+    const on = read(dir, `${name}-on`), off = read(dir, `${name}-off`), bare = read(dir, bareName);
+    const ball = new Uint8Array(WIDTH * HEIGHT);
+    for (let p = 0; p < ball.length; ++p)
+      if ([0, 1, 2].some((c) => Math.abs(off[4 * p + c] - bare[4 * p + c]) > 2)) ball[p] = 1;
+    let left = WIDTH, right = 0;
+    for (let p = 0; p < ball.length; ++p)
+      if (ball[p]) { left = Math.min(left, p % WIDTH); right = Math.max(right, p % WIDTH); }
+    const margin = Math.round(0.2 * (right - left));
+    const green = (image, x, y) => image[4 * (y * WIDTH + x) + 1];
+    let outline = 0, worst = 0, measured = 0;
+    for (let x = left + margin; x <= right - margin; ++x) {
+      let rim = -1;
+      for (let y = HEIGHT - 8; y > 0; --y)
+        if (ball[y * WIDTH + x]) { rim = y; break; }
+      if (rim < 4) continue;
+      for (const y of [rim - 1, rim, rim + 1]) {
+        ++measured;
+        const lighter = green(on, x, y) - Math.max(green(on, x, y - 2), green(on, x, y + 2));
+        worst = Math.max(worst, lighter);
+        if (lighter > OUTLINE_CODES) ++outline;
+      }
+    }
+    results[name] = { measured, outline, worst };
+    if (!(measured > 50) || outline) fail(`${name}: ${outline} of ${measured} pixels at the ball's lower rim lighter than the ball and the floor beside them, worst ${worst}`);
+  }
+
+  // 11. Direct light stays the same at 4 x and with a local light.
+  for (const name of ['direct-4x', 'direct-local']) {
+    const on = read(dir, `${name}-on`), off = read(dir, `${name}-off`);
+    let count = 0, lit = 0;
+    for (let i = 0; i < on.length; ++i) if (on[i] !== off[i]) ++count;
+    for (let i = 0; i < on.length; i += 4) if (on[i + 1] > 10) ++lit;
+    results[name] = { differing: count, lit };
+    if (count || lit < 2000) fail(`${name}: ${count} bytes differ with ${lit} lit pixels`);
+  }
+
+  // 12. A surface moved by its vertex function, or bent by the pipeline, is occluded where it
+  // is drawn: like the same shape placed there, and unlike the shape where it was.
+  const SHAPE_PIXELS = 20; // Pixels more than 2 codes apart outside the moved shape.
+  const apart = (a, b, aOff, bOff) => {
+    const [x, y, xo, yo] = [a, b, aOff, bOff].map((n) => read(dir, n));
+    let n = 0;
+    for (let i = 0; i < x.length; i += 4) {
+      if ([0, 1, 2].some((c) => Math.abs(xo[i + c] - yo[i + c]) > 2)) continue; // The shape itself.
+      if ([0, 1, 2].some((c) => Math.abs(x[i + c] - y[i + c]) > 2)) ++n;
+    }
+    return n;
+  };
+  for (const at of ['', '-4x']) {
+    const same = apart(`displaced${at}-on`, `placed${at}-on`, `displaced${at}-off`, `placed${at}-off`);
+    const contact = darkening(`placed${at}-on`, `placed${at}-off`).darker;
+    results[`displaced${at}`] = { apart: same, contact };
+    if (same > SHAPE_PIXELS || contact < 300) fail(`displaced${at}: ${same} pixels apart from the placed box, ${contact} darker`);
+  }
+  // The controls: the shape where it was before moving, and the stalk left straight, must differ.
+  const CONTROL_PIXELS = 1000;
+  results.raised = { apart: apart('displaced-on', 'raised-on', 'displaced-off', 'raised-off') };
+  if (results.raised.apart < CONTROL_PIXELS) fail(`raised: only ${results.raised.apart} pixels apart from the displaced box`);
+  {
+    const same = apart('bend-on', 'bend-cpu-on', 'bend-off', 'bend-cpu-off');
+    const { darker, brighter } = darkening('bend-on', 'bend-off');
+    results.bend = { apart: same, darker, brighter, straight: apart('bend-on', 'straight-on', 'bend-off', 'straight-off') };
+    if (same > SHAPE_PIXELS || darker < 300 || brighter || results.bend.straight < CONTROL_PIXELS)
+      fail(`bend: ${same} pixels apart from the CPU bend, ${darker} darker, ${brighter} brighter, ${results.bend.straight} from the straight stalk`);
   }
 
   writeFileSync(join(dir, 'occlusion-results.json'), JSON.stringify(results, null, 1));
   console.log(JSON.stringify(results));
   if (failures.length) throw Error(`occlusion: ${failures.length} checks failed\n${failures.join('\n')}`);
-  console.log('occlusion: open plane, crease, halo, direct, still, pan, variant and refusal checks passed');
+  console.log('occlusion: open plane, crease, halo, direct, still, pan, roll, variant, refusal, cut, contact, displaced and bend checks passed');
 }
 
 // The same steps in Chromium WebGPU, captured from the canvas.
@@ -247,9 +401,9 @@ export async function captureOcclusion(player, out, serve) {
       }
       for (let frame = 0; frame < step.frames; ++frame) {
         await page.evaluate(([s, f]) => window.occlusionDraw(s, f), [index, frame]);
-        if (step.kind === 3) await shot(`${step.name}-${frame}`); // moving
+        if (step.kind === 3 || step.kind === 6) await shot(`${step.name}-${frame}`); // moving, cutting
       }
-      if (step.kind !== 3) await shot(step.name);
+      if (step.kind !== 3 && step.kind !== 6) await shot(step.name);
     }
   } finally {
     await close();

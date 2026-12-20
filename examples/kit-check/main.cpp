@@ -842,10 +842,10 @@ int occlusionMain(const fs::path& root, const fs::path& out, bool debug) {
         }
         for (int i = 0; i < step.frames; ++i) {
             check.draw(step, i);
-            if (step.kind == occlusion::moving)
+            if (step.kind == occlusion::moving || step.kind == occlusion::cutting)
                 check.pipeline->capture(out / (step.name + "-" + std::to_string(i) + ".png"));
         }
-        if (step.kind != occlusion::moving)
+        if (step.kind != occlusion::moving && step.kind != occlusion::cutting)
             check.pipeline->capture(out / (step.name + ".png"));
         adapter = check.pipeline->adapter();
     }
