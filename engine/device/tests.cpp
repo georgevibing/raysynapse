@@ -742,6 +742,10 @@ void finish() {
                 !layers.sharesHistory(normals) && layers.sharesHistory(layers) &&
                 gpu::detail::constants(packet, light, layers, 512, UINT32_MAX).finishBloom.y == 8,
             "Layer counts must not enter colour history");
+    auto dimmer = base;
+    dimmer.reflections = .5f;
+    require(!dimmer.sharesHistory(base) && dimmer.sharesHistory(base, true) && !layers.sharesHistory(base, true),
+            "Reflection strength keeps colour history only when screen reflections are reserved");
 
     // A sun map that follows a walking player moves its footprint every frame. History must survive.
     auto walked = base;

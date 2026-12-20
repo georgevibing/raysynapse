@@ -198,7 +198,9 @@ struct Effects {
     }
 
     // Surface inspection replaces scene colour before the history write.
-    [[nodiscard]] bool sharesHistory(Effects previous) const {
+    // reflectionsReserved: Quality::screenReflections is on, so a change of reflections (the
+    // strength) changes the scene colour smoothly and keeps history, like fog.
+    [[nodiscard]] bool sharesHistory(Effects previous, bool reflectionsReserved = false) const {
         if (finish.debug != previous.finish.debug &&
             (finish.inspectsSurface() || previous.finish.inspectsSurface()))
             return false;
@@ -211,6 +213,8 @@ struct Effects {
         previous.extent = extent;
         previous.fog = fog;           // Fog keeps its own history and changes the scene colour smoothly.
         previous.screenReflections = screenReflections; // Reflections read history, they keep none.
+        if (reflectionsReserved)
+            previous.reflections = reflections;
         return *this == previous;
     }
 };
@@ -561,7 +565,7 @@ class Pipeline final {
                                              history.effects.exposure.mode, effects.exposure.mode);
         // Manual and automatic exposure store history at different pre-exposures and the
         // stock resolve cannot rescale it, so a change of mode starts history again.
-        input.cut |= !effects.sharesHistory(history.effects) || lighting.exposure != compared.exposure ||
+        input.cut |= !effects.sharesHistory(history.effects, screenReflections) || lighting.exposure != compared.exposure ||
                      history.effects.exposure.mode != effects.exposure.mode ||
                      selection.reconstructSpots != history.reconstruction ||
                      (!effects.continuousLighting && (lighting != compared || history.lightsChanged));
