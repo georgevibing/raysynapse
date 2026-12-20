@@ -9,9 +9,13 @@
 #include <engine/render/mesh.hpp>
 #include <engine/render/primitives.hpp>
 
+#include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <functional>
+#include <iomanip>
+#include <iostream>
 #include <memory>
 #include <numbers>
 #include <sstream>
@@ -767,4 +771,73 @@ inline void Check::makeShots() {
         c.settleView(single(across()), acrossLight(), acrossFx(), 1);
     });
 }
+
+#ifdef ENGINE_STUDIO_BENCHMARK
+// Indicative GPU cost: kit-check --fog-cost in a build with -DKIT_CHECK_COST=ON. The player's
+// view of the slit room at 1672x941, lit by the sun, for each grid. The fog's compute passes
+// fall inside the light phase on D3D12 and its sky draw inside the scene phase. The GPU is
+// shared with the desktop, so read the medians as indicative.
+inline void cost(const std::filesystem::path& shaders) {
+    Check c(shaders, false);
+    c.showRoom();
+    struct Tier {
+        const char* name;
+        unsigned tile, slices;
+        bool on, pages = false;
+    };
+    const Tier tiers[]{{"no fogTile", 0, 64, false}, {"tile 16, fog off", 16, 64, false}, {"tile 16 x 64", 16, 64, true},
+                       {"tile 8 x 64", 8, 64, true},  {"tile 8 x 128", 8, 128, true},  {"tile 4 x 64", 4, 64, true},
+                       {"pages, no fog", 8, 64, false, true},       {"pages, tile 8 x 64", 8, 64, true, true}};
+    auto light = Check::dark();
+    light.direction = overhead();
+    light.radiance = glm::vec3(4);
+    light.ambient = glm::vec3(.05f);
+    std::cout << "fog cost at 1672x941, median of 300 frames after 60, ms\n" << std::fixed << std::setprecision(3);
+    for (const auto& tier : tiers) {
+        gpu::Quality q{.shadowResolution = 2048, .photometric = true};
+        q.fogTile = tier.tile;
+        q.fogSlices = tier.slices;
+        q.benchmark = true;
+        if (tier.pages) {
+            q.shadowPages = 24;
+            q.pageSize = 512;
+        }
+        const auto made = std::chrono::steady_clock::now();
+        gpu::Pipeline pipeline(c.scene, {.width = 1672, .height = 941, .shaderDirectory = shaders}, q);
+        const double setup = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - made).count();
+        if (tier.pages)
+            pipeline.setSunCascades(3, 40);
+        auto fx = Check::shaded();
+        if (tier.on)
+            fx.fog = Check::medium(.05f, 1, .4f, 40);
+        render::ViewInput view{.camera = player(), .width = 1672, .height = 941, .sampling = render::Sampling::temporal,
+                               .jitter = true};
+        view.camera.aspect = 1672.f / 941;
+        std::vector<double> lightMs, sceneMs, gpuMs;
+        double first = 0;
+        for (int frame = 0; frame < 360; ++frame) {
+            view.cut = frame == 0;
+            const auto start = std::chrono::steady_clock::now();
+            pipeline.draw(view, light, fx);
+            pipeline.benchmarkWait();
+            if (frame == 0)
+                first = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+            if (frame < 60)
+                continue;
+            const auto sample = pipeline.benchmarkSample();
+            lightMs.push_back(sample.lightMs);
+            sceneMs.push_back(sample.sceneMs);
+            gpuMs.push_back(sample.gpuMs);
+        }
+        const auto median = [](std::vector<double> v) {
+            std::ranges::sort(v);
+            return v[v.size() / 2];
+        };
+        const auto grid = tier.tile ? gpu::detail::fogGrid(1672, 941, tier.tile, tier.slices) : glm::uvec3(0);
+        std::cout << "  " << tier.name << "  grid " << grid.x << "x" << grid.y << "x" << grid.z << "  light "
+                  << median(lightMs) << "  scene " << median(sceneMs) << "  frame " << median(gpuMs) << "  (setup " << setup << ", first frame " << first
+                  << " on the CPU clock)\n";
+    }
+}
+#endif
 } // namespace fogcheck

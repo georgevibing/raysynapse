@@ -803,6 +803,10 @@ int main(int argc, char** argv) try {
         vertex::cost(fs::absolute(argv[0]).parent_path() / "shaders");
         return 0;
     }
+    if (argc == 2 && std::string_view(argv[1]) == "--fog-cost") {
+        fogcheck::cost(fs::absolute(argv[0]).parent_path() / "shaders");
+        return 0;
+    }
 #endif
     const std::vector<std::string_view> args(argv + 1, argv + argc);
     const bool debug = std::ranges::find(args, "--debug") != args.end();
