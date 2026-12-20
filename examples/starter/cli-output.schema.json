@@ -136,7 +136,8 @@
               "name": { "type": "string", "minLength": 1 },
               "frame": { "type": "integer", "minimum": 1 },
               "screenshot": { "type": "string" },
-              "state": { "type": "string" }
+              "state": { "type": "string" },
+              "game": { "type": "object" }
             }
           }
         },
@@ -445,7 +446,7 @@
     "gameState": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["frame", "elapsedSeconds", "quality", "locale", "rendering", "renderSize", "camera", "stats", "lights", "objects", "hud", "game"],
+      "required": ["frame", "elapsedSeconds", "quality", "locale", "rendering", "renderSize", "camera", "stats", "lights", "level", "objects", "hud", "game"],
       "properties": {
         "frame": { "type": "integer", "minimum": 0 },
         "elapsedSeconds": { "type": "number", "minimum": 0 },
@@ -454,10 +455,11 @@
         "rendering": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["cascades", "autoExposure", "textureFormats"],
+          "required": ["cascades", "autoExposure", "ambientOcclusion", "textureFormats"],
           "properties": {
             "cascades": { "type": "integer", "minimum": 0 },
             "autoExposure": { "type": "boolean" },
+            "ambientOcclusion": { "type": "boolean" },
             "fog": { "type": "boolean" },
             "textureFormats": { "type": "string" }
           }

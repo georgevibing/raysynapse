@@ -1,6 +1,6 @@
 # Show a loading state
 
-Stream scene packs off the render thread with `engine::assets::Stream` (link `engine::assets-stream` in `CMakeLists.txt`) and wait for WebGPU `Pipeline::compiling()` to reach zero.
+Stream scene packs off the render thread with `engine::assets::Stream` (link `engine::assets-stream` in `CMakeLists.txt`) and wait for WebGPU `Pipeline::compiling()` to reach zero. Call `if (loader.busy(...)) return;` at the top of `draw()` before `world->stage.sync(*pipeline)` (returning `true` on the spawn frame also keeps placement after `sync()` safe until the next frame's `sync()`).
 
 ```cpp
 #include "host/world.hpp"
@@ -15,18 +15,22 @@ struct LevelLoader {
         (void)stream.submit(engine::assets::Source::file(packPath), engine::assets::sceneDecoder());
     }
 
-    // Returns true while still loading or compiling browser shaders; draws a status bar into hud.
+    // Returns true while loading, compiling shaders, or on the frame a pack spawns (so Stage::sync runs next frame).
     bool busy(engine::gpu::Pipeline& pipeline, engine::stage::Stage& stage, engine::gpu::Hud& hud,
               engine::text::Fonts& fonts, engine::text::Fonts::Id font, std::string& lastError) {
         const auto status = stream.poll();
+        bool spawned = false;
         if (status == engine::assets::LoadStatus::ready) {
-            if (auto scene = stream.take()) (void)stage.spawn(stage.load(std::move(*scene), "zone"));
+            if (auto scene = stream.take()) {
+                (void)stage.spawn(stage.load(std::move(*scene), "zone"));
+                spawned = true;
+            }
         } else if (status == engine::assets::LoadStatus::failed) {
             lastError = stream.error();
             (void)stream.take();
         }
         const unsigned pending = pipeline.compiling();
-        if (status != engine::assets::LoadStatus::loading && pending == 0) return false;
+        if (!spawned && status != engine::assets::LoadStatus::loading && pending == 0) return false;
         hud.clear();
         const std::string msg = pending ? "Compiling shaders (" + std::to_string(pending) + ")..." : "Loading level...";
         engine::text::draw(hud, fonts, font, msg, {32.f, 32.f}, {.size = 24.f});
@@ -42,5 +46,6 @@ While the background pack decodes or WebGPU finishes compiling shaders, the wind
 
 ## Likely mistakes
 
+- **Drawing without a `Stage::sync` after `stage.spawn`**: calling a loader after `world->stage.sync(*pipeline)` and continuing into `draw()` on the spawn frame throws `Rebuild renderer after scene topology changes`. Call `busy()` before `world->stage.sync(*pipeline)` and return `true` on the spawn frame so the next frame syncs first.
 - **Calling `pipeline.draw()` while `pipeline.compiling() > 0` on the web**: drawing works, but forces synchronous shader compilation that can hitch the browser tab for a second.
 - **Not calling `stream.take()` after `LoadStatus::failed`**: `poll()` keeps reporting `failed` until `take()` consumes the failure (or a new `submit()` supersedes it).

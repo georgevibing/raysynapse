@@ -244,6 +244,22 @@ struct World {
     }
     // C cycles from the player's camera through the cameras of the level and back.
     void nextView() { view = level && level->cameras() ? (view + 1) % (level->cameras() + 1) : 0; }
+    // Once a frame, after a reload or a new renderer: C picks the next camera, and the lamps go to the renderer.
+    void update(const Input& input, engine::gpu::Pipeline& pipeline) {
+        if (input.pressed(Key::c))
+            nextView();
+        light(pipeline);
+    }
+    void look(const Input& input) {
+        if (input.pressed(Key::c))
+            nextView();
+    }
+    // Sends what was loaded, spawned or removed since the last call, then the level's lamps.
+    auto sync(engine::gpu::Pipeline& pipeline) {
+        auto edit = stage.sync(pipeline);
+        light(pipeline);
+        return edit;
+    }
     [[nodiscard]] std::optional<engine::render::Perspective> levelView(float aspect) const {
         if (!level || view == 0 || view > level->cameras())
             return std::nullopt;

@@ -167,13 +167,13 @@ const MAINTAINER_NOTE = /^(?:SPDX-|---|===|Must match\b|Values \d+\.\.\d+ preser
 
 const FACTUAL_SENTENCE = new RegExp(
   [
-    // Throws, errors, refusal, return contracts
-    '\\b(?:throw|throws|thrown|invalid_argument|length_error|logic_error|out_of_range|runtime_error|Full|reject|rejects|refuse|refuses|returns? false|false for|false when|empty when|empty for|empty otherwise|null for|nullopt|no value|leaves? .* unchanged|changes nothing|before anything changes)\\b',
-    // Units, defaults, ranges, limits
-    '\\b(?:metres?|meters?|radians?|degrees?|seconds?|nits?|candela|EV100|EV\\b|bytes?|KiB|MiB|pixels?|texels?|Hz|1/s|linear|sRGB|default|zero|negative|positive|minimum|maximum|limit|limits|range|within|at least|at most|must be|needs?|requires?)\\b',
+    // Throws, errors, refusal, return contracts, null/empty cases
+    '\\b(?:throw|throws|thrown|invalid_argument|length_error|logic_error|out_of_range|runtime_error|Full|reject|rejects|refuse|refuses|returns? false|false for|false when|empty when|empty for|empty otherwise|empty before|empty after|empty until|empty releases?|empty restores?|empty removes?|null(?:\\s+(?:for|with|when|if|before|after|until|unless|otherwise))?|nullptr|nullopt|no value|leaves? .* unchanged|changes nothing|before anything changes)\\b',
+    // Units, defaults, ranges, limits, requirements
+    '\\b(?:metres?|meters?|radians?|degrees?|seconds?|nits?|candela|EV100|EV\\b|bytes?|KiB|MiB|pixels?|texels?|Hz|1/s|linear|sRGB|default|zero|negative|positive|minimum|maximum|limit|limits|range|within|at least|at most|must(?:\\s+not)?|needs?|requires?)\\b',
     '\\[[0-9.-]+\\s*,\\s*[0-9.-]+\\]|\\([0-9.-]+\\s*,\\s*[0-9.-]+\\]',
     // Lifetimes, borrows, ownership, invalidation, allocation, threading
-    '\\b(?:borrow|borrows|borrowed|outlive|outlives|lifetime|valid until|stays? valid|stay alive|keep .* alive|stable address|invalidate|invalidates|thread|allocate|allocates|never allocate|between frames|before drawing|before the next|after update|unloaded|destroyed|stale|foreign|released|expires?|expire)\\b',
+    '\\b(?:borrow|borrows|borrowed|outlive|outlives|lifetime|valid until|stays? valid|stay alive|keep .* alive|keeps? (?:it|them|their|the) (?:alive|contents?)|stable address|invalidate|invalidates|thread|allocate|allocates|never allocate|between frames|before drawing|before the next|before the call|before this call|after the call|after update|after renderTo|while queued|until the next|can release|may (?:change|free)|unloaded|destroyed|stale|foreign|released|expires?|expire)\\b',
     // Coordinates, spaces, preconditions
     '\\b(?:only when|exclusive with|cannot be|does not|ignored|optional|clamped|normalized|unwrapped|right-handed|top-left|actor-space|world-space|joint-space|per frame|per-frame|once a frame|every frame|wait|waits)\\b',
   ].join('|'),

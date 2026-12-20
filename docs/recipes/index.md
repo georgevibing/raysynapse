@@ -4,6 +4,7 @@ Short, copy-paste tasks for `examples/starter/` (`main.cpp`, `game.json`, `shade
 
 ## Scene, movement and animation
 - [place-a-model](place-a-model.md) — Load a model in `game.json`, spawn copies with `Stage::spawn`, and remove them with `Stage::remove`.
+- [pickup](pickup.md) — Spawn collectible copies, remove on proximity, draw a score HUD, report custom state and prove it with `./dev shot`.
 - [move-each-frame](move-each-frame.md) — Move or teleport a live object each frame without trails.
 - [play-and-blend-clips](play-and-blend-clips.md) — Crossfade named clips and advance animation.
 - [animation-graph](animation-graph.md) — Drive blend spaces, transitions, triggers and look-at with `Graph` + `Animator`.

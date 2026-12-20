@@ -43,7 +43,7 @@ Each page holds `pageSize² × 4` bytes of depth: 1 MiB at 512 and 4 MiB at 1024
 A cascade is drawn again only when its snapped position, size or casters change:
 
 - **A still camera with still casters** draws none.
-- **An animated caster** (skinned, or marked dynamic) redraws every cascade its bounds reach, padded by its own size. Each coarser cascade also covers the ground near the camera, so a character beside the player redraws all of them every frame and one 100 m away redraws only the last. Each redraw is one depth pass over the casters in that cascade's box.
+- **An animated caster** (skinned, or marked dynamic) redraws every cascade its bounds reach, padded by its own size. Each coarser cascade also covers the ground near the camera, so a character beside the player redraws all of them every frame and one 100 m away redraws only the last. Each redraw is one depth pass over the casters in that cascade's box. This relies on the draw bounds following the deformed mesh: update them from `Skinning::bounds` after posing, as the [skinning bounds contract](skinning.md#behavior-and-compatibility) says (Stage does this for you). A host that moves vertices without updating the bounds loses the shadow in cascades the stale box does not reach. Where bounds cannot follow, pad them with `DrawStyle::padding` (or `shadows::State::padding`) by the furthest a vertex can move.
 - **Turning or walking** usually redraws all of them.
 - **Each view keeps its own.** With `cascades` pages per view, a still second view keeps its cascades while another view moves. With fewer, the views take turns and redraw every frame.
 

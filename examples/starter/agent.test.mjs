@@ -12,7 +12,7 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { deflateSync } from 'node:zlib';
-import { AUTO_RUN_SENTINEL, absoluteBasisMessage, acquireProjectLock, buildPlayer, pruneRunDirs } from './agent.mjs';
+import { AUTO_RUN_SENTINEL, absoluteBasisMessage, acquireProjectLock, buildPlayer, defaultShotTarget, fitJsonBudget, pruneRunDirs, selectPreferredWindowsAdapter } from './agent.mjs';
 import { classifyWebFailure, detectSoftwareAdapter, launchArgs, runWebScript, runWebSmoke } from './browser.mjs';
 import { check as checkWebSupport } from './template/host/web/support.js';
 import { comparePngFiles, decodePng, encodePng } from './compare.mjs';
@@ -21,9 +21,9 @@ import { CODES, MAX_MESSAGE_CHARS, MAX_PROBLEMS, boundProblems, emscriptenInstal
 import { GAME_RULES, buildGameSchema } from './game-schema.mjs';
 import { readGame } from './import.mjs';
 import { packageWeb } from './package.mjs';
-import { parse } from './run.mjs';
-import { validateSchema } from './schema-validate.mjs';
-import { KEY_NAMES, compileScript, loadScript } from './script.mjs';
+import { parse, usage } from './run.mjs';
+import { diffStateKeys, validateSchema } from './schema-validate.mjs';
+import { DEFAULT_FPS, KEY_NAMES, compileScript, loadScript } from './script.mjs';
 
 const here = import.meta.dirname;
 const root = resolve(here, '../..');
@@ -266,7 +266,7 @@ test('runWebSmoke and runWebScript time out cleanly on a stalled page, kill brow
     },
   };
 
-  // 1. Stalled smoke run
+  // 1. Stalled smoke run (also verifies limitSeconds is reported instead of remaining timeoutMs)
   const t0 = Date.now();
   const smokeRes = await runWebSmoke({
     player: dir,
@@ -274,6 +274,7 @@ test('runWebSmoke and runWebScript time out cleanly on a stalled page, kill brow
     outPng: join(dir, 'out.png'),
     outState: join(dir, 'out.json'),
     timeoutMs: 800,
+    limitSeconds: 15,
     browserInfo: { ok: true, module: mockBrowserModule },
   });
   const smokeElapsed = Date.now() - t0;
@@ -282,6 +283,8 @@ test('runWebSmoke and runWebScript time out cleanly on a stalled page, kill brow
   assert.equal(smokeRes.stage, 'run');
   assert.equal(smokeRes.frames, 17);
   assert.equal(smokeRes.problems[0].code, 'RS-RUN-TIMEOUT');
+  assert(smokeRes.problems[0].message.includes('15 s timeout limit'), `expected limitSeconds 15 s in message: ${smokeRes.problems[0].message}`);
+  assert(!smokeRes.problems[0].message.includes('800 ms'), `must not report remaining ms when limitSeconds given: ${smokeRes.problems[0].message}`);
   assert(smokeRes.problems[0].fix, 'RS-RUN-TIMEOUT must include a fix hint');
   assert(closeCalls >= 1, 'browser.close() must be called');
   assert(observedPort > 0);
@@ -290,7 +293,7 @@ test('runWebSmoke and runWebScript time out cleanly on a stalled page, kill brow
     const probe = createServer().once('error', rej).listen(observedPort, '127.0.0.1', () => probe.close(res));
   });
 
-  // 2. Stalled script run
+  // 2. Stalled script run (negative control for limitSeconds omitted -> reports raw ms)
   const t1 = Date.now();
   const compiled = compileScript([{ wait: 1 }, { shot: 'a' }]);
   const scriptRes = await runWebScript({
@@ -305,6 +308,7 @@ test('runWebSmoke and runWebScript time out cleanly on a stalled page, kill brow
   assert.equal(scriptRes.ok, false);
   assert.equal(scriptRes.stage, 'run');
   assert.equal(scriptRes.frames, 0);
+  assert(scriptRes.problems[0].message.includes('800 ms'), scriptRes.problems[0].message);
   // 3. Watchdog firing mid-launch must still close the browser when launch() resolves late!
   let lateCloseCalls = 0;
   const lateLaunchModule = {
@@ -914,11 +918,12 @@ test('cli-output.schema.json validates complete success shapes for every command
   const stateSchema = { $defs: cliSchema.$defs, $ref: '#/$defs/gameState' };
   const sampleState = {
     frame: 121, elapsedSeconds: 2.01666667, quality: 'high', locale: 'en-US',
-    rendering: { cascades: 4, autoExposure: true, fog: true, textureFormats: 'srgb8' },
+    rendering: { cascades: 4, autoExposure: true, ambientOcclusion: true, fog: true, textureFormats: 'srgb8' },
     renderSize: { width: 1280, height: 720 },
     camera: { eye: [0, 2.1, -3.8], direction: [0, -0.285227, -0.95846], fovY: 0.75, aspect: 1.77777778, near: 0.05, far: 120 },
     stats: { draws: 7, triangles: 4216, opaqueCalls: 7, opaqueTriangles: 4216, transparentCalls: 0, transparentTriangles: 0, instances: 7 },
     lights: { sky: [0.3, 0.45, 0.7], sun: { direction: [0.415, 0.83, 0.373], radiance: [3.4, 3.1, 2.7] }, localCount: 0 },
+    level: null,
     objects: [
       { handle: '0:0', name: 'ground', model: 'ground', position: [0, 0, 0], yaw: 0, scale: [1, 1, 1], visible: true, clip: null, graphState: null },
       { handle: '1:0', name: 'player', model: 'robot.pack', position: [0, 0, -8], yaw: 3.14159265, scale: [0.7619, 0.7619, 0.7619], visible: true, clip: null, graphState: 'move' },
@@ -1347,4 +1352,223 @@ test('Linux software WebGPU uses Dawn Vulkan SwiftShader (WebGPU-only), flags so
     { softwareAdapter: false },
   );
   assert.equal(hwLost.problems[0].code, 'RS-RUN-WEBGPU-ERROR');
+});
+
+// ---------- G3: Every new statement in AGENTS.md / docs / recipes stays synced with code (one negative control each) ----------
+
+// Recursive key-equality check across every nested object of a state snapshot (G3-m4).
+function assertMatchingStateKeys(expected, actual, path = '$') {
+  const diffs = diffStateKeys(expected, actual, path);
+  assert.deepEqual(diffs, [], `State JSON keys drifted:\n${diffs.join('\n')}`);
+}
+
+function checkAgentsCodeSync({
+  agentsText,
+  mainCpp,
+  hudHpp,
+  stateHpp,
+  textRecipe,
+  placeRecipe,
+  usageText,
+  recipeIds,
+  defaultFps,
+  winShotTarget,
+  linuxShotTarget,
+}) {
+  // 1. State JSON example in AGENTS.md: exact keys match host/state.hpp and cli-output.schema.json recursively (G3-m4)
+  const jsonBlocks = [...agentsText.matchAll(/```json\r?\n([\s\S]*?)```/g)];
+  assert(jsonBlocks.length >= 1, 'AGENTS.md must contain a real state JSON example');
+  const docState = JSON.parse(jsonBlocks[0][1]);
+  const stateSchema = { $defs: cliSchema.$defs, $ref: '#/$defs/gameState' };
+  const schemaErrs = validateSchema(docState, stateSchema);
+  assert.deepEqual(schemaErrs, [], `AGENTS.md state example failed schema: ${schemaErrs.join('; ')}`);
+  // Build canonical nested key tree directly from cli-output.schema.json's gameState $def and compare recursively!
+  const schemaShape = (node) => {
+    if (node.$ref) {
+      const refName = node.$ref.replace('#/$defs/', '');
+      return schemaShape(cliSchema.$defs[refName]);
+    }
+    if (node.anyOf) {
+      const objBranch = node.anyOf.find((b) => b.type === 'object' || b.$ref);
+      return objBranch ? schemaShape(objBranch) : null;
+    }
+    if (node.type === 'object' && node.properties) {
+      const out = {};
+      for (const [k, v] of Object.entries(node.properties)) out[k] = schemaShape(v);
+      return out;
+    }
+    if (node.type === 'array' && node.items) return [schemaShape(node.items)];
+    return 0;
+  };
+  assertMatchingStateKeys(docState, schemaShape(cliSchema.$defs.gameState));
+  // Verify state.hpp assigns "player" for i==0 and model name for spawned copies, matching AGENTS.md
+  assert(stateHpp.includes('entry.name = entry.model;') && stateHpp.includes('entry.name = "player";'), 'host/state.hpp naming drifted');
+  assert(agentsText.includes('"name":"player"') && agentsText.includes('"robot.pack"') && agentsText.includes('hud.lines'), 'AGENTS.md missing objects/hud.lines notes');
+
+  // 2. Fixed step rate of ./dev shot from DEFAULT_FPS
+  assert(agentsText.includes(`fixed \`${defaultFps}\` Hz`), `AGENTS.md must state fixed ${defaultFps} Hz step`);
+  assert(usageText.includes(`${defaultFps} Hz`), `usage must state ${defaultFps} Hz step`);
+
+  // 3. Starter walking speed and arena limits from named constants in main.cpp
+  const walkM = /walkSpeed\s*=\s*([0-9.]+)f?\b/.exec(mainCpp);
+  const arenaM = /arenaLimit\s*=\s*([0-9.]+)f?\b/.exec(mainCpp);
+  assert(walkM && arenaM, 'main.cpp must define named walkSpeed and arenaLimit constants');
+  assert(mainCpp.includes('walkSpeed * seconds') && mainCpp.includes('-arenaLimit') && mainCpp.includes('arenaLimit'), 'main.cpp must use walkSpeed and arenaLimit');
+  const walkVal = Number(walkM[1]);
+  const arenaVal = Number(arenaM[1]);
+  assert(agentsText.includes(`\`walkSpeed\` = \`${walkVal}\` m/s`), `AGENTS.md walkSpeed drifted from main.cpp (${walkVal})`);
+  assert(agentsText.includes(`\`arenaLimit\` = \`±${arenaVal}\` m`), `AGENTS.md arenaLimit drifted from main.cpp (${arenaVal})`);
+
+  // 4. Default player for ./dev shot
+  assert.equal(winShotTarget, 'windows', 'Windows default shot target drifted');
+  assert.equal(linuxShotTarget, 'web', 'Non-Windows default shot target drifted');
+  assert(agentsText.includes('defaults to `--windows` on Windows, `--web` elsewhere'), 'AGENTS.md missing default shot player');
+  assert(usageText.includes('defaults to Windows on Windows, web elsewhere'), 'usage missing default shot player');
+
+  // 5. HUD safe band from named constants in host/hud.hpp (G3-m2: Overlay::append uses errorY/problemY derived from safeBottom + safeMaxSize)
+  const topM = /safeTop\s*=\s*([0-9.]+)f?\b/.exec(hudHpp);
+  const botM = /safeBottom\s*=\s*([0-9.]+)f?\b/.exec(hudHpp);
+  const maxSzM = /safeMaxSize\s*=\s*([0-9.]+)f?\b/.exec(hudHpp);
+  const errM = /errorY\s*=\s*safeBottom\s*\+\s*safeMaxSize\s*\+\s*([0-9.]+)f?\b/.exec(hudHpp);
+  const probM = /problemY\s*=\s*errorY\s*\+\s*([0-9.]+)f?\b/.exec(hudHpp);
+  assert(topM && botM && maxSzM && errM && probM, 'host/hud.hpp must derive errorY and problemY from safeBottom and safeMaxSize');
+  assert(hudHpp.includes('{34, errorY}') && hudHpp.includes('{34, problemY}'), 'Overlay::append must draw error and problem lines using errorY and problemY (not literals)');
+  const safeTop = Number(topM[1]);
+  const safeBottom = Number(botM[1]);
+  const safeMaxSize = Number(maxSzM[1]);
+  const errorY = safeBottom + safeMaxSize + Number(errM[1]);
+  const problemY = errorY + Number(probM[1]);
+  assert(errorY - safeBottom >= safeMaxSize + 8, `errorY (${errorY}) overlaps safeBottom (${safeBottom}) + safeMaxSize (${safeMaxSize})`);
+  assert(agentsText.includes(`\`y=${safeTop}..${safeBottom}\` for text up to ${safeMaxSize} px`), `AGENTS.md HUD safe band/max size drifted (${safeTop}..${safeBottom}, ${safeMaxSize} px)`);
+  assert(agentsText.includes(`y=${errorY}`) && agentsText.includes(`y=${problemY}`), `AGENTS.md errorY (${errorY}) or problemY (${problemY}) drifted`);
+  assert(textRecipe.includes(`y = ${safeTop}..${safeBottom}`) && textRecipe.includes(`up to ${safeMaxSize} px`), `text-and-counter safe band/size drifted`);
+  assert(textRecipe.includes(`y < ${safeTop}`) && textRecipe.includes(`y > ${safeBottom}`), `text-and-counter mistake bounds drifted (${safeTop}..${safeBottom})`);
+  assert(!textRecipe.includes('490'), 'text-and-counter must not contain stale 490 bound');
+
+  // 6. State files are UTF-8
+  assert(agentsText.includes('UTF-8'), 'AGENTS.md must state that state files are UTF-8');
+  assert(stateHpp.includes('Escape a UTF-8 string'), 'host/state.hpp UTF-8 comment missing');
+
+  // 7. ./dev shot --json includes shots[*].game
+  assert(agentsText.includes('shots[*].game'), 'AGENTS.md must document shots[*].game in shot --json');
+
+  // 8. Every recipe including pickup is listed in AGENTS.md, and place-a-model documents constructor spawn safety
+  assert(recipeIds.includes('pickup'), 'pickup recipe must exist');
+  for (const id of recipeIds) {
+    assert(agentsText.includes(`\`${id}\``), `AGENTS.md missing compiled recipe "${id}"`);
+  }
+  assert(/Spawning in `MyGame`'s constructor before the first `sync\(\)` is safe/i.test(placeRecipe), 'place-a-model must state constructor spawning safety');
+}
+
+test('G3: every new AGENTS.md & recipe statement matches code constants with one negative control per statement', async (t) => {
+  const recipesDir = join(root, 'docs/recipes');
+  const recipeIds = readdirSync(recipesDir).filter((f) => f.endsWith('.md') && f !== 'index.md').map((f) => f.slice(0, -3)).sort();
+  const base = {
+    agentsText: readFileSync(join(template, 'AGENTS.md'), 'utf8'),
+    mainCpp: readFileSync(join(template, 'main.cpp'), 'utf8'),
+    hudHpp: readFileSync(join(template, 'host/hud.hpp'), 'utf8'),
+    stateHpp: readFileSync(join(template, 'host/state.hpp'), 'utf8'),
+    textRecipe: readFileSync(join(recipesDir, 'text-and-counter.md'), 'utf8'),
+    placeRecipe: readFileSync(join(recipesDir, 'place-a-model.md'), 'utf8'),
+    usageText: usage,
+    recipeIds,
+    defaultFps: DEFAULT_FPS,
+    winShotTarget: defaultShotTarget('win32'),
+    linuxShotTarget: defaultShotTarget('linux'),
+  };
+  // Positive control: real files pass every check AND parse() agrees with defaultShotTarget().
+  assert.deepEqual(parse(['shot', '--input', '[{"shot":"a"}]'], 'win32').targets, [base.winShotTarget]);
+  assert.deepEqual(parse(['shot', '--input', '[{"shot":"a"}]'], 'linux').targets, [base.linuxShotTarget]);
+  checkAgentsCodeSync(base);
+
+  // One negative control per statement: mutating the underlying code or doc MUST make checkAgentsCodeSync throw!
+  const mutations = [
+    ['1a. state JSON top-level key drift', { ...base, agentsText: base.agentsText.replace('"game": {}', '"customGame": {}') }],
+    ['1b. state JSON nested key drift (G3-m4: drop rendering.fog)', { ...base, agentsText: base.agentsText.replace('"fog": false, ', '') }],
+    ['2. shot DEFAULT_FPS drift', { ...base, defaultFps: 30 }],
+    ['3a. walkSpeed drift in main.cpp', { ...base, mainCpp: base.mainCpp.replace('walkSpeed = 4.f', 'walkSpeed = 6.f') }],
+    ['3b. arenaLimit drift in main.cpp', { ...base, mainCpp: base.mainCpp.replace('arenaLimit = 14.f', 'arenaLimit = 20.f') }],
+    ['4. default shot target drift', { ...base, winShotTarget: 'web' }],
+    ['5a. HUD safeBottom drift in host/hud.hpp', { ...base, hudHpp: base.hudHpp.replace('safeBottom = 460.f', 'safeBottom = 490.f') }],
+    ['5b. stale 490 in text-and-counter.md', { ...base, textRecipe: base.textRecipe.replace('y > 460', 'y >= 490') }],
+    ['5c. moving error line in Overlay::append (G3-m2)', { ...base, hudHpp: base.hudHpp.replace('{34, errorY}', '{34, 480}') }],
+    ['5d. changing errorY offset in host/hud.hpp (G3-m2)', { ...base, hudHpp: base.hudHpp.replace('safeMaxSize + 8.f', 'safeMaxSize + 2.f') }],
+    ['6. missing UTF-8 note', { ...base, agentsText: base.agentsText.replaceAll('UTF-8', 'ASCII') }],
+    ['7. missing shots[*].game note', { ...base, agentsText: base.agentsText.replaceAll('shots[*].game', 'shots') }],
+    ['8a. missing pickup in AGENTS.md', { ...base, agentsText: base.agentsText.replace('`pickup`, ', '') }],
+    ['8b. missing constructor spawn note in place-a-model', { ...base, placeRecipe: base.placeRecipe.replace(/Spawning in .*syncs\./, '') }],
+  ];
+  for (const [label, mutated] of mutations) {
+    assert.throws(() => checkAgentsCodeSync(mutated), `Negative control failed to catch: ${label}`);
+  }
+  // G3-m4 direct recursive helper negative control: removing a nested key (lights.sun.radiance) MUST fail!
+  const docExample = JSON.parse(/```json\r?\n([\s\S]*?)```/.exec(base.agentsText)[1]);
+  const missingNested = structuredClone(docExample);
+  delete missingNested.lights.sun.radiance;
+  assert.throws(() => assertMatchingStateKeys(missingNested, docExample), /lights\.sun/);
+
+  // Also test shot --json game summary & fitJsonBudget size guard + selectPreferredWindowsAdapter (m-h)
+  const smallShotReport = {
+    ok: true, command: 'shot', project: 'D:/g', target: 'windows', stage: null, outDir: 'D:/g/out',
+    frames: 30, medianMs: 1.0, worstMs: 2.0, adapter: 'RTX 4090',
+    shots: [{ name: 'got1', frame: 30, screenshot: 'D:/g/out/got1.png', state: 'D:/g/out/got1.json', game: { score: 1, remaining: 2 } }],
+    dropped: 0, problems: [],
+  };
+  assertCliSchema(smallShotReport, 'shot with game summary');
+  const fittedSmall = fitJsonBudget(structuredClone(smallShotReport));
+  assert.deepEqual(fittedSmall.shots[0].game, { score: 1, remaining: 2 });
+
+  // Huge game payload overflows 15,500 B budget -> fitJsonBudget trims inline game blocks to keep stdout < 16 KB
+  const hugeShotReport = structuredClone(smallShotReport);
+  hugeShotReport.shots = Array.from({ length: 20 }, (_, i) => ({
+    name: `s${i}`, frame: i + 1, screenshot: `D:/g/out/s${i}.png`, state: `D:/g/out/s${i}.json`,
+    game: { blob: 'x'.repeat(1200) },
+  }));
+  const fittedHuge = fitJsonBudget(hugeShotReport);
+  assert(Buffer.byteLength(JSON.stringify(fittedHuge, null, 2), 'utf8') <= 15500, 'fitJsonBudget must keep shot --json under 16 KB');
+  assertCliSchema(fittedHuge, 'trimmed shot report');
+
+  // m-h: selectPreferredWindowsAdapter rejects Microsoft Basic Display Adapter and picks discrete NVIDIA over integrated Radeon
+  assert.equal(selectPreferredWindowsAdapter(['Microsoft Basic Display Adapter']), null);
+  assert.equal(selectPreferredWindowsAdapter(['AMD Radeon(TM) Graphics', 'NVIDIA GeForce RTX 4090']), 'NVIDIA GeForce RTX 4090');
+
+  // Mock runWebScript returns shots[*].game matching window.game.snapshot().game
+  const dir = temporary(t);
+  writeFileSync(join(dir, 'index.html'), '<!doctype html><title>ok</title>');
+  const mockSnap = { frame: 1, game: { score: 2, remaining: 1, allCollected: false }, hud: { lines: ['Γειά σου!'] } };
+  const okModule = {
+    chromium: {
+      async launch() {
+        return {
+          process: () => ({ pid: 0 }),
+          async close() {},
+          async newPage() {
+            return {
+              on() {},
+              async goto() {},
+              async waitForFunction() { return true; },
+              async evaluate(fn) {
+                const src = String(fn);
+                if (src.includes('window.game.step')) return 1.25;
+                if (src.includes('window.game.snapshot')) return mockSnap;
+                return { state: 'script', frames: 1, error: '', failurePhase: '', support: null, adapter: { vendor: 'nvidia' } };
+              },
+              locator: () => ({ async screenshot() { return Buffer.from([137, 80, 78, 71]); } }),
+            };
+          },
+        };
+      },
+    },
+  };
+  const webShot = await runWebScript({
+    player: dir,
+    compiled: compileScript([{ shot: 'got2' }]),
+    outDir: join(dir, 'shots-out'),
+    timeoutMs: 5000,
+    browserInfo: { ok: true, module: okModule },
+  });
+  assert.equal(webShot.ok, true);
+  assert.deepEqual(webShot.shots[0].game, mockSnap.game);
+  // UTF-8 round-trip preservation in saved state JSON
+  assert.equal(JSON.parse(readFileSync(webShot.shots[0].state, 'utf8')).hud.lines[0], 'Γειά σου!');
 });

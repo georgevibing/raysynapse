@@ -154,22 +154,31 @@ test('I1: digest preserves units, throws, limits and lifetimes for five named de
     assert(animLine.includes(fact), `Animator digest missing "${fact}": ${animLine}`);
   }
 
-  // Negative controls: changing units ("candela"->"lumens", "radians"->"degrees") or limit (4096->8192)
-  // in scratch header copies MUST fail checkDigest()!
-  for (const [label, from, to] of [
-    ['unit candela->lumens', 'candela', 'lumens'],
-    ['unit radians->degrees', 'radians from the emission axis', 'degrees from the emission axis'],
-    ['limit MAX_LIGHTS 4096->8192', 'MAX_LIGHTS = 4096', 'MAX_LIGHTS = 8192'],
+  // 6. Contract-carrying second sentences: Source::memory(shared_ptr) lifetime/immutability and Stage::skinning null case
+  const assetsMd = readMod('assets');
+  const sharedMemLine = assetsMd.split('\n').find((l) => l.includes('memory(std::shared_ptr<const std::vector<std::byte>>')) ?? '';
+  assert(sharedMemLine.includes('must not change while queued'), `Source::memory(shared_ptr) missing contract: ${sharedMemLine}`);
+  const skinningLine = stageMd.split('\n').find((l) => l.includes('const render::Skinning* skinning()')) ?? '';
+  assert(skinningLine.includes('Null with Skin::cpu'), `Stage::skinning missing null contract: ${skinningLine}`);
+
+  // Negative controls: changing units ("candela"->"lumens", "radians"->"degrees"), limit (4096->8192)
+  // or contract second sentences in scratch header copies MUST fail checkDigest()!
+  for (const [label, relHeader, modFile, from, to] of [
+    ['unit candela->lumens', 'engine/render/lights.hpp', 'lights.md', 'candela', 'lumens'],
+    ['unit radians->degrees', 'engine/render/lights.hpp', 'lights.md', 'radians from the emission axis', 'degrees from the emission axis'],
+    ['limit MAX_LIGHTS 4096->8192', 'engine/render/lights.hpp', 'lights.md', 'MAX_LIGHTS = 4096', 'MAX_LIGHTS = 8192'],
+    ['Source::memory contract', 'engine/assets/stream.hpp', 'assets.md', 'The buffer must not change while queued.', 'The buffer may change while queued.'],
+    ['Stage::skinning null contract', 'engine/stage/stage.hpp', 'stage.md', 'Null with Skin::cpu.', 'Non-null with Skin::cpu.'],
   ]) {
     const scratch = temporary(t);
     copyHeadersAndDigest(scratch);
-    const p = join(scratch, 'engine/render/lights.hpp');
+    const p = join(scratch, relHeader);
     const orig = readFileSync(p, 'utf8');
-    assert(orig.includes(from), `expected "${from}" in lights.hpp`);
+    assert(orig.includes(from), `expected "${from}" in ${relHeader}`);
     writeFileSync(p, orig.replace(from, to));
     const check = checkDigest(scratch);
     assert.equal(check.ok, false, `Negative control (${label}) failed: checkDigest unexpectedly passed!`);
-    assert(check.diffs.some((d) => d.includes('lights.md')));
+    assert(check.diffs.some((d) => d.includes(modFile)));
   }
 });
 

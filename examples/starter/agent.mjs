@@ -151,9 +151,21 @@ function dedupFixes(problems) {
   });
 }
 
-function fitJsonBudget(report, maxBytes = MAX_JSON_BYTES) {
+export function fitJsonBudget(report, maxBytes = MAX_JSON_BYTES) {
   const size = () => Buffer.byteLength(JSON.stringify(report, null, 2), 'utf8');
   if (size() <= maxBytes) return report;
+
+  // Step 0: drop inline shot `game` summaries if the summary alone overflows (full UTF-8 state remains in shot.state).
+  if (Array.isArray(report.shots)) {
+    for (let i = report.shots.length - 1; i >= 0 && size() > maxBytes; --i) {
+      if (report.shots[i] && Object.hasOwn(report.shots[i], 'game')) {
+        const { game: _omit, ...rest } = report.shots[i];
+        void _omit;
+        report.shots[i] = rest;
+      }
+    }
+    if (size() <= maxBytes) return report;
+  }
 
   // Step 1: omit repeated identical fix text for repeated codes.
   if (Array.isArray(report.problems)) report.problems = dedupFixes(report.problems);
@@ -184,6 +196,19 @@ function fitJsonBudget(report, maxBytes = MAX_JSON_BYTES) {
     if (!trimmed) break;
   }
   return report;
+}
+
+export function selectPreferredWindowsAdapter(adapters) {
+  // Prefer high-performance discrete GPU; never select integrated AMD Radeon or Microsoft Basic software display adapters.
+  const hardware = (adapters ?? []).filter((name) => !/microsoft basic/i.test(name));
+  return hardware.find((name) => /nvidia|geforce|rtx|quadro|arc\b/i.test(name))
+    ?? hardware.find((name) => !/radeon\(tm\) graphics/i.test(name))
+    ?? hardware[0]
+    ?? null;
+}
+
+export function defaultShotTarget(platform = process.platform) {
+  return platform === 'win32' ? 'windows' : 'web';
 }
 
 // ---------- GPU & Doctor (M3, M4) ----------
@@ -234,11 +259,7 @@ function probeGpuAdapters(env = process.env) {
     };
   }
   const adapters = run.stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-  // Prefer high-performance discrete GPU; never prefer integrated AMD Radeon or basic display adapters.
-  const preferred = adapters.find((name) => /nvidia|geforce|rtx|quadro|arc\b/i.test(name))
-    ?? adapters.find((name) => !/microsoft basic|radeon\(tm\) graphics/i.test(name))
-    ?? adapters[0]
-    ?? null;
+  const preferred = selectPreferredWindowsAdapter(adapters);
   return {
     ok: Boolean(preferred),
     found: preferred,
@@ -531,6 +552,7 @@ export async function buildPlayer(project, context, target, {
   capture = true,
   textures = 'fast',
   timeoutMs = 300000,
+  limitSeconds = undefined,
   log = () => {},
   env = process.env,
   cachedVsEnv = null,
@@ -613,11 +635,12 @@ export async function buildPlayer(project, context, target, {
   ];
 
   const mirror = capture ? log : (chunk) => (json ? process.stderr : process.stdout).write(chunk);
+  const timeoutDesc = limitSeconds !== undefined ? `limit ${limitSeconds} s` : `${timeoutMs} ms`;
   const configured = await spawnCaptured(tools.cmake, cfgArgs, { cwd: projectDir, env: tools.childEnv, timeoutMs, mirror });
   const cfgLog = configured.stdout + '\n' + configured.stderr;
   if (configured.timedOut) {
     const savedLog = writeLogFile(resolvedLogPath, cfgLog);
-    const problem = makeProblem('RS-RUN-TIMEOUT', { stage: 'build', message: `CMake configure timed out after ${timeoutMs} ms.` });
+    const problem = makeProblem('RS-RUN-TIMEOUT', { stage: 'build', message: `CMake configure timed out (${timeoutDesc}).` });
     if (!capture) throw new ProblemError('RS-RUN-TIMEOUT', problem.message, { stage: 'build' });
     return { ok: false, stage: 'build', folder, player, durationMs: Date.now() - startMs, problems: [problem], dropped: 0, log: savedLog };
   }
@@ -633,7 +656,7 @@ export async function buildPlayer(project, context, target, {
   const fullLog = cfgLog + '\n' + built.stdout + '\n' + built.stderr;
   if (built.timedOut) {
     const savedLog = writeLogFile(resolvedLogPath, fullLog);
-    const problem = makeProblem('RS-RUN-TIMEOUT', { stage: 'build', message: `Build timed out after ${timeoutMs} ms.` });
+    const problem = makeProblem('RS-RUN-TIMEOUT', { stage: 'build', message: `Build timed out (${timeoutDesc}).` });
     if (!capture) throw new ProblemError('RS-RUN-TIMEOUT', problem.message, { stage: 'build' });
     return { ok: false, stage: 'build', folder, player, durationMs: Date.now() - startMs, problems: [problem], dropped: 0, log: savedLog };
   }
@@ -717,7 +740,7 @@ function formatWindowsException(report, stage, frames, projectDir) {
   return makeProblem(code, { stage, file, line, message });
 }
 
-async function runWindowsPlayer({ project, player, args, reportPath, logPath, timeoutMs, log, locale = 'en-US' }) {
+async function runWindowsPlayer({ project, player, args, reportPath, logPath, timeoutMs, limitSeconds, log, locale = 'en-US' }) {
   const exe = builtProgram(player);
   const absReport = resolve(reportPath);
   rmSync(absReport, { force: true });
@@ -732,13 +755,15 @@ async function runWindowsPlayer({ project, player, args, reportPath, logPath, ti
   }
   const frames = Math.max(report?.frames ?? 0, run.lastFrame ?? 0);
   if (run.timedOut) {
-    const savedLog = writeLogFile(logPath, rawLog || `Windows player timed out after ${timeoutMs} ms at frame ${frames}.\n`);
+    const limitDesc = limitSeconds !== undefined ? `the ${limitSeconds} s timeout limit` : `${timeoutMs} ms`;
+    const msg = `Windows player timed out after ${limitDesc} at frame ${frames}.`;
+    const savedLog = writeLogFile(logPath, rawLog || `${msg}\n`);
     return {
       ok: false, stage: 'run', frames, medianMs: 0, worstMs: 0, adapter: report?.adapter ?? '',
       report, rawLog, log: savedLog, dropped: 0,
       problems: [makeProblem('RS-RUN-TIMEOUT', {
         stage: 'run',
-        message: `Windows player timed out after ${timeoutMs} ms at frame ${frames}.`,
+        message: msg,
       })],
     };
   }
@@ -869,7 +894,7 @@ export async function runCheck(project, context, options = {}) {
         continue;
       }
       const built = await buildPlayer(projectDir, context, target, {
-        clean: Boolean(options.clean), capture: true, timeoutMs: leftForBuild, log,
+        clean: Boolean(options.clean), capture: true, timeoutMs: leftForBuild, limitSeconds: totalTimeoutSec, log,
         cachedVsEnv: doctorReport._vsEnv, cachedStudio: doctorReport._studio,
         logFile: targetLogPath, maxProblems: perPlayerMax,
       });
@@ -886,7 +911,9 @@ export async function runCheck(project, context, options = {}) {
         topSummaryProblems.push(playerPointerProblem(target, built.stage, built.problems, built.dropped));
         continue;
       }
-      const leftForRun = Math.min(runCapMs, remainingMs());
+      const remAfterBuild = remainingMs();
+      const leftForRun = Math.min(runCapMs, remAfterBuild);
+      const runLimitSeconds = options.timeout !== undefined ? totalTimeoutSec : (remAfterBuild < runCapMs ? totalTimeoutSec : Math.round(runCapMs / 1000));
       if (leftForRun <= 0) {
         const timeoutProb = makeProblem('RS-RUN-TIMEOUT', {
           stage: 'run',
@@ -917,7 +944,7 @@ export async function runCheck(project, context, options = {}) {
         ];
         const res = await runWindowsPlayer({
           project: projectDir, player: built.player, args: winArgs,
-          reportPath, logPath: targetLogPath, timeoutMs: leftForRun, log, locale,
+          reportPath, logPath: targetLogPath, timeoutMs: leftForRun, limitSeconds: runLimitSeconds, log, locale,
         });
         const problems = [...res.problems];
         if (res.ok) {
@@ -942,7 +969,7 @@ export async function runCheck(project, context, options = {}) {
       } else {
         const res = await runWebSmoke({
           player: built.player, frames, locale, outPng: pngPath, outState: statePath,
-          timeoutMs: leftForRun, disableWebgpu, browserInfo: doctorReport._browser,
+          timeoutMs: leftForRun, limitSeconds: runLimitSeconds, disableWebgpu, browserInfo: doctorReport._browser,
         });
         const bounded = boundProblems(res.problems, { maxProblems: perPlayerMax });
         const savedLog = !res.ok || bounded.problems.length
@@ -1016,7 +1043,7 @@ export async function runCheck(project, context, options = {}) {
 
 export async function runShot(project, context, options = {}) {
   const projectDir = resolve(project);
-  const target = options.web ? 'web' : options.windows ? 'windows' : (windows ? 'windows' : 'web');
+  const target = options.web ? 'web' : options.windows ? 'windows' : defaultShotTarget();
   const locale = options.locale || process.env.RAYSYNAPSE_LOCALE || 'en-US';
   // M2: explicit --out and --input resolve against process.cwd(); I5/N2: omitted --out gets unique dir and prunes old ones.
   const autoOut = !options.out;
@@ -1065,7 +1092,7 @@ export async function runShot(project, context, options = {}) {
 
     const logPath = join(outDir, `${target}.log`);
     const built = await buildPlayer(projectDir, context, target, {
-      clean: Boolean(options.clean), capture: true, timeoutMs: Math.max(1000, remainingMs()), log,
+      clean: Boolean(options.clean), capture: true, timeoutMs: Math.max(1000, remainingMs()), limitSeconds: totalTimeoutSec, log,
       cachedVsEnv: doctorReport._vsEnv, cachedStudio: doctorReport._studio,
       logFile: logPath,
     });
@@ -1079,7 +1106,9 @@ export async function runShot(project, context, options = {}) {
       });
     }
 
-    const leftForRun = Math.min(runCapMs, remainingMs());
+    const remAfterBuild = remainingMs();
+    const leftForRun = Math.min(runCapMs, remAfterBuild);
+    const runLimitSeconds = options.timeout !== undefined ? totalTimeoutSec : (remAfterBuild < runCapMs ? totalTimeoutSec : Math.round(runCapMs / 1000));
     if (leftForRun <= 0) {
       return fitJsonBudget({
         ok: false, command: 'shot', project: projectDir, target, stage: 'run', outDir, timeoutSeconds: totalTimeoutSec,
@@ -1096,6 +1125,7 @@ export async function runShot(project, context, options = {}) {
         outDir,
         locale,
         timeoutMs: leftForRun,
+        limitSeconds: runLimitSeconds,
         disableWebgpu,
         browserInfo: doctorReport._browser,
       });
@@ -1142,7 +1172,7 @@ export async function runShot(project, context, options = {}) {
     ];
     const res = await runWindowsPlayer({
       project: projectDir, player: built.player, args,
-      reportPath, logPath, timeoutMs: leftForRun, log, locale,
+      reportPath, logPath, timeoutMs: leftForRun, limitSeconds: runLimitSeconds, log, locale,
     });
     rmSync(schedulePath, { force: true });
     rmSync(reportPath, { force: true });
@@ -1165,9 +1195,18 @@ export async function runShot(project, context, options = {}) {
         const stateFile = resolve(outDir, `${name}.json`);
         if (!existsSync(screenshot))
           rawProblems.push(makeProblem('RS-SHOT-NO-OUTPUT', { stage: 'run', file: screenshot, message: `Shot "${name}" PNG was not created at ${screenshot}.` }));
-        if (!prettyFormatStateFile(stateFile))
+        let game = {};
+        if (!prettyFormatStateFile(stateFile)) {
           rawProblems.push(makeProblem('RS-SHOT-NO-OUTPUT', { stage: 'run', file: stateFile, message: `Shot "${name}" state JSON was not created at ${stateFile}.` }));
-        shots.push({ name, frame: i + 1, screenshot, state: stateFile });
+        } else {
+          try {
+            const parsed = JSON.parse(readFileSync(stateFile, 'utf8'));
+            if (parsed?.game && typeof parsed.game === 'object' && !Array.isArray(parsed.game)) game = parsed.game;
+          } catch {
+            // Unreadable state already handled above.
+          }
+        }
+        shots.push({ name, frame: i + 1, screenshot, state: stateFile, game });
       }
     }
     const bounded = boundProblems(rawProblems);
@@ -1211,7 +1250,7 @@ export function runList(project, context) {
       { name: 'run', description: 'Build, play and live-reload edits (--web for browser)' },
       { name: 'build', description: 'Build without starting (--windows|--web, --clean)' },
       { name: 'check', description: 'Build and run headless scripted verification (--windows|--web|--all)' },
-      { name: 'shot', description: 'Play a JSON input script and save named PNGs and states (--input)' },
+      { name: 'shot', description: 'Play a JSON input script (60 Hz default; Windows on Windows, web elsewhere) and save named PNGs and UTF-8 states (--input)' },
       { name: 'compare', description: 'Compare two PNGs and report pixel diff metrics (--out, --threshold, --max-percent)' },
       { name: 'doctor', description: 'Check compilers, Emscripten, Slang, Playwright, Chromium and GPU' },
       { name: 'docs', description: 'Read offline API digest index, module, recipe or symbol lookup' },
