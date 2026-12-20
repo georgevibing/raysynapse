@@ -1,6 +1,6 @@
 # Hills
 
-The starter's robot walks over hills that this game generates. A path is painted into the terrain's weight map, four ground layers blend by those weights, and the robot leaves tracks as it walks. The sun casts shadows in cascades. It runs on Windows and in the browser from the same [main.cpp](main.cpp).
+The starter's robot walks over hills that this game generates. A path is painted into the terrain's weight map, four ground layers blend by those weights, and the robot leaves tracks as it walks. The sun casts shadows from one sun map around what the camera looks at. It runs on Windows and in the browser from the same [main.cpp](main.cpp).
 
 The ground is the renderer's [heightfield terrain](../../docs/terrain.md). Everything else is the game's: the heights, the path, the weights, the four layer colours in [shaders/ground.slang](shaders/ground.slang) and how the robot stands on a slope. The window, keyboard and web page are the [starter](../starter/README.md)'s host.
 
@@ -26,6 +26,8 @@ The line under the title shows how many terrain chunks are drawn, their triangle
 - **Terrain.** `makeGround` fills 513 × 513 heights half a metre apart, 256 m square, and an RGBA8 weight map: red grass, green rock on slopes steeper than about 30°, blue the path, alpha dry earth on the tops. `stage::TerrainModel` puts it on the Stage as one static model of 256 chunk slots. `update` picks the chunks for the camera each frame, before `stage.sync`.
 - **Layers.** The terrain writes the weights into each vertex colour. [ground.slang](shaders/ground.slang) normalizes them and blends four colours and roughnesses. The layers are colours, not textures: a host surface shader cannot sample a texture.
 - **Standing on a slope.** `placed` samples `terrain.height` under the four wheels and tilts the robot to the plane through them. On curved ground a wheel can sit a little off that plane: the scripted walk prints the largest gap, under 4 mm.
+- **Sun shadows.** Hills turns off the starter's cascades (`q.shadowPages = 0`) and keeps the single sun map, centred on the robot, or on the ridge and the valley in those views. Under a low sun, cascades draw dark specks along the creases between triangles on curved ground, and terrain shows about three times more than a fine mesh. The cause is the cascade receiver comparison, not the terrain, and it is being fixed separately; raising `shadows::Options::bias` to 5 cm only halves the specks. The sun map shows none, at the cost of shadows that end 40 m from the robot. When the cascade fix lands, delete the `q.shadowPages = 0` line to return to the starter's cascades.
+- **Exposure.** Medium and High meter the view and adapt, as in the starter. The compensation, +1 EV, is the walk's metered EV100 at compensation 0 minus the fixed exposure the ground was lit for.
 - **Tracks and digging.** `TerrainModel::paint` and `TerrainModel::edit` change a few samples. Both check their input first and change nothing on failure.
 
 ## Check it
@@ -39,5 +41,5 @@ The check plays a scripted walk and three fixed views (the robot on a slope, a r
 
 ## Limits
 
-- Under sun cascades, slopes turned from the camera in low sun show dark specks along triangle edges. The single sun map (the low preset) does not. See the [parked issue](../../docs/roadmap.md#parked-issues).
+- Shadows end about 40 m from the robot: the single sun map covers that much. Cascades would reach further but draw specks on the hills under this low sun until the [parked issue](../../docs/roadmap.md#parked-issues) is fixed.
 - Layer colours blur with distance: a coarse chunk carries its weights filtered over its cells. A 2 m path stays visible but softens beyond about 100 m.

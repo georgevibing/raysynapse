@@ -139,9 +139,14 @@ class Hills final : public host::Game {
     bool scripted = false;
     unsigned tick = 0;
     double buildMs = 0;
+    // Metered EV100 of the walk at compensation 0 (0.8) minus log2(1 / 1.2) for Lighting::exposure 1.
+    float exposureCompensation = 1;
 
     gpu::Quality quality() const {
         auto q = raster::quality(sky);
+        // One sun map instead of the starter's cascades until the cascade receiver stops
+        // drawing dark specks on curved ground under a low sun (docs/roadmap.md, parked issues).
+        q.shadowPages = 0;
         q.shaders = {"ground"};
         q.skinning = stage.skinning();
         return q;
@@ -149,7 +154,7 @@ class Hills final : public host::Game {
     void restart() {
         pipeline.reset();
         pipeline = std::make_unique<gpu::Pipeline>(stage.scene(), config, quality());
-        raster::shadows(*pipeline);
+        render::checkTerrainDevice(*pipeline); // Refuses, by name, a pipeline that takes no scene edits.
     }
     gpu::Config config;
 
@@ -307,8 +312,9 @@ class Hills final : public host::Game {
         light.direction = glm::normalize(vec3(-.55f, .42f, .5f));
         light.radiance = vec3(3.3f, 3.1f, 2.8f);
         gpu::Effects effects;
-        effects.center = position;
-        effects.extent = 40;
+        // The sun map covers the ground around what the camera looks at.
+        effects.center = asked.contains("ridge") ? vec3(-75, 12, 60) : asked.contains("far") ? vec3(-20, 0, -20) : position;
+        effects.extent = asked.contains("far") ? 120.f : asked.contains("ridge") ? 60.f : 40.f;
         effects.bias = .01f;
         effects.indirect = effects.bounceRadius = effects.reflections = 0;
         effects.samples = 1;
@@ -316,18 +322,23 @@ class Hills final : public host::Game {
         effects.environmentScale = .6f;
         effects.finish = {.filmic = true, .contrast = 1.05f, .saturation = 1.1f, .bloom = raster::level().bloom};
         raster::bloom(effects, false); // The pyramid on Medium and High, as in the starter.
+        // Automatic exposure on Medium and High, as in the starter, compensated for this ground.
+        effects.exposure = {.mode = raster::level().autoExposure ? gpu::ExposureMode::automatic : gpu::ExposureMode::manual,
+                            .compensation = exposureCompensation};
         pipeline->resize(width, height);
         pipeline->setHud(hud);
         (void)stage.sync(*pipeline);
         const render::ViewInput input{.camera = view, .width = width, .height = height, .time = time,
                                       .sampling = render::Sampling::temporal};
         pipeline->draw(input, light, effects, stage.policy());
-        if (scripted && (tick % 60 == 0 || tick < 2))
+        if (scripted && (tick % 60 == 0 || tick < 2)) {
+            const auto metered = pipeline->exposure();
             std::printf("hills frame=%u shown=%u rebuilt=%u bytes=%llu triangles=%llu worst=%.2f limited=%d painted=%u "
-                        "contact=%.4f build=%.1f\n",
+                        "contact=%.4f build=%.1f metered=%.2f\n",
                         tick, cost.shown, cost.rebuilt, (unsigned long long)cost.bytes,
                         (unsigned long long)cost.triangles, double(cost.worstError), int(cost.limited), change.rebuilt,
-                        double(contact), buildMs);
+                        double(contact), buildMs, metered ? double(metered->metered) : 0.0);
+        }
         change = {};
         std::fflush(stdout);
     }
