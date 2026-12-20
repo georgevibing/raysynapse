@@ -37,4 +37,4 @@ For a quick check with Node 24, run `pnpm lint` or `node tools/lint.mjs`. No pac
 | Guides or site | Follow [site setup](website/README.md), run `make site` and preview the page with `make docs`. |
 | Rendering | Build the [viewer](examples/model-viewer/README.md) from the `make start` menu for Windows or WebGPU. For a custom flight shader, use `make docs`. |
 
-For visual changes, compare the same view in motion before and after the change. Include the backend, GPU, quality setting and any experimental options. Identify custom shaders and use actual renderer captures. If you lack the hardware, describe the check another contributor can run.
+For visual changes, compare the same view in motion before and after the change. Include the backend, GPU, quality setting and any experimental options. Identify custom shaders and use actual renderer captures. If you lack the hardware, describe the check another contributor can run. A technique may need hardware that one backend or a weaker device lacks. Land it with a fallback that runs on both, as [build once, run everywhere, scale up](AGENTS.md#build-once-run-everywhere-scale-up) describes.

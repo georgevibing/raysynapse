@@ -10,6 +10,24 @@ Judge a change on the game action it improves. In [Night Shift](night-shift.md),
 
 [Choose a rendering path](game-api.md) · [Current work](#work-order) · [Production requirements](#production-requirements) · [Recorded experiments](progress.md)
 
+## One build, a shared baseline, more on capable hardware
+
+**Owner decision · 20 December 2026.** The quality target is photorealistic, AAA-class rendering. A game is built once and runs on Windows Direct3D 12 and in a WebGPU browser. Both get a complete picture from the shared baseline. Capable hardware gets richer techniques from the same settings, and everything else falls back to the baseline automatically. [Contributor guidance](../AGENTS.md#build-once-run-everywhere-scale-up) has the rules and [qualification](qualification.md#the-shared-release-gate) has the test.
+
+These are the largest gaps between today's stock image and that target. They set direction and are not scheduled in the [work order](#work-order).
+
+| Gap | Shared baseline to build | Enhanced tier where hardware allows |
+|---|---|---|
+| Indirect light | A probe grid and baked lightmaps in place of [hand-placed panels](indirect-light.md) | Ray-traced diffuse light |
+| Reflections | [Screen reflections](reflections.md) that combine with occlusion and glass, with corrected local probes behind them | Ray-traced reflections |
+| Stable detail in motion | [Temporal antialiasing](lighting-motion.md) that holds thin detail, plus temporal upscaling | A vendor upscaler where present |
+| Dense scenes | Occlusion culling and texture streaming with the existing [detail levels](lod.md) | Clustered geometry with mesh shaders |
+| Shading | Skin, hair, eyes and clear coat beside [glass, cloth and brushed metal](meshes.md#glass-cloth-and-brushed-metal), drawn in one path so effects combine | Ray-traced translucency |
+| Shadows | Contact shadows and soft penumbras on [sun](sun-shadows.md) and local lights | Ray-traced shadows |
+| Faces | Morph targets, which import today and draw at rest | |
+
+[Windows ray shadows](game-api.md#which-features-work-together) predate this rule. A game checks `tracing()` itself. Bring them under the automatic fallback before adding another tiered technique. Prove progress by moving a custom-pass showcase such as [The Last Coal](../examples/last-coal/README.md) onto the stock path.
+
 ## Building a game
 
 Start with [your own project](../examples/starter/README.md), [a first frame](build.md), [a mesh](drawing.md) or [a playable rig](playback.md). This is a general-purpose renderer. A game supplies its own assets, camera, inputs and gameplay.

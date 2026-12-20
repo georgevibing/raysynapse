@@ -9,6 +9,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Changed
 
+- [Build once, run everywhere, scale up](AGENTS.md#build-once-run-everywhere-scale-up): a game keeps one build and a baseline that runs on Direct3D 12 and WebGPU, and capable hardware may get richer techniques with an automatic fallback. The [roadmap](docs/roadmap.md#one-build-a-shared-baseline-more-on-capable-hardware) lists the gaps to photorealistic rendering and [qualification](docs/qualification.md#the-shared-release-gate) says how to test a tiered technique.
 - The [README](README.md) is now a front page with a fixed outline: what you get, a quick start, features, a gallery and a map of the guides. [Contributor guidance](AGENTS.md#the-readme-is-the-front-page) and a test keep new material in the guides.
 - Restore the single-profile starter helper used by Hills. The GPU option check now compares every feature pair with each effect switched off separately.
 - Raster setup, frame effects and pipeline calls check the same [option requirements](docs/game-api.md#raster-option-reference) and name the missing setting before changing state.
