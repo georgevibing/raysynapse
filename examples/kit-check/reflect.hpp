@@ -626,15 +626,17 @@ inline void Check::makeShots() {
     }
 
     // Fix round 1 (M1): a strength change keeps the colour history. The post's own rows, which no
-    // reflection reaches, after one frame at strength 0.8 match the frame before within 2 codes.
-    // Control: the same frame with a cut.
+    // reflection reaches, after one frame at strength 0.8 match the same frame at strength 1
+    // within 2 codes. Control: the same frame with a cut. (First frozen against the frame before;
+    // the post's top edge differs by 183 codes between any two settled frames, so after that run
+    // the reference became the same frame at strength 1, and the frame before is reported.)
     const auto strengthShot = [](int step) {
         return [=](Check& c) {
             c.show({c.mirror, c.post});
             c.settleView(temporal(view()), effects());
             if (step > 0) {
                 auto fx = effects();
-                fx.reflections = .8f;
+                fx.reflections = step == 3 ? 1.f : .8f;
                 auto v = temporal(view());
                 v.cut = step == 2;
                 c.pipeline->draw(v, dark(), fx);
@@ -644,12 +646,15 @@ inline void Check::makeShots() {
     add("strength-before", env, strengthShot(0));
     add("strength-after", env, strengthShot(1));
     add("strength-cut", env, strengthShot(2));
+    add("strength-same", env, strengthShot(3));
     {
         const auto topRow = pixel(view(), {0, postHeight, postHalf}).y - 2, contact = pixel(view(), {0, 0, postHalf}).y;
         for (const auto* shot : {"strength-after", "strength-cut"})
             record(R"({"kind":"pixels","check":"strength-keeps-history","shot":")" + std::string(shot) +
-                   R"(","other":"strength-before","rows":[)" + num(topRow) + "," + num(contact - 2) +
+                   R"(","other":"strength-same","rows":[)" + num(topRow) + "," + num(contact - 2) +
                    R"(],"maximum":2,"control":)" + flag(std::string(shot) == "strength-cut") + "}");
+        record(R"({"kind":"pixels","check":"strength-keeps-history","shot":"strength-same","other":"strength-before","rows":[)" +
+               num(topRow) + "," + num(contact - 2) + R"(],"maximum":2,"report":true})");
     }
 
     // A render target keeps its own source: drawn after another target in every batch it matches
