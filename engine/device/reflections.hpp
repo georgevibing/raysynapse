@@ -230,5 +230,15 @@ inline float reflectionLevel(float roughness, float lengthPixels) {
     return std::clamp(std::log2(std::max(1.f, radius)), 0.f, float(reflectionLevels));
 }
 
+// Split-sum weight of the base lobe without an environment table (Karis 2014). Mirrors
+// reflectWeight in shaders/reflections.slang: a reflection adds confidence * radiance * this.
+inline glm::vec3 reflectionWeight(glm::vec3 f0, float roughness, float nv) {
+    const glm::vec4 c0(-1, -.0275f, -.572f, .022f), c1(1, .0425f, 1.04f, -.04f);
+    const glm::vec4 r = roughness * c0 + c1;
+    const float a004 = std::min(r.x * r.x, std::exp2(-9.28f * nv)) * r.x + r.y;
+    const glm::vec2 ab = glm::vec2(-1.04f, 1.04f) * a004 + glm::vec2(r.z, r.w);
+    return glm::clamp(f0 * ab.x + ab.y, glm::vec3(0), glm::vec3(1));
+}
+
 } // namespace detail
 } // namespace engine::gpu

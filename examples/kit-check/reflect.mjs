@@ -1,0 +1,279 @@
+// SPDX-License-Identifier: MIT
+// Checks for screen-space reflections (reflect.hpp). kit-check --reflections writes the shots and
+// reflections.json, which lists every check with its reference and limit. The limits were fixed
+// before the first run. A check marked control runs on a shot or reference made to fail it.
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { PNG } from 'pngjs';
+
+let W = 960, H = 540;
+const images = new Map();
+const image = (dir, shot) => {
+  const key = join(dir, shot);
+  if (!images.has(key)) {
+    const png = PNG.sync.read(readFileSync(join(dir, `${shot}.png`)));
+    if (png.width !== W || png.height !== H) throw Error(`${shot}: ${png.width}x${png.height}`);
+    images.set(key, png.data);
+  }
+  return images.get(key);
+};
+// Measured shots hold the top 24 bits of a binary32 per pixel (Effects::measurement exposed).
+const word = new DataView(new ArrayBuffer(4));
+const decode = (img, x, y) => {
+  const i = (y * W + x) * 4;
+  word.setUint32(0, ((img[i] << 24) | (img[i + 1] << 16) | (img[i + 2] << 8)) >>> 0);
+  return word.getFloat32(0);
+};
+const at = (img, [x, y]) => {
+  let sum = 0;
+  for (let dy = -1; dy <= 1; ++dy)
+    for (let dx = -1; dx <= 1; ++dx) sum += decode(img, Math.round(x) + dx, Math.round(y) + dy);
+  return sum / 9;
+};
+const code = (img, x, y, ch) => img[(y * W + x) * 4 + ch];
+
+// Sub-pixel positions where a measured row first and last reaches half its peak.
+function crossings(img, y) {
+  const v = [];
+  let peak = 0;
+  for (let x = 0; x < W; ++x) { v.push(decode(img, x, y)); peak = Math.max(peak, v[x]); }
+  const half = peak / 2;
+  let left = null, right = null;
+  for (let x = 1; x < W; ++x) {
+    if (left === null && v[x - 1] < half && v[x] >= half) left = x - 1 + (half - v[x - 1]) / (v[x] - v[x - 1]);
+    if (v[x - 1] >= half && v[x] < half) right = x - 1 + (v[x - 1] - half) / (v[x - 1] - v[x]);
+  }
+  return { peak, left, right };
+}
+// 10-90% width of the right edge of a measured row, outward from centre.
+function edgeWidth(img, y, centre) {
+  const inside = decode(img, Math.round(centre), y);
+  let x90 = null, x10 = null;
+  for (let x = Math.round(centre); x < W && x10 === null; ++x) {
+    const v = decode(img, x, y) / inside;
+    if (x90 === null && v < .9) x90 = x;
+    if (v < .1) x10 = x;
+  }
+  return x10 === null || x90 === null ? Infinity : x10 - x90;
+}
+function deviations(dir, names) {
+  const series = names.map((shot) => image(dir, shot));
+  const n = series.length, stds = new Float64Array(W * H * 3);
+  for (let p = 0; p < W * H; ++p)
+    for (let ch = 0; ch < 3; ++ch) {
+      let s = 0, s2 = 0;
+      for (const img of series) { const v = img[p * 4 + ch]; s += v; s2 += v * v; }
+      const mean = s / n;
+      stds[p * 3 + ch] = Math.sqrt(Math.max(0, s2 / n - mean * mean));
+    }
+  return stds;
+}
+const quantile = (values, q) => {
+  const sorted = Float64Array.from(values).sort();
+  return sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))];
+};
+function blocks(a, b, rows) {
+  let worst = 0;
+  const [y0, y1] = rows.map(Math.round);
+  for (let by = Math.max(0, y0); by + 8 <= Math.min(H, y1); by += 8)
+    for (let bx = 0; bx + 8 <= W; bx += 8)
+      for (let ch = 0; ch < 3; ++ch) {
+        let sum = 0;
+        for (let y = by; y < by + 8; ++y)
+          for (let x = bx; x < bx + 8; ++x) { const i = (y * W + x) * 4 + ch; sum += a[i] - b[i]; }
+        worst = Math.max(worst, Math.abs(sum / 64));
+      }
+  return worst;
+}
+// Pixels of one hue: the channel well above the others.
+const dominant = (img, x, y, ch) => {
+  const c = [0, 1, 2].map((k) => code(img, x, y, k));
+  return c[ch] >= 32 && c[ch] > 2 * Math.max(...c.filter((_, k) => k !== ch));
+};
+
+function measure(dir, c) {
+  switch (c.kind) {
+    case 'value': {
+      const got = at(image(dir, c.shot), c.px);
+      const error = Math.abs(got / c.expected - 1);
+      return { pass: error <= c.tolerance, text: `${got.toPrecision(5)} against ${c.expected.toPrecision(5)}, ` +
+        `${(100 * error).toFixed(2)}% (limit ${100 * c.tolerance}%)`, number: error };
+    }
+    case 'most': {
+      const got = at(image(dir, c.shot), c.px);
+      return { pass: got <= c.maximum, text: `${got.toPrecision(5)}, at most ${c.maximum.toPrecision(5)}`, number: got };
+    }
+    case 'edges': {
+      const a = image(dir, c.shot), b = image(dir, c.other);
+      let worst = 0, rows = 0, missing = 0;
+      for (let y = Math.ceil(Math.min(...c.rows)); y <= Math.floor(Math.max(...c.rows)); ++y) {
+        const r = crossings(b, y), s = crossings(a, y);
+        if (r.left === null || r.right === null) continue;
+        ++rows;
+        if (s.left === null || s.right === null) { ++missing; worst = Infinity; continue; }
+        worst = Math.max(worst, Math.abs(s.left - r.left), Math.abs(s.right - r.right));
+      }
+      return { pass: rows > 20 && worst <= c.maximum, text: `${rows} rows, largest edge offset ` +
+        `${worst.toFixed(2)} px${missing ? `, ${missing} rows without a reflection` : ''} (at most ${c.maximum})`,
+        number: worst };
+    }
+    case 'widen': {
+      const img = image(dir, c.shot);
+      const near = edgeWidth(img, Math.round(c.near), c.centre), far = edgeWidth(img, Math.round(c.far), c.centre);
+      return { pass: far >= c.factor * near, text: `edge 10-90% over ${near} px near contact, ${far} px far ` +
+        `(far at least ${c.factor} times near)`, number: far / near };
+    }
+    case 'stable': {
+      let stds = deviations(dir, c.series);
+      const still = deviations(dir, c.mask);
+      const [x0, x1] = c.columns.map(Math.round), [y0, y1] = c.rows.map(Math.round);
+      const kept = [];
+      for (let y = y0; y < y1; ++y)
+        for (let x = x0; x < x1; ++x)
+          for (let ch = 0; ch < 3; ++ch) {
+            const i = (y * W + x) * 3 + ch;
+            if (still[i] <= .5) kept.push(stds[i]);
+          }
+      const p99 = quantile(kept, .99);
+      let max = 0;
+      for (const v of kept) max = Math.max(max, v);
+      return { pass: p99 <= c.maximum, text: `${c.series.length} frames over ${kept.length} pixel channels: ` +
+        `per-pixel std 99th percentile ${p99.toFixed(3)}, max ${max.toFixed(2)} codes (at most ${c.maximum})`,
+        number: p99 };
+    }
+    case 'steps': {
+      const img = image(dir, c.shot);
+      let worst = 0;
+      for (const [x0, x1] of c.columns) {
+        let last = null;
+        for (let y = Math.round(c.rows[0]); y < Math.round(c.rows[1]); ++y) {
+          const mean = [0, 1, 2].map((ch) => {
+            let s = 0;
+            for (let x = x0; x < x1; ++x) s += code(img, x, y, ch);
+            return s / (x1 - x0);
+          });
+          if (last) worst = Math.max(worst, ...mean.map((m, ch) => Math.abs(m - last[ch])));
+          last = mean;
+        }
+      }
+      return { pass: worst <= c.maximum, text: `largest step between neighbouring rows ${worst.toFixed(2)} codes ` +
+        `(at most ${c.maximum})`, number: worst };
+    }
+    case 'pixels': {
+      const a = image(dir, c.shot), b = image(dir, c.other);
+      let worst = 0;
+      for (let y = Math.round(c.rows[0]); y < Math.round(c.rows[1]); ++y)
+        for (let x = 0; x < W; ++x)
+          for (let ch = 0; ch < 3; ++ch) worst = Math.max(worst, Math.abs(code(a, x, y, ch) - code(b, x, y, ch)));
+      return { pass: worst <= c.maximum, text: `largest pixel difference ${worst} codes (at most ${c.maximum})`,
+        number: worst };
+    }
+    case 'smear': {
+      const a = image(dir, c.shot), b = image(dir, c.other);
+      const y0 = Math.max(0, Math.round(c.rows[0])), y1 = Math.min(H, Math.round(c.rows[1]));
+      const mask = new Uint8Array(W * H);
+      let area = 0;
+      for (let y = y0; y < y1; ++y)
+        for (let x = 0; x < W; ++x)
+          if (dominant(b, x, y, 0)) {
+            ++area;
+            for (let dy = -c.grow; dy <= c.grow; ++dy)
+              for (let dx = -c.grow; dx <= c.grow; ++dx) {
+                const xx = x + dx, yy = y + dy;
+                if (xx >= 0 && xx < W && yy >= 0 && yy < H) mask[yy * W + xx] = 1;
+              }
+          }
+      let outside = 0;
+      for (let y = y0; y < y1; ++y)
+        for (let x = 0; x < W; ++x) if (!mask[y * W + x] && dominant(a, x, y, 0)) ++outside;
+      const share = outside / Math.max(1, area);
+      return { pass: area > 50 && share <= c.maximum, text: `${outside} red pixels outside the ${area} of the ` +
+        `analytic reflection, ${(100 * share).toFixed(2)}% (at most ${100 * c.maximum}%)`, number: share };
+    }
+    case 'blocks': {
+      const worst = blocks(image(dir, c.shot), image(dir, c.other), c.rows);
+      return { pass: worst <= c.maximum, text: `largest 8x8 mean difference from ${c.other} ${worst.toFixed(2)} ` +
+        `codes (at most ${c.maximum})`, number: worst };
+    }
+    case 'lag': {
+      const a = image(dir, c.shot), b = image(dir, c.other);
+      const centroid = (img) => {
+        let sx = 0, n = 0;
+        for (let y = Math.round(c.rows[0]); y < Math.round(c.rows[1]); ++y)
+          for (let x = 0; x < W; ++x) if (dominant(img, x, y, 1)) { sx += x; ++n; }
+        return { x: sx / Math.max(1, n), n };
+      };
+      const s = centroid(a), r = centroid(b);
+      // The trail: reflection pixels behind the analytic image, and their brightest code.
+      let trail = 0, brightest = 0;
+      for (let y = Math.round(c.rows[0]); y < Math.round(c.rows[1]); ++y)
+        for (let x = 0; x < W; ++x)
+          if (dominant(a, x, y, 1) && !dominant(b, x, y, 1)) { ++trail; brightest = Math.max(brightest, code(a, x, y, 1)); }
+      const lag = r.x - s.x;
+      return { pass: s.n > 50 && Math.abs(lag) <= c.maximum, text: `reflection centre ${lag.toFixed(2)} px behind ` +
+        `the image (a frame is ${c.step.toFixed(2)} px, at most ${c.maximum.toFixed(2)}), trail ${trail} px, ` +
+        `brightest ${brightest} codes`, number: lag };
+    }
+    case 'same': {
+      const a = image(dir, c.shot), b = image(dir, c.other);
+      let differ = 0;
+      for (let i = 0; i < a.length; ++i) differ += a[i] !== b[i];
+      return { pass: differ === 0, text: `${differ} bytes differ from ${c.other}`, number: differ };
+    }
+    case 'ratio': {
+      const got = at(image(dir, c.shot), c.px), truth = at(image(dir, c.other), c.px) * c.weight;
+      return { pass: true, text: `reflection ${got.toPrecision(4)} against the true path ${truth.toPrecision(4)}, ` +
+        `${(100 * (got / truth - 1)).toFixed(1)}%`, number: got / truth - 1, report: true };
+    }
+  }
+  throw Error(`Unknown check ${c.kind}`);
+}
+
+// Refused combinations and settings, in the order reflect.hpp tries them. Each names its settings.
+const REFUSALS = [['Quality::screenReflections', 'Quality::photometric'],
+  ['Quality::screenReflections', 'Quality::alternateRaster'], ['Quality::screenReflections', 'Quality::sampleCutouts'],
+  ['Effects::reflections'], ['ScreenReflections::maxDistance']];
+
+export function check(dir) {
+  const log = JSON.parse(readFileSync(join(dir, 'reflections.json'), 'utf8'));
+  W = log.width;
+  H = log.height;
+  const failures = [], results = [];
+  for (const c of log.checks) {
+    const r = measure(dir, c);
+    const ok = c.control ? !r.pass : r.pass;
+    const label = `${c.check}${c.control ? ' control' : ''}${r.report ? ' (report)' : ''} ${c.shot ?? ''}`.trim();
+    console.log(`${ok ? 'ok  ' : 'FAIL'} ${label}: ${r.text}${c.control ? (r.pass ? ' — control passed' : ' — fails as it must') : ''}`);
+    results.push({ check: c.check, shot: c.shot, control: !!c.control, pass: r.pass, ok, number: r.number, text: r.text });
+    if (!ok) failures.push(label);
+  }
+  REFUSALS.forEach((names, i) => {
+    const message = log.refusals[i] ?? '(none)';
+    const ok = names.every((name) => message.includes(name));
+    console.log(`${ok ? 'ok  ' : 'FAIL'} refusal: ${message}`);
+    if (!ok) failures.push(`refusal ${names.join(' + ')}`);
+  });
+  writeFileSync(join(dir, 'reflections-results.json'), JSON.stringify(results, null, 1));
+  if (failures.length) throw Error(`reflections: ${failures.length} failed: ${failures.join(', ')}`);
+  console.log(`reflections: ${results.length} checks and ${REFUSALS.length} refusals passed`);
+}
+
+// Draw every shot in one page and keep the canvas of each.
+export async function capture(serve, player, out) {
+  const { mkdirSync } = await import('node:fs');
+  mkdirSync(out);
+  const { browser, open, close } = await serve(player);
+  try {
+    const page = await browser.newPage({ viewport: { width: W, height: H }, deviceScaleFactor: 1 });
+    await open(page, '?reflections');
+    console.log('reflections', JSON.stringify(await page.evaluate(() => window.ready)));
+    const shots = JSON.parse(await page.evaluate(() => window.reflectionLog())).shots;
+    for (const [i, name] of shots.entries()) {
+      await page.evaluate((shot) => window.draw(shot), i);
+      writeFileSync(join(out, `${name}.png`), await page.locator('#view').screenshot());
+    }
+    writeFileSync(join(out, 'reflections.json'), await page.evaluate(() => window.reflectionLog()));
+  } finally {
+    await close();
+  }
+}

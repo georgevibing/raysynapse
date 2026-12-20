@@ -8,6 +8,7 @@
 #include "output.hpp"
 #include "fog.hpp"
 #include "targets.hpp"
+#include "reflections.hpp"
 #include "terrain-layers.hpp"
 #include <emscripten/emscripten.h>
 #include <algorithm>
@@ -107,6 +108,11 @@ struct Pipeline::Impl final : MapScene {
     // binding 12: the pass's volume, or fogOff without the pass.
     webgpu::FogPass fog;
     wgpu::Buffer fogOff;
+    // Quality::screenReflections: the pyramid pass and the scene group entries before 14 to 17,
+    // which each view completes with its own previous history and pyramid.
+    webgpu::ReflectionPass reflect;
+    bool reflecting = false;
+    std::vector<wgpu::BindGroupEntry> shadingEntries;
     Output request;
     OutputState state{.format = "bgra8unorm sRGB"};
     bool hdrActive = false;
@@ -133,12 +139,26 @@ struct Pipeline::Impl final : MapScene {
         return atmosphere.view ? layout({entries..., sampled(slot)}) : layout({entries...});
     }
     // The photometric scene layout and its groups: the atmosphere atlas, or the fog volume.
+    // With Quality::screenReflections also the previous frame: sampled 14 and 15, uniform 16 and
+    // sampler 17. Binding 13 stays free for the occlusion field.
     template <class... E> wgpu::BindGroupLayout sceneSchema(const E&... entries) const {
-        return atmosphere.view ? skyLayout(11, entries...) : layout({entries..., storage(12, FRAGMENT)});
+        if (atmosphere.view)
+            return skyLayout(11, entries...);
+        if (reflecting)
+            return layout({entries..., storage(12, FRAGMENT), sampled(14), sampled(15), uniform(16, FRAGMENT),
+                           sampler(17)});
+        return layout({entries..., storage(12, FRAGMENT)});
     }
-    template <class... E> wgpu::BindGroup sceneGroup(const wgpu::BindGroupLayout& schema, const E&... entries) const {
-        return atmosphere.view ? skyGroup(schema, 11, entries...)
-                               : group(schema, {entries..., bind(12, fog.ready() ? fog.volumeBuffer() : fogOff)});
+    template <class... E> wgpu::BindGroup sceneGroup(const wgpu::BindGroupLayout& schema, const E&... entries) {
+        if (atmosphere.view)
+            return skyGroup(schema, 11, entries...);
+        const auto volume = bind(12, fog.ready() ? fog.volumeBuffer() : fogOff);
+        if (reflecting) {
+            shadingEntries = {entries..., volume, bind(16, reflect.uniform), bind(17, reflect.clamp)};
+            return group(schema, {entries..., volume, bind(14, reflect.placeholder), bind(15, reflect.placeholder),
+                                  bind(16, reflect.uniform), bind(17, reflect.clamp)});
+        }
+        return group(schema, {entries..., volume});
     }
     template <class... E>
     wgpu::BindGroup skyGroup(const wgpu::BindGroupLayout& schema, unsigned slot, const E&... entries) const {
@@ -200,6 +220,10 @@ struct Pipeline::Impl final : MapScene {
             atmosphere = uploadAtlas(quality.atmosphere);
         lightLayout = skyLayout(11, uniform(0, BOTH), storage(1, BOTH), sampler(2));
         lit = quality.photometric;
+        reflecting = quality.screenReflections; // Validated: photometric raster without atmosphere.
+        if (reflecting)
+            reflect.create(gpu, shader(cfg.shaderDirectory, "reflect-first"), shader(cfg.shaderDirectory, "reflect-reduce"),
+                           webgpu::OutputPass::SLOTS);
         if (quality.photometric) {
             localData = buffer(wgpu::BufferUsage::Storage, render::lights::MAX_BYTES);
             hasEnvironment = quality.environment != nullptr;
@@ -256,7 +280,9 @@ struct Pipeline::Impl final : MapScene {
         const auto vertex = quality.differentialMotion      ? "physical-motion-scene-vs"
                             : quality.directionalRefinement ? "pages-scene-vs"
                                                             : "scene-vs";
-        const auto vs = load(vertex), ps = load(quality.differentialMotion ? "motion-scene-ps" : scenePass);
+        const auto vs = load(vertex), ps = load(quality.differentialMotion ? "motion-scene-ps"
+                                                : reflecting                ? "reflect-" + scenePass
+                                                                            : scenePass);
         Program program{shaders, vs, ps, outputs, "vsScene", "psScene"};
         program.samples = camera.samples;
         reverse = quality.reversedDepth;
@@ -582,6 +608,8 @@ struct Pipeline::Impl final : MapScene {
         for (unsigned i = 0; i < 2; ++i)
             v.resolve[i] = skyGroup(view.postLayout, 5, bind(0, frame), bind(1, v.hdr.view),
                                     bind(2, v.motion.view), bind(3, v.history[1 - i].view), bind(4, clamp));
+        if (reflect.ready())
+            v.reflect = reflect.images(v.history[0].view, v.history[1].view, extent.width, extent.height);
         return v;
     }
 
@@ -838,7 +866,24 @@ struct Pipeline::Impl final : MapScene {
                            {viewWidth, viewHeight}, in))
                 bindScene(); // The volume grew.
         }
-        pass("Opaque and transparent", sun.shading, images.hdr.view, images.motion.view, images.depth.view,
+        // Screen-space reflections read the history the previous frame of this view wrote.
+        const bool reflections = reflect.ready() && effects.reflections > 0;
+        wgpu::BindGroup shading = sun.shading;
+        if (reflect.ready()) {
+            const auto& source = reflect.source(outputSlot);
+            const bool usable = reflections && source.usable(packet.hostCut, {viewWidth, viewHeight});
+            auto c = detail::reflectionConstants(source, usable, effects.reflections, effects.screenReflections,
+                                                 reflect.frame(outputSlot));
+            c.march.w = float(webgpu::ReflectionPass::levels(viewWidth, viewHeight));
+            queue.WriteBuffer(reflect.uniform, 0, &c, sizeof(c));
+            auto entries = shadingEntries;
+            entries.push_back(bind(14, images.reflect.all));
+            entries.push_back(bind(15, images.history[1 - images.write].view));
+            const wgpu::BindGroupDescriptor desc{.layout = sceneLayout, .entryCount = entries.size(),
+                                                 .entries = entries.data()};
+            shading = gpu.CreateBindGroup(&desc);
+        }
+        pass("Opaque and transparent", shading, images.hdr.view, images.motion.view, images.depth.view,
              [&](auto& cmds) {
                  const bool inspect = effects.finish.debug == Finish::layers;
                  const auto& solid = inspect ? layers.value() : camera.solids;
@@ -888,6 +933,15 @@ struct Pipeline::Impl final : MapScene {
                  cmds.Draw(3);
              },
              {0, 0, 0, 0});
+        if (reflect.ready()) {
+            // The pyramid of the history just written, for the next frame of this view. A view
+            // with reflections off keeps none, so its next frame starts without a source.
+            if (reflections)
+                reflect.encode(encoder, images.reflect, images.write);
+            const bool colour = effects.measurement != Measurement::illuminance && !effects.finish.inspectsSurface();
+            reflect.source(outputSlot).store(packet.camera, uniforms.reserved[1].x, {viewWidth, viewHeight},
+                                             !colour || !reflections);
+        }
         if (linear)
             mapping.encode(queue, encoder, finalPass, output, !target && hdrActive, track.generation(outputSlot));
         if (!target && overlay && !overlay->quads.empty()) {
@@ -917,6 +971,7 @@ Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
       photometric(quality.photometric), jointFiltering(quality.jointFiltering) {
     outputPass = quality.outputPass;
     fogTile = quality.fogTile;
+    screenReflections = quality.screenReflections;
     bloomPyramid = quality.bloomPyramid;
     initShadows(scene, quality);
     renderer.output().motion.configure(impl_->moving, scene.draws.size());

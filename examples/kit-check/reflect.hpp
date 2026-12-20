@@ -1,0 +1,600 @@
+// SPDX-License-Identifier: MIT
+// GPU check for screen-space reflections (docs/reflections.md). Draws fixed shots and writes the
+// references beside them. check.mjs --reflections compares the two. Every limit below was fixed
+// before the first run, and every check has a control shot or reference that must fail it.
+#pragma once
+#include <engine/device/pipeline.hpp>
+#include <engine/materials/environment.hpp>
+#include <engine/render/mesh.hpp>
+#include <engine/render/primitives.hpp>
+
+#include <cmath>
+#include <functional>
+#include <memory>
+#include <numbers>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace reflectcheck {
+using namespace engine;
+constexpr unsigned width = 960, height = 540;
+constexpr unsigned settle = 60;
+constexpr float pi = std::numbers::pi_v<float>;
+
+inline glm::mat4 at(glm::vec3 p) {
+    return glm::translate(glm::mat4(1), p);
+}
+// Looking slightly down at the post across the floor.
+inline render::Perspective view() {
+    const glm::vec3 eye{0, 1.2f, 6};
+    return {eye, glm::normalize(glm::vec3(0, .5f, 0) - eye), pi / 3, float(width) / height, .1f, 100};
+}
+// A parallel view of the post and its reflection: 5 m of height across the image.
+inline render::Perspective parallel() {
+    render::Perspective c{{0, .6f, 10}, glm::normalize(glm::vec3(0, -.06f, -1)), pi / 3, float(width) / height, .1f,
+                          100};
+    c.orthoHeight = 5;
+    return c;
+}
+// Low over the floor toward a tall wall whose top leaves the image.
+inline render::Perspective low() {
+    const glm::vec3 eye{0, .6f, 6};
+    return {eye, glm::normalize(glm::vec3(0, .45f, 0) - eye), pi / 3, float(width) / height, .1f, 100};
+}
+// The cut's other view: the same floor and post, turned 90 degrees.
+inline render::Perspective aside() {
+    const glm::vec3 eye{6, 1.2f, 0};
+    return {eye, glm::normalize(glm::vec3(0, .5f, -6) - eye), pi / 3, float(width) / height, .1f, 100};
+}
+
+constexpr glm::vec3 postColour{.9f, .6f, .3f}; // Unlit radiance of the post.
+constexpr float postHeight = 1.6f, postHalf = .2f;
+constexpr glm::vec3 floorBase{.95f};           // Metal: F0.
+constexpr float ballRadius = .3f, ballStep = .04f; // Metres per frame: 2.4 m/s at 60 frames a second.
+constexpr unsigned ballFrames = 40;
+
+struct Check {
+    enum Config { plain, env, msaa, fogged, off, configs };
+    struct Shot {
+        std::string name;
+        Config config;
+        std::function<void(Check&)> draw;
+    };
+    render::Scene scene;
+    unsigned mirror = 0, rough = 0, post = 0, mirrored = 0, shifted = 0, wall = 0, wallMirrored = 0, thin = 0,
+             thinMirrored = 0, ball = 0, ballMirrored = 0;
+    std::filesystem::path shaders;
+    bool debug = false;
+    std::string canvas;
+    std::unique_ptr<gpu::Pipeline> pipeline;
+    Config current = configs;
+    std::vector<Shot> shots;
+    std::ostringstream checks;
+    std::vector<std::string> refusals;
+    materials::Environment sky;
+
+    Check(std::filesystem::path shaderDirectory, bool debugLayer, std::string canvasId = {})
+        : shaders(std::move(shaderDirectory)), debug(debugLayer), canvas(std::move(canvasId)) {
+        render::MeshBuilder b;
+        const auto unlit = [&](const char* name, glm::vec3 emissive) {
+            render::Material m{.name = name, .base = {0, 0, 0, 1}, .emissive = emissive};
+            m.unlit = true;
+            return b.material(m);
+        };
+        const auto glow = unlit("Post", postColour);
+        const auto blue = unlit("Wall", {.15f, .25f, .6f});
+        const auto red = unlit("Thin", {1, .1f, .05f});
+        const auto green = unlit("Ball", {.2f, 1, .3f});
+        const auto metal = [&](const char* name, float roughness) {
+            return b.material({.name = name, .base = glm::vec4(floorBase, 1), .roughness = roughness, .metallic = 1});
+        };
+        const auto flat = glm::rotate(at({0, 0, -5}), -pi / 2, {1, 0, 0});
+        mirror = unsigned(b.mesh(b.geometry(render::plane(40, 40)), metal("Mirror", .05f), flat).index());
+        rough = unsigned(b.mesh(b.geometry(render::plane(40, 40)), metal("Rough", .4f), flat).index());
+        const auto postShape = b.geometry(render::box(2 * postHalf, postHeight, 2 * postHalf));
+        post = unsigned(b.mesh(postShape, glow, at({0, postHeight / 2, 0})).index());
+        // The analytic mirror image: the post reflected in y = 0, seen with the floor hidden.
+        mirrored = unsigned(b.mesh(postShape, glow, at({0, -postHeight / 2, 0})).index());
+        // Control reference: the same image moved 2 pixels to the right.
+        shifted = unsigned(b.mesh(postShape, glow, at({.03f, -postHeight / 2, 0})).index());
+        const auto wallShape = b.geometry(render::plane(40, 40));
+        wall = unsigned(b.mesh(wallShape, blue, at({0, 20, -4})).index());
+        wallMirrored = unsigned(b.mesh(wallShape, blue, at({0, -20, -4})).index());
+        // A thin post in front of the wall: 8 cm wide, 1.2 m tall.
+        const auto thinShape = b.geometry(render::box(.08f, 1.2f, .08f));
+        thin = unsigned(b.mesh(thinShape, red, at({.6f, .6f, -1})).index());
+        thinMirrored = unsigned(b.mesh(thinShape, red, at({.6f, -.6f, -1})).index());
+        const auto ballShape = b.geometry(render::sphere(ballRadius));
+        ball = unsigned(b.mesh(ballShape, green, at({0, ballRadius, 1})).index());
+        ballMirrored = unsigned(b.mesh(ballShape, green, at({0, -ballRadius, 1})).index());
+        scene = b.finish();
+        // A uniform sky for the fallback: 0.3 in every direction.
+        std::vector<glm::vec3> texels(64 * 32, glm::vec3(.3f));
+        sky = materials::bakeEnvironment(64, 32, texels, 32, 64);
+        makeShots();
+    }
+
+    void use(Config config) {
+        if (pipeline && config == current)
+            return;
+        pipeline.reset();
+        gpu::Config c{.width = width, .height = height, .shaderDirectory = shaders, .debug = debug};
+        if (!canvas.empty())
+            c.canvas = canvas;
+        c.offscreenClear = {0, 0, 0, 1};
+        gpu::Quality q{.shadowResolution = 512, .photometric = true};
+        q.screenReflections = config != off;
+        if (config == env)
+            q.environment = &sky;
+        if (config == msaa)
+            q.sceneSamples = 4;
+        if (config == fogged)
+            q.fogTile = 8;
+        pipeline = std::make_unique<gpu::Pipeline>(scene, c, q);
+        current = config;
+    }
+    void show(std::initializer_list<unsigned> draws) {
+        for (auto& node : scene.nodes)
+            node.visible = false;
+        for (auto id : draws)
+            scene.nodes[scene.draws[id].node].visible = true;
+    }
+    void place(unsigned draw, glm::vec3 p) {
+        scene.nodes[scene.draws[draw].node].local = at(p);
+        scene.updateWorld();
+    }
+
+    static gpu::Lighting dark() {
+        gpu::Lighting l;
+        l.clear = {0, 0, 0, 1};
+        l.ambient = glm::vec3(0);
+        l.radiance = glm::vec3(0);
+        l.exposure = 1;
+        return l;
+    }
+    static gpu::Effects effects(bool measured = false) {
+        gpu::Effects e{.indirect = 0, .reflections = 1, .shadows = false, .samples = 1};
+        if (measured) {
+            e.measurement = gpu::Measurement::exposed;
+            e.channel = 1;
+        }
+        return e;
+    }
+    static render::ViewInput temporal(const render::Perspective& camera) {
+        return {.camera = camera, .width = width, .height = height, .sampling = render::Sampling::temporal, .jitter = true};
+    }
+    // Draw `frames` frames of one still view, the first a cut.
+    void settleView(render::ViewInput v, const gpu::Effects& fx, unsigned frames = settle,
+                    const gpu::Lighting& light = dark()) {
+        for (unsigned i = 0; i < frames; ++i) {
+            v.cut = i == 0;
+            pipeline->draw(v, light, fx);
+        }
+    }
+    glm::vec2 pixel(const render::Perspective& camera, glm::vec3 p) const {
+        const auto projected = camera.project(p);
+        return projected ? projected->uv * glm::vec2(width, height) : glm::vec2(-1);
+    }
+    void record(const std::string& line) { checks << line << '\n'; }
+    static std::string num(double v) {
+        std::ostringstream s;
+        s.precision(9);
+        s << v;
+        return s.str();
+    }
+    std::string px(glm::vec2 p) const { return "[" + num(p.x) + "," + num(p.y) + "]"; }
+    static const char* flag(bool control) { return control ? "true" : "false"; }
+
+    void makeShots();
+    void draw(size_t i) {
+        use(shots.at(i).config);
+        shots[i].draw(*this);
+    }
+    std::string describe() const {
+        std::string s = R"({"width":)" + std::to_string(width) + R"(,"height":)" + std::to_string(height) +
+                        R"(,"shots":[)";
+        for (size_t i = 0; i < shots.size(); ++i)
+            s += (i ? ",\"" : "\"") + shots[i].name + "\"";
+        s += R"(],"refusals":[)";
+        for (size_t i = 0; i < refusals.size(); ++i) {
+            std::string text;
+            for (char c : refusals[i])
+                text += c == '"' ? std::string("\\\"") : std::string(1, c);
+            s += (i ? ",\"" : "\"") + text + "\"";
+        }
+        std::string list, line;
+        std::istringstream in(checks.str());
+        for (bool first = true; std::getline(in, line); first = false)
+            list += (first ? "" : ",") + line;
+        return s + R"(],"checks":[)" + list + "]}";
+    }
+};
+
+inline void Check::makeShots() {
+    const auto add = [&](std::string name, Config config, std::function<void(Check&)> f) {
+        shots.push_back({std::move(name), config, std::move(f)});
+    };
+    // The floor pixels that reflect post heights 25, 50 and 75%: where the eye's ray to the mirrored
+    // point crosses y = 0. Fresnel there from the view's cosine.
+    const auto floorPoint = [](const render::Perspective& camera, float y) {
+        const glm::vec3 image{0, -y, postHalf};
+        if (camera.orthographic()) // Along the parallel ray through the image.
+            return image + camera.forward * (-image.y / camera.forward.y);
+        const auto d = image - camera.eye;
+        const float t = camera.eye.y / (camera.eye.y - image.y);
+        return camera.eye + d * t;
+    };
+    const auto cosine = [](const render::Perspective& camera, glm::vec3 p) {
+        return camera.orthographic() ? -camera.forward.y : glm::normalize(camera.eye - p).y;
+    };
+    const auto mirrorShots = [&](const std::string& suffix, Config config, const render::Perspective& camera,
+                                 bool hasEnv) {
+        const auto measuredMirror = [=](float strength) {
+            return [=](Check& c) {
+                c.show({c.mirror, c.post});
+                auto fx = effects(true);
+                fx.reflections = strength;
+                c.settleView(temporal(camera), fx);
+            };
+        };
+        add("mirror" + suffix, config, measuredMirror(1));
+        add("mirror-half" + suffix, config, measuredMirror(.5f)); // Control: half strength.
+        // The analytic image: the post reflected in the floor plane, floor hidden.
+        add("mirror-reference" + suffix, config, [=](Check& c) {
+            c.show({c.post, c.mirrored});
+            c.settleView(temporal(camera), effects(true));
+        });
+        add("mirror-shifted" + suffix, config, [=](Check& c) { // Control: 2 pixels to the side.
+            c.show({c.post, c.shifted});
+            c.settleView(temporal(camera), effects(true));
+        });
+        // Edges of the reflection, row by row from contact to tip, against the analytic image.
+        const auto contact = pixel(camera, {0, 0, postHalf}).y, tip = pixel(camera, {0, -postHeight, postHalf}).y;
+        for (const auto* other : {"mirror-reference", "mirror-shifted"})
+            record(R"({"kind":"edges","check":"mirror-edges)" + suffix + R"(","shot":"mirror)" + suffix +
+                   R"(","other":")" + other + suffix + R"(","rows":[)" + num(contact + 2) + "," + num(tip - 2) +
+                   R"(],"maximum":1,"control":)" + flag(std::string(other) == "mirror-shifted") + "}");
+        // Colour: post radiance times the split-sum Fresnel weight, within 3%. Energy: never
+        // above post times Schlick's Fresnel. Controls: half strength, and 0.9 of Schlick.
+        for (const float share : {.25f, .5f, .75f}) {
+            const auto p = floorPoint(camera, share * postHeight);
+            const float nv = cosine(camera, p);
+            const double weight = hasEnv ? -1 : gpu::detail::reflectionWeight(floorBase, .072f, nv).y;
+            const double schlick = floorBase.y + (1 - floorBase.y) * std::pow(1 - nv, 5);
+            const auto name = "mirror-colour" + suffix + "-" + std::to_string(int(share * 100));
+            const auto q = pixel(camera, p);
+            for (const auto* shot : {"mirror", "mirror-half"}) {
+                const bool control = std::string(shot) == "mirror-half";
+                if (weight > 0)
+                    record(R"({"kind":"value","check":")" + name + R"(","shot":")" + shot + suffix + R"(","px":)" +
+                           px(q) + R"(,"expected":)" + num(postColour.y * weight) +
+                           R"(,"tolerance":0.03,"control":)" + flag(control) + "}");
+            }
+            for (const double bound : {1., .9}) {
+                record(R"({"kind":"most","check":"mirror-energy)" + suffix + "-" + std::to_string(int(share * 100)) +
+                       R"(","shot":"mirror)" + suffix + R"(","px":)" + px(q) + R"(,"maximum":)" +
+                       num(bound * postColour.y * schlick) + R"(,"control":)" + flag(bound < 1) + "}");
+            }
+        }
+    };
+    mirrorShots("", plain, view(), false);
+    mirrorShots("-4x", msaa, view(), false);
+    mirrorShots("-ortho", plain, parallel(), false);
+    mirrorShots("-env", env, view(), true);
+
+    // Rough floor: the reflection widens further from contact. 10-90% edge widths at rows 15% and
+    // 85% of the way from contact to tip. Far at least 1.5 times near. Control: the mirror floor.
+    add("rough", plain, [](Check& c) {
+        c.show({c.rough, c.post});
+        c.settleView(temporal(view()), effects(true));
+    });
+    {
+        const auto contact = pixel(view(), {0, 0, postHalf}).y, tip = pixel(view(), {0, -postHeight, postHalf}).y;
+        const auto centre = pixel(view(), {0, 0, postHalf}).x;
+        for (const auto* shot : {"rough", "mirror"})
+            record(R"({"kind":"widen","check":"rough-widens","shot":")" + std::string(shot) + R"(","near":)" +
+                   num(contact + .15 * (tip - contact)) + R"(,"far":)" + num(contact + .85 * (tip - contact)) +
+                   R"(,"centre":)" + num(centre) + R"(,"factor":1.5,"control":)" +
+                   flag(std::string(shot) == "mirror") + "}");
+    }
+    // Noise on the rough floor: 30 frames after settling, the 99th percentile of per-pixel
+    // standard deviation at most 1.5 SDR codes where the same frames without reflections are still.
+    // Control: reflection strength alternating between 1 and 0.5 each frame.
+    const auto series = [=](const std::string& name, bool reflect, bool flicker) {
+        for (unsigned f = 0; f < 30; ++f)
+            add(name + "-" + std::to_string(f), env, [=](Check& c) {
+                c.show({c.rough, c.post});
+                auto fx = effects();
+                fx.reflections = !reflect ? 0.f : flicker && f % 2 ? .5f : 1.f;
+                if (f == 0)
+                    c.settleView(temporal(view()), fx);
+                else
+                    c.pipeline->draw(temporal(view()), dark(), fx);
+            });
+    };
+    series("noise", true, false);
+    series("noise-off", false, false);
+    series("noise-flicker", true, true);
+    {
+        const auto names = [](const std::string& base) {
+            std::string s = "[";
+            for (unsigned f = 0; f < 30; ++f)
+                s += (f ? ",\"" : "\"") + base + "-" + std::to_string(f) + "\"";
+            return s + "]";
+        };
+        const auto box = R"("columns":[200,760],"rows":[)" + num(pixel(view(), {0, 0, 2}).y) + ",500]";
+        record(R"({"kind":"stable","check":"rough-noise","series":)" + names("noise") + R"(,"mask":)" +
+               names("noise-off") + "," + box + R"(,"maximum":1.5,"control":false})");
+        record(R"({"kind":"stable","check":"rough-noise","series":)" + names("noise-flicker") + R"(,"mask":)" +
+               names("noise-off") + "," + box + R"(,"maximum":1.5,"control":true})");
+    }
+
+    // A ray leaving the image: the wall's reflection fades to the sky over the band without a
+    // step above 2 codes between neighbouring rows. Control: the narrowest band, 0.01.
+    const auto fade = [](float band) {
+        return [=](Check& c) {
+            c.show({c.mirror, c.wall});
+            auto fx = effects();
+            fx.screenReflections.edgeFade = band;
+            c.settleView(temporal(low()), fx);
+        };
+    };
+    add("fade", env, fade(.1f));
+    add("fade-sharp", env, fade(.01f));
+    for (const auto* shot : {"fade", "fade-sharp"})
+        record(R"({"kind":"steps","check":"edge-fade","shot":")" + std::string(shot) +
+               R"(","columns":[[300,308],[476,484],[652,660]],"rows":[)" + num(pixel(low(), {0, 0, -3.9f}).y + 4) +
+               R"(,530],"maximum":2,"control":)" + flag(std::string(shot) == "fade-sharp") + "}");
+
+    // A flat mirror with nothing above reflects only the sky: within 1 code of no reflections.
+    // Control: the post above it.
+    add("empty", env, [](Check& c) {
+        c.show({c.mirror});
+        c.settleView(temporal(view()), effects());
+    });
+    add("empty-off", env, [](Check& c) {
+        c.show({c.mirror});
+        auto fx = effects();
+        fx.reflections = 0;
+        c.settleView(temporal(view()), fx);
+    });
+    add("empty-post", env, [](Check& c) {
+        c.show({c.mirror, c.post});
+        c.settleView(temporal(view()), effects());
+    });
+    record(R"({"kind":"pixels","check":"no-self-hits","shot":"empty","other":"empty-off","rows":[280,540],"maximum":1,"control":false})");
+    record(R"({"kind":"pixels","check":"no-self-hits","shot":"empty-post","other":"empty-off","rows":[280,540],"maximum":1,"control":true})");
+
+    // A thin post in front of the far wall does not smear red along the floor behind it: red
+    // pixels outside its analytic reflection, widened by 3 pixels, at most 0.5% of that
+    // reflection's area. Control: a thickness of 100 m.
+    const auto thinShot = [](float thickness) {
+        return [=](Check& c) {
+            c.show({c.mirror, c.wall, c.thin});
+            c.place(c.wall, {0, 20, -6});
+            auto fx = effects();
+            fx.screenReflections.thickness = thickness;
+            c.settleView(temporal(view()), fx);
+            c.place(c.wall, {0, 20, -4});
+        };
+    };
+    add("thin", plain, thinShot(.3f));
+    add("thin-thick", plain, thinShot(100));
+    add("thin-reference", plain, [](Check& c) {
+        c.show({c.wall, c.wallMirrored, c.thin, c.thinMirrored});
+        c.place(c.wall, {0, 20, -6});
+        c.place(c.wallMirrored, {0, -20, -6});
+        auto fx = effects();
+        fx.reflections = 0;
+        c.settleView(temporal(view()), fx);
+        c.place(c.wall, {0, 20, -4});
+        c.place(c.wallMirrored, {0, -20, -4});
+    });
+    for (const auto* shot : {"thin", "thin-thick"})
+        record(R"({"kind":"smear","check":"thin-post","shot":")" + std::string(shot) +
+               R"(","other":"thin-reference","rows":[)" + num(pixel(view(), {.6f, 0, -.96f}).y) +
+               R"(,540],"grow":3,"maximum":0.005,"control":)" + flag(std::string(shot) == "thin-thick") + "}");
+
+    // After a cut no reflection of the previous view remains two frames later: within 2 codes
+    // (8x8 means) of a new pipeline's second frame of the new view. Control: the same switch
+    // without the cut.
+    const auto cutShot = [](bool cut) {
+        return [=](Check& c) {
+            c.show({c.mirror, c.post});
+            c.settleView(temporal(view()), effects());
+            c.show({c.mirror, c.ball});
+            c.place(c.ball, {0, ballRadius, -4});
+            auto next = temporal(aside());
+            for (unsigned i = 0; i < 2; ++i) {
+                next.cut = cut && i == 0;
+                c.pipeline->draw(next, dark(), effects());
+            }
+            c.place(c.ball, {0, ballRadius, 1});
+        };
+    };
+    add("cut", env, cutShot(true));
+    add("cut-uncut", env, cutShot(false));
+    add("cut-fresh", env, [](Check& c) {
+        c.pipeline.reset();
+        c.current = configs;
+        c.use(env);
+        c.show({c.mirror, c.ball});
+        c.place(c.ball, {0, ballRadius, -4});
+        c.settleView(temporal(aside()), effects(), 2);
+        c.place(c.ball, {0, ballRadius, 1});
+    });
+    record(R"({"kind":"blocks","check":"cut","shot":"cut","other":"cut-fresh","rows":[0,540],"maximum":2,"control":false})");
+    record(R"({"kind":"blocks","check":"cut","shot":"cut-uncut","other":"cut-fresh","rows":[0,540],"maximum":2,"control":true})");
+
+    // A ball rolling over the mirror at 2.4 m/s: its reflection is one frame late. The lag of
+    // the reflection's centre behind the analytic image at most one frame of motion plus a pixel,
+    // and the trail behind it reported. Control: the analytic image three frames ahead.
+    const auto rolling = [](bool reference, int ahead) {
+        return [=](Check& c) {
+            c.show(reference ? std::initializer_list<unsigned>{c.ball, c.ballMirrored}
+                             : std::initializer_list<unsigned>{c.mirror, c.ball});
+            auto v = temporal(view());
+            for (unsigned i = 0; i < ballFrames; ++i) {
+                const float x = -.8f + ballStep * float(i);
+                c.place(c.ball, {x, ballRadius, 1});
+                c.place(c.ballMirrored, {x + ballStep * float(ahead), -ballRadius, 1});
+                v.cut = i == 0;
+                c.pipeline->draw(v, dark(), effects());
+            }
+            c.place(c.ball, {0, ballRadius, 1});
+            c.place(c.ballMirrored, {0, -ballRadius, 1});
+        };
+    };
+    add("ball", plain, rolling(false, 0));
+    add("ball-reference", plain, rolling(true, 0));
+    add("ball-ahead", plain, rolling(true, 3));
+    {
+        const float x = -.8f + ballStep * float(ballFrames - 1);
+        const auto stepPx = pixel(view(), {x + ballStep, -ballRadius, 1}).x - pixel(view(), {x, -ballRadius, 1}).x;
+        const auto top = pixel(view(), {x, 0, 1 + ballRadius}).y + 1;
+        for (const auto* other : {"ball-reference", "ball-ahead"})
+            record(R"({"kind":"lag","check":"ball-lag","shot":"ball","other":")" + std::string(other) +
+                   R"(","rows":[)" + num(top) + "," + num(pixel(view(), {x, -2 * ballRadius, 1 - ballRadius}).y + 4) +
+                   R"(],"step":)" + num(stepPx) + R"(,"maximum":)" + num(stepPx + 1) + R"(,"control":)" +
+                   flag(std::string(other) == "ball-ahead") + "}");
+    }
+
+    // A render target keeps its own source: drawn between window frames it matches the target
+    // drawn alone within 2 codes. Control: the window's view.
+    const auto targetShot = [](bool interleaved) {
+        return [=](Check& c) {
+            c.show({c.mirror, c.post, c.wall});
+            const gpu::RenderTarget target{width, height};
+            c.pipeline->setTargets(std::span(&target, 1));
+            auto window = temporal(low());
+            auto other = temporal(view());
+            for (unsigned i = 0; i < settle; ++i) {
+                window.cut = other.cut = i == 0;
+                if (interleaved)
+                    c.pipeline->draw(window, dark(), effects());
+                c.pipeline->renderTo(0, other, dark(), effects());
+                gpu::Hud hud;
+                hud.target(0, {0, 0, float(width), float(height)});
+                c.pipeline->present(hud);
+            }
+            c.pipeline->setTargets({});
+        };
+    };
+    add("target", env, targetShot(true));
+    add("target-alone", env, targetShot(false));
+    add("target-window", env, [](Check& c) {
+        c.show({c.mirror, c.post, c.wall});
+        c.settleView(temporal(low()), effects());
+    });
+    record(R"({"kind":"blocks","check":"target","shot":"target","other":"target-alone","rows":[0,540],"maximum":2,"control":false})");
+    record(R"({"kind":"blocks","check":"target","shot":"target-window","other":"target-alone","rows":[0,540],"maximum":2,"control":true})");
+
+    // Off: reserved but at strength 0 draws exactly what a pipeline without reflections draws.
+    // Control: strength 1.
+    add("off-reserved", env, [](Check& c) {
+        c.show({c.mirror, c.post});
+        auto fx = effects();
+        fx.reflections = 0;
+        c.settleView(temporal(view()), fx);
+    });
+    add("off-on", env, [](Check& c) {
+        c.show({c.mirror, c.post});
+        c.settleView(temporal(view()), effects());
+    });
+    add("off-absent", off, [](Check& c) {
+        c.pipeline.reset();
+        c.current = configs;
+        gpu::Config cfg{.width = width, .height = height, .shaderDirectory = c.shaders, .debug = c.debug};
+        if (!c.canvas.empty())
+            cfg.canvas = c.canvas;
+        cfg.offscreenClear = {0, 0, 0, 1};
+        gpu::Quality q{.shadowResolution = 512, .photometric = true};
+        q.environment = &c.sky;
+        c.pipeline = std::make_unique<gpu::Pipeline>(c.scene, cfg, q);
+        c.show({c.mirror, c.post});
+        auto fx = effects();
+        fx.reflections = 0;
+        c.settleView(temporal(view()), fx); // current stays unset: the next shot makes its own.
+    });
+    record(R"({"kind":"same","check":"off-path","shot":"off-reserved","other":"off-absent","control":false})");
+    record(R"({"kind":"same","check":"off-path","shot":"off-on","other":"off-absent","control":true})");
+
+    // Fog: the reflection reads the fogged previous frame, so the fog between the floor and the
+    // post counts twice and its in-scatter once more. Reported against the mirrored post in the
+    // same fog, the true path. Decision in docs/reflections.md#fog.
+    const auto fogShot = [](bool reference) {
+        return [=](Check& c) {
+            c.show(reference ? std::initializer_list<unsigned>{c.post, c.mirrored}
+                             : std::initializer_list<unsigned>{c.mirror, c.post});
+            auto fx = effects(true);
+            fx.fog.extinction = .08f;
+            fx.fog.albedo = glm::vec3(0);
+            fx.fog.distance = 32;
+            c.settleView(temporal(view()), fx);
+        };
+    };
+    add("fog", fogged, fogShot(false));
+    add("fog-reference", fogged, fogShot(true));
+    {
+        const auto p = floorPoint(view(), .5f * postHeight);
+        const float nv = glm::normalize(view().eye - p).y;
+        record(R"({"kind":"ratio","check":"fog-error","shot":"fog","other":"fog-reference","px":)" +
+               px(pixel(view(), p)) + R"(,"weight":)" +
+               num(gpu::detail::reflectionWeight(floorBase, .072f, nv).y) + "}");
+    }
+
+    // Refused combinations and settings name what to change. A refused draw keeps the pipeline:
+    // the next good frame draws.
+    add("refusals", plain, [](Check& c) {
+        c.refusals.clear();
+        const auto attempt = [&](auto&& f) {
+            try {
+                f();
+                c.refusals.push_back("accepted");
+            } catch (const std::invalid_argument& e) {
+                c.refusals.push_back(e.what());
+            }
+        };
+        gpu::Config cfg{.width = 64, .height = 64, .shaderDirectory = c.shaders, .debug = c.debug};
+        if (!c.canvas.empty())
+            cfg.canvas = c.canvas;
+        attempt([&] {
+            gpu::Quality q{.photometric = false};
+            q.screenReflections = true;
+            gpu::Pipeline p(c.scene, cfg, q);
+        });
+        attempt([&] {
+            gpu::Quality q{.photometric = true};
+            q.screenReflections = true;
+            q.alternateRaster = gpu::RasterProfile{4, 1024};
+            gpu::Pipeline p(c.scene, cfg, q);
+        });
+        attempt([&] {
+            gpu::Quality q{.photometric = true};
+            q.screenReflections = true;
+            q.sceneSamples = 4;
+            q.sampleCutouts = true;
+            gpu::Pipeline p(c.scene, cfg, q);
+        });
+        c.show({c.mirror, c.post});
+        attempt([&] {
+            gpu::Effects fx = effects();
+            fx.reflections = 1.5f;
+            c.pipeline->draw(temporal(view()), dark(), fx);
+        });
+        attempt([&] {
+            gpu::Effects fx = effects();
+            fx.screenReflections.maxDistance = 0;
+            c.pipeline->draw(temporal(view()), dark(), fx);
+        });
+        c.settleView(temporal(view()), effects(true));
+    });
+    record(R"({"kind":"value","check":"refusal-recovers","shot":"refusals","px":)" +
+           px(pixel(view(), floorPoint(view(), .5f * postHeight))) + R"(,"expected":)" +
+           num(postColour.y * gpu::detail::reflectionWeight(
+                                  floorBase, .072f, glm::normalize(view().eye - floorPoint(view(), .8f)).y).y) +
+           R"(,"tolerance":0.03,"control":false})");
+}
+
+} // namespace reflectcheck
