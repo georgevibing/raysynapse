@@ -842,6 +842,10 @@ int lobesMain(const fs::path& root, const fs::path& out, bool debug) {
             check.reference(step.setup, out / (std::string(step.name) + ".ppm"));
     }
     check.reference(lobecheck::Setup::row, out / "row-negative.ppm", true);
+    for (const auto setup : {lobecheck::Setup::rowExposureDim, lobecheck::Setup::rowExposureBright})
+        check.reference(setup, out / (std::string(setup == lobecheck::Setup::rowExposureDim ? "row-exposure-dim" : "row-exposure-bright") +
+                                       "-unexposed.ppm"),
+                        false, true);
     auto slab = check.slabReference();
     slab.colour.write(out / "slab.ppm");
     slab.mask.write(out / "slab.mask.ppm");

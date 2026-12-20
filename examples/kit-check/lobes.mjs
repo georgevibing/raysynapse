@@ -14,7 +14,9 @@ import { join } from 'node:path';
 import { PNG } from 'pngjs';
 
 const ROWS = ['row', 'row-4x', 'row-pages', 'row-target', 'row-output', 'row-off', 'row-blend', 'row-cutout',
-  'row-cascades', 'row-maps'];
+  'row-cascades', 'row-maps', 'row-exposure-dim', 'row-exposure-bright', 'row-hdr', 'row-resized'];
+// Negative controls for automatic exposure: glass showing the scene behind it without the gain.
+const EXPOSURE_CONTROLS = ['row-exposure-dim', 'row-exposure-bright'];
 // Negative controls for the lobe maps, compared with the row-maps reference: each must miss.
 const MAP_CONTROLS = { 'row-maps-swapped': ['thin', 'sheen', 'specular', 'all'], 'row-maps-flipped': ['anisotropy', 'all'] };
 const SHADOWS = ['shadow', 'shadow-pages', 'shadow-cascades', 'shadow-off'];
@@ -229,6 +231,12 @@ export function checkLobes(dir, references = dir) {
   lines.push('negative control, row without sheen and transmission: ' + broken.map((r) => `${r.ball} ${r.mean.toFixed(2)}`).join(', '));
   for (const name of ['sheen', 'thin', 'volume', 'all'])
     assert(broken.find((r) => r.ball === name).mean > 3, `negative control passed for ${name}`);
+  for (const step of EXPOSURE_CONTROLS) {
+    const results = compare(read(step), ref(`${step}-unexposed`), ref(`${step}.mask`));
+    lines.push(`negative control, ${step} with unexposed glass: ` + results.map((r) => `${r.ball} ${r.mean.toFixed(2)}`).join(', '));
+    for (const name of ['thin', 'volume'])
+      assert(results.find((r) => r.ball === name).mean > TIGHT, `negative control passed for ${name} in ${step}`);
+  }
   for (const [step, names] of Object.entries(MAP_CONTROLS)) {
     const results = compare(read(step), ref('row-maps'), ref('row-maps.mask'));
     lines.push(`negative control, ${step}: ` + results.map((r) => `${r.ball} ${r.mean.toFixed(2)}`).join(', '));

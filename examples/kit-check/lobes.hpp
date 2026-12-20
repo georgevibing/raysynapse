@@ -39,6 +39,10 @@ enum class Setup {
     rowMaps,
     rowMapsSwapped,
     rowMapsFlipped,
+    rowExposureDim,
+    rowExposureBright,
+    rowHdr,
+    rowResized,
     furnace,
     slab,
     slab4,
@@ -68,6 +72,10 @@ constexpr std::array steps{Step{"row", Setup::row},
                            Step{"row-maps", Setup::rowMaps},
                            Step{"row-maps-swapped", Setup::rowMapsSwapped},
                            Step{"row-maps-flipped", Setup::rowMapsFlipped},
+                           Step{"row-exposure-dim", Setup::rowExposureDim},
+                           Step{"row-exposure-bright", Setup::rowExposureBright},
+                           Step{"row-hdr", Setup::rowHdr},
+                           Step{"row-resized", Setup::rowResized},
                            Step{"furnace", Setup::furnace},
                            Step{"slab", Setup::slab},
                            Step{"slab-4x", Setup::slab4},
@@ -89,6 +97,18 @@ inline bool lobesOn(Setup s) { return s != Setup::rowOff && s != Setup::shadowOf
 // Row blending: every ball at this opacity. Row cutout: even balls below the cutoff.
 constexpr float blendAlpha = .6f, cutAlpha = .3f, cutoff = .5f;
 inline bool cutAway(Setup s, std::size_t ball) { return s == Setup::rowCutout && ball % 2 == 0; }
+
+// Row exposure: automatic exposure held at this gain by equal limits. The first frame is a cut,
+// which jumps to it, and stores the scene at Lighting::exposure = 1 / gain, so the pre-exposure
+// the scene copy holds differs from the displayed gain. Every other step shows gain 1.
+inline bool isExposure(Setup s) { return s == Setup::rowExposureDim || s == Setup::rowExposureBright; }
+inline double exposureGain(Setup s) {
+    return s == Setup::rowExposureDim ? .5 : s == Setup::rowExposureBright ? 2 : 1;
+}
+// Row HDR: HDR output with headroom 1 (peak = paper white), which shows the SDR picture.
+// Row resized: the first frame at two thirds of the view, then full size, HDR on and off, and
+// the captured frame in SDR. Both compare with the row reference.
+inline bool usesOutput(Setup s) { return s == Setup::rowOutput || isExposure(s) || s == Setup::rowHdr || s == Setup::rowResized; }
 
 // Row maps: one 1 x 8 texture per MaterialLobes map, band A in the top half of the sphere's V
 // and band B in the bottom half. The controls bind the transmission and specular maps and the
@@ -395,7 +415,7 @@ struct Check {
             quality.shadowPages = 24;
         if (setup == Setup::rowCascades || setup == Setup::shadowCascades)
             quality.shadowPages = 4;
-        if (setup == Setup::rowOutput)
+        if (usesOutput(setup))
             quality.outputPass = true;
         if (setup == Setup::furnace) {
             if (!environment) {
@@ -480,6 +500,34 @@ struct Check {
         if (yard)
             effects.center = yardCentre;
         const auto view = slab ? slabView() : yard ? yardView() : rowView();
+        if (isExposure(setup)) {
+            const auto ev = float(std::log2(1 / (1.2 * exposureGain(setup))));
+            effects.exposure = {.mode = gpu::ExposureMode::automatic, .minimum = ev, .maximum = ev, .seconds = 1 / 60.f};
+            light.exposure = float(1 / exposureGain(setup));
+        }
+        if (setup == Setup::rowHdr) {
+            pipeline->setOutput({.hdr = gpu::Hdr::always, .paperWhite = 203, .peak = 203});
+            pipeline->draw(view, light, effects);
+            if (!pipeline->output().hdr)
+                throw std::runtime_error("row-hdr: HDR output was not used: " + pipeline->output().reason);
+            return;
+        }
+        if (setup == Setup::rowResized) {
+            auto small = view;
+            small.width = W * 2 / 3, small.height = H * 2 / 3;
+            pipeline->resize(small.width, small.height);
+            pipeline->draw(small, light, effects);
+            pipeline->resize(W, H);
+            pipeline->draw(view, light, effects);
+            pipeline->setOutput({.hdr = gpu::Hdr::always, .paperWhite = 203, .peak = 203});
+            pipeline->draw(view, light, effects);
+            const bool shown = pipeline->output().hdr;
+            pipeline->setOutput({});
+            pipeline->draw(view, light, effects);
+            if (!shown || pipeline->output().hdr)
+                throw std::runtime_error("row-resized: HDR output did not turn on and off");
+            return;
+        }
         if (setup == Setup::rowTarget) {
             const gpu::RenderTarget target{W, H};
             gpu::Hud hud;
@@ -605,8 +653,11 @@ struct Check {
 
     // Reference, mask and JSON notes for one step. Mask red: ball index + 1 where compared.
     // Green 255: furnace pixel. `broken` writes the negative control instead.
-    void reference(Setup setup, const fs::path& out, bool broken = false) const {
+    // `unexposed` writes the exposure negative control: glass shows the scene behind it without
+    // the displayed gain, as if the copy were exposed twice.
+    void reference(Setup setup, const fs::path& out, bool broken = false, bool unexposed = false) const {
         Image colour, mask;
+        const double gain = exposureGain(setup);
         const bool furnace = setup == Setup::furnace, lobed = lobesOn(setup);
         const auto& balls = furnace ? white : row;
         const auto view = rowView();
@@ -616,7 +667,7 @@ struct Check {
                 const auto ray = view.camera.ray((x + .5f) / W, (y + .5f) / H);
                 const auto hit = ray ? trace(*ray, furnace) : std::nullopt;
                 if (!hit) {
-                    colour.set(x, y, display(background));
+                    colour.set(x, y, display(background * gain));
                     continue;
                 }
                 const glm::dvec3 p = glm::dvec3(ray->origin) + hit->t * glm::dvec3(ray->direction);
@@ -642,13 +693,14 @@ struct Check {
                     // A uniform environment of the background radiance: the furnace bound only.
                     hdr = background;
                 }
+                hdr *= gain;
                 if (lobed && !furnace)
-                    hdr += passed(balls[hit->index], n, v, background, lobes);
+                    hdr += passed(balls[hit->index], n, v, background, lobes) * (unexposed ? 1 : gain);
                 // Straight alpha over the clear colour. The scene copy holds no blended surface.
                 if (setup == Setup::rowBlend)
-                    hdr = hdr * double(blendAlpha) + background * (1 - double(blendAlpha));
+                    hdr = hdr * double(blendAlpha) + background * gain * (1 - double(blendAlpha));
                 if (cutAway(setup, hit->index))
-                    hdr = background;
+                    hdr = background * gain;
                 colour.set(x, y, display(hdr));
                 const double l = glm::dot(n, glm::normalize(glm::dvec3(sunDirection)));
                 const bool edge = glm::dot(n, v) < .3 ||
