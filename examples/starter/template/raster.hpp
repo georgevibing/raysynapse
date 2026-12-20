@@ -32,9 +32,12 @@ struct Level {
     // Screen-space reflections on glossy surfaces (roughness under 0.5), traced in the previous
     // frame. They cost a half-size image pyramid and 0.14 ms on a mirror floor, 0.48 ms on a
     // rough one, at 1672x941 on the RTX 4090 test machine (docs/reflections.md#cost). Off by
-    // default: objects thinner than 0.3 m smear in their reflection, and in a single frame a
-    // rough reflection keeps the width of its object (docs/reflections.md#limits). To try it, set
-    // reflections to true for High and add engine_stage_reflections(game) to CMakeLists.txt.
+    // default: objects thinner than the 0.3 m thickness still draw a little wider in their
+    // reflection, and the far tip of a mirror reflection can fall short by a few pixels
+    // (docs/reflections.md#limits). The stock ground has roughness 0.9 (host/world.hpp), above
+    // maxRoughness, so it shows no reflection: for a reflective floor set the Ground material's
+    // .roughness to .3f there. To try it, set reflections to true for High and add
+    // engine_stage_reflections(game) to CMakeLists.txt.
     bool reflections = false;
 };
 inline constexpr Level levels[]{
