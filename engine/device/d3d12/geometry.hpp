@@ -30,8 +30,11 @@ struct Binding {
     bool maps = true;
 };
 
-// Synchronous one-level HDR upload. The caller retains the CPU data.
+// Synchronous one-level RGBA16F or RGBA8 upload. The caller retains the CPU data.
 Resource uploadAtlas(Context& context, unsigned width, unsigned height, std::span<const uint16_t> rgba);
+Resource uploadAtlas(Context& context, unsigned width, unsigned height, std::span<const uint8_t> rgba);
+// Synchronous array upload. All slices must have matching extents, mip counts and formats.
+Resource uploadArray(Context& context, std::span<const render::Texture> layers);
 
 struct UploadBatch {
     ComPtr<ID3D12CommandAllocator> allocator;

@@ -27,6 +27,66 @@ namespace engine::materials {
 struct Environment;
 }
 namespace engine::gpu {
+// Application-authored photometric resolve. Borrowed only during construction.
+// Supply one tightly packed image, or one or more matching mip chains.
+struct ResolveTexture {
+    std::span<const render::Texture> layers{}; // One is 2D. Two or more form a 2D array.
+    unsigned width{}, height{};
+    std::span<const uint16_t> rgba16f{};
+    std::span<const uint8_t> rgba8{};
+};
+enum class ResolveSampler { nearestClamp, linearClamp, linearRepeat, anisotropicRepeat };
+struct ResolveProgram {
+    static constexpr unsigned maxTextures = 12, maxSamplers = 4;
+    std::span<const ResolveTexture> textures{};
+    std::span<const ResolveSampler> samplers{};
+};
+struct ResolveFrame {
+    bool enabled = false;
+    std::array<glm::vec4, 9> parameters{};
+    bool operator==(const ResolveFrame&) const = default;
+};
+
+// A host-defined Slang program staged with engine_stage_field. Counts are
+// float4 records. No dimensions, topology or time units are imposed.
+struct FieldProgram {
+    static constexpr unsigned maxRecords = 65535 * 64;
+    unsigned inputs{}, states{};
+    bool graph = false; // Use engine_stage_field_graph and explicit passes.
+    [[nodiscard]] bool enabled() const { return inputs != 0; }
+};
+
+// Logical resources are slices of one persistent arena of float4 records.
+// Ordering between conflicting accesses must be explicit, including across aliases.
+enum class FieldAccess : uint32_t { read = 1, write, atomic };
+struct FieldRange {
+    unsigned first{}, count{};
+    FieldAccess access = FieldAccess::read;
+};
+struct FieldNode {
+    static constexpr unsigned maxBindings = 12;
+    unsigned kernel{}, lanes{};
+    std::span<const FieldRange> bindings{};
+    std::span<const unsigned> after{}; // Indices in FieldFrame::passes, in any order.
+};
+
+struct FieldCopy {
+    static constexpr unsigned maxRecords = 65536, slots = 3;
+    uint64_t tag{}; // Zero disables the request. Reuse a tag only after consuming it.
+    unsigned first{}, count{};
+};
+
+struct FieldFrame {
+    static constexpr unsigned maxSteps = 64;
+    // Borrowed until draw returns. An empty span bypasses both hooks.
+    std::span<const glm::vec4> inputs{};
+    unsigned steps = 1;                  // Zero renders the retained state without stepping.
+    bool reset = false;                  // Clear state before stepping, independent of camera cuts.
+    std::span<const FieldNode> passes{}; // Graph mode only. Empty pauses simulation.
+    FieldCopy copy{};                    // Optional snapshot after the last update, including on pause.
+    void validate(FieldProgram program) const;
+};
+
 namespace detail {
 struct TerrainPack;
 }
@@ -160,6 +220,8 @@ struct Quality {
     // Opt in once at creation. A single-sampled view still uses the stock full-size resolve.
     TemporalScale temporalScale = TemporalScale::off;
     TemporalHistory temporalHistory = TemporalHistory::automatic; // output caps an opted-in view at output resolution.
+    const ResolveProgram* resolve = nullptr; // Stage with engine_stage_resolve.
+    FieldProgram field{};
 };
 
 #ifdef ENGINE_STUDIO_BENCHMARK
@@ -275,6 +337,7 @@ struct Effects {
     bool disableLobes = false;
     DiffuseLight diffuseLight = DiffuseLight::off;
     unsigned diffuseSamples = 8; // 4, 8 or 16 area samples and four times as many visibility rays.
+    ResolveFrame resolve{};
     bool operator==(const Effects&) const = default;
 
     [[nodiscard]] float motionStart(unsigned firstDynamic, std::size_t drawCount) const {
@@ -496,18 +559,29 @@ class Pipeline final {
     // Lighting changes invalidate history unless continuous motion is declared.
     // A window draw restarts every render target's history. For temporal targets draw every
     // view, the window included, with renderTo and present. See docs/display.md.
+    // Poll on the submitting thread. False means pending, true consumes the snapshot.
+    // Unknown tags and spans of the wrong length are rejected without consuming data.
+    bool pollField(uint64_t tag, std::span<glm::vec4> destination);
+
+    // Convenience overload for callers using ordinary scene policy and no bend.
+    void drawField(render::ViewInput input, FieldFrame field, const Lighting& lighting = {},
+                   const Effects& effects = {}) {
+        draw(input, lighting, effects, render::ScenePolicy{}, nullptr, nullptr, field);
+    }
+
+    // Lighting changes invalidate history unless continuous motion is declared.
     // Optional snapshot is overwritten, never retained. views == 1 only
     // after a successful submission. Counts exclude HUD, resolves and shadows.
     template <class Policy = render::ScenePolicy>
     void draw(render::ViewInput input, const Lighting& lighting = {}, const Effects& effects = {},
               Policy&& policy = Policy{}, const render::Bend* bend = nullptr,
-              FrameStats::Totals* stats = nullptr) {
+              FrameStats::Totals* stats = nullptr, FieldFrame field = {}) {
         if (stats)
             *stats = {};
         if (batch)
             throw std::logic_error("Present offscreen views before drawing to the window");
         run(renderer, direct, UINT32_MAX, width, height, input, lighting, effects,
-            std::forward<Policy>(policy), bend, stats);
+            std::forward<Policy>(policy), bend, stats, field);
         for (auto& view : views)
             view->renderer.reset();
     }
@@ -549,6 +623,7 @@ class Pipeline final {
     static constexpr unsigned triangleBegin = diffuseBegin + (4u << 20);
     static constexpr unsigned diffuseEnd = triangleBegin + (12u << 20);
     struct Packet : render::FramePacket<1> {
+        FieldFrame field{};
         TemporalState temporal{};
         unsigned target = UINT32_MAX;
         glm::vec2 clipPlanes{};
@@ -621,6 +696,8 @@ class Pipeline final {
     void switchRaster();
     size_t bendSize{};
     const void* skinningSetup{}; // Quality::skinning, to compare with Scene::poser.
+    FieldProgram fieldProgram{};
+    bool customResolve = false, lastBypass = true;
     bool photometric = false, reversedDepth = false, directionalRefinement = false;
     bool layerInspection = false;
     size_t shaderCount = 0;
@@ -718,7 +795,15 @@ class Pipeline final {
     template <class Policy>
     void run(render::Renderer<1, Packet>& active, History& history, unsigned target, unsigned w,
              unsigned h, render::ViewInput input, const Lighting& lighting, Effects effects,
-             Policy&& policy, const render::Bend* bend, FrameStats::Totals* stats) {
+             Policy&& policy, const render::Bend* bend, FrameStats::Totals* stats,
+             FieldFrame field = {}) {
+        field.validate(fieldProgram);
+        if (!field.inputs.empty() && effects.measurement != Measurement::none)
+            throw std::invalid_argument("Disable the field for photometric measurement");
+        if ((!field.inputs.empty() || effects.resolve.enabled) &&
+            (input.camera.orthographic() || effects.finish.inspectsSurface()))
+            throw std::invalid_argument("Use a perspective camera without surface inspection for custom shading");
+        input.cut |= field.reset || (field.inputs.empty() != lastBypass);
         effects.packedMotion.infer(gpuDeformation || active.source().packedMotion ||
                                    effects.firstPackedDraw != UINT32_MAX);
         effects.filterNormals.infer(effects.jointFiltering);
@@ -795,6 +880,9 @@ class Pipeline final {
                 lastOrder = order->order(active.output().transparent, packet.instances, input.camera);
             // Backend validation and presentation use output dimensions. The scene
             // constants, viewport and light selection use the prepared internal size.
+            if (effects.resolve.enabled && !packet.transparent.empty())
+                throw std::invalid_argument("Custom resolve needs opaque or cutout geometry");
+            active.output().field = field;
             active.output().target = target;
             active.output().clipPlanes = {input.camera.nearClip, input.camera.farClip};
             active.output().camera = input.camera;
@@ -834,13 +922,18 @@ class Pipeline final {
                     }
                 }
             } else {
+                if (field.copy.tag)
+                    throw std::runtime_error("No field copy submitted. Retry when the surface is available");
                 if (stats)
                     *stats = {};
                 if (shadowSet)
                     shadowSet->reset();
                 active.reset();
             }
+            active.output().field = {};
+            lastBypass = field.inputs.empty();
         } catch (...) {
+            active.output().field = {};
             lastDiffuse.clear();
             if (stats)
                 *stats = {};

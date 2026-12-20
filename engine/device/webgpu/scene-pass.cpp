@@ -325,10 +325,17 @@ void ScenePass::validateMap(const render::Texture& src) const {
 
 TextureView ScenePass::uploadMap(const render::Texture& src) const {
     const auto resolved = gpu::detail::resolveTexture(src, compression, "WebGPU setMaterialMaps");
-    const auto& ready = resolved.texture();
-    auto target = image({ready.width, ready.height, 1}, format(ready.format),
-                        TextureUsage::TextureBinding | TextureUsage::CopyDst, ready.levels);
-    upload(target.texture, ready, 0);
+    return uploadLayers({&resolved.texture(), 1});
+}
+
+TextureView ScenePass::uploadLayers(std::span<const render::Texture> layers) const {
+    if (layers.empty() || layers.size() > limits.maxTextureArrayLayers)
+        throw std::invalid_argument("Invalid WebGPU texture layer count");
+    const auto& src = layers.front();
+    auto target = image({src.width, src.height, unsigned(layers.size())}, format(src.format),
+                        TextureUsage::TextureBinding | TextureUsage::CopyDst, src.levels);
+    for (unsigned i = 0; i < layers.size(); ++i)
+        upload(target.texture, layers[i], i);
     return target.view;
 }
 
@@ -354,7 +361,10 @@ void ScenePass::upload(const wgpu::Texture& dest, const render::Texture& src, un
 }
 
 BindGroupLayout ScenePass::layout(std::initializer_list<BindGroupLayoutEntry> entries) const {
-    BindGroupLayoutDescriptor d{.entryCount = entries.size(), .entries = entries.begin()};
+    return layout(std::span(entries));
+}
+BindGroupLayout ScenePass::layout(std::span<const BindGroupLayoutEntry> entries) const {
+    BindGroupLayoutDescriptor d{.entryCount = entries.size(), .entries = entries.data()};
     auto made = gpu.CreateBindGroupLayout(&d);
     unsigned textures = 0;
     for (const auto& e : entries)

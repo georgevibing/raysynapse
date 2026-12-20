@@ -118,12 +118,6 @@ class Upload {
             desc.DepthOrArraySize = volume.depth;
             break;
         }
-        std::array<D3D12_PLACED_SUBRESOURCE_FOOTPRINT, D3D12_REQ_MIP_LEVELS> layouts{};
-        std::array<UINT, D3D12_REQ_MIP_LEVELS> rows{};
-        std::array<UINT64, D3D12_REQ_MIP_LEVELS> rowSizes{};
-        UINT64 bytes{};
-        context.gpu->GetCopyableFootprints(&desc, 0, source.levels, 0, layouts.data(), rows.data(),
-                                           rowSizes.data(), &bytes);
         Resource target;
         if (reuse) {
             const auto prior = reuse->GetDesc();
@@ -137,6 +131,46 @@ class Upload {
         if (!target)
             target = context.create(desc, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_HEAP_TYPE_DEFAULT,
                                     std::format(L"Scene texture {}", index));
+        copyImage(target, desc, source, pixels, 0);
+        transition(*list.Get(), *target.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+                   D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
+        return target;
+    }
+
+    Resource array(std::span<const Texture> layers) {
+        if (layers.empty() || layers.size() > D3D12_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION)
+            throw std::invalid_argument("Invalid texture array size");
+        const auto& src = layers.front();
+        if (!src.width || !src.height || !src.levels || src.width > D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION ||
+            src.height > D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION ||
+            src.levels > unsigned(std::bit_width(std::max(src.width, src.height))))
+            throw std::invalid_argument("Invalid texture array extent or mip count");
+        auto desc = imageDesc(src.width, src.height, mapFormat(src.format), D3D12_RESOURCE_FLAG_NONE,
+                              static_cast<UINT16>(src.levels));
+        desc.DepthOrArraySize = static_cast<UINT16>(layers.size());
+        auto target =
+            context.create(desc, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_HEAP_TYPE_DEFAULT, L"Texture array");
+        for (UINT i = 0; i < layers.size(); ++i) {
+            const auto& layer = layers[i];
+            if (src.width != layer.width || src.height != layer.height || src.levels != layer.levels ||
+                src.format != layer.format)
+                throw std::invalid_argument("Incompatible texture array layer");
+            copyImage(target, desc, layer, std::as_bytes(std::span(layer.bytes)), i * src.levels);
+        }
+        transition(*list.Get(), *target.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+                   D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
+        return target;
+    }
+
+  private:
+    void copyImage(const Resource& target, const D3D12_RESOURCE_DESC& desc, const Texture& source,
+                   std::span<const std::byte> pixels, UINT firstSubresource) {
+        std::array<D3D12_PLACED_SUBRESOURCE_FOOTPRINT, D3D12_REQ_MIP_LEVELS> layouts{};
+        std::array<UINT, D3D12_REQ_MIP_LEVELS> rows{};
+        std::array<UINT64, D3D12_REQ_MIP_LEVELS> rowSizes{};
+        UINT64 bytes{};
+        context.gpu->GetCopyableFootprints(&desc, firstSubresource, source.levels, 0, layouts.data(),
+                                           rows.data(), rowSizes.data(), &bytes);
         auto& host = stage(bytes);
         const Mapping mapped(host);
         size_t used = 0;
@@ -154,7 +188,7 @@ class Upload {
             D3D12_TEXTURE_COPY_LOCATION output{};
             output.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
             output.pResource = target.Get();
-            output.SubresourceIndex = mip;
+            output.SubresourceIndex = firstSubresource + mip;
             D3D12_TEXTURE_COPY_LOCATION input{};
             input.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
             input.pResource = &host;
@@ -163,12 +197,8 @@ class Upload {
         }
         if (used != pixels.size())
             throw std::runtime_error("Trailing mip data: " + source.name);
-        transition(*list.Get(), *target.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
-                   D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
-        return target;
     }
 
-  private:
     ID3D12Resource& stage(UINT64 bytes) {
         if (!unbounded && stagedBytes + bytes > detail::MapSet::limit) {
             if (deferred)
@@ -245,6 +275,21 @@ Resource uploadAtlas(Context& context, unsigned width, unsigned height, std::spa
     Upload upload(context);
     const Texture description{"Environment", width, height, 1, Format::rgba16f, {}};
     auto image = upload.image(description, 0, {}, std::as_bytes(rgba));
+    upload.flush();
+    return image;
+}
+
+Resource uploadAtlas(Context& context, unsigned width, unsigned height, std::span<const uint8_t> rgba) {
+    Upload upload(context);
+    const Texture description{"RGBA8 atlas", width, height, 1, Format::rgba8, {}};
+    auto image = upload.image(description, 0, {}, std::as_bytes(rgba));
+    upload.flush();
+    return image;
+}
+
+Resource uploadArray(Context& context, std::span<const Texture> layers) {
+    Upload upload(context);
+    auto image = upload.array(layers);
     upload.flush();
     return image;
 }

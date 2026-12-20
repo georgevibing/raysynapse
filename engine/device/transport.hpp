@@ -6,6 +6,14 @@
 #include <bit>
 
 namespace engine::gpu::detail {
+// Matches FieldGraphDispatch in field-graph.slang in a 256-byte aligned constant slot.
+struct alignas(16) FieldDispatch {
+    std::array<uint32_t, 4> words{};
+    std::array<std::array<uint32_t, 4>, FieldNode::maxBindings> bindings{};
+};
+static_assert(sizeof(FieldDispatch) == 208);
+std::vector<FieldDispatch> fieldSchedule(FieldProgram program, const FieldFrame& frame);
+
 struct alignas(16) Constants {
     glm::mat4 vp, previous, sun, inverseSun;
     glm::vec4 eyeTime, ambientExposure, direction, radiance, pointPosition, pointIntensity;
@@ -25,7 +33,11 @@ bool finishEnabled(const Finish& finish) noexcept;
 bool pyramidBloom(const Finish& finish) noexcept;
 Constants constants(const render::FramePacket<1>& packet, const Lighting& lighting, const Effects& effects,
                     unsigned resolution, unsigned firstDraw);
+Constants fieldResolve(Constants frame, const FieldFrame& field, FieldProgram program, glm::vec3 ambient);
 void validateQuality(const Quality& quality);
+void validateResolve(bool staged, const Effects& effects);
+Constants customResolve(Constants frame, const ResolveFrame& request, glm::vec3 ambient);
+
 // Both backends run this before Impl creates a context, a surface or a queue.
 Quality& prepareQuality(Quality& quality);
 // Called after validating the requested profile, before allocating backend resources.

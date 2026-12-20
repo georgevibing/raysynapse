@@ -38,6 +38,7 @@ All means active on each starter tier. Opt-in needs an edit or explicit input. E
 | [Return light from panels](indirect-light.md#keep-a-supplied-panel-list) | Yes | Yes | Opt-in | `Quality::indirectSurfaces`, `Effects::indirect`, `Effects::bounceRadius`, `Effects::indirectGrid`, `Pipeline::setIndirectSurfaces` | Supply blockers. At grid 2 with eight panels the camera took 0.754 ms. Missing walls leak. Contact jumps 64 codes against four. |
 | [Transmit glass, shade cloth and brush metal](meshes.md#glass-cloth-and-brushed-metal) | Yes | Yes | Medium, High with data | `Quality::lobes`, `Effects::disableLobes` | Scene copy about 10.7 bytes/pixel. Transmission shadows switch at 0.5. Lobes skip occlusion. |
 | [Displace a surface](shaders.md) | Yes | Yes | Opt-in, staged by starter | `Quality::shaders` | Stage the vertex program and bound displacement. Extra camera and shadow programs. Saves can exceed 2 s. |
+| [Shade pixels and update fields](fields.md) | Yes | Yes | Experimental | `Quality::field`, `Quality::resolve`, `Effects::resolve` | Supply Slang for the primary view. Storage scales with field records and uploaded images. |
 | [Draw hills from heights](terrain.md) | Yes | Yes | Opt-in | See guide | TerrainModel updates visible chunks. 0.07–0.27 ms added on the 1 km test. Steep faces stretch. |
 | [Blend terrain layers](terrain.md#layers) | Yes | Yes | Opt-in | `Pipeline::setTerrainLayers` | Supply terrain_layers and blend weights. 11 texture slots. No triplanar projection. |
 | [Switch prepared profiles](game-api.md) | Yes | Yes | All, internal selection | `Quality::alternateRaster`, `Pipeline::selectRaster` | Allocate both profiles up front. Enter is opt-in. First use and window resizing may stall. |
@@ -78,7 +79,7 @@ The renderer checks both construction and draw state. This list uses the same di
 | Option or call | Use | Direct exclusions |
 |---|---|---|
 | `Quality::shadowResolution` | Map side, 32 to 8192 | — |
-| `Quality::tracing` | Only raster covered | `Quality::temporalScale`, `Quality::diffuseGrid` |
+| `Quality::tracing` | Only raster covered | `Quality::temporalScale`, `Quality::resolve`, `Quality::field`, `Quality::diffuseGrid` |
 | `Quality::computeBend` | Supply the bend field and packed motion | `Quality::indirectSurfaces`, `Pipeline::setTerrainLayers`, `Quality::alternateRaster`, `Pipeline::setTargets`, `Pipeline::setTriangleOrder`, `Pipeline::edit`, `Quality::skinning`, `Quality::lobes` |
 | `Quality::sceneSamples` | One or four samples | — |
 | `Quality::photometric` | Required for this table | — |
@@ -86,7 +87,7 @@ The renderer checks both construction and draw state. This list uses the same di
 | `Quality::shadowPages` | Select pages explicitly or fit sun cascades | `Quality::differentialMotion`, `Quality::jointFiltering` |
 | `Quality::pageSize` | Pixels per page | — |
 | `Quality::environment` | Borrow a validated baked atlas | — |
-| `Quality::atmosphere` | Use a perspective camera in the shell | `Quality::indirectSurfaces`, `Pipeline::setTerrainLayers`, `Quality::alternateRaster`, `Quality::fogTile`, `Quality::screenReflections`, `Quality::differentialMotion`, `Quality::jointFiltering`, `Quality::pageFilter`, `Quality::shaders`, `Effects::recenter`, `Quality::lobes` |
+| `Quality::atmosphere` | Use a perspective camera in the shell | `Quality::resolve`, `Quality::field`, `Quality::indirectSurfaces`, `Pipeline::setTerrainLayers`, `Quality::alternateRaster`, `Quality::fogTile`, `Quality::screenReflections`, `Quality::differentialMotion`, `Quality::jointFiltering`, `Quality::pageFilter`, `Quality::shaders`, `Effects::recenter`, `Quality::lobes` |
 | `Quality::benchmark` | Benchmark builds only | — |
 | `Quality::sampleCutouts` | Requires `Quality::sceneSamples`. Use four scene samples | `Quality::indirectSurfaces`, `Quality::alternateRaster`, `Quality::ambientOcclusion`, `Quality::fogTile`, `Quality::screenReflections`, `Quality::differentialMotion`, `Quality::pageFilter`, `Quality::shaders`, `Quality::lobes` |
 | `Quality::directionalRefinement` | Requires `Quality::shadowPages`. Reserve a page pool | `Quality::indirectSurfaces`, `Quality::ambientOcclusion`, `Quality::screenReflections`, `Quality::differentialMotion`, `Quality::pageFilter`, `Quality::shaders`, `Quality::lobes` |
@@ -98,8 +99,8 @@ The renderer checks both construction and draw state. This list uses the same di
 | `Quality::skinning` | Borrow the scene skinning setup | `Pipeline::setTriangleOrder`, `Quality::computeBend` |
 | `Quality::layerInspection` | Single-frame raster inspection | `Quality::alternateRaster`, `Quality::separateCoverage` |
 | `Quality::shaders` | Stage every named surface | `Quality::indirectSurfaces`, `Quality::atmosphere`, `Quality::sampleCutouts`, `Quality::directionalRefinement`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::separateCoverage` |
-| `Quality::alternateRaster` | A distinct prepared window profile | `Quality::indirectSurfaces`, `Pipeline::setTerrainLayers`, `Quality::computeBend`, `Quality::materialMaps`, `Quality::atmosphere`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::separateCoverage`, `Quality::layerInspection`, `Quality::ambientOcclusion`, `Quality::fogTile`, `Quality::screenReflections`, `Pipeline::setTargets`, `Quality::lobes` |
-| `Quality::outputPass` | Reserve display output and exposure | — |
+| `Quality::alternateRaster` | A distinct prepared window profile | `Quality::resolve`, `Quality::field`, `Quality::indirectSurfaces`, `Pipeline::setTerrainLayers`, `Quality::computeBend`, `Quality::materialMaps`, `Quality::atmosphere`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::separateCoverage`, `Quality::layerInspection`, `Quality::ambientOcclusion`, `Quality::fogTile`, `Quality::screenReflections`, `Pipeline::setTargets`, `Quality::lobes` |
+| `Quality::outputPass` | Reserve display output and exposure | `Quality::resolve`, `Quality::field` |
 | `Quality::lobes` | Reserve material lobes and stage the scene copy | `Quality::atmosphere`, `Quality::sampleCutouts`, `Quality::directionalRefinement`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::separateCoverage`, `Quality::alternateRaster`, `Quality::pageFilter`, `Quality::materialMaps`, `Quality::computeBend`, `Quality::screenReflections`, `Quality::indirectSurfaces` |
 | `Quality::ambientOcclusion` | Reserve horizons and stage occlusion | `Quality::alternateRaster`, `Quality::differentialMotion`, `Quality::jointFiltering`, `Quality::materialMaps`, `Quality::sampleCutouts`, `Quality::separateCoverage`, `Quality::directionalRefinement`, `Quality::pageFilter` |
 | `Quality::fogTile` | Reserve the fog grid | `Quality::indirectSurfaces`, `Quality::atmosphere`, `Quality::alternateRaster`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::differentialMotion` |
@@ -107,7 +108,9 @@ The renderer checks both construction and draw state. This list uses the same di
 | `Quality::bloomPyramid` | Requires `Quality::outputPass`. Stage output before bloom | — |
 | `Quality::screenReflections` | Stage the previous-frame tracer | `Quality::atmosphere`, `Quality::alternateRaster`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::directionalRefinement`, `Quality::pageFilter`, `Quality::lobes` |
 | `Quality::temporalHistory` | Limit opted-in temporal views to output-size history | — |
-| `Quality::temporalScale` | Requires `Quality::photometric`. Use a photometric raster camera | `Quality::tracing` |
+| `Quality::temporalScale` | Requires `Quality::photometric`. Use a photometric raster camera | `Quality::tracing`, `Quality::resolve`, `Quality::field` |
+| `Quality::resolve` | Requires `Quality::photometric`. Stage engine_stage_resolve for the primary view | `Quality::field`, `Quality::tracing`, `Quality::atmosphere`, `Quality::alternateRaster`, `Quality::outputPass`, `Quality::temporalScale`, `Pipeline::setTargets` |
+| `Quality::field` | Requires `Quality::photometric`. Stage engine_stage_field or engine_stage_field_graph for the primary view | `Quality::resolve`, `Quality::tracing`, `Quality::atmosphere`, `Quality::alternateRaster`, `Quality::outputPass`, `Quality::temporalScale`, `Pipeline::setTargets` |
 | `Quality::diffuseGrid` | Requires `Quality::photometric`. Use a photometric raster camera | `Quality::indirectSurfaces`, `Quality::tracing` |
 | `Quality::indirectSurfaces` | Register opaque rectangles and stage indirect light | `Quality::diffuseGrid`, `Quality::alternateRaster`, `Quality::separateCoverage`, `Quality::materialMaps`, `Quality::computeBend`, `Quality::fogTile`, `Quality::differentialMotion`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::directionalRefinement`, `Quality::pageFilter`, `Quality::shaders`, `Quality::atmosphere`, `Quality::lobes` |
 | `Quality::sunCascades` | One to four fitted cascades | — |
@@ -148,10 +151,11 @@ The renderer checks both construction and draw state. This list uses the same di
 | `Effects::diffuseLight` | Requires `Quality::diffuseGrid`. Reserve the grid programs and stage engine_stage_diffuse_grid | — |
 | `Effects::diffuseSamples` | 4, 8 or 16 area samples per emitter | — |
 | `Effects::indirectGrid` | One to eight cells per dimension | — |
+| `Effects::resolve` | Requires `Quality::resolve`. Reserve a resolve program or leave it disabled | — |
 | `Pipeline::setTerrainLayers` | Name terrain_layers in Quality::shaders | `Quality::computeBend`, `Quality::materialMaps`, `Quality::alternateRaster`, `Quality::atmosphere` |
 | `Pipeline::setSunCascades` | Requires `Quality::shadowPages`. Reserve a page pool at construction | `Effects::extendSunReceivers` |
 | `Pipeline::setShadowPages` | Requires `Quality::shadowPages`. Reserve a page pool at construction | — |
-| `Pipeline::setTargets` | Fixed maps, no compute bend | `Quality::materialMaps`, `Quality::computeBend`, `Quality::alternateRaster` |
+| `Pipeline::setTargets` | Fixed maps, no compute bend | `Quality::resolve`, `Quality::field`, `Quality::materialMaps`, `Quality::computeBend`, `Quality::alternateRaster` |
 | `Pipeline::setIndirectSurfaces` | Requires `Quality::indirectSurfaces`. Reserve the indirect pass at construction | — |
 | `Pipeline::setLights` | Supply validated local lights | — |
 | `Pipeline::setOutput` | HDR requires outputPass | — |

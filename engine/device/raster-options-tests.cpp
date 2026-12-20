@@ -5,7 +5,42 @@
 using namespace engine::gpu;
 using namespace engine::gpu::detail;
 
+static void checkProgrammableOptions() {
+    const ResolveProgram program{};
+    const auto pixels = rasterOptions({.photometric = true, .resolve = &program});
+    const auto grid = rasterOptions({.photometric = true, .field = {1, 16}});
+    const auto graph = rasterOptions({.photometric = true, .field = {1, 16, true}});
+    Effects fx;
+    fx.resolve.enabled = true;
+    frameOptions(pixels, fx, false).check();
+    const auto refuse = [](const RasterOptions& options, std::string_view expected) {
+        try {
+            options.check();
+            throw std::runtime_error("Accepted incompatible programmable shading");
+        } catch (const std::invalid_argument& error) {
+            if (!std::string_view(error.what()).contains(expected))
+                throw;
+        }
+    };
+    for (auto options : {grid, graph, pixels}) {
+        frameOptions(options, {}, false).check();
+        if (options[Option::Quality_field])
+            refuse(frameOptions(options, fx, false), "Quality::resolve");
+        for (auto other : {Option::Quality_outputPass, Option::Quality_alternateRaster, Option::Quality_temporalScale,
+                           Option::Quality_tracing, Option::Quality_atmosphere, Option::Pipeline_setTargets}) {
+            auto incompatible = options;
+            incompatible[other] = true;
+            refuse(incompatible, optionNames[unsigned(other)]);
+        }
+        options[Option::Quality_photometric] = false;
+        refuse(options, "Quality::photometric");
+    }
+    refuse(rasterOptions({.photometric = true, .resolve = &program, .field = {1, 1}}), "Quality::field");
+    refuse(frameOptions(rasterOptions({.photometric = true}), fx, false), "Effects::resolve");
+}
+
 int main() try {
+    checkProgrammableOptions();
     constexpr unsigned size = unsigned(Option::count);
     static_assert(std::size(optionNames) == size);
     bool excluded[size][size]{};

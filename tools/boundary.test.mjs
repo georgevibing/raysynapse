@@ -79,6 +79,27 @@ function violations(file, source) {
   return problems;
 }
 
+// Only these entry points accept a build-generated Slang include. The
+// application supplies its source explicitly when staging that target.
+// Reject paths, alternate names and use in any other translation unit.
+function stagedInclude(file, ref) {
+  const name = file.slice("engine/device/shaders/".length);
+  if (!file.startsWith("engine/device/shaders/")) return false;
+  if (name === "custom-resolve.slang") return ref === "resolve-user.slang";
+  return ["field-step.slang", "field-graph.slang", "field-resolve.slang"].includes(name) &&
+    ref === "field-user.slang";
+}
+
+test("only explicit shader staging can import application programs", () => {
+  const root = "engine/device/shaders/";
+  assert.ok(stagedInclude(root + "field-step.slang", "field-user.slang"));
+  assert.ok(stagedInclude(root + "custom-resolve.slang", "resolve-user.slang"));
+  assert.ok(!stagedInclude(root + "scene.slang", "resolve-user.slang"));
+  assert.ok(!stagedInclude(root + "field-step.slang", "../field-user.slang"));
+  assert.ok(!stagedInclude(root + "field-step.slang", "resolve-user.slang"));
+  assert.ok(!stagedInclude("engine/test.cpp", "field-user.slang"));
+});
+
 test("engine sources have no application assets, recipes or runtime imports", () => {
   const problems = [];
   for (const file of engineFiles()) {
@@ -91,6 +112,7 @@ test("engine sources have no application assets, recipes or runtime imports", ()
       // include a locally generated file from another checkout or tool.
       if (/\.(?:cpp|hpp|h|slang)$/.test(file)) {
         for (const [, ref] of source.matchAll(/^\s*#\s*include\s+"([^"]+)"/gm)) {
+          if (stagedInclude(file, ref)) continue;
           const local = posix.join(posix.dirname(file), ref.replaceAll("\\", "/"));
           if (!local.startsWith("engine/") || !existsSync(resolve(root,local)) || !lstatSync(resolve(root,local)).isFile())
             problems.push(file + " needs a local header " + ref + ". Put generated probes outside engine/.");

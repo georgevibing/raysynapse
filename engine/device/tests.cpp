@@ -491,6 +491,281 @@ void skinRanges() {
     require(upload.ranges().empty(), "Topology guard has no side effects");
 }
 
+void fields() {
+    using namespace engine::gpu;
+    constexpr FieldProgram f{1, 257};
+    Quality q{.photometric = true, .field = f};
+    detail::validateQuality(q);
+    for (const auto invalid :
+         {FieldProgram{1, 0}, FieldProgram{0, 1}, FieldProgram{FieldProgram::maxRecords + 1, 1},
+          FieldProgram{1, FieldProgram::maxRecords + 1}}) {
+        q.field = invalid;
+        rejects([&] { detail::validateQuality(q); });
+    }
+    q.field = f;
+    const ResolveProgram other{};
+    q.resolve = &other;
+    rejects([&] { detail::validateQuality(q); });
+    q.resolve = nullptr;
+    q.tracing = Tracing::automatic;
+    rejects([&] { detail::validateQuality(q); });
+    q.tracing = Tracing::raster;
+    q.photometric = false;
+    rejects([&] { detail::validateQuality(q); });
+    std::array values{glm::vec4(0)};
+    FieldFrame frame{values, FieldFrame::maxSteps, true};
+    frame.validate(f);
+    rejects([&] { frame.validate({}); });
+    rejects([&] { frame.validate({2, 1}); });
+    rejects([&] { FieldFrame{values, 65}.validate(f); });
+    rejects([&] { FieldFrame{{}, 1, true}.validate(f); });
+    rejects([&] { FieldFrame{{}, 0}.validate(f); });
+    FieldFrame{values, 0}.validate(f);
+    FieldFrame{}.validate({});
+    const auto on = detail::fieldResolve({}, frame, f, glm::vec3(.1f));
+    auto off = detail::fieldResolve({}, {}, f, glm::vec3(0));
+    require(on.reserved[2] == glm::vec4(1, 257, 64, 1) && off.reserved[2].w == 0, "Field resolve contract");
+    values[0].y = std::numeric_limits<float>::quiet_NaN();
+    rejects([&] { frame.validate(f); });
+}
+
+void fieldGraph() {
+    using namespace engine::gpu;
+    constexpr FieldProgram program{1, 256, true};
+    detail::validateQuality({.photometric = true, .field = program});
+    rejects([] { detail::validateQuality({.photometric = true, .field = {0, 0, true}}); });
+    std::array values{glm::vec4(0)};
+    FieldFrame frame{values};
+    frame.validate(program);
+    require(detail::fieldSchedule(program, frame).empty(), "Empty graph must pause");
+    rejects([&] { FieldFrame{values, 0}.validate(program); });
+    for (auto bad : {FieldCopy{1, 0, 0}, FieldCopy{0, 1, 0}, FieldCopy{0, 0, 1}, FieldCopy{1, 255, 2},
+                     FieldCopy{1, ~0u, 2}, FieldCopy{1, 1, ~0u}}) {
+        frame.copy = bad;
+        rejects([&] { frame.validate(program); });
+    }
+    frame.copy = {1, 0, FieldCopy::maxRecords + 1};
+    rejects([&] { frame.validate({1, FieldProgram::maxRecords, true}); });
+    frame.copy = {1, 0, FieldCopy::maxRecords};
+    frame.validate({1, FieldCopy::maxRecords, true});
+    frame.copy = {7, 255, 1};
+    frame.validate(program);
+    rejects([&] { FieldFrame{.copy = frame.copy}.validate(program); });
+
+    const FieldRange read[]{{0, 8}}, write[]{{7, 1, FieldAccess::write}}, add[]{{4, 4, FieldAccess::atomic}},
+        separate[]{{8, 2, FieldAccess::write}};
+    const unsigned first[]{0}, second[]{1}, third[]{2}, duplicate[]{1, 1}, missing[]{3};
+    FieldNode nodes[]{{22, 3, read, second}, {11, 64, add, third}, {7, 65, write}};
+    frame.passes = nodes;
+    rejects([&] { frame.validate({1, 256}); });
+    const auto plan = detail::fieldSchedule(program, frame);
+    require(plan.size() == 3 && plan[0].words == std::array<uint32_t, 4>{1, 256, 7, 65} &&
+                plan[1].bindings[0] == std::array<uint32_t, 4>{4, 4, 3, 0} && plan[2].words[2] == 22 &&
+                plan[1].bindings[1][1] == 0,
+            "Graph order and constants");
+    const auto invalid = [&] { rejects([&] { detail::fieldSchedule(program, frame); }); };
+    nodes[2].after = first;
+    invalid(); // Cycle
+    nodes[2].after = {};
+    for (auto bad : {std::span<const unsigned>(first), std::span<const unsigned>(duplicate),
+                     std::span<const unsigned>(missing), std::span<const unsigned>()}) {
+        nodes[0].after = bad;
+        invalid();
+    }
+    nodes[0].bindings = separate;
+    require(detail::fieldSchedule(program, frame).size() == 3, "Disjoint writes are independent");
+    nodes[1].after = {};
+    invalid(); // WAW
+    nodes[1].bindings = read;
+    invalid(); // WAR
+    nodes[2].bindings = read;
+    require(detail::fieldSchedule(program, frame).size() == 3, "Readers can share records");
+    const FieldRange overlap[]{{1, 3}, {2, 1, FieldAccess::write}};
+    nodes[0].bindings = overlap;
+    invalid();
+    for (auto bad :
+         {FieldRange{1, 0}, FieldRange{~0u, 2}, FieldRange{0, ~0u}, FieldRange{1, 1, FieldAccess(99)}}) {
+        nodes[0].bindings = {&bad, 1};
+        invalid();
+    }
+    std::array<FieldRange, FieldNode::maxBindings + 1> many;
+    many.fill({0, 1});
+    nodes[0].bindings = many;
+    invalid();
+    nodes[0].bindings = {};
+    invalid();
+    nodes[0].bindings = read;
+    nodes[0].lanes = 0;
+    invalid();
+    nodes[0].lanes = FieldProgram::maxRecords + 1;
+    invalid();
+    std::array<FieldNode, FieldFrame::maxSteps + 1> chain;
+    std::array<unsigned, FieldFrame::maxSteps> parents;
+    for (unsigned i = 0; i < parents.size(); ++i) {
+        chain[i] = {i, 1, write};
+        if (i) {
+            parents[i] = i - 1;
+            chain[i].after = {&parents[i], 1};
+        }
+    }
+    frame.passes = std::span(chain).first(FieldFrame::maxSteps);
+    require(detail::fieldSchedule(program, frame).back().words[2] == 63, "Full 64-pass dependency chain");
+    frame.passes = chain;
+    invalid();
+}
+
+void resolvePrograms() {
+    using namespace engine;
+    using namespace gpu;
+    const ResolveProgram empty{};
+    require(!Quality{}.resolve && !Effects{}.resolve.enabled, "Custom resolve must be opt-in");
+    detail::validateQuality({.photometric = true, .resolve = &empty});
+    detail::validateQuality({.sceneSamples = 4, .photometric = true, .shadowPages = 1, .resolve = &empty});
+    rejects([&] { detail::validateQuality({.resolve = &empty}); });
+    rejects([&] {
+        detail::validateQuality({.tracing = Tracing::automatic, .photometric = true, .resolve = &empty});
+    });
+    const render::atmosphere::Atlas sky{};
+    rejects([&] { detail::validateQuality({.photometric = true, .atmosphere = &sky, .resolve = &empty}); });
+
+    for (bool graph : {false, true}) {
+        Quality q{.photometric = true};
+        if (graph)
+            q.field = {1, 1, true};
+        else
+            q.resolve = &empty;
+        detail::validateQuality(q);
+        q.alternateRaster = RasterProfile{4, 512};
+        rejects([&] { detail::validateQuality(q); });
+        q.alternateRaster.reset();
+        q.outputPass = true;
+        rejects([&] { detail::validateQuality(q); });
+        q.outputPass = false;
+        q.temporalScale = TemporalScale::native;
+        rejects([&] { detail::validateQuality(q); });
+    }
+
+    const auto accept = [](const ResolveProgram& program) {
+        detail::validateQuality({.photometric = true, .resolve = &program});
+    };
+    const auto image = [&](const ResolveTexture& texture) { accept({{&texture, 1}}); };
+    const std::array<uint8_t, 4> pixel{0, 100, 255, 255};
+    std::array<uint16_t, 4> half{0xfbff, 0x7bff, 0x8000, 0};
+    std::array<ResolveTexture, ResolveProgram::maxTextures + 1> textures;
+    textures.fill({.width = 1, .height = 1, .rgba8 = pixel});
+    textures[1] = {.width = 1, .height = 1, .rgba16f = half};
+    using enum ResolveSampler;
+    const std::array modes{nearestClamp, linearClamp, linearRepeat, anisotropicRepeat, nearestClamp};
+    const ResolveProgram full{std::span(textures).first(ResolveProgram::maxTextures),
+                              std::span(modes).first(ResolveProgram::maxSamplers)};
+    accept(full);
+    rejects([&] { accept({textures}); });
+    rejects([&] { accept({{}, modes}); });
+    const std::array unknown{ResolveSampler(99)};
+    rejects([&] { accept({{}, unknown}); });
+    for (auto bad : {uint16_t(0x7c00), uint16_t(0xfc00), uint16_t(0x7e00)}) {
+        half.back() = bad;
+        rejects([&] { accept(full); });
+    }
+    half.back() = 0;
+    rejects([&] { image({}); });
+    rejects([&] { image({{}, 1, 1}); });
+    rejects([&] { image({{}, 1, 1, half, pixel}); });
+    rejects([&] { image({{}, 1, 1, std::span(half).subspan(1)}); });
+    rejects([&] { image({{}, 1, 1, {}, std::span(pixel).subspan(1)}); });
+    rejects([&] { image({{}, 0x40000001u, 1, half}); }); // A wrapped byte count could appear valid.
+    std::vector<uint8_t> row(8193 * 4);
+    image({{}, 8192, 1, {}, std::span(row).first(8192 * 4)});
+    rejects([&] { image({{}, 8193, 1, {}, row}); });
+    rejects([&] { image({{}, 1, 8193, {}, row}); });
+
+    // A non-square chain has a 2x1 base and one more 1x1 level per layer.
+    std::vector<render::Texture> layers(257,
+                                        {"ramp", 2, 1, 2, render::Format::srgb8, std::vector<uint8_t>(12)});
+    image({std::span(layers).first(1)});
+    image({std::span(layers).first(256)});
+    rejects([&] { image({layers}); });
+    layers.resize(2);
+    rejects([&] { image({layers, 1, 1, half}); });
+    const auto mismatch = [&](auto change) {
+        auto wrong = layers;
+        change(wrong.back());
+        rejects([&] { image({wrong}); });
+    };
+    mismatch([](auto& t) { t.height = 2; });
+    mismatch([](auto& t) { t.levels = 1; });
+    mismatch([](auto& t) { t.format = render::Format::rgba8; });
+    mismatch([](auto& t) { t.bytes.pop_back(); });
+    mismatch([](auto& t) { t.bytes.push_back(0); });
+    render::Texture bad{"zero", 1, 1, 0, render::Format::rgba8, {}};
+    rejects([&] { image({{&bad, 1}}); });
+    bad.levels = 2;
+    bad.bytes.resize(8);
+    rejects([&] { image({{&bad, 1}}); });
+    bad = {"blocks", 4, 4, 1, render::Format::bc7, std::vector<uint8_t>(16)};
+    rejects([&] { image({{&bad, 1}}); });
+    for (auto& layer : layers)
+        layer.format = render::Format::rgba8;
+    image({layers});
+    for (auto& layer : layers) {
+        layer.format = render::Format::rgba16f;
+        layer.bytes.resize(24);
+        layer.bytes.back() = 0xfb;
+    }
+    image({layers});
+    layers.back().bytes.back() = 0xfc;
+    rejects([&] { image({layers}); });
+    accept(full); // Failure did not poison the valid program.
+}
+
+void resolveFrames() {
+    using namespace engine::gpu;
+    Effects effects;
+    detail::validateResolve(false, effects);
+    auto& request = effects.resolve;
+    request.enabled = true;
+    require(effects != Effects{}, "Enabling a resolve must invalidate history");
+    rejects([&] { detail::validateResolve(false, effects); });
+    effects.measurement = Measurement::illuminance;
+    rejects([&] { detail::validateResolve(true, effects); });
+    effects.measurement = Measurement::exposed;
+    const auto prior = effects;
+    for (auto& p : request.parameters) {
+        p = {1, 2, 3, std::numeric_limits<float>::infinity()};
+        rejects([&] { detail::validateResolve(true, effects); });
+        p = {1, std::numeric_limits<float>::quiet_NaN(), 3, 4};
+        rejects([&] { detail::validateResolve(true, effects); });
+        p = {1, -2, 3, 4};
+    }
+    require(effects != prior, "Parameter edits must invalidate history");
+    detail::validateResolve(true, effects);
+
+    // Per-pixel application data must not replace camera or scene constants.
+    detail::Constants scene{};
+    scene.sun = scene.inverseSun = glm::mat4(1);
+    scene.vp = glm::mat4(2);
+    scene.reserved[2].x = 1; // Scene shadow pages
+    scene.reserved[1].x = .125f;
+    scene.ambientExposure = {0, 0, 0, 1};
+    scene.eyeTime = {0, 2, 4, 8};
+    const glm::vec3 ambient{1, 2, 3};
+    const auto post = detail::customResolve(scene, request, ambient);
+    require(scene.sun == glm::mat4(1) && scene.inverseSun == glm::mat4(1) && scene.reserved[2].x == 1 &&
+                scene.ambientExposure == glm::vec4(0, 0, 0, 1) &&
+                post.ambientExposure == glm::vec4(ambient, 1) && post.eyeTime == scene.eyeTime &&
+                post.reserved[1].x == .125f && post.vp == scene.vp,
+            "The resolve must preserve scene transforms, shadows and pre-exposure");
+    scene.screen = {640, 480, 1.f / 640, 1.f / 480};
+    const auto resized = detail::customResolve(scene, request, ambient);
+    require(resized.screen == scene.screen && resized.reserved[2] == post.reserved[2],
+            "Resize must preserve custom parameters");
+    request.enabled = false;
+    const auto off = detail::customResolve(scene, request, ambient);
+    require(off.sun == scene.sun && off.inverseSun == scene.inverseSun &&
+                off.reserved[2] == scene.reserved[2] && off.ambientExposure == scene.ambientExposure,
+            "Bypass must restore scene lighting");
+}
+
 void opaqueRuns() {
     using namespace engine;
     // Sorted, culled IDs need not match their position in the visible list.
@@ -1397,6 +1672,10 @@ int main() try {
     transport();
     skinRanges();
     skinGrowth();
+    fields();
+    fieldGraph();
+    resolvePrograms();
+    resolveFrames();
     opaqueRuns();
     options();
     submission();

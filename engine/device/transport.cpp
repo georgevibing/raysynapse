@@ -16,6 +16,104 @@
 #include <glm/ext/matrix_transform.hpp>
 
 namespace engine::gpu {
+void FieldFrame::validate(FieldProgram program) const {
+    static_assert(sizeof(glm::vec4) == 16);
+    if (steps > maxSteps)
+        throw std::invalid_argument("Field steps must be in [0,64]");
+    if (program.graph ? steps != 1 : !passes.empty())
+        throw std::invalid_argument("Use passes with the default step count for a graph, or steps alone");
+    if (copy.tag ? (!copy.count || copy.count > FieldCopy::maxRecords || copy.first >= program.states ||
+                    copy.count > program.states - copy.first)
+                 : (copy.first || copy.count))
+        throw std::invalid_argument("Use a nonzero tag and 1..65536 valid state records for readback");
+    if (inputs.empty()) {
+        if (reset || steps != 1 || !passes.empty() || copy.tag)
+            throw std::invalid_argument("Field operations require inputs");
+        return;
+    }
+    if (!program.enabled() || inputs.size() != program.inputs)
+        throw std::invalid_argument("Field input count must match Quality::field.inputs");
+    for (const auto& v : inputs)
+        if (!(std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z) && std::isfinite(v.w)))
+            throw std::invalid_argument("Field inputs must be finite");
+}
+
+namespace {
+bool fieldConflicts(FieldRange a, FieldRange b) {
+    return (a.access != FieldAccess::read || b.access != FieldAccess::read) && a.first < b.first + b.count &&
+           b.first < a.first + a.count;
+}
+} // namespace
+
+std::vector<detail::FieldDispatch> detail::fieldSchedule(FieldProgram program, const FieldFrame& frame) {
+    static_assert(FieldFrame::maxSteps <= 64);
+    const auto nodes = frame.passes;
+    if (nodes.empty())
+        return {};
+    if (!program.graph || nodes.size() > FieldFrame::maxSteps)
+        throw std::invalid_argument("Field passes require a graph with at most 64 dispatches");
+    std::array<uint64_t, FieldFrame::maxSteps> dependencies{};
+    const auto error = [](unsigned i, const char* cause) {
+        return std::invalid_argument("Field node " + std::to_string(i) + ": " + cause);
+    };
+    const auto bit = [](unsigned i) { return uint64_t(1) << i; };
+    for (unsigned i = 0; i < nodes.size(); ++i) {
+        const auto& node = nodes[i];
+        if (!node.lanes || node.lanes > FieldProgram::maxRecords || node.bindings.empty() ||
+            node.bindings.size() > FieldNode::maxBindings || node.after.size() >= nodes.size())
+            throw error(i, "Invalid field dispatch size, binding count or dependency count");
+        for (auto parent : node.after) {
+            if (parent >= nodes.size() || parent == i || (dependencies[i] & bit(parent)))
+                throw error(i, "Invalid field dependency index, self reference or duplicate");
+            dependencies[i] |= bit(parent);
+        }
+        for (size_t j = 0; j < node.bindings.size(); ++j) {
+            const auto range = node.bindings[j];
+            if (!range.count || range.first >= program.states || range.count > program.states - range.first ||
+                range.access < FieldAccess::read || range.access > FieldAccess::atomic)
+                throw error(i, "Invalid field binding range or access");
+            for (const auto other : node.bindings.first(j))
+                if (fieldConflicts(range, other))
+                    throw error(i, "Overlapping writable bindings in a field dispatch");
+        }
+    }
+
+    // Stable topological order. Close each predecessor mask while visiting it.
+    // Even when two nodes happen to be visited in a safe order, require an
+    // explicit path for every overlapping read/write or write/write pair.
+    std::vector<FieldDispatch> result;
+    result.reserve(nodes.size());
+    uint64_t done = 0;
+    while (result.size() < nodes.size()) {
+        unsigned i = 0;
+        while (i < nodes.size() && ((done & bit(i)) || (dependencies[i] & ~done)))
+            ++i;
+        if (i == nodes.size())
+            throw std::invalid_argument("Cycle in field dependencies");
+        const auto& node = nodes[i];
+        for (auto parent : node.after)
+            dependencies[i] |= dependencies[parent];
+        for (auto mask = done & ~dependencies[i]; mask; mask &= mask - 1) {
+            const auto& prior = nodes[std::countr_zero(mask)];
+            for (const auto a : prior.bindings)
+                for (const auto b : node.bindings)
+                    if (fieldConflicts(a, b))
+                        throw std::invalid_argument("Field nodes " + std::to_string(i) + " and " +
+                                                    std::to_string(std::countr_zero(mask)) +
+                                                    " overlap. Declare a dependency");
+        }
+        auto& step = result.emplace_back();
+        step.words = {program.inputs, program.states, node.kernel, node.lanes};
+        for (size_t j = 0; j < node.bindings.size(); ++j) {
+            const auto binding = node.bindings[j];
+            step.bindings[j] = {binding.first, binding.count, uint32_t(binding.access), 0};
+        }
+        done |= bit(i);
+    }
+    return result;
+}
+
+
 namespace detail {
 // The forward Device draws the stock surface. It keeps glTF anisotropy as the stock brush
 // and refuses the lobes it would drop. See docs/meshes.md#glass-cloth-and-brushed-metal.
@@ -73,6 +171,8 @@ void Device::prepareMaps(std::span<const MaterialMap> maps) const {
 }
 
 void Pipeline::initShadows(const render::Scene& scene, const Quality& quality) {
+    fieldProgram = quality.field;
+    customResolve = quality.resolve != nullptr;
     render::checkPoser(scene, quality.skinning);
     preparedOptions = detail::rasterOptions(quality);
     temporalScale = quality.temporalScale;
@@ -293,6 +393,8 @@ void Pipeline::setTriangleOrder(std::optional<render::TriangleOrderLimits> limit
 void Pipeline::setTargets(std::span<const RenderTarget> list) {
     if (batch || preparing)
         throw std::logic_error("Present the active batch before changing render targets");
+    if (!list.empty() && (customResolve || fieldProgram.enabled()))
+        throw std::invalid_argument("Programmable fields and resolves need the primary window");
     detail::validateTargets(list, shadowScene->materials.size(), 16384);
     if (std::ranges::equal(list, targets))
         return;
@@ -542,6 +644,7 @@ void Pipeline::checkShaders(const render::Scene& scene) const {
 
 void Pipeline::checkProfile(const render::ViewInput& input, const Lighting& lighting,
                             const Effects& effects) const {
+    detail::validateResolve(customResolve, effects);
     detail::frameOptions(preparedOptions, effects, bool(shadowOptions.directional)).check();
     if (effects.diffuseLight < DiffuseLight::off || effects.diffuseLight > DiffuseLight::enhanced)
         throw std::invalid_argument("Unknown Effects::diffuseLight technique");
@@ -662,7 +765,107 @@ Quality& prepareQuality(Quality& quality) {
     }
     return quality;
 }
+// Validate the full borrowed descriptions before allocating device resources.
+static void validateImage(const ResolveTexture& image) {
+    const auto size = [](unsigned w, unsigned h) {
+        if (!w || !h || w > 8192 || h > 8192)
+            throw std::invalid_argument("Resolve dimensions must be in [1,8192]");
+        return size_t(w) * h * 4;
+    };
+    if (image.layers.empty()) {
+        const auto components = size(image.width, image.height);
+        if (image.rgba16f.empty() == image.rgba8.empty() ||
+            (!image.rgba16f.empty() && image.rgba16f.size() != components) ||
+            (!image.rgba8.empty() && image.rgba8.size() != components))
+            throw std::invalid_argument("Provide one tightly packed RGBA8 or RGBA16F resolve image");
+        for (auto v : image.rgba16f)
+            if ((v & 0x7c00) == 0x7c00)
+                throw std::invalid_argument("Resolve image requires finite RGBA16F values");
+        return;
+    }
+    if (image.width || image.height || !image.rgba16f.empty() || !image.rgba8.empty() ||
+        image.layers.size() > 256)
+        throw std::invalid_argument("Use 1..256 matching resolve layers without a separate image");
+    const auto& base = image.layers.front();
+    size(base.width, base.height);
+    if (!base.levels || base.levels > unsigned(std::bit_width(std::max(base.width, base.height))) ||
+        (base.format != render::Format::rgba8 && base.format != render::Format::srgb8 &&
+         base.format != render::Format::rgba16f))
+        throw std::invalid_argument("Invalid mip count or resolve format");
+    const bool half = base.format == render::Format::rgba16f;
+    size_t bytes = 0;
+    for (unsigned i = 0; i < base.levels; ++i)
+        bytes += size(std::max(1u, base.width >> i), std::max(1u, base.height >> i)) * (half ? 2 : 1);
+    for (const auto& layer : image.layers) {
+        if (layer.width != base.width || layer.height != base.height || layer.format != base.format ||
+            layer.levels != base.levels || layer.bytes.size() != bytes)
+            throw std::invalid_argument("Resolve layer or mip chain does not match");
+        if (half)
+            for (size_t i = 1; i < bytes; i += 2)
+                if ((layer.bytes[i] & 0x7c) == 0x7c)
+                    throw std::invalid_argument("Resolve layer requires finite RGBA16F values");
+    }
+}
+
+Constants fieldResolve(Constants frame, const FieldFrame& field, FieldProgram program, glm::vec3 ambient) {
+    // Only the resolve copy sees these values. The scene keeps all shadow data.
+    frame.reserved[2] = {float(program.inputs), float(program.states),
+                         program.graph ? float(field.passes.size()) : float(field.steps),
+                         field.inputs.empty() ? 0.f : 1.f};
+    frame.ambientExposure = {ambient, frame.ambientExposure.w};
+    return frame;
+}
+
+void validateResolve(bool staged, const Effects& effects) {
+    if (!effects.resolve.enabled)
+        return;
+    if (!staged || effects.measurement == Measurement::illuminance)
+        throw std::invalid_argument("Custom resolve requires a staged program and colour or radiance output");
+    for (const auto& p : effects.resolve.parameters)
+        if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z) || !std::isfinite(p.w))
+            throw std::invalid_argument("Resolve parameters must be finite");
+}
+
+Constants customResolve(Constants frame, const ResolveFrame& request, glm::vec3 ambient) {
+    // Pack the public arguments into the resolve-only copy. Shadow and
+    // scene passes retain their original transforms and option words.
+    frame.reserved[3].w = request.enabled ? 1.f : 0.f;
+    if (request.enabled) {
+        frame.ambientExposure = {ambient, frame.ambientExposure.w};
+        for (int i = 0; i < 4; ++i) {
+            frame.sun[i] = request.parameters[i];
+            frame.inverseSun[i] = request.parameters[i + 4];
+        }
+        frame.reserved[2] = request.parameters[8];
+    }
+    return frame;
+}
 void validateQuality(const Quality& quality) {
+    const auto f = quality.field;
+    if (f.inputs || f.states || f.graph) {
+        if (!f.inputs || !f.states || f.inputs > FieldProgram::maxRecords ||
+            f.states > FieldProgram::maxRecords)
+            throw std::invalid_argument("Use 1..4194240 field input and state records, or zero for both");
+        if (!quality.photometric || quality.tracing != Tracing::raster || quality.atmosphere || quality.resolve)
+            throw std::invalid_argument(
+                "Fields require photometric raster without custom resolve or atmosphere");
+    }
+    if (const auto* program = quality.resolve) {
+        if (!quality.photometric || quality.tracing != Tracing::raster || quality.atmosphere)
+            throw std::invalid_argument("Custom resolve requires photometric raster without atmosphere");
+        if (program->textures.size() > ResolveProgram::maxTextures ||
+            program->samplers.size() > ResolveProgram::maxSamplers)
+            throw std::invalid_argument("Resolve supports up to 12 images and 4 custom samplers");
+        for (auto sampler : program->samplers)
+            if (sampler < ResolveSampler::nearestClamp || sampler > ResolveSampler::anisotropicRepeat)
+                throw std::invalid_argument("Unknown resolve sampler");
+        for (const auto& image : program->textures)
+            validateImage(image);
+    }
+    if ((quality.resolve || f.enabled()) &&
+        (quality.alternateRaster || quality.outputPass || quality.temporalScale != TemporalScale::off))
+        throw std::invalid_argument("Custom shading requires one raster profile with stock output and temporal scale off");
+
     rasterOptions(quality).check();
     if (quality.temporalScale < TemporalScale::off || quality.temporalScale > TemporalScale::percent50)
         throw std::invalid_argument("Unknown Quality::temporalScale. Select off, native, percent67 or percent50");

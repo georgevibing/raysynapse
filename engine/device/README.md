@@ -326,6 +326,178 @@ For continuous playback keep the pipeline alive across frames. The host chooses 
 - **History.** A new set of lights invalidates history by default. For continuous source motion opt into `Effects::continuousLighting` and set `ViewInput::cut` on abrupt edits, lighting jumps and view cuts. Exposure and transport changes restart accumulation. Display-only finish edits preserve linear history. See [jitter compensation](../../docs/optics.md#jitter-compensation) for the optional photometric resolve. Use `reset()` for a new take.
 - **Linear readback.** For analytical checks use `Sampling::single`, even with four coverage samples. Set `Effects::measurement` to `illuminance` for direct, unoccluded lux or `exposed` for linear colour. Select `channel` from 0 to 2. Append a zero byte to the captured RGB bytes and read a big-endian IEEE float. For illuminance the shader stores the chosen channel in two linear half-float lanes. Below one lux it multiplies by 32,768. At or above one lux it divides by 256. The resolve combines both after blending and sample averaging. The upper limit remains 16,640,000 lux. The readback omits the low eight bits of the final float. Restore `Measurement::none` for display.
 
+## Programmable pixels and fields
+
+Use a resolve program to shade the lit camera image with your own Slang function. Choose a [field](#program-a-field) when you also need persistent simulation state. Both paths are experimental. Supply one program per player target. Leave both options empty for ordinary rendering.
+
+### Shade the camera image
+
+In addition to `engine_stage_pipeline(game)` and `engine_stage_photometric(game)`, call `engine_stage_resolve(game tint.slang)`. List any extra source dependencies after the filename. CMake builds both 1× and 4× variants. For example, multiply the lit colour by a caller-supplied tint wherever a sample contains geometry.
+
+```hlsl
+bool resolvePixel(float2 pixel, inout float3 colour) {
+    if (resolveDepth(int2(pixel), 0) <= 0.) return false;
+    colour *= resolveConstant(0).rgb;
+    return true;
+}
+```
+
+```cpp
+namespace gpu = engine::gpu;
+gpu::ResolveProgram program{};
+gpu::Pipeline player(scene, config, {.photometric = true, .resolve = &program});
+gpu::Effects effects{};
+effects.resolve.enabled = true;
+effects.resolve.parameters[0] = {1.f, .75f, .5f, 0.f};
+player.draw(view, lighting, effects);
+```
+
+The function runs once per pixel, before temporal filtering and display conversion. The input includes the background and uses **pre-exposed linear RGB**. Return true to suppress rigid motion history for that pixel. Leave the input unchanged and return false elsewhere. Turning off `effects.resolve.enabled` skips the function while keeping its bindings. To release resources, rebuild the pipeline without a program.
+
+| Slang operation | Value |
+| --- | --- |
+| `resolveConstant(0)`, `resolveParameter(i)` | Nine finite `float4` arguments per frame. Use a literal 0 through 8 without a suffix for direct access. Variable indices outside the range return zero. |
+| `resolveEye()`, `resolveTime()`, `resolveScreen()` | World eye, seconds, width and height in pixels followed by their reciprocals. |
+| `resolveAmbient()`, `resolveLightDirection()`, `resolveLightRadiance()`, `resolveExposure()` | Ambient RGB, direction towards the light, directional RGB and the multiplier from radiance to exposed RGB. |
+| `sceneRay(pixel, a, b, w)`, `traceScene(world, direction, limit, hit)` | Perspective ray with basis outputs. The screen-space trace returns unexposed RGB and confidence from sample zero. Rays leaving the image or crossing hidden surfaces need an application fallback. |
+| `resolveDepth(p, i)`, `resolveColor(p, i)` | Clamped integer pixel and sample. Positive axial depth or zero for empty, exposed scene RGB and alpha before the background. Iterate to `resolveSamples` for mixed edges. |
+| `resolveSampleDepth(p, i)`, `resolveSampleRGB(p, i)` | Direct loads for an in-bounds `int2` and an index below `resolveSamples`. Use the clamped queries for offsets. |
+
+### Supply image data
+
+Provide up to 12 `ResolveTexture` entries and four `ResolveSampler` values as spans on `ResolveProgram`. Keep the spans and pixels valid through construction. The pipeline owns the uploaded copies. Image dimensions are 1 through 8192. Use exactly one representation per texture.
+
+- Set width and height and supply a tightly packed row-major `rgba8` or finite binary16 `rgba16f` span with four components per pixel.
+- Or set only `layers` to 1 through 256 matching `render::Texture` mip chains. Use RGBA8, sRGB8 or RGBA16F. Halve dimensions at each level, rounding down to at least one.
+
+Declare entry zero as `[[vk::binding(5,0)]] Texture2D<float4> image : register(t3);`. For multiple layers use `Texture2DArray<float4>`. Increment both indices for each subsequent image. The built-in `linearClamp` is available. Additional samplers start at `[[vk::binding(20,0)]] SamplerState tap : register(s1);`. Increment both indices in order. Choose nearest clamp, linear clamp, linear repeat or anisotropic repeat. Match shader types and bindings to the host exactly. Rebuild both variants after changing them.
+
+Allow four or eight bytes per texel across every mip and layer, plus temporary upload storage and alignment. A 2048² half-float level takes 32 MiB. Count these images separately from material texture statistics. Fetch cost scales with your shader and sample count. Use photometric raster on Windows D3D12 or hardware WebGPU, without an atmosphere atlas, illuminance measurement or a field program. Check the program and image descriptions on construction errors. Keep the ordinary pipeline available if shader compilation or allocation fails.
+
+Use a perspective camera on the primary raster profile and opaque or cutout geometry. Disable the output pass, alternate raster profile and temporal scaling. Recentring and lens or shutter gathers use scene depth and skip pixels the program replaces. Bloom uses the original neighbours. See the [complete examples](../../examples/fields/README.md) for executable players.
+
+## Program a field
+
+Use this experimental path to define your own simulation and how it looks in the lit scene. The application owns the equations, dimensions, initial data, time, world mapping and appearance. The device owns two GPU buffers, step ordering, synchronization with the opaque pass, depth queries, display encoding and history rejection. For scatter, reductions or CPU feedback see [schedule field passes](#schedule-field-passes).
+
+In a parent with `engine::device`, give each program its own shader output directory. In addition to `engine_stage_pipeline(player)` and `engine_stage_photometric(player)`, call `engine_stage_field(player my-program.slang)`. The source is compiled once for compute and twice for the 1× and 4× resolves. Add any out-of-directory include dependencies after the program argument. Each shader directory holds one matched set. Rebuild and restage the target when the program changes.
+
+Here is a minimal stateful effect. A scalar accumulates once per step. Only background pixels receive its light.
+
+```hlsl
+#ifdef FIELD_STEP
+float4 fieldStep(uint i, uint step, uint steps) {
+    return fieldRead(i) + fieldInput(0);
+}
+#else
+bool fieldShade(FieldRay ray, inout float3 radiance) {
+    if (ray.limit < 1.e7) return false;
+    radiance += float3(.1, .4, .8) * fieldRead(0).x;
+    return true;
+}
+#endif
+```
+
+Construct the pipeline once with an ordinary nonempty scene. Keep it alive between calls.
+
+```cpp
+engine::gpu::Quality quality{.photometric = true, .field = {1, 1}};
+engine::gpu::Pipeline player(scene, config, quality);
+std::array inputs{glm::vec4(.01f, 0, 0, 0)};
+player.drawField(view, {inputs}, lighting);
+player.drawField(view, {inputs, 0}, lighting);       // Display the same state
+player.drawField(view, {inputs, 1, true}, lighting); // Clear and run step zero
+player.draw(view, lighting);                         // Bypass and retain
+```
+
+### Data and lifetime
+
+- `Quality::field` gives the exact input and state counts in 16-byte float4 records. Both default to zero. Set both to 1–4,194,240 to opt in. Each instance has its own initially zero state. Keep sizes stable until reconstruction.
+- Pass finite values in `FieldFrame::inputs`. The device copies them during the draw. Keep the span alive through the return. For custom draw policies and deformation, pass the frame as the final argument to `draw(view, lights, effects, policy, bend, nullptr, field)`. Empty inputs with the default step count and no reset bypass both hooks.
+- Steps range from zero to 64 per submitted draw. Each step reads the previous complete state and writes every record exactly once. Index and step are zero-based. Dispatch width is 64. Extra lanes return before calling your function. All steps see the same inputs. Subdivide your timestep or stage different kernels by step number. State persists across camera cuts, resize, bypass and `Pipeline::reset()`. Request `FieldFrame::reset` with inputs to clear simulation state. To import external results directly, use zero steps and read the input span in the fragment program. Reserve one unused state record.
+- One pair of persistent state buffers costs 32 bytes per record. Inputs cost 16 bytes each on the device plus one transfer per active draw. D3D12 adds a fenced input upload per frame slot and a zero page up to 1 MiB. WebGPU uses 64 aligned 256-byte control slots. The field resolve has its own 768-byte constants. Unconfigured pipelines allocate no field resources.
+- Use trusted application code. The helpers clamp before buffer loads, including on D3D12 root descriptors. Avoid raw storage reads and writes. Keep grid extents positive, offsets in range, products representable and outputs finite. Invalid C++ counts, values and modes throw before dispatch. Include the three compiled programs with a staged build or remove `Quality::field` to restore the stock path.
+
+### Shader operations
+
+| Operation | Contract |
+| --- | --- |
+| `fieldInput(i)`, `fieldRead(i)` | Host records and GPU state, clamped to the last record. Use `fieldInputCount()` and `fieldCount()` for lengths. |
+| `fieldIndex(cell, size)` | Clamped 2D integer indexing, X fastest. |
+| `fieldBilinear(p, size, offset)`, `fieldTrilinear(p, size, offset)` | 2D or 3D interpolation at continuous cell coordinates. Integer positions are centers. Pass a fourth argument `true` for host grids. Z advances by a full XY slice. |
+| `FieldRay`, `fieldBox(ray, lo, hi)` | Perspective origin, unit direction, pixel center and distance limit in world units. The clipped interval is empty when entry ≥ exit. Use the limit to stop before opaque geometry. |
+| `sceneDepthAt(pixel)`, `sceneColorAt(pixel)` | Current frame sample zero at a valid integer pixel. Positive axial depth, zero at a miss. Color is linear scene light before exposure. |
+| `traceScene(origin, direction, limit, hit)` | Unit ray in world space. Returns RGB and edge confidence. A miss returns zero with hit equal to limit. The 27 taps reach at most 22.54 units. Supply your own fallback at screen edges and for hidden or off-screen geometry. |
+| `dielectricFresnel(cosine, ratio)`, `mediumRadiance(behind, scatter, extinction, distance)` | Transmitted over incident refractive index. Homogeneous RGB extinction per world unit and asymptotic scatter. |
+| Include [heightfield.slang](shaders/heightfield.slang) after defining `float fieldHeight(float2 xz)` | Find a first crossing from above with `fieldHeightHit(ray, interval, taps, refinements, distance)` and sample a centered gradient with `fieldHeightNormal(xz, dx)`. Choose enough taps to bracket narrow crests. |
+| Include [water-detail.slang](shaders/water-detail.slang) | Noise, cell boundaries and `waveSlopes(xz, footprint, elongation, seconds, wind, strength, seed, Hz)`. Returns slope XY and unresolved variance. Use positive playback frequency. |
+| Include [shallow.slang](shaders/shallow.slang) | Hydrostatic face flux, wall reflection, depth-to-velocity conversion and explicit timestep bound for square grids. Supply the bed, forcing and dry tolerance. |
+
+The resolve receives unexposed linear HDR and writes it back when `fieldShade` returns true. The device rejects rigid history there. A false return preserves the original sample. At mixed-depth 4× edges, the program runs separately for each sample with a common pixel-center ray. Single-layer screen queries cannot reconstruct multiple transparent surfaces. Use opaque or cutout geometry when depth ordering matters.
+
+The current path requires photometric raster on Windows D3D12 or hardware WebGPU. Keep the custom resolve, atmosphere atlas, ray queries and measurement mode off for this path. The application owns collision models, numerical stability, force integration and physical validation. Both programs support [asynchronous readback](#collect-a-snapshot).
+
+## Schedule field passes
+
+Use `engine_stage_field_graph(player my-program.slang)` in place of `engine_stage_field` for particle transfers, histograms, reductions or other work with different dispatch sizes and output addresses. Keep `engine_stage_pipeline` and `engine_stage_photometric`. Set `Quality::field = {inputRecords, stateRecords, true}`. This chooses a single persistent arena, initially zero, with 16 bytes per state record. Each compute invocation calls `fieldKernel(uint lane, uint kernel)` under `FIELD_GRAPH`. The usual `fieldShade` reads the final arena through `fieldRead(index)`. The ordinary two-buffer program still uses `FIELD_STEP`. A shader directory holds one matched program.
+
+For example, consider counting contributions into one cell. The application supplies the number of lanes. Each lane contributes one unit. A later pass converts the count into a float. Stage this file with the graph helper.
+
+```hlsl
+#ifdef FIELD_GRAPH
+void fieldKernel(uint lane, uint kernel) {
+    if (kernel == 0) fieldScatterBits(0, 0, uint4(0));
+    if (kernel == 1) fieldAdd(0, 0, 0, 1u);
+    if (kernel == 2) fieldScatter(1, 0, float4(float(fieldBits(0, 0).x), 0., 0., 0.));
+}
+#else
+bool fieldShade(FieldRay ray, inout float3 light) {
+    if (ray.limit < 1.e7) return false;
+    light += float3(.02, .2, .4) * fieldRead(1).x / 1000.;
+    return true;
+}
+#endif
+```
+
+With a live scene, view and device configuration, keep the pipeline alive across frames. The last field of each node lists predecessor **indices in the array**, independent of the application's kernel IDs.
+
+```cpp
+using namespace engine::gpu;
+Quality q{.photometric = true, .field = {1, 2, true}};
+Pipeline player(scene, config, q);
+const FieldRange clear[]{{0, 1, FieldAccess::write}};
+const FieldRange vote[]{{0, 1, FieldAccess::atomic}};
+const FieldRange publish[]{{0, 1}, {1, 1, FieldAccess::write}};
+const unsigned cleared[]{2}, counted[]{1};
+const FieldNode nodes[]{{2, 1, publish, counted}, {1, 1000, vote, cleared}, {0, 1, clear}};
+std::array inputs{glm::vec4(0)};
+player.drawField(view, {.inputs = inputs, .passes = nodes, .copy = {42, 1, 1}});
+```
+
+### Data dependencies
+
+- Supply up to 64 nodes per draw. Each has a kernel number, 1–4,194,240 lanes, 1–12 bindings and optional predecessors. Slices count float4 records. Binding indices in compute are local to the node, starting at zero. Only the resolve and copy request use absolute offsets. The spans, including nested ranges and predecessor lists, need to live through the draw. Keep `steps` at its default 1. `FieldFrame::validate` checks the mode, inputs and copy bounds. The device validates the graph during draw before submission. Empty passes with inputs display the retained state. Empty inputs bypass the graph and resolve.
+- The scheduler visits ready nodes in declaration order. It rejects cycles, bad indices, duplicates, empty or overflowing slices, writable aliases within a node and unordered overlapping accesses where either node writes. Declare a direct or transitive path for each such pair. Shared readers and disjoint slices need no edge. Each pass sees the previous pass's completed writes. The shader discards inactive lanes in the last workgroup. Do not put workgroup barriers inside `fieldKernel`. Split synchronized work across passes. Across frames the last submitted state persists. Use reset or an explicit clear kernel when starting a new accumulation.
+- `fieldLength(slot)` returns the number of records and `fieldLanes()` the number of invocations. `fieldInput(i)` reads host data. A read binding supports `fieldRead(slot, i)` and `fieldBits(slot, i)` for float4 and uint4 views. With a write binding, use `fieldScatter(slot, i, value)` or `fieldScatterBits`. Assign one writer to each destination. A record is four separate words. The scheduler cannot prove uniqueness of data-dependent addresses.
+- For collisions, `fieldAdd(slot, i, channel, value)` requires an atomic binding. It returns the previous unsigned 32-bit word and wraps on overflow. Components run from 0 to 3. Use the old count for a unique append address, checking capacity. Arrival order is unspecified. An invalid slot, index or permission gives zero for loads and drops stores. A rejected add returns `0xffffffffu`. Direct use of internal descriptors bypasses these checks.
+- For signed deposits, quantize to integer units, pass the bit pattern with `asuint`, and reinterpret with `asint` in a dependent pass. Bound the total absolute contribution below 2³¹. Normalize mass and momentum in that later pass. There is no portable floating-point atomic add in this API.
+- Dependencies are between slices of the field arena on one queue. The scheduler serializes dispatches, including independent ones. D3D12 uses UAV barriers and a fenced 256-byte constant slot per dispatch. WebGPU uses dispatch ordering and dynamic uniform offsets. This interface does not schedule arbitrary textures, external GPU handles, graphics passes or multiple queues.
+
+### Collect a snapshot
+
+Both field programs support `FieldFrame::copy = {tag, first, count}` after the last update, including on pause or reset. Use a unique nonzero 64-bit tag and request 1–65,536 contiguous records. A zero-initialized request skips the copy. A skipped surface submission with a requested copy reports an error. On a subsequent application tick, call the following once for a pending tag.
+
+```cpp
+std::array<glm::vec4, 1> result;
+if (player.pollField(42, result)) {
+    // result[0].x is 1000. Mark tag 42 consumed in application state.
+}
+```
+
+Poll from the submitting thread. A pending copy returns false with the destination untouched. Yield to the browser between attempts so WebGPU can deliver its map callback. A successful poll copies the bits, releases the slot and consumes the tag. A wrong destination size leaves the request valid. An unknown, duplicate or consumed tag, or a fourth outstanding copy, raises `std::invalid_argument`. Drain a prior result before reusing a tag. A failed map raises a runtime error. Discard pending application tags on device loss or pipeline destruction. A reset, bypass or resize preserves earlier snapshots.
+
+There are three lazy staging slots, each with up to 1 MiB of payload. D3D12 grows each to the requested size and checks the queue fence before mapping. WebGPU reserves up to the smaller of arena size and 1 MiB per used slot plus an eight-byte trailer. A separate queue write marks the copy pending. The same submitted commands that copy the data clear the marker. Polling checks it before exposing any payload, so a dropped command buffer cannot silently reuse the previous result. No copy or map is issued unless requested. Tag each physics tick and consume its impulse once. A deterministic host can defer the next step until the result arrives. A real-time integration must choose and test a policy for delayed feedback.
+
 ## Draw a physical sky
 
 Add `engine_stage_atmosphere(my_player)` after `engine_stage_pipeline(my_player)` and `engine_stage_photometric(my_player)`. Bake a [profile](../render/README.md#atmospheric-scattering) offline. Upload the immutable data once during construction. This example assumes a Y-up scene, a camera above sea level, an existing scene, configuration, view and directional light.

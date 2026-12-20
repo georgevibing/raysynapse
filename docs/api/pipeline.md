@@ -5,6 +5,8 @@ Target: `engine::device` · `#include <engine/device/pipeline.hpp>`
 Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 
 ## Free Functions, Enums and Constants
+- `enum class engine::gpu::ResolveSampler { nearestClamp, linearClamp, linearRepeat, anisotropicRepeat }`
+- `enum class engine::gpu::FieldAccess : uint32_t { read = 1, write, atomic }` — Logical resources are slices of one persistent arena of float4 records. Ordering between conflicting accesses must be explicit, including across aliases.
 - `inline constexpr const char* engine::gpu::terrainLayersShader = "terrain_layers"` — Name of the engine's terrain layer program in Quality::shaders.
 - `enum class engine::gpu::Tracing { raster, automatic, required }` — Automatic chooses hardware queries if available.
 - `enum class engine::gpu::ShadowTechnique { raster, rayTraced }`
@@ -18,6 +20,58 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `enum class engine::gpu::BloomFilter { local, pyramid }` — How Finish::bloom spreads light. local: the original 5x5 glow above a soft knee. pyramid: a linear, energy-conserving pyramid in the output pass that keeps the halo of a small moving source steady.
 - `enum class engine::gpu::ExposureMode { manual, automatic }`
 - `enum class engine::gpu::Hdr { off, available, always }`
+
+### `engine::gpu::ResolveTexture` — Application-authored photometric resolve. Borrowed only during construction.
+- `std::span<const render::Texture> layers{}` — One is 2D. Two or more form a 2D array.
+- `unsigned width{}`
+- `unsigned height{}`
+- `std::span<const uint16_t> rgba16f{}`
+- `std::span<const uint8_t> rgba8{}`
+
+### `engine::gpu::ResolveProgram`
+- `static constexpr unsigned maxTextures = 12`
+- `static constexpr unsigned maxSamplers = 4`
+- `std::span<const ResolveTexture> textures{}`
+- `std::span<const ResolveSampler> samplers{}`
+
+### `engine::gpu::ResolveFrame`
+- `bool enabled = false`
+- `std::array<glm::vec4, 9> parameters{}`
+
+### `engine::gpu::FieldProgram` — A host-defined Slang program staged with engine_stage_field.
+- `static constexpr unsigned maxRecords = 65535 * 64`
+- `unsigned inputs{}`
+- `unsigned states{}`
+- `bool graph = false` — Use engine_stage_field_graph and explicit passes.
+- `bool enabled() const`
+
+### `engine::gpu::FieldRange`
+- `unsigned first{}`
+- `unsigned count{}`
+- `FieldAccess access = FieldAccess::read`
+
+### `engine::gpu::FieldNode`
+- `static constexpr unsigned maxBindings = 12`
+- `unsigned kernel{}`
+- `unsigned lanes{}`
+- `std::span<const FieldRange> bindings{}`
+- `std::span<const unsigned> after{}` — Indices in FieldFrame::passes, in any order.
+
+### `engine::gpu::FieldCopy`
+- `static constexpr unsigned maxRecords = 65536`
+- `static constexpr unsigned slots = 3`
+- `uint64_t tag{}` — Zero disables the request. Reuse a tag only after consuming it.
+- `unsigned first{}`
+- `unsigned count{}`
+
+### `engine::gpu::FieldFrame`
+- `static constexpr unsigned maxSteps = 64`
+- `std::span<const glm::vec4> inputs{}` — Borrowed until draw returns.
+- `unsigned steps = 1` — Zero renders the retained state without stepping.
+- `bool reset = false` — Clear state before stepping, independent of camera cuts.
+- `std::span<const FieldNode> passes{}` — Graph mode only. Empty pauses simulation.
+- `FieldCopy copy{}` — Optional snapshot after the last update, including on pause.
+- `void validate(FieldProgram program) const`
 
 ### `engine::gpu::RasterProfile` — Multisample coverage and directional shadow-map edge in pixels.
 - `unsigned sceneSamples = 1`
@@ -73,6 +127,8 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `bool diffuseGrid = false` — Stage engine_stage_diffuse_grid after camera and material programs.
 - `TemporalScale temporalScale = TemporalScale::off` — Opt in once at creation. A single-sampled view still uses the stock full-size resolve.
 - `TemporalHistory temporalHistory = TemporalHistory::automatic` — output caps an opted-in view at output resolution.
+- `const ResolveProgram* resolve = nullptr` — Stage with engine_stage_resolve.
+- `FieldProgram field{}`
 
 ### `engine::gpu::Finish` — Optional display-stage finishing. Defaults preserve the stock Reinhard sRGB output.
 - `static constexpr int shadedNormals = 6` — Inspect the mapped world normal in raster mode.
@@ -137,6 +193,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `bool disableLobes = false` — Draw stock materials without their extra lobes on this view. Requires Quality::lobes.
 - `DiffuseLight diffuseLight = DiffuseLight::off`
 - `unsigned diffuseSamples = 8` — 4, 8 or 16 area samples and four times as many visibility rays.
+- `ResolveFrame resolve{}`
 - `float motionStart(unsigned firstDynamic, std::size_t drawCount) const`
 - `bool sharesHistory(Effects previous, bool reflectionsReserved = false) const` — Surface inspection replaces scene colour before the history write. reflectionsReserved: Quality::screenReflections is on, so a change of reflections (the strength) changes the scene colour smoothly and keeps history, like fog.
 
@@ -201,7 +258,9 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `render::shadows::Stats shadowStats() const`
 - `void setTriangleOrder(std::optional<render::TriangleOrderLimits> limits)` — Optionally order split glass after culling and before the device sees the packet. Passing nullopt restores draw-centre ordering.
 - `render::TriangleOrderStats triangleOrderStats() const`
-- `template <class Policy = render::ScenePolicy> void draw(render::ViewInput input, const Lighting& lighting = {}, const Effects& effects = {}, Policy&& policy = Policy{}, const render::Bend* bend = nullptr, FrameStats::Totals* stats = nullptr)` — Lighting changes invalidate history unless continuous motion is declared. Optional snapshot is overwritten, never retained. views == 1 only after a successful submission.
+- `bool pollField(uint64_t tag, std::span<glm::vec4> destination)` — Lighting changes invalidate history unless continuous motion is declared. Poll on the submitting thread.
+- `void drawField(render::ViewInput input, FieldFrame field, const Lighting& lighting = {}, const Effects& effects = {})` — Convenience overload for callers using ordinary scene policy and no bend.
+- `template <class Policy = render::ScenePolicy> void draw(render::ViewInput input, const Lighting& lighting = {}, const Effects& effects = {}, Policy&& policy = Policy{}, const render::Bend* bend = nullptr, FrameStats::Totals* stats = nullptr, FieldFrame field = {})` — Lighting changes invalidate history unless continuous motion is declared. Optional snapshot is overwritten, never retained. views == 1 only after a successful submission.
 - `template <class Policy = render::ScenePolicy> void renderTo(unsigned target, render::ViewInput input, const Lighting& lighting = {}, const Effects& effects = {}, Policy&& policy = Policy{}, FrameStats::Totals* stats = nullptr)` — Draw one offscreen view into the batch.
 - `void capture(const std::filesystem::path& path) const` *(Windows only)* — Save the last presented frame as an 8-bit PNG at path (Windows only; waits for GPU).
 

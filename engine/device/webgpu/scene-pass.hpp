@@ -161,6 +161,7 @@ class ScenePass {
     Image image(wgpu::Extent3D extent, wgpu::TextureFormat fmt, wgpu::TextureUsage usage, unsigned mips = 1,
                 unsigned samples = 1) const;
     wgpu::BindGroupLayout layout(std::initializer_list<wgpu::BindGroupLayoutEntry> entries) const;
+    wgpu::BindGroupLayout layout(std::span<const wgpu::BindGroupLayoutEntry> entries) const;
     // Sampled texture bindings in a layout this pass created, for limit checks.
     [[nodiscard]] unsigned sampledTextures(const wgpu::BindGroupLayout& layout) const;
     mutable std::unordered_map<WGPUBindGroupLayout, unsigned> sampledCounts;
@@ -192,6 +193,7 @@ class ScenePass {
     uint64_t reserved() const { return vertexCapacity + indexCapacity; }
     void validateMap(const render::Texture& source) const;
     wgpu::TextureView uploadMap(const render::Texture& source) const;
+    wgpu::TextureView uploadLayers(std::span<const render::Texture> layers) const;
     void writeFrame(std::span<const std::byte> uniforms, std::span<const render::Instance> items);
     void updateWires(const std::vector<bool>& selected);
     void draw(const wgpu::RenderPassEncoder& pass, std::span<const unsigned> ids, const Sides& pipelineSet,
