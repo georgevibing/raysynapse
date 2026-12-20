@@ -154,7 +154,10 @@ test('a pin that cannot be restored says why and changes nothing', git, (t) => {
   let result = dev();
   assert.equal(result.status, 1);
   assert.match(result.stderr, /could not be fetched[^]*commit was pushed/);
-  assert.deepEqual(readdirSync(join(folder, '.raysynapse')).filter((name) => !name.endsWith('.partial')), []);
+  assert.deepEqual(
+    readdirSync(join(folder, '.raysynapse')).filter((name) => !name.endsWith('.partial') && name !== 'api' && name !== 'recipes'),
+    [],
+  );
   result = dev('upgrade', 'no-such-branch');
   assert.equal(result.status, 1);
   assert.match(result.stderr, /no-such-branch was not found/);

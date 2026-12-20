@@ -1,4 +1,5 @@
-import {copyFileSync, existsSync, readFileSync, mkdirSync, writeFileSync} from "node:fs";
+import {execFileSync} from "node:child_process";
+import {copyFileSync, existsSync, readdirSync, readFileSync, mkdirSync, writeFileSync} from "node:fs";
 import {posix as path} from "node:path";
 import {Marked, Renderer} from "marked";
 import {brand, head, icon, site, repo} from "./layout.mjs";
@@ -7,6 +8,8 @@ const pages = [
   ["Start here", "", "Get started", "website/guides/start.md"],
   ["Start here", "starter", "Start your own game", "examples/starter/README.md"],
   ["Start here", "agents", "Build a game with an AI agent", "docs/agents.md"],
+  ["Start here", "api", "API digest", "docs/api/index.md"],
+  ["Start here", "recipes", "Starter recipes", "docs/recipes/index.md"],
   ["Start here", "errors", "Starter error codes", "docs/errors.md"],
   ["Start here", "game-api", "Choose a rendering path", "docs/game-api.md"],
   ["Start here", "drawing", "Draw a planet", "docs/drawing.md"],
@@ -113,6 +116,93 @@ const clean = value => value.replace(/<[^>]+>/g,"").replaceAll("&amp;", "&").rep
 const esc = value => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 const route = id => id ? "docs/"+id+"/" : "docs/";
 
+const OPTIONAL_IDS = new Set([
+ "roadmap", "phase-review", "qualification", "progress", "fire-research",
+ "motion-review", "lens-reference", "review", "import", "game-review",
+ "game-measure", "fire-review", "changes", "releases", "notices",
+ "conduct", "security", "contributing"
+]);
+
+function builtRevision() {
+ if (existsSync("tools/revision.txt")) {
+  const rev = readFileSync("tools/revision.txt", "utf8").trim();
+  if (/^[0-9a-f]{7,40}$/i.test(rev)) return rev;
+ }
+ try {
+  const rev = execFileSync("git", ["rev-parse", "HEAD"], {encoding: "utf8", stdio: ["ignore", "pipe", "ignore"]}).trim();
+  if (/^[0-9a-f]{7,40}$/i.test(rev)) return rev;
+ } catch {}
+ return "main";
+}
+
+// Split Markdown into alternating prose vs fenced-code segments so multi-line links like
+// `[forward\npass](../README.md)` are rewritten and validated as one unit while code blocks stay untouched (m-c).
+function splitFencedSegments(markdown) {
+ const lines = markdown.replace(/\r\n/g, "\n").split("\n");
+ const segments = [];
+ let fence = null;
+ let buf = [];
+ const flush = (code) => {
+  if (buf.length) { segments.push({ code, text: buf.join("\n") }); buf = []; }
+ };
+ for (const line of lines) {
+  const fm = /^\s*(`{3,}|~{3,})/.exec(line);
+  if (fm) {
+   const marker = fm[1][0];
+   if (!fence) {
+    flush(false);
+    fence = { char: marker, len: fm[1].length };
+    buf.push(line);
+   } else if (fence.char === marker && fm[1].length >= fence.len && /^\s*(?:`{3,}|~{3,})\s*$/.test(line)) {
+    buf.push(line);
+    flush(true);
+    fence = null;
+   } else {
+    buf.push(line);
+   }
+   continue;
+  }
+  buf.push(line);
+ }
+ flush(Boolean(fence));
+ return segments;
+}
+
+// All alternatives inside [...] are disjoint on their first character so matching is strictly O(n).
+const MD_LINK_OR_CODE = /(!?\[(?:`[^`\n]*`|\\.|[^\]\\`\n]|\n(?!\n))*\])\(([^)\s]+)([^)\n]*)\)|(`+[^`]*`+)/g;
+
+// Rewrite Markdown links (including multi-line link labels) outside fenced code blocks and inline code spans.
+function rewriteMarkdownLinks(markdown, rewriteHref) {
+ return splitFencedSegments(markdown).map((seg) => {
+  if (seg.code) return seg.text;
+  const inlineDone = seg.text.replace(
+   MD_LINK_OR_CODE,
+   (full, label, href, rest, code) => (code ? code : `${label}(${rewriteHref(href)}${rest})`),
+  );
+  return inlineDone.replace(/^(\s*\[[^\]]+\]:\s*)(\S+)(.*)$/gm, (full, prefix, href, rest) => `${prefix}${rewriteHref(href)}${rest}`);
+ }).join("\n");
+}
+
+function makeMarkdownHrefRewriter(source, root, gameFrames, rev) {
+ return (href) => {
+  if (!href || /^(#|https?:|mailto:|data:)/i.test(href)) return href;
+  const cleanRaw = href.replace(/^<|>$/g, "");
+  const hashIdx = cleanRaw.indexOf("#");
+  const filePart = hashIdx >= 0 ? cleanRaw.slice(0, hashIdx) : cleanRaw;
+  const hash = hashIdx >= 0 ? cleanRaw.slice(hashIdx) : "";
+  if (!filePart) return cleanRaw;
+  const location = path.normalize(path.join(path.dirname(source), filePart)).replace(/^\/+/, "");
+  if (gameFrames.has(location)) return root + gameFrames.get(location);
+  if (location === "docs/rangefinder.png") return `${repo}/blob/${rev}/${location}`;
+  if (/^docs\/(?:api|recipes)\/[^/]+\.md$/.test(location) && existsSync(location)) {
+   return root + location + hash;
+  }
+  const page = pages.find(p => p[3] === location || p[3] === location + "/README.md");
+  if (page) return root + route(page[1]) + "index.md" + hash;
+  return `${repo}/blob/${rev}/${location}${hash}`;
+ };
+}
+
 // Fail before writing any page so a partial site is never published.
 function checkPages() {
  const problems = [];
@@ -132,6 +222,7 @@ function checkPages() {
 
 export function docs(output) {
  checkPages();
+ const rev = builtRevision();
  const gameFrames = new Map([
   ["examples/game/counter.png", "media/night-shift-counter.png"],
   ["examples/game/salute.png", "media/night-shift-salute.png"]
@@ -149,7 +240,10 @@ export function docs(output) {
     const page = pages.find(p => p[3] === location || p[3] === location + "/README.md");
     if (gameFrames.has(location)) return root + gameFrames.get(location);
     if (location === "docs/rangefinder.png") return root + "media/viewer.webp";
-    return (page ? relative(page[1]) : repo + "/blob/main/" + location) + (hash ? "#" + hash : "");
+    if (/^docs\/(?:api|recipes)\/[^/]+\.md$/.test(location) && existsSync(location)) {
+      return root + location + (hash ? "#" + hash : "");
+    }
+    return (page ? relative(page[1]) : repo + "/blob/" + rev + "/" + location) + (hash ? "#" + hash : "");
   };
   const parser = new Marked();
   const toc = [], seen = new Set();
@@ -170,7 +264,8 @@ export function docs(output) {
     table(token) {return '<div class="table">'+Renderer.prototype.table.call(this,token)+'</div>';},
     code(token) {return `<div class="snippet"><button aria-label="Copy code">${icon("copy")}</button>${Renderer.prototype.code.call(this,token)}</div>`;}
   }});
-  const body = parser.parse(readFileSync(source,"utf8"));
+  const rawMarkdown = readFileSync(source,"utf8");
+  const body = parser.parse(rawMarkdown);
   const jump = (other,dir) => other ? `<a href="${relative(other[1])}"><small>${dir}</small>${other[2]}</a>` : '<span></span>';
   const html = head(name+" — RaySynapse Docs",root,"docs","Learn how to build and use RaySynapse. "+name+".") + `
 <header><button id="nav" aria-expanded="false" aria-label="Documentation menu">${icon("menu")}</button>
@@ -183,12 +278,203 @@ ${pages.map(([section,slug,label],j)=> (section!==pages[j-1]?.[0]?`<p class="mic
 <article>${body}</article>
 <div class="jumps">${jump(pages[i-1],"← Previous")}${jump(pages[i+1],"Next →")}</div></main>
 <aside>${toc.length?'<p class="micro">On this page</p>':''}${toc.map(([a,t])=>`<a href="#${a}">${t}</a>`).join("")}
-<a class="source" href="${repo}/blob/main/${source}">View source ${icon("external")}</a></aside></div>
+<a class="source" href="${repo}/blob/${rev}/${source}">View source ${icon("external")}</a></aside></div>
 <dialog id="finder" aria-label="Search documentation"><div>${icon("search")}<input type="search" aria-label="Search sections" placeholder="Search pages and sections" autofocus><button aria-label="Close search">${icon("close")}</button></div><ul></ul></dialog>
 <script type="module" src="${root}docs.mjs"></script></body></html>`;
   mkdirSync(output+"/"+route(id),{recursive:true});
   writeFileSync(output+"/"+route(id)+"index.html",html);
+  // Plain Markdown copy beside every HTML guide with rewritten links that resolve in the built site (I8).
+  const rewrittenMd = rewriteMarkdownLinks(rawMarkdown, makeMarkdownHrefRewriter(source, root, gameFrames, rev));
+  writeFileSync(output+"/"+route(id)+"index.md", rewrittenMd);
  }
  writeFileSync(output+"/search.json", JSON.stringify(index));
+ writeLlmsArtifacts(output, gameFrames, rev);
  console.log("Generated",pages.length,"guides and",index.length,"search results");
+}
+
+function firstSummaryLine(markdown, fallback) {
+  const lines = markdown.replace(/\r\n/g, "\n").split("\n");
+  let fence = null;
+  for (const line of lines) {
+    const fm = /^\s*(`{3,}|~{3,})/.exec(line);
+    if (fm) {
+      const ch = fm[1][0];
+      if (!fence) fence = { ch, len: fm[1].length };
+      else if (fence.ch === ch && fm[1].length >= fence.len) fence = null;
+      continue;
+    }
+    if (fence) continue;
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("<!--") || trimmed.startsWith(">") ||
+        trimmed.startsWith("Target:") || trimmed.startsWith("Headers:") || trimmed.startsWith("Note:") ||
+        trimmed.startsWith("|") || trimmed.startsWith("- ") || trimmed.startsWith("* ") ||
+        /^\d+\.\s/.test(trimmed) || trimmed.startsWith("![")) continue;
+    const cleaned = trimmed
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+      .replace(/`([^`]+)`/g, "$1")
+      .replace(/\*\*([^*]+)\*\*/g, "$1")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (cleaned.length < 25 || /^Follow\s/i.test(cleaned)) continue;
+    return cleaned.length <= 160 ? cleaned : cleaned.slice(0, 157).replace(/\s+\S*$/, "") + "...";
+  }
+  return fallback;
+}
+
+export function writeLlmsArtifacts(output, gameFrames = new Map(), rev = builtRevision()) {
+  // Copy API digest and starter recipes Markdown files with rewritten links into out/site/docs/{api,recipes}/.
+  for (const dir of ["docs/api", "docs/recipes"]) {
+    if (!existsSync(dir)) continue;
+    mkdirSync(output + "/" + dir, { recursive: true });
+    for (const file of readdirSync(dir)) {
+      if (!file.endsWith(".md")) continue;
+      const src = dir + "/" + file;
+      const raw = readFileSync(src, "utf8");
+      const rewritten = rewriteMarkdownLinks(raw, makeMarkdownHrefRewriter(src, "../../", gameFrames, rev));
+      writeFileSync(output + "/" + src, rewritten);
+    }
+  }
+
+  const apiFiles = existsSync("docs/api")
+    ? readdirSync("docs/api").filter((f) => f.endsWith(".md") && f !== "index.md").sort()
+    : [];
+  const recipeFiles = existsSync("docs/recipes")
+    ? readdirSync("docs/recipes").filter((f) => f.endsWith(".md") && f !== "index.md").sort()
+    : [];
+
+  // llms-full.txt: complete header-generated API digest + all compiled recipes concatenated.
+  const fullParts = [
+    "# RaySynapse — Complete API Digest and Starter Recipes",
+    "",
+    "Generated from public C++23 headers and compiled starter recipes. Browser rendering is WebGPU-only.",
+    "",
+  ];
+  if (existsSync("docs/api/index.md")) {
+    fullParts.push(readFileSync("docs/api/index.md", "utf8").trimEnd(), "", "---", "");
+  }
+  for (const f of apiFiles) {
+    fullParts.push(readFileSync("docs/api/" + f, "utf8").trimEnd(), "", "---", "");
+  }
+  if (existsSync("docs/recipes/index.md")) {
+    fullParts.push(readFileSync("docs/recipes/index.md", "utf8").trimEnd(), "", "---", "");
+  }
+  for (const f of recipeFiles) {
+    fullParts.push(readFileSync("docs/recipes/" + f, "utf8").trimEnd(), "", "---", "");
+  }
+  writeFileSync(output + "/llms-full.txt", fullParts.join("\n") + "\n");
+
+  // llms.txt: llmstxt.org layout (title, one-paragraph summary, core sections, and ## Optional for records).
+  const llms = [
+    "# RaySynapse",
+    "",
+    "> RaySynapse is a C++23 real-time 3D game renderer shipping the same C++ code, glTF models and Slang shaders on Windows Direct3D 12 and browser WebGPU (WebGPU-only). Every guide is served as plain Markdown (`index.md`) beside its HTML page; load `llms-full.txt` for the complete API digest and compiled starter recipes in one file.",
+    "",
+    "## Full reference",
+    "- [Complete API digest and recipes](llms-full.txt): All header-generated API module digests and compiled starter recipes concatenated into one file.",
+    "",
+    "## API digest",
+    "- [API digest index](docs/api/index.md): Module table, CMake targets, units and lookup commands.",
+  ];
+  for (const f of apiFiles) {
+    const id = f.slice(0, -3);
+    const md = readFileSync("docs/api/" + f, "utf8");
+    const heading = /^#\s+(.+)$/m.exec(md)?.[1]?.trim() ?? id;
+    llms.push(`- [${heading}](docs/api/${f}): Public C++23 API digest for \`${id}\`.`);
+  }
+  llms.push("", "## Starter recipes", "- [Starter recipes index](docs/recipes/index.md): Complete list of compiled starter recipes.");
+  for (const f of recipeFiles) {
+    const id = f.slice(0, -3);
+    const md = readFileSync("docs/recipes/" + f, "utf8");
+    const heading = /^#\s+(.+)$/m.exec(md)?.[1]?.trim() ?? id;
+    const desc = firstSummaryLine(md, heading);
+    llms.push(`- [${heading}](docs/recipes/${f}): ${desc}`);
+  }
+  const guidesList = [];
+  const optionalList = [];
+  for (const [group, id, name, source] of pages) {
+    if (id === "api" || id === "recipes") continue;
+    const mdPath = route(id) + "index.md";
+    const desc = firstSummaryLine(readFileSync(source, "utf8"), `${group} — ${name}`);
+    const entry = `- [${name}](${mdPath}): ${desc}`;
+    if (OPTIONAL_IDS.has(id)) optionalList.push(entry);
+    else guidesList.push(entry);
+  }
+  llms.push("", "## Guides", ...guidesList);
+  llms.push("", "## Optional", ...optionalList);
+  writeFileSync(output + "/llms.txt", llms.join("\n") + "\n");
+}
+
+function collectMarkdownLinks(markdown) {
+  const hrefs = [];
+  for (const seg of splitFencedSegments(markdown)) {
+    if (seg.code) continue;
+    for (const m of seg.text.matchAll(MD_LINK_OR_CODE)) {
+      if (!m[4] && m[2]) hrefs.push(m[2]);
+    }
+    for (const refM of seg.text.matchAll(/^\s*\[[^\]]+\]:\s*(\S+)/gm)) {
+      hrefs.push(refM[1]);
+    }
+  }
+  return hrefs;
+}
+
+// Verify llms.txt layout, every link in llms.txt AND every relative link in every Markdown copy under docs/ resolves inside output (I8).
+export function validateLlmsSite(output) {
+  const errors = [];
+  const llmsPath = output + "/llms.txt";
+  const fullPath = output + "/llms-full.txt";
+  if (!existsSync(llmsPath)) return ["Missing llms.txt"];
+  if (!existsSync(fullPath)) errors.push("Missing llms-full.txt");
+  const llms = readFileSync(llmsPath, "utf8");
+  if (!/^# RaySynapse\b/m.test(llms)) errors.push("llms.txt missing '# RaySynapse' title");
+  if (!/^> /m.test(llms)) errors.push("llms.txt missing blockquote summary");
+  if (!/^## Optional\b/m.test(llms)) errors.push("llms.txt missing '## Optional' section");
+  let linkCount = 0;
+  for (const [, href] of llms.matchAll(/\[[^\]]+\]\(([^)\s]+)\)/g)) {
+    ++linkCount;
+    if (/^https?:\/\//i.test(href)) continue;
+    const cleanHref = decodeURIComponent(href.split(/[?#]/)[0]);
+    const target = output + "/" + cleanHref + (cleanHref.endsWith("/") ? "index.html" : "");
+    if (!existsSync(target)) errors.push(`Broken llms.txt link: ${href}`);
+  }
+  if (linkCount < 40) errors.push(`llms.txt has too few links (${linkCount})`);
+
+  const mdCopies = [];
+  for (const [, id] of pages) {
+    const rel = route(id) + "index.md";
+    const mdCopy = output + "/" + rel;
+    if (!existsSync(mdCopy)) errors.push(`Missing plain Markdown copy: ${mdCopy}`);
+    else mdCopies.push(rel);
+  }
+  for (const dir of ["docs/api", "docs/recipes"]) {
+    const absDir = output + "/" + dir;
+    if (!existsSync(absDir)) continue;
+    for (const f of readdirSync(absDir)) {
+      if (f.endsWith(".md")) mdCopies.push(dir + "/" + f);
+    }
+  }
+  const uniqueCopies = [...new Set(mdCopies)];
+  for (const rel of uniqueCopies) {
+    const text = readFileSync(output + "/" + rel, "utf8");
+    const baseDir = path.dirname(rel);
+    for (const rawHref of collectMarkdownLinks(text)) {
+      const href = rawHref.replace(/^<|>$/g, "");
+      if (!href || /^(#|https?:|mailto:|data:)/i.test(href)) continue;
+      const cleanHref = decodeURIComponent(href.split(/[?#]/)[0]);
+      if (!cleanHref) continue;
+      const resolvedRel = path.normalize(path.join(baseDir, cleanHref));
+      if (resolvedRel.startsWith("..")) {
+        errors.push(`Escaping link in ${rel}: ${href}`);
+        continue;
+      }
+      const target = output + "/" + resolvedRel + (resolvedRel.endsWith("/") ? "index.html" : "");
+      if (!existsSync(target)) errors.push(`Broken link in ${rel}: ${href} -> ${resolvedRel}`);
+    }
+  }
+  if (existsSync(fullPath)) {
+    const fullText = readFileSync(fullPath, "utf8");
+    if (!fullText.includes("engine::stage::Stage")) errors.push("llms-full.txt missing API digest content");
+    if (!fullText.includes("setSunCascades")) errors.push("llms-full.txt missing sun cascades recipe/digest");
+  }
+  return errors;
 }

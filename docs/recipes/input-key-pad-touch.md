@@ -1,0 +1,42 @@
+# React to a key, a pad and touch
+
+Read `host::Input::move()`, `down()`, `pressed()`, and `look` — the same code responds to keyboard, gamepad, and browser touch controls.
+
+```cpp
+#include "host/game.hpp"
+#include <algorithm>
+#include <cmath>
+
+struct PlayerControl {
+    glm::vec3 position{0.f};
+    float heading = 0.f, verticalSpeed = 0.f;
+    bool grounded = true;
+
+    // Works identically for WASD/arrows, gamepad left stick, and the web touch thumbstick.
+    void step(const host::Input& input, float seconds) {
+        const glm::vec2 stick = input.move(); // x = right, y = forward; length <= 1.
+        const float runSpeed = input.down(host::Key::shift) ? 7.f : 4.f;
+        const glm::vec3 wish(stick.x, 0.f, -stick.y); // W / up moves toward -Z.
+        position += wish * (runSpeed * seconds);
+        if (glm::length(stick) > 0.05f) heading = std::atan2(wish.x, wish.z); // yaw 0 faces +Z.
+
+        // Space (or touch/pad action button) triggers once on press, never repeats while held.
+        if (grounded && input.pressed(host::Key::space)) {
+            verticalSpeed = 5.5f;
+            grounded = false;
+        }
+        verticalSpeed -= 16.f * seconds;
+        position.y += verticalSpeed * seconds;
+        if (position.y <= 0.f) { position.y = 0.f; verticalSpeed = 0.f; grounded = true; }
+    }
+};
+```
+
+## What you should see
+
+Pressing WASD/arrows (or dragging the virtual stick on touch screens) moves and turns the character smoothly, holding Shift sprints, and tapping Space jumps once without bouncing repeatedly while held.
+
+## Likely mistakes
+
+- **Using `input.down(Key::space)` for one-shot actions like jump or fire**: `down()` stays true every frame while held; use `input.pressed()` for rising edges.
+- **Forgetting that `stick.y` is `+1` forward while world forward is `-Z`**: negate `stick.y` when mapping to world `Z` (`vec3(stick.x, 0, -stick.y)`).

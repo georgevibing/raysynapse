@@ -126,18 +126,18 @@ struct Finish {
 
 // World-space bounds of the directional light. One texel covers 2*extent/resolution.
 struct Effects {
-    glm::vec3 center{0};
-    float extent = 6;
-    float bias = .002f;
-    float penumbra = 1.5f;
-    float indirect = 1;
-    float bounceRadius = 1.5f;
-    float feedback = .9f;
-    float reflections = 1;
-    bool shadows = true;
-    unsigned samples = 16;
+    glm::vec3 center{0};       // World-space focus point (metres) for the non-cascaded sun shadow map.
+    float extent = 6;          // Half-width of the non-cascaded sun shadow map in metres.
+    float bias = .002f;        // Receiver depth bias in metres for directional shadows.
+    float penumbra = 1.5f;     // Shadow filter penumbra scale.
+    float indirect = 1;        // Single-bounce indirect diffuse light weight (0 disables).
+    float bounceRadius = 1.5f; // World-space radius in metres for indirect bounce gathering.
+    float feedback = .9f;      // Temporal accumulation weight in [0, 1).
+    float reflections = 1;     // Dynamic reflection weight (0 disables).
+    bool shadows = true;       // Enable sun shadow casting.
+    unsigned samples = 16;     // Sampling count for indirect/shadow integration.
     bool packedMotion = false; // Decode previous position and RGB8 in a suffix of the dynamic draws.
-    float environmentScale = 1;
+    float environmentScale = 1; // Multiplier for Quality::environment sky/IBL radiance.
     Measurement measurement = Measurement::none;
     unsigned channel = 0;
     bool traceLocalShadows = false;
@@ -216,8 +216,11 @@ class Pipeline final {
     Pipeline(const Pipeline&) = delete;
     Pipeline& operator=(const Pipeline&) = delete;
 
+    // Active GPU adapter description string.
     [[nodiscard]] std::string adapter() const;
+    // Uploaded texture counts, memory bytes and selected compression formats.
     [[nodiscard]] TextureStats textureStats() const;
+    // Hardware block-compression support detected on this adapter.
     [[nodiscard]] render::CompressionSupport compressionSupport() const { return textureStats().support; }
     // Local budget minus current usage, in bytes, on the selected adapter. A snapshot,
     // not a reservation. Unavailable on WebGPU or when the driver cannot report it.
@@ -228,14 +231,17 @@ class Pipeline final {
     // a second. To avoid that, skip drawing until it is zero. It can rise again after a
     // quality or shader change that makes new pipelines.
     [[nodiscard]] unsigned compiling() const noexcept;
+    // True when hardware ray tracing (DXR) is active on this pipeline.
     [[nodiscard]] bool tracing() const;
     // Whether edit() takes scene edits: Tracing::raster, Quality::computeBend = false and
     // Quality::materialMaps = false. render::checkTerrainDevice asks it.
     [[nodiscard]] bool editable() const { return !tracing() && !bendSize && mapState.empty(); }
+    // Resize the window targets in pixels. Same-size calls are a cheap no-op.
     void resize(unsigned width, unsigned height);
     [[nodiscard]] RasterProfile rasterProfile() const noexcept { return activeRaster; }
     // Select between frames. False leaves the current profile and history intact.
     [[nodiscard]] bool selectRaster(RasterProfile profile);
+    // Clear temporal accumulation history (call after camera cuts or look switches).
     void reset();
     // Declare persistent offscreen views before recording a batch. Each target has
     // independent camera cuts and linear history. Present consumes the batch.
@@ -359,6 +365,7 @@ class Pipeline final {
     }
 
 #ifndef __EMSCRIPTEN__
+    // Save the last presented frame as an 8-bit PNG at path (Windows only; waits for GPU).
     void capture(const std::filesystem::path& path) const;
 #ifdef ENGINE_STUDIO_BENCHMARK
     // Serialized studio measurements only. Both wait for the latest submitted frame.
