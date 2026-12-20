@@ -36,7 +36,8 @@
 .w{display:inline-block;overflow:hidden;vertical-align:bottom;padding:.1em .03em .16em;margin:-.1em -.03em -.16em}
 .w>span{display:inline-block;animation:rise .95s var(--arrive) calc(.18s + var(--i)*65ms) backwards}
 .pitch p{font-size:clamp(18px,1.55vw,23px);line-height:1.42;max-width:27em;margin-top:26px;animation:lift .8s var(--arrive) .55s backwards}
-.actions .more{margin-top:5px}
+/* A text link beside a button: equal space above and below keeps its words level with the button label. */
+.actions :is(.more,.link){padding-top:5px}
 .actions{display:flex;align-items:center;flex-wrap:wrap;gap:12px 14px;margin-top:32px}
 .pitch .actions{animation:lift .8s var(--arrive) .64s backwards}
 .scene{font-size:15.5px;line-height:1.5;color:var(--mist);animation:lift .8s var(--arrive) .78s backwards}
@@ -62,7 +63,7 @@
 main>section:not(.hero){padding:clamp(84px,12vw,170px) var(--gutter)}
 h2.display{font-size:clamp(34px,4.7vw,74px)}
 .say p,.lede{font-size:clamp(18px,1.45vw,21px);line-height:1.5;color:var(--mist);margin-top:24px;max-width:30em}
-.say .more{display:inline-block;margin-top:28px}
+.say>.more{display:inline-block;margin-top:28px}
 
 /* Below the first screen, text comes up once as it is reached. Without the script it is simply there. */
 .js [data-reveal=""]{opacity:0;transform:translateY(18px)}
