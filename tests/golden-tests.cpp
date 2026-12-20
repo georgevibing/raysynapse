@@ -201,6 +201,18 @@ void hashSceneInto(Sha256& h, const render::Scene& s) {
         h.i32(m.orm);
         h.u32(m.blend ? 1u : 0u);
         h.u32(m.doubleSided ? 1u : 0u);
+        // Lobes only where a material has them, so the stock fixtures keep their digests.
+        if (m.lobes != render::MaterialLobes{}) {
+            const auto& l = m.lobes;
+            for (float f : {l.transmission, l.ior, l.thickness, l.attenuationDistance, l.sheenRoughness, l.specular,
+                            l.anisotropy, l.anisotropyRotation})
+                h.f32(f);
+            h.vec3(l.attenuationColour);
+            h.vec3(l.sheenColour);
+            h.vec3(l.specularColour);
+            for (int map : l.maps())
+                h.i32(map);
+        }
     }
     h.u32(static_cast<uint32_t>(s.vertices.size()));
     for (const auto& v : s.vertices) {
@@ -316,6 +328,10 @@ constexpr std::string_view kExpectedUastcDigest =
     "360e0c9549f4666e5da780a8beb19a55ef259a167a3eb08f870e2df14ac995fd";
 constexpr std::string_view kExpectedRibbonDigest =
     "3e4a474daa945bd63c18f0abd24395268259845f7bbda029b37bdbb7141c539c";
+constexpr std::string_view kExpectedLobedPackDigest =
+    "432b74a2e53f152b516519b74bd7c351f1af5e35161163c04c747f233f4a125b";
+constexpr std::string_view kExpectedLobedRigDigest =
+    "8d18e2d3ce5c0612e19870656ef65521283fc1ea0528db0a464e946051afb9c6";
 constexpr std::string_view kExpectedEnvDigest =
     "6f58def86d0143c8ed8f833067bf1c875119d8e1b5bc1e7c7b603812816c9ae7";
 
@@ -392,6 +408,53 @@ std::string verifyRibbonGolden(const std::filesystem::path& path, std::string_vi
     const auto model = world.load(readFile(path), path.filename().string());
     check(world.loaded(model) && world.clip(model, "bend") == 0, "Stage rejected golden ribbon rig");
     return restDigest;
+}
+
+// v2-lobed.pack and v2-lobed.rig: the LOBE chunk loads into Material::lobes through the scene
+// reader, the rig reader and Stage, with the maps on the pack's textures. Read with the tag
+// renamed (a reader without lobes) the chunk is skipped, counted and the base material kept.
+std::string verifyLobedPackGolden(const std::filesystem::path& path) {
+    assets::PackInfo info;
+    const auto scene = assets::loadScene(path, {.validateSurface = true, .info = &info});
+    check(info.magic == "SCENE002" && info.version == 2 && info.skippedOptionalExtensions == 0,
+          "Golden lobed pack header mismatch");
+    checkFrozenRevision(info.toolRevision, path);
+    const auto& l = scene.materials.at(0).lobes;
+    check(l.transmission == .5f && l.ior == 1.4f && l.sheenColour == glm::vec3(.9f, .7f, .8f) && l.anisotropy == .6f &&
+              l.attenuationDistance == .75f && l.sheenColourMap >= 0 && l.transmissionMap >= 0 &&
+              l.sheenColourMap != l.transmissionMap && l.specularMap == -1,
+          "Golden lobed pack lobes mismatch");
+    auto bytes = readFile(path);
+    const std::string_view header("LOBE\x01\0\0\0", 8);
+    const std::string_view text(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    const auto at = text.find(header);
+    check(at != std::string_view::npos && text.find(header, at + 1) == std::string_view::npos,
+          "Golden lobed pack has one LOBE chunk");
+    bytes[at] = std::byte{'X'};
+    assets::PackInfo skipped;
+    const auto base = assets::loadScene(bytes, {.info = &skipped});
+    check(skipped.skippedOptionalExtensions == 1 && base.materials.at(0).lobes == render::MaterialLobes{},
+          "A reader without lobes must skip the LOBE chunk and keep the base material");
+    stage::Stage world;
+    const auto model = world.load(readFile(path), path.filename().string());
+    check(world.loaded(model), "Stage rejected golden lobed pack");
+    return hashScene(scene);
+}
+
+std::string verifyLobedRigGolden(const std::filesystem::path& path) {
+    render::Scene scene;
+    animation::RigPackInfo info;
+    const auto actor = animation::appendActor(scene, path, {.info = &info});
+    check(info.rig.magic == "SKIN0002" && info.mesh.magic == "SCENE002" && info.mesh.skippedOptionalExtensions == 0,
+          "Golden lobed rig header mismatch");
+    checkFrozenRevision(info.mesh.toolRevision, path);
+    const auto& l = scene.materials.at(0).lobes;
+    check(l.sheenColour == glm::vec3(1) && l.sheenColourMap == 0 && l.anisotropyMap == 1,
+          "Golden lobed rig lobes or map indices mismatch");
+    stage::Stage world;
+    const auto model = world.load(readFile(path), path.filename().string());
+    check(world.loaded(model), "Stage rejected golden lobed rig");
+    return hashRig(actor.rig, scene);
 }
 
 void verifyEnvironmentGolden(const std::filesystem::path& dir) {
@@ -616,6 +679,11 @@ int main(int argc, char** argv) try {
         verifyRibbonGolden(dir / "v2-ribbon.rig", "SKIN0002", "SCENE002", 2, "v2 SKIN0002");
     check(a3Ribbon == kExpectedRibbonDigest && blRibbon == kExpectedRibbonDigest && v2Ribbon == kExpectedRibbonDigest,
           "Golden ribbon full decoded SHA-256 mismatch (v1 vs v2 vs expected)");
+
+    const std::string lobedPack = verifyLobedPackGolden(dir / "v2-lobed.pack");
+    const std::string lobedRig = verifyLobedRigGolden(dir / "v2-lobed.rig");
+    if (lobedPack != kExpectedLobedPackDigest || lobedRig != kExpectedLobedRigDigest)
+        throw std::runtime_error("Golden lobed full decoded SHA-256 mismatch: pack " + lobedPack + ", rig " + lobedRig);
 
     verifyEnvironmentGolden(dir);
     verifyMaterialGolden(dir);

@@ -7,8 +7,11 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
+import { packed } from '../engine/assets/fidelity-reference.mjs';
+import { neutralLobes, readLobeChunk } from '../engine/assets/lobes.mjs';
 import { writePack } from '../engine/assets/pack.mjs';
 import { bakeSurfaces } from '../examples/game/bake-surfaces.mjs';
+import { decodeRigPack, decodeScenePack } from './import-matrix.mjs';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const GOLDEN = resolve(ROOT, 'tests/fixtures/golden');
@@ -62,6 +65,48 @@ function readV2ToolRevision(buf, expectedMagic, label) {
   assert(!rev.includes('\0'), `${label}: toolRevision contains NUL`);
   return rev;
 }
+
+// The lobed scene of v2-lobed.pack: the decoded records of baseline-uastc.pack with material
+// lobes on its first material, the sRGB texture as the sheen colour map and the linear one as
+// the transmission map.
+function lobedScene() {
+  const scene = readMinimalSceneV1(readFileSync(join(GOLDEN, 'baseline-uastc.pack')));
+  const lobes = {
+    ...neutralLobes(), transmission: 0.5, ior: 1.4, thickness: 0.25, attenuationColour: [0.6, 0.8, 1],
+    attenuationDistance: 0.75, sheenColour: [0.9, 0.7, 0.8], sheenRoughness: 0.5, specular: 0.8,
+    specularColour: [1, 0.9, 0.8], anisotropy: 0.6, anisotropyRotation: 0.25,
+  };
+  const srgb = scene.textures.findIndex((t) => t.format === 10);
+  const linear = scene.textures.findIndex((t) => t.format === 9);
+  assert(srgb >= 0 && linear >= 0, 'baseline-uastc.pack has an sRGB and a linear texture');
+  scene.materials[0].lobes = { ...lobes, sheenColourMap: srgb, transmissionMap: linear };
+  return scene;
+}
+
+test('current writers reproduce the frozen lobed v2 fixtures byte-for-byte (v2-lobed.pack, v2-lobed.rig)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rs-golden-lobed-'));
+  try {
+    const frozenPack = readFileSync(join(GOLDEN, 'v2-lobed.pack'));
+    const packRev = readV2ToolRevision(frozenPack, 'SCENE002', 'v2-lobed.pack');
+    const packOut = join(dir, 'v2-lobed.pack');
+    writePack(packOut, lobedScene(), { toolRevision: packRev });
+    assert.ok(readFileSync(packOut).equals(frozenPack), 'writePack lobed output drifted from frozen v2-lobed.pack');
+
+    const frozenRig = readFileSync(join(GOLDEN, 'v2-lobed.rig'));
+    const rigRev = readV2ToolRevision(frozenRig, 'SKIN0002', 'v2-lobed.rig');
+    execFileSync(
+      process.execPath,
+      [resolve(ROOT, 'engine/animation/ribbon.mjs'), join(dir, 'ribbon.rig'), join(dir, 'v2-lobed.rig'), '--tool-revision', rigRev],
+      { stdio: 'pipe' },
+    );
+    assert.ok(readFileSync(join(dir, 'v2-lobed.rig')).equals(frozenRig), 'ribbon.mjs lobed output drifted from frozen v2-lobed.rig');
+    // The plain ribbon from the same run is still the frozen v2 ribbon.
+    assert.ok(readFileSync(join(dir, 'ribbon.rig')).equals(readFileSync(join(GOLDEN, 'v2-ribbon.rig'))),
+      'ribbon.mjs plain output drifted from frozen v2-ribbon.rig');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test('current SCENE002 and SKIN0002 writers reproduce frozen v2 golden fixtures byte-for-byte (I3)', () => {
   const dir = mkdtempSync(join(tmpdir(), 'rs-golden-v2-'));
@@ -161,5 +206,81 @@ test('examples/game/bake-surfaces.mjs rejects truncations, bad header/chunk flag
       }
       mutated[i] = validPack[i];
     }
+  }
+});
+
+// The LOBE chunk through every JavaScript reader that walks a pack: the matrix decoder sets the
+// lobes (scene and rig), fidelity-reference and bake-surfaces skip it as optional data.
+test('JavaScript pack readers read or skip the LOBE chunk, and refuse damaged chunks by name', () => {
+  const lobedPack = readFileSync(join(GOLDEN, 'v2-lobed.pack'));
+  const decoded = decodeScenePack(lobedPack);
+  assert.deepEqual(decoded.extensions.map(({ tag, version, flags }) => [tag, version, flags]), [['LOBE', 1, 0]]);
+  assert.equal(decoded.skippedOptionalExtensions, 0);
+  const expected = lobedScene().materials[0].lobes;
+  const lobes = decoded.materials[0].lobes;
+  for (const key of ['transmission', 'ior', 'sheenRoughness', 'anisotropy', 'attenuationDistance', 'transmissionMap', 'sheenColourMap'])
+    assert.equal(lobes[key], Math.fround(expected[key]), key);
+  assert.equal(decoded.materials[1]?.lobes, undefined, 'Only the first material has lobes');
+  const rig = decodeRigPack(readFileSync(join(GOLDEN, 'v2-lobed.rig')));
+  assert.deepEqual(rig.scene.extensions.map(({ tag }) => tag), ['LOBE']);
+  assert.equal(rig.scene.materials[0].lobes.sheenColourMap, 0);
+  assert.equal(rig.scene.materials[0].lobes.anisotropyMap, 1);
+  // Control: the plain v2 fixtures have no chunk and no lobes.
+  assert.deepEqual(decodeScenePack(readFileSync(join(GOLDEN, 'v2-uastc.pack'))).extensions, []);
+  assert.equal(decodeRigPack(readFileSync(join(GOLDEN, 'v2-ribbon.rig'))).scene.materials[0].lobes, undefined);
+
+  const at = lobedPack.indexOf(Buffer.from('LOBE\x01\0\0\0', 'latin1'));
+  assert(at > 0 && lobedPack.indexOf(Buffer.from('LOBE', 'latin1'), at + 1) < 0);
+  const payload = lobedPack.subarray(at + 16);
+  // A reader without lobes support (unknown tag) and a newer version skip and count it.
+  for (const patch of [(b) => b.write('XOBE', at, 'latin1'), (b) => b.writeUInt32LE(2, at + 4)]) {
+    const copy = Buffer.from(lobedPack);
+    patch(copy);
+    const skipped = decodeScenePack(copy);
+    assert.equal(skipped.skippedOptionalExtensions, 1);
+    assert.equal(skipped.materials[0].lobes, undefined, 'The base material is kept');
+  }
+  // A newer version marked required is refused naming the chunk.
+  {
+    const copy = Buffer.from(lobedPack);
+    copy.writeUInt32LE(2, at + 4);
+    copy.writeUInt32LE(1, at + 8);
+    assert.throws(() => decodeScenePack(copy), /'LOBE' v2/);
+  }
+  // Damaged payloads, read directly: truncated, short record, map past the textures, NaN factor.
+  const textures = decoded.textures.length;
+  assert.throws(() => readLobeChunk(payload.subarray(0, 3), 4, textures), /LOBE v1: the chunk is shorter/);
+  assert.throws(() => readLobeChunk(payload.subarray(0, payload.length - 4), 4, textures), /length does not match/);
+  const map = Buffer.from(payload);
+  map.writeInt32LE(textures, 4 + 4 + 17 * 4); // transmissionMap
+  assert.throws(() => readLobeChunk(map, 4, textures), /past the texture count/);
+  const nan = Buffer.from(payload);
+  nan.writeFloatLE(Number.NaN, 8);
+  assert.throws(() => readLobeChunk(nan, 4, textures), /MaterialLobes::transmission/);
+  assert.equal(readLobeChunk(payload, 4, textures).length, 1, 'Control: the unchanged payload reads');
+  // Length past the file, through the decoder.
+  const past = Buffer.from(lobedPack);
+  past.writeUInt32LE(payload.length + 64, at + 12);
+  assert.throws(() => decodeScenePack(past), /'LOBE' is truncated/);
+  // Every cut inside the extension table is refused with an assertion, never a RangeError.
+  for (let cut = at - 4; cut < lobedPack.length; ++cut)
+    assert.throws(() => decodeScenePack(lobedPack.subarray(0, cut)), (err) => !(err instanceof RangeError), `cut ${cut}`);
+
+  // fidelity-reference reads uncompressed packs: a lobed RGBA pack is accepted, the chunk skipped.
+  const dir = mkdtempSync(join(tmpdir(), 'rs-lobed-readers-'));
+  try {
+    const scene = readMinimalSceneV1(readFileSync(join(GOLDEN, 'baseline-studio.pack')));
+    scene.textures = [{ name: 'sheen', width: 1, height: 1, format: 1, mips: [new Uint8Array([255, 200, 150, 255])] }];
+    scene.materials[0].lobes = { ...neutralLobes(), sheenColour: [1, 1, 1], sheenColourMap: 0 };
+    const file = join(dir, 'lobed-rgba.pack');
+    writePack(file, scene);
+    assert.equal(packed(file).textures.length, 1);
+    assert.equal(decodeScenePack(readFileSync(file)).materials[0].lobes.sheenColourMap, 0);
+    // bake-surfaces passes a lobed pack through unchanged; the chunk is optional data. (It reads
+    // uncompressed station packs only, so not the UASTC v2-lobed.pack.)
+    const palette = Buffer.alloc(4 * (768 + (4 * 256 * 256 - 1) / 3), 0x40);
+    assert.ok(bakeSurfaces(readFileSync(file), palette).equals(readFileSync(file)));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

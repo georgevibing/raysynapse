@@ -292,8 +292,10 @@ export function decodeScenePack(buf, startOffset = 0) {
   const extensions = [];
   let skippedOptionalExtensions = 0;
   if (version >= 2) {
+    assert(pos + 4 <= bytes.byteLength, 'Truncated extension count');
     const extCount = u32();
     for (let i = 0; i < extCount; ++i) {
+      assert(pos + 16 <= bytes.byteLength, 'Truncated extension chunk header');
       const tag = bytes.subarray(pos, pos + 4).toString('latin1');
       pos += 4;
       const chunkVersion = u32();
@@ -438,7 +440,9 @@ export function decodeRigPack(buf) {
       pos += 4; // tag
       assert(u32() >= 1, 'Invalid extension chunk version');
       assert.equal(u32() & ~1, 0, 'Unsupported extension chunk flags');
-      pos += u32();
+      // Read the length first: `pos += u32()` would add it to the offset before the read.
+      const length = u32();
+      pos += length;
     }
   }
   const scene = decodeScenePack(bytes, pos);
