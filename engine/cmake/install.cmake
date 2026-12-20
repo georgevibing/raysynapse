@@ -1,0 +1,70 @@
+include(CMakePackageConfigHelpers)
+
+set(RAYSYNAPSE_PACKAGE_VERSION "0.1.0-cpp.1" CACHE STRING "C++ SDK version, independent of viewer releases")
+if(NOT RAYSYNAPSE_PACKAGE_VERSION MATCHES "^([0-9]+[.][0-9]+[.][0-9]+)(-[0-9A-Za-z.-]+)?$")
+    message(FATAL_ERROR "Use a numeric SDK version with an optional prerelease suffix")
+endif()
+set(_rs_version "${CMAKE_MATCH_1}")
+if(ENGINE_ENABLE_STREAMLINE)
+    message(FATAL_ERROR "The C++ package excludes the local Streamline SDK. Disable ENGINE_ENABLE_STREAMLINE.")
+endif()
+set(_rs_config "${CMAKE_INSTALL_LIBDIR}/cmake/RaySynapse")
+set(_rs_data "${CMAKE_INSTALL_DATADIR}/raysynapse")
+set(_rs_headers "${CMAKE_INSTALL_INCLUDEDIR}/engine")
+target_include_directories(engine-render INTERFACE "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
+
+# Install only modules built in this configuration, including their header-only dependencies.
+set(_rs_dirs render world)
+foreach(module IN ITEMS assets animation stage materials editor text device)
+    if(TARGET engine-${module})
+        list(APPEND _rs_dirs "${module}")
+    endif()
+endforeach()
+install(DIRECTORY ${_rs_dirs} DESTINATION "${_rs_headers}"
+        FILES_MATCHING PATTERN "*.hpp" PATTERN "*.inl" PATTERN "*.def")
+if(TARGET engine-text AND NOT TARGET engine-device)
+    install(FILES device/hud.hpp DESTINATION "${_rs_headers}/device")
+endif()
+if(TARGET engine-device AND NOT TARGET engine-materials)
+    install(FILES materials/environment.hpp materials/probes.hpp DESTINATION "${_rs_headers}/materials")
+endif()
+if(NOT TARGET engine-assets)
+    if(TARGET engine-animation)
+        install(FILES assets/pack.hpp DESTINATION "${_rs_headers}/assets")
+    endif()
+    if(TARGET engine-materials OR TARGET engine-device OR TARGET engine-animation)
+        install(FILES assets/tool-revision.hpp DESTINATION "${_rs_headers}/assets")
+    endif()
+endif()
+if(TARGET engine-material-editor)
+    install(FILES materials/panel.js materials/editor.cmake DESTINATION "${_rs_data}/engine/materials")
+endif()
+
+set(_rs_threads OFF)
+if(TARGET engine-assets-stream)
+    # The source tree normally builds this optional library only if a host links it.
+    set_property(TARGET engine-assets-stream PROPERTY EXCLUDE_FROM_ALL OFF)
+    get_target_property(_rs_stream_links engine-assets-stream INTERFACE_LINK_LIBRARIES)
+    if("Threads::Threads" IN_LIST _rs_stream_links)
+        set(_rs_threads ON)
+    endif()
+endif()
+set(_rs_modules)
+foreach(module IN ITEMS render assets assets-stream animation stage materials material-io
+                        material-editor editor text device upscale)
+    if(TARGET engine-${module})
+        set_property(TARGET engine-${module} PROPERTY EXPORT_NAME "${module}")
+        install(TARGETS engine-${module} EXPORT RaySynapseTargets
+                ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+        list(APPEND _rs_modules "${module}")
+    endif()
+endforeach()
+install(EXPORT RaySynapseTargets NAMESPACE RaySynapse:: DESTINATION "${_rs_config}")
+configure_package_config_file(cmake/RaySynapseConfig.cmake.in
+    "${CMAKE_CURRENT_BINARY_DIR}/RaySynapseConfig.cmake"
+    INSTALL_DESTINATION "${_rs_config}" PATH_VARS _rs_data)
+write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/RaySynapseConfigVersion.cmake"
+    VERSION "${_rs_version}" COMPATIBILITY ExactVersion)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/RaySynapseConfig.cmake"
+              "${CMAKE_CURRENT_BINARY_DIR}/RaySynapseConfigVersion.cmake"
+        DESTINATION "${_rs_config}")

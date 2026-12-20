@@ -1,5 +1,7 @@
 # Third-Party Notices and Attribution Pointers
 
+The [C++ SDK](https://github.com/georgevibing/raysynapse/blob/main/docs/distribution.md) distributes RaySynapse sources under the included MIT license. Its package recipes use external GLM, optional nlohmann/json and optional stb_truetype. The vcpkg device feature uses the host [Slang compiler](https://github.com/shader-slang/slang/releases/tag/v2026.24.1) to build the included shader sources. Keep the notices supplied by the selected dependency packages with distributions that include them. The downloadable C++ archive contains no third-party toolchains, viewer or game assets.
+
 This file lists first-party copyright, third-party dependencies referenced by local CMake and package files, build-time tool outputs and generated assets. All versions, hashes and paths come from verified files in this repository.
 
 This inventory is a technical reference only. It is not legal advice and does not state that redistribution of any third-party component, runtime library, compiled shader, WebAssembly output or user asset is cleared. Actual upstream license texts are not pasted here and must be inspected from fetched caches, local toolchains or exported runtime license bundles before redistributing.

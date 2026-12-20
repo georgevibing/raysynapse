@@ -1,5 +1,7 @@
 # create-raysynapse
 
+The creator is [planned for npm](https://github.com/georgevibing/raysynapse/blob/main/docs/distribution.md#distribution-tracker). Until publication, use `./dev new my-game` from the renderer checkout. The command below shows the intended npm workflow.
+
 Start a C++ game that runs on Windows and in the browser from one codebase, drawn by the [RaySynapse](https://github.com/georgevibing/raysynapse) renderer.
 
 ```sh

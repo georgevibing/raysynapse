@@ -2,6 +2,17 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Install the C++ SDK
+
+20 December 2026 · Adoption P0.1 · C++ SDK `0.1.0-cpp.1` on public `c45fc35` (alpha 4 engine). [Distribution and next checks](distribution.md#distribution-tracker) · [Reproduce the package checks](../packaging/README.md).
+
+The [source archive](https://github.com/georgevibing/raysynapse/releases/download/sdk-0.1.0-cpp.1/raysynapse-0.1.0-cpp.1.tar.gz) has SHA-256 `78f9319fc9c1baa3a7721317f643c690e4621019779d71abae2e76eed275b7c3`. It includes the MIT license and notices, CMake files, engine, two small examples and Conan recipe. No game content, browser player, compiler or proprietary runtime is included.
+
+- Windows x64, CMake 3.28.2, MSVC 19.51. The relocated core prepared one opaque draw and rejected a missing device by name. The first isolated project tried to compile a planet that depended on a viewer fixture. Keep that test in the full repository. The archive builds the standalone triangle.
+- vcpkg and Conan 2.35.0 exercised the CPU core and optional modules. The Windows device staged four forward and HUD shaders. The installed shader fixture also checked 88 stock DXIL and 83 WGSL programs and compiled custom materials. Loading a WebGPU package as a Windows device failed as required.
+- [First draw](../examples/installed/README.md) used the RTX 4090, driver 616.92, on D3D12 and Chromium 160.0.8195.19 WebGPU. The two 960 × 540 captures differed by at most one 8-bit RGB level. An independent reviewer saw the same centered triangle. The missing API and missing adapter checks downloaded no application module, Wasm or shader data. This checks installation and startup, with no speed or rendering-quality claim.
+- The [starter](../examples/starter/README.md#link-an-installed-c-sdk) keeps authoring tools in its pinned checkout. Its first SDK option changed the line a loading example uses to link asset streaming. Restoring the explicit source link let loading pass before and after stage synchronisation on both backends. All 26 recipes ran on Windows and WebGPU. The installed starter rendered ten scripted frames on each player. All eight content files matched. The stock robot has no compressed textures, so it cannot establish transcode quality.
+
 ## Find a feature before changing a game
 
 20 December 2026 · Adoption P0.1, P0.3, P1.2 and Agent kit · D1 on the Meridian tree (`a38f9aa`). Start at the [feature matrix](features.md), then copy the [High tier edits](choose.md) into a generated game. A follow-up on `6675b48` covers opt-in features outside the seven new guides, from baked probes to streamed meshes and timing. The guide checks compare their opening instructions with the settings page and walk every Opt-in row. The compatibility source and starter are inputs to `node tools/features.mjs`. The guide and link checks in `node --test tools/manual.test.mjs` reject a missing option, a changed tier, a broken anchor, a trial date in guide text and an oversized timing table. The [engineering notes](engineering/measurements.md) retain 27 blocks from the guides. Earlier entries remain below.

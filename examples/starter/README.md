@@ -301,6 +301,35 @@ Run one build at a time per output directory. `./dev` does this for you while it
 
 `./dev` finds Visual Studio on its own, so any terminal works. It finds Emscripten when `EMSDK` names its folder, or when an `emsdk` folder sits in your home folder. If something is missing it prints the install step. `./dev doctor` lists everything it found.
 
+## Link an installed C++ SDK
+
+The starter normally builds the pinned renderer from source. For a direct CMake build with an installed SDK, enable `RAYSYNAPSE_USE_PACKAGE` in a separate build directory. This leaves `./dev` and `./dev package` on their usual settings. For a standalone application with no checkout or asset tools, see [the first draw](../installed/README.md).
+
+Install the SDK with `device`, `stage` and `text`. Building the SDK from source for this example requires `ENGINE_BUILD_DEVICE`, `ENGINE_BUILD_ASSETS`, `ENGINE_BUILD_ANIMATION` and `ENGINE_BUILD_TEXT` enabled. Keep the matching renderer checkout for the model importer and publisher. Run `pnpm install --frozen-lockfile` there and put `slangc` on PATH for the game's custom materials. Stock shaders come from the SDK.
+
+Run from the generated game in a developer PowerShell with Ninja. Set `$tools` to the checkout reported by `./dev.cmd doctor --json` and `$sdk` to the Windows installation. If dependencies are in a different prefix, append it to the path list with a semicolon.
+
+```powershell
+$tools = 'C:/src/raysynapse'
+$sdk = 'C:/sdk/windows'
+cmake -S . -B out/sdk-win -G Ninja -DCMAKE_BUILD_TYPE=Release -DRAYSYNAPSE_USE_PACKAGE=ON "-DRAYSYNAPSE_ROOT=$tools" "-DCMAKE_PREFIX_PATH=$sdk" -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL
+cmake --build out/sdk-win
+./out/sdk-win/player/playtest.exe
+```
+
+The game opens with the same controllable robot. Match the Release MSVC runtime to the SDK and its dependencies. Use `MultiThreadedDLL` for `/MD` (the default with vcpkg `x64-windows`), or `MultiThreaded` for `/MT`. A build using `/MD` needs the matching Visual C++ runtime on the player's machine. If linking reports a runtime mismatch, correct the setting and start in a fresh build directory.
+
+For WebGPU activate Emscripten and select an SDK built for that toolchain. Keep `$tools` set as above. The local server uses Python 3.
+
+```powershell
+$wasm = 'C:/sdk/wasm'
+emcmake cmake -S . -B out/sdk-web -G Ninja -DCMAKE_BUILD_TYPE=Release -DRAYSYNAPSE_USE_PACKAGE=ON "-DRAYSYNAPSE_ROOT=$tools" "-DCMAKE_FIND_ROOT_PATH=$wasm"
+cmake --build out/sdk-web
+python -m http.server 8080 --bind 127.0.0.1 --directory out/sdk-web/player
+```
+
+Open [the local game](http://127.0.0.1:8080/) in a WebGPU browser. Both commands use fast textures. To use `-DGAME_TEXTURES=compressed`, run `node engine/assets/basis.mjs --fetch` in the renderer checkout and install an SDK built with `ENGINE_BASIS_TRANSCODER=ON`. The game checks the installed device at configure time. If support is missing, install that SDK or reconfigure with `-DGAME_TEXTURES=fast`.
+
 ## Files
 
 [template/main.cpp](template/main.cpp) is the game. Window, input and loading code sits in [template/host](template/host). `dev`, `dev.cmd` and [dev.mjs](template/dev.mjs) start the tools. `dev.mjs` only restores the pinned renderer and hands over to [run.mjs](run.mjs) inside it, so the build and package steps always match the renderer in use.

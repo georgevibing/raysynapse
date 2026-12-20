@@ -14,4 +14,4 @@ cd ../my-game
 ./dev
 ```
 
-[Make a game](../../examples/starter/README.md) · [Feature matrix](../../docs/features.md) · [Is it right for you?](../../docs/fit.md) · [Use an AI agent](../../docs/agents.md)
+[Install the C++ library](../../docs/distribution.md) · [Make a game](../../examples/starter/README.md) · [Feature matrix](../../docs/features.md) · [Is it right for you?](../../docs/fit.md) · [Use an AI agent](../../docs/agents.md)

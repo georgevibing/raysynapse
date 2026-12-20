@@ -4,6 +4,10 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ## [Unreleased](https://github.com/georgevibing/raysynapse/compare/v0.1.0-alpha.4...HEAD)
 
+### Added
+
+- [C++ SDK 0.1.0-cpp.1](docs/distribution.md) with a project vcpkg registry, Conan 2 recipe and relocatable CMake packages. Link `RaySynapse::render` or opt into the device and [stage the stock shaders](examples/installed/README.md). Existing source integrations keep their `engine::` targets.
+
 ### Fixed
 
 - The hosted [starter](https://georgevibing.github.io/raysynapse/starter/) and [District](https://georgevibing.github.io/raysynapse/district/) pages carry a `licenses/` folder like a [packaged game](examples/starter/README.md). The notices writer also finds a library that CMake was pointed at with `FETCHCONTENT_SOURCE_DIR`.

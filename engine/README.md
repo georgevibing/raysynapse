@@ -4,6 +4,10 @@ For a playable character use the [starter](../examples/starter/README.md). To br
 
 ## Choose modules
 
+For an [installed C++ SDK](../docs/distribution.md), use `find_package(RaySynapse CONFIG REQUIRED COMPONENTS render)` and link `RaySynapse::render`. Each library in the table has the same suffix in the installed namespace. Use `RaySynapse_COMPONENTS` to see which modules were built. [First frame](../examples/first-frame/CMakeLists.txt) supports both modes. Keep the existing `engine::` names when adding the engine as a subdirectory.
+
+To produce an SDK, configure with `-DRAYSYNAPSE_INSTALL=ON -DBUILD_TESTING=OFF` and the desired module switches. Supply GLM via CMake, nlohmann/json 3.12 for JSON support and the stb_truetype header for text. Missing requested dependencies stop configuration. Build the default target before `cmake --install` so [stock shaders](device/README.md) are ready. Keep the entire prefix together and rebuild the package for each toolchain. The Streamline SDK stays local.
+
 This directory builds independently with CMake 3.28 and a C++23 compiler. It reuses existing dependency targets or fetches pinned GLM and, for editing, nlohmann/json. Start with the layers your host needs. Optional renderer modules and the diagnostic studio default to off. A top-level CMake build enables tests through CTest. Pass `-DBUILD_TESTING=OFF -DENGINE_BUILD_SAMPLE=OFF` for a library-only build without generated studio fixtures.
 
 The host supplies all content. Use [particle emitters](../docs/fx-runtime.md), [GPU particle operations](../docs/gpu-particles.md) and [grid transport](../docs/flow.md) with your own inputs. The example applications own their own meshes, shaders, effect design and sound.

@@ -1,5 +1,7 @@
 # Versions, stability and checksums
 
+For C++ dependency installation see [SDK versions and package managers](distribution.md). The following tags cover the full renderer and viewer.
+
 [Download v0.1.0-alpha.4](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.4) · [Changelog](../CHANGELOG.md) · [All releases](https://github.com/georgevibing/raysynapse/releases)
 
 ## Pick a version

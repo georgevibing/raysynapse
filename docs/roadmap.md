@@ -4,6 +4,8 @@
 
 ## What the renderer should make easy
 
+Follow [distribution by language](distribution.md#distribution-tracker) for the adoption P0.1 package work. The [test log](progress.md#install-the-c-sdk) records which installers, examples and players passed.
+
 **Build a good-looking game in C++ and let someone play it on Windows or in the browser.** Developers should be able to start with their own character, trust what the viewer shows, keep playing through an edit and ship a reproducible build. The same renderer must let an experienced team control memory, uploads, camera history and passes directly.
 
 Judge a change on the game action it improves. In [Night Shift](night-shift.md), follow the clerk past moving light and turn from the counter to the train. In [Tidal Relay](../examples/orbit/README.md), follow the tug while the reef changes. Check whether characters stay grounded, thin details stay legible and interaction stays responsive. Use a second game with different content to test reuse. Keep custom showcase rendering separate from claims about the stock renderer.
