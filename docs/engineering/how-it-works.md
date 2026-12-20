@@ -1195,3 +1195,224 @@ A change to any of these selects a different file, so a shader edit or driver up
 **How it is checked.** The [file tests](../../engine/device/d3d12/cache-tests.cpp) cover hashing, replacement, corruption, limits and unusable paths without a GPU. A passing run prints `pipeline-cache: all checks passed`.
 
 The [hardware proof](../../engine/device/d3d12/cache-proof.cpp) builds real graphics and compute pipelines and checks the counters for misses, hits, changed state, damaged files and refused blobs. Give it a directory that contains the forward and culling shaders. Add `--debug` to run it with the Direct3D debug layer. It uses its own temporary directory.
+
+## Indirect lighting
+
+[Indirect light guide](../indirect-light.md) · [Temporal contact comparisons](../progress.md#measure-temporal-detail)
+
+### What changes when you move
+
+1. **Find nearby surfaces.** The renderer chooses up to 128 enabled draws by distance to their world bounds. Offscreen objects can contribute. A larger level keeps drawing, with the solve concentrated around the camera. Distant geometry keeps its direct lighting but may lose bounce.
+2. **Test visibility.** The shared compute shader traces a tree of instances, then a tree of indexed triangles in each mesh’s local coordinates. Rigid copies share mesh data. A verified closed box can use an exact intersection with its faces. A wall with an opening keeps its triangles. The renderer refreshes the instance tree when objects move. A geometry edit invalidates cached mesh data.
+3. **Exchange diffuse light.** Surface grids hold up to 16,384 cells. The sun, built-in point, four [local lights](../many-lights.md) nearest the camera and up to four emissive draws nearest the camera feed them. Flat emitters shine from the authored side. A thick source is approximated by a two-sided rectangle. The solver transfers light four times and the camera interpolates the result at each receiver.
+4. **Update while moving.** The first solve fills the links between cells. Compatible window draws can update a quarter of those links at a time while recomputing the current illumination. A cut, a new layout or a change of technique starts a fresh solve. A settled view can reuse the result. Moving blockers can take several frames to settle.
+
+Use `fx.diffuseSamples` of 4, 8 or 16. The default 8 gives eight samples per area source and 32 hemisphere rays for each full cell update. Low uses its fixed counts. Above 64 active draws the renderer uses six directional samples per resident draw, each with a single site. On sparse meshes the sites come from actual triangles. A short ray through the centre of a railing or ring can miss every bar. Non-box mesh lights use two triangle samples weighted by area. The default then uses eight hemisphere rays per site. This can leave broad changes in brightness across a whole material. The older `fx.samples`, `fx.bounceRadius` and `fx.indirectGrid` settings do not control this grid.
+
+In the light room at 1920 × 1080 High with temporal scale off, the RTX 4090 used 17,039,360 working bytes on both players. With eight samples, the largest added GPU median across three trials was 0.39 ms still and 0.69 ms moving on Windows, 0.29 and 0.85 ms in Chromium. A fresh process took 1.51 s and 2.44 s respectively to complete the first shared frame. Keep the loading screen until that frame is ready.
+
+Large levels can cost more even with reduced coverage. Windows DXR was faster on the GPU in Meridian, but added 118 MB of process memory against 96 MB in the room. Keep automatic on the shared path. See the [room and level results](../progress.md#indirect-light-at-level-scale) and [measurement plan](indirect-light-plan.md).
+
+- **Check moving actors before shipping.** In both players the light can change abruptly on a character’s head or wheel. Large surfaces can show rectangular patches of light. Compare the same route with `fx.indirect = 0`. Keep the effect off for affected views and use direct lights or [baked probes](../local-probes.md). A true `diffuseLimited()` can help explain missing light, including from a mesh emitter too large for the triangle budget even when it casts no shadows.
+- **Contact depends on geometry.** With one broad area emitter and up to 24 nearby draws, the camera can refine shadow edges and contact at each pixel for closed boxes and recognised rounded shapes. Low, multiple emitters and general mesh blockers use the surface estimate. Inspect feet, sill edges and curved surfaces in motion. Merging draws can change this approximation even when the opening stays clear.
+- **Visibility and colour have different detail.** A ray can hit the correct triangle while the surface grid smooths a narrow strip or mixes details at a corner. Secondary lighting uses material factors. Fine texture patterns, cutouts, transmission and vertex shader displacement can disagree with the camera. Shared visibility uses the bind pose for GPU-skinned meshes, even when the visible pose changes. Check moving characters separately. Use finite transforms with nonzero scale and perpendicular axes.
+- **Watch the working region.** The grid can reduce density, omit outlying surfaces or run out of mesh storage. Software rays stop at 256 tree visits in the room and 1,024 on the coarser path. An unresolved segment can lose light. Check `diffuseLimited()` as the camera travels and compare with strength zero. With more than four local lights, a different lamp can start contributing as you walk. Avoid relying on one distant emitter for the whole level.
+- **Fallback has limits.** Enhanced uses shared when inline queries are unavailable, uploads are incomplete, indexed geometry exceeds 262,144 triangles or the hierarchy would exceed its 64 MiB reservation or available budget. Recreate the pipeline after an incomplete append to retry. Check `diffuseLight()` after the draw.
+- **Keep the raster camera.** Set `Quality::tracing` to `Tracing::raster` and leave `Quality::indirectSurfaces` false. The [compatibility table](../game-api.md#which-features-work-together) covers other settings. [Local probes](../local-probes.md) and ambient light remain additive. Exclude the dynamic return from a bake to avoid double lighting.
+
+### Where the light goes
+
+1. A supplied reflector or emitter stays active behind the camera. There is no screen-edge switch or previous-frame source colour. This replaces the reflective sun-map gather for the entire view, including geometry with no rectangle. There is no leak-corrected sun gather in the fallback. The depth pass still runs for direct shadows.
+2. As the patch contribution fades with distance, the [baked volume](../local-probes.md) and its environment remain. The volume blends toward the distant atlas at the edge of its own box. Without an atlas the ambient term remains. These are additive background terms throughout. Exclude the dynamic contribution from the bake. A bright ambient, direct light or an inappropriate probe can still light a closed room.
+3. [Ambient occlusion](../ambient-occlusion.md) multiplies the diffuse return once alongside ambient light. The engine then applies receiver base colour, nonmetal fraction and exposure. Direct light and the visible emitter keep their existing treatment. Environment reflections still use the material and atlas. This path supplies no specular bounce.
+
+### Supplied panel costs
+
+Each view shades the rectangle cells on the CPU, checks the sun and lamps against the opaque rectangles and appends the lit cells to the local-light upload. The camera shader tests the open segment to each cell against the other rectangles. Contacts within 0.1 mm of the segment endpoints are ignored. The kernel uses the product of the two facing cosines times cell area divided by `π × distance² + area`. This disk approximation bounds a nearby sample. A large nearby panel can still show individual cells or miss a small spotlight. This is one diffuse bounce. It cannot infer blockers, holes, curves, transmission or moving silhouettes from the depth buffer.
+
+**Keep `indirectGrid² × source rectangles × all rectangles ≤ 256` per active draw.** Count each rectangle with any albedo or emission once as a source, even in darkness. Include black dividers in the last count. Moving a light cannot push a valid list over the limit. At the default grid 4, four sources alone fit, as does one source with 15 dividers. A fifth source in the first case or one more divider in the second throws `std::invalid_argument` naming `Effects::indirectGrid` before shading or submission. Retry the same list at a lower grid, register a smaller group with its blockers, or set strength or radius to zero. Never drop a required divider to fit.
+
+There are **zero extra passes and zero extra bytes per pixel** at 1080p. A draw needs 16 header bytes, 64 per rectangle and 32 per lit cell, at most 4,240 extra bytes (two sources at grid 8). The CPU reuses a vector containing a copy of the light list and this tail. The D3D12 upload can grow on first use. Both share the existing 4 MiB limit with light selection. On overflow increase tile size or reduce the list or grid. No new texture, descriptor, persistent history or readback is needed.
+
+At grid 2 and eight source panels the RTX 4090 camera took 0.754 ms at 1672 × 941. Register opaque dividers to limit leakage. Avoid moving blockers unless you can keep every rectangle current.
+
+[Meridian setup](../../examples/meridian/create.mjs) · [Panel example](../../examples/meridian/main.cpp) · [Panel measurements](measurements.md#indirect-light-68)
+
+[Technical notes](measurements.md#indirect-light-80)
+
+## Temporal detail
+
+[Stable detail in motion](../lighting-motion.md) · [Test log](../progress.md#measure-temporal-detail) · [Initial plan](temporal-plan.md) · [Reference and budgets](temporal-quality.md)
+
+The scene viewport rounds each dimension up. Shadows, the final image and the HUD keep their output dimensions. A moving surface supplies its previous position without camera jitter. Each output pixel tests reprojected colour against positive axial depth. Mixed velocities, a cut or a replacement mesh can invalidate that history. Deforming meshes need previous poses.
+
+The output-sized path filters a neighbourhood of current samples. An observed narrow ridge may retain colour up to that neighbourhood’s extrema. A separate pair of buffers tracks remaining lifetime, coverage, surrounding light and the depth behind a ridge. The output-size fallback can still lose a line on a jitter phase that sees only background.
+
+The finer path also tracks four positions per output pixel. Each position accumulates nearby jittered samples and follows the rear depth while motion agrees. The renderer averages the four results to display the pixel. A change in surrounding light, incompatible motion or depth, or eight frames without a new observation ends a lock. A moving card can still flash when coverage changes.
+
+At load or resize each camera chooses one of these paths from the storage and memory budget. [Pipeline storage](../../engine/device/README.md#reconstruct-a-temporal-view) describes the exact limits. See the [earlier measurements](measurements.md#lighting-motion-51) for the original filter.
+
+## Volumetric fog and light shafts
+
+Read the [fog guide](../fog.md) for setup. The earlier [method comparison](measurements.md#fog-103) and [fog tests](measurements.md#fog-157) give the sources and controls.
+
+### Lighting and sampling the volume
+
+All lengths are metres, all coefficients per metre. Extinction combines absorption and scattering. Light crossing `d` metres of it keeps `exp(-extinction * d)`.
+
+- **The sun** uses the existing sun map, shadow pages, or [sun cascades](../sun-shadows.md). With cascades, fog beyond the last cascade's `sunDistance` is lit as if nothing shadowed it, which is how the cascades fade the surfaces there too. Outside the sun map's box it is lit. The fog adds no caster pass of its own.
+- **Local lights** set with `setLights`, through the same clustered lists, with their shadow pages when the pipeline has them. The `Lighting::point` light too.
+- The ambient term multiplies `Fog::ambientScale` by the sum of `Lighting::ambient` and the environment's mean radiance scaled by `Effects::environmentScale`. It reaches every froxel, including indoors. A closed room in an outdoor environment gets sky-lit fog. Lower `Fog::ambientScale` to reduce this light in the fog alone. Changing `environmentScale` also affects surfaces.
+- Each light is scattered once with the Henyey-Greenstein phase and the albedo. Only the path to the eye receives attenuation.
+
+A froxel far from any light, with no ambient, stays exactly black. Fog cannot lift the black level of an unlit room.
+
+Each frame and view with fog, three compute passes run before the scene pass.
+
+1. **Inject.** One thread per froxel takes a jittered point in it (a 16-step Halton sequence rotated per froxel), evaluates the medium there and the light scattered toward the eye. On a frame without history it averages the first 8 points of the sequence to approximate the settled mean. At the default grid a slice 10 m away is 0.66 m deep, deeper than the halo of a light beside the ray, and one point in it would miss or hit the peak.
+2. **History.** Blends this frame's sample with last frame's, reprojected by world position to the froxel centre with trilinear filtering and limited to the range of this frame's 11 neighbouring samples. Weight 0.9.
+3. **Integrate.** One thread per column walks the slices front to back with the closed forms of [render/emission.hpp](../../engine/render/emission.hpp) and [render/medium.hpp](../../engine/render/medium.hpp), and stores what reaches the eye and the transmittance at each slice.
+
+### Reusing fog samples across views
+
+Fog keeps its own history and reprojects by world position. Moving the shadow centre with `Effects::center` keeps that history. Each of these signals restarts it with the eight-sample frame.
+
+| Signal | What causes it |
+|---|---|
+| Host | First frame, `Pipeline::reset`, `ViewInput::cut`, a change of exposure mode or a reset of shared temporal history |
+| Size | The view's size in pixels changes |
+| Jump | In one frame the eye moves more than a sixteenth of `Fog::distance` (4 m at 64 m), turns more than 45 degrees, or switches between perspective and orthographic |
+| Settings | Any `Fog` field changes. Drawing one frame with empty fog discards that view’s fog history. Restoring even the same settings starts fresh. |
+| Exposure | The pre-exposure gain changes by more than a factor of 2 in one frame. Smaller changes rescale the history |
+
+With `TemporalScale::off`, changes in zoom and lighting keep fog history. The neighbourhood limit holds old light to this frame's neighbours. With shared reconstruction, a lens or lighting change large enough to reset scene colour resets fog too. Set `ViewInput::cut` for an abrupt scene change.
+
+A window draw resets each target's colour history. A target using shared reconstruction therefore starts its next fogged frame fresh. Use `renderTo` and `present` on consecutive frames to maintain history.
+Slices are spaced as `d(w) = k((1 + D/k)^w − 1)` with `k = D/32`. Slices are about `0.11 D/slices` thick near the eye and `3.5 D/slices` at the far end. For `D = 64` and 64 slices, the first slice is 11 cm and the last 3.5 m.
+
+In the scene pass every photometric surface program reads the integrated volume at its pixel and depth, with trilinear interpolation, and applies `colour · T + S`. This happens before the temporal resolve, bloom, exposure and the output pass, so the fog is scene-linear radiance like everything else.
+
+| Step | Fog |
+|---|---|
+| Shadow passes (sun map, pages, cascades) | Read later by the inject pass |
+| Fog inject, history, integrate | Compute, once per view |
+| Opaque surfaces | Fogged in their pixel shader |
+| Background | A full-screen draw at the far plane adds the fog in front of the sky and writes its transmittance as alpha. The resolve adds the clear colour behind it |
+| Transparent surfaces | Fogged in their pixel shader, so a pane is dimmed by the fog in front of it and keeps the fogged background behind it |
+| Temporal resolve, bloom, exposure metering, output pass | See the fogged image |
+
+
+### Fog and sky in a scaled view
+
+[Shared temporal reconstruction](../lighting-motion.md) counts the tile size in scene pixels. For example, 1920 × 1080 at 67% draws at 1287 × 724. Tile 8 gives 161 × 91 cells per slice. The fog grid follows the unjittered camera. The renderer accounts for the scene's subpixel shift when selecting local lights and looking up the volume. WebGPU validates the full output size too, since a single frame can request that size.
+
+For a planetary sky, use [atmospheric scattering](../../engine/render/README.md#atmospheric-scattering) and clear `fogTile`. Stage `engine_stage_atmosphere(game)` with the photometric pipeline. With a temporal scale enabled, surface scattering uses the jittered scene samples. The resolve integrates sky once along each uncovered output ray, weighting it by the missing coverage of the scene samples. The sky stays out of surface history. An atmosphere still excludes screen-space reflections and volumetric fog.
+
+To check the combinations, configure a separate [kit-check](../../examples/kit-check/README.md) build with `-DKIT_CHECK_TEMPORAL_EFFECTS=ON`. Run `--options` for fog, occlusion and reflections in pairs and `--exposure` for one and four scene samples with the atmospheric sky. The checks expect a 644 × 362 scene in a 960 × 540 output and verify the submitted technique and its storage. The default build keeps the original fixtures.
+
+### Fog storage and accuracy
+
+On the RTX 4090 tile 16 adds about 0.05 ms at 1672 × 941 with 64 slices.
+
+**Memory.** Each froxel is 8 bytes. One sample buffer and one integrated volume are shared by all views, sized to the largest grid. Each view that keeps fog history (the window and each render target) adds two history buffers, made on its second fogged frame without a cut, the first that can reuse them. A view drawn once, or cut every frame, holds none. At 1672 × 941 with tile 8 and 64 slices a buffer is 12.6 MB. This gives 50.5 MB for the window and 25.3 MB more per target of the same size drawn every frame. Tile 16 is a quarter of that.
+
+**What reruns.** The three passes run every frame for every view with fog. A view without history buffers skips the history pass. Nothing is cached between frames apart from the history. Changing the medium starts the history again but compiles and allocates nothing. A new view size frees that view's history (D3D12 waits for the GPU first) and makes it again on the next frame that can keep it. `fogTile` builds three compute programs and the background program when the pipeline is created.
+
+The kit-check fog controls on both backends covered 1 and 4 scene samples, the sun map, shadow pages and sun cascades, local lights with and without a shadow page, `Lighting::point` with and without its page, render targets including one that changes size, orthographic cameras, the bloom pyramid's off path, and `Effects::measurement` exposed readback (the illuminance measurement skips it). `Quality::outputPass` with automatic exposure is drawn but has no numeric check. Glass and cloth with [material lobes](../meshes.md#glass-cloth-and-brushed-metal) (`Quality::lobes`) were checked at 1 and 4 samples with the sun map and with sun cascades, and at 1 sample with a point light's shadow pages. A clear pane over fogged terrain shows the fogged scene behind it within 1 code, because the glass takes the fog in front of it out of the scene copy, which already holds it.
+
+The earlier fog trials did not exercise HDR output, animated shadow casters or a fogged image through the bloom pyramid beyond its off path. The scaled starter replay combines fog with occlusion, screen reflections, exposure adaptation and pyramid bloom. It checks active settings and compares final images. It does not isolate HDR or shadow accuracy.
+
+- **Resolution.** A shaft edge is as wide as a froxel at that depth. A width of 1.5 froxels from 10% to 90% was measured, centred on the slit's edge within 1 pixel. Light leaks past a shadow by up to one froxel across and one slice deep. One froxel outside a shaft's edge the fog is below a millionth of the beam. In front of a wall that hides a paged light 2 m behind it, the fog is 6–7% of what it would be unshadowed, all of it gathered by the slice the wall cuts through, and within that slice's unshadowed in-scatter.
+- **Accuracy near a light.** A light's halo is within 10% of single scattering at 0.5 m to 2 m from it, but only just at 2 m. The error was 9.7% with history and 10.0% on the first frame after a cut, against a 10% limit. Expect up to that much nearer the edge of a halo.
+- **Motion.** While the camera pans, each frame's history is resampled, which softens beam edges. Three frames after a 5 cm/frame orthographic pan stopped, a beam edge was still 16.6 SDR codes from the settled image against a 2-code limit. Panning in whole froxels it is 1.5 codes, so this is the resampling. A sharper Catmull-Rom history filter reduced it to 12.5 and was not kept. The starter leaves fog off. Moving occluders without a cut leave light for up to the 11-neighbour limit. A cut clears it in one frame.
+- **Distance.** Beyond `Fog::distance` the fog keeps its last value, so a long view needs a larger distance and the far slices get coarser.
+- **No self-shadowing.** Light paths are not attenuated by the fog, so a very dense volume does not darken its own far side.
+- **Ambient.** The environment is scattered as one mean colour, without occlusion.
+- **Exposure.** Fog in front of the sky raises the meter, which changes automatic exposure as it should.
+
+## Ambient occlusion on visible surfaces
+
+Read the [ambient occlusion guide](../ambient-occlusion.md) for setup, the [method comparison](measurements.md#ambient-occlusion-74) for the alternative filters and the [occlusion tests](measurements.md#ambient-occlusion-113) for controls.
+
+### Finding and filtering the horizon
+
+The pass follows ground-truth ambient occlusion (GTAO, [Jimenez et al. 2016](https://www.activision.com/cdn/research/Practical_Real_Time_Strategies_for_Accurate_Indirect_Occlusion_NEW%20VERSION_COLOR.pdf)) as [Intel's XeGTAO](https://github.com/GameTechDev/XeGTAO) implements it.
+
+1. The camera pass writes depth as before. With `Quality::ambientOcclusion` the depth buffer is created readable. D3D12 uses `R32_TYPELESS`. WebGPU stores depth after drawing. At 4× samples the pass reads sample 0 of depth and motion, producing one occlusion value per pixel.
+2. After the camera pass, a compute pass finds, for each pixel and each of a few directions about the view vector, the highest horizon on either side within the radius. It integrates cosine-weighted visibility in closed form between the two horizons and divides by the same integral with nothing above the surface, so a flat open plane gives exactly 1 at every pixel and every angle. Depth is read bilinearly where the four pixels around a sample lie on one plane and from the nearest pixel at an edge, so samples stay on the surface. The normal comes from depth, from the side that predicts the centre better, so a crease or a silhouette does not bend it.
+3. A second compute pass filters 5 × 5 pixels with weights that respect depth and normal edges and cancel the 4 × 4 noise pattern. With temporal sampling it blends the view's last field, found through the camera motion and depth, clipped to what this frame's neighbourhood allows. A surface whose depth does not match starts again. Up to 15 frames are blended. The pass also stores the camera that made the field.
+4. The next frame's camera pass reads that field through the motion of each surface, tests its depth and scales the ambient, environment, probe and bounce light by the multiple-bounce fit of Jimenez et al. (equation 10) for the surface's base colour, so a white corner does not go grey. At 4× samples, where none of the four nearest field pixels has the surface's depth, the closest in depth of the nine around it is used, so no light outline appears between an object and its contact shadow.
+
+Occlusion is one frame late. The field computed after frame n lights frame n + 1. This avoids a second depth pass. Moving objects can leave a trail. Newly revealed surfaces without matching depth receive full light on that frame. Each window and render target keeps an independent field.
+
+### Contact shade across frames
+
+With [shared temporal reconstruction](../lighting-motion.md), the field matches the jittered viewport reported in `temporalState()`. The filter accounts for changes in jitter between frames. At 67% of 1920 × 1080 the field covers 1287 × 724 pixels, even if the colour history is larger. Resetting shared colour history also drops the field.
+
+| On this frame | What it shows | Cost |
+|---|---|---|
+| Nothing changed but the camera and objects | Last frame's field through each surface's motion, blended with earlier fields under temporal sampling | Two dispatches |
+| Motion restarted with `TemporalScale::off`, for example after a lens change | The camera stored in the previous field projects each surface's world position. The new field uses only the current frame and keeps its noise pattern still | Two dispatches without a history read |
+| First frame, `ViewInput::cut`, `Pipeline::reset()`, a shared history reset, new size or occlusion settings, or a camera jump of more than 0.25 m or about 20° | No occlusion. The next frame has it again | Two dispatches |
+
+Moving `Effects::center` with a walking player keeps history. The trail behind a moving occluder can persist while the field accumulates. In kit-check, a ball rolling past a camera with the centre following it measures the same as with a fixed centre.
+
+### Ambient occlusion cost and compatibility checks
+
+High takes 1.48–1.55 ms including the camera at 1672 × 941 on the RTX 4090.
+
+- With `Quality::ambientOcclusion` false the stock programs, root signature and bind groups are unchanged, and kit-check, stage-check, the starter and District draw the same bytes as before. With it reserved but `Effects::ambientOcclusion.enabled` false a view records no extra pass and allocates nothing new.
+- Each active view needs 12 bytes per scene pixel for one horizon buffer and two fields, plus 128 bytes per field for the camera. That is 24.9 MB at 1920 × 1080 or 11.2 MB at 67%. First use allocates the buffers. Disabling occlusion keeps them. A change of internal size replaces them and can drain the D3D12 queue.
+- Staging the occlusion programs adds to a browser player's preloaded `.data`, whether or not the player's quality uses them. The measured increases were 384 KB for District and 916,776 bytes for the starter in the earlier staging trial. The starter preloaded 14 programs including 4× and atmosphere variants it never drew. Stage only the variants a host uses. The staging command empties `<target>-shaders` when the target links, so a program the host stops staging is not preloaded.
+- [Material lobes](../meshes.md#glass-cloth-and-brushed-metal) (`Quality::lobes`) can share the scene. The lobe programs omit the occlusion term. Stock surfaces in the same frame are occluded as without lobes, within 1 code, and a blended surface drawn after glass is occluded as it is without the glass. Kit-check `--lobes` measures all three on D3D12 and WebGPU. On WebGPU the lobed pass reads one more storage buffer for the field.
+
+- The kit's [paired cases](../../examples/kit-check/options.hpp) exercise occlusion with supplied indirect light, fog and reflections. A control removes each contribution in turn. The crease uses ambient lighting without an environment atlas. The [starter replay](../../examples/starter/review/tier.mjs) provides the environment, fog and glossy paving.
+- The combined reflection shader attenuates diffuse environment light, the specular fallback and the coat separately. It mixes the attenuated fallback with the previous screen hit by confidence. On a hit, the light already includes shading from its source. The hit receives no additional screen-space occlusion factor at the receiver.
+- HDR output and the room-probe response with contact shade remain unverified. A fast nearby occluder can still leave a trail in the tested history variants.
+
+## Screen-space reflections
+
+The [guide](../reflections.md) covers setup. The earlier records compare [alternative methods](measurements.md#reflections-68), report [timing](measurements.md#reflections-80) and give the [checks](measurements.md#reflections-151).
+
+### Reflection source and ray tracing
+
+After each resolve the pass builds an RGBA16F pyramid of up to six levels, starting at half the output size. Each texel stores colour multiplied by its geometry coverage. Sky has zero coverage. The pass reads exposed colour and positive axial depth at the unjittered output resolution, even if [temporal reconstruction](../lighting-motion.md) draws a smaller scene or keeps a larger history. Each window and [render target](../display.md) keeps its own source camera, exposure and size. A cut, resize, shared history reset, illuminance measurement or surface inspection invalidates the source.
+
+On the next frame each glossy, opaque pixel reflects the view ray around its normal. The ray advances through the previous camera image in homogeneous screen coordinates for both perspective and orthographic cameras ([McGuire and Mara 2014](https://jcgt.org/published/0003/04/04/)). Bisection refines a crossing. The sample must land between the stored surface and a point `thickness` behind it. If the ray passed farther behind, the march continues. At grazing angles it must pass the surface by the ray's depth change over a pixel and a half to prevent floor self-reflections from jittered depth. Beyond that margin, confidence falls from 1 to 0 across the remaining thickness ([FidelityFX SSSR](https://gpuopen.com/fidelityfx-sssr/)). Steps vary by pixel and frame so the temporal resolve can average them.
+
+A mirror traces one ray. From roughness 0.2, four rays with half the steps sample a disc around the mirror direction. With the cone tangent α = roughness², a radius of α·√u for stratified u, golden-angle turns and a rotation per frame spread hits over the disc. Each hit reads the pyramid level that corresponds to its cone width at the hit's image distance ([Uludag 2014](https://www.crcpress.com/GPU-Pro-5-Advanced-Rendering-Techniques/Engel/p/book/9781482208634)). This makes distant reflections blur more on rough surfaces.
+
+Confidence fades over `edgeFade` at each edge, over the last fifth of `maxDistance`, over the top quarter of the roughness range and where the pyramid is empty. A hit replaces the environment or room probe's base reflection by that confidence. Clear coat keeps the environment. With contact shade the base reflection is `lerp(environment * visibility, traced, confidence)`. The hit already contains the lighting at its source. Without an environment, traced radiance is added with the base lobe's split-sum weight ([Karis 2014](https://www.unrealengine.com/en-US/blog/physically-based-shading-on-mobile)). The reflected contribution is bounded by the source times the Fresnel weight.
+
+### Reflection resources and bindings
+
+The pass reads the temporal resolve's existing history. Each view also holds a half-size pyramid of 8-byte texels, about 5.5 MB at 1920 × 1080 or 2.7 bytes per output pixel. Its constants take 128 bytes per view and frame in flight. Pipeline creation builds a reflecting scene program and two compute programs. Each active frame dispatches once per pyramid level. A resize recreates the pyramid. In the [indicative timing run](measurements.md#reflections-80), the rough floor at medium quality added 0.48 ms at 1672 × 941 on the RTX 4090.
+
+WebGPU adds sampled textures 14 and 15, uniform buffer 16 and sampler 17. Each view caches scene bind groups per combination of history image and ambient occlusion field. Replacing the field buffer or changing scene resources rebuilds the affected binding. The fragment counts below come from the camera layouts in [transport.cpp](../../engine/device/webgpu/transport.cpp) and [terrain-layers.hpp](../../engine/device/webgpu/terrain-layers.hpp).
+
+| Configuration | Sampled textures of 16 | Storage buffers of 8 | Groups of 4 |
+|---|---|---|---|
+| Photometric without pages | 6 (group 0 uses 3, 4 and 6, group 1 uses 0–2) | 3 (1, 5 and 12) | 2 |
+| Photometric with reflections | 8 | 3 | 2 |
+| Shadow pages | 7 | 4 | 2 |
+| Shadow pages and reflections | 9 | 4 | 2 |
+| Terrain layers and pages | 11 | 5 | 3 |
+| Terrain layers, pages and reflections | 13 | 5 | 3 |
+| Ambient occlusion, including with reflections | +0 | +1 (13) | unchanged |
+| Material lobes and pages | 14 | 4 (5 with ambient occlusion) | 4 |
+| Material lobes, pages and reflections | 16, refused | — | — |
+
+Lobed surfaces have no reflecting variant. Packing saves two texture bindings but edits can still require the independent layout. On D3D12 the scene root signature adds a table of two resources (t9 and t10 in space1), a constant buffer (b2) and static sampler (s3). Fog keeps binding 12 and t8. Ambient occlusion uses storage binding 13 and t5 in space1.
+
+### Reflection accuracy and coverage
+
+[Kit-check](../../examples/kit-check/README.md#screen-space-reflections) covered both players with controls at 1 and 4 scene samples, an environment, perspective and orthographic cameras including grazing views, batched render targets, cuts, absorbing fog, refused settings and recovery. Zero strength matched the unreserved path. With reflections reserved, changing strength from 1 to 0.8 left unaffected rows unchanged after one frame, against 183 codes of difference with a cut. Without a reservation, changing strength still resets history.
+
+[District](../../examples/district/README.md) combined reflections with GPU skinning, sun cascades in shadow pages, the bloom pyramid and a display target over 501 frames on each player at fixed exposure (`DISTRICT=manual,wet`) with no D3D12 debug messages. The earlier runs did not measure automatic exposure in motion, HDR output, room probes, transparent surfaces, objects moved by a surface shader's vertex function, scattering fog or a moving glossy reflector. In Meridian's unlit mirror chamber 1.55% of pixels differed between players by more than two codes, over the 0.5% limit.
+
+- **Motion.** The previous camera supplies the source without motion-vector reprojection. A ball rolling at 2.4 m/s over a mirror lagged the analytic image by 4.4 px at its reflection's centre, against 3.6 px of motion per frame. About 200 green pixels fell outside the exact ball, against 17 for the analytic ball under the same temporal resolve. The limit was 230 px, or 1.5 × 17 plus one frame of motion across the ball.
+- **Fog.** [Volumetric fog](../fog.md) enters the source and applies again between the eye and the reflector. With absorbing fog at extinction 0.08 per metre, albedo 0 and a post 10 m away, the reflection was 23.5% darker than its true mirror image in the same fog. In light fog this error scales with the density along the view ray.
+- **Thickness.** A single layer cannot distinguish an 8 cm post from a solid 0.3 m post. With default thickness 26 red pixels fell outside the post's 592-pixel analytic reflection, 4.4% against a [0.5% limit](../roadmap.md#parked-issues). Before exact refinement it was 58%. A thickness of 0.1 m left none outside. In the 1 m block test the wall behind showed through 1.5% of the reflection at default thickness against a 5% limit. At 0.05 m thickness the leak grew to 6.2%.
+- **Orthographic view.** The fixed camera sat 0.6 m high, pointed 3.4° down and covered 5 m vertically. Below the eye plane the floor fell behind the camera. The reference expected a mirror on those rows, so 108 of 168 rows were missing and colour at 50% and 75% of post height was 100% low. The test remains unmet. On the 59 rows where the floor appeared, edges matched within 0.00 px. A steeper parallel view matched within 0.15% in colour. A perspective camera at the same eye passed all checks.
+- **Tip.** The grazing margin can discard hits within a pixel and a half of a silhouette. The last 4 of 117 rows of a 1.6 m post's reflection fell short or jagged by up to 8 px. The rest were within 1 px.
+- **Roughness.** On a floor at 0.4 roughness the post's reflection widened from 18 px at contact to 28 px farther away (10–90% edge in a single frame). The largest rise after a fall was 7.5% of the peak, below 10%. A faint diagonal pattern and edge speckles remained after settling. Across 30 frames the 99th percentile of per-pixel deviation was 1.36 SDR codes on D3D12 and 1.32 on WebGPU, below 1.5. Before sampling the full disc the deviation was 0.67.

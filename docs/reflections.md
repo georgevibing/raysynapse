@@ -1,32 +1,16 @@
 # Screen-space reflections
 
-**Screen-space reflections are off** because thin objects widen and the far tip can fall short. In `raster.hpp` replace High with `{2048, .15f, true, 4, 1024, 80, 0, .01f, true}`. Add `engine_stage_reflections(game)` to CMakeLists.txt. Lower the visible floor's roughness below the `.5f` cutoff. The yard uses Paving. The legacy Ground in `host/world.hpp` appears only without a level. In your loop set `q.screenReflections = true;` and `fx.reflections = 1;`. Zero strength restores environment reflections. Remove the reservation on all tiers before enabling material lobes for glass.
-
-Medium and High already give you sun cascades, automatic exposure, subtle bloom and temporal antialiasing while walking. The player requests HDR output on a capable display and otherwise uses SDR.
-
-A photometric raster `gpu::Pipeline` can reflect what is already on screen in glossy surfaces: a wet street showing the robots walking on it, a polished floor under a lamp, a metal panel showing the room. The reflection is traced in the previous frame's image and blended with the environment and [room probe](local-probes.md) reflection, so where the trace finds nothing the surface keeps the reflection it had before. It runs on D3D12 and WebGPU from the same calls and is off by default.
+A wet street can reflect the robots walking over it. On D3D12 and WebGPU, glossy surfaces show objects visible in the previous frame. Where the image ends, the reflection fades back to the environment or a [room probe](local-probes.md).
 
 ## Turn it on
 
-```cpp
-#include <engine/device/pipeline.hpp>
+**Screen-space reflections are off** because thin objects widen and the far tip can fall short. In `raster.hpp` replace High with `{2048, .15f, true, 4, 1024, 80, 0, .01f, true}`. Add `engine_stage_reflections(game)` to CMakeLists.txt. Lower the visible floor's roughness below the `.5f` cutoff. The yard uses Paving. The legacy Ground in `host/world.hpp` appears only without a level. In your loop set `q.screenReflections = true;` and `fx.reflections = 1;`. Zero strength restores environment reflections. Remove the reservation on all tiers before enabling material lobes for glass.
 
-engine::gpu::Quality quality{.photometric = true};
-quality.screenReflections = true; // Reserve the pass: four programs and a pyramid per view.
-engine::gpu::Pipeline pipeline(scene, config, quality);
+Try `.3f` for Paving. Leave `switchQuality = false`. Rebuild with `./dev check --all --json`, select High and look for the robot's reflection under its feet. In [District](../examples/district/README.md), set the environment variable `DISTRICT=wet` before launch or add `?district=wet` to the browser address.
 
-// Every frame. Strength 0 to 1; 0 draws exactly what a pipeline without the pass draws.
-engine::gpu::Effects effects;
-effects.reflections = 1;
-effects.screenReflections.maxRoughness = .5f; // Rougher surfaces keep the environment only.
-effects.screenReflections.maxDistance = 20;   // Metres along the ray.
-effects.screenReflections.thickness = .3f;    // Metres a surface is assumed to extend behind its depth.
-effects.screenReflections.edgeFade = .1f;     // Share of the image over which hits fade at its edges.
-effects.screenReflections.quality = engine::gpu::ReflectionQuality::medium;
-pipeline.draw(view, light, effects);
-```
+### In your own loop
 
-In CMake, stage the reflection programs beside the pipeline's:
+Stage these programs for your game target in CMake.
 
 ```cmake
 engine_stage_pipeline(my_game)
@@ -34,110 +18,79 @@ engine_stage_photometric(my_game)
 engine_stage_reflections(my_game)
 ```
 
-For [diffuse light from nearby surfaces](indirect-light.md) on the same glossy floor, call `engine_stage_indirect_light(my_game)`, reserve `Quality::indirectSurfaces` and supply the surfaces. To add [contact shade](#ambient-occlusion), stage ambient occlusion too. The staging helpers select the combined programs in any order. When using the diffuse grid, stage that grid last.
+Reserve the effect when you create the pipeline. Choose its strength each frame.
 
-Try it in District: `DISTRICT=wet out/district/player/district.exe` on Windows, or `?district=wet` in the browser. The streets become wet asphalt at roughness 0.25 and reflect the walking robots and the blocks. See [District](../examples/district/README.md).
+```cpp
+#include <engine/device/pipeline.hpp>
 
-## Settings
+engine::gpu::Quality q{.photometric = true};
+q.screenReflections = true;
+engine::gpu::Pipeline pipeline(scene, config, q);
 
-| Setting | Unit and range | Default | What it does |
-|---|---|---|---|
-| `Quality::screenReflections` | on or off | off | Reserves the programs and a pyramid per view. Off, nothing is built or staged. |
-| `Effects::reflections` | 0 to 1 | 1 | Strength of the traced reflection when reserved (on the DXR path it is the ray-traced reflection's strength, as before). 0 skips the trace and the pyramid. |
-| `ScreenReflections::maxRoughness` | 0.05 to 1 | 0.5 | Surfaces at or above it keep the environment only. The trace fades out over the top quarter of the range. |
-| `ScreenReflections::maxDistance` | 0.1 to 1000 m | 20 | Length of a ray in the world. Hits fade over the last fifth. |
-| `ScreenReflections::thickness` | 0.01 to 100 m | 0.3 | How far behind its stored depth a surface counts as solid. Thicker joins more, but objects thinner than it draw wider in their reflection. |
-| `ScreenReflections::edgeFade` | 0.01 to 0.5 | 0.1 | Share of the image, from each edge, over which hits fade to the environment. |
-| `ScreenReflections::quality` | `low`, `medium`, `high` | `medium` | Steps and refinements per ray: 16 and 4, 32 and 5, 64 and 6. |
+engine::gpu::Effects fx;
+fx.reflections = 1;
+fx.screenReflections.maxRoughness = .5f;
+fx.screenReflections.quality = engine::gpu::ReflectionQuality::medium;
+pipeline.draw(view, light, fx);
+```
 
-A value outside its range throws `std::invalid_argument` naming the setting, for example `ScreenReflections::maxDistance must be 0.1 to 1000 metres`. `Effects::screenReflections` set away from its defaults without `Quality::screenReflections` throws `Effects::screenReflections requires Quality::screenReflections`. A refused draw leaves the pipeline as it was, and the next valid draw works.
+### Settings
 
-Changing a `ScreenReflections` setting or, with `Quality::screenReflections` reserved, `Effects::reflections` compiles and allocates nothing and keeps the temporal history, so a strength change fades in over a few frames. Checked in kit-check: one frame after a change from 1 to 0.8, the rows no reflection reaches match the same frame at strength 1 exactly (0 codes; with a cut, 183). Without the reservation a change of `Effects::reflections` still restarts the history, as before.
+Set the last five fields on `fx.screenReflections`.
 
-## How it works
-
-1. **Source.** After each resolve the pass builds an RGBA16F pyramid of up to six levels, starting at half the output size. Each texel stores colour multiplied by its geometry coverage. Sky has zero coverage. The pass reads exposed colour and positive axial depth at the unjittered output resolution, even if the [shared temporal technique](lighting-motion.md) draws a smaller scene or keeps a larger history. Each window and [render target](display.md) keeps its own source camera, exposure and size.
-2. **Trace.** In the next frame's scene pass, each opaque pixel below `maxRoughness` reflects the view ray about its normal and marches the reflected ray in the previous frame's image, in homogeneous screen coordinates so that perspective and orthographic cameras both work ([McGuire and Mara 2014](https://jcgt.org/published/0003/04/04/)). A step that reaches a stored surface is refined by bisection, and the refined sample must lie between the surface and `thickness` behind it; otherwise the ray passed behind something and the march goes on. Confidence falls from 1 to 0 across that window ([FidelityFX SSSR](https://gpuopen.com/fidelityfx-sssr/)), starting after the grazing margin below. Steps are dithered per pixel and per frame, so the temporal resolve averages them. Near grazing the ray must pass a surface by its own depth change over a pixel and a half, so a floor does not reflect itself through the jitter of its stored depth.
-3. **Rough surfaces.** A mirror traces one ray. From roughness 0.2 four rays at half the steps spread over the cone of the lobe's tangent α = roughness² around the mirror direction: at radius α·√u with a stratified u and golden-angle turns, rotated each frame, so they cover the disc rather than its rim. Each hit reads the pyramid at the level of a cone of that tangent at its image distance ([Uludag 2014](https://www.crcpress.com/GPU-Pro-5-Advanced-Rendering-Techniques/Engel/p/book/9781482208634)), so the reflection blurs with distance and roughness.
-4. **Blend.** The confidence of a hit falls to zero over `edgeFade` at the image edges, over the last fifth of `maxDistance`, over the top quarter of the roughness range and where the pyramid is empty. With an environment the traced radiance replaces the environment's base-lobe reflection by that confidence; clear coat keeps the environment. Without one it adds the traced radiance times the split-sum weight of the base lobe ([Karis 2014](https://www.unrealengine.com/en-US/blog/physically-based-shading-on-mobile)). Either way the result is never brighter than the source times the Fresnel weight.
-
-### One frame late
-
-The source is the previous frame, traced through the previous camera, rather than reprojected with motion vectors. A moving object's reflection trails its image by one frame of its motion. Measured with a ball rolling at 2.4 m/s over a mirror: its reflection's centre is 4.4 px behind the analytic image, against 3.6 px for one frame of its motion, and it leaves a trail of about 200 green pixels outside the exact ball, where the analytic ball under the same temporal resolve leaves 17 (limit 1.5 × 17 plus one frame of motion across the ball, 230 px). A moving glossy reflector, as opposed to a moving reflected object, is not tested. A cut, a size change, or a frame drawn for illuminance measurement or surface inspection gives the next frame no source: that frame keeps the environment, and the pass starts again from it.
-
-### Fog
-
-With [volumetric fog](fog.md) the history already contains fog, and the fog in front of the reflecting surface is applied again. The reflection is therefore darker than the true path through the fog. Measured with an absorbing fog only (extinction 0.08 per metre, albedo 0) and the post 10 m away; scattering fog was not measured: the reflection is 23.5% darker than the post's true mirror image in the same fog. The pass accepts this rather than refusing fog; in light fog the error is proportional to the fog's density along the view ray. To avoid it lower `Effects::reflections` in dense fog.
-
-## Cost
-
-A rough floor adds about 0.48 ms at 1672 × 941 on the RTX 4090.
-
-**Memory.** Each view (the window and each render target) holds one pyramid: half its size, six levels, 8 bytes a texel. At 1920 × 1080 that is 5.5 MB, 2.7 bytes per full-size pixel. The constants are 128 bytes per view and frame in flight. The history is the temporal resolve's, which the pass only reads.
-
-**What reruns.** With strength above 0 the pyramid is rebuilt from the history every frame: one compute dispatch per level. The trace runs in the scene pass for opaque glossy pixels only. Strength 0 skips both. A new view size makes a new pyramid on the next frame. `Quality::screenReflections` builds a reflecting variant of the scene program and two compute programs when the pipeline is created.
-
-**Bindings.** On WebGPU the scene pass gains two sampled textures (14, 15), one uniform buffer (16) and one sampler (17), and no storage buffer. Counted from the camera pass layouts in `webgpu/transport.cpp` and `webgpu/terrain-layers.hpp`, fragment stage, against the limits of 16 sampled textures, 8 storage buffers and 4 bind groups:
-
-| Configuration | Sampled (of 16) | Storage (of 8) | Groups |
-|---|---|---|---|
-| Photometric, no pages | 6 (group 0: 3, 4, 6; group 1: 0–2) | 3 (1, 5, 12) | 2 |
-| + reflections | 8 | 3 | 2 |
-| Shadow pages | 7 | 4 | 2 |
-| Shadow pages + reflections | 9 | 4 | 2 |
-| Terrain layers + pages | 11 | 5 | 3 |
-| Terrain layers + pages + reflections | 13, the largest in this tree | 5 | 3 |
-| Ambient occlusion, including with reflections | +0 | +1 (13) | unchanged |
-| Material lobes + pages | 14 | 4 (5 with ambient occlusion) | 4 |
-| Material lobes + pages + reflections | 16, at the limit; refused | – | – |
-
-On D3D12 the scene root signature gains one table of two shader resources (t9 and t10 in space1), one constant buffer (b2) and one static sampler (s3). Fog keeps binding 12 and t8; ambient occlusion takes storage binding 13 and t5 in space1, which do not collide.
-
-**WebGPU bindings.** Each view caches a scene bind group for each combination of history image and ambient occlusion field that it uses. Changing the field buffer or the scene resources rebuilds the affected binding.
-
-## Which features work together
-
-Checked in kit-check on both backends, each with a control: 1 and 4 scene samples, an environment, perspective cameras including one grazing the floor, orthographic cameras (see [Limits](#limits) for the grazing parallel view), render targets drawn in the same batch, cuts, volumetric fog (with the error above), refused settings and recovery, and the off path (strength 0 draws exactly what a pipeline without the pass draws). District draws it with GPU skinning, sun cascades in shadow pages, the bloom pyramid and a display target over 501 frames on both backends, with fixed exposure (`DISTRICT=manual,wet`) and no D3D12 debug messages.
-
-Not checked: automatic exposure in motion (District's default; only drawn), HDR output, room probes (the traced reflection replaces the probe's base lobe the same way as the environment's), transparent surfaces (they are not traced; the history the trace reads already holds them composited over the opaque surface behind, so they are seen in reflections at that surface's depth, which was not measured), and casters moved by a surface shader's vertex function.
-
-These are refused when the pipeline is created, naming both settings:
-
-| Combination | Why |
-|---|---|
-| `screenReflections` without `Quality::photometric` and `Tracing::raster` | The pass lives in the photometric raster programs |
-| `screenReflections` with `Quality::atmosphere` | The atmosphere's programs do not read the pyramid |
-| `screenReflections` with `Quality::alternateRaster` | A second profile would need its own variant |
-| `screenReflections` with `sampleCutouts`, `jointFiltering` or `differentialMotion` | Those programs do not read the pyramid |
-| `screenReflections` with `directionalRefinement` or a compact or hard `pageFilter` while `shadowPages` is set | Those page programs have no reflecting variant |
-| `screenReflections` with `Quality::lobes` (the message names both and says to turn one off) | Lobed surfaces have no reflecting variant. The packed layout saves two texture bindings, but edits can still require the independent layout |
+| Field | Default | Range and effect |
+|---|---|---|
+| `fx.reflections` | 1 | Strength from 0 to 1. Zero skips the effect. On DXR this controls ray-traced reflections. |
+| `maxRoughness` | 0.5 | 0.05 to 1. Surfaces at or above this value keep the environment. |
+| `maxDistance` | 20 m | 0.1 to 1000 m. Reflections fade near the end of this distance. |
+| `thickness` | 0.3 m | 0.01 to 100 m. How far an object is assumed to extend behind its visible surface. |
+| `edgeFade` | 0.1 | 0.01 to 0.5. Fraction of the image over which the reflection fades at each edge. |
+| `quality` | `medium` | `low`, `medium` or `high`. Higher settings search more finely for a hit. |
 
 ### Ambient occlusion
 
-You can use both effects in a photometric raster pipeline. Add `engine_stage_ambient_occlusion(my_game)`, add `OCCLUSION` to each host surface shader's `engine_stage_material` call, enable `Quality::ambientOcclusion` and set `Effects::ambientOcclusion.enabled`. The combined program applies contact shade to environment light and clear coat. The traced radiance already includes the lighting at the hit. The base reflection is `lerp(environment * visibility, traced, confidence)`.
+To add [contact shade](ambient-occlusion.md), stage `engine_stage_ambient_occlusion(my_game)` and add `OCCLUSION` to each `engine_stage_material` call. Set `q.ambientOcclusion = true` before construction and `fx.ambientOcclusion.enabled = true` before drawing. Contact shade affects environment reflections. A reflected object already carries the shade at its own surface.
 
-Call `pipeline.hasScreenReflections()` to check the reservation. At zero strength the pass skips the pyramid. On a shared history reset the view uses environment light for a frame, then traces the new source. To exercise both effects together, run the [starter replay](../examples/starter/README.md#check-the-combined-effects) and check `rendering.temporal` and `rendering.screenReflections` on both players. The replay uses the yard's Paving at roughness `.3f`.
-
-## Limits
-
-A thin object can widen and a tip can disappear. In Meridian's mirror build the unlit chamber differs above two codes in 1.55% of pixels across players, over 0.5%. Use environment reflections when agreement matters.
-
-- **Thin objects draw a little wider.** One depth layer cannot tell an 8 cm post from a solid 0.3 m one: a ray that passes behind the post within `thickness` of its front counts as a hit. In kit-check 26 red pixels fall outside the post's 592-pixel analytic reflection (4.4%), against a 0.5% limit ([parked](roadmap.md#parked-issues); 58% before the refined sample was made exact). A thickness of 0.1 m leaves none outside (0.0%, reported). A block 1 m deep still stops rays at the default: 1.5% of its reflection shows the wall behind it (limit 5%), and 6.2% at 0.05 m. So lower `thickness` for scenes of thin objects, and keep it above the depth of the thickest objects that reflect.
-- **Orthographic cameras below the floor.** An orthographic camera whose eye plane dips below the floor draws no floor below that row, with or without reflections: its parallel rays there meet the floor behind the camera. That is the camera's limit, not a reflection defect. kit-check's frozen orthographic view (eye 0.6 m high, 3.4° down, 5 m of image) is such a camera. Its reference draws a mirror image on those rows, so the check is recorded as not met: 108 of 168 rows missing, colour at 50% and 75% of the post's height 100% low. On the 59 rows where the floor is drawn the edges match the analytic image (0.00 px), a steeper parallel view measures within 0.15% in colour, and a perspective view from the same eye passes every check.
-- **Floors must be glossy.** Surfaces at or above `maxRoughness` keep the environment. The starter's stock ground has roughness 0.9, so it shows no reflection; set the Ground material's `.roughness` to `.3f` in `host/world.hpp` for a reflective floor.
-- **The far tip of a mirror reflection.** A ray that meets a surface within a pixel and a half of its silhouette misses it, so the last rows of a reflection from contact can fall short or jag by up to 8 px (the rest is within 1 px of the analytic image). Measured on the 1.6 m post: the last 4 of 117 rows.
-- **Rough reflections are grainy.** Four rays per pixel cover the lobe, so a single frame is noisy and the temporal resolve averages it. Settled on a roughness-0.4 floor, the reflection of a post is one lobe that widens from 18 px at contact to 28 px far from it (10–90% edge, single frame), with one maximum across its width (largest rise after a fall 7.5% of the peak, limit 10%). After settling it shows a fine diagonal pattern across the lobe, speckled at its edge, and the per-pixel deviation over 30 frames is 1.36 SDR codes on D3D12 and 1.32 on WebGPU (99th percentile; limit 1.5, 0.67 before the rays covered the lobe). To avoid it, lower `maxRoughness` to 0.3: rougher surfaces then keep the environment reflection.
-- **Only what was on screen.** Objects outside the previous frame, behind others or off the image edges cannot be reflected; the reflection fades to the environment there.
-- **Opaque only.** Transparent surfaces do not reflect. They are seen in reflections as composited over the opaque surface behind them.
-- **Stock materials only.** Surfaces drawn by a [surface shader](shaders.md) keep the environment reflection: the material programs have no reflecting variant. They are still seen in other surfaces' reflections.
-- **One frame late.** See [above](#one-frame-late).
-
-[Compiled example](../examples/meridian/main.cpp) · [How this was measured](engineering/measurements.md#reflections-68)
-
-### Choosing this method
-
-[Technical notes](engineering/measurements.md#reflections-68)
+For [indirect light](indirect-light.md) from nearby panels, stage `engine_stage_indirect_light(my_game)`, reserve `q.indirectSurfaces` and supply the panels. If you use the diffuse grid, stage that grid last.
 
 ### Check it
 
-[Technical notes](engineering/measurements.md#reflections-151)
+The [starter replay](../examples/starter/README.md#check-the-combined-effects) combines reflections with contact shade, fog and [temporal reconstruction](lighting-motion.md) at 67%. On both players look for `rendering.screenReflections` and `rendering.ambientOcclusion` set to true. The scene draws at the requested scale. Reflections still read the previous image at output size.
+
+After a draw, `pipeline.temporalState().technique` tells you which history fits. The starter reports `rendering.temporal` as `supersampled` with the larger history or `shared` with output-sized history. Fine lines can look softer on the fallback. Reflections remain enabled in both cases.
+
+## Cost
+
+Each window or render target reserves a set of smaller copies of the previous image, about 2.7 bytes per output pixel. Resizing recreates them. Changing strength or quality with the effect reserved keeps history and needs no allocation or compilation. A strength change can take a few frames to settle.
+
+### Tiers
+
+A large, rough floor costs more to draw than a small mirror. Start at `medium` and try `low` if the floor slows the game down. At zero strength the pipeline skips both the search and the image copies. To free the reservation, recreate the pipeline with `q.screenReflections = false`.
+
+## Limits
+
+- **Only visible objects appear.** The previous image cannot supply hidden objects or objects outside the frame. Use the environment when you need close agreement between players.
+- **Only opaque stock materials reflect the scene.** [Surface shaders](shaders.md) keep their environment reflection. Their surfaces can appear in other reflections. Transparent objects can appear at the depth of the opaque surface behind them.
+- **Thin objects can widen.** Lower `thickness` for posts. Raise it if you see through a thick block. The far tip of a mirror reflection can still fall short or look jagged.
+- **Rough reflections can look grainy.** Try `maxRoughness = .3f` to leave rougher surfaces to the environment.
+
+### One frame late
+
+A moving object's reflection follows one frame behind. A cut, resize or reset of shared temporal history leaves the view with the environment reflection for one frame while the next source is prepared.
+
+### Fog
+
+[Volumetric fog](fog.md) can darken a reflection twice. Lower `fx.reflections` in dense fog.
+
+### Which features work together
+
+Use a photometric raster pipeline. Leave `atmosphere`, `alternateRaster`, `sampleCutouts`, `jointFiltering`, `differentialMotion`, `directionalRefinement` and `lobes` off. With shadow pages use the soft filter. See the [compatibility table](game-api.md#which-features-work-together).
+
+## When it fails
+
+- **A shader is missing.** Check the staging calls on your executable target and rebuild.
+- **Creation names two settings.** Remove the conflicting reservation from every tier, then create the pipeline again.
+- **A draw throws `std::invalid_argument`.** Give the named field a finite value within its [range](#settings). If the message says `Effects::screenReflections requires Quality::screenReflections`, restore `fx.screenReflections = {}` or reserve the pass at creation. The last valid frame remains available. Retry the draw with corrected settings.
+- **The floor shows only the sky.** Check `pipeline.hasScreenReflections()`, strength, the active floor material and its roughness. In an orthographic view, raise the camera or aim it farther down if the lower rays start below the floor.
+
+[Compiled example](../examples/district/main.cpp) · [How this was measured](engineering/measurements.md#reflections-151) · [How it works](engineering/how-it-works.md#screen-space-reflections)

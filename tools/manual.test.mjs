@@ -109,14 +109,11 @@ test('every opt-in links to activation instructions shared with the settings gui
 });
 // AGENTS.md, "Guides have one shape".
 test('every feature guide has the same five parts', () => {
-  // Guides another run is editing. Remove a name here in the change that brings its guide into shape.
-  const waiting = ['fog', 'ambient-occlusion', 'reflections', 'indirect-light', 'lighting-motion'];
   const features = pages.filter(([group, id]) => group === 'Features' && !tables.includes(id));
   assert(features.length >= 50);
   for (const [, id, , file] of features) {
     const problems = shape(read(file));
-    if (waiting.includes(id)) assert(problems.length, id + ' now has the shape. Remove it from the waiting list');
-    else assert.deepEqual(problems, [], id + '. Run node tools/guides.mjs ' + id);
+    assert.deepEqual(problems, [], id + '. Run node tools/guides.mjs ' + id);
   }
   const good = read('docs/sun-shadows.md');
   assert(shape(good.replace('\n## When it fails\n', '\n## Recovery\n')).length);

@@ -1,12 +1,12 @@
-# Bounce light across a room
+# Indirect light
+
+A lit red wall can tint a white floor. A ceiling lamp can light a block after it leaves the picture. The renderer estimates this bounce from the meshes, materials and lights you draw. Keep doorways open in the wall mesh.
+
+## Turn it on
 
 **Bounce light is off by default.** Try it beside a sunlit wall or in the [light room](../examples/light-room/README.md). Add `engine_stage_diffuse_grid(game)` after the last material in `CMakeLists.txt`. In `raster.hpp`, add `q.diffuseGrid = true;` after `q.shaders = looks::shaders;` in `prepared`. In `frame`, after `fx.indirect = fx.bounceRadius = 0;`, add `fx.indirect = 1; fx.diffuseLight = engine::gpu::DiffuseLight::shared;`. Rebuild both players. Set `fx.indirect = 0;` to compare with the return disabled.
 
-Medium and High already give you sun cascades, automatic exposure, subtle bloom and temporal antialiasing while walking. The player requests HDR output on a capable display and otherwise uses SDR.
-
-## Light a small scene
-
-A lit red wall should tint nearby white flooring. A ceiling lamp should light a block even when the lamp leaves the picture. The renderer can estimate both from the meshes, materials and lights you already draw. Leave openings in the mesh. A doorway can be part of a single indexed wall.
+### Light a small scene
 
 Start with a source checkout containing the [light room](../examples/light-room/README.md#run). Releases before alpha 5 predate these shaders. Run the example, turn bloom off with **Enter**, then switch between **1** and **2**. The panel should stay bright in both views. Look for light on the ceiling beside it, colour on the floor near the walls and a darker room through the doorway. Slide the short block with **Space**, move the light with **4** and change camera with **C**. Use **5** to add the walking character.
 
@@ -56,14 +56,7 @@ Read these values after a successful draw. For several cameras, read them after 
 
 For a clean stock build leave `q.diffuseGrid` false and omit the grid staging call. Setting the strength to zero at runtime retains the reserved buffers and shader variants. If a `grid-` program is missing, move the staging call after the last material and lobe calls, then rebuild and relink the player.
 
-### What changes when you move
-
-1. **Find nearby surfaces.** The renderer chooses up to 128 enabled draws by distance to their world bounds. Offscreen objects can contribute. A larger level keeps drawing, with the solve concentrated around the camera. Distant geometry keeps its direct lighting but may lose bounce.
-2. **Test visibility.** The shared compute shader traces a tree of instances, then a tree of indexed triangles in each mesh’s local coordinates. Rigid copies share mesh data. A verified closed box can use an exact intersection with its faces. A wall with an opening keeps its triangles. The renderer refreshes the instance tree when objects move. A geometry edit invalidates cached mesh data.
-3. **Exchange diffuse light.** Surface grids hold up to 16,384 cells. The sun, built-in point, four [local lights](many-lights.md) nearest the camera and up to four emissive draws nearest the camera feed them. Flat emitters shine from the authored side. A thick source is approximated by a two-sided rectangle. The solver transfers light four times and the camera interpolates the result at each receiver.
-4. **Update while moving.** The first solve fills the links between cells. Compatible window draws can update a quarter of those links at a time while recomputing the current illumination. A cut, a new layout or a change of technique starts a fresh solve. A settled view can reuse the result. Moving blockers can take several frames to settle.
-
-Use `fx.diffuseSamples` of 4, 8 or 16. The default 8 gives eight samples per area source and 32 hemisphere rays for each full cell update. Low uses its fixed counts. Above 64 active draws the renderer uses six directional samples per resident draw, each with a single site. On sparse meshes the sites come from actual triangles. A short ray through the centre of a railing or ring can miss every bar. Non-box mesh lights use two triangle samples weighted by area. The default then uses eight hemisphere rays per site. This can leave broad changes in brightness across a whole material. The older `fx.samples`, `fx.bounceRadius` and `fx.indirectGrid` settings do not control this grid.
+Use `fx.diffuseSamples` of 4, 8 or 16. Start with 8. Low uses fixed counts. The older `fx.samples`, `fx.bounceRadius` and `fx.indirectGrid` settings do not control the surface grid.
 
 ### Follow a moving receiver
 
@@ -71,34 +64,11 @@ Use `q.temporalScale = gpu::TemporalScale::native;` before creating the grid pip
 
 Read `pipeline.temporalState().receiverHistory` after the draw. It returns `false`. Reusing the light stored at a receiver made several stationary contacts less stable, so that cache was withdrawn on both players. The grid computes the current return and the camera can still reuse the final shaded colour. A moving skin casts into the grid using its uploaded mesh pose. Its secondary visibility can disagree with the animated surface. A cut resets view history. Use `Sampling::single` for an unjittered comparison or leave indirect light off if contact flashes.
 
-The withdrawn cache used 4,456,448 bytes per Pipeline for up to 17 views. It is no longer allocated. The [colour history](lighting-motion.md#cost) has a separate budget. The shared compute programs prepare at load with temporal reconstruction. An explicit DXR request can still prepare a hierarchy on first use.
-
 ### Check the energy
 
-Start at strength 1 with exposure held constant. The return includes the first segment from a mesh emitter and light reflected by surfaces. The sun and point lights still illuminate visible receivers directly. A white floor shows most of the diffuse return, while a fully metallic surface has no diffuse component. The grid replaces the sun gather for the entire view. For glossy detail, see [screen-space reflections](reflections.md).
+Hold exposure constant. Compare strength 1 with 0. In a room lit only by a panel, the ceiling beside it should darken. A metallic surface has no diffuse return. Use [reflections](reflections.md) for a glossy image.
 
-In a room lit only by an emissive panel, the ceiling beside it should darken when you set strength to zero. If a sealed room stays bright, check for ambient light, an environment or a baked probe as well as a missed blocker. If light vanishes as you move, check the coverage flag and the light list before raising the strength.
-
-## Cost
-
-The grid reservation adds 4 MiB for surface data and 12 MiB for triangle trees alongside the existing light list. Budget separately for uploads, CPU copies and shader preparation. `pipeline.diffuseBytes()` reports the renderer’s working allocation and peak acceleration payload. It excludes driver overhead. Check the [timing procedure](../examples/kit-check/README.md#time-the-room) for both working bytes and process or buffer deltas. Prepare the pipeline during loading, especially in Chromium.
-
-In the light room at 1920 × 1080 High with temporal scale off, the RTX 4090 used 17,039,360 working bytes on both players. With eight samples, the largest added GPU median across three trials was 0.39 ms still and 0.69 ms moving on Windows, 0.29 and 0.85 ms in Chromium. A fresh process took 1.51 s and 2.44 s respectively to complete the first shared frame. Keep the loading screen until that frame is ready.
-
-Large levels can cost more even with reduced coverage. Windows DXR was faster on the GPU in Meridian, but added 118 MB of process memory against 96 MB in the room. Keep automatic on the shared path. See the [room and level results](progress.md#indirect-light-at-level-scale) and [measurement plan](engineering/indirect-light-plan.md).
-
-## Limits
-
-- **Check moving actors before shipping.** In both players the light can change abruptly on a character’s head or wheel. Large surfaces can show rectangular patches of light. Compare the same route with `fx.indirect = 0`. Keep the effect off for affected views and use direct lights or [baked probes](local-probes.md). A true `diffuseLimited()` can help explain missing light, including from a mesh emitter too large for the triangle budget even when it casts no shadows.
-- **Contact depends on geometry.** With one broad area emitter and up to 24 nearby draws, the camera can refine shadow edges and contact at each pixel for closed boxes and recognised rounded shapes. Low, multiple emitters and general mesh blockers use the surface estimate. Inspect feet, sill edges and curved surfaces in motion. Merging draws can change this approximation even when the opening stays clear.
-- **Visibility and colour have different detail.** A ray can hit the correct triangle while the surface grid smooths a narrow strip or mixes details at a corner. Secondary lighting uses material factors. Fine texture patterns, cutouts, transmission and vertex shader displacement can disagree with the camera. Shared visibility uses the bind pose for GPU-skinned meshes, even when the visible pose changes. Check moving characters separately. Use finite transforms with nonzero scale and perpendicular axes.
-- **Watch the working region.** The grid can reduce density, omit outlying surfaces or run out of mesh storage. Software rays stop at 256 tree visits in the room and 1,024 on the coarser path. An unresolved segment can lose light. Check `diffuseLimited()` as the camera travels and compare with strength zero. With more than four local lights, a different lamp can start contributing as you walk. Avoid relying on one distant emitter for the whole level.
-- **Fallback has limits.** Enhanced uses shared when inline queries are unavailable, uploads are incomplete, indexed geometry exceeds 262,144 triangles or the hierarchy would exceed its 64 MiB reservation or available budget. Recreate the pipeline after an incomplete append to retry. Check `diffuseLight()` after the draw.
-- **Keep the raster camera.** Set `Quality::tracing` to `Tracing::raster` and leave `Quality::indirectSurfaces` false. The [compatibility table](game-api.md#which-features-work-together) covers other settings. [Local probes](local-probes.md) and ambient light remain additive. Exclude the dynamic return from a bake to avoid double lighting.
-
-[Compiled example](../examples/light-room/main.cpp) · [How this was measured](../examples/kit-check/README.md#automatic-diffuse-light)
-
-## Keep a supplied panel list
+### Keep a supplied panel list
 
 Older games may use `Pipeline::setIndirectSurfaces` for a few hand-authored rectangles. The panels replace the sun gather with one diffuse bounce. Only those rectangles can reflect, emit or block this light. If a mesh moves or disappears, the game must update the list.
 
@@ -106,17 +76,13 @@ Older games may use `Pipeline::setIndirectSurfaces` for a few hand-authored rect
 
 The supplied list still has a [known contact failure](progress.md#bound-indirect-light-work). During the turn the floor strip jumped 64 codes against a limit of 4. The kit records this retired assertion and continues grading the other panel checks.
 
-## Try it in District
+### Try it in District
 
 Run `./dev district` with `DISTRICT=manual,dusk,lamp`, then `DISTRICT=manual,dusk,bounce`. On Windows set `$env:DISTRICT` and use `.\dev.cmd district`. For `./dev district --web` append `?district=manual,dusk,bounce` to the player address. Walk toward the screen. The second run lights the street and the crowd below the same amber lamp. [District](../examples/district/main.cpp) shares the position, axes and radiance between the visible lamp and the lighting calculation. The game leaves both options off by default.
 
-## Supply the surfaces
+### Supply the surfaces
 
-Call `engine_stage_pipeline(game)`, `engine_stage_photometric(game)` and `engine_stage_indirect_light(game)` for a target linked to `engine::device`. The last call builds the camera programs for the sun map and soft pages, each with and without ambient occlusion. Stock users can omit this call.
-
-For [screen-space reflections](reflections.md), also call `engine_stage_reflections(game)`. Calling the two staging functions in either order adds `physical-reflect-indirect-scene-ps` and `physical-reflect-indirect-center-pages-ps` to that target. Set `Quality::screenReflections` and `Quality::indirectSurfaces` before constructing the pipeline. Set `Effects::reflections` to 1 to see the glossy image over the diffuse light. A history cut removes the reflection for the first frame. The diffuse light still comes from the current surfaces. To add contact shade, call `engine_stage_ambient_occlusion(game)` on that target and enable [ambient occlusion](ambient-occlusion.md). The combined programs darken the environment fallback once and preserve each reflection hit’s own shading.
-
-Compare `DISTRICT=manual,dusk,lamp,wet` with `DISTRICT=manual,dusk,bounce,wet` to keep the glossy street in both runs.
+Stage `engine_stage_pipeline(game)`, `engine_stage_photometric(game)` and `engine_stage_indirect_light(game)`. For a glossy street also stage `engine_stage_reflections(game)`, reserve `Quality::screenReflections` and set `Effects::reflections` to 1. Add `engine_stage_ambient_occlusion(game)` and [ambient occlusion](ambient-occlusion.md) for contact shade.
 
 ```cpp
 #include <engine/device/pipeline.hpp>
@@ -153,24 +119,27 @@ In a loop keep the Pipeline. Call `setIndirectSurfaces` between draws when the *
 
 Use `setIndirectSurfaces({})` to empty the list. An empty list, zero radius or zero strength contributes no dynamic return. To restore the stock sun gather create a Pipeline with `Quality::indirectSurfaces = false`. See the [compatibility table](game-api.md#which-features-work-together) for settings refused at construction. Light edits never recompile shaders.
 
-## Where the light goes
+## Cost
 
-1. A supplied reflector or emitter stays active behind the camera. There is no screen-edge switch or previous-frame source colour. This replaces the reflective sun-map gather for the entire view, including geometry with no rectangle. There is no leak-corrected sun gather in the fallback. The depth pass still runs for direct shadows.
-2. As the patch contribution fades with distance, the [baked volume](local-probes.md) and its environment remain. The volume blends toward the distant atlas at the edge of its own box. Without an atlas the ambient term remains. These are additive background terms throughout. Exclude the dynamic contribution from the bake. A bright ambient, direct light or an inappropriate probe can still light a closed room.
-3. [Ambient occlusion](ambient-occlusion.md) multiplies the diffuse return once alongside ambient light. The engine then applies receiver base colour, nonmetal fraction and exposure. Direct light and the visible emitter keep their existing treatment. Environment reflections still use the material and atlas. This path supplies no specular bounce.
+The grid reservation adds 4 MiB for surface data and 12 MiB for triangle trees alongside the existing light list. Budget separately for uploads, CPU copies and shader preparation. `pipeline.diffuseBytes()` reports the renderer’s working allocation and peak acceleration payload. It excludes driver overhead. Check the [timing procedure](../examples/kit-check/README.md#time-the-room) for both working bytes and process or buffer deltas. Prepare the pipeline during loading, especially in Chromium.
 
-## Cost and limits
+[Colour history](lighting-motion.md#cost) costs extra. The receiver cache is gone. An explicit DXR request can still prepare a hierarchy on first use. Check [room and level costs](progress.md#indirect-light-at-level-scale) and [panel measurements](engineering/measurements.md#indirect-light-68).
 
-Each view shades the rectangle cells on the CPU, checks the sun and lamps against the opaque rectangles and appends the lit cells to the local-light upload. The camera shader tests the open segment to each cell against the other rectangles. Contacts within 0.1 mm of the segment endpoints are ignored. The kernel uses the product of the two facing cosines times cell area divided by `π × distance² + area`. This disk approximation bounds a nearby sample. A large nearby panel can still show individual cells or miss a small spotlight. This is one diffuse bounce. It cannot infer blockers, holes, curves, transmission or moving silhouettes from the depth buffer.
+### Cost and limits
 
-**Keep `indirectGrid² × source rectangles × all rectangles ≤ 256` per active draw.** Count each rectangle with any albedo or emission once as a source, even in darkness. Include black dividers in the last count. Moving a light cannot push a valid list over the limit. At the default grid 4, four sources alone fit, as does one source with 15 dividers. A fifth source in the first case or one more divider in the second throws `std::invalid_argument` naming `Effects::indirectGrid` before shading or submission. Retry the same list at a lower grid, register a smaller group with its blockers, or set strength or radius to zero. Never drop a required divider to fit.
+Keep `indirectGrid² × source rectangles × all rectangles ≤ 256` per active draw. Count every panel with albedo or emission as a source, even in darkness. Include black dividers in the last count. At grid 4, four sources alone fit, or one source with 15 dividers.
 
-There are **zero extra passes and zero extra bytes per pixel** at 1080p. A draw needs 16 header bytes, 64 per rectangle and 32 per lit cell, at most 4,240 extra bytes (two sources at grid 8). The CPU reuses a vector containing a copy of the light list and this tail. The D3D12 upload can grow on first use. Both share the existing 4 MiB limit with light selection. On overflow increase tile size or reduce the list or grid. No new texture, descriptor, persistent history or readback is needed.
+## Limits
 
-At grid 2 and eight source panels the RTX 4090 camera took 0.754 ms at 1672 × 941. Register opaque dividers to limit leakage. Avoid moving blockers unless you can keep every rectangle current.
+Keep `Quality::tracing` at `Tracing::raster`. Choose the grid or supplied panels for one Pipeline. Both replace the sun gather. Ambient light and probes remain additive. Exclude dynamic light from the bake. Enhanced falls back to shared visibility if inline queries, complete uploads or memory are unavailable.
 
-[Meridian setup](../examples/meridian/create.mjs) · [Panel example](../examples/meridian/main.cpp) · [Panel measurements](engineering/measurements.md#indirect-light-68)
+Moving contact shadows can flash. The grid can miss thin blockers or distant lamps. Secondary light uses material factors and can miss the detail of a texture, cutout or animated surface. Use finite transforms with perpendicular axes and nonzero scale. See [how the grid and panels work](engineering/how-it-works.md#indirect-lighting).
 
-### Why rectangles
+## When it fails
 
-[Technical notes](engineering/measurements.md#indirect-light-80)
+- **Light crosses a wall.** Check openings, the full list of dividers and any baked or ambient contribution.
+- **Light vanishes or flashes.** Check `diffuseLimited()` and the nearest lights. Compare with strength zero. Use direct light and [baked probes](local-probes.md) if necessary.
+- **The panel work limit throws.** Reduce the grid or register a smaller group with all its blockers. Never drop a required divider. Set strength or radius to zero to disable the return.
+- **A grid program is missing.** Stage the grid last and rebuild both players. After an incomplete upload, recreate the Pipeline before retrying enhanced visibility.
+
+[Compiled example](../examples/light-room/main.cpp) · [How this was measured](../examples/kit-check/README.md#automatic-diffuse-light) · [Contact comparisons](progress.md#measure-temporal-detail)
