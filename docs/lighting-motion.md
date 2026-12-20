@@ -1,51 +1,53 @@
-# Keep small lights steady in motion
+# Steady lighting and motion
 
-The starter leaves `inline constexpr bool switchQuality = false;` in `raster.hpp`. Set it to `true` and press Enter to compare 1× at 512 with 4× at 2048. In a separate loop set `q.alternateRaster = engine::gpu::RasterProfile{4, 2048};` at creation and call `pipeline.selectRaster({4, 2048});`. There is no Effects field. Four samples consume more memory and can flash at a temporal edge. Key 4 separately toggles the older local bloom comparison with `fx.finish.coverageBloom = true; fx.guardHistory = true;`. It does not repair thin-line flashes. For a dedicated four-sample build set `q.sceneSamples = 4;` before creating a photometric Pipeline.
+The starter uses temporal antialiasing while you walk. In `raster.hpp`, change `q.temporalScale = engine::gpu::TemporalScale::off;` to `q.temporalScale = engine::gpu::TemporalScale::percent67;` to try the experimental resolve on both players. Rebuild and select High. Restore `off` to return to the original image filter.
 
 Medium and High already give you sun cascades, automatic exposure, subtle bloom and temporal antialiasing while walking. The player requests HDR output on a capable display and otherwise uses SDR.
 
-Use temporal sampling for the walking camera and keep the view ID stable. Tiny lights can fade between samples.
+## Try it in a game
 
-## Moving lights: use the bloom pyramid
+Open the [starter yard](../examples/starter/README.md) and walk past the robot. Look at its outline when you turn and at the ground it uncovers. Try the same movement at each setting in [raster.hpp](../examples/starter/template/raster.hpp). Change only the last word of the assignment and rebuild with `./dev check --all --json` in the game folder.
 
-Use [the bloom pyramid](finish.md#bloom-pyramid) for moving lights. It keeps a stable halo when a light covers a pixel. Smaller lights can still pulse.
+| `TemporalScale` | Scene at 1920 × 1080 | What draws |
+| --- | --- | --- |
+| `off` | 1920 × 1080 | Original filter with temporal sampling |
+| `native` | 1920 × 1080 | Shared reconstruction with a full-size scene |
+| `percent67` | 1287 × 724 | Smaller scene with full-size history and HUD |
+| `percent50` | 960 × 540 | Quarter as many scene pixels, greater risk of losing fine lines |
+
+In a capture, check `rendering.temporal` and `rendering.internalSize`. The new path reports `shared`. A fixed camera that asks for a single frame reports `single`. The original temporal filter reports `stock`.
 
 ## Keep thin detail in motion
 
-Set `view.sampling = engine::render::Sampling::temporal;` on each frame of the same view. A moving sun-map centre keeps history. Thin wires and specular highlights can still flash when their coverage changes. Four scene samples increase storage and can introduce an edge flash with temporal sampling. Keep the starter at one.
-
-## Try it in a game
-
-Create a [starter](../examples/starter/README.md), move past the robot's silhouette and press **4**. A label confirms the filter setting. Use Medium or High to see bloom. The Low preset sets bloom strength to zero. Key 4 switches from the pyramid to the local filter with coverage bloom and guarded history ([raster.hpp](../examples/starter/template/raster.hpp)). Press **4** again to restore the normal image. Each switch resets history. For a controlled test, change one flag at a time in [main.cpp](../examples/starter/template/main.cpp). Set the switches on the existing `engine::gpu::Effects` before the view is drawn. Keep exposure, motion and bloom strength fixed across comparisons.
+In an existing [photometric Pipeline](../engine/device/README.md#reconstruct-a-temporal-view), set the scale once when you create the camera. Continue to pass the output dimensions to the view.
 
 ```cpp
-effects.finish.bloom = .14f;
-effects.finish.coverageBloom = true;
-effects.guardHistory = true;
+engine::gpu::Quality q{.photometric = true};
+q.temporalScale = engine::gpu::TemporalScale::percent67;
+engine::gpu::Pipeline pipeline(scene, config, q);
+view.sampling = engine::render::Sampling::temporal;
+pipeline.draw(view, light, effects);
+const auto active = pipeline.temporalState();
 ```
 
-1. Move a small bright source against clear space, then across an opaque wall. Try `coverageBloom` alone. It leaves the scene RGB and bloom radius intact. The difference should be easiest to see on partially covered pixels. Set bloom to zero to disable the whole effect.
-2. With bloom, shutter and defocus off, pan a **photometric raster** view using `render::Sampling::temporal` across thin railings. Toggle `guardHistory` and let history warm after each change. Set `effects.finish.debug = 4` to inspect reuse, then return it to zero. A single-sampled history-free view gains no temporal benefit.
-3. Set both switches to `false` for the original behaviour. Disable them before switching to tracing. `coverageBloom` belongs to the local filter: combining it with `BloomFilter::pyramid` throws. Non-photometric raster accepts coverage bloom alone. Unsupported active combinations raise `std::invalid_argument`.
+Read `active.technique`, `active.width` and `active.height` after each draw. A monitor and the main camera each keep their own history. Keep each view on the same target. Set `view.cut = true` for one frame when teleporting. Use the same exposure and camera when comparing the settings.
+
+The new filter follows a surface using its motion and checks the previous depth before reusing colour. A thin ridge can keep its previous sample as the camera moves. A new mesh at the same depth starts fresh. For moving actors, supply [previous poses](skinning.md). For a [moving material](shaders.md), describe the displacement using position, time and parameters. If an edit replaces the surface, restart its history. Keep [indirect light](indirect-light.md) off for normal play.
+
+## Moving lights: use the bloom pyramid
+
+Use [pyramid bloom](finish.md#bloom-pyramid) for a moving lamp. In the starter, **4** switches to the older local bloom comparison with coverage-aware extraction and guarded history. Press **4** again to restore the pyramid. Low disables bloom. Combining local coverage bloom with pyramid bloom throws. A glow around a light cannot restore missing geometry.
+
+For a separate coverage comparison, set `switchQuality = true` in the starter and press Enter to alternate between one and four scene samples. Keep one for ordinary play. When comparing only coverage in your own loop, use `q.sceneSamples = 4;` and hold the shadow map size fixed.
 
 ## Cost
 
-The starter uses one jittered sample and history per view. Four samples add storage and draw work.
+The smaller viewport reduces scene shading. Shadow maps, resolve, display and HUD retain their sizes. The two full-resolution colour histories use 33.18 MB together at 1080p. The filter reuses their depth channel. Reserving the diffuse grid with reconstruction adds 4.46 MB per Pipeline for receiver history. Four samples increase scene storage and shading.
 
 ## Limits
 
-Thin detail still flashes. The 46 unmet temporal results include loss of contrast. There is no holdDetail option. A four-sample temporal edge can flash by 78 codes. No supplied game uses that combination.
+The new filter is experimental. A thin wire can vanish or a light can blink between samples. Stock four-sample temporal edges have flashed by 78 codes. Use one sample at native size for a comparison. To stop reusing colour altogether, choose `Sampling::single`.
 
-[Compiled example](../examples/meridian/main.cpp) · [How this was measured](engineering/measurements.md#lighting-motion-3)
+Use photometric raster on Windows D3D12 or WebGPU. Keep tracing, atmosphere, screen reflections, volumetric fog and ambient occlusion reservations off for the new path. If creation rejects a combination, restore `TemporalScale::off` and rebuild both players. See [which features work together](game-api.md#which-features-work-together). Neither player needs a vendor runtime.
 
-### What information survives the draw?
-
-[Technical notes](engineering/measurements.md#lighting-motion-51)
-
-### Reproduce the filter check
-
-[Technical notes](engineering/measurements.md#lighting-motion-51)
-
-### Design references
-
-[Technical notes](engineering/measurements.md#lighting-motion-51)
+[Compiled example](../examples/kit-check/temporal.hpp) · [How this was measured](engineering/temporal-plan.md) · [Earlier filter measurements](engineering/measurements.md#lighting-motion-51)

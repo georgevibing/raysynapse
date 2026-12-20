@@ -145,7 +145,7 @@ if (auto streak = Billboard::axial(b - a, eye - a)) {
 
 Supply a finite unit forward direction, nonparallel up axis, vertical FOV in radians, positive aspect ratio, ordered positive near and far distances, render dimensions in pixels and time in seconds. Use right-handed coordinates and depth from 0 to 1. `Perspective::ray` accepts top-left normalized coordinates and ignores jitter.
 
-`Sampling::single` is the default. Temporal mode cycles through a nonzero `period` of Halton offsets, unless jitter is disabled. Progressive mode uses consecutive samples while pose, lens and time are frozen. The host implements accumulation and resolve. `view.jitter` holds the current UV offset in xy and the change in zw.
+`Sampling::single` is the default. Temporal mode cycles through a nonzero `period` of Halton offsets, unless jitter is disabled. `ViewInput::jitterScale` multiplies each temporal offset in pixels. Use a finite value in (0, 1], default 1. Changing the scale resets the history. Set `jitter = false` for zero offset. Progressive mode uses consecutive samples while pose, lens and time are frozen. The host implements accumulation and resolve. `view.jitter` holds the current UV offset in xy and the change in zw.
 
 On `view.reset` discard history. Previous matrices and time then equal current values. Resize, projection or sampling changes and large jumps reset automatically. [CutPolicy](frame.hpp) sets translation in world units, direction as a cosine and FOV delta in radians. Set `input.cut` or call `reset()` on teleports, changed lighting, scene edits and other discontinuities. Invalidate affected shadow maps separately.
 

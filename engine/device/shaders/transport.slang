@@ -214,6 +214,11 @@ Varying vsScene(Input v,uint id:SV_InstanceID) {
 #else
     o.previous.w=previousDepth;
 #endif
+    // A replacement or teleport has no previous surface. The all-zero matrix
+    // marker cannot be an affine transform, including on a moving material.
+    // Clear after the orthographic depth reconstruction as well.
+    if(frame.finishBloom.w>=4. && all(instances[o.id].previous.x.xyz==0.))
+        o.previous=float4(0.);
     return o;
 }
 
@@ -617,5 +622,9 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         o.motion.w=clamp(axialDepth,6.103515625e-5,65504.);
         if(o.motion.w!=axialDepth || !(i.previous.w>0 && i.previous.w<=65504.)) o.motion.z=0;
     }
+    // Negative previous depth rejects on this frame and seeds a fresh opaque
+    // surface for the next. Blending clears xyz to zero and never seeds one.
+    if(frame.finishBloom.w>=4. && !(o.motion.z>0. && o.motion.z<=65504.))
+        o.motion.xyz=float3(0.,0.,-1.);
     return o;
 }

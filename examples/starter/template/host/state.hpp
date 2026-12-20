@@ -258,6 +258,16 @@ inline std::string serializeStateJson(Game& game, unsigned frame, double elapsed
     out += snap.fog ? "true" : "false";
     out += ",\"textureFormats\":";
     appendJsonString(out, uploadedFormats);
+    const auto temporal = game.renderer().temporalState();
+    using Technique = engine::gpu::TemporalTechnique;
+    out += ",\"temporal\":";
+    appendJsonString(out, temporal.technique == Technique::shared ? "shared" :
+                          temporal.technique == Technique::stock ? "stock" : "single");
+    out += ",\"internalSize\":{\"width\":";
+    out += std::to_string(temporal.width);
+    out += ",\"height\":";
+    out += std::to_string(temporal.height);
+    out += "}";
     out += "},\"renderSize\":{\"width\":";
     out += std::to_string(width);
     out += ",\"height\":";

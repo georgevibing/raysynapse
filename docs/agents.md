@@ -267,7 +267,7 @@ After `./dev check` and at every `shot` step, both players write an identical UT
   "elapsedSeconds": 2.01667,
   "quality": "high",
   "locale": "en-US",
-  "rendering": { "cascades": 4, "autoExposure": true, "ambientOcclusion": true, "fog": true, "textureFormats": "srgb8" },
+  "rendering": { "cascades": 4, "autoExposure": true, "ambientOcclusion": true, "fog": true, "textureFormats": "srgb8", "temporal": "stock", "internalSize": { "width": 1280, "height": 720 } },
   "renderSize": { "width": 1280, "height": 720 },
   "camera": {
     "eye": [0, 2.1, -3.8],

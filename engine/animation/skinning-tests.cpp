@@ -390,6 +390,25 @@ void history() {
     first.committed(); // nothing pending
     require(!first.plan(skinning, still, false).dispatch, "Rejected frames keep history");
 
+    // The persistent GPU result contains the old shape, which a second application
+    // of the palette to this frame's rest vertices cannot reconstruct.
+    auto reshaped = std::vector<render::Vertex>(skinning.rest().begin(),
+                                                skinning.rest().begin() + skinning.vertices(0));
+    reshaped.front().position.x += .05f;
+    require(skinning.reshape(0, reshaped), "Changed rest shape");
+    plan = first.plan(skinning, motion, false, true);
+    require(plan.readPosed && plan.prior.empty(), "Reuse the submitted position across a shape change");
+    plan = first.plan(skinning, motion, false, true);
+    require(!plan.readPosed && !plan.prior.empty(), "An interrupted dispatch cannot promise a usable output");
+    first.committed();
+    plan = first.plan(skinning, motion, true, true);
+    require(!plan.readPosed && same(plan.prior, plan.current), "A camera cut suppresses old positions");
+    first.committed();
+    require(skinning.restart(0), "Forget the old pose");
+    plan = first.plan(skinning, motion, false, true);
+    require(!plan.readPosed && same(plan.prior, plan.current), "Never read a different actor's old vertices");
+    first.committed();
+
     Fixture g;
     render::Skinning other(g.scene, g.actors());
     require(first.plan(other, other.profile(false), false).dispatch, "Another setup starts fresh");

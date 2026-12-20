@@ -140,6 +140,18 @@ window.ready = (async () => {
         await new Promise(requestAnimationFrame);
         if (window.errors.length) throw Error(window.errors.join('\n'));
     };
+    if (query.has('vectors')) {
+        window.vectorFrame = async (step, frame) => {
+            const json = mod.UTF8ToString(mod._vectorFrame(step, frame));
+            if (!json) throw Error(window.errors.join('\n') || 'No motion frame');
+            const png = canvas.toDataURL('image/png').split(',')[1];
+            await gpu.queue.onSubmittedWorkDone();
+            if (window.errors.length) throw Error(window.errors.join('\n'));
+            return { json, png };
+        };
+        const { vendor, architecture, description, isFallbackAdapter } = adapter.info;
+        return { vendor, architecture, description, isFallbackAdapter };
+    }
     // ?temporal: thin detail in motion, one frame per call at the size the step draws. See temporal.mjs.
     window.temporalStep = step => JSON.parse(mod.UTF8ToString(mod._temporalStep(step)) || 'null');
     window.temporalFrame = async (step, frame, width, height) => {

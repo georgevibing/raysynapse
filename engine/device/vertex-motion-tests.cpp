@@ -52,10 +52,12 @@ void motion() {
     require(!motion.update(0, moving, style, false, instance) && instance.previous == glm::mat4(0),
             "no moving shader leaves the instance alone");
 
-    motion.configure({0, 1}, 4);
+    motion.configure({0, 1, 1}, 4);
     instance.previous = glm::mat4(1);
     style.parameters = {1, 2, 3, 4};
     require(motion.update(2, moving, style, false, instance), "shader 1 moves");
+    require(!motion.switched(2, 1) && motion.switched(2, 2) && motion.switched(2, 0),
+            "a different vertex function or leaving the moving shader rejects the old surface");
     require(change(instance) == glm::vec4(0), "a first frame has no change");
     style.parameters = {1.5f, 2, 2, 3.75f};
     require(motion.update(2, moving, style, false, instance), "shader 1 still moves");
@@ -72,6 +74,7 @@ void motion() {
     // A draw that switches to a stock shader and back starts without history.
     stock.shader = 0;
     require(!motion.update(2, stock, style, false, instance), "shader 0 does not move");
+    require(!motion.switched(2, 0) && motion.switched(2, 1), "entering a moving shader needs a new sample");
     style.parameters = {0, 0, 0, 0};
     (void)motion.update(2, moving, style, false, instance);
     require(change(instance) == glm::vec4(0), "switching back starts a new history");

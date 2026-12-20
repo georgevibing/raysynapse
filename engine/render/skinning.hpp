@@ -130,8 +130,8 @@ class Skinning {
         return true;
     }
     // Replace the rest vertices of one actor, for example with shape keys applied. Its
-    // influences, palette and number stay. The previous position written for motion is the
-    // new shape in the earlier pose, so the change of shape itself leaves no motion.
+    // influences, palette and number stay. Palette-only motion uses the new shape
+    // in the earlier pose. A retained posed vertex buffer also tracks the shape change.
     // Throws std::invalid_argument and changes nothing for another count or a value that
     // is not finite. False for no actor.
     bool reshape(std::size_t actor, std::span<const Vertex> rest) {
@@ -543,12 +543,13 @@ class SkinHistory {
     struct Plan {
         bool dispatch = false;          // record the dispatch and vertex copy
         std::span<const float> current; // joints() * JOINT_FLOATS rows
-        std::span<const float> prior;   // same size with motion, else empty
+        std::span<const float> prior;   // same size for palette motion, else empty
+        bool readPosed = false;         // use the last submitted output position in place of prior rows
     };
 
     // Throws std::invalid_argument when `job` does not describe `setup`.
     // Rows stay valid until the next plan().
-    [[nodiscard]] Plan plan(const Skinning& setup, const SkinProfile& job, bool reset) {
+    [[nodiscard]] Plan plan(const Skinning& setup, const SkinProfile& job, bool reset, bool retained = false) {
         if (job.count != setup.vertices() || job.joints != setup.joints() || job.motion > 1)
             throw std::invalid_argument("Invalid skinning frame");
         const auto size = setup.joints() * Skinning::JOINT_FLOATS;
@@ -561,6 +562,9 @@ class SkinHistory {
             last.resize(size, 0.f);
             next.resize(size, 0.f);
         }
+        // Only use a dispatch's output when every actor still owns the same
+        // vertices. On growth, restart or retry use committed palette history.
+        bool readPosed = retained && primed && !reset && pending == Pending::none;
         pending = Pending::none;
         if (!job.count || !size)
             return {};
@@ -571,6 +575,7 @@ class SkinHistory {
         // An actor placed since the last submitted frame has no earlier pose.
         for (std::size_t actor = 0; actor < setup.actors(); ++actor)
             if (setup.alive(actor) && setup.born(actor) > layout) {
+                readPosed = false;
                 const auto first = setup.firstJoint(actor) * Skinning::JOINT_FLOATS;
                 const auto count = setup.joints(actor) * Skinning::JOINT_FLOATS;
                 std::copy_n(next.begin() + first, count, last.begin() + first);
@@ -581,6 +586,8 @@ class SkinHistory {
         pendingLayout = setup.layout();
         if (!job.motion)
             return {true, next, {}};
+        if (readPosed)
+            return {true, next, {}, true};
         return {true, next, primed && !reset ? std::span<const float>(last) : std::span<const float>(next)};
     }
 

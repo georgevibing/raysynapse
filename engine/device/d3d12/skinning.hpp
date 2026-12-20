@@ -26,7 +26,7 @@ class SkinPass {
     }
 
     void create(Context& context, const std::filesystem::path& shaderDirectory,
-                const render::Skinning& skinning, const render::Scene& scene) {
+                const render::Skinning& skinning, const render::Scene& scene, bool retainPositions) {
         if (setup)
             throw std::invalid_argument("Invalid skinning allocation");
         skinning.associate(scene);
@@ -49,6 +49,7 @@ class SkinPass {
         history = {};
         synced = false;
         setup = &skinning;
+        retained = retainPositions;
     }
 
     // The scene was edited: its vertex buffer may be new and the tail may have moved.
@@ -71,7 +72,7 @@ class SkinPass {
     // final COPY_DEST to readable-state barrier and BLAS refits. Several views of one
     // frame share the result: encode for the first of them only.
     [[nodiscard]] bool encode(Context& context, List& list, Slot::Posing& frame, ID3D12Resource& destination,
-                              UINT64 offset, const render::SkinProfile& job, bool reset) {
+                              UINT64 offset, render::SkinProfile job, bool reset, bool shared) {
         if (!setup)
             throw std::invalid_argument("Invalid skinning frame");
         const auto bytes = UINT64(job.count) * sizeof(render::Vertex);
@@ -84,7 +85,9 @@ class SkinPass {
         // What an earlier frame recorded was never submitted, so its copies may be missing.
         if (std::exchange(recorded, false))
             synced = false;
-        const auto plan = history.plan(*setup, job, reset);
+        // A cut on one camera must not erase the other cameras' shared pose.
+        const auto plan = history.plan(*setup, job, reset && !(retained && shared), retained && job.count <= capacity);
+        job.reserved = plan.readPosed;
         if (!plan.dispatch)
             return false;
         recorded = true;
@@ -133,7 +136,7 @@ class SkinPass {
     std::vector<Piece> pieces;
     size_t capacity{}, resident{}; // Vertices the buffers hold, and how many were sent.
     std::uint64_t seen{};
-    bool synced{}, recorded{};
+    bool synced{}, recorded{}, retained{};
     Pipeline pipeline;
     ComPtr<ID3D12RootSignature> root;
 

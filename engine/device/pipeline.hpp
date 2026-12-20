@@ -55,6 +55,24 @@ struct IndirectSurface {
     bool operator==(const IndirectSurface&) const = default;
 };
 
+// Shared photometric raster resolve. The output and HUD remain at the requested size.
+enum class TemporalScale { off, native, percent67, percent50 };
+enum class TemporalTechnique { single, stock, shared };
+
+struct TemporalState {
+    TemporalScale scale = TemporalScale::off;
+    unsigned width = 0, height = 0; // Actual scene viewport in pixels.
+    TemporalTechnique technique = TemporalTechnique::single;
+};
+
+namespace detail {
+constexpr TemporalState temporalViewport(TemporalScale scale, unsigned width, unsigned height) {
+    const unsigned percent = scale == TemporalScale::percent67 ? 67 : scale == TemporalScale::percent50 ? 50 : 100;
+    const auto extent = [percent](unsigned n) { return unsigned((std::uint64_t(n) * percent + 99) / 100); };
+    return {scale, extent(width), extent(height)};
+}
+} // namespace detail
+
 struct Quality {
     unsigned shadowResolution = 1024;
     Tracing tracing = Tracing::raster;
@@ -123,6 +141,8 @@ struct Quality {
     float sunDistance = 0; // Metres. A zero shadowPages count reserves one page per cascade.
     // Stage engine_stage_diffuse_grid after camera and material programs.
     bool diffuseGrid = false;
+    // Opt in once at creation. A single-sampled view still uses the stock full-size resolve.
+    TemporalScale temporalScale = TemporalScale::off;
 };
 
 #ifdef ENGINE_STUDIO_BENCHMARK
@@ -345,6 +365,8 @@ class Pipeline final {
     [[nodiscard]] bool editable() const { return !tracing() && !bendSize && mapState.empty(); }
     // Resize the window targets in pixels. Same-size calls are a cheap no-op.
     void resize(unsigned width, unsigned height);
+    // Last submitted view (window or target). Zero extent before the first successful draw.
+    [[nodiscard]] TemporalState temporalState() const noexcept { return activeTemporal; }
     [[nodiscard]] bool hasLobes() const noexcept { return preparedOptions.active[unsigned(detail::Option::Quality_lobes)]; }
     [[nodiscard]] RasterProfile rasterProfile() const noexcept { return activeRaster; }
     // Select between frames. False leaves the current profile and history intact.
@@ -508,6 +530,7 @@ class Pipeline final {
     static constexpr unsigned triangleBegin = diffuseBegin + (4u << 20);
     static constexpr unsigned diffuseEnd = triangleBegin + (12u << 20);
     struct Packet : render::FramePacket<1> {
+        TemporalState temporal{};
         unsigned target = UINT32_MAX;
         glm::vec2 clipPlanes{};
         // Read by automatic exposure and by the fog. See detail::hostCut for what sets it.
@@ -515,19 +538,21 @@ class Pipeline final {
         std::span<const uint32_t> lightWords;
         unsigned patchOffset = 0;
         unsigned diffuseOffset = 0, diffuseCells = 0;
+        unsigned priorDiffuseCells = 0;
         std::uint64_t diffuseStorage = 0;
         std::span<const uint32_t> diffuseUpload;
         unsigned diffuseDestination = triangleBegin;
         struct Candidate {
             float distance;
             unsigned draw;
+            bool restart;
             bool operator<(const Candidate& other) const {
                 return distance != other.distance ? distance < other.distance : draw < other.draw;
             }
         };
         std::vector<Candidate> nearby;
         std::span<const render::Draw> diffuseDraws;
-        void considerDiffuse(unsigned id);
+        void considerDiffuse(unsigned id, bool restart);
         unsigned diffusePass = 0;
         bool diffuseLimited = false, diffuseReuse = false, diffuseWide = false;
         bool diffuseMasks = false;
@@ -542,10 +567,19 @@ class Pipeline final {
         render::BendProfile bend{};
         render::Perspective camera{}; // The view's camera, for passes that rebuild its rays.
         detail::VertexMotion motion;
+        // A changed generation has no correspondence, even when it replaces
+        // a surface at the same depth. A whole-view cut already rejects history.
+        void invalidateMotion(unsigned id) {
+            if (temporal.scale != TemporalScale::off && !view.reset)
+                instances[id].previous = glm::mat4(0);
+        }
         void classify(unsigned id, bool visible, const render::Material& material, const render::DrawStyle& style,
                       bool restart) {
             // A moving surface stays bounded by its padding. prepareShadows stamps it with the time.
+            const bool switched = temporal.scale != TemporalScale::off && motion.switched(id, material.shader);
             (void)motion.update(id, material, style, restart, instances[id]);
+            if (restart || switched)
+                invalidateMotion(id);
             if (!casters.empty())
                 casters[id] = {visible, style.castsShadow, style.padding, id >= firstDynamic};
             if (masks.empty())
@@ -553,7 +587,7 @@ class Pipeline final {
             // Keep occlusion and shading independent, even outside both view frusta.
             if (diffuseMasks) {
                 if (visible)
-                    considerDiffuse(id);
+                    considerDiffuse(id, restart || switched);
                 masks[id] = visible ? ((style.castsShadow && !style.blend) ? 3 : 4) : 0;
                 return;
             }
@@ -563,6 +597,8 @@ class Pipeline final {
     render::Renderer<1, Packet> renderer;
     unsigned width, height;
     RasterProfile activeRaster;
+    TemporalScale temporalScale = TemporalScale::off;
+    TemporalState activeTemporal{};
     detail::RasterOptions preparedOptions;
     std::optional<RasterProfile> spareRaster;
     void switchRaster();
@@ -686,6 +722,20 @@ class Pipeline final {
         checkShaders(active.source());
         const bool diffuse = effects.diffuseLight != DiffuseLight::off && effects.indirect > 0;
         auto& output = active.output();
+        const auto scale = input.sampling == render::Sampling::temporal ? temporalScale : TemporalScale::off;
+        output.temporal = detail::temporalViewport(scale, w, h);
+        if (input.sampling == render::Sampling::temporal)
+            output.temporal.technique = scale == TemporalScale::off ? TemporalTechnique::stock : TemporalTechnique::shared;
+        if (scale != TemporalScale::off) {
+            input.width = output.temporal.width;
+            input.height = output.temporal.height;
+            // Keep each 4x sample on its side of a pixel-aligned edge (nearest sample at 1/8).
+            if (activeRaster.sceneSamples == 4)
+                input.jitterScale *= .25f;
+            // Two different output sizes can round to the same scene viewport.
+            input.cut |= history.size != glm::uvec2(w, h);
+        }
+        output.priorDiffuseCells = output.diffuseCells;
         output.diffuseOffset = output.diffuseCells = 0;
         output.diffuseReuse = output.diffuseLimited = false;
         output.diffuseUpload = {};
@@ -727,6 +777,8 @@ class Pipeline final {
                 throw std::invalid_argument("Pipeline requires filled geometry");
             if (order)
                 lastOrder = order->order(active.output().transparent, packet.instances, input.camera);
+            // Backend validation and presentation use output dimensions. The scene
+            // constants, viewport and light selection use the prepared internal size.
             active.output().target = target;
             active.output().clipPlanes = {input.camera.nearClip, input.camera.farClip};
             active.output().camera = input.camera;
@@ -744,6 +796,7 @@ class Pipeline final {
             if (shadowSet)
                 prepareShadows(active.output(), lighting, effects, input.camera, target);
             if (submit(packet, lighting, effects, stats)) {
+                activeTemporal = packet.temporal;
                 activeDiffuseLimited = packet.diffuseLimited;
                 if (packet.diffuseOffset) {
                     diffuseUploaded = unsigned(diffuseGeometry.size());

@@ -2,6 +2,14 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Shared temporal reconstruction
+
+20 December 2026 · Rendering P1.4 and P4.1 · [Player guide](lighting-motion.md) · [Research, first disagreement and frozen controls](engineering/temporal-plan.md). Base `89f03b8`. The owner reopened gap 2 to test a shared motion and depth history. The [earlier guard and holdDetail trials](#keep-thin-detail-in-motion) still count. Regrading both retained players reproduced all 46 missed gates each. On the first scored pair at (100,20), stock jumped from 43 to 151 codes while the 16² reference stayed at 130.66.
+
+The new resolve validates each previous tap and stores the thin-sample classification in the sign of history depth. Four scene samples use a quarter of the ordinary jitter. The grid also tracks return light per receiver and view. Its temporal cost is 4,456,448 bytes per reserved Pipeline. Analytic contact remains current. No vertex position, palette, time or object identity can be inferred for an arbitrary host edit. Mark such replacements as new surfaces.
+
+Replay [the kit](../examples/kit-check/README.md#thin-detail-in-motion) with `--vectors` and `--temporal` in different empty directories. Use `--gates` on the saved temporal captures for the strict result. Keep the 0.70 error ratio, 90% contrast, zero lost tile-frames and four-code contact ceiling unchanged. The [vendor tier](engineering/temporal-plan.md#enhanced-tier-decision) stays parked on D3D12. WebGPU uses the same shared baseline. No vendor comparison or capable-device forced fallback was run.
+
 ## Indirect light at level scale
 
 20 December 2026 · Rendering P4.1 and P1.2 · [Design and additional frozen checks](engineering/indirect-light-plan.md) · [Player guide](indirect-light.md). The finish comparison starts from `1cfc2e9`. Limits were recorded in `46292a5` before tuning. Keep the two original hierarchy allocations and the 64-code supplied-panel failure below. The legacy camera-turn strip still measured 64 codes at frame 3 against four on each player. The combined check now logs that retired result, retains its negative control and exercises an unsplit mesh opening on the scene-derived replacement. No tolerance changed.

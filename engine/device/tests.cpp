@@ -71,6 +71,35 @@ void rejects(auto operation) {
     throw std::runtime_error("Invalid device input was accepted");
 }
 
+void diffuseViews() {
+    using namespace engine::gpu;
+    using namespace engine::gpu::detail;
+    constexpr unsigned first = 1024;
+    const auto off = diffuseHistory(TemporalScale::off, first, 0, false, 133);
+    require(off.address == 0 && off.validCells == 0 && diffuseHistoryBytes(TemporalScale::off) == 0,
+            "The original lighting path must not reserve or read receiver history");
+    for (auto scale : {TemporalScale::native, TemporalScale::percent67, TemporalScale::percent50}) {
+        const auto window = diffuseHistory(scale, first, UINT32_MAX, false, diffuseMaxCells);
+        require(window.address == first && window.validCells == diffuseMaxCells,
+                "The full window grid must fit without overlapping a target");
+        auto end = window.address + 4 * window.validCells;
+        for (unsigned index = 0; index < maxTargets; ++index) {
+            const auto view = diffuseHistory(scale, first, index, false, 37);
+            require(view.address == end && view.validCells == 37,
+                    "A view may only reuse the initialized prefix of its own grid");
+            const auto cut = diffuseHistory(scale, first, index, true, diffuseMaxCells);
+            require(cut.address == view.address && cut.validCells == 0,
+                    "A cut must write a fresh grid without reading stale light");
+            require(diffuseHistory(scale, first, index, false, 0).validCells == 0,
+                    "Disabling, emptying or editing the scene must discard past cells");
+            end += diffuseHistoryStride;
+        }
+        require((end - first) * 4 == diffuseHistoryBytes(scale), "Reported diffuse allocation must cover all views");
+        rejects([&] { (void)diffuseHistory(scale, first, unsigned(maxTargets), false, 1); });
+        rejects([&] { (void)diffuseHistory(scale, first, 0, false, diffuseMaxCells + 1); });
+    }
+}
+
 void bindings() {
     using namespace engine::render;
     Scene scene;
@@ -201,6 +230,22 @@ void transport() {
     incompatible([](auto& q) { q.directionalRefinement = true; }, "directionalRefinement");
     incompatible([](auto& q) { q.pageFilter = gpu::PageFilter::hard; }, "PageFilter");
     incompatible([](auto& q) { static render::atmosphere::Atlas sky{}; q.atmosphere = &sky; }, "atmosphere");
+    {
+        using Scale = gpu::TemporalScale;
+        using gpu::detail::temporalViewport;
+        static_assert(temporalViewport(Scale::off, 1919, 1079).width == 1919);
+        static_assert(temporalViewport(Scale::native, 320, 180).height == 180);
+        static_assert(temporalViewport(Scale::percent67, 1920, 1080).width == 1287);
+        static_assert(temporalViewport(Scale::percent67, 1920, 1080).height == 724);
+        static_assert(temporalViewport(Scale::percent50, 1, 1).height == 1);
+        static_assert(temporalViewport(Scale::percent50, 1279, 719).width == 640);
+        rejects([] { gpu::detail::validateQuality({.temporalScale = Scale::native}); });
+        rejects([] { gpu::detail::validateQuality({.photometric = true, .temporalScale = Scale(99)}); });
+        rejects([] { gpu::detail::validateQuality({.photometric = true, .screenReflections = true,
+                                                   .temporalScale = Scale::percent67}); });
+        gpu::detail::validateQuality({.sceneSamples = 4, .photometric = true, .outputPass = true,
+                                      .diffuseGrid = true, .temporalScale = Scale::percent50});
+    }
     rejects([] { gpu::detail::validateQuality({.shadowResolution = 0}); });
     rejects([] { gpu::detail::validateQuality({.photometric = true, .separateCoverage = true}); });
     gpu::detail::validateQuality({.sceneSamples = 4, .photometric = true, .separateCoverage = true});
@@ -1354,6 +1399,7 @@ void lobes() {
 }
 
 int main() try {
+    diffuseViews();
     bindings();
     lobes();
     hostShaders();

@@ -36,6 +36,8 @@ In your game, edit `raster.hpp` and CMakeLists.txt. Save, rebuild with `./dev ch
 
 ### More samples and alternate profiles
 
+The starter uses temporal antialiasing while you walk. In `raster.hpp`, change `q.temporalScale = engine::gpu::TemporalScale::off;` to `q.temporalScale = engine::gpu::TemporalScale::percent67;` to try the experimental resolve on both players. Rebuild and select High. Restore `off` to return to the original image filter.
+
 The starter leaves `inline constexpr bool switchQuality = false;` in `raster.hpp`. Set it to `true` and press Enter to compare 1× at 512 with 4× at 2048. In a separate loop set `q.alternateRaster = engine::gpu::RasterProfile{4, 2048};` at creation and call `pipeline.selectRaster({4, 2048});`. There is no Effects field. Four samples consume more memory and can flash at a temporal edge. Key 4 separately toggles the older local bloom comparison with `fx.finish.coverageBloom = true; fx.guardHistory = true;`. It does not repair thin-line flashes. For a dedicated four-sample build set `q.sceneSamples = 4;` before creating a photometric Pipeline.
 
 ### One profile without material hooks

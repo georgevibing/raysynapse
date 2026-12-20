@@ -58,6 +58,7 @@ All means active on each starter tier. Opt-in needs an edit or explicit input. E
 | [Bend meshes in compute](game-api.md) | Yes | Yes | Experimental | `Quality::computeBend` | Supply a bend field and packed motion. Compute and additional buffers per update. |
 | [Carry packed motion](game-api.md) | Yes | Yes | Opt-in | `Quality::differentialMotion`, `Effects::packedMotion`, `Effects::firstPackedDraw` | Match the packed tail to draw order. Motion uses previous vertex data. |
 | [Filter surface normals and lights together](game-api.md) | Yes | Yes | Experimental | `Quality::jointFiltering`, `Effects::jointFiltering` | Reserve the integrated shader. Requires filterNormals. Cost scales with shaded pixels. |
+| [Reconstruct a temporal view](lighting-motion.md) | Yes | Yes | Experimental | `Quality::temporalScale` | Try native, percent67 or percent50. Read temporalState after drawing. Thin lines can disappear. Keep off for the stock resolve. |
 | [Compare history filters](lighting-motion.md) | Yes | Yes | Experimental | `Effects::guardHistory`, `Effects::recenter` | Key 4 changes two controls together. Extra history taps do not solve the thin-line gate. |
 | [Inspect lighting](frame-stats.md) | Yes | Yes | Experimental | `Quality::benchmark`, `Quality::layerInspection`, `Effects::measurement`, `Effects::channel`, `Effects::exposedPeak` | Diagnostics and readbacks affect timing. Disable for play. |
 | [Tune sampling](game-api.md) | Yes | Yes | Opt-in | `Effects::samples`, `Effects::filterNormals`, `Effects::continuousLighting` | Cost depends on shading, samples and the active path. Measure with the same view. |
@@ -76,7 +77,7 @@ The renderer checks both construction and draw state. This list uses the same di
 | Option or call | Use | Direct exclusions |
 |---|---|---|
 | `Quality::shadowResolution` | Map side, 32 to 8192 | — |
-| `Quality::tracing` | Only raster covered | `Quality::diffuseGrid` |
+| `Quality::tracing` | Only raster covered | `Quality::temporalScale`, `Quality::diffuseGrid` |
 | `Quality::computeBend` | Supply the bend field and packed motion | `Quality::indirectSurfaces`, `Pipeline::setTerrainLayers`, `Quality::alternateRaster`, `Pipeline::setTargets`, `Pipeline::setTriangleOrder`, `Pipeline::edit`, `Quality::skinning`, `Quality::lobes` |
 | `Quality::sceneSamples` | One or four samples | — |
 | `Quality::photometric` | Required for this table | — |
@@ -84,7 +85,7 @@ The renderer checks both construction and draw state. This list uses the same di
 | `Quality::shadowPages` | Select pages explicitly or fit sun cascades | `Quality::differentialMotion`, `Quality::jointFiltering` |
 | `Quality::pageSize` | Pixels per page | — |
 | `Quality::environment` | Borrow a validated baked atlas | — |
-| `Quality::atmosphere` | Use a perspective camera in the shell | `Quality::indirectSurfaces`, `Pipeline::setTerrainLayers`, `Quality::alternateRaster`, `Quality::fogTile`, `Quality::screenReflections`, `Quality::differentialMotion`, `Quality::jointFiltering`, `Quality::pageFilter`, `Quality::shaders`, `Effects::recenter`, `Quality::lobes` |
+| `Quality::atmosphere` | Use a perspective camera in the shell | `Quality::temporalScale`, `Quality::indirectSurfaces`, `Pipeline::setTerrainLayers`, `Quality::alternateRaster`, `Quality::fogTile`, `Quality::screenReflections`, `Quality::differentialMotion`, `Quality::jointFiltering`, `Quality::pageFilter`, `Quality::shaders`, `Effects::recenter`, `Quality::lobes` |
 | `Quality::benchmark` | Benchmark builds only | — |
 | `Quality::sampleCutouts` | Requires `Quality::sceneSamples`. Use four scene samples | `Quality::indirectSurfaces`, `Quality::alternateRaster`, `Quality::ambientOcclusion`, `Quality::fogTile`, `Quality::screenReflections`, `Quality::differentialMotion`, `Quality::pageFilter`, `Quality::shaders`, `Quality::lobes` |
 | `Quality::directionalRefinement` | Requires `Quality::shadowPages`. Reserve a page pool | `Quality::indirectSurfaces`, `Quality::ambientOcclusion`, `Quality::screenReflections`, `Quality::differentialMotion`, `Quality::pageFilter`, `Quality::shaders`, `Quality::lobes` |
@@ -99,11 +100,12 @@ The renderer checks both construction and draw state. This list uses the same di
 | `Quality::alternateRaster` | A distinct prepared window profile | `Quality::indirectSurfaces`, `Pipeline::setTerrainLayers`, `Quality::computeBend`, `Quality::materialMaps`, `Quality::atmosphere`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::separateCoverage`, `Quality::layerInspection`, `Quality::ambientOcclusion`, `Quality::fogTile`, `Quality::screenReflections`, `Pipeline::setTargets`, `Quality::lobes` |
 | `Quality::outputPass` | Reserve display output and exposure | — |
 | `Quality::lobes` | Reserve material lobes and stage the scene copy | `Quality::atmosphere`, `Quality::sampleCutouts`, `Quality::directionalRefinement`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::separateCoverage`, `Quality::alternateRaster`, `Quality::pageFilter`, `Quality::materialMaps`, `Quality::computeBend`, `Quality::screenReflections`, `Quality::indirectSurfaces` |
-| `Quality::ambientOcclusion` | Reserve horizons and stage occlusion | `Quality::alternateRaster`, `Quality::differentialMotion`, `Quality::jointFiltering`, `Quality::materialMaps`, `Quality::sampleCutouts`, `Quality::separateCoverage`, `Quality::directionalRefinement`, `Quality::pageFilter`, `Quality::screenReflections` |
-| `Quality::fogTile` | Reserve the fog grid | `Quality::indirectSurfaces`, `Quality::atmosphere`, `Quality::alternateRaster`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::differentialMotion` |
+| `Quality::ambientOcclusion` | Reserve horizons and stage occlusion | `Quality::temporalScale`, `Quality::alternateRaster`, `Quality::differentialMotion`, `Quality::jointFiltering`, `Quality::materialMaps`, `Quality::sampleCutouts`, `Quality::separateCoverage`, `Quality::directionalRefinement`, `Quality::pageFilter`, `Quality::screenReflections` |
+| `Quality::fogTile` | Reserve the fog grid | `Quality::temporalScale`, `Quality::indirectSurfaces`, `Quality::atmosphere`, `Quality::alternateRaster`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::differentialMotion` |
 | `Quality::fogSlices` | Depth samples in that grid | — |
 | `Quality::bloomPyramid` | Requires `Quality::outputPass`. Stage output before bloom | — |
-| `Quality::screenReflections` | Stage the previous-frame tracer | `Quality::atmosphere`, `Quality::alternateRaster`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::directionalRefinement`, `Quality::pageFilter`, `Quality::ambientOcclusion`, `Quality::lobes` |
+| `Quality::screenReflections` | Stage the previous-frame tracer | `Quality::temporalScale`, `Quality::atmosphere`, `Quality::alternateRaster`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::directionalRefinement`, `Quality::pageFilter`, `Quality::ambientOcclusion`, `Quality::lobes` |
+| `Quality::temporalScale` | Requires `Quality::photometric`. Use a photometric raster camera | `Quality::tracing`, `Quality::atmosphere`, `Quality::screenReflections`, `Quality::fogTile`, `Quality::ambientOcclusion` |
 | `Quality::diffuseGrid` | Requires `Quality::photometric`. Use a photometric raster camera | `Quality::indirectSurfaces`, `Quality::tracing` |
 | `Quality::indirectSurfaces` | Register opaque rectangles and stage indirect light | `Quality::diffuseGrid`, `Quality::alternateRaster`, `Quality::separateCoverage`, `Quality::materialMaps`, `Quality::computeBend`, `Quality::fogTile`, `Quality::differentialMotion`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::directionalRefinement`, `Quality::pageFilter`, `Quality::shaders`, `Quality::atmosphere`, `Quality::lobes` |
 | `Quality::sunCascades` | One to four fitted cascades | — |

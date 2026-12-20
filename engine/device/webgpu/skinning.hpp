@@ -30,7 +30,7 @@ class SkinPass {
     }
 
     void create(const wgpu::Device& device, const wgpu::Queue&, const wgpu::ShaderModule& module,
-                const render::Skinning& skinning, const render::Scene& scene) {
+                const render::Skinning& skinning, const render::Scene& scene, bool retainPositions) {
         using namespace wgpu;
         skinning.associate(scene);
         if (setup || device.GetLimits(&limits) != Status::Success || limits.maxStorageBuffersPerShaderStage < 4 ||
@@ -46,6 +46,7 @@ class SkinPass {
         history = {};
         synced = false;
         setup = &skinning;
+        retained = retainPositions;
     }
 
     // The scene was edited: its vertex buffer may be new and the tail may have moved. Call
@@ -69,14 +70,16 @@ class SkinPass {
     // passes and returns true. An unchanged still pose records nothing and
     // keeps the last submitted result.
     bool encode(const wgpu::Queue& queue, const wgpu::CommandEncoder& encoder,
-                const wgpu::Buffer& destination, size_t offset, const render::SkinProfile& job, bool reset) {
+                const wgpu::Buffer& destination, size_t offset, render::SkinProfile job, bool reset, bool shared) {
         if (!setup)
             throw std::invalid_argument("Invalid skinning frame");
         const auto bytes = size_t(job.count) * sizeof(render::Vertex);
         const auto extent = destination.GetSize();
         if (offset > extent || offset % sizeof(render::Vertex) || bytes > extent - offset)
             throw std::invalid_argument("Invalid skinning target");
-        const auto plan = history.plan(*setup, job, reset);
+        // A cut on one camera must not erase the other cameras' shared pose.
+        const auto plan = history.plan(*setup, job, reset && !(retained && shared), retained && job.count <= capacity);
+        job.reserved = plan.readPosed;
         if (!plan.dispatch)
             return false;
         sync(queue, plan.current.size_bytes() * 2);
@@ -102,7 +105,7 @@ class SkinPass {
     wgpu::Limits limits;
     size_t capacity{}, paletteBytes{}; // Vertices the buffers hold.
     uint64_t seen{};
-    bool synced{};
+    bool synced{}, retained{};
 
     [[nodiscard]] size_t room(size_t count) const {
         return count <= capacity

@@ -66,6 +66,13 @@ async function serve(player) {
       ...(process.platform === 'win32' ? ['--use-angle=d3d11'] : [])],
   });
   const open = async (page, query) => {
+    if (query === '?vectors' || query === '?temporal') {
+      const session = await browser.newBrowserCDPSession();
+      const { gpu } = await session.send('SystemInfo.getInfo');
+      await session.detach();
+      console.log('Chromium', browser.version(), JSON.stringify(gpu.devices.map(
+        ({ deviceString, deviceId, vendorId, driverVersion }) => ({ deviceString, deviceId, vendorId, driverVersion }))));
+    }
     for (let tries = 0; ; ++tries) {
       try {
         await page.goto(`http://127.0.0.1:${port}/${query}`);
@@ -545,13 +552,18 @@ function temporal(dir, strict = true) {
   const { results, gates } = checkTemporal(dir, { strict });
   for (const line of results) console.log(line);
   console.log(`temporal: cuts, render targets and the walk passed; ${gates.length} frozen gate results ` +
-    `not met by the stock resolve (docs/roadmap.md#parked-issues)`);
+    `not met by the tested resolves (docs/roadmap.md#parked-issues)`);
 }
 
 const args = process.argv.slice(2);
 const gates = args.includes('--gates') ? 'gates' : true;
 if (gates === 'gates') args.splice(args.indexOf('--gates'), 1);
-if (args[0] === '--indirect-cost') {
+if (args[0] === '--vectors') {
+  const { capture, check } = await import('./vectors.mjs');
+  if (args[1] === '--web' && args.length === 4) await capture(serve, args[2], args[3]);
+  else if (args.length !== 2) throw Error('Usage: node check.mjs --vectors [--web <player folder>] <directory>');
+  check(args.at(-1));
+} else if (args[0] === '--indirect-cost') {
   const { captureCost, checkCost } = await import('./indirect-cost.mjs');
   if (args[1] === '--web' && args.length === 4) await captureCost(serve, args[2], args[3]);
   else if (args.length !== 2) throw Error('Usage: node check.mjs --indirect-cost [--web <player folder>] <directory>');
@@ -609,4 +621,4 @@ else if (args[0] === '--web' && args.length === 3) {
   await captureReceiver(args[1], args[2]);
   check(args[2]);
 } else if (args.length === 1 && !args[0].startsWith('-')) check(args[0]);
-else throw Error('Usage: node check.mjs <capture directory> | --web <player folder> <new directory> | --exposure [--web <player folder>] <directory> | --agree <directory> <directory> | --fog [--web <player folder>] <directory> | --bloom [--web <player folder>] <directory> | --terrain [--web <player folder>] <directory> | --lobes <directory> | --lobes --web <player folder> <new directory> <native lobes directory> | --receiver [--web <player folder>] <directory> | --temporal [--gates] [--web <player folder>] <directory> | --options [--web <player folder>] <directory> | --indirect [--web <player folder>] <directory> | --indirect-cost [--web <player folder>] <directory> | --occlusion [--web <player folder>] <directory> | --reflections [--web <player folder>] <directory>');
+else throw Error('Usage: node check.mjs <capture directory> | --web <player folder> <new directory> | --exposure [--web <player folder>] <directory> | --agree <directory> <directory> | --fog [--web <player folder>] <directory> | --bloom [--web <player folder>] <directory> | --terrain [--web <player folder>] <directory> | --lobes <directory> | --lobes --web <player folder> <new directory> <native lobes directory> | --receiver [--web <player folder>] <directory> | --temporal [--gates] [--web <player folder>] <directory> | --vectors [--web <player folder>] <directory> | --options [--web <player folder>] <directory> | --indirect [--web <player folder>] <directory> | --indirect-cost [--web <player folder>] <directory> | --occlusion [--web <player folder>] <directory> | --reflections [--web <player folder>] <directory>');

@@ -6,6 +6,26 @@
 #include <bit>
 
 namespace engine::gpu::detail {
+// A persistent receiver record belongs to the window or exactly one offscreen
+// target. The triangle allocator stops before these records, even on edits.
+inline constexpr unsigned diffuseMaxCells = 16384;
+inline constexpr unsigned diffuseHistoryStride = 4 * diffuseMaxCells; // uint32 words per view.
+constexpr unsigned diffuseHistoryBytes(TemporalScale scale) {
+    return scale == TemporalScale::off ? 0u : (1u + unsigned(maxTargets)) * diffuseHistoryStride * 4u;
+}
+struct DiffuseHistory {
+    unsigned address, validCells;
+};
+constexpr DiffuseHistory diffuseHistory(TemporalScale scale, unsigned firstWord, unsigned target, bool reset,
+                                        unsigned previousCells) {
+    if (scale == TemporalScale::off)
+        return {};
+    if ((target != UINT32_MAX && target >= maxTargets) || previousCells > diffuseMaxCells)
+        throw std::invalid_argument("Diffuse light history needs a live view and a bounded receiver grid");
+    const unsigned slot = target == UINT32_MAX ? 0u : 1u + target;
+    return {firstWord + slot * diffuseHistoryStride, reset ? 0u : previousCells};
+}
+
 struct alignas(16) Constants {
     glm::mat4 vp, previous, sun, inverseSun;
     glm::vec4 eyeTime, ambientExposure, direction, radiance, pointPosition, pointIntensity;

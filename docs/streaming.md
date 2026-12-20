@@ -75,6 +75,8 @@ The example's 64 KiB budget applies to pages. Count the pose separately at 64 by
 
 Use finite, invertible, positive-determinant transforms and [validated vertices](meshes.md). The stream accepts indexed triangles or consecutive triples. Keep names within 255 bytes. Set `Limits::doubleSided` at construction and match it on every material. Use filled faces and leave the material's three texture indices at −1. Invalid input throws `std::invalid_argument`. Exhausted slots or map storage throw `std::length_error`. Reduce the request or evict an object.
 
+With [temporal reconstruction](lighting-motion.md), keep using `stream.policy()` for every view. A newly published page drops the old image even when it occupies the same depth. Other draws retain their motion. The optional prefix uses ordinary vertex colour and carries no previous positions. For a changing prefix, supply a new history stamp through the base policy for each edited draw or set `ViewInput::cut` on a discontinuity. See [the page replacement test](../examples/kit-check/README.md#reproject-the-previous-pose).
+
 ## Change texture data
 
 Reserve `textureBytes` in the limits. Enable [material replacement](../engine/device/README.md#replace-material-textures-between-frames) with `ENGINE_MATERIAL_MAPS=ON` and use either a photometric Pipeline with `Quality::materialMaps` or a forward Device with `Config::materialMaps`. Pipeline targets require fixed maps. Use direct `Pipeline::draw` when streaming textures. Give the stream sole control of that device's map overrides. It submits the complete active set whenever an image or mapped page changes.

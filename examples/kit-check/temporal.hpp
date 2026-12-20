@@ -4,7 +4,8 @@
 // back, then separately through an occluder, a moving light, a 1 EV exposure jump (manual and
 // automatic), a resize and a cut. Each run is drawn with single sampling (the control) and the
 // stock temporal resolve, and the pan also with Effects::guardHistory and Effects::recenter.
-// It measures the stock path: the frozen gates are not met (docs/roadmap.md#parked-issues). A separate pipeline draws the same scene 8 and 16
+// The shared resolve repeats the pan at native, 67% and 50%, then holds the camera still
+// and follows a moving lamp. A separate pipeline draws the same scene 8 and 16
 // times larger with one sample per pixel and Measurement::exposed: check.mjs --temporal
 // box-filters that into the current-time reference. The scene is grey, so one channel holds
 // all of its light. See temporal.mjs for the limits and docs/lighting-motion.md.
@@ -32,8 +33,12 @@ constexpr float pan = .375f;  // Pixels per frame. 8 and 16 times it are whole n
 
 // single: Sampling::single, the control. stock: temporal with the default resolve.
 // guarded, centred: Effects::guardHistory, Effects::recenter.
-enum Mode { single, stock, guarded, centred };
-constexpr std::array modeNames{"single", "stock", "guarded", "centred"};
+enum Mode { single, stock, guarded, centred, nativeScale, scale67, scale50 };
+constexpr std::array modeNames{"single", "stock", "guarded", "centred", "native", "scale67", "scale50"};
+constexpr auto scaleFor(Mode m) {
+    using Scale = gpu::TemporalScale;
+    return m == nativeScale ? Scale::native : m == scale67 ? Scale::percent67 : m == scale50 ? Scale::percent50 : Scale::off;
+}
 // What happens during a run. Each starts with a cut.
 //  pan: 120 frames out and back. occluder: a dark card crosses the view. light: the sun turns
 //  a degree a frame with Effects::continuousLighting. exposure: Lighting::exposure doubles at
@@ -42,9 +47,10 @@ constexpr std::array modeNames{"single", "stock", "guarded", "centred"};
 //  walk: the sun map follows the view each frame, shadows on, history view (Finish::debug 4).
 //  cold: a new pipeline draws one frame of an event run, at the frame given by `at`.
 //  reference: the separate one-sample pipeline, `samples` times larger (8 or 16).
-enum Event { pans, occluder, light, exposure, automatic, resize, cut, walk, cold, reference };
+//  still: 120 frames with a fixed lens. trail: one moving 16 px square over the dark card.
+enum Event { pans, occluder, light, exposure, automatic, resize, cut, walk, cold, reference, still, trail };
 constexpr std::array eventNames{"pan", "occluder", "light", "exposure", "automatic", "resize", "cut", "walk", "cold",
-                                "reference"};
+                                "reference", "still", "trail"};
 // window: Pipeline::draw. target: Pipeline::renderTo target 0, shown by the HUD.
 // targets: the same, while target 1 draws the pan backwards with its own history.
 enum Route { window, target, targets };
@@ -69,25 +75,34 @@ inline std::vector<Step> makeSteps() {
             name += "-target";
         if (route == targets)
             name += "-targets";
-        steps.push_back({name, e, m, samples, route, e == pans ? 120 : e == walk ? 30 : eventFrames});
+        steps.push_back({name, e, m, samples, route, e == pans || e == still ? 120 : e == walk ? 30 : eventFrames});
     };
     for (unsigned samples : {1u, 4u}) {
-        for (Mode m : {single, stock})
+        for (Mode m : {single, stock, nativeScale})
             for (Event e : {pans, occluder, light, exposure, automatic, resize, cut})
                 add(e, m, samples);
         for (Mode m : {guarded, centred})
             add(pans, m, samples);
-        add(pans, stock, samples, target);
-        add(pans, stock, samples, targets);
+        for (Mode m : {scale67, scale50})
+            add(pans, m, samples);
+        for (Mode m : {stock, nativeScale, scale67}) {
+            add(pans, m, samples, target);
+            add(pans, m, samples, targets);
+        }
+        for (Mode m : {nativeScale, scale67, scale50}) {
+            add(still, m, samples);
+            add(trail, m, samples);
+        }
         // A cut, a manual exposure jump and a resize start history again: one cold frame each.
-        for (Mode m : {single, stock})
+        for (Mode m : {single, stock, nativeScale})
             for (Event e : {exposure, resize, cut}) {
                 const int at = e == resize ? eventFrame + 3 : eventFrame;
                 steps.push_back({std::string("cold-") + eventNames[e] + "-" + modeNames[m] + "-" + std::to_string(samples) + "x",
                                  cold, m, samples, window, 1, e, at});
             }
     }
-    add(walk, stock, 1);
+    for (Mode m : {stock, nativeScale, scale67, scale50})
+        add(walk, m, 1);
     // References: the still scene, and the turning sun at four frames.
     for (unsigned scale : {8u, 16u})
         steps.push_back({"reference-still-" + std::to_string(scale), reference, single, scale, window, 1, pans, 0});
@@ -99,6 +114,9 @@ inline std::vector<Step> makeSteps() {
 struct Check {
     render::Scene scene;
     int occluderNode = -1;
+    std::size_t lampNode{};
+    glm::mat4 lampHome{1};
+    unsigned internalWidth{}, internalHeight{};
     fs::path root;
     bool debug = false;
     std::unique_ptr<gpu::Pipeline> pipeline;
@@ -134,14 +152,16 @@ struct Check {
         bar(bright, 100, .4f, put(95, -30.4f, .3f, .03f));
         for (int i = 0; i < 4; ++i) {
             const float side = i % 2 ? 1.f : .5f;
-            (void)b.mesh(b.geometry(render::plane(side * pixel, side * pixel)), lamp,
-                         put(55 + 22 * float(i), -62.3f + 3.1f * float(i), .3f));
+            lampHome = put(55 + 22 * float(i), -62.3f + 3.1f * float(i), .3f);
+            lampNode = b.mesh(b.geometry(render::plane(side * pixel, side * pixel)), lamp, lampHome).index();
         }
         occluderNode = int(b.mesh(b.geometry(render::box(60 * pixel, 3, .01f)), cover, put(-400, 0, 1)).index());
         scene = b.finish();
     }
 
     static float shift(const Step& step, int i) {
+        if (step.event == still || step.event == trail)
+            return 0;
         if (step.event == pans)
             return pan * float(i < 60 ? i : 120 - i);
         return pan * float(i);
@@ -181,6 +201,14 @@ struct Check {
         auto& cover = scene.nodes[std::size_t(occluderNode)];
         const float x = e == occluder ? -190.f + 8.f * float(i) : -400.f;
         cover.local = cover.world = glm::translate(glm::mat4(1), {x * pixel, 0, 1});
+        // Move only the fourth lamp. The fixed lens sees its left edge at x=176+4i
+        // and its top at y=154. The clear comparison strip contains no other lamps.
+        auto& lamp = scene.nodes[lampNode];
+        lamp.local = lamp.world = lampHome;
+        if (e == trail) {
+            const auto pose = glm::translate(glm::mat4(1), {(24.f + 4.f * float(i)) * pixel, -72 * pixel, 1});
+            lamp.local = lamp.world = glm::scale(pose, {16, 16, 1});
+        }
         effects.extent = 4;
         effects.shadows = e == walk;
         effects.indirect = effects.bounceRadius = effects.reflections = 0;
@@ -215,6 +243,7 @@ struct Check {
         const int frame = step.event == cold ? step.at : i;
         gpu::Quality quality{.photometric = true, .outputPass = true};
         quality.sceneSamples = step.samples;
+        quality.temporalScale = scaleFor(step.mode);
         if (step.event == cold || i == 0)
             current = 0; // A run starts on a new pipeline.
         use(step.samples * 4 + unsigned(step.route) + 1, config(width, height), quality);
@@ -254,6 +283,17 @@ struct Check {
             }
             pipeline->present(hud);
         }
+        if (quality.temporalScale != gpu::TemporalScale::off) {
+            const auto active = pipeline->temporalState();
+            const unsigned percent = step.mode == scale67 ? 67 : step.mode == scale50 ? 50 : 100;
+            if (active.technique != gpu::TemporalTechnique::shared || active.scale != quality.temporalScale ||
+                active.width != (w * percent + 99) / 100 ||
+                active.height != (h * percent + 99) / 100)
+                throw std::runtime_error(step.name + " frame " + std::to_string(frame) +
+                                         " did not draw the requested temporal scale and dimensions");
+            internalWidth = active.width;
+            internalHeight = active.height;
+        }
         if (e == automatic) {
             const auto r = pipeline->exposure();
             char text[96];
@@ -269,6 +309,13 @@ struct Check {
                       step.frames, step.at, eventNames[step.of]);
         return std::string(text) + (step.event == automatic ? ",\"gains\":[" + gains + "]}" : "}");
     }
-    std::string json(const Step& step) const { return describe(step, readings); }
+    std::string json(const Step& step) const {
+        auto result = describe(step, readings);
+        if (scaleFor(step.mode) != gpu::TemporalScale::off) {
+            result.pop_back();
+            result += ",\"internal\":[" + std::to_string(internalWidth) + "," + std::to_string(internalHeight) + "]}";
+        }
+        return result;
+    }
 };
 } // namespace temporalcheck

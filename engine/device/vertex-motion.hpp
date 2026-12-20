@@ -19,21 +19,21 @@ class VertexMotion {
     std::vector<std::uint8_t> moving; // By Quality::shaders index.
     std::vector<glm::vec4> last;      // By draw.
     std::vector<std::uint8_t> known;  // By draw. last holds the previous frame.
-    std::vector<std::uint8_t> active; // By draw. Moved in the latest update.
+    std::vector<int> active;          // By draw. Moving shader index, or -1.
 
   public:
     void configure(std::vector<std::uint8_t> shaders, std::size_t draws) {
         moving = std::move(shaders);
         last.assign(moving.empty() ? 0 : draws, glm::vec4(0));
         known.assign(last.size(), 0);
-        active.assign(last.size(), 0);
+        active.assign(last.size(), -1);
     }
     // After the scene grew. New draws start without history.
     void grow(std::size_t draws) {
         if (!moving.empty()) {
             last.resize(draws);
             known.resize(draws);
-            active.resize(draws);
+            active.resize(draws, -1);
         }
     }
     [[nodiscard]] const std::vector<std::uint8_t>& shaders() const noexcept { return moving; }
@@ -41,7 +41,10 @@ class VertexMotion {
         return shader >= 0 && std::size_t(shader) < moving.size() && moving[std::size_t(shader)];
     }
     // True when the draw ran a vertex function in the latest update.
-    [[nodiscard]] bool moved(unsigned id) const noexcept { return id < active.size() && active[id]; }
+    [[nodiscard]] bool moved(unsigned id) const noexcept { return id < active.size() && active[id] >= 0; }
+    [[nodiscard]] bool switched(unsigned id, int shader) const noexcept {
+        return id < active.size() && active[id] != (moves(shader) ? shader : -1);
+    }
     // Added to shadows::State::revision of a moving draw. A new time changes the caster's
     // stamp, so only the shadow pages its padded bounds touch are drawn again.
     [[nodiscard]] static std::uint64_t revision(float time) noexcept {
@@ -51,11 +54,13 @@ class VertexMotion {
     bool update(unsigned id, const render::Material& material, const render::DrawStyle& style, bool restart,
                 render::Instance& instance) {
         if (!moves(material.shader)) {
-            if (id < known.size())
-                known[id] = active[id] = 0;
+            if (id < known.size()) {
+                known[id] = 0;
+                active[id] = -1;
+            }
             return false;
         }
-        active[id] = 1;
+        active[id] = material.shader;
         const glm::vec4 change = restart || !known[id] ? glm::vec4(0) : style.parameters - last[id];
         last[id] = style.parameters;
         known[id] = 1;

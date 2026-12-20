@@ -13,6 +13,7 @@ const sources = [
   ["Start here", "fit", "Is it right for your game?", "docs/fit.md"],
   ["Start here", "tour", "Tour the demos", "docs/tour.md"],
   ["Start here", "examples", "Games and examples", "docs/examples.md"],
+  ["Engineering record", "temporal-plan", "Temporal reconstruction controls", "docs/engineering/temporal-plan.md"],
   ["Engineering record", "measurements", "Feature measurements", "docs/engineering/measurements.md"],
   ["Start here", "", "Get started", "website/guides/start.md"],
   ["Start here", "distribution", "Install the C++ SDK", "docs/distribution.md"],

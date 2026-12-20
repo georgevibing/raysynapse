@@ -11,6 +11,8 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `enum class engine::gpu::DiffuseLight { off, low, shared, automatic, enhanced }` — Scene-derived diffuse lighting, independent of the legacy full ray camera.
 - `enum class engine::gpu::DiffuseTechnique { off, surface, rayTraced }`
 - `enum class engine::gpu::PageFilter { soft, compact, hard }` — Edge filter for shadow pages, from best looking to cheapest.
+- `enum class engine::gpu::TemporalScale { off, native, percent67, percent50 }` — Shared photometric raster resolve.
+- `enum class engine::gpu::TemporalTechnique { single, stock, shared }`
 - `enum class engine::gpu::Measurement { none, illuminance, exposed }` — Diagnostic readouts bypass display encoding. The selected linear channel is the upper three bytes of its IEEE-754 value, most significant byte in red.
 - `enum class engine::gpu::BloomFilter { local, pyramid }` — How Finish::bloom spreads light. local: the original 5x5 glow above a soft knee. pyramid: a linear, energy-conserving pyramid in the output pass that keeps the halo of a small moving source steady.
 - `enum class engine::gpu::ExposureMode { manual, automatic }`
@@ -26,6 +28,12 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `glm::vec3 v{}`
 - `glm::vec3 albedo{}` — Diffuse reflectance and outgoing linear RGB radiance.
 - `glm::vec3 emission{}`
+
+### `engine::gpu::TemporalState`
+- `TemporalScale scale = TemporalScale::off`
+- `unsigned width = 0` — Actual scene viewport in pixels.
+- `unsigned height = 0`
+- `TemporalTechnique technique = TemporalTechnique::single`
 
 ### `engine::gpu::Quality`
 - `unsigned shadowResolution = 1024`
@@ -60,6 +68,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `unsigned sunCascades = 0` — Fitted cascades at construction. Zero for both leaves page selection to the caller.
 - `float sunDistance = 0` — Metres. A zero shadowPages count reserves one page per cascade.
 - `bool diffuseGrid = false` — Stage engine_stage_diffuse_grid after camera and material programs.
+- `TemporalScale temporalScale = TemporalScale::off` — Opt in once at creation. A single-sampled view still uses the stock full-size resolve.
 
 ### `engine::gpu::Finish` — Optional display-stage finishing. Defaults preserve the stock Reinhard sRGB output.
 - `static constexpr int shadedNormals = 6` — Inspect the mapped world normal in raster mode.
@@ -158,6 +167,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `std::uint64_t diffuseBytes() const noexcept`
 - `bool editable() const` — Whether edit() takes scene edits: Tracing::raster, Quality::computeBend = false and Quality::materialMaps = false. render::checkTerrainDevice asks it.
 - `void resize(unsigned width, unsigned height)` — Resize the window targets in pixels.
+- `TemporalState temporalState() const noexcept` — Last submitted view (window or target). Zero extent before the first successful draw.
 - `bool hasLobes() const noexcept`
 - `RasterProfile rasterProfile() const noexcept`
 - `bool selectRaster(RasterProfile profile)` — Select between frames.

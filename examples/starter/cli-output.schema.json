@@ -455,13 +455,15 @@
         "rendering": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["cascades", "autoExposure", "ambientOcclusion", "fog", "textureFormats"],
+          "required": ["cascades", "autoExposure", "ambientOcclusion", "fog", "textureFormats", "temporal", "internalSize"],
           "properties": {
             "cascades": { "type": "integer", "minimum": 0 },
             "autoExposure": { "type": "boolean" },
             "ambientOcclusion": { "type": "boolean" },
             "fog": { "type": "boolean" },
-            "textureFormats": { "type": "string" }
+            "textureFormats": { "type": "string" },
+            "temporal": { "enum": ["single", "stock", "shared"] },
+            "internalSize": { "$ref": "#/$defs/size" }
           }
         },
         "renderSize": { "$ref": "#/$defs/size" },

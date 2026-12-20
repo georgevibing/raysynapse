@@ -178,7 +178,14 @@ bool opticsActive() {
     return (frame.optics.y>0. || frame.optics.z>0.) &&
            frame.finishBloom.y<.5 && frame.reserved[0].y<=0.;
 }
-float opticsLimit() {return clamp(frame.optics.w,1.,32.);}
+// Optics are specified in display pixels, taps in scene pixels.
+float opticsScale() {
+#ifdef PHOTOMETRIC
+    if(frame.finishBloom.w>=4.) return frame.screen.y/frame.reserved[2].w;
+#endif
+    return 1.;
+}
+float opticsLimit() {return clamp(frame.optics.w,1.,32.)*opticsScale();}
 
 // Half of the shutter streak in pixels, lens radius in pixels, view depth.
 float4 opticsSurface(int2 p) {
@@ -198,7 +205,7 @@ float4 opticsSurface(int2 p) {
     float radius=0.;
     if(frame.optics.y>0.) {
         float ratio=covered ? frame.optics.x/mv.w : 0.;
-        radius=min(limit,frame.optics.y*abs(1.-ratio));
+        radius=min(limit,frame.optics.y*opticsScale()*abs(1.-ratio));
     }
     float2 streak=0;
     if(frame.optics.z>0. && covered && mv.z>0.) {
@@ -304,7 +311,7 @@ float3 finishDebug(int mode,float3 exposed,float4 mv,float historyWeight) {
     }
     if(mode==2) {
         if(mv.w<=0.) return float3(0);
-        float2 px=mv.xy*frame.screen.xy;
+        float2 px=mv.xy*(frame.finishBloom.w>=4. ? frame.reserved[2].zw : frame.screen.xy);
         return float3(.5+.5*clamp(px/16.,-1.,1.),saturate(length(px)/16.));
     }
     if(mode==3) {
@@ -349,8 +356,21 @@ float3 layerColor(float count) {
     return lerp(c,float3(255,250,242),saturate((count-32.)*.03125))/255.;
 }
 
+#if defined(PHOTOMETRIC) && !defined(ATMOSPHERE)
+#include "temporal.slang"
+#endif
+
 Resolved psResolve(float4 position:SV_Position) {
     int2 pixel=int2(position.xy);
+    float2 scenePosition=position.xy;
+    bool sharedResolve=false;
+#if defined(PHOTOMETRIC) && !defined(ATMOSPHERE)
+    sharedResolve=frame.finishBloom.w>=4.;
+    if(sharedResolve) {
+        scenePosition=position.xy/frame.reserved[2].zw*frame.screen.xy;
+        pixel=clamp(int2(floor(scenePosition+frame.jitter.xy*frame.screen.xy)),0,int2(frame.screen.xy)-1);
+    }
+#endif
     // Inspect the actual covered samples over black, without sky, colour
     // transforms or temporal feedback. Never publish diagnostics as history.
     [branch] if(inspectingSurface()) {
@@ -374,6 +394,9 @@ Resolved psResolve(float4 position:SV_Position) {
     float4 current=readScene(pixel);
     float confidence;
     float4 mv=readMotion(pixel,confidence);
+#if defined(PHOTOMETRIC) && !defined(ATMOSPHERE)
+    if(sharedResolve) mv=surfaceAt(pixel);
+#endif
 #else
     float confidence=1.;
     float4 current=sceneColor.Load(int3(pixel,0));
@@ -404,7 +427,7 @@ Resolved psResolve(float4 position:SV_Position) {
     // Projection moved the current image by jitter.xy. Gather at that offset
     // to return to the stable pixel grid, including at a cut or a mixed edge
     // with no reusable history. Motion already cancels the jitter delta.
-    [branch] if((uint(frame.finishBloom.w)&1u)!=0u) {
+    [branch] if(!sharedResolve && (uint(frame.finishBloom.w)&1u)!=0u) {
         float2 offset=frame.jitter.xy*frame.screen.xy;
         float2 f=abs(offset);
         int2 delta=int2(sign(offset));
@@ -429,6 +452,15 @@ Resolved psResolve(float4 position:SV_Position) {
     // validates the support of the colour filter, including at a cutout.
     float historyWeight=0;
     float weight=frame.temporal.x;
+    float storedDepth=mv.z>0?mv.w:0;
+#if defined(PHOTOMETRIC) && !defined(ATMOSPHERE)
+    [branch] if(sharedResolve) {
+        Reconstruction sample=reconstruct(position.xy,pixel,value,mv);
+        value=sample.color;
+        storedDepth=sample.depth;
+        historyWeight=sample.weight;
+    } else
+#endif
     if(weight>0&&mv.z>0&&all(uv>=0)&&all(uv<1)) {
         int2 size=int2(frame.screen.xy);
 #ifdef PHOTOMETRIC
@@ -495,10 +527,10 @@ Resolved psResolve(float4 position:SV_Position) {
 #ifdef ATMOSPHERE
     o.history=float4(mv.z>0?min(value,65000.):float3(0),mv.z>0?mv.w:0);
 #else
-    o.history=float4(value,mv.z>0?mv.w:0);
+    o.history=float4(value,storedDepth);
 #endif
     [branch] if(opticsActive()) {
-        float4 blurred=opticsGather(position.xy,value);
+        float4 blurred=opticsGather(scenePosition,value);
         value=blurred.rgb;
 #ifdef ATMOSPHERE
         // Sky is smooth at this scale. One integration serves every open tap.

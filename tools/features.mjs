@@ -44,6 +44,7 @@ const rows = [
   ['Bend meshes in compute','game-api','Experimental','Q.computeBend','Supply a bend field and packed motion. Compute and additional buffers per update.'],
   ['Carry packed motion','game-api','Opt-in','Q.differentialMotion E.packedMotion E.firstPackedDraw','Match the packed tail to draw order. Motion uses previous vertex data.'],
   ['Filter surface normals and lights together','game-api','Experimental','Q.jointFiltering E.jointFiltering','Reserve the integrated shader. Requires filterNormals. Cost scales with shaded pixels.'],
+  ['Reconstruct a temporal view','lighting-motion','Experimental','Q.temporalScale','Try native, percent67 or percent50. Read temporalState after drawing. Thin lines can disappear. Keep off for the stock resolve.'],
   ['Compare history filters','lighting-motion','Experimental','E.guardHistory E.recenter','Key 4 changes two controls together. Extra history taps do not solve the thin-line gate.'],
   ['Inspect lighting','frame-stats','Experimental','Q.benchmark Q.layerInspection E.measurement E.channel E.exposedPeak','Diagnostics and readbacks affect timing. Disable for play.'],
   ['Tune sampling','game-api','Opt-in','E.samples E.filterNormals E.continuousLighting','Cost depends on shading, samples and the active path. Measure with the same view.'],

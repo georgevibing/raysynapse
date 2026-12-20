@@ -683,11 +683,15 @@ struct Pipeline::Impl {
             environment = env ? uploadAtlas(context, env->width, env->height, env->rgba16f)
                               : uploadAtlas(context, 1, 1, black);
             context.gpu->CreateShaderResourceView(environment.Get(), nullptr, heap.cpu(RESERVED));
-            localData = context.buffer(quality.diffuseGrid ? diffuseEnd : render::lights::MAX_BYTES +
-                                           (quality.shadowPages ? render::shadows::MAX_BYTES : 0),
+            const auto lightBytes = quality.diffuseGrid
+                                        ? diffuseEnd + detail::diffuseHistoryBytes(quality.temporalScale)
+                                        : render::lights::MAX_BYTES + (quality.shadowPages ? render::shadows::MAX_BYTES : 0);
+            localData = context.buffer(lightBytes,
                                        D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, L"Local lights",
                                        quality.diffuseGrid ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
                                                            : D3D12_RESOURCE_FLAG_NONE);
+            if (quality.diffuseGrid && quality.temporalScale != TemporalScale::off)
+                (void)diffuse.prepare(context, shaderDirectory, geometry, scene, skin.firstDraw(), DiffuseLight::shared);
         }
         if (quality.computeBend) {
             const auto pose = skin.bindPose();
@@ -698,7 +702,8 @@ struct Pipeline::Impl {
                 throw std::invalid_argument("GPU skinning and bends cannot share the deformation tail");
             if (quality.skinning->vertices()) // A setup that takes actors later may start empty.
                 (void)skin.bindPose();
-            skins.create(context, config.shaderDirectory, *quality.skinning, scene);
+            skins.create(context, config.shaderDirectory, *quality.skinning, scene,
+                         quality.temporalScale != TemporalScale::off);
         }
         const UINT profiles = alternate ? 2 : 1;
         rtvs.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV,
@@ -1250,8 +1255,8 @@ struct Pipeline::Impl {
         if (!views || packet.target >= views->targets.size())
             throw std::invalid_argument("Render target out of range");
         auto& target = views->targets[packet.target];
-        if (packet.view.screen.x != float(target.shape.width) ||
-            packet.view.screen.y != float(target.shape.height))
+        const auto expected = detail::temporalViewport(packet.temporal.scale, target.shape.width, target.shape.height);
+        if (packet.view.screen.x != float(expected.width) || packet.view.screen.y != float(expected.height))
             throw std::invalid_argument("Prepare the view at its render target size");
         const auto lightBytes = packet.lightWords.size_bytes();
         if (packet.instances.size() != geometry.draws.size() || !lightBytes ||
@@ -1328,6 +1333,12 @@ struct Pipeline::Impl {
         if (linear && pyramid)
             mapping.prepareBloom(context, outputSlot);
         auto frame = detail::constants(packet, exposed, effects, resolution, skin.firstDraw());
+        if (packet.temporal.scale != TemporalScale::off) {
+            frame.finishBloom.w += 4;
+            // Atmosphere owns these components on the mutually exclusive sky path.
+            frame.reserved[2].z = float(viewWidth);
+            frame.reserved[2].w = float(viewHeight);
+        }
         if (packet.patchOffset)
             frame.bounce.w = -float(packet.patchOffset);
         if (packet.diffuseOffset)
@@ -1444,7 +1455,7 @@ struct Pipeline::Impl {
             if (skinning.count)
                 deformed = !(offscreen && posed) &&
                            skins.encode(context, list, slot.posing, *geometry.vertices.Get(), skin.offset(), skinning,
-                                        packet.view.reset);
+                                        packet.view.reset, offscreen != nullptr);
             else
                 bends.encode(list, *geometry.vertices.Get(), skin.offset(), packet.bend, false);
             if (deformed)
@@ -1600,7 +1611,7 @@ struct Pipeline::Impl {
 #ifdef ENGINE_STUDIO_BENCHMARK
         timer.mark(list, StudioTimestamps::SCENE_START);
 #endif
-        viewport(list, viewWidth, viewHeight);
+        viewport(list, packet.temporal.width, packet.temporal.height);
         start(HDR, 0, glm::vec4(0));
         const bool inspect = effects.finish.debug == Finish::layers;
         const auto& solid = inspect ? states.layers.value() : states.opaque;
@@ -1630,7 +1641,7 @@ struct Pipeline::Impl {
             const auto first = rtv(HDR);
             const auto z = offscreen ? offscreen->dsv.cpu(0) : dsv.cpu(raster->dsv);
             list.OMSetRenderTargets(2, &first, TRUE, &z);
-            viewport(list, viewWidth, viewHeight);
+            viewport(list, packet.temporal.width, packet.temporal.height);
             const auto& host = states.hosts[size_t(lobeProgram)];
             draw(held, inspect ? host.layers.value() : host.opaque, opaqueStats);
             held.clear();
@@ -1661,6 +1672,8 @@ struct Pipeline::Impl {
 #ifdef ENGINE_STUDIO_BENCHMARK
         timer.mark(list, StudioTimestamps::RESOLVE_START);
 #endif
+        if (packet.temporal.scale != TemporalScale::off)
+            viewport(list, viewWidth, viewHeight);
         // Offscreen views never touch the swap chain. presentTargets acquires it once per frame.
         const UINT index = offscreen ? 0 : display.acquire();
         auto& target = offscreen ? *offscreen->images[TargetView::COLOR].Get() : display.surface(index);

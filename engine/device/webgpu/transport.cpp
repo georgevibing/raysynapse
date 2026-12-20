@@ -300,7 +300,8 @@ struct Pipeline::Impl final : MapScene {
                 throw std::invalid_argument("GPU skinning and bends cannot share the deformation tail");
             if (quality.skinning->vertices()) // A setup that takes actors later may start empty.
                 (void)skin.bindPose();
-            skins.create(gpu, queue, shader(cfg.shaderDirectory, "skin"), *quality.skinning, scene);
+            skins.create(gpu, queue, shader(cfg.shaderDirectory, "skin"), *quality.skinning, scene,
+                         quality.temporalScale != TemporalScale::off);
         }
         if (quality.lobes)
             noColourImage = image({1, 1, 1}, HDR, wgpu::TextureUsage::TextureBinding);
@@ -321,7 +322,9 @@ struct Pipeline::Impl final : MapScene {
             reflect.create(gpu, shader(cfg.shaderDirectory, "reflect-first"), shader(cfg.shaderDirectory, "reflect-reduce"),
                            webgpu::OutputPass::SLOTS);
         if (quality.photometric) {
-            localData = buffer(wgpu::BufferUsage::Storage, quality.diffuseGrid ? diffuseEnd : render::lights::MAX_BYTES);
+            const auto lightBytes = quality.diffuseGrid ? diffuseEnd + detail::diffuseHistoryBytes(quality.temporalScale)
+                                                        : render::lights::MAX_BYTES;
+            localData = buffer(wgpu::BufferUsage::Storage, lightBytes);
             if (quality.diffuseGrid)
                 prepareDiffusePrograms();
             if (quality.ambientOcclusion) {
@@ -1010,8 +1013,8 @@ struct Pipeline::Impl final : MapScene {
         if (packet.target >= display.items.size())
             throw std::invalid_argument("Render target out of range");
         auto& target = display.items[packet.target];
-        if (packet.view.screen.x != float(target.shape.width) ||
-            packet.view.screen.y != float(target.shape.height))
+        const auto expected = detail::temporalViewport(packet.temporal.scale, target.shape.width, target.shape.height);
+        if (packet.view.screen.x != float(expected.width) || packet.view.screen.y != float(expected.height))
             throw std::invalid_argument("Prepare the view at its render target size");
         if (display.recorded >= 4 * maxTargets)
             throw std::logic_error("Present before recording more views");
@@ -1048,6 +1051,12 @@ struct Pipeline::Impl final : MapScene {
         if (linear && pyramid)
             mapping.prepareBloom(queue, outputSlot);
         auto uniforms = detail::constants(packet, exposed, effects, sun.resolution, skin.firstDraw());
+        if (packet.temporal.scale != TemporalScale::off) {
+            uniforms.finishBloom.w += 4;
+            // Atmosphere owns these components on the mutually exclusive sky path.
+            uniforms.reserved[2].z = float(viewWidth);
+            uniforms.reserved[2].w = float(viewHeight);
+        }
         if (packet.patchOffset)
             uniforms.bounce.w = -float(packet.patchOffset);
         if (packet.diffuseOffset)
@@ -1121,7 +1130,7 @@ struct Pipeline::Impl final : MapScene {
         // pose the first of them wrote.
         if (skinning.count) {
             if (!(target && display.recorded > 0))
-                (void)skins.encode(queue, encoder, vertices, skin.offset(), skinning, packet.view.reset);
+                (void)skins.encode(queue, encoder, vertices, skin.offset(), skinning, packet.view.reset, target != nullptr);
         } else if (packet.bend.count)
             bends.encode(queue, encoder, vertices, 0, skin.offset(), packet.bend);
         if (pageTable)
@@ -1233,6 +1242,8 @@ struct Pipeline::Impl final : MapScene {
         pass(needColour ? "Opaque" : "Opaque and transparent", shading, images.hdr.view, images.motion.view,
              images.depth.view,
              [&](auto& cmds) {
+                 if (packet.temporal.scale != TemporalScale::off)
+                     cmds.SetViewport(0, 0, float(packet.temporal.width), float(packet.temporal.height), 0, 1);
                  const auto& cutouts = inspect ? maskedLayers : masked;
                  detail::splitShaders(packet.opaque, scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto run, int shader) {
                      if (shader >= 0) {
@@ -1272,6 +1283,8 @@ struct Pipeline::Impl final : MapScene {
                                                   .colorAttachments = colors.data(),
                                                   .depthStencilAttachment = &depthTarget};
             auto cmds = encoder.BeginRenderPass(&desc);
+            if (packet.temporal.scale != TemporalScale::off)
+                cmds.SetViewport(0, 0, float(packet.temporal.width), float(packet.temporal.height), 0, 1);
             // The copy is a scene input. Keep the same AO read field as the opaque pass.
             const bool ao = uniforms.occlusion.x > 0;
             auto& cache = images.colour->samples[ao ? occlusion.readIndex() : 2];

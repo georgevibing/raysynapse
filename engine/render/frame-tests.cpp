@@ -180,6 +180,17 @@ void checkHistory() {
               next.jitter.w == next.jitter.y - initial.jitter.y && next.jitter.z != 0,
           "UV jitter delta");
     check(b.prepare(input).view.reset, "Each view starts independently");
+    auto quarter = input;
+    quarter.jitterScale = .25f;
+    const auto changed = a.prepare(quarter).view;
+    check(changed.reset && changed.sample == 1 && changed.jitter == initial.jitter * .25f,
+          "Changing temporal jitter starts a new sequence at the requested amplitude");
+    for (float scale : {0.f, -1.f, 1.01f, std::numeric_limits<float>::quiet_NaN()}) {
+        auto bad = quarter;
+        bad.jitterScale = scale;
+        rejects([&] { (void)a.prepare(bad); }, "Invalid temporal jitter scale");
+    }
+    check(a.prepare(quarter).view.sample == 2, "Invalid jitter leaves the previous view intact");
     a.reset();
     check(a.prepare(input).view.sample == 1 && b.prepare(input).view.sample == 2, "Local camera cut");
     input.width *= 2;

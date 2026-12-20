@@ -89,6 +89,7 @@ Note: Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `We
 - `bool jitter = true` — Sub-pixel Halton jitter when Sampling::temporal.
 - `bool cut = false` — Discontinuity in host state, e.g. a lighting change.
 - `unsigned period = 32` — Halton jitter sequence length in frames.
+- `float jitterScale = 1` — Fraction of a pixel, (0, 1]. Temporal sampling only.
 
 ### `engine::render::Vertex`
 - `glm::vec3 position`

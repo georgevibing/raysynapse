@@ -16,6 +16,35 @@ The automatic diffuse pairs use a scene emitter and the shared technique, includ
 
 The `diffuse-mode-*.png` series repeats the host material with off, shared, automatic, low and enhanced in that order. Each enabled mode must change at least 10,000 pixels by over two codes. Automatic must select `surface` on both players and match shared byte for byte. Only an explicit enhanced request can select `rayTraced`. WebGPU falls back to `surface`.
 
+## Reproject the previous pose
+
+Compare the existing velocity and history views on the two players. Use fresh output directories.
+
+```sh
+out/kit-check/player/kit-check.exe out/vectors-win --vectors --debug
+node examples/kit-check/check.mjs --vectors out/vectors-win
+node examples/kit-check/check.mjs --vectors --web out/kit-check-web/player out/vectors-web
+```
+
+The [motion check](vectors.hpp) pans a rigid surface and replaces a streamed page while its neighbour moves. It also plays the starter robot's Walk clip on the CPU and four independent phases on the GPU. In the crowd test the first camera cuts every frame. The second keeps moving. The reference rasterizes both CPU poses in an orthographic view and projects each current point back onto its previous triangle. Both frames must show that same triangle throughout the surrounding 3 × 3 pixels. The planar checks use exact translation and include jitter. A fifth route lifts the mesh with [a material](wave.slang) that changes both phase and time. Dropping either input gives the wrong previous position.
+
+The [grader](vectors.mjs) decodes the red and green velocity channels, checks that the projected point is covered in the earlier image and writes worst positions to `vectors.json`. Maximum error is 0.25 output pixel at 960 × 540. Reversing motion or setting it to zero must fail. An equal-depth page replacement must reject history locally, preserve the other draw and recover on the next frame. Keep the four PNG and JSON pairs per route for inspection. Check that the shader directory and `robot.rig` came from the same build if a pose is missing.
+
+## Thin detail in motion
+
+Run the [temporal replay](temporal.hpp) in fresh output directories after building both players.
+
+```sh
+out/kit-check/player/kit-check.exe out/detail-win --temporal --debug
+node examples/kit-check/check.mjs --temporal out/detail-win
+node examples/kit-check/check.mjs --temporal --web out/kit-check-web/player out/detail-web
+node examples/kit-check/check.mjs --temporal --gates out/detail-web
+```
+
+The last command regrades the saved browser files and returns a failure for any missed image limit. Use the same command with `out/detail-win` for Windows. Without `--gates`, image misses print as `GATE NOT MET` and regressions in cuts, target isolation or the walking history check fail the run. Keep both sets of results. An old capture with only the stock controls can still be graded.
+
+At one and four scene samples, compare `pan-stock` with `pan-native`, `pan-scale67` and `pan-scale50`. Each repeats a 120-frame turn over wires and small lamps. The [grader](temporal.mjs) measures changes against a spatial reference with 16 × 16 samples per pixel and, for reduced resolutions, against the new native resolve. Each ratio uses the matching single-sampling error against that same reference. Inspect the top of the dark card and the bottom border for flashes. Check the last `still` frame against native and the `trail` series for a bright square lingering on the dark wall. The test verifies the active scale and internal size at every candidate draw. For the limits and the original failing frame see [the comparison plan](../../docs/engineering/temporal-plan.md).
+
 ## Indirect light
 
 With the builds below, use fresh directories for each capture.

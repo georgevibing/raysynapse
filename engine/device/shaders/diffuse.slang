@@ -334,9 +334,15 @@ void captureDiffuse(uint3 groupThread:SV_DispatchThreadID) {
     putRGB(slot+3u,mesh*correction);
     putRGB(slot+6u,(key+mesh)*gridRGB(at+16u));
 #endif
-    // Cosine-weighted Fibonacci disk, fixed in world space. Pack two 16-bit
-    // cell IDs per word. No frame-dependent jitter or stale lighting history.
-    float3 t=normalize(cross(abs(n.y)<.98?float3(0,1,0):float3(1,0,0),n));
+    // Keep the original world-space disk for the single-frame solve. With
+    // history, rotate its axes with the receiver. A turning draw no longer
+    // changes all its rays when its normal crosses a world-axis pole.
+    float3 axis=abs(n.y)<.98?float3(0,1,0):float3(1,0,0);
+    if(diffuseData[base+23u]!=0u) {
+        float3 localAxis=abs(dot(b.y.xyz,n))<.98?b.y.xyz:b.x.xyz;
+        if(abs(dot(localAxis,n))<.99999 && dot(localAxis,localAxis)>.99) axis=localAxis;
+    }
+    float3 t=normalize(cross(axis,n));
     float3 v=cross(n,t);
     uint links=diffuseData[base+6u]+cell*2u*samples;
     uint begin=phase==0u?0u:(phase-1u)*samples;
@@ -402,6 +408,41 @@ void propagateDiffuse(uint3 groupThread:SV_DispatchThreadID) {
 #endif
 }
 
+// One thread owns each cell across this dispatch. The queue orders the
+// previous filter and its camera reads before the next write to this slot.
+// Store demodulated RGB before receiver albedo, exposure and analytic contact.
+float3 followReceiver(uint base,uint cell,uint at,uint identity,float3 value) {
+    uint address=diffuseData[base+23u]+4u*cell;
+    uint source=diffuseData[at+30u];
+    bool valid=cell<diffuseData[base+27u] && diffuseData[at+44u]==0u;
+    uint age=0u;
+    bool fits=all(value>=0.) && all(value<=65504.);
+    if(valid && fits && diffuseData[address]==source && diffuseData[address+1u]==identity) {
+        uint rg=diffuseData[address+2u],ba=diffuseData[address+3u];
+        float3 prior=float3(f16tof32(rg&65535u),f16tof32(rg>>16u),f16tof32(ba&65535u));
+        float3 magnitude=max(value,prior);
+        float peak=max(magnitude.x,max(magnitude.y,magnitude.z));
+        // A single visibility change may persist until the same quarter of
+        // links is refreshed. Give isolated jumps one ray's weight for that
+        // cycle, then admit sustained lighting changes at one quarter a frame.
+        if(any(abs(value-prior)>.25*peak)) age=min(5u,(ba>>16u)+1u);
+        float blend=age>0u && age<=4u ? 1./32. : .25;
+        // A measured zero in the analytic path also gates the direct term.
+        // Never reopen a sealed receiver using a previous reflected sample.
+        if((identity&0x80000000u)==0u || any(value>0.))
+            value=lerp(prior,value,blend);
+    }
+    // Out-of-range radiance draws unmodified and cannot poison the next
+    // estimate. UINT_MAX is outside the scene's zero-based draw ID range.
+    diffuseData[address]=fits?source:0xffffffffu;
+    diffuseData[address+1u]=identity;
+    if(fits) {
+        diffuseData[address+2u]=f32tof16(value.r)|(f32tof16(value.g)<<16u);
+        diffuseData[address+3u]=f32tof16(value.b)|(age<<16u);
+    }
+    return value;
+}
+
 // Filter only reflected radiance within each face. Preserve the visibility of
 // the sampled emitter and keep the result of a fully blocked sample black.
 [numthreads(64,1,1)]
@@ -454,5 +495,13 @@ void filterDiffuse(uint3 thread:SV_DispatchThreadID) {
         }
     }
     float3 direct=(diffuseData[base+10u]&2u)!=0u?float3(0.):gridRGB(slot+3u);
-    putRGB(slot+9u,direct+(weights>0.?sum/max(weights,1.):centre));
+    float3 value=direct+(weights>0.?sum/max(weights,1.):centre);
+    [branch] if(diffuseData[base+23u]!=0u) {
+        // Exact chart identity, separate from the full-width source draw ID.
+        // 64 x 64 maximum, six faces, two-bit kind, one analytic-light bit.
+        uint identity=index|((tile%6u)<<12u)|(size.x<<15u)|(size.y<<22u)|
+                      (uint(asfloat(diffuseData[at+3u]))<<29u)|((diffuseData[base+10u]&2u)<<30u);
+        value=followReceiver(base,cell,at,identity,value);
+    }
+    putRGB(slot+9u,value);
 }

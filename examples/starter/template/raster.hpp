@@ -61,6 +61,7 @@ inline bool cascades() { return level().cascades > 0; }
 inline engine::gpu::Quality quality(const engine::materials::Environment& sky) {
     engine::gpu::Quality q{.shadowResolution = level().shadowMap, .photometric = true, .environment = &sky};
     q.outputPass = true; // Keep key 5 even without automatic exposure.
+    q.temporalScale = engine::gpu::TemporalScale::off; // Try native, percent67 or percent50. See lighting-motion.md.
     q.bloomPyramid = level().bloom > 0;
     q.sunCascades = level().cascades;
     q.sunDistance = level().sunDistance;

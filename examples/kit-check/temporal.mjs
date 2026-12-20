@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // check.mjs --temporal: temporal antialiasing of thin detail, from the frames of kit-check --temporal.
-// It measures the stock resolve, which does not meet the frozen gates: those are reported as
+// It measures the stock and shared resolves. Missed image gates are reported as
 // "GATE NOT MET" and fail only with --gates. The run fails on a regression: history crossing a
 // cut, a second render target changing the first, or the walk losing history.
 // The reference is current-time spatial sampling: the still scene drawn 16 times larger with one
@@ -27,8 +27,8 @@
 // resolve with the footprint fix measured 5.29% because it rejects history at every thin wire, and a
 // cut every frame measures 100% (docs/progress.md, "Keep thin detail in motion").
 // Edge flash at four samples: the largest frame-to-frame swing on the dark card's top edge and on
-// the view's bottom border, which the card's lower edge meets. Reported, not a gate: see
-// docs/roadmap.md#parked-issues.
+// the view's bottom border, which the card's lower edge meets. The stock path is the control.
+// Candidate limits for the card, upscaling and bright trails are in docs/engineering/temporal-plan.md.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -88,6 +88,79 @@ function tiles(test, ref, results) {
     }
 }
 
+export function panMetrics(test, reference) {
+  const contrast = { contrast: 0, tiles: 0, missing: [] };
+  let sum = 0, n = 0;
+  for (let i = SETTLE; i < 120; ++i) {
+    const r1 = reference(i), r0 = reference(i - 1);
+    for (let p = 0; p < W * H; ++p) {
+      const e = (test[i][p] - test[i - 1][p]) - (r1[p] - r0[p]);
+      sum += e * e;
+      ++n;
+    }
+    tiles(test[i], r1, contrast);
+  }
+  assert(contrast.tiles && Number.isFinite(sum), 'Missing pan data or a flat reference');
+  return { rms: Math.sqrt(sum / n), contrast: contrast.contrast / contrast.tiles, missing: contrast.missing.length };
+}
+
+export function panMisses(t) {
+  const misses = [];
+  if (t.ratio > 0.7) misses.push(`frame-difference RMS is ${t.ratio.toFixed(3)} of single sampling, above 0.70`);
+  if (t.contrast < 0.9) misses.push(`${(100 * t.contrast).toFixed(1)}% of reference edge contrast, below 90%`);
+  if (t.missing) misses.push(`${t.missing} tile-frames lost more than half of a line`);
+  return misses;
+}
+
+// Rows 109-110 hold the card's top edge, row 179 the bottom border and row 160 its flat inside.
+// Columns 200-289 stay clear of its upright edges and emitters.
+export function flash(test) {
+  const swing = rows => {
+    let worst = 0;
+    for (let i = SETTLE; i < 64; ++i)
+      for (const y of rows)
+        for (let x = 200; x < 290; ++x) worst = Math.max(worst, Math.abs(test[i][y * W + x] - test[i - 1][y * W + x]));
+    return worst;
+  };
+  return { top: swing([109, 110]), bottom: swing([H - 1]), inside: swing([160]) };
+}
+
+function output(image) {
+  assert.equal(image.width, W);
+  assert.equal(image.height, H);
+  return image.data;
+}
+export function peakDifference(a, b) {
+  const left = output(a), right = output(b);
+  let peak = 0;
+  for (let p = 0; p < left.length; p += 4)
+    for (let c = 0; c < 3; ++c) peak = Math.max(peak, Math.abs(left[p + c] - right[p + c]));
+  return peak;
+}
+
+// The lamp's left edge advances four pixels a frame. A pixel with last hit f is first
+// uncovered at f+1. Compare every frame from f+4 onward with the clean, unjittered card.
+export function brightTrail(shots, clean) {
+  assert.equal(shots.length, 40);
+  const samples = shots.map(output), wall = output(clean);
+  let peak = 0, count = 0, at = null;
+  for (let x = 200; x < 304; ++x) {
+    const last = Math.floor((x - 176) / 4);
+    for (let y = 158; y < 166; ++y) {
+      const p = 4 * (y * W + x);
+      assert(wall[p] < 64 && samples[last - 1][p] > 192, `Expected a bright lamp over a dark wall at ${x},${y}`);
+      for (let i = last + 4; i < shots.length; ++i) {
+        ++count;
+        for (let c = 0; c < 3; ++c) {
+          const d = Math.abs(samples[i][p + c] - wall[p + c]);
+          if (d > peak) { peak = d; at = [i, x, y, c]; }
+        }
+      }
+    }
+  }
+  return { peak, count, at };
+}
+
 export function checkTemporal(dir, { strict = true } = {}) {
   const { steps } = JSON.parse(readFileSync(join(dir, 'temporal.json'), 'utf8'));
   const results = [], failures = [], table = {};
@@ -119,29 +192,55 @@ export function checkTemporal(dir, { strict = true } = {}) {
   const fail = (text) => { failures.push(text); results.push('FAIL ' + text); };
   const gate = (text) => { gates.push(text); results.push('GATE NOT MET ' + text); };
 
-  for (const step of steps.filter((s) => s.event === 'pan')) {
-    const test = frames(step.name, 120);
-    let sum = 0, n = 0;
-    const contrast = { contrast: 0, tiles: 0, missing: [] };
-    for (let i = SETTLE; i < 120; ++i) {
-      const r1 = reference('pan', i), r0 = reference('pan', i - 1);
-      for (let p = 0; p < W * H; ++p) { const e = (test[i][p] - test[i - 1][p]) - (r1[p] - r0[p]); sum += e * e; ++n; }
-      tiles(test[i], r1, contrast);
-    }
-    table[step.name] = { rms: Math.sqrt(sum / n), contrast: contrast.contrast / contrast.tiles, missing: contrast.missing.length };
-  }
-  for (const step of steps.filter((s) => s.event === 'pan')) {
-    const t = table[step.name], single = table[`pan-single-${step.samples}x`];
-    const ratio = t.rms / single.rms;
-    t.ratio = ratio;
-    results.push(`${step.name}: frame-difference RMS ${t.rms.toFixed(3)} codes, ${ratio.toFixed(3)} of single sampling; ` +
+  const pans = steps.filter(s => s.event === 'pan');
+  const grade = (name, t, single, control = false) => {
+    assert(single.rms > 0, name + ': insensitive single-sample control');
+    t.ratio = t.rms / single.rms;
+    table[name] = t;
+    results.push(`${name}: frame-difference RMS ${t.rms.toFixed(3)} codes, ${t.ratio.toFixed(3)} of single sampling; ` +
       `contrast ${(100 * t.contrast).toFixed(1)}% of the reference; ${t.missing} missing tile-frames`);
+    if (!control) for (const miss of panMisses(t)) gate(name + ': ' + miss);
+  };
+  for (const step of pans) {
+    const test = frames(step.name, 120);
+    const spatial = panMetrics(test, i => reference('pan', i));
+    const control = step.mode === 'single';
+    grade(step.name, spatial, control ? spatial : table[`pan-single-${step.samples}x`], control);
+    if (step.internal && !step.route) results.push(`${step.name}: internal ${step.internal.join(' × ')} to ${W} × ${H}`);
+    if (step.route || ['single', 'guarded', 'centred'].includes(step.mode)) continue;
+    const { top, bottom, inside } = flash(test);
+    results.push(`${step.name}: largest frame-to-frame swing on the dark card, frames ${SETTLE}-63: top edge ${top} codes, ` +
+      `bottom border ${bottom}, inside ${inside}`);
+    spatial.flash = { top, bottom, inside };
+    if (step.mode !== 'stock' && (top > 3 || bottom || inside))
+      gate(`${step.name}: dark card swing ${top}/${bottom}/${inside} exceeds 3/0/0 codes`);
   }
-  for (const step of steps.filter((s) => s.event === 'pan' && s.mode !== 'single')) {
-    const t = table[step.name];
-    if (t.ratio > 0.7) gate(`${step.name}: frame-difference RMS is ${t.ratio.toFixed(3)} of single sampling, above 0.70`);
-    if (t.contrast < 0.9) gate(`${step.name}: ${(100 * t.contrast).toFixed(1)}% of reference edge contrast, below 90%`);
-    if (t.missing) gate(`${step.name}: ${t.missing} tile-frames lost more than half of a line`);
+  // Change only the reference for this second comparison. Both RMS terms use the
+  // matching native temporal image, including the denominator's single-sample run.
+  for (const step of pans.filter(s => s.mode === 'native' && !s.route)) {
+    const native = frames(step.name, 120);
+    const ref = i => native[i];
+    const single = `pan-single-${step.samples}x`;
+    const baseline = panMetrics(frames(single, 120), ref);
+    grade(single + '-vs-native', baseline, baseline, true);
+    for (const mode of ['scale67', 'scale50']) {
+      const name = `pan-${mode}-${step.samples}x`;
+      grade(name + '-vs-native', panMetrics(frames(name, 120), ref), baseline);
+    }
+  }
+  for (const step of steps.filter(s => s.event === 'still' && s.mode !== 'native')) {
+    assert.equal(step.frames, 120);
+    const peak = peakDifference(png(dir, `${step.name}-119`), png(dir, `still-native-${step.samples}x-119`));
+    table[step.name] = { peak };
+    results.push(`${step.name}: maximum error ${peak} RGB codes from native after 120 frames`);
+    if (peak > 2) gate(`${step.name}: still difference ${peak} exceeds 2 codes`);
+  }
+  for (const step of steps.filter(s => s.event === 'trail')) {
+    const shots = Array.from({ length: step.frames }, (_, i) => png(dir, `${step.name}-${i}`));
+    const t = brightTrail(shots, png(dir, 'pan-single-1x-0'));
+    table[step.name] = t;
+    results.push(`${step.name}: ${t.peak} codes over ${t.count} pixel-frames after three frames, worst [frame,x,y,channel] ${JSON.stringify(t.at)}`);
+    if (t.peak > 2) gate(`${step.name}: bright trail ${t.peak} exceeds 2 codes`);
   }
   // Events: lines through the occluder, the turning sun, exposure, resize and cut.
   const light = new Map([10, 20, 30, 39].map((at) => [at, referenceAt(png(dir, `reference-light-${at}-0`), 16, shiftOf('light', at))]));
@@ -204,12 +303,11 @@ export function checkTemporal(dir, { strict = true } = {}) {
   }
   // Render targets keep their own history: a second target drawing the pan backwards leaves the
   // first target's frames unchanged, byte for byte.
-  for (const [samples, mode] of [[1, 'stock'], [4, 'stock']].filter(([s, m]) => steps.some((t) => t.name === `pan-${m}-${s}x-targets`))) {
+  for (const { samples, mode } of pans.filter(s => s.route === 2)) {
     const name = `pan-${mode}-${samples}x`;
     let worst = 0;
     for (let i = 0; i < 120; ++i) {
-      const a = red(png(dir, `${name}-target-${i}`)), b = red(png(dir, `${name}-targets-${i}`));
-      for (let p = 0; p < W * H; ++p) worst = Math.max(worst, Math.abs(a[p] - b[p]));
+      worst = Math.max(worst, peakDifference(png(dir, `${name}-target-${i}`), png(dir, `${name}-targets-${i}`)));
     }
     results.push(`${name}: a second target with its own history changes the first by ${worst} codes`);
     if (worst > 0) fail(`${name}-targets: a second target changed the first target's frames by ${worst} codes`);
@@ -229,22 +327,6 @@ export function checkTemporal(dir, { strict = true } = {}) {
     results.push(`${step.name}: at most ${(100 * worst).toFixed(2)}% of pixels without history after frame 2`);
     table[step.name] = { noHistory: worst };
     if (worst > 0.25) fail(`${step.name}: ${(100 * worst).toFixed(1)}% of pixels lost history while the sun map followed the view`);
-  }
-  // Edge flash: rows 109-110 hold the dark card's top edge, row 179 the bottom border it meets and
-  // row 160 its flat inside. Columns 200-289 stay clear of its upright edges and emitters.
-  for (const name of ['pan-stock-1x', 'pan-stock-4x'].filter((n) => steps.some((t) => t.name === n))) {
-    const test = frames(name, 64);
-    const swing = (rows) => {
-      let worst = 0;
-      for (let i = SETTLE; i < 64; ++i)
-        for (const y of rows)
-          for (let x = 200; x < 290; ++x) worst = Math.max(worst, Math.abs(test[i][y * W + x] - test[i - 1][y * W + x]));
-      return worst;
-    };
-    const top = swing([109, 110]), bottom = swing([H - 1]), inside = swing([160]);
-    results.push(`${name}: largest frame-to-frame swing on the dark card, frames ${SETTLE}-63: top edge ${top} codes, ` +
-      `bottom border ${bottom}, inside ${inside}`);
-    table[name].flash = { top, bottom, inside };
   }
   if (strict && (failures.length || (strict === 'gates' && gates.length)))
     throw Error(`temporal check failed:\n${[...failures, ...gates].join('\n')}\n\n${results.join('\n')}`);

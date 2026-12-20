@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-#include "pipeline.hpp"
+#include "transport.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -13,7 +13,7 @@ using glm::vec4;
 using Word = std::uint32_t;
 // The prefix, instance tree and face table are uploaded every draw. Mesh trees
 // have a separate, persistent address range in the same camera light buffer.
-constexpr unsigned header = 36, stride = 48, maxCells = 16384;
+constexpr unsigned header = 36, stride = 48;
 constexpr Word solid = 1, missing = 2;
 
 struct Bounds {
@@ -199,14 +199,14 @@ bool rounded(const render::Scene& scene, const render::Draw& draw, vec3 middle, 
 
 // Select during ordinary draw classification. Hidden slots cost no extra
 // traversal, and only the nearest region reaches the solve.
-void Pipeline::Packet::considerDiffuse(unsigned id) {
+void Pipeline::Packet::considerDiffuse(unsigned id, bool restart) {
     const auto& draw = diffuseDraws[id];
     const auto& world = instances[id].world;
     const auto delta = vec3(world * vec4((draw.minimum + draw.maximum) * .5f, 1)) - camera.eye;
     const vec3 h = (draw.maximum - draw.minimum) * .5f;
     const auto outside = glm::max(glm::abs(delta) - glm::abs(vec3(world[0])) * h.x - glm::abs(vec3(world[1])) * h.y -
                                       glm::abs(vec3(world[2])) * h.z, vec3(0));
-    const Candidate c{glm::dot(outside, outside), id};
+    const Candidate c{glm::dot(outside, outside), id, restart};
     if (!std::isfinite(c.distance)) {
         diffuseLimited = true;
         return;
@@ -333,6 +333,12 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
     store(start + 20, {lighting.radiance, 0});
     store(start + 24, {lighting.pointPosition, 0});
     store(start + 28, {lighting.pointIntensity, 0});
+    // The unused W lanes of the lighting vectors carry the view's receiver
+    // history address and the initialized prefix from its last submitted grid.
+    const auto history = detail::diffuseHistory(packet.temporal.scale, diffuseEnd / 4, packet.target,
+                                                packet.view.reset || packet.hostCut, packet.priorDiffuseCells);
+    words[start + 23] = history.address;
+    words[start + 27] = history.validCells;
     words[start + 8] = unsigned(effects.diffuseLight);
     std::array<vec3, slots> sizes;
     std::array<bool, slots> round;
@@ -356,6 +362,8 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
         const auto root = mesh.root;
         words[at + 30] = source;
         words[at + 31] = root;
+        if (history.address)
+            words[at + 44] = unsigned(chosen[id].restart);
         contiguous &= id == source;
         const auto inverse = glm::transpose(glm::inverse(glm::mat3(instance.world)));
         vec3 extent(0);
@@ -416,7 +424,7 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
     words[start + 4] = tiles;
     words[start + 10] = unsigned(contiguous) | (simple && emitters == 1 ? 2u : 0u) | (coarse ? 4u : 0u);
     const auto perCell = 16 + 2 * samples;
-    const auto cap = std::min(maxCells, (triangleBegin / 4 - tiles) / (perCell + 1));
+    const auto cap = std::min(detail::diffuseMaxCells, (triangleBegin / 4 - tiles) / (perCell + 1));
     unsigned cells = 0;
     for (float density = low ? 2.f : 5.f;; density *= .8f) {
         cells = 0;
@@ -449,10 +457,13 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
     words[start + 6] = words[start + 5] + cells * 16;
     bool same = !packet.hostCut && lastDiffuse.size() >= start + header + count * stride &&
                 lastDiffuse[start + 19] == packet.target && lastDiffuse[start] == count && lastDiffuse[start + 2] == samples &&
-                lastDiffuse[start + 8] == words[start + 8] && lastDiffuse[start + 6] == words[start + 6];
+                lastDiffuse[start + 8] == words[start + 8] && lastDiffuse[start + 6] == words[start + 6] &&
+                lastDiffuse[start + 23] == history.address && (!history.address || history.validCells);
     for (unsigned id = 0; id < count; ++id) {
         const auto at = start + header + stride * id;
         same = same && words[at + 30] == lastDiffuse[at + 30] && words[at + 31] == lastDiffuse[at + 31];
+        if (history.address && chosen[id].restart)
+            same = false;
         for (unsigned face = 0; face < 6; ++face) {
             const auto info = words[at + 24 + face];
             same = same && info == lastDiffuse[at + 24 + face];
@@ -471,12 +482,16 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
     const auto remaining = diffusePass >> 3;
     packet.diffuseReuse = unchanged && !remaining;
     packet.diffusePass = 0;
-    if (!packet.diffuseReuse && same && packet.target == UINT32_MAX) {
-        const auto phase = (diffusePass % 4) + 1;
-        packet.diffusePass = phase | ((unchanged ? remaining - 1 : 3) << 3);
+    const bool quarter = same && packet.target == UINT32_MAX;
+    if (!packet.diffuseReuse && (quarter || history.address)) {
+        const auto phase = quarter ? (diffusePass % 4) + 1 : 0u;
+        // Offscreen views and changed layouts refresh all links (phase 0)
+        // but must still settle the temporal estimate before freezing it.
+        const unsigned settle = history.address ? 15u : 3u;
+        packet.diffusePass = phase | ((unchanged ? remaining - 1 : settle) << 3);
     }
     words[start + 11] = packet.diffusePass;
     packet.lightWords = words;
-    packet.diffuseStorage = diffuseEnd - render::lights::MAX_BYTES;
+    packet.diffuseStorage = diffuseEnd - render::lights::MAX_BYTES + detail::diffuseHistoryBytes(temporalScale);
 }
 } // namespace engine::gpu

@@ -55,7 +55,7 @@ Long-running commands (`./dev --json`, `./dev serve --json`) print one JSON `"ev
 ```json
 {
   "frame": 1, "elapsedSeconds": 0.0166667, "quality": "high", "locale": "en-US",
-  "rendering": { "cascades": 4, "autoExposure": true, "fog": false, "ambientOcclusion": false, "textureFormats": "srgb8" },
+  "rendering": { "cascades": 4, "autoExposure": true, "fog": false, "ambientOcclusion": false, "textureFormats": "srgb8", "temporal": "stock", "internalSize": { "width": 1280, "height": 720 } },
   "renderSize": { "width": 1280, "height": 720 },
   "camera": { "eye": [0, 2.1, 4.2], "direction": [0, -0.285227, -0.95846], "fovY": 0.75, "aspect": 1.77778, "near": 0.05, "far": 120 },
   "stats": { "draws": 7, "triangles": 4216, "opaqueCalls": 7, "opaqueTriangles": 4216, "transparentCalls": 0, "transparentTriangles": 0, "instances": 7 },

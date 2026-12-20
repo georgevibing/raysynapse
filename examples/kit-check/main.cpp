@@ -14,6 +14,7 @@
 #include "temporal.hpp"
 #include "terrain.hpp"
 #include "vertex.hpp"
+#include "vectors.hpp"
 #include "fog.hpp"
 #include "indirect.hpp"
 #include "indirect-images.hpp"
@@ -859,6 +860,21 @@ extern "C" EMSCRIPTEN_KEEPALIVE int drawFrame(int sun, int frame) try {
     std::cerr << e.what() << '\n';
     return 0;
 }
+extern "C" EMSCRIPTEN_KEEPALIVE const char* vectorFrame(unsigned step, unsigned frame) try {
+    static std::unique_ptr<vectorcheck::Check> check;
+    static std::string json;
+    if (!frame) {
+        check.reset();
+        check = std::make_unique<vectorcheck::Check>("/", false, step, read("/robot.rig"));
+    }
+    if (!check || step >= vectorcheck::names.size())
+        throw std::invalid_argument("Start a motion check with frame zero");
+    json = check->draw(frame);
+    return json.c_str();
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return nullptr;
+}
 // The temporal check, one frame per call. temporalStep returns the step as JSON, with the
 // exposure readings of its frames drawn so far.
 std::unique_ptr<temporalcheck::Check> temporal;
@@ -1379,16 +1395,17 @@ int main(int argc, char** argv) try {
     const bool fog = std::ranges::find(args, "--fog") != args.end();
     const bool bloom = std::ranges::find(args, "--bloom") != args.end();
     const bool temporal = std::ranges::find(args, "--temporal") != args.end();
+    const bool vectors = std::ranges::find(args, "--vectors") != args.end();
     const bool games = std::ranges::find(args, "--games") != args.end();
     const bool receivers = std::ranges::find(args, "--receiver") != args.end();
     const bool ground = std::ranges::find(args, "--terrain") != args.end();
     const bool reflections = std::ranges::find(args, "--reflections") != args.end();
     if (args.empty() ||
         args.size() != 1u + debug + exposure + lobes + occlusion + options + indirect + fog + bloom + temporal + ground + games + receivers +
-                           reflections ||
-        int(exposure) + lobes + occlusion + options + indirect + fog + bloom + temporal + ground + receivers + reflections > 1 || (games && !fog))
+                           reflections + vectors ||
+        int(exposure) + lobes + occlusion + options + indirect + fog + bloom + temporal + ground + receivers + reflections + vectors > 1 || (games && !fog))
         throw std::invalid_argument("Usage: kit-check <new directory> [--exposure | --lobes | --occlusion | --options | --indirect | --fog [--games] | "
-                                    "--bloom | --temporal | --terrain | --receiver | --reflections] [--debug]");
+                                    "--bloom | --temporal | --vectors | --terrain | --receiver | --reflections] [--debug]");
     const fs::path out(argv[1]);
     if (!fs::create_directories(out))
         throw std::runtime_error("Choose a fresh capture directory");
@@ -1458,6 +1475,19 @@ int main(int argc, char** argv) try {
         return receiver::run(root, out, debug);
     if (temporal)
         return temporalMain(root, out, debug);
+    if (vectors) {
+        const auto rig = read(root / "robot.rig");
+        for (unsigned step = 0; step < vectorcheck::names.size(); ++step) {
+            vectorcheck::Check check(root, debug, step, rig);
+            std::cout << vectorcheck::names[step] << ' ' << check.pipeline->adapter() << '\n';
+            for (unsigned i = 0; i < 4; ++i) {
+                const auto name = std::string(vectorcheck::names[step]) + "-" + std::to_string(i);
+                std::ofstream(out / (name + ".json")) << check.draw(i);
+                check.pipeline->capture(out / (name + ".png"));
+            }
+        }
+        return 0;
+    }
     if (ground)
         return terrainMain(root, out, debug);
     for (auto sun : {Sun::map, Sun::pages, Sun::cascades}) {

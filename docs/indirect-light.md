@@ -65,6 +65,16 @@ For a clean stock build leave `q.diffuseGrid` false and omit the grid staging ca
 
 Use `fx.diffuseSamples` of 4, 8 or 16. The default 8 gives eight samples per area source and 32 hemisphere rays for each full cell update. Low uses its fixed counts. Above 64 active draws the renderer uses six directional samples per resident draw, each with a single site. On sparse meshes the sites come from actual triangles. A short ray through the centre of a railing or ring can miss every bar. Non-box mesh lights use two triangle samples weighted by area. The default then uses eight hemisphere rays per site. This can leave broad changes in brightness across a whole material. The older `fx.samples`, `fx.bounceRadius` and `fx.indirectGrid` settings do not control this grid.
 
+### Follow a moving receiver
+
+For an experimental comparison, add `q.temporalScale = gpu::TemporalScale::native;` **before** creating the grid pipeline above. Draw the same view with `view.sampling = engine::render::Sampling::temporal;`. The [temporal settings](lighting-motion.md) also work at 67% and 50%. Turn past a lit character, stop, then move the lamp. Keep `fx.indirect = 1` for both runs. Recreate the pipeline with `q.temporalScale = gpu::TemporalScale::off` to restore the previous solve. A single-sampled view always uses that solve.
+
+The hemisphere turns with each rigid receiver. Each view retains the light reaching a grid cell before applying the receiver's colour and exposure. The visible result follows the same motion vectors and depth checks as the rest of the scene. The analytic contact calculation still runs at the current position. It can change sharply as a real shadow moves.
+
+Large changes get less weight for one four-frame cycle of visibility updates. This can delay a real lighting change. Set `view.cut = true` for one draw after an abrupt change, then clear it. A cut, a scene edit or an empty grid invalidates stored light. A cell also starts fresh if its draw, face or grid coordinates change. A moving skin still casts into the shared grid using the uploaded mesh pose. The camera follows the animated surface, but its secondary visibility can disagree. Keep the effect off if the character flashes or a light lingers.
+
+Reserving both features adds 4,456,448 bytes to the grid on either player. That covers the window and up to 16 targets with 16 bytes per cell. There is no additional image or per-frame allocation for this history. Preparing the shared compute programs moves their setup into loading. An explicit DXR request can still prepare a hierarchy on first use.
+
 ### Check the energy
 
 Start at strength 1 with exposure held constant. The return includes the first segment from a mesh emitter and light reflected by surfaces. The sun and point lights still illuminate visible receivers directly. A white floor shows most of the diffuse return, while a fully metallic surface has no diffuse component. The grid replaces the sun gather for the entire view. For glossy detail, see [screen-space reflections](reflections.md).
@@ -75,7 +85,7 @@ In a room lit only by an emissive panel, the ceiling beside it should darken whe
 
 The grid reservation adds 4 MiB for surface data and 12 MiB for triangle trees alongside the existing light list. Budget separately for uploads, CPU copies and shader preparation. `pipeline.diffuseBytes()` reports the renderer’s working allocation and peak acceleration payload. It excludes driver overhead. Check the [timing procedure](../examples/kit-check/README.md#time-the-room) for both working bytes and process or buffer deltas. Prepare the pipeline during loading, especially in Chromium.
 
-In the light room at 1920 × 1080 High, the RTX 4090 used 17,039,360 working bytes on both players. With eight samples, the largest added GPU median across three trials was 0.39 ms still and 0.69 ms moving on Windows, 0.29 and 0.85 ms in Chromium. A fresh process took 1.51 s and 2.44 s respectively to complete the first shared frame. Keep the loading screen until that frame is ready.
+In the light room at 1920 × 1080 High with temporal scale off, the RTX 4090 used 17,039,360 working bytes on both players. With eight samples, the largest added GPU median across three trials was 0.39 ms still and 0.69 ms moving on Windows, 0.29 and 0.85 ms in Chromium. A fresh process took 1.51 s and 2.44 s respectively to complete the first shared frame. Keep the loading screen until that frame is ready.
 
 Large levels can cost more even with reduced coverage. Windows DXR was faster on the GPU in Meridian, but added 118 MB of process memory against 96 MB in the room. Keep automatic on the shared path. See the [room and level results](progress.md#indirect-light-at-level-scale) and [measurement plan](engineering/indirect-light-plan.md).
 

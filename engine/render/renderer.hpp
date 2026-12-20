@@ -72,7 +72,8 @@ struct ScenePolicy {
 
 namespace detail {
 inline void validate(const ViewInput& input) {
-    if (!input.width || !input.height || !input.period || !std::isfinite(input.time) || !input.camera.valid())
+    if (!input.width || !input.height || !input.period || !(input.jitterScale > 0 && input.jitterScale <= 1) ||
+        !std::isfinite(input.time) || !input.camera.valid())
         throw std::invalid_argument("Invalid render view");
 }
 
@@ -92,6 +93,7 @@ inline void advance(FrameView& out, const ViewInput& in, const ViewInput& last, 
     const bool reset =
         fresh || in.cut || last.width != in.width || last.height != in.height ||
         last.sampling != in.sampling || last.jitter != in.jitter || last.period != in.period ||
+        last.jitterScale != in.jitterScale ||
         prev.up != c.up || prev.aspect != c.aspect || prev.nearClip != c.nearClip ||
         prev.farClip != c.farClip || glm::length(c.eye - prev.eye) > cuts.translation ||
         glm::dot(prev.forward, c.forward) < cuts.directionCosine || lensCut ||
@@ -105,7 +107,8 @@ inline void advance(FrameView& out, const ViewInput& in, const ViewInput& last, 
     const auto w = float(in.width), h = float(in.height);
     auto proj = c.projection();
     if (progressive || (in.sampling == Sampling::temporal && in.jitter)) {
-        const auto offset = haltonJitter(progressive ? out.sample : (out.sample - 1) % in.period + 1);
+        const auto offset = haltonJitter(progressive ? out.sample : (out.sample - 1) % in.period + 1) *
+                            (progressive ? 1.f : in.jitterScale);
         if (parallel) {
             // Translation shifts every depth equally, matching the perspective image shift.
             proj[3][0] -= 2 * offset.x / w;
@@ -330,8 +333,11 @@ class Renderer {
             queue.submit(id, d, world, mode, style.castsShadow && style.castsShadowMap, style.padding);
         }
         queue.finish(!packet.gpuDriven && !scene.instanceRuns && !scene.preserveOpaqueOrder);
-        for (const auto id : reborn)
+        for (const auto id : reborn) {
             packet.instances[id].previous = packet.instances[id].world;
+            if constexpr (requires { packet.invalidateMotion(id); })
+                packet.invalidateMotion(id);
+        }
         reborn.clear();
         previous = input;
         fresh = false;
