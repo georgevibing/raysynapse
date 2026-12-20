@@ -30,12 +30,13 @@ enum Kind {
 };
 // Pipelines. Each is made when a step first asks for it. bent owns a bend (Quality::computeBend).
 enum Setup { base, four, sky, cascades, bent };
-// Views of the analytic scene. roll keeps the camera still while the ball rolls along the wall.
+// Views of the analytic scene. roll keeps the camera still while the ball rolls along the wall;
+// rollPan pans the camera as pan does while the ball rolls.
 // contact shows the floor, the wall and the ball; bare the same without the ball. displaced
 // draws a box moved onto the floor by its vertex function, placed the box there itself.
 // bend draws a stalk bent by the pipeline or on the CPU (bentCpu), straight leaves it straight.
 enum View { open90, open45, open15, open5, crease, ortho, post, still, pan, target, shaders, skyView, roll, contact,
-            bare, displaced, placed, raised, bend, bentCpu, straight };
+            bare, displaced, placed, raised, bend, bentCpu, straight, rollPan };
 // How the cutting steps cut at their fourth frame.
 enum Cut { teleport, turn, flag, pipelineReset, resize, firstTarget };
 inline constexpr std::array cutNames{"teleport", "turn", "flag", "reset", "resize", "target"};
@@ -85,6 +86,10 @@ inline const std::vector<Step>& steps() {
             for (const int at : checkpoints)
                 both("rolled" + run + "-" + std::to_string(at), settled, roll, settle, base, at, reset);
         }
+        // The camera pans while the ball rolls: object motion under camera motion.
+        both("roll-pan", moving, rollPan, sequence);
+        for (const int at : checkpoints)
+            both("rolled-pan-" + std::to_string(at), settled, rollPan, settle, base, at);
         // Each real cut drops the field for one frame. The off view is the reference.
         for (int cut = 0; cut < int(cutNames.size()); ++cut)
             s.push_back({std::string("cut-") + cutNames[std::size_t(cut)], cutting, crease, true, 5, base, 0, false, cut});
@@ -159,8 +164,9 @@ inline render::Perspective lens(View view, int frame) {
     case post:
         return look({-30, 1.5f, 0}, {0, 0, -1});
     case pan:
+    case rollPan:
     case still:
-        return look(panEye(view == pan ? frame : 0), panForward(view == pan ? frame : 0));
+        return look(panEye(view == still ? 0 : frame), panForward(view == still ? 0 : frame));
     case skyView:
         return look({0, 1.6f, 0}, {.35f, -.2f, -1});
     default: // crease, target, shaders
@@ -310,7 +316,7 @@ struct OcclusionCheck {
         render::ViewInput view{.camera = lens(step.view, frame), .width = width, .height = height,
                                .sampling = render::Sampling::single, .jitter = false, .cut = i == 0};
         show({floorNode, wallNode, ballNode, cardNode});
-        scene.nodes[std::size_t(ballNode)].local = glm::translate(glm::mat4(1), step.view == roll ? rollAt(frame) : rollAt(0));
+        scene.nodes[std::size_t(ballNode)].local = glm::translate(glm::mat4(1), step.view == roll || step.view == rollPan ? rollAt(frame) : rollAt(0));
         scene.updateWorld();
         if (step.kind == cutting) {
             // Frames 0 to 2 at the view before the cut, already occluded; frame 3 cuts.

@@ -213,7 +213,7 @@ export function occlusion(dir) {
              worst: changes.at(-1) };
   };
   for (const [moving, settled] of [['pan', 'settled'], ['pan-reset', 'settled-reset'], ['roll', 'rolled'],
-                                   ['roll-reset', 'rolled-reset']]) {
+                                   ['roll-reset', 'rolled-reset'], ['roll-pan', 'rolled-pan']]) {
     const verdict = ghost(moving, settled, REACH, true);
     results[moving] = {
       ghosts: verdict.ghosts, total: verdict.total, worst: verdict.worst,
