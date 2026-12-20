@@ -2,7 +2,8 @@
    The page follows the reader's light or dark setting. */
 @media(prefers-color-scheme:light){:root{color-scheme:light;
   --water:#f3f6f3;--deep:#e6ece8;--shoal:#d9e2dd;--chalk:#0b2327;--mist:#4b6462;--ember:#b8491a;--glass:#0c6c66;
-  --line:#0b232726;--soft:#0b23270d;--on-ember:#fff}}
+  --line:#0b232726;--soft:#0b23270d;--on-ember:#fff;--lit:#0b6b64;--veil:#f3f6f3e0}
+  ::selection{background:#0b6b64;color:#fff}}
 .bar{position:sticky;top:0;z-index:5;height:64px;display:flex;align-items:center;gap:22px;padding:0 var(--gutter);background:color-mix(in srgb,var(--water) 92%,transparent);backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}
 .bar nav{display:flex;gap:2px}
 .bar nav a{padding:8px 12px;font-size:15px;font-weight:550;color:var(--mist);border-radius:4px}
@@ -40,8 +41,8 @@ main{min-width:0;padding:40px 0 96px}
 .trail a{color:var(--mist);text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:4px}
 .trail a:hover{color:var(--chalk)}
 article{line-height:1.72;overflow-wrap:anywhere}
-article h1,article h2,article h3,article h4{font-stretch:116%;font-weight:520;line-height:1.14;letter-spacing:-.012em;text-wrap:balance}
-article h1{font-size:clamp(34px,3.6vw,52px);margin:0 0 26px}
+article h1,article h2,article h3,article h4{font-weight:580;line-height:1.1;letter-spacing:-.028em;text-wrap:balance}
+article h1{font-size:clamp(36px,4vw,58px);line-height:1.02;letter-spacing:-.034em;margin:0 0 26px}
 article h2{font-size:clamp(24px,2.1vw,30px);margin:60px 0 16px}
 article h3{font-size:21px;margin:38px 0 12px}
 article h4{font-size:17px;font-weight:620;margin:28px 0 10px}
@@ -80,7 +81,7 @@ tr:last-child td{border-bottom:none}
 article h1+.lede{margin:-12px 0 28px}
 .map{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:8px 40px}
 .map section{min-width:0}
-.map h3{font-size:15px;font-stretch:100%;font-weight:620;color:var(--mist);margin:18px 0 2px;letter-spacing:0}
+.map h3{font-size:15px;font-weight:620;color:var(--mist);margin:18px 0 2px;letter-spacing:0}
 .map ul{list-style:none;padding:0;margin:0}
 .map li{margin:0;padding:10px 0;border-top:1px solid var(--line)}
 .map li a{font-weight:620;text-decoration:none}

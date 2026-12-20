@@ -46,14 +46,14 @@ export function head(title, root, css, description, page = {}) {
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>${title.replaceAll('&', '&amp;').replaceAll('<', '&lt;')}</title><meta name="description" content="${desc}">
 <meta name="robots" content="${page.hidden ? 'noindex' : 'index,follow,max-image-preview:large'}">${page.hidden ? '' : `<link rel="canonical" href="${url}">`}
-<meta name="theme-color" content="#0a2226"><meta property="og:type" content="${page.article ? 'article' : 'website'}">
+<meta name="theme-color" content="#0c1d22"><meta property="og:type" content="${page.article ? 'article' : 'website'}">
 <meta property="og:site_name" content="RaySynapse"><meta property="og:url" content="${url}">
 <meta property="og:title" content="${name}"><meta property="og:description" content="${desc}">
 <meta property="og:image" content="${site}media/share.jpg"><meta property="og:image:width" content="1440"><meta property="og:image:height" content="810">
 <meta property="og:image:alt" content="RaySynapse. Open source, C++23, Direct3D 12 and WebGPU. A ring-shaped gate glows above dunes at night.">
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="${name}"><meta name="twitter:description" content="${desc}"><meta name="twitter:image" content="${site}media/share.jpg">
 ${page.extra ?? ''}<link rel="icon" href="${root}mark.svg" type="image/svg+xml">
-<link rel="preload" href="${root}archivo.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="${root}bricolage.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="${root}base.css"><link rel="stylesheet" href="${root}${css}.css">
 </head><body><a class="skip" href="#main">Skip to content</a>`;
 }
