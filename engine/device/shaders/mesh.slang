@@ -63,7 +63,9 @@ Varying vertex(Input v,uint instanceID,Transform vp) {
     o.clip=vp.apply(float4(o.position,1));
 #endif
     o.normal=a.normal.apply(float4(v.normal,0)).xyz;
-    o.tangent=float4(a.world.apply(float4(v.tangent.xyz,0)).xyz,v.tangent.w);
+    // A mirroring world transform turns the bitangent around, as skin.slang does for its poses.
+    float mirror=dot(cross(a.world.x.xyz,a.world.y.xyz),a.world.z.xyz)<0?-1.:1.;
+    o.tangent=float4(a.world.apply(float4(v.tangent.xyz,0)).xyz,v.tangent.w*mirror);
     o.uv=v.uv;
     o.color=v.color;
 #ifdef TRANSPORT
