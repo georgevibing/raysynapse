@@ -40,8 +40,10 @@ async function capture(player, out) {
     for (const mode of MODES) {
       for (const play of [false, true]) {
         const page = await browser.newPage({ viewport: { width: 960, height: 540 }, deviceScaleFactor: 1 });
+        let unfitted = 0;
         page.on('console', (message) => {
           const text = message.text();
+          if (message.type() === 'warning' && text.includes('Quality::shadowPages reserved but unused')) ++unfitted;
           if (message.type() === 'error' || text.startsWith('step') || text.startsWith('play')) console.log(' ', text);
         });
         for (let tries = 0; ; ++tries) {
@@ -60,6 +62,8 @@ async function capture(player, out) {
             await page.evaluate((phase) => window.draw(phase), i);
             writeFileSync(join(out, `${mode}-${name}.png`), await page.locator('#view').screenshot());
           }
+        // Two direct edit controls intentionally reserve pages without fitting the sun.
+        assert.equal(unfitted, !play && mode.startsWith('pages') ? 2 : 0, mode + ' unexpected page warnings');
         await page.close();
       }
     }

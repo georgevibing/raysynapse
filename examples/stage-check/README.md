@@ -13,6 +13,8 @@ Run these in a Visual Studio x64 developer shell with `slangc` on PATH. The outp
 
 For WebGPU configure with `emcmake`, set `PLAYWRIGHT_PATH` to a Playwright package and run `node examples/stage-check/check.mjs --web out/stage-check-web/player out/stage-check-web/shots`.
 
+The stage supplies previous positions on CPU and GPU. This test leaves `Effects::packedMotion` unset to exercise inference. Two direct-edit controls in each ordinary pages run deliberately leave the sun unfitted. Expect one named warning per such pipeline. Chromium checks the warning count and still treats errors as failures.
+
 Everything runs six times: with the sun map, with shadow pages and with shadow pages whose sun uses [cascades fitted to the camera](../../docs/sun-shadows.md), each with animated copies posed on the CPU and with their skeletons [posed on the GPU](../../docs/stage.md#pose-crowds-on-the-gpu). The check passes when all of these hold in every run.
 
 - A scene that grew over ten steps matches the same scene uploaded at once by a new pipeline, pixel for pixel. This also holds through a render target and with the second raster profile.

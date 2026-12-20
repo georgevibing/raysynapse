@@ -2,6 +2,10 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Distinguish page warnings from failed frames
+
+**20 December 2026 · adoption P1.2 · `629b7f3` with the warning fix.** The first [Stage replay](../examples/stage-check/README.md) stopped after 44 Chromium images. Writing the expected unfitted-pool warning to stderr triggered the host's failure handler. WebGPU now uses a console warning. The checks still reject stderr and uncaptured device errors. Both CPU and GPU Stage paths now rely on motion inference. With that change all 138 D3D12 debug PNGs matched the previous explicit-motion run byte for byte. Check browser parity on every subsequent change.
+
 ## Replay the tier switches
 
 **20 December 2026 · adoption P1.2 · `1477ef9` with the [review hook](../examples/starter/README.md#replay-tier-changes).** RTX 4090, [two fixed extents](game-api.md#prepared-tier-costs), shared hardware. Worst release transition across the 120-frame holds and ten round trips, including the first High frame, was 7.43 ms for the starter and 25.20 ms for District on Windows. The Chromium frame intervals were at most 8.2 ms and 13.6 ms. District with the D3D12 debug layer and serialized readback missed the limit at 111.38 and 79.35 ms. The Windows starter rebuild control took 421 ms at frame 120. At each extent both hosts kept the same logical allocation, rejected an unprepared profile, and drew again. At 1280 × 720 every adjacent pair of the 394 readbacks changed in a 96 × 54 sample, with no dark frame. This tests selection of already allocated combinations. Allocation failure during initial startup and live pixel-cap resize timing remain separate. Repeat on exclusive hardware after integration.

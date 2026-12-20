@@ -1,6 +1,10 @@
 #include "transport.hpp"
 #include "raster-options.hpp"
+#ifdef __EMSCRIPTEN__
+#include <emscripten/emscripten.h>
+#else
 #include <iostream>
+#endif
 #include "terrain-layers.hpp"
 #include "../materials/environment.hpp"
 #include "../render/atmosphere.hpp"
@@ -327,9 +331,15 @@ void Pipeline::prepareShadows(Packet& packet, const Lighting& light, const Effec
             packet.casters[i].revision += detail::VertexMotion::revision(packet.view.eyeTime.w);
     const bool active = effects.shadows && effects.measurement != Measurement::illuminance;
     if (active && !pagesSelected) {
-        std::clog << "Quality::shadowPages reserved but unused. Set Quality::sunCascades with Quality::sunDistance, "
-                     "call Pipeline::setShadowPages or Pipeline::setSunCascades, or set shadowPages to zero. "
-                     "Using the sun map.\n";
+        constexpr auto reason =
+            "Quality::shadowPages reserved but unused. Set Quality::sunCascades with Quality::sunDistance, "
+            "call Pipeline::setShadowPages or Pipeline::setSunCascades, or set shadowPages to zero. Using the sun map.";
+#ifdef __EMSCRIPTEN__
+        // Browser hosts treat stderr as a failed frame. Report this recoverable choice as a warning.
+        emscripten_log(EM_LOG_CONSOLE | EM_LOG_WARN, "%s", reason);
+#else
+        std::clog << reason << '\n';
+#endif
         pagesSelected = true;
     }
     shadowSet->build(pageCount, pageSize, active ? shadowOptions : render::shadows::Options{}, *shadowScene,

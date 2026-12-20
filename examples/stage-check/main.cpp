@@ -281,7 +281,7 @@ struct Check {
         light.ambient = glm::vec3(.35f);
         gpu::Effects effects{.extent = 14, .indirect = 0, .reflections = 0, .samples = 1};
         effects.feedback = temporal ? .9f : 0;
-        effects.packedMotion = true;
+        // Stage marks its previous positions. Exercise inference on both CPU and GPU poses.
         if (!pages)
             (void)pipeline->selectRaster(route == Route::alternate ? alternate : gpu::RasterProfile{});
         if (route == Route::feed) {
