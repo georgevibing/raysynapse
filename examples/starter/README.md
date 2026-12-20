@@ -323,7 +323,7 @@ git commit -m "Make dev executable"
 ```sh
 node packages/create-raysynapse/build.mjs out/create-raysynapse --pack
 cd ..
-npm exec --package=./raysynapse/out/create-raysynapse/create-raysynapse-0.1.0-alpha.3.tgz -- create-raysynapse my-game
+npm exec --package=./raysynapse/out/create-raysynapse/create-raysynapse-0.1.0-alpha.4.tgz -- create-raysynapse my-game
 ```
 
 Assemble it from a commit that is on the public repository. A game cannot fetch a pin that exists only on your computer.

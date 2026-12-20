@@ -1,15 +1,15 @@
 # Versions, stability and checksums
 
-[Download v0.1.0-alpha.3](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.3) · [Changelog](../CHANGELOG.md) · [All releases](https://github.com/georgevibing/raysynapse/releases)
+[Download v0.1.0-alpha.4](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.4) · [Changelog](../CHANGELOG.md) · [All releases](https://github.com/georgevibing/raysynapse/releases)
 
 ## Pick a version
 
-The project uses [Semantic Versioning](https://semver.org/). A tag such as `v0.1.0-alpha.3` identifies the third prerelease of 0.1.0. Higher numeric alpha suffixes are newer. Pin a tag or commit in `raysynapse.json` (or clone a tag) and rebuild the host, shaders and compiled assets together when upgrading.
+The project uses [Semantic Versioning](https://semver.org/). A tag such as `v0.1.0-alpha.4` identifies the fourth prerelease of 0.1.0. Higher numeric alpha suffixes are newer. Pin a tag or commit in `raysynapse.json` (or clone a tag) and rebuild the host, shaders and compiled assets together when upgrading.
 
 Check the [changelog](../CHANGELOG.md) for migration instructions and the [drawing guide](drawing.md) for API coverage.
 
 ```sh
-git clone --branch v0.1.0-alpha.3 --depth 1 https://github.com/georgevibing/raysynapse.git
+git clone --branch v0.1.0-alpha.4 --depth 1 https://github.com/georgevibing/raysynapse.git
 ```
 
 ## Compiled asset format stability (0.x)
@@ -59,7 +59,7 @@ Use the named `raysynapse-…-web.zip` to run the viewer or `raysynapse-…-sour
 On Windows, run this in the download folder and compare each hash with the line for that filename.
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\raysynapse-0.1.0-alpha.3-*.zip
+Get-FileHash -Algorithm SHA256 .\raysynapse-0.1.0-alpha.4-*.zip
 Get-Content .\SHA256SUMS.txt
 ```
 

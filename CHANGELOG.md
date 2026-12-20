@@ -2,7 +2,11 @@
 
 Notable changes to the RaySynapse developer preview are recorded here.
 
-## [Unreleased](https://github.com/georgevibing/raysynapse/compare/v0.1.0-alpha.3...HEAD)
+## [Unreleased](https://github.com/georgevibing/raysynapse/compare/v0.1.0-alpha.4...HEAD)
+
+## [0.1.0-alpha.4](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.4) · 2026-12-20
+
+This is a developer prerelease. See the [changes since alpha 3](https://github.com/georgevibing/raysynapse/compare/v0.1.0-alpha.3...v0.1.0-alpha.4).
 
 - Check [starter settings and feature compatibility](docs/features.md), copy the [opt-in edits](docs/choose.md) and [compare the renderer with other tools](docs/fit.md). The engineering studies retain their existing site addresses.
 - Play [Meridian](examples/meridian/README.md), a Blender observatory with a lamp to light, three animated characters and separate stock lighting options on Windows and WebGPU.
@@ -24,7 +28,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 - The fog and occlusion checks report parked errors per backend. Starter state snapshots require `rendering.fog` even when disabled.
 - WebGPU rejects fog grids that exceed device storage limits at setup, resize or target replacement. D3D12 forgets the old medium on a disabled frame. Both players recheck available HDR on target and HUD-only presents.
 
-- **Compiled asset reader options and custom magics (`v0.1.0-alpha.3` → Unreleased).** `engine::assets::ReadOptions::magic` and `engine::animation::ReadOptions::{signature, meshSignature}` now default to `{}` so standard readers transparently accept both v1 (`SCENE001`/`SKIN0001`) and v2 (`SCENE002`/`SKIN0002`) packs while diagnosing newer versions (`SCENE003+`/`SKIN0003+`) by name. Callers that previously passed `.magic = "SCENE001"` (or `.signature = "SKIN0001"`) to load standard packs should leave the field empty (`{}`) so v2 packs are accepted; callers wrapping a legacy v1 payload under a custom 8-byte signature must set `ReadOptions::formatVersion = 1` (custom signatures default to v2 in both readers and `writePack`/`writeRig`). Path-based loads (`loadScene(path)`, `appendActor(scene, path)`, `Stage::load(..., name)`, and `decodeEnvironment`/`parseLibrary`/`restoreSnapshot` when `sourceName` is supplied) now prefix damaged-file error messages with `<sourceName>: `.
+- **Compiled asset reader options and custom magics (`v0.1.0-alpha.3` → `v0.1.0-alpha.4`).** `engine::assets::ReadOptions::magic` and `engine::animation::ReadOptions::{signature, meshSignature}` now default to `{}` so standard readers transparently accept both v1 (`SCENE001`/`SKIN0001`) and v2 (`SCENE002`/`SKIN0002`) packs while diagnosing newer versions (`SCENE003+`/`SKIN0003+`) by name. Callers that previously passed `.magic = "SCENE001"` (or `.signature = "SKIN0001"`) to load standard packs should leave the field empty (`{}`) so v2 packs are accepted; callers wrapping a legacy v1 payload under a custom 8-byte signature must set `ReadOptions::formatVersion = 1` (custom signatures default to v2 in both readers and `writePack`/`writeRig`). Path-based loads (`loadScene(path)`, `appendActor(scene, path)`, `Stage::load(..., name)`, and `decodeEnvironment`/`parseLibrary`/`restoreSnapshot` when `sourceName` is supplied) now prefix damaged-file error messages with `<sourceName>: `.
 
 ### Added
 
