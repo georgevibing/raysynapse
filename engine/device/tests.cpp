@@ -1104,6 +1104,7 @@ void hostShaders() {
 
 // Quality::lobes refuses each unsupported option by name, and routes lobed materials.
 void lobes() {
+    using namespace engine;
     using gpu::detail::validateQuality;
     const auto refused = [](gpu::Quality q, const std::string& option) {
         q.lobes = true;
@@ -1112,7 +1113,7 @@ void lobes() {
         } catch (const std::invalid_argument& e) {
             const std::string text = e.what();
             require(text.find("Quality::lobes") != std::string::npos && text.find(option) != std::string::npos,
-                    "Lobe refusal names both options: " + text);
+                    ("Lobe refusal names both options: " + text).c_str());
             return;
         }
         throw std::runtime_error("Quality::lobes accepted " + option);
@@ -1121,9 +1122,9 @@ void lobes() {
     validateQuality({.sceneSamples = 4, .photometric = true, .shadowPages = 8, .outputPass = true, .lobes = true});
     refused({}, "Quality::photometric");
     refused({.tracing = gpu::Tracing::automatic, .photometric = true}, "Tracing::raster");
-    render::atmosphere::Atlas air;
+    const auto air = render::atmosphere::bake();
     refused({.photometric = true, .atmosphere = &air}, "Quality::atmosphere");
-    refused({.photometric = true, .sampleCutouts = true}, "Quality::sampleCutouts");
+    refused({.sceneSamples = 4, .photometric = true, .sampleCutouts = true}, "Quality::sampleCutouts");
     refused({.photometric = true, .shadowPages = 4, .directionalRefinement = true}, "Quality::directionalRefinement");
     refused({.photometric = true, .jointFiltering = true}, "Quality::jointFiltering");
     refused({.photometric = true, .differentialMotion = true}, "Quality::differentialMotion");
@@ -1137,10 +1138,9 @@ void lobes() {
     gpu::Quality bend{.photometric = true};
     bend.computeBend = true;
     refused(bend, "Quality::computeBend");
-    // validateQuality only tests the pointer. The storage is never read as a Skinning.
-    alignas(render::Skinning) const std::byte storage[sizeof(render::Skinning)]{};
+    // validateQuality only tests the pointer. It is never read.
     gpu::Quality skinned{.photometric = true};
-    skinned.skinning = reinterpret_cast<const render::Skinning*>(storage);
+    skinned.skinning = reinterpret_cast<const render::Skinning*>(&skinned);
     refused(skinned, "Quality::skinning");
     gpu::Quality many{.photometric = true};
     for (int i = 0; i < 16; ++i)
