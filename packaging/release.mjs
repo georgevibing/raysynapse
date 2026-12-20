@@ -7,7 +7,7 @@ import {createHash} from "node:crypto";
 import {existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync} from "node:fs";
 import {dirname, join, relative, resolve} from "node:path";
 import {crc32, deflateRawSync} from "node:zlib";
-import {names} from "./names.mjs";
+import {channel, names} from "./names.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const git = (...args) => execFileSync("git", args, {cwd: root, maxBuffer: 1024 * 1024 * 1024});
@@ -163,6 +163,7 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename
     const read = file => git("show", commit + ":" + file);
     const version = JSON.parse(read("package.json")).version, name = names(version);
     const port = JSON.parse(read("ports/raysynapse/vcpkg.json"))["version-semver"];
+    if (!channel(version)) throw new Error(version + " is not an alpha, beta or stable version.");
     if (port !== version) throw new Error(`The vcpkg port is ${port} and the release is ${version}. One release carries one version.`);
     rmSync(out, {recursive: true, force: true});
     mkdirSync(out, {recursive: true});
@@ -175,6 +176,6 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename
       execFileSync(process.execPath, [join(root, "packaging", script)], {cwd: root, stdio: "ignore"});
     const sums = [name.sdk, name.source, name.vcpkg, name.web].map(file => sha256(readFileSync(join(out, file))) + "  " + file).join("\n") + "\n";
     writeFileSync(join(out, name.sums), sums);
-    console.log(`Release ${name.tag} from ${commit}\n${sums}`);
+    console.log(`Release ${name.tag} from ${commit}\nChannel ${channel(version)}: publish it ${name.prerelease ? "as a prerelease" : "as the latest release"}.\n${sums}`);
   }
 }

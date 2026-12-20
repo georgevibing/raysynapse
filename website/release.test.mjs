@@ -7,7 +7,7 @@ import {repo, version, release, site} from "./layout.mjs";
 import metadata from "../package.json" with {type:"json"};
 import viewer from "./viewer.json" with {type:"json"};
 import {home} from "./home.mjs";
-import {legacySdk, names} from "../packaging/names.mjs";
+import {channel, legacySdk, names} from "../packaging/names.mjs";
 
 const read = file => readFileSync(file, "utf8").replaceAll("\r\n","\n");
 test("package, clone instructions and hosted pages point to the public project", () => {
@@ -22,8 +22,16 @@ test("package, clone instructions and hosted pages point to the public project",
   assert.ok(read("SECURITY.md").includes(repo+"/security/advisories/new"));
 });
 
-test("alpha versions, release badge, downloads and viewer agree", () => {
-  assert.match(version, /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)-alpha\.[1-9]\d*$/);
+test("a version belongs to the alpha, beta or stable channel", () => {
+  assert.deepEqual(["0.1.0-alpha.4", "0.1.0-beta.1", "0.1.0", "1.2.3"].map(channel), ["alpha", "beta", "stable", "stable"]);
+  for (const other of ["0.1.0-cpp.1", "0.1.0-rc.1", "0.1.0-alpha", "0.1.0-alpha.0", "v0.1.0", "0.1", "0.1.0-beta.1.2"]) assert.equal(channel(other), null, other);
+  assert.deepEqual([names("0.1.0-beta.2").prerelease, names("0.1.0").prerelease, names("0.1.0").tag], [true, false, "v0.1.0"]);
+  const guide = read("docs/releases.md");
+  for (const word of ["## Channels", "| Alpha |", "| Beta |", "| Stable |"]) assert.ok(guide.includes(word), word);
+});
+
+test("the version, release badge, downloads and viewer agree", () => {
+  assert.ok(channel(version), version + " is not an alpha, beta or stable version");
   if (process.env.GITHUB_REF_TYPE === "tag") assert.equal(process.env.GITHUB_REF_NAME,"v"+version);
   assert.equal(viewer.version,version);
   assert.match(viewer.sha256,/^[a-f0-9]{64}$/);
