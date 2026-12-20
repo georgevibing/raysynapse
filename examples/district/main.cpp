@@ -42,6 +42,12 @@ constexpr float speed = 24 * 60 / (float(straight) + 4 * float(corner) / glm::pi
 constexpr float radius = speed / turning;
 constexpr unsigned crowdSize = 120, crowdStep = 6, churn = 30; // The crowd arrives a few robots a frame.
 constexpr unsigned feedWidth = 480, feedHeight = 270;
+// Fine and Fast share the same camera feed and page pool. Both views are prepared at resize.
+struct Level {
+    unsigned target, numerator, denominator, indirectGrid;
+    float bloom;
+};
+constexpr Level fineLevel{1, 1, 1, 4, .06f}, fastLevel{2, 2, 3, 2, 0};
 
 // DISTRICT=cpu,burst in the environment, or ?district=cpu,burst in the browser.
 //   cpu      Pose the characters on the CPU, to compare with the GPU.
@@ -367,10 +373,12 @@ class District final : public host::Game {
     }
     void resize(unsigned width, unsigned height) {
         // The sky colour as the last field lets Windows clear each view the fast way.
+        const auto mainView = [&](Level level) {
+            const auto side = [&](unsigned n) { return std::max(n * level.numerator / level.denominator, 16u); };
+            return gpu::RenderTarget{side(width), side(height), UINT32_MAX, skyColour};
+        };
         const std::array wanted{gpu::RenderTarget{feedWidth, feedHeight, screen, skyColour},
-                                gpu::RenderTarget{width, height, UINT32_MAX, skyColour},
-                                gpu::RenderTarget{std::max(width * 2 / 3, 16u), std::max(height * 2 / 3, 16u), UINT32_MAX,
-                                                  skyColour}};
+                                mainView(fineLevel), mainView(fastLevel)};
         if (wanted == targets)
             return;
         pipeline->resize(width, height);
@@ -423,6 +431,8 @@ class District final : public host::Game {
         // feed and the main view fit their own: six pages keep both sets, so a still camera
         // redraws only the cascades a walking robot can reach.
         quality.shadowPages = 6;
+        quality.sunCascades = 3;
+        quality.sunDistance = 90;
         quality.pageSize = 1024;
         quality.indirectSurfaces = bounce;
         quality.fogTile = fogged ? 8 : 0; // Froxels of 8x8 pixels. See docs/fog.md.
@@ -430,7 +440,6 @@ class District final : public host::Game {
         // pyramid per view, built from the history after each frame. See docs/reflections.md.
         quality.screenReflections = wet;
         pipeline = std::make_unique<gpu::Pipeline>(stage.scene(), config, quality);
-        pipeline->setSunCascades(3, 90);
         if (bounce)
             pipeline->setIndirectSurfaces(std::span(&lamp, 1));
         stage.setTextureSupport(pipeline->compressionSupport());
@@ -552,7 +561,8 @@ class District final : public host::Game {
     void draw(unsigned width, unsigned height) override {
         (void)fonts.beginFrame();
         resize(width, height);
-        const unsigned shown = fast ? 2 : 1;
+        const auto& level = fast ? fastLevel : fineLevel;
+        const unsigned shown = level.target;
         const bool comparing = scripted && tick == compare;
         const bool main = !(comparing && onlyMonitor), feed = !(comparing && onlyMain);
 
@@ -604,14 +614,13 @@ class District final : public host::Game {
         if (bounce) {
             effects.indirect = 1;
             effects.bounceRadius = 9;
-            effects.indirectGrid = fast ? 2 : 4;
+            effects.indirectGrid = level.indirectGrid;
         }
         if (wet)
             effects.reflections = 1; // The defaults of Effects::screenReflections.
         effects.samples = 1;
-        effects.packedMotion = true; // Posed characters report how they moved, so they leave no trail.
         effects.environmentScale = .6f * cover;
-        effects.finish = {.filmic = true, .contrast = 1.05f, .saturation = 1.1f, .bloom = fast ? 0 : .06f};
+        effects.finish = {.filmic = true, .contrast = 1.05f, .saturation = 1.1f, .bloom = level.bloom};
         effects.finish.bloomFilter = gpu::BloomFilter::pyramid;
         // Automatic exposure: the street in the shade of the buildings and in the sun. Lighting::exposure
         // stays the fixed exposure that `manual` pins. Each view adapts on its own. The street meters at

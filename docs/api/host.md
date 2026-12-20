@@ -22,12 +22,16 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `inline constexpr engine::gpu::RasterProfile raster::fine{4, 2048}`
 - `inline constexpr Level raster::levels[]{ {512, 0, false}, {1024, .15f, true, 3, 512, 40, 0, .01f}, {2048, .15f, true, 4, 1024, 80, 0, .01f}}`
 - `inline const Level& raster::level()`
-- `inline bool raster::cascades()` — A pipeline has either a second raster profile or shadow pages.
-- `inline engine::gpu::Quality raster::quality(const engine::materials::Environment& sky)`
-- `inline engine::gpu::Effects raster::effects()` — The effects a level asks for. main.cpp sets the rest each frame.
+- `inline bool raster::cascades()`
+- `inline engine::gpu::Quality raster::quality(const engine::materials::Environment& sky)` — For a game that uses only the chosen level, including the recipe examples.
+- `inline engine::gpu::Quality raster::prepared(const engine::materials::Environment& sky)` — Reserve the union once.
+- `inline void raster::select(engine::gpu::Pipeline& pipeline)`
+- `inline engine::gpu::Effects raster::effects()`
 - `inline constexpr float raster::pyramidBloom = .06f` — Bloom of every frame. The pyramid spreads a little of every light over the whole frame: at 0.06 near-black pixels rise by under 2 codes (docs/finish.md#bloom-pyramid).
 - `inline void raster::bloom(engine::gpu::Effects& effects, bool motionFilter)`
-- `inline void raster::shadows(engine::gpu::Pipeline& pipeline)` — Call after every new pipeline.
+- `inline engine::gpu::Lighting raster::lighting(const host::World& world)`
+- `inline engine::gpu::Effects raster::frame(glm::vec3 player, bool motionFilter, host::OutputSwitch& output, engine::gpu::Pipeline& pipeline)`
+- `inline void raster::shadows(engine::gpu::Pipeline& pipeline)` — Compatibility helper for games that still fit their own pages.
 - `inline void raster::toggle(engine::gpu::Pipeline& pipeline)`
 
 ### `host::Input`
@@ -121,7 +125,7 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `const engine::gpu::Pipeline* configured = nullptr` — The renderer with the current request.
 - `void update(const Input& input, float elapsed)`
 - `engine::gpu::Exposure exposure(bool allowed, float compensation) const`
-- `void apply(engine::gpu::Pipeline& pipeline)` — A new renderer after a preset change or a shader save needs the request again.
+- `void apply(engine::gpu::Pipeline& pipeline)` — A new renderer after a shader save needs the request again.
 - `std::string status(const engine::gpu::Pipeline& pipeline, bool allowed) const` — Shown for a moment after 5 or 6.
 
 ### `host::Overlay` — Starter HUD overlay with greeting (y=22, cycles 6 languages every 2 s), game.json lines (y=84..114), status (y=142..166), animation errors (y=errorY=500) and ./dev reload problem (y=problemY=560).
@@ -156,6 +160,15 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `float fogExtinction = 0`
 - `bool reflections = false` — Screen-space reflections on glossy surfaces (roughness under 0.5), traced in the previous frame. Off by default: objects thinner than the 0.3 m thickness still draw a little wider in their reflection, and the far tip of a mirror reflection can fall short by a few pixels (docs/reflections.md#limits). Not with occlusion below yet: the pipeline refuses the pair by name.
 - `engine::gpu::AmbientOcclusion occlusion{}` — Darkens sky and bounce light in creases and under feet. Off by default: with history, a moving occluder leaves a fading trail, and a moving character's contact shade lags a frame.
+
+### `raster::Controls`
+- `host::OutputSwitch output`
+- `bool motionFilter = false`
+- `host::Preset active = host::preset`
+- `void choose(engine::gpu::Pipeline& pipeline, std::string& problem)`
+- `void update(const host::Input& input, float seconds, engine::gpu::Pipeline& pipeline)`
+- `void reload(std::unique_ptr<engine::gpu::Pipeline>& pipeline, host::World& world, const engine::gpu::Config& config, const engine::materials::Environment& sky)`
+- `std::string status(const engine::gpu::Pipeline& pipeline) const`
 
 ### `Moves`
 - `bool drive(host::World& world, const host::Model& model, const glm::mat4& placed, float seconds, float speed, float turn, glm::vec3 eye)` — Pose the player for this frame. speed is 0 standing to 1 walking, turn is radians per second (left is positive) and eye is a point in the world the head follows. False when the model has no animation or its graph cannot be built: play a clip instead.

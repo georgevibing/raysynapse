@@ -48,11 +48,19 @@ static const uint PAGE_POINT=0xfffffffeu;
 [[vk::binding(9,0)]] SamplerComparisonState shadowCompare : register(s1);
 [[vk::binding(10,0)]] SamplerState shadowNearest : register(s2);
 
+// Fitting and texel offsets use the logical viewport. Normalised texture
+// coordinates always use the physical, possibly larger, reserved layer.
+float pageLayerWidth() {
+    uint w,h,layers;
+    shadowAtlas.GetDimensions(w,h,layers);
+    return float(w);
+}
 float pageCompare(float2 uv,uint layer,float refDepth) {
+    uv*=float(shadowTable[0])/pageLayerWidth();
     return shadowAtlas.SampleCmpLevelZero(shadowCompare,float3(uv,layer),refDepth);
 }
 float4 pageGather(uint2 base,uint layer) {
-    float2 uv=(float2(base)+1.)/float(shadowTable[0]);
+    float2 uv=(float2(base)+1.)/pageLayerWidth();
     return shadowAtlas.Gather(shadowNearest,float3(uv,layer));
 }
 float pageDepth(uint2 texel,uint layer) {

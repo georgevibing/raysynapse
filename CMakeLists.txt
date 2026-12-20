@@ -27,7 +27,7 @@ if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING AND TARGET engine-assets AND TARGET en
             COMMAND golden-assets-tests --material-io-only "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/golden")
     elseif(ENGINE_MATERIAL_JSON)
         add_test(NAME golden-material-io-tests
-            COMMAND "${CMAKE_COMMAND}" -E echo "SKIP: golden-material-io-tests skipped offline (material library and snapshot v1/v2 goldens require nlohmann_json 3.12.0)")
+            COMMAND "${CMAKE_COMMAND}" -E echo "SKIP: golden-material-io-tests skipped (material library and snapshot v1/v2 goldens require nlohmann_json 3.12.0)")
         set_tests_properties(golden-material-io-tests PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP:")
     endif()
     find_program(RAYSYNAPSE_NODE node NO_CMAKE_FIND_ROOT_PATH)

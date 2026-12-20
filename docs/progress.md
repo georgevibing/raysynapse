@@ -2,6 +2,10 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Select prepared tiers
+
+**20 December 2026 · adoption P1.2 · `e24af36` plus the tier changes.** The starter selects prepared settings in `raster.hpp`. District shares a table for its two main views. Run `node examples/starter/review/tier.mjs <unmodified-scratch-game>` after `./dev check --all --json`. High reported four cascades and fog after a one-field edit. The original frame 60 matched the prior Windows player exactly. Chromium varied by 161 channels of one code, reproducing the earlier two-run variation. Across players zero pixels exceeded two codes. The smaller page viewport passed the repeated profile switch on both backends. Portable initially caught an eight-byte growth in deformation history. The producer flag now occupies space beside the scene's other flags, keeping the history size unchanged. Next run the instrumented transition checks.
+
 ## Compose raster options
 
 **20 December 2026 · adoption P1.2 · `738aa84` plus the option changes.** Run `ctest -R raster-options` and [kit-check](../examples/kit-check/README.md#raster-options). The matrix covers 75 fields and calls, 2,775 pairs and 69 direct conflicts. The RTX 4090 ran 13 of 15 feature pairs on D3D12 with debug and Chromium WebGPU. Occlusion with reflections and indirect light with layered terrain refused at setup. A separate eight-frame check alternated two prepared profiles with cascades. These are colour-range and validation checks. They do not prove every field combination on hardware.

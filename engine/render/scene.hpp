@@ -68,7 +68,6 @@ struct Scene {
         static constexpr Change POISONED{UINT32_MAX, 0};
         std::array<Change, HISTORY> history{};
         std::uint64_t recorded{};
-        bool packedMotion = false; // Producer stores previous positions in the dynamic tail’s COLOR.
 
         static constexpr std::size_t index(std::uint64_t r) noexcept {
             return static_cast<std::size_t>(r % std::uint64_t{HISTORY});
@@ -112,6 +111,8 @@ struct Scene {
     // order so adjacent copies can use a single indexed instance range.
     bool instanceRuns = false;
     bool preserveOpaqueOrder = false; // Also keep submission order for individual draws.
+
+    bool packedMotion = false; // Producer stores previous positions in the dynamic tail's COLOR.
 
     void updateWorld() {
         for (auto& n : nodes)

@@ -1,5 +1,7 @@
 # District
 
+`fineLevel` and `fastLevel` in `main.cpp` select a full-size or two-thirds-size main view, pyramid bloom strength and indirect grid. The feed and both main views are allocated together. Enter or the quality box chooses between them. The pipeline reserves six shadow pages and fits three per active view at setup.
+
 A small level that uses the features a game combines, all at once: city blocks that load and unload around you, a crowd of robots posed on the GPU, a change of clothes, a screen over the street that shows another camera, and a quality switch. It runs on Windows and in the browser from the same [main.cpp](main.cpp), and a script plays it the same way every time as a test.
 
 The window, keyboard and web page are the [starter](../starter/README.md)'s host. Everything about the level is in `main.cpp`. The blocks come from [blocks.mjs](blocks.mjs) and the robot is the starter's, with texture coordinates added by [dress.mjs](dress.mjs).

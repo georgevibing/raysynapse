@@ -598,6 +598,8 @@ struct Pipeline::Impl final : MapScene {
                                                            .depthClearValue = 0};
             const wgpu::RenderPassDescriptor desc{.label = "Shadow page", .depthStencilAttachment = &z};
             auto pass = encoder.BeginRenderPass(&desc);
+            const auto side = float(packet.shadowWords.front());
+            pass.SetViewport(0, 0, side, side, 0, 1);
             pass.SetBindGroup(0, pageGroups[index++]);
             detail::splitShaders(page.draws, scene, !hosts.empty(), [&](auto ids, int shader) {
                 draw(pass, ids, shader < 0 ? casters : hosts[size_t(shader)].caster);

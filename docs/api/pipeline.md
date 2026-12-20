@@ -128,6 +128,14 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 
 ### `engine::gpu::MaterialMapVersion` — Opaque, non-owning identity. Copies cannot keep device storage alive.
 
+### `engine::gpu::RasterStorage` — Logical image payload for photometric raster, including idle prepared profiles.
+- `std::uint64_t window = 0`
+- `std::uint64_t histories = 0`
+- `std::uint64_t sun = 0`
+- `std::uint64_t pages = 0`
+- `std::uint64_t targets = 0`
+- `std::uint64_t total() const noexcept`
+
 ### `engine::gpu::Pipeline`
 - `Pipeline(render::Scene& scene, const Config& config, Quality quality = {})`
 - `std::string adapter() const` — Active GPU adapter description string.
@@ -140,10 +148,11 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `void resize(unsigned width, unsigned height)` — Resize the window targets in pixels.
 - `RasterProfile rasterProfile() const noexcept`
 - `bool selectRaster(RasterProfile profile)` — Select between frames.
-- `void selectRaster(RasterProfile profile, unsigned cascades, float distance)` — Select a prepared profile and fit the shared page pool. Zero disables directional pages.
+- `void selectRaster(RasterProfile profile, unsigned cascades, float distance, unsigned pageSide = 0)` — Select a prepared profile and fit the shared page pool. Zero disables directional pages. Zero uses the reserved size.
 - `void reset()` — Clear temporal accumulation history (call after camera cuts or look switches).
 - `void setTargets(std::span<const RenderTarget> targets)` — Declare persistent offscreen views before recording a batch. Each target has independent camera cuts and linear history.
 - `std::uint64_t targetStorage(unsigned index) const noexcept` — Bytes charged for this configured target's images, or zero for an absent index. WebGPU reports logical texel storage.
+- `RasterStorage rasterStorage() const noexcept`
 - `void present(const Hud& hud, glm::vec4 clear = {0, 0, 0, 1})` — Show the batch's targets through the HUD and present the window. Without a renderTo in the batch it shows only the clear colour (sRGB, like Lighting::clear) and the HUD, for a loading screen; it then restarts every target's history. Needs the same pipeline as setTargets: photometric raster, fixed maps and no compute bend.
 - `void setOutput(const Output& output)` — Choose SDR or HDR for the window between frames. Throws std::invalid_argument for invalid nits, or HDR without Quality::outputPass.
 - `OutputState output() const` — What the window presents now.

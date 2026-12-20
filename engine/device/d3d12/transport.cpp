@@ -461,7 +461,6 @@ struct Pipeline::Impl {
     std::array<d3d12::Resource, d3d12::FRAME_COUNT> localUpload;
     d3d12::Resource shadowDepth;
     std::array<d3d12::Resource, d3d12::FRAME_COUNT> shadowUpload;
-    UINT shadowSize = 0;
     bool reverse = false;
     bool hasEnvironment = false;
     glm::vec3 fogSky{0}; // The environment's mean radiance, which fog scatters as its ambient.
@@ -717,7 +716,6 @@ struct Pipeline::Impl {
     }
     void allocatePages(UINT layers, UINT size) {
         using namespace d3d12;
-        shadowSize = size;
         auto desc = imageDesc(size, size, DXGI_FORMAT_R32_TYPELESS, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
         desc.DepthOrArraySize = static_cast<UINT16>(layers);
         D3D12_CLEAR_VALUE clear{};
@@ -1406,7 +1404,8 @@ struct Pipeline::Impl {
                 };
                 if (offscreen)
                     select(maps);
-                viewport(list, shadowSize, shadowSize);
+                const auto side = packet.shadowWords.front();
+                viewport(list, side, side);
                 transition(list, *shadowDepth.Get(), READ, D3D12_RESOURCE_STATE_DEPTH_WRITE);
                 for (const auto& update : packet.changes) {
                     const auto layer = dsv.cpu(2 + update.slot);

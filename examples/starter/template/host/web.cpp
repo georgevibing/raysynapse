@@ -77,7 +77,7 @@ EMSCRIPTEN_KEEPALIVE const char* gameTextureStats() {
 EMSCRIPTEN_KEEPALIVE unsigned preparingGame() {
     return game ? game->renderer().compiling() : 0;
 }
-// The player picked another quality. A refusal ends the game with its message, as any failure does.
+// The player picked another quality. The starter keeps the previous profile if selection fails.
 EMSCRIPTEN_KEEPALIVE int chooseQuality(unsigned preset) {
     return guarded("Game::choose", [&] {
         host::preset = host::Preset(std::min(preset, 2u));

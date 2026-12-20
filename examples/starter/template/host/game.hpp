@@ -139,8 +139,8 @@ class Game {
     // Input for automated runs: --smoke and --tour on Windows, ?smoke=N in the browser.
     // Override it to play your own game the same way every time, for a test.
     virtual Input script(unsigned frame);
-    // The active host::preset changed. Rebuild what
-    // depends on it. A game that does not override this keeps the quality it started with.
+    // The active host::preset changed. Select prepared settings for this level.
+    // A game that does not override this keeps the quality it started with.
     virtual void choose() {}
 
     // Used by ./dev while the game runs. A packaged game never calls these.

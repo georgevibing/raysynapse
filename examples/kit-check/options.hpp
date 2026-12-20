@@ -128,7 +128,7 @@ struct Check {
                     }
                 }
                 const auto next = k % 2 ? *q.alternateRaster : gpu::RasterProfile{1, 512};
-                pipeline->selectRaster(next, k % 2 ? 2 : 3, 32);
+                pipeline->selectRaster(next, k % 2 ? 2 : 3, 32, k % 2 ? 128 : 256);
                 if (pipeline->rasterProfile() != next)
                     throw std::runtime_error("Wrong raster profile after switch");
             }

@@ -846,6 +846,8 @@ export async function runCheck(project, context, options = {}) {
   const debug = options.debug !== false;
   const disableWebgpu = Boolean(options.disableWebgpu || process.env.RAYSYNAPSE_DISABLE_WEBGPU === '1');
   const maxPercent = options.maxPercent ?? 0.5;
+  // Chromium High has varied by one code between launches of the same build.
+  // Count pixels beyond the threshold, retaining maxDiff even on a passing comparison.
   const compareThreshold = options.threshold ?? 2;
   const log = options.log ?? (() => {});
 

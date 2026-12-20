@@ -72,7 +72,7 @@ void Pipeline::initShadows(const render::Scene& scene, const Quality& quality) {
     shadowSet = std::make_unique<render::shadows::Set>();
     directionalRefinement = quality.directionalRefinement;
     pageCount = quality.shadowPages;
-    pageSize = quality.pageSize;
+    pageSize = reservedPageSize = quality.pageSize;
     if (quality.sunCascades)
         setSunCascades(quality.sunCascades, quality.sunDistance);
     renderer.output().casters.resize(scene.draws.size());
@@ -144,6 +144,28 @@ void Pipeline::setShadowPages(const render::shadows::Options& options) {
     pagesSelected = true;
 }
 
+RasterStorage Pipeline::rasterStorage() const noexcept {
+    RasterStorage out;
+    // Both transports share equal-sized sun maps and equal-sample window images.
+    const auto charge = [&](RasterProfile profile, bool camera, bool light) {
+        if (camera) {
+            const auto pixels = std::uint64_t(width) * height;
+            out.window += pixels * 20 * profile.sceneSamples; // HDR, motion and depth
+            out.histories += pixels * 16;
+        }
+        if (light)
+            out.sun += std::uint64_t(profile.shadowResolution) * profile.shadowResolution * 20; // normals, flux and depth
+    };
+    charge(activeRaster, true, true);
+    if (spareRaster)
+        charge(*spareRaster, spareRaster->sceneSamples != activeRaster.sceneSamples,
+               spareRaster->shadowResolution != activeRaster.shadowResolution);
+    out.pages = std::uint64_t(pageCount) * reservedPageSize * reservedPageSize * 4;
+    for (const auto& target : targets)
+        out.targets += std::uint64_t(target.width) * target.height * (20 * activeRaster.sceneSamples + 16 + 4);
+    return out;
+}
+
 bool Pipeline::selectRaster(RasterProfile profile) {
     if (batch || preparing)
         throw std::logic_error("Change the raster profile between frames");
@@ -157,7 +179,7 @@ bool Pipeline::selectRaster(RasterProfile profile) {
     return true;
 }
 
-void Pipeline::selectRaster(RasterProfile profile, unsigned cascades, float distance) {
+void Pipeline::selectRaster(RasterProfile profile, unsigned cascades, float distance, unsigned pageSide) {
     if (batch || preparing)
         throw std::logic_error("Change the raster profile between frames");
     if (activeRaster != profile && spareRaster != profile)
@@ -165,9 +187,16 @@ void Pipeline::selectRaster(RasterProfile profile, unsigned cascades, float dist
     if (cascades > pageCount || cascades > 4 || !std::isfinite(distance) ||
         (cascades ? distance <= 0 : distance != 0))
         throw std::invalid_argument("Pipeline::selectRaster needs enough Quality::shadowPages for 1..4 cascades and positive metres, or both zero");
-    // All operations which can reject a request precede the profile swap.
-    if (shadowSet)
+    const auto side = pageSide ? pageSide : reservedPageSize;
+    if (side > reservedPageSize || (side && !render::shadows::capacity(side)))
+        throw std::invalid_argument("Pipeline::selectRaster needs a supported pageSide within Quality::pageSize. Use zero for the reserved size");
+    if (shadowSet) {
         setSunCascades(cascades, distance);
+        if (pageSize != side) {
+            pageSize = side;
+            reset();
+        }
+    }
     (void)selectRaster(profile);
 }
 

@@ -152,7 +152,7 @@ If `raysynapse.local.json` exists, it names a RaySynapse folder on this computer
 
 ## Quality, touch and other devices
 
-Choose Low, Medium or High. [raster.hpp](raster.hpp) sets shadow size and bloom, and reserves the bloom pyramid where a level has bloom. Medium and High shadow the sun in three and four [cascades](https://github.com/georgevibing/raysynapse/blob/main/docs/sun-shadows.md) out to 40 and 80 m. Low keeps one shadow map around the player. Set `cascades` to zero in a level to turn them off. With `switchQuality` the cascades are off, because a second raster profile cannot have shadow pages. The pixel budgets live in [host/resolution.hpp](host/resolution.hpp) and [host/web/support.js](host/web/support.js). Read `host::preset` for the current tier. Changing tiers calls `Game::choose`. The starter rebuilds the renderer, so expect a short pause.
+Choose Low, Medium or High. [raster.hpp](raster.hpp) sets shadow size and bloom, and reserves the bloom pyramid where a level has bloom. Medium and High shadow the sun in three and four [cascades](https://github.com/georgevibing/raysynapse/blob/main/docs/sun-shadows.md) out to 40 and 80 m. Low keeps one shadow map around the player. Set `cascades` to zero in a level to turn them off. All levels share four 1024² page slots. Medium fits three 512² viewports, High uses four full pages and Low uses the small sun map. The optional Enter switch also retains these pages. The pixel budgets live in [host/resolution.hpp](host/resolution.hpp) and [host/web/support.js](host/web/support.js). Read `host::preset` for the current tier. Changing tiers calls `Game::choose`. The starter selects prepared settings and resets history. Changing the pixel budget can still resize the window images.
 
 - **Browser.** Set `?quality=low`, `medium`, `high` or `auto` in the address, or use the menu at the top right. A manual selection is saved for this game. Auto starts from the device's reported capabilities and can lower the preset if the median frame interval exceeds 25 ms during startup. To forget a saved choice, pick Auto.
 - **Windows.** Start with `--quality auto`, `low`, `medium` or `high`. Auto checks available graphics memory at startup. The F5–F8 keys change the choice until you quit.
@@ -165,7 +165,7 @@ The game ran in Chromium, Edge and Firefox on one Windows computer. [Devices and
 
 Set `switchQuality` to `true` in [raster.hpp](raster.hpp) and run again. Walk with WASD and press **Enter** to go from one sample per pixel and a 512 × 512 shadow map to 4× MSAA and a 2048 × 2048 map. Look at the moving silhouette and its shadow. Press **Enter** again to return.
 
-Both settings use the same device and reserve extra GPU memory at startup. If the player cannot allocate it, set `switchQuality` back to `false` and rebuild. This restores the single profile with one sample per pixel and a shadow map sized by the preset.
+Both settings use the same device and reserve extra GPU memory at startup. If the player cannot allocate it, set `switchQuality` back to `false` and rebuild. This leaves one sample per pixel on both prepared sun maps.
 
 ## Play it the same way every time
 

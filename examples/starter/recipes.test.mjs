@@ -875,10 +875,10 @@ export function writeLoadingMainCpp(projectDir, baseMainText, placement = 'befor
     std::filesystem::path zonePackPath;`,
   );
   mainText = mainText.replace(
-    '          hud(content), pipeline(std::make_unique<gpu::Pipeline>(world->stage.scene(), config, quality())) {\n        raster::shadows(*pipeline);\n    }',
+    '          hud(content), pipeline(std::make_unique<gpu::Pipeline>(world->stage.scene(), config, quality())) {\n        raster::select(*pipeline);\n    }',
     `          hud(content), pipeline(std::make_unique<gpu::Pipeline>(world->stage.scene(), config, quality())),
           loadFont(loadFonts.add(host::readFile(content / "fonts/NotoSans.ttf"))) {
-        raster::shadows(*pipeline);
+        raster::select(*pipeline);
         zonePackPath = content / "models/slow_zone.pack";
         writeLargeZonePack(zonePackPath);
     }`,

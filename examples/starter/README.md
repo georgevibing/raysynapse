@@ -31,6 +31,10 @@ Leave `./dev` running while you work. [Saving a file changes the running game](#
 
 Without a checkout, the [create-raysynapse](../../packages/create-raysynapse/README.md) package makes the same project. It is not on the npm registry yet. [Build it from a checkout](#check-the-package) to try it.
 
+Change one row in [raster.hpp](template/raster.hpp) to tune a tier. The defaults prepare both sun maps and a shared pool of depth pages at startup. Medium uses three 512² regions, High uses four 1024² pages and Low uses the 512² sun map. The quality box and F5–F8 reuse that pipeline. A changed window size can still resize the view. With fog, contact shade or screen reflections requested on any tier, the starter reserves a single large map and the finest requested fog grid. Disable the optional Enter switch with those features. Reserve only one of contact shade and reflections per pipeline.
+
+`./dev check --all --json` compares players with an inclusive allowance of two 8-bit codes per channel and up to 0.5% of pixels outside it. Read `comparison.threshold` and `comparison.differingPixels` in the report. Chromium High has varied by one code even across launches of the same build. Keep raw hashes for repeatability checks. Investigate larger changes before accepting an image.
+
 ## Change it while it runs
 
 With `./dev` or `./dev --web` running, edit the project and save. Nothing else is needed.

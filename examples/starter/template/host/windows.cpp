@@ -234,7 +234,7 @@ LRESULT CALLBACK onMessage(HWND handle, UINT message, WPARAM key, LPARAM data) {
     return DefWindowProcW(handle, message, key, data);
 }
 
-// Only restart a renderer when its effective preset changes.
+// Only switch when the effective preset changes.
 void selectQuality(host::Game& game, host::Preset choice) {
     if (host::preset != choice) {
         host::preset = choice;

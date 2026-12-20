@@ -280,6 +280,13 @@ class MaterialMapVersion {
     std::weak_ptr<const std::vector<unsigned>> generation;
 };
 
+// Logical image payload for photometric raster, including idle prepared profiles.
+// Targets include their histories. No padding, output surface, scratch, geometry or uploads.
+struct RasterStorage {
+    std::uint64_t window = 0, histories = 0, sun = 0, pages = 0, targets = 0;
+    [[nodiscard]] std::uint64_t total() const noexcept { return window + histories + sun + pages + targets; }
+};
+
 class Pipeline final {
   public:
     Pipeline(render::Scene& scene, const Config& config, Quality quality = {});
@@ -314,7 +321,8 @@ class Pipeline final {
     [[nodiscard]] bool selectRaster(RasterProfile profile);
     // Select a prepared profile and fit the shared page pool. Zero disables
     // directional pages. Invalid or unprepared requests leave the old set live.
-    void selectRaster(RasterProfile profile, unsigned cascades, float distance);
+    // pageSide selects a smaller power-of-two viewport (128..1024). Zero uses the reserved size.
+    void selectRaster(RasterProfile profile, unsigned cascades, float distance, unsigned pageSide = 0);
     // Clear temporal accumulation history (call after camera cuts or look switches).
     void reset();
     // Declare persistent offscreen views before recording a batch. Each target has
@@ -324,6 +332,7 @@ class Pipeline final {
     // D3D12 includes allocation padding. WebGPU reports logical texel storage.
     // Excludes shared resources, transient replacements and driver overhead.
     [[nodiscard]] std::uint64_t targetStorage(unsigned index) const noexcept;
+    [[nodiscard]] RasterStorage rasterStorage() const noexcept;
     // Show the batch's targets through the HUD and present the window. Without a renderTo in
     // the batch it shows only the clear colour (sRGB, like Lighting::clear) and the HUD, for a
     // loading screen; it then restarts every target's history. Needs the same pipeline as
@@ -514,7 +523,7 @@ class Pipeline final {
     const render::Scene* shadowScene = nullptr;
     std::unique_ptr<render::shadows::Set> shadowSet;
     render::shadows::Options shadowOptions;
-    unsigned pageCount = 0, pageSize = 0;
+    unsigned pageCount = 0, pageSize = 0, reservedPageSize = 0;
     bool pagesSelected = false;
     struct MapState {
         uint64_t revision{};
@@ -586,7 +595,7 @@ class Pipeline final {
     void run(render::Renderer<1, Packet>& active, History& history, unsigned target, unsigned w,
              unsigned h, render::ViewInput input, const Lighting& lighting, Effects effects,
              Policy&& policy, const render::Bend* bend, FrameStats::Totals* stats) {
-        effects.packedMotion.infer(gpuDeformation || active.source().deform.packedMotion ||
+        effects.packedMotion.infer(gpuDeformation || active.source().packedMotion ||
                                    effects.firstPackedDraw != UINT32_MAX);
         effects.filterNormals.infer(effects.jointFiltering);
         if (input.camera.orthographic() && (!photometric || tracing() || reversedDepth || atmosphereHeight > 0))

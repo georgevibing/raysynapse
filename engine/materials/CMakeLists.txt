@@ -65,7 +65,7 @@ if(BUILD_TESTING)
         add_test(NAME engine-material-io-tests COMMAND engine-material-tests --io-only)
     elseif(ENGINE_MATERIAL_JSON)
         add_test(NAME engine-material-io-tests
-            COMMAND "${CMAKE_COMMAND}" -E echo "SKIP: engine-material-io-tests skipped offline (nlohmann_json 3.12.0 not cached)")
+            COMMAND "${CMAKE_COMMAND}" -E echo "SKIP: engine-material-io-tests skipped (nlohmann_json 3.12.0 target unavailable)")
         set_tests_properties(engine-material-io-tests PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP:")
     endif()
     if(ENGINE_TEST_GLTF)

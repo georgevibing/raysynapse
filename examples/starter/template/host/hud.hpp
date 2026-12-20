@@ -28,7 +28,7 @@ struct OutputSwitch {
                 .compensation = compensation,
                 .seconds = seconds};
     }
-    // A new renderer after a preset change or a shader save needs the request again.
+    // A new renderer after a shader save needs the request again.
     void apply(engine::gpu::Pipeline& pipeline) {
         if (configured != &pipeline)
             pipeline.setOutput({.hdr = hdr ? engine::gpu::Hdr::available : engine::gpu::Hdr::off});

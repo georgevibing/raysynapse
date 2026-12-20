@@ -27,20 +27,13 @@ class MyGame final : public host::Game {
     vec3 position{0}; // Of the player. WASD moves it.
     float heading = .5f, time = 0, resting = 0;
     Look look = looks::standard;
-    bool motionFilter = false;
-    host::OutputSwitch output; // 5 switches HDR, 6 automatic exposure.
+    raster::Controls controls;
     stage::UpdateReport animation;
     float lookTime = 0; // Seconds since the look changed.
     materials::Environment sky = host::makeSky(); // Lights the shadows. The renderer reads it while it draws.
     std::unique_ptr<gpu::Pipeline> pipeline;
 
-    void restart() { host::restartRenderer(pipeline, *world, config, [&] { return quality(); }); raster::shadows(*pipeline); }
-
-    gpu::Quality quality() const {
-        auto q = raster::quality(sky);
-        q.shaders = looks::shaders;
-        return q;
-    }
+    gpu::Quality quality() const { return raster::prepared(sky); }
     render::Perspective camera(float aspect) const {
         const vec3 eye = position + vec3(0, 2.1f, 4.2f), target = position + vec3(0, .85f, 0);
         return {eye, glm::normalize(target - eye), .75f, aspect, .05f, 120};
@@ -50,12 +43,11 @@ class MyGame final : public host::Game {
     MyGame(const gpu::Config& config, const std::filesystem::path& content)
         : config(config), content(content), world(std::make_unique<host::World>(content)),
           hud(content), pipeline(std::make_unique<gpu::Pipeline>(world->stage.scene(), config, quality())) {
-        raster::shadows(*pipeline);
+        raster::select(*pipeline);
     }
     gpu::Pipeline& renderer() override { return *pipeline; }
     void inspect(host::StateSnapshot& out) const override { host::fillState(out, *world, observed, moves.stateName()); }
-    // A preset change rebuilds the renderer with the new shadows.
-    void choose() override { restart(); }
+    void choose() override { controls.choose(*pipeline, problem); }
 
     // ./dev calls this when you save a model, a shader or game.json while the game runs.
     // Position, camera and look stay. A file that cannot be used throws and nothing changes.
@@ -63,7 +55,7 @@ class MyGame final : public host::Game {
         world->reload(content, saved != host::Saved::values); // Unchanged models keep their copies.
         std::erase_if(copies, [&](auto copy) { return !world->stage.alive(copy); }); // Gone with the model they copied.
         if (saved == host::Saved::shaders)
-            restart();
+            controls.reload(pipeline, *world, config, sky);
     }
     // Kept when a C++ edit restarts the game. Add what your game must not lose.
     std::vector<float> save() const override { return {position.x, position.z, heading, float(look), time}; }
@@ -73,8 +65,7 @@ class MyGame final : public host::Game {
     }
 
     void update(const host::Input& input, float seconds) override {
-        if (raster::switchQuality && input.pressed(host::Key::enter))
-            raster::toggle(*pipeline);
+        controls.update(input, seconds, *pipeline);
         time += seconds;
         lookTime += seconds;
         const auto choose = [&](host::Key key, Look next) {
@@ -86,11 +77,6 @@ class MyGame final : public host::Game {
         choose(host::Key::digit1, looks::standard);
         choose(host::Key::digit2, looks::toon);
         choose(host::Key::digit3, looks::third(look));
-        if (input.pressed(host::Key::digit4)) {
-            motionFilter = !motionFilter;
-            pipeline->reset(); // A fair comparison starts without history from the other setting.
-        }
-        output.update(input, seconds);
 
         // Backtick flies the camera. Press it again to return.
         const bool flying = flight.update(input, seconds, camera(1));
@@ -138,24 +124,8 @@ class MyGame final : public host::Game {
     }
 
     void draw(unsigned width, unsigned height) override {
-        gpu::Lighting light; // Sky and sun come from "scene" in game.json.
-        light.clear = vec4(world->sky, 1);
-        light.direction = glm::normalize(world->sunToward);
-        light.radiance = world->sunLight;
-        gpu::Effects effects = raster::effects(); // Fog, occlusion and reflections per level.
-        effects.center = position; // The sun map follows the player. Cascades follow the camera.
-        effects.extent = 12;
-        effects.bias = .01f;
-        effects.indirect = effects.bounceRadius = 0;
-        effects.samples = 1;
-        effects.packedMotion = true; // Animated models report how they moved, so they leave no trail.
-        effects.environmentScale = .6f;
-        effects.finish = {.filmic = true, .contrast = 1.05f, .saturation = 1.1f, .bloom = raster::level().bloom};
-        raster::bloom(effects, motionFilter); // The pyramid, or key 4's motion filter.
-        // Medium and High meter the view (raster.hpp). Mean metering pulls every scene to mid-grey, so a bright
-        // scene needs positive compensation: this one meters at EV100 1.57 and was lit for EV100 -0.26, so +1.8 EV.
-        effects.exposure = output.exposure(raster::level().autoExposure, 1.8f);
-        output.apply(*pipeline);
+        const auto light = raster::lighting(*world);
+        const auto effects = raster::frame(position, controls.motionFilter, controls.output, *pipeline);
         const float aspect = float(width) / float(height);
         auto shot = flight.active() ? flight.camera(aspect) : camera(aspect);
         // Keep at least the horizontal field of a 3:5 window as the player turns.
@@ -165,9 +135,9 @@ class MyGame final : public host::Game {
                                      .sampling = render::Sampling::temporal};
         pipeline->resize(width, height);
         (void)world->stage.sync(*pipeline); // Send what was loaded, spawned or removed before HUD and draw.
-        pipeline->setHud(hud.draw(width, height, time, world->text, motionFilter, animation, problem,
-                                  output.status(*pipeline, raster::level().autoExposure)));
-        observed.draw(*pipeline, view, light, effects, world->stage.policy(), raster::cascades() ? raster::level().cascades : 0);
+        pipeline->setHud(hud.draw(width, height, time, world->text, controls.motionFilter, animation, problem,
+                                  controls.status(*pipeline)));
+        observed.draw(*pipeline, view, light, effects, world->stage.policy(), raster::level().cascades);
     }
 };
 

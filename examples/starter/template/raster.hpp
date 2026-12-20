@@ -1,5 +1,6 @@
 #pragma once
-#include "host/game.hpp"
+#include "host/hud.hpp"
+#include "looks.hpp"
 
 #include <engine/device/pipeline.hpp>
 
@@ -52,43 +53,63 @@ inline constexpr Level levels[]{
 inline const Level& level() {
     return levels[unsigned(host::preset)];
 }
-// A pipeline has either a second raster profile or shadow pages.
-inline bool cascades() {
-    return !switchQuality && level().cascades > 0;
-}
+inline bool cascades() { return level().cascades > 0; }
 
+// For a game that uses only the chosen level, including the recipe examples.
 inline engine::gpu::Quality quality(const engine::materials::Environment& sky) {
     engine::gpu::Quality q{.shadowResolution = level().shadowMap, .photometric = true, .environment = &sky};
-    // Automatic exposure and HDR output. See docs/exposure.md. Low has no automatic exposure but
-    // keeps the pass so key 5 can turn on HDR. It builds the output pipelines and zeroes two small
-    // buffers at startup: about 8 ms of a 320 ms start on the RTX 4090 test machine.
-    q.outputPass = true;
-    // Levels with bloom reserve the pyramid (Finish::bloomFilter): two compute programs at startup
-    // and images from half the view size down. See docs/finish.md#bloom-pyramid.
+    q.outputPass = true; // Keep key 5 even without automatic exposure.
     q.bloomPyramid = level().bloom > 0;
-    if constexpr (switchQuality) {
-        q.sceneSamples = performance.sceneSamples;
-        q.shadowResolution = performance.shadowResolution;
-        q.alternateRaster = fine;
-    }
-    if (cascades()) {
-        q.shadowPages = level().cascades;
-        q.pageSize = level().pageSize;
-    }
-    q.ambientOcclusion = !switchQuality && level().occlusion.enabled; // Refuses a second raster profile.
-    q.fogTile = switchQuality ? 0 : level().fogTile; // Fog cannot be combined with a second profile.
-    q.screenReflections = !switchQuality && level().reflections; // Nor can reflections.
+    q.sunCascades = level().cascades;
+    q.sunDistance = level().sunDistance;
+    q.pageSize = level().pageSize;
+    q.ambientOcclusion = level().occlusion.enabled;
+    q.fogTile = level().fogTile;
+    q.screenReflections = level().reflections;
     return q;
 }
-// The effects a level asks for. main.cpp sets the rest each frame.
+
+// Reserve the union once. Cascaded levels use their page viewport and share the larger
+// fallback sun map. A level without cascades uses the small map directly.
+inline engine::gpu::Quality prepared(const engine::materials::Environment& sky) {
+    auto q = quality(sky);
+    q.shaders = looks::shaders;
+    for (const auto& entry : levels) {
+        q.shadowPages = std::max(q.shadowPages, entry.cascades);
+        q.pageSize = std::max(q.pageSize, entry.pageSize);
+        q.bloomPyramid |= entry.bloom > 0;
+        q.ambientOcclusion |= entry.occlusion.enabled;
+        q.screenReflections |= entry.reflections;
+        if (entry.fogTile)
+            q.fogTile = q.fogTile ? std::min(q.fogTile, entry.fogTile) : entry.fogTile;
+    }
+    // With these opt-ins use one sun map. Enabling the extra Enter profile as well
+    // produces the engine's named refusal instead of silently turning an effect off.
+    const bool single = q.ambientOcclusion || q.screenReflections || q.fogTile;
+    q.shadowResolution = single && !switchQuality ? levels[2].shadowMap : levels[0].shadowMap;
+    if (switchQuality)
+        q.alternateRaster = fine;
+    else if (!single && levels[0].shadowMap != levels[2].shadowMap)
+        q.alternateRaster = engine::gpu::RasterProfile{1, levels[2].shadowMap};
+    return q;
+}
+
+inline void select(engine::gpu::Pipeline& pipeline) {
+    auto profile = pipeline.rasterProfile();
+    if constexpr (!switchQuality) {
+        const auto q = [](const Level& l) { return l.occlusion.enabled || l.reflections || l.fogTile; };
+        if (!std::ranges::any_of(levels, q))
+            profile.shadowResolution = cascades() ? levels[2].shadowMap : levels[0].shadowMap;
+    }
+    pipeline.selectRaster(profile, level().cascades, level().sunDistance, cascades() ? level().pageSize : 0);
+}
+
 inline engine::gpu::Effects effects() {
     engine::gpu::Effects fx;
-    if (!switchQuality && level().fogTile)
+    if (level().fogTile)
         fx.fog.extinction = level().fogExtinction;
-    // Screen-space strength 0 to 1 when reserved. Effects::screenReflections keeps its defaults.
-    fx.reflections = !switchQuality && level().reflections ? 1.f : 0.f;
+    fx.reflections = level().reflections ? 1.f : 0.f;
     fx.ambientOcclusion = level().occlusion;
-    fx.ambientOcclusion.enabled = fx.ambientOcclusion.enabled && !switchQuality;
     return fx;
 }
 // Bloom of every frame. The pyramid keeps the light of small moving highlights steady. Key 4 (the
@@ -103,7 +124,32 @@ inline void bloom(engine::gpu::Effects& effects, bool motionFilter) {
         effects.finish.bloom = pyramidBloom;
     }
 }
-// Call after every new pipeline. Without cascades the sun map follows effects.center.
+inline engine::gpu::Lighting lighting(const host::World& world) {
+    engine::gpu::Lighting light;
+    light.clear = glm::vec4(world.sky, 1);
+    light.direction = glm::normalize(world.sunToward);
+    light.radiance = world.sunLight;
+    return light;
+}
+
+inline engine::gpu::Effects frame(glm::vec3 player, bool motionFilter, host::OutputSwitch& output,
+                                  engine::gpu::Pipeline& pipeline) {
+    auto fx = effects();
+    fx.center = player;
+    fx.extent = 12;
+    fx.bias = .01f;
+    fx.indirect = fx.bounceRadius = 0;
+    fx.samples = 1;
+    fx.environmentScale = .6f;
+    fx.finish = {.filmic = true, .contrast = 1.05f, .saturation = 1.1f, .bloom = level().bloom};
+    bloom(fx, motionFilter);
+    // Mean metering at EV100 1.57 vs the authored -0.26 calls for +1.8 EV.
+    fx.exposure = output.exposure(level().autoExposure, 1.8f);
+    output.apply(pipeline);
+    return fx;
+}
+
+// Compatibility helper for games that still fit their own pages.
 inline void shadows(engine::gpu::Pipeline& pipeline) {
     if (cascades())
         pipeline.setSunCascades(level().cascades, level().sunDistance);
@@ -114,4 +160,35 @@ inline void toggle(engine::gpu::Pipeline& pipeline) {
     // An unprepared request leaves the current profile active.
     (void)pipeline.selectRaster(next);
 }
+struct Controls {
+    host::OutputSwitch output;
+    bool motionFilter = false;
+    host::Preset active = host::preset;
+
+    void choose(engine::gpu::Pipeline& pipeline, std::string& problem) {
+        try {
+            select(pipeline);
+            active = host::preset;
+        } catch (const std::invalid_argument& error) {
+            host::preset = active;
+            problem = error.what();
+        }
+    }
+    void update(const host::Input& input, float seconds, engine::gpu::Pipeline& pipeline) {
+        if (switchQuality && input.pressed(host::Key::enter))
+            toggle(pipeline);
+        if (input.pressed(host::Key::digit4)) {
+            motionFilter = !motionFilter;
+            pipeline.reset();
+        }
+        output.update(input, seconds);
+    }
+    void reload(std::unique_ptr<engine::gpu::Pipeline>& pipeline, host::World& world, const engine::gpu::Config& config,
+                const engine::materials::Environment& sky) {
+        host::restartRenderer(pipeline, world, config, [&] { return prepared(sky); });
+        output.configured = nullptr;
+        select(*pipeline);
+    }
+    std::string status(const engine::gpu::Pipeline& pipeline) const { return output.status(pipeline, level().autoExposure); }
+};
 } // namespace raster

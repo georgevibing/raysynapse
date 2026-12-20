@@ -83,7 +83,7 @@ engine_stage_bloom(game) # Quality::bloomPyramid on Medium and High (raster.hpp)
 engine_stage_photometric(game)
 engine_stage_fog(game)
 engine_stage_hud(game)
-# Your surface shaders. List the same names in Quality::shaders in main.cpp.
+# Your surface shaders. List the same names in looks.hpp, used by raster.hpp.
 engine_stage_material(game NAME toon SOURCE shaders/toon.slang)
 engine_stage_material(game NAME dissolve SOURCE shaders/dissolve.slang)
 # VERTEX also stages the vertex programs for a shader that defines materialVertex.

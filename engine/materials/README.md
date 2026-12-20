@@ -73,6 +73,8 @@ The default device uses the single packed UV pair. The [ordinary glTF importers]
 
 ## Save and load libraries
 
+In a disconnected build, point `FETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON` at an extracted 3.12.0 source directory containing `CMakeLists.txt`. `FETCHCONTENT_FULLY_DISCONNECTED=ON` prevents even the manual archive download. If the target is missing, CTest shows both JSON checks as skipped and configuration prints the recovery step.
+
 Enable `ENGINE_MATERIAL_JSON` and link `engine::material-io` for a runtime that reads sidecars. Provide `nlohmann_json::nlohmann_json` or install version 3.12.0. Turning on `ENGINE_BUILD_EDITOR` also enables this target and supplies the pinned dependency.
 
 ```json
