@@ -93,3 +93,21 @@ Contact, leaks, thin casters and the regression bound pass. The 0 limit is repor
 - Refusals. Each refused combination throws and names both settings.
 
 The `-nofog` twins of the stability, pan, target and resize shots draw the same frames without fog and are reported beside them, so a difference the scene makes on its own is not taken for the fog's. Build with `-DKIT_CHECK_COST=ON` and run `kit-check --fog-cost` for the indicative D3D12 cost per grid.
+
+## Screen-space reflections
+
+`kit-check <new folder> --reflections [--debug]` draws 130 shots of [screen-space reflections](../../docs/reflections.md) from [reflect.hpp](reflect.hpp) and writes `reflections.json`. `node examples/kit-check/check.mjs --reflections <folder>` runs [reflect.mjs](reflect.mjs) on them. In the browser use `--reflections --web <player folder> <new folder>`; the run fails on any WebGPU error. Measured shots read `Effects::measurement` exposed radiance with single sampling. The limits were fixed before the first run and every check has a control that must fail.
+
+- Mirror. An unlit post on a metal floor at roughness 0.05: the reflection's edges within 1 px of the post mirrored in the floor, row by row, at 1× and 4×, in perspective and orthographic views and with an environment; its value the post times the split-sum weight within 3%; and never above the post times Schlick's Fresnel. Controls: the reference 2 px aside, half strength, 0.9 of Schlick. The edges are not met near the tip ([limits](../../docs/reflections.md#limits)).
+- Rough. At roughness 0.4 the reflection's edge is 1.5 times wider far from contact than near it in a single frame (not met), and over 30 temporal frames the per-pixel deviation's 99th percentile is at most 1.5 SDR codes. Controls: the mirror floor, and strength alternating every frame.
+- Edge fade. Rays leaving the image fade: no step above 2 codes between neighbouring columns. Control: `edgeFade` 0.01.
+- Empty mirror. A mirror with nothing to reflect is within 1 code of the pass at strength 0. Control: the post above it.
+- Thin post. A thin post between a mirror wall and a far wall adds at most 0.5% red pixels outside its analytic reflection (not met with the default thickness). Control: thickness 100 m.
+- Cut. Two frames after a cut no reflection of the old view remains, within 2 codes of a new pipeline. Control: no cut.
+- Rolling ball. Its reflection lags its mirror image by at most one frame of motion plus a pixel; the trail is reported. Control: the image three frames ahead.
+- Render target. A target drawn after another in each batch matches the target drawn alone within 2 codes. Control: the other target.
+- Off. Strength 0 draws the same bytes as a pipeline without the pass. Control: strength 1.
+- Fog. The reflection's error against the true path through the fog is reported.
+- Refusals. Each refused combination throws naming both settings, and the next valid draw works.
+
+Build with `-DKIT_CHECK_COST=ON` and run `kit-check --reflections-cost` for the indicative D3D12 cost per tier.

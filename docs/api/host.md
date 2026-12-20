@@ -148,6 +148,7 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `float sunDistance = 0`
 - `unsigned fogTile = 0` — Volumetric fog in froxels of fogTile² pixels and 64 depth slices, lit by the sun through its shadows. Zero builds no fog. fogExtinction is the share of light lost per metre: .01 keeps 37% of the light from 100 m away. Off by default: beam edges still widen while the camera pans (docs/fog.md#limits).
 - `float fogExtinction = 0`
+- `bool reflections = false` — Screen-space reflections on glossy surfaces (roughness under 0.5), traced in the previous frame. Off by default: objects thinner than 0.3 m smear in their reflection, and in a single frame a rough reflection keeps the width of its object (docs/reflections.md#limits).
 
 ### `Moves`
 - `bool drive(host::World& world, const host::Model& model, const glm::mat4& placed, float seconds, float speed, float turn, glm::vec3 eye)` — Pose the player for this frame. speed is 0 standing to 1 walking, turn is radians per second (left is positive) and eye is a point in the world the head follows. False when the model has no animation or its graph cannot be built: play a clip instead.

@@ -2,6 +2,38 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Reflect the screen in glossy surfaces
+
+**20 December 2026 · S3 · Screen-space reflections on the stock photometric raster path, D3D12 and WebGPU. Experimental: every control fails as it must on both backends; 6 checks are not met on either (mirror edges near the tip in four variants, rough widening in one frame, thin-post smear) and are parked.** Based on `7444827`, branch `baseline/reflect`. Guide: [screen-space reflections](reflections.md).
+
+**Design.** The scene pass traces each glossy opaque pixel in the previous frame's history (colour and axial depth) with a dithered linear march in homogeneous screen space, McGuire and Mara's interval test and binary refinement; rough surfaces fan four rays and read a half-size prefiltered pyramid at the cone's level (Uludag). The hit replaces the environment's base-lobe reflection by confidence. Compared: Stachowiak 2015 (needs its own resolve and history), Uludag's Hi-Z trace (needs a depth pyramid; the colour pyramid was taken), Godot (same ingredients, hard roughness cut).
+
+**Checks** (`kit-check --reflections --debug` then `check.mjs --reflections`; web with `--web`), limits frozen in `5c31ddd` before the first run:
+
+| Check | D3D12 | WebGPU | Limit | Control |
+|---|---|---|---|---|
+| Mirror colour, 25/50/75% height, 1×, 4×, orthographic | 0.15% worst | same | 3% | half strength fails (50%) |
+| Mirror energy, also with environment | below Schlick | same | ≤ post × Schlick | 0.9 × Schlick fails |
+| Mirror edges, perspective / 4× / orthographic / environment | 8 / ∞ (1 row) / 5 / 8 px in the last rows | same | 1 px | 2 px aside fails |
+| Rough widens, one frame | 28 → 28 px | same | far ≥ 1.5 × near | mirror fails |
+| Rough noise, 30 temporal frames | 0.670 codes | 0.657 | 1.5 | strength flicker 6.51 fails |
+| Edge fade | 1.00 code | same | 2 | edgeFade 0.01: 5.25 fails |
+| Empty mirror | 1 code | same | 1 | post above: 53 fails |
+| Thin post smear | 58.1% | same | 0.5% | thickness 100: 761% fails |
+| Cut, 2 frames later | 0.00 | same | 2 | no cut: 3.80 fails |
+| Ball lag at 2.4 m/s | 4.36 px (frame 3.64), trail 240 px | 4.37 px | 4.64 px | 3 frames ahead: 15.3 fails |
+| Render target in a batch | 0.00 | same | 2 | other target: 51.25 fails |
+| Off path (strength 0) | 0 bytes | same | 0 | strength 1 differs |
+| Fog error, 0.08 /m absorbing | −23.5% | same | reported | – |
+
+Harness fixes made after the first run, none widening a limit: measured shots use single sampling (the first run was refused); the thin post moved from the floor to a mirror wall (on a floor the control did not fail, as a floor's rays stay in their own column); edge fade is measured along rows (the column control did not fail); the render-target shot draws two targets, as the first design drew a window frame between target frames, which by design restarts targets; the ball mask threshold went from 2× to 1.3× dominance (the first mask caught nothing); the edge width is read from a 5-row mean outward from the peak. Renderer fixes after the first run: the dither restarts on a cut (cut 2.42 → 0.00), a grazing margin (empty mirror 2 → 1 code), the rough fan, and the descriptor table rebound when shadow pages switch heaps (found by District under the D3D12 debug layer).
+
+**Off path.** Byte-identical against `7444827` builds: kit-check default run 3,237 files, stage-check 138, starter 180 frames at each of Low, Medium and High, District 501 frames (`DISTRICT=manual`).
+
+**In a game.** `DISTRICT=manual,wet` 501 frames under the D3D12 debug layer with 0 messages, and frames 150 and 300 in Chromium on the RTX 4090 with no errors: the crowd and blocks show in the wet street on both. The starter's High preset with `reflections = true` drew 180 frames with 0 debug messages; its rough floor shows no visible reflection. The starter keeps it off because of the parked thin-object smear.
+
+**Cost** (`kit-check --reflections-cost`, D3D12, 1672 × 941, shared GPU): medium on a mirror floor adds 0.14 ms, on a roughness 0.4 floor 0.48 ms; high on rough 0.80 ms. Pyramid 5.5 MB per 1080p view.
+
 ## Specks on curved ground under a low sun
 
 **20 December 2026 · rendering S1b · Reduced, remainder parked.** Based on `b87666d`. With a low sun, sun cascades and nested sun pages drew dark specks on the lit slopes of rolling ground, and the specks crawled as the camera moved. A new test step, `kit-check --receiver`, counts them. Four changes were tried. The third, a per-tap reference that never moves away from the light (k = 1), shipped in round 3. It cuts the specks by about 1,000 times with cascades at 1× and 40 times with nested pages, but it does not meet the frozen limit of 0. The remainder is [parked](roadmap.md#parked-issues).
