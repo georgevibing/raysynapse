@@ -41,8 +41,8 @@ function(kit_check_fsr)
     kit_fsr_insert("reverse = quality.reversedDepth;" [=[
         reverse = quality.reversedDepth;
         readableDepth = quality.temporalScale != TemporalScale::off && quality.sceneSamples == 1;]=])
-    kit_fsr_insert("list.SetGraphicsRootConstantBufferView(0, base);" [=[
-        auto displayConstants = base;
+    kit_fsr_insert("list.SetGraphicsRootConstantBufferView(0, resolveBase);" [=[
+        auto displayConstants = resolveBase;
         if (packet.temporal.scale != TemporalScale::off && raster->profile.sceneSamples == 1) {
             auto& depth = offscreen ? offscreen->images[TargetView::DEPTH] : raster->window.depth;
             displayConstants = references.resolve(context, list, outputSlot, offscreen ? offscreen->cursor : cursor,

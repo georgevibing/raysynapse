@@ -32,6 +32,21 @@ The prior half-size, one-sample sequence failed at just one uniform pixel-frame.
 
 Reject both. Keep dilated nearest motion where the neighbourhood agrees. Test each tap against previous depth and reject the departing surface. The two-code limits still apply to uniform reveals after two frames and bright trails after three. Reopen with independently sampled background coverage at disocclusions. Changing spatial support alone affects nearby lines.
 
+### Finer history
+
+The output-sized fallback moved the lock out of depth. It matched every scored value in the previous shared run on each player. Where memory and binding limits allow, the [opt-in](lighting-motion.md#cost) follows four colour and depth samples per output pixel. The separate lock carries coverage and the brightness and depth behind the ridge. It expires after eight frames without a new observation, or sooner on inconsistent depth, motion or shading.
+
+The first version followed the rear surface under a detected ridge. Native 1× gave 0.22395 motion error, 81.88% contrast and 1,512 lost. At 50% the grille still collapsed to one or two black bars. The error ratio reached 0.76041, above 0.70. Each player missed 234 gates including controls. Following the rear surface whenever the neighbourhood moved together removed those bars. This second version is the experimental enhanced tier. Its 50% contrast fell from 71.22% to 66.30% and it lost more tiles. The slats still fade. Across all readings 76 improved on Windows and 77 in Chromium, with 102 worse on each. Keep this trade visible. Neither version changes stock.
+
+| Two-times history at 1× | Motion ratio | Contrast | Lost | Top / border / interior | Reveal | Bright trail | Still vs native |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Original limit | ≤0.70 | ≥90% | 0 | ≤3 / 0 / 0 | ≤2 | ≤2 | ≤2 |
+| Native | 0.21308 / 0.21309 | 82.03% | 1,512 | 10 / 0 / 0 | 0.49144 | 0 | — |
+| 67% | 0.24421 / 0.24420 | 78.81% | 1,538 | 13 / 0 / 0 | 0.49144 | 0 | 109 |
+| 50% | 0.27948 / 0.27949 | 66.30% | 5,794 / 5,795 | 15 / 0 / 0 | 5.31793 | 0 | 94 |
+
+Pairs give D3D12 then WebGPU. Motion met the limit at all three scales. Contrast and lost counts earned **reference parity** at all three. So did top-edge jumps at native and 67%, and reveal and still at 50%. All these still miss the original limits. The 67% still and 50% top edge also missed reference parity. Keep FSR in the test host. It offered no clear win. In the 120-frame pan, 117, 267 and 307 of 6,912,000 pixel-frames per scale differed by more than two codes between players. Peaks were 34, 56 and 67. The 67% peak at (211,120) on frame 10 is on the bright wire.
+
 ### P4.1 receiver withdrawal
 
 The first lit room frame at tick 61 matched retained single on 12,096 direct seed cells. Rotating the visibility disk changed propagation on 5,025 cells by up to 0.02291825 linear. Receiver reuse first changed the return at tick 62 by at most 0.000182986. On still frames 000 → 001 the grid was stable. Jitter had already changed depth at the sphere and jambs before the resolve, giving 18 / 24 / 18 codes against zero on single.
