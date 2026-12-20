@@ -1,0 +1,253 @@
+// CPU contracts for screen-space reflections: the ray march of shaders/reflections.slang against a
+// synthetic depth image of a floor, a far wall and a thin post, with analytic answers. Also the
+// fades, the cone level, the per-view source and validation.
+#include "reflections.hpp"
+#include <cmath>
+#include <cstdio>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+using namespace engine::gpu;
+using engine::render::Perspective;
+int failures = 0;
+void expect(bool ok, const std::string& what) {
+    if (!ok) {
+        std::fprintf(stderr, "reflections: FAILED %s\n", what.c_str());
+        ++failures;
+    }
+}
+template <class F> void rejects(F&& f, const char* field) {
+    try {
+        f();
+    } catch (const std::invalid_argument& e) {
+        expect(std::string(e.what()).find(field) != std::string::npos, std::string("message names ") + field);
+        return;
+    }
+    expect(false, std::string("rejects ") + field);
+}
+
+// Axis-aligned boxes and a floor plane at y = 0, traced per pixel centre into axial depth.
+struct Box {
+    glm::vec3 lo, hi;
+};
+struct Scene {
+    bool floor = true;
+    std::vector<Box> boxes;
+    std::optional<float> rayHit(glm::vec3 o, glm::vec3 d) const {
+        std::optional<float> best;
+        const auto keep = [&](float t) {
+            if (t > 0 && (!best || t < *best))
+                best = t;
+        };
+        if (floor && d.y < 0)
+            keep(-o.y / d.y);
+        for (const auto& b : boxes) {
+            float t0 = 0, t1 = 1e9f;
+            bool ok = true;
+            for (int a = 0; a < 3 && ok; ++a) {
+                if (std::abs(d[a]) < 1e-9f) {
+                    ok = o[a] >= b.lo[a] && o[a] <= b.hi[a];
+                    continue;
+                }
+                float ta = (b.lo[a] - o[a]) / d[a], tb = (b.hi[a] - o[a]) / d[a];
+                if (ta > tb)
+                    std::swap(ta, tb);
+                t0 = std::max(t0, ta);
+                t1 = std::min(t1, tb);
+                ok = t0 <= t1;
+            }
+            if (ok)
+                keep(t0);
+        }
+        return best;
+    }
+};
+struct Image {
+    glm::uvec2 size;
+    std::vector<float> depth;
+    float operator()(int x, int y) const { return depth[size_t(y) * size.x + size_t(x)]; }
+};
+Image render(const Perspective& camera, const Scene& scene, glm::uvec2 size) {
+    Image image{size, std::vector<float>(size_t(size.x) * size.y)};
+    for (unsigned y = 0; y < size.y; ++y)
+        for (unsigned x = 0; x < size.x; ++x) {
+            const auto ray = camera.ray((float(x) + .5f) / float(size.x), (float(y) + .5f) / float(size.y));
+            const auto t = scene.rayHit(ray->origin, ray->direction);
+            image.depth[size_t(y) * size.x + x] =
+                t ? glm::dot(ray->origin + ray->direction * *t - camera.eye, camera.forward) : 0.f;
+        }
+    return image;
+}
+glm::vec2 pixelOf(const Perspective& camera, glm::vec3 p, glm::uvec2 size) {
+    return camera.project(p)->uv * glm::vec2(size);
+}
+
+detail::ReflectionConstants constantsFor(const Perspective& camera, glm::uvec2 size, ScreenReflections r = {}) {
+    detail::ReflectionSource source;
+    source.store(camera, 1, size, false);
+    return detail::reflectionConstants(source, source.usable(false, size), 1, r, 0);
+}
+
+detail::ReflectionHit march(const Perspective& camera, const Image& image, glm::vec3 origin, glm::vec3 direction,
+                            const ScreenReflections& r = {}, float dither = .5f) {
+    const auto c = constantsFor(camera, image.size, r);
+    return detail::reflectionMarch(origin, glm::normalize(direction), c, image.size, dither,
+                                   [&](int x, int y) { return image(x, y); });
+}
+
+const Box wall{{-20, 0, -5.5f}, {20, 20, -5}};
+const Box post{{-.1f, 0, -2.1f}, {.1f, 3, -1.9f}};
+
+void wallHit(const Perspective& camera, const char* name) {
+    const glm::uvec2 size{320, 180};
+    const auto image = render(camera, Scene{true, {wall}}, size);
+    const glm::vec3 origin{.4f, 1, 0}, direction = glm::normalize(glm::vec3(.1f, .2f, -1));
+    // The wall's front face is z = -5: travel 5 along -z.
+    const glm::vec3 expected = origin + direction * (5 / -direction.z);
+    for (const float dither : {0.f, .25f, .5f, .99f}) {
+        const auto hit = march(camera, image, origin, direction, {}, dither);
+        const auto target = pixelOf(camera, expected, size);
+        expect(hit.hit(), std::string(name) + ": a ray toward the wall hits it");
+        expect(glm::length(hit.pixel - target) <= 1, std::string(name) + ": the hit is within a pixel of the wall point (" +
+                                                       std::to_string(glm::length(hit.pixel - target)) + " px)");
+        const float distance = glm::length(expected - origin) / 20;
+        expect(std::abs(hit.travelled - distance) < .02f, std::string(name) + ": travelled share of maxDistance");
+    }
+}
+} // namespace
+
+int main() {
+    const glm::uvec2 size{320, 180};
+    Perspective camera{{0, 1.5f, 5}, {0, 0, -1}, 1.f, 16.f / 9, .1f, 200};
+    wallHit(camera, "perspective");
+    Perspective parallel = camera;
+    parallel.orthoHeight = 6;
+    wallHit(parallel, "orthographic");
+
+    // Up into empty sky: no surface anywhere along it.
+    {
+        const auto image = render(camera, Scene{true, {}}, size);
+        expect(!march(camera, image, {0, 0, 0}, {0, 1, -1}).hit(), "a ray into the sky misses");
+        // The same ray toward where the wall would be.
+        expect(!march(camera, image, {.4f, 1, 0}, {.1f, .2f, -1}).hit(), "a ray with no wall behind misses");
+        // Toward the camera: it reaches the previous eye plane and stops without folding over.
+        expect(!march(camera, image, {0, 1, 0}, {0, .1f, 1}).hit(), "a ray toward the eye misses");
+    }
+    // Shorter than the wall: a maxDistance that ends before it is a miss, not a far hit.
+    {
+        const auto image = render(camera, Scene{true, {wall}}, size);
+        ScreenReflections r;
+        r.maxDistance = 3;
+        expect(!march(camera, image, {.4f, 1, 0}, {.1f, .2f, -1}, r).hit(), "maxDistance ends the ray");
+    }
+    // A thin post in front of the wall. A ray that starts behind the post and passes behind it in
+    // the image continues to the wall instead of stopping on the post.
+    {
+        const auto image = render(camera, Scene{true, {wall, post}}, size);
+        const glm::vec3 origin{0, .3f, -3}, direction = glm::normalize(glm::vec3(.15f, .2f, -1));
+        const glm::vec3 expected = origin + direction * (2 / -direction.z);
+        const auto hit = march(camera, image, origin, direction);
+        const auto start = pixelOf(camera, origin, size);
+        expect(image(int(start.x), int(start.y)) < 7.5f, "the origin is hidden behind the post in the image");
+        expect(hit.hit() && glm::length(hit.pixel - pixelOf(camera, expected, size)) <= 1,
+               "a ray behind the thin post reaches the wall");
+        // Negative control: with a thickness deeper than the gap the post captures the ray.
+        ScreenReflections thick;
+        thick.thickness = 5;
+        const auto wrong = march(camera, image, origin, direction, thick);
+        expect(wrong.hit() && glm::length(wrong.pixel - pixelOf(camera, expected, size)) > 4,
+               "control: a thickness of 5 m stops the ray on the post");
+    }
+    // A ray that leaves the image misses.
+    {
+        const auto image = render(camera, Scene{true, {wall}}, size);
+        expect(!march(camera, image, {0, 1, 0}, {1, 0, -.05f}).hit(), "a ray leaving the image misses");
+    }
+    // Mirror floor, nothing above: rays from every floor pixel must not hit the floor itself.
+    {
+        const auto image = render(camera, Scene{true, {}}, size);
+        unsigned self = 0, tried = 0;
+        for (unsigned y = size.y / 2 + 2; y < size.y; y += 3)
+            for (unsigned x = 0; x < size.x; x += 7) {
+                const auto ray = camera.ray((float(x) + .5f) / float(size.x), (float(y) + .5f) / float(size.y));
+                const auto t = -ray->origin.y / ray->direction.y;
+                const glm::vec3 p = ray->origin + ray->direction * t;
+                const glm::vec3 r = glm::reflect(ray->direction, glm::vec3(0, 1, 0));
+                ++tried;
+                for (const float dither : {0.f, .5f, .9f})
+                    self += march(camera, image, p, r, {}, dither).hit();
+            }
+        expect(tried > 100 && self == 0, "no floor pixel reflects the floor (" + std::to_string(self) + " self hits)");
+    }
+
+    // Fades, cone and constants.
+    {
+        const auto c = constantsFor(camera, size);
+        expect(detail::reflectionFade({0, 90}, size, .1f, .1f, c) == 0, "the image edge fades to zero");
+        expect(detail::reflectionFade({160, 90}, size, .1f, .1f, c) == 1, "the centre keeps full confidence");
+        expect(detail::reflectionFade({160, 90}, size, 1, .1f, c) == 0, "the end of maxDistance fades to zero");
+        expect(detail::reflectionFade({160, 90}, size, .1f, .5f, c) == 0, "maxRoughness fades to zero");
+        expect(detail::reflectionFade({160, 90}, size, .1f, .37f, c) == 1, "below 0.75 maxRoughness is untouched");
+        float last = -1;
+        bool monotonic = true;
+        for (float x = 0; x <= 40; x += 1) {
+            const float f = detail::reflectionFade({x, 90}, size, .1f, .1f, c);
+            monotonic &= f >= last;
+            last = f;
+        }
+        expect(monotonic, "the edge fade rises without a step");
+        expect(detail::reflectionLevel(.05f, 300) == 0, "a 0.05 mirror reads the full image");
+        expect(detail::reflectionLevel(.4f, 50) < detail::reflectionLevel(.4f, 200),
+               "a rough reflection blurs more with distance");
+        expect(detail::reflectionLevel(.3f, 200) < detail::reflectionLevel(.5f, 200), "and with roughness");
+        expect(detail::reflectionLevel(1, 4000) == float(detail::reflectionLevels), "the level is bounded");
+    }
+    // The source survives colour cuts but not host cuts, sizes or measurement frames.
+    {
+        detail::ReflectionSource source;
+        expect(!source.usable(false, size), "nothing to read before the first frame");
+        source.store(camera, .5f, size, false);
+        expect(source.usable(false, size), "the next frame reads it");
+        expect(!source.usable(true, size), "a host cut does not");
+        expect(!source.usable(false, {size.x, size.y + 1}), "a new size does not");
+        auto c = detail::reflectionConstants(source, false, 1, {}, 0);
+        expect(c.limits.x == 0, "an unusable source uploads zero strength");
+        c = detail::reflectionConstants(source, true, .7f, {}, 65);
+        expect(c.limits.x == .7f && c.eye.w == 2 && c.forward.w == 1, "strength, 1 / gain and the dither frame");
+        source.store(camera, 1, size, true);
+        expect(!source.usable(false, size), "a measurement frame stores lux, not colour");
+        const auto low = detail::reflectionTier(ReflectionQuality::low);
+        const auto high = detail::reflectionTier(ReflectionQuality::high);
+        expect(low.steps == 16 && low.refinements == 4 && high.steps == 64 && high.refinements == 6, "tiers");
+    }
+    // Validation names the setting.
+    {
+        ScreenReflections r;
+        detail::validateReflections(1, r);
+        detail::validateReflections(0, r);
+        rejects([&] { detail::validateReflections(1.5f, r); }, "Effects::reflections");
+        rejects([&] { detail::validateReflections(NAN, r); }, "Effects::reflections");
+        auto bad = r;
+        bad.maxRoughness = 0;
+        rejects([&] { detail::validateReflections(1, bad); }, "maxRoughness");
+        bad = r;
+        bad.maxDistance = 0;
+        rejects([&] { detail::validateReflections(1, bad); }, "maxDistance");
+        bad = r;
+        bad.thickness = -1;
+        rejects([&] { detail::validateReflections(1, bad); }, "thickness");
+        bad = r;
+        bad.edgeFade = 1;
+        rejects([&] { detail::validateReflections(1, bad); }, "edgeFade");
+        bad = r;
+        bad.quality = ReflectionQuality(7);
+        rejects([&] { detail::validateReflections(1, bad); }, "quality");
+    }
+    if (failures)
+        return 1;
+    std::puts("reflections: all checks passed");
+    return 0;
+}
