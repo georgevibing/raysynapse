@@ -25,9 +25,9 @@ The [starter](../examples/starter/template/raster.hpp) turns it on in Medium and
 | Light | Darkened |
 |---|---|
 | `Lighting::ambient` | Yes |
-| The environment (`Quality::environment`, the atmosphere's sky) and [room probes](local-probes.md) | Yes |
+| The environment (`Quality::environment`, the atmosphere's sky) and [room probes](local-probes.md), including their reflections and clear coat | Yes. Reflections take the same factor as diffuse light, with the bounce colour of the base colour: a crude specular occlusion |
 | One-bounce light (`Effects::indirect`) | Yes |
-| The sun, local lights, emission and reflections | No |
+| The sun, local lights and emission | No |
 
 With `Lighting::ambient`, the environment and bounce at zero, a frame is the same with occlusion on and off, byte for byte.
 
@@ -37,7 +37,7 @@ Every field is in `gpu::AmbientOcclusion`. Rejected values throw `std::invalid_a
 
 | Field | Unit | Default | Range | What it does |
 |---|---|---|---|---|
-| `enabled` | | `false` | | Off records nothing and allocates nothing for the view |
+| `enabled` | | `false` | | Off records nothing. A view that never turned it on allocates nothing; one that did keeps its buffers until it is resized or the pipeline is destroyed |
 | `radius` | m | 0.5 | (0, 16] | Geometry further than this from a surface does not darken it. 0.5 m suits a person-sized scene: a foot on a floor, a chair against a wall. Occluders fade out between 0.9 and 1.1 times the radius |
 | `strength` | | 1 | [0, 1] | 1 applies the whole term, 0 none |
 | `quality` | | `medium` | `low`, `medium`, `high` | Directions × steps per pixel on each side: 2 × 4, 3 × 6, 4 × 10 |
@@ -50,10 +50,18 @@ The pass follows ground-truth ambient occlusion (GTAO, [Jimenez et al. 2016](htt
 
 1. The camera pass writes depth as before. With `Quality::ambientOcclusion` the depth buffer is created readable (D3D12 `R32_TYPELESS`; WebGPU stores it instead of discarding it). At 4× samples the pass reads sample 0 of depth and motion, so occlusion is per pixel, not per sample.
 2. After the camera pass, a compute pass finds, for each pixel and each of a few directions about the view vector, the highest horizon on either side within the radius. It integrates cosine-weighted visibility in closed form between the two horizons and divides by the same integral with nothing above the surface, so a flat open plane gives exactly 1 at every pixel and every angle. Depth is read bilinearly where the four pixels around a sample lie on one plane and from the nearest pixel at an edge, so samples stay on the surface. The normal comes from depth, from the side that predicts the centre better, so a crease or a silhouette does not bend it.
-3. A second compute pass filters 5 × 5 pixels with weights that respect depth and normal edges and cancel the 4 × 4 noise pattern. With temporal sampling it blends the view's last field, found through the camera motion and depth, clipped to what this frame's neighbourhood allows. A surface whose depth does not match starts again. Up to 15 frames are blended.
-4. The next frame's camera pass reads that field through the motion of each surface, tests its depth and scales the ambient, environment, probe and bounce light by the multiple-bounce fit of Jimenez et al. (equation 10) for the surface's base colour, so a white corner does not go grey.
+3. A second compute pass filters 5 × 5 pixels with weights that respect depth and normal edges and cancel the 4 × 4 noise pattern. With temporal sampling it blends the view's last field, found through the camera motion and depth, clipped to what this frame's neighbourhood allows. A surface whose depth does not match starts again. Up to 15 frames are blended. The pass also stores the camera that made the field.
+4. The next frame's camera pass reads that field through the motion of each surface, tests its depth and scales the ambient, environment, probe and bounce light by the multiple-bounce fit of Jimenez et al. (equation 10) for the surface's base colour, so a white corner does not go grey. At 4× samples, where none of the four nearest field pixels has the surface's depth, the closest in depth of the nine around it is used, so no light outline appears between an object and its contact shadow.
 
-Occlusion is one frame late: the field computed after frame n lights frame n + 1. This avoids a second depth pass. A revealed surface whose depth does not match is lit fully for that frame, never darkened. The first frame of a view, `ViewInput::cut`, a size change, new settings, `Pipeline::reset()` or a jump of the camera by more than 0.25 m or about 20° in one frame draws one frame without occlusion. A change of lighting or of other effects keeps the field, because it depends on depth alone. The window and each render target keep their own field.
+Occlusion is one frame late: the field computed after frame n lights frame n + 1. This avoids a second depth pass. A moving object's contact shadow therefore trails it by one frame. A revealed surface whose depth does not match is lit fully for that frame, never darkened. The window and each render target keep their own field.
+
+| On this frame | What it shows | Cost |
+|---|---|---|
+| Nothing changed but the camera and objects | Last frame's field through each surface's motion, blended with earlier fields under temporal sampling | Two dispatches |
+| The renderer restarted motion: a change of lighting, of `Effects` (such as `Effects::center`), of the lens, or anything else that clears the colour history | Last frame's field, found by projecting each surface's world position with the camera stored in the field, since motion is zero on such a frame. No blending: the new field is this frame's alone, and its noise pattern stays still | Two dispatches, without the history read |
+| A cut: the view's first frame, `ViewInput::cut`, `Pipeline::reset()`, a new size or settings, a render target's first frame, or a camera jump of more than 0.25 m or about 20° | No occlusion. The next frame has it again | Two dispatches |
+
+A game that restarts motion every frame, as District does while `Effects::center` follows the player, sees one frame's field each frame: in kit-check it differs from fifteen blended frames by 0.06 codes on average, 1 code at the 99th percentile and 9 at worst. Temporal blending in a walking game therefore depends on the renderer no longer restarting motion when `Effects::center` moves. Until then District, and the starter while the robot walks, draw that single-frame field, and the starter blends only while the robot stands still.
 
 ### Why GTAO
 
@@ -76,16 +84,15 @@ Two compute dispatches per view and frame, after the camera pass. GPU time of th
 | `medium` (default) | 3 × 6 | 0.82–0.85 ms |
 | `high` | 4 × 10 | 1.48–1.55 ms |
 
-Browser times were not measured.
+Browser times were not measured. Re-measured on 20 December 2026 after the reset handling, two runs each: low 0.46–0.47 ms, medium 0.83–0.86 ms and high 1.47–1.52 ms with history; with motion restarted every frame, medium 0.83–0.87 ms and high 1.50–1.60 ms, the same within noise.
 
-- Off costs nothing: with `Quality::ambientOcclusion` false the stock programs, root signature and bind groups are unchanged, and kit-check, stage-check, the starter and District draw the same bytes as before. With it reserved but `Effects::ambientOcclusion.enabled` false a view records no extra pass and allocates nothing.
-- Each view that turns it on holds 12 bytes a pixel: one 4-byte horizon buffer and two 4-byte fields, made on first use and again on a resize. 24.9 MB at 1920 × 1080. Resizing a view replaces them and drains the GPU once.
+- Off costs nothing: with `Quality::ambientOcclusion` false the stock programs, root signature and bind groups are unchanged, and kit-check, stage-check, the starter and District draw the same bytes as before. With it reserved but `Effects::ambientOcclusion.enabled` false a view records no extra pass and allocates nothing new.
+- Each view that turns it on holds 12 bytes a pixel: one 4-byte horizon buffer and two 4-byte fields, plus 128 bytes each for the stored camera, made on first use and again on a resize. 24.9 MB at 1920 × 1080. Turning it off keeps them; resizing a view replaces them and drains the GPU once.
+- Download: the occlusion programs add to a browser player's preloaded `.data`, whether or not the player's quality uses them: 384 KB for District and 702 KB for the starter, whose 12 programs include 4× and atmosphere variants it never draws. Stage only the variants a host uses. The staging command copies into `<target>-shaders` but never deletes, so after a host stops staging a program, delete that folder in the build tree once.
 - Screen-space: geometry off the screen or behind the nearest surface does not occlude. A pillar just out of view stops darkening the floor beside it. Near the side of the screen a turning camera shows this most.
-- Where a floor seen at a grazing angle meets the sky or the far clip plane, its last rows darken: by up to 3% at 15° and 5% at 5°. See the [parked entry](roadmap.md#parked-issues).
-- Moving objects: occlusion is one frame late and the field blends up to 15 frames. In kit-check's pan, 19 to 89 pixels at each checkpoint, next to a moving card and ball, end more than 2 codes darker than the same view held still, at most 5 codes. A still view keeps every pixel but one within 1 code over 120 frames.
-- On moving skinned characters the field is sensitive to small differences in depth and motion: District's GPU and CPU posing, which differ by at most one level without occlusion, differ by 2–30 codes in up to 7400 pixels with it. See the [parked entry](roadmap.md#parked-issues).
-- Photometric raster only. Each of these throws at construction naming both settings: `Tracing::automatic` or `Tracing::required`, `Quality::alternateRaster`, `Quality::differentialMotion`, `Quality::computeBend`, `Quality::jointFiltering`, `Quality::materialMaps`, `Quality::sampleCutouts`, `Quality::separateCoverage`, `Quality::directionalRefinement` and `PageFilter::compact` or `hard`. Without photometric raster it throws `Quality::ambientOcclusion requires Quality::photometric`, and `Effects::ambientOcclusion` without the reservation throws `Effects::ambientOcclusion requires Quality::ambientOcclusion`.
-- Works with 1× and 4× samples, perspective and orthographic cameras, temporal or single sampling, the atmosphere, sun cascades and shadow pages, render targets, surface shaders, cutouts (`Material::cutoff`), CPU and GPU skinning and Stage edits.
+- Moving objects: occlusion is one frame late, and with temporal blending the field keeps a moving occluder's shadow for a few frames. In kit-check, over six checkpoints and outside a 135-pixel strip at each side, a pan with a 2 cm sideways move a frame leaves 423 pixels more than 2 codes darker than the same frame held still, at most 5; a ball rolling 1 cm a frame leaves 12,196, at most 26. With motion restarted every frame, as the games run today, the pan leaves 511, at most 8, and the roll 1,680, at most 20. A still view keeps every pixel but one within 1 code over 120 frames. See the [parked entry](roadmap.md#parked-issues).
+- Photometric raster only. Each of these throws at construction naming both settings: `Tracing::automatic` or `Tracing::required`, `Quality::alternateRaster`, `Quality::differentialMotion`, `Quality::jointFiltering`, `Quality::materialMaps`, `Quality::sampleCutouts`, `Quality::separateCoverage`, `Quality::directionalRefinement` and `PageFilter::compact` or `hard`. Without photometric raster it throws `Quality::ambientOcclusion requires Quality::photometric`, and `Effects::ambientOcclusion` without the reservation throws `Effects::ambientOcclusion requires Quality::ambientOcclusion`.
+- Works with 1× and 4× samples, perspective and orthographic cameras, temporal or single sampling, the atmosphere, sun cascades and shadow pages, render targets, surface shaders that move vertices, bends (`Quality::computeBend`), cutouts (`Material::cutoff`), CPU and GPU skinning and Stage edits. A moved or bent surface is occluded where it is drawn.
 - Turning it on changes `Effects`, so like any other effect change it starts the view's colour history again for one frame.
 
 ## Recovery
@@ -94,5 +101,5 @@ Set `effects.ambientOcclusion.enabled = false` to draw the next frame without it
 
 ## Tests
 
-- `engine-ambient-occlusion-tests` checks the settings, the history rules, the constants the devices upload, and the horizon kernel against a double-precision reference that marches cosine-weighted rays through the same depth image: an open plane from 90° down to 5°, also for each pixel on its own, a 90° crease, a thin post in front of a far wall and an orthographic view. It runs in `make check`.
-- `kit-check <new folder> --occlusion --debug` then `node examples/kit-check/check.mjs --occlusion <folder>` checks the GPU on Windows. `node examples/kit-check/check.mjs --occlusion --web <player> <new folder>` checks Chromium. Both measure an open plane at four angles, a crease in perspective, orthographic and at 4× against the CPU reference, the halo beside a thin post, direct light alone, a still view for 120 frames, a 120-frame pan with a sideways move against the same views held still, the atmosphere, sun cascades, a render target, a surface shader and the refused combinations.
+- `engine-ambient-occlusion-tests` checks the settings, the history, reset and cut rules, the constants the devices upload, and the horizon kernel against a double-precision reference that marches cosine-weighted rays through the same depth image: an open plane from 90° down to 5°, also for each pixel on its own and beside the sky, a 90° crease, a thin post in front of a far wall and an orthographic view. The reference reads the same depth model as the kernel, so it checks the integration, not the depth reconstruction. It runs in `make check`.
+- `kit-check <new folder> --occlusion --debug` then `node examples/kit-check/check.mjs --occlusion <folder>` checks the GPU on Windows. `node examples/kit-check/check.mjs --occlusion --web <player> <new folder>` checks Chromium. Both measure an open plane at four angles, a crease in perspective, orthographic and at 4× against the CPU reference, the halo beside a thin post, direct light alone at 1× and 4× and with a local light, a still view, a pan and a rolling ball against the same frames held still, each with history and with motion restarted every frame, each kind of cut, the contact under a ball at 1× and 4×, a surface moved by its vertex function and a bent stalk against the same shapes placed there, the atmosphere, sun cascades, a render target, a surface shader, the low and high tiers and every refused combination.

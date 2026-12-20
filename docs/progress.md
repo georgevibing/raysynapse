@@ -2,6 +2,36 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Ambient occlusion as the games run it
+
+**20 December 2026 · rendering S2, fix round 1.** Based on `f5aa683`, which merged `stock-baseline` (`b87666d`). An independent review found that District, and the starter while walking, restart motion every frame (`Effects::center` follows the player), and occlusion still reprojected its field through that zero motion: with a reset every frame, kit-check's pan left 25,112 pixels more than 2 codes darker than the same frames held still, worst 19. That also made District's GPU and CPU posing differ.
+
+Occlusion now treats a restart as a frame without history. It reuses last frame's field by projecting each surface's world position with the camera the filter pass stores beside the field, and blends nothing. A real cut draws one frame without occlusion. See [what each frame shows](ambient-occlusion.md#how-it-works).
+
+Kit-check now runs the still view, the pan and a ball rolling 1 cm a frame twice: with history, and with `Effects::center` moving 1 mm a frame. Pixels more than 2 codes darker than the same frame held still, six checkpoints, D3D12 / Chromium:
+
+| Run | Pan | Rolling ball | Still view, pixels over 1 code |
+|---|---|---|---|
+| With history | 423 / 426, worst 5 | 12,196 / 12,196, worst 26 | 1 / 1, worst 1.13 |
+| Reset every frame | 511 / 510, worst 8 | 1,680 / 1,682, worst 20 | 0 / 0 |
+| Reset every frame, before this round (review) | 25,112, worst 19 | not measured | |
+
+The ghost measure changed twice since it was first run, and the review recomputed it a third way. On this round's D3D12 captures, the pan with history: as first committed, leaving out 160-pixel strips at each side, 422 (worst 5); with this round's 135-pixel strips, a quarter of the view's height, where the horizon search can leave the screen, 423 (worst 5), and 1,497 more inside the strips; with no strips, 1,920 (worst 9); without leaving out pixels whose colour without occlusion moved, 1,298 (worst 57, silhouettes a pixel apart, not ghosts). The first committed pan, 429 (worst 5), and the review's figures on round 0 (1,932 without strips, 1,197 worst 57 without the moved exclusion) are in [the round 0 report](#darken-corners-and-contact-with-ambient-occlusion). In motion, the darkening changes from frame to frame by 0.22 codes on average and 3 at the 99th percentile with history, 0.23 and 3 with resets. One frame's field differs from fifteen blended by 0.06 codes on average, 1 at the 99th percentile and 9 at worst. At 4× zoom the single-frame field shows no visible noise at the ball's contact.
+
+Each cut (a 0.4 m teleport, a 25° turn, `ViewInput::cut`, `Pipeline::reset()`, a resize and a render target's first frame) drew its frame byte-identical to no occlusion and darkened 101,939 pixels on the next, on both backends.
+
+**Other findings closed.** A horizon sample whose four depth pixels touch the sky is now skipped: an open floor stays at 1.000 at 15° and 5° on both backends (before: 522 and 759 pixels below 0.99). At 4× the camera pass took the light of an unoccluded surface where the four nearest field pixels belonged to the object; it now uses the closest in depth of the nine around. The 1-pixel light rim under the ball (79 pixels, worst 25 codes with the old fallback) is gone. Bends are no longer refused: a stalk bent by `Quality::computeBend` is occluded within 0 pixels of the same bend applied on the CPU, and a box moved by its vertex function within 10 pixels (12 at 4×) of a box placed there. Direct light alone is byte-identical at 4× and with a local light. All eleven refusals are checked on both backends.
+
+**Negative controls.** One build with three faults, D3D12: ignoring the restart and the cut flag left 14,402 ghost pixels (worst 17) in the reset pan and drew occlusion on the `ViewInput::cut` and `Pipeline::reset()` frames (435,354 bytes differ); the old 4× fallback made the rim check fail; the old sky fallback brought back 522 and 759 pixels below 0.99.
+
+**Failed trial.** Without temporal blending the rolling ball left 4,365 pixels (worst 19), but 46 still pixels varied by more than 1 code and the pan worst rose to 9. Blending stays on; the trail is [parked](roadmap.md#parked-issues).
+
+**District.** Its whole check passed on D3D12 with occlusion on: GPU and CPU posing differ in 0, 2 and 3 pixels (limit 8). In Chromium posing differed in 0, 2 and 2 pixels and the clothes and exposure checks passed, but three runs failed the five-lap check on one to nine frames over 33 ms with no cause and little work; a run of `b87666d` without these changes failed it the same way. One earlier D3D12 run also failed laps with multi-second stalls while the machine was busy; the rerun passed.
+
+**Off path.** With occlusion off, kit-check (613 frames) and stage-check (138) matched `b87666d` byte for byte on both backends, the starter's Low, Medium and High matched with occlusion forced off, and District at frame 501 did too.
+
+**Cost.** Testing the sky inside the horizon search's unrolled depth loop, with an early return, more than doubled the pass: medium rose to 1.9–2.1 ms in the camera pass at 1672 × 941. Testing after all four loads gave the same images at the earlier cost. Added GPU time, two runs each, D3D12, RTX 4090: low 0.46–0.47 ms, medium 0.83–0.86 ms, high 1.47–1.52 ms with history; with motion restarted every frame medium 0.83–0.87 ms and high 1.50–1.60 ms. A restarted frame reads no history but projects each fragment with the stored camera, which costs about the same.
+
 ## Darken corners and contact with ambient occlusion
 
 **20 December 2026 · rendering S2 · Opt-in.** Based on `8d917c0`. Set `Quality::ambientOcclusion` and `Effects::ambientOcclusion` to darken sky, probe and bounce light where nearby geometry hides it. See [ambient occlusion](ambient-occlusion.md). The starter turns it on in Medium and High, District with a 1 m radius.
