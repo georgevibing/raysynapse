@@ -25,6 +25,7 @@ import { checkBloom } from './bloom.mjs';
 import { reach } from './reach.mjs';
 import * as vertex from './vertex.mjs';
 import * as fog from './fog.mjs';
+import * as terrain from './terrain.mjs';
 
 const FRAMES = ['whole', 'half', 'gone', 'hidden', 'stock', 'toon', 'text', 'late', 'flood', 'after', 'feed', 'device'];
 const PANEL = [10, 10, 440, 310]; // Opaque HUD panel that holds the multilingual text.
@@ -423,8 +424,12 @@ else if (args[0] === '--fog' && args[1] === '--web' && (args.length === 4 || (ar
   fog.check(args[3]);
 } else if (args[0] === '--fog' && args.length === 2) fog.check(args[1]);
 else if (args[0] === '--agree' && args.length === 3) agree(args[1], args[2]);
+else if (args[0] === '--terrain' && args[1] === '--web' && args.length === 4) {
+  await terrain.capture(serve, args[2], args[3]);
+  terrain.check(args[3]);
+} else if (args[0] === '--terrain' && args.length === 2) terrain.check(args[1]);
 else if (args[0] === '--web' && args.length === 3) {
   await capture(args[1], args[2]);
   check(args[2]);
 } else if (args.length === 1 && !args[0].startsWith('-')) check(args[0]);
-else throw Error('Usage: node check.mjs <capture directory> | --web <player folder> <new directory> | --exposure [--web <player folder>] <directory> | --agree <directory> <directory> | --fog [--web <player folder>] <directory> | --bloom [--web <player folder>] <directory> | --occlusion [--web <player folder>] <directory>');
+else throw Error('Usage: node check.mjs <capture directory> | --web <player folder> <new directory> | --exposure [--web <player folder>] <directory> | --agree <directory> <directory> | --fog [--web <player folder>] <directory> | --bloom [--web <player folder>] <directory> | --occlusion [--web <player folder>] <directory> | --terrain [--web <player folder>] <directory>');

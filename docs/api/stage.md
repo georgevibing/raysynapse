@@ -99,6 +99,8 @@ Headers: `engine/stage/stage.hpp`
 - `bool glow(Object object, glm::vec3 light)` — Added light, in the units of Material::emissive.
 - `bool opacity(Object object, float value)` — 1 is solid and 0 is hidden.
 - `bool show(Object object, bool visible)`
+- `bool show(Object object, std::uint32_t part, bool visible)` — Hide or show one part of a copy of a static model, in the order of the model's draws, for example a terrain chunk that is not drawn. False for a copy that is gone, an animated copy or a part it does not have.
+- `bool reshape(Model model, std::uint32_t first, std::span<const render::Vertex> vertices)` — Write new vertices into a static model in place, for geometry the game rebuilds during play, such as terrain chunks. Costs 64 bytes a vertex in the next sync. False for a model that is gone. Throws std::invalid_argument for an animated model, a range outside the model or a vertex that is not finite, before anything changes.
 - `std::span<render::Material> materials(Model model)` — The materials of a model, shared by all its copies.
 - `render::Material* material(Model model, std::string_view name)`
 - `bool retexture(Model model, std::string_view material, render::Texture&& image, Map map = Map::colour)` — Give one material of a model another texture while the game runs, for example a change of clothes. Every copy of the model shows it after the next sync, and the model keeps it until it is unloaded or the map is replaced again. Use an sRGB image for Map::colour and a linear one for the others. An image that cannot be used throws std::invalid_argument and a full texture budget throws Full. False for a model that is gone or a material it does not have.

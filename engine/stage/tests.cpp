@@ -521,6 +521,17 @@ void animated(const std::vector<std::byte>& rig) {
     const auto a = stage.spawn(ribbon, at(0)), b = stage.spawn(ribbon, at(5));
     const auto& scene = stage.scene();
     check(scene.deform.firstDraw == 1 && scene.deform.firstVertex == 3, "Animated copies start the moving part");
+    // Reshape writes static vertices in place. An animated model is refused by name, unchanged.
+    {
+        const std::vector<render::Vertex> one(1, scene.vertices[scene.deform.firstVertex]);
+        bool refused = false;
+        try {
+            (void)stage.reshape(ribbon, 0, one);
+        } catch (const std::invalid_argument& e) {
+            refused = std::string(e.what()).find("ribbon is animated") != std::string::npos;
+        }
+        check(refused, "Stage::reshape refuses an animated model by name");
+    }
     const auto shownFirst = view.frame();
     check(shownFirst.size() >= 2 && stage.player(a) && stage.player(b) && stage.player(a) != stage.player(b),
           "Each copy has its own player");

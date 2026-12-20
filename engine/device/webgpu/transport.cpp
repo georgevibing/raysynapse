@@ -9,6 +9,7 @@
 #include "fog.hpp"
 #include "targets.hpp"
 #include "ambient-occlusion.hpp"
+#include "terrain-layers.hpp"
 #include <emscripten/emscripten.h>
 #include <algorithm>
 #include <cmath>
@@ -58,6 +59,23 @@ struct Pipeline::Impl final : MapScene {
         std::optional<Sides> layers;
     };
     std::vector<Host> hosts;
+    // The terrain_layers host shader binds each material's layers as group 2.
+    TerrainLayerSet terrainLayers;
+    int terrainHost = -1;
+    template <class Emit> void layered(const wgpu::RenderPassEncoder& cmds, std::span<const unsigned> ids, int shader,
+                                       Emit&& emit) const {
+        if (shader < 0 || shader != terrainHost) {
+            emit(ids);
+            return;
+        }
+        size_t first = 0;
+        for (size_t i = 1; i <= ids.size(); ++i)
+            if (i == ids.size() || scene.draws[ids[i]].material != scene.draws[ids[first]].material) {
+                cmds.SetBindGroup(2, terrainLayers.group(scene.draws[ids[first]].material));
+                emit(ids.subspan(first, i - first));
+                first = i;
+            }
+    }
     struct Camera {
         unsigned samples;
         ViewImages window; // Direct path. Active depth is shared with ScenePass.
@@ -320,15 +338,25 @@ struct Pipeline::Impl final : MapScene {
             auto& set = hosts.emplace_back();
             // A host shader staged with VERTEX moves vertices in every pass that draws it.
             const bool moves = detail::movesVertices(cfg.shaderDirectory, name);
+            const bool terrain = name == terrainLayersShader;
+            if (terrain) {
+                terrainLayers.create(gpu, queue, compressionSupport());
+                terrainHost = int(hosts.size() - 1);
+            }
+            const auto layered = [&](const wgpu::BindGroupLayout& first) {
+                return terrain ? pipelineLayout({first, materialLayout, terrainLayers.layout})
+                               : pipelineLayout({first, materialLayout});
+            };
             const auto moved = [&](const char* pass, const char* stock) {
                 return moves ? shader(cfg.shaderDirectory, detail::materialVertexProgram(name, pass).c_str())
                              : shader(cfg.shaderDirectory, stock);
             };
-            set.light = pipelines({pipelineLayout({lightLayout, materialLayout}), moved("light", "light-vs"),
+            set.light = pipelines({layered(lightLayout), moved("light", "light-vs"),
                                    host("light"), outputs, "vsLight", "psLight"});
             const auto surface = host(std::string(quality.ambientOcclusion ? "occlusion-" : "") +
                                       (quality.shadowPages ? detail::pageProgram(quality) : "scene"));
-            Program colour{shaders, moves ? moved("scene", "") : vs, surface, outputs, "vsScene", "psScene"};
+            Program colour{terrain ? layered(sceneLayout) : shaders, moves ? moved("scene", "") : vs, surface, outputs,
+                           "vsScene", "psScene"};
             colour.reversed = reverse;
             prepare([&](Camera& view) {
                 auto& states = view.surfaces.emplace_back();
@@ -827,7 +855,9 @@ struct Pipeline::Impl final : MapScene {
         pass("Reflective shadow map", light, sun.normals.view, sun.flux.view, sun.depth.view,
              [&](auto& cmds) {
                  detail::splitShaders(packet.shadows[0], scene, custom, [&](auto ids, int shader) {
-                     draw(cmds, ids, shader < 0 ? lightStates : hosts[size_t(shader)].light);
+                     layered(cmds, ids, shader, [&](auto run) {
+                         draw(cmds, run, shader < 0 ? lightStates : hosts[size_t(shader)].light);
+                     });
                  });
              },
              {0, 0, 0, 0});
@@ -866,8 +896,10 @@ struct Pipeline::Impl final : MapScene {
                  detail::splitShaders(packet.opaque, scene, custom, [&](auto run, int shader) {
                      if (shader >= 0) {
                          const auto index = size_t(shader);
-                         draw(cmds, run, inspect ? hosts[index].layers.value() : camera.surfaces[index].opaque,
-                              nullptr, opaqueStats);
+                         layered(cmds, run, shader, [&](auto part) {
+                             draw(cmds, part, inspect ? hosts[index].layers.value() : camera.surfaces[index].opaque,
+                                  nullptr, opaqueStats);
+                         });
                          return;
                      }
                      detail::drawOpaque(
@@ -881,8 +913,11 @@ struct Pipeline::Impl final : MapScene {
                      detail::splitShaders(packet.transparent, scene, custom, [&](auto run, int shader) {
                          if (shader >= 0) {
                              const auto index = size_t(shader);
-                             draw(cmds, run, inspect ? hosts[index].layers.value() : camera.surfaces[index].blended,
-                                  nullptr, transparentStats);
+                             layered(cmds, run, shader, [&](auto part) {
+                                 draw(cmds, part,
+                                      inspect ? hosts[index].layers.value() : camera.surfaces[index].blended, nullptr,
+                                      transparentStats);
+                             });
                          } else {
                              draw(cmds, run, inspect ? solid : camera.blends, nullptr, transparentStats);
                          }
@@ -971,6 +1006,13 @@ void Pipeline::setMaterialMaps(std::span<const MaterialMap> maps) {
 }
 bool Pipeline::selectResidentMaps(bool enabled) {
     return impl_->selectResident(enabled);
+}
+std::uint64_t Pipeline::layTerrain(unsigned material, unsigned slot, const detail::TerrainPack& pack) {
+    return impl_->terrainLayers.place(material, slot, pack);
+}
+std::uint64_t Pipeline::paintTerrain(unsigned slot, std::uint32_t column, std::uint32_t row, std::uint32_t columns,
+                                     std::uint32_t rows, std::span<const std::uint8_t> rgba) {
+    return impl_->terrainLayers.paint(slot, column, row, columns, rows, rgba);
 }
 void Pipeline::setHud(const Hud& hud) {
     auto& impl = *impl_;

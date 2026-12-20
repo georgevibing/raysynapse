@@ -17,11 +17,19 @@ struct Atlas;
 }
 namespace engine::render {
 class Skinning;
+class Terrain;
+struct TerrainLayers;
 }
 namespace engine::materials {
 struct Environment;
 }
 namespace engine::gpu {
+namespace detail {
+struct TerrainPack;
+}
+// Name of the engine's terrain layer program in Quality::shaders. Stage it with
+// engine_stage_terrain_layers. See docs/terrain.md#textured-layers.
+inline constexpr const char* terrainLayersShader = "terrain_layers";
 // Automatic chooses hardware queries if available. Required fails explicitly.
 enum class Tracing { raster, automatic, required };
 // Edge filter for shadow pages, from best looking to cheapest. Fixed when the pipeline
@@ -67,7 +75,8 @@ struct Quality {
     // Create additive raster states for Finish::layers. No additional render targets.
     bool layerInspection = false;
     // Host surface shaders selected by Material::shader, in index order. Stage each name with
-    // engine_stage_material. Requires photometric raster. See docs/shaders.md.
+    // engine_stage_material. Requires photometric raster. See docs/shaders.md. The name
+    // terrainLayersShader selects the engine's terrain layer program (setTerrainLayers).
     std::vector<std::string> shaders{};
     // Reserve a second profile for direct photometric raster draws on the same display.
     std::optional<RasterProfile> alternateRaster{};
@@ -239,6 +248,9 @@ class Pipeline final {
     [[nodiscard]] unsigned compiling() const noexcept;
     // True when hardware ray tracing (DXR) is active on this pipeline.
     [[nodiscard]] bool tracing() const;
+    // Whether edit() takes scene edits: Tracing::raster, Quality::computeBend = false and
+    // Quality::materialMaps = false. render::checkTerrainDevice asks it.
+    [[nodiscard]] bool editable() const { return !tracing() && !bendSize && mapState.empty(); }
     // Resize the window targets in pixels. Same-size calls are a cheap no-op.
     void resize(unsigned width, unsigned height);
     [[nodiscard]] RasterProfile rasterProfile() const noexcept { return activeRaster; }
@@ -295,6 +307,22 @@ class Pipeline final {
     // follow a moved tail throws std::invalid_argument, and on WebGPU one that outgrew a
     // storage buffer throws std::length_error, both before anything changes.
     SceneStorage edit(const render::SceneEdit& change);
+
+    // Textured layers for terrain drawn with `material`, which must select terrainLayersShader
+    // in Quality::shaders (staged with engine_stage_terrain_layers). Copies the layers' maps
+    // into three texture arrays, the terrain's weight map into a texture sampled per pixel
+    // and the factors into a small buffer; the host can free its data after the call. Between
+    // frames only. D3D12 waits for the upload to finish; WebGPU queues it before the next frame. Throws std::invalid_argument naming
+    // the layer and field (render::checkTerrainLayers), the material or the setting before
+    // anything changes. At most 4 materials; calling it again for a material replaces its
+    // layers. Until it is called the material draws white. Returns the bytes uploaded.
+    // Needs Tracing::raster and Quality::materialMaps = false.
+    std::uint64_t setTerrainLayers(unsigned material, const render::TerrainLayers& layers,
+                                   const render::Terrain& terrain);
+    // Send a rectangle of the terrain's weight map after Terrain::paint changed it, in samples.
+    // Between frames. Does not wait for the GPU. Returns the bytes uploaded, 4 a sample.
+    std::uint64_t paintTerrainLayers(unsigned material, const render::Terrain& terrain, std::uint32_t column,
+                                     std::uint32_t row, std::uint32_t columns, std::uint32_t rows);
 
     // Copies the sources. The view determines clustering at draw time.
     void setLights(std::span<const render::lights::Light> lights, render::lights::Options options = {});
@@ -418,6 +446,11 @@ class Pipeline final {
     std::shared_ptr<const std::vector<unsigned>> cachedAlbedo;
     std::vector<uint64_t> drawRevision; // Bumped when an edit gives a draw another mesh.
     SceneStorage store(const render::SceneEdit& change);
+    int terrainShader = -1;              // Quality::shaders index of terrainLayersShader, or -1.
+    std::vector<int> terrainSlots;       // By material: its terrain layer slot, or -1.
+    std::uint64_t layTerrain(unsigned material, unsigned slot, const detail::TerrainPack& pack);
+    std::uint64_t paintTerrain(unsigned slot, std::uint32_t column, std::uint32_t row, std::uint32_t columns,
+                               std::uint32_t rows, std::span<const std::uint8_t> rgba);
     bool selectResidentMaps(bool enabled);
     void prepareMaps(std::span<const MaterialMap> maps) const;
     void commitMaps(std::span<const MaterialMap> maps) noexcept;
