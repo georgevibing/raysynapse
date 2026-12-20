@@ -14,19 +14,21 @@ Judge a change on the game action it improves. In [Night Shift](night-shift.md),
 
 **Owner decision · 20 December 2026.** The quality target is photorealistic, AAA-class rendering. A game is built once and runs on Windows Direct3D 12 and in a WebGPU browser. Both get a complete picture from the shared baseline. Capable hardware gets richer techniques from the same settings, and everything else falls back to the baseline automatically. [Contributor guidance](../AGENTS.md#build-once-run-everywhere-scale-up) has the rules and [qualification](qualification.md#the-shared-release-gate) has the test.
 
-These are the largest gaps between today's stock image and that target. They set direction and are not scheduled in the [work order](#work-order).
+Work through these gaps in order. Each one ships a baseline that is on by default in a new game before its enhanced tier, and each must combine with every effect that came before it. The production rows under [Phase 3](#phase-3--handle-production-scale) and [Phase 4](#phase-4--specialized-high-fidelity-rendering) keep the full requirement.
 
-| Gap | Shared baseline to build | Enhanced tier where hardware allows |
-|---|---|---|
-| Indirect light | A probe grid and baked lightmaps in place of [hand-placed panels](indirect-light.md) | Ray-traced diffuse light |
-| Reflections | [Screen reflections](reflections.md) that combine with occlusion and glass, with corrected local probes behind them | Ray-traced reflections |
-| Stable detail in motion | [Temporal antialiasing](lighting-motion.md) that holds thin detail, plus temporal upscaling | A vendor upscaler where present |
-| Dense scenes | Occlusion culling and texture streaming with the existing [detail levels](lod.md) | Clustered geometry with mesh shaders |
-| Shading | Skin, hair, eyes and clear coat beside [glass, cloth and brushed metal](meshes.md#glass-cloth-and-brushed-metal), drawn in one path so effects combine | Ray-traced translucency |
-| Shadows | Contact shadows and soft penumbras on [sun](sun-shadows.md) and local lights | Ray-traced shadows |
-| Faces | Morph targets, which import today and draw at rest | |
+| Order | Gap | Shared baseline to build | Enhanced tier where hardware allows | Move on when |
+|---|---|---|---|---|
+| 1 | Indirect light · P4.1 | An automatic probe grid with visibility, in place of [hand-placed panels](indirect-light.md) and a [supplied grid](local-probes.md) | Ray-traced probe updates or per-pixel diffuse light | An interior and a yard are lit with no placed helpers, light does not leak through a wall, a moving character receives and blocks bounce, and it is on by default at Medium and High |
+| 2 | Stable detail in motion · rendering P1.2 | [Temporal antialiasing](lighting-motion.md) that holds thin detail, plus temporal upscaling | A vendor upscaler where present | The frozen thin-detail checks pass and a lower internal resolution holds the same image |
+| 3 | Reflections · P4.1 | [Screen reflections](reflections.md) that combine with occlusion and glass, with corrected local probes behind them | Ray-traced reflections | A polished floor and a glass lens share one build, and off-screen objects still reflect |
+| 4 | Shadows | Contact shadows and soft penumbras on [sun](sun-shadows.md) and local lights | Ray-traced shadows | A character is grounded indoors and outdoors with no specks |
+| 5 | Shading · P4.2 | Skin, hair, eyes and clear coat beside [glass, cloth and brushed metal](meshes.md#glass-cloth-and-brushed-metal), drawn in one path so effects combine | Ray-traced translucency | A close-up of a face and a car body hold up in changing light |
+| 6 | Dense scenes · P3.1, P4.5 | Occlusion culling and texture streaming with the existing [detail levels](lod.md) | Clustered geometry with mesh shaders | A scene a hundred times denser than Meridian keeps its frame budget |
+| 7 | Faces · P4.2 | Morph targets, which import today and draw at rest | | An expression plays on a skinned head |
 
-[Windows ray shadows](game-api.md#which-features-work-together) predate this rule. A game checks `tracing()` itself. Bring them under the automatic fallback before adding another tiered technique. Prove progress by moving a custom-pass showcase such as [The Last Coal](../examples/last-coal/README.md) onto the stock path.
+Indirect light comes first because it is the largest visible difference from a photograph, it does not depend on the parked antialiasing work, and it is the first technique to need both a baseline and an enhanced tier.
+
+[Windows ray shadows](game-api.md#which-features-work-together) predate this rule. A game checks `tracing()` itself. Bring them under the automatic fallback as the first step of gap 1. Prove progress by moving a custom-pass showcase such as [The Last Coal](../examples/last-coal/README.md) onto the stock path.
 
 ## Building a game
 
