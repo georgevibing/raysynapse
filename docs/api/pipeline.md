@@ -120,7 +120,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `void reset()` — Clear temporal accumulation history (call after camera cuts or look switches).
 - `void setTargets(std::span<const RenderTarget> targets)` — Declare persistent offscreen views before recording a batch. Each target has independent camera cuts and linear history.
 - `std::uint64_t targetStorage(unsigned index) const noexcept` — Bytes charged for this configured target's images, or zero for an absent index. WebGPU reports logical texel storage.
-- `void present(const Hud& hud, glm::vec4 clear = {0, 0, 0, 1})`
+- `void present(const Hud& hud, glm::vec4 clear = {0, 0, 0, 1})` — Show the batch's targets through the HUD and present the window. Without a renderTo in the batch it shows only the clear colour (sRGB, like Lighting::clear) and the HUD, for a loading screen; it then restarts every target's history. Needs the same pipeline as setTargets: photometric raster, fixed maps and no compute bend.
 - `void setOutput(const Output& output)` — Choose SDR or HDR for the window between frames. Throws std::invalid_argument for invalid nits, or HDR without Quality::outputPass.
 - `OutputState output() const` — What the window presents now.
 - `std::optional<ExposureReading> exposure() const` — The newest exposure the GPU has finished for the window or a render target. Never waits.
@@ -140,7 +140,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `void setTriangleOrder(std::optional<render::TriangleOrderLimits> limits)` — Optionally order split glass after culling and before the device sees the packet. Passing nullopt restores draw-centre ordering.
 - `render::TriangleOrderStats triangleOrderStats() const`
 - `template <class Policy = render::ScenePolicy> void draw(render::ViewInput input, const Lighting& lighting = {}, const Effects& effects = {}, Policy&& policy = Policy{}, const render::Bend* bend = nullptr, FrameStats::Totals* stats = nullptr)` — Lighting changes invalidate history unless continuous motion is declared. Optional snapshot is overwritten, never retained. views == 1 only after a successful submission.
-- `template <class Policy = render::ScenePolicy> void renderTo(unsigned target, render::ViewInput input, const Lighting& lighting = {}, const Effects& effects = {}, Policy&& policy = Policy{}, FrameStats::Totals* stats = nullptr)`
+- `template <class Policy = render::ScenePolicy> void renderTo(unsigned target, render::ViewInput input, const Lighting& lighting = {}, const Effects& effects = {}, Policy&& policy = Policy{}, FrameStats::Totals* stats = nullptr)` — Draw one offscreen view into the batch.
 - `void capture(const std::filesystem::path& path) const` *(Windows only)* — Save the last presented frame as an 8-bit PNG at path (Windows only; waits for GPU).
 
 ### `engine::gpu::Exposure` — Per-frame, per-view metering. Automatic meters the scene luminance on the GPU after the temporal resolve, takes the mean log luminance between two percentiles of the pixels that are not black, and adapts towards it. Every EV value is EV100 at ISO 100 with the reflected-light constant K = 12.5 and the 1.2 lens factor of render::photometry::Camera, so the gain is 1 / (1.2 * 2^EV100).

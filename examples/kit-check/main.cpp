@@ -10,6 +10,7 @@
 
 #include "cost.hpp"
 #include "receiver.hpp"
+#include "temporal.hpp"
 #include "terrain.hpp"
 #include "vertex.hpp"
 #include "fog.hpp"
@@ -37,8 +38,8 @@ namespace fs = std::filesystem;
 constexpr unsigned width = 960, height = 540;
 // In draw order. Names become file names.
 constexpr std::array frames{"whole", "half", "gone",  "hidden", "stock",    "toon",
-                            "text",  "late", "flood", "after",  "feed",  "device"};
-enum Frame { whole, half, gone, hidden, stock, toon, withText, late, flood, after, feed, forward };
+                            "text",  "late", "flood", "after",  "feed",  "loading", "device"};
+enum Frame { whole, half, gone, hidden, stock, toon, withText, late, flood, after, feed, loading, forward };
 
 std::vector<std::byte> read(const fs::path& path) {
     std::ifstream in(path, std::ios::binary);
@@ -170,6 +171,13 @@ struct Check {
             pipeline->setHud({});
             pipeline->setTargets(std::span(&view, 1));
             pipeline->renderTo(0, camera(), light, effects);
+            pipeline->present(hud);
+            return;
+        }
+        if (frame == loading) { // No view in the batch: the clear colour and the HUD, as a loading screen.
+            hud.clear();
+            write({24, 20}, 26); // Without the target, which still holds the feed frame.
+            pipeline->setHud({});
             pipeline->present(hud);
             return;
         }
@@ -754,6 +762,27 @@ extern "C" EMSCRIPTEN_KEEPALIVE int drawFrame(int sun, int frame) try {
     std::cerr << e.what() << '\n';
     return 0;
 }
+// The temporal check, one frame per call. temporalStep returns the step as JSON, with the
+// exposure readings of its frames drawn so far.
+std::unique_ptr<temporalcheck::Check> temporal;
+const std::vector<temporalcheck::Step> temporalSteps = temporalcheck::makeSteps();
+extern "C" EMSCRIPTEN_KEEPALIVE int temporalFrame(int step, int frame) try {
+    if (!temporal)
+        temporal = std::make_unique<temporalcheck::Check>("/", false);
+    temporal->draw(temporalSteps.at(std::size_t(step)), frame);
+    return 1;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 0;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE const char* temporalStep(int step) {
+    static std::string json;
+    const auto& steps = temporalSteps;
+    json = step >= int(steps.size()) ? std::string()
+         : temporal                  ? temporal->json(steps[std::size_t(step)])
+                                     : temporalcheck::Check::describe(steps[std::size_t(step)]);
+    return json.c_str();
+}
 // One vertex mode per page load. The log holds the analytic shapes of the frames drawn so far.
 std::unique_ptr<vertex::Check> moving;
 std::string movingLog;
@@ -895,6 +924,25 @@ int bloomMain(const fs::path& root, const fs::path& out, bool debug) {
     return json ? 0 : 1;
 }
 
+int temporalMain(const fs::path& root, const fs::path& out, bool debug) {
+    temporalcheck::Check check(root, debug);
+    std::ofstream json(out / "temporal.json");
+    json << "{\"steps\":[";
+    const auto steps = temporalcheck::makeSteps();
+    for (std::size_t s = 0; s < steps.size(); ++s) {
+        const auto& step = steps[s];
+        for (int i = 0; i < step.frames; ++i) {
+            check.draw(step, i);
+            check.pipeline->capture(out / (step.name + "-" + std::to_string(i) + ".png"));
+        }
+        if (s == 0)
+            std::cout << "temporal " << check.pipeline->adapter() << '\n';
+        json << (s ? "," : "") << "\n" << check.json(step);
+    }
+    json << "]}\n";
+    return json ? 0 : 1;
+}
+
 int terrainMain(const fs::path& root, const fs::path& out, bool debug) {
     std::ofstream log(out / "terrain.jsonl");
     for (int mode = 0; mode < int(terrain::modes.size()); ++mode) {
@@ -934,13 +982,14 @@ int main(int argc, char** argv) try {
     const bool exposure = std::ranges::find(args, "--exposure") != args.end();
     const bool fog = std::ranges::find(args, "--fog") != args.end();
     const bool bloom = std::ranges::find(args, "--bloom") != args.end();
+    const bool temporal = std::ranges::find(args, "--temporal") != args.end();
     const bool games = std::ranges::find(args, "--games") != args.end();
     const bool receivers = std::ranges::find(args, "--receiver") != args.end();
     const bool ground = std::ranges::find(args, "--terrain") != args.end();
-    if (args.empty() || args.size() != 1u + debug + exposure + fog + bloom + ground + games + receivers ||
-        int(exposure) + fog + bloom + ground + receivers > 1 || (games && !fog))
+    if (args.empty() || args.size() != 1u + debug + exposure + fog + bloom + temporal + ground + games + receivers ||
+        int(exposure) + fog + bloom + temporal + ground + receivers > 1 || (games && !fog))
         throw std::invalid_argument(
-            "Usage: kit-check <new directory> [--exposure | --fog [--games] | --bloom | --terrain | --receiver] [--debug]");
+            "Usage: kit-check <new directory> [--exposure | --fog [--games] | --bloom | --temporal | --terrain | --receiver] [--debug]");
     const fs::path out(argv[1]);
     if (!fs::create_directories(out))
         throw std::runtime_error("Choose a fresh capture directory");
@@ -962,6 +1011,8 @@ int main(int argc, char** argv) try {
         return bloomMain(root, out, debug);
     if (receivers)
         return receiver::run(root, out, debug);
+    if (temporal)
+        return temporalMain(root, out, debug);
     if (ground)
         return terrainMain(root, out, debug);
     for (auto sun : {Sun::map, Sun::pages, Sun::cascades}) {

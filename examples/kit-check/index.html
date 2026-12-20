@@ -77,7 +77,17 @@ window.ready = (async () => {
         return window.exposureFinish(step, readings);
     };
     window.exposureSteps = () => call('Steps')();
-    if (new URLSearchParams(location.search).has('exposure') || kind === 'bloom') {
+    // ?temporal: thin detail in motion, one frame per call at the size the step draws. See temporal.mjs.
+    window.temporalStep = step => JSON.parse(mod.UTF8ToString(mod._temporalStep(step)) || 'null');
+    window.temporalFrame = async (step, frame, width, height) => {
+        if (canvas.width !== width || canvas.height !== height) [canvas.width, canvas.height] = [width, height];
+        if (!mod._temporalFrame(step, frame)) throw Error('Temporal step ' + step + ' frame ' + frame + ' failed. ' +
+                                                          window.errors.join('\n'));
+        await gpu.queue.onSubmittedWorkDone();
+        await new Promise(requestAnimationFrame);
+        if (window.errors.length) throw Error(window.errors.join('\n'));
+    };
+    if (new URLSearchParams(location.search).has('exposure') || kind === 'bloom' || query.has('temporal')) {
         const { vendor, architecture, description } = adapter.info;
         return { vendor, architecture, description };
     }

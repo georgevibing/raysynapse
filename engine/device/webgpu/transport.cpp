@@ -719,7 +719,7 @@ struct Pipeline::Impl final : MapScene {
             mapping.poll([&](unsigned at, std::uint32_t generation, const ExposureReading& reading) {
                 track.read(at, generation, reading);
             });
-            exposed.exposure = track.begin(outputSlot, lights.exposure, packet.exposureCut, automatic);
+            exposed.exposure = track.begin(outputSlot, lights.exposure, packet.hostCut, automatic);
             historyScale = track.historyScale(outputSlot, exposed.exposure);
         }
         if (linear)
@@ -765,12 +765,12 @@ struct Pipeline::Impl final : MapScene {
         if (linear) {
             const auto pre = exposed.exposure;
             // Positive while adapting: the resolve then extracts bloom at the displayed gain.
-            uniforms.temporal.w = automatic && !packet.exposureCut ? historyScale : -historyScale;
+            uniforms.temporal.w = automatic && !packet.hostCut ? historyScale : -historyScale;
             const bool hdrView = !target && hdrActive;
             finalPass = detail::outputFrame(effects.exposure,
                                             {uniforms.finishTone, detail::finishEnabled(effects.finish),
                                              pyramid ? .25f * effects.finish.bloom : 0.f},
-                                            pre, packet.exposureCut, outputSlot, viewWidth, viewHeight, hdrView,
+                                            pre, packet.hostCut, outputSlot, viewWidth, viewHeight, hdrView,
                                             hdrView ? state.peak / state.paperWhite : 1.f, 1.f,
                                             track.views[outputSlot].frames);
         }
@@ -833,7 +833,7 @@ struct Pipeline::Impl final : MapScene {
             if (hasEnvironment)
                 in.ambient += fogSky * effects.environmentScale;
             in.gain = uniforms.reserved[1].x;
-            in.cut = packet.exposureCut; // Not view.reset: see detail::fogCut.
+            in.cut = packet.hostCut; // Not view.reset: see detail::fogCut.
             if (fog.encode(queue, encoder, outputSlot, fogged ? effects.fog : Fog{}, packet.camera,
                            {viewWidth, viewHeight}, in))
                 bindScene(); // The volume grew.

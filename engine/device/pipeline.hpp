@@ -195,12 +195,29 @@ struct Effects {
             return false;
         previous.finish = finish;
         previous.exposure = exposure; // The output pass rescales history as exposure adapts.
+        // The sun map's footprint follows the player or the camera every frame. Moving it
+        // shifts shadow texels, which the resolve's neighbourhood clamp absorbs like any
+        // shading change. It is not a lighting change and keeps colour history.
+        previous.center = center;
+        previous.extent = extent;
         previous.fog = fog;           // Fog keeps its own history and changes the scene colour smoothly.
         return *this == previous;
     }
 };
 
 render::ShadowView lightView(const Lighting& light, const Effects& effects);
+
+namespace detail {
+// Packet::hostCut: the signals that start a view again whatever its settings. ViewInput::cut (a
+// camera jump, or a bend incompatible with the last one), the view's first frame or the frame
+// after Pipeline::reset (fresh), a new size, and a change of exposure mode. A changed setting
+// that makes Effects::sharesHistory fail cuts colour history but not this: exposure and fog
+// keep their own state across it.
+[[nodiscard]] inline bool hostCut(bool viewCut, bool fresh, glm::uvec2 stored, glm::uvec2 size, ExposureMode was,
+                                  ExposureMode now) {
+    return viewCut || fresh || stored != size || was != now;
+}
+} // namespace detail
 
 // What one scene edit cost on the GPU.
 struct SceneStorage {
@@ -258,6 +275,10 @@ class Pipeline final {
     // D3D12 includes allocation padding. WebGPU reports logical texel storage.
     // Excludes shared resources, transient replacements and driver overhead.
     [[nodiscard]] std::uint64_t targetStorage(unsigned index) const noexcept;
+    // Show the batch's targets through the HUD and present the window. Without a renderTo in
+    // the batch it shows only the clear colour (sRGB, like Lighting::clear) and the HUD, for a
+    // loading screen; it then restarts every target's history. Needs the same pipeline as
+    // setTargets: photometric raster, fixed maps and no compute bend.
     void present(const Hud& hud, glm::vec4 clear = {0, 0, 0, 1});
     // Choose SDR or HDR for the window between frames. Takes effect at the next draw,
     // which rebuilds the swap chain or reconfigures the canvas when the format changes.
@@ -341,6 +362,8 @@ class Pipeline final {
     [[nodiscard]] render::TriangleOrderStats triangleOrderStats() const { return lastOrder; }
 
     // Lighting changes invalidate history unless continuous motion is declared.
+    // A window draw restarts every render target's history. For temporal targets draw every
+    // view, the window included, with renderTo and present. See docs/display.md.
     // Optional snapshot is overwritten, never retained. views == 1 only
     // after a successful submission. Counts exclude HUD, resolves and shadows.
     template <class Policy = render::ScenePolicy>
@@ -357,6 +380,9 @@ class Pipeline final {
             view->renderer.reset();
     }
 
+    // Draw one offscreen view into the batch. A target keeps its history only while every
+    // window frame is a present: a window draw restarts it, and present restarts targets
+    // left out of the batch.
     template <class Policy = render::ScenePolicy>
     void renderTo(unsigned target, render::ViewInput input, const Lighting& lighting = {},
                   const Effects& effects = {}, Policy&& policy = Policy{},
@@ -387,7 +413,8 @@ class Pipeline final {
     struct Packet : render::FramePacket<1> {
         unsigned target = UINT32_MAX;
         glm::vec2 clipPlanes{};
-        bool exposureCut = false; // First frame, resize, reset or ViewInput::cut of this view.
+        // Read by automatic exposure and by the fog. See detail::hostCut for what sets it.
+        bool hostCut = false;
         std::span<const uint32_t> lightWords;
         bool reconstructSpots = false;
         bool plainSpots = false;
@@ -519,8 +546,8 @@ class Pipeline final {
         auto compared = history.light;
         if (adapting)
             compared.exposure = lighting.exposure;
-        const bool exposureCut = input.cut || history.exposureFresh || history.size != glm::uvec2(w, h) ||
-                                 history.effects.exposure.mode != effects.exposure.mode;
+        const bool hostCut = detail::hostCut(input.cut, history.exposureFresh, history.size, glm::uvec2(w, h),
+                                             history.effects.exposure.mode, effects.exposure.mode);
         // Manual and automatic exposure store history at different pre-exposures and the
         // stock resolve cannot rescale it, so a change of mode starts history again.
         input.cut |= !effects.sharesHistory(history.effects) || lighting.exposure != compared.exposure ||
@@ -544,7 +571,7 @@ class Pipeline final {
             active.output().target = target;
             active.output().clipPlanes = {input.camera.nearClip, input.camera.farClip};
             active.output().camera = input.camera;
-            active.output().exposureCut = exposureCut;
+            active.output().hostCut = hostCut;
             if (photometric) {
                 localSet.build(packet.view, sources, selection);
                 active.output().lightWords = localSet.words();
