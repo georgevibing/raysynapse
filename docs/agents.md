@@ -253,6 +253,8 @@ Pass either a path to a `.json` file or an inline JSON string to `./dev shot --i
 
 After `./dev check` and at every `shot` step, both players write an identical UTF-8 pretty-printed JSON state file (`%.9g` numbers, normalised exponents). In the browser, call `await window.game.snapshot()` to read the same complete object on demand (this differs from the original design brief's `window.game.state()` name because `window.game.state` is already the lifecycle string `"loading" | "playing" | "smoke" | "script" | "done" | "failed"` used by existing browser checks). During ordinary gameplay, state observation stays off at zero cost; calling `await window.game.snapshot()` enables observation for the next rendered frame, captures the full camera, render stats, lights, objects and custom game fields, then turns observation back off.
 
+Read `rendering.temporal` and `rendering.internalSize` for the [last submitted scene view](lighting-motion.md). A loading HUD before the first scene view reports `single` with both dimensions zero. The output `renderSize` stays positive.
+
 ### Coordinate conventions
 
 - `objects[*].position` is the model's **foot point** `[x, y, z]` in metres (`+X` right, `+Y` up, `+Z` toward the starting camera).

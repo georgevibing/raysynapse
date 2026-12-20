@@ -932,6 +932,11 @@ test('cli-output.schema.json validates complete success shapes for every command
     game: { score: 3 },
   };
   assert.deepEqual(validateSchema(sampleState, stateSchema), []);
+  sampleState.rendering.temporal = 'single';
+  sampleState.rendering.internalSize = { width: 0, height: 0 };
+  assert.deepEqual(validateSchema(sampleState, stateSchema), [], 'loading HUD before the first scene draw');
+  sampleState.rendering.internalSize.height = 720;
+  assert(validateSchema(sampleState, stateSchema).length, 'reject a partially empty scene viewport');
   sampleState.rendering.temporal = 'shared';
   sampleState.rendering.internalSize = { width: 858, height: 483 };
   assert.deepEqual(validateSchema(sampleState, stateSchema), []);

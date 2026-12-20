@@ -463,7 +463,18 @@
             "fog": { "type": "boolean" },
             "textureFormats": { "type": "string" },
             "temporal": { "enum": ["single", "stock", "shared"] },
-            "internalSize": { "$ref": "#/$defs/size" }
+            "internalSize": {
+              "anyOf": [
+                { "$ref": "#/$defs/size" },
+                {
+                  "type": "object",
+                  "description": "No scene view submitted yet",
+                  "additionalProperties": false,
+                  "required": ["width", "height"],
+                  "properties": { "width": { "const": 0 }, "height": { "const": 0 } }
+                }
+              ]
+            }
           }
         },
         "renderSize": { "$ref": "#/$defs/size" },

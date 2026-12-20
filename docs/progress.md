@@ -26,9 +26,97 @@ All five met the limit. Reversing motion or zeroing it failed every route. The r
 
 These results cover the measured interiors. They do not qualify arbitrary topology changes, deformation with no earlier positions, motion of shading within stationary geometry or a shape edit concurrent with reallocating the posed stream. On a palette restart the prior transform acts on the current rest shape. Explicitly invalidate edits with no valid correspondence.
 
+### Thin detail and coverage
+
+The first trial paired a 3 × 3 spatial filter with a signed depth lock. At 1× it reduced motion error by removing detail. At 4× the mixed-sample path and smaller jitter stopped the lower border flash. The upper edge still moved by five codes. On D3D12 the following figures use the 16² reference. Each tuple gives the frame-difference ratio, percent edge contrast and count below half a line. The limits are 0.70, 90% and zero.
+
+| Resolve | One sample | Four samples | Card top / bottom / inside at 4× |
+| --- | --- | --- | --- |
+| Stock | 1.379 / 80.2 / 4,137 | 3.358 / 92.6 / 776 | 78 / 78 / 0 |
+| Shared native | 0.316 / 38.2 / 16,690 | 1.343 / 65.0 / 6,369 | 5 / 0 / 0 |
+| Shared 67% | 0.323 / 29.0 / 18,752 | 1.451 / 51.5 / 14,990 | 2 / 0 / 0 |
+| Shared 50% | 0.786 / 29.6 / 17,397 | 1.445 / 35.9 / 17,882 | 2 / 0 / 0 |
+| Rejected coverage trial | 1.093 / 83.4 / 3,475 | 1.402 / 70.8 / 5,002 | 3 / 0 / 0 |
+
+In the second trial native samples represented their own pixel footprint. Only history at the same depth could confirm a ridge. The wire became darker but jumped between frames. The 1× ratio exceeded the preset 0.70 rejection limit and the strict run reported 241 misses. Stop here. This Windows-only trial stays out of the players. Revisiting [Karis and Epic TSR](engineering/temporal-plan.md), a previous pixel containing one integrated colour and one depth cannot distinguish every foreground fraction. Reopen with separate coverage information or an independently sampled finer history. Do not retry clipping weights.
+
+The final comparison at `2d993c6` drew 7,116 frames on each player in 142 steps. Chromium 160.0.8195.19 on the same RTX 4090 (driver 616.92) gave the same rounded table except 1.452 for the 4× 67% error ratio. The rejected variation was screened on Windows only. The strict test flagged 233 misses per player including control and paired-target rows. Both players passed the separate regression tests. Cold starts after cuts, resize and manual exposure changes matched exactly and a second target changed zero codes. The worst walking frame lost 5.29% of history against 25%. A moving bright square left zero codes after three frames in all six configurations. Uniform reveals after two frames peaked at 0.49 codes for native, 0.49 and 4.32 at 67%, and 5.32 and 9.51 at 50% (1× and 4×, limit two). The earlier stock 4× border flash also registered as 52.51 here.
+
+| Pan against shared native | Error ratio | Contrast | Lost tile-frames D3D12 / WebGPU | Still peak after 120 frames |
+| --- | ---: | ---: | ---: | ---: |
+| 67% at 1× | 0.229 | 66.94% | 1,164 / 1,164 | 168 |
+| 50% at 1× | 0.693 | 52.52% / 52.53% | 4,988 / 4,989 | 168 |
+| 67% at 4× | 0.505 | 74.45% | 2,405 / 2,405 | 152 |
+| 50% at 4× | 0.518 | 54.62% | 7,957 / 7,957 | 166 |
+
+Every reduced scale missed contrast, line survival and the two-code still limit. The denominator here is the error of single sampling relative to the same native sequence. Changing the reference does not supersede the spatial tests above.
+
+### Moving light on receivers
+
+The [room](../examples/light-room/README.md) replay kept the original 748 requests on each player and selected native temporal sampling. All six motion masks missed the absolute four-code ceiling on both players. Shared and enhanced requests agreed within each player. Automatic matched the shared front camera. The doorway sequence has no automatic request.
+
+| Maximum step in display codes | Tall | Short | Sphere | Left jamb | Right jamb | Sill |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Retained single | 3 | 77 | 6 | 6 | 4 | 2 |
+| Temporal D3D12 | 8 | 85 | 29 | 36 | 21 | 5 |
+| Temporal WebGPU | 8 | 85 | 29 | 36 | 21 | 5 |
+
+The short block peaked at (1165,904), frames 14 → 15. The [earlier reference](#indirect-light-at-level-scale) moved by 73 at a different point. This does not account for the new failures on stationary holds. The sphere exceeded four in 95 of 95 scored pairs. Each jamb exceeded four in 119 of 119. A separate ray and box projection confirmed the same 1,284 peaks per player. Still front and moved foot errors stayed within 13.30% and beam error was 0.13% on both. At the lit ceiling panel, frame 53 (1290,201) differed by 147 codes between players, compared with zero in the temporal light-off frame there. Across 97 fixed-camera frames, 37 with shared light had an edge difference above 50, zero without. The source of that disagreement remains open.
+
+### Three games at High
+
+At 1920 × 1080 compare the original off and shared lighting with the stock temporal control, shared native and 1287 × 724 reconstruction, with and without shared lighting. Keep exposure 1, bloom 0.15 and eight indirect samples. Meridian also has the original single-sampled route. District renders its second camera separately. Compare the change of added light on fixed 8 × 8 tiles across ticks 126 → 127 and yard 140 → 141. Use the largest absolute mean-channel change. Reject above four codes. Also search all neighbouring frames and eligible tiles where the light-off control moved by at most one code.
+
+| Fixed point | Previous | Native D3D12 / web | 67% D3D12 / web | Worst eligible tile native / 67% |
+| --- | ---: | ---: | ---: | ---: |
+| Meridian actor (1064,864) | 10.86 | 0.34 / 0.34 | 0.31 / 0.31 | 2.38 / 2.45 |
+| District actor (920,716) | 60.16 | 4.61 / 4.63 | 4.91 / 4.92 | 36.64 / 36.59 |
+| Yard wheel (1056,724) | 51.70 | 2.31 / 2.31 | 2.64 / 2.64 | 10.14 / 10.09 |
+
+The direct image at Meridian's fixed tile moved by two codes in the new views. Its fixed comparison is inconclusive for indirect light alone. District still failed the fixed test. The wheel reversal at 144 → 145 changed by 1.81 and 1.72 versus 51.31. Other tiles still flashed. Inspect District (936,716) at tick 104 and the yard (776,740) at tick 67. Independent full-size frame review found softer stone and a stepped antenna at 67%, fading jacket stripes and a fringe by the yard wheel. Native held the ring edges better. A warm patch on the yard wall and a cyan pool remain with indirect light. Keep it off at Medium and High.
+
+### Timing and allocations
+
+Measure High at 1920 × 1080 with fixed exposure, 60 warmup ticks and 360 measured ticks. Run three repeats per route and reverse the middle order. Verify tick 60, camera, scale and active lighting with an untimed capture first. Use the same binary for timing without readback. The yard has only a moving route. Each pair below gives the worst change in median milliseconds and the number meeting its limit out of 15 comparisons. Keep ≤0.50 ms for native GPU, a strict saving at 67% against native, and ≤0.10 ms CPU above stock for both.
+
+| RTX 4090 | Native GPU | 67% GPU vs native | Native CPU | 67% CPU |
+| --- | ---: | ---: | ---: | ---: |
+| D3D12 | +0.0471 · 15/15 | -0.1382 · 15/15 | +0.3622 · 13/15 | +0.2211 · 14/15 |
+| WebGPU | +0.1963 · 15/15 | +0.2068 · 11/15 | +0.0000 · 15/15 | +0.1000 · 15/15 |
+
+For indirect light compare with the same scale without indirect light. Require added GPU median / p95 ≤0.6 / 1 ms still and ≤1 / 1.5 ms moving. Require ≤0.15 ms added CPU, ≤2 ms GPU peak above median, ≤16.67 ms absolute peak and ≤128 MB. Times below are the largest additions in milliseconds. Each pass count requires all limits together.
+
+| Player | Scale | Still GPU median / p95 | Moving GPU median / p95 | CPU | Storage MB | Passed |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| D3D12 | Native | 1.1581 / 1.1796 | 1.2329 / 1.3599 | 1.7504 | 21.50 | 3/15 |
+| D3D12 | 67% | 1.1172 / 1.1459 | 1.2196 / 1.3937 | 1.9281 | 21.50 | 3/15 |
+| WebGPU | Native | 1.2381 / 1.2258 | 1.7819 / 1.3278 | 0.6000 | 21.50 | 0/15 |
+| WebGPU | 67% | 1.1406 / 1.1715 | 1.6200 / 1.3025 | 0.5000 | 21.50 | 0/15 |
+
+District on D3D12 includes synchronous waits for the monitor, main target and composition. The native still CPU misses were +0.1391 and +0.3622 ms. In motion the 67% delta varied from −0.703 to +0.221 ms and stock varied from 3.555 to 4.117 ms. Count the failures. Isolated CPU cost remains open.
+
+The browser missed the 67% speed requirement twice in District and twice in the yard. District's reverse order still run added 0.2068 ms. The median GPU clock sampled over its last two seconds was 1,365 MHz at 67% and 1,845 MHz at native. In the yard the three deltas were +0.0527, +0.0673 and −0.2354 ms. Device sampling every 253 ms cannot establish a cause for any individual frame. No measured game GPU frame crossed 16.67 ms.
+
+The shared resolve runs inside the existing output pass. Both APIs create the shared diffuse programs at load when reserved. Browser creation through first GPU completion took 2.66–6.57 seconds across the two lighting-off scales. Each moving District repeat requested textures on 27 of 360 ticks at stock, native and 67%, with the same creation log. No other lighting-off game route created buffers or textures in the measured interval.
+
+A separate instrumented build counted global C++ allocations on the draw thread. At High the stock, native and 67% routes each ran 360 measured ticks on two Meridian views, two District views and the moving yard. Neither the game draw nor the renderer increased the number of calls or bytes on any matched tick. The absolute zero-allocation test still failed. Renderer calls occurred on all 5,400 measured ticks per player, peaking at 154 calls per tick on Windows and 127 in Chromium. A one-call increase failed the control. This scope excludes workers, malloc, driver and browser allocations.
+
+### Room cost and first use
+
+The [room cost replay](../examples/kit-check/README.md) already used temporal sampling. Repeat with `q.temporalScale = gpu::TemporalScale::native;` in the room cost constructor and require shared reconstruction at 1920 × 1080 after every draw. Keep the eight-sample shared return separate from enhanced DXR. All three still and all three moving shared pairs per API met steady-state limits. The maximum additions in ms were as follows.
+
+| Player | Still GPU median / p95 | Moving GPU median / p95 | Moving CPU median | Working bytes |
+| --- | ---: | ---: | ---: | ---: |
+| D3D12 | 0.3482 / 0.3523 | 0.6789 / 0.7240 | 0.0405 | 21,495,808 |
+| WebGPU | 0.2848 / 0.4826 | 0.8787 / 1.0484 | 0.1000 | 21,495,808 |
+
+Both pass the 32 MB shared limit. Windows DXR still exceeded 96 MB in all six pairs. In the kit order, the very first lighting-off frame took 1,753 / 2,930 ms. In fresh processes starting with shared light, preparation plus first completion took 1,519 + 9 ms on Windows and 1,408 + 1,431 ms in Chromium. Both missed one second. A driver cache can survive a process restart. The ceiling already measured 87.84 red codes on frame zero versus 87.79 at tick 60, against 13.95 without indirect light. The next 60 GPU times peaked at 1.46 / 4.74 ms. Do not promise stall-free first use.
+
 ### Disabled path
 
 The first Windows District run changed 106 pixels at tick 60, including one above two codes at (877,410), from (45,58,73) to (73,90,106). Its monitor also showed changes. Geometry, draw counts, rigs and lens agreed. Replacing only the resolve or only the scene shaders kept all 106 differences. Replacing only the skin shader restored exact PNG bytes. A disabled branch can affect the compiled pose calculation. Compile a separate posed variant on D3D12 and keep the original DXIL for disabled settings. Both shader hashes match their respective controls. The original WebGPU program already reproduced all 540 disabled game frames across both lighting requests.
+
+On each player the final 2,448 archived temporal images, 3,222 default images and 540 original game images matched PNG bytes exactly. The older shadow receiver misses remain. A HUD can render before the first scene view. A schema test initially rejected its 0 × 0 internal size. The schema now accepts that pair and rejects a single zero dimension.
 
 ## Release alpha 5 on the one release line
 
