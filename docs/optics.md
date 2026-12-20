@@ -22,7 +22,7 @@ viewer.setFinish(/*filmic=*/true, /*temperature=*/0.0f, /*contrast=*/1.0f,
 
 - **Studio off:** `Sampling::single`, no jitter, `feedback = 0`, `42°` vertical FOV, and unmodified `exposure` and `Effects::finish`.
 - **Studio on:** Stationary and smooth fixed-zoom orbiting views with a fixed light accumulate samples (`temporalSample` increments `1, 2, 3, ...`, `historyReset == false`).
-- **History invalidation:** `setStudio`, `setOptics`, `setShadows`, `setQuality`, scene loads, viewport resizes, flight toggles, camera cuts, moving lights (`continuousLighting = false` and azimuth change detection), and `resetHistory()` invalidate history. `setFinish` does not.
+- **History invalidation:** `setStudio`, `setOptics`, `setShadows`, `setQuality`, scene loads, viewport resizes, flight toggles, camera cuts, moving lights (`continuousLighting = false` and azimuth change detection), and `resetHistory()` invalidate history. `setFinish` does not. Since 20 December 2026 a `Pipeline` also keeps history when only the sun map's footprint moves (`Effects::center` and `extent`, which follow a player or camera every frame): any other change to `Effects` except `finish` and `exposure` still restarts it. `Effects::holdDetail` keeps [thin detail in motion](lighting-motion.md#keep-thin-detail-in-motion) at one scene sample.
 
 ## Limits
 
