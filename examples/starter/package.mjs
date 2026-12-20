@@ -147,9 +147,9 @@ function replace(folder, file, top, fill) {
 // build is the folder the player was built in.
 const PARTS = [
   { name: 'RaySynapse renderer', terms: 'MIT', file: 'RaySynapse.txt', from: (at) => join(at.renderer, 'LICENSE'), see: 'https://github.com/georgevibing/raysynapse/blob/main/LICENSE' },
-  { name: 'GLM', terms: 'MIT', file: 'GLM.txt', from: (at) => join(at.build, '_deps/glm-src/copying.txt'), see: 'https://github.com/g-truc/glm/blob/master/copying.txt' },
+  { name: 'GLM', terms: 'MIT', file: 'GLM.txt', from: (at) => join(at.fetched('glm'), 'copying.txt'), see: 'https://github.com/g-truc/glm/blob/master/copying.txt' },
   // The header ends with its two licences.
-  { name: 'stb_truetype', terms: 'MIT or public domain', file: 'stb_truetype.txt', from: (at) => join(at.build, '_deps/stb_truetype-src/stb_truetype.h'),
+  { name: 'stb_truetype', terms: 'MIT or public domain', file: 'stb_truetype.txt', from: (at) => join(at.fetched('stb_truetype'), 'stb_truetype.h'),
     cut: /This software is available under 2 licenses/, see: 'https://github.com/nothings/stb/blob/master/LICENSE' },
   { name: 'Basis Universal', terms: 'Apache-2.0', file: 'BasisUniversal.txt',
     from: (at) => [join(at.build, 'engine/device/basis-v1_50_0_2/LICENSE'), join(at.build, 'renderer/device/basis-v1_50_0_2/LICENSE')].find((file) => existsSync(file)),
@@ -172,19 +172,26 @@ const PARTS = [
 // into the player, the licence files kept beside the project's fonts, and NOTICES.txt, which
 // lists them all. A text that is not on this computer is listed with its address instead.
 // Returns the names of those. options.renderer is the renderer folder, this one by default.
-export function writeNotices(folder, { project, title, web, renderer = resolve(import.meta.dirname, '../..') }) {
-  const build = join(project, 'out', web ? 'web' : 'windows'), out = join(folder, 'licenses');
-  let emscripten = null;
+// options.build is the folder the player was built in, the project's out/web or out/windows
+// by default.
+export function writeNotices(folder, { project, title, web, renderer = resolve(import.meta.dirname, '../..'),
+  build = join(project, 'out', web ? 'web' : 'windows') }) {
+  const out = join(folder, 'licenses');
+  let emscripten = null, cache = '';
   try {
-    const toolchain = /^CMAKE_TOOLCHAIN_FILE:[^=]*=(.+)$/m.exec(readFileSync(join(build, 'CMakeCache.txt'), 'utf8'))?.[1].trim();
+    cache = readFileSync(join(build, 'CMakeCache.txt'), 'utf8');
+    const toolchain = /^CMAKE_TOOLCHAIN_FILE:[^=]*=(.+)$/m.exec(cache)?.[1].trim();
     if (toolchain) emscripten = resolve(dirname(toolchain), '../../..');
   } catch { /* Not configured here. The address is listed. */ }
+  // Where CMake put a fetched library: the folder FETCHCONTENT_SOURCE_DIR_<NAME> names, or _deps.
+  const fetched = (name) => new RegExp(`^FETCHCONTENT_SOURCE_DIR_${name.toUpperCase()}:[^=]*=(.+)$`, 'm').exec(cache)?.[1].trim()
+    || join(build, `_deps/${name}-src`);
   mkdirSync(out, { recursive: true });
   const lines = [], missing = [];
   for (const part of PARTS.filter((part) => !part.web || web)) {
     let text = null;
     try {
-      const source = part.from({ renderer, build, emscripten });
+      const source = part.from({ renderer, build, emscripten, fetched });
       text = readFileSync(source, 'utf8');
       const companion = part.companion?.(source);
       if (companion && existsSync(companion)) text += '\n\n' + readFileSync(companion, 'utf8');

@@ -4,6 +4,7 @@ import {execFileSync} from "node:child_process";
 import {home} from "./home.mjs";
 import {docs} from "./docs.mjs";
 import {repo, version, worlds, site} from "./layout.mjs";
+import {writeNotices} from "../examples/starter/package.mjs";
 import viewer from "./viewer.json" with {type: "json"};
 
 const output = "out/site";
@@ -49,6 +50,12 @@ for (const file of ["host.js","support.js","game.js","game.wasm","game.data"])
 writeFileSync(output+"/district/index.html",readFileSync("out/district-web/player/index.html","utf8").replace("</head>",
   `<meta property="og:image" content="${site}media/share.jpg">
 </head>`));
+// Both pages carry the licences of what is built into them, as a packaged game does.
+// District copies its font from the starter.
+for (const [game,title] of [["starter","the RaySynapse starter"],["district","District"]]) {
+  const unlisted = writeNotices(output+"/"+game,{project:"examples/starter/template",title,web:true,build:"out/"+game+"-web"});
+  if (unlisted.length) throw new Error(`The hosted ${game} page has no licence text for ${unlisted.join(", ")}.`);
+}
 mkdirSync(output+"/last-coal/audio",{recursive:true});
 for (const file of ["index.html","player.mjs","sound.mjs",
   "audio/fire.mp3","audio/embers.mp3","audio/wind.mp3","audio/score.mp3","last-coal.js","last-coal.wasm","coal.bin",
