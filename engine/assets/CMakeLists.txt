@@ -40,7 +40,7 @@ if(BUILD_TESTING OR ENGINE_BUILD_SAMPLE)
     add_custom_command(
         OUTPUT "${STUDIO}"
         COMMAND "${ENGINE_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/studio.mjs" "${STUDIO}"
-        DEPENDS studio.mjs pack.mjs
+        DEPENDS studio.mjs pack.mjs tool-revision.mjs
         COMMENT "Packing the independent renderer test fixture"
         VERBATIM)
     add_custom_target(engine-studio-pack DEPENDS "${STUDIO}")
@@ -72,6 +72,7 @@ if(BUILD_TESTING)
     endif()
     if(EMSCRIPTEN)
         target_link_options(engine-pack-stability-tests PRIVATE -sENVIRONMENT=node -sNODERAWFS=1 -sALLOW_MEMORY_GROWTH=1)
+        set_target_properties(engine-pack-stability-tests PROPERTIES SUFFIX ".cjs")
     endif()
     add_test(NAME engine-pack-stability-tests COMMAND engine-pack-stability-tests "${STUDIO}")
     option(ENGINE_TEST_GLTF "Test the optional Node glTF compiler with installed dependencies" OFF)

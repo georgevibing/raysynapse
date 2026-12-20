@@ -6,10 +6,8 @@
 namespace engine::materials {
 using detail::Json;
 namespace {
-constexpr auto FORMAT_V1 = "engine.materials.v1";
 constexpr auto FORMAT_V2 = "engine.materials.v2";
 constexpr auto FORMAT_PREFIX = "engine.materials.v";
-constexpr auto SNAPSHOT_V1 = "engine.material-snapshot.v1";
 constexpr auto SNAPSHOT_V2 = "engine.material-snapshot.v2";
 constexpr auto SNAPSHOT_PREFIX = "engine.material-snapshot.v";
 

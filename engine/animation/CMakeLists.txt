@@ -22,7 +22,7 @@ if(TARGET engine-assets)
         set(ribbon "${CMAKE_CURRENT_BINARY_DIR}/ribbon.rig")
         add_custom_command(OUTPUT "${ribbon}"
             COMMAND "${ENGINE_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/ribbon.mjs" "${ribbon}"
-            DEPENDS ribbon.mjs pack.mjs ../assets/pack.mjs
+            DEPENDS ribbon.mjs pack.mjs ../assets/pack.mjs ../assets/tool-revision.mjs
             COMMENT "Packing the independent skeletal animation fixture"
             VERBATIM)
         add_custom_target(engine-animation-pack DEPENDS "${ribbon}")
@@ -69,6 +69,7 @@ if(BUILD_TESTING)
             target_link_libraries(${test} PRIVATE engine::animation)
             if(EMSCRIPTEN)
                 target_link_options(${test} PRIVATE -sENVIRONMENT=node -sNODERAWFS=1 -sALLOW_MEMORY_GROWTH=1)
+                set_target_properties(${test} PROPERTIES SUFFIX ".cjs")
             endif()
             add_dependencies(${test} engine-animation-pack)
             if(component STREQUAL "skinning")

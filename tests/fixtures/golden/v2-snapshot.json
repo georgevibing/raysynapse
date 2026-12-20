@@ -1,0 +1,98 @@
+{
+  "draws": {
+    "card/left": "Pigment0",
+    "card/right": "Pigment1"
+  },
+  "format": "engine.material-snapshot.v2",
+  "instances": [
+    [
+      "card/right",
+      "Trim"
+    ]
+  ],
+  "materials": {
+    "Pigment0": {
+      "albedo": "Ink",
+      "alpha": "opaque",
+      "anisotropy": 0.0,
+      "base": [
+        1.0,
+        0.02500000037252903,
+        0.009999999776482582,
+        1.0
+      ],
+      "coat": 0.30000001192092896,
+      "cutoff": 0.5,
+      "doubleSided": true,
+      "emissive": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "metallic": 0.0,
+      "normal": "",
+      "normalScale": 1.0,
+      "orm": "",
+      "rotation": 0.0,
+      "roughness": 0.699999988079071,
+      "unlit": false
+    },
+    "Pigment1": {
+      "albedo": "Ink",
+      "alpha": "opaque",
+      "anisotropy": 0.0,
+      "base": [
+        0.009999999776482582,
+        0.02500000037252903,
+        1.0,
+        1.0
+      ],
+      "coat": 0.0,
+      "cutoff": 0.5,
+      "doubleSided": true,
+      "emissive": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "metallic": 0.0,
+      "normal": "",
+      "normalScale": 1.0,
+      "orm": "",
+      "rotation": 0.0,
+      "roughness": 0.699999988079071,
+      "unlit": false
+    },
+    "Trim": {
+      "albedo": "",
+      "alpha": "mask",
+      "anisotropy": 0.5,
+      "base": [
+        0.8999999761581421,
+        0.8500000238418579,
+        0.699999988079071,
+        1.0
+      ],
+      "coat": 0.75,
+      "cutoff": 0.25,
+      "doubleSided": false,
+      "emissive": [
+        0.10000000149011612,
+        0.20000000298023224,
+        0.30000001192092896
+      ],
+      "metallic": 0.800000011920929,
+      "normal": "",
+      "normalScale": 1.0,
+      "orm": "",
+      "rotation": 1.25,
+      "roughness": 0.20000000298023224,
+      "unlit": false
+    }
+  },
+  "project": "golden",
+  "requiredFeatures": [],
+  "scene": "cards",
+  "toolRevision": "raysynapse 0.1.0-alpha.3+dd2aafe",
+  "version": 2
+}

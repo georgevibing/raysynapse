@@ -501,6 +501,15 @@ void verifyImport(const char* pack, const char* json) {
 } // namespace
 
 int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv) try {
+    if (argc == 2 && std::string_view(argv[1]) == "--io-only") {
+#ifdef MATERIAL_IO_TESTS
+        sidecar();
+        snapshot();
+        return 0;
+#else
+        throw std::runtime_error("engine-material-tests built without MATERIAL_IO_TESTS");
+#endif
+    }
 #ifdef MATERIAL_GLTF_TESTS
     if (argc == 3) {
         verifyImport(argv[1], argv[2]);
