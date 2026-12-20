@@ -38,7 +38,11 @@ int main() {
 }
 ```
 
-With a [Pipeline](../engine/device/README.md), create it after the `TerrainScene`, then every frame call `drawn.update(camera, height)` and `drawn.sync(pipeline)` before drawing. On a [Stage](stage.md) use `stage::TerrainModel(stage, ground, material)` instead and call its `update` before `stage.sync`. Both need the camera you are about to draw with and the view's height in pixels.
+With a [Pipeline](../engine/device/README.md), create it after the `TerrainScene`, then every frame call `drawn.update(camera, height)` and `drawn.sync(pipeline)` before drawing. On a [Stage](stage.md) use `stage::TerrainModel(stage, ground, material)` instead, call `render::checkTerrainDevice(pipeline)` once after making the pipeline, and call `update` before `stage.sync`. Both need the camera you are about to draw with and the view's height in pixels.
+
+**One cut for every view.** `update` chooses the chunks for one camera. A second view drawn in the same frame, such as a render target with another camera, a mirror or a minimap, draws the chunks chosen for that camera. Far from it, the second view can show up to `pixelError` pixels of error times the ratio of the distances. Update with the camera nearest the ground, or give the second view its own `Terrain` and scene.
+
+**Threads.** The queries (`height`, `normal`, `raycast`) only read and may run on several threads at once. `update`, `edit` and `paint` write: never run them while a query or another call runs.
 
 ## Units and limits
 
@@ -51,12 +55,16 @@ With a [Pipeline](../engine/device/README.md), create it after the `TerrainScene
 | `Heights::weights` | RGBA8, 4 bytes a sample in the same order, or empty | Exactly `4 * columns * rows` bytes |
 | `TerrainSettings::chunk` | Quads along a chunk's edge at every level, 32 | 8, 16, 32, 64 or 128 |
 | `TerrainSettings::pixelError` | Largest height error a drawn chunk may show, in pixels, 2 | 0.05 to 64 |
-| `TerrainSettings::chunks` | Chunk slots: the most chunks drawn at once, 256 | 1 to 4,096 |
+| `TerrainSettings::chunks` | Chunk slots: the most chunks drawn at once, 256 | 1 to 4,096, and at most 128 MiB of slot geometry (below) |
 | `TerrainSettings::tiling` | Metres of ground per unit of `Vertex::uv`, 1 | |
+
+Slot geometry, `slots × (chunkVertices × 64 B + chunkIndices × 4 B)`, is capped at 128 MiB (`Terrain::maxSlotBytes`) so it fits a WebGPU storage binding beside the rest of the scene. Past it the constructor throws naming both settings, for example `Terrain slots need 152 MiB of vertices and indices at TerrainSettings::chunks = 4096 and TerrainSettings::chunk = 64; the limit is 128 MiB. Lower either`. The slots are the smaller of `chunks` and the number of chunks the grid has. The CPU side is bounded by the grid: at most 4 B a sample of heights, under 2 B a sample of chunk tables at `chunk = 8`, and 10.7 B a sample of weights when given, so the largest grid takes about 1.1 GiB with weights. Keep wasm grids well under that.
 
 Each invalid input throws `std::invalid_argument` naming the field, for example `Terrain Heights::metres[17] must be finite and within 100000 metres` or `Terrain Heights::weights has 16380 bytes; RGBA8 at one texel a sample needs 4 * columns * rows = 16384`. Nothing is built. An empty grid is valid: it draws nothing and every query misses.
 
-The terrain is placed by `Heights::origin` alone. A rotated or scaled terrain is refused: `TerrainScene::update` throws if a chunk node's transform is not the identity, and `TerrainModel::update` throws if its Stage copy was moved. Every bound the terrain reports, every query and every drawn vertex is in world metres.
+The terrain is placed by `Heights::origin` alone. A rotated or scaled terrain is refused: `TerrainScene::update` and `TerrainScene::sync` throw if a chunk node's transform is not the identity, and `TerrainModel::update` throws if its Stage copy was moved. Every bound the terrain reports, every query and every drawn vertex is in world metres.
+
+**The material.** It must be opaque and single-sided. The constructors check it. A Stage caller who later edits the model's material through `stage.materials(model)` is not checked again: keep `blend` and `doubleSided` off. A host shader's `materialVertex` displacement moves the drawn ground away from what `height`, `normal` and `raycast` answer: do not displace terrain, or move your characters by the same function.
 
 ## Level of detail and its error limit
 
@@ -64,7 +72,9 @@ The grid is split into a quadtree of chunks. A chunk at level 0 has one vertex p
 
 The whole terrain is always covered, also behind the camera, so the sun still has casters there. If the slots run out first, `TerrainCost::limited` is true and the worst projected error is in `TerrainCost::worstError`. Give more slots or a larger error.
 
-Neighbouring chunks at different levels meet with a crack along their shared edge. Each chunk hangs a **skirt** below its edges, deep enough to reach the lowest level's surface there plus one of its cells. A skirt lies under the ground, inside the solid hill, so it fills the gap without changing the silhouette or the shadows. The skirt's triangles face both ways, so the material must be opaque and single-sided: a blended or double-sided material is refused by name.
+Neighbouring chunks at different levels meet with a crack along their shared edge. Each chunk hangs a **skirt** below its edges, deep enough to reach the lowest level's surface there plus one of its cells. A skirt lies under the ground, inside the solid hill, so it fills the gap without changing the silhouette or the shadows. The skirt's triangles face both ways, so the material must be opaque and single-sided: a blended or double-sided material is refused by name. The skirts are a fifth of each chunk's triangles: 512 of 2,560 at the default chunk. Facing them one way only would save half of that, but draw order then decides more seam pixels: up to 12 in a frame instead of 1 in the kit-check flight.
+
+Vertex normals come from the finest heights at every level, so two chunks of different levels give their shared vertices the same normal and the light does not step along their border. A coarse chunk's normals still interpolate across its large triangles.
 
 A chunk changes level at once, without morphing. With the default 2 px limit a ridge's silhouette moves by at most about 2 px when the camera crosses a level border.
 
@@ -72,7 +82,7 @@ A chunk changes level at once, without morphing. With the default 2 px limit a r
 
 - `height(x, z)` returns the drawn finest surface's height in metres at a world position, or nothing outside the grid. It interpolates on the same two triangles per cell as the mesh, split along the diagonal from (c, r) to (c + 1, r + 1), so a character stands exactly on what is drawn. Bilinear interpolation would differ by up to 3 cm on the test hills.
 - `normal(x, z)` returns the drawn finest surface's unit normal, interpolated like the vertex normals.
-- `raycast(ray)` walks the cells along the ray and returns the nearest hit on the finest surface within `Ray::length`: distance in metres, position and normal.
+- `raycast(ray)` walks the cells along the ray and returns the nearest hit on the finest surface within `Ray::distance`: distance in metres, position and normal.
 
 The queries read the finest level, not the level drawn at that moment. Far away the drawn surface can be up to `pixelError` pixels off.
 
@@ -86,7 +96,7 @@ for (std::size_t i = 0; i < 9; ++i) path[4 * i + 2] = 255;
 drawn.paint(30, 41, 3, 3, path);
 ```
 
-`edit` replaces heights over a rectangle of samples; `paint` replaces weights. Both check everything first and change nothing on failure, so the last good terrain keeps drawing. They recompute the chunk errors in the rectangle and mark every drawn chunk whose vertices change, including normals and skirts one step away. The next `sync` sends only those chunks. A 64 × 64 edit of the 1 km test terrain marks 6 chunks: 0.45 MiB.
+`edit` replaces heights over a rectangle of samples; `paint` replaces weights. Both check everything first and change nothing on failure, so the last good terrain keeps drawing. They recompute the chunk errors in the rectangle and mark every drawn chunk whose vertices change: vertices on the edited samples, normals one sample around, and skirts whose edge lies within a cell of an edited sample of each level. The next `sync` sends only those chunks. A 64 × 64 edit of the 1 km test terrain marks 3 chunks: 0.22 MiB. In the CPU test a 6 × 5 edit marks the 4 chunks that change.
 
 ## Layers
 
@@ -136,8 +146,10 @@ Measured on the 1 km test terrain: 1,025 × 1,025 samples at 1 m with detail fro
 - **Water, vegetation and grass.** Not provided. Draw them as your own meshes, [particles](fx-runtime.md) or instances.
 - **Morphing between levels.** Not provided: a level changes at once, bounded by `pixelError`.
 - **Streaming from disk.** One `Terrain` holds all its heights. For a world larger than memory, split it into regions and stream each region's heights yourself; give each region its own `Terrain` and `TerrainScene`, and place neighbouring regions so they share their border samples. Their skirts then also cover the seam between regions. [MeshStream](streaming.md) suits replaceable meshes on top of the ground; the terrain does not write into its pages.
-- **Ray tracing.** Not run with `Tracing` on. The chunk vertices change as the camera moves, so a ray-traced pass would need its structures rebuilt for every rewritten chunk.
-- **Forward Device.** Not run. A `TerrainScene` is an ordinary scene, but this guide's checks use the Pipeline.
+- **Ray tracing, `Quality::computeBend` and `Quality::materialMaps`.** Refused. The chunks change through scene edits, which a Pipeline with any of them does not take. `TerrainScene::sync` and `render::checkTerrainDevice` throw `Terrain chunks change through scene edits, which need Tracing::raster, Quality::computeBend = false and Quality::materialMaps = false` before anything is sent.
+- **Forward Device.** Refused. `gpu::Device` has no `edit` and would keep the chunks of its first upload. `TerrainScene::sync` does not compile for it: `render::TerrainDevice<gpu::Device>` is false.
+- **Sun cascades under a low sun.** Cascades draw dark specks along triangle creases on curved ground when the sun is low. The cause is the cascade receiver comparison, not the terrain, but the terrain's coarse chunks have sharper creases and show about three times more. Use the single sun map until it is fixed ([parked](roadmap.md#parked-issues)); Hills does.
+- **Ambient occlusion and probes.** The chunks are ordinary draws, but no check ran terrain with screen-space occlusion or light probes.
 
 ## How it was chosen
 

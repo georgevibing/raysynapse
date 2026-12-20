@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
-// Checks for heightfield terrain (terrain.hpp). Thresholds were fixed before the first run.
+// Checks for heightfield terrain (terrain.hpp). Thresholds were fixed before the first run, except
+// SEAM: the Stage comparison first required every pixel within SAME codes, failed on 1 seam pixel,
+// and SEAM was added after that run. Both versions are in docs/progress.md.
 //   node check.mjs --terrain <directory from kit-check --terrain>
 //   node check.mjs --terrain --web <player folder> <new directory>
 import assert from 'node:assert/strict';
