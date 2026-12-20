@@ -107,4 +107,4 @@ Each field count is 1–4,194,240. Use up to 64 steps or graph nodes per draw an
 
 If staging fails, check the selected helper, shader directory and entry point. For an invalid input count, supply the exact reserved count of finite records or pass `{}` to `drawField` to show the scene without the effect. For a graph error, check the reported nodes for overlapping writes, missing edges or a cycle. Consume an outstanding copy before requesting a fourth. A wrong destination size leaves the request valid. Discard pending tags when recreating the Pipeline after device loss.
 
-[Compiled example](../examples/fields/main.cpp) · [How this was measured](progress.md)
+[Compiled example](../examples/fields/main.cpp) · [How this was measured](progress.md#programmable-pixels-and-field-passes)
