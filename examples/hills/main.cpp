@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Hills: the starter's robot walks over ground this file generates, with a path painted into
-// the terrain's weight map and four ground layers blended by shaders/ground.slang. The window,
-// keyboard and web page are the starter's (host/). The terrain primitive is the renderer's:
-// docs/terrain.md in the RaySynapse repository.
+// the terrain's weight map and four textured ground layers (ground.hpp) blended by it. The
+// window, keyboard and web page are the starter's (host/). The terrain and its layers are the
+// renderer's: docs/terrain.md in the RaySynapse repository.
+#include "ground.hpp"
 #include "host/game.hpp"
 #include "host/world.hpp"
 #include "raster.hpp"
@@ -119,6 +120,9 @@ class Hills final : public host::Game {
     Ground ground = makeGround();
     render::Terrain terrain{{side, side, spacing, corner, ground.metres, {}, 1, ground.weights},
                             {.chunk = 32, .pixelError = 2, .chunks = 256, .tiling = 4}};
+    // Grass, rock, path and dry earth, in the order of the weights' red, green, blue and alpha.
+    render::TerrainLayers layers = ground::layers();
+    std::uint64_t layerBytes = 0;
     std::unique_ptr<stage::TerrainModel> land;
     stage::Model robot;
     stage::Object hero;
@@ -147,7 +151,7 @@ class Hills final : public host::Game {
         // One sun map instead of the starter's cascades until the cascade receiver stops
         // drawing dark specks on curved ground under a low sun (docs/roadmap.md, parked issues).
         q.shadowPages = 0;
-        q.shaders = {"ground"};
+        q.shaders = {gpu::terrainLayersShader};
         q.skinning = stage.skinning();
         return q;
     }
@@ -155,6 +159,11 @@ class Hills final : public host::Game {
         pipeline.reset();
         pipeline = std::make_unique<gpu::Pipeline>(stage.scene(), config, quality());
         render::checkTerrainDevice(*pipeline); // Refuses, by name, a pipeline that takes no scene edits.
+        // A new pipeline starts without layers: send them again. The game keeps its copy.
+        layerBytes = pipeline->setTerrainLayers(groundMaterial(), layers, terrain);
+    }
+    unsigned groundMaterial() {
+        return unsigned(stage.material(land->model(), "Ground") - stage.scene().materials.data());
     }
     gpu::Config config;
 
@@ -219,6 +228,8 @@ class Hills final : public host::Game {
         for (std::size_t i = 0; i < 9; ++i)
             rgba[4 * i + 2] = 255; // All path.
         change = land->paint(std::uint32_t(c - 1), std::uint32_t(r - 1), 3, 3, rgba);
+        // The layers read the weight map as a texture: send the 3 x 3 samples there too.
+        (void)pipeline->paintTerrainLayers(groundMaterial(), terrain, std::uint32_t(c - 1), std::uint32_t(r - 1), 3, 3);
     }
 
   public:
@@ -334,10 +345,11 @@ class Hills final : public host::Game {
         if (scripted && (tick % 60 == 0 || tick < 2)) {
             const auto metered = pipeline->exposure();
             std::printf("hills frame=%u shown=%u rebuilt=%u bytes=%llu triangles=%llu worst=%.2f limited=%d painted=%u "
-                        "contact=%.4f build=%.1f metered=%.2f\n",
+                        "contact=%.4f build=%.1f metered=%.2f layers=%llu\n",
                         tick, cost.shown, cost.rebuilt, (unsigned long long)cost.bytes,
                         (unsigned long long)cost.triangles, double(cost.worstError), int(cost.limited), change.rebuilt,
-                        double(contact), buildMs, metered ? double(metered->metered) : 0.0);
+                        double(contact), buildMs, metered ? double(metered->metered) : 0.0,
+                        (unsigned long long)layerBytes);
         }
         change = {};
         std::fflush(stdout);
