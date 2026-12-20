@@ -57,7 +57,7 @@ async function crate(path, { light = [250, 240, 200], dark = [70, 76, 88], lift 
   doc.createScene().addChild(node);
   const sampler = doc.createAnimationSampler().setInput(array('SCALAR', new Float32Array([0, 1, 2]))).setOutput(array('VEC3', new Float32Array([0, 0, 0, 0, lift, 0, 0, 0, 0])));
   doc.createAnimation('Bob').addSampler(sampler).addChannel(doc.createAnimationChannel().setTargetNode(node).setTargetPath('translation').setSampler(sampler));
-  await new NodeIO().write(path, doc);
+  await new NodeIO().registerExtensions([KHRMaterialsTransmission]).write(path, doc);
 }
 async function robot(change) {
   const io = new NodeIO(), doc = await io.readBinary(new Uint8Array(original));
