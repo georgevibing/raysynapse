@@ -166,7 +166,7 @@ constexpr double bandMargin = .07;
 
 // Yard casters: their shadow is render::lobes::shadowStrength(transmission, metal): opaque and
 // cloth full (strength 1), glass none (0), and the two sides of the 0.5 threshold, partial
-// (0.4, none) and metal glass (0.6, full).
+// (0.45, none) and metal glass (0.55, full).
 // The glass is a thick sphere: its view of the floor shows the bounded screen offset.
 struct Caster {
     const char* name;
@@ -174,7 +174,7 @@ struct Caster {
     glm::vec3 sheen;
 };
 constexpr std::array casters{Caster{"opaque", 0, 0, 0, {0, 0, 0}}, Caster{"glass", 1, 0, .8f, {0, 0, 0}},
-                             Caster{"partial", .6f, 0, 0, {0, 0, 0}}, Caster{"metal glass", 1, .6f, 0, {0, 0, 0}},
+                             Caster{"partial", .55f, 0, 0, {0, 0, 0}}, Caster{"metal glass", 1, .55f, 0, {0, 0, 0}},
                              Caster{"cloth", 0, 0, 0, {.8f, .8f, .8f}}};
 constexpr glm::vec3 yardCentre{0, 20, 0};
 constexpr float yardHeight = .9f, yardSpacing = 1.6f;
