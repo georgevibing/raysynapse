@@ -1622,11 +1622,15 @@ test('starter CMake switches transcoder cleanly in both orders, rejects mismatch
   mkdirSync(join(fullCache, 'transcoder'), { recursive: true });
   writeFileSync(join(fullCache, 'transcoder/basisu_transcoder.cpp'), '// stub\n');
 
+  // The template configures natively only on Windows. Elsewhere take its browser branch, as a
+  // web build would: this test only configures, so the host compiler never builds it.
+  const platformArgs = process.platform === 'win32' ? [] : ['-DEMSCRIPTEN=ON'];
   const configure = (buildDir, extraArgs, basisEnvDir) =>
     spawnSync(cmake, [
       '-S', project, '-B', buildDir,
       `-DRAYSYNAPSE_ROOT=${fakeRenderer.replaceAll('\\', '/')}`,
       `-DNODE_EXECUTABLE=${process.execPath.replaceAll('\\', '/')}`,
+      ...platformArgs,
       ...extraArgs,
     ], {
       encoding: 'utf8',

@@ -3,7 +3,7 @@
 // examples/game/bake-surfaces.mjs (M6).
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
@@ -14,7 +14,7 @@ import { decodeLevel } from '../engine/animation/level.mjs';
 import { writeRig } from '../engine/animation/pack.mjs';
 import { bakeSurfaces } from '../examples/game/bake-surfaces.mjs';
 import { goldenLevel } from './golden-level.mjs';
-import { decodeRigPack, decodeScenePack } from './import-matrix.mjs';
+import { decodeRigPack, decodeScenePack } from './pack-decode.mjs';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const GOLDEN = resolve(ROOT, 'tests/fixtures/golden');
@@ -364,4 +364,24 @@ test('decodeRigPack steps over an optional rig-level chunk (writeRig rigExtensio
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// The C++ golden test compares the JSON fixtures byte for byte. A checkout that converts them to
+// CRLF (core.autocrlf on Windows) fails there, so keep them out of line-ending conversion.
+test('frozen golden text fixtures keep LF and are excluded from line-ending conversion', () => {
+  const texts = readdirSync(GOLDEN).filter((name) => name.endsWith('.json'));
+  assert.ok(texts.length >= 4, 'golden JSON fixtures are missing');
+  for (const name of texts) assert.ok(!readFileSync(join(GOLDEN, name)).includes(13), `${name} contains CR bytes`);
+  let inRepository = true;
+  try {
+    execFileSync('git', ['rev-parse', '--is-inside-work-tree'], { cwd: ROOT, stdio: 'ignore' });
+  } catch {
+    inRepository = false; // A source archive has no attributes to check.
+  }
+  if (!inRepository) return;
+  const attributes = execFileSync('git', ['check-attr', 'text', '--', ...texts.map((name) => `tests/fixtures/golden/${name}`)], {
+    cwd: ROOT,
+    encoding: 'utf8',
+  });
+  for (const line of attributes.trim().split('\n')) assert.match(line, /: text: unset$/, line);
 });

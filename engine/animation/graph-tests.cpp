@@ -329,7 +329,7 @@ void transitions() {
 }
 
 // 3. Clips of different lengths stay in phase.
-void sync() {
+void phaseSync() {
     auto rig = walker();
     g::Description d;
     d.parameters = {{"speed", g::Kind::number, .5f}};
@@ -1130,7 +1130,7 @@ int main(int argc, char** argv) {
         }
         weights();
         transitions();
-        sync();
+        phaseSync();
         events();
         rootMotion();
         limb();

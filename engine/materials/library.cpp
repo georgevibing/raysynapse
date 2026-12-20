@@ -98,8 +98,22 @@ bool accepts(render::Format format, bool colour) {
 
 // Lobe fields only where they differ from the default, so stock surfaces write none.
 Patch Patch::complete(const Surface& s) {
-    Patch p{s.base,  s.emissive, s.roughness,   s.metallic, s.normalScale, s.coat,   s.anisotropy, s.rotation,
-            s.alpha, s.cutoff,   s.doubleSided, s.unlit,    s.albedo,      s.normal, s.orm};
+    Patch p;
+    p.base = s.base;
+    p.emissive = s.emissive;
+    p.roughness = s.roughness;
+    p.metallic = s.metallic;
+    p.normalScale = s.normalScale;
+    p.coat = s.coat;
+    p.anisotropy = s.anisotropy;
+    p.rotation = s.rotation;
+    p.alpha = s.alpha;
+    p.cutoff = s.cutoff;
+    p.doubleSided = s.doubleSided;
+    p.unlit = s.unlit;
+    p.albedo = s.albedo;
+    p.normal = s.normal;
+    p.orm = s.orm;
     const Surface neutral;
     const auto differs = [](auto& field, const auto& value, const auto& fallback) {
         if (value != fallback)
