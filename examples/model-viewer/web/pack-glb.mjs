@@ -2417,7 +2417,7 @@ function serializeScene001({
   for (const name of encodedMatNames) totalBytes += 4 + name.byteLength + 11 * 4 + 5 * 4;
   totalBytes += vertexCount * 64;
   totalBytes += indexCount * 4;
-  // Optional LOBES001 section after the textures, as in engine/assets/pack.mjs.
+  // The optional LOBE chunk of the extension table, as in engine/assets/pack.mjs.
   const lobes = lobeSection(materials);
   if (lobes) totalBytes += 16 + lobes.bytes.byteLength;
   for (let i = 0; i < textures.length; i++) {
