@@ -2,10 +2,39 @@ cmake_minimum_required(VERSION 3.28)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 project(District LANGUAGES CXX)
 set(RAYSYNAPSE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." CACHE PATH "RaySynapse checkout")
+set(DISTRICT_TEXTURES "fast" CACHE STRING "Texture packing mode: fast or compressed")
+if(NOT DISTRICT_TEXTURES STREQUAL "fast" AND NOT DISTRICT_TEXTURES STREQUAL "compressed")
+    message(FATAL_ERROR "Unknown DISTRICT_TEXTURES=\"${DISTRICT_TEXTURES}\". Use fast or compressed.")
+endif()
 set(ENGINE_BUILD_DEVICE ON)
 set(ENGINE_BUILD_ASSETS ON)
 set(ENGINE_BUILD_ANIMATION ON)
 set(ENGINE_BUILD_TEXT ON)
+set(_district_basis_cache "${ENGINE_BASIS_CACHE_DIR}")
+if(NOT _district_basis_cache AND DEFINED ENV{RAYSYNAPSE_BASIS_DIR} AND NOT "$ENV{RAYSYNAPSE_BASIS_DIR}" STREQUAL "")
+    set(_district_basis_cache "$ENV{RAYSYNAPSE_BASIS_DIR}")
+endif()
+if(NOT _district_basis_cache AND EXISTS "${RAYSYNAPSE_ROOT}/out/tools/basis-1.50.0.2/transcoder/basisu_transcoder.cpp")
+    set(_district_basis_cache "${RAYSYNAPSE_ROOT}/out/tools/basis-1.50.0.2")
+endif()
+if(DISTRICT_TEXTURES STREQUAL "compressed" OR (_district_basis_cache AND EXISTS "${_district_basis_cache}/transcoder/basisu_transcoder.cpp"))
+    set(_district_want_transcoder ON)
+else()
+    set(_district_want_transcoder OFF)
+endif()
+if(NOT DEFINED ENGINE_BASIS_TRANSCODER)
+    set(_DISTRICT_TRANSCODER_AUTO ON CACHE INTERNAL "")
+    set(ENGINE_BASIS_TRANSCODER ${_district_want_transcoder} CACHE BOOL "Enable optional pinned Basis Universal transcoder for runtime UASTC textures" FORCE)
+elseif(_DISTRICT_TRANSCODER_AUTO AND (NOT DISTRICT_TEXTURES STREQUAL "${_DISTRICT_LAST_TEXTURES}" OR NOT _district_basis_cache STREQUAL "${_DISTRICT_LAST_BASIS_CACHE}"))
+    set(ENGINE_BASIS_TRANSCODER ${_district_want_transcoder} CACHE BOOL "Enable optional pinned Basis Universal transcoder for runtime UASTC textures" FORCE)
+elseif(NOT DEFINED _DISTRICT_TRANSCODER_AUTO)
+    set(_DISTRICT_TRANSCODER_AUTO OFF CACHE INTERNAL "")
+endif()
+set(_DISTRICT_LAST_TEXTURES "${DISTRICT_TEXTURES}" CACHE INTERNAL "")
+set(_DISTRICT_LAST_BASIS_CACHE "${_district_basis_cache}" CACHE INTERNAL "")
+if(DISTRICT_TEXTURES STREQUAL "compressed" AND NOT ENGINE_BASIS_TRANSCODER)
+    message(FATAL_ERROR "DISTRICT_TEXTURES=compressed requires ENGINE_BASIS_TRANSCODER=ON. Reconfigure with -DENGINE_BASIS_TRANSCODER=ON or use -DDISTRICT_TEXTURES=fast.")
+endif()
 set(BUILD_TESTING OFF)
 add_subdirectory("${RAYSYNAPSE_ROOT}/engine" renderer)
 
@@ -25,6 +54,7 @@ set_target_properties(district PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${player}")
 engine_stage_pipeline(district)
 engine_stage_photometric(district)
 engine_stage_output(district) # Quality::outputPass: automatic exposure.
+engine_stage_bloom(district) # Quality::bloomPyramid.
 engine_stage_ambient_occlusion(district) # Quality::ambientOcclusion.
 engine_stage_hud(district)
 engine_stage_skinning(district)
@@ -39,12 +69,12 @@ foreach(index RANGE ${last})
     list(APPEND blocks "${content}/blocks/block-${index}.pack")
 endforeach()
 add_custom_command(OUTPUT ${blocks}
-    COMMAND "${DISTRICT_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/blocks.mjs" "${content}/blocks" ${DISTRICT_BLOCKS}
+    COMMAND "${DISTRICT_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/blocks.mjs" "${content}/blocks" ${DISTRICT_BLOCKS} --textures "${DISTRICT_TEXTURES}"
     DEPENDS blocks.mjs "${RAYSYNAPSE_ROOT}/engine/assets/pack.mjs"
     COMMENT "Making the city blocks" VERBATIM)
 add_custom_command(OUTPUT "${content}/robot.rig"
     COMMAND "${DISTRICT_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/dress.mjs" "${starter}/models/robot.glb" "${made}/robot.glb"
-    COMMAND "${DISTRICT_NODE}" "${RAYSYNAPSE_ROOT}/engine/animation/model.mjs" "${made}/robot.glb" "${content}/robot"
+    COMMAND "${DISTRICT_NODE}" "${RAYSYNAPSE_ROOT}/engine/animation/model.mjs" "${made}/robot.glb" "${content}/robot" --textures "${DISTRICT_TEXTURES}"
     DEPENDS dress.mjs "${starter}/models/robot.glb" "${RAYSYNAPSE_ROOT}/engine/animation/model.mjs"
     COMMENT "Importing the robot" VERBATIM)
 add_custom_command(OUTPUT "${content}/fonts/NotoSans.ttf"

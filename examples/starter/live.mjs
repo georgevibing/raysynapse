@@ -56,7 +56,7 @@ export function problemFrom(output, project = '') {
   // up to the next step of the build.
   let said = lines.slice(start < 0 ? 0 : start + 2);
   const end = said.findIndex((line) => /^(FAILED:|ninja: |\[\d+\/\d+\] )/.test(line));
-  said = (end < 0 ? said : said.slice(0, end)).map((line) => line.trim()).filter((line) => line && !/^[\s|^~'-]+$/.test(line));
+  said = (end < 0 ? said : said.slice(0, end)).map((line) => line.trim()).filter((line) => line && !line.startsWith('RS_PROBLEM ') && !/^[\s|^~'-]+$/.test(line));
   // A compiler prints the file it works on first. Start at its first error.
   const error = said.findIndex((line) => /\berror\b/i.test(line));
   const picked = said.slice(Math.max(error, 0), Math.max(error, 0) + 4).map((line) => {
@@ -145,6 +145,7 @@ export function devServer({ player, folder, port, onShown, hello, onPage }) {
       send: (data) => { for (const page of pages) page.write(`data: ${JSON.stringify(data)}\n\n`); },
       close: () => new Promise((closed) => {
         for (const page of pages) page.end();
+        server.closeAllConnections?.();
         server.close(closed);
       }),
     }));
@@ -157,7 +158,7 @@ const seconds = (ms) => (ms / 1000).toFixed(ms < 9950 ? 1 : 0) + ' s';
 //   make(targets)   builds and resolves to { ok, output }. No targets builds everything
 //   targets         what a running game can take: content and the surface shaders
 //   follow, signal  for tests: another source of saved files, and a way to stop without Ctrl+C
-export async function develop({ project, folder, player, web, port, extra, make, targets, log = console.log, follow = watchProject, signal }) {
+export async function develop({ project, folder, player, web, port, extra, make, targets, log = console.log, follow = watchProject, signal, onReady, quietChild = false }) {
   const live = join(folder, 'live'), commands = join(live, 'commands.txt'), state = join(live, 'state.txt');
   rmSync(live, { recursive: true, force: true });
   mkdirSync(live, { recursive: true });
@@ -212,7 +213,7 @@ export async function develop({ project, folder, player, web, port, extra, make,
     // A new game starts counting again and must not read what the last one was told.
     rmSync(commands, { force: true });
     rmSync(commands + '.shown', { force: true });
-    const mine = child = spawn(exe, [...extra, '--live', commands, ...more], { cwd: project, stdio: 'inherit' });
+    const mine = child = spawn(exe, [...extra, '--live', commands, ...more], { cwd: project, stdio: quietChild ? ['ignore', 'ignore', 'inherit'] : 'inherit' });
     closed = new Promise((done) => mine.once('exit', (code) => done(code ?? 0)).once('error', () => done(1)));
     closed.then((code) => {
       if (child === mine) child = null;
@@ -349,16 +350,29 @@ export async function develop({ project, folder, player, web, port, extra, make,
   });
 
   start();
+  onReady?.(web
+    ? { target: 'web', url: `http://127.0.0.1:${site.server.address().port}/`, port: site.server.address().port, player }
+    : { target: 'windows', window: 'open', program: exe, childPid: child?.pid ?? null });
   log(web ? `\nOpen http://127.0.0.1:${site.server.address().port}/ in desktop Chrome or Edge.` : '');
   log('Save a model, a shader or game.json and the running game shows it. Save C++ and it restarts where it was. Press Ctrl+C to stop.');
   const interrupt = () => end(0);
   process.once('SIGINT', interrupt);
+  process.once('SIGTERM', interrupt);
+  if (process.platform === 'win32') process.once('SIGBREAK', interrupt);
   signal?.addEventListener('abort', interrupt, { once: true });
   const exit = await ended;
   process.off('SIGINT', interrupt);
+  process.off('SIGTERM', interrupt);
+  if (process.platform === 'win32') process.off('SIGBREAK', interrupt);
   stopping = true;
   unwatch();
-  if (child) child.kill();
+  if (child) {
+    if (process.platform === 'win32' && child.pid) {
+      spawn('taskkill', ['/pid', String(child.pid), '/t', '/f'], { stdio: 'ignore', windowsHide: true });
+    } else {
+      child.kill();
+    }
+  }
   await site?.close();
   return exit;
 }

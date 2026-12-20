@@ -20,6 +20,114 @@ District's own check failed one comparison with occlusion on, on both backends: 
 
 **Next check.** Measure the medium tier on the MacBook Air with the starter's Medium preset.
 
+## Bloom that holds still on moving lights
+
+**19 December 2026 · rendering P1.2 · Opt-in, used by the starter on Medium and High.** Based on `259d3bb`, merged with `51ed2e0`. `Finish::bloomFilter = BloomFilter::pyramid` adds a linear, energy-conserving bloom pyramid in the output pass ([Jimenez 2014](https://www.iryoku.com/next-generation-post-processing-in-call-of-duty-advanced-warfare/), Filament's 13-tap and tent filters). See [bloom pyramid](finish.md#bloom-pyramid). The stock soft knee and `coverageBloom` were not changed.
+
+**Filter.** The schema-3 probe ([finish oracle](finish-oracle.md#schema-3-the-bloom-pyramid)) passed all 42 cases on the RTX 4090 with D3D12 and the debug layer and in Chromium 160 WebGPU, with identical readbacks: 32 points at 1/8 pixel steps, centre, edges, flat and dark fields. Largest energy error 0.10%, centroid error 0.057 px, dark leakage 0, halo radius 14.91–14.97 px. Each gate fails a planted fault in `finish-oracle.test.mjs`.
+
+**Rasterized emitters.** `kit-check --bloom` pans a square emitter by 1/8 pixel over 32 frames, at 1× and 4×, with and without the atmosphere, through manual, automatic, HDR and render-target output, on both players. Worst phase from the mean halo energy: 1 pixel 0.06% (1×) and 0.65% (4×), 2 pixels 0.03% and 1.38%. The local filter varied by 28.6% at 4×. A 0.375 pixel square fails, 167% (1×) and 180% (4×), because the samples miss it at some phases: no filter after the raster can restore that light. Flat card unchanged, black field 0 codes from 400 pixels away, metered gain identical with and without bloom, and the pipeline with the pyramid reserved drew the local and off frames byte for byte as without it.
+
+**In motion.** Scripted runs saved every frame (`--frames`, `&step`) for bloom off, the local filter and the pyramid, from the same tree, both at `bloom = 0.15`. Halo energy is the sRGB-decoded light the filter adds over the bloom-off frame, summed over the whole frame and over a window: the box round the frame's saturated cyan pixels (the small emitters) plus 24 pixels. Figures are the largest frame-to-frame step and peak to peak, as a share of the mean, local filter against pyramid:
+
+| Run | Whole frame, step | Whole frame, peak to peak | Window, step | Window, peak to peak |
+|---|---|---|---|---|
+| District frames 82–201, walking and turning past the crowd's cyan antennas | 226% → 4.5% | 284% → 68% | 173% → 26% | 229% → 78% |
+| Starter frames 0–59, walk and turn | 13.8% → 3.2% | 46% → 18% | 14.7% → 9.5% | 48.3% → **52.5%** |
+| Starter frames 61–103, toon look after key 2 | 8.6% → 2.3% | 31.5% → 4.5% | 29.6% → 16.2% | 108% → 40% |
+
+The whole-frame halo steadied in every run. Round the small emitters it steadied in District and the toon look, but in the starter's first 60 frames its peak to peak did not fall (52.5% against 48.3%): only its largest step did. The window's peak to peak follows the robot turning, which changes how much of the eyes the camera sees. From frame 104 the eyes leave view and the window holds only the antenna, so frames 104–119 are left out of the window figures (whole frame: 2.8% → 3.1% step). D3D12 and WebGPU agreed to the second decimal. The local filter's jumps in District come from the monitor's picture, whose halo switches between colours from frame to frame. At the shipped `bloom = 0.06` the halo is smaller and 8-bit rounding a larger share of it: starter frames 0–59 step 7.8% whole and 15.2% window, District 8.8% and 22.2%.
+
+**Off path.** On D3D12, kit check's 535 default and 242 exposure images were byte-identical to `51ed2e0`, and the starter's Low smoke capture too. Medium and High change by default: the starter's look on those levels needs the owner's sign-off.
+
+**Cost.** One indicative D3D12 reading at 1672×941, 4×: grading with the pyramid added 0.06 ms GPU p95 to the resolve and output, against 0.21 ms for the local filter. WebGPU was not timed.
+
+**Strength.** The pyramid lifts dark pixels across the whole frame, not only next to bright areas. Pixels whose brightest channel is below code 40 rose by a mean of 4.4 codes on starter High (frame 50) and 4.3 in District frame 150 at `bloom = 0.15`, and by 1.8 and 1.8 at 0.06, which the starter and District now ship. In zoomed captures the cyan emitters show no ring of their own at either strength: the change is a veil. See [choose the pyramid's strength](finish.md#choose-the-pyramids-strength).
+
+**Review round.** The D3D12 pyramid kept a raw pointer to the linear image it read and skipped rebuilding its descriptors when a new image had the same size and address. With prints, after a resize and back the pointer it held belonged to a freed image, and in 60 resizes one address was handed out 11 times. Forcing that reuse drew frame 4 of the new `kit-check --bloom` lifetime step up to 21 codes wrong; the debug layer said nothing. The pyramid now holds the image and is released with it, on both backends. New kit check steps: a 1× ↔ 4× `alternateRaster` switch during the pan (0.61% worst frame), the sun in view, 0.5 and 0.75 pixel squares and a filtered sphere (1.75%), all passing on D3D12 with the debug layer and in Chromium.
+
+**Remaining limits.** District's metering moved by 0.0017 EV with the pyramid, attributed to the monitor's bloomed picture inside the main view, not isolated. Firefly suppression is left out: at full strength it made a moving point pulse by 13% in the oracle.
+
+**Next check.** Qualify on a second workload with an independent review, and time the pyramid in Chromium and on the MacBook Air.
+
+## Build, run and check a game from an AI agent
+
+**19 December 2026 · adoption P0.1–P0.3, P1.1 · branch `baseline/agent` · revision `c3ae5da`.** Added [agent-first starter tooling](agents.md) to every generated game (`./dev check`, `./dev shot`, `./dev compare`, upgraded `./dev doctor`, `--json` across all commands, `game.schema.json`, `AGENTS.md`, `CLAUDE.md`, stable `RS-*` codes in [docs/errors.md](errors.md)), plus generic read-only object inspection (`Stage::objects()`, `visible()`, `modelOf()`, `modelName()`, `clipName()`) on `engine::stage::Stage`. Activation: create a project with `./dev new <folder> --json` or `create-raysynapse --json` and run `./dev check --all --json` or `./dev shot --input <script> --json`. Ordinary gameplay leaves state observation off at zero cost.
+
+| Check | Result |
+|---|---|
+| `make portable` (46 tests) & `make check` (417 + 4 Node tests) | Passed, including new `inspectObjects` coverage in `engine-stage-tests` |
+| `examples/starter/agent.test.mjs`, `starter.test.mjs`, `reach.test.mjs`, `packages/create-raysynapse/package.test.mjs`, `tools/boundary.test.mjs`, `pnpm lint` | All passed: CLI output JSON Schema validation across all commands, synthetic `compare` cases, input script parser against `host::Key`, 54 generated `game.json` documents matching `game.schema.json` and `readGame()`, unique `RS-*` codes matching `docs/errors.md`, `AGENTS.md` (71 lines <= 120) upgrade preserving developer notes, zero agent files in `dist/` |
+| Fresh generated game on RTX 4090 (Windows D3D12 `--debug` and Chromium 160 WebGPU) | `./dev check --all --json` passed with 0 D3D12 debug-layer messages and 0 WebGPU errors; D3D12 vs WebGPU cross-player comparison reported 0 differing pixels at threshold 2 (mean diff 0.001, max diff 2). Warm `./dev check --json` took 4.22 s on Windows and 5.16 s on Web (indicative, both under 15 s) |
+| `./dev shot` (hold W 2 s, press Space, 3 shots) on both players | Player moved `(0, 0, -8.000)` m (0.00% error), stage object count grew 2 -> 3 after Space, and repeating the script produced byte-identical PNGs and state JSONs on each player |
+| Planted faults & recovery (8 cases) | C++ syntax error (`build`/`RS-BUILD-CPP` with file+line), Slang error (`build`/`RS-BUILD-SHADER` with file+line), misspelt `game.json` key (`import`/`RS-IMPORT-GAME-KEY`), missing clip (`import`/`RS-IMPORT-CLIP-MISSING`), non-GLB file (`import`/`RS-IMPORT-MODEL-INVALID`), `update()` exception on Windows and Web (`run`/`RS-RUN-EXCEPTION`), and Chromium with WebGPU disabled (`start`/`RS-RUN-WEBGPU-UNAVAILABLE`). Every case recovered on the next `check` |
+| `./dev doctor --json` negative checks | Reported `emscripten: false` with `emsdk` fix when `EMSDK` unset; reported `git`, `cpp`, `cmake`, `ninja`, `emscripten`, `slang` false with fixes under fake `PATH` + hidden Visual Studio |
+| Starter 23-save live check (`examples/starter/review/live.mjs`) & `./dev package --json` | All 23 saves passed on Windows D3D12 and Chromium WebGPU; `dist/windows` (4.00 MB) and `dist/web` (3.48 MB) passed with 0 unlisted notices and 0 agent files |
+| Standalone `create-raysynapse` packed `.tgz` (`c3ae5da`, no `raysynapse.local.json`) | Created pinned project, restored `.raysynapse/renderer-c3ae5da0e3a8`, and passed `./dev check --all --json` (0 differing pixels) and `./dev doctor --json` |
+
+Remaining: the API digest and recipe index (follow-up task G2), site `llms.txt`, and Linux no-GPU CI are out of scope here; `AGENTS.md` keeps a marked `raysynapse:digest` section for them. In the browser, the state snapshot method is exposed as `window.game.snapshot()` rather than `window.game.state()` because existing browser checks (`live.mjs`, `live-client.js`, `reach.mjs`, `controls.mjs`) rely on `window.game.state` being the lifecycle string (`"loading" | "playing" | "smoke" | "script" | "done" | "failed"`). Next check: populate the API digest and recipes into the marked `AGENTS.md` section and test on a Linux no-GPU CI runner.
+
+## Compressed textures for every WebGPU device
+
+**19 December 2026 · adoption P0.2, P1.3 · rendering P2.5.** Implemented universal UASTC 4×4 compressed textures (`Format::uastc` = 9, `Format::uastcsrgb` = 10) and out-of-the-box KTX2 (`KHR_texture_basisu` ETC1S and UASTC) import on branch `baseline/assets` (starting from `a3bb729`). Activate with `--textures compressed` on `engine/assets/compile.mjs`, `engine/animation/compile.mjs`, `engine/animation/model.mjs` or `examples/starter/import.mjs` (default in `./dev package`; `./dev` live editing keeps `--textures fast` and stays offline), and `-DENGINE_BASIS_TRANSCODER=ON` in CMake (default `OFF` in standalone `engine/` and default starter `./dev` builds without a populated cache; `ON` in `./dev package` or when the unified cache `out/tools/basis-1.50.0.2/` holds `transcoder/basisu_transcoder.cpp`, pre-fetched via `node engine/assets/basis.mjs --fetch`, ~3.98 MB total for Wasm + 14 C++ files + `LICENSE`, Apache-2.0, verified by SHA-256).
+
+- **Offline quality, ASTC spec cross-check and strict frozen-limit table (`tools/textures.test.mjs`).** Independent pure-JS BC7, ASTC 4×4 LDR and ETC2 RGBA8 decoders (`tools/block-decoders.mjs`, Khronos DFS Sections 15/17/18) matched Basis Universal's own `cTFRGBA32` output across **0 / 349,524** differing texels on ASTC 4×4 (`modes: p1-d0, p1-d1, p2-d0, void-extent`, plus a synthetic `p2-d1` multi-partition dual-plane CCS placement vector).
+  - **C1b mitigations tested and measured:** (1) Linear UASTC encode raised to `flags=3` (`cPackUASTCLevelSlower`, no RDO, 0.57 s vs 0.30 s for 4× 256×256 maps): boosted ORM 32×32 by +3–8 dB and cleared all ORM mip 4 R/G/B misses; `flags=4` (`VerySlow`, 11.29 s — 37× slower) only shifted normal 16×16/8×8 from `1.79°/2.90°` to `1.70°/2.71°` and still missed. (2) Engine shaders (`joint.slang`, `strata.slang`) sample 3-channel `.xyz` directly with no BC5 Z-reconstruction, so 3 channels were kept. (3) D3D12/WebGPU textures require a single format across all mips of a resource, so uncompressed tail mips ≤ 16×16 cannot be mixed inside one GPU texture without shader/binding changes. (4) Raw UASTC→ETC2 RGBA8 missed **35 entries on mips 1+** across all four map kinds (colour down to `14.81 dB`, normal up to `13.679°`, ORM down to `10.40 dB`, cutout `2.344%`), so `selectCompressionFormat` now falls back to `rgba8`/`srgb8` on ETC2-only devices for universal UASTC textures and reports `fallbackReason = "ETC2 RGBA8 falls below quality bar on mipmaps; using uncompressed RGBA8"` in `TextureStats`.
+  - **Frozen limits enforced on every mip (0..8) for every active format (`ASTC4x4`, `BC7`, `RGBA8-fallback`).** Colour (`≥ 38 dB`) and cutout (`≤ 0.5%`) passed all 9 mips with zero misses; normal (`≤ 1.0°`) passed mips 0..3 and 7..8; ORM (`≥ 38 dB` on each channel) passed mips 0..3 and 8. The 25 remaining tail-mip misses (enforced in `EXPECTED_MISSES` in `tools/textures.test.mjs`, which fails on regression or unexpected pass, and [parked in the roadmap](roadmap.md#parked-issues)):
+
+| Format | Map kind | Mip | Size | Metric | Measured | Frozen limit |
+|---|---|---|---|---|---|---|
+| ASTC4x4 | normal | 4 | 16×16 | mean-deg | 1.787 | ≤ 1.000 deg |
+| BC7 | normal | 4 | 16×16 | mean-deg | 1.749 | ≤ 1.000 deg |
+| RGBA8-fallback | normal | 4 | 16×16 | mean-deg | 1.787 | ≤ 1.000 deg |
+| ASTC4x4 | normal | 5 | 8×8 | mean-deg | 2.900 | ≤ 1.000 deg |
+| BC7 | normal | 5 | 8×8 | mean-deg | 2.878 | ≤ 1.000 deg |
+| RGBA8-fallback | normal | 5 | 8×8 | mean-deg | 2.900 | ≤ 1.000 deg |
+| ASTC4x4 | normal | 6 | 4×4 | mean-deg | 1.971 | ≤ 1.000 deg |
+| BC7 | normal | 6 | 4×4 | mean-deg | 2.024 | ≤ 1.000 deg |
+| RGBA8-fallback | normal | 6 | 4×4 | mean-deg | 1.971 | ≤ 1.000 deg |
+| ASTC4x4 | orm | 4 | 16×16 | PSNR-ch3 | 37.27 | ≥ 38.00 dB |
+| BC7 | orm | 4 | 16×16 | PSNR-ch3 | 37.18 | ≥ 38.00 dB |
+| RGBA8-fallback | orm | 4 | 16×16 | PSNR-ch3 | 37.27 | ≥ 38.00 dB |
+| ASTC4x4 | orm | 5 | 8×8 | PSNR-ch0 | 35.92 | ≥ 38.00 dB |
+| ASTC4x4 | orm | 5 | 8×8 | PSNR-ch3 | 32.77 | ≥ 38.00 dB |
+| BC7 | orm | 5 | 8×8 | PSNR-ch0 | 35.55 | ≥ 38.00 dB |
+| BC7 | orm | 5 | 8×8 | PSNR-ch3 | 32.69 | ≥ 38.00 dB |
+| RGBA8-fallback | orm | 5 | 8×8 | PSNR-ch0 | 35.92 | ≥ 38.00 dB |
+| RGBA8-fallback | orm | 5 | 8×8 | PSNR-ch3 | 32.77 | ≥ 38.00 dB |
+| ASTC4x4 | orm | 6 | 4×4 | PSNR-ch3 | 25.29 | ≥ 38.00 dB |
+| BC7 | orm | 6 | 4×4 | PSNR-ch0 | 37.92 | ≥ 38.00 dB |
+| BC7 | orm | 6 | 4×4 | PSNR-ch3 | 25.29 | ≥ 38.00 dB |
+| RGBA8-fallback | orm | 6 | 4×4 | PSNR-ch3 | 25.29 | ≥ 38.00 dB |
+| ASTC4x4 | orm | 7 | 2×2 | PSNR-ch3 | 29.17 | ≥ 38.00 dB |
+| BC7 | orm | 7 | 2×2 | PSNR-ch3 | 29.17 | ≥ 38.00 dB |
+| RGBA8-fallback | orm | 7 | 2×2 | PSNR-ch3 | 29.17 | ≥ 38.00 dB |
+
+- **CPU transcoding cost, budgets, HUD and threading (`engine-transcode-tests`, `engine-stage-tests`, `engine-hud-tests`).** Measured in Release on varied multi-mode UASTC 4×4 blocks (modes 12, 19, 27, 28, 31): **16.79 ms** on first use (`basisu_transcoder_init` + 1 block), then steady-state **11.25 ms/MP** UASTC→BC7, **5.17 ms/MP** UASTC→ASTC 4×4 and **6.56 ms/MP** UASTC→RGBA8. `gpu::prepareTexture` / `gpu::prepareSceneTextures` let hosts pre-transcode on a worker thread (wired into District's `assets::Stream` worker on native builds; browser builds without `-pthread` still transcode cooperatively on the main thread). `Stage` (`Budget::textureBytes`) and WebGPU `setMaterialMaps` (`MapSet::limit`) charge resolved GPU bytes (4× stored size on uncompressed fallback). `engine-basis-transcoder` exports its `BASISD_SUPPORT_*` and `BASISU_NO_ITERATOR_DEBUG_LEVEL=1` defines `PUBLIC` and passed both Release and Debug MSVC builds. `TextureStats` reports actually uploaded formats (`uploadedFormats()`, `compressedCount`), `preferredFormat` and `fallbackReason` (`"ETC2 RGBA8 falls below quality bar on mipmaps; using uncompressed RGBA8"` on ETC2-only adapters). HUD sprites natively sample resolved block-compressed (`bc7`, `astc4x4`, `etc2`, and transcoded `uastc`) scene textures on both D3D12 and WebGPU, eliminating dev-vs-package HUD differences. Browser viewer `packGlb` decodes all KTX2 mip levels and prints byte-for-byte identical cost lines to `importModel` in both `fast` and `compressed` modes.
+- **Hardware (RTX 4090 · D3D12 `--debug` and Chromium WebGPU).** Zero D3D12 debug-layer messages and zero WebGPU `uncapturederror`s across all runs. Pre-change `HEAD` (`a3bb729`) District packs were byte-identical to `--textures fast` and rendered with `0.000000` mean SDR difference (`max = 0`). Compressed Starter (4× 256×256 textured robot) reported `349,640 / 1,398,104` GPU texture bytes (**25.01%**, gate ≤ 30%) with `uploaded=bc7,bc7srgb,srgb8`, `compressed=4` and `< 0.02` mean SDR codes vs uncompressed on both D3D12 and WebGPU, with no visible block artefacts in 4× magnified highlight crops. Compressed District reported `10,836,092 / 42,292,532` GPU texture bytes (**25.62%**) and `≤ 0.55` mean SDR codes on both backends. Forced uncompressed fallback (`--uncompressed-textures` / `?textures=uncompressed`) transcoded UASTC to `rgba8`/`srgb8` and drew within `< 0.55` mean SDR codes. The browser model viewer loaded dropped KTX2 ETC1S and UASTC GLBs requiring `KHR_texture_basisu` cleanly.
+- **Remaining limits and next check.** ASTC 4×4 and ETC2-only adapters were verified by software decode, capability selection tests and WebGPU compilation/validation up to the feature gate, not on physical ASTC/ETC2 GPUs; tail-mip normal/ORM misses and the ETC2-only fallback are [parked](roadmap.md#parked-issues). Next check: run the packaged starter and District web builds on a MacBook Air (ASTC 4×4) and an Android phone (ASTC/ETC2) and verify `window.game.textures.uploaded`, `compressedCount > 0` and `gpuBytes`.
+
+## Move the surface in a surface shader
+
+**19 December 2026 · rendering P1.6 · branch `baseline/surface` from `f570e6d`.** A surface shader may define `materialVertex` and be staged with `engine_stage_material(... VERTEX)`. The camera pass, the sun map and the shadow pages run the function after CPU or GPU skinning. Motion vectors evaluate it a second time with the previous time and the previous parameters, kept per draw and view. `Material::displacement`, a reach in mesh units, grows culling, sun map and shadow page bounds by the draw's largest stretch. Try key 3 twice in a new starter project, or run [kit-check](../examples/kit-check/README.md#moving-surfaces). An RTX 4090 ran every check on D3D12 with the debug layer and in Chromium WebGPU.
+
+| Check | Result |
+|---|---|
+| kit-check travelling wave, sun map, shadow pages, 4 samples, display target, layer view | Silhouette within 1 px of the curve on both backends; the unmoved strip is 45 px off. Shadow edges 1.6 sun-map texels and 0.4 page texels from the moved strip's shadow; the unmoved strip is 21.7 and 10.4 texels off |
+| Bounds | A plate moved 0.8 m into view draws 6270 pixels when declared and none when not, also under node scales of 0.1, 10 and (0.5, 2, 1). A plate dropped 36 m darkens the ground by 28 %, also under a scale of 10. Over ground 24 m away under a low sun, a declared drop darkens it by 19 % with the sun map and with shadow pages, and an undeclared drop leaves it unchanged in both. Near the origin a page that holds the rest bounds can still draw an undeclared drop, which the guide documents. With the caster padding removed the page shadow is gone (0 %) |
+| Shadow page reuse | A wave at a fixed time redraws 0 of 10 pages. A moving wave 24 m from the camera redraws 4 of 10, those its padded bounds touch. Marking moving draws dynamic, as before the fix, redraws 10 of 10 in both cases |
+| Velocity and trails | Front-view velocity matches the analytic vertical speed within 0.07 px. After 60 jittered temporal frames, pixels more than 1.5 px outside the strip match the background exactly. With the previous time and parameters replaced by the current ones the speed is 4.6 px off |
+| Temporal, 60 frames | At most 1 code from a single-sample frame away from edges. Velocity nonzero on 99 % of the wave and zero on all ground pixels. With the previous values replaced by the current ones, velocity drops to zero on the wave and the difference rises to 5 codes |
+| GPU skinning | The lift lands after the pose: 0 differing pixels against a translated draw, 23,328 against the bind-space order |
+| Debug box (control) | Drawing the box at 0.3 m instead of the declared 0.1 m fails: its rows land at 125 and 414 instead of 161 and 378 |
+| Shadow passes run with stock vertex programs (control) | Shadow error rises to 21.7 and 10.4 texels and the check fails |
+| Off path | Before the merge, the 24 earlier kit-check frames and the compiled toon and dissolve programs were byte-identical to `f570e6d`. After merging `stock-baseline`, all 535 kit-check frames of `51ed2e0`, cascades and reach included, are byte-identical on D3D12 and in Chromium |
+| CPU | `engine-vertex-motion-tests` covers previous parameters, restarts, detection, the `computeBend` refusal, padding of draws and casters and named errors for negative, NaN and infinite reach. Removing the padding or the validation fails it. Scales 0.1, 10 and (0.5, 2, 1) and 200 random transforms keep every move inside the padded bounds. The 35 CPU tests also pass as wasm under node |
+| Starter wobble seams | The wobble pushes away from the model's vertical axis. At frame 280, 3 robot pixels on D3D12 and 3 in Chromium have no matching colour in the still robot within 8 px. A push along the vertex normal opens the wheels: 70 on both |
+| Starter live check, 24 saves | After the merge, all as expected on Windows (wobble save 1.8 s). In Chromium one run had a SLOW wobble save at 2.5 s, with the plain surface shader at 1.5 s against 0.7 s for `51ed2e0`. A second run passed all 24 saves at 0.8 s each |
+| Cost, 10 x 100,489 vertices | No change in the camera pass or the sun map within 0.005 ms. Shadow pages 1.055 ms against 0.913 ms for the same surface without `materialVertex`, both redrawn every frame because their parameters change. Indicative only |
+
+District, stage-check, `make check`, the boundary test and lint passed. Picking and the forward Device use the rest shape. `Quality::computeBend` with a moving shader throws.
 ## Shadow a whole level from the sun
 
 **19 December 2026 · rendering S1 · Opt-in.** Based on `a3bb729`. Call `Pipeline::setSunCascades(cascades, metres)`, or set `shadows::Options::sunDistance` with 1 to 4 `cascades`, to fit the sun's shadow pages to each view's camera. See [sun shadows](sun-shadows.md). [District](../examples/district/README.md) uses three cascades of 1024 out to 90 m. The starter's Medium and High presets use three of 512 out to 40 m and four of 1024 out to 80 m. Low keeps one map.

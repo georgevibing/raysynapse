@@ -5,6 +5,7 @@ import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rea
 import { createServer } from 'node:http';
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { crc32, deflateRawSync } from 'node:zlib';
+import { coded } from './errors.mjs';
 
 // "My first game!" becomes MyFirstGame. Letters and digits of any script stay.
 export function fileName(title) {
@@ -101,10 +102,10 @@ const sizeOf = (folder) => listFiles(folder).reduce((sum, name) => sum + statSyn
 const checkDestination = (folder) => {
   for (const path of [dirname(folder), folder]) {
     const info = lstatSync(path, { throwIfNoEntry: false });
-    if (info && !info.isDirectory()) throw Error(`${path} is a file or link. Move it away before packaging.`);
+    if (info && !info.isDirectory()) throw coded(Error(`${path} is a file or link. Move it away before packaging.`), 'RS-PACKAGE-DEST', { stage: 'package', file: path });
   }
   if (!existsSync(folder) && lstatSync(folder + '.previous', { throwIfNoEntry: false }))
-    throw Error(`${folder}.previous may hold an earlier package. Restore it or move it away before packaging.`);
+    throw coded(Error(`${folder}.previous may hold an earlier package. Restore it or move it away before packaging.`), 'RS-PACKAGE-DEST', { stage: 'package', file: folder + '.previous' });
 };
 function replace(folder, file, top, fill) {
   mkdirSync(dirname(folder), { recursive: true });
@@ -150,6 +151,9 @@ const PARTS = [
   // The header ends with its two licences.
   { name: 'stb_truetype', terms: 'MIT or public domain', file: 'stb_truetype.txt', from: (at) => join(at.build, '_deps/stb_truetype-src/stb_truetype.h'),
     cut: /This software is available under 2 licenses/, see: 'https://github.com/nothings/stb/blob/master/LICENSE' },
+  { name: 'Basis Universal', terms: 'Apache-2.0', file: 'BasisUniversal.txt',
+    from: (at) => [join(at.build, 'engine/device/basis-v1_50_0_2/LICENSE'), join(at.build, 'renderer/device/basis-v1_50_0_2/LICENSE')].find((file) => existsSync(file)),
+    see: 'https://github.com/BinomialLLC/basis_universal/blob/v1_50_0_2/LICENSE' },
   { name: 'Emscripten runtime with musl, libc++ and compiler-rt', terms: 'MIT, University of Illinois/NCSA and Apache 2.0 with LLVM exceptions', file: 'Emscripten.txt', web: true,
     from: (at) => join(at.emscripten, 'LICENSE'), see: 'https://github.com/emscripten-core/emscripten/blob/main/LICENSE' },
   { name: 'Emdawnwebgpu, the WebGPU bindings of Dawn', terms: 'BSD 3-Clause', file: 'Emdawnwebgpu.txt', web: true,
@@ -220,25 +224,44 @@ function named(player, files) {
     const text = readFileSync(join(player, name), 'utf8');
     for (const pattern of patterns) for (const match of text.matchAll(pattern)) {
       if (match[1].startsWith('//')) continue;
-      if (match[1].startsWith('/')) throw Error(name + ' loads ' + match[1] + ' from the site root. Use a relative address.');
+      if (match[1].startsWith('/')) throw coded(Error(name + ' loads ' + match[1] + ' from the site root. Use a relative address.'), 'RS-PACKAGE-PATH', { stage: 'package', file: join(player, name) });
       // The folders of unbundled inputs in the build are already embedded in game.data.
       const dep = match[1].replace(/^\.\//, '');
-      if (/[\\/]/.test(dep)) throw Error(name + ' loads ' + match[1] + '. Put runtime files beside index.html and update this reference.');
+      if (/[\\/]/.test(dep)) throw coded(Error(name + ' loads ' + match[1] + '. Put runtime files beside index.html and update this reference.'), 'RS-PACKAGE-PATH', { stage: 'package', file: join(player, name) });
       if (!found.has(dep)) found.set(dep, name);
     }
   }
   return found;
 }
 
+// Refuse to package a build whose CMakeCache has GAME_TEXTURES=compressed with
+// ENGINE_BASIS_TRANSCODER=OFF (or UASTC packs without the transcoder compiled in).
+function checkPackTranscoderParity(project, web) {
+  const build = join(project, 'out', web ? 'web' : 'windows');
+  const cacheFile = join(build, 'CMakeCache.txt');
+  if (!existsSync(cacheFile)) return;
+  const cache = readFileSync(cacheFile, 'utf8');
+  const transcoderOn = /^ENGINE_BASIS_TRANSCODER:BOOL=(?:ON|1|TRUE)$/im.test(cache);
+  if (transcoderOn) return;
+  const texturesCompressed = /^GAME_TEXTURES:STRING=compressed$/im.test(cache);
+  if (texturesCompressed) {
+    throw Error(
+      `Refusing to package ${web ? 'web' : 'windows'}: GAME_TEXTURES=compressed but ENGINE_BASIS_TRANSCODER is OFF in ${cacheFile}. ` +
+      'Rebuild with ENGINE_BASIS_TRANSCODER=ON (run "node engine/assets/basis.mjs --fetch" first if offline).',
+    );
+  }
+}
+
 // dist/windows/<Name>.exe with shaders/ and content/, and dist/<Name>-windows.zip.
 export function packageWindows(project, title) {
+  checkPackTranscoderParity(project, false);
   const player = join(project, 'out/windows/player'), name = fileName(title), dist = join(project, 'dist');
   checkDestination(join(dist, 'windows'));
   const built = builtProgram(player), exe = readFileSync(built);
   const missing = foreign(imports(exe));
   if (missing.length)
-    throw Error(`${basename(built)} needs ${missing.join(', ')}, which a player's computer may not have.\n` +
-      '  Keep CMAKE_MSVC_RUNTIME_LIBRARY in CMakeLists.txt and ship any other DLL beside the program.');
+    throw coded(Error(`${basename(built)} needs ${missing.join(', ')}, which a player's computer may not have.\n` +
+      '  Keep CMAKE_MSVC_RUNTIME_LIBRARY in CMakeLists.txt and ship any other DLL beside the program.'), 'RS-PACKAGE-DLL', { stage: 'package', file: built });
   const file = join(dist, `${name}-windows.zip`);
   let unlisted;
   replace(join(dist, 'windows'), file, name, (folder) => {
@@ -254,19 +277,20 @@ export function packageWindows(project, title) {
 
 // dist/web with index.html beside everything it loads, and dist/<Name>-web.zip.
 export function packageWeb(project, title) {
+  checkPackTranscoderParity(project, true);
   const player = join(project, 'out/web/player'), name = fileName(title), dist = join(project, 'dist');
   checkDestination(join(dist, 'web'));
   const files = readdirSync(player, { withFileTypes: true }).filter((item) => item.isFile()).map((item) => item.name);
-  if (!files.includes('index.html')) throw Error(`${join(player, 'index.html')} is missing. Build the browser player first.`);
+  if (!files.includes('index.html')) throw coded(Error(`${join(player, 'index.html')} is missing. Build the browser player first.`), 'RS-PACKAGE-MISSING', { stage: 'package', file: join(player, 'index.html') });
   // A package without one of these uploads fine and then shows a page that never starts.
   for (const [needed, by] of named(player, files))
     if (!files.includes(needed))
-      throw Error(`${join(player, needed)} is missing${by ? `, and ${by} loads it` : ''}. The game cannot start without it.\n` +
-        '  Build the browser player again with ./dev build --web. If the file stays missing, add --clean.\n  The last package was kept.');
+      throw coded(Error(`${join(player, needed)} is missing${by ? `, and ${by} loads it` : ''}. The game cannot start without it.\n` +
+        '  Build the browser player again with ./dev build --web. If the file stays missing, add --clean.\n  The last package was kept.'), 'RS-PACKAGE-MISSING', { stage: 'package', file: join(player, needed) });
   // A page that reaches outside its own folder breaks when hosted under a path.
   for (const name of files.filter((file) => /\.(?:html|js|mjs)$/.test(file) && file !== 'game.js')) {
     const rooted = /(?:src|href)=["']\/(?!\/)|(?:fetch|import)\(\s*["'`]\/(?!\/)/.exec(readFileSync(join(player, name), 'utf8'));
-    if (rooted) throw Error(`${name} loads a file from the site root (${rooted[0]}). Use a relative address so the game works in a subfolder.`);
+    if (rooted) throw coded(Error(`${name} loads a file from the site root (${rooted[0]}). Use a relative address so the game works in a subfolder.`), 'RS-PACKAGE-PATH', { stage: 'package', file: join(player, name) });
   }
   const file = join(dist, `${name}-web.zip`);
   let unlisted;

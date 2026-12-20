@@ -217,7 +217,7 @@ void Pipeline::setTargets(std::span<const RenderTarget> list) {
     std::vector<std::unique_ptr<View>> next;
     next.reserve(list.size());
     for (size_t i = 0; i < list.size(); ++i)
-        next.emplace_back(std::make_unique<View>(*shadowScene, shadowSet != nullptr));
+        next.emplace_back(std::make_unique<View>(*shadowScene, shadowSet != nullptr, renderer.output().motion));
     configureTargets(list);
     targets.swap(specs);
     views.swap(next);
@@ -267,6 +267,10 @@ void Pipeline::prepareShadows(Packet& packet, const Lighting& light, const Effec
     }
     for (size_t i = 0; i < drawRevision.size(); ++i)
         packet.casters[i].revision += drawRevision[i];
+    // A surface that moves with time redraws the shadow pages its padded bounds touch.
+    for (unsigned i = 0; i < packet.casters.size(); ++i)
+        if (packet.motion.moved(i))
+            packet.casters[i].revision += detail::VertexMotion::revision(packet.view.eyeTime.w);
     const bool active = effects.shadows && effects.measurement != Measurement::illuminance;
     shadowSet->build(pageCount, pageSize, active ? shadowOptions : render::shadows::Options{}, *shadowScene,
                      packet.instances, packet.casters, sources, light.direction, light.pointPosition,
@@ -305,6 +309,7 @@ SceneStorage Pipeline::edit(const render::SceneEdit& change) {
             for (auto id = r.first; id < r.first + r.count; ++id)
                 view.restart(id);
         view.output().firstDynamic = scene.deform.firstDraw;
+        view.output().motion.grow(count);
         if (shadowSet)
             view.output().casters.resize(count);
     };
@@ -342,7 +347,10 @@ void detail::checkImages(const render::Scene& scene, std::span<const std::uint32
         if (id >= scene.textures.size())
             throw std::invalid_argument("Edited textures are outside the scene");
         const auto& image = scene.textures[id];
-        const bool block = image.format == render::Format::bc7 || image.format == render::Format::bc7srgb;
+        if (!render::isKnownFormat(image.format))
+            throw std::invalid_argument("Pipeline::edit does not support texture format " +
+                                        render::formatName(image.format) + " in " + image.name);
+        const bool block = render::isBlockFormat(image.format);
         if (!image.width || !image.height || !image.levels ||
             image.levels > static_cast<unsigned>(std::bit_width(std::max(image.width, image.height))) ||
             (block && (image.width % 4 || image.height % 4)))
@@ -392,6 +400,15 @@ void Pipeline::checkProfile(const render::ViewInput& input, const Lighting& ligh
         throw std::invalid_argument("History guarding requires photometric raster");
     if (effects.finish.coverageBloom && effects.finish.bloom > 0 && tracing())
         throw std::invalid_argument("Coverage bloom requires raster sample data");
+    if (effects.finish.bloomFilter == BloomFilter::pyramid) {
+        if (!bloomPyramid)
+            throw std::invalid_argument("Finish::bloomFilter pyramid requires Quality::bloomPyramid");
+        // With bloom 0 or a debug view the pyramid is off, and the combinations below are allowed.
+        if (effects.finish.coverageBloom && detail::pyramidBloom(effects.finish))
+            throw std::invalid_argument("Finish::bloomFilter pyramid cannot be combined with Finish::coverageBloom");
+        if (effects.measurement != Measurement::none && detail::pyramidBloom(effects.finish))
+            throw std::invalid_argument("Finish::bloomFilter pyramid cannot be combined with Effects::measurement");
+    }
     if (effects.recenter && (!photometric || tracing() || atmosphereHeight > 0 ||
                              effects.measurement != Measurement::none ||
                              input.sampling != render::Sampling::temporal || !input.jitter))
@@ -513,6 +530,8 @@ void validateQuality(const Quality& quality) {
         throw std::invalid_argument("Quality::outputPass requires Quality::photometric");
     if (quality.outputPass && quality.tracing != Tracing::raster)
         throw std::invalid_argument("Quality::outputPass cannot be combined with Tracing::automatic or Tracing::required");
+    if (quality.bloomPyramid && !quality.outputPass)
+        throw std::invalid_argument("Quality::bloomPyramid requires Quality::outputPass");
     if (quality.layerInspection && (quality.tracing != Tracing::raster || quality.separateCoverage))
         throw std::invalid_argument("Layer inspection requires raster without separate transparent coverage");
     if (quality.differentialMotion) {
@@ -626,6 +645,9 @@ void validateFinish(const Finish& finish) {
         !(finish.maxBlurPixels >= 1 && finish.maxBlurPixels <= 32))
         throw std::invalid_argument("Invalid display finish parameters");
 }
+bool pyramidBloom(const Finish& finish) noexcept {
+    return finish.bloomFilter == BloomFilter::pyramid && finish.bloom > 0 && finish.debug == 0;
+}
 bool finishEnabled(const Finish& finish) noexcept {
     return finish.filmic || finish.temperature != 0.f || finish.contrast != 1.f ||
            finish.saturation != 1.f || finish.bloom != 0.f || finish.debug != 0 || finish.defocus > 0 || finish.shutter > 0;
@@ -649,7 +671,7 @@ Constants constants(const render::FramePacket<1>& packet, const Lighting& lighti
             glm::vec4(glm::normalize(lighting.direction), 0),
             glm::vec4(lighting.radiance, 0),
             glm::vec4(lighting.pointPosition, 1),
-            glm::vec4(lighting.pointIntensity, 0),
+            glm::vec4(lighting.pointIntensity, view.previousTime), // w: last time for materialVertex.
             view.screen,
             {float(resolution), effects.extent, effects.bias, effects.shadows ? effects.penumbra : -1.f},
             {effects.indirect, effects.bounceRadius, effects.reflections, float(effects.samples)},
@@ -659,7 +681,8 @@ Constants constants(const render::FramePacket<1>& packet, const Lighting& lighti
             view.jitter,
             {},
             {f.filmic ? 1.f : 0.f, f.temperature, f.contrast, f.saturation},
-            {f.bloom, float(f.debug), finishMode, temporalFlags},
+            // The pyramid runs in the output pass. The resolve then adds no glow of its own.
+            {pyramidBloom(f) ? 0.f : f.bloom, float(f.debug), finishMode, temporalFlags},
             {lighting.fogColor, lighting.fogDensity},
             {f.focusDistance, f.defocus, f.shutter, f.maxBlurPixels},
             effects.probes};

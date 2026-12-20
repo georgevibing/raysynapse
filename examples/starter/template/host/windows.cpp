@@ -2,7 +2,10 @@
 #include "game.hpp"
 #include "live.hpp"
 #include "resolution.hpp"
+#include "script.hpp"
+#include "state.hpp"
 
+#include <algorithm>
 #include <array>
 #include <charconv>
 #include <cstdio>
@@ -12,6 +15,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include <windows.h>
 #include <windowsx.h>
@@ -25,8 +29,14 @@ constexpr const char* usage = R"(Options
   --smoke N       Draw N scripted frames without a window, then exit
   --tour N        Play N scripted frames in the window at its own pace, then exit
   --capture FILE  Save the last scripted frame as PNG. Uses --smoke 180 if absent
+  --frames DIR    With --smoke, also save every scripted frame as DIR/N.png
+  --state FILE    Write the last scripted frame's JSON state to FILE
+  --script FILE   Play a compiled input schedule from FILE (overrides Game::script)
+  --out DIR       Output directory for --script screenshots and state files
+  --report FILE   Write a JSON summary (adapter, frame timings or failure) to FILE
   --quality NAME  auto, low, medium or high. F5 through F8 change it during play
   --no-vsync      Do not wait for the display
+  --uncompressed-textures  Transcode universal textures to RGBA8 instead of BC7
   --debug         Enable the D3D12 debug layer from Windows Graphics Tools
   --hdr-probe N   Play N scripted frames in the window, press 5 at a third and two thirds
                   of them and print the output state every 30 frames and after each press
@@ -52,10 +62,11 @@ fs::path playerFolder() {
 
 struct Options {
     unsigned width = 1280, height = 720, smoke = 0, tour = 0;
+    bool sizeSet = false;
     bool hdrProbe = false; // The tour presses 5 twice and reports Pipeline::output().
-    fs::path capture;
+    fs::path capture, frames, state, script, outDir, report;
     fs::path live, resume; // Given by ./dev. See live.hpp.
-    bool vsync = true, debug = false, help = false;
+    bool vsync = true, debug = false, help = false, uncompressedTextures = false;
     std::optional<host::Preset> quality;
     bool qualitySet = false; // Scripted captures keep their original size unless explicitly overridden.
 };
@@ -83,6 +94,8 @@ Options parse(int argc, wchar_t** argv) {
             out.qualitySet = true;
         } else if (arg == L"--no-vsync")
             out.vsync = false;
+        else if (arg == L"--uncompressed-textures")
+            out.uncompressedTextures = true;
         else if (arg == L"--debug")
             out.debug = true;
         else if (arg == L"--smoke")
@@ -93,6 +106,16 @@ Options parse(int argc, wchar_t** argv) {
             out.tour = number(next()), out.hdrProbe = true;
         else if (arg == L"--capture")
             out.capture = fs::path(next());
+        else if (arg == L"--frames")
+            out.frames = fs::path(next());
+        else if (arg == L"--state")
+            out.state = fs::path(next());
+        else if (arg == L"--script")
+            out.script = fs::path(next());
+        else if (arg == L"--out")
+            out.outDir = fs::path(next());
+        else if (arg == L"--report")
+            out.report = fs::path(next());
         else if (arg == L"--live")
             out.live = fs::path(next());
         else if (arg == L"--resume")
@@ -104,12 +127,13 @@ Options parse(int argc, wchar_t** argv) {
                 throw std::invalid_argument("Use --size WIDTHxHEIGHT, for example 1280x720");
             out.width = number(size.substr(0, x));
             out.height = number(size.substr(x + 1));
+            out.sizeSet = true;
         } else
             throw std::invalid_argument("Unknown option " + narrow(arg) + "\n" + usage);
     }
     if (std::min(out.width, out.height) < host::minimumSize || std::max(out.width, out.height) > host::maximumSize)
         throw std::invalid_argument("Use a size from 16 to 8192 pixels per side");
-    if (!out.capture.empty() && !out.smoke)
+    if ((!out.capture.empty() || !out.state.empty()) && !out.smoke && out.script.empty())
         out.smoke = 180;
     return out;
 }
@@ -121,6 +145,7 @@ std::unique_ptr<host::Game> start(const Options& options, HWND window) {
                                .window = window};
     config.vsync = options.vsync;
     config.debug = options.debug;
+    config.forceUncompressedTextures = options.uncompressedTextures;
     host::preset = options.quality.value_or(host::Preset::high);
     auto game = host::createGame(config, folder / "content");
     if (!options.resume.empty())
@@ -312,8 +337,64 @@ void play(const Options& options) {
             break;
     }
 }
-void smoke(const Options& options) {
+void writeFileText(const fs::path& file, std::string_view text) {
+    if (file.has_parent_path())
+        fs::create_directories(file.parent_path());
+    std::ofstream out(file, std::ios::binary | std::ios::trunc);
+    if (!out)
+        throw std::runtime_error("Cannot write " + file.string());
+    out.write(text.data(), std::streamsize(text.size()));
+    if (!out)
+        throw std::runtime_error("Failed writing " + file.string());
+}
+
+void writeReport(const fs::path& file, bool ok, std::string_view stage, std::string_view adapter, unsigned frames,
+                 const std::vector<double>& times, unsigned width, unsigned height, std::string_view error = {},
+                 std::string_view phase = {}) {
+    if (file.empty())
+        return;
+    double medianMs = 0, worstMs = 0;
+    if (!times.empty()) {
+        auto sorted = times;
+        std::ranges::sort(sorted);
+        medianMs = sorted[sorted.size() / 2];
+        worstMs = sorted.back();
+    }
+    std::string out = "{\"ok\":";
+    out += ok ? "true" : "false";
+    out += ",\"stage\":";
+    host::appendJsonString(out, stage);
+    out += ",\"adapter\":";
+    host::appendJsonString(out, adapter);
+    out += ",\"frames\":";
+    out += std::to_string(frames);
+    out += ",\"medianMs\":";
+    host::appendJsonNumber(out, medianMs);
+    out += ",\"worstMs\":";
+    host::appendJsonNumber(out, worstMs);
+    out += ",\"quality\":";
+    host::appendJsonString(out, host::presetName(host::preset));
+    out += ",\"width\":";
+    out += std::to_string(width);
+    out += ",\"height\":";
+    out += std::to_string(height);
+    if (!phase.empty()) {
+        out += ",\"phase\":";
+        host::appendJsonString(out, phase);
+    }
+    if (!error.empty()) {
+        out += ",\"error\":";
+        host::appendJsonString(out, error);
+    }
+    out += "}\n";
+    writeFileText(file, out);
+}
+
+void smoke(const Options& options, std::string& stage, std::string& phase, unsigned& framesDone) {
+    stage = "start";
+    phase = "createGame";
     const auto game = start(options, nullptr);
+    const std::string adapter = game->renderer().adapter();
     // Fixed captures preserve the requested dimensions unless a preset is explicitly tested.
     auto size = std::pair{options.width, options.height};
     if (options.qualitySet) {
@@ -322,13 +403,100 @@ void smoke(const Options& options) {
         size = host::renderSize(options.width, options.height, choice);
         std::wcout << tierName(choice) << " " << size.first << "x" << size.second << std::endl;
     }
+    if (!options.frames.empty())
+        fs::create_directories(options.frames);
+    stage = "run";
+    std::vector<double> times;
+    times.reserve(options.smoke);
+    const bool wantState = !options.state.empty();
+    const bool trackFrames = !options.report.empty();
     for (unsigned i = 0; i < options.smoke; ++i) {
+        game->observeState(wantState && i + 1 == options.smoke);
+        const auto t0 = Clock::now();
+        phase = "Game::update";
         game->update(game->script(i), 1.f / 60);
+        phase = "Game::draw";
         game->draw(size.first, size.second);
+        if (!options.frames.empty())
+            game->renderer().capture(options.frames / (std::to_string(i) + ".png"));
+        framesDone = i + 1;
+        times.push_back(std::chrono::duration<double, std::milli>(Clock::now() - t0).count());
+        if (trackFrames)
+            std::cout << "RS_FRAME " << framesDone << '\n' << std::flush;
     }
+    game->observeState(false);
+    phase = "capture";
     if (!options.capture.empty())
         game->renderer().capture(options.capture);
+    if (wantState)
+        writeFileText(options.state,
+                      host::serializeStateJson(*game, options.smoke, double(options.smoke) / 60.0, size.first,
+                                               size.second) + "\n");
+    writeReport(options.report, true, "done", adapter, options.smoke, times, size.first, size.second);
+    const auto tex = game->renderer().textureStats();
+    std::cout << "textures uploaded=" << tex.uploadedFormats()
+              << " preferred=" << engine::render::formatName(tex.preferredFormat)
+              << " gpuBytes=" << tex.gpuBytes << " sourceBytes=" << tex.sourceBytes
+              << " count=" << tex.count << " compressed=" << tex.compressedCount
+              << " transcoded=" << tex.transcodedCount
+              << " forced=" << (tex.support.forceUncompressed ? 1 : 0);
+    if (!tex.fallbackReason.empty())
+        std::cout << " fallback=\"" << tex.fallbackReason << "\"";
+    std::cout << std::endl;
     std::cout << "Drew " << options.smoke << " frames" << std::endl;
+}
+
+void runScript(const Options& options, std::string& stage, std::string& phase, unsigned& framesDone) {
+    stage = "start";
+    phase = "readScriptSchedule";
+    const auto schedule = host::readScriptSchedule(options.script);
+    Options runOpts = options;
+    if (!options.sizeSet) {
+        runOpts.width = schedule.width;
+        runOpts.height = schedule.height;
+    }
+    phase = "createGame";
+    const auto game = start(runOpts, nullptr);
+    const std::string adapter = game->renderer().adapter();
+    auto size = std::pair{runOpts.width, runOpts.height};
+    if (options.qualitySet) {
+        const auto choice = options.quality.value_or(host::chooseResolution(game->renderer().localMemoryHeadroom()));
+        selectQuality(*game, choice);
+        size = host::renderSize(runOpts.width, runOpts.height, choice);
+    }
+    const fs::path outDir = options.outDir.empty() ? fs::current_path() : options.outDir;
+    fs::create_directories(outDir);
+    stage = "run";
+    const float dt = 1.f / schedule.fps;
+    std::vector<double> times;
+    times.reserve(schedule.frames.size());
+    const bool trackFrames = !options.report.empty();
+    for (std::size_t i = 0; i < schedule.frames.size(); ++i) {
+        const auto& step = schedule.frames[i];
+        const bool capture = !step.shots.empty();
+        game->observeState(capture);
+        const auto t0 = Clock::now();
+        phase = "Game::update";
+        game->update(step.input, dt);
+        phase = "Game::draw";
+        game->draw(size.first, size.second);
+        framesDone = unsigned(i + 1);
+        times.push_back(std::chrono::duration<double, std::milli>(Clock::now() - t0).count());
+        if (trackFrames)
+            std::cout << "RS_FRAME " << framesDone << '\n' << std::flush;
+        if (capture) {
+            phase = "capture";
+            const double elapsed = double(framesDone) / double(schedule.fps);
+            const auto json = host::serializeStateJson(*game, framesDone, elapsed, size.first, size.second) + "\n";
+            for (const auto& name : step.shots) {
+                game->renderer().capture(outDir / (name + ".png"));
+                writeFileText(outDir / (name + ".json"), json);
+            }
+            game->observeState(false);
+        }
+    }
+    writeReport(options.report, true, "done", adapter, unsigned(schedule.frames.size()), times, size.first, size.second);
+    std::cout << "Drew " << schedule.frames.size() << " frames" << std::endl;
 }
 
 // The game opens no console window. Started from a terminal, its text still goes there.
@@ -344,20 +512,29 @@ void useTerminal() {
 
 int wmain(int argc, wchar_t** argv) {
     bool window = false;
+    fs::path reportFile;
+    std::string stage = "start", phase = "parse";
+    unsigned framesDone = 0;
     useTerminal();
     try {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         const auto options = parse(argc, argv);
+        reportFile = options.report;
         if (options.help)
             std::cout << usage;
+        else if (!options.script.empty())
+            runScript(options, stage, phase, framesDone);
         else if (options.smoke)
-            smoke(options);
+            smoke(options, stage, phase, framesDone);
         else {
             window = true;
             play(options);
         }
         return 0;
     } catch (const std::exception& error) {
+        try {
+            writeReport(reportFile, false, stage, {}, framesDone, {}, 0, 0, error.what(), phase);
+        } catch (...) {}
         std::cerr << error.what() << std::endl;
         if (window)
             MessageBoxW(nullptr, widen(error.what()).c_str(), widen(GAME_TITLE).c_str(), MB_OK | MB_ICONERROR);

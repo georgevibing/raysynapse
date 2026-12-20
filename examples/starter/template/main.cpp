@@ -1,7 +1,9 @@
 // Your game. Change this file first. Window, input and loading code is in host/.
 #include "host/game.hpp"
 #include "host/hud.hpp"
+#include "host/state.hpp"
 #include "host/world.hpp"
+#include "looks.hpp"
 #include "moves.hpp"
 #include "raster.hpp"
 
@@ -12,7 +14,7 @@ using namespace engine;
 using glm::vec2, glm::vec3, glm::vec4;
 
 class MyGame final : public host::Game {
-    enum Look { standard = -1, toon = 0, dissolve = 1 };
+    using Look = looks::Look;
 
     gpu::Config config;
     std::filesystem::path content;
@@ -23,7 +25,7 @@ class MyGame final : public host::Game {
     host::FreeFlight flight;
     vec3 position{0}; // Of the player. WASD moves it.
     float heading = .5f, time = 0, resting = 0;
-    Look look = standard;
+    Look look = looks::standard;
     bool motionFilter = false;
     host::OutputSwitch output; // 5 switches HDR, 6 automatic exposure.
     stage::UpdateReport animation;
@@ -31,13 +33,13 @@ class MyGame final : public host::Game {
     materials::Environment sky = host::makeSky(); // Lights the shadows. The renderer reads it while it draws.
     std::unique_ptr<gpu::Pipeline> pipeline;
 
+    void restart() { host::restartRenderer(pipeline, *world, config, [&] { return quality(); }); raster::shadows(*pipeline); }
+
     gpu::Quality quality() const {
         auto q = raster::quality(sky);
-        q.shaders = {"toon", "dissolve"};
+        q.shaders = looks::shaders;
         return q;
     }
-    // 0 is whole and 1 is gone. The model burns away and returns.
-    float burn() const { return .5f - .5f * std::cos(lookTime * 1.2f); }
     render::Perspective camera(float aspect) const {
         const vec3 eye = position + vec3(0, 2.1f, 4.2f), target = position + vec3(0, .85f, 0);
         return {eye, glm::normalize(target - eye), .75f, aspect, .05f, 120};
@@ -50,21 +52,17 @@ class MyGame final : public host::Game {
         raster::shadows(*pipeline);
     }
     gpu::Pipeline& renderer() override { return *pipeline; }
+    void inspect(host::StateSnapshot& out) const override { host::fillState(out, *world, observed, moves.stateName()); }
     // A preset change rebuilds the renderer with the new shadows.
-    void choose() override {
-        host::restartRenderer(pipeline, *world, config, [&] { return quality(); });
-        raster::shadows(*pipeline);
-    }
+    void choose() override { restart(); }
 
     // ./dev calls this when you save a model, a shader or game.json while the game runs.
     // Position, camera and look stay. A file that cannot be used throws and nothing changes.
     void reload(host::Saved saved) override {
         world->reload(content, saved != host::Saved::values); // Unchanged models keep their copies.
         std::erase_if(copies, [&](auto copy) { return !world->stage.alive(copy); }); // Gone with the model they copied.
-        if (saved == host::Saved::shaders) {
-            host::restartRenderer(pipeline, *world, config, [&] { return quality(); });
-            raster::shadows(*pipeline);
-        }
+        if (saved == host::Saved::shaders)
+            restart();
     }
     // Kept when a C++ edit restarts the game. Add what your game must not lose.
     std::vector<float> save() const override { return {position.x, position.z, heading, float(look), time}; }
@@ -84,9 +82,9 @@ class MyGame final : public host::Game {
                 lookTime = 0;
             }
         };
-        choose(host::Key::digit1, standard);
-        choose(host::Key::digit2, toon);
-        choose(host::Key::digit3, dissolve);
+        choose(host::Key::digit1, looks::standard);
+        choose(host::Key::digit2, looks::toon);
+        choose(host::Key::digit3, looks::third(look));
         if (input.pressed(host::Key::digit4)) {
             motionFilter = !motionFilter;
             pipeline->reset(); // A fair comparison starts without history from the other setting.
@@ -131,10 +129,8 @@ class MyGame final : public host::Game {
                 world->loop(model);
             else if (!moves.drive(*world, model, world->placed(model, at, heading), seconds, speed, turning, eye))
                 world->play(model, speed > 0 ? "walk" : "idle");
-            for (auto& material : world->materials(model)) {
-                material.shader = look;
-                material.parameters = look == toon ? vec4(4, .6f, 0, 0) : vec4(burn(), 2.8f * model.scale, 4, 0);
-            }
+            for (auto& material : world->materials(model))
+                looks::apply(material, look, lookTime, model.scale); // See looks.hpp.
         }
         animation = world->animate(seconds); // A rejected pose freezes only the affected copy.
     }
@@ -153,7 +149,7 @@ class MyGame final : public host::Game {
         effects.packedMotion = true; // Animated models report how they moved, so they leave no trail.
         effects.environmentScale = .6f;
         effects.finish = {.filmic = true, .contrast = 1.05f, .saturation = 1.1f, .bloom = raster::level().bloom};
-        effects.finish.coverageBloom = effects.guardHistory = motionFilter;
+        raster::bloom(effects, motionFilter); // The pyramid, or key 4's motion filter.
         // Medium and High meter the view (raster.hpp). Mean metering pulls every scene to mid-grey, so a bright
         // scene needs positive compensation: this one meters at EV100 1.57 and was lit for EV100 -0.26, so +1.8 EV.
         effects.exposure = output.exposure(raster::level().autoExposure, 1.8f);
@@ -169,7 +165,7 @@ class MyGame final : public host::Game {
         pipeline->setHud(hud.draw(width, height, time, world->text, motionFilter, animation, problem,
                                   output.status(*pipeline, raster::level().autoExposure)));
         (void)world->stage.sync(*pipeline); // Send what was loaded, spawned or removed since the last frame.
-        pipeline->draw(view, light, effects, world->stage.policy());
+        observed.draw(*pipeline, view, light, effects, world->stage.policy(), raster::cascades() ? raster::level().cascades : 0);
     }
 };
 

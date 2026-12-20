@@ -15,12 +15,15 @@ From a RaySynapse checkout:
 cd ../my-game
 ./dev             # Windows
 ./dev --web       # Browser, http://127.0.0.1:8080
+./dev check --all --json  # Headless verification on both players (AI agent workflow)
 ./dev package     # dist/windows/MyGame.exe and dist/web/ to share
 ```
 
+Every generated game also includes `AGENTS.md`, `CLAUDE.md`, `game.schema.json` and structured `--json` commands (`check`, `shot`, `compare`, `doctor`). See [Build a game with an AI agent](../../docs/agents.md) and [Error codes](../../docs/errors.md).
+
 In PowerShell use `./dev.cmd`. The first run downloads a pinned [Slang](https://github.com/shader-slang/slang) compiler and installs the model importer with pnpm. Later runs rebuild only what changed.
 
-A robot drives with WASD. Its [animation graph](template/moves.hpp) blends Idle into Walk by speed, plays Turn when it spins on the spot and turns its head toward the camera. See [Drive a character with an animation graph](../../docs/animation-graph.md). Press Space to leave a blue copy of it behind. Press 1, 2 or 3 for the standard, toon and dissolve looks. Press backtick to fly and again to return. Press 4 to try [coverage bloom and the history guard](../../docs/lighting-motion.md), then 4 again for the original filters. Press 5 to switch [HDR output](../../docs/hdr-display.md) where the display has it, and 6 to switch [automatic exposure](../../docs/exposure.md), which Medium and High use. Medium and High also darken the sky light under the robot and in corners with [ambient occlusion](../../docs/ambient-occlusion.md); set `occlusion` in [raster.hpp](template/raster.hpp) to change it. Low keeps `Lighting::exposure`. On Windows `playtest.exe --hdr-probe 300` plays the tour, presses 5 twice and prints what the display accepted.
+A robot drives with WASD. Its [animation graph](template/moves.hpp) blends Idle into Walk by speed, plays Turn when it spins on the spot and turns its head toward the camera. See [Drive a character with an animation graph](../../docs/animation-graph.md). Press Space to leave a blue copy of it behind. Press 1, 2 or 3 for the standard, toon and dissolve looks, and 3 again for a wobble that moves the vertices in a [vertex function](../../docs/shaders.md#move-the-surface). Press backtick to fly and again to return. Medium and High use the [bloom pyramid](../../docs/finish.md#bloom-pyramid). Press 4 to try the local filter with [coverage bloom and the history guard](../../docs/lighting-motion.md), then 4 again for the pyramid. Press 5 to switch [HDR output](../../docs/hdr-display.md) where the display has it, and 6 to switch [automatic exposure](../../docs/exposure.md), which Medium and High use. Medium and High also darken the sky light under the robot and in corners with [ambient occlusion](../../docs/ambient-occlusion.md); set `occlusion` in [raster.hpp](template/raster.hpp) to change it. Low keeps `Lighting::exposure`. On Windows `playtest.exe --hdr-probe 300` plays the tour, presses 5 twice and prints what the display accepted.
 
 A new player chooses its initial quality. On Windows, **F5–F8** select Auto, Low, Medium and High. In the browser use the list in the upper right. On a touchscreen steer with the stick and tap Space with your other thumb. See [resolution and touch](../../docs/reach.md) for the exact limits and tests.
 
@@ -81,6 +84,15 @@ The Windows program carries the C++ runtime and opens without a console window. 
 The project keeps the starter code and asset credits in `RAYSYNAPSE.md`. Every package holds a `licenses/` folder. `NOTICES.txt` in it lists what is built into the game. Beside it are the licence texts of the RaySynapse renderer, GLM and stb_truetype, of Emscripten and its WebGPU port in the web package, and any licence file from your `fonts/` folder. The texts come from the renderer and the local build, including SDK versions that keep Dawn and its bindings in separate directories. When one is not found, `./dev package` names it after the list of outputs, and `NOTICES.txt` gives its address instead. Add your own notices for models, fonts and code you bring.
 
 A package is written only when it is complete. The web package needs every file its page loads, which is `host.js`, `support.js`, `game.js`, `game.wasm` and `game.data` for the template. If one is missing, the command names it and the file that loads it, and `dist/` keeps the last package, folder and zip together. To recover, build the player again and package once more.
+
+### Compressed textures
+
+You do nothing by default:
+
+- **During development (`./dev` and `./dev --web`)**, the importer uses `--textures fast` (uncompressed RGBA8/sRGB8) so model and texture saves stay under 2 s and default builds run offline.
+- **When packaging (`./dev package`)**, the starter builds with `--textures compressed`, storing universal UASTC 4×4 textures (about 25% of uncompressed GPU bytes for 4×4-aligned maps). Every device transcodes once to its native format: BC7 on Windows D3D12 and desktop WebGPU, ASTC 4×4 on Apple Silicon and mobile WebGPU, or RGBA8 fallback on ETC2-only devices (because 4 bpp ETC2 misses mip-1+ quality gates) and adapters without block compression.
+- **Inspect or override.** In the browser, read `window.game.textures` (`uploaded`, `preferred`, `fallbackReason`, `gpuBytes`, `sourceBytes`, `compressedCount`, `transcodedCount`, `forcedUncompressed` — check `compressedCount > 0` and `gpuBytes` to verify compression). On Windows, `--smoke` prints the same summary line (`textures uploaded=... preferred=... gpuBytes=... compressed=...`). To force uncompressed RGBA8 for comparison or troubleshooting, pass `--uncompressed-textures` on Windows or append `?textures=uncompressed` to the browser URL.
+- **KTX2 models.** GLBs that use or require `KHR_texture_basisu` (Basis ETC1S or UASTC) import out of the box with no extra flags, and both the build and the browser viewer print matching per-texture source format, stored format and BC/ASTC/uncompressed GPU byte totals. See [Compressed textures for every WebGPU device](../../engine/assets/README.md#compressed-textures-for-every-webgpu-device) for quality guarantees and limits.
 
 ```sh
 ./dev build --web          # Add --clean if the file stays missing
@@ -224,7 +236,7 @@ The importer reads ordinary Blender exports as they are.
 | Occlusion in its own image | Packed with roughness and metalness |
 | Draco or Meshopt compression | Read |
 | PNG, JPEG and WebP textures | Read |
-| KTX2 textures | Read only when the file also holds a PNG or JPEG copy. Otherwise the build stops and says so |
+| KTX2 textures | Read out of the box (`KHR_texture_basisu` ETC1S and UASTC) |
 | Glass, clear coat, sheen and similar material extras, lights, cameras | Not shown. The build lists them |
 | More than eight bones on one vertex, or another animation the game cannot play | The model stands still and the build says why |
 | Mirrored transforms, points and lines, damaged files | The build stops. The message names the file and the fix |

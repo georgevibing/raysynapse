@@ -73,31 +73,43 @@ function emit(fd, { nodes, draws, materials, vertices, indices, textures = [] },
     ints(count(bytes.length, 4096));
     write(bytes);
   }
-  function image({ name, width, height, format, mips }) {
+  const textureRecords = [];
+  function image({ name, width, height, format, mips, sourceFormat }) {
     string(name);
     const levels = Math.floor(Math.log2(Math.max(width, height))) + 1;
     ints(
       count(width, 16384),
       count(height, 16384),
-      count(format, 4, 0),
+      count(format, 10, 0),
       count(mips.length, levels),
     );
-    const bc = format >= 3;
-    assert(!bc || (width % 4 === 0 && height % 4 === 0), 'Misaligned BC7 image');
+    const block = format >= 3;
+    assert(!block || (width % 4 === 0 && height % 4 === 0), 'Misaligned block-compressed image');
     let bytes = 0;
+    let w = width,
+      h = height;
     for (const mip of mips) {
-      const expected = bc
-        ? Math.ceil(width / 4) * Math.ceil(height / 4) * 16
-        : width * height * (format === 2 ? 8 : 4);
+      const expected = block
+        ? Math.ceil(w / 4) * Math.ceil(h / 4) * 16
+        : w * h * (format === 2 ? 8 : 4);
       bytes += expected;
       assert(
         ArrayBuffer.isView(mip) && mip.byteLength === expected && bytes <= 512 * 1024 ** 2,
         'Invalid mip payload',
       );
       write(mip);
-      width = Math.max(1, width >> 1);
-      height = Math.max(1, height >> 1);
+      w = Math.max(1, w >> 1);
+      h = Math.max(1, h >> 1);
     }
+    textureRecords.push({
+      name,
+      width,
+      height,
+      levels: mips.length,
+      format,
+      storedBytes: bytes,
+      ...(sourceFormat ? { sourceFormat } : {}),
+    });
   }
 
   assert.equal(endianness(), 'LE');
@@ -152,7 +164,7 @@ function emit(fd, { nodes, draws, materials, vertices, indices, textures = [] },
     write(chunk);
   }
   for (const source of textures) image(typeof source === 'function' ? source() : source);
-  return { vertexCount, indexCount };
+  return { vertexCount, indexCount, textures: textureRecords };
 }
 
 // A synchronous prefix writer lets a container share all mesh records and

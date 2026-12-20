@@ -1,6 +1,11 @@
-add_library(engine-device STATIC lighting.cpp transport.cpp)
+add_library(engine-device STATIC lighting.cpp transport.cpp transcode.cpp)
 add_library(engine::device ALIAS engine-device)
 target_link_libraries(engine-device PUBLIC engine::render)
+if(ENGINE_BASIS_TRANSCODER)
+    include(basis.cmake)
+    target_link_libraries(engine-device PRIVATE engine-basis-transcoder)
+    target_compile_definitions(engine-device PUBLIC ENGINE_BASIS_TRANSCODER=1)
+endif()
 if(ENGINE_MATERIAL_MAPS)
     target_compile_definitions(engine-device PUBLIC ENGINE_MATERIAL_MAPS=1)
 endif()
@@ -194,6 +199,12 @@ foreach(profile IN ITEMS physical atmosphere)
 endforeach()
 add_custom_target(engine-output-shaders DEPENDS ${outputs})
 set_property(TARGET engine-output-shaders PROPERTY FILES "${outputs}")
+# Bloom pyramid of the output pass. Staged only by engine_stage_bloom.
+set(bloom "${CMAKE_CURRENT_SOURCE_DIR}/shaders/bloom.slang")
+engine_shader(bloomDown "${dir}" bloom-down "${bloom}" bloomDown compute)
+engine_shader(bloomUp "${dir}" bloom-up "${bloom}" bloomUp compute)
+add_custom_target(engine-bloom-shaders DEPENDS "${bloomDown}" "${bloomUp}")
+set_property(TARGET engine-bloom-shaders PROPERTY FILES "${bloomDown};${bloomUp}")
 
 # Ambient occlusion: horizon and filter programs for one and four scene samples.
 # Staged only by engine_stage_ambient_occlusion. See docs/ambient-occlusion.md.
@@ -229,7 +240,7 @@ add_custom_target(engine-pipeline-shaders DEPENDS ${passes})
 set_property(TARGET engine-pipeline-shaders PROPERTY FILES "${passes}")
 if(PROJECT_IS_TOP_LEVEL)
     add_dependencies(engine-device engine-forward-shaders engine-hud-shaders engine-pipeline-shaders
-                     engine-output-shaders engine-ambient-occlusion-shaders)
+                     engine-output-shaders engine-bloom-shaders engine-ambient-occlusion-shaders)
 endif()
 if(BUILD_TESTING)
     add_executable(engine-device-tests tests.cpp)
@@ -239,6 +250,13 @@ if(BUILD_TESTING)
         target_link_options(engine-device-tests PRIVATE -sENVIRONMENT=node)
     endif()
     add_test(NAME engine-device-tests COMMAND engine-device-tests)
+    add_executable(engine-transcode-tests transcode-tests.cpp)
+    target_link_libraries(engine-transcode-tests PRIVATE engine::device)
+    if(EMSCRIPTEN)
+        set_property(TARGET engine-transcode-tests PROPERTY CXX_SCAN_FOR_MODULES OFF)
+        target_link_options(engine-transcode-tests PRIVATE -sENVIRONMENT=node -sALLOW_MEMORY_GROWTH=1)
+    endif()
+    add_test(NAME engine-transcode-tests COMMAND engine-transcode-tests)
 endif()
 
 # Stage the stock profile only for consumers that use it. A specialized host
@@ -310,6 +328,11 @@ function(engine_stage_output target)
     engine_stage_shaders(${target} engine-output-shaders)
 endfunction()
 
+# Finish::bloomFilter pyramid. Pair with Quality::bloomPyramid and engine_stage_output.
+function(engine_stage_bloom target)
+    engine_stage_shaders(${target} engine-bloom-shaders)
+endfunction()
+
 # Ambient occlusion. Pair with Quality::ambientOcclusion, and stage host surface shaders with
 # engine_stage_material(... OCCLUSION). See docs/ambient-occlusion.md.
 function(engine_stage_ambient_occlusion target)
@@ -326,12 +349,14 @@ endfunction()
 
 # Compile a host's surface shader for every pass that draws it. NAME goes into
 # Quality::shaders. FILTERS lists the PageFilter programs to build, soft by default.
-# SOURCE defines materialSurface and materialColor. OCCLUSION also builds the programs that
-# Quality::ambientOcclusion draws with. See docs/shaders.md and docs/ambient-occlusion.md.
+# SOURCE defines materialSurface and materialColor. VERTEX also compiles its
+# materialVertex into the camera, sun map and shadow page vertex programs. OCCLUSION also builds
+# the programs that Quality::ambientOcclusion draws with. See docs/shaders.md and
+# docs/ambient-occlusion.md.
 function(engine_stage_material target)
-    cmake_parse_arguments(PARSE_ARGV 1 arg "OCCLUSION" "NAME;SOURCE" "FILTERS")
+    cmake_parse_arguments(PARSE_ARGV 1 arg "VERTEX;OCCLUSION" "NAME;SOURCE" "FILTERS")
     if(NOT arg_NAME MATCHES "^[a-z0-9_]+$" OR NOT arg_SOURCE OR arg_UNPARSED_ARGUMENTS)
-        message(FATAL_ERROR "Use engine_stage_material(<target> NAME <a-z0-9_> SOURCE <file.slang> [FILTERS soft compact hard] [OCCLUSION])")
+        message(FATAL_ERROR "Use engine_stage_material(<target> NAME <a-z0-9_> SOURCE <file.slang> [VERTEX] [FILTERS soft compact hard] [OCCLUSION])")
     endif()
     cmake_path(ABSOLUTE_PATH arg_SOURCE BASE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" NORMALIZE)
     if(NOT EXISTS "${arg_SOURCE}")
@@ -356,6 +381,7 @@ function(engine_stage_material target)
     engine_shader(page "${dir}" ${stem}-page-ps "${shaders}/shadow-pages.slang" psPage fragment
                   -DPAGE_CAST=1 -DMATERIAL=1 -I "${include}")
     set(files "${light}" "${scene}" "${page}")
+    engine_material_vertex(files "${target}" "${dir}" "${stem}" "${arg_SOURCE}" "${include}" ${arg_VERTEX})
     foreach(filter IN LISTS arg_FILTERS)
         if(filter STREQUAL "soft")
             engine_shader(ps "${dir}" ${stem}-center-pages-ps "${shaders}/transport.slang" psScene fragment
@@ -381,6 +407,45 @@ function(engine_stage_material target)
     add_custom_target(${target}-${stem} DEPENDS ${files})
     set_property(TARGET ${target}-${stem} PROPERTY FILES "${files}")
     engine_stage_shaders(${target} ${target}-${stem})
+endfunction()
+
+# Vertex programs for a host shader that defines materialVertex. Without VERTEX, remove
+# programs an earlier build staged beside a Windows player on every build, so the Pipeline
+# does not use them.
+function(engine_material_vertex list target dir stem source include vertex)
+    get_target_property(shaders engine-device SOURCE_DIR)
+    set(shaders "${shaders}/shaders")
+    file(READ "${source}" text)
+    set(defines FALSE)
+    if(text MATCHES "void[ \t\r\n]+materialVertex[ \t\r\n]*\\(")
+        set(defines TRUE)
+    endif()
+    if(NOT vertex)
+        if(defines)
+            message(WARNING "${source} defines materialVertex. Add VERTEX to engine_stage_material to run it")
+        endif()
+        if(NOT EMSCRIPTEN)
+            add_custom_target(${target}-${stem}-no-vertex ALL COMMAND "${CMAKE_COMMAND}" -E rm -f
+                "$<TARGET_FILE_DIR:${target}>/shaders/${stem}-scene-vs.dxil"
+                "$<TARGET_FILE_DIR:${target}>/shaders/${stem}-light-vs.dxil"
+                "$<TARGET_FILE_DIR:${target}>/shaders/${stem}-page-vs.dxil" VERBATIM)
+        endif()
+        return()
+    endif()
+    if(NOT defines)
+        message(FATAL_ERROR "${source} has no materialVertex function. Define void materialVertex("
+                            "MaterialVertexInput i, inout MaterialVertex v) or remove VERTEX")
+    endif()
+    set(options -DPHOTOMETRIC=1 -DMATERIAL=1 -DMATERIAL_VERTEX=1 -I "${include}")
+    set(camera ${options})
+    if(NOT EMSCRIPTEN)
+        list(APPEND camera -DPRECISE_CAMERA=1) # Matches physical-scene-vs.
+    endif()
+    engine_shader(scene "${dir}" ${stem}-scene-vs "${shaders}/transport.slang" vsScene vertex ${camera})
+    engine_shader(light "${dir}" ${stem}-light-vs "${shaders}/transport.slang" vsLight vertex ${options})
+    engine_shader(page "${dir}" ${stem}-page-vs "${shaders}/shadow-pages.slang" vsPage vertex
+                  -DPAGE_CAST=1 -DMATERIAL=1 -DMATERIAL_VERTEX=1 -I "${include}")
+    set(${list} ${${list}} "${scene}" "${light}" "${page}" PARENT_SCOPE)
 endfunction()
 
 function(engine_stage_differential_motion target)

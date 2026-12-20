@@ -281,11 +281,19 @@ struct TransportStates {
                 return Shader(dir / (detail::materialProgram(name, pass) + ".dxil"));
             };
             auto& host = hosts.emplace_back();
-            const Shader surface(program(scene.c_str())), sunVs(dir / "light-vs.dxil"), sun(program("light"));
+            // A host shader staged with VERTEX moves vertices in every pass that draws it.
+            const bool moves = detail::movesVertices(dir, name);
+            const auto vertexProgram = [&](const char* pass, const char* stock) {
+                return dir / (moves ? detail::materialVertexProgram(name, pass) + ".dxil" : stock);
+            };
+            const std::optional<Shader> cameraVs = moves ? std::optional<Shader>(vertexProgram("scene", "")) : std::nullopt;
+            const Shader& surfaceVs = cameraVs ? *cameraVs : vs;
+            const Shader surface(program(scene.c_str())), sunVs(vertexProgram("light", "light-vs.dxil")),
+                sun(program("light"));
             if (quality.layerInspection)
                 host.layers.emplace();
             for (size_t side = 0; side < 2; ++side) {
-                auto desc = graphics(mesh.Get(), vs, surface.code(), side != 0);
+                auto desc = graphics(mesh.Get(), surfaceVs, surface.code(), side != 0);
                 desc.NumRenderTargets = 2;
                 desc.RTVFormats[0] = desc.RTVFormats[1] = HDR_FORMAT;
                 desc.SampleDesc.Count = samples;
@@ -302,7 +310,7 @@ struct TransportStates {
                 host.light[side] = build(ctx, reflected);
             }
             if (pages) {
-                const Shader pageVs(dir / "page-vs.dxil"), pagePs(program("page"));
+                const Shader pageVs(vertexProgram("page", "page-vs.dxil")), pagePs(program("page"));
                 for (size_t side = 0; side < 2; ++side) {
                     auto depth = graphics(mesh.Get(), pageVs, pagePs.code(), side != 0);
                     depth.NumRenderTargets = 0;
@@ -437,6 +445,7 @@ struct Pipeline::Impl {
     unsigned width = 0, height = 0, write = 0;
     size_t cursor = 0;
     bool rendered = false;
+    std::vector<uint8_t> moving; // Host shaders with materialVertex, by Quality::shaders index.
 
 #ifdef ENGINE_STUDIO_BENCHMARK
     [[nodiscard]] size_t latestSlot() const {
@@ -452,6 +461,7 @@ struct Pipeline::Impl {
           scene(scene), skin(scene) {
         using namespace d3d12;
         detail::validateQuality(quality);
+        moving = detail::movingShaders(config.shaderDirectory, quality);
         checkExtent(config.width, config.height);
         shaderDirectory = config.shaderDirectory;
         vsync = config.vsync;
@@ -490,6 +500,7 @@ struct Pipeline::Impl {
             }
         }
         auto bindings = render::bindMaterials(scene);
+        geometry.compression.forceUncompressed = config.forceUncompressedTextures;
         geometry.upload(context, heap, scene, bindings, {.reserved = firstMaterial, .hitRecords = trace});
         if (quality.materialMaps) {
             sets = std::make_unique<MapSets>();
@@ -552,7 +563,7 @@ struct Pipeline::Impl {
         display.create(context, static_cast<HWND>(config.window), config.width, config.height);
         resize(config.width, config.height);
         if (quality.outputPass)
-            mapping.create(context, config.shaderDirectory);
+            mapping.create(context, config.shaderDirectory, quality.bloomPyramid);
         state.format = "R8G8B8A8_UNORM sRGB";
     }
 
@@ -561,12 +572,14 @@ struct Pipeline::Impl {
         const bool wanted = request.hdr != Hdr::off;
         static_assert(noexcept(display.probe()), "A display check must never throw out of a frame");
         const auto found = wanted ? display.probe() : d3d12::Display::Capability{};
+        // probe() leaves the reason empty when it ran out of memory.
+        const std::string reason = found.failed && found.reason.empty() ? "Display check failed" : found.reason;
         // A failed display query keeps what is shown and asks again at the next check.
         const bool use = found.failed && request.hdr == Hdr::available
                              ? hdrActive
                              : mapping.ready() && (request.hdr == Hdr::always || (request.hdr == Hdr::available && found.hdr));
         if (found.failed && request.hdr == Hdr::available) {
-            state.reason = found.reason; // Keep the format and peak in use.
+            state.reason = reason; // Keep the format and peak in use.
             return;
         }
         if (use != display.hdr()) {
@@ -586,7 +599,7 @@ struct Pipeline::Impl {
                  .paperWhite = use ? request.paperWhite : 0,
                  .peak = use ? std::max(peak, request.paperWhite) : 0,
                  .displayPeak = found.peak,
-                 .reason = wanted && !use ? found.reason : std::string{}};
+                 .reason = wanted && !use ? reason : std::string{}};
         context.diagnostics();
     }
     // scRGB value of display white, zero in SDR.
@@ -777,7 +790,7 @@ struct Pipeline::Impl {
         static_assert(d3d12::StudioTimestamps::FRAME_START == 0);
         start = timestamps[cursor].queries.Get();
 #endif
-        const auto charge = d3d12::measureMaps(*context.gpu.Get(), plan, firstMaterial);
+        const auto charge = d3d12::measureMaps(*context.gpu.Get(), plan, firstMaterial, geometry.compression);
         sets->budget.replace(charge, [&](auto spare) {
             auto next = geometry.replacePlanned(context, sets->originals, plan, firstMaterial,
                                                 std::move(spare), start);
@@ -950,7 +963,7 @@ struct Pipeline::Impl {
         // Validation failures record nothing, so the caller can correct the input and retry.
         validateLighting({.clear = clear});
         auto& v = ensureViews();
-        detail::checkHud(hud.quads(), v.hud.modes(), v.drawn);
+        detail::checkHud(hud.quads(), v.hud.modes(), v.drawn, v.hud.formats(), geometry.sourceFormats());
         v.failed = true;
         auto& slot = v.slots[v.cursor];
         auto& list = openCommands(context, slot);
@@ -1034,7 +1047,8 @@ struct Pipeline::Impl {
         if (!offscreen && request.hdr == Hdr::available && ++checks % 30 == 0)
             evaluate();
         const bool automatic = effects.exposure.mode == ExposureMode::automatic;
-        const bool linear = mapping.ready() && (automatic || (!offscreen && hdrActive));
+        const bool pyramid = detail::pyramidBloom(effects.finish); // Validated: needs the output pass.
+        const bool linear = mapping.ready() && (automatic || (!offscreen && hdrActive) || pyramid);
         const UINT outputSlot = offscreen ? 1 + packet.target : 0;
         Lighting exposed = lights;
         D3D12_CPU_DESCRIPTOR_HANDLE linearTarget{};
@@ -1052,6 +1066,8 @@ struct Pipeline::Impl {
         }
         if (linear)
             linearTarget = mapping.prepare(context, outputSlot, viewWidth, viewHeight);
+        if (linear && pyramid)
+            mapping.prepareBloom(context, outputSlot);
         auto frame = detail::constants(packet, exposed, effects, resolution, skin.firstDraw());
         if (localData)
             detail::configurePhotometry(frame, effects, hasEnvironment, packet.lightWords.size() > 4,
@@ -1074,7 +1090,8 @@ struct Pipeline::Impl {
             const bool hdrView = !offscreen && hdrActive;
             const auto& f = effects.finish;
             finalPass = detail::outputFrame(
-                effects.exposure, {frame.finishTone, detail::finishEnabled(f)}, pre, packet.exposureCut, outputSlot,
+                effects.exposure, {frame.finishTone, detail::finishEnabled(f), pyramid ? .25f * f.bloom : 0.f}, pre,
+                packet.exposureCut, outputSlot,
                 viewWidth, viewHeight, hdrView, hdrView ? state.peak / state.paperWhite : 1.f, hdrScale(),
                 track.views[outputSlot].frames);
         }
@@ -1135,7 +1152,7 @@ struct Pipeline::Impl {
                 std::memcpy(data.data(), packet.shadowWords.data(), packet.shadowWords.size_bytes());
                 auto* transforms = static_cast<std::byte*>(data.data()) + render::shadows::MAX_BYTES;
                 for (const auto& change : packet.changes) {
-                    const detail::PageFrame constant{change.matrix, {frame.temporal.z, 0, 0, 0}};
+                    const detail::PageFrame constant{change.matrix, {frame.temporal.z, frame.eyeTime.w, 0, 0}};
                     std::memcpy(transforms + change.slot * sizeof(constant), &constant, sizeof(constant));
                 }
                 list.CopyBufferRegion(localData.Get(), render::lights::MAX_BYTES, &upload, 0,
@@ -1398,13 +1415,18 @@ Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
       photometric(quality.photometric), jointFiltering(quality.jointFiltering) {
     outputPass = quality.outputPass;
     occlusionReserved = quality.ambientOcclusion;
+    bloomPyramid = quality.bloomPyramid;
     initShadows(scene, quality);
+    renderer.output().motion.configure(impl_->moving, scene.draws.size());
     if (tracing())
         renderer.output().masks.resize(scene.draws.size());
 }
 Pipeline::~Pipeline() = default;
 std::string Pipeline::adapter() const {
     return impl_->context.name;
+}
+TextureStats Pipeline::textureStats() const {
+    return impl_->geometry.textureStats();
 }
 std::optional<std::uint64_t> Pipeline::localMemoryHeadroom() const noexcept {
     DXGI_QUERY_VIDEO_MEMORY_INFO info{};
@@ -1456,7 +1478,8 @@ void Pipeline::setHud(const Hud& hud) {
         impl.overlay = std::move(next);
     }
     // The direct window path cannot show render targets. Sprites, text and rectangles only.
-    detail::checkHud(hud.quads(), impl.overlay->pass.modes(), {});
+    detail::checkHud(hud.quads(), impl.overlay->pass.modes(), {}, impl.overlay->pass.formats(),
+                     impl.geometry.sourceFormats());
     impl.overlay->quads.assign(hud.quads().begin(), hud.quads().end());
     impl.overlay->sheet = hud.glyphSheet();
 }

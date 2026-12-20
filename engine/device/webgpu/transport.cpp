@@ -81,9 +81,11 @@ struct Pipeline::Impl final : MapScene {
     std::filesystem::path shaderDirectory;
     std::vector<wgpu::TextureView> sceneViews;
     std::vector<uint8_t> modes;
+    std::vector<render::Format> formats;
     std::vector<MaterialMaps> bound;
     DisplayTargets display;
     bool mapsEnabled = false, deformsOnDevice = false, bent = false;
+    std::vector<uint8_t> moving; // Host shaders with materialVertex, by Quality::shaders index.
     // Quality::outputPass: automatic exposure and the extended-range canvas.
     webgpu::OutputPass mapping;
     detail::OutputTrack track{webgpu::OutputPass::SLOTS};
@@ -125,8 +127,10 @@ struct Pipeline::Impl final : MapScene {
     }
 
     Impl(render::Scene& scene, const Config& cfg, Quality quality)
-        : MapScene(scene, cfg.canvas, sizeof(detail::Constants), quality.materialMaps), skin(scene), scene(scene) {
+        : MapScene(scene, cfg.canvas, sizeof(detail::Constants), quality.materialMaps, cfg.forceUncompressedTextures),
+          skin(scene), scene(scene) {
         detail::validateQuality(quality);
+        moving = detail::movingShaders(cfg.shaderDirectory, quality);
         if (quality.tracing == Tracing::required)
             throw std::invalid_argument("Inline ray queries are unavailable on WebGPU");
         const auto maps = render::bindMaterials(scene);
@@ -141,8 +145,12 @@ struct Pipeline::Impl final : MapScene {
         deformsOnDevice = quality.computeBend || quality.skinning;
         bent = quality.computeBend;
         modes.reserve(scene.textures.size());
-        for (const auto& texture : scene.textures)
-            modes.push_back(detail::hudMode(texture.format));
+        formats.reserve(scene.textures.size());
+        for (size_t i = 0; i < scene.textures.size(); ++i) {
+            const auto fmt = uploadedFormat(i);
+            formats.push_back(fmt);
+            modes.push_back(detail::hudMode(fmt));
+        }
         if (quality.computeBend) {
             const auto pose = skin.bindPose();
             bends.create(gpu, queue, shader(cfg.shaderDirectory, "bend"), pose, pose.size(), 1);
@@ -280,11 +288,17 @@ struct Pipeline::Impl final : MapScene {
                 return shader(cfg.shaderDirectory, detail::materialProgram(name, pass.c_str()).c_str());
             };
             auto& set = hosts.emplace_back();
-            set.light = pipelines({pipelineLayout({lightLayout, materialLayout}), load("light-vs"), host("light"),
-                                   outputs, "vsLight", "psLight"});
+            // A host shader staged with VERTEX moves vertices in every pass that draws it.
+            const bool moves = detail::movesVertices(cfg.shaderDirectory, name);
+            const auto moved = [&](const char* pass, const char* stock) {
+                return moves ? shader(cfg.shaderDirectory, detail::materialVertexProgram(name, pass).c_str())
+                             : shader(cfg.shaderDirectory, stock);
+            };
+            set.light = pipelines({pipelineLayout({lightLayout, materialLayout}), moved("light", "light-vs"),
+                                   host("light"), outputs, "vsLight", "psLight"});
             const auto surface = host(std::string(quality.ambientOcclusion ? "occlusion-" : "") +
                                       (quality.shadowPages ? detail::pageProgram(quality) : "scene"));
-            Program colour{shaders, vs, surface, outputs, "vsScene", "psScene"};
+            Program colour{shaders, moves ? moved("scene", "") : vs, surface, outputs, "vsScene", "psScene"};
             colour.reversed = reverse;
             prepare([&](Camera& view) {
                 auto& states = view.surfaces.emplace_back();
@@ -302,7 +316,7 @@ struct Pipeline::Impl final : MapScene {
                 set.layers = pipelines(count);
             }
             if (quality.shadowPages) {
-                const auto pageVs = shader(cfg.shaderDirectory, "page-vs");
+                const auto pageVs = moved("page", "page-vs");
                 const auto pagePs = host("page");
                 Program depth{pageLayout, pageVs, pagePs, {}, "vsPage", "psPage"};
                 depth.reversed = true;
@@ -312,6 +326,8 @@ struct Pipeline::Impl final : MapScene {
         if (quality.outputPass) // Before the resolve pipelines, which take its state layout.
             mapping.create(gpu, shader(cfg.shaderDirectory, "output-meter"), shader(cfg.shaderDirectory, "output-adapt"),
                            shader(cfg.shaderDirectory, "output-vs"), shader(cfg.shaderDirectory, "output-ps"));
+        if (quality.bloomPyramid)
+            mapping.createBloom(shader(cfg.shaderDirectory, "bloom-down"), shader(cfg.shaderDirectory, "bloom-up"));
         constexpr std::array targets{OUTPUT, HDR};
         const auto resolve = load("resolve-vs");
         prepare([&](Camera& view) {
@@ -440,8 +456,12 @@ struct Pipeline::Impl final : MapScene {
         skins.edited();
         bound = maps;
         modes.resize(scene.textures.size());
-        for (const auto id : change.textures)
-            modes[id] = detail::hudMode(scene.textures[id].format);
+        formats.resize(scene.textures.size());
+        for (const auto id : change.textures) {
+            const auto fmt = uploadedFormat(id);
+            formats[id] = fmt;
+            modes[id] = detail::hudMode(fmt);
+        }
         if (result.instances)
             bindScene();
         if (overlay && !change.textures.empty())
@@ -479,7 +499,7 @@ struct Pipeline::Impl final : MapScene {
         casters = pipelines(program);
     }
 
-    void updatePages(const wgpu::CommandEncoder& encoder, const Packet& packet, float packed) {
+    void updatePages(const wgpu::CommandEncoder& encoder, const Packet& packet, float packed, float time) {
         queue.WriteBuffer(pageTable, 0, packet.shadowWords.data(), packet.shadowWords.size_bytes());
         if (packet.changes.empty())
             return;
@@ -487,7 +507,7 @@ struct Pipeline::Impl final : MapScene {
         unsigned index = 0;
         for (const auto& page : packet.changes) {
             transforms[index].matrix = page.matrix;
-            transforms[index++].motion = {packed, 0, 0, 0};
+            transforms[index++].motion = {packed, time, 0, 0};
         }
         queue.WriteBuffer(pageMatrices, 0, transforms.data(), index * sizeof(detail::PageFrame));
         index = 0;
@@ -625,7 +645,7 @@ struct Pipeline::Impl final : MapScene {
         if (!overlay)
             createOverlay();
         // A rejected HUD leaves the recorded views ready for another present.
-        detail::checkHud(hud.quads(), modes, display.rendered);
+        detail::checkHud(hud.quads(), modes, display.rendered, formats, sourceFormats());
         const auto output = acquire();
         if (!output) {
             display.recorded = 0;
@@ -668,7 +688,8 @@ struct Pipeline::Impl final : MapScene {
             evaluate();
         // The output pass takes over the display mapping for automatic exposure and an HDR canvas.
         const bool automatic = effects.exposure.mode == ExposureMode::automatic;
-        const bool linear = mapping.ready() && (automatic || (!target && hdrActive));
+        const bool pyramid = detail::pyramidBloom(effects.finish); // Validated: needs the output pass.
+        const bool linear = mapping.ready() && (automatic || (!target && hdrActive) || pyramid);
         const unsigned outputSlot = target ? 1 + packet.target : 0;
         const unsigned viewWidth = target ? target->shape.width : size.width;
         const unsigned viewHeight = target ? target->shape.height : size.height;
@@ -685,6 +706,8 @@ struct Pipeline::Impl final : MapScene {
         }
         if (linear)
             linearTarget = mapping.prepare(outputSlot, viewWidth, viewHeight);
+        if (linear && pyramid)
+            mapping.prepareBloom(queue, outputSlot);
         auto uniforms = detail::constants(packet, exposed, effects, sun.resolution, skin.firstDraw());
         checkMaps();
         // Reject CPU tail revisions and unsupported packing before acquiring.
@@ -726,7 +749,9 @@ struct Pipeline::Impl final : MapScene {
             // Positive while adapting: the resolve then extracts bloom at the displayed gain.
             uniforms.temporal.w = automatic && !packet.exposureCut ? historyScale : -historyScale;
             const bool hdrView = !target && hdrActive;
-            finalPass = detail::outputFrame(effects.exposure, {uniforms.finishTone, detail::finishEnabled(effects.finish)},
+            finalPass = detail::outputFrame(effects.exposure,
+                                            {uniforms.finishTone, detail::finishEnabled(effects.finish),
+                                             pyramid ? .25f * effects.finish.bloom : 0.f},
                                             pre, packet.exposureCut, outputSlot, viewWidth, viewHeight, hdrView,
                                             hdrView ? state.peak / state.paperWhite : 1.f, 1.f,
                                             track.views[outputSlot].frames);
@@ -748,7 +773,7 @@ struct Pipeline::Impl final : MapScene {
         } else if (packet.bend.count)
             bends.encode(queue, encoder, vertices, 0, skin.offset(), packet.bend);
         if (pageTable)
-            updatePages(encoder, packet, uniforms.temporal.z);
+            updatePages(encoder, packet, uniforms.temporal.z, uniforms.eyeTime.w);
         // Cached shadow pages above always use the original materials. A target
         // with a material does too and never samples its own attachment.
         const FeedScope feeds(materials, display.monitor, target && target->shape.material == UINT32_MAX);
@@ -865,11 +890,16 @@ Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
       photometric(quality.photometric), jointFiltering(quality.jointFiltering) {
     outputPass = quality.outputPass;
     occlusionReserved = quality.ambientOcclusion;
+    bloomPyramid = quality.bloomPyramid;
     initShadows(scene, quality);
+    renderer.output().motion.configure(impl_->moving, scene.draws.size());
 }
 Pipeline::~Pipeline() = default;
 std::string Pipeline::adapter() const {
     return impl_->adapterName();
+}
+TextureStats Pipeline::textureStats() const {
+    return impl_->textureStats();
 }
 std::optional<std::uint64_t> Pipeline::localMemoryHeadroom() const noexcept {
     return std::nullopt;
@@ -902,7 +932,7 @@ void Pipeline::setHud(const Hud& hud) {
         return;
     }
     // The direct path shows no render targets. Sprites, text and rectangles only.
-    detail::checkHud(hud.quads(), impl.modes, {});
+    detail::checkHud(hud.quads(), impl.modes, {}, impl.formats, impl.sourceFormats());
     if (!impl.overlay)
         impl.createOverlay();
     impl.overlay->quads.assign(hud.quads().begin(), hud.quads().end());

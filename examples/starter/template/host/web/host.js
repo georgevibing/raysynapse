@@ -18,6 +18,7 @@ let runtime, device, limit = 8192;
 let held = 0, edges = 0, look = [0, 0], pointer = null;
 let floating = null; // A drag that began on the left half of the picture.
 let tune = null; // Lowers the quality when the first seconds are slow. Off once the player chooses.
+let snapshotWaiters = []; // Pending live window.game.snapshot() calls observed on the next frame.
 // The cover lifts when the graphics card has drawn this many frames.
 const WARM = 3;
 // The browser compiles the renderer's programs in the background, at the start and after a
@@ -38,6 +39,8 @@ function fail(text, steps = []) {
   if (status.state === 'failed') return;
   status.state = 'failed';
   status.error = text;
+  if (runtime?._gameFailurePhase) status.failurePhase = runtime.UTF8ToString(runtime._gameFailurePhase());
+  for (const waiter of snapshotWaiters.splice(0)) waiter.reject(Object.assign(Error(text), { code: 'RS-RUN-EXCEPTION' }));
   document.getElementById('message').textContent = text;
   const list = document.getElementById('steps');
   list.replaceChildren(...steps.map((step) => Object.assign(document.createElement('li'), { textContent: step })));
@@ -63,6 +66,19 @@ async function download(file, progress) {
   return new Blob(parts).arrayBuffer();
 }
 const failure = () => runtime.UTF8ToString(runtime._gameFailure());
+// Read texture upload stats on demand instead of formatting and parsing JSON every frame.
+Object.defineProperty(status, 'textures', {
+  enumerable: true,
+  configurable: true,
+  get() {
+    if (!runtime?._gameTextureStats) return null;
+    try {
+      return JSON.parse(runtime.UTF8ToString(runtime._gameTextureStats()));
+    } catch {
+      return null;
+    }
+  },
+});
 
 // The quality name stays available to existing hosts. Resolution adds the reason and actual pixel size.
 function report() {
@@ -282,7 +298,15 @@ function frame(now) {
   last = now;
   fit();
   status.held = held | touch.held();
-  if (!runtime._stepGame(seconds, canvas.width, canvas.height, status.held, edges | touch.take(), look[0], look[1])) return fail(failure());
+  const captureState = snapshotWaiters.length > 0 && runtime._observeGameState;
+  if (captureState) runtime._observeGameState(1);
+  const ok = runtime._stepGame(seconds, canvas.width, canvas.height, status.held, edges | touch.take(), look[0], look[1]);
+  if (captureState) runtime._observeGameState(0);
+  if (!ok) return fail(failure());
+  if (captureState) {
+    const snap = JSON.parse(runtime.UTF8ToString(runtime._stateGame()));
+    for (const waiter of snapshotWaiters.splice(0)) waiter.resolve(snap);
+  }
   edges = 0;
   look = [0, 0];
   if (++status.frames !== WARM) return void requestAnimationFrame(frame);
@@ -293,30 +317,45 @@ function frame(now) {
     requestAnimationFrame(frame);
   });
 }
-// ?smoke=N draws N scripted frames, then stops.
+// ?smoke=N draws N scripted frames, then stops. With &step it waits for game.step() after each
+// frame, so a test can save every frame.
 async function smoke(total) {
+  const stepping = new URLSearchParams(location.search).has('step');
+  const times = [];
   for (; status.frames < total; ++status.frames) {
     if (status.state === 'failed') return;
     await prepared();
-    if (!runtime._scriptedGame(status.frames, canvas.width, canvas.height)) return fail(failure());
+    const last = status.frames + 1 === total;
+    if (last && runtime._observeGameState) runtime._observeGameState(1);
+    const t0 = performance.now();
+    const ok = runtime._scriptedGame(status.frames, canvas.width, canvas.height);
+    if (last && runtime._observeGameState) runtime._observeGameState(0);
+    if (!ok) return fail(failure());
+    times.push(performance.now() - t0);
+    if (typeof window.__rsProgress === 'function') window.__rsProgress(status.frames + 1);
     await new Promise(requestAnimationFrame);
+    if (stepping) await new Promise((go) => (status.step = () => go(delete status.step)));
   }
   await device.queue.onSubmittedWorkDone();
+  if (times.length) {
+    const sorted = times.slice().sort((a, b) => a - b);
+    status.timing = { medianMs: sorted[sorted.length >> 1], worstMs: sorted[sorted.length - 1] };
+  }
   if (status.state !== 'failed') status.state = 'done';
 }
 
 async function boot() {
   // Nothing large is requested until the browser is known to work.
   const support = await check({ gpu: navigator.gpu, secure: window.isSecureContext, agent: navigator.userAgent });
-  status.support = { ok: support.ok, slow: !!support.slow };
+  status.support = { ok: support.ok, slow: !!support.slow, title: support.title, steps: support.steps };
   if (!support.ok) {
     document.getElementById('download').hidden = !document.getElementById('download').getAttribute('href');
     return fail(support.title, support.steps);
   }
-  const total = Number(params.get('smoke'));
+  const total = Number(params.get('smoke')), scripted = params.get('script') === '1';
   auto = suggest({ adapter: support.adapter, agent: navigator.userAgent, memory: navigator.deviceMemory,
     cores: navigator.hardwareConcurrency, touch: matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches });
-  quality = pickQuality({ query: params.get('quality'), stored: stored(SAVED), slow: stored(SLOW), auto: auto.preset, smoke: total > 0 });
+  quality = pickQuality({ query: params.get('quality'), stored: stored(SAVED), slow: stored(SLOW), auto: auto.preset, smoke: total > 0 || scripted });
   if (quality.mode === 'auto' && quality.tier !== auto.preset)
     quality.reason = 'Frames were slow at a higher quality on an earlier visit.';
   tune = quality.mode === 'auto' ? tuner(quality.tier) : null;
@@ -334,15 +373,45 @@ async function boot() {
     printErr: (line) => line && console.error(line) });
   fit();
   report();
-  if (!runtime._startGame(canvas.width, canvas.height, PRESETS.indexOf(status.quality))) throw Error(failure());
+  const forceUncompressed = params.get('textures') === 'uncompressed' ? 1 : 0;
+  if (!runtime._startGame(canvas.width, canvas.height, PRESETS.indexOf(status.quality), forceUncompressed)) throw Error(failure());
   await prepared();
   if (status.state === 'failed') return;
   // ./dev --web adds a script that puts saved files into the running game. It finds the game here.
   Object.defineProperty(status, 'runtime', { value: runtime });
+  // Complete state snapshot on demand (zero cost during ordinary frames until called).
+  // In live play, observes the next rendered frame so camera and frame stats are always complete.
+  Object.defineProperty(status, 'snapshot', { value: () => {
+    if (status.state === 'failed') return Promise.reject(Object.assign(Error(status.error || 'Game failed'), { code: 'RS-RUN-EXCEPTION' }));
+    if (status.state === 'done' || status.state === 'script' || status.state === 'smoke')
+      return Promise.resolve(JSON.parse(runtime.UTF8ToString(runtime._stateGame())));
+    if (status.state !== 'playing')
+      return Promise.reject(Object.assign(Error(`Game is not running (state: ${status.state})`), { code: 'RS-RUN-START' }));
+    return new Promise((resolve, reject) => snapshotWaiters.push({ resolve, reject }));
+  } });
   if (total > 0) {
     document.getElementById('cover').hidden = true;
     status.state = 'smoke';
     return smoke(total);
+  }
+  if (scripted) {
+    document.getElementById('cover').hidden = true;
+    Object.defineProperty(status, 'step', { value: async (seconds, heldBits, edgeBits, lookX, lookY, wantState) => {
+      if (status.state === 'failed') return -1;
+      await prepared();
+      const t0 = performance.now();
+      if (!runtime._stepScriptGame(seconds, canvas.width, canvas.height, heldBits, edgeBits, lookX, lookY, wantState ? 1 : 0)) {
+        fail(failure());
+        return -1;
+      }
+      const ms = performance.now() - t0;
+      ++status.frames;
+      await new Promise(requestAnimationFrame);
+      if (wantState) await device.queue.onSubmittedWorkDone();
+      return ms;
+    } });
+    status.state = 'script';
+    return;
   }
   status.state = 'playing';
   listen();

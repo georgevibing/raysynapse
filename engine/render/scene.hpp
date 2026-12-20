@@ -1,6 +1,7 @@
 #pragma once
 
 #include "material.hpp"
+#include "texture-format.hpp"
 #include <array>
 #include <span>
 #include <cstddef>
@@ -26,7 +27,6 @@ struct Draw {
     std::uint32_t node, material, firstIndex, indexCount; // indices address global vertex array
     glm::vec3 minimum, maximum;                           // local bounds
 };
-enum class Format : std::uint32_t { rgba8, srgb8, rgba16f, bc7, bc7srgb };
 struct Texture {
     std::string name;
     std::uint32_t width, height, levels;

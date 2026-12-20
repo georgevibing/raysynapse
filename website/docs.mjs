@@ -6,6 +6,8 @@ import {brand, head, icon, site, repo} from "./layout.mjs";
 const pages = [
   ["Start here", "", "Get started", "website/guides/start.md"],
   ["Start here", "starter", "Start your own game", "examples/starter/README.md"],
+  ["Start here", "agents", "Build a game with an AI agent", "docs/agents.md"],
+  ["Start here", "errors", "Starter error codes", "docs/errors.md"],
   ["Start here", "game-api", "Choose a rendering path", "docs/game-api.md"],
   ["Start here", "drawing", "Draw a planet", "docs/drawing.md"],
   ["Start here", "viewer", "Model viewer", "examples/model-viewer/README.md"],

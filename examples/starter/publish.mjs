@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { copyFileSync, createReadStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { coded } from './errors.mjs';
 import { failure, ImportError, importForGame, readGame, report } from './import.mjs';
 
 // Each line names a pack. The installed list can add the player's actions after tabs.
@@ -28,8 +29,8 @@ export function describeScene(names, stage, game) {
   const have = names.map((name) => name.replace(/\.pack$/, '.glb'));
   const missing = (file, where) => {
     const near = have.find((name) => name.toLowerCase() === file.toLowerCase());
-    return new ImportError(`game.json names ${file} ${where}, but models/ ${have.length ? `holds ${have.join(', ')}` : 'is empty'}.`,
-      near ? `File names are case sensitive. Use "${near}".` : 'Use one of them, or add the file.');
+    return coded(new ImportError(`game.json names ${file} ${where}, but models/ ${have.length ? `holds ${have.join(', ')}` : 'is empty'}.`,
+      near ? `File names are case sensitive. Use "${near}".` : 'Use one of them, or add the file.'), 'RS-IMPORT-MODEL-MISSING', { stage: 'import', file: 'game.json' });
   };
   const { player, scene, materials, text } = game;
   if (!have.includes(player.model)) throw missing(player.model, 'as the player');
@@ -50,9 +51,9 @@ export function describeScene(names, stage, game) {
     const known = sidecar(material.model).materials ?? [];
     if (!known.includes(material.name)) {
       const near = known.find((name) => name.toLowerCase() === material.name.toLowerCase());
-      throw new ImportError(`${material.model} has no material named "${material.name}", which game.json changes.`,
+      throw coded(new ImportError(`${material.model} has no material named "${material.name}", which game.json changes.`,
         known.length ? `Its materials are ${known.map((name) => `"${name}"`).join(', ')}.` : 'It has no materials.',
-        near ? `Names are case sensitive. Use "${near}".` : 'Use the material name from Blender.');
+        near ? `Names are case sensitive. Use "${near}".` : 'Use the material name from Blender.'), 'RS-IMPORT-MATERIAL-MISSING', { stage: 'import', file: 'game.json' });
     }
     const { colour = [1, 1, 1, 1], roughness = 0, metallic = 0, glow = [0, 0, 0] } = material;
     const mask = (material.colour ? 1 : 0) | (material.roughness !== undefined ? 2 : 0) | (material.metallic !== undefined ? 4 : 0) | (material.glow ? 8 : 0);
@@ -97,8 +98,8 @@ export function requireActions(game, sidecar, required = []) {
     const near = spare.find((other) => Math.abs(other.length - action.length) <= 2 && distance(other.toLowerCase(), action.toLowerCase()) <= Math.min(2, action.length - 1));
     return near ? `"${near}" looks like a typing mistake. Rename it to "${action}".` : `Add "${action}": "<clip>" with one of its clips, ${quoted(sidecar.clips)}.`;
   });
-  throw new ImportError(`The game plays ${quoted(missing)} on ${game.player.model}, but "player.actions" in game.json has ${have.length ? `only ${quoted(have)}` : 'no actions'}.`,
-    ...steps, 'The actions the game needs are listed as GAME_ACTIONS in CMakeLists.txt. Change that list together with main.cpp.');
+  throw coded(new ImportError(`The game plays ${quoted(missing)} on ${game.player.model}, but "player.actions" in game.json has ${have.length ? `only ${quoted(have)}` : 'no actions'}.`,
+    ...steps, 'The actions the game needs are listed as GAME_ACTIONS in CMakeLists.txt. Change that list together with main.cpp.'), 'RS-IMPORT-ACTION-MISSING', { stage: 'import', file: 'game.json' });
 }
 
 // The watcher supplies the exact changed paths. Also notice files replaced between
@@ -142,7 +143,7 @@ export async function refreshModels(project, stage, output, actions, cache, log,
         const result = await importForGame(source, pack, project);
         for (const line of report(importing, result)) log(line);
       }
-      if (input !== stamp(source)) throw new ImportError('The source changed during import. Save it again.');
+      if (input !== stamp(source)) throw coded(new ImportError('The source changed during import. Save it again.'), 'RS-IMPORT-PUBLISH', { stage: 'import', file: importing });
       next.set(name, { input, hash, binding, pack: stamp(pack), sidecar: stamp(sidecar) });
     }
     importing = '';
@@ -219,11 +220,18 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const args = process.argv.slice(2), at = args.indexOf('--actions');
     const required = at < 0 ? undefined : args.splice(at, 2)[1]?.split(',').filter(Boolean) ?? [];
     const odd = required?.find((action) => !/^[\w-]{1,32}$/.test(action));
-    if (odd !== undefined) throw new ImportError(`GAME_ACTIONS in CMakeLists.txt holds "${odd}". Actions use letters, digits, - and _.`);
+    if (odd !== undefined) throw coded(new ImportError(`GAME_ACTIONS in CMakeLists.txt holds "${odd}". Actions use letters, digits, - and _.`), 'RS-IMPORT-PUBLISH', { stage: 'import', file: 'CMakeLists.txt' });
     publishModels(args[0], args[1], args[2], required);
   } catch (error) {
     if (!(error instanceof ImportError)) throw error;
     console.error('\n' + [`game.json cannot be used. ${error.message}`, ...error.steps].join('\n') + '\nThe last working player was kept.\n');
+    console.error('RS_PROBLEM ' + JSON.stringify({
+      code: error.code ?? 'RS-IMPORT-PUBLISH',
+      stage: 'import',
+      file: error.file ?? 'game.json',
+      message: error.message,
+      ...(error.steps?.length ? { fix: error.steps.join(' ') } : {}),
+    }));
     process.exitCode = 1;
   }
 }

@@ -9,6 +9,7 @@
 #include "../render/shadow-pages.hpp"
 #include "../render/renderer.hpp"
 #include "../render/transparency.hpp"
+#include "vertex-motion.hpp"
 
 namespace engine::render::atmosphere {
 struct Atlas;
@@ -76,6 +77,9 @@ struct Quality {
     // compute programs and 12 bytes a pixel for each view that turns it on. Requires
     // photometric raster and engine_stage_ambient_occlusion. See docs/ambient-occlusion.md.
     bool ambientOcclusion = false;
+    // Reserve the bloom pyramid for Finish::bloomFilter pyramid. Requires outputPass and
+    // engine_stage_bloom. See docs/finish.md#bloom-pyramid.
+    bool bloomPyramid = false;
 };
 
 #ifdef ENGINE_STUDIO_BENCHMARK
@@ -88,6 +92,11 @@ struct BenchmarkSample {
 // Diagnostic readouts bypass display encoding. The selected linear channel is
 // the upper three bytes of its IEEE-754 value, most significant byte in red.
 enum class Measurement { none, illuminance, exposed };
+
+// How Finish::bloom spreads light. local: the original 5x5 glow above a soft knee.
+// pyramid: a linear, energy-conserving pyramid in the output pass that keeps the
+// halo of a small moving source steady. See docs/finish.md#bloom-pyramid.
+enum class BloomFilter { local, pyramid };
 
 // Optional display-stage finishing. Defaults preserve the stock Reinhard sRGB output.
 struct Finish {
@@ -104,6 +113,9 @@ struct Finish {
     // Extract bloom before averaging raster samples. For transparency over clear,
     // undo the accumulated coverage before the knee. Dormant when bloom is zero.
     bool coverageBloom = false;
+    // pyramid mixes 0.25 * bloom of a wide blur into the scene: lerp(scene, blur, 0.25 * bloom).
+    // Requires Quality::bloomPyramid. local keeps the original filter.
+    BloomFilter bloomFilter = BloomFilter::local;
     [[nodiscard]] bool inspectsSurface() const { return debug == shadedNormals || debug == albedoMip || debug == layers; }
     bool operator==(const Finish&) const = default;
 };
@@ -203,6 +215,8 @@ class Pipeline final {
     Pipeline& operator=(const Pipeline&) = delete;
 
     [[nodiscard]] std::string adapter() const;
+    [[nodiscard]] TextureStats textureStats() const;
+    [[nodiscard]] render::CompressionSupport compressionSupport() const { return textureStats().support; }
     // Local budget minus current usage, in bytes, on the selected adapter. A snapshot,
     // not a reservation. Unavailable on WebGPU or when the driver cannot report it.
     [[nodiscard]] std::optional<std::uint64_t> localMemoryHeadroom() const noexcept;
@@ -347,7 +361,11 @@ class Pipeline final {
         std::span<const render::shadows::Update> changes;
         unsigned firstDynamic = UINT32_MAX;
         render::BendProfile bend{};
-        void classify(unsigned id, bool visible, const render::Material&, const render::DrawStyle& style) {
+        detail::VertexMotion motion;
+        void classify(unsigned id, bool visible, const render::Material& material, const render::DrawStyle& style,
+                      bool restart) {
+            // A moving surface stays bounded by its padding. prepareShadows stamps it with the time.
+            (void)motion.update(id, material, style, restart, instances[id]);
             if (!casters.empty())
                 casters[id] = {visible, style.castsShadow, style.padding, id >= firstDynamic};
             if (masks.empty())
@@ -402,10 +420,11 @@ class Pipeline final {
         std::uint64_t frames = 0;
     } direct;
     struct View {
-        View(const render::Scene& scene, bool pages) : renderer(scene) {
+        View(const render::Scene& scene, bool pages, const detail::VertexMotion& motion) : renderer(scene) {
             renderer.output().firstDynamic = scene.deform.firstDraw;
             if (pages)
                 renderer.output().casters.resize(scene.draws.size());
+            renderer.output().motion.configure(motion.shaders(), scene.draws.size());
         }
         render::Renderer<1, Packet> renderer;
         History history;
@@ -426,7 +445,7 @@ class Pipeline final {
     std::vector<std::unique_ptr<View>> views;
     void configureTargets(std::span<const RenderTarget> list);
     void presentTargets(const Hud& hud, glm::vec4 clear);
-    bool outputPass = false, hdrRequested = false;
+    bool outputPass = false, hdrRequested = false, bloomPyramid = false;
     bool occlusionReserved = false; // Quality::ambientOcclusion
     void applyOutput(const Output& output);
     [[nodiscard]] OutputState outputState() const;

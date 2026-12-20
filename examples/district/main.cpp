@@ -6,6 +6,7 @@
 #include "host/world.hpp"
 
 #include <engine/assets/stream.hpp>
+#include <engine/device/transcode.hpp>
 #include <engine/text/hud.hpp>
 
 #include <algorithm>
@@ -260,8 +261,13 @@ class District final : public host::Game {
     // exists, and joins the scene in a frame of its own. That keeps each frame's upload small.
     void request(int index) {
         const int file = (index % side * 7 + index / side * 3) % packs;
+        const auto support = pipeline->compressionSupport();
         (void)loads.submit(assets::Source::file(content / "blocks" / ("block-" + std::to_string(file) + ".pack")),
-                           assets::sceneDecoder());
+                           [decode = assets::sceneDecoder(), support](const assets::Source& source) {
+                               auto scene = decode(source);
+                               gpu::prepareSceneTextures(scene, support);
+                               return scene;
+                           });
         blocks[index].state = Block::loading;
         pending = index;
         due = tick + decodeFrames;
@@ -398,6 +404,7 @@ class District final : public host::Game {
         // The output pass adapts the exposure of the street and the screen's camera separately.
         gpu::Quality quality{.shadowResolution = 2048, .photometric = true, .environment = &sky, .outputPass = true};
         quality.skinning = stage.skinning();
+        quality.bloomPyramid = true; // Bloom that keeps small moving lights steady (docs/finish.md#bloom-pyramid).
         // Sun shadows over the streets in three cascades fitted to each view, out to 90 m. The
         // feed and the main view fit their own: six pages keep both sets, so a still camera
         // redraws only the cascades a walking robot can reach.
@@ -406,6 +413,7 @@ class District final : public host::Game {
         quality.ambientOcclusion = true; // Dark corners where the street meets a wall and under the crowd.
         pipeline = std::make_unique<gpu::Pipeline>(stage.scene(), config, quality);
         pipeline->setSunCascades(3, 90);
+        stage.setTextureSupport(pipeline->compressionSupport());
         std::cout << "district posing=" << (onCpu ? "cpu" : "gpu") << " loading="
                   << (loads.threaded() ? "worker" : "steps") << (burst ? " burst" : "") << std::endl;
         if (!loads.fallback().empty())
@@ -571,11 +579,14 @@ class District final : public host::Game {
         // A metre reaches across a kerb and a doorway. See docs/ambient-occlusion.md.
         effects.ambientOcclusion = {.enabled = true, .radius = 1};
         effects.environmentScale = .6f * cover;
-        effects.finish = {.filmic = true, .contrast = 1.05f, .saturation = 1.1f, .bloom = fast ? 0 : .15f};
+        effects.finish = {.filmic = true, .contrast = 1.05f, .saturation = 1.1f, .bloom = fast ? 0 : .06f};
+        effects.finish.bloomFilter = gpu::BloomFilter::pyramid;
         // Automatic exposure: the street in the shade of the buildings and in the sun. Lighting::exposure
-        // stays the fixed exposure that `manual` pins. Each view adapts on its own.
+        // stays the fixed exposure that `manual` pins. Each view adapts on its own. The street meters at
+        // EV100 0.43 at frame 540 and was lit for Lighting::exposure 1 (EV100 -0.26), so +0.7 EV keeps
+        // the brightness it was lit for (docs/exposure.md, high-key scenes).
         if (!pinned)
-            effects.exposure = {.mode = gpu::ExposureMode::automatic, .seconds = frameSeconds};
+            effects.exposure = {.mode = gpu::ExposureMode::automatic, .compensation = .7f, .seconds = frameSeconds};
         const float aspect = float(width) / float(height);
         const render::ViewInput watch{.camera = watcher(), .width = feedWidth, .height = feedHeight, .time = time,
                                       .sampling = render::Sampling::temporal};

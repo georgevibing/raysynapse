@@ -7,6 +7,10 @@
 #include <engine/render/primitives.hpp>
 #include <engine/text/hud.hpp>
 #include "occlusion.hpp"
+#include "bloom.hpp"
+
+#include "cost.hpp"
+#include "vertex.hpp"
 
 #include <array>
 #include <cmath>
@@ -82,7 +86,7 @@ struct Check {
         font = fonts.add(read(root / "fonts/NotoSans.ttf"));
         fonts.fallback(font, fonts.add(read(root / "fonts/NotoSansCJK-sample.ttf")));
         gpu::Quality quality{.photometric = true, .shadowPages = pages ? 24u : 0u};
-        quality.shaders = {"toon", "dissolve"};
+        quality.shaders = {"toon", "dissolve", "wave"}; // The wave moves vertices but is never selected here.
         pipeline = std::make_unique<gpu::Pipeline>(scene, config, quality);
         if (pages) {
             // One spotlight from the side. Its cached pages must follow the parameters.
@@ -733,6 +737,34 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char* occlusionDescribe() {
 extern "C" EMSCRIPTEN_KEEPALIVE const char* occlusionRefusals() {
     return occlusionCheck().refusals.c_str();
 }
+// The bloom pyramid check, one frame per call. step -1 - s polls after step s.
+extern "C" EMSCRIPTEN_KEEPALIVE const char* bloomFrame(int step, int frame) {
+    static std::unique_ptr<bloomcheck::Check> check;
+    static std::string result;
+    try {
+        if (!check)
+            check = std::make_unique<bloomcheck::Check>("/", false);
+        if (step >= 0)
+            check->draw(bloomcheck::Check::steps.at(std::size_t(step)), frame);
+        result = R"({"reading":null,"output":)" + check->output() + R"(,"refusals":)" + check->refusalJson() + "}";
+    } catch (const std::exception& e) {
+        std::cerr << e.what() << '\n';
+        result = "";
+    }
+    return result.c_str();
+}
+extern "C" EMSCRIPTEN_KEEPALIVE int bloomSteps() {
+    return int(bloomcheck::Check::steps.size());
+}
+extern "C" EMSCRIPTEN_KEEPALIVE const char* bloomStepName(int step) {
+    return bloomcheck::Check::steps.at(std::size_t(step)).name;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE int bloomStepFrames(int step) {
+    return bloomcheck::Check::steps.at(std::size_t(step)).frames;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE int bloomStepTrace(int) {
+    return 1;
+}
 extern "C" EMSCRIPTEN_KEEPALIVE int drawFrame(int sun, int frame) try {
     static Check check("/", Sun(sun), false);
     check.draw(Frame(frame));
@@ -740,6 +772,23 @@ extern "C" EMSCRIPTEN_KEEPALIVE int drawFrame(int sun, int frame) try {
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
     return 0;
+}
+// One vertex mode per page load. The log holds the analytic shapes of the frames drawn so far.
+std::unique_ptr<vertex::Check> moving;
+std::string movingLog;
+extern "C" EMSCRIPTEN_KEEPALIVE int drawVertex(int mode, int frame) try {
+    if (!moving)
+        moving = std::make_unique<vertex::Check>(
+            gpu::Config{.width = width, .height = height, .shaderDirectory = "/shaders", .canvas = "#view"}, mode);
+    moving->draw(unsigned(frame));
+    return 1;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 0;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE const char* vertexLog() {
+    movingLog = moving ? moving->log.str() : std::string();
+    return movingLog.c_str();
 }
 // One reach pipeline per page: 0 is the coverage set and 1 the motion set, both 4K.
 extern "C" EMSCRIPTEN_KEEPALIVE int drawReach(int set, int frame) try {
@@ -804,13 +853,39 @@ int occlusionMain(const fs::path& root, const fs::path& out, bool debug) {
     return 0;
 }
 
+int bloomMain(const fs::path& root, const fs::path& out, bool debug) {
+    bloomcheck::Check check(root, debug);
+    std::cout << "bloom " << check.pipeline->adapter() << '\n';
+    std::ofstream json(out / "bloom.json");
+    json << "{\"steps\":[";
+    for (std::size_t s = 0; s < bloomcheck::Check::steps.size(); ++s) {
+        const auto& step = bloomcheck::Check::steps[s];
+        for (int i = 0; i < step.frames; ++i) {
+            check.draw(step, i);
+            if (step.route != bloomcheck::refused)
+                check.pipeline->capture(out / (std::string(step.name) + "-" + std::to_string(i) + ".png"));
+        }
+        json << (s ? "," : "") << "\n{\"name\":\"" << step.name << "\",\"output\":" << check.output()
+             << ",\"refusals\":" << check.refusalJson() << "}";
+    }
+    json << "]}\n";
+    return json ? 0 : 1;
+}
+
 int main(int argc, char** argv) try {
+#ifdef ENGINE_STUDIO_BENCHMARK
+    if (argc == 2 && std::string_view(argv[1]) == "--cost") {
+        vertex::cost(fs::absolute(argv[0]).parent_path() / "shaders");
+        return 0;
+    }
+#endif
     const std::vector<std::string_view> args(argv + 1, argv + argc);
     const bool debug = std::ranges::find(args, "--debug") != args.end();
     const bool exposure = std::ranges::find(args, "--exposure") != args.end();
     const bool occlusion = std::ranges::find(args, "--occlusion") != args.end();
-    if (args.empty() || args.size() != 1u + debug + exposure + occlusion || (exposure && occlusion))
-        throw std::invalid_argument("Usage: kit-check <new directory> [--exposure | --occlusion] [--debug]");
+    const bool bloom = std::ranges::find(args, "--bloom") != args.end();
+    if (args.empty() || args.size() != 1u + debug + exposure + occlusion + bloom || exposure + occlusion + bloom > 1)
+        throw std::invalid_argument("Usage: kit-check <new directory> [--exposure | --occlusion | --bloom] [--debug]");
     const fs::path out(argv[1]);
     if (!fs::create_directories(out))
         throw std::runtime_error("Choose a fresh capture directory");
@@ -819,6 +894,8 @@ int main(int argc, char** argv) try {
         return exposureMain(root, out, debug);
     if (occlusion)
         return occlusionMain(root, out, debug);
+    if (bloom)
+        return bloomMain(root, out, debug);
     for (auto sun : {Sun::map, Sun::pages, Sun::cascades}) {
         Check check(root, sun, debug);
         std::cout << suns[size_t(sun)] << ' ' << check.pipeline->adapter() << '\n';
@@ -827,6 +904,19 @@ int main(int argc, char** argv) try {
             const auto file = out / (std::string(suns[size_t(sun)]) + "-" + frames[i] + ".png");
             check.pipeline ? check.pipeline->capture(file) : check.device->capture(file);
         }
+    }
+    std::ofstream shapes(out / "vertex.jsonl");
+    for (int mode = 0; mode < int(vertex::modes.size()); ++mode) {
+        vertex::Check check({.width = width, .height = height, .shaderDirectory = root / "shaders", .debug = debug},
+                            mode);
+        std::cout << "vertex " << vertex::modes[std::size_t(mode)] << ' ' << check.pipeline->adapter() << '\n';
+        const auto count = mode == 3 ? vertex::skinFrames.size() : vertex::frames.size();
+        for (std::size_t i = 0; i < count; ++i) {
+            check.draw(unsigned(i));
+            const std::string name = mode == 3 ? vertex::skinFrames[i] : vertex::frames[i];
+            check.pipeline->capture(out / ("vertex-" + std::string(vertex::modes[std::size_t(mode)]) + "-" + name + ".png"));
+        }
+        shapes << check.log.str();
     }
     // Fitted sun cascades over a long ground: coverage, then turning and moving, at 4K.
     for (auto set : {Reach::coverage, Reach::motion}) {
