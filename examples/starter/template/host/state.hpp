@@ -129,6 +129,7 @@ struct StateSnapshot {
     std::uint32_t localLights = 0;
     unsigned cascades = 0;
     bool autoExposure = false;
+    bool ambientOcclusion = false;
     std::vector<ObjectState> objects;
 };
 
@@ -141,6 +142,7 @@ inline void fillState(StateSnapshot& out, const World& world, const Observed& ob
     out.localLights = observed.localLights;
     out.cascades = observed.cascades;
     out.autoExposure = observed.autoExposure;
+    out.ambientOcclusion = observed.ambientOcclusion;
     out.objects.clear();
     const auto live = world.stage.objects();
     out.objects.reserve(live.size());
@@ -218,6 +220,8 @@ inline std::string serializeStateJson(Game& game, unsigned frame, double elapsed
     out += std::to_string(snap.cascades);
     out += ",\"autoExposure\":";
     out += snap.autoExposure ? "true" : "false";
+    out += ",\"ambientOcclusion\":";
+    out += snap.ambientOcclusion ? "true" : "false";
     out += ",\"textureFormats\":";
     appendJsonString(out, uploadedFormats);
     out += "},\"renderSize\":{\"width\":";
