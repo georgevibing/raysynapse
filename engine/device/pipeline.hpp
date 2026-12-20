@@ -7,6 +7,7 @@
 #include "reflections.hpp"
 #include "raster-rules.hpp"
 #include <optional>
+#include <map>
 #include "../materials/probes.hpp"
 #include "../render/bend.hpp"
 #include "../render/shadow-pages.hpp"
@@ -36,7 +37,8 @@ inline constexpr const char* terrainLayersShader = "terrain_layers";
 enum class Tracing { raster, automatic, required };
 enum class ShadowTechnique { raster, rayTraced };
 // Scene-derived diffuse lighting, independent of the legacy full ray camera.
-enum class DiffuseLight { off, low, shared, automatic };
+// Automatic stays on the shared path. Enhanced opts into experimental inline queries.
+enum class DiffuseLight { off, low, shared, automatic, enhanced };
 enum class DiffuseTechnique { off, surface, rayTraced };
 // Edge filter for shadow pages, from best looking to cheapest. Fixed when the pipeline
 // is created. Hard ignores emitter radius and penumbra on pages only.
@@ -335,6 +337,8 @@ class Pipeline final {
     // Last submitted view. Working bytes include the share of the existing light buffer
     // and the peak acceleration payload, excluding driver alignment and shader binaries.
     [[nodiscard]] DiffuseTechnique diffuseLight() const noexcept { return activeDiffuse; }
+    // True when the last submitted view used a reduced region or incomplete geometry.
+    [[nodiscard]] bool diffuseLimited() const noexcept { return activeDiffuseLimited; }
     [[nodiscard]] std::uint64_t diffuseBytes() const noexcept { return activeDiffuseBytes + surfaceBytes; }
     // Whether edit() takes scene edits: Tracing::raster, Quality::computeBend = false and
     // Quality::materialMaps = false. render::checkTerrainDevice asks it.
@@ -497,6 +501,12 @@ class Pipeline final {
   private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
+    // The local light list and D3D12 page table keep their existing addresses.
+    // Extra storage is reserved only on a camera with diffuseGrid.
+    static constexpr unsigned diffuseSlots = 128;
+    static constexpr unsigned diffuseBegin = render::lights::MAX_BYTES + render::shadows::MAX_BYTES;
+    static constexpr unsigned triangleBegin = diffuseBegin + (4u << 20);
+    static constexpr unsigned diffuseEnd = triangleBegin + (12u << 20);
     struct Packet : render::FramePacket<1> {
         unsigned target = UINT32_MAX;
         glm::vec2 clipPlanes{};
@@ -506,7 +516,20 @@ class Pipeline final {
         unsigned patchOffset = 0;
         unsigned diffuseOffset = 0, diffuseCells = 0;
         std::uint64_t diffuseStorage = 0;
-        bool diffuseReuse = false;
+        std::span<const uint32_t> diffuseUpload;
+        unsigned diffuseDestination = triangleBegin;
+        struct Candidate {
+            float distance;
+            unsigned draw;
+            bool operator<(const Candidate& other) const {
+                return distance != other.distance ? distance < other.distance : draw < other.draw;
+            }
+        };
+        std::vector<Candidate> nearby;
+        std::span<const render::Draw> diffuseDraws;
+        void considerDiffuse(unsigned id);
+        unsigned diffusePass = 0;
+        bool diffuseLimited = false, diffuseReuse = false, diffuseWide = false;
         bool diffuseMasks = false;
         bool hasLocalLights() const { return (diffuseOffset ? diffuseOffset : patchOffset ? patchOffset : lightWords.size()) > 4; }
         bool reconstructSpots = false;
@@ -529,6 +552,8 @@ class Pipeline final {
                 return;
             // Keep occlusion and shading independent, even outside both view frusta.
             if (diffuseMasks) {
+                if (visible)
+                    considerDiffuse(id);
                 masks[id] = visible ? ((style.castsShadow && !style.blend) ? 3 : 4) : 0;
                 return;
             }
@@ -553,7 +578,11 @@ class Pipeline final {
     render::lights::Set localSet;
     DiffuseTechnique activeDiffuse = DiffuseTechnique::off;
     std::uint64_t activeDiffuseBytes = 0, surfaceBytes = 0;
-    std::vector<uint32_t> diffuseWords, lastDiffuse;
+    std::vector<uint32_t> diffuseWords, lastDiffuse, diffuseGeometry, diffuseRoots;
+    unsigned diffusePass = 0;
+    std::map<std::array<unsigned, 8>, unsigned> diffuseMeshes;
+    unsigned diffuseUploaded = 0;
+    bool activeDiffuseLimited = false;
     void prepareDiffuse(Packet& packet, const Lighting& lighting, const Effects& effects);
     bool patchesReserved = false;
     std::vector<IndirectSurface> patches;
@@ -653,10 +682,14 @@ class Pipeline final {
         const bool diffuse = effects.diffuseLight != DiffuseLight::off && effects.indirect > 0;
         auto& output = active.output();
         output.diffuseOffset = output.diffuseCells = 0;
-        output.diffuseReuse = false;
+        output.diffuseReuse = output.diffuseLimited = false;
+        output.diffuseUpload = {};
         if (diffuse) {
             output.masks.resize(active.source().draws.size());
             output.diffuseMasks = true;
+            output.camera = input.camera;
+            output.nearby.clear();
+            output.diffuseDraws = active.source().draws;
         } else if (output.diffuseMasks) {
             output.masks.clear();
             output.diffuseMasks = false;
@@ -706,7 +739,10 @@ class Pipeline final {
             if (shadowSet)
                 prepareShadows(active.output(), lighting, effects, input.camera, target);
             if (submit(packet, lighting, effects, stats)) {
+                activeDiffuseLimited = packet.diffuseLimited;
                 if (packet.diffuseOffset) {
+                    diffuseUploaded = unsigned(diffuseGeometry.size());
+                    diffusePass = packet.diffusePass;
                     lastDiffuse.swap(diffuseWords);
                     surfaceBytes = packet.diffuseStorage;
                 } else {

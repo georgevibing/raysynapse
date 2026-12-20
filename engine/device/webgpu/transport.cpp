@@ -33,25 +33,30 @@ struct Pipeline::Impl final : MapScene {
         wgpu::ComputePipeline program;
         wgpu::BindGroup bindings;
     };
-    std::array<DiffuseKernel, 4> diffuseKernels;
-    void solveDiffuse(const wgpu::CommandEncoder& encoder, unsigned cells) {
+    std::array<DiffuseKernel, 5> diffuseKernels;
+    void prepareDiffusePrograms() {
+        for (unsigned index = 0; index < diffuseKernels.size(); ++index) {
+            auto& kernel = diffuseKernels[index];
+            constexpr const char* names[]{"diffuse-seed", "diffuse-step", "diffuse-return",
+                                          "diffuse-filter", "diffuse-wide"};
+            const auto module = shader(shaderDirectory, names[index]);
+            const wgpu::ComputePipelineDescriptor desc{
+                .compute = {.module = module, .entryPoint = index == 3 ? "filterDiffuse" :
+                           index == 1 || index == 2 ? "propagateDiffuse" : "captureDiffuse"}};
+            kernel.program = gpu.CreateComputePipeline(&desc);
+            kernel.bindings = group(kernel.program.GetBindGroupLayout(0), {bind(0, frame), bind(1, localData)});
+        }
+    }
+    void solveDiffuse(const wgpu::CommandEncoder& encoder, unsigned cells, bool wide) {
         const auto dispatch = [&](unsigned index) {
             auto& kernel = diffuseKernels[index];
-            if (!kernel.program) {
-                constexpr const char* names[]{"diffuse-seed", "diffuse-step", "diffuse-return", "diffuse-filter"};
-                const auto module = shader(shaderDirectory, names[index]);
-                const wgpu::ComputePipelineDescriptor desc{
-                    .compute = {.module = module, .entryPoint = index == 3 ? "filterDiffuse" : index ? "propagateDiffuse" : "captureDiffuse"}};
-                kernel.program = gpu.CreateComputePipeline(&desc);
-                kernel.bindings = group(kernel.program.GetBindGroupLayout(0), {bind(0, frame), bind(1, localData)});
-            }
             auto pass = encoder.BeginComputePass();
             pass.SetPipeline(kernel.program);
             pass.SetBindGroup(0, kernel.bindings);
-            pass.DispatchWorkgroups((cells + 63) / 64);
+            pass.DispatchWorkgroups(index == 4 ? cells : (cells + 63) / 64);
             pass.End();
         };
-        dispatch(0);
+        dispatch(wide ? 4 : 0);
         for (unsigned pair = 0; pair < 2; ++pair) {
             dispatch(1);
             dispatch(2);
@@ -316,7 +321,9 @@ struct Pipeline::Impl final : MapScene {
             reflect.create(gpu, shader(cfg.shaderDirectory, "reflect-first"), shader(cfg.shaderDirectory, "reflect-reduce"),
                            webgpu::OutputPass::SLOTS);
         if (quality.photometric) {
-            localData = buffer(wgpu::BufferUsage::Storage, render::lights::MAX_BYTES);
+            localData = buffer(wgpu::BufferUsage::Storage, quality.diffuseGrid ? diffuseEnd : render::lights::MAX_BYTES);
+            if (quality.diffuseGrid)
+                prepareDiffusePrograms();
             if (quality.ambientOcclusion) {
                 noOcclusion = buffer(wgpu::BufferUsage::Storage, 16);
                 occlusionLayout = true;
@@ -1044,7 +1051,7 @@ struct Pipeline::Impl final : MapScene {
         if (packet.patchOffset)
             uniforms.bounce.w = -float(packet.patchOffset);
         if (packet.diffuseOffset)
-            uniforms.bounce.w = -float(packet.diffuseOffset);
+            uniforms.bounce.w = -float(diffuseBegin / 4);
         checkMaps();
         // Reject CPU tail revisions and unsupported packing before acquiring.
         const auto skinning = skins.profile(effects.packedMotion, effects.firstPackedDraw);
@@ -1069,7 +1076,14 @@ struct Pipeline::Impl final : MapScene {
                 uniforms.reserved[3].w = 1;
             if (atmosphere.view)
                 detail::configureAtmosphere(uniforms, effects);
-            queue.WriteBuffer(localData, 0, packet.lightWords.data(), packet.lightWords.size_bytes());
+            const auto prefix = packet.diffuseOffset ? packet.diffuseOffset : packet.lightWords.size();
+            queue.WriteBuffer(localData, 0, packet.lightWords.data(), prefix * 4);
+            if (packet.diffuseOffset) {
+                const auto grid = packet.lightWords.subspan(prefix);
+                queue.WriteBuffer(localData, diffuseBegin, grid.data(), grid.size_bytes());
+                if (!packet.diffuseUpload.empty())
+                    queue.WriteBuffer(localData, packet.diffuseDestination, packet.diffuseUpload.data(), packet.diffuseUpload.size_bytes());
+            }
         }
         if (packet.bend.count)
             (void)skin.bindPose();
@@ -1102,7 +1116,7 @@ struct Pipeline::Impl final : MapScene {
         writeFrame(std::as_bytes(std::span(&uniforms, 1)), packet.instances);
         auto encoder = gpu.CreateCommandEncoder();
         if (packet.diffuseOffset && !packet.diffuseReuse)
-            solveDiffuse(encoder, packet.diffuseCells);
+            solveDiffuse(encoder, packet.diffuseCells, packet.diffuseWide);
         // An unchanged still pose records nothing. Views recorded for one present share the
         // pose the first of them wrote.
         if (skinning.count) {

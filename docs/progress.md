@@ -2,6 +2,19 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Indirect light at level scale
+
+20 December 2026 · Rendering P4.1 and P1.2 · [Design and additional frozen checks](engineering/indirect-light-plan.md) · [Player guide](indirect-light.md). The finish comparison starts from `1cfc2e9`. Limits were recorded in `46292a5` before tuning. Keep the two original hierarchy allocations and the 64-code supplied-panel failure below. The legacy camera-turn strip still measured 64 codes at frame 3 against four on each player. The combined check now logs that retired result, retains its negative control and exercises an unsplit mesh opening on the scene-derived replacement. No tolerance changed.
+
+The candidate is **experimental and off by default**. The [kit](../examples/kit-check/README.md#automatic-diffuse-light) ran 1,850 room frames and 231 supplied-panel frames per player on the RTX 4090. A wall made from a single indexed mesh stayed open. The aperture differed by 8.08% from the split wall, under 10%. Excess wall and rear energy both measured zero against 2%, and the sealed room stayed black. WebGPU fell back to the shared path. Windows also ran explicit DXR. Automatic uses shared on both.
+
+### Trials before the final comparison
+
+- **Level scale.** The draw-bound trial changed only 1,857 chamber pixels by more than two codes. Projecting the cheaper grids onto the mesh then changed zero. An independent ray test without a traversal limit hit only 18 of 60 chamber face centres. Sample actual triangles on sparse geometry. Sorting tied faces and leaves by triangle ID reduced the moving chamber's Windows versus browser difference from 114,093 pixels above two codes to zero. A group of 32 threads traces each sparse site's rays in parallel.
+- **Screen contact.** The existing short-range ambient occlusion reduced sphere-foot error from 9.85% to 2.73% but worsened the moved short block from 144% to 255%. The beam stayed 17% too wide. An angular shadow at the visible receiver brought beam error to 0.11% and moved block error to 70.26%. Both trials missed contact. The independent linear reference shows the foot receives more light than the band below it. Multiplying by an occlusion factor cannot add that light.
+- **Near surfaces.** Adding the nearest face's outgoing light reduced the moved error to 38.10% against 35%. It admitted light across adjoining blockers, reaching 64 codes in a sealed room against one. Require a measured path before accepting the analytic term. Accounting for the solid angle already covered by the cache brought the moved error to 16.22%. Limiting coplanar joins to surfaces that touch removed a green line below the wall. The two sides of the threshold then differed from the merged partition by 10.0228% against 10%. Retain the same finite light for both, estimating visibility from the mesh rays.
+- **Motion.** At the left jamb the centre of the lamp crossed the receiving plane at frame 38. Switching the incident sample there made a 14-code step. Use the emitter's projected width for the transition. A separate 1,024-sample Cycles replay changed by 73 codes at (1160, 908) from frames 13 to 14 in the frozen floor mask. Real shadow motion alone can fail this absolute check. Keep four codes and report measured residuals separately.
+
 ## Light a scene from its draws
 
 20 December 2026 · P4.1 and P1.2 · See the [design and frozen limits](engineering/indirect-light-plan.md) and [light room](../examples/light-room/README.md). The reference, controls and thresholds were committed through `fc7c3c1` before lighting code. Photometric automatic local shadows select ray tracing or a page pool. The independent diffuse switch keeps a raster camera and adds a bounded solve with either solid bounds or inline triangle tests. All starter defaults remain unchanged.

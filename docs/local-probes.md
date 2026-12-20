@@ -8,9 +8,7 @@ Medium and High already give you sun cascades, automatic exposure, subtle bloom 
 
 An [environment atlas](../engine/materials/README.md#bake-an-environment-light) looks the same from every position. Add one box to make it belong to a room. Diffuse light then varies between eight baked positions, and reflections line up with the walls of the box.
 
-For changing lamps or sunlit walls, supply [indirect light surfaces](indirect-light.md) alongside this bake. Leave their dynamic light out of the baked volume to avoid counting it twice.
-
-For a moving lamp or block in a small interior, try [scene-derived diffuse light](indirect-light.md#light-a-small-scene). Supplied probes remain useful for baked environments and glossy lighting.
+For a moving lamp or block, use [scene-derived diffuse light](indirect-light.md#light-a-small-scene) alongside this bake. Keep the probes for static surroundings and glossy reflections. Exclude the changing light from the bake so it contributes only once. To check for leaks, compare with `fx.indirect = 0`. Light that remains can come from the probes, environment or direct sources. Older games can keep [supplied rectangles](indirect-light.md#keep-a-supplied-panel-list) instead of the scene grid.
 
 ## Bake a room
 

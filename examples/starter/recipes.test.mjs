@@ -466,6 +466,11 @@ export function writeRecipeGame(project, allRecipes = loadRecipes()) {
     'target_link_libraries(game PRIVATE engine::device engine::stage engine::text)',
     'target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::assets-stream)',
   );
+  // Only this test player needs the opt-in grid variants from day-and-night.
+  const lastMaterial = 'engine_stage_material(game NAME wobble SOURCE shaders/wobble.slang VERTEX)';
+  assert(cmakeText.includes(lastMaterial));
+  if (!cmakeText.includes('engine_stage_diffuse_grid(game)'))
+    cmakeText = cmakeText.replace(lastMaterial, lastMaterial + '\nengine_stage_diffuse_grid(game)');
   writeFileSync(cmakePath, cmakeText, 'utf8');
 
   // Build one starter driver whose active recipe is selected at runtime so all 26
@@ -541,6 +546,7 @@ class RecipeHarness final : public host::Game {
     stage::Object extraCopy{};
     unsigned badgeTex = 0;
     bool pickedHit = false;
+    bool sharedDaylight = false;
     bool savedPng = false;
     bool didOneShot = false;
     bool loadStarted = false;
@@ -554,6 +560,7 @@ class RecipeHarness final : public host::Game {
         auto q = mode == "change-quality-slow-device" ? raster::prepared(sky) : raster::quality(sky);
         if (mode == "custom-surface-shader") q.shaders = {"pulse"};
         else q.shaders = {"toon", "dissolve"};
+        if (mode == "day-and-night") q.diffuseGrid = true;
         return q;
     }
     render::Perspective camera(float aspect) const {
@@ -596,6 +603,10 @@ class RecipeHarness final : public host::Game {
         out.text("recipe", mode);
 #endif
         if (mode == "pick-under-pointer") out.flag("hit", pickedHit);
+        if (mode == "day-and-night") {
+            writeDaylight(out, *pipeline);
+            out.flag("sharedDaylight", sharedDaylight);
+        }
         if (mode == "pickup") pickups.writeState(out);
         if (mode == "loading-state") {
             out.integer("loadingFrames", loadingFrames);
@@ -707,7 +718,9 @@ class RecipeHarness final : public host::Game {
             ? makeAutoExposure(lastDt, 1.8f)
             : output.exposure(raster::level().autoExposure, 1.8f);
         if (mode == "automatic-exposure") (void)currentEv100(*pipeline);
-        if (mode == "day-and-night") applyDayNight(0.35f, light, effects);
+        if (mode == "day-and-night")
+            applyDayNight(glm::fract(time / 60.f), light, effects,
+                          tick < 5 ? gpu::DiffuseLight::shared : gpu::DiffuseLight::automatic);
         if (mode == "add-and-move-light") updateLocalLights(*pipeline, position, time);
         output.apply(*pipeline);
 
@@ -755,6 +768,8 @@ class RecipeHarness final : public host::Game {
             pipeline->setHud(hud.draw(width, height, time, world->text, false, animation, problem, outStatus));
             observed.draw(*pipeline, view, light, effects, world->stage.policy(), cascades);
         }
+        if (mode == "day-and-night" && effects.diffuseLight == gpu::DiffuseLight::shared)
+            sharedDaylight = pipeline->diffuseLight() == gpu::DiffuseTechnique::surface;
         if (mode == "save-screenshot" && tick == 2) {
             savedPng = saveScreenshot(*pipeline, content.parent_path() / "snap.png");
         }
@@ -781,6 +796,10 @@ export function assertRecipeFrame(state, r, native) {
     assert(state.hud.lines.some((l) => /WASD/i.test(l)), `text-and-counter missing help line: ${JSON.stringify(state.hud.lines)}`);
   } else if (r.id === 'add-and-move-light') {
     assert.equal(state.lights.localCount, 2, 'M9: lights.localCount must report 2 local lights');
+  } else if (r.id === 'day-and-night') {
+    assert.equal(state.game.sharedDaylight, true, 'Shared daylight must use surface visibility');
+    assert.equal(state.game.surface, true, 'Automatic daylight must use surface visibility');
+    assert.equal(typeof state.game.diffuseLimited, 'boolean', 'The last view must report its coverage');
   } else if (r.id === 'pick-under-pointer') {
     assert.equal(state.game.hit, true, 'pick-under-pointer must hit the robot in front of the camera');
   } else if (r.id === 'sun-shadow-cascades') {
@@ -805,6 +824,18 @@ export function assertRecipeFrame(state, r, native) {
     assert(state.hud.lines.some((l) => l.includes('Collected 0 / 3')), JSON.stringify(state.hud.lines));
   }
 }
+
+test('day-and-night reports shared and automatic light and exposes reduced coverage', () => {
+  const recipe = { id: 'day-and-night' };
+  const game = { sharedDaylight: true, surface: true, diffuseLimited: false };
+  const frame = { camera: {}, stats: { draws: 1 }, hud: { hostOverlay: true, problemChannel: true, lines: ['a', 'b'] } };
+  const check = changes => assertRecipeFrame({ ...frame, game: { ...game, ...changes } }, recipe, false);
+  check({});
+  check({ diffuseLimited: true });
+  assert.throws(() => check({ sharedDaylight: false }), /Shared daylight/);
+  assert.throws(() => check({ surface: false }), /Automatic daylight/);
+  assert.throws(() => check({ diffuseLimited: undefined }), /coverage/);
+});
 
 export async function playWebRecipes(project, allRecipes = loadRecipes()) {
   const { module, executable } = findBrowser(project, root);

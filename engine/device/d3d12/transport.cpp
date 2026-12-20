@@ -683,7 +683,7 @@ struct Pipeline::Impl {
             environment = env ? uploadAtlas(context, env->width, env->height, env->rgba16f)
                               : uploadAtlas(context, 1, 1, black);
             context.gpu->CreateShaderResourceView(environment.Get(), nullptr, heap.cpu(RESERVED));
-            localData = context.buffer(render::lights::MAX_BYTES +
+            localData = context.buffer(quality.diffuseGrid ? diffuseEnd : render::lights::MAX_BYTES +
                                            (quality.shadowPages ? render::shadows::MAX_BYTES : 0),
                                        D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, L"Local lights",
                                        quality.diffuseGrid ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
@@ -1255,7 +1255,7 @@ struct Pipeline::Impl {
             throw std::invalid_argument("Prepare the view at its render target size");
         const auto lightBytes = packet.lightWords.size_bytes();
         if (packet.instances.size() != geometry.draws.size() || !lightBytes ||
-            lightBytes > render::lights::MAX_BYTES)
+            lightBytes > render::lights::MAX_BYTES + (packet.diffuseOffset ? (256u << 10) : 0))
             throw std::invalid_argument("Invalid render target packet");
         (void)skin.changed(); // Reject a changed vertex or draw range here.
         return &target;
@@ -1331,7 +1331,7 @@ struct Pipeline::Impl {
         if (packet.patchOffset)
             frame.bounce.w = -float(packet.patchOffset);
         if (packet.diffuseOffset)
-            frame.bounce.w = -float(packet.diffuseOffset);
+            frame.bounce.w = -float(diffuseBegin / 4);
         if (localData)
             detail::configurePhotometry(frame, effects, hasEnvironment, packet.hasLocalLights(),
                                         packet.reconstructSpots);
@@ -1367,9 +1367,10 @@ struct Pipeline::Impl {
                                  : slot.stageVertices(context, skin);
         auto& lightStage = flight ? flight->lights : localUpload[cursor];
         const auto lightBytes = packet.lightWords.size_bytes();
-        if (localData && (!lightStage || lightStage->GetDesc().Width < lightBytes)) {
+        const auto uploadBytes = lightBytes + packet.diffuseUpload.size_bytes();
+        if (localData && (!lightStage || lightStage->GetDesc().Width < uploadBytes)) {
             context.wait(slot.serial);
-            lightStage = context.buffer(std::bit_ceil(lightBytes), D3D12_RESOURCE_STATE_GENERIC_READ,
+            lightStage = context.buffer(std::bit_ceil(uploadBytes), D3D12_RESOURCE_STATE_GENERIC_READ,
                                         D3D12_HEAP_TYPE_UPLOAD, L"Light changes");
         }
         // A view may be recorded several times before the window path advances,
@@ -1412,7 +1413,15 @@ struct Pipeline::Impl {
             std::memcpy(mapped.data(), packet.lightWords.data(), bytes);
             // Each list has a separate ExecuteCommandLists. This buffer decays
             // to COMMON between executions. The first copy promotes it to COPY_DEST.
-            list.CopyBufferRegion(localData.Get(), 0, stage.Get(), 0, bytes);
+            const auto prefix = packet.diffuseOffset ? sizeof(uint32_t) * packet.diffuseOffset : bytes;
+            list.CopyBufferRegion(localData.Get(), 0, stage.Get(), 0, prefix);
+            if (bytes > prefix)
+                list.CopyBufferRegion(localData.Get(), diffuseBegin, stage.Get(), prefix, bytes - prefix);
+            if (!packet.diffuseUpload.empty()) {
+                const auto size = packet.diffuseUpload.size_bytes();
+                std::memcpy(static_cast<std::byte*>(mapped.data()) + bytes, packet.diffuseUpload.data(), size);
+                list.CopyBufferRegion(localData.Get(), packet.diffuseDestination, stage.Get(), bytes, size);
+            }
             if (shadowDepth) {
                 auto& upload = *pageStage.Get();
                 const Mapping data(upload);
@@ -1455,8 +1464,8 @@ struct Pipeline::Impl {
         }
         const auto base = slot.upload->GetGPUVirtualAddress();
         if (packet.diffuseOffset)
-            diffuse.encode(list, *localData.Get(), base, packet.diffuseCells, technique, packet.diffuseReuse,
-                           packet.masks, packet.instances, deformed);
+            diffuse.encode(list, *localData.Get(), base, packet.diffuseCells, packet.diffuseWide, technique,
+                           packet.diffuseReuse, packet.masks, packet.instances, deformed);
         ID3D12DescriptorHeap* heaps[] = {active.get()};
         list.SetDescriptorHeaps(1, heaps);
         list.SetGraphicsRootSignature(states.mesh.Get());

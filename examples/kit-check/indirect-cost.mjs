@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Both backends replay Cost::draw, including camera, pose, High and the timing probes.
 import assert from 'node:assert/strict';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PNG } from 'pngjs';
 
-const modes = ['off', 'shared', 'automatic', 'low'];
+import { modes, technique } from './indirect-modes.mjs';
+
 const base = (mode, moving) => (moving ? 'moving-' : 'still-') + mode;
 
 // Bracket the command list with GPU timestamps. Prepare the markers before the
@@ -13,7 +14,7 @@ const base = (mode, moving) => (moving ? 'moving-' : 'still-') + mode;
 async function time({ id, moving, samples, probe }) {
   const d = window.device, queue = d.queue, count = 360;
   const cpu = [], gpu = [];
-  let active, firstMs;
+  let active, prepareMs, firstMs;
   const original = queue.submit.bind(queue);
   const buffer = d.createBuffer.bind(d);
   const querySet = d.createQuerySet({ type: 'timestamp', count: 2 * count });
@@ -31,6 +32,13 @@ async function time({ id, moving, samples, probe }) {
     return buffer(desc);
   };
   try {
+    // The loading screen can construct the pipeline before the first draw.
+    // Include its buffers in the same memory measurement as playback.
+    const prepare = performance.now();
+    const ready = window.technique(window.roomTime(id, samples, moving, 0xffffffff, 0));
+    await queue.onSubmittedWorkDone();
+    prepareMs = performance.now() - prepare;
+    if (ready !== 'off' || window.errors.length) throw Error(window.errors.join('\n') || 'Room preparation failed');
     for (let i = 0; i < (probe ? 61 : 420); i++) {
       if (!probe && i === 60) {
         queue.submit = lists => {
@@ -76,7 +84,8 @@ async function time({ id, moving, samples, probe }) {
   querySet.destroy();
   await queue.onSubmittedWorkDone();
   if (window.errors.length) throw Error(window.errors.join('\n'));
-  return probe ? { active, firstMs, working } : { active, samples, moving, bytes, working, cpu, gpu };
+  return probe ? { active, prepareMs, firstMs, totalMs: prepareMs + firstMs, working }
+    : { active, samples, moving, bytes, working, cpu, gpu };
 }
 
 // Supplemental memory samples only. Use the same buffer accounting as the room.
@@ -89,8 +98,9 @@ async function memory({ id, draws }) {
   };
   try {
     for (let tick = 0; tick < 6; ++tick) {
-      active = window.technique(window.roomTime(id, 8, 0, tick, draws));
-      if (!active || active === 'refused') break;
+      const current = window.technique(window.roomTime(id, 8, 0, tick, draws));
+      if (!current || (active && current !== active)) throw Error('Scale technique changed at tick ' + tick);
+      active = current;
       working = Math.max(working, window.roomBytes());
     }
     await d.queue.onSubmittedWorkDone();
@@ -140,6 +150,7 @@ export async function captureCost(serve, player, out) {
     const log = row => appendFileSync(join(out, 'room.jsonl'), JSON.stringify(row) + '\n');
     for (const moving of [0, 1]) for (const [id, mode] of modes.entries()) {
       const result = await page.evaluate(time, { id, moving, samples: 8, probe: true });
+      technique(mode, result.active, true);
       const probe = base(mode, moving);
       log({ probe, ...result, adapter: cards[0].deviceString, info, devices: gpu.devices, browser: browser.version() });
       await page.evaluate(() => new Promise(requestAnimationFrame));
@@ -148,6 +159,7 @@ export async function captureCost(serve, player, out) {
     }
     const run = async (id, moving, samples, repeat) => {
       const result = await page.evaluate(time, { id, moving, samples, probe: false });
+      technique(modes[id], result.active, true);
       log({ ...result, mode: modes[id], repeat });
     };
     for (let repeat = 0; repeat < 3; repeat++) {
@@ -160,6 +172,7 @@ export async function captureCost(serve, player, out) {
       for (let i = 0; i < modes.length; ++i) {
         const id = repeat % 2 ? modes.length - i - 1 : i;
         const result = await page.evaluate(memory, { id, draws });
+        technique(modes[id], result.active, true);
         const row = { draws, triangles: 106528, mode: modes[id], repeat, ...result };
         appendFileSync(join(out, 'scale.jsonl'), JSON.stringify(row) + '\n');
       }
@@ -177,12 +190,8 @@ function stats(xs) {
 
 function checkScale(out, failures) {
   const path = join(out, 'scale.jsonl');
-  if (!existsSync(path)) {
-    console.log('Scale memory unmeasured in this capture');
-    return;
-  }
   const rows = readFileSync(path, 'utf8').trim().split(/\r?\n/).map(line => JSON.parse(line));
-  assert.equal(rows.length, 16);
+  assert.equal(rows.length, 4 * modes.length);
   const results = [];
   for (let repeat = 0; repeat < 4; ++repeat) {
     const draws = repeat === 3 ? 65 : 63;
@@ -194,14 +203,7 @@ function checkScale(out, failures) {
       assert(row && row.triangles === 106528, 'Missing scale sample for ' + mode);
       const { active, working, bytes } = row;
       const key = ['scale', draws, mode, repeat].join('-');
-      if (draws === 65 && mode !== 'off') {
-        assert.equal(active, 'refused', key + ' must refuse at the 64-draw limit');
-        results.push(row);
-        console.log(key, active);
-        continue;
-      }
-      if (mode === 'automatic') assert(['surface', 'rayTraced'].includes(active));
-      else assert.equal(active, mode === 'off' ? 'off' : 'surface');
+      technique(mode, active);
       assert(bytes > 0 && (mode === 'off' || working > 0));
       const allocationDelta = bytes - off.bytes, limit = active === 'rayTraced' ? 256e6 : 128e6;
       const pass = Math.max(working, allocationDelta) <= limit;
@@ -216,22 +218,32 @@ function checkScale(out, failures) {
 export function checkCost(out) {
   const rows = readFileSync(join(out, 'room.jsonl'), 'utf8').trim().split(/\r?\n/).map(line => JSON.parse(line));
   const failures = [];
-  assert.equal(rows.length, 8 + 30);
+  const expected = new Set();
+  for (const moving of [0, 1]) for (const mode of modes) {
+    expected.add(base(mode, moving));
+    for (const samples of (mode === 'shared' && moving ? [4, 8, 16] : [8]))
+      for (let repeat = 0; repeat < 3; repeat++) expected.add([base(mode, moving), samples, repeat].join('-'));
+  }
   for (const row of rows.filter(r => r.probe)) {
     const [route, mode] = row.probe.split('-');
+    assert(expected.delete(row.probe), 'Duplicate or unexpected probe ' + row.probe);
+    technique(mode, row.active, Boolean(row.info));
+    assert(Number.isFinite(row.firstMs) && row.firstMs >= 0);
+    if (row.info) assert(Number.isFinite(row.prepareMs) && row.prepareMs >= 0);
     console.log(JSON.stringify(row));
     if (mode !== 'off') checkProbe(out, route === 'moving', mode);
-    if (row.firstMs > 1000) failures.push('first ' + row.probe);
+    if (row.info) assert.equal(row.totalMs, row.prepareMs + row.firstMs);
+    if ((row.totalMs ?? row.firstMs) > 1000) failures.push('first ' + row.probe);
   }
   const results = [];
   for (const row of rows.filter(r => !r.probe)) {
     const { mode, samples, moving, repeat, active, bytes } = row;
     const key = [base(mode, moving), samples, repeat].join('-');
+    assert(expected.delete(key), 'Duplicate or unexpected timing run ' + key);
     const probe = rows.find(p => p.probe === base(mode, moving));
+    assert(probe, 'Missing timing probe for ' + key);
     assert.equal(probe.active, active);
-    if (mode === 'off') assert.equal(active, 'off');
-    else if (mode !== 'automatic') assert.equal(active, 'surface');
-    else assert(['surface', 'rayTraced'].includes(active));
+    technique(mode, active, Boolean(probe.info));
     const off = rows.find(p => p.mode === 'off' && p.moving === moving && p.repeat === repeat);
     const gpu = stats(row.gpu), cpu = stats(row.cpu);
     const dg = gpu.map((v, i) => v - stats(off.gpu)[i]), dc = cpu[0] - stats(off.cpu)[0];
@@ -248,6 +260,7 @@ export function checkCost(out) {
     results.push(result);
     console.log(JSON.stringify(result, (_, v) => typeof v === 'number' ? +v.toFixed(5) : v));
   }
+  assert.equal(expected.size, 0, 'Missing timing rows ' + [...expected].join(', '));
   writeFileSync(join(out, 'timing.json'), JSON.stringify(results, null, 2) + '\n');
   checkScale(out, failures);
   if (failures.length) throw Error('Room cost misses: ' + failures.join(', '));

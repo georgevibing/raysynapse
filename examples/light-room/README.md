@@ -17,11 +17,12 @@ On Windows PowerShell use `./dev.cmd`. Stop with Ctrl+C, then run `./dev --web` 
 | Control | Result |
 | --- | --- |
 | **1** | Turn off diffuse lighting. The emitter remains visible from the front. Away from the panel the picture goes dark. |
-| **2** | Use the shared technique, including on capable hardware. This forces the fallback. |
-| **3** | Request automatic selection. Read `game.diffuseLight` in a saved state to see which technique drew the frame. |
+| **2** | Use shared visibility. Both players trace the room geometry in compute. |
+| **3** | Request automatic selection. Both players currently choose shared. |
 | **Space** | Slide the short block and watch its shadow. Press again to reverse. |
 | **4** | Move the light towards the green wall and back. |
 | **5** | Show or hide the starter character walking through the door. It is absent from the reference images. |
+| **6** | Request enhanced visibility. Windows can use DXR 1.1. On WebGPU or if DXR cannot run, this selects shared. |
 | **Enter** | Switch bloom off or back on. Exposure stays fixed. |
 | **C** | Cycle through front, floor strip, doorway and behind the tall block. The doorway view looks back from the unlit room. |
 | **Backtick** | Fly from the current view with WASD, Q/E and drag. Press again to return. |
@@ -32,14 +33,18 @@ In a fixed view, flick the browser stick right to change camera, left to move th
 
 ## Compare
 
-In the generated game run these separately. [shots.json](shots.json) disables bloom, takes each camera with the light off, shared and automatic, then checks the moving objects and return from free flight.
+In the generated game run these separately. [shots.json](shots.json) disables bloom, takes each camera with the light off, shared, automatic and enhanced, then checks the moving objects and return from free flight.
 
 ```sh
 ./dev shot --windows --input shots.json --out out/shots/windows --json
 ./dev shot --web --input shots.json --out out/shots/web --json
 ```
 
-Each PNG has a matching JSON file. Compare `front-shared`, `front-forced` and `front-restored` on each player. The game fields give the requested setting, active technique, slide positions from 0 to 1, bloom, character visibility and draw slots. In the live browser read `(await window.game.snapshot()).game`.
+Each PNG has a matching JSON file. Compare `front-shared`, `front-forced` and `front-restored` on each player. Compare `front-enhanced` to `front-shared` on WebGPU to check the fallback. On Windows check which path ran before comparing the two frames.
+
+Read `game.requested` and `game.diffuseLight` together. The latter reports `off`, `surface` or `rayTraced` after the draw. `game.diffuseLimited` flags reduced coverage or detail, including approximations for deformed geometry. The other fields give slide positions from 0 to 1, bloom, character visibility and draw slots. In the live browser read `(await window.game.snapshot()).game`.
+
+Compare the shadow under the sphere and the step across the sill as the lamp moves. The extra contact calculation applies to small scenes with a single area source and simple blockers. Adding the walking character can change how contact is estimated. See [coverage and lighting limits](../../docs/indirect-light.md#limits).
 
 Use the [Cycles references](reference/README.md) to judge the result. The game uses a bounded approximation and its own display transform. The [kit](../kit-check/README.md) measures linear light on matching synthetic geometry. See the [limits and test plan](../../docs/engineering/indirect-light-plan.md) before relying on this experimental setting in another level.
 

@@ -76,6 +76,6 @@ test('the starter replay takes each technique at every camera at full resolution
   const script = compileScript(loadScript(join(here, 'shots.json')).data);
   assert.deepEqual([script.width, script.height, script.fps, script.quality], [1920, 1080, 60, 'high']);
   for (const [name] of room.cameras)
-    for (const mode of ['off', 'shared', 'auto'])
+    for (const mode of ['off', 'shared', 'auto', 'enhanced'])
       assert.ok(script.shotNames.includes(`${name}-${mode}`));
 });

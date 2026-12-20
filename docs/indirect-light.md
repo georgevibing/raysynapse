@@ -1,37 +1,101 @@
 # Bounce light across a room
 
-**Scene lighting is off by default.** Try it in a small interior with a ceiling emitter. Add `engine_stage_diffuse_grid(game)` after the last shader staging call in `CMakeLists.txt`. In `raster.hpp` add `q.diffuseGrid = true;` after `q.shaders = looks::shaders;` in `prepared`. In `frame` replace `fx.indirect = fx.bounceRadius = 0;` with `fx.indirect = 1; fx.diffuseLight = engine::gpu::DiffuseLight::shared;`. Keep the photometric pipeline and the existing shaders. The renderer uses the scene for visibility. No light rectangles or baked probes are required. Set `fx.indirect = 0` to disable the return. The [light room](../examples/light-room/README.md) shows the comparison.
+**Bounce light is off by default.** Try it beside a sunlit wall or in the [light room](../examples/light-room/README.md). Add `engine_stage_diffuse_grid(game)` after the last material in `CMakeLists.txt`. In `raster.hpp`, add `q.diffuseGrid = true;` after `q.shaders = looks::shaders;` in `prepared`. In `frame`, after `fx.indirect = fx.bounceRadius = 0;`, add `fx.indirect = 1; fx.diffuseLight = engine::gpu::DiffuseLight::shared;`. Rebuild both players. Set `fx.indirect = 0;` to compare with the return disabled.
 
 Medium and High already give you sun cascades, automatic exposure, subtle bloom and temporal antialiasing while walking. The player requests HDR output on a capable display and otherwise uses SDR.
 
 ## Light a small scene
 
-Use the renderer source that includes the light room. The original C++ SDK 0.1.0-cpp.1 and alpha 4 predate these shaders.
+A lit red wall should tint nearby white flooring. A ceiling lamp should light a block even when the lamp leaves the picture. The renderer can estimate both from the meshes, materials and lights you already draw. Leave openings in the mesh. A doorway can be part of a single indexed wall.
 
-Press **2** in the [example](../examples/light-room/main.cpp) for shared visibility or **3** for automatic selection. Press **1** to check the unlit ceiling. Move the block with Space and the emitter with **4**. For a custom loop, stage `engine_stage_pipeline(game)` and `engine_stage_photometric(game)` and any optional camera or material shaders, then call `engine_stage_diffuse_grid(game)` last. Create the Pipeline with `q.photometric = true; q.diffuseGrid = true;`. If a `grid-` program is missing, move the staging call after the material and lobe calls, then rebuild and relink the player. Before drawing, set these fields on your Effects.
+Start with a source checkout containing the [light room](../examples/light-room/README.md#run). The original C++ SDK 0.1.0-cpp.1 and alpha 4 predate these shaders. Run the example, turn bloom off with **Enter**, then switch between **1** and **2**. The panel should stay bright in both views. Look for light on the ceiling beside it, colour on the floor near the walls and a darker room through the doorway. Slide the short block with **Space**, move the light with **4** and change camera with **C**. Use **5** to add the walking character.
 
-```cpp
-fx.indirect = 1;
-fx.diffuseLight = engine::gpu::DiffuseLight::shared;
-fx.diffuseSamples = 8;
+[![The white sphere picks up red and green light from the walls and casts a soft shadow on the floor](indirect-room.png)](../examples/light-room/README.md)
+
+*Windows player at 1920 × 1080, High, experimental shared visibility. The panel is the only light. Bloom is off.*
+
+### In your own loop
+
+Link to `engine::device`. Stage the pipeline and photometric programs first. Add any optional materials, pages and effects before the grid. The last call builds the camera variants used by this target.
+
+```cmake
+engine_stage_pipeline(game)
+engine_stage_photometric(game)
+# Stage any optional camera and material programs here.
+engine_stage_diffuse_grid(game)
 ```
 
-- **Shared** casts segments against oriented solid bounds. Smooth rounded draws can use ellipsoids. Split a wall around a door into separate meshes or its solid bound will close the opening. Use opaque, closed geometry. Moving shadows can step and contact can look detached, especially under rounded objects. Broad faces approximate emitters. Textures, glass transmission, vertex programs and small cutouts do not describe secondary visibility accurately.
-- **Automatic** tries DXR 1.1 triangle visibility on Windows with the same raster camera. WebGPU, unavailable tracing, incomplete geometry uploads, more than 262,144 indexed triangles or a hierarchy above its 64 MiB reservation use shared visibility. Reload after a partial append to retry. Check `pipeline.diffuseLight()` after the draw for `off`, `surface` or `rayTraced`. Forced shared works on the same adapter. DXR remains experimental because its process memory exceeded the room budget. Use shared to avoid the first hierarchy allocation.
-- **Low** uses a coarser grid, two area samples and eight visibility rays per cell. Set `fx.diffuseLight = engine::gpu::DiffuseLight::low;`. For shared or automatic use 4, 8 or 16 samples. Each cell traces four times that many hemisphere rays. At most 16,384 cells exchange light four times. A still solve is reused across camera moves. Light, surface and pose changes can trigger a full solve. In the 1080p light room on RTX 4090, Low added at most 0.065 ms median on D3D12 and 0.072 ms on WebGPU while the block and light moved. Allow for a loading pause on a fresh browser. The [test log](progress.md#light-a-scene-from-its-draws) includes timing, memory and failed controls.
-- **Off** preserves the previous lighting settings, which can include a sun gather. Set strength to zero for a zero-return control. Leave `q.diffuseGrid` false and omit its staging call to retain the original camera binaries and package size. Existing supplied panels and [local probes](local-probes.md) keep their own controls.
+Create one [Pipeline](../engine/device/README.md#lighting-and-quality) with the reservation. Choose the light setting on each draw. The [day and night recipe](recipes/day-and-night.md) shows the equivalent starter edits and how to save the selected technique in a shot.
 
-The solve uses the sun, built-in point, first four local lights and first four emissive draws. Choose separate draws for significant walls and lights. More than 64 draw slots including hidden slots are refused. Split the level or disable this option. Use finite transforms with nonzero scale and orthogonal axes. If the combined light list cannot fit 4 MiB even at minimum grid density, increase `lights::Options::tileSize` or reduce local lights. `pipeline.diffuseBytes()` reports working data and peak acceleration payload, excluding driver overhead. Check [compatibility](game-api.md#which-features-work-together) before enabling the legacy ray camera or panel list. Both request another lighting path and are refused by name.
+```cpp
+namespace gpu = engine::gpu;
+gpu::Quality q{.photometric = true};
+q.diffuseGrid = true;
+gpu::Pipeline pipeline(scene, config, q);
+
+gpu::Effects fx;
+fx.diffuseLight = gpu::DiffuseLight::shared;
+fx.diffuseSamples = 8;
+fx.indirect = 1;
+pipeline.draw(view, light, fx);
+
+const auto technique = pipeline.diffuseLight();
+const bool limited = pipeline.diffuseLimited();
+const auto bytes = pipeline.diffuseBytes();
+```
+
+Read these values after a successful draw. For several cameras, read them after each view. `technique` reports the active `gpu::DiffuseTechnique`. A true `limited` means some geometry, lighting or surface detail was approximated or omitted to fit the solve. It can also indicate a deformed mesh. The camera still draws the scene.
+
+| `gpu::DiffuseLight` request | What the player uses |
+|---|---|
+| `off` | Default. The previous sun gather can still run. Set `fx.indirect = 0` for a comparison without either return. |
+| `shared` | `surface` on both players. Start here for a repeatable comparison. |
+| `automatic` | Also `surface` on both players. It keeps Windows and WebGPU on the same path. |
+| `low` | `surface` with a coarser grid, two area samples and eight visibility rays per cell. |
+| `enhanced` | Explicit experimental request for `rayTraced` on Windows with DXR 1.1. WebGPU and unsupported configurations use `surface`. |
+
+For a clean stock build leave `q.diffuseGrid` false and omit the grid staging call. Setting the strength to zero at runtime retains the reserved buffers and shader variants. If a `grid-` program is missing, move the staging call after the last material and lobe calls, then rebuild and relink the player.
+
+### What changes when you move
+
+1. **Find nearby surfaces.** The renderer chooses up to 128 enabled draws by distance to their world bounds. Offscreen objects can contribute. A larger level keeps drawing, with the solve concentrated around the camera. Distant geometry keeps its direct lighting but may lose bounce.
+2. **Test visibility.** The shared compute shader traces a tree of instances, then a tree of indexed triangles in each mesh’s local coordinates. Rigid copies share mesh data. A verified closed box can use an exact intersection with its faces. A wall with an opening keeps its triangles. The renderer refreshes the instance tree when objects move. A geometry edit invalidates cached mesh data.
+3. **Exchange diffuse light.** Surface grids hold up to 16,384 cells. The sun, built-in point, four [local lights](many-lights.md) nearest the camera and up to four emissive draws nearest the camera feed them. Flat emitters shine from the authored side. A thick source is approximated by a two-sided rectangle. The solver transfers light four times and the camera interpolates the result at each receiver.
+4. **Update while moving.** The first solve fills the links between cells. Compatible window draws can update a quarter of those links at a time while recomputing the current illumination. A cut, a new layout or a change of technique starts a fresh solve. A settled view can reuse the result. Moving blockers can take several frames to settle.
+
+Use `fx.diffuseSamples` of 4, 8 or 16. The default 8 gives eight samples per area source and 32 hemisphere rays for each full cell update. Low uses its fixed counts. Above 64 active draws the renderer uses six directional samples per resident draw, each with a single site. On sparse meshes the sites come from actual triangles. A short ray through the centre of a railing or ring can miss every bar. Non-box mesh lights use two triangle samples weighted by area. The default then uses eight hemisphere rays per site. This can leave broad changes in brightness across a whole material. The older `fx.samples`, `fx.bounceRadius` and `fx.indirectGrid` settings do not control this grid.
+
+### Check the energy
+
+Start at strength 1 with exposure held constant. The return includes the first segment from a mesh emitter and light reflected by surfaces. The sun and point lights still illuminate visible receivers directly. A white floor shows most of the diffuse return, while a fully metallic surface has no diffuse component. The grid replaces the sun gather for the entire view. For glossy detail, see [screen-space reflections](reflections.md).
+
+In a room lit only by an emissive panel, the ceiling beside it should darken when you set strength to zero. If a sealed room stays bright, check for ambient light, an environment or a baked probe as well as a missed blocker. If light vanishes as you move, check the coverage flag and the light list before raising the strength.
+
+## Cost
+
+The grid reservation adds 4 MiB for surface data and 12 MiB for triangle trees alongside the existing light list. Budget separately for uploads, CPU copies and shader preparation. `pipeline.diffuseBytes()` reports the renderer’s working allocation and peak acceleration payload. It excludes driver overhead. Check the [timing procedure](../examples/kit-check/README.md#time-the-room) for both working bytes and process or buffer deltas. Prepare the pipeline during loading, especially in Chromium.
+
+On the RTX 4090, the shared room draw reports 17,039,360 bytes on both players. The cost depends on how many triangles overlap each ray and how often the scene changes. See [measurements and remaining limits](progress.md#indirect-light-at-level-scale) before enabling it in a game.
+
+The earlier RTX 4090 room test measured a 118,255,616-byte increase in Windows process memory when DXR first ran, above the 96 MB limit. This is why automatic stays on shared. See the [test log](progress.md#light-a-scene-from-its-draws) and [measurement plan](engineering/indirect-light-plan.md).
+
+## Limits
+
+- **Contact depends on geometry.** With one broad area emitter and up to 24 nearby draws, the camera can refine shadow edges and contact at each pixel for closed boxes and recognised rounded shapes. Low, multiple emitters and general mesh blockers use the surface estimate. Inspect feet, sill edges and curved surfaces in motion. Merging draws can change this approximation even when the opening stays clear.
+- **Visibility and colour have different detail.** A ray can hit the correct triangle while the surface grid smooths a narrow strip or mixes details at a corner. Secondary lighting uses material factors. Fine texture patterns, cutouts, transmission and vertex shader displacement can disagree with the camera. Shared visibility uses uploaded geometry for deformed meshes. Check moving characters separately. Use finite transforms with nonzero scale and perpendicular axes.
+- **Watch the working region.** The grid can reduce density, omit outlying surfaces or run out of mesh storage. Software rays stop at 256 tree visits in the room and 1,024 on the coarser path. An unresolved segment can lose light. Check `diffuseLimited()` as the camera travels and compare with strength zero. With more than four local lights, a different lamp can start contributing as you walk. Avoid relying on one distant emitter for the whole level.
+- **Fallback has limits.** Enhanced uses shared when inline queries are unavailable, uploads are incomplete, indexed geometry exceeds 262,144 triangles or the hierarchy would exceed its 64 MiB reservation or available budget. Recreate the pipeline after an incomplete append to retry. Check `diffuseLight()` after the draw.
+- **Keep the raster camera.** Set `Quality::tracing` to `Tracing::raster` and leave `Quality::indirectSurfaces` false. The [compatibility table](game-api.md#which-features-work-together) covers other settings. [Local probes](local-probes.md) and ambient light remain additive. Exclude the dynamic return from a bake to avoid double lighting.
+
+[Compiled example](../examples/light-room/main.cpp) · [How this was measured](../examples/kit-check/README.md#automatic-diffuse-light)
 
 ## Keep a supplied panel list
 
-**Panel lighting is off** because missing dividers leak light and coarse contact can jump. There is no tier field for it. In `raster.hpp`, in `prepared`, replace `q.shaders = looks::shaders;` with `q.indirectSurfaces = true;`, start the `single` expression with `q.indirectSurfaces ||` and remove the `if constexpr (!switchQuality)` block in `select` to keep one map. In `frame` replace `fx.indirect = fx.bounceRadius = 0;` with `fx.indirect = 1; fx.bounceRadius = 8; fx.indirectGrid = 2;`. Add `engine_stage_indirect_light(game)` in CMake. Remove the `choose` calls for keys 2 and 3 in `main.cpp` and use plain materials without lobes. Supply opaque blockers and emitters with `pipeline.setIndirectSurfaces(walls);` before drawing. The same Quality and Effects assignments apply in your loop. Clear the list or set strength to zero. See [the working return build](../examples/meridian/create.mjs).
+Older games may use `Pipeline::setIndirectSurfaces` for a few hand-authored rectangles. The panels replace the sun gather with one diffuse bounce. Only those rectangles can reflect, emit or block this light. If a mesh moves or disappears, the game must update the list.
 
-**Author light rectangles by hand** for every reflector, emitter and opaque divider. **Not with surface shaders, including the starter's toon, dissolve and wobble.** The starter cannot enable this feature while it registers those programs in `Quality::shaders`. Try it in District instead.
+**To migrate**, make sure the visible meshes include the emitters and blockers. Remove `setIndirectSurfaces` calls, `Quality::indirectSurfaces` and `engine_stage_indirect_light`. Restore your material programs and follow [the scene setup](#in-your-own-loop). Compare the same camera at fixed exposure. A radius or panel count that worked for one bounce does not predict the new brightness.
 
-A red wall in the sun can tint a white floor. A lamp can light a character after it leaves the picture. On a photometric raster [Pipeline](../engine/device/README.md#lighting-and-quality), describe the important surfaces with a few opaque rectangles. They reflect the sun, the built-in point and [local lights](many-lights.md), including spots. They can also emit their own light.
-
-**Use this for small areas you can describe accurately.** The renderer shades actual visible surfaces, including posed meshes. Only the supplied rectangles cast or block the return. Moving a mesh, changing a texture or unloading a building does not change the rectangles. Start with one lamp and the walls around it.
+The supplied list still has a [known contact failure](progress.md#bound-indirect-light-work). During the turn the floor strip jumped 64 codes against a limit of 4. The kit records this retired assertion and continues grading the other panel checks.
 
 ## Try it in District
 
@@ -94,15 +158,9 @@ Each view shades the rectangle cells on the CPU, checks the sun and lamps agains
 
 There are **zero extra passes and zero extra bytes per pixel** at 1080p. A draw needs 16 header bytes, 64 per rectangle and 32 per lit cell, at most 4,240 extra bytes (two sources at grid 8). The CPU reuses a vector containing a copy of the light list and this tail. The D3D12 upload can grow on first use. Both share the existing 4 MiB limit with light selection. On overflow increase tile size or reduce the list or grid. No new texture, descriptor, persistent history or readback is needed.
 
-## Cost
+At grid 2 and eight source panels the RTX 4090 camera took 0.754 ms at 1672 × 941. Register opaque dividers to limit leakage. Avoid moving blockers unless you can keep every rectangle current.
 
-At grid 2 and eight source panels the RTX 4090 camera took 0.754 ms at 1672 × 941.
-
-## Limits
-
-Register opaque dividers. Missing walls leak light and the contact strip can jump 64 codes against a target of four. Avoid moving blockers.
-
-[Compiled example](../examples/meridian/main.cpp) · [How this was measured](engineering/measurements.md#indirect-light-68)
+[Meridian setup](../examples/meridian/create.mjs) · [Panel example](../examples/meridian/main.cpp) · [Panel measurements](engineering/measurements.md#indirect-light-68)
 
 ### Why rectangles
 

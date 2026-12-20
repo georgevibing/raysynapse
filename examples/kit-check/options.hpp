@@ -18,6 +18,7 @@ struct Pair {
     unsigned first, second;
     std::string name;
     unsigned off = count;
+    roomcheck::Mode mode = roomcheck::Mode::shared;
     bool has(Feature feature) const { return first == feature || second == feature; }
 };
 struct Check {
@@ -119,6 +120,8 @@ struct Check {
         pairs.push_back({cascades, count, "cascades-prepared"});
         pairs.push_back({count, count, "automatic-shadows"});
         pairs.push_back({count, count, "automatic-unshadowed"});
+        for (auto mode : roomcheck::modes)
+            pairs.push_back({diffuse, host, std::string("diffuse-mode-") + roomcheck::name(mode), count, mode});
     }
     void draw(unsigned index) {
         pipeline.reset();
@@ -217,8 +220,8 @@ struct Check {
         fx.reflections = q.screenReflections && pair.off != reflections ? 1.f : 0.f;
         fx.indirect = q.indirectSurfaces && pair.off != indirect ? 1.f : 0.f;
         fx.bounceRadius = q.indirectSurfaces ? 6.f : 0.f;
-        if (pair.has(diffuse) && pair.off != diffuse) {
-            fx.diffuseLight = gpu::DiffuseLight::shared;
+        if (pair.has(diffuse) && pair.off != diffuse && pair.mode != roomcheck::Mode::off) {
+            fx.diffuseLight = pair.mode;
             fx.indirect = 1;
         }
         for (unsigned k = 0; k < 8; ++k) {
@@ -255,10 +258,17 @@ struct Check {
                                    .height = occlusion::height, .time = float(k) / 60,
                                    .sampling = render::Sampling::temporal};
             pipeline->draw(view, {}, fx);
-            if (fx.diffuseLight == gpu::DiffuseLight::shared &&
-                pipeline->diffuseLight() != gpu::DiffuseTechnique::surface)
-                throw std::runtime_error("Diffuse path missing in " + pair.name);
+            if (pair.has(diffuse)) {
+                const auto active = pipeline->diffuseLight();
+                const auto expected = fx.diffuseLight == roomcheck::Mode::off ? gpu::DiffuseTechnique::off
+                                                                              : gpu::DiffuseTechnique::surface;
+                if (active != expected && !(fx.diffuseLight == roomcheck::Mode::enhanced &&
+                                            active == gpu::DiffuseTechnique::rayTraced))
+                    throw std::runtime_error("Unexpected diffuse technique in " + pair.name);
+            }
         }
+        if (pair.name.starts_with("diffuse-mode-"))
+            std::cout << pair.name << ' ' << roomcheck::active(*pipeline) << '\n';
     }
 };
 } // namespace optioncheck

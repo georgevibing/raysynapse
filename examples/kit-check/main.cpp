@@ -1056,11 +1056,17 @@ extern "C" EMSCRIPTEN_KEEPALIVE double roomBytes() { return workingBytes; }
 extern "C" EMSCRIPTEN_KEEPALIVE const char* roomTime(unsigned mode, unsigned bound, unsigned moving,
                                                    unsigned tick, unsigned draws) try {
     static std::unique_ptr<roomcheck::Cost> trial;
-    if (!tick) {
+    static bool prepared = false;
+    const roomcheck::Trial config{roomcheck::modes.at(mode), bound, moving != 0, draws};
+    if (tick == UINT32_MAX || (!tick && (!prepared || !trial || trial->trial.mode != config.mode ||
+                                         trial->trial.samples != bound || trial->trial.draws != draws ||
+                                         trial->trial.moving != config.moving))) {
         trial.reset();
-        const roomcheck::Trial config{roomcheck::modes.at(mode), bound, moving != 0, draws};
         trial = std::make_unique<roomcheck::Cost>("/shaders", config);
     }
+    prepared = tick == UINT32_MAX;
+    if (prepared)
+        return "off";
     if (draws) {
         const char* status = trial->scaleDraw(tick);
         workingBytes = double(trial->pipeline->diffuseBytes());
@@ -1399,7 +1405,7 @@ int main(int argc, char** argv) try {
             check.draw(i);
             check.pipeline->capture(out / (check.pairs[i].name + ".png"));
         }
-        std::cout << "options " << (check.pairs.size() - 3) / 3 + 2 << " allowed, " << check.refused << " refused, "
+        std::cout << "options " << (check.pairs.size() - 3 - roomcheck::modes.size()) / 3 + 2 << " allowed, " << check.refused << " refused, "
                   << check.pipeline->adapter() << '\n';
         return 0;
     }

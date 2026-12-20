@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { PNG } from 'pngjs';
+import { modes } from './indirect-modes.mjs';
 
 const features = ['fog', 'occlusion', 'reflections', 'indirect', 'cascades', 'terrain', 'lobes'];
 const settings = ['fogTile', 'ambientOcclusion', 'screenReflections', 'indirectSurfaces', 'shadowPages', 'shaders', 'lobes'];
@@ -21,6 +22,7 @@ for (const feature of features) if (feature !== 'indirect') {
 for (const feature of ['cloth', 'brush', 'host', 'vertex', 'skin']) names.push('diffuse-' + feature);
 const shots = names.flatMap(name => [name, ...name.split('-').map(f => name + '-no-' + f)]);
 shots.push('cascades-prepared', 'automatic-shadows', 'automatic-unshadowed');
+shots.push(...modes.map(mode => 'diffuse-mode-' + mode));
 
 // Matched eight-frame controls. Count RGB changes above two codes in the
 // receiving region. Leave the named partner on throughout both histories.
@@ -110,6 +112,15 @@ export function check(dir) {
   const clear = PNG.sync.read(readFileSync(join(dir, 'automatic-unshadowed.png'))).data;
   assert.throws(() => shadowPixels(clear, clear), /missing local shadows/);
   console.log('automatic shadows, darker pixels', shadowPixels(shadows, clear));
+  const frame = mode => PNG.sync.read(readFileSync(join(dir, 'diffuse-mode-' + mode + '.png'))).data;
+  const off = frame('off'), shared = frame('shared');
+  for (const mode of modes.slice(1)) {
+    const active = frame(mode);
+    if (mode === 'automatic') assert(active.equals(shared), 'Automatic diffuse differs from shared');
+    assert.throws(() => effect(mode, 'diffuse', off, off), /missing/);
+    try { console.log('diffuse mode', mode, effect(mode, 'diffuse', active, off)); }
+    catch (error) { failures.push(error.message); }
+  }
   assert(!failures.length, failures.join('\n'));
-  console.log('options:', names.length + 2, 'allowed,', excluded.length, 'refused');
+  console.log('options:', names.length + 2, 'allowed,', excluded.length, 'refused,', modes.length, 'diffuse modes');
 }

@@ -12,7 +12,7 @@ endforeach()
 foreach(name IN ITEMS material-test-scene-vs material-test-occlusion-scene-ps material-test-compact-pages-ps
                       material-terrain_layers-hard-pages-ps grid-material-test-occlusion-scene-ps
                       grid-material-test-compact-pages-ps grid-material-terrain_layers-hard-pages-ps
-                      grid-physical-scene-ps grid-atmosphere-center-pages-ps diffuse-seed diffuse-filter)
+                      grid-physical-scene-ps grid-atmosphere-center-pages-ps diffuse-seed diffuse-wide diffuse-filter)
     file(SIZE "${staged}/${name}.${format}" size)
     if(NOT size)
         message(FATAL_ERROR "Empty staged program: ${name}")

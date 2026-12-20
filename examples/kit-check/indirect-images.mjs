@@ -14,6 +14,7 @@ export async function captureRoom(browser, open, out) {
     const names = await page.evaluate(() => window.roomNames()), log = [];
     for (const [i, name] of names.entries()) {
       const frame = await page.evaluate(id => window.roomDraw(id), i);
+      assert.notEqual(frame.technique, 'rayTraced', name + ' cannot use DXR in WebGPU');
       writeFileSync(join(out, name + '.png'), Buffer.from(frame.png, 'base64'));
       log.push(name + ' ' + frame.technique);
     }
@@ -26,32 +27,38 @@ export async function captureRoom(browser, open, out) {
 function readRoom(out) {
   const states = new Map(readFileSync(join(out, 'room.txt'), 'utf8').trim().split(/\r?\n/).map(s => s.split(' ')));
   const automatic = states.get('room-automatic-front');
-  assert(['surface', 'rayTraced'].includes(automatic), 'Missing automatic technique');
+  assert.equal(automatic, 'surface', 'Automatic must select shared visibility');
+  const enhanced = states.get('room-enhanced-front');
+  assert(['surface', 'rayTraced'].includes(enhanced), 'Missing enhanced technique');
   const read = name => {
     const image = PNG.sync.read(readFileSync(join(out, 'room-' + name + '.png')));
     assert.deepEqual([image.width, image.height], [width, height], name + ' dimensions');
     const expected = name.startsWith('off-') || name === 'switch-d' ? 'off' :
-      name.startsWith('automatic-') || name === 'switch-b' ? automatic : 'surface';
+      name.startsWith('enhanced-') || name === 'switch-e' ? enhanced : 'surface';
     assert.equal(states.get('room-' + name), expected, name + ' technique');
     return image.data;
   };
   // Measurement::exposed stores the three most significant bytes of a float.
   const bits = new DataView(new ArrayBuffer(4));
+  const channel = name => {
+    const image = read(name);
+    return i => {
+      const j = i * 4;
+      bits.setUint32(0, (image[j] << 24) | (image[j + 1] << 16) | (image[j + 2] << 8));
+      const v = bits.getFloat32(0);
+      if (!Number.isFinite(v) || v < 0) throw Error('Invalid exposed value at ' + name + ' pixel ' + i);
+      return v;
+    };
+  };
   const linear = name => {
     const pixels = new Float32Array(size * 3);
     for (let c = 0; c < 3; ++c) {
-      const image = read(name + '-' + c);
-      for (let i = 0; i < size; ++i) {
-        const j = i * 4;
-        bits.setUint32(0, (image[j] << 24) | (image[j + 1] << 16) | (image[j + 2] << 8));
-        const v = bits.getFloat32(0);
-        if (!Number.isFinite(v) || v < 0) throw Error('Invalid exposed value at ' + name + ' pixel ' + i);
-        pixels[i * 3 + c] = v;
-      }
+      const sample = channel(name + '-' + c);
+      for (let i = 0; i < size; ++i) pixels[i * 3 + c] = sample(i);
     }
     return pixels;
   };
-  return { read, linear, automatic };
+  return { read, channel, linear, automatic, enhanced };
 }
 
 function peak(a, b) {
@@ -84,9 +91,29 @@ function distance(a, b) {
   return difference / energy;
 }
 
+function checkMerged(channel, reference, check) {
+  // Same doorway, same floor behind the partition. Only the draw grouping changes.
+  const merged = channel('shared-merged-0'), split = channel('shared-doorway-0');
+  const aperture = red => {
+    let sum = 0;
+    for (let y = 89; y <= 96; y++) for (let x = 142; x <= 178; x++) sum += red(width * y + x);
+    return sum / (8 * 37);
+  };
+  const beam = aperture(split);
+  const error = red => Math.abs(aperture(red) / beam - 1);
+  check('room merged opening', error(merged), .1, error(channel('shared-sealed-0')));
+  const removed = channel('shared-removed-0');
+  const floor = mean(samples(reference.front, 'floor').map(rgb => rgb[0]));
+  for (const region of ['wall', 'rear']) {
+    const target = mean(samples(reference.doorway, region).map(rgb => rgb[0]));
+    const excess = red => Math.max(0, mean(regions[region].map(([x, y]) => red(width * y + x))) - target) / floor;
+    check('room merged ' + region + ' leak', excess(merged), .02, excess(removed));
+  }
+}
+
 export function checkRoom(out, failures) {
-  const { read, linear, automatic } = readRoom(out);
-  const reference = roomSamples(), report = { automatic, results: [], motion: {}, observations: {} };
+  const { read, channel, linear, automatic, enhanced } = readRoom(out);
+  const reference = roomSamples(), report = { automatic, enhanced, results: [], motion: {}, observations: {} };
   const dark = linear('off-front'), off = read('off-front');
   const check = (label, value, limit, negative) => {
     const pass = [value, negative].every(Number.isFinite) && value <= limit && negative > limit;
@@ -94,16 +121,19 @@ export function checkRoom(out, failures) {
     console.log(pass ? 'ok' : 'FAIL', label, value, 'limit', limit, 'negative', negative);
     if (!pass) failures.push(label);
   };
-  for (const [key, mode] of [['a', 'shared'], ['b', 'automatic'], ['c', 'shared'], ['d', 'off']]) {
+  checkMerged(channel, reference, check);
+  for (const [key, mode] of [['a', 'shared'], ['b', 'automatic'], ['c', 'shared'], ['d', 'off'],
+    ['e', 'enhanced'], ['f', 'shared']]) {
     const target = read(mode + '-front');
     check('room switch ' + key, peak(read('switch-' + key), target), 0,
       peak(target, mode === 'off' ? read('shared-front') : off));
   }
-  if (automatic === 'surface')
-    check('room fallback', peak(read('automatic-front'), read('shared-front')), 0, peak(off, read('shared-front')));
+  check('room automatic', peak(read('automatic-front'), read('shared-front')), 0, peak(off, read('shared-front')));
+  if (enhanced === 'surface')
+    check('room fallback', peak(read('enhanced-front'), read('shared-front')), 0, peak(off, read('shared-front')));
   check('room low missing', Number(peak(read('low-front'), off) === 0), 0, Number(peak(off, off) === 0));
 
-  for (const mode of ['shared', 'automatic']) {
+  for (const mode of ['shared', 'automatic', 'enhanced']) {
     const prefix = mode + '-';
     const test = (label, value, limit, negative) => check('room ' + mode + ' ' + label, value, limit, negative);
     const front = linear(prefix + 'front'), door = linear(prefix + 'doorway'), removed = linear(prefix + 'removed');
@@ -159,7 +189,7 @@ export function checkRoom(out, failures) {
       const target = changes(reference[edit], reference.front);
       const error = current => mean(current.map((v, i) => l1(sub(v, target[i])))) / mean(target.map(l1));
       test(edit + ' change', error(changes(settled, initial)), .4, error(changes(initial, initial)));
-      const limit = mode === 'automatic' && automatic === 'rayTraced' ? 15 : 30;
+      const limit = mode === 'enhanced' && enhanced === 'rayTraced' ? 15 : 30;
       const history = [distance(initial, settled)];
       for (let i = 1; i <= 89; ++i) history.push(distance(frame(i), settled));
       const frames = 1 + history.findLastIndex(r => r > .05);

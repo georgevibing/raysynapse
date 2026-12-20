@@ -4,15 +4,165 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <limits>
 
 namespace engine::gpu {
 namespace {
 using glm::vec3;
 using glm::vec4;
 using Word = std::uint32_t;
-// The immutable part of the list is uploaded every draw. Only compute writes
-// the cells and visibility links after it. See shaders/diffuse-grid.slang.
-constexpr unsigned header = 32, stride = 32, maxDraws = 64, maxCells = 16384;
+// The prefix, instance tree and face table are uploaded every draw. Mesh trees
+// have a separate, persistent address range in the same camera light buffer.
+constexpr unsigned header = 36, stride = 48, maxCells = 16384;
+constexpr Word solid = 1, missing = 2;
+
+struct Bounds {
+    vec3 lo{1.e30f}, hi{-1.e30f};
+    unsigned id = 0;
+    void include(vec3 v) {
+        lo = glm::min(lo, v);
+        hi = glm::max(hi, v);
+    }
+};
+void put(std::vector<Word>& words, unsigned at, vec3 v, Word w) {
+    for (unsigned i = 0; i < 3; ++i)
+        words[at + i] = std::bit_cast<Word>(v[i]);
+    words[at + 3] = w;
+}
+
+// A node is two float4s. The fourth lanes are the next address after the
+// subtree and a leaf payload. No traversal stack, even on WebGPU. A mesh leaf
+// has at most four triangles inline. A top-level leaf has one resident slot.
+template <class Leaf>
+void flatten(std::vector<Word>& words, unsigned base, std::span<Bounds> items, unsigned capacity, const Leaf& leaf) {
+    const auto node = unsigned(words.size());
+    words.resize(node + 8);
+    Bounds box;
+    for (const auto& item : items) {
+        box.include(item.lo);
+        box.include(item.hi);
+    }
+    unsigned payload = 0;
+    if (items.size() <= capacity) {
+        payload = leaf(items);
+    } else {
+        const auto size = box.hi - box.lo;
+        unsigned axis = size.x > size.y ? 0u : 1u;
+        if (size[axis] < size.z)
+            axis = 2;
+        const auto half = items.size() / 2;
+        std::nth_element(items.begin(), items.begin() + half, items.end(), [axis](const Bounds& a, const Bounds& b) {
+            const auto x = a.lo[axis] + a.hi[axis], y = b.lo[axis] + b.hi[axis];
+            return x == y ? a.id < b.id : x < y;
+        });
+        flatten(words, base, items.first(half), capacity, leaf);
+        flatten(words, base, items.subspan(half), capacity, leaf);
+    }
+    put(words, node, box.lo, base + unsigned(words.size()));
+    put(words, node + 4, box.hi, payload);
+}
+
+// Only collapse a triangle shell to its exact slab intersection if each face
+// is covered by two complementary triangles. In particular a frame, open box
+// or a wall with an aperture always keeps its triangles.
+bool closedBox(const render::Scene& scene, const render::Draw& draw) {
+    if (draw.indexCount != 36 || glm::any(glm::lessThanEqual(draw.maximum - draw.minimum, vec3(.0002f))))
+        return false;
+    unsigned faces[6]{};
+    for (unsigned i = 0; i < 36; i += 3) {
+        unsigned corners[3]{};
+        for (unsigned j = 0; j < 3; ++j) {
+            const auto idx = scene.indices[draw.firstIndex + i + j];
+            if (idx >= scene.vertices.size())
+                return false;
+            const auto p = scene.vertices[idx].position;
+            for (unsigned k = 0; k < 3; ++k)
+                if (p[k] == draw.maximum[k])
+                    corners[j] |= 1u << k;
+                else if (p[k] != draw.minimum[k])
+                    return false;
+        }
+        const unsigned fixed = 7u ^ ((corners[0] ^ corners[1]) | (corners[0] ^ corners[2]));
+        if (!std::has_single_bit(fixed) || corners[0] == corners[1] || corners[0] == corners[2] ||
+            corners[1] == corners[2])
+            return false;
+        const auto opposite = corners[0] ^ corners[1] ^ corners[2];
+        auto& mask = faces[2 * std::countr_zero(fixed) + int(bool(corners[0] & fixed))];
+        if (!mask)
+            mask = 1u << (opposite ^ (7u ^ fixed));
+        else if (mask == (1u << opposite))
+            mask = 256;
+        else
+            return false;
+    }
+    return std::ranges::all_of(faces, [](auto mask) { return mask == 256; });
+}
+
+unsigned meshTree(const render::Scene& scene, const render::Draw& draw, std::vector<Word>& words, unsigned base,
+                  unsigned limit) {
+    if (!draw.indexCount || draw.indexCount % 3 || draw.firstIndex > scene.indices.size() ||
+        draw.indexCount > scene.indices.size() - draw.firstIndex)
+        return missing;
+    if (closedBox(scene, draw))
+        return solid;
+    const auto triangles = draw.indexCount / 3;
+    // At most one node per triangle with median splitting and four per leaf.
+    constexpr unsigned sites = 9;
+    if (limit - words.size() < sites || triangles > (limit - words.size() - sites) / 17)
+        return missing;
+    std::vector<Bounds> items(triangles);
+    const auto centre = (draw.minimum + draw.maximum) * .5f;
+    const auto vertex = [&](unsigned i) { return scene.vertices[scene.indices[i]].position - centre; };
+    for (unsigned i = 0; i < triangles; ++i) {
+        auto& box = items[i];
+        box.id = draw.firstIndex + i * 3;
+        for (unsigned j = 0; j < 3; ++j) {
+            if (scene.indices[box.id + j] >= scene.vertices.size())
+                return missing;
+            box.include(vertex(box.id + j));
+        }
+    }
+    // A coarse face can cover a whole sparse mesh. Seed each direction on
+    // an actual triangle instead of firing through the centre of empty space.
+    // Two area strata serve as light samples for non-rectangular emitters.
+    const auto table = unsigned(words.size());
+    words.resize(table + sites);
+    const auto root = unsigned(words.size()) + base;
+    std::array<float, 6> largest{};
+    float area = 0;
+    for (const auto& item : items) {
+        const auto a = vertex(item.id);
+        area += glm::length(glm::cross(vertex(item.id + 1) - a, vertex(item.id + 2) - a)) * .5f;
+    }
+    words[table + 8] = std::bit_cast<Word>(area);
+    float sum = 0;
+    flatten(words, base, items, 4, [&](std::span<Bounds> leaf) {
+        // The standard library may partition ties differently on each API.
+        std::ranges::sort(leaf, {}, &Bounds::id);
+        for (const auto& box : leaf) {
+            const auto a = vertex(box.id);
+            const auto u = vertex(box.id + 1) - a, v = vertex(box.id + 2) - a;
+            const auto cross = glm::cross(u, v);
+            const auto address = base + unsigned(words.size());
+            sum += .5f * glm::length(cross);
+            for (unsigned j = 0; j < 2; ++j)
+                if (!words[table + 6 + j] && sum > area * (.25f + .5f * j))
+                    words[table + 6 + j] = address;
+            for (unsigned k = 0; k < 3; ++k) {
+                const auto dir = k * 2 + unsigned(cross[k] < 0);
+                if (std::abs(cross[k]) > largest[dir]) {
+                    largest[dir] = std::abs(cross[k]);
+                    words[table + dir] = address;
+                }
+            }
+            for (auto value : {a, u, v})
+                for (unsigned k = 0; k < 3; ++k)
+                    words.push_back(std::bit_cast<Word>(value[k]));
+        }
+        return unsigned(leaf.size());
+    });
+    return root;
+}
 
 // An ellipsoid uses a continuous cubical parameterization. Require both the
 // positions and the face normals to agree before replacing a solid box.
@@ -32,65 +182,186 @@ bool rounded(const render::Scene& scene, const render::Draw& draw, vec3 middle, 
 }
 } // namespace
 
+// Select during ordinary draw classification. Hidden slots cost no extra
+// traversal, and only the nearest region reaches the solve.
+void Pipeline::Packet::considerDiffuse(unsigned id) {
+    const auto& draw = diffuseDraws[id];
+    const auto& world = instances[id].world;
+    const auto delta = vec3(world * vec4((draw.minimum + draw.maximum) * .5f, 1)) - camera.eye;
+    const vec3 h = (draw.maximum - draw.minimum) * .5f;
+    const auto outside = glm::max(glm::abs(delta) - glm::abs(vec3(world[0])) * h.x - glm::abs(vec3(world[1])) * h.y -
+                                      glm::abs(vec3(world[2])) * h.z, vec3(0));
+    const Candidate c{glm::dot(outside, outside), id};
+    if (!std::isfinite(c.distance)) {
+        diffuseLimited = true;
+        return;
+    }
+    if (nearby.size() < diffuseSlots) {
+        nearby.push_back(c);
+        if (nearby.size() == diffuseSlots)
+            std::make_heap(nearby.begin(), nearby.end());
+    } else {
+        diffuseLimited = true;
+        if (c < nearby.front()) {
+            std::pop_heap(nearby.begin(), nearby.end());
+            nearby.back() = c;
+            std::push_heap(nearby.begin(), nearby.end());
+        }
+    }
+}
+
 void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Effects& effects) {
     const auto& scene = renderer.source();
-    if (scene.draws.size() > maxDraws)
-        throw std::invalid_argument("Effects::diffuseLight needs at most 64 draws including hidden slots. "
-                                    "Split the scene into smaller levels or disable diffuseLight");
-    const auto count = unsigned(scene.draws.size());
+    constexpr auto slots = diffuseSlots;
+    auto& chosen = packet.nearby;
+    const auto count = unsigned(chosen.size());
+    if (!count)
+        return;
+
+    // Mesh data survives rigid motion. Share a tree among repeated instances.
+    // A region change need only append previously unseen geometry. The device
+    // sees the new suffix once. A failed submission cannot advance its cursor.
+    if (count == slots)
+        std::sort(chosen.begin(), chosen.end(), [](auto a, auto b) { return a.draw < b.draw; });
+    bool repack = diffuseRoots.size() != count * 2;
+    for (unsigned i = 0; !repack && i < count; ++i)
+        repack = diffuseRoots[i * 2] != chosen[i].draw;
+    if (repack) {
+        lastDiffuse.clear();
+        diffuseRoots.clear();
+        // A draw can give the same index range more conservative bounds.
+        // Include the coordinate frame used to build the mesh in the key.
+        const auto key = [](const render::Draw& draw) {
+            std::array<unsigned, 8> k{draw.firstIndex, draw.indexCount};
+            for (unsigned axis = 0; axis < 3; ++axis) {
+                k[2 + axis] = std::bit_cast<unsigned>(draw.minimum[axis]);
+                k[5 + axis] = std::bit_cast<unsigned>(draw.maximum[axis]);
+            }
+            return k;
+        };
+        // Reclaim nonresident trees when they would crowd out a new region.
+        // Keep shared meshes across ordinary camera motion.
+        constexpr auto capacity = (diffuseEnd - triangleBegin) / 4;
+        bool compact = false;
+        for (const auto& candidate : chosen) {
+            const auto& draw = scene.draws[candidate.draw];
+            const auto found = diffuseMeshes.find(key(draw));
+            compact |= found != diffuseMeshes.end() ? found->second == missing
+                         : 9ull + 17ull * (draw.indexCount / 3) > capacity - diffuseGeometry.size();
+        }
+        const auto fill = [&] {
+            bool complete = true;
+            for (const auto& candidate : chosen) {
+                const auto& draw = scene.draws[candidate.draw];
+                auto& root = diffuseMeshes[key(draw)];
+                if (!root)
+                    root = meshTree(scene, draw, diffuseGeometry, triangleBegin / 4, capacity);
+                complete &= root != missing;
+                diffuseRoots.push_back(candidate.draw);
+                diffuseRoots.push_back(root);
+            }
+            return complete;
+        };
+        const bool previous = !diffuseMeshes.empty();
+        if (!compact)
+            compact = !fill() && previous;
+        if (compact) {
+            diffuseRoots.clear();
+            diffuseGeometry.clear();
+            diffuseMeshes.clear();
+            diffuseUploaded = 0;
+            fill();
+        }
+    }
+    packet.diffuseDestination = triangleBegin + diffuseUploaded * 4;
+    packet.diffuseUpload = std::span(diffuseGeometry).subspan(diffuseUploaded);
+
     const bool low = effects.diffuseLight == DiffuseLight::low;
-    const unsigned samples = low ? 2 : effects.diffuseSamples;
+    // With many potential blockers, spend the same ray budget on a broader
+    // region using smaller charts. Never reject the frame to enforce the cap.
+    const bool coarse = count > 64;
+    packet.diffuseLimited |= coarse;
+    packet.diffuseWide = coarse;
+    const unsigned samples = low ? 2 : coarse ? std::max(2u, effects.diffuseSamples / 4) : effects.diffuseSamples;
     auto& words = diffuseWords;
     words.assign(packet.lightWords.begin(), packet.lightWords.end());
     const auto start = unsigned(words.size());
-    const auto tiles = start + header + count * stride;
-    words.resize(tiles, 0);
-    const auto put = [&](unsigned at, vec4 v) {
-        const auto value = std::bit_cast<std::array<Word, 4>>(v);
-        std::copy(value.begin(), value.end(), words.begin() + at);
-    };
+    const auto base = diffuseBegin / 4;
+    words.resize(start + header + count * stride, 0);
+    const auto store = [&](unsigned at, vec4 v) { put(words, at, vec3(v), std::bit_cast<Word>(v.w)); };
     words[start] = count;
     words[start + 2] = samples;
-    words[start + 4] = tiles;
+    // Prefer lights near this view when the bounded secondary list is full.
+    // These are indices in the existing light buffer, independent of tile order.
+    std::array<std::pair<float, unsigned>, 4> nearest;
+    nearest.fill({std::numeric_limits<float>::max(), 0});
+    for (unsigned i = 0; i < sources.size(); ++i) {
+        const auto d = sources[i].position - packet.camera.eye;
+        auto item = std::pair{glm::dot(d, d), i};
+        for (auto& spot : nearest)
+            if (item < spot)
+                std::swap(spot, item);
+    }
     words[start + 7] = unsigned(std::min<size_t>(4, sources.size()));
-    // Include all inputs to the solve, but no camera or jitter, in the reuse key.
-    put(start + 16, {lighting.direction, 0});
-    put(start + 20, {lighting.radiance, 0});
-    put(start + 24, {lighting.pointPosition, 0});
-    put(start + 28, {lighting.pointIntensity, 0});
+    for (unsigned i = 0; i < words[start + 7]; ++i)
+        words[start + 32 + i] = 8 + 16 * nearest[i].second;
+    put(words, start + 16, lighting.direction, packet.target);
+    store(start + 20, {lighting.radiance, 0});
+    store(start + 24, {lighting.pointPosition, 0});
+    store(start + 28, {lighting.pointIntensity, 0});
     words[start + 8] = unsigned(effects.diffuseLight);
-    std::array<vec3, maxDraws> sizes{};
-    std::array<bool, maxDraws> round{};
-    unsigned emitters = 0;
+    std::array<vec3, slots> sizes;
+    std::array<bool, slots> round;
+    std::array<Bounds, slots> bounds;
+    unsigned emitters = 0, blockers = 0;
+    std::array<std::pair<float, unsigned>, 4> nearestEmission;
+    nearestEmission.fill({std::numeric_limits<float>::max(), 0});
+    bool simple = !low && count <= 24 && !packet.diffuseLimited;
+    bool contiguous = true;
     for (unsigned id = 0; id < count; ++id) {
-        if (!packet.masks[id])
-            continue;
+        const auto source = chosen[id].draw;
         const auto at = start + header + stride * id;
-        const auto& draw = scene.draws[id];
-        const auto& instance = packet.instances[id];
+        const auto& draw = scene.draws[source];
+        const auto& instance = packet.instances[source];
         const auto middle = (draw.maximum + draw.minimum) * .5f;
         const auto halfSize = (draw.maximum - draw.minimum) * .5f;
         const auto center = vec3(instance.world * vec4(middle, 1));
-        if (!glm::all(glm::lessThanEqual(glm::abs(center), vec3(1.e6f))))
-            throw std::invalid_argument("Effects::diffuseLight needs finite draw centres within 1000 km");
-        std::array<vec3, 3> axes;
+        const auto root = diffuseRoots[id * 2 + 1];
+        words[at + 30] = source;
+        words[at + 31] = root;
+        contiguous &= id == source;
+        const auto inverse = glm::transpose(glm::inverse(glm::mat3(instance.world)));
+        vec3 extent(0);
         for (unsigned k = 0; k < 3; ++k) {
             const auto v = vec3(instance.world[k]);
             const auto scale = glm::length(v);
-            const auto extent = halfSize[k] * scale;
-            if (!(scale > 0 && extent >= 0 && extent <= 1.e6f && std::isfinite(scale)))
-                throw std::invalid_argument("Effects::diffuseLight needs finite, non-singular draw bounds");
-            sizes[id][k] = std::max(.0001f, extent);
-            axes[k] = v / scale;
-            put(at + 4 + k * 4, {axes[k], sizes[id][k]});
+            extent += glm::abs(v) * halfSize[k];
+            sizes[id][k] = std::max(.0001f, halfSize[k] * scale);
+            store(at + 4 + k * 4, {v / std::max(1.e-20f, scale), sizes[id][k]});
+            store(at + 32 + k * 4, {inverse[k], halfSize[k]});
         }
         const bool curved = round[id] = rounded(scene, draw, middle, halfSize);
-        const auto kind = packet.masks[id] & 1 ? (curved ? 2.f : 1.f) : 3.f;
-        put(at, {center, kind});
-        put(at + 16, {glm::clamp(vec3(instance.base), 0.f, 1.f) *
-                          (instance.detail.w > 0 ? 0.f : 1.f - glm::clamp(instance.surface.y, 0.f, 1.f)), 0});
+        const auto kind = packet.masks[source] & 1 ? (curved ? 2.f : 1.f) : 3.f;
+        if (kind != 3.f) {
+            if (root == missing)
+                packet.diffuseLimited = true;
+            else
+                bounds[blockers++] = {center - extent, center + extent, id};
+            if (root != solid && !curved && !glm::any(glm::greaterThan(vec3(instance.emissive), vec3(0))))
+                simple = false;
+        }
+        store(at, {center, kind});
+        store(at + 16, {glm::clamp(vec3(instance.base), 0.f, 1.f) *
+                            (instance.detail.w > 0 ? 0.f : 1.f - glm::clamp(instance.surface.y, 0.f, 1.f)), 0});
         const auto emission = vec3(instance.emissive);
-        if (glm::any(glm::greaterThan(emission, vec3(0))) && emitters < 4) {
+        if (glm::any(glm::greaterThan(emission, vec3(0)))) {
+            const auto delta = center - packet.camera.eye;
+            auto item = std::pair{glm::dot(delta, delta), id};
+            for (auto& spot : nearestEmission)
+                if (item < spot)
+                    std::swap(spot, item);
+            if (++emitters > 4)
+                packet.diffuseLimited = true;
             unsigned k = 0;
             if (sizes[id].y < sizes[id][k]) k = 1;
             if (sizes[id].z < sizes[id][k]) k = 2;
@@ -102,27 +373,34 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
                 if (vertex < scene.vertices.size())
                     side = scene.vertices[vertex].normal[k] < 0 ? -1.f : 1.f;
             }
-            put(at + 20, {glm::clamp(emission, 0.f, 1.e12f), side});
+            store(at + 20, {glm::clamp(emission, 0.f, 1.e12f), side});
             words[at + 19] = k;
-            words[start + 12 + emitters++] = id;
         }
     }
-    words[start + 3] = emitters;
-    // Resolution follows physical length. Scale all faces together until
-    // both the cell cap and the shared local-light storage contract fit.
-    const auto room = render::lights::MAX_BYTES / 4;
+    packet.diffuseLimited |= sources.size() > 4;
+    words[start + 3] = std::min(emitters, 4u);
+    for (unsigned i = 0; i < words[start + 3]; ++i)
+        words[start + 12 + i] = nearestEmission[i].second;
+    words[start + 9] = base + unsigned(words.size()) - start;
+    if (blockers)
+        flatten(words, base - start, std::span(bounds).first(blockers), 1,
+                [](std::span<Bounds> leaf) { return leaf[0].id + 1; });
+    const auto tiles = base + unsigned(words.size()) - start;
+    words[start + 4] = tiles;
+    words[start + 10] = unsigned(contiguous) | (simple && emitters == 1 ? 2u : 0u) | (coarse ? 4u : 0u);
     const auto perCell = 16 + 2 * samples;
-    const auto cap = std::min(maxCells, unsigned((room - std::min(room, tiles)) / (perCell * 16 + 1)) * 16);
+    const auto cap = std::min(maxCells, (triangleBegin / 4 - tiles) / (perCell + 1));
     unsigned cells = 0;
     for (float density = low ? 2.f : 5.f;; density *= .8f) {
         cells = 0;
         for (unsigned id = 0; id < count; ++id) {
-            if (!packet.masks[id])
-                continue;
             const auto at = start + header + stride * id;
             const auto edge = [&](unsigned k) {
-                // Resolve the normal variation on curved faces, even on small objects.
                 const float length = std::max(sizes[id][k % 3], round[id] ? 1.25f : 0.f);
+                if (coarse)
+                    return 1u;
+                if (density < .00001f)
+                    return 4u;
                 return 4 * unsigned(std::clamp(std::round(length * density * .5f), 1.f, 16.f));
             };
             for (unsigned face = 0; face < 6; ++face) {
@@ -137,29 +415,41 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
         }
         if (cells <= cap)
             break;
-        if (density < 1.e-6f)
-            throw std::length_error("Effects::diffuseLight and light grid exceed 4 MiB. Increase lights::Options::tileSize");
+        packet.diffuseLimited = true;
     }
-    if (!cells)
-        return;
     words[start + 1] = cells;
-    words[start + 5] = tiles + cells / 16;
+    words[start + 5] = tiles + cells;
     words[start + 6] = words[start + 5] + cells * 16;
+    bool same = !packet.hostCut && lastDiffuse.size() >= start + header + count * stride &&
+                lastDiffuse[start + 19] == packet.target && lastDiffuse[start] == count && lastDiffuse[start + 2] == samples &&
+                lastDiffuse[start + 8] == words[start + 8] && lastDiffuse[start + 6] == words[start + 6];
     for (unsigned id = 0; id < count; ++id) {
-        if (!packet.masks[id])
-            continue;
         const auto at = start + header + stride * id;
+        same = same && words[at + 30] == lastDiffuse[at + 30] && words[at + 31] == lastDiffuse[at + 31];
         for (unsigned face = 0; face < 6; ++face) {
             const auto info = words[at + 24 + face];
-            words.insert(words.end(), ((info >> 16) & 255) * (info >> 24) / 16, id * 6 + face);
+            same = same && info == lastDiffuse[at + 24 + face];
+            words.insert(words.end(), ((info >> 16) & 255) * (info >> 24), id * 6 + face);
         }
     }
     packet.diffuseOffset = start;
     packet.diffuseCells = cells;
-    const auto tail = std::min(count, scene.deform.firstDraw);
-    const bool posed = std::any_of(packet.masks.begin() + tail, packet.masks.end(), [](auto mask) { return mask != 0; });
-    packet.diffuseReuse = !posed && words == lastDiffuse;
+    // On compatible edits replace one fourth of the links each frame. Direct
+    // lighting is current on every update. Reset immediately on layout or
+    // technique changes and never mix different offscreen views.
+    const bool posed = chosen[count - 1].draw >= scene.deform.firstDraw;
+    packet.diffuseLimited |= posed; // Secondary hits use the uploaded pose.
+    words[start + 11] = diffusePass;
+    const bool unchanged = same && !posed && words == lastDiffuse;
+    const auto remaining = diffusePass >> 3;
+    packet.diffuseReuse = unchanged && !remaining;
+    packet.diffusePass = 0;
+    if (!packet.diffuseReuse && same && packet.target == UINT32_MAX) {
+        const auto phase = (diffusePass % 4) + 1;
+        packet.diffusePass = phase | ((unchanged ? remaining - 1 : 3) << 3);
+    }
+    words[start + 11] = packet.diffusePass;
     packet.lightWords = words;
-    packet.diffuseStorage = (words.size() - start + cells * perCell) * 4;
+    packet.diffuseStorage = diffuseEnd - render::lights::MAX_BYTES;
 }
 } // namespace engine::gpu

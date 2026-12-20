@@ -21,7 +21,7 @@ class DiffusePass {
     };
     std::unique_ptr<Hierarchy> hierarchy;
     ComPtr<ID3D12RootSignature> root;
-    Pipeline seed, trace, step, back, filter;
+    Pipeline seed, wide, trace, step, back, filter;
     bool stale = false, declined = false, gap = false;
     DiffuseTechnique resident = DiffuseTechnique::off;
 
@@ -29,7 +29,7 @@ class DiffusePass {
                                                        const render::Scene& scene, unsigned firstDynamic) {
         // Count every draw, including hidden instances that may become visible.
         // Never omit a blocker to make a scene fit.
-        if (geometry.draws.empty() || geometry.draws.size() > 64)
+        if (geometry.draws.empty())
             return {};
         UINT64 triangles = 0;
         std::vector<RayPolicy> rules;
@@ -63,7 +63,7 @@ class DiffusePass {
     [[nodiscard]] UINT64 bytes() const noexcept { return hierarchy ? hierarchy->peak : 0; }
 
     // An edit can replace the geometry buffers. Leave submitted frames alone.
-    // Wait for their hierarchy only when the next automatic solve needs a new one.
+    // Wait for their hierarchy only when the next enhanced solve needs a new one.
     void edited(const render::SceneEdit& change, size_t vertices, size_t indices,
                 const render::Scene& scene) noexcept {
         // Edits can intentionally leave holes in the uploaded buffers. Even
@@ -105,7 +105,8 @@ class DiffusePass {
         load(step, "diffuse-step.dxil");
         load(back, "diffuse-return.dxil");
         load(seed, "diffuse-seed.dxil");
-        if (request != DiffuseLight::automatic || !context.raytracing || declined || gap)
+        load(wide, "diffuse-wide.dxil");
+        if (request != DiffuseLight::enhanced || !context.raytracing || declined || gap)
             return DiffuseTechnique::surface;
 
         if (stale) {
@@ -125,7 +126,7 @@ class DiffusePass {
         return DiffuseTechnique::rayTraced;
     }
 
-    void encode(List& list, ID3D12Resource& data, GpuAddress frame, unsigned cells,
+    void encode(List& list, ID3D12Resource& data, GpuAddress frame, unsigned cells, bool coarse,
                 DiffuseTechnique technique, bool reuse, std::span<const std::uint8_t> masks,
                 std::span<const render::Instance> instances, bool deformed) {
         const bool query = technique == DiffuseTechnique::rayTraced;
@@ -151,7 +152,12 @@ class DiffusePass {
             list.SetPipelineState(program.Get());
             list.Dispatch((cells + 63) / 64, 1, 1);
         };
-        dispatch(query ? trace : seed);
+        if (coarse && !query) {
+            list.SetPipelineState(wide.Get());
+            list.Dispatch(cells, 1, 1);
+        } else {
+            dispatch(query ? trace : seed);
+        }
         D3D12_RESOURCE_BARRIER barrier{};
         barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
         barrier.UAV.pResource = &data;

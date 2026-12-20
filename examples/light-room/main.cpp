@@ -86,8 +86,9 @@ class LightRoom final : public host::Game {
         const auto active = pipeline->diffuseLight();
         out.text("diffuseLight", active == gpu::DiffuseTechnique::rayTraced ? "rayTraced"
                                  : active == gpu::DiffuseTechnique::surface ? "surface" : "off");
-        out.text("requested", light == Light::automatic ? "automatic" : light == Light::shared ? "shared"
-                              : light == Light::low ? "low" : "off");
+        out.text("requested", light == Light::automatic ? "automatic" : light == Light::enhanced ? "enhanced"
+                              : light == Light::shared ? "shared" : light == Light::low ? "low" : "off");
+        out.flag("diffuseLimited", pipeline->diffuseLimited());
         out.number("block", block.phase);
         out.number("emitter", emitter.phase);
         out.flag("walking", walking);
@@ -131,14 +132,11 @@ class LightRoom final : public host::Game {
             else
                 light = Light::off;
         }
-        if (input.pressed(Key::digit1))
-            light = Light::off;
-        if (input.pressed(Key::digit2))
-            light = Light::shared;
-        if (input.pressed(Key::digit3))
-            light = Light::automatic;
-        if (input.pressed(Key::enter))
-            bloom = !bloom;
+        if (input.pressed(Key::digit1)) light = Light::off;
+        if (input.pressed(Key::digit2)) light = Light::shared;
+        if (input.pressed(Key::digit3)) light = Light::automatic;
+        if (input.pressed(Key::digit6)) light = Light::enhanced;
+        if (input.pressed(Key::enter)) bloom = !bloom;
         block.update(world.stage, input.pressed(Key::space), seconds);
         emitter.update(world.stage, input.pressed(Key::digit4) || (flick && move.x < -.9f), seconds);
         if (input.pressed(Key::digit5) || (flick && move.y > .9f)) {

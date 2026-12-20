@@ -30,14 +30,14 @@ struct Room {
     static glm::mat4 lamp(float phase) {
         return glm::rotate(at({1.4f * phase, 3.98f, 0}), glm::radians(90.f), vec3(1, 0, 0));
     }
-    explicit Room(bool enclosure = false, unsigned draws = 0) {
+    explicit Room(bool enclosure = false, unsigned draws = 0, bool merge = false) {
         render::MeshBuilder b;
         const auto white = b.material({.name = "White", .base = {.72f, .72f, .72f, 1}, .roughness = 1});
         const auto red = b.material({.name = "Red", .base = {.65f, .035f, .025f, 1}, .roughness = 1});
         const auto green = b.material({.name = "Green", .base = {.04f, .52f, .06f, 1}, .roughness = 1});
         const auto panel = b.material({.name = "Panel", .base = {0, 0, 0, 1}, .emissive = vec3(12)});
         if (draws) {
-            // Separate indexed meshes. Split two tiles in half for the refusal
+            // Separate indexed meshes. Split two tiles in half for the 65-draw
             // control, preserving triangle count, coverage and lighting.
             for (unsigned i = 0; i < 60; ++i) {
                 const unsigned parts = draws == 65 && i < 2 ? 2 : 1;
@@ -63,9 +63,27 @@ struct Room {
         box(white, {0, 4.05f, 0}, {6, .1f, 6});
         box(red, {-3.05f, 2, 0}, {.1f, 4, 6});
         box(green, {3.05f, 2, 0}, {.1f, 4, 6});
-        divider = {box(white, {-1.8f, 2, -3.03f}, {2.4f, 4, .06f}),
-                   box(white, {1.8f, 2, -3.03f}, {2.4f, 4, .06f}),
-                   box(white, {0, 3.175f, -3.03f}, {1.2f, 1.65f, .06f})};
+        if (merge) {
+            // One indexed mesh with a hole. A solid draw bound seals the doorway.
+            render::Geometry wall;
+            const auto part = [&](vec3 centre, vec3 size) {
+                auto piece = render::box(size.x, size.y, size.z);
+                for (auto index : piece.indices)
+                    wall.indices.push_back(unsigned(wall.vertices.size()) + index);
+                for (auto vertex : piece.vertices) {
+                    vertex.position += centre;
+                    wall.vertices.push_back(vertex);
+                }
+            };
+            part({-1.8f, 2, 0}, {2.4f, 4, .06f});
+            part({1.8f, 2, 0}, {2.4f, 4, .06f});
+            part({0, 3.175f, 0}, {1.2f, 1.65f, .06f});
+            divider.fill(unsigned(b.mesh(b.geometry(wall), white, at({0, 0, -3.03f})).index()));
+        } else {
+            divider = {box(white, {-1.8f, 2, -3.03f}, {2.4f, 4, .06f}),
+                       box(white, {1.8f, 2, -3.03f}, {2.4f, 4, .06f}),
+                       box(white, {0, 3.175f, -3.03f}, {1.2f, 1.65f, .06f})};
+        }
         box(white, {0, -.05f, -3.03f}, {6, .1f, .06f});
         box(white, {0, -.05f, -4.53f}, {6, .1f, 2.94f});
         box(white, {0, 4.05f, -4.53f}, {6, .1f, 2.94f});
@@ -125,8 +143,8 @@ struct Trial {
     bool moving;
     unsigned draws = 0;
 };
-inline constexpr std::array modes{Mode::off, Mode::shared, Mode::automatic, Mode::low};
-inline constexpr std::array names{"off", "shared", "automatic", "low"};
+inline constexpr std::array modes{Mode::off, Mode::shared, Mode::automatic, Mode::low, Mode::enhanced};
+inline constexpr std::array names{"off", "shared", "automatic", "low", "enhanced"};
 inline const char* name(Mode mode) { return names.at(std::size_t(std::ranges::find(modes, mode) - modes.begin())); }
 
 struct Cost {
@@ -166,15 +184,8 @@ struct Cost {
     }
 
     const char* scaleDraw(unsigned tick) {
-        try {
-            draw(tick);
-            return active(*pipeline);
-        } catch (const std::invalid_argument& e) {
-            if (trial.draws != 65 || trial.mode == Mode::off ||
-                !std::string_view(e.what()).contains("Effects::diffuseLight needs at most 64 draws"))
-                throw;
-            return "refused";
-        }
+        draw(tick);
+        return active(*pipeline);
     }
 };
 
@@ -272,8 +283,6 @@ inline void cost(const std::filesystem::path& shaders, const std::filesystem::pa
             std::string_view selected;
             for (unsigned tick = 0; tick < 6; ++tick) {
                 selected = c.scaleDraw(tick);
-                if (selected == "refused")
-                    break;
                 peak = std::max(peak, p.benchmarkSample().videoBytes);
                 working = std::max(working, p.diffuseBytes());
             }

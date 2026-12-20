@@ -8,7 +8,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `inline constexpr const char* engine::gpu::terrainLayersShader = "terrain_layers"` — Name of the engine's terrain layer program in Quality::shaders.
 - `enum class engine::gpu::Tracing { raster, automatic, required }` — Automatic chooses hardware queries if available.
 - `enum class engine::gpu::ShadowTechnique { raster, rayTraced }`
-- `enum class engine::gpu::DiffuseLight { off, low, shared, automatic }` — Scene-derived diffuse lighting, independent of the legacy full ray camera.
+- `enum class engine::gpu::DiffuseLight { off, low, shared, automatic, enhanced }` — Scene-derived diffuse lighting, independent of the legacy full ray camera.
 - `enum class engine::gpu::DiffuseTechnique { off, surface, rayTraced }`
 - `enum class engine::gpu::PageFilter { soft, compact, hard }` — Edge filter for shadow pages, from best looking to cheapest.
 - `enum class engine::gpu::Measurement { none, illuminance, exposed }` — Diagnostic readouts bypass display encoding. The selected linear channel is the upper three bytes of its IEEE-754 value, most significant byte in red.
@@ -154,6 +154,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `bool tracing() const` — True when hardware ray tracing (DXR) is active on this pipeline.
 - `ShadowTechnique shadowTechnique() const noexcept`
 - `DiffuseTechnique diffuseLight() const noexcept` — Last submitted view. Working bytes include the share of the existing light buffer and the peak acceleration payload, excluding driver alignment and shader binaries.
+- `bool diffuseLimited() const noexcept` — True when the last submitted view used a reduced region or incomplete geometry.
 - `std::uint64_t diffuseBytes() const noexcept`
 - `bool editable() const` — Whether edit() takes scene edits: Tracing::raster, Quality::computeBend = false and Quality::materialMaps = false. render::checkTerrainDevice asks it.
 - `void resize(unsigned width, unsigned height)` — Resize the window targets in pixels.

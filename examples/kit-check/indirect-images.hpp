@@ -4,7 +4,7 @@
 #include "indirect-room.hpp"
 
 namespace roomcheck {
-enum class View { front, doorway, removed, pan, block, light, window, sealed, inside, yard };
+enum class View { front, doorway, removed, pan, block, light, window, sealed, inside, yard, merged };
 struct Shot {
     std::string file;
     Mode mode;
@@ -35,6 +35,7 @@ struct Images {
     std::vector<Shot> shots;
     Room room;
     Room enclosed{true};
+    Room merged{false, 0, true};
     render::Scene yard = yardScene();
     render::Scene* current = nullptr;
     std::unique_ptr<gpu::Pipeline> pipeline;
@@ -72,13 +73,20 @@ struct Images {
         shots.push_back({"room-switch-b", Mode::automatic});
         shots.push_back({"room-switch-c", Mode::shared});
         shots.push_back({"room-switch-d", Mode::off});
-        for (auto mode : {Mode::off, Mode::shared, Mode::automatic}) {
+        shots.push_back({"room-switch-e", Mode::enhanced});
+        shots.push_back({"room-switch-f", Mode::shared});
+        if (merged.scene.draws.size() + 2 != room.scene.draws.size() ||
+            merged.scene.indices.size() != room.scene.indices.size())
+            throw std::logic_error("Expected the same divider triangles in one draw instead of three");
+        shots.push_back({"room-shared-merged-0", Mode::shared, View::merged, 0});
+        shots.push_back({"room-shared-sealed-0", Mode::shared, View::sealed, 0});
+        for (auto mode : {Mode::off, Mode::shared, Mode::automatic, Mode::enhanced}) {
             const std::string prefix = std::string("room-") + name(mode) + "-";
             shots.push_back({prefix + "closed", mode, View::inside});
             shots.push_back({prefix + "sealed", mode, View::sealed});
             shots.push_back({prefix + "window", mode, View::window});
         }
-        for (auto mode : {Mode::off, Mode::shared, Mode::automatic})
+        for (auto mode : {Mode::off, Mode::shared, Mode::automatic, Mode::enhanced})
             shots.push_back({std::string("room-") + name(mode) + "-yard", mode, View::yard});
     }
 
@@ -86,8 +94,9 @@ struct Images {
         const auto& shot = shots.at(index);
         const auto v = shot.view;
         const bool closed = v == View::window || v == View::sealed || v == View::inside;
-        auto& next = closed ? enclosed.scene : v == View::yard ? yard : room.scene;
-        const bool opening = v == View::doorway || v == View::removed || v == View::window || v == View::sealed;
+        auto& next = closed ? enclosed.scene : v == View::yard ? yard : v == View::merged ? merged.scene : room.scene;
+        const bool opening = v == View::doorway || v == View::removed || v == View::window ||
+                             v == View::sealed || v == View::merged;
         const float shift = v == View::pan ? .015f * (10.f - std::abs(float(shot.tick) - 10.f)) : 0;
         render::ViewInput view{.camera = camera(opening, shift), .width = width, .height = height,
                                .time = float(shot.tick) / 60, .jitter = false};
@@ -99,7 +108,7 @@ struct Images {
         } else if (v == View::yard) {
             light.direction = glm::normalize(vec3(.4f, 1, .2f));
             light.radiance = vec3(5);
-        } else {
+        } else if (v != View::merged) {
             room.move(v == View::block && shot.tick ? 1.f : 0.f, v == View::light && shot.tick ? 1.f : 0.f,
                       v == View::removed);
         }
@@ -134,8 +143,8 @@ struct Images {
         for (unsigned i = 0; i <= shot.warm; ++i)
             pipeline->draw(view, light, fx);
         const auto technique = pipeline->diffuseLight();
-        if ((shot.mode == Mode::off) != (technique == gpu::DiffuseTechnique::off) ||
-            (shot.mode == Mode::shared && technique != gpu::DiffuseTechnique::surface))
+        const auto expected = shot.mode == Mode::off ? gpu::DiffuseTechnique::off : gpu::DiffuseTechnique::surface;
+        if (technique != expected && !(shot.mode == Mode::enhanced && technique == gpu::DiffuseTechnique::rayTraced))
             throw std::runtime_error("Unexpected technique in " + shot.file);
         return active(*pipeline);
     }
