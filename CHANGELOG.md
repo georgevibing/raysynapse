@@ -9,6 +9,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Changed
 
+- The [README](README.md) is now a front page with a fixed outline: what you get, a quick start, features, a gallery and a map of the guides. [Contributor guidance](AGENTS.md#the-readme-is-the-front-page) and a test keep new material in the guides.
 - Restore the single-profile starter helper used by Hills. The GPU option check now compares every feature pair with each effect switched off separately.
 - Raster setup, frame effects and pipeline calls check the same [option requirements](docs/game-api.md#raster-option-reference) and name the missing setting before changing state.
 - WebGPU [packs compatible sheen and specular maps](docs/meshes.md#glass-cloth-and-brushed-metal) without changing source files or mip levels. Rebuild and restage `engine_stage_lobes` to pick up the new layouts.

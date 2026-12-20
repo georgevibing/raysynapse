@@ -19,6 +19,17 @@ RaySynapse is a C++23 renderer for real-time 3D games. A team should be able to 
 - **Make cost visible.** State what allocates, uploads, recompiles or synchronizes. Keep optional work off the default path. Document unsupported combinations in the [compatibility table](docs/game-api.md#which-features-work-together). Measure first use separately from steady play. A faster isolated pass does not excuse a hitch during an edit or a camera turn.
 - **Maintain one contract.** The [module table](engine/README.md#choose-modules) owns target selection. Keep the [starter source](examples/starter/template/main.cpp) and owning guide in sync. For API changes run the smallest example from a separate CMake parent using only the engine directory. Update the table and test when a target changes. Avoid needless renames. Explain any migration and keep the old path working where possible.
 
+## The README is the front page
+
+**Owner decision · 20 December 2026.** [README.md](README.md) is for someone who has never seen RaySynapse. It shows what the renderer looks like, says what you get and leads to a running game. It is not a log, a manual or a place to announce work.
+
+- **The outline is fixed.** A title block with badges and navigation, one hero image, then these sections in this order: Why RaySynapse, Quick start, Features, Gallery, Documentation, Platforms, Project status, Contributing, Licence. Do not add, rename, reorder or nest sections. A change to the outline is an owner decision. Make it together with [the README test](tools/readme.test.mjs) and say why.
+- **New work goes in a guide.** Describe a feature in its guide under `docs/` or in its example's README and list it in the [feature matrix](docs/features.md). Edit the README only when a newcomer needs to know: a new platform, a changed first command, or a capability that fits one of the six feature rows as a few linked words. Never add release notes, measurements, dates, task IDs, test results, API snippets, option lists or troubleshooting.
+- **Write for a first-time reader.** Use short sentences and plain words. Link every claim to the guide that proves it, and keep it consistent with the feature matrix. State limits plainly in Platforms and Project status.
+- **Images are real frames.** Use only captures from a running player. Label examples that add custom passes or use experimental paths beside the image. Give every image alt text and link it to a live page where one exists. The test pins the image set. Replace a capture only with a better one of the same kind.
+- **Keep it short.** The test limits the page, each section, the single code block and the badges, and checks every link and anchor. When a section is full, move detail into a guide. Do not raise a limit to make room.
+- Run `node --test tools/readme.test.mjs` after any README edit.
+
 ## Prioritize playable games
 
 Start with [what works and the work order](docs/roadmap.md#building-a-game), then read the relevant [result](docs/progress.md). Pick one task a developer or player will be able to do. Name the affected project, public entry point and the smallest test that will decide it. Prefer fixing a broken game workflow, missing content, obvious defects in normal play or a repeatable frame budget miss over polishing a single close-up. Reuse existing scenes.
