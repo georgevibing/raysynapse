@@ -168,11 +168,14 @@ template <class T> class Stream {
 // call returns, so the caller may change or free it. Copies and moves of the decoder are independent.
 [[nodiscard]] inline auto sceneDecoder(ReadOptions options = {}) {
     std::string signature(options.magic);
+    std::string sourceLabel(options.sourceName);
     options.magic = {};
-    return [options, magic = std::move(signature)](const Source& source) {
-        // Bind to this closure's string on each call. A stored view could dangle after a move.
+    options.sourceName = {};
+    return [options, magic = std::move(signature), sourceLabel = std::move(sourceLabel)](const Source& source) {
+        // Bind to this closure's strings on each call. A stored view could dangle after a move.
         auto local = options;
         local.magic = magic;
+        local.sourceName = sourceLabel;
         return source.visit([&local](const auto& input) { return loadScene(input, local); });
     };
 }

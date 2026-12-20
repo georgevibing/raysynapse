@@ -26,6 +26,7 @@ export const NOTES = {
   occlusion: 'Its occlusion map was skipped. Put it on the same UV map as the other textures, without a texture offset or scale.',
   glow: 'Its glow texture was skipped. Put it on the same UV map as the other textures as a PNG, JPEG or WebP, or give glowing parts their own material with a plain emission colour.',
   glowColour: 'Its glow texture has several colours. The game keeps the pattern and shows it in their average colour. Give each glow colour its own material to keep them apart.',
+  manyJoints: 'It stands still because its animation could not be used. Bake to at most eight influences per vertex.',
 };
 
 
@@ -68,14 +69,23 @@ export function glbJson(bytes) {
 // packOcclusion and packGlow in model.mjs. A pack has one UV map per material. With a texture
 // transform in the material the glow needs the mapping of the first map. Without one it needs
 // the UV map of the colour, normal and surface maps, or of an occlusion map that stands alone.
+function slotMapping(slot) {
+  const moved = slot.extensions?.KHR_texture_transform;
+  const set = moved?.texCoord ?? slot.texCoord ?? 0;
+  return [...(moved?.offset ?? [0, 0]), moved?.rotation ?? 0, ...(moved?.scale ?? [1, 1]), set];
+}
+
+function sameMapping(a, b) {
+  return a.every((x, i) => Math.abs(x - b[i]) < 1e-6);
+}
+
 function keepsGlow(material) {
   const surface = material.pbrMetallicRoughness ?? {}, glow = material.emissiveTexture, shade = material.occlusionTexture;
   const main = [surface.baseColorTexture, material.normalTexture, surface.metallicRoughnessTexture].filter(Boolean);
   const moved = (slot) => slot.extensions?.KHR_texture_transform;
   const set = (slot) => moved(slot)?.texCoord ?? slot.texCoord ?? 0;
-  const mapping = (slot) => [...(moved(slot)?.offset ?? [0, 0]), moved(slot)?.rotation ?? 0, ...(moved(slot)?.scale ?? [1, 1]), set(slot)];
   if ([...main, glow, shade].some((slot) => slot && moved(slot)))
-    return mapping(glow).every((x, i) => Math.abs(x - mapping(main[0] ?? glow)[i]) < 1e-6);
+    return sameMapping(slotMapping(glow), slotMapping(main[0] ?? glow));
   return [...main, ...(shade && !main.length ? [shade] : [])].every((slot) => set(slot) === set(glow));
 }
 const glows = (json) => (json.materials ?? []).filter((material) => material.emissiveTexture);
@@ -107,14 +117,42 @@ export function foresee(json) {
   if (unknown.length) refused.push(`It requires ${unknown.join(', ')}, which cannot be read`);
   const primitives = (json.meshes ?? []).flatMap((mesh) => mesh.primitives ?? []);
   if (primitives.some((primitive) => (primitive.mode ?? 4) !== 4)) refused.push('It has points, lines or triangle strips. Export TRIANGLES');
+  for (const material of json.materials ?? []) {
+    const surface = material.pbrMetallicRoughness ?? {};
+    const main = [surface.baseColorTexture, material.normalTexture, surface.metallicRoughnessTexture].filter(Boolean);
+    if (main.length < 2) continue;
+    const first = slotMapping(main[0]);
+    const mismatch = main.find((slot) => !sameMapping(slotMapping(slot), first));
+    if (!mismatch) continue;
+    const hasTransform = main.some((slot) => slot.extensions?.KHR_texture_transform);
+    if (hasTransform)
+      refused.push(`The textures of ${material.name || 'a material'} use different texture mappings`);
+    else
+      refused.push(`${material.name || 'Material'}: maps use TEXCOORD_${first[5]} and TEXCOORD_${slotMapping(mismatch)[5]}. Bake all maps to one UV set`);
+    break;
+  }
   const meshes = [...shown].filter((index) => Number.isInteger(nodes[index].mesh));
+  const shownPrimitives = meshes.flatMap((index) => json.meshes?.[nodes[index].mesh]?.primitives ?? []);
+  const tooManyJoints = shownPrimitives.some((primitive) =>
+    Object.keys(primitive.attributes ?? {}).some((attr) => /^(JOINTS|WEIGHTS)_[2-9]\d*$/.test(attr)),
+  );
+  if (clips.length && tooManyJoints) {
+    clips.length = 0;
+    notes.push('manyJoints');
+  }
   if (!clips.length) {
     if (meshes.some((index) => Number.isInteger(nodes[index].skin))) notes.push('skeleton');
     if ((json.animations ?? []).length) notes.push('animation');
     if (primitives.some((primitive) => primitive.targets?.length)) notes.push('shapes');
   }
   if (glows(json).some((material) => !keepsGlow(material))) notes.push('glow');
-  const leftOut = used.filter((name) => LEFT_OUT[name]).map((name) => LEFT_OUT[name]);
+  const hasExtraUv = shownPrimitives.some((primitive) =>
+    Object.keys(primitive.attributes ?? {}).filter((attr) => /^TEXCOORD_\d+$/.test(attr)).length > 1,
+  );
+  const leftOut = used
+    .filter((name) => LEFT_OUT[name] || (!READ.includes(name) && !required.includes(name)))
+    .map((name) => LEFT_OUT[name] ?? name);
+  if (hasExtraUv) leftOut.push('extra UV maps');
   if (meshes.length && [...shown].some((index) => Number.isInteger(nodes[index].camera))) leftOut.push('cameras');
   return { clips, refused, notes, leftOut };
 }

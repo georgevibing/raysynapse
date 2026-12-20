@@ -311,7 +311,8 @@ function parseAndValidateScene001(bytes) {
   assert(bytes instanceof Uint8Array);
   assert(bytes.byteLength >= 32);
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  assert.equal(new TextDecoder('ascii').decode(bytes.subarray(0, 8)), 'SCENE001');
+  const magic = new TextDecoder('ascii').decode(bytes.subarray(0, 8));
+  assert(magic === 'SCENE001' || magic === 'SCENE002', `Unexpected pack magic ${magic}`);
   let pos = 8;
   const u32 = () => {
     const v = dv.getUint32(pos, true);
@@ -335,6 +336,15 @@ function parseAndValidateScene001(bytes) {
     pos += len;
     return s;
   };
+
+  if (magic === 'SCENE002') {
+    assert.equal(u32(), 2);
+    u32(); // requiredFeatures
+    u32(); // headerFlags
+    const revLen = u32();
+    assert(revLen <= 128);
+    pos += revLen;
+  }
 
   const nodeCount = u32();
   const drawCount = u32();
@@ -501,6 +511,10 @@ function parseAndValidateScene001(bytes) {
     if (m.maps[2] >= 0) assert.equal(textures[m.maps[2]].format, 0);
   }
 
+  if (magic === 'SCENE002') {
+    const extCount = u32();
+    assert.equal(extCount, 0);
+  }
   assert.equal(pos, bytes.byteLength, 'Unexpected trailing bytes in SCENE001 pack');
   return { nodes, draws, materials, vertices, indices, textures };
 }

@@ -1,0 +1,24 @@
+{
+  "format": "engine.materials.v1",
+  "project": "golden",
+  "scene": "cards",
+  "materials": {
+    "Paper": {
+      "base": [0.8, 0.72, 0.6, 1],
+      "roughness": 0.7,
+      "metallic": 0,
+      "doubleSided": true,
+      "albedo": "Ink"
+    },
+    "Pigment0": {
+      "extends": "Paper",
+      "base": [1, 0.025, 0.01, 1],
+      "coat": 0.3
+    },
+    "Pigment1": {
+      "extends": "Paper",
+      "base": [0.01, 0.025, 1, 1],
+      "albedo": ""
+    }
+  }
+}

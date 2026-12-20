@@ -151,13 +151,17 @@ void exercise(const std::filesystem::path& path) {
               fromBytes.deform.revision == 1,
           "Byte actor cannot skin");
 
-    // Options apply identically.
+    // Options apply identically when both supply the same sourceName.
+    const std::string pathName = path.string();
     for (const auto& bad : {ReadOptions{.signature = "BAD00001"}, ReadOptions{.meshSignature = "BAD00001"},
                             ReadOptions{.coordinateLimit = 1e-6f}}) {
         auto x = host(), y = host();
+        auto memBad = bad;
+        memBad.sourceName = pathName;
         const auto file = failure([&] { return appendActor(x, path, bad); });
-        const auto memory = failure([&] { return appendActor(y, all, bad); });
-        check(!file.empty() && file == memory && sameScene(x, host()) && sameScene(y, host()),
+        const auto memory = failure([&] { return appendActor(y, all, memBad); });
+        check(!file.empty() && file == memory && file.find(pathName) != std::string::npos &&
+                  sameScene(x, host()) && sameScene(y, host()),
               "Byte and file actors disagree on rejected options");
     }
 
@@ -178,14 +182,15 @@ void exercise(const std::filesystem::path& path) {
           "Accepted trailing rig bytes");
     check(sameScene(fromBytes, snapshot), "A failed byte append changed the scene");
 
-    // The file overload reports the same errors for the same bytes.
+    // The file overload reports the same errors prefixed with the file path.
     const auto scratch = std::filesystem::path(path).concat(".bytes-check");
+    const std::string scratchName = scratch.string();
     Scene other = host();
     writeFile(scratch, shortened);
-    check(failure([&] { return appendActor(other, scratch); }) == truncated,
+    check(failure([&] { return appendActor(other, scratch); }) == scratchName + ": " + truncated,
           "File and byte truncation errors differ");
     writeFile(scratch, longer);
-    check(failure([&] { return appendActor(other, scratch); }) == "Trailing data in asset pack",
+    check(failure([&] { return appendActor(other, scratch); }) == scratchName + ": Trailing data in asset pack",
           "File and byte trailing errors differ");
     std::filesystem::remove(scratch);
     check(sameScene(other, host()), "A failed file append changed the scene");

@@ -47,7 +47,8 @@ int main(int argc, char** argv) try {
     check(!data.empty(), "Use the starter's compiled robot.pack");
     const std::string robot(reinterpret_cast<const char*>(data.data()), data.size());
     const auto walk = robot.find("Walk");
-    check(robot.starts_with("SKIN0001") && walk != std::string::npos && robot.find("Walk", walk + 4) == std::string::npos,
+    check((robot.starts_with("SKIN0001") || robot.starts_with("SKIN0002")) && walk != std::string::npos &&
+              robot.find("Walk", walk + 4) == std::string::npos,
           "Expected the starter's original robot.pack with one Walk clip");
     auto revised = robot;
     revised.replace(walk, 4, "Pace");

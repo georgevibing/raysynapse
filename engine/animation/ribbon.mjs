@@ -3,7 +3,11 @@
 import assert from 'node:assert/strict';
 import { writeRig } from './pack.mjs';
 
-assert.equal(process.argv.length, 3, 'Usage: node ribbon.mjs output.rig');
+assert(
+  process.argv.length === 3 || (process.argv.length === 5 && process.argv[3] === '--tool-revision'),
+  'Usage: node ribbon.mjs output.rig [--tool-revision <rev>]',
+);
+const toolRevision = process.argv.length === 5 ? process.argv[4] : undefined;
 const corners = [-0.65, 0, 0.65].flatMap((y) => [-0.27, 0.27].map((x) => [x, y, 0.3]));
 const vertices = new Float32Array(
   corners.flatMap((p) => [...p, 0, 0, 1, 0, 0, 1, 0, 0, 1, 1, 1, 1, 1]),
@@ -66,4 +70,9 @@ const mesh = {
   vertices: [vertices],
   indices: [new Uint32Array([0, 1, 2, 2, 1, 3, 2, 3, 4, 4, 3, 5])],
 };
-writeRig(process.argv[2], rig, mesh, { name: 'Ribbon' });
+writeRig(
+  process.argv[2],
+  rig,
+  mesh,
+  toolRevision !== undefined ? { name: 'Ribbon', toolRevision } : { name: 'Ribbon' },
+);
