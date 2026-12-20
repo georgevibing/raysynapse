@@ -752,6 +752,21 @@ void finish() {
     walked.bias = .01f;
     require(!walked.sharesHistory(base), "A shadow bias change with the footprint still invalidates history");
 
+    // Packet::hostCut, which automatic exposure and the fog read, ignores Effects::sharesHistory.
+    {
+        using gpu::ExposureMode;
+        const glm::uvec2 size(320, 180);
+        const auto manual = ExposureMode::manual, automatic = ExposureMode::automatic;
+        require(!walked.sharesHistory(base) && !gpu::detail::hostCut(false, false, size, size, manual, manual),
+                "A settings change that cuts colour history must not set Packet::hostCut");
+        require(gpu::detail::hostCut(true, false, size, size, manual, manual), "ViewInput::cut sets Packet::hostCut");
+        require(gpu::detail::hostCut(false, true, size, size, manual, manual),
+                "The first frame or a reset sets Packet::hostCut");
+        require(gpu::detail::hostCut(false, false, size, {240, 135}, manual, manual), "A resize sets Packet::hostCut");
+        require(gpu::detail::hostCut(false, false, size, size, manual, automatic),
+                "An exposure mode change sets Packet::hostCut");
+    }
+
     auto stable = base;
     stable.recenter = true;
     const auto centred = gpu::detail::constants(packet, light, stable, 512, UINT32_MAX);
