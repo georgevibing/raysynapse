@@ -447,6 +447,7 @@ class RecipeHarness final : public host::Game {
     bool pickedHit = false;
     bool savedPng = false;
     bool didOneShot = false;
+    bool loadStarted = false, loadingShown = false;
     host::Input lastInput{};
     float lastDt = 1.f / 60.f;
 
@@ -481,7 +482,6 @@ class RecipeHarness final : public host::Game {
             badgeTex = static_cast<unsigned>(world->stage.materials(mdl)[0].albedo);
         }
         if (mode == "animation-graph") (void)charGraph.init(*world, world->models.front());
-        if (mode == "loading-state") loader.start(content / "models/robot.pack");
         if (mode == "pickup") {
             const std::array<vec3, 3> spots{{{0.f, 0.f, -2.f}, {2.f, 0.f, -2.f}, {2.f, 0.f, 0.f}}};
             pickups.spawn(*world, spots); // Exercises spawning in constructor before first sync().
@@ -492,6 +492,7 @@ class RecipeHarness final : public host::Game {
     void state(host::StateWriter& out) const override {
         if (mode == "pick-under-pointer") out.flag("hit", pickedHit);
         if (mode == "pickup") pickups.writeState(out);
+        if (mode == "loading-state") out.flag("loadingShown", loadingShown);
         if (mode == "save-screenshot") {
             writeShotMetadata(out, 7, "ok");
             out.flag("savedPng", savedPng);
@@ -609,7 +610,10 @@ class RecipeHarness final : public host::Game {
         }
         (void)world->stage.sync(*pipeline);
         if (mode == "loading-state") {
-            (void)loader.busy(*pipeline, world->stage, loadHud, loadFonts, loadFont, problem);
+            // Start at the first draw, so the first frames present while the pack still decodes: a slow load.
+            if (!loadStarted) loader.start(content / "models/robot.pack");
+            loadStarted = true;
+            loadingShown |= loader.busy(*pipeline, world->stage, loadHud, loadFonts, loadFont, problem);
         }
         if (mode == "text-and-counter") addScoreHud(hud, 42, position);
         if (mode == "pickup") pickups.drawHud(hud);
@@ -669,6 +673,8 @@ std::unique_ptr<host::Game> host::createGame(const gpu::Config& config, const st
       assert.equal(state.game.hit, true, 'pick-under-pointer must hit the robot in front of the camera');
     } else if (r.id === 'sun-shadow-cascades') {
       assert.equal(state.rendering.cascades, 4, 'sun-shadow-cascades must report 4 cascades');
+    } else if (r.id === 'loading-state') {
+      assert.equal(state.game.loadingShown, true, 'loading-state must present its loading screen while the pack decodes');
     } else if (r.id === 'save-screenshot') {
       assert.equal(state.game.score, 7);
       assert.equal(state.game.savedPng, true);

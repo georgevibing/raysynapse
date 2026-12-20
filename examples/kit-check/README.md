@@ -53,3 +53,43 @@ The same run draws a 480 m ground with four 2 × 10 × 2 m posts 2, 10, 40 and 1
 
 The thresholds are fixed. A failure names the frame, the point and its cascade.
 
+
+## Shadows on curved ground
+
+The default run and its check include this step. `kit-check <new folder> --receiver [--debug]` and `node examples/kit-check/check.mjs --receiver <folder>` run it alone. It looks for dark specks on curved ground lit by a low sun. In the browser use `--receiver --web <player folder> <new folder>`. [receiver.hpp](receiver.hpp) builds the scenes and [receiver.mjs](receiver.mjs) traces every pixel against the same triangles, so it knows which ground is lit without reading the renderer.
+
+The ground is a corrugated sheet (241 × 241 vertices, 0.5 m apart, height `3 sin(0.175 column) cos(0.125 row)`) and a saddle (`0.15 x z` over ±20 m). The sun is 5°, 11°, 25° and 60° up. Each view is drawn again after ten 10 cm camera steps. All of this runs with four sun cascades, with nested sun pages and with the single sun map, using the soft, compact and hard page filters at 1× and 4×.
+
+- **Specks.** A speck is a pixel of lit ground that is darker than the median of its 3 × 3 neighbourhood by more than 6 codes, when the same view without shadows is not darker there. Pixels within 4 px of a true shadow edge, the sky, a box, the edge of the fixture or a silhouette do not count. The count with silhouettes included is printed beside it. The quality limit is 0 in every view and every step, with cascades and with pages. It is not met yet, so the check prints `limit of 0 specks not met` with the count and does not fail. What fails the run is a **regression bound**: sun cascades at 1× may not exceed 22 specks over all 88 views for each filter. That is twice what they draw today. The shaders before 20 December 2026 drew about 10,570, so a return to the old comparison fails loudly. The sun map is reported without a limit.
+- **Contact.** A 5 cm cube stands on a flat plane and on the sheet. The sun is 11° and 60° up, as a point with no penumbra. The shadow must start within 1 texel of the cube. No pixel more than 1 texel from its sides and 2 texels from its far end may be lit.
+- **Leaks.** A wall 2 cm thick and 3 m tall must leave no lit pixel more than 2 texels inside its shadow.
+- **Thin casters.** A post 2 cm square and 2 m tall must keep a continuous shadow wherever a pixel is at most half the post's width.
+
+**What it finds today.** These are the counts over all 88 views, compared with the shaders before 20 December 2026:
+
+| Shadow | Before | Today |
+|---|---|---|
+| Soft cascades, 1× | 10,567 | 11 |
+| Soft cascades, 4× | 6,420 | 154 |
+| Soft nested pages, 1× | 818,150 | 19,225 |
+
+Contact, leaks, thin casters and the regression bound pass. The 0 limit is reported as not met. The [test log](../../docs/progress.md#specks-on-curved-ground-under-a-low-sun) has the counts and all four trials.
+
+## Volumetric fog
+
+`kit-check <new folder> --fog [--games] [--debug]` draws 293 shots of [volumetric fog](../../docs/fog.md) from [fog.hpp](fog.hpp) and writes `fog.json`, which lists each check with its reference and limit. `node examples/kit-check/check.mjs --fog <folder>` runs [fog.mjs](fog.mjs) on them. In the browser use `--fog --web <player folder> <new folder> [--games]`. `--games` moves `Effects::center` 1 mm a frame, as a game that centres the sun map on its player does; each shot ends at the same centre so compared shots match. Values are read through `Effects::measurement` exposed radiance, so they are linear and before display encoding. Every check has a control, a shot made to fail it, and the control must fail.
+
+- Beer-Lambert. Unlit emissive cards at 5, 20 and 80 m behind a non-scattering medium of 0.02 /m keep `exp(-0.02 d)` within 2%, with 1 and 4 samples. Control: the grid ends at 40 m.
+- In-scatter. Black cards at the same distances in a uniformly sunlit medium show `E·p·(1 − exp(-σ d))` within 5%. Control: half the albedo.
+- Shaft. Seen across a 1 m slit in a roof, orthographically, the beam is at least 5 times the shadow beside it and its edge is at most 2 froxels (16 px) from 10% to 90%. Control: the roof opened. In perspective, looking along the beam, the ratio holds with the sun map, shadow pages and sun cascades. Control: cascades that end before the room. For the sun map, pages and cascades, the beam's centre is within 5% of `E·p·(1 − exp(-σ 30 m))` and its half-way point within one froxel of the slit's edge, and one froxel outside the edge the fog is under a tenth of the beam. Controls: the reference read half a metre aside, the edge half a metre out, the roof opened.
+- Halo. A local light in a medium of 0.03 /m that only scatters matches single scattering, integrated numerically along each ray, within 10% where the ray passes 0.5, 1 and 2 m from the lamp. Control: twice the intensity. The same on the first frame after a cut (control: the doubled light's reference) and with a shadow page on the light. A local light and `Lighting::point` 2 m behind a wall, each with its page, leave the fog in front of the wall within one slice's in-scatter from behind it. Control: no page.
+- Depth order. A half-transparent pane at 20 m in front of a glowing card at 45 m reads what the fog in front of the pane, the pane and the fogged card give, within 2%, with 1 and 4 samples. Control: the fog applied in the wrong order. A box of fog between 25 and 35 m dims a pane behind it and leaves one in front of it, within 5%. Control: the two swapped.
+- Off. An empty medium draws the same bytes as a pipeline without `fogTile`. Control: a lit medium. The same with the bloom pyramid.
+- Ambient. Beside the beam the fog is `Fog::ambientScale · ambient · (1 − T)` within 5%. Control: scale 1 read against 0.5.
+- Stability. 90 still temporal frames after frame 30 have a 99th percentile per-pixel standard deviation of at most 1 SDR code. Control: every frame a cut and the extinction alternating between 0.05 and 0.07.
+- Pan. Three frames after an orthographic pan stops, no 8 × 8 block differs by more than 2 codes from the settled view. Control: settled 3 cm aside.
+- Cut. The first frame after a cut that moved the slit shows no old beam. Control: the frame before the move. Each signal that starts the fog again (`ViewInput::cut`, `Pipeline::reset`, a resize, a 3 m jump, a fog setting, an exposure step of 2.5) draws the same bytes as a new pipeline's first frame. Controls keep the history: no cut, a resize to the same size, a 2 m step, `Effects::center` moved 1 cm, an exposure step of 1.5.
+- Render target and resize. A target drawn between window frames matches the target drawn alone, a target resized and restored matches it too, and a view resized and resized back matches one that never was, within 2 codes. Controls: another view, and fog a fifth thicker. Reports give the fog's figure where the scene without fog is the same.
+- Refusals. Each refused combination throws and names both settings.
+
+The `-nofog` twins of the stability, pan, target and resize shots draw the same frames without fog and are reported beside them, so a difference the scene makes on its own is not taken for the fog's. Build with `-DKIT_CHECK_COST=ON` and run `kit-check --fog-cost` for the indicative D3D12 cost per grid.

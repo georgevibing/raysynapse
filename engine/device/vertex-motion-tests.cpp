@@ -158,17 +158,32 @@ void padding() {
         return float(seed >> 8) / 16777216.f * 2 - 1;
     };
     const glm::vec3 lo(-.5f, -1, -.25f), hi(.5f, 1, .25f);
-    for (int t = 0; t < 200; ++t) {
+    for (int t = 0; t < 201; ++t) {
         glm::mat4 world(1);
         for (int c = 0; c < 3; ++c)
             for (int r = 0; r < 3; ++r)
                 world[c][r] = next() * (t % 3 == 0 ? 10.f : t % 3 == 1 ? .1f : 1.f);
         world[3] = glm::vec4(next() * 5, next() * 5, next() * 5, 1);
+        if (t == 200) // A shear that carries all three mesh axes mostly onto world x.
+            world = glm::mat4(glm::vec4(1, .01f, 0, 0), glm::vec4(1, 0, .01f, 0), glm::vec4(1, 0, 0, 0), world[3]);
         if (std::abs(glm::determinant(glm::mat3(world))) < 1e-6f)
             continue;
         const Material m{.name = "random", .displacement = .3f};
         auto box = render::worldBounds(lo, hi, world);
         box.half += render::displacementPadding(m, world);
+        // The largest world move along axis i is d times the length of row i of the matrix, in the
+        // direction of that row. Move every corner by exactly that.
+        for (int i = 0; i < 3; ++i) {
+            const glm::vec3 row(world[0][i], world[1][i], world[2][i]);
+            require(render::displacementPadding(m, world) >= m.displacement * glm::length(row) * .9999f,
+                    "the padding covers the largest move along each world axis");
+            for (int corner = 0; corner < 8; ++corner) {
+                const glm::vec3 p(corner & 1 ? hi.x : lo.x, corner & 2 ? hi.y : lo.y, corner & 4 ? hi.z : lo.z);
+                const auto moved = glm::vec3(world * glm::vec4(p + glm::normalize(row) * m.displacement, 1));
+                require(glm::all(glm::lessThanEqual(glm::abs(moved - box.center), box.half * 1.0001f + 1e-5f)),
+                        "the extremal declared move leaves the padded world bounds");
+            }
+        }
         for (int k = 0; k < 50; ++k) {
             const glm::vec3 p(lo.x + (next() + 1) * .5f * (hi.x - lo.x), lo.y + (next() + 1) * .5f * (hi.y - lo.y),
                               lo.z + (next() + 1) * .5f * (hi.z - lo.z));

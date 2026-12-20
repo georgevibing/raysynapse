@@ -5,6 +5,7 @@ Target: `engine::device` · `#include <engine/device/pipeline.hpp>`
 Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 
 ## Free Functions, Enums and Constants
+- `inline constexpr const char* engine::gpu::terrainLayersShader = "terrain_layers"` — Name of the engine's terrain layer program in Quality::shaders.
 - `enum class engine::gpu::Tracing { raster, automatic, required }` — Automatic chooses hardware queries if available.
 - `enum class engine::gpu::PageFilter { soft, compact, hard }` — Edge filter for shadow pages, from best looking to cheapest.
 - `enum class engine::gpu::Measurement { none, illuminance, exposed }` — Diagnostic readouts bypass display encoding. The selected linear channel is the upper three bytes of its IEEE-754 value, most significant byte in red.
@@ -39,6 +40,8 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `std::vector<std::string> shaders{}` — Host surface shaders selected by Material::shader, in index order. Requires photometric raster.
 - `std::optional<RasterProfile> alternateRaster{}` — Reserve a second profile for direct photometric raster draws on the same display.
 - `bool outputPass = false` — Reserve the output pass for Effects::exposure automatic and setOutput HDR. Requires photometric raster and engine_stage_output.
+- `unsigned fogTile = 0` — Volumetric fog grid for Effects::fog: pixels per froxel across, zero for none, and slices in depth. Requires photometric raster and engine_stage_fog.
+- `unsigned fogSlices = 64`
 - `bool bloomPyramid = false` — Reserve the bloom pyramid for Finish::bloomFilter pyramid. Requires outputPass and engine_stage_bloom.
 
 ### `engine::gpu::Finish` — Optional display-stage finishing. Defaults preserve the stock Reinhard sRGB output.
@@ -89,6 +92,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `materials::Probes probes{}`
 - `bool guardHistory = false` — Photometric raster only.
 - `Exposure exposure{}` — Manual by default. Automatic needs Quality::outputPass.
+- `Fog fog{}` — Volumetric fog. Empty by default. Needs Quality::fogTile.
 - `float motionStart(unsigned firstDynamic, std::size_t drawCount) const`
 - `bool sharesHistory(Effects previous) const` — Surface inspection replaces scene colour before the history write.
 
@@ -109,13 +113,14 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `std::optional<std::uint64_t> localMemoryHeadroom() const noexcept` — Local budget minus current usage, in bytes, on the selected adapter.
 - `unsigned compiling() const noexcept` — Render pipelines the browser is still compiling in the background. Zero on Windows, where they are ready when the constructor returns. Drawing while this is not zero is correct, and compiles what the frame needs at that moment, which can hold the page for a second. To avoid that, skip drawing until it is zero.
 - `bool tracing() const` — True when hardware ray tracing (DXR) is active on this pipeline.
+- `bool editable() const` — Whether edit() takes scene edits: Tracing::raster, Quality::computeBend = false and Quality::materialMaps = false. render::checkTerrainDevice asks it.
 - `void resize(unsigned width, unsigned height)` — Resize the window targets in pixels.
 - `RasterProfile rasterProfile() const noexcept`
 - `bool selectRaster(RasterProfile profile)` — Select between frames.
 - `void reset()` — Clear temporal accumulation history (call after camera cuts or look switches).
 - `void setTargets(std::span<const RenderTarget> targets)` — Declare persistent offscreen views before recording a batch. Each target has independent camera cuts and linear history.
 - `std::uint64_t targetStorage(unsigned index) const noexcept` — Bytes charged for this configured target's images, or zero for an absent index. WebGPU reports logical texel storage.
-- `void present(const Hud& hud, glm::vec4 clear = {0, 0, 0, 1})`
+- `void present(const Hud& hud, glm::vec4 clear = {0, 0, 0, 1})` — Show the batch's targets through the HUD and present the window. Without a renderTo in the batch it shows only the clear colour (sRGB, like Lighting::clear) and the HUD, for a loading screen; it then restarts every target's history. Needs the same pipeline as setTargets: photometric raster, fixed maps and no compute bend.
 - `void setOutput(const Output& output)` — Choose SDR or HDR for the window between frames. Throws std::invalid_argument for invalid nits, or HDR without Quality::outputPass.
 - `OutputState output() const` — What the window presents now.
 - `std::optional<ExposureReading> exposure() const` — The newest exposure the GPU has finished for the window or a render target. Never waits. Empty before the first result.
@@ -125,6 +130,8 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `MaterialMapVersion cacheMaterialMaps(std::span<const MaterialMap> maps)` — A fresh nonempty replacement. A stale, foreign or unsubmitted version returns false without changing state.
 - `bool selectMaterialMaps(const MaterialMapVersion& version, bool enabled)`
 - `SceneStorage edit(const render::SceneEdit& change)` — The caller appended to the scene or rewrote part of it. Call between frames, after changing the arrays and before the next draw. Returns without waiting for the GPU: frames already submitted finish with the old data, and storage they still read is released when they are done. Throws std::invalid_argument before anything changes when the edit is not usable, and std::length_error naming the limit when the scene outgrows the device. D3D12 reports texture data that does not match its size as std::runtime_error, also before any change. Needs Tracing::raster, Quality::computeBend = false and Quality::materialMaps = false. With Quality::skinning, add or remove the actor before the call. A setup that did not follow a moved tail throws std::invalid_argument, and on WebGPU one that outgrew a storage buffer throws std::length_error, both before anything changes.
+- `std::uint64_t setTerrainLayers(unsigned material, const render::TerrainLayers& layers, const render::Terrain& terrain)` — Textured layers for terrain drawn with `material`, which must select terrainLayersShader in Quality::shaders (staged with engine_stage_terrain_layers). Copies the layers' maps into three texture arrays, the terrain's weight map into a texture sampled per pixel and the factors into a small buffer; the host can free its data after the call. Between frames only. D3D12 waits for the upload to finish; WebGPU queues it before the next frame. Throws std::invalid_argument naming the layer and field (render::checkTerrainLayers), the material or the setting before anything changes. At most 4 materials; calling it again for a material replaces its layers. Returns the bytes uploaded. Needs Tracing::raster and Quality::materialMaps = false.
+- `std::uint64_t paintTerrainLayers(unsigned material, const render::Terrain& terrain, std::uint32_t column, std::uint32_t row, std::uint32_t columns, std::uint32_t rows)` — Send a rectangle of the terrain's weight map after Terrain::paint changed it, in samples. Between frames. Does not wait for the GPU. Returns the bytes uploaded, 4 a sample.
 - `void setLights(std::span<const render::lights::Light> lights, render::lights::Options options = {})` — Copies the sources.
 - `render::lights::Stats lightStats() const`
 - `void setShadowPages(const render::shadows::Options& options)` — Only the selected sources use the page pool. Change options between frames. A pool too small for the selection throws std::invalid_argument naming Quality::shadowPages.
@@ -133,7 +140,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `void setTriangleOrder(std::optional<render::TriangleOrderLimits> limits)` — Optionally order split glass after culling and before the device sees the packet. Passing nullopt restores draw-centre ordering.
 - `render::TriangleOrderStats triangleOrderStats() const`
 - `template <class Policy = render::ScenePolicy> void draw(render::ViewInput input, const Lighting& lighting = {}, const Effects& effects = {}, Policy&& policy = Policy{}, const render::Bend* bend = nullptr, FrameStats::Totals* stats = nullptr)` — Lighting changes invalidate history unless continuous motion is declared. Optional snapshot is overwritten, never retained. views == 1 only after a successful submission.
-- `template <class Policy = render::ScenePolicy> void renderTo(unsigned target, render::ViewInput input, const Lighting& lighting = {}, const Effects& effects = {}, Policy&& policy = Policy{}, FrameStats::Totals* stats = nullptr)`
+- `template <class Policy = render::ScenePolicy> void renderTo(unsigned target, render::ViewInput input, const Lighting& lighting = {}, const Effects& effects = {}, Policy&& policy = Policy{}, FrameStats::Totals* stats = nullptr)` — Draw one offscreen view into the batch.
 - `void capture(const std::filesystem::path& path) const` *(Windows only)* — Save the last presented frame as an 8-bit PNG at path (Windows only; waits for GPU).
 
 ### `engine::gpu::Exposure` — Per-frame, per-view metering. Automatic meters the scene luminance on the GPU after the temporal resolve, takes the mean log luminance between two percentiles of the pixels that are not black, and adapts towards it. Every EV value is EV100 at ISO 100 with the reflected-light constant K = 12.5 and the 1.2 lens factor of render::photometry::Camera, so the gain is 1 / (1.2 * 2^EV100).

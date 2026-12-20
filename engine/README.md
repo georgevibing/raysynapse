@@ -10,7 +10,7 @@ The host supplies all content. Use [particle emitters](../docs/fx-runtime.md), [
 
 | Target | Enable | Role |
 |---|---|---|
-| [`engine::render`](render/README.md) | Always | Scene, camera, frame preparation and indexed passes with GLM only |
+| [`engine::render`](render/README.md) | Always | Scene, camera, frame preparation, indexed passes and [heightfield terrain](../docs/terrain.md) with GLM only |
 | [`engine::assets`](assets/README.md) | `ENGINE_BUILD_ASSETS` | Read generated packs and static glTF converted offline |
 | [`engine::assets-stream`](../docs/loading.md) | Assets, link explicitly | Load packs in the background where threads are available. Cooperative decode can take a full frame |
 | [`engine::device`](device/README.md) | `ENGINE_BUILD_DEVICE` | Direct3D 12 or WebGPU, Slang shaders, lighting and presentation |

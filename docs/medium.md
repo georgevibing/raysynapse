@@ -2,6 +2,8 @@
 
 **Experimental.** Supply the density, lighting and refractive index of your material. These small functions work on a ray you already trace. You choose the field, camera, sample count and draw pass. They allocate no buffers and enable no effect by default.
 
+The Pipeline's [volumetric fog](fog.md) integrates its froxel columns with these closed forms, and its CPU tests compare against them.
+
 ## Send light through a coloured slab
 
 Link [`engine::render`](fx-runtime.md) and try this C++23 program. A filter between a lamp and the slab transmits half the lamp's power. The slab scatters green more strongly than red and absorbs blue.

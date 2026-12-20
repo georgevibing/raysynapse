@@ -3,6 +3,8 @@ project(KitCheck LANGUAGES CXX)
 set(RAYSYNAPSE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." CACHE PATH "RaySynapse checkout")
 set(ENGINE_BUILD_DEVICE ON)
 set(ENGINE_BUILD_TEXT ON)
+set(ENGINE_BUILD_ASSETS ON)    # With animation: the stage, for the terrain check on a Stage.
+set(ENGINE_BUILD_ANIMATION ON)
 set(BUILD_TESTING OFF)
 add_subdirectory("${RAYSYNAPSE_ROOT}/engine" renderer)
 option(KIT_CHECK_COST "Add kit-check --cost, which times materialVertex with D3D12 timestamps" OFF)
@@ -14,16 +16,19 @@ set(folder "${CMAKE_CURRENT_BINARY_DIR}/player")
 set(starter "${CMAKE_CURRENT_SOURCE_DIR}/../starter/template")
 add_executable(kit-check main.cpp)
 set_target_properties(kit-check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${folder}")
-target_link_libraries(kit-check PRIVATE engine::device engine::text)
+target_link_libraries(kit-check PRIVATE engine::device engine::text engine::stage)
 engine_stage_forward(kit-check)
 engine_stage_pipeline(kit-check)
 engine_stage_photometric(kit-check)
 engine_stage_output(kit-check)
+engine_stage_fog(kit-check) # The fog check.
 engine_stage_bloom(kit-check) # kit-check --bloom: the bloom pyramid.
 engine_stage_atmosphere(kit-check) # The exposure check's atmosphere steps.
+engine_stage_page_filters(kit-check) # kit-check --receiver: compact and hard page filters.
 engine_stage_material(kit-check NAME toon SOURCE "${starter}/shaders/toon.slang")
 engine_stage_material(kit-check NAME dissolve SOURCE "${starter}/shaders/dissolve.slang")
 engine_stage_material(kit-check NAME wave SOURCE wave.slang VERTEX)
+engine_stage_terrain_layers(kit-check) # The terrain check's textured layers.
 engine_stage_skinning(kit-check) # The vertex check poses a bar on the GPU.
 if(KIT_CHECK_COST AND NOT EMSCRIPTEN)
     engine_stage_material(kit-check NAME still SOURCE still.slang)

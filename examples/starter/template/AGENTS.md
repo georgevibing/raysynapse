@@ -25,7 +25,7 @@ Long-running commands (`./dev --json`, `./dev serve --json`) print one JSON `"ev
 - [main.cpp](main.cpp) — game rules, camera, lighting, input handling and `Game::state(host::StateWriter&)` for custom state assertions.
 - [game.json](game.json) — player model, animation actions, sky, sun, scenery placement, material overrides and HUD text (validated strictly against [game.schema.json](game.schema.json)).
 - [moves.hpp](moves.hpp) — player animation graph (blend spaces, transitions, look-at).
-- [raster.hpp](raster.hpp) — quality presets: sun shadow cascades (`cascades`, `pageSize`, `sunDistance`), automatic exposure (`autoExposure`), shadow map size and bloom.
+- [raster.hpp](raster.hpp) — quality presets: sun shadow cascades (`cascades`, `pageSize`, `sunDistance`), automatic exposure (`autoExposure`), volumetric fog (`fogTile`, `fogExtinction`, off by default), shadow map size and bloom.
 - `models/` — `.glb` files (player and scenery). Export walks in place; apply transforms in Blender.
 - `shaders/` — Slang surface shaders (list names in `CMakeLists.txt` and `Quality::shaders`).
 - `fonts/` — TTF fonts for HUD text.
@@ -46,13 +46,13 @@ Long-running commands (`./dev --json`, `./dev serve --json`) print one JSON `"ev
 - **Models live in `models/`:** reference them by bare filename (e.g. `"robot.glb"`), case-sensitively. Never include `models/` in `game.json` values.
 - **Actions match `GAME_ACTIONS`:** every action listed in `GAME_ACTIONS` in [CMakeLists.txt](CMakeLists.txt) must exist under `player.actions` in [game.json](game.json) for animated models.
 - **Custom state for assertions:** override `void state(host::StateWriter& out) const override` in [main.cpp](main.cpp) to add fields (score, health, mode) under `"game"` in state JSON.
-- **Starter HUD layout and greeting cycle:** `host::Overlay` draws the greeting at `y=22` (cycles 6 languages every 2 s by elapsed time, not OS locale: `Hello!`, `Γειά σου!`, `Привет!`, `こんにちは`, `你好`, `안녕하세요`), `game.json` lines at `y=84..114`, status at `y=142..166`, animation errors at `y=500` and `./dev` reload `problem` at `y=560`. Queue custom HUD items via `hud.text(...)` (safe band `y=195..460`, `Overlay::safeTop..safeBottom`), `hud.rect(...)`, `hud.sprite(...)` or `hud.append(...)` rather than calling `pipeline->setHud(...)` directly.
+- **Starter HUD layout and greeting cycle:** `host::Overlay` draws the greeting at `y=22` (cycles 6 languages every 2 s by elapsed time, not OS locale: `Hello!`, `Γειά σου!`, `Привет!`, `こんにちは`, `你好`, `안녕하세요`), `game.json` lines at `y=84..114`, status at `y=142..166`, animation errors at `y=500` and `./dev` reload `problem` at `y=560`. Queue custom HUD items via `hud.text(...)` (safe band `y=195..460` for text up to 32 px, `Overlay::safeTop..safeBottom`), `hud.rect(...)`, `hud.sprite(...)` or `hud.append(...)` rather than calling `pipeline->setHud(...)` directly.
 - **Input script steps (`./dev shot --input`):** fixed `60` Hz step by default (`1/fps` s/frame; starter `walkSpeed` = `4` m/s, `arenaLimit` = `±14` m in `main.cpp`; defaults to `--windows` on Windows, `--web` elsewhere). JSON array of `{"shot":"name"}`, `{"wait":s}` (or `{"wait":true,"frames":n}`), `{"hold":"key","seconds":s}` (`"frames":n`), `{"press":"key"}`, `{"stick":[x,y],"seconds":s}`, `{"look":[dx,dy],"seconds":s}`. Valid keys match `host::Key`: `w`, `a`, `s`, `d`, `up`, `left`, `down`, `right`, `q`, `e`, `space`, `enter`, `shift`, `backtick`, `digit1`..`digit6` (`digit5` HDR, `digit6` auto exposure). `stick: [x, y]` is quantised to `w`/`a`/`s`/`d` outside a `0.25` deadzone.
 - **State JSON shape (UTF-8):** state files are UTF-8 (contain multilingual HUD text). Player is `"name":"player"`, scenery uses its model name, and extra `stage.spawn(...)` copies also use the model name (e.g. `"robot.pack"`), so count copies via `game` or `objects.length`. HUD text lives in `hud.lines`; custom fields live in `game` (also echoed in `shot --json` as `shots[*].game`):
 ```json
 {
   "frame": 1, "elapsedSeconds": 0.0166667, "quality": "high", "locale": "en-US",
-  "rendering": { "cascades": 4, "autoExposure": true, "textureFormats": "srgb8" },
+  "rendering": { "cascades": 4, "autoExposure": true, "fog": false, "textureFormats": "srgb8" },
   "renderSize": { "width": 1280, "height": 720 },
   "camera": { "eye": [0, 2.1, 4.2], "direction": [0, -0.285227, -0.95846], "fovY": 0.75, "aspect": 1.77778, "near": 0.05, "far": 120 },
   "stats": { "draws": 7, "triangles": 4216, "opaqueCalls": 7, "opaqueTriangles": 4216, "transparentCalls": 0, "transparentTriangles": 0, "instances": 7 },
@@ -65,7 +65,7 @@ Long-running commands (`./dev --json`, `./dev serve --json`) print one JSON `"ev
   "game": {}
 }
 ```
-- **Compressed textures on package:** `./dev`, `check` and `shot` pack fast offline textures; `./dev package` packs compressed UASTC textures (needs Basis cache via `node engine/assets/basis.mjs --fetch` or `RAYSYNAPSE_BASIS_DIR`, else reports `RS-BUILD-BASIS-CACHE`). State JSON reports `rendering.cascades`, `rendering.autoExposure` and `rendering.textureFormats`.
+- **Compressed textures on package:** `./dev`, `check` and `shot` pack fast offline textures; `./dev package` packs compressed UASTC textures (needs Basis cache via `node engine/assets/basis.mjs --fetch` or `RAYSYNAPSE_BASIS_DIR`, else reports `RS-BUILD-BASIS-CACHE`). State JSON reports `rendering.cascades`, `rendering.autoExposure`, `rendering.fog` and `rendering.textureFormats`.
 - **No-GPU machines (Linux containers):** `./dev check`, `./dev shot` and running the player do not work yet without a hardware GPU (software WebGPU loses the device after 3–7 frames and reports `RS-RUN-SOFTWARE-ADAPTER`; see `docs/roadmap.md#parked-issues`). Without a GPU you can still run `./dev build`, shader compilation, `./dev doctor`, `./dev docs` and Node tests.
 - **Never edit the pinned renderer:** run `./dev doctor --json` and check `checks.renderer.root` for where the renderer lives on disk.
 

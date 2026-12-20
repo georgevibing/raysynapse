@@ -129,6 +129,7 @@ struct StateSnapshot {
     std::uint32_t localLights = 0;
     unsigned cascades = 0;
     bool autoExposure = false;
+    bool fog = false;
     bool hostOverlay = false;
     bool problemChannel = false;
     std::vector<std::string> hudLines;
@@ -144,6 +145,7 @@ inline void fillState(StateSnapshot& out, const World& world, const Observed& ob
     out.localLights = observed.localLights;
     out.cascades = observed.cascades;
     out.autoExposure = observed.autoExposure;
+    out.fog = observed.fog;
     out.hostOverlay = detail::observedHud().hostOverlay;
     out.problemChannel = detail::observedHud().problemChannel;
     out.hudLines = detail::observedHud().lines;
@@ -226,6 +228,8 @@ inline std::string serializeStateJson(Game& game, unsigned frame, double elapsed
     out += std::to_string(snap.cascades);
     out += ",\"autoExposure\":";
     out += snap.autoExposure ? "true" : "false";
+    out += ",\"fog\":";
+    out += snap.fog ? "true" : "false";
     out += ",\"textureFormats\":";
     appendJsonString(out, uploadedFormats);
     out += "},\"renderSize\":{\"width\":";

@@ -7,9 +7,19 @@
 //   node check.mjs --exposure <capture directory from kit-check --exposure>
 //   node check.mjs --exposure --web <player folder> <new directory>
 //   node check.mjs --agree <exposure directory> <exposure directory>
+// Thin detail in motion under temporal antialiasing against a converged reference. See temporal.mjs.
+//   node check.mjs --temporal <capture directory from kit-check --temporal>
+//   node check.mjs --temporal --web <player folder> <new directory>
+// Add --gates to fail on the frozen gates that are not met.
+// Volumetric fog against the references kit-check --fog writes beside its shots (fog.mjs).
+//   node check.mjs --fog <capture directory from kit-check --fog>
+//   node check.mjs --fog --web <player folder> <new directory> [--games]
 // The bloom pyramid on a moving point, every resolve program and output route. See bloom.mjs.
 //   node check.mjs --bloom <capture directory from kit-check --bloom>
 //   node check.mjs --bloom --web <player folder> <new directory>
+// Shadow receivers on curved ground under a low sun. See receiver.mjs.
+//   node check.mjs --receiver <capture directory from kit-check --receiver>
+//   node check.mjs --receiver --web <player folder> <new directory>
 // --web needs Playwright. Set PLAYWRIGHT_PATH if it is installed elsewhere.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -19,10 +29,15 @@ import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import { PNG } from 'pngjs';
 import { checkBloom } from './bloom.mjs';
+import { checkTemporal, W, H, MARGIN, EVENT } from './temporal.mjs';
 import { reach } from './reach.mjs';
+import { checkReceiver } from './receiver.mjs';
 import * as vertex from './vertex.mjs';
+import * as fog from './fog.mjs';
+import * as terrain from './terrain.mjs';
 
-const FRAMES = ['whole', 'half', 'gone', 'hidden', 'stock', 'toon', 'text', 'late', 'flood', 'after', 'feed', 'device'];
+const FRAMES = ['whole', 'half', 'gone', 'hidden', 'stock', 'toon', 'text', 'late', 'flood', 'after', 'feed', 'loading',
+  'device'];
 const PANEL = [10, 10, 440, 310]; // Opaque HUD panel that holds the multilingual text.
 // The sun map, nested shadow pages and camera-fitted sun cascades.
 const MODES = ['sun', 'pages', 'cascades'];
@@ -103,6 +118,39 @@ async function capture(player, out) {
   }
 }
 
+// One page per receiver setup: its frames, then receiver-<setup>.json.
+async function captureReceiver(player, out) {
+  mkdirSync(out, { recursive: true });
+  const { browser, open, close } = await serve(player);
+  try {
+    for (let setup = 0, count = 1; setup < count; ++setup) {
+      const page = await browser.newPage({ viewport: { width: 960, height: 540 }, deviceScaleFactor: 1 });
+      await open(page, `?receiver=${setup}`);
+      const ready = await page.evaluate(() => window.ready);
+      const meta = await page.evaluate(() => window.frames);
+      count = meta.setups.length;
+      console.log(`receiver ${meta.setup}`, JSON.stringify(ready));
+      writeFileSync(join(out, `receiver-${meta.setup}.json`), JSON.stringify(meta));
+      for (const [i, frame] of meta.frames.entries()) {
+        await page.evaluate((index) => window.draw(index), i);
+        writeFileSync(join(out, `receiver-${meta.setup}-${frame.name}.png`), await page.locator('#view').screenshot());
+      }
+      await page.close();
+    }
+  } finally {
+    await close();
+  }
+}
+
+function receivers(dir) {
+  const { results, failures, unmet } = checkReceiver(dir);
+  for (const line of results) console.log(line);
+  assert.equal(failures.length, 0, `receiver: ${failures.length} failures\n${failures.join('\n')}`);
+  console.log('receiver: contacts attached, wall and post shadows whole, cascade specks within the regression bound');
+  // The frozen limit is 0 specks in every view. Until it is met, report it without failing.
+  for (const line of unmet) console.log(`receiver: limit of 0 specks not met: ${line}`);
+}
+
 async function captureExposure(player, out, kind = 'exposure') {
   mkdirSync(out);
   const { browser, open, close } = await serve(player);
@@ -130,6 +178,35 @@ async function captureExposure(player, out, kind = 'exposure') {
       steps.push(step);
     }
     writeFileSync(join(out, `${kind}.json`), JSON.stringify({ steps }));
+  } finally {
+    await close();
+  }
+}
+
+// Thin detail in motion: every frame of every step at the size it draws. See temporal.mjs.
+async function captureTemporal(player, out) {
+  mkdirSync(out);
+  const { browser, open, close } = await serve(player);
+  try {
+    const page = await browser.newPage({ viewport: { width: 960, height: 540 }, deviceScaleFactor: 1 });
+    await open(page, '?temporal');
+    console.log('temporal', JSON.stringify(await page.evaluate(() => window.ready)));
+    const steps = [];
+    for (let i = 0; ; ++i) {
+      const step = await page.evaluate((s) => window.temporalStep(s), i);
+      if (!step) break;
+      for (let frame = 0; frame < step.frames; ++frame) {
+        const scale = step.event === 'reference' ? step.samples : 1;
+        const small = step.event === 'resize' && frame >= EVENT && frame < EVENT + 3;
+        const [width, height] = step.event === 'reference' ? [(W + MARGIN) * scale, H * scale]
+          : small ? [W * 3 / 4, H * 3 / 4] : [W, H];
+        await page.setViewportSize({ width: Math.max(width, 960), height: Math.max(height, 540) });
+        await page.evaluate(([s, f, w, h]) => window.temporalFrame(s, f, w, h), [i, frame, width, height]);
+        writeFileSync(join(out, `${step.name}-${frame}.png`), await page.locator('#view').screenshot());
+      }
+      steps.push(await page.evaluate((s) => window.temporalStep(s), i));
+    }
+    writeFileSync(join(out, 'temporal.json'), JSON.stringify({ steps }));
   } finally {
     await close();
   }
@@ -383,7 +460,16 @@ function check(dir) {
     same('gone', 'hidden'); // Nothing left behind in the view or in any shadow.
     assert(differ('half', 'whole') > 5000 && differ('half', 'gone') > 2000, `${mode}: dissolve`);
     assert(differ('toon', 'stock') > 10000, `${mode}: toon`);
-    for (const other of ['late', 'after', 'feed', 'device']) same('text', other, PANEL);
+    for (const other of ['late', 'after', 'feed', 'loading', 'device']) same('text', other, PANEL);
+    // A present with no view, over a window that showed the scene: black, the default clear,
+    // everywhere outside the HUD.
+    let background = 0;
+    for (let y = 320; y < 540; ++y)
+      for (let x = 0; x < 960; ++x) {
+        const at = (y * 960 + x) * 4;
+        if (image.loading[at] || image.loading[at + 1] || image.loading[at + 2]) ++background;
+      }
+    assert.equal(background, 0, `${mode}: the loading frame shows ${background} pixels that are not the clear colour`);
     let lit = 0;
     for (let y = 20; y < 240; ++y)
       for (let x = 24; x < 300; ++x) if (image.text[(y * 960 + x) * 4] > 128) ++lit;
@@ -392,6 +478,7 @@ function check(dir) {
   }
   vertex.check(dir);
   reach(dir);
+  receivers(dir);
 }
 
 function bloom(dir) {
@@ -400,8 +487,28 @@ function bloom(dir) {
   console.log('bloom: pyramid halo, routes, variants, flat card, dark field and refusals passed');
 }
 
+// Measures the stock resolve. Fails on a regression: history across a cut, a second target changing
+// the first, or a walk that loses history. The frozen gates of docs/qualification.md are not met by
+// the stock path and are listed; --gates fails on them too.
+function temporal(dir, strict = true) {
+  const { results, gates } = checkTemporal(dir, { strict });
+  for (const line of results) console.log(line);
+  console.log(`temporal: cuts, render targets and the walk passed; ${gates.length} frozen gate results ` +
+    `not met by the stock resolve (docs/roadmap.md#parked-issues)`);
+}
+
 const args = process.argv.slice(2);
-if (args[0] === '--bloom' && args[1] === '--web' && args.length === 4) {
+const gates = args.includes('--gates') ? 'gates' : true;
+if (gates === 'gates') args.splice(args.indexOf('--gates'), 1);
+if (args[0] === '--receiver' && args[1] === '--web' && args.length === 4) {
+  await captureReceiver(args[2], args[3]);
+  receivers(args[3]);
+} else if (args[0] === '--receiver' && args.length === 2) receivers(args[1]);
+else if (args[0] === '--temporal' && args[1] === '--web' && args.length === 4) {
+  await captureTemporal(args[2], args[3]);
+  temporal(args[3], gates);
+} else if (args[0] === '--temporal' && args.length === 2) temporal(args[1], gates);
+else if (args[0] === '--bloom' && args[1] === '--web' && args.length === 4) {
   await captureExposure(args[2], args[3], 'bloom');
   bloom(args[3]);
 } else if (args[0] === '--bloom' && args.length === 2) bloom(args[1]);
@@ -409,9 +516,18 @@ else if (args[0] === '--exposure' && args[1] === '--web' && args.length === 4) {
   await captureExposure(args[2], args[3]);
   checkExposure(args[3]);
 } else if (args[0] === '--exposure' && args.length === 2) checkExposure(args[1]);
+else if (args[0] === '--fog' && args[1] === '--web' && (args.length === 4 || (args.length === 5 && args[4] === '--games'))) {
+  await fog.capture(serve, args[2], args[3], args[4] === '--games');
+  fog.check(args[3]);
+} else if (args[0] === '--fog' && args.length === 2) fog.check(args[1]);
 else if (args[0] === '--agree' && args.length === 3) agree(args[1], args[2]);
+else if (args[0] === '--terrain' && args[1] === '--web' && args.length === 4) {
+  await terrain.capture(serve, args[2], args[3]);
+  terrain.check(args[3]);
+} else if (args[0] === '--terrain' && args.length === 2) terrain.check(args[1]);
 else if (args[0] === '--web' && args.length === 3) {
   await capture(args[1], args[2]);
+  await captureReceiver(args[1], args[2]);
   check(args[2]);
 } else if (args.length === 1 && !args[0].startsWith('-')) check(args[0]);
-else throw Error('Usage: node check.mjs <capture directory> | --web <player folder> <new directory> | --exposure [--web <player folder>] <directory> | --agree <directory> <directory> | --bloom [--web <player folder>] <directory>');
+else throw Error('Usage: node check.mjs <capture directory> | --web <player folder> <new directory> | --exposure [--web <player folder>] <directory> | --agree <directory> <directory> | --fog [--web <player folder>] <directory> | --bloom [--web <player folder>] <directory> | --terrain [--web <player folder>] <directory> | --receiver [--web <player folder>] <directory> | --temporal [--gates] [--web <player folder>] <directory>');
