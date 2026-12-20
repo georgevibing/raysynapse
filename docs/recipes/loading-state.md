@@ -30,7 +30,7 @@ struct LevelLoader {
         hud.clear();
         const std::string msg = pending ? "Compiling shaders (" + std::to_string(pending) + ")..." : "Loading level...";
         engine::text::draw(hud, fonts, font, msg, {32.f, 32.f}, {.size = 24.f});
-        pipeline.present(hud, {0.06f, 0.08f, 0.12f, 1.f});
+        pipeline.present(hud); // Black: the window's clear hint on Windows.
         return true;
     }
 };
@@ -38,7 +38,7 @@ struct LevelLoader {
 
 ## What you should see
 
-While the background pack decodes or WebGPU finishes compiling shaders, the window presents a responsive loading screen instead of freezing, then seamlessly enters gameplay once ready.
+While the background pack decodes or WebGPU finishes compiling shaders, the window presents a responsive loading screen instead of freezing, then seamlessly enters gameplay once ready. `present` with no view in the batch shows only the clear colour and the HUD, so the loading screen needs no scene. Keep the clear black: on Windows another colour takes a slower clear and the debug layer reports warning 820. For a coloured screen, draw a full-window HUD rectangle first. Before 20 December 2026 it threw "Render at least one view before present" whenever the pack was still loading.
 
 ## Likely mistakes
 

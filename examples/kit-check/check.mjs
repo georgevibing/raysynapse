@@ -31,7 +31,8 @@ import { reach } from './reach.mjs';
 import * as vertex from './vertex.mjs';
 import * as fog from './fog.mjs';
 
-const FRAMES = ['whole', 'half', 'gone', 'hidden', 'stock', 'toon', 'text', 'late', 'flood', 'after', 'feed', 'device'];
+const FRAMES = ['whole', 'half', 'gone', 'hidden', 'stock', 'toon', 'text', 'late', 'flood', 'after', 'feed', 'loading',
+  'device'];
 const PANEL = [10, 10, 440, 310]; // Opaque HUD panel that holds the multilingual text.
 // The sun map, nested shadow pages and camera-fitted sun cascades.
 const MODES = ['sun', 'pages', 'cascades'];
@@ -421,7 +422,16 @@ function check(dir) {
     same('gone', 'hidden'); // Nothing left behind in the view or in any shadow.
     assert(differ('half', 'whole') > 5000 && differ('half', 'gone') > 2000, `${mode}: dissolve`);
     assert(differ('toon', 'stock') > 10000, `${mode}: toon`);
-    for (const other of ['late', 'after', 'feed', 'device']) same('text', other, PANEL);
+    for (const other of ['late', 'after', 'feed', 'loading', 'device']) same('text', other, PANEL);
+    // A present with no view, over a window that showed the scene: black, the default clear,
+    // everywhere outside the HUD.
+    let background = 0;
+    for (let y = 320; y < 540; ++y)
+      for (let x = 0; x < 960; ++x) {
+        const at = (y * 960 + x) * 4;
+        if (image.loading[at] || image.loading[at + 1] || image.loading[at + 2]) ++background;
+      }
+    assert.equal(background, 0, `${mode}: the loading frame shows ${background} pixels that are not the clear colour`);
     let lit = 0;
     for (let y = 20; y < 240; ++y)
       for (let x = 24; x < 300; ++x) if (image.text[(y * 960 + x) * 4] > 128) ++lit;

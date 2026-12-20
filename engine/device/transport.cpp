@@ -225,8 +225,10 @@ void Pipeline::setTargets(std::span<const RenderTarget> list) {
 }
 
 void Pipeline::present(const Hud& hud, glm::vec4 clear) {
-    if (!batch)
-        throw std::logic_error("Render at least one view before present");
+    // With no view drawn the window shows the clear colour and the HUD: a loading screen.
+    if (!batch && (!photometric || tracing() || !mapState.empty() || bendSize))
+        throw std::logic_error("A present without views needs photometric raster with fixed maps and no compute "
+                               "bend. Otherwise draw a view with setHud");
     presentTargets(hud, clear);
     for (auto& view : views) {
         if (!view->used)

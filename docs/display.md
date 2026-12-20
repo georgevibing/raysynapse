@@ -138,8 +138,9 @@ void drawViews(gpu::Pipeline& pipeline, const std::array<render::Perspective, 3>
 
 Expect the torch cone in all three views, sun shadows under your casters and a map without perspective. The torch casts no shadow until you [reserve shadow pages](#cast-spotlight-shadows-in-every-view). [Night Shift](../examples/game/game.hpp) uses the same calls in `Game::draw`, with its room lamps and flashlight in `Game::lightRoom` and its shadow volume in `Game::configureLighting`.
 
+- **Loading screens.** `present` with no `renderTo` in the batch clears the window to its `clear` colour and draws the HUD. The colour is display-encoded, like a HUD colour. On Windows the window is created with an opaque black clear hint: another colour clears more slowly and the debug layer reports warning 820, so draw a full-window HUD rectangle for a coloured screen. It restarts every target's history and needs the same photometric raster pipeline as render targets.
 - **Order and persistence.** Draw feeds first, as with the Device. A target that you skip keeps its image and starts fresh history on its next draw. A window frame drawn with `Pipeline::draw` counts as a frame every target skipped: a target drawn between window frames restarts its history each time and shows a single, aliased jittered sample, with no saving in cost. To antialias a target over time, draw it with `renderTo` in every batch and show the window as a target through `present`, as [District](../examples/district/main.cpp) does with its monitor. Passing the same set again does nothing. A changed set starts every target black, undrawn and without history.
-- **Cuts and resets.** Set `ViewInput::cut` for a jump in that camera. Changing `Effects` other than `finish`, or the exposure, restarts history for the view that uses it. Without `continuousLighting`, a changed light set restarts every view. `reset()` also restarts them all.
+- **Cuts and resets.** Set `ViewInput::cut` for a jump in that camera. Changing `Effects` other than `finish`, `exposure`, `fog` or the sun map's footprint (`center`, `extent`), or changing `Lighting::exposure`, restarts history for the view that uses it. Without `continuousLighting`, a changed light set restarts every view. `reset()` also restarts them all.
 - **Resize.** `Pipeline::resize` changes only the window images and restarts all history. Call `setTargets` too if your targets follow the window.
 - **Per-view settings.** Lights stay set until the next `setLights`. `Lighting`, `Effects` and the draw policy belong to each `renderTo`, so you can keep [depth of field and motion blur](game-optics.md) on the player alone. [Local probes](local-probes.md) are also passed in `Effects` and need a baked environment.
 - **Cameras.** Perspective and [parallel](cameras.md#light-a-parallel-view) views can share a frame. A parallel view rejects `Quality::reversedDepth`, an atmosphere and active ray tracing.
@@ -190,7 +191,7 @@ Each set of targets may use up to **768 MiB**, on top of the limits of 16 target
 | `renderTo` throws `std::invalid_argument` | Correct the target, size, camera, lighting or effects and repeat that view. Earlier views stay recorded |
 | `present` rejects the HUD | The views stay recorded. Correct the `Hud` or pass an empty one and call `present` again |
 | `setShadowPages` asks you to present offscreen views | Choose shadowed lights before the first `renderTo` of a frame |
-| `present` reports no views | Call `renderTo` at least once first |
+| `present` without a view asks for photometric raster | A frame with only the HUD needs the same pipeline as render targets. Otherwise draw a view with `setHud` |
 | `draw` or `setTargets` asks you to present | Finish the recorded views with `present` |
 | A `hud-vs` or `hud-ps` file is missing | Add `engine_stage_hud(my_player)` and rebuild |
 | "Recreate the pipeline after a failed submission" | Direct3D 12 stopped partway through a frame. Destroy the pipeline and build a new one |

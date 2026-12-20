@@ -36,8 +36,8 @@ namespace fs = std::filesystem;
 constexpr unsigned width = 960, height = 540;
 // In draw order. Names become file names.
 constexpr std::array frames{"whole", "half", "gone",  "hidden", "stock",    "toon",
-                            "text",  "late", "flood", "after",  "feed",  "device"};
-enum Frame { whole, half, gone, hidden, stock, toon, withText, late, flood, after, feed, forward };
+                            "text",  "late", "flood", "after",  "feed",  "loading", "device"};
+enum Frame { whole, half, gone, hidden, stock, toon, withText, late, flood, after, feed, loading, forward };
 
 std::vector<std::byte> read(const fs::path& path) {
     std::ifstream in(path, std::ios::binary);
@@ -169,6 +169,13 @@ struct Check {
             pipeline->setHud({});
             pipeline->setTargets(std::span(&view, 1));
             pipeline->renderTo(0, camera(), light, effects);
+            pipeline->present(hud);
+            return;
+        }
+        if (frame == loading) { // No view in the batch: the clear colour and the HUD, as a loading screen.
+            hud.clear();
+            write({24, 20}, 26); // Without the target, which still holds the feed frame.
+            pipeline->setHud({});
             pipeline->present(hud);
             return;
         }

@@ -251,6 +251,10 @@ class Pipeline final {
     // D3D12 includes allocation padding. WebGPU reports logical texel storage.
     // Excludes shared resources, transient replacements and driver overhead.
     [[nodiscard]] std::uint64_t targetStorage(unsigned index) const noexcept;
+    // Show the batch's targets through the HUD and present the window. Without a renderTo in
+    // the batch it shows only the clear colour (sRGB, like Lighting::clear) and the HUD, for a
+    // loading screen; it then restarts every target's history. Needs the same pipeline as
+    // setTargets: photometric raster, fixed maps and no compute bend.
     void present(const Hud& hud, glm::vec4 clear = {0, 0, 0, 1});
     // Choose SDR or HDR for the window between frames. Takes effect at the next draw,
     // which rebuilds the swap chain or reconfigures the canvas when the format changes.
