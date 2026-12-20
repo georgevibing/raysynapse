@@ -857,24 +857,8 @@ std::unique_ptr<host::Game> host::createGame(const gpu::Config& config, const st
   );
 });
 
-export function buildLoadingStateProject(projectDir, rendererRoot = root) {
-  createProject(projectDir, {
-    renderer: { repository: 'https://github.com/example/r.git', revision: 'a'.repeat(40) },
-    local: rendererRoot,
-  });
-  const loadingRecipe = loadRecipes().find((r) => r.id === 'loading-state');
-  const cppCode = loadingRecipe.blocks.find((b) => b.lang === 'cpp' || b.lang === 'c++').code;
-  writeFileSync(join(projectDir, 'r_loading_state.hpp'), '#pragma once\n' + cppCode, 'utf8');
-
-  const cmakePath = join(projectDir, 'CMakeLists.txt');
-  const cmakeText = readFileSync(cmakePath, 'utf8').replace(
-    'target_link_libraries(game PRIVATE engine::device engine::stage engine::text)',
-    'target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::assets-stream)',
-  );
-  writeFileSync(cmakePath, cmakeText, 'utf8');
-
-  const mainPath = join(projectDir, 'main.cpp');
-  let mainText = readFileSync(mainPath, 'utf8');
+export function writeLoadingMainCpp(projectDir, baseMainText, placement = 'before-sync') {
+  let mainText = baseMainText;
   mainText = mainText.replace(
     '#include <algorithm>\n#include <cmath>',
     `#include "r_loading_state.hpp"\n#include <algorithm>\n#include <cmath>\n#include <fstream>\n${LARGE_ZONE_PACK_CPP}`,
@@ -907,10 +891,7 @@ export function buildLoadingStateProject(projectDir, rendererRoot = root) {
         out.integer("levelFrames", levelFrames);
     }`,
   );
-  mainText = mainText.replace(
-    '        pipeline->resize(width, height);\n        (void)world->stage.sync(*pipeline);',
-    `        pipeline->resize(width, height);
-        if (!loadStarted) {
+  const busySnippet = `        if (!loadStarted) {
             loadStarted = true;
             loader.start(zonePackPath);
         }
@@ -918,16 +899,46 @@ export function buildLoadingStateProject(projectDir, rendererRoot = root) {
             ++loadingFrames;
             return;
         }
-        ++levelFrames;
-        (void)world->stage.sync(*pipeline);`,
-  );
-  writeFileSync(mainPath, mainText, 'utf8');
+        ++levelFrames;`;
+  if (placement === 'before-sync') {
+    const marker = '        pipeline->resize(width, height);\n        (void)world->stage.sync(*pipeline);';
+    assert(mainText.includes(marker), 'Expected resize + stage.sync lines in template main.cpp');
+    mainText = mainText.replace(marker, `        pipeline->resize(width, height);\n${busySnippet}\n        (void)world->stage.sync(*pipeline);`);
+  } else if (placement === 'after-sync') {
+    const marker = '        pipeline->setHud(hud.draw(';
+    assert(mainText.includes(marker), 'Expected pipeline->setHud line in template main.cpp');
+    mainText = mainText.replace(marker, `${busySnippet}\n${marker}`);
+  } else {
+    throw new Error(`Unknown loading-state placement: ${placement}`);
+  }
+  writeFileSync(join(projectDir, 'main.cpp'), mainText, 'utf8');
 }
 
-test('G3-I1: loading-state shows loading HUD while pack is still loading at frame 0 then the level on Windows and Chromium WebGPU', async (t) => {
+export function buildLoadingStateProject(projectDir, rendererRoot = root, placement = 'before-sync') {
+  createProject(projectDir, {
+    renderer: { repository: 'https://github.com/example/r.git', revision: 'a'.repeat(40) },
+    local: rendererRoot,
+  });
+  const loadingRecipe = loadRecipes().find((r) => r.id === 'loading-state');
+  const cppCode = loadingRecipe.blocks.find((b) => b.lang === 'cpp' || b.lang === 'c++').code;
+  writeFileSync(join(projectDir, 'r_loading_state.hpp'), '#pragma once\n' + cppCode, 'utf8');
+
+  const cmakePath = join(projectDir, 'CMakeLists.txt');
+  const cmakeText = readFileSync(cmakePath, 'utf8').replace(
+    'target_link_libraries(game PRIVATE engine::device engine::stage engine::text)',
+    'target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::assets-stream)',
+  );
+  writeFileSync(cmakePath, cmakeText, 'utf8');
+
+  const baseMainText = readFileSync(join(projectDir, 'main.cpp'), 'utf8');
+  writeLoadingMainCpp(projectDir, baseMainText, placement);
+  return baseMainText;
+}
+
+test('G3-I1/G3f-I1: loading-state works before AND after stage.sync while pack is loading at frame 0 on Windows and Chromium WebGPU', async (t) => {
   const work = temporary(t, 'recipes-loading-both-');
   const project = join(work, 'game');
-  buildLoadingStateProject(project, root);
+  const baseMainText = buildLoadingStateProject(project, root, 'before-sync');
 
   const doc = await runDoctor(project, { root, pinned: false });
   const winDec = process.platform === 'win32'
@@ -945,53 +956,57 @@ test('G3-I1: loading-state shows loading HUD while pack is still loading at fram
     return;
   }
 
-  for (const target of targets) {
-    // Headless Windows runs HUD-only frames at ~0.3 ms/frame (~40 frames while 16 MiB decodes on worker);
-    // WebGPU runs cooperative 4 MiB chunks via rAF (4 loading frames, ready on frame 5).
-    const checkFrames = target === 'windows' ? 240 : 20;
-    const waitFrames = target === 'windows' ? 200 : 15;
-    const shotScript = JSON.stringify([
-      { shot: 'loading' },
-      { wait: true, frames: waitFrames },
-      { shot: 'ready' },
-    ]);
-    const checkRun = spawnSync(process.execPath, [join(project, 'dev.mjs'), 'check', `--${target}`, '--frames', String(checkFrames), '--json'], {
-      cwd: project,
-      encoding: 'utf8',
-      windowsHide: true,
-    });
-    assert.equal(checkRun.status, 0, `loading-state check --${target} failed:\n${checkRun.stdout}\n${checkRun.stderr}`);
-    const checkOut = JSON.parse(checkRun.stdout);
-    assert.equal(checkOut.ok, true, `loading-state check --${target} not ok: ${checkRun.stdout}`);
-    const checkState = JSON.parse(readFileSync(checkOut.players[target].state, 'utf8'));
-    assertRecipeStateIntegrity(checkState, `loading-state (${target})`);
-    assert(checkState.game.loadingFrames >= 1, `${target}: expected >= 1 loading frame, got ${checkState.game.loadingFrames}`);
-    if (target === 'web') {
-      assert(checkState.game.loadingFrames >= 4, `web: 16 MiB pack must take >= 4 cooperative loading frames, got ${checkState.game.loadingFrames}`);
-    }
-    assert(checkState.game.levelFrames >= 1, `${target}: expected >= 1 level frame after load, got ${checkState.game.levelFrames}`);
-    assert(checkState.objects.some((o) => o.model === 'zone'), `${target}: loaded "zone" model missing from objects`);
+  for (const placement of ['before-sync', 'after-sync']) {
+    writeLoadingMainCpp(project, baseMainText, placement);
+    for (const target of targets) {
+      // Headless Windows runs HUD-only frames at ~0.3 ms/frame (~40 frames while 16 MiB decodes on worker);
+      // WebGPU runs cooperative 4 MiB chunks via rAF (>= 5 loading frames including the spawn frame).
+      const checkFrames = target === 'windows' ? 240 : 20;
+      const waitFrames = target === 'windows' ? 200 : 15;
+      const shotScript = JSON.stringify([
+        { shot: 'loading' },
+        { wait: true, frames: waitFrames },
+        { shot: 'ready' },
+      ]);
+      const label = `loading-state (${placement}, ${target})`;
+      const checkRun = spawnSync(process.execPath, [join(project, 'dev.mjs'), 'check', `--${target}`, '--frames', String(checkFrames), '--json'], {
+        cwd: project,
+        encoding: 'utf8',
+        windowsHide: true,
+      });
+      assert.equal(checkRun.status, 0, `${label} check failed:\n${checkRun.stdout}\n${checkRun.stderr}`);
+      const checkOut = JSON.parse(checkRun.stdout);
+      assert.equal(checkOut.ok, true, `${label} check not ok: ${checkRun.stdout}`);
+      const checkState = JSON.parse(readFileSync(checkOut.players[target].state, 'utf8'));
+      assertRecipeStateIntegrity(checkState, label);
+      assert(checkState.game.loadingFrames >= 1, `${label}: expected >= 1 loading frame, got ${checkState.game.loadingFrames}`);
+      if (target === 'web') {
+        assert(checkState.game.loadingFrames >= 5, `${label}: 16 MiB pack + spawn frame must take >= 5 loading frames, got ${checkState.game.loadingFrames}`);
+      }
+      assert(checkState.game.levelFrames >= 1, `${label}: expected >= 1 level frame after load, got ${checkState.game.levelFrames}`);
+      assert(checkState.objects.some((o) => o.model === 'zone'), `${label}: loaded "zone" model missing from objects`);
 
-    const shotOutDir = join(work, `shots-${target}`);
-    const shotRun = spawnSync(process.execPath, [
-      join(project, 'dev.mjs'), 'shot', `--${target}`, '--input', shotScript, '--out', shotOutDir, '--json',
-    ], {
-      cwd: project,
-      encoding: 'utf8',
-      windowsHide: true,
-    });
-    assert.equal(shotRun.status, 0, `loading-state shot --${target} failed:\n${shotRun.stdout}\n${shotRun.stderr}`);
-    const shotOut = JSON.parse(shotRun.stdout);
-    assert.equal(shotOut.ok, true, `loading-state shot --${target} not ok: ${shotRun.stdout}`);
-    const [loadingShot, readyShot] = shotOut.shots;
-    assert.equal(loadingShot.name, 'loading');
-    assert.equal(loadingShot.game.loadingFrames, 1, `${target}: frame 1 must be loading (got ${JSON.stringify(loadingShot.game)})`);
-    assert.equal(loadingShot.game.levelFrames, 0, `${target}: frame 1 must not draw the level yet`);
-    assert.equal(readyShot.name, 'ready');
-    assert(readyShot.game.loadingFrames >= 1 && readyShot.game.levelFrames >= 1, `${target}: ready shot must transition from loading to level (${JSON.stringify(readyShot.game)})`);
-    const readyState = JSON.parse(readFileSync(readyShot.state, 'utf8'));
-    assert(readyState.objects.some((o) => o.model === 'zone'), `${target}: ready shot missing loaded "zone" object`);
-    const diff = comparePngFiles(loadingShot.screenshot, readyShot.screenshot, { threshold: 2, maxPercent: 0 });
-    assert(diff.differingPixels > 1000, `${target}: loading and ready PNGs should visually differ, got ${diff.differingPixels} differing pixels`);
+      const shotOutDir = join(work, `shots-${placement}-${target}`);
+      const shotRun = spawnSync(process.execPath, [
+        join(project, 'dev.mjs'), 'shot', `--${target}`, '--input', shotScript, '--out', shotOutDir, '--json',
+      ], {
+        cwd: project,
+        encoding: 'utf8',
+        windowsHide: true,
+      });
+      assert.equal(shotRun.status, 0, `${label} shot failed:\n${shotRun.stdout}\n${shotRun.stderr}`);
+      const shotOut = JSON.parse(shotRun.stdout);
+      assert.equal(shotOut.ok, true, `${label} shot not ok: ${shotRun.stdout}`);
+      const [loadingShot, readyShot] = shotOut.shots;
+      assert.equal(loadingShot.name, 'loading');
+      assert.equal(loadingShot.game.loadingFrames, 1, `${label}: frame 1 must be loading (got ${JSON.stringify(loadingShot.game)})`);
+      assert.equal(loadingShot.game.levelFrames, 0, `${label}: frame 1 must not draw the level yet`);
+      assert.equal(readyShot.name, 'ready');
+      assert(readyShot.game.loadingFrames >= 1 && readyShot.game.levelFrames >= 1, `${label}: ready shot must transition from loading to level (${JSON.stringify(readyShot.game)})`);
+      const readyState = JSON.parse(readFileSync(readyShot.state, 'utf8'));
+      assert(readyState.objects.some((o) => o.model === 'zone'), `${label}: ready shot missing loaded "zone" object`);
+      const diff = comparePngFiles(loadingShot.screenshot, readyShot.screenshot, { threshold: 2, maxPercent: 0 });
+      assert(diff.differingPixels > 1000, `${label}: loading and ready PNGs should visually differ, got ${diff.differingPixels} differing pixels`);
+    }
   }
 });
