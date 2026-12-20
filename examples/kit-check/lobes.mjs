@@ -364,7 +364,8 @@ function ground(read, ref, references) {
 // d. 30 frames of the clip with history: on the lobed parts, the pixels whose second
 //    difference exceeds 8 codes are at most 10% more than with lobes off.
 // Controls: the pane tinted to 85% must miss the pane bound; the character at another moment
-// must miss SKIN_SAME; the shadow at another moment must miss GROUND.
+// must miss SKIN_SAME; the shadow at another moment must miss GROUND; d with a 3-code flicker
+// added to the lobed parts must miss its bound.
 const SKIN_SAME = 1, SKIN_MOTION = 1.1, SKIN_JUMP = 8;
 const SKIN_A = ['skin-a', 'skin-a-4x', 'skin-a-cascades', 'skin-a-4x-cascades'];
 const SKIN_SUNS = ['map', 'pages', 'cascades'];
@@ -495,24 +496,30 @@ export function skin(read, ref) {
     assert(elsewhere.worst > GROUND, `${name}: negative control passed, the shadow check cannot see another pose`);
   }
 
-  const jumps = (prefix) => {
+  // flicker: codes added to the lobed parts on even frames and taken away on odd ones (the control).
+  const jumps = (prefix, flicker = 0) => {
     let count = 0;
+    const at = (img, k, ch, frame) => img.rgb[k * 3 + ch] + (frame % 2 ? -flicker : flicker);
     for (let i = 1; i < 29; ++i) {
       const [a, b, c] = [read(`${prefix}${i - 1}`), read(`${prefix}${i}`), read(`${prefix}${i + 1}`)];
       const mask = partMasks(read(`skin-d-mask-${i}`));
       for (let k = 0; k < n; ++k) {
         if (mask[k] !== 1 && mask[k] !== 2) continue;
         let top = 0;
-        for (let ch = 0; ch < 3; ++ch) top = Math.max(top, Math.abs(c.rgb[k * 3 + ch] - 2 * b.rgb[k * 3 + ch] + a.rgb[k * 3 + ch]));
+        for (let ch = 0; ch < 3; ++ch)
+          top = Math.max(top, Math.abs(at(c, k, ch, i + 1) - 2 * at(b, k, ch, i) + at(a, k, ch, i - 1)));
         if (top > SKIN_JUMP) ++count;
       }
     }
     return count;
   };
   const lobedJumps = jumps('skin-d-'), offJumps = jumps('skin-d-off-');
+  // Control (review G1): the lobed frames with a 3-code flicker on the lobed parts must fail.
+  const flickering = jumps('skin-d-', 3);
   lines.push(`skin-d: pixels of the lobed parts with a second difference over ${SKIN_JUMP} codes in 28 frames: lobed ` +
-    `${lobedJumps}, lobes off ${offJumps}`);
+    `${lobedJumps}, lobes off ${offJumps} (negative control, a 3-code flicker on the lobed parts: ${flickering})`);
   assert(lobedJumps <= SKIN_MOTION * offJumps, `skin-d: ${lobedJumps} jumping pixels against ${offJumps} with lobes off`);
+  assert(flickering > SKIN_MOTION * offJumps, 'skin-d: negative control passed, a flicker on the lobed parts does not show');
   return lines;
 }
 
