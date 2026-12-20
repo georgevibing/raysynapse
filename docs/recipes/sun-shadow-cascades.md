@@ -1,6 +1,6 @@
 # Sun shadow cascades
 
-Reserve shadow pages at `Pipeline` creation and enable camera-fitted sun cascades out to a world distance in metres.
+For a fixed fit, set `q.sunCascades = 4` and `q.sunDistance = 80.f` before constructing the pipeline. With `q.shadowPages` at zero, it reserves four pages automatically. The example below reserves a pool explicitly so you can change the fit while playing.
 
 ```cpp
 #include "host/world.hpp"
@@ -30,4 +30,4 @@ Crisp shadows near the camera transition smoothly into wider cascades out to 80 
 ## Likely mistakes
 
 - **Calling `setSunCascades(4, 80.f)` without setting `Quality::shadowPages >= 4`**: `Pipeline` throws `std::invalid_argument` naming `Quality::shadowPages`.
-- **Forgetting to call `setSunCascades()` again after `host::restartRenderer()`**: cascades reset to off on every new `Pipeline` instance.
+- **Forgetting to call `setSunCascades()` again after `host::restartRenderer()`**: when you only reserve a pool, the new pipeline warns and uses the sun map. Set the fit in `Quality` to keep it through restarts.

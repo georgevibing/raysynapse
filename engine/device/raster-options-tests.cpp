@@ -31,6 +31,32 @@ int main() try {
                 ++refused;
             }
         }
+    for (auto [option, needed, reason] : requirements) {
+        RasterOptions request;
+        request[option] = true;
+        try {
+            request.checkRequirements();
+            throw std::runtime_error("Missed required setting");
+        } catch (const std::invalid_argument& error) {
+            const std::string_view text = error.what();
+            // Joint filtering has two prerequisites. Check each independently below.
+            if (!text.contains(optionNames[unsigned(option)]))
+                throw;
+        }
+        for (auto r : requirements)
+            if (r.option == option)
+                request[r.needed] = true;
+        request.checkRequirements();
+        request[needed] = false;
+        try {
+            request.checkRequirements();
+            throw std::runtime_error("Accepted a missing prerequisite");
+        } catch (const std::invalid_argument& error) {
+            const std::string_view text = error.what();
+            if (!text.contains(optionNames[unsigned(needed)]) || !text.contains(reason))
+                throw;
+        }
+    }
     Quality q{.photometric = true};
     q.sunCascades = 3;
     q.sunDistance = 35;
@@ -53,6 +79,12 @@ int main() try {
         throw std::runtime_error("Accepted simultaneous occlusion and reflections");
     } catch (const std::invalid_argument&) {}
     Effects fx;
+    fx.exposure.mode = ExposureMode::automatic;
+    try {
+        frameOptions(rasterOptions({}), fx, false).check();
+        throw std::runtime_error("Unreserved automatic exposure");
+    } catch (const std::invalid_argument&) {}
+    frameOptions(rasterOptions({.photometric = true, .outputPass = true}), fx, false).check();
     fx.packedMotion.infer(true);
     fx.filterNormals.infer(true);
     if (!fx.packedMotion || !fx.filterNormals)
@@ -63,7 +95,7 @@ int main() try {
     if (fx.packedMotion || fx.filterNormals)
         throw std::runtime_error("Ignored explicit false");
     std::cout << size << " fields and calls, " << size * (size - 1) / 2 << " pairs, " << refused
-              << " direct exclusions\n";
+              << " direct exclusions, " << std::size(requirements) << " requirements\n";
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
     return 1;

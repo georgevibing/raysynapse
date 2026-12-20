@@ -30,7 +30,7 @@ export function table(source = rules, header = pipeline) {
   for (const [, owner, field, use] of source.matchAll(/^RS_OPTION\((\w+), (\w+), .+, "([^"]+)"\)$/gm)) {
     const key = owner + '_' + field;
     if (rows.has(key)) throw Error('Duplicate option ' + key);
-    rows.set(key, { name: owner + '::' + field, use, excluded: [] });
+    rows.set(key, { name: owner + '::' + field, use, required: [], recovery: [], excluded: [] });
   }
   for (const owner of ['Quality', 'Effects']) {
     const members = new Set(fields(header, owner));
@@ -43,9 +43,16 @@ export function table(source = rules, header = pipeline) {
     rows.get(a).excluded.push(rows.get(b).name);
     rows.get(b).excluded.push(rows.get(a).name);
   }
+  for (const [, option, needed, reason] of source.matchAll(/^RS_REQUIRES\((\w+), (\w+), "([^"]+)"\)$/gm)) {
+    if (!rows.has(option) || !rows.has(needed)) throw Error('Unknown requirement in ' + option + ' / ' + needed);
+    rows.get(option).required.push(rows.get(needed).name);
+    rows.get(option).recovery.push(reason);
+  }
   const lines = ['| Option or call | Use | Direct exclusions |', '|---|---|---|'];
-  for (const { name, use, excluded } of rows.values())
-    lines.push('| ' + code(name) + ' | ' + use + ' | ' + (excluded.map(code).join(', ') || '—') + ' |');
+  for (const { name, use, required, recovery, excluded } of rows.values()) {
+    const guidance = required.length ? 'Requires ' + required.map(code).join(' and ') + '. ' + recovery.join('. ') : use;
+    lines.push('| ' + code(name) + ' | ' + guidance + ' | ' + (excluded.map(code).join(', ') || '—') + ' |');
+  }
   return lines.join('\n');
 }
 

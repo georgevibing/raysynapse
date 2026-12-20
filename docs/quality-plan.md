@@ -32,7 +32,7 @@ gpu::Pipeline renderer(scene, config, options);
 const bool selected = renderer.selectRaster(renderer.rasterProfile() == low ? high : low);
 ```
 
-Check `selected` before updating the menu. A request outside the prepared pair returns false and keeps the active setting. Both sets of resources stay ready. Allow for [more startup time and memory](progress.md#keep-the-quality-switch-on-one-device). If memory is tight, omit the alternate profile at startup. Set the starter switch back to `false` and rebuild to restore its original 1×/2048 setting.
+Check `selected` before updating the menu. A request outside the prepared pair returns false and keeps the active setting. Both sets of resources stay ready. Allow for [more startup time and memory](progress.md#keep-the-quality-switch-on-one-device). If memory is tight, omit the alternate profile at startup. Set the starter switch back to `false` and rebuild to restore the normal [tier table](game-api.md#prepared-tier-costs).
 
 ## When a window resize fails
 

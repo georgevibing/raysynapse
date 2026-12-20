@@ -328,7 +328,9 @@ struct SkinCheck {
         // lobe factors lost on the packed path show against it. The first CPU reference drew the
         // CPU Stage itself, packed too, and a colour program that dropped the lobes of packed
         // draws passed: both lost them alike.
-        effects.packedMotion = !cpu;
+        // Infer packed motion from the live skin. Keep the frozen control explicitly unpacked.
+        if (cpu)
+            effects.packedMotion = false;
         if ((step.flags & skinMotion) && !(step.flags & skinMask))
             effects.feedback = .9f;
         if (cpu)

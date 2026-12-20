@@ -6,53 +6,6 @@
 #include <string_view>
 
 namespace engine::gpu::detail {
-// Boolean features and non-default modes. Value ranges, scene lifetimes and
-// caller-owned data are validated separately. No adapter or allocation needed.
-enum class Option : unsigned {
-#define RS_OPTION(owner, field, active, use) owner##_##field,
-#define RS_CONFLICT(a, b)
-#include "raster-options.def"
-#undef RS_OPTION
-#undef RS_CONFLICT
-    count
-};
-inline constexpr std::string_view optionNames[]{
-#define RS_OPTION(owner, field, active, use) #owner "::" #field,
-#define RS_CONFLICT(a, b)
-#include "raster-options.def"
-#undef RS_OPTION
-#undef RS_CONFLICT
-};
-struct Conflict {
-    Option a, b;
-};
-inline constexpr Conflict conflicts[]{
-#define RS_OPTION(owner, field, active, use)
-#define RS_CONFLICT(a, b) {Option::a, Option::b},
-#include "raster-options.def"
-#undef RS_OPTION
-#undef RS_CONFLICT
-};
-
-struct RasterOptions {
-    bool active[unsigned(Option::count)]{};
-    void validate() const {
-        for (auto [a, b] : conflicts) {
-            if (!(active[unsigned(a)] && active[unsigned(b)]))
-                continue;
-            std::string message = std::string(optionNames[unsigned(a)]) + " cannot be combined with " +
-                                  std::string(optionNames[unsigned(b)]) + ". ";
-            if (a == Option::Pipeline_setTerrainLayers)
-                message += "Remove terrain_layers from Quality::shaders or disable the other option.";
-            else if (a == Option::Quality_pageFilter || b == Option::Quality_pageFilter)
-                message += "Replace PageFilter::compact or PageFilter::hard with PageFilter::soft.";
-            else
-                message += "Choose one setting and turn one of them off.";
-            throw std::invalid_argument(message);
-        }
-    }
-};
-
 inline RasterOptions rasterOptions(const Quality& q, const Effects& fx = {}) {
     return {{
 #define RS_OPTION(owner, field, active, use) bool(active),
@@ -61,6 +14,23 @@ inline RasterOptions rasterOptions(const Quality& q, const Effects& fx = {}) {
 #undef RS_OPTION
 #undef RS_CONFLICT
     }};
+}
+
+// Update only the per-draw part of the validated construction settings.
+inline RasterOptions frameOptions(RasterOptions selected, const Effects& fx, bool directional) {
+#define RS_READ_Quality(field, value)
+#define RS_READ_Pipeline(field, value)
+#define RS_READ_Effects(field, value) selected[Option::Effects_##field] = bool(value);
+#define RS_OPTION(owner, field, value, use) RS_READ_##owner(field, value)
+#define RS_CONFLICT(a, b)
+#include "raster-options.def"
+#undef RS_OPTION
+#undef RS_CONFLICT
+#undef RS_READ_Effects
+#undef RS_READ_Pipeline
+#undef RS_READ_Quality
+    selected[Option::Pipeline_setSunCascades] = directional;
+    return selected;
 }
 
 // Resolve before creating the device. An explicitly sized pool is never enlarged.

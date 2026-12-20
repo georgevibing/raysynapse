@@ -75,8 +75,7 @@ vec3 outgoing(std::span<const IndirectSurface> surfaces, const IndirectSurface& 
 } // namespace
 
 void Pipeline::setIndirectSurfaces(std::span<const IndirectSurface> surfaces) {
-    if (!patchesReserved)
-        throw std::invalid_argument("setIndirectSurfaces requires Quality::indirectSurfaces");
+    preparedOptions.call(detail::Option::Pipeline_setIndirectSurfaces);
     if (preparing)
         throw std::logic_error("Call setIndirectSurfaces between draws");
     if (surfaces.size() > 32)

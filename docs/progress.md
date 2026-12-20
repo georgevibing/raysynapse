@@ -2,6 +2,14 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Check raster requirements before changing state
+
+**20 December 2026 · adoption P1.2 · `5fc3c1a` with the shared validation change.** The two device tests passed, including 19 prerequisites and 86 direct exclusions among 2,926 pairs. The [generated table](game-api.md#raster-option-reference) lists the setting or call that must come first. On an RTX 4090, `kit-check --options` again drew 16 of 21 feature pairs and a prepared cascade profile, and refused the other five before device creation. All 17 images matched the previous run on each player. Both Stage replays matched all 138 explicit-motion images with inference enabled. Leaving packed motion unset on the live skin and explicitly off on its frozen CPU copy reproduced all 243 material captures per player, including the 30-frame walk.
+
+The [switch replay](../examples/starter/README.md#replay-tier-changes) covered the yard and District at 1672 × 941 and 1920 × 1080. The first Windows launcher exited successfully with empty logs. Capturing the child process output directly recovered all 394 frames per run. Across all eight runs, the slowest of the 33 changes per run took 19.19 ms on Windows and 12.8 ms in Chromium. Logical image bytes stayed fixed through ten round trips. These measurements share the machine with other work. Five laps passed per player with stable storage and no unexplained frames over 33 ms. Keep the intermittent Chromium failure open for a serial replay.
+
+The starter without a level reproduced both older control files exactly. The yard again missed literal parity at the same two pixels. Keep the comparison limit unchanged. `make portable` passed 66 checks. The core suite passed 42. The workspace run excluded tests that create fresh build directories. All 26 recipes ran separately on each player in existing builds. Recheck the excluded builds, level lighting and loading timings during integration.
+
 ## Pack compatible lobe maps
 
 **20 December 2026 · adoption P1.2 · `cf1a20d` with WebGPU binding changes.** Run `kit-check --lobes` against the D3D12 reference, then `--options` on both players. The 243 images per player passed the lobe checks, including the swapped channels, the turned direction and the opaque and transparent runs over terrain. The 17 option images per player matched the previous hashes exactly. Forcing a 2×1 colour and 1×1 scalar on the terrain pair and switching layouts twice during the cascade pair kept all 17 hashes. Device CTests passed for every mip, missing maps and fallback selection. The WebGPU layouts now use three groups. With pages, the packed one uses 12 sampled textures. The independent one uses 14. They both fit, but the extra shader programs and packed copies cost space. Reflection and indirect variants remain unsupported for lobed surfaces. Next measure the upload overhead with many distinct maps.

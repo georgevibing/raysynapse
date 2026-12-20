@@ -22,7 +22,7 @@ On a touchscreen hold the left stick for movement and tap Space with your right 
 | Medium | 1.5 | 1920 × 1080 | 1024 | On |
 | Low | 1 | 1280 × 720 | 512 | Off |
 
-The pixel budget preserves the viewport shape up to the device's dimension limits. The starter uses [raster.hpp](../examples/starter/template/raster.hpp) to select shadows and bloom. Changing tiers calls `Game::choose`. The starter recreates its pipeline, which can cause a pause. The browser waits for outstanding pipeline compilation before drawing. Games can override that policy. [District](../examples/district/README.md) keeps both target sizes resident. If you enable the starter's separate Enter switch, its prepared profiles control shadow size.
+The pixel budget preserves the viewport shape up to the device's dimension limits. The starter uses [raster.hpp](../examples/starter/template/raster.hpp) to select shadows and bloom. Changing tiers calls `Game::choose`. The starter selects [prepared resources](game-api.md#prepared-tier-costs) between frames. The browser waits for startup compilation before drawing. The pixel budget can still trigger a resize. Games can override that policy. [District](../examples/district/README.md) keeps both target sizes resident. If you enable the starter's separate Enter switch, its prepared profiles control shadow size.
 
 ## How the start is chosen
 

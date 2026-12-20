@@ -6,6 +6,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Changed
 
+- Raster setup, frame effects and pipeline calls check the same [option requirements](docs/game-api.md#raster-option-reference) and name the missing setting before changing state.
 - WebGPU [packs compatible sheen and specular maps](docs/meshes.md#glass-cloth-and-brushed-metal) without changing source files or mip levels. Rebuild and restage `engine_stage_lobes` to pick up the new layouts.
 - The starter can load a Blender level and switch a lobed model to Low without rebuilding. `Pipeline::hasLobes()` reports the reservation and `Effects::disableLobes` selects plain surfaces for a view.
 - The [starter recipe tests](docs/recipes/index.md) exercise all 26 examples in hardware Chromium, including the quality switch. The layered terrain limit check includes bindings for page tables, occlusion and reflections.

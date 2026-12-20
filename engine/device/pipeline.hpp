@@ -5,6 +5,7 @@
 #include "output.hpp"
 #include "fog.hpp"
 #include "reflections.hpp"
+#include "raster-rules.hpp"
 #include <optional>
 #include "../materials/probes.hpp"
 #include "../render/bend.hpp"
@@ -325,7 +326,7 @@ class Pipeline final {
     [[nodiscard]] bool editable() const { return !tracing() && !bendSize && mapState.empty(); }
     // Resize the window targets in pixels. Same-size calls are a cheap no-op.
     void resize(unsigned width, unsigned height);
-    [[nodiscard]] bool hasLobes() const noexcept { return lobesReserved; }
+    [[nodiscard]] bool hasLobes() const noexcept { return preparedOptions.active[unsigned(detail::Option::Quality_lobes)]; }
     [[nodiscard]] RasterProfile rasterProfile() const noexcept { return activeRaster; }
     // Select between frames. False leaves the current profile and history intact.
     [[nodiscard]] bool selectRaster(RasterProfile profile);
@@ -514,19 +515,19 @@ class Pipeline final {
     render::Renderer<1, Packet> renderer;
     unsigned width, height;
     RasterProfile activeRaster;
+    detail::RasterOptions preparedOptions;
     std::optional<RasterProfile> spareRaster;
     void switchRaster();
     size_t bendSize{};
     const void* skinningSetup{}; // Quality::skinning, to compare with Scene::poser.
-    bool photometric = false, reversedDepth = false, directionalRefinement = false, hasEnvironment = false;
-    bool jointFiltering = false, layerInspection = false;
+    bool photometric = false, reversedDepth = false, directionalRefinement = false;
+    bool layerInspection = false;
     size_t shaderCount = 0;
     float atmosphereHeight = 0;
     std::vector<render::lights::Light> sources;
     render::lights::Options selection;
     bool reconstructedList = false;
     render::lights::Set localSet;
-    bool lobesReserved = false;
     bool patchesReserved = false;
     std::vector<IndirectSurface> patches;
     std::vector<uint32_t> patchWords;
@@ -594,8 +595,6 @@ class Pipeline final {
     void configureTargets(std::span<const RenderTarget> list);
     void presentTargets(const Hud& hud, glm::vec4 clear);
     bool outputPass = false, hdrRequested = false, bloomPyramid = false;
-    bool occlusionReserved = false; // Quality::ambientOcclusion
-    unsigned fogTile = 0; // Quality::fogTile.
     bool screenReflections = false; // Quality::screenReflections.
     void applyOutput(const Output& output);
     [[nodiscard]] OutputState outputState() const;

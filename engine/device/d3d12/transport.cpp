@@ -1730,12 +1730,9 @@ struct Pipeline::Impl {
 Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
     : impl_(std::make_unique<Impl>(scene, config, detail::prepareQuality(quality))), renderer(scene), width(config.width),
       height(config.height), bendSize(quality.computeBend ? impl_->skin.bindPose().size() : 0),
-      photometric(quality.photometric), jointFiltering(quality.jointFiltering) {
+      photometric(quality.photometric) {
     outputPass = quality.outputPass;
-    lobesReserved = quality.lobes;
-    occlusionReserved = quality.ambientOcclusion;
     patchesReserved = quality.indirectSurfaces;
-    fogTile = quality.fogTile;
     screenReflections = quality.screenReflections;
     bloomPyramid = quality.bloomPyramid;
     initShadows(scene, quality);
