@@ -8,8 +8,13 @@
 #include <engine/render/mesh.hpp>
 #include <engine/render/primitives.hpp>
 
+#include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
+#include <filesystem>
+#include <iomanip>
+#include <iostream>
 #include <functional>
 #include <memory>
 #include <numbers>
@@ -609,5 +614,62 @@ inline void Check::makeShots() {
                                   floorBase, .072f, glm::normalize(view().eye - floorPoint(view(), .8f)).y).y) +
            R"(,"tolerance":0.03,"control":false})");
 }
+
+#ifdef ENGINE_STUDIO_BENCHMARK
+// Indicative GPU cost: kit-check --reflections-cost in a build with -DKIT_CHECK_COST=ON. The
+// mirror or rough floor fills the lower half of a 1672x941 temporal view with the post, the
+// wall and the ball above it. The GPU is shared with the desktop, so read medians as indicative.
+inline void cost(const std::filesystem::path& shaders) {
+    Check c(shaders, false);
+    struct Tier {
+        const char* name;
+        bool reserved;
+        float strength;
+        gpu::ReflectionQuality quality;
+        bool rough;
+    };
+    using Q = gpu::ReflectionQuality;
+    const Tier tiers[]{{"not reserved", false, 0, Q::medium, false}, {"reserved, strength 0", true, 0, Q::medium, false},
+                       {"low, mirror", true, 1, Q::low, false},       {"medium, mirror", true, 1, Q::medium, false},
+                       {"high, mirror", true, 1, Q::high, false},     {"low, roughness 0.4", true, 1, Q::low, true},
+                       {"medium, roughness 0.4", true, 1, Q::medium, true}, {"high, roughness 0.4", true, 1, Q::high, true}};
+    constexpr unsigned w = 1672, h = 941;
+    std::cout << "reflection cost at " << w << "x" << h << ", median of 300 frames after 60, ms\n" << std::fixed
+              << std::setprecision(3);
+    for (const auto& tier : tiers) {
+        c.show({tier.rough ? c.rough : c.mirror, c.post, c.wall, c.ball});
+        gpu::Quality q{.shadowResolution = 512, .photometric = true};
+        q.screenReflections = tier.reserved;
+        q.benchmark = true;
+        const auto made = std::chrono::steady_clock::now();
+        gpu::Pipeline pipeline(c.scene, {.width = w, .height = h, .shaderDirectory = shaders}, q);
+        const double setup = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - made).count();
+        auto fx = Check::effects();
+        fx.reflections = tier.strength;
+        if (tier.reserved)
+            fx.screenReflections.quality = tier.quality;
+        render::ViewInput v{.camera = view(), .width = w, .height = h, .sampling = render::Sampling::temporal,
+                            .jitter = true};
+        v.camera.aspect = float(w) / h;
+        std::vector<double> sceneMs, gpuMs;
+        for (int frame = 0; frame < 360; ++frame) {
+            v.cut = frame == 0;
+            pipeline.draw(v, Check::dark(), fx);
+            pipeline.benchmarkWait();
+            if (frame < 60)
+                continue;
+            const auto sample = pipeline.benchmarkSample();
+            sceneMs.push_back(sample.sceneMs);
+            gpuMs.push_back(sample.gpuMs);
+        }
+        const auto median = [](std::vector<double> m) {
+            std::ranges::sort(m);
+            return m[m.size() / 2];
+        };
+        std::cout << "  " << tier.name << "  scene " << median(sceneMs) << "  frame " << median(gpuMs) << "  (setup "
+                  << setup << " on the CPU clock)\n";
+    }
+}
+#endif
 
 } // namespace reflectcheck

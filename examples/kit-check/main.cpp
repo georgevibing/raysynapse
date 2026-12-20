@@ -991,6 +991,10 @@ int main(int argc, char** argv) try {
         fogcheck::cost(fs::absolute(argv[0]).parent_path() / "shaders");
         return 0;
     }
+    if (argc == 2 && std::string_view(argv[1]) == "--reflections-cost") {
+        reflectcheck::cost(fs::absolute(argv[0]).parent_path() / "shaders");
+        return 0;
+    }
     if (argc == 2 && std::string_view(argv[1]) == "--terrain-cost") {
         terrain::cost(fs::absolute(argv[0]).parent_path() / "shaders");
         return 0;

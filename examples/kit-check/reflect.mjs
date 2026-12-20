@@ -280,6 +280,13 @@ export async function capture(serve, player, out) {
       writeFileSync(join(out, `${name}.png`), await page.locator('#view').screenshot());
     }
     writeFileSync(join(out, 'reflections.json'), await page.evaluate(() => window.reflectionLog()));
+    const adapter = await page.evaluate(async () => {
+      const info = (await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })).info;
+      return `${info.vendor} ${info.architecture} ${info.description}`.trim();
+    });
+    const errors = await page.evaluate(() => window.errors);
+    console.log(`reflections: ${shots.length} shots on ${adapter}, ${errors.length} WebGPU errors`);
+    if (errors.length) throw Error(`reflections: WebGPU errors: ${errors.slice(0, 5).join(' | ')}`);
   } finally {
     await close();
   }
