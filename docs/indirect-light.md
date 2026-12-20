@@ -1,5 +1,7 @@
 # Bounce light across a room
 
+**Author light rectangles by hand** for every reflector, emitter and opaque divider. **Not with surface shaders, including the starter's toon, dissolve and wobble.** The starter cannot enable this feature while it registers those programs in `Quality::shaders`. Try it in District instead.
+
 A red wall in the sun can tint a white floor. A lamp can light a character after it leaves the picture. On a photometric raster [Pipeline](../engine/device/README.md#lighting-and-quality), describe the important surfaces with a few opaque rectangles. They reflect the sun, the built-in point and [local lights](many-lights.md), including spots. They can also emit their own light.
 
 **Use this for small areas you can describe accurately.** The renderer shades actual visible surfaces, including posed meshes. Only the supplied rectangles cast or block the return. Moving a mesh, changing a texture or unloading a building does not change the rectangles. Start with one lamp and the walls around it.
@@ -38,7 +40,7 @@ void drawRoom(engine::render::Scene& scene, const engine::gpu::Config& config,
 }
 ```
 
-In a loop keep the Pipeline. Call `setIndirectSurfaces` between draws when the **complete list** changes. It copies at most 32 entries. A failed validation leaves the old list available. A list change marks every view's light history dirty. For continuous edits use `Effects::continuousLighting` and signal discontinuities with `ViewInput::cut`. For temporal targets use `renderTo` for every view and finish with one `present`. A direct window draw restarts the other views.
+In a loop keep the Pipeline. Call `setIndirectSurfaces` between draws when the **complete list** changes. It copies at most 32 entries. An invalid entry leaves the old list available. A draw also checks the [work limit](#cost-and-limits) for its grid. A list change marks every view's light history dirty. For continuous edits use `Effects::continuousLighting` and signal discontinuities with `ViewInput::cut`. For temporal targets use `renderTo` for every view and finish with one `present`. A direct window draw restarts the other views.
 
 | Input | Meaning |
 |---|---|
@@ -47,13 +49,13 @@ In a loop keep the Pipeline. Call `setIndirectSurfaces` between draws when the *
 | `albedo` and `emission` | Diffuse linear RGB reflectance in [0, 1] and outgoing RGB radiance in the scene's units, 0 to 10¹² per channel. Both default to black for a divider. Remove the metallic fraction from the supplied reflectance. |
 | `Effects::indirect` | Nonnegative strength, default 1. |
 | `Effects::bounceRadius` | Nonnegative metres, default 1.5. Full return to 80% of the radius, then smooth falloff to zero. Set the radius larger than the lamp height. |
-| `Effects::indirectGrid` | 1–8 cells per axis, default 4. District uses 2 for fast and 4 for fine. Try 8 near a wall. The game owns these tiers. `Effects::samples` still controls the stock sun gather. |
+| `Effects::indirectGrid` | 1–8 cells per axis, default 4. District uses 2 for fast and 4 for fine. Try 8 for one or two nearby reflectors if the list fits. The game owns these tiers. `Effects::samples` still controls the stock sun gather. |
 
 Use `setIndirectSurfaces({})` to empty the list. An empty list, zero radius or zero strength contributes no dynamic return. To restore the stock sun gather create a Pipeline with `Quality::indirectSurfaces = false`. See the [compatibility table](game-api.md#which-features-work-together) for settings refused at construction. Light edits never recompile shaders.
 
 ## Where the light goes
 
-1. A supplied reflector or emitter stays active behind the camera. There is no screen-edge switch or previous-frame source colour. This replaces the reflective sun-map gather. The depth pass still runs for direct shadows.
+1. A supplied reflector or emitter stays active behind the camera. There is no screen-edge switch or previous-frame source colour. This replaces the reflective sun-map gather for the entire view, including geometry with no rectangle. There is no leak-corrected sun gather in the fallback. The depth pass still runs for direct shadows.
 2. As the patch contribution fades with distance, the [baked volume](local-probes.md) and its environment remain. The volume blends toward the distant atlas at the edge of its own box. Without an atlas the ambient term remains. These are additive background terms throughout. Exclude the dynamic contribution from the bake. A bright ambient, direct light or an inappropriate probe can still light a closed room.
 3. [Ambient occlusion](ambient-occlusion.md) multiplies the diffuse return once alongside ambient light. The engine then applies receiver base colour, nonmetal fraction and exposure. Direct light and the visible emitter keep their existing treatment. Environment reflections still use the material and atlas. This path supplies no specular bounce.
 
@@ -61,9 +63,21 @@ Use `setIndirectSurfaces({})` to empty the list. An empty list, zero radius or z
 
 Each view shades the rectangle cells on the CPU, checks the sun and lamps against the opaque rectangles and appends the lit cells to the local-light upload. The camera shader tests the open segment to each cell against the other rectangles. Contacts within 0.1 mm of the segment endpoints are ignored. The kernel uses the product of the two facing cosines times cell area divided by `π × distance² + area`. This disk approximation bounds a nearby sample. A large nearby panel can still show individual cells or miss a small spotlight. This is one diffuse bounce. It cannot infer blockers, holes, curves, transmission or moving silhouettes from the depth buffer.
 
-There are **zero extra passes and zero extra bytes per pixel** at 1080p. A draw needs 16 header bytes, 64 per rectangle and 32 per lit cell, at most 67,600 extra bytes. The CPU reuses a vector containing a copy of the light list and this tail. The D3D12 upload can grow on first use. Both share the existing 4 MiB limit with light selection. On overflow increase tile size or reduce the list or grid. No new texture, descriptor, persistent history or readback is needed. CPU cost grows with lights × cells × walls and fragment cost with lit cells × walls. Limit the list to a room or lamp group.
+**Keep `indirectGrid² × source rectangles × all rectangles ≤ 256` per active draw.** Count each rectangle with any albedo or emission once as a source, even in darkness. Include black dividers in the last count. Moving a light cannot push a valid list over the limit. At the default grid 4, four sources alone fit, as does one source with 15 dividers. A fifth source in the first case or one more divider in the second throws `std::invalid_argument` naming `Effects::indirectGrid` before shading or submission. Retry the same list at a lower grid, register a smaller group with its blockers, or set strength or radius to zero. Never drop a required divider to fit.
 
-On a shared RTX 4090, one wall and a 1672 × 941 receiver at 1× raised the D3D12 median camera time from 0.054 to 0.119–0.120 ms at grid 4, over 120 frames after 60 warmups. At grid 8 the camera took 0.302 ms. These are indicative timestamps for one fixture. They exclude CPU submission, shader setup and presentation. Browser timing, a full list and production pacing are open. See [measurements and remaining limits](progress.md#bounce-light-across-a-room).
+The **default-tier target remains 2.0 ms** at 1672 × 941, 1×. These indicative RTX 4090 D3D12 camera medians use 120 frames after 60 warmups. The off control took 0.054 ms and one wall took 0.119 ms at grid 4. A ceiling of 32 down-facing 0.30 m panels at 1 m missed the target badly before the cap.
+
+| Grid per axis | 32 panels before the cap | At the cap today |
+|---|---:|---:|
+| 2 | 9.71 ms | 8 panels, 0.754 ms |
+| 4 (default) | **38.4 ms** | 4 panels, 0.723 ms |
+| 8 | 154.8 ms | 2 panels, 0.796 ms |
+
+[Run the cost check](../examples/kit-check/README.md#indirect-light) with `--indirect-cost`. The 32-panel rows now check for refusal. These timings exclude CPU work, shader setup and presentation. Browser timing and production pacing remain open. The cap bounds visibility tests, without a frame-time guarantee. Each view repeats CPU work proportional to potential cells × (2 + local lights) × rectangles per frame. Fragment work grows with lit cells × rectangles.
+
+There are **zero extra passes and zero extra bytes per pixel** at 1080p. A draw needs 16 header bytes, 64 per rectangle and 32 per lit cell, at most 4,240 extra bytes (two sources at grid 8). The CPU reuses a vector containing a copy of the light list and this tail. The D3D12 upload can grow on first use. Both share the existing 4 MiB limit with light selection. On overflow increase tile size or reduce the list or grid. No new texture, descriptor, persistent history or readback is needed.
+
+At grid 4 on both backends, the sunlit red wall gave **21.8% mean RGB irradiance error within 1 m** (0.02–0.98 m, limit 30%). The mid strip alone (0.30–0.90 m) gave 7.33%. The first 0.02–0.29 m was 46.4% low. [Four bright scallops at contact, enlarged 4×](indirect-sun-4x.png) show where the cells become visible. The [turn test](progress.md#bound-indirect-light-work) also misses its 4-code limit at this edge. Avoid close contact shots with large sources.
 
 ## Why rectangles
 

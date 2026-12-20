@@ -397,6 +397,7 @@ export function docs(output) {
  checkPages();
  const rev = builtRevision();
  const gameFrames = new Map([
+  ["docs/indirect-sun-4x.png", "media/indirect-sun-4x.png"],
   ["examples/game/counter.png", "media/night-shift-counter.png"],
   ["examples/game/salute.png", "media/night-shift-salute.png"]
  ]);

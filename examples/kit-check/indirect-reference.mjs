@@ -39,10 +39,14 @@ function source(f, p, boxes) {
 }
 
 // Fixed quadrature over a rectangular set of actual pixel centres. All points equally weighted.
-export function receivers(f, sealed = false) {
+export function receivers(f, sealed = false, strip = 'full') {
   const result = [], wall = f === 'spot' || f === 'point';
+  // The sun camera looks down at z = 0.6 m. Cover 0.02–0.98 m from the wall,
+  // isolating the first 0.29 m for contact and retaining the original mid strip.
+  const [first, last, step] = f !== 'sun' || strip === 'mid' ? [-18, 18, 6]
+    : [-35, strip === 'near' ? -19 : 23, 2];
   for (let dx = -39; dx <= 39; dx += 6)
-    for (let j = -18; j <= 18; j += 6) {
+    for (let j = first; j <= last; j += step) {
       const dy = f === 'rooms' ? (sealed ? 39 : -39) + j : j;
       const x = dx * 2.4/145, y = dy * 2.4/145;
       result.push({ x:128+dx, y:72+dy, p:wall ? [-x,1-y,2] : [x,0,y+(f === 'sun' ? .6 : 0)] });
@@ -50,13 +54,12 @@ export function receivers(f, sealed = false) {
   return result;
 }
 
-export function trace(f, side, sealed = false) {
+export function trace(f, side, locations = receivers(f)) {
   const boxes = f === 'rooms' ? [
     [[-1.5,0,-.05],[1.5,2,.05]], [[-1.5,2,.05],[1.5,2.1,2.05]],
     [[-1.6,0,-2.05],[-1.5,2,2.05]], [[1.5,0,-2.05],[1.6,2,2.05]],
     [[-1.5,0,2.05],[1.5,2,2.15]],
   ] : [];
-  const locations = receivers(f, sealed);
   const nr = f === 'spot' || f === 'point' ? [0,0,-1] : [0,1,0];
   const ns = f === 'panel' ? [0,-1,0] : [0,0,1];
   const area = f === 'panel' ? 2.8 : 6;

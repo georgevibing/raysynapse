@@ -24,6 +24,20 @@ struct Shot {
     int pair = -1; // 0..3 select diffuse and specular. 4 removes the proxy, 5 cuts every frame.
 };
 
+// Fail the test if an unrelated validation error hides a missing guard.
+template <class Draw>
+void expectRefusal(Draw draw, std::string_view setting, std::string_view reason) {
+    try {
+        draw();
+    } catch (const std::invalid_argument& error) {
+        const std::string_view message = error.what();
+        if (message.contains(setting) && message.contains(reason))
+            return;
+        throw;
+    }
+    throw std::runtime_error("Missing refusal for " + std::string(setting));
+}
+
 struct Check {
     gpu::Config config;
     std::vector<Shot> shots;
@@ -197,6 +211,27 @@ struct Check {
         render::ViewInput view{.camera = camera, .width = width, .height = height,
                                .sampling = moving || feed ? render::Sampling::temporal : render::Sampling::single,
                                .jitter = moving || feed, .cut = !moving || shot.frame == 0};
+        if (index == 0) {
+            auto mist = light;
+            mist.fogDensity = .01f;
+            expectRefusal([&] { pipeline->draw(view, mist, fx); }, "Quality::indirectSurfaces", "Lighting::fogDensity");
+            // One reflector and 15 black dividers exactly fill the grid-4 budget.
+            auto walls = surfaces;
+            auto divider = surfaces.front();
+            divider.albedo = {};
+            walls.resize(16, divider);
+            pipeline->setIndirectSurfaces(walls);
+            auto active = fx;
+            active.indirect = 1;
+            pipeline->draw(view, light, active);
+            walls.push_back(divider);
+            pipeline->setIndirectSurfaces(walls);
+            expectRefusal([&] { pipeline->draw(view, light, active); }, "Effects::indirectGrid", "256");
+            active.indirectGrid = 3;
+            pipeline->draw(view, light, active); // Retry the same list.
+            pipeline->draw(view, light, fx); // Strength zero skips the work.
+            pipeline->setIndirectSurfaces(surfaces);
+        }
         if (feed) {
             const std::array<gpu::RenderTarget, 2> outputs{{{width, height}, {width, height}}};
             pipeline->setTargets(outputs);
@@ -225,13 +260,22 @@ struct Check {
 inline void cost(const std::filesystem::path& shaders) {
     Check c(shaders, false);
     c.make(sun);
-    for (unsigned grid : {0, 4, 2, 8, 4, 0}) {
+    // Down-facing 30 cm panels at 1 m, all in range of the white receiver.
+    std::array<Patch, 32> ceiling;
+    for (unsigned i = 0; i < ceiling.size(); ++i)
+        ceiling[i] = {{.4f * (float(i % 8) - 3.5f), 1, .4f * (float(i / 8) - 1.5f)},
+                      {.15f, 0, 0}, {0, 0, .15f}, {}, {2, 1, .4f}};
+    struct Row { unsigned grid, panels; };
+    for (auto [grid, panels] : {Row{0, 0}, {4, 0}, {2, 0}, {8, 0}, {4, 0}, {0, 0},
+                                {2, 8}, {4, 4}, {8, 2}, {2, 32}, {4, 32}, {8, 32}}) {
         gpu::Quality q{.shadowResolution = 512, .photometric = true};
         q.indirectSurfaces = grid != 0;
         q.benchmark = true;
         const auto start = std::chrono::steady_clock::now();
         gpu::Pipeline p(c.scene, {.width = 1672, .height = 941, .shaderDirectory = shaders}, q);
-        if (grid)
+        if (panels)
+            p.setIndirectSurfaces(std::span(ceiling).first(panels));
+        else if (grid)
             p.setIndirectSurfaces(c.surfaces);
         gpu::Effects fx{.indirect = grid ? 1.f : 0.f, .bounceRadius = 8};
         fx.indirectGrid = grid ? grid : 4;
@@ -240,6 +284,12 @@ inline void cost(const std::filesystem::path& shaders) {
         render::ViewInput view{.camera = {{0, 1.45f, 1.2f}, {0, -1, 0}, .9f, 1672.f / 941,
                                           .01f, 12, {0, 0, -1}, 2.4f},
                                .width = 1672, .height = 941};
+        if (panels == ceiling.size()) {
+            expectRefusal([&] { p.draw(view, light, fx); }, "Effects::indirectGrid", "256");
+            std::cout << p.adapter() << " 1672x941 grid " << grid << " panels " << panels
+                      << " refused before submission (Effects::indirectGrid, limit 256)\n";
+            continue;
+        }
         std::vector<double> camera, total;
         double first = 0;
         for (unsigned i = 0; i < 180; ++i) {
@@ -254,7 +304,8 @@ inline void cost(const std::filesystem::path& shaders) {
         }
         std::ranges::sort(camera);
         std::ranges::sort(total);
-        std::cout << p.adapter() << " 1672x941 grid " << grid << " startup " << first << " camera median "
+        std::cout << p.adapter() << " 1672x941 grid " << grid << " panels " << panels
+                  << " startup " << first << " camera median "
                   << camera[60] << " GPU median " << total[60] << " p95 " << total[113] << " ms\n";
     }
 }

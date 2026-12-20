@@ -64,9 +64,11 @@ struct Check {
             for (unsigned b = a + 1; b < count; ++b) {
                 Pair pair{a, b, std::string(names[a]) + "-" + names[b]};
                 auto q = quality(pair);
-                const bool reject = (pair.has(occlusionField) && pair.has(reflections)) ||
-                                    (pair.has(indirect) && pair.has(terrain));
-                if (!reject) {
+                const auto options = gpu::detail::rasterOptions(q);
+                const auto conflict = std::ranges::find_if(gpu::detail::conflicts, [&](auto rule) {
+                    return options.active[unsigned(rule.a)] && options.active[unsigned(rule.b)];
+                });
+                if (conflict == std::end(gpu::detail::conflicts)) {
                     pairs.push_back(pair);
                     continue;
                 }
@@ -78,8 +80,8 @@ struct Check {
                     throw std::runtime_error("Accepted " + pair.name);
                 } catch (const std::invalid_argument& e) {
                     std::string_view text(e.what());
-                    if (!text.contains(pair.has(terrain) ? "Quality::indirectSurfaces" : "Quality::ambientOcclusion") ||
-                        !text.contains(pair.has(terrain) ? "Quality::shaders" : "Quality::screenReflections"))
+                    if (!text.contains(gpu::detail::optionNames[unsigned(conflict->a)]) ||
+                        !text.contains(gpu::detail::optionNames[unsigned(conflict->b)]))
                         throw;
                     ++refused;
                 }

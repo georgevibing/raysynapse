@@ -2,6 +2,10 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Apply the indirect work limits to the matrix
+
+**20 December 2026 · adoption P1.2 · `10f9755` with `3ba121e`.** The Stage rerun matched all 138 images on each player byte for byte with motion inferred. The browser counted two deliberate unused-pool warnings in each direct-edit pages run, with none in the other modes. `engine-device-tests` and `engine-raster-options-tests` passed. The latter covers 2,775 pairs with 74 direct exclusions. On the RTX 4090, `kit-check --options` now draws 12 feature pairs and a separate prepared-profile case. Both players refused three pairs before loading any programs. The indirect-light fix adds fog to the earlier occlusion/reflection and indirect/terrain exclusions. The earlier draw established only that the image was populated, not correct fog transport. Retest after each layout change.
+
 ## Distinguish page warnings from failed frames
 
 **20 December 2026 · adoption P1.2 · `629b7f3` with the warning fix.** The first [Stage replay](../examples/stage-check/README.md) stopped after 44 Chromium images. Writing the expected unfitted-pool warning to stderr triggered the host's failure handler. WebGPU now uses a console warning. The checks still reject stderr and uncaptured device errors. Both CPU and GPU Stage paths now rely on motion inference. With that change all 138 D3D12 debug PNGs matched the previous explicit-motion run byte for byte. Check browser parity on every subsequent change.
@@ -26,11 +30,21 @@ On the Windows starter, `review/live.mjs` with a reused build measured 2.7 s for
 
 **20 December 2026 · adoption P1.2 · `88730c0`.** On an RTX 4090, `kit-check --fog` still misses the stability, pan, target and resize limits. With a fixed centre the 99th percentile deviation was 1.48445 codes on D3D12 and 1.48594 on Chromium WebGPU. The three block errors were 16.546875, 14.0625 and 15.375 codes on each. With `--games` both players measured 1.83303, 19.546875, 13.46875 and 14.78125. Limits stay at 1, 2, 2 and 2. Compare each new capture to its own record. The occlusion pan has separate Windows and Chromium records of 423 and 426 pixels. A lower error is reported even when still above the limit. See [fog](fog.md) before treating a nonzero exit as a new failure.
 
+## Bound indirect light work
+
+**20 December 2026 · rendering P4.1 · Experimental, off by default.** On `88730c0` with the [kit](../examples/kit-check/README.md#indirect-light) cost rows in `3767471` and the guard in engine tree `26322e3c`, District still lights the street and posed crowd at `manual,dusk,bounce`. Author the light rectangles and dividers manually. The starter registers incompatible surface shaders. [Other refused combinations](game-api.md#which-features-work-together) include alternate raster, separate coverage, live material maps, compute bend and fog. Outcome 3 remains unmet. The opt-in replaces the sun gather everywhere. Probes, environment and ambient remain additive, with no leak-corrected sun fallback.
+
+**Cost.** The default grid 4 target stays **2.0 ms**. Before the cap, 32 emissive panels took 9.71 / **38.4** / 154.8 ms at grids 2 / 4 / 8 in independent D3D12 review. The new `--indirect-cost` rows reproduced 9.70 / 38.43 / 154.89 ms on the RTX 4090 (1672 × 941, 1×). Each row now requires a refusal naming `Effects::indirectGrid`. At the [256 potential cells × rectangles limit](indirect-light.md#cost-and-limits), 8 / 4 / 2 panels took 0.754 / 0.723 / 0.796 ms respectively. Off was 0.054 ms and one wall at grid 4 was 0.119 ms. Indicative camera medians only. Measure CPU preparation and browser cost before revisiting the limit with culling.
+
+**Colour bleed.** The brief’s check within 1 m gave **21.8%** mean RGB irradiance error at grid 4 (420 receivers at 0.02–0.98 m, limit 30%). Chromaticity error was 0.0000061 (limit 0.03), and the 64² to 128² reference change was 0.652% (limit 1%). The original 98-point mid strip at 0.30–0.90 m gave 7.33%. The 126 points at 0.02–0.29 m were 46.4% low. Here the reference changed by 1.65%, so we also checked 256². The change fell to 0.358% and the deficit was still 46.2%. See the [4× contact image](indirect-sun-4x.png).
+
+**Motion.** Stability, trail and source continuity through a turn are structural checks. This return has no history or screen-dependent visibility. On D3D12 with debug and Chromium WebGPU, all 231 captures matched the earlier run on each backend. Noise was 0.50 code and the trail was zero. In 37 turn frames the largest step over the mid strip plus the original centre was 2 codes. Removing the source gave 156. **The full strip failed at 64 codes against 4** on both. At x = 0.447 m and z = 0.021 m the nearest pixels in frames 2 and 3 sampled the steep contact gradient at 3.2 and 31.9 mm, red 29 then 93. The wall is still visible. The expanded `--indirect` grade exits 1. Keep this [parked](roadmap.md#parked-issues) until a contact treatment passes the same turn and reference without losing the sealed-room control.
+
 ## Light a glossy floor
 
 **20 December 2026 · rendering P4.1 · `328635f` with `0f03660`.** The two [staging calls](indirect-light.md#supply-the-surfaces) now include the combined sun-map and soft-page programs. Compare District at `manual,dusk,lamp,wet` and `manual,dusk,bounce,wet` at frame 180. The first row of robots and the street under the screen pick up amber light. The street reflects the robots in both shots.
 
-On the RTX 4090, D3D12 with debug and Chromium WebGPU both passed the 231-image [indirect check](../examples/kit-check/README.md#indirect-light) with `--indirect`. At 1× and 4× the red floor patch averaged 0, 143.14, 77 and 152.23 codes with neither effect, diffuse only, reflection only and both. Removing the proxy returned 77. Repeated cuts returned 143.14. All 219 earlier images were byte-identical on each backend. One fresh starter run matched both parent captures. The browser repeat issue below remains open.
+On the RTX 4090, D3D12 with debug and Chromium WebGPU both passed the original 231-image [indirect check](../examples/kit-check/README.md#indirect-light) with `--indirect`. At 1× and 4× the red floor patch averaged 0, 143.14, 77 and 152.23 codes with neither effect, diffuse only, reflection only and both. Removing the proxy returned 77. Repeated cuts returned 143.14. All 219 earlier images were byte-identical on each backend. One fresh starter run matched both parent captures. The browser repeat issue below remains open.
 
 The separate `--reflections` test still reports 107 passes and the same ten failures on each backend. Keep the [reflection limits](reflections.md#limits) and the refusal of simultaneous occlusion and reflections. Check moving blockers and glossy receivers in motion before expanding support.
 
@@ -38,7 +52,7 @@ The separate `--reflections` test still reports 107 passes and the same ten fail
 
 **20 December 2026 · rendering P4.1 · `f956b85` on `a030394`.** The opt-in [diffuse return](indirect-light.md) lights the asphalt and the first rows of GPU-posed characters under District's screen. Compare `manual,dusk,lamp` and `manual,dusk,bounce` at scripted frame 180. Both leave the monitor visible. Neither changes the default street.
 
-Run [kit-check](../examples/kit-check/README.md#indirect-light) with `--indirect` on D3D12 with debug and Chromium WebGPU. On the RTX 4090, both gave the following results at four cells per axis. The double-precision reference changed by at most 0.022% from 64² to 128² paths per receiver. Mean RGB errors were 7.33% for a red wall in the sun, 2.34% for a spot, 1.03% for a point and 0.50% for a panel at both 1× and 4×. Sun chromaticity error was 0.000005.
+Run [kit-check](../examples/kit-check/README.md#indirect-light) with `--indirect` on D3D12 with debug and Chromium WebGPU. On the RTX 4090, both gave the following results at four cells per axis. The double-precision reference changed by at most 0.022% from 64² to 128² paths per receiver. The [full 1 m check](#bound-indirect-light-work) gives 21.8% error. The original mean RGB errors were 7.33% on the red wall’s mid strip only, 2.34% for a spot, 1.03% for a point and 0.50% for a panel at both 1× and 4×. Mid-strip sun chromaticity error was 0.000005.
 
 The 10 cm separator admitted 0% of the lit room’s indirect irradiance. Omitting its two faces from visibility admitted 34.51%. The stock sun gather admitted 15.58%. Still noise peaked at 0.50 code over frames 30–119. Five frames after moving the spot the image matched fresh. Holding the floor point at the centre during a half turn gave zero step even after the wall left the frame. Occlusion agreed with a single ambient reduction within 0.0011. Two interleaved targets matched the single-target control.
 
@@ -46,7 +60,7 @@ The first harness used a single-sided roof. The closed room had direct sun and t
 
 With the feature disabled, all 3,222 Windows kit PNGs, 39 stock Chromium kit PNGs, 138 stage frames on each player, the District controls and the Windows starter matched byte for byte. The high-quality browser starter at frame 60 produced two different PNGs on repeated launches of each revision. Both hashes recur on both revisions. They differ in 161 channels by one code. The staged shader set and data package matched exactly. The standard starter check passed, but strict repeat identity on that browser capture remains open.
 
-On shared hardware the one-wall camera pass added about 0.065 ms in the [indicative Windows test](indirect-light.md#cost-and-limits). Unregistered blockers, near-contact bands and light through moving silhouettes remain [open](roadmap.md#parked-issues). Test a moving door, a dense list and browser cost next. No production or motion sign-off.
+On shared hardware the one-wall camera pass added about 0.065 ms in the [indicative Windows test](indirect-light.md#cost-and-limits). Unregistered blockers, near-contact bands and light through moving silhouettes remain [open](roadmap.md#parked-issues). The [dense-list check](#bound-indirect-light-work) now limits work. Test a moving door and browser cost next. No production or motion sign-off.
 
 ## Reflect the screen in glossy surfaces
 

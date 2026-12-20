@@ -115,7 +115,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `AmbientOcclusion ambientOcclusion{}` — Off by default. Needs Quality::ambientOcclusion.
 - `Fog fog{}` — Volumetric fog. Empty by default. Needs Quality::fogTile.
 - `ScreenReflections screenReflections{}` — Shape of the screen-space reflections. Needs Quality::screenReflections to change from the defaults.
-- `unsigned indirectGrid = 4` — Cells along each indirect surface axis, 1..8.
+- `unsigned indirectGrid = 4` — 1..8 cells per axis. Active draws require grid² × reflecting or emitting rectangles × all rectangles <= 256, including blockers in the last count.
 - `float motionStart(unsigned firstDynamic, std::size_t drawCount) const`
 - `bool sharesHistory(Effects previous, bool reflectionsReserved = false) const` — Surface inspection replaces scene colour before the history write. reflectionsReserved: Quality::screenReflections is on, so a change of reflections (the strength) changes the scene colour smoothly and keeps history, like fog.
 

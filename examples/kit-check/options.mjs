@@ -5,7 +5,13 @@ import { join } from 'node:path';
 import { PNG } from 'pngjs';
 
 const features = ['fog', 'occlusion', 'reflections', 'indirect', 'cascades', 'terrain'];
-const excluded = ['occlusion-reflections', 'indirect-terrain'];
+const settings = ['fogTile', 'ambientOcclusion', 'screenReflections', 'indirectSurfaces', 'shadowPages', 'shaders'];
+const rules = readFileSync(new URL('../../engine/device/raster-options.def', import.meta.url), 'utf8');
+const excluded = [];
+for (const [, left, right] of rules.matchAll(/^RS_CONFLICT\(Quality_(\w+), Quality_(\w+)\)$/gm)) {
+  const i = settings.indexOf(left), j = settings.indexOf(right);
+  if (i >= 0 && j >= 0) excluded.push(features[Math.min(i, j)] + '-' + features[Math.max(i, j)]);
+}
 const names = features.flatMap((a, i) => features.slice(i + 1).map(b => a + '-' + b))
   .filter(name => !excluded.includes(name));
 names.push('cascades-prepared');
