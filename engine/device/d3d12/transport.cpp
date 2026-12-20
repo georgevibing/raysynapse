@@ -686,7 +686,8 @@ struct Pipeline::Impl {
             localData = context.buffer(render::lights::MAX_BYTES +
                                            (quality.shadowPages ? render::shadows::MAX_BYTES : 0),
                                        D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, L"Local lights",
-                                       D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+                                       quality.diffuseGrid ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
+                                                           : D3D12_RESOURCE_FLAG_NONE);
         }
         if (quality.computeBend) {
             const auto pose = skin.bindPose();
