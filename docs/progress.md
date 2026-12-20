@@ -30,6 +30,17 @@ The working set was 1,553,616 bytes shared. Browser buffer accounting excludes d
 
 Windows shared and DXR first completions took up to 367 and 777 ms. A fresh Chromium process missed 1 s with shared at 1,837 ms and off at 1,527 ms. The first shared frame already lit the ceiling. Activation in a running browser took up to 279 ms for shared. Keep the loading state and separate first-submit work from steady playback before revisiting startup. The standalone kit and the room do not establish the [release gate](qualification.md).
 
+## Test the SDK packages before a release
+
+20 December 2026 · Adoption P0.1 · [Release checklist](releases.md#maintain-a-release) · [Packaging scripts](../packaging/README.md)
+
+The package managers were first tested after the SDK was published, and Conan never on Windows. `node packaging/candidate.mjs` now runs before a tag exists and CI runs the Linux part on every commit. No release was made in this change.
+
+- **Windows, one command.** Windows 11 x64, MSVC 19.5x, RTX 4090, Conan 2.35.0 with an empty cache, vcpkg at the guide's built-in baseline `9818f30a`. The SDK archive came from the commit under test. All 15 steps passed: the port installed from the archive and the first frame built against it, the `device` feature installed and the first draw reached Direct3D 12 on the RTX 4090, Conan created the package with and without the device, and the project of the Conan guide printed `Opaque draws: 1`.
+- **Linux, every commit.** The CI job *Install the candidate C++ SDK with vcpkg and Conan* passed on a trial branch before it reached `main`.
+- **A failed first run.** The device step passed without building. vcpkg had restored the package from its binary cache, left by an earlier manual install. The script now turns the binary cache off, so each run builds from the archive. The rerun passed.
+- **Not covered.** WebGPU through the `wasm32-emscripten` triplet, and Conan on Linux with the device, which the recipe refuses by design. The manifests of the vcpkg ZIP need a pushed commit, so the workflow that runs after publishing still checks them.
+
 ## Ship the SDK in the one release
 
 20 December 2026 · Adoption P0.1 · [One version, one release](releases.md#maintain-a-release) · [Packaging scripts](../packaging/README.md)

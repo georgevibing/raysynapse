@@ -83,7 +83,7 @@ test("the port, the install guides and the release guide name the same tag and a
   assert.ok(guide.includes("`raysynapse/" + sdk + "`") && conan.includes("\nraysynapse/" + sdk + "\n"));
   const releases = read("docs/releases.md");
   for (const suffix of ["-web.zip", "-source.zip", "-sdk.tar.gz", "-vcpkg.zip", name.sums]) assert.ok(releases.includes(suffix), suffix);
-  for (const step of ["packaging/release.mjs", "packaging/archive.mjs --index", "x-add-version", "packaging/test.cmake"])
+  for (const step of ["packaging/release.mjs", "packaging/archive.mjs --index", "x-add-version", "packaging/test.cmake", "packaging/candidate.mjs"])
     assert.ok(releases.includes(step), "The release checklist names " + step);
   const rules = read("AGENTS.md");
   assert.ok(rules.includes("## One version, one release") && rules.includes("docs/releases.md#maintain-a-release"));
