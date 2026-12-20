@@ -57,6 +57,14 @@ export async function check(env) {
   } catch {
     // Treated as no adapter.
   }
+  if (!adapter) {
+    try {
+      // Headless Linux containers and software WebGPU adapters require forceFallbackAdapter.
+      adapter = await env.gpu.requestAdapter({ forceFallbackAdapter: true });
+    } catch {
+      // Treated as no adapter.
+    }
+  }
   if (!adapter)
     return stop('The browser has WebGPU, but no graphics adapter is available.', 'Turn on graphics acceleration in the browser settings and restart it.',
       'Update the graphics driver.', 'On a remote desktop or virtual machine, open the page on the computer itself.');

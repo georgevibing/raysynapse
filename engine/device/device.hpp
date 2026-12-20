@@ -10,13 +10,13 @@
 
 namespace engine::gpu {
 struct Lighting {
-    glm::vec4 clear{.025f, .035f, .05f, 1};
-    glm::vec3 ambient{.16f};
-    float exposure = 1;
-    glm::vec3 direction{.4f, .6f, 1}; // World-space direction toward the light.
-    glm::vec3 radiance{3.f};
-    glm::vec3 pointPosition{0, 0, 1};
-    glm::vec3 pointIntensity{0}; // Linear intensity with inverse-square falloff.
+    glm::vec4 clear{.025f, .035f, .05f, 1}; // Linear RGBA sky/background clear colour.
+    glm::vec3 ambient{.16f};                // Linear RGB fallback ambient light when no Environment is set.
+    float exposure = 1;                     // Linear exposure gain used in ExposureMode::manual.
+    glm::vec3 direction{.4f, .6f, 1};       // World-space direction toward the directional sun light.
+    glm::vec3 radiance{3.f};                // Linear RGB directional sun radiance.
+    glm::vec3 pointPosition{0, 0, 1};       // Legacy single point/spot light world position in metres.
+    glm::vec3 pointIntensity{0};            // Linear intensity with inverse-square falloff.
     // Forward cone only. Pipeline uses setLights for spots and accepts photometric fog. See docs/forward.md.
     // spotOuterCos > -1 turns the point light into a cone along this unit world
     // direction from pointPosition. Full intensity inside spotInnerCos, smooth to zero at spotOuterCos.
@@ -29,11 +29,11 @@ struct Lighting {
 };
 
 struct Config {
-    unsigned width, height;
-    std::filesystem::path shaderDirectory;
+    unsigned width, height;                 // Initial drawable size in pixels.
+    std::filesystem::path shaderDirectory;  // Directory containing staged .dxil (Windows) or .wgsl (Web) shaders.
     void* window = nullptr; // A borrowed HWND on Windows. Null selects offscreen rendering.
-    std::string canvas = "#view";
-    bool debug = false;
+    std::string canvas = "#view";           // CSS selector for the WebGPU canvas on the web.
+    bool debug = false;                     // Enable D3D12 debug layer validation on Windows.
     // Optimisation hint for an offscreen Device. Lighting::clear still sets the actual colour.
     glm::vec4 offscreenClear = Lighting{}.clear;
     bool materialMaps = false; // Forward Device only. Pipeline uses Quality::materialMaps.

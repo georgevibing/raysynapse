@@ -1,0 +1,652 @@
+// Validate docs/recipes/ budgets, structure, game.json blocks, and compile every C++ and Slang
+// recipe against engine/ + examples/starter/template/ on both Windows (MSVC) and Emscripten (WebGPU).
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import test from 'node:test';
+
+import { readGame } from './import.mjs';
+import { createProject } from './create.mjs';
+import { activate, findEmscripten, findSlang, findVisualStudio, which } from '../../tools/toolchain.mjs';
+
+const root = resolve(import.meta.dirname, '../..');
+const recipesDir = join(root, 'docs/recipes');
+const templateDir = join(root, 'examples/starter/template');
+
+function temporary(t, prefix = 'recipes-') {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
+  return dir;
+}
+
+export function loadRecipes() {
+  const files = readdirSync(recipesDir)
+    .filter((f) => f.endsWith('.md') && f !== 'index.md')
+    .sort();
+  return files.map((file) => {
+    const raw = readFileSync(join(recipesDir, file), 'utf8').replace(/\r\n/g, '\n');
+    const lines = raw.trimEnd().split('\n');
+    const blocks = [];
+    const rx = /^```([a-zA-Z0-9_-]*)\n([\s\S]*?)^```/gm;
+    for (const m of raw.matchAll(rx)) {
+      blocks.push({ lang: m[1].toLowerCase(), code: m[2] });
+    }
+    return { id: file.replace(/\.md$/, ''), file, raw, lines, blocks };
+  });
+}
+
+function findCachedGlm() {
+  const candidates = [
+    join(root, 'out/core/_deps/glm-src'),
+    join(root, 'out/portable/_deps/glm-src'),
+    join(root, 'out/recipes-windows/_deps/glm-src'),
+    join(root, 'out/recipes-web/_deps/glm-src'),
+  ];
+  return candidates.find((p) => existsSync(join(p, 'CMakeLists.txt'))) ?? null;
+}
+
+function writeRecipeProject(projectDir, recipes, { brokenCpp = false, brokenSlang = false } = {}) {
+  mkdirSync(projectDir, { recursive: true });
+  const enginePath = join(root, 'engine').replaceAll('\\', '/');
+  const templatePath = templateDir.replaceAll('\\', '/');
+
+  const cppFiles = [];
+  const slangShaders = [];
+  let idx = 0;
+  for (const r of recipes) {
+    let part = 0;
+    for (const b of r.blocks) {
+      if (b.lang === 'cpp' || b.lang === 'c++') {
+        const name = `r${String(++idx).padStart(2, '0')}_${r.id.replace(/[^a-z0-9]/gi, '_')}_${part++}.cpp`;
+        writeFileSync(join(projectDir, name), b.code, 'utf8');
+        cppFiles.push(name);
+      } else if (b.lang === 'slang') {
+        const shaderName = `recipe_${r.id.replace(/[^a-z0-9]/gi, '_')}_${part++}`;
+        const fileName = `${shaderName}.slang`;
+        writeFileSync(join(projectDir, fileName), b.code, 'utf8');
+        slangShaders.push({ name: shaderName, file: fileName });
+      }
+    }
+  }
+  if (brokenCpp) {
+    writeFileSync(
+      join(projectDir, 'broken_negative_control.cpp'),
+      '#include <engine/stage/stage.hpp>\nvoid broken(engine::stage::Stage& s) { s.nonExistentRecipeMethod(); }\n',
+      'utf8',
+    );
+    cppFiles.push('broken_negative_control.cpp');
+  }
+  if (brokenSlang) {
+    writeFileSync(
+      join(projectDir, 'broken_negative_control.slang'),
+      'void materialSurface(MaterialInput i, inout MaterialSurface s) {}\nfloat3 materialColor(MaterialInput i, MaterialSurface s, float3 v, float3 l) { return doesNotExistIdentifier; }\n',
+      'utf8',
+    );
+    slangShaders.push({ name: 'broken_neg', file: 'broken_negative_control.slang' });
+  }
+
+  writeFileSync(join(projectDir, 'stub_main.cpp'), 'int main() { return 0; }\n', 'utf8');
+  const stageCalls = slangShaders
+    .map((s) => `engine_stage_material(recipe_shaders NAME ${s.name} SOURCE ${s.file})`)
+    .join('\n');
+  const objBlock = cppFiles.length ? `
+add_library(all_recipes OBJECT ${cppFiles.join(' ')})
+target_compile_features(all_recipes PRIVATE cxx_std_23)
+target_include_directories(all_recipes PRIVATE "${templatePath}")
+target_link_libraries(all_recipes PRIVATE engine::device engine::stage engine::text engine::assets-stream)
+` : '';
+
+  const cmake = `cmake_minimum_required(VERSION 3.28)
+project(RecipeCheck LANGUAGES CXX)
+set(BUILD_TESTING OFF)
+set(ENGINE_BUILD_DEVICE ON)
+set(ENGINE_BUILD_ASSETS ON)
+set(ENGINE_BUILD_ANIMATION ON)
+set(ENGINE_BUILD_TEXT ON)
+set(ENGINE_BUILD_MATERIALS ON)
+add_subdirectory("${enginePath}" engine)
+${objBlock}
+add_executable(recipe_shaders stub_main.cpp)
+target_compile_features(recipe_shaders PRIVATE cxx_std_23)
+${stageCalls}
+`;
+  writeFileSync(join(projectDir, 'CMakeLists.txt'), cmake, 'utf8');
+  return { cppFiles, slangShaders };
+}
+
+test('docs/recipes/ meets count (>= 24), <= 60 line budget, sections, index and game.json validation', (t) => {
+  const recipes = loadRecipes();
+  assert(recipes.length >= 24, `Expected >= 24 recipes (20 core + 4 merged features), got ${recipes.length}`);
+
+  const indexMd = readFileSync(join(recipesDir, 'index.md'), 'utf8');
+  let cppCount = 0;
+  let jsonCount = 0;
+  let slangCount = 0;
+  const jsonCheckDir = temporary(t, 'recipes-json-');
+
+  for (const r of recipes) {
+    assert(r.lines.length <= 60, `${r.file} has ${r.lines.length} lines (budget <= 60)`);
+    assert(r.lines[0].startsWith('# '), `${r.file} must start with # Title`);
+    assert(r.raw.includes('## What you should see'), `${r.file} missing "## What you should see"`);
+    assert(r.raw.includes('## Likely mistakes'), `${r.file} missing "## Likely mistakes"`);
+    const mistakesSection = r.raw.split('## Likely mistakes')[1] ?? '';
+    const bullets = mistakesSection.split('\n').filter((l) => l.trim().startsWith('- '));
+    assert(bullets.length >= 2, `${r.file} needs at least 2 likely mistakes, got ${bullets.length}`);
+    assert(r.blocks.length >= 1, `${r.file} has no fenced code block`);
+    assert(indexMd.includes(`(${r.file})`), `docs/recipes/index.md does not link ${r.file}`);
+
+    let recipeCompiled = 0;
+    for (const b of r.blocks) {
+      if (b.lang === 'cpp' || b.lang === 'c++') { ++cppCount; ++recipeCompiled; }
+      else if (b.lang === 'slang') { ++slangCount; ++recipeCompiled; }
+      else if (b.lang === 'json') {
+        ++jsonCount;
+        // Validate against readGame() (same validator synced with game.schema.json)
+        writeFileSync(join(jsonCheckDir, 'game.json'), b.code, 'utf8');
+        readGame(jsonCheckDir);
+      }
+    }
+    // M3: assert per recipe that every recipe has at least one compiled C++ or Slang block.
+    assert(recipeCompiled >= 1, `${r.file} has no compiled C++ or Slang block`);
+  }
+  assert(cppCount >= recipes.length, `Expected >= ${recipes.length} C++ recipe blocks, got ${cppCount}`);
+  assert(jsonCount >= 1, 'Expected at least 1 game.json recipe block');
+  assert(slangCount >= 1, 'Expected at least 1 Slang shader recipe block');
+
+  // Negative control: invalid game.json key must be rejected by readGame().
+  writeFileSync(join(jsonCheckDir, 'game.json'), JSON.stringify({ player: { model: 'robot.glb' }, notAValidKey: 1 }), 'utf8');
+  assert.throws(() => readGame(jsonCheckDir));
+});
+
+test('all 24 recipes compile as separate TUs on Windows (MSVC) + Slang with negative controls', async (t) => {
+  if (process.platform !== 'win32') {
+    t.skip('Windows MSVC recipe build runs on win32');
+    return;
+  }
+  const studio = findVisualStudio(process.env);
+  if (!studio) {
+    t.skip('Visual Studio not found');
+    return;
+  }
+  const env = await activate(process.env);
+  const cmake = which('cmake', env);
+  const ninja = which('ninja', env);
+  const slang = findSlang(env);
+  if (!cmake || !ninja) {
+    t.skip('cmake or ninja not found');
+    return;
+  }
+
+  const recipes = loadRecipes();
+  const work = temporary(t, 'recipes-win-');
+  const srcDir = join(work, 'src');
+  const buildDir = join(work, 'build');
+  const { cppFiles, slangShaders } = writeRecipeProject(srcDir, recipes);
+  const expectedCpp = recipes.reduce((n, r) => n + r.blocks.filter((b) => b.lang === 'cpp' || b.lang === 'c++').length, 0);
+  assert.equal(cppFiles.length, expectedCpp);
+  assert(cppFiles.length >= recipes.length);
+
+  const glm = findCachedGlm();
+  const cfgArgs = [
+    '-S', srcDir, '-B', buildDir, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release',
+    ...(glm ? [`-DFETCHCONTENT_SOURCE_DIR_GLM=${glm.replaceAll('\\', '/')}`] : []),
+    ...(slang ? [`-DSLANG_COMPILER=${slang.replaceAll('\\', '/')}`] : []),
+  ];
+  const cfg = spawnSync(cmake, cfgArgs, { env, encoding: 'utf8', windowsHide: true });
+  assert.equal(cfg.status, 0, `Windows CMake configure failed:\n${cfg.stdout}\n${cfg.stderr}`);
+
+  const build = spawnSync(cmake, ['--build', buildDir, '--target', 'all_recipes', '--parallel'], {
+    env, encoding: 'utf8', windowsHide: true,
+  });
+  assert.equal(build.status, 0, `Windows recipe C++ compilation failed:\n${build.stdout}\n${build.stderr}`);
+
+  if (slang && slangShaders.length) {
+    const sh = spawnSync(cmake, ['--build', buildDir, '--target', 'recipe_shaders', '--parallel'], {
+      env, encoding: 'utf8', windowsHide: true,
+    });
+    assert.equal(sh.status, 0, `Windows Slang recipe compilation failed:\n${sh.stdout}\n${sh.stderr}`);
+  }
+
+  // Negative control: broken C++ snippet MUST fail compilation under the exact same build.
+  const negDir = join(work, 'neg-cpp');
+  const negBuild = join(work, 'neg-cpp-build');
+  writeRecipeProject(negDir, [], { brokenCpp: true });
+  const negCfg = spawnSync(cmake, [
+    '-S', negDir, '-B', negBuild, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release',
+    ...(glm ? [`-DFETCHCONTENT_SOURCE_DIR_GLM=${glm.replaceAll('\\', '/')}`] : []),
+    ...(slang ? [`-DSLANG_COMPILER=${slang.replaceAll('\\', '/')}`] : []),
+  ], { env, encoding: 'utf8', windowsHide: true });
+  assert.equal(negCfg.status, 0, negCfg.stderr);
+  const negCompile = spawnSync(cmake, ['--build', negBuild, '--target', 'all_recipes'], {
+    env, encoding: 'utf8', windowsHide: true,
+  });
+  assert.notEqual(negCompile.status, 0, 'Negative control broken C++ recipe unexpectedly compiled!');
+
+  if (slang) {
+    const negSlangDir = join(work, 'neg-slang');
+    const negSlangBuild = join(work, 'neg-slang-build');
+    writeRecipeProject(negSlangDir, [], { brokenSlang: true });
+    const nsCfg = spawnSync(cmake, [
+      '-S', negSlangDir, '-B', negSlangBuild, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release',
+      ...(glm ? [`-DFETCHCONTENT_SOURCE_DIR_GLM=${glm.replaceAll('\\', '/')}`] : []),
+      `-DSLANG_COMPILER=${slang.replaceAll('\\', '/')}`,
+    ], { env, encoding: 'utf8', windowsHide: true });
+    assert.equal(nsCfg.status, 0, nsCfg.stderr);
+    const nsBuild = spawnSync(cmake, ['--build', negSlangBuild, '--target', 'recipe_shaders'], {
+      env, encoding: 'utf8', windowsHide: true,
+    });
+    assert.notEqual(nsBuild.status, 0, 'Negative control broken Slang recipe unexpectedly compiled!');
+  }
+});
+
+test('all 24 recipes compile as separate TUs on Emscripten (WebGPU) + Slang with negative control', async (t) => {
+  const emscripten = findEmscripten(process.env);
+  if (!emscripten) {
+    t.skip('Emscripten not found (set EMSDK to compile recipes for WebGPU)');
+    return;
+  }
+  const env = await activate(process.env);
+  const cmake = which('cmake', env);
+  const ninja = which('ninja', env);
+  const slang = findSlang(env);
+  if (!cmake || !ninja) {
+    t.skip('cmake or ninja not found');
+    return;
+  }
+  const toolchain = join(emscripten, 'cmake/Modules/Platform/Emscripten.cmake').replaceAll('\\', '/');
+
+  const recipes = loadRecipes();
+  const work = temporary(t, 'recipes-web-');
+  const srcDir = join(work, 'src');
+  const buildDir = join(work, 'build');
+  const { cppFiles, slangShaders } = writeRecipeProject(srcDir, recipes);
+  const expectedCpp = recipes.reduce((n, r) => n + r.blocks.filter((b) => b.lang === 'cpp' || b.lang === 'c++').length, 0);
+  assert.equal(cppFiles.length, expectedCpp);
+  assert(cppFiles.length >= recipes.length);
+
+  const glm = findCachedGlm();
+  const cfgArgs = [
+    '-S', srcDir, '-B', buildDir, '-G', 'Ninja',
+    `-DCMAKE_TOOLCHAIN_FILE=${toolchain}`,
+    '-DCMAKE_BUILD_TYPE=Release',
+    ...(glm ? [`-DFETCHCONTENT_SOURCE_DIR_GLM=${glm.replaceAll('\\', '/')}`] : []),
+    ...(slang ? [`-DSLANG_COMPILER=${slang.replaceAll('\\', '/')}`] : []),
+  ];
+  const cfg = spawnSync(cmake, cfgArgs, { env, encoding: 'utf8', windowsHide: true });
+  assert.equal(cfg.status, 0, `Emscripten CMake configure failed:\n${cfg.stdout}\n${cfg.stderr}`);
+
+  const build = spawnSync(cmake, ['--build', buildDir, '--target', 'all_recipes', '--parallel'], {
+    env, encoding: 'utf8', windowsHide: true,
+  });
+  assert.equal(build.status, 0, `Emscripten recipe C++ compilation failed:\n${build.stdout}\n${build.stderr}`);
+
+  if (slang && slangShaders.length) {
+    const sh = spawnSync(cmake, ['--build', buildDir, '--target', 'recipe_shaders', '--parallel'], {
+      env, encoding: 'utf8', windowsHide: true,
+    });
+    assert.equal(sh.status, 0, `Emscripten Slang WGSL recipe compilation failed:\n${sh.stdout}\n${sh.stderr}`);
+  }
+
+  // Negative control: broken C++ snippet MUST fail under Emscripten too.
+  const negDir = join(work, 'neg-cpp');
+  const negBuild = join(work, 'neg-cpp-build');
+  writeRecipeProject(negDir, [], { brokenCpp: true });
+  const negCfg = spawnSync(cmake, [
+    '-S', negDir, '-B', negBuild, '-G', 'Ninja',
+    `-DCMAKE_TOOLCHAIN_FILE=${toolchain}`,
+    '-DCMAKE_BUILD_TYPE=Release',
+    ...(glm ? [`-DFETCHCONTENT_SOURCE_DIR_GLM=${glm.replaceAll('\\', '/')}`] : []),
+    ...(slang ? [`-DSLANG_COMPILER=${slang.replaceAll('\\', '/')}`] : []),
+  ], { env, encoding: 'utf8', windowsHide: true });
+  assert.equal(negCfg.status, 0, negCfg.stderr);
+  const negCompile = spawnSync(cmake, ['--build', negBuild, '--target', 'all_recipes'], {
+    env, encoding: 'utf8', windowsHide: true,
+  });
+  assert.notEqual(negCompile.status, 0, 'Negative control broken C++ recipe unexpectedly compiled under Emscripten!');
+});
+
+function assertRecipeStateIntegrity(state, label) {
+  assert(state && state.camera !== null, `${label}: state.camera must not be null`);
+  assert(state.stats && state.stats.draws > 0, `${label}: state.stats.draws must be > 0`);
+  assert(state.hud && state.hud.hostOverlay === true, `${label}: host::Overlay must stay active`);
+  assert(state.hud.problemChannel === true, `${label}: ./dev reload problem channel must stay wired`);
+  assert(Array.isArray(state.hud.lines) && state.hud.lines.length >= 2, `${label}: host HUD lines must remain present`);
+}
+
+test('all 24 recipes run on Windows RTX 4090 via ./dev check --json keeping host HUD, problem channel and state snapshot, with negative controls (I4, M9)', async (t) => {
+  if (process.platform !== 'win32') {
+    t.skip('Windows hardware recipe check runs on win32');
+    return;
+  }
+  const studio = findVisualStudio(process.env);
+  if (!studio) {
+    t.skip('Visual Studio not found');
+    return;
+  }
+  const allRecipes = loadRecipes();
+  const recipes = new Map(allRecipes.map((r) => [r.id, r]));
+  const cppOf = (id) => recipes.get(id).blocks.find((b) => b.lang === 'cpp' || b.lang === 'c++').code;
+  const slangOf = (id) => recipes.get(id).blocks.find((b) => b.lang === 'slang').code;
+
+  const work = temporary(t, 'recipes-all-hw-');
+  const project = join(work, 'game');
+  createProject(project, { renderer: { repository: 'https://github.com/example/r.git', revision: 'a'.repeat(40) }, local: root });
+
+  // Write every recipe's verbatim C++ block as its own header, plus custom-surface-shader's Slang shader.
+  for (const r of allRecipes) {
+    const hdr = `r_${r.id.replace(/[^a-z0-9]/gi, '_')}.hpp`;
+    writeFileSync(join(project, hdr), '#pragma once\n' + cppOf(r.id), 'utf8');
+  }
+  writeFileSync(join(project, 'shaders/pulse.slang'), slangOf('custom-surface-shader'), 'utf8');
+
+  // Wire pulse.slang and engine::assets-stream in CMakeLists.txt as documented in custom-surface-shader & loading-state.
+  const cmakePath = join(project, 'CMakeLists.txt');
+  let cmakeText = readFileSync(cmakePath, 'utf8');
+  assert(cmakeText.includes('engine_stage_material(game NAME dissolve SOURCE shaders/dissolve.slang)'));
+  assert(cmakeText.includes('target_link_libraries(game PRIVATE engine::device engine::stage engine::text)'));
+  cmakeText = cmakeText.replace(
+    'engine_stage_material(game NAME dissolve SOURCE shaders/dissolve.slang)',
+    'engine_stage_material(game NAME dissolve SOURCE shaders/dissolve.slang)\nengine_stage_material(game NAME pulse SOURCE shaders/pulse.slang)',
+  );
+  cmakeText = cmakeText.replace(
+    'target_link_libraries(game PRIVATE engine::device engine::stage engine::text)',
+    'target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::assets-stream)',
+  );
+  writeFileSync(cmakePath, cmakeText, 'utf8');
+
+  // Build one starter driver whose active recipe is selected at runtime by RS_RECIPE so all 24
+  // recipes + 2 negative controls run on real GPU hardware through ./dev check --json with one build.
+  const driverCpp = `
+#include "host/game.hpp"
+#include "host/hud.hpp"
+#include "host/state.hpp"
+#include "host/world.hpp"
+#include "moves.hpp"
+#include "raster.hpp"
+${allRecipes.map((r) => `#include "r_${r.id.replace(/[^a-z0-9]/gi, '_')}.hpp"`).join('\n')}
+#include <cstdlib>
+#include <cstring>
+#include <string>
+
+using namespace engine;
+using glm::vec2, glm::vec3, glm::vec4;
+
+struct OldBrokenScoreHud {
+    text::Fonts fonts;
+    text::Fonts::Id font;
+    gpu::Hud hud;
+    explicit OldBrokenScoreHud(const std::filesystem::path& c) : font(fonts.add(host::readFile(c / "fonts/NotoSans.ttf"))) {}
+    void drawScore(gpu::Pipeline& p, int score, unsigned w, unsigned h) {
+        (void)fonts.beginFrame(); hud.clear();
+        const text::Style style{.size = 28.f * float(h) / 720.f, .width = float(w) - 64.f};
+        text::draw(hud, fonts, font, "Score: " + std::to_string(score), {30.f, 22.f}, style, {1, 1, 1, 1});
+        p.setHud(hud);
+    }
+};
+
+static std::string activeRecipe() {
+    const char* v = std::getenv("RS_RECIPE");
+    return v ? std::string(v) : std::string();
+}
+
+class RecipeHarness final : public host::Game {
+    std::string mode = activeRecipe();
+    gpu::Config config;
+    std::filesystem::path content;
+    std::unique_ptr<host::World> world;
+    Moves moves;
+    host::Overlay hud;
+    host::OutputSwitch output;
+    stage::UpdateReport animation;
+    materials::Environment sky = host::makeSky();
+    std::unique_ptr<gpu::Pipeline> pipeline;
+    float time = 0;
+    unsigned tick = 0;
+    vec3 position{0};
+    float heading = 0.5f;
+    CharacterGraph charGraph;
+    FollowCamera followCam;
+    PlayerControl playerCtrl;
+    LevelZone zone;
+    LevelLoader loader;
+    text::Fonts loadFonts;
+    text::Fonts::Id loadFont;
+    gpu::Hud loadHud;
+    stage::Object extraCopy{};
+    unsigned badgeTex = 0;
+    bool pickedHit = false;
+    bool savedPng = false;
+    bool didOneShot = false;
+    host::Input lastInput{};
+    float lastDt = 1.f / 60.f;
+
+    gpu::Quality quality() const {
+        if (mode == "sun-shadow-cascades") return makeCascadedQuality(sky, 4);
+        auto q = raster::quality(sky);
+        if (mode == "custom-surface-shader") q.shaders = {"pulse"};
+        else q.shaders = {"toon", "dissolve"};
+        return q;
+    }
+    render::Perspective camera(float aspect) const {
+        const vec3 eye = position + vec3(0, 2.1f, 4.2f), target = position + vec3(0, .85f, 0);
+        return {eye, glm::normalize(target - eye), .75f, aspect, .05f, 120};
+    }
+
+  public:
+    RecipeHarness(const gpu::Config& cfg, const std::filesystem::path& c)
+        : config(cfg), content(c), world(std::make_unique<host::World>(c)), hud(c),
+          pipeline(std::make_unique<gpu::Pipeline>(world->stage.scene(), cfg, quality())),
+          loadFont(loadFonts.add(host::readFile(c / "fonts/NotoSans.ttf"))) {
+        raster::shadows(*pipeline);
+        if (mode == "sun-shadow-cascades") enableSunCascades(*pipeline, 4, 80.f);
+        if (mode == "picture-on-screen") badgeTex = loadBadgeTexture(*world, *pipeline);
+        if (mode == "neg-picture-no-sync") {
+            // Reproduces the exact pre-fix picture-on-screen crash: load texture without syncing before setHud!
+            render::Texture icon{"badge", 2, 2, 1, render::Format::srgb8, {255,80,60,255, 255,220,80,255, 80,200,255,255, 80,255,140,255}};
+            render::MeshBuilder b;
+            const auto t = b.texture(std::move(icon));
+            const auto m = b.material({.name = "Badge"}, {.albedo = t});
+            b.mesh(render::triangles({{{0,0,0},{1,0,0},{0,1,0}}}), m);
+            const auto mdl = world->stage.load(b.finish(), "badge");
+            badgeTex = static_cast<unsigned>(world->stage.materials(mdl)[0].albedo);
+        }
+        if (mode == "animation-graph") (void)charGraph.init(*world, world->models.front());
+        if (mode == "loading-state") loader.start(content / "models/robot.pack");
+    }
+    gpu::Pipeline& renderer() override { return *pipeline; }
+    void inspect(host::StateSnapshot& out) const override { host::fillState(out, *world, observed, moves.stateName()); }
+    void state(host::StateWriter& out) const override {
+        if (mode == "pick-under-pointer") out.flag("hit", pickedHit);
+        if (mode == "save-screenshot") {
+            writeShotMetadata(out, 7, "ok");
+            out.flag("savedPng", savedPng);
+        }
+    }
+
+    void update(const host::Input& input, float seconds) override {
+        lastInput = input;
+        lastDt = seconds;
+        time += seconds;
+        ++tick;
+        output.update(input, seconds);
+        auto& player = world->models.front();
+        if (mode == "input-key-pad-touch") {
+            playerCtrl.step(input, seconds);
+            position = playerCtrl.position;
+            heading = playerCtrl.heading;
+        }
+        world->place(player, position, heading);
+        if (mode == "animation-graph") {
+            (void)charGraph.step(*world, player, 0.5f, vec3(0, 1.4f, 4.f), seconds);
+            animation = world->animate(seconds);
+        } else if (mode == "play-and-blend-clips") {
+            animation = updateClipBlend(*world, player, tick >= 3, seconds);
+        } else {
+            (void)moves.drive(*world, player, world->placed(player, position, heading), seconds, 0.f, 0.f, camera(1).eye);
+            animation = world->animate(seconds);
+        }
+        if (mode == "place-a-model") {
+            if (tick == 1) extraCopy = placeExtraCopy(*world, 0, {2.f, 0.f, -2.f}, 0.5f);
+            if (tick == 5) (void)removeExtraCopy(*world, extraCopy);
+        } else if (mode == "move-each-frame") {
+            if (tick == 1) extraCopy = placeExtraCopy(*world, 0, {2.f, 0.f, 0.f}, 0.f);
+            if (extraCopy.slot != UINT32_MAX) moveEachFrame(*world, player, extraCopy, time, tick == 5);
+        } else if (mode == "attach-to-hand") {
+            if (tick == 1) extraCopy = placeExtraCopy(*world, 0, {0.f, 0.f, 0.f}, 0.f);
+            if (extraCopy.slot != UINT32_MAX) (void)attachPropToJoint(*world, player, extraCopy, "HeadJoint");
+        } else if (mode == "load-unload-level") {
+            const std::array<vec3, 1> pts{{{2.5f, 0.f, -2.f}}};
+            if (tick == 1) zone.enter(world->stage, content / "models/robot.pack", pts);
+            if (tick == 5) zone.leave(world->stage);
+        } else if (mode == "change-material-runtime" && !didOneShot) {
+            didOneShot = true;
+            const auto names = listMaterialNames(*world, player);
+            if (!names.empty()) repaintModel(*world, player, names.front());
+        } else if (mode == "custom-surface-shader") {
+            auto q = quality();
+            enablePulseShader(q, *world, player, time, 1.5f);
+        } else if (mode == "report-error-to-player") {
+            if (tick == 1) (void)trySpawnReward(*world, player, {2.f, 0.f, -1.f}, problem);
+            checkAnimationReport(animation, problem);
+        } else if (mode == "change-quality-slow-device" && tick == 2) {
+            host::preset = host::Preset::low;
+            applyQualityPreset(pipeline, *world, config, sky);
+            host::preset = host::Preset::high;
+        } else if (mode == "compressed-textures" && !didOneShot) {
+            didOneShot = true;
+            (void)describeTextures(*pipeline);
+            render::Scene empty;
+            (void)pretranscodeForDevice(empty, *pipeline);
+        } else if (mode == "hdr-display" && !didOneShot) {
+            didOneShot = true;
+            configureHdrOutput(*pipeline, false);
+            (void)describeOutput(*pipeline);
+        } else if (mode == "pick-under-pointer") {
+            const auto hit = pickStageObject(camera(1280.f / 720.f), world->stage, 0.5f, 0.5f);
+            pickedHit = hit.has_value();
+        }
+    }
+
+    void draw(unsigned width, unsigned height) override {
+        gpu::Lighting light;
+        light.clear = vec4(world->sky, 1);
+        light.direction = glm::normalize(world->sunToward);
+        light.radiance = world->sunLight;
+        gpu::Effects effects;
+        effects.center = position;
+        effects.extent = 12;
+        effects.bias = .01f;
+        effects.indirect = effects.bounceRadius = effects.reflections = 0;
+        effects.samples = 1;
+        effects.packedMotion = true;
+        effects.environmentScale = .6f;
+        effects.finish = {.filmic = true, .contrast = 1.05f, .saturation = 1.1f, .bloom = raster::level().bloom};
+        effects.exposure = mode == "automatic-exposure"
+            ? makeAutoExposure(lastDt, 1.8f)
+            : output.exposure(raster::level().autoExposure, 1.8f);
+        if (mode == "automatic-exposure") (void)currentEv100(*pipeline);
+        if (mode == "day-and-night") applyDayNight(0.35f, light, effects);
+        if (mode == "add-and-move-light") updateLocalLights(*pipeline, position, time);
+        output.apply(*pipeline);
+
+        const float aspect = float(width) / float(height);
+        const auto shot = mode == "follow-camera" ? followCam.update(lastInput, position, aspect, lastDt) : camera(aspect);
+        const render::ViewInput view{.camera = shot, .width = width, .height = height, .time = time,
+                                     .sampling = render::Sampling::temporal};
+        pipeline->resize(width, height);
+        const unsigned cascades = mode == "sun-shadow-cascades" ? 4u : (raster::cascades() ? raster::level().cascades : 0u);
+        const auto outStatus = output.status(*pipeline, raster::level().autoExposure);
+
+        if (mode == "neg-picture-no-sync") {
+            addPictureBadge(hud, badgeTex, width);
+            pipeline->setHud(hud.draw(width, height, time, world->text, false, animation, problem, outStatus));
+            (void)world->stage.sync(*pipeline);
+            observed.draw(*pipeline, view, light, effects, world->stage.policy(), cascades);
+            return;
+        }
+        (void)world->stage.sync(*pipeline);
+        if (mode == "loading-state") {
+            (void)loader.busy(*pipeline, world->stage, loadHud, loadFonts, loadFont, problem);
+        }
+        if (mode == "text-and-counter") addScoreHud(hud, 42, position);
+        if (mode == "picture-on-screen") addPictureBadge(hud, badgeTex, width);
+
+        if (mode == "second-camera-monitor") {
+            setupDualTargets(*pipeline, width, height);
+            drawDualView(*pipeline, *world, observed, hud, shot, camera(384.f / 216.f), light, effects,
+                         width, height, time, false, animation, problem, outStatus, cascades);
+        } else if (mode == "neg-old-hud") {
+            static OldBrokenScoreHud oldHud(content);
+            oldHud.drawScore(*pipeline, 42, width, height);
+            observed.draw(*pipeline, view, light, effects, world->stage.policy(), cascades);
+        } else {
+            pipeline->setHud(hud.draw(width, height, time, world->text, false, animation, problem, outStatus));
+            observed.draw(*pipeline, view, light, effects, world->stage.policy(), cascades);
+        }
+        if (mode == "save-screenshot" && tick == 2) {
+            savedPng = saveScreenshot(*pipeline, content.parent_path() / "snap.png");
+        }
+    }
+};
+
+std::unique_ptr<host::Game> host::createGame(const gpu::Config& config, const std::filesystem::path& content) {
+    return std::make_unique<RecipeHarness>(config, content);
+}
+`;
+  writeFileSync(join(project, 'main.cpp'), driverCpp, 'utf8');
+
+  const runMode = (recipeId, expectOk = true) => {
+    const r = spawnSync(process.execPath, [join(project, 'dev.mjs'), 'check', '--windows', '--frames', '10', '--json'], {
+      cwd: project,
+      env: { ...process.env, RS_RECIPE: recipeId },
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+    const out = JSON.parse(r.stdout);
+    if (expectOk) {
+      assert.equal(r.status, 0, `${recipeId} check failed:\n${r.stdout}\n${r.stderr}`);
+      assert.equal(out.ok, true, `${recipeId}: ${r.stdout}`);
+      return JSON.parse(readFileSync(out.players.windows.state, 'utf8'));
+    }
+    return { status: r.status, out };
+  };
+
+  // Run EVERY SINGLE ONE of the 24 recipes on RTX 4090 hardware!
+  const tested = new Set();
+  for (const r of allRecipes) {
+    const state = runMode(r.id, true);
+    assertRecipeStateIntegrity(state, r.id);
+    if (r.id === 'text-and-counter') {
+      assert(state.hud.lines.some((l) => l.includes('Score: 42')), `text-and-counter missing Score: 42: ${JSON.stringify(state.hud.lines)}`);
+      assert(state.hud.lines.some((l) => /WASD/i.test(l)), `text-and-counter missing help line: ${JSON.stringify(state.hud.lines)}`);
+    } else if (r.id === 'add-and-move-light') {
+      assert.equal(state.lights.localCount, 2, 'M9: lights.localCount must report 2 local lights');
+    } else if (r.id === 'pick-under-pointer') {
+      assert.equal(state.game.hit, true, 'pick-under-pointer must hit the robot in front of the camera');
+    } else if (r.id === 'sun-shadow-cascades') {
+      assert.equal(state.rendering.cascades, 4, 'sun-shadow-cascades must report 4 cascades');
+    } else if (r.id === 'save-screenshot') {
+      assert.equal(state.game.score, 7);
+      assert.equal(state.game.savedPng, true);
+    }
+    tested.add(r.id);
+  }
+  assert.equal(tested.size, allRecipes.length, 'Every recipe in docs/recipes/ must be exercised on hardware');
+
+  // Negative control 1 (I4): pre-fix picture-on-screen without sync before setHud MUST fail with RS-RUN-EXCEPTION!
+  const negPic = runMode('neg-picture-no-sync', false);
+  assert.equal(negPic.status, 1, 'Crashing picture-on-screen without sync must exit 1');
+  assert.equal(negPic.out.ok, false);
+  assert.equal(negPic.out.problems[0].code, 'RS-RUN-EXCEPTION');
+  assert(negPic.out.problems[0].message.includes('HUD sprites need an 8-bit UNORM'), negPic.out.problems[0].message);
+
+  // Negative control 2 (I4): old text-and-counter replacing pipeline->setHud(...) MUST fail integrity check!
+  const sOldHud = runMode('neg-old-hud', true);
+  assert.throws(
+    () => assertRecipeStateIntegrity(sOldHud, 'old broken text-and-counter'),
+    /host::Overlay must stay active/,
+    'Old text-and-counter recipe that wipes host::Overlay MUST fail integrity assertion',
+  );
+});
