@@ -4,6 +4,23 @@
 
 ## Ambient occlusion as the games run it
 
+**20 December 2026 · rendering S2, merge round · One history regime, layered terrain drawn, the no-history field on the image.** Based on `fb2e07c`, which merged `stock-baseline` (`7444827`: the cascade receiver fix, colour history that survives a moving `Effects::center`, `Packet::hostCut`, a HUD-only present). The occlusion step reads `Packet::hostCut` as the host's cut.
+
+**One regime.** A moving `Effects::center` no longer restarts motion, so the steps that move it 1 mm a frame (renamed `-centre`) measure exactly as the fixed-centre steps on both backends: still 1 pixel at 1.128, pan 423 / 426 (worst 5), roll 12,196 (worst 26), panned roll 11,895 (worst 20). The single-frame noise statistic of the old restart regime was removed. `check.mjs --occlusion` now prints each parked check with its figure, its recorded figure and its frozen limit, and fails with "parked checks above their record" when a figure rises above its record, apart from new failures.
+
+**Layered terrain (T-1).** The `terrain_layers` host takes its plain camera program when occlusion is reserved, on both backends, and the refusal is gone (11 refused combinations, down from 12). New step `layered`: 218,313 pixels of a one-layer heightfield identical with occlusion on and off, 38,305 pixels of the wall and ball beside it 3 codes or more darker, none brighter, on D3D12 and Chromium. `kit-check --terrain` ends its Stage mode with a trench 3 m wide and a cliff 8 m high in a stock material, occlusion off and on (sky light 0.6, radius 2 m): 20,173 (D3D12) and 20,172 (Chromium) pixels 3 codes or more darker, at most 19, all in the trench and at the cliff's foot; none lighter; no lines at chunk borders.
+
+**The no-history field on the image (not decided).** Variant A is the branch head (15-frame field). Variant B is `out/evidence/S2/r3/no-history-trial.patch` applied unchanged. Each drew the starter at High and Medium and District at High with the guide's lines, at rest (30 frames), walking (30), turning (15), and District's own walk past kerbs toward the crowd (frames 151 to 180), on D3D12 and Chromium. Both variants see the same input and animation, so the temporal standard deviation of B − A per pixel isolates what the field change does. Pixels over 1 code of that deviation in the contact box (D3D12; Chromium within a few pixels):
+
+| Sequence | Starter High | Starter Medium | District |
+|---|---|---|---|
+| At rest | 166, worst 2.0 | 308, worst 2.2 | 3,885, worst 5.0 (wheels); 1,264 (kerb) |
+| Walking | 283, worst 6.9 | 411, worst 5.6 | 1,347, worst 4.9 |
+| Turning | 859, worst 6.2 | 1,038, worst 5.7 | 1,022, worst 6.6 |
+| District's walk to the crowd | | | 9,821 under the crowd, worst 7.6; 150 at the wheels; 0 at the kerb |
+
+The variation sits between and inside the wheels, under the robot's body, and in streaks along the crowd's wheels. At rest in District, B's own deviation around the wheels has 14,266 pixels over 1 code against A's 11,665. At 1:1, 2× and 3×, consecutive frames of A and B side by side show no visible boiling or shimmer at the contacts to the author; the difference is 1 to 2 codes on most pixels. kit-check `--occlusion` for both, every check side by side, is in the evidence (`occlusion-table.md`): B's roll 4,226 / 4,225 (worst 24), panned roll 3,903 (worst 20), pan 235 / 236 (worst 8), still 146 pixels (worst 2.39); every other check equal. A remains the branch head; B is the kept patch and the captures.
+
 **20 December 2026 · rendering S2, final round · A field without history, not kept.** Based on `f94a883`, which merged `stock-baseline` (`ed5fef8`, heightfield terrain). Shipped ground-truth occlusion (XeGTAO) keeps no history of its own: one spatially filtered field a frame, with temporal stability left to the frame's antialiasing. One implementation of that approach removed the field's history read and blend, turned the 4 × 4 noise only on frames where colour history accumulates and kept the double buffer and the header. Its decision bounds were frozen before the run: the roll at most 4,800 pixels and worst 20, the roll under a panning camera no worse than the roll, the still view at most 100 pixels over 1 code and worst 2.5, the pan worst 10.
 
 | Run, pixels more than 2 codes darker than settled | 15-frame field, D3D12 / Chromium | No field history, D3D12 / Chromium |
