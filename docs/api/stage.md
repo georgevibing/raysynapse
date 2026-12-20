@@ -2,13 +2,25 @@
 # Stage
 
 Target: `engine::stage` · `#include <engine/stage/stage.hpp>`
-Headers: `engine/stage/stage.hpp`
+Headers: `engine/stage/stage.hpp`, `engine/stage/level.hpp`
 
 ## Free Functions, Enums and Constants
 - `enum class engine::stage::Motion { continuous, teleport }`
 - `enum class engine::stage::UpdateError { none, invalidTime, invalidPlayer, invalidPose }`
 - `enum class engine::stage::Map { colour, normal, surface }` — Which texture of a material: its colour, its normal map, or occlusion, roughness and metal.
 - `enum class engine::stage::Skin { cpu, gpu }` — Where animated copies are posed. That needs the skinning shader (engine_stage_skinning in CMake) and Quality::skinning = stage.skinning() on the device.
+- `inline constexpr std::string_view engine::stage::kLevelMagic = "LEVEL001"` — The level file format. engine/animation/level.mjs writes it and describes every field.
+- `inline constexpr std::uint32_t engine::stage::kLevelVersion = 1`
+- `inline constexpr std::uint32_t engine::stage::LevelFeature::knownMask = 0` — No optional capability needs a feature bit yet.
+- `inline constexpr std::uint32_t engine::stage::LevelExtensionFlag::required = 1u << 0, knownMask = 1u << 0`
+- `inline std::string engine::stage::level_detail::label(std::string_view source)`
+- `inline constexpr std::string_view engine::stage::level_detail::rebuild = "Import the level again from its .glb: node engine/animation/level.mjs <level.glb> <out.level>, or ./dev build in a game"`
+- `inline bool engine::stage::level_detail::finite(float x)`
+- `inline bool engine::stage::level_detail::affine(const glm::mat4& m)`
+- `inline LevelFile engine::stage::readLevel(std::span<const std::byte> bytes, std::string_view sourceName = {})` — Decode a level file. Refuses a newer version, an unknown feature bit or required chunk, a truncated or damaged file and references that point nowhere, with an exception that names the file, what is wrong and the command that rebuilds it.
+- `inline render::lights::Light engine::stage::localLight(const LevelLight& light, const glm::mat4& world)` — KHR_lights_punctual to the renderer. A light shines along the -Z axis of its node, and the node's scale does not change it. Point and spot lights keep their candela: intensity is colour times candela, range and cone angles are unchanged. Throws std::invalid_argument that names the light for a directional light or a light the renderer cannot take.
+- `inline LevelSun engine::stage::levelSun(const LevelLight& light, const glm::mat4& world)`
+- `inline render::Perspective engine::stage::levelView(const LevelCamera& camera, const glm::mat4& world, float aspect, float farWithout = 10000)` — A glTF camera looks along the -Z axis of its node, with +Y up. A camera without a far plane draws to farWithout metres.
 
 ### `engine::stage::Model` — A slot and its version identify a handle only inside the stage that issued it. Keep the full handle.
 - `std::uint32_t slot = UINT32_MAX`
@@ -118,3 +130,113 @@ Headers: `engine/stage/stage.hpp`
 - `std::uint64_t pendingEditBytes()` — Bulk bytes in the next sync, including each GPU spawn's rest and influence data. Excludes GPU alignment, buffer growth and per-frame posing (including shape edits).
 - `template <class Device> auto sync(Device& device) -> std::optional<decltype(device.edit(render::SceneEdit{}))>` — Tell the device that draws this scene what changed since the last sync. Call it before drawing. If the device refuses the edit it throws, and the same edit is offered again next time.
 - `Stats stats() const noexcept`
+
+### `engine::stage::LevelLimits` — What a level may hold.
+- `static constexpr std::uint32_t name = 256`
+- `static constexpr std::uint32_t text = 4096`
+- `static constexpr std::uint32_t toolRevision = 128`
+- `static constexpr std::uint32_t models = 4096`
+- `static constexpr std::uint32_t packBytes = 1u << 30, lights = 65536, cameras = 4096, nodes = 1u << 20, properties = 256, numbers = 16, localLights = render::lights::MAX_LIGHTS, extensions = 64, extensionBytes = 64u << 20`
+
+### `engine::stage::LevelProperty` — A custom property of a node.
+- `enum class Type : std::uint32_t { flag, number, text, numbers }`
+- `std::string key`
+- `Type type = Type::flag`
+- `bool flag = false`
+- `double number = 0`
+- `std::string text`
+- `std::vector<double> numbers` — One to sixteen.
+
+### `engine::stage::LevelLight` — A light as KHR_lights_punctual defines it. Point and spot intensity is candela. range 0 means no cut. Cone half-angles are radians from the axis.
+- `enum class Type : std::uint32_t { directional, point, spot }`
+- `std::string name`
+- `Type type = Type::point`
+- `glm::vec3 colour{1}`
+- `float intensity = 1`
+- `float range = 0`
+- `float inner = 0`
+- `float outer = 0`
+
+### `engine::stage::LevelCamera`
+- `enum class Type : std::uint32_t { perspective, orthographic }`
+- `std::string name`
+- `Type type = Type::perspective`
+- `float yfov = 0` — A glTF camera. yfov is radians. aspect 0 means the window's. zfar 0 means none. xmag and ymag are the half width and half height of an orthographic view in metres.
+- `float aspect = 0`
+- `float znear = 0`
+- `float zfar = 0`
+- `float xmag = 0`
+- `float ymag = 0`
+
+### `engine::stage::LevelNode`
+- `std::string name`
+- `std::int32_t parent = -1` — One node of the scene, parents before children. world already includes every parent. model, light and camera are indices into LevelFile's lists, or -1.
+- `glm::mat4 local{1}`
+- `glm::mat4 world{1}`
+- `std::int32_t model = -1`
+- `std::int32_t light = -1`
+- `std::int32_t camera = -1`
+- `std::vector<LevelProperty> properties`
+- `const LevelProperty* property(std::string_view key) const noexcept`
+- `bool is(std::string_view key, std::string_view value) const noexcept` — True when the property is text equal to value, for example property("spawn", "player").
+- `bool mirrored() const noexcept` — A transform with a negative determinant.
+- `glm::vec3 position() const noexcept`
+
+### `engine::stage::LevelModel`
+- `std::string name`
+- `std::vector<std::byte> pack` — A SCENE002 pack, as Stage::load takes it.
+
+### `engine::stage::LevelInfo`
+- `std::string magic`
+- `std::string toolRevision`
+- `std::uint32_t version = 0`
+- `std::uint32_t requiredFeatures = 0`
+- `std::uint32_t headerFlags = 0`
+- `std::uint32_t skippedOptionalExtensions = 0`
+
+### `engine::stage::LevelFile`
+- `std::string name`
+- `std::vector<LevelModel> models`
+- `std::vector<LevelLight> lights`
+- `std::vector<LevelCamera> cameras`
+- `std::vector<LevelNode> nodes`
+- `LevelInfo info`
+- `const LevelNode* node(std::string_view nodeName) const noexcept` — The first node with this name, or null.
+
+### `engine::stage::level_detail::Reader`
+- `Reader(std::span<const std::byte> data, std::string_view name)`
+- `void fail(const std::string& what) const`
+- `void need(std::uint64_t count) const`
+- `template <class T> T scalar()`
+- `std::uint32_t count(std::uint32_t limit, const char* what)`
+- `std::string string(std::uint32_t limit, const char* what)`
+- `std::vector<std::byte> blob(std::uint32_t n)`
+- `glm::mat4 matrix()`
+- `void skip(std::uint32_t n)`
+- `bool done() const noexcept`
+- `const std::string& name() const noexcept`
+
+### `engine::stage::LevelSun` — The sun of a level, as gpu::Lighting takes it: a unit direction toward the sun, and its colour times its illuminance in lux.
+- `glm::vec3 toward{0, 1, 0}`
+- `glm::vec3 light{0}`
+
+### `engine::stage::Level` — A level on a stage. The level holds a copy of its file, model packs included, until it is destroyed.
+- `Level() = default`
+- `explicit Level(LevelFile file)` — Takes the decoded file and converts its lights. Throws std::invalid_argument that names a light the renderer cannot draw.
+- `bool build(Stage& stage, std::uint32_t models = UINT32_MAX)` — Load the level's models and spawn every placement, at most `models` models and all their copies in one call, so a large level can arrive over several frames. A load or spawn that throws, for example stage::Full, takes everything this level had added off the stage again before the exception passes on.
+- `bool built() const noexcept`
+- `std::uint32_t clear(Stage& stage)` — Take the level's models and every copy of them off the stage.
+- `const LevelFile& file() const noexcept`
+- `std::span<const LevelNode> nodes() const noexcept`
+- `std::span<const render::lights::Light> lights() const noexcept` — Point and spot lights in node order, in world space, for Pipeline::setLights.
+- `const LevelNode& lightNode(std::size_t i) const` — The node of lights()[i].
+- `const std::optional<LevelSun>& sun() const noexcept` — The first directional light, or nothing.
+- `std::size_t cameras() const noexcept` — Nodes with a camera, in node order.
+- `const LevelNode& cameraNode(std::size_t i) const`
+- `render::Perspective camera(std::size_t i, float aspect) const`
+- `std::optional<std::size_t> find(std::string_view name) const noexcept` — The index of the first node with this name, or nothing.
+- `std::vector<std::size_t> having(std::string_view key) const` — Indices of every node with this custom property, in node order.
+- `Object object(std::size_t node) const` — The copy placed for a node. Empty for a node without a model or before build placed it.
+- `std::optional<std::size_t> nodeOf(Object object) const noexcept` — The node a copy was placed for, or nothing.
+- `std::span<const Model> models() const noexcept` — Loaded models in file order.
+- `std::uint32_t placements() const noexcept`

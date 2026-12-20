@@ -72,11 +72,12 @@ function signatureMatchesRawHeader(rawHeader, item) {
     const m = /^enum(?:\s+(?:class|struct))?\s+([A-Za-z_]\w*)(?:\s*:\s*([^{]+))?\s*\{([^}]+)\}/.exec(item.signature);
     if (!m) return false;
     const vals = m[3].split(',').map((v) => v.trim().replace(/\s+/g, '')).filter(Boolean);
-    const enumRe = new RegExp(`enum(?:\\s+(?:class|struct))?\\s+${m[1]}(?:\\s*:[^{]+)?\\{([^}]*)\\}`);
-    const hm = enumRe.exec(normHeader);
-    if (!hm) return false;
-    const hVals = hm[1].split(',').map((v) => v.trim().replace(/\s+/g, '')).filter(Boolean);
-    return vals.length === hVals.length && vals.every((v, i) => v === hVals[i]);
+    // Nested enums in different structs may share a name (LevelLight::Type, LevelCamera::Type): any one must match.
+    const enumRe = new RegExp(`enum(?:\\s+(?:class|struct))?\\s+${m[1]}(?:\\s*:[^{]+)?\\{([^}]*)\\}`, 'g');
+    return [...normHeader.matchAll(enumRe)].some((hm) => {
+      const hVals = hm[1].split(',').map((v) => v.trim().replace(/\s+/g, '')).filter(Boolean);
+      return vals.length === hVals.length && vals.every((v, i) => v === hVals[i]);
+    });
   }
   if (item.kind === 'var') {
     // Handle multi-declarator fields (e.g. "float minimum = -6, maximum = 18;" where digest splits to "float maximum = 18").

@@ -40,8 +40,8 @@ export const MODULES = Object.freeze([
     title: 'Stage',
     target: 'engine::stage',
     include: '#include <engine/stage/stage.hpp>',
-    summary: 'Load, spawn, move, tint, retexture, animate and unload models at run time with handles and budgets.',
-    headers: ['engine/stage/stage.hpp'],
+    summary: 'Load, spawn, move, tint, retexture, animate and unload models at run time with handles and budgets, and put level files on a stage.',
+    headers: ['engine/stage/stage.hpp', 'engine/stage/level.hpp'],
     skipSymbols: new Set(),
   },
   {
