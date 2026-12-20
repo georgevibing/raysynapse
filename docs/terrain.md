@@ -166,6 +166,9 @@ Measured on the 1 km test terrain: 1,025 × 1,025 samples at 1 m with detail fro
 | Draws and triangles | Eye 2 m above the ground: 142 draws, 363,520 triangles. 30 m: 151 draws, 386,560. 300 m: 76 draws, 194,560 |
 | First view | Writes every shown chunk: 142 chunks, 10.6 MiB, 2.9 ms |
 | Walking | A metre's walk rewrites 0 or 1 chunk of 78,144 B. A still camera rewrites nothing |
+| Layer textures | Each layer's three maps go into three texture arrays that hold four layers, so one to four layers cost the same. 128 × 128 RGBA8 maps with mips: 1.0 MiB a material. The weight map is a texture of 4 B a sample, 1.0 MiB for Hills' 513 × 513. Plus 160 B of factors |
+| Layer uploads | `setTerrainLayers` sends all of it: 2.0 MiB for Hills; on D3D12 it waits for the copy, 11 ms for four 128² layers in the kit-check (indicative). `paintTerrainLayers` sends 4 B a sample and does not wait: 36 B for a Hills track. A new terrain or a changed weight map without layers sends nothing |
+| Layer program, GPU | Not measured. It samples the weight map once and each of up to four layers three times, 13 texture samples a pixel at most; a layer with no weight at a pixel is skipped |
 | GPU, indicative | 0.07 to 0.27 ms added at 1672 × 941 with four cascades on an RTX 4090, from 300 m up to 2 m up. Measured with `kit-check --terrain-cost` on a shared machine |
 
 `update` reuses lists reserved at construction. Only rewritten chunks are sent: 78,144 bytes each at the default chunk of 32 quads. Indices never change.
@@ -187,6 +190,8 @@ Measured on the 1 km test terrain: 1,025 × 1,025 samples at 1 m with detail fro
 - **Ray tracing, `Quality::computeBend` and `Quality::materialMaps`.** Refused. The chunks change through scene edits, which a Pipeline with any of them does not take. `TerrainScene::sync` and `render::checkTerrainDevice` throw `Terrain chunks change through scene edits, which need Tracing::raster, Quality::computeBend = false and Quality::materialMaps = false` before anything is sent.
 - **Forward Device.** Refused. `gpu::Device` has no `edit` and would keep the chunks of its first upload. `TerrainScene::sync` does not compile for it: `render::TerrainDevice<gpu::Device>` is false.
 - **Sun cascades under a low sun.** Cascades draw dark specks along triangle creases on curved ground when the sun is low. The cause is the cascade receiver comparison, not the terrain, but the terrain's coarse chunks have sharper creases and show about three times more. Use the single sun map until it is fixed ([parked](roadmap.md#parked-issues)); Hills does.
+- **Layers on steep faces and repetition.** Layer textures are projected straight down, so they stretch by 1 / cos of the slope: twice as long at 60°. There is no triplanar mapping. Nothing breaks up repetition; pick tilings and textures that hide it. [Hills](../examples/hills/README.md)'s rock shows both.
+- **Layers with ray tracing, `computeBend`, `materialMaps`, `alternateRaster` or `atmosphere`.** A Pipeline that lists `terrain_layers` with any of them is refused at construction, naming them. More than four layered materials in one Pipeline is refused naming the fifth.
 - **Ambient occlusion and probes.** The chunks are ordinary draws, but no check ran terrain with screen-space occlusion or light probes.
 
 ## How it was chosen

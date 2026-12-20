@@ -2,6 +2,38 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Heightfield terrain: fix round 1 and textured layers
+
+**20 December 2026 · rendering P3.2, adoption P1.1 · branch `baseline/terrain`, after the [review](#heightfield-terrain).** Fixed the review's findings and added [textured layers](terrain.md#layers): `Pipeline::setTerrainLayers` and `paintTerrainLayers`, the engine's `terrain_layers` program staged with `engine_stage_terrain_layers`, and four generated layers in Hills. The stock material shader is unchanged.
+
+| Check | Result |
+|---|---|
+| Cascade specks | The cause is the cascade receiver, not `Effects::bias`; the knob that reaches it is `shadows::Options::bias` (0.5 mm → 5 cm halves the specks). Shadow-pages code unchanged. Hills draws the single sun map until the fix lands |
+| Refusals | The forward Device does not compile with `TerrainScene::sync` (`render::TerrainDevice`); a Pipeline with ray tracing, `computeBend` or `materialMaps` is refused by `checkTerrainDevice` before anything is sent. A pipeline listing `terrain_layers` with ray tracing, `computeBend`, `materialMaps`, `alternateRaster` or `atmosphere` is refused at construction. Each has a test |
+| CPU: rays | Brute force over every drawn triangle agrees on 10,000 rays per fixture, distance and normal (worst normal 1e-6). Controls, of 2,000 rays: the level-1 surface disagrees on 1,150 / 642, triangles shrunk by 2% on 41 / 48 |
+| CPU: shared normals | Vertices shared by chunks of different levels now take finest-level normals: 0.0000° apart. Control with each level's own normals: up to 68° on the courtyard, 10.5° on the hills |
+| CPU: edit reach | A 6 × 5 edit marks the 4 chunks that change, a 64 × 64 edit of the 1 km terrain 3 chunks (0.22 MiB); the courtyard 1 of 1 |
+| CPU: slot memory | Above 128 MiB of vertices and indices the terrain is refused naming `TerrainSettings::chunks` and `TerrainSettings::chunk` |
+| Stage | Hidden chunks stay hidden through `show` and `tint`; `reshape` of a model with two copies sends its vertices once and raises every draw's bounds; reshaping an animated model is refused |
+| Layers alone, flat | Each of four courtyard layers (paving, gravel, moss, sand) within 1 code of the stock material with the same maps and tiling, limit 2, at 1× and 4× samples, with cascades and the sun map, on D3D12 and WebGPU |
+| Layers, 25° slope | Paving with its normal map within 2 codes of the stock material on the same slope, limit 2 |
+| Weights at every level | Plain layers blended by quadrant weights within 1 code of one colour a quadrant, limit 2, with the chunks at levels 0, 1 and 2 |
+| Controls | Layers 0 and 1 swapped: 36 codes off. Every normal map's green flipped: 39 codes off on the slope. Both must fail and do |
+| 1 m path at 60 m | Keeps 0.87 to 0.95 of its Weber contrast at 10 m over a 12-frame flight, limit 0.7; changes at most 0.074 between frames while 8 chunks change level, limit 0.1. The same weights as vertex colours keep 0.49 to 0.52 |
+| Refusals, GPU | A stock material, a terrain without weights, a fifth material, a layer map of another size, UASTC without the transcoder, painting a material without layers and painting outside the map: each refused naming the setting, and the last frame still draws |
+| Off path | Default kit-check byte-identical to `a98f801`: 616 of 616 files on D3D12 and WebGPU. The existing terrain frames are byte-identical too (117 of 117 on D3D12) |
+| Cost | Hills: 12 maps of 128 × 128 with mips (1.0 MiB) and the 513 × 513 weight map (1.0 MiB): 2.00 MiB sent by `setTerrainLayers`. A track sends 36 bytes. Replacing four courtyard layers: 1.04 MiB, 11 ms on D3D12 including the wait (indicative). GPU time of the layer program was not measured |
+| Hills, both players | Walk, slope, ridge and far views pass on D3D12 `--debug` and WebGPU with the layers. Ridge against the sky, an LOD border at mid distance, the far path and the wheels on a slope looked at full size |
+
+Failed trials and changed definitions:
+
+- **Single-winding skirts.** Winding each skirt once, toward the outside, let the Stage and the fixed scene resolve up to 12 seam pixels a frame differently (limit 4); reverted to both windings.
+- **Path contrast.** The first definition, the sand's luminance minus the path's, failed at 0.62: on the hills the sand itself is 28% darker at 60 m than at 10 m from slope and fog. It is now Weber contrast, 1 − path / sand, with the limit unchanged at 0.7. Under Michelson contrast the vertex-colour control would sit at the limit (0.676 to 0.704), so Weber was kept.
+- **Stage seam threshold.** The original Stage comparison required every pixel within 2 codes and failed on 1 seam pixel; `SEAM` = 4 pixels a frame was added after that run.
+- **Layer coordinates.** The first program used world x and z: moss, 3 m a repeat on a terrain whose corner is not a multiple of 3 m, was 13 codes off the stock material. Coordinates are now measured from the terrain's corner, as `Vertex::uv`.
+
+Remaining: no UASTC layer has been drawn (the path is the scene textures' transcoder; without it UASTC is refused by name). Textures are projected straight down and stretch on steep faces; repetition shows on wide slopes. Cascades under a low sun still speck: [parked](roadmap.md#parked-issues).
+
 ## Heightfield terrain
 
 **20 December 2026 · rendering P3.2, adoption P1.1 · branch `baseline/terrain` from `4767ffd`.** Added [heightfield terrain](terrain.md): `render::Terrain`, `TerrainScene` and `stage::TerrainModel`, with `Stage::reshape` and `Stage::show(object, part, visible)`, a kit-check mode and the [Hills](../examples/hills/README.md) example. RTX 4090, D3D12 with the debug layer and Chromium WebGPU. Timings are indicative: other work shared the machine.
