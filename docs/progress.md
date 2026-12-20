@@ -15,6 +15,37 @@ The candidate is **experimental and off by default**. The [kit](../examples/kit-
 - **Near surfaces.** Adding the nearest face's outgoing light reduced the moved error to 38.10% against 35%. It admitted light across adjoining blockers, reaching 64 codes in a sealed room against one. Require a measured path before accepting the analytic term. Accounting for the solid angle already covered by the cache brought the moved error to 16.22%. Limiting coplanar joins to surfaces that touch removed a green line below the wall. The two sides of the threshold then differed from the merged partition by 10.0228% against 10%. Retain the same finite light for both, estimating visibility from the mesh rays.
 - **Motion.** At the left jamb the centre of the lamp crossed the receiving plane at frame 38. Switching the incident sample there made a 14-code step. Use the emitter's projected width for the transition. A separate 1,024-sample Cycles replay changed by 73 codes at (1160, 908) from frames 13 to 14 in the frozen floor mask. Real shadow motion alone can fail this absolute check. Keep four codes and report measured residuals separately.
 
+### Room comparison before the animation fix
+
+The renderer at `e277629` ran on the RTX 4090, driver 616.92, D3D12 raster and Chromium 160.0.8195.19 on hardware WebGPU. Use the [light room](../examples/light-room/README.md) with bloom off, the [image and pair checks](../examples/kit-check/README.md#automatic-diffuse-light) and the [cost run](../examples/kit-check/README.md#time-the-room). The combined `--indirect` run passed 74 scene checks on Windows and 75 in Chromium. The separate `--options` comparison passed 29 combinations, five expected refusals and five diffuse modes per player. Each partner contributed in all 11 diffuse pairs. The automatic local shadow control darkened 14,831 / 15,560 pixels.
+
+The 320 × 180 linear readings agreed to the precision below. Mean / worst error against Cycles was 8.65 / 33.89% on the floor, 11.05 / 61.92% on the ceiling, 6.22 / 47.47% on the tall face and 5.99 / 25.07% on the short face. Red and green errors were 14.63% and 10.84%. The still view changed by zero codes and the pan by three. The block and lamp edits had 16.42% and 16.91% signed-change error. Both settled in one frame.
+
+At 1920 × 1080 the tall, short and sphere foot errors were 13.38%, 2.29% and 1.05% before the move and 13.18%, 16.22% and 0.93% after it. All six pass 35%. The wall join peaked at one code. The sphere face measured 6.22% mean and 25.55% worst. The beam was 405.95 pixels against 406.60 in Cycles. The sill changed by 0.27 codes in the row mean and 1.18 locally. The bright stripe disappeared. There is still a faint change of tone and a dark edge near the jamb. The old solve already passed five foot bands, sphere averages and the mean sill test. These controls need the separate altered readings to exercise rejection.
+
+**Motion failed.** The peaks at the tall block, short block, sphere, left jamb, right jamb and sill were 3, 77, 6, 6, 4 and 2 codes against four on each player. The short shadow crossed (1160, 908) at frame 14. Contact remained visible at frames 35–37. All 248 enhanced room screenshots per player matched shared byte for byte, including explicit Windows DXR. All 125 matching automatic frames also agreed. The walker moved on both players. Independent secondary occlusion from the deformed pose remains unproven.
+
+### Time and storage
+
+High, 1920 × 1080, 60 warmup frames and 360 measured frames per trial with off paired in three orders, reversing the middle run. Each entry is the largest added GPU median / p95 in ms from those repeats. CPU is the highest added median in ms for shared at eight samples. The GPU limits for shared are 0.6 / 1 still and 1 / 1.5 moving. Low has a 0.3 ms median limit.
+
+| Player | Shared still | Shared moving | Low moving | Moving CPU |
+|---|---:|---:|---:|---:|
+| D3D12 | 0.358 / 0.366 | 0.692 / 0.729 | 0.162 / 0.169 | 0.032 |
+| WebGPU | 0.286 / 0.483 | 0.840 / 1.035 | 0.219 / 0.425 | 0.100 |
+
+An earlier moving Low attempt missed at 0.302 / 0.518 ms on Windows / WebGPU. The final four-sample moving medians were 0.540 / 0.581 ms. Sixteen samples missed at 1.0004 / 1.3842 ms. The shared working set was 17,039,360 bytes, below 32 MB. Browser buffer counts omit driver allocations. DXR took 0.458 / 0.469 ms moving, but added 118,124,544 process bytes against 96,000,000 on all six room trials. The separate `--indirect-cost` checks still exit nonzero for Windows DXR memory and browser startup.
+
+A fresh shared process took 1,298 ms for preparation and 397 ms for the first draw on Windows, 1,413 and 1,385 ms in Chromium. **Both missed one second.** The reserved off control took 274 and 2,684 ms respectively. The first shared frame already measured 87.94 red codes on the ceiling against 87.79 at tick 60 and 14.01 on the first disabled frame. The first 60 subsequent GPU times stayed under 2.83 ms for shared. A new process need not have cold driver caches. In the original order within the kit, shared followed off and took 262 / 45 ms. Keep a loading state through first completion.
+
+### Changing poses in two views
+
+The first 200 District frames included 75 full mesh cache compactions. A held pose had much lower costs than motion, even on ticks between stream edits. On each GPU pose, the bounds around the actor changed while the CPU vertices used for tracing stayed in the bind pose. Switching between the monitor and the main camera rebuilt the same mesh at a new origin. Select using the current bounds, but derive the tree and its shading coordinates from the same unchanging indexed vertices. The same 200 frames then needed zero compactions.
+
+The initial Windows moving comparison added 7.35–7.50 ms GPU and 28.39–28.65 ms CPU elapsed. The latter includes GPU waits for the two targets and composition. After the fix those ranges became 1.20–1.22 and 1.56–1.88 ms. GPU median still exceeds 1 ms. The timer cannot separate pure submission work from these waits. The initial browser run also missed at up to 7.35 ms GPU and 24.95 ms CPU.
+
+A second control uses a non-shadow-casting light mesh with two triangles, then 204,800, then two again. The old renderer silently omitted the oversized source. The [kit](../examples/kit-check/README.md#automatic-diffuse-light) now requires the coverage flag on the middle draw and full recovery on the third.
+
 ## Light a scene from its draws
 
 20 December 2026 · P4.1 and P1.2 · See the [design and frozen limits](engineering/indirect-light-plan.md) and [light room](../examples/light-room/README.md). The reference, controls and thresholds were committed through `fc7c3c1` before lighting code. Photometric automatic local shadows select ray tracing or a page pool. The independent diffuse switch keeps a raster camera and adds a bounded solve with either solid bounds or inline triangle tests. All starter defaults remain unchanged.

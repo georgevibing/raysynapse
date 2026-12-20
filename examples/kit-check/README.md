@@ -28,6 +28,8 @@ node examples/kit-check/check.mjs --indirect --web out/kit-check-web/player out/
 
 ### Automatic diffuse light
 
+Before the first room image, the kit draws a non-shadow-casting emitter with two triangles, then 204,800, then two again. The mesh budget must cause `diffuseLimited()` to switch from false to true and back. The shared technique must stay active throughout.
+
 The [synthetic room](indirect-room.hpp) is built from primitives at the same positions, sizes, colours and emitter radiance as the [Blender room](../light-room/room.json). Its two grading cameras are the front and doorway. The [reference sampler](indirect-reference.mjs) reads linear RGB from [Cycles](../light-room/room.py) before display encoding. To reproduce the frozen [sample file](indirect-room.bin), render the 1920 × 1080 reference set into `out/room` as described in the [example](../light-room/reference/README.md), then run from the project root with Node 24.
 
 ```sh

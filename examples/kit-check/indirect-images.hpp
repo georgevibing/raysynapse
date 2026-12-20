@@ -30,6 +30,36 @@ inline render::Scene yardScene() {
     return builder.finish();
 }
 
+// A mesh can be a source of light even when the game excludes it from
+// shadow casting. Test a fitting mesh, an oversized one and recovery.
+inline void checkEmitterCoverage(const gpu::Config& config) {
+    struct Panels : render::ScenePolicy {
+        unsigned selected = 0;
+        void configure(unsigned id, const render::Material&, render::DrawStyle& style) const {
+            style.castsShadow = false;
+            style.visible = id == selected;
+        }
+    } panels;
+    render::MeshBuilder builder;
+    const auto panel = builder.material({.name = "Emitter", .emissive = vec3(12)});
+    for (unsigned n : {1u, 320u})
+        builder.mesh(render::plane(1, 1, n, n), panel, Room::at({0, 2, 0}));
+    auto scene = builder.finish();
+    gpu::Quality q{.photometric = true};
+    q.diffuseGrid = true;
+    gpu::Pipeline pipeline(scene, config, q);
+    gpu::Effects fx;
+    fx.diffuseLight = Mode::shared;
+    fx.indirect = 1;
+    fx.reflections = 0;
+    for (unsigned id : {0u, 1u, 0u}) {
+        panels.selected = id;
+        pipeline.draw({.camera = camera(), .width = width, .height = height}, lighting(), fx, panels);
+        if (pipeline.diffuseLight() != gpu::DiffuseTechnique::surface || pipeline.diffuseLimited() != (id == 1))
+            throw std::runtime_error("Incorrect coverage for non-casting emitter " + std::to_string(id));
+    }
+}
+
 struct Images {
     gpu::Config config;
     std::vector<Shot> shots;
@@ -91,6 +121,8 @@ struct Images {
     }
 
     const char* draw(std::size_t index) {
+        if (!index)
+            checkEmitterCoverage(config);
         const auto& shot = shots.at(index);
         const auto v = shot.view;
         const bool closed = v == View::window || v == View::sealed || v == View::inside;

@@ -578,9 +578,14 @@ class Pipeline final {
     render::lights::Set localSet;
     DiffuseTechnique activeDiffuse = DiffuseTechnique::off;
     std::uint64_t activeDiffuseBytes = 0, surfaceBytes = 0;
-    std::vector<uint32_t> diffuseWords, lastDiffuse, diffuseGeometry, diffuseRoots;
+    struct DiffuseMesh {
+        unsigned root = 0;
+        glm::vec3 minimum{}, maximum{};
+    };
+    std::vector<uint32_t> diffuseWords, lastDiffuse, diffuseGeometry;
+    std::vector<std::pair<unsigned, DiffuseMesh>> diffuseRoots;
     unsigned diffusePass = 0;
-    std::map<std::array<unsigned, 8>, unsigned> diffuseMeshes;
+    std::map<std::array<unsigned, 8>, DiffuseMesh> diffuseMeshes;
     unsigned diffuseUploaded = 0;
     bool activeDiffuseLimited = false;
     void prepareDiffuse(Packet& packet, const Lighting& lighting, const Effects& effects);

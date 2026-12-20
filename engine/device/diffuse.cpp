@@ -98,18 +98,33 @@ bool closedBox(const render::Scene& scene, const render::Draw& draw) {
     return std::ranges::all_of(faces, [](auto mask) { return mask == 256; });
 }
 
-unsigned meshTree(const render::Scene& scene, const render::Draw& draw, std::vector<Word>& words, unsigned base,
-                  unsigned limit) {
+unsigned meshTree(const render::Scene& scene, render::Draw& draw, bool skin, std::vector<Word>& words,
+                  unsigned base, unsigned limit) {
     if (!draw.indexCount || draw.indexCount % 3 || draw.firstIndex > scene.indices.size() ||
         draw.indexCount > scene.indices.size() - draw.firstIndex)
         return missing;
-    if (closedBox(scene, draw))
+    if (!skin && closedBox(scene, draw))
         return solid;
     const auto triangles = draw.indexCount / 3;
     // At most one node per triangle with median splitting and four per leaf.
     constexpr unsigned sites = 9;
     if (limit - words.size() < sites || triangles > (limit - words.size() - sites) / 17)
         return missing;
+    // The animation palette changes the draw's culling box, not the
+    // positions in the CPU stream. Derive a stable coordinate frame for
+    // this part only, once per resident tree. Keep live bounds for selection.
+    if (skin) {
+        Bounds bind;
+        for (auto index : std::span(scene.indices).subspan(draw.firstIndex, draw.indexCount)) {
+            if (index >= scene.vertices.size())
+                return missing;
+            bind.include(scene.vertices[index].position);
+        }
+        draw.minimum = bind.lo;
+        draw.maximum = bind.hi;
+        if (closedBox(scene, draw))
+            return solid;
+    }
     std::vector<Bounds> items(triangles);
     const auto centre = (draw.minimum + draw.maximum) * .5f;
     const auto vertex = [&](unsigned i) { return scene.vertices[scene.indices[i]].position - centre; };
@@ -223,16 +238,22 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
     // sees the new suffix once. A failed submission cannot advance its cursor.
     if (count == slots)
         std::sort(chosen.begin(), chosen.end(), [](auto a, auto b) { return a.draw < b.draw; });
-    bool repack = diffuseRoots.size() != count * 2;
+    bool repack = diffuseRoots.size() != count;
     for (unsigned i = 0; !repack && i < count; ++i)
-        repack = diffuseRoots[i * 2] != chosen[i].draw;
+        repack = diffuseRoots[i].first != chosen[i].draw;
     if (repack) {
         lastDiffuse.clear();
         diffuseRoots.clear();
         // A draw can give the same index range more conservative bounds.
         // Include the coordinate frame used to build the mesh in the key.
-        const auto key = [](const render::Draw& draw) {
+        const auto skinned = [&](unsigned id) { return skinningSetup && id >= scene.deform.firstDraw; };
+        const auto key = [&](unsigned id) {
+            const auto& draw = scene.draws[id];
             std::array<unsigned, 8> k{draw.firstIndex, draw.indexCount};
+            if (skinned(id)) {
+                k[2] = UINT32_MAX; // Cannot alias a finite rigid bound.
+                return k;
+            }
             for (unsigned axis = 0; axis < 3; ++axis) {
                 k[2 + axis] = std::bit_cast<unsigned>(draw.minimum[axis]);
                 k[5 + axis] = std::bit_cast<unsigned>(draw.maximum[axis]);
@@ -245,20 +266,23 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
         bool compact = false;
         for (const auto& candidate : chosen) {
             const auto& draw = scene.draws[candidate.draw];
-            const auto found = diffuseMeshes.find(key(draw));
-            compact |= found != diffuseMeshes.end() ? found->second == missing
+            const auto found = diffuseMeshes.find(key(candidate.draw));
+            compact |= found != diffuseMeshes.end() ? found->second.root == missing
                          : 9ull + 17ull * (draw.indexCount / 3) > capacity - diffuseGeometry.size();
         }
         const auto fill = [&] {
             bool complete = true;
             for (const auto& candidate : chosen) {
-                const auto& draw = scene.draws[candidate.draw];
-                auto& root = diffuseMeshes[key(draw)];
-                if (!root)
-                    root = meshTree(scene, draw, diffuseGeometry, triangleBegin / 4, capacity);
-                complete &= root != missing;
-                diffuseRoots.push_back(candidate.draw);
-                diffuseRoots.push_back(root);
+                auto& mesh = diffuseMeshes[key(candidate.draw)];
+                if (!mesh.root) {
+                    auto draw = scene.draws[candidate.draw];
+                    mesh.root = meshTree(scene, draw, skinned(candidate.draw), diffuseGeometry,
+                                         triangleBegin / 4, capacity);
+                    mesh.minimum = draw.minimum;
+                    mesh.maximum = draw.maximum;
+                }
+                complete &= mesh.root != missing;
+                diffuseRoots.emplace_back(candidate.draw, mesh);
             }
             return complete;
         };
@@ -321,12 +345,15 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
     for (unsigned id = 0; id < count; ++id) {
         const auto source = chosen[id].draw;
         const auto at = start + header + stride * id;
-        const auto& draw = scene.draws[source];
+        const auto& mesh = diffuseRoots[id].second;
+        auto draw = scene.draws[source];
+        draw.minimum = mesh.minimum;
+        draw.maximum = mesh.maximum;
         const auto& instance = packet.instances[source];
         const auto middle = (draw.maximum + draw.minimum) * .5f;
         const auto halfSize = (draw.maximum - draw.minimum) * .5f;
         const auto center = vec3(instance.world * vec4(middle, 1));
-        const auto root = diffuseRoots[id * 2 + 1];
+        const auto root = mesh.root;
         words[at + 30] = source;
         words[at + 31] = root;
         contiguous &= id == source;
@@ -342,10 +369,10 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
         }
         const bool curved = round[id] = rounded(scene, draw, middle, halfSize);
         const auto kind = packet.masks[source] & 1 ? (curved ? 2.f : 1.f) : 3.f;
+        // Non-casting draws still need their triangles for mesh emission.
+        packet.diffuseLimited |= root == missing;
         if (kind != 3.f) {
-            if (root == missing)
-                packet.diffuseLimited = true;
-            else
+            if (root != missing)
                 bounds[blockers++] = {center - extent, center + extent, id};
             if (root != solid && !curved && !glm::any(glm::greaterThan(vec3(instance.emissive), vec3(0))))
                 simple = false;
