@@ -12,6 +12,8 @@ The 10 cm separator admitted 0% of the lit room’s indirect irradiance. Omittin
 
 The first harness used a single-sided roof. The closed room had direct sun and the legacy indirect ratio was 15.70%. Making its absorber double-sided removed that light. The first target comparison also differed by one code. A direct window draw intentionally resets temporal targets. Rendering both through `renderTo` before one `present` preserved history. Original limits and controls stayed fixed.
 
+With the feature disabled, all 3,222 Windows kit PNGs, 39 stock Chromium kit PNGs, 138 stage frames on each player, the District controls and the Windows starter matched byte for byte. The high-quality browser starter at frame 60 produced two different PNGs on repeated launches of each revision. Both hashes recur on both revisions. They differ in 161 channels by one code. The staged shader set and data package matched exactly. The standard starter check passed, but strict repeat identity on that browser capture remains open.
+
 On shared hardware the one-wall camera pass added about 0.065 ms in the [indicative Windows test](indirect-light.md#cost-and-limits). Unregistered blockers, near-contact bands and light through moving silhouettes remain [open](roadmap.md#parked-issues). Test a moving door, a dense list, browser cost and the combination with screen-space reflections next. No production or motion sign-off.
 
 ## Restore fog and follow the display
