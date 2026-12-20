@@ -94,6 +94,12 @@ int main() try {
                 found = true;
         check(found, "A terrain chunk's draw bounds differ from its vertices");
     }
+    // Hidden chunks stay hidden when the whole copy is shown again or restyled.
+    const auto drawn = [&] { return renderer.prepare({.camera = top, .width = 512, .height = 512}, {}, stage.policy()).opaque.size(); };
+    check(stage.show(ground.object(), true) && drawn() == cost.shown, "Showing the copy showed its hidden chunks");
+    check(stage.tint(ground.object(), {1, .5f, .5f}) && drawn() == cost.shown, "A tint showed the copy's hidden chunks");
+    check(stage.show(ground.object(), false) && drawn() == 0, "Hiding the copy left chunks drawn");
+    check(stage.show(ground.object(), true) && drawn() == cost.shown, "Showing the copy again lost its chunks");
     // A still camera sends nothing.
     (void)ground.update(camera, 720);
     check(!stage.sync(device).has_value(), "A still camera sent an edit");
@@ -112,6 +118,41 @@ int main() try {
             "Stage::reshape range");
     one[0].position.x = std::nanf("");
     rejects([&] { (void)stage.reshape(ground.model(), 0, one); }, "must be finite");
+    // Reshape with two copies of a model: both show the new vertices and bounds, and both are
+    // sent once.
+    {
+        render::Scene tile;
+        tile.nodes.push_back({"Tile"});
+        tile.materials.push_back({.name = "Tile"});
+        tile.vertices = {{{0, 0, 0}, {0, 1, 0}, {0, 0}, {1, 0, 0, 1}, glm::vec4(1)},
+                         {{1, 0, 0}, {0, 1, 0}, {1, 0}, {1, 0, 0, 1}, glm::vec4(1)},
+                         {{0, 0, 1}, {0, 1, 0}, {0, 1}, {1, 0, 0, 1}, glm::vec4(1)}};
+        tile.indices = {0, 2, 1};
+        tile.draws.push_back({0, 0, 0, 3, {0, 0, 0}, {1, 0, 1}});
+        const auto model = stage.load(std::move(tile), "tile");
+        const auto first = stage.spawn(model), second = stage.spawn(model, glm::translate(glm::mat4(1), glm::vec3(5, 0, 0)));
+        (void)first;
+        (void)second;
+        (void)stage.sync(device);
+        const auto before = stage.scene().draws.size();
+        std::vector<render::Vertex> raised;
+        for (int i = 0; i < 3; ++i)
+            raised.push_back({{float(i == 1), 2, float(i == 2)}, {0, 1, 0}, {0, 0}, {1, 0, 0, 1}, glm::vec4(1)});
+        check(stage.reshape(model, 0, raised), "Reshape of a model with two copies");
+        (void)stage.sync(device);
+        check(count(device.vertices) == 3, "Two copies of a reshaped model sent its vertices " +
+                                               std::to_string(count(device.vertices)) + " times over");
+        // Every scene draw of the tile, for both copies, takes the new bounds.
+        std::uint32_t tileDraws = 0, raisedDraws = 0;
+        for (const auto& d : stage.scene().draws)
+            if (d.indexCount == 3 && d.firstIndex != 0) {
+                ++tileDraws;
+                raisedDraws += d.minimum.y == 2 && d.maximum.y == 2;
+            }
+        check(tileDraws >= 2 && raisedDraws == tileDraws && stage.scene().draws.size() == before,
+              "Both copies of a reshaped model take its new bounds");
+        (void)stage.unload(model);
+    }
     // A moved copy is refused.
     (void)stage.move(ground.object(), glm::translate(glm::mat4(1), glm::vec3(0, 1, 0)));
     rejects([&] { (void)ground.update(camera, 720); }, "identity transform");
