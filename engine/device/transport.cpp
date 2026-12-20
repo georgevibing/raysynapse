@@ -449,6 +449,8 @@ void Pipeline::checkProfile(const render::ViewInput& input, const Lighting& ligh
         throw std::invalid_argument("Local probes require a baked environment");
     if (lighting.spotOuterCos > -1)
         throw std::invalid_argument("Use Pipeline::setLights to supply photometric spots");
+    if (patchesReserved && lighting.fogDensity > 0)
+        throw std::invalid_argument("Quality::indirectSurfaces incompatible with Lighting::fogDensity");
     if (lighting.fogDensity > 0 && (!photometric || atmosphereHeight > 0))
         throw std::invalid_argument("Simple fog requires photometric rendering without atmosphere");
     detail::validateFog(effects.fog);
@@ -554,6 +556,16 @@ void validateQuality(const Quality& quality) {
             refuse("Tracing::automatic or Tracing::required");
         if (quality.atmosphere)
             refuse("Quality::atmosphere");
+        if (quality.alternateRaster)
+            refuse("Quality::alternateRaster");
+        if (quality.separateCoverage)
+            refuse("Quality::separateCoverage");
+        if (quality.materialMaps)
+            refuse("Quality::materialMaps");
+        if (quality.computeBend)
+            refuse("Quality::computeBend");
+        if (quality.fogTile)
+            refuse("Quality::fogTile");
         if (quality.differentialMotion)
             refuse("Quality::differentialMotion");
         if (quality.sampleCutouts)

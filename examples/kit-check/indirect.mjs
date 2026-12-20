@@ -35,6 +35,18 @@ function decode(image, offset) {
 }
 const index = (x,y) => 4*(x+y*width);
 
+// Project a fixed floor receiver through the orbit in indirect.hpp. Compare
+// actual nearest pixels, since a fixed screen coordinate moves across the floor.
+function turnPixel([x,,z], frame) {
+  const angle = frame * Math.PI / 36, sin = Math.sin(angle), cos = Math.cos(angle);
+  const forward = (x*sin - (z-.6)*cos) / Math.hypot(1,.7);
+  const scale = height / (2 * Math.tan(.85/2) * (2+forward));
+  const u = Math.round(128 + scale*(x*cos + (z-.6)*sin));
+  const v = Math.round(72 - scale*.7*forward);
+  if (u < 0 || u >= width || v < 0 || v >= height) throw Error('floor receiver left the turn');
+  return index(u,v);
+}
+
 export function check(out) {
   const cache = new Map(), failures = [];
   function image(name) {
@@ -50,8 +62,7 @@ export function check(out) {
     console.log(ok ? 'ok' : 'FAIL', label, value, 'limit', limit, 'negative', control);
     if (!ok) failures.push(label);
   }
-  function estimate(f, name=f, sealed=false, base=f+'-off') {
-    const samples = receivers(f,sealed);
+  function estimate(samples, name, base=name+'-off') {
     return [0,1,2].map(c => {
       const a = image(name+c), b = image(base+c);
       let sum = 0;
@@ -62,21 +73,32 @@ export function check(out) {
       return Math.PI*sum/samples.length;
     });
   }
-  for (const f of ['sun','spot','point','panel','rooms']) {
-    const ref = trace(f,128), coarse = trace(f,64), result = estimate(f);
-    console.log(f,'reference',ref,'measured',result);
+  for (const [f,strip] of [['sun','full'],['sun','mid'],['sun','near'],['spot'],['point'],['panel'],['rooms']]) {
+    const label = strip ? f+' '+strip : f;
+    const samples = receivers(f,false,strip);
+    const ref = trace(f,128,samples), coarse = trace(f,64,samples);
+    const result = estimate(samples,f);
+    console.log(label,'reference',ref,'measured',result);
     const error = a => difference(a,ref)/norm(ref);
-    const missing = estimate(f,f+'-off');
-    test(f+' convergence',error(coarse),.01,error(missing));
-    test(f+' energy',error(result),f === 'sun' ? .30 : .40,error(missing));
+    if (strip === 'near') {
+      // Localise the parked contact loss. This subset is not the 1 m acceptance region.
+      const fine = trace(f,256,samples);
+      console.log('near deficit',1-norm(result)/norm(ref),'64 vs 128',error(coarse),
+        '128 vs 256',difference(ref,fine)/norm(fine),'deficit vs 256',1-norm(result)/norm(fine));
+      continue;
+    }
+    const missing = estimate(samples,f+'-off',f+'-off');
+    test(label+' convergence',error(coarse),.01,error(missing));
+    test(label+' energy',error(result),f === 'sun' ? .30 : .40,error(missing));
     if (f === 'sun')
-      test('chromaticity',difference(chroma(result),chroma(ref)),.03,difference(chroma(result.toReversed()),chroma(ref)));
-    if (f === 'panel') test('4x',error(estimate(f,'four')),.4,error(missing));
+      test(label+' chromaticity',difference(chroma(result),chroma(ref)),.03,difference(chroma(result.toReversed()),chroma(ref)));
+    if (f === 'panel') test('4x',error(estimate(samples,'four','panel-off')),.4,error(missing));
   }
-  const ratio = (name, base) => norm(estimate('rooms',name,true,base))/norm(estimate('rooms',name,false,base));
-  test('sealed reference',norm(trace('rooms',128,true)),0,norm(trace('rooms',128)));
+  const sealed = receivers('rooms',true), lit = receivers('rooms');
+  const ratio = (name, base='rooms-off') => norm(estimate(sealed,name,base))/norm(estimate(lit,name,base));
+  test('sealed reference',norm(trace('rooms',128,sealed)),0,norm(trace('rooms',128)));
   test('leak',ratio('rooms'),.02,ratio('opening'));
-  console.log('legacy leak',ratio('legacy','legacy-off'),'lit',estimate('rooms','legacy',false,'legacy-off'));
+  console.log('legacy leak',ratio('legacy','legacy-off'),'lit',estimate(lit,'legacy','legacy-off'));
   const series = Array.from({length:126},(_,k)=>image('move'+k)), fresh = image('fresh');
   let worst = 0, trail = 0, stuck = 0;
   for (let i = 0; i < fresh.length; i++) {
@@ -93,12 +115,29 @@ export function check(out) {
   }
   test('static sigma',worst,1.5,stuck/2); // Alternating lit and unlit frames.
   test('trail',trail,3,stuck);
-  const center = index(128,72);
-  let step = 0;
-  for (let k=1;k<=36;k++)
-    for (let c=0;c<3;c++)
-      step = Math.max(step,Math.abs(image('turn'+k)[center+c]-image('turn'+(k-1))[center+c]));
-  test('offscreen step',step,4,Math.abs(image('turn36')[center]-image('turnOff')[center]));
+  const turns = Array.from({length:37},(_,k) => image('turn'+k));
+  for (const strip of ['mid','full']) {
+    const floor = receivers('sun',false,strip).map(({p}) => p);
+    if (strip === 'mid') floor.push([0,0,.6]); // Preserve the original centre as well.
+    let step = 0, loss = 0, worstFrame = 0;
+    for (const p of floor) {
+      let prev = turnPixel(p,0);
+      for (let k=1;k<turns.length;k++) {
+        const next = turnPixel(p,k);
+        for (let c=0;c<3;c++) {
+          const delta = Math.abs(turns[k][next+c]-turns[k-1][prev+c]);
+          if (delta > step) {
+            step = delta;
+            worstFrame = k;
+          }
+        }
+        prev = next;
+      }
+      for (let c=0;c<3;c++)
+        loss = Math.max(loss,Math.abs(turns[36][prev+c]-image('turnOff')[prev+c]));
+    }
+    test('offscreen step '+strip+' ('+floor.length+' receivers, frame '+worstFrame+')',step,4,loss);
+  }
   const peak = (a,b) => a.reduce((m,x,i) => Math.max(m,Math.abs(x-b[i])),0);
   test('target',peak(image('alone'),image('interleaved')),0,peak(image('alone'),image('other')));
   // Compare fractional reductions on the same white floor with either ambient or bounce.

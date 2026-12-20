@@ -202,7 +202,9 @@ struct Effects {
     // Shape of the screen-space reflections. Needs Quality::screenReflections to change from the
     // defaults. See docs/reflections.md.
     ScreenReflections screenReflections{};
-    unsigned indirectGrid = 4; // Cells along each indirect surface axis, 1..8.
+    // 1..8 cells per axis. Active draws require grid² × reflecting or emitting
+    // rectangles × all rectangles <= 256, including blockers in the last count.
+    unsigned indirectGrid = 4;
     bool operator==(const Effects&) const = default;
 
     [[nodiscard]] float motionStart(unsigned firstDynamic, std::size_t drawCount) const {

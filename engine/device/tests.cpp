@@ -167,6 +167,7 @@ void transport() {
     gpu::detail::validateQuality(glossy);
     const auto incompatible = [&](auto change, std::string_view expected) {
         auto q = patches;
+        q.ambientOcclusion = false; // Exercise the indirect refusal in isolation.
         change(q);
         try {
             gpu::detail::validateQuality(q);
@@ -180,6 +181,11 @@ void transport() {
     incompatible([](auto& q) { q.photometric = false; }, "photometric");
     incompatible([](auto& q) { q.tracing = gpu::Tracing::automatic; }, "Tracing");
     incompatible([](auto& q) { q.shaders = {"custom"}; }, "shaders");
+    incompatible([](auto& q) { q.alternateRaster = gpu::RasterProfile{}; }, "alternateRaster");
+    incompatible([](auto& q) { q.separateCoverage = true; }, "separateCoverage");
+    incompatible([](auto& q) { q.materialMaps = true; }, "materialMaps");
+    incompatible([](auto& q) { q.computeBend = true; }, "computeBend");
+    incompatible([](auto& q) { q.fogTile = 8; }, "fogTile");
     incompatible([](auto& q) { q.differentialMotion = true; }, "differentialMotion");
     incompatible([](auto& q) { q.sampleCutouts = true; }, "sampleCutouts");
     incompatible([](auto& q) { q.jointFiltering = true; }, "jointFiltering");

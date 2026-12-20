@@ -8,6 +8,10 @@ using glm::vec3;
 using glm::vec4;
 constexpr float pi = std::numbers::pi_v<float>;
 
+bool canLight(const IndirectSurface& s) {
+    return s.emission != vec3(0) || s.albedo != vec3(0);
+}
+
 vec3 normal(const IndirectSurface& s) {
     return glm::normalize(glm::cross(s.u, s.v));
 }
@@ -104,7 +108,13 @@ void Pipeline::prepareIndirect(Packet& packet, const Lighting& light, const Effe
     // Keep the existing light header, clustered masks and page table offsets unchanged.
     // The base word index fits exactly in a float. See shaders/indirect.slang.
     const unsigned side = effects.indirectGrid;
-    const std::size_t words = packet.lightWords.size() + 4 + patches.size() * (16 + 8 * side * side);
+    // Bound the worst case before shading. A light moving or switching on must
+    // never invalidate an accepted draw. Black dividers only count as blockers.
+    const std::size_t cells = std::ranges::count_if(patches, canLight) * side * side;
+    if (cells * patches.size() > 256)
+        throw std::invalid_argument("IndirectSurface potential cells x rectangles exceeds 256. "
+                                    "Reduce Effects::indirectGrid or the surface list");
+    const std::size_t words = packet.lightWords.size() + 4 + 16 * patches.size() + 8 * cells;
     if (words > render::lights::MAX_BYTES / 4)
         throw std::length_error("IndirectSurface and local light grid exceed 4 MiB. Increase lights::Options::tileSize");
     patchWords.reserve(words);
@@ -121,7 +131,7 @@ void Pipeline::prepareIndirect(Packet& packet, const Lighting& light, const Effe
         const auto& s = patches[i];
         const auto start = patchWords.size();
         const float area = 4 * glm::length(glm::cross(s.u, s.v)) / float(side * side);
-        if (s.emission != vec3(0) || s.albedo != vec3(0)) {
+        if (canLight(s)) {
             for (unsigned y = 0; y < side; ++y)
                 for (unsigned x = 0; x < side; ++x) {
                     const auto p = s.center + s.u * ((2 * x + 1.f) / side - 1) + s.v * ((2 * y + 1.f) / side - 1);
