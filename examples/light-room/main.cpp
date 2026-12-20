@@ -19,7 +19,7 @@ class LightRoom final : public host::Game {
 
     static gpu::Quality quality() {
         return {.shadowResolution = 2048, .photometric = true, .shadowPages = 4,
-                .pageSize = 1024, .sunCascades = 4, .sunDistance = 80};
+                .pageSize = 1024, .outputPass = true, .bloomPyramid = true, .sunCascades = 4, .sunDistance = 80};
     }
 
     struct Slider {
@@ -53,12 +53,12 @@ class LightRoom final : public host::Game {
                 place(stage);
         }
     } block, emitter;
-
     void bind() {
+        if (world.models.empty())
+            throw std::invalid_argument("Restore the starter player in game.json.");
         if (!world.level || world.level->cameras() < 4)
             throw std::runtime_error("Restore levels/room.glb with all four cameras.");
-        if (!world.view)
-            world.view = 1;
+        if (!world.view) world.view = 1;
         block.bind(*world.level, "Short");
         emitter.bind(*world.level, "Panel");
         block.place(world.stage);
@@ -69,6 +69,7 @@ class LightRoom final : public host::Game {
   public:
     LightRoom(const gpu::Config& c, const std::filesystem::path& dir) : config(c), content(dir), world(dir) {
         bind();
+        config.offscreenClear = {0, 0, 0, 1};
         pipeline = std::make_unique<gpu::Pipeline>(world.stage.scene(), config, quality());
         choose();
     }
@@ -79,8 +80,7 @@ class LightRoom final : public host::Game {
     }
     void inspect(host::StateSnapshot& out) const override {
         host::fillState(out, world, observed);
-        if (flight.active())
-            out.levelCamera.clear();
+        if (flight.active()) out.levelCamera.clear();
     }
     void state(host::StateWriter& out) const override {
         const auto active = pipeline->diffuseLight();
@@ -96,10 +96,12 @@ class LightRoom final : public host::Game {
     }
     void reload(host::Saved saved) override {
         // Validate the room-specific controls before the starter replaces the live level.
-        const auto level = host::readDescription(content).level;
-        if (level.empty())
+        const auto nextGame = host::readDescription(content);
+        if (nextGame.models.empty())
+            throw std::invalid_argument("Restore the starter player in game.json.");
+        if (nextGame.level.empty())
             throw std::invalid_argument("Restore room.glb as the level in game.json.");
-        stage::Level next(stage::readLevel(host::readFile(content / "models" / level), level));
+        stage::Level next(stage::readLevel(host::readFile(content / "models" / nextGame.level), nextGame.level));
         if (next.cameras() < 4)
             throw std::invalid_argument("Export the four cameras with the level.");
         Slider{}.bind(next, "Short");
@@ -113,10 +115,8 @@ class LightRoom final : public host::Game {
         host::Input input;
         const auto press = [&](Key key) { input.edges |= 1u << unsigned(key); };
         const auto tick = frame % 480;
-        if (tick == 60 || tick == 180)
-            press(Key::space);
-        if (tick == 240 || tick == 360)
-            press(Key::digit4);
+        if (tick == 60 || tick == 180) press(Key::space);
+        if (tick == 240 || tick == 360) press(Key::digit4);
         return input;
     }
     void update(const host::Input& input, float seconds) override {
@@ -167,7 +167,8 @@ class LightRoom final : public host::Game {
         fx.indirect = light == Light::off ? 0.f : 1.f;
         fx.bounceRadius = fx.reflections = 0;
         fx.samples = 1;
-        fx.finish.bloom = bloom ? .15f : 0.f;
+        if (bloom)
+            fx.finish = {.bloom = .15f, .bloomFilter = gpu::BloomFilter::pyramid};
         pipeline->resize(w, h);
         (void)world.sync(*pipeline);
         observed.draw(*pipeline, view, lights, fx, world.stage.policy(), 4);

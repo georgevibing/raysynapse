@@ -33,15 +33,15 @@ struct Pipeline::Impl final : MapScene {
         wgpu::ComputePipeline program;
         wgpu::BindGroup bindings;
     };
-    std::array<DiffuseKernel, 3> diffuseKernels;
+    std::array<DiffuseKernel, 4> diffuseKernels;
     void solveDiffuse(const wgpu::CommandEncoder& encoder, unsigned cells) {
         const auto dispatch = [&](unsigned index) {
             auto& kernel = diffuseKernels[index];
             if (!kernel.program) {
-                constexpr const char* names[]{"diffuse-seed", "diffuse-step", "diffuse-return"};
+                constexpr const char* names[]{"diffuse-seed", "diffuse-step", "diffuse-return", "diffuse-filter"};
                 const auto module = shader(shaderDirectory, names[index]);
                 const wgpu::ComputePipelineDescriptor desc{
-                    .compute = {.module = module, .entryPoint = index ? "propagateDiffuse" : "captureDiffuse"}};
+                    .compute = {.module = module, .entryPoint = index == 3 ? "filterDiffuse" : index ? "propagateDiffuse" : "captureDiffuse"}};
                 kernel.program = gpu.CreateComputePipeline(&desc);
                 kernel.bindings = group(kernel.program.GetBindGroupLayout(0), {bind(0, frame), bind(1, localData)});
             }
@@ -56,6 +56,7 @@ struct Pipeline::Impl final : MapScene {
             dispatch(1);
             dispatch(2);
         }
+        dispatch(3);
     }
     std::vector<wgpu::TextureView> pageLayers;
     std::vector<wgpu::BindGroup> pageGroups;

@@ -920,8 +920,10 @@ struct Pipeline::Impl {
         (void)detail::SkinUpload{scene}; // The tail must describe the edited scene.
         skins.follows(scene);
         (void)geometry.collect(context);
+        const auto vertices = geometry.vbv.SizeInBytes / sizeof(render::Vertex);
+        const auto indices = geometry.ibv.SizeInBytes / sizeof(std::uint32_t);
         const auto result = geometry.edit(context, heap, scene, change);
-        diffuse.edited();
+        diffuse.edited(change, vertices, indices, scene);
         const auto serial = context.latest();
         skin.rebind();
         skins.edited();
@@ -1384,7 +1386,7 @@ struct Pipeline::Impl {
                 packet.hostCut || (offscreen && !views->drawn[packet.target]), packet.view.reset,
                 detail::occlusionCamera(packet.view.inverseVP, glm::vec3(packet.view.eyeTime)), accumulate);
         const auto technique = packet.diffuseOffset
-                                   ? diffuse.prepare(context, shaderDirectory, geometry, skin.firstDraw(),
+                                   ? diffuse.prepare(context, shaderDirectory, geometry, scene, skin.firstDraw(),
                                                      effects.diffuseLight)
                                    : DiffuseTechnique::off;
         auto& list = slot.begin(context, frame, packet.instances);

@@ -45,4 +45,6 @@ Use the [Cycles references](reference/README.md) to judge the result. The game u
 
 ## Edit
 
-Open [room.blend](room.blend) in Blender 5.1. Export to `levels/room.glb` using the [level settings](../../docs/levels.md#export-settings). Keep the four cameras and the `delta` custom properties on `Short` and `Panel`. If the importer rejects an edit or a control stops working, restore the supplied GLB. To verify the original level and input script after installing the repository packages, run `node --test examples/light-room/room.test.mjs` from the renderer root.
+Open [room.blend](room.blend) in Blender 5.1. Export to `levels/room.glb` using the [level settings](../../docs/levels.md#export-settings). Keep the four cameras and the `delta` custom properties on `Short` and `Panel`. Keep the starter player in `game.json` for the walking test. If the importer rejects an edit or a control stops working, restore the supplied GLB and the original player settings.
+
+To verify the original level and input script after installing the repository packages, run `node --test examples/light-room/room.test.mjs` from the renderer root.

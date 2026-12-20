@@ -86,7 +86,7 @@ function distance(a, b) {
 
 export function checkRoom(out, failures) {
   const { read, linear, automatic } = readRoom(out);
-  const reference = roomSamples(), report = { automatic, results: [], motion: {} };
+  const reference = roomSamples(), report = { automatic, results: [], motion: {}, observations: {} };
   const dark = linear('off-front'), off = read('off-front');
   const check = (label, value, limit, negative) => {
     const pass = [value, negative].every(Number.isFinite) && value <= limit && negative > limit;
@@ -170,9 +170,18 @@ export function checkRoom(out, failures) {
 
     const closed = read(prefix + 'closed'), sealed = read(prefix + 'sealed');
     const yard = read(prefix + 'yard'), window = read(prefix + 'window');
-    test('sealed room', peak(sealed, read('off-sealed')), 1, peak(window, read('off-window')));
-    test('enclosed room missing', Number(peak(closed, read('off-closed')) <= 2), 0, 1);
-    test('yard missing', Number(peak(yard, read('off-yard')) <= 2), 0, 1);
+    // Extra workloads. Report their observed pixel responses separately from
+    // the frozen Cycles comparison, preserving the original presence checks.
+    const clear = read('off-closed'), bare = read('off-yard');
+    const observed = {
+      closed: peak(closed, clear), sealed: peak(sealed, read('off-sealed')),
+      window: peak(window, read('off-window')), yard: peak(yard, bare)
+    };
+    report.observations[mode] = observed;
+    console.log(prefix + 'observational peak code change from off', observed);
+    test('sealed room', observed.sealed, 1, observed.window);
+    test('enclosed room missing', Number(observed.closed <= 2), 0, Number(peak(clear, clear) <= 2));
+    test('yard missing', Number(observed.yard <= 2), 0, Number(peak(bare, bare) <= 2));
   }
   writeFileSync(join(out, 'room.json'), JSON.stringify(report, null, 2) + '\n');
 }

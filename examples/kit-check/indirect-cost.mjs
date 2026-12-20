@@ -109,13 +109,19 @@ export async function captureCost(serve, player, out) {
     const cards = gpu.devices.filter(d => d.vendorId === 0x10de);
     assert.equal(info.vendor, 'nvidia');
     assert.equal(info.isFallbackAdapter, false);
-    assert.equal(cards.length, 1, 'Expected exactly one NVIDIA card');
+    // Chromium can enumerate the same physical adapter twice. Verify the
+    // selected device and require a unique model, preserving the raw inventory.
+    console.log('WebGPU timing adapter', JSON.stringify({ info, devices: gpu.devices }));
+    assert.equal(info.architecture, 'lovelace');
+    assert.equal(gpu.featureStatus.webgpu, 'enabled');
+    const identities = new Set(cards.map(d => JSON.stringify([d.deviceId, d.deviceString, d.driverVersion])));
+    assert.equal(identities.size, 1, 'Expected an unambiguous NVIDIA model and driver');
     assert.match(cards[0].deviceString, /4090/);
     const log = row => appendFileSync(join(out, 'room.jsonl'), JSON.stringify(row) + '\n');
     for (const moving of [0, 1]) for (const [id, mode] of modes.entries()) {
       const result = await page.evaluate(time, { id, moving, samples: 8, probe: true });
       const probe = base(mode, moving);
-      log({ probe, ...result, adapter: cards[0].deviceString, info, browser: browser.version() });
+      log({ probe, ...result, adapter: cards[0].deviceString, info, devices: gpu.devices, browser: browser.version() });
       await page.evaluate(() => new Promise(requestAnimationFrame));
       writeFileSync(join(out, probe + '.png'), await page.locator('#view').screenshot());
       if (id) checkProbe(out, moving, mode);
@@ -167,7 +173,9 @@ export function checkCost(out) {
     const spread = gpu[3] - gpu[0], addedBytes = row.working, allocationDelta = bytes - off.bytes;
     const pass = dg[0] <= median && dg[1] <= (enhanced ? moving ? 4 : 3 : moving ? 1.5 : 1)
       && spread <= (enhanced ? 3 : 2) && gpu[3] <= 16.67 && dc <= (enhanced ? .25 : .15)
-      && addedBytes <= (enhanced ? 96e6 : 32e6);
+      // Keep both gates. A small explicit working set can still activate substantial
+      // process-local driver allocations when DXR first runs.
+      && Math.max(addedBytes, allocationDelta) <= (enhanced ? 96e6 : 32e6);
     if (mode !== 'off' && !pass && samples === 8) failures.push(key);
     const result = { key, active, gpu, cpu, addedGpu: dg, addedCPU: dc, addedBytes, allocationDelta, spread, pass };
     results.push(result);

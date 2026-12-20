@@ -12,6 +12,8 @@ node examples/kit-check/check.mjs --options --web out/kit-check-web/player out/o
 
 The fixture pairs fog, ambient occlusion, screen reflections, indirect surfaces, cascades, terrain and material lobes. Each permitted pair draws eight frames. Lobed cases draw plain materials on frames 2 and 3 and then restore transmission. The standalone lobe check grades the packed colour and scalar channels against sphere references. Inspect the skinning, cutout, glass, light and shade in the PNGs. The automatic check rejects flat or empty images. It also replays each allowed pair twice, removing one contribution at a time. Compare the floor strip below the ball with and without the reflected ball, including in the layered scene. For a pair `a-b`, inspect `a-b.png`, `a-b-no-a.png` and `a-b-no-b.png`. The [grader](options.mjs) counts pixels changed by more than two codes in each receiving region. It rejects a repeated control in place of each effect. The separate prepared-profile check has no matched partner. The prepared profile case switches the map size, coverage and cascade fit and tries an invalid selection. For the larger field list run the `engine-raster-options-tests` CTest. Edit `engine/device/raster-options.def` and run `node tools/raster-options.mjs --write` when adding a setting.
 
+The automatic diffuse pairs use a scene emitter and the shared technique, including separate controls for a host surface, vertex displacement, cloth sheen, brushed metal anisotropy and the animated GPU skin. The glass control is `lobes-diffuse`. Look for at least 10,000 receiving pixels changing by over two codes with diffuse off, plus a change in the paired effect's own region. The skin control holds its palette still. For automatic local shadows, compare `automatic-shadows.png` with `automatic-unshadowed.png` from the same point light. At least 100 pixels in the lower part of the room must darken by over two green codes. Both draws check the reported technique.
+
 ## Indirect light
 
 With the builds below, use fresh directories for each capture.
@@ -31,6 +33,32 @@ node --input-type=module -e "import {roomSamples} from './examples/kit-check/ind
 ```
 
 Each sample is the mean of a 6 × 6 pixel tile. Each consecutive 12-byte record is RGB in little-endian float32. The source order is front, moved block, moved light, doorway, removed wall. Their tile coordinates come from `roomRegions()` in the reference sampler. The wall region lies on the shadowed floor past the 6 cm partition. The rear region includes floor lit through the doorway. Reference noise can vary between Cycles builds, so use the committed bytes for all comparisons.
+
+The [sequence](indirect-images.hpp) and [grader](indirect-images.mjs) cover the [frozen image limits](../../docs/engineering/indirect-light-plan.md#frozen-fixtures-and-image-gates). In each capture directory, `room.txt` records the active technique per image. The grader writes `room.json` with values, limits, negative controls and both edit histories. The older panel check still runs and still fails at contact. Look at individual rows before interpreting the exit code.
+
+- Grade the first light segment to the mesh panel plus all diffuse returns against Cycles combined. The panel is the only light. Use fixed gain 1 with `Measurement::exposed`, repeat each motion once per colour channel and exclude the visible emitter in the whole-frame settle test. A switch on a lit view includes an invalid sample-count edit and the next valid frame.
+- The front camera moves 0.15 m sideways and back in 20 steps. Reproject the strip points to the nearest pixel each step. The still sequence captures 30 frames after 60 held frames. The motion gates use display codes, while the changes after moving the light or block use linear RGB on the 372 floor samples visible in both poses.
+- **Short block mask.** A ray against the [source boxes](../light-room/room.json) shows that four of 392 frozen samples hit the floor at contact. These are row 150 at x = 215, 217, 219 and 221, counting from zero. The first is 9 mm beyond the face. The other 388 hit the short block. The test retains **all 392**. In the first Windows run the automatic path's peak error was 110.32% at (215, 150), above 100%. On just the 388 face samples the peak was 28.48%. That narrower figure helps locate the fault and cannot pass the test.
+
+The supplemental cases are **observational**. Their existing presence checks catch a missing contribution, and `room.json` reports the peak SDR code difference against the same view with diffuse off. Compare `room-shared-closed.png` with `room-off-closed.png` for the room with a front wall, seen from inside. In `sealed` the second room should be dark. The `window` control opens the shutter above a 90 cm sill in the same 6 cm partition. The `yard` pair places a sphere under a sunlit overhang. Repeat with `room-automatic-` for the adapter's choice. These cases have no separate Cycles error thresholds.
+
+### Time the room
+
+Configure Windows with `-DKIT_CHECK_COST=ON`. Use a Release build and run each command separately on an idle RTX 4090, without the debug layer. The browser test requires Chromium hardware WebGPU with `timestamp-query`. If unavailable, record timing as unsupported. Check the browser's GPU records in the probe log. The first run stopped before measurement because Chromium listed two NVIDIA entries. Repeated entries must identify the same device ID, model and driver. A second model or software adapter fails the check. Keep the old samples and retry in a new directory.
+
+```sh
+out/kit-check/player/kit-check.exe out/cost-win --indirect-cost
+node examples/kit-check/check.mjs --indirect-cost out/cost-win
+node examples/kit-check/check.mjs --indirect-cost --web out/kit-check-web/player out/cost-web
+```
+
+[Cost::draw](indirect-room.hpp) drives both players at 1920 × 1080 with the [frozen High settings](../../docs/engineering/indirect-light-plan.md#frozen-performance-gates). Check the tick 60 still and moving probes against off before reading the trials. The moving replay translates the panel and short block together over a 120-frame cosine cycle. The first-use timer includes room and pipeline creation through completion of frame zero. It excludes process startup, browser launch and downloads. The off probe runs first and later creations can use driver caches.
+
+Each variant has three trials with 60 warmup and 360 timed frames. Trial two reverses the order. The extra moving trials halve and double `diffuseSamples` around eight. `room.jsonl` holds the probes and raw times. [The grader](indirect-cost.mjs) writes `timing.json`. Arrays give median, p95, p99 and maximum in milliseconds. Subtract the off statistic of the same trial and motion. The single-frame spread is maximum minus median on the active path.
+
+CPU time ends on return from draw. Windows waits for the benchmark query after submission. WebGPU brackets submitted commands with timestamped passes and maps one query buffer after playback. Queue writes before submission and browser presentation are outside that GPU interval. The browser waits every six frames outside the CPU interval. No colour readbacks run during either timing loop.
+
+`addedBytes` is the peak `Pipeline::diffuseBytes()` working set. `allocationDelta` on Windows is the delta of peak local process usage reported through DXGI. In Chromium it is the difference of cumulative buffer creation sizes, excluding textures and opaque driver costs. The first Windows automatic run used 2,044,944 explicit bytes but added 118,255,616 process bytes. The original grader displayed both and gated only the first. It now rejects **either** over the original memory cap. Preserve the old logs and grade the same captures again. These measurements cover the room only.
 
 ### Supplied panels
 

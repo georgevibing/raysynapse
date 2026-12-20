@@ -503,6 +503,7 @@ class Pipeline final {
         std::span<const uint32_t> lightWords;
         unsigned patchOffset = 0;
         unsigned diffuseOffset = 0, diffuseCells = 0;
+        std::uint64_t diffuseStorage = 0;
         bool diffuseReuse = false;
         bool diffuseMasks = false;
         bool hasLocalLights() const { return (diffuseOffset ? diffuseOffset : patchOffset ? patchOffset : lightWords.size()) > 4; }
@@ -703,9 +704,10 @@ class Pipeline final {
             if (shadowSet)
                 prepareShadows(active.output(), lighting, effects, input.camera, target);
             if (submit(packet, lighting, effects, stats)) {
-                if (packet.diffuseOffset)
+                if (packet.diffuseOffset) {
                     lastDiffuse.swap(diffuseWords);
-                else {
+                    surfaceBytes = packet.diffuseStorage;
+                } else {
                     lastDiffuse.clear();
                     surfaceBytes = 0;
                 }

@@ -2,6 +2,12 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Light a scene from its draws
+
+20 December 2026 · P4.1 and P1.2 · See the [design and frozen limits](engineering/indirect-light-plan.md) and [light room](../examples/light-room/README.md). The reference, controls and thresholds were committed through `fc7c3c1` before lighting code. Photometric automatic local shadows select ray tracing or a page pool. The independent diffuse switch keeps a raster camera and adds a bounded solve with either solid bounds or inline triangle tests. All starter defaults remain unchanged.
+
+On the first room run the DXR short-block worst point was 110.32% against 100%. Four points on the edge of the frozen short-face region actually see floor near contact. All remain in the score. Rejecting back-side transfers, extending curved charts to their edges and filtering on each face brought the worst point to 30.37%. The [existing supplied-panel path](#bound-indirect-light-work) still jumps 64 SDR codes on the full strip against 4. The combined `--indirect` command still fails there. The new tests run before that failure.
+
 ## Find a feature before changing a game
 
 20 December 2026 · Adoption P0.1, P0.3, P1.2 and Agent kit · D1 on the Meridian tree (`a38f9aa`). Start at the [feature matrix](features.md), then copy the [High tier edits](choose.md) into a generated game. A follow-up on `6675b48` covers opt-in features outside the seven new guides, from baked probes to streamed meshes and timing. The guide checks compare their opening instructions with the settings page and walk every Opt-in row. The compatibility source and starter are inputs to `node tools/features.mjs`. The guide and link checks in `node --test tools/manual.test.mjs` reject a missing option, a changed tier, a broken anchor, a trial date in guide text and an oversized timing table. The [engineering notes](engineering/measurements.md) retain 27 blocks from the guides. Earlier entries remain below.

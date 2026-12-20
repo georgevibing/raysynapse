@@ -79,6 +79,28 @@ int main() try {
         throw std::runtime_error("Accepted simultaneous occlusion and reflections");
     } catch (const std::invalid_argument&) {}
     Effects fx;
+    if (fx.diffuseLight != DiffuseLight::off || fx.diffuseSamples != 8)
+        throw std::runtime_error("Scene lighting must be opt-in");
+    fx.diffuseLight = DiffuseLight::automatic;
+    for (unsigned scenario = 0; scenario < 3; ++scenario) {
+        Quality request;
+        request.photometric = scenario != 0;
+        request.indirectSurfaces = scenario == 1;
+        if (scenario == 2)
+            request.tracing = Tracing::automatic;
+        try {
+            frameOptions(rasterOptions(request), fx, false).check();
+            throw std::runtime_error("Accepted incompatible scene lighting");
+        } catch (const std::invalid_argument& error) {
+            if (!std::string_view(error.what()).contains("Effects::diffuseLight"))
+                throw;
+        }
+    }
+    for (auto mode : {DiffuseLight::low, DiffuseLight::shared, DiffuseLight::automatic}) {
+        fx.diffuseLight = mode;
+        frameOptions(rasterOptions({.photometric = true}), fx, false).check();
+    }
+    fx.diffuseLight = DiffuseLight::off;
     fx.exposure.mode = ExposureMode::automatic;
     try {
         frameOptions(rasterOptions({}), fx, false).check();

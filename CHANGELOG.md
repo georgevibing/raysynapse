@@ -4,6 +4,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ## [Unreleased](https://github.com/georgevibing/raysynapse/compare/v0.1.0-alpha.3...HEAD)
 
+- Try [scene-derived diffuse lighting](docs/indirect-light.md) in the [Blender light room](examples/light-room/README.md). Force shared visibility on both players or compare automatic DXR on Windows. It stays off by default. Photometric automatic local ray shadows now fall back to raster pages and report the selection.
 - Check [starter settings and feature compatibility](docs/features.md), copy the [opt-in edits](docs/choose.md) and [compare the renderer with other tools](docs/fit.md). The engineering studies retain their existing site addresses.
 - Play [Meridian](examples/meridian/README.md), a Blender observatory with a lamp to light, three animated characters and separate stock lighting options on Windows and WebGPU.
 

@@ -117,21 +117,24 @@ struct Check {
             }
         pairs.push_back({cascades, count, "cascades-prepared"});
         pairs.push_back({count, count, "automatic-shadows"});
+        pairs.push_back({count, count, "automatic-unshadowed"});
     }
     void draw(unsigned index) {
         pipeline.reset();
         const auto& pair = pairs.at(index);
-        if (pair.name == "automatic-shadows") {
+        if (pair.name.starts_with("automatic-")) {
             const gpu::Quality automatic{.tracing = gpu::Tracing::automatic, .photometric = true};
             pipeline = std::make_unique<gpu::Pipeline>(shadowScene.scene, config, automatic);
             const render::lights::Light point{.position = {0, 3.8f, 0}, .intensity = {24, 24, 24}};
             pipeline->setLights(std::span(&point, 1));
             const render::ViewInput view{.camera = roomcheck::camera(), .width = config.width, .height = config.height};
-            pipeline->draw(view, roomcheck::lighting(), {.indirect = 0, .reflections = 0, .traceLocalShadows = true});
+            const bool enabled = pair.name == "automatic-shadows";
+            pipeline->draw(view, roomcheck::lighting(),
+                           {.indirect = 0, .reflections = 0, .traceLocalShadows = enabled});
             const auto technique = pipeline->shadowTechnique();
             if (technique != (pipeline->tracing() ? gpu::ShadowTechnique::rayTraced : gpu::ShadowTechnique::raster))
                 throw std::runtime_error("Wrong automatic shadow technique");
-            std::cout << "automatic shadows " << (pipeline->tracing() ? "rayTraced" : "raster") << '\n';
+            std::cout << pair.name << ' ' << (pipeline->tracing() ? "rayTraced" : "raster") << '\n';
             return;
         }
         auto q = quality(pair);

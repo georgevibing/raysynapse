@@ -20,7 +20,7 @@ for (const feature of features) if (feature !== 'indirect') {
 }
 for (const feature of ['cloth', 'brush', 'host', 'vertex', 'skin']) names.push('diffuse-' + feature);
 const shots = names.flatMap(name => [name, ...name.split('-').map(f => name + '-no-' + f)]);
-shots.push('cascades-prepared', 'automatic-shadows');
+shots.push('cascades-prepared', 'automatic-shadows', 'automatic-unshadowed');
 
 // Matched eight-frame controls. Count RGB changes above two codes in the
 // receiving region. Leave the named partner on throughout both histories.
@@ -69,6 +69,18 @@ export async function capture(serve, player, out) {
   } finally { await close(); }
 }
 
+function shadowPixels(on, off) {
+  // Same point source in the enclosed room, with the local shadow request changed.
+  // Count darkening only, avoiding the ceiling and the visible emitter.
+  let darker = 0;
+  for (let y = 390; y < 510; ++y) for (let x = 170; x < 790; ++x) {
+    const p = (960 * y + x) * 4;
+    if (off[p + 1] - on[p + 1] > 2) ++darker;
+  }
+  assert(darker >= 100, 'missing local shadows, only ' + darker + ' darker pixels');
+  return darker;
+}
+
 export function check(dir) {
   assert.deepEqual(readdirSync(dir).filter(n => n.endsWith('.png')).sort(), shots.map(n => n + '.png').sort());
   const failures = [];
@@ -94,6 +106,10 @@ export function check(dir) {
       catch (error) { failures.push(error.message); }
     }
   }
+  const shadows = PNG.sync.read(readFileSync(join(dir, 'automatic-shadows.png'))).data;
+  const clear = PNG.sync.read(readFileSync(join(dir, 'automatic-unshadowed.png'))).data;
+  assert.throws(() => shadowPixels(clear, clear), /missing local shadows/);
+  console.log('automatic shadows, darker pixels', shadowPixels(shadows, clear));
   assert(!failures.length, failures.join('\n'));
   console.log('options:', names.length + 2, 'allowed,', excluded.length, 'refused');
 }

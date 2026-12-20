@@ -70,10 +70,16 @@ uint linkedCell(uint base,uint self,float3 p,float3 d) {
     SurfaceBound b=gridBound(at);
     float3 r=b.local(p+d*distance-b.centre.xyz)/b.radii();
     uint face=gridFace(r);
-    if(b.centre.w==2.) r/=max(.0001,abs(r[face/2u]));
+    // A ray leaving an opaque shell has reached the inside of a blocker.
+    // Its outward-facing stored value must never be returned through the solid.
+    if(b.centre.w==2.) {
+        if(dot(b.local(d)/b.radii(),r)>=0.) return miss;
+        r/=max(.0001,abs(r[face/2u]));
+    } else if(b.local(d)[face/2u]*r[face/2u]>=0.) return miss;
     uint info=diffuseData[at+24u+face];
     uint2 size=gridSize(info);
-    uint2 xy=min(uint2(gridUV(r,face)*float2(size)),size-1u);
+    float2 uv=gridUV(r,face);
+    uint2 xy=b.centre.w==2.?uint2(uv*(float2(size)-1.)+.5):min(uint2(uv*float2(size)),size-1u);
     return (info&65535u)+xy.x+xy.y*size.x;
 }
 
@@ -145,7 +151,10 @@ void captureDiffuse(uint3 groupThread:SV_DispatchThreadID) {
     uint info=diffuseData[at+24u+face];
     uint index=cell-(info&65535u);
     uint2 size=gridSize(info);
-    float2 xy=(float2(index%size.x,index/size.x)+.5)*2./float2(size)-1.;
+    float2 coord=float2(index%size.x,index/size.x);
+    // Duplicate the perimeter samples of a curved chart on its neighbours.
+    // Matching positions, normals and ray sets make both edge values equal.
+    float2 xy=b.centre.w==2.?coord*2./(float2(size)-1.)-1.:(coord+.5)*2./float2(size)-1.;
     float3 n0=0.;
     n0[k]=(face&1u)!=0u?-1.:1.;
     float3 local=n0;
@@ -216,6 +225,36 @@ void propagateDiffuse(uint3 groupThread:SV_DispatchThreadID) {
     sum/=float(2u*pairs);
     putRGB(slot+dst,(gridRGB(slot)+sum)*gridRGB(at+16u));
 #ifndef DIFFUSE_STEP
-    putRGB(slot+12u,gridRGB(slot+3u)+sum);
+    putRGB(slot+12u,sum);
 #endif
+}
+
+// Filter only reflected radiance within each face. Preserve the visibility of
+// the sampled emitter and keep the result of a fully blocked sample black.
+[numthreads(64,1,1)]
+void filterDiffuse(uint3 thread:SV_DispatchThreadID) {
+    uint base=uint(-frame.bounce.w),cell=thread.x;
+    if(cell>=diffuseData[base+1u]) return;
+    uint tile=diffuseData[diffuseData[base+4u]+cell/16u];
+    uint at=gridShape(base,tile/6u);
+    uint info=diffuseData[at+24u+tile%6u];
+    uint index=cell-(info&65535u);
+    uint2 size=gridSize(info);
+    int2 xy=int2(index%size.x,index/size.x);
+    uint slot=gridCell(base,cell);
+    float3 centre=gridRGB(slot+12u);
+    float3 sum=0.;
+    float weights=0.;
+    if(asfloat(diffuseData[at+3u])!=2.&&any(centre>0.)) {
+        [unroll] for(int y=-1;y<=1;++y)
+            [unroll] for(int x=-1;x<=1;++x) {
+                int2 pos=clamp(xy+int2(x,y),int2(0),int2(size)-1);
+                uint adjacent=(info&65535u)+uint(pos.y)*size.x+uint(pos.x);
+                float3 value=gridRGB(gridCell(base,adjacent)+12u);
+                float weight=any(value>0.)?float((2-abs(x))*(2-abs(y))):0.;
+                sum+=value*weight;
+                weights+=weight;
+            }
+    }
+    putRGB(slot+9u,gridRGB(slot+3u)+(weights>0.?sum/max(weights,1.):centre));
 }

@@ -60,6 +60,7 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
     put(start + 28, {lighting.pointIntensity, 0});
     words[start + 8] = unsigned(effects.diffuseLight);
     std::array<vec3, maxDraws> sizes{};
+    std::array<bool, maxDraws> round{};
     unsigned emitters = 0;
     for (unsigned id = 0; id < count; ++id) {
         if (!packet.masks[id])
@@ -83,7 +84,7 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
             axes[k] = v / scale;
             put(at + 4 + k * 4, {axes[k], sizes[id][k]});
         }
-        const bool curved = rounded(scene, draw, middle, halfSize);
+        const bool curved = round[id] = rounded(scene, draw, middle, halfSize);
         const auto kind = packet.masks[id] & 1 ? (curved ? 2.f : 1.f) : 3.f;
         put(at, {center, kind});
         put(at + 16, {glm::clamp(vec3(instance.base), 0.f, 1.f) *
@@ -120,7 +121,9 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
                 continue;
             const auto at = start + header + stride * id;
             const auto edge = [&](unsigned k) {
-                return 4 * unsigned(std::clamp(std::round(sizes[id][k % 3] * density * .5f), 1.f, 16.f));
+                // Resolve the normal variation on curved faces, even on small objects.
+                const float length = std::max(sizes[id][k % 3], round[id] ? 1.25f : 0.f);
+                return 4 * unsigned(std::clamp(std::round(length * density * .5f), 1.f, 16.f));
             };
             for (unsigned face = 0; face < 6; ++face) {
                 const unsigned w = edge(face / 2 + 1), h = edge(face / 2 + 2);
@@ -157,6 +160,6 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
     const bool posed = std::any_of(packet.masks.begin() + tail, packet.masks.end(), [](auto mask) { return mask != 0; });
     packet.diffuseReuse = !posed && words == lastDiffuse;
     packet.lightWords = words;
-    surfaceBytes = (words.size() - start + cells * perCell) * 4;
+    packet.diffuseStorage = (words.size() - start + cells * perCell) * 4;
 }
 } // namespace engine::gpu

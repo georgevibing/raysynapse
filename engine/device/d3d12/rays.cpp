@@ -24,13 +24,16 @@ UINT64 aligned(UINT64 bytes) {
 
 struct Build {
     UINT draw;
-    bool animated = false;
+    bool animated = false, minimize = false;
     D3D12_RAYTRACING_GEOMETRY_DESC shape{};
     UINT64 resultOffset{}, temporarySize{};
     [[nodiscard]] D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS inputs() const {
         D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS input{};
         input.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
         input.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
+        if (minimize)
+            input.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_MINIMIZE_MEMORY |
+                          D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD;
         if (animated)
             input.Flags |= D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_UPDATE;
         input.NumDescs = 1;
@@ -85,6 +88,7 @@ bool Rays::tryCreate(Context& context, const Geometry& geometry, std::span<const
         auto& build = builds.emplace_back();
         build.draw = index;
         build.animated = rule.refittable;
+        build.minimize = !build.animated && limit != UINT64_MAX;
         build.shape.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
         build.shape.Flags =
             rule.opaque ? D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE : D3D12_RAYTRACING_GEOMETRY_FLAG_NONE;
@@ -115,6 +119,9 @@ bool Rays::tryCreate(Context& context, const Geometry& geometry, std::span<const
     top.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
     top.NumDescs = static_cast<UINT>(builds.size());
     top.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
+    if (limit != UINT64_MAX)
+        top.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_MINIMIZE_MEMORY |
+                    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD;
     const auto size = sizes(context, top);
     if (limit != UINT64_MAX) {
         const auto charge = [&](UINT64& total, UINT64 bytes, D3D12_RESOURCE_FLAGS flags = UAV, UINT copies = 1) {

@@ -21,12 +21,12 @@ class DiffusePass {
     };
     std::unique_ptr<Hierarchy> hierarchy;
     ComPtr<ID3D12RootSignature> root;
-    Pipeline seed, trace, step, back;
-    bool stale = false, declined = false;
+    Pipeline seed, trace, step, back, filter;
+    bool stale = false, declined = false, gap = false;
     DiffuseTechnique resident = DiffuseTechnique::off;
 
     static std::unique_ptr<Hierarchy> createHierarchy(Context& context, const Geometry& geometry,
-                                                       unsigned firstDynamic) {
+                                                       const render::Scene& scene, unsigned firstDynamic) {
         // Count every draw, including hidden instances that may become visible.
         // Never omit a blocker to make a scene fit.
         if (geometry.draws.empty() || geometry.draws.size() > 64)
@@ -37,8 +37,12 @@ class DiffusePass {
             if (!draw.indexCount || draw.indexCount % 3)
                 return {};
             triangles += draw.indexCount / 3;
-            if (triangles > 262144)
+            if (triangles > 262144 || draw.firstIndex > scene.indices.size() ||
+                draw.indexCount > scene.indices.size() - draw.firstIndex)
                 return {};
+            for (unsigned i = 0; i < draw.indexCount; ++i)
+                if (scene.indices[draw.firstIndex + i] >= scene.vertices.size())
+                    return {};
             rules.push_back({.mask = 3, .opaque = true, .refittable = rules.size() >= firstDynamic, .hitGroup = 0});
         }
         UINT64 limit = UINT64(64) << 20;
@@ -60,7 +64,19 @@ class DiffusePass {
 
     // An edit can replace the geometry buffers. Leave submitted frames alone.
     // Wait for their hierarchy only when the next automatic solve needs a new one.
-    void edited() noexcept {
+    void edited(const render::SceneEdit& change, size_t vertices, size_t indices,
+                const render::Scene& scene) noexcept {
+        // Edits can intentionally leave holes in the uploaded buffers. Even
+        // hidden draws go into the BLAS. Stay on shared visibility until reload
+        // if the upload does not prove complete coverage of the appended tail.
+        const auto covered = [](auto ranges, size_t from, size_t to) {
+            for (const auto& range : ranges)
+                if (range.first <= from)
+                    from = std::max(from, size_t(range.first) + range.count);
+            return from >= to;
+        };
+        gap |= !covered(change.vertices, vertices, scene.vertices.size()) ||
+               !covered(change.indices, indices, scene.indices.size());
         stale = bool(hierarchy);
         declined = false;
         resident = DiffuseTechnique::off;
@@ -69,7 +85,7 @@ class DiffusePass {
     // Lazy setup before opening the command list. Missing shader files remain
     // actionable packaging errors, distinct from an unsupported device or scene.
     DiffuseTechnique prepare(Context& context, const std::filesystem::path& dir, const Geometry& geometry,
-                             unsigned firstDynamic, DiffuseLight request) {
+                             const render::Scene& scene, unsigned firstDynamic, DiffuseLight request) {
         if (!root) {
             const std::array params{descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 0),
                                     descriptor(D3D12_ROOT_PARAMETER_TYPE_UAV, 0),
@@ -85,10 +101,11 @@ class DiffusePass {
             desc.CS = shader.code();
             program = build(context, desc, "Create diffuse compute pipeline");
         };
+        load(filter, "diffuse-filter.dxil");
         load(step, "diffuse-step.dxil");
         load(back, "diffuse-return.dxil");
         load(seed, "diffuse-seed.dxil");
-        if (request != DiffuseLight::automatic || !context.raytracing || declined)
+        if (request != DiffuseLight::automatic || !context.raytracing || declined || gap)
             return DiffuseTechnique::surface;
 
         if (stale) {
@@ -97,7 +114,7 @@ class DiffusePass {
             stale = false;
         }
         if (!hierarchy) {
-            hierarchy = createHierarchy(context, geometry, firstDynamic);
+            hierarchy = createHierarchy(context, geometry, scene, firstDynamic);
             if (!hierarchy) {
                 declined = true;
                 return DiffuseTechnique::surface;
@@ -144,6 +161,8 @@ class DiffusePass {
             list.ResourceBarrier(1, &barrier);
             dispatch(back);
         }
+        list.ResourceBarrier(1, &barrier);
+        dispatch(filter);
         transition(list, data, write, read);
     }
 

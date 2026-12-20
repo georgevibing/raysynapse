@@ -47,10 +47,11 @@ float3 diffuseGrid(uint id,float3 p,float3 n) {
     }
     uint info=GRID[at+24u+face];
     uint2 size=gridSize(info);
-    float2 uv=clamp(gridUV(r,face)*float2(size)-.5,0.,float2(size)-1.);
+    float2 coord=gridUV(r,face);
+    float2 uv=b.centre.w==2.?coord*(float2(size)-1.):clamp(coord*float2(size)-.5,0.,float2(size)-1.);
     uint2 lo=uint2(uv),hi=min(lo+1u,size-1u);
     float2 f=frac(uv);
-    uint start=gridCell(base,info&65535u)+12u;
+    uint start=gridCell(base,info&65535u)+9u;
     uint row0=start+16u*lo.y*size.x,row1=start+16u*hi.y*size.x;
     return lerp(lerp(gridRGB(row0+16u*lo.x),gridRGB(row0+16u*hi.x),f.x),
                 lerp(gridRGB(row1+16u*lo.x),gridRGB(row1+16u*hi.x),f.x),f.y);
