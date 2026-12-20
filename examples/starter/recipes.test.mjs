@@ -883,14 +883,17 @@ export function writeLoadingMainCpp(projectDir, baseMainText, placement = 'befor
     int loadingFrames = 0, levelFrames = 0;
     std::filesystem::path zonePackPath;`,
   );
+  // The constructor may hold more lines after raster::shadows (the level's spawn point), so match up to it.
+  const constructorMarker = '          hud(content), pipeline(std::make_unique<gpu::Pipeline>(world->stage.scene(), config, quality())) {\n        raster::shadows(*pipeline);\n';
+  assert(mainText.includes(constructorMarker), 'Expected the MyGame constructor in template main.cpp');
   mainText = mainText.replace(
-    '          hud(content), pipeline(std::make_unique<gpu::Pipeline>(world->stage.scene(), config, quality())) {\n        raster::shadows(*pipeline);\n    }',
+    constructorMarker,
     `          hud(content), pipeline(std::make_unique<gpu::Pipeline>(world->stage.scene(), config, quality())),
           loadFont(loadFonts.add(host::readFile(content / "fonts/NotoSans.ttf"))) {
         raster::shadows(*pipeline);
         zonePackPath = content / "models/slow_zone.pack";
         writeLargeZonePack(zonePackPath);
-    }`,
+`,
   );
   mainText = mainText.replace(
     '    void inspect(host::StateSnapshot& out) const override { host::fillState(out, *world, observed, moves.stateName()); }',
