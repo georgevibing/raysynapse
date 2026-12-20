@@ -1355,7 +1355,7 @@ int main(int argc, char** argv) try {
             check.draw(i);
             check.pipeline->capture(out / (check.pairs[i].name + ".png"));
         }
-        std::cout << "options " << check.pairs.size() << " allowed, " << check.refused << " refused, "
+        std::cout << "options " << (check.pairs.size() - 1) / 3 + 1 << " allowed, " << check.refused << " refused, "
                   << check.pipeline->adapter() << '\n';
         return 0;
     }

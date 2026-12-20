@@ -14,7 +14,31 @@ for (const [, left, right] of rules.matchAll(/^RS_CONFLICT\(Quality_(\w+), Quali
 }
 const names = features.flatMap((a, i) => features.slice(i + 1).map(b => a + '-' + b))
   .filter(name => !excluded.includes(name));
-names.push('cascades-prepared');
+const shots = names.flatMap(name => [name, ...name.split('-').map(f => name + '-no-' + f)]);
+shots.push('cascades-prepared');
+
+// Matched eight-frame controls. Count RGB changes above two codes in the
+// receiving region. Leave the named partner on throughout both histories.
+const gates = {
+  fog:         [0, 0, 960, 540, 100000],
+  occlusion:   [0, 200, 960, 540, 100],
+  reflections: [0, 200, 960, 540, 1000],
+  indirect:    [0, 0, 960, 540, 100000],
+  cascades:    [0, 0, 960, 540, 100],
+  terrain:     [0, 250, 960, 540, 50000],
+  lobes:       [0, 0, 600, 540, 5000]
+};
+export function effect(name, feature, on, off) {
+  const [x0, y0, x1, y1, minimum] = gates[feature];
+  let changed = 0;
+  for (let y = y0; y < y1; ++y) for (let x = x0; x < x1; ++x) {
+    const n = (960 * y + x) * 4;
+    if (Math.max(Math.abs(on[n] - off[n]), Math.abs(on[n+1] - off[n+1]), Math.abs(on[n+2] - off[n+2])) > 2)
+      ++changed;
+  }
+  assert(changed >= minimum, name + ' missing ' + feature + ', changed ' + changed + ' pixels, expected >= ' + minimum);
+  return changed;
+}
 
 export async function capture(serve, player, out) {
   mkdirSync(out);
@@ -23,8 +47,8 @@ export async function capture(serve, player, out) {
     const page = await browser.newPage({ viewport: { width: 960, height: 540 }, deviceScaleFactor: 1 });
     await open(page, '?options');
     console.log('options', JSON.stringify(await page.evaluate(() => window.ready)));
-    assert.deepEqual(await page.evaluate(() => window.optionNames()), names);
-    for (const [i, name] of names.entries()) {
+    assert.deepEqual(await page.evaluate(() => window.optionNames()), shots);
+    for (const [i, name] of shots.entries()) {
       await page.evaluate(id => window.draw(id), i);
       writeFileSync(join(out, name + '.png'), await page.locator('#view').screenshot());
     }
@@ -35,8 +59,9 @@ export async function capture(serve, player, out) {
 }
 
 export function check(dir) {
-  assert.deepEqual(readdirSync(dir).filter(n => n.endsWith('.png')).sort(), names.map(n => n + '.png').sort());
-  for (const name of names) {
+  assert.deepEqual(readdirSync(dir).filter(n => n.endsWith('.png')).sort(), shots.map(n => n + '.png').sort());
+  const failures = [];
+  for (const name of shots) {
     const { width, height, data } = PNG.sync.read(readFileSync(join(dir, name + '.png')));
     assert.deepEqual([width, height], [960, 540]);
     let dark = 255, bright = 0, lit = 0;
@@ -47,7 +72,17 @@ export function check(dir) {
       if (highest > 8) ++lit;
     }
     assert(bright - dark > 16 && lit > width * height / 10, name + ': empty or flat frame');
-    console.log(name, 'range', dark, bright, 'lit pixels', lit);
+    if (!names.includes(name)) continue;
+    for (const feature of name.split('-')) {
+      const control = PNG.sync.read(readFileSync(join(dir, name + '-no-' + feature + '.png')));
+      assert.deepEqual([control.width,control.height],[width,height]);
+      // In the review mutation disableLobes=true, reflections=0 and indirect=0
+      // still passed. Inject the missing contribution independently for every gate.
+      assert.throws(() => effect(name, feature, control.data, control.data), /missing/);
+      try { console.log(name, feature, effect(name, feature, data, control.data)); }
+      catch (error) { failures.push(error.message); }
+    }
   }
-  console.log('options:', names.length, 'allowed,', excluded.length, 'refused');
+  assert(!failures.length, failures.join('\n'));
+  console.log('options:', names.length + 1, 'allowed,', excluded.length, 'refused');
 }

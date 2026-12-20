@@ -2,6 +2,12 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Check each contribution in a pair
+
+**20 December 2026 · adoption P1.2 · `a2297ae` with the compatibility fixes.** The Hills build lost the single-profile overload of `raster::quality(sky, scene)`. MSVC reproduced C2660. The restored call keeps the terrain path free of alternate profiles. Default frame 60 matched `e06b9db` byte for byte on Windows and hardware Chromium WebGPU on the RTX 4090. Windows `make check` now builds Hills and includes `engine-device-tests` in core CTest.
+
+The old pair check passed with the lobes, reflections and indirect terms suppressed. The fully rough receivers had no visible reflected contribution. A polished strip now receives the ball's image. The [pair check](../examples/kit-check/README.md#raster-options) captured 49 images per player, checking each effect independently in 16 pairs, plus one prepared profile. All five named refusals held. The reflection changed at least 36,831 pixels by over two codes, lobes at least 9,194 and indirect light at least 203,744. Both graders reject a disabled control in place of the active image. No debug or validation messages. This detects a dropped effect. Keep quality limits in the individual checks.
+
 ## Check raster requirements before changing state
 
 **20 December 2026 · adoption P1.2 · `5fc3c1a` with the shared validation change.** The two device tests passed, including 19 prerequisites and 86 direct exclusions among 2,926 pairs. The [generated table](game-api.md#raster-option-reference) lists the setting or call that must come first. On an RTX 4090, `kit-check --options` again drew 16 of 21 feature pairs and a prepared cascade profile, and refused the other five before device creation. All 17 images matched the previous run on each player. Both Stage replays matched all 138 explicit-motion images with inference enabled. Leaving packed motion unset on the live skin and explicitly off on its frozen CPU copy reproduced all 243 material captures per player, including the 30-frame walk.

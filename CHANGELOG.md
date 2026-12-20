@@ -6,6 +6,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Changed
 
+- Restore the single-profile starter helper used by Hills. The GPU option check now compares every feature pair with each effect switched off separately.
 - Raster setup, frame effects and pipeline calls check the same [option requirements](docs/game-api.md#raster-option-reference) and name the missing setting before changing state.
 - WebGPU [packs compatible sheen and specular maps](docs/meshes.md#glass-cloth-and-brushed-metal) without changing source files or mip levels. Rebuild and restage `engine_stage_lobes` to pick up the new layouts.
 - The starter can load a Blender level and switch a lobed model to Low without rebuilding. `Pipeline::hasLobes()` reports the reservation and `Effects::disableLobes` selects plain surfaces for a view.

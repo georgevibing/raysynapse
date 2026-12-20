@@ -13,6 +13,7 @@ inline constexpr std::array names{"fog", "occlusion", "reflections", "indirect",
 struct Pair {
     unsigned first, second;
     std::string name;
+    unsigned off = count;
     bool has(Feature feature) const { return first == feature || second == feature; }
 };
 struct Check {
@@ -61,6 +62,13 @@ struct Check {
         scalar = int(scene.textures.size());
         scene.textures.push_back({"strength", 1, 1, 1, render::Format::rgba8, {0,0,0,255}});
         scene.nodes[room.boxNode].local = glm::translate(glm::mat4(1), glm::vec3(.2f, .55f, -1.9f));
+        // A strip of polished metal inset in the floor. Keep the layered surface visible
+        // on either side. The original crease fixture had only fully rough receivers.
+        scene.draws[room.postNode].material = unsigned(scene.materials.size());
+        scene.materials.push_back({.name = "Mirror", .base = {.52f, .52f, .52f, 1},
+                                   .roughness = .085f, .metallic = .85f});
+        scene.nodes[room.postNode].local = glm::scale(
+            glm::translate(glm::mat4(1), glm::vec3(.71f, -.012f, -1.32f)), glm::vec3(11.f,.003f,25.f));
         scene.updateWorld();
         weights.resize(room.stalkBind.size());
         for (auto& w : weights)
@@ -78,6 +86,8 @@ struct Check {
                 });
                 if (conflict == std::end(gpu::detail::conflicts)) {
                     pairs.push_back(pair);
+                    for (auto off : {a, b})
+                        pairs.push_back({a, b, pair.name + "-no-" + names[off], off});
                     continue;
                 }
                 // A nonexistent shader directory must never be reached.
@@ -100,7 +110,10 @@ struct Check {
         pipeline.reset();
         const auto& pair = pairs.at(index);
         auto q = quality(pair);
+        if (pair.off == cascades)
+            q.sunCascades = 0, q.sunDistance = 0;
         auto& scene = room.scene;
+        scene.nodes[room.postNode].visible = pair.has(reflections);
         scene.materials[scene.draws[room.ballNode].material].shader = q.shaders.empty() ? -1 : 0;
         auto& pane = scene.materials[scene.draws[room.boxNode].material];
         pane.lobes = {};
@@ -111,12 +124,13 @@ struct Check {
             if (pair.has(terrain))
                 pane.lobes.specularMap = scalar;
         }
-        scene.materials[room.groundMaterial].shader = pair.has(terrain) ? 1 : -1;
-        scene.nodes[room.floorNode].visible = !pair.has(terrain);
+        const bool layered = pair.has(terrain) && pair.off != terrain;
+        scene.materials[room.groundMaterial].shader = layered ? 1 : -1;
+        scene.nodes[room.floorNode].visible = !layered;
         for (int id : room.groundShown)
-            scene.nodes[id].visible = pair.has(terrain);
+            scene.nodes[id].visible = layered;
         pipeline = std::make_unique<gpu::Pipeline>(scene, config, q);
-        if (pair.has(terrain)) {
+        if (layered) {
             render::TerrainLayers layers;
             layers.layers.push_back({{.name = "Grass", .base = {.08f, .45f, .1f, 1}, .roughness = 1}, 2});
             (void)pipeline->setTerrainLayers(room.groundMaterial, layers, *room.ground);
@@ -128,10 +142,11 @@ struct Check {
         const render::lights::Light lamp{.position = {0, 1, -1}, .intensity = {3, 2, 1}};
         pipeline->setLights(std::span(&lamp, 1));
         gpu::Effects fx;
-        fx.ambientOcclusion.enabled = q.ambientOcclusion;
-        if (q.fogTile)
+        fx.ambientOcclusion.enabled = q.ambientOcclusion && pair.off != occlusionField;
+        if (q.fogTile && pair.off != fog)
             fx.fog.extinction = .04f;
-        fx.reflections = q.screenReflections ? 1.f : 0.f;
+        fx.reflections = q.screenReflections && pair.off != reflections ? 1.f : 0.f;
+        fx.indirect = q.indirectSurfaces && pair.off != indirect ? 1.f : 0.f;
         fx.bounceRadius = q.indirectSurfaces ? 6.f : 0.f;
         for (unsigned k = 0; k < 8; ++k) {
             if (q.alternateRaster) {
@@ -156,7 +171,7 @@ struct Check {
                 (void)pipeline->edit({});
             }
             // Exercise plain, lobed and restored materials without re-creating the pipeline.
-            fx.disableLobes = q.lobes && k >= 2 && k < 4;
+            fx.disableLobes = q.lobes && (pair.off == lobes || (k >= 2 && k < 4));
             if (q.lobes && (k == 2 || k == 4))
                 pipeline->reset();
             const auto pose = glm::translate(glm::mat4(1), glm::vec3(-.03f * k, 0, 0));

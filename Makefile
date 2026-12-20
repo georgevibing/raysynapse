@@ -34,7 +34,11 @@ start: ## Open the menu to play, build and test. Skip it with GAME=orbit, and WE
 new: ## Create your own game with DIR=../my-game
 	@$(dev) new "$(or $(DIR),../my-game)"
 
-check: core example lights lab-test test ## Pass everything a contribution needs. No GPU
+check: core example lights lab-test test ## Run the contribution suite, including device contracts and the Hills build on Windows
+ifeq ($(OS),Windows_NT)
+check: core_options = -DENGINE_BUILD_DEVICE=ON
+check: hills
+endif
 
 test: ## Run the tool, example and release Node tests. No compiler or GPU
 	node tools/run-tests.mjs "tools/*.test.mjs" "tools/launcher/*.test.mjs" "examples/starter/*.test.mjs" "packages/create-raysynapse/*.test.mjs" "examples/game/input.test.mjs" "examples/game/measure/*.test.mjs" "examples/particle-lab/*.test.mjs" "examples/model-viewer/*.test.mjs" "examples/night-line/*.test.mjs" "examples/last-coal/review/*.test.mjs" "examples/last-coal/surfaces/*.test.mjs" "examples/model-viewer/metrics/*.test.mjs" "examples/model-viewer/finish-probe/*.test.mjs"
@@ -60,7 +64,7 @@ help-all: ## Show every target, including single builds for CI
 build: core ## Alias for make core
 
 core: ## Build and test the C++23 CPU render core without a GPU
-	$(call build,core,.,-DBUILD_TESTING=ON)
+	$(call build,core,.,-DBUILD_TESTING=ON $(core_options))
 	$(call ctest,core)
 
 portable: ## Build and test CPU core, text, assets, animation and materials without a GPU

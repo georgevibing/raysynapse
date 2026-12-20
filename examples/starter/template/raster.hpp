@@ -77,6 +77,12 @@ inline bool wantsLobes(const engine::render::Scene& scene) {
     return !switchQuality &&
            std::ranges::any_of(scene.materials, [](const auto& m) { return m.lobes.active(); });
 }
+// Hosts with a fixed tier can enable scene lobes without reserving alternate profiles.
+inline engine::gpu::Quality quality(const engine::materials::Environment& sky, const engine::render::Scene& scene) {
+    auto q = quality(sky);
+    q.lobes = wantsLobes(scene);
+    return q;
+}
 // True when a model saved while the game runs brings the first lobed material. The game then
 // starts the renderer again, as for a saved shader, so the lobes draw. Removing them later keeps
 // the scene copy until the next restart.

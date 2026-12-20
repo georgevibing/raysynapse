@@ -50,6 +50,8 @@ node examples/starter/review/tiers.mjs out/web/player --pixels
 
 Run each size without the debug layer for timing. In Chromium set `PLAYWRIGHT_PATH` to Playwright and use a hardware adapter with timestamp queries. Run the separate `--pixels` pass for canvas readback. The Windows `--frames <folder>` switch records the corresponding PNGs. The Windows negative control uses `RS_REBUILD_ON_SWITCH=1` in the starter to force shader reload on each switch. Unset it after testing.
 
+Allow for first use even with the profiles ready. At tick 120 in District the first switch took 16.9 and 19.2 ms on D3D12 and 11.5 and 12.8 ms in Chromium at the two sizes above on a shared RTX 4090. Later switches usually took 3–4 ms and 7–9 ms respectively. Measure the first change separately on your own content.
+
 Each `tier` line gives frame, level (0 Low, 1 Medium, 2 High), change flag, width, height, elapsed and GPU milliseconds, then logical bytes for window, histories, sun, pages and targets. Browser lines append the interval between consecutive scripted frames. Frames 0–359 run Low, High and Medium for 120 frames each. Frames 360–390 repeat the three choices through a camera turn. Frame 391 must report a retained profile and continue drawing. Check all transition frames against 33 ms on Windows and 50 ms in Chromium. The [cost table](../../docs/game-api.md#prepared-tier-costs) describes the scope of the measurements. Remove the test hook with `-U CMAKE_PROJECT_INCLUDE` and rebuild before ordinary play or capture.
 
 ## Change it while it runs
