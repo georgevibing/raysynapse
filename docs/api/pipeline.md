@@ -96,7 +96,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `Fog fog{}` — Volumetric fog. Empty by default. Needs Quality::fogTile.
 - `ScreenReflections screenReflections{}` — Shape of the screen-space reflections. Needs Quality::screenReflections to change from the defaults.
 - `float motionStart(unsigned firstDynamic, std::size_t drawCount) const`
-- `bool sharesHistory(Effects previous) const` — Surface inspection replaces scene colour before the history write.
+- `bool sharesHistory(Effects previous, bool reflectionsReserved = false) const` — Surface inspection replaces scene colour before the history write. reflectionsReserved: Quality::screenReflections is on, so a change of reflections (the strength) changes the scene colour smoothly and keeps history, like fog.
 
 ### `engine::gpu::SceneStorage` — What one scene edit cost on the GPU.
 - `std::uint64_t uploaded = 0` — Bytes staged by this edit.
