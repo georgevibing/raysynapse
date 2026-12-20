@@ -13,6 +13,7 @@
 #include <memory>
 #include <span>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -294,7 +295,11 @@ inline void checkHud(std::span<const HudQuad> quads, std::span<const uint8_t> te
             if (!targets[id])
                 throw std::logic_error("HUD references a render target with no rendered content");
         } else {
-            if (source >= textures.size() || textures[source] == hudUnsupported) {
+            if (source >= textures.size()) {
+                throw std::invalid_argument("HUD sprite references texture " + std::to_string(source) +
+                                            ", which this pipeline has not received yet; call Stage::sync before setHud");
+            }
+            if (textures[source] == hudUnsupported) {
                 if (source < formats.size())
                     throw std::invalid_argument("HUD sprite cannot sample texture format " +
                                                 render::formatName(formats[source]) +
