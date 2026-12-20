@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: MIT
 # Lay out a small level in Blender from the command line and export it with the settings that
 # docs/levels.md gives, to prove those settings. Nothing here is shipped with a game.
-#   blender --background --factory-startup --python examples/starter/review/blender-level.py -- out/level.glb
+#   blender --background --factory-startup --python examples/starter/review/blender-level.py -- out/level.glb [--plain]
+#   node examples/starter/review/blender-level.mjs out/level.glb    Checks the lights, cameras and properties it exported.
 # Linked duplicates (Alt+D) share one mesh, so the level draws them as copies of one model.
 import math
 import sys
@@ -66,25 +67,31 @@ for i in range(1, 4):
     copy.parent = colonnade
     copy.location = (2.0 * i, 0, 1.5)
 
-# Lights in Blender's units: watts for point and spot, W/m² for the sun. A light with a node
-# tree exports the colour and strength of its Emission node instead of these, so lights made
-# here use none. docs/levels.md says the same for lights made in the interface.
-def lamp_data(name, kind):
+# Lights in Blender's units: watts for point and spot, W/m² for the sun. In Blender 5.x every
+# light has a node tree, and the glTF exporter takes a light's colour from its Emission node and
+# a sun's strength from it too. Both default to white and 1, whatever the light's panel says, so
+# copy the panel's values into the node before exporting. Power of point and spot lights comes
+# from the panel. --plain leaves the nodes alone, to show what an export without this gives.
+plain = '--plain' in sys.argv
+
+
+def lamp(name, kind, energy, colour):
     data = bpy.data.lights.new(name, kind)
-    data.use_nodes = False
+    data.energy = energy
+    data.color = colour
+    emission = next((n for n in data.node_tree.nodes if n.type == 'EMISSION'), None) if data.node_tree else None
+    if emission and not plain:
+        emission.inputs['Color'].default_value = (*colour, 1)
+        if kind == 'SUN':
+            emission.inputs['Strength'].default_value = energy
     return data
 
 
-sun = lamp_data('Sun', 'SUN')
-sun.energy = 3.0
+sun = lamp('Sun', 'SUN', 3.0, (1.0, 0.9, 0.8))
 sun_object = link(bpy.data.objects.new('Sun', sun))
 sun_object.rotation_euler = (math.radians(40), 0, math.radians(30))
-lamp = lamp_data('Lamp', 'POINT')
-lamp.energy = 100.0
-lamp.color = (1.0, 0.8, 0.6)
-link(bpy.data.objects.new('Lamp', lamp)).location = (0, 0, 2.5)
-spot = lamp_data('Spot', 'SPOT')
-spot.energy = 200.0
+link(bpy.data.objects.new('Lamp', lamp('Lamp', 'POINT', 100.0, (1.0, 0.8, 0.6)))).location = (0, 0, 2.5)
+spot = lamp('Spot', 'SPOT', 200.0, (0.6, 0.8, 1.0))
 spot.spot_size = math.radians(60)
 spot.spot_blend = 0.2
 spot_object = link(bpy.data.objects.new('Spot', spot))
