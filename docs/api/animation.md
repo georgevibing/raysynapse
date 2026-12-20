@@ -45,7 +45,7 @@ Note: Low-level track/morph asset structs (`Binding`, `Influence`, `Track`) rema
 - `bool play(int clip, bool loop = true, float fadeSeconds = 0)`
 - `bool resumeFrom(const Player& prior)` — Resume on this player's bound rig, matching both live cursors by exact, unique clip names. Retain normalized times, loop modes and fade timing. A zero-length loop starts at zero, a completed one-shot stays at the end. Frozen pose fades cannot be transferred.
 - `bool advance(double dt)`
-- `bool drive(std::span<const Transform> locals, std::span<const float> weights = {})` — Show a pose computed elsewhere, for example by an Animator, instead of clip playback. locals holds one transform per bone and weights one value per morph, or none to keep the rest weights. Layers, rotate, aim, reach and morph apply on top and expire at the next advance, as with clip playback: with Stage, put IK in the Animator before drive. A wrong count or a nonfinite value returns false and changes nothing.
+- `bool drive(std::span<const Transform> locals, std::span<const float> weights = {})` — Show a pose computed elsewhere, for example by an Animator, instead of clip playback. locals holds one transform per bone and weights one value per morph, or none to keep the rest weights. Until the next play, seek, resumeFrom or bind, advance keeps showing this pose instead of a clip, so Stage::update skins it. Layers, rotate, aim, reach and morph apply on top and expire at the next advance, as with clip playback: with Stage, put IK in the Animator before drive. A wrong count or a nonfinite value returns false and changes nothing.
 - `bool driven() const`
 - `bool seek(double seconds)` — Sample a clip absolutely, discarding fades.
 - `double time() const`
@@ -114,7 +114,7 @@ Note: Low-level track/morph asset structs (`Binding`, `Influence`, `Track`) rema
 - `std::string weightScale{}` — Optional number parameter multiplied into weight, clamped to [0, 1].
 - `std::vector<Mask> mask{}` — Empty covers every joint.
 
-### `engine::animation::graph::Marker` — A named moment in a clip, in seconds within [0, duration]. Graph rejects a space where they differ.
+### `engine::animation::graph::Marker` — A named moment in a clip, in seconds within [0, duration]. In a blend space, markers with the same name must sit at the same fractions of every sample clip that has them, so they fire once from the shared phase. Graph rejects a space where they differ.
 - `std::string clip{}`
 - `double time = 0`
 - `std::string name{}`
@@ -168,7 +168,7 @@ Note: Low-level track/morph asset structs (`Binding`, `Influence`, `Track`) rema
 
 ### `engine::animation::Animator` — One character's playback of a Graph. Construction and bind allocate every buffer it uses. Parameter edits, update, solve and apply never allocate. The graph must outlive the animator at the same address. Use an animator from one thread at a time.
 - `explicit Animator(const Graph& graph)`
-- `void bind(const Graph& graph, float blendSeconds = .2f)` — Switch to another graph, for example after a live reload.
+- `void bind(const Graph& graph, float blendSeconds = .2f)` — Switch to another graph, for example after a live reload. The new graph must use the same rig.
 - `const Graph& graph() const`
 - `void set(int parameter, float value)` — Throw std::invalid_argument on an unknown index or name, a wrong kind or a nonfinite value.
 - `void set(std::string_view parameter, float value)`

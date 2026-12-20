@@ -34,7 +34,7 @@ inline bool removeExtraCopy(host::World& world, engine::stage::Object object) {
 
 ## What you should see
 
-A second copy stands on the ground at `[2.5, 0, -2.0]` metres, scaled to 1.6 m and rotated `-35` degrees around `+Y` (`game.json` uses degrees; C++ uses radians). `placeExtraCopy` adds a live handle and `removeExtraCopy` despawns it on the next `world.stage.sync(pipeline)`.
+A second copy stands on the ground at `[2.5, 0, -2.0]` metres, scaled to 1.6 m and rotated `-35` degrees around `+Y` (`game.json` uses degrees; C++ uses radians). `placeExtraCopy` adds a live handle and `removeExtraCopy` despawns it on the next `world.stage.sync(pipeline)`. Spawning in `MyGame`'s constructor before the first `sync()` is safe: edits stay queued until `draw()` syncs.
 
 ## Likely mistakes
 

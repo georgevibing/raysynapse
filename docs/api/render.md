@@ -131,7 +131,7 @@ Note: Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `We
   - `std::uint32_t firstDraw = UINT32_MAX`
   - `std::uint32_t firstVertex = UINT32_MAX`
   - `std::uint64_t revision{}`
-    - **`struct Change`** — Optional bounded history of published vertex ranges. Producers increment `revision` once per publication, then call record() for every vertex range written under that revision. history[index(r)] describes revision r only while r is within HISTORY of `recorded`, the last revision passed to record(). Readers trust it only when `revision == recorded`. A rollback that restores an unpublished revision number cannot be detected.
+    - **`struct Change`** — Optional bounded history of published vertex ranges. Producers increment `revision` once per publication, then call record() for every vertex range written under that revision. history[index(r)] describes revision r only while r is within HISTORY of `recorded`, the last revision passed to record(). Readers trust it only when `revision == recorded`. Revisions must only increase. A rollback that restores an unpublished revision number cannot be detected.
     - `std::uint32_t firstVertex{}`
     - `std::uint32_t count{}` — count == 0: unrecorded or rejected
   - `static constexpr std::size_t HISTORY = 16`

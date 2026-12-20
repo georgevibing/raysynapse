@@ -118,22 +118,22 @@ inline bool needsCube(const lights::Light& light) {
 // the legacy point light, six for a cube light and one for a spot. A light that is not set
 // yet counts as one page; the frame checks it again. Throws naming Quality::shadowPages.
 inline uint32_t requirePages(uint32_t slots, const Options& options, std::span<const lights::Light> sources) {
+    const auto pages = [&](uint32_t id) { return id < sources.size() && needsCube(sources[id]) ? 6u : 1u; };
     uint32_t roots = (options.directional ? options.cascades : 0u) + (options.point ? 6u : 0u);
+    for (auto id : options.lights)
+        roots += pages(id);
+    if (roots <= slots)
+        return roots; // The message below allocates, so it is built only when it is thrown.
     std::string parts;
     const auto add = [&](const std::string& part) { parts += (parts.empty() ? "" : ", ") + part; };
     if (options.directional)
         add(std::to_string(options.cascades) + (options.cascades == 1 ? " sun cascade" : " sun cascades"));
     if (options.point)
         add("6 for the point light");
-    for (auto id : options.lights) {
-        const uint32_t n = id < sources.size() && needsCube(sources[id]) ? 6u : 1u;
-        roots += n;
-        add(std::to_string(n) + " for light " + std::to_string(id));
-    }
-    if (roots > slots)
-        throw std::invalid_argument("Quality::shadowPages (" + std::to_string(slots) + ") is smaller than the " +
-                                    std::to_string(roots) + " pages shadows::Options needs: " + parts);
-    return roots;
+    for (auto id : options.lights)
+        add(std::to_string(pages(id)) + " for light " + std::to_string(id));
+    throw std::invalid_argument("Quality::shadowPages (" + std::to_string(slots) + ") is smaller than the " +
+                                std::to_string(roots) + " pages shadows::Options needs: " + parts);
 }
 
 struct State {

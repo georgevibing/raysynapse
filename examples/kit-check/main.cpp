@@ -6,6 +6,7 @@
 #include <engine/render/mesh.hpp>
 #include <engine/render/primitives.hpp>
 #include <engine/text/hud.hpp>
+#include "occlusion.hpp"
 #include "bloom.hpp"
 
 #include "cost.hpp"
@@ -729,6 +730,27 @@ extern "C" EMSCRIPTEN_KEEPALIVE int exposureStepFrames(int step) {
 extern "C" EMSCRIPTEN_KEEPALIVE int exposureStepTrace(int step) {
     return ExposureCheck::steps.at(std::size_t(step)).trace;
 }
+// Ambient occlusion, one frame per call. occlusionDescribe lists the steps and references,
+// occlusionRefusals what the refused step collected.
+OcclusionCheck& occlusionCheck() {
+    static OcclusionCheck check("/", false);
+    return check;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE int drawOcclusion(int step, int frame) try {
+    occlusionCheck().draw(occlusion::steps().at(std::size_t(step)), frame);
+    return 1;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 0;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE const char* occlusionDescribe() {
+    static std::string json;
+    json = OcclusionCheck::describe();
+    return json.c_str();
+}
+extern "C" EMSCRIPTEN_KEEPALIVE const char* occlusionRefusals() {
+    return occlusionCheck().refusals.c_str();
+}
 // The bloom pyramid check, one frame per call. step -1 - s polls after step s.
 extern "C" EMSCRIPTEN_KEEPALIVE const char* bloomFrame(int step, int frame) {
     static std::unique_ptr<bloomcheck::Check> check;
@@ -1038,6 +1060,30 @@ int lobesMain(const fs::path& root, const fs::path& out, bool debug) {
     return 0;
 }
 
+// Captures the last frame of each step, and every frame of a moving one, for occlusion.mjs.
+int occlusionMain(const fs::path& root, const fs::path& out, bool debug) {
+    OcclusionCheck check(root, debug);
+    std::ofstream(out / "occlusion.json") << OcclusionCheck::describe();
+    std::string adapter;
+    for (const auto& step : occlusion::steps()) {
+        if (step.kind == occlusion::refused) { // Leaves no pipeline behind.
+            check.draw(step, 0);
+            std::ofstream(out / "refused.json") << check.refusals;
+            continue;
+        }
+        for (int i = 0; i < step.frames; ++i) {
+            check.draw(step, i);
+            if (step.kind == occlusion::moving || step.kind == occlusion::cutting)
+                check.pipeline->capture(out / (step.name + "-" + std::to_string(i) + ".png"));
+        }
+        if (step.kind != occlusion::moving && step.kind != occlusion::cutting)
+            check.pipeline->capture(out / (step.name + ".png"));
+        adapter = check.pipeline->adapter();
+    }
+    std::cout << "occlusion " << adapter << '\n';
+    return 0;
+}
+
 int bloomMain(const fs::path& root, const fs::path& out, bool debug) {
     bloomcheck::Check check(root, debug);
     std::cout << "bloom " << check.pipeline->adapter() << '\n';
@@ -1114,6 +1160,7 @@ int main(int argc, char** argv) try {
     const bool debug = std::ranges::find(args, "--debug") != args.end();
     const bool exposure = std::ranges::find(args, "--exposure") != args.end();
     const bool lobes = std::ranges::find(args, "--lobes") != args.end();
+    const bool occlusion = std::ranges::find(args, "--occlusion") != args.end();
     const bool fog = std::ranges::find(args, "--fog") != args.end();
     const bool bloom = std::ranges::find(args, "--bloom") != args.end();
     const bool temporal = std::ranges::find(args, "--temporal") != args.end();
@@ -1121,10 +1168,10 @@ int main(int argc, char** argv) try {
     const bool receivers = std::ranges::find(args, "--receiver") != args.end();
     const bool ground = std::ranges::find(args, "--terrain") != args.end();
     if (args.empty() ||
-        args.size() != 1u + debug + exposure + lobes + fog + bloom + temporal + ground + games + receivers ||
-        int(exposure) + lobes + fog + bloom + temporal + ground + receivers > 1 || (games && !fog))
-        throw std::invalid_argument("Usage: kit-check <new directory> [--exposure | --lobes | --fog [--games] | --bloom "
-                                    "| --temporal | --terrain | --receiver] [--debug]");
+        args.size() != 1u + debug + exposure + lobes + occlusion + fog + bloom + temporal + ground + games + receivers ||
+        int(exposure) + lobes + occlusion + fog + bloom + temporal + ground + receivers > 1 || (games && !fog))
+        throw std::invalid_argument("Usage: kit-check <new directory> [--exposure | --lobes | --occlusion | --fog [--games] "
+                                    "| --bloom | --temporal | --terrain | --receiver] [--debug]");
     const fs::path out(argv[1]);
     if (!fs::create_directories(out))
         throw std::runtime_error("Choose a fresh capture directory");
@@ -1133,6 +1180,8 @@ int main(int argc, char** argv) try {
         return exposureMain(root, out, debug);
     if (lobes)
         return lobesMain(root, out, debug);
+    if (occlusion)
+        return occlusionMain(root, out, debug);
     if (fog) {
         fogcheck::Check check(root / "shaders", debug);
         check.games = games;

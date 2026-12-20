@@ -67,7 +67,7 @@ Note: Internal shadow scheduler types (`Set`, `State`, `Update`) remain in `engi
 - `float pointRadius = .01f` — Legacy point emitter radius for soft shadows only.
 - `std::array<uint32_t, 5> directionalDivisions{}` — Finest to coarsest. Zero inherits divisions.
 - `std::vector<uint32_t> localDivisions{}` — Optional, parallel to lights. Zero inherits divisions.
-- `bool refineDirectional = false` — Experimental pressure relief.
+- `bool refineDirectional = false` — Experimental pressure relief. Receiver bounds must enclose shading positions, including any extrapolation beyond triangle edges.
 - `float sunDistance = 0` — Sun shadows out to this view depth in metres, in `cascades` (1 to 4) maps fitted to each view's frustum every frame. Zero keeps the original cascades nested around Effects::center.
 - `float sunSplit = .75f` — Where fitted cascades split: 0 uniform, 1 logarithmic, between them a blend.
 - `static Options sun(uint32_t count, float distance)` — Sun shadows out to `distance` metres in `count` cascades fitted to each view, and nothing else.

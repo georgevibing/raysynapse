@@ -343,6 +343,7 @@ export async function runWebSmoke({
   outPng,
   outState,
   timeoutMs = 60000,
+  limitSeconds = undefined,
   disableWebgpu = false,
   browserInfo,
   env = process.env,
@@ -451,6 +452,7 @@ export async function runWebSmoke({
   } catch (error) {
     if (error?.isTimeout || /Timeout \d+ms exceeded/i.test(error?.message ?? '')) {
       const failStage = lastFrame > 0 ? 'run' : stage;
+      const limitDesc = limitSeconds !== undefined ? `the ${limitSeconds} s timeout limit` : `${timeoutMs} ms`;
       return {
         ok: false,
         stage: failStage,
@@ -463,7 +465,7 @@ export async function runWebSmoke({
         rawLog: logLines.join('\n'),
         problems: [makeProblem('RS-RUN-TIMEOUT', {
           stage: failStage,
-          message: `Browser player timed out after ${timeoutMs} ms at frame ${lastFrame}.`,
+          message: `Browser player timed out after ${limitDesc} at frame ${lastFrame}.`,
         })],
       };
     }
@@ -477,6 +479,7 @@ export async function runWebScript({
   outDir,
   locale = 'en-US',
   timeoutMs = 120000,
+  limitSeconds = undefined,
   disableWebgpu = false,
   browserInfo,
   env = process.env,
@@ -579,7 +582,8 @@ export async function runWebScript({
             const stateFile = resolve(dir, `${name}.json`);
             writeFileSync(screenshot, pngBytes);
             writeFileSync(stateFile, JSON.stringify(snap, null, 2) + '\n');
-            shots.push({ name, frame: i + 1, screenshot, state: stateFile });
+            const game = snap?.game && typeof snap.game === 'object' && !Array.isArray(snap.game) ? snap.game : {};
+            shots.push({ name, frame: i + 1, screenshot, state: stateFile, game });
           }
         }
       }
@@ -605,6 +609,7 @@ export async function runWebScript({
   } catch (error) {
     if (error?.isTimeout || /Timeout \d+ms exceeded/i.test(error?.message ?? '')) {
       const failStage = lastFrame > 0 || stage === 'run' ? 'run' : 'start';
+      const limitDesc = limitSeconds !== undefined ? `the ${limitSeconds} s timeout limit` : `${timeoutMs} ms`;
       return {
         ok: false,
         stage: failStage,
@@ -616,7 +621,7 @@ export async function runWebScript({
         rawLog: logLines.join('\n'),
         problems: [makeProblem('RS-RUN-TIMEOUT', {
           stage: failStage,
-          message: `Browser script timed out after ${timeoutMs} ms at frame ${lastFrame}.`,
+          message: `Browser script timed out after ${limitDesc} at frame ${lastFrame}.`,
         })],
       };
     }

@@ -20,7 +20,7 @@ Note: Low-level binary `Reader` stays in `engine/assets/pack.hpp`.
 - `render::Scene engine::assets::loadScene(std::span<const std::byte> bytes, ReadOptions options = {})` — Same format, validation and limits as the file overload. Reads the caller's bytes in place and keeps no reference after returning. Truncated or trailing bytes throw std::runtime_error.
 - `enum class engine::assets::Schedule : uint8_t { automatic, worker, cooperative }`
 - `enum class engine::assets::LoadStatus : uint8_t { idle, loading, ready, failed, cancelled }`
-- `inline auto engine::assets::sceneDecoder(ReadOptions options = {})` — Decode a scene pack from either a path or bytes.
+- `inline auto engine::assets::sceneDecoder(ReadOptions options = {})` — Decode a scene pack from either a path or bytes. The decoder copies the magic text before this call returns, so the caller may change or free it.
 
 ### `engine::assets::PackInfo`
 - `std::string magic`
@@ -57,7 +57,7 @@ Note: Low-level binary `Reader` stays in `engine/assets/pack.hpp`.
 - `Source() = default`
 - `static Source file(std::filesystem::path path)` — Throws std::invalid_argument for an empty path.
 - `static Source memory(std::vector<std::byte> bytes)` — Takes ownership without copying.
-- `static Source memory(std::shared_ptr<const std::vector<std::byte>> bytes)` — Throws std::invalid_argument for a null buffer.
+- `static Source memory(std::shared_ptr<const std::vector<std::byte>> bytes)` — Throws std::invalid_argument for a null buffer. The buffer must not change while queued.
 - `bool valid() const noexcept`
 - `bool inMemory() const noexcept`
 - `const std::filesystem::path& path() const noexcept` — The original file path, kept for messages after cooperative staging. Empty for bytes.
@@ -74,7 +74,7 @@ Note: Low-level binary `Reader` stays in `engine/assets/pack.hpp`.
 - `template <class Decode> uint64_t submit(Source source, Decode decode)` — Queue a decode of one source. Throws std::invalid_argument for an invalid source.
 - `template <class Decode> uint64_t submitAll(std::vector<Source> sources, Decode decode)` — Queue a decode that needs several inputs, such as a static pack and a rig.
 - `LoadStatus poll()` — Call once per frame.
-- `std::optional<T> take()` — Consume a finished submission.
+- `std::optional<T> take()` — Consume a finished submission. After a failed or cancelled load it clears the status. error() stays until the next submit.
 - `void cancel()` — Drop queued work and stop the running decode at its next read.
 - `const std::string& error() const noexcept`
 - `uint64_t ticket() const noexcept`

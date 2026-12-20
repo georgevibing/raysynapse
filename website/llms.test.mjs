@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { docs, validateLlmsSite } from './docs.mjs';
+import { collectMarkdownLinks, docs, rewriteMarkdownLinks, validateLlmsSite } from './docs.mjs';
 
 test('site docs build writes valid llms.txt, llms-full.txt and plain Markdown copies with negative control', (t) => {
   const out = mkdtempSync(join(tmpdir(), 'raysynapse-llms-'));
@@ -56,7 +56,42 @@ test('site docs build writes valid llms.txt, llms-full.txt and plain Markdown co
   assert(!upscaleCopy.includes('](../README.md)'), 'm-c: multi-line link in docs/upscale/index.md must be rewritten');
   assert(upscaleCopy.includes('../../docs/d3d12/index.md'), 'm-c: docs/upscale/index.md multi-line link should point to d3d12/index.md');
 
-  // Negative control 1: broken single-line AND multi-line links in a copied guide MUST be caught by validateLlmsSite() (I8/m-c).
+  // m-g: lone backtick in District key table (`**`**`) must NOT hide the 5 guide links below it!
+  const districtCopy = readFileSync(join(out, 'docs/district/index.md'), 'utf8');
+  assert(districtCopy.includes('| **`** |'), 'Expected District free-flight backtick row');
+  for (const stale of ['../../docs/stage.md', '../../docs/loading.md', '../../docs/display.md']) {
+    assert(!districtCopy.includes(`(${stale}`), `m-g: unrewritten link ${stale} leaked in docs/district/index.md`);
+  }
+  assert(districtCopy.includes('../../docs/stage/index.md'), 'm-g: District Stage link must be rewritten');
+  assert(districtCopy.includes('../../docs/loading/index.md'), 'm-g: District loading link must be rewritten');
+  assert(districtCopy.includes('../../docs/display/index.md'), 'm-g: District display link must be rewritten');
+
+  // m-g unit checks: CommonMark code spans require matching backtick runs in the same paragraph/cell.
+  const districtRowSample = [
+    '| Key | What happens |',
+    '|---|---|',
+    '| **`** | Fly the camera with WASD, Q, E and the mouse. Press it again to return |',
+    '',
+    'See `assets::Stream` in [Stage](../../docs/stage.md) and ``code ` [ignored](fake.md)`` and `[also ignored](fake2.md)`.',
+  ].join('\n');
+  assert.deepEqual(collectMarkdownLinks(districtRowSample), ['../../docs/stage.md']);
+  const rewrittenSample = rewriteMarkdownLinks(districtRowSample, (h) => h.replace('.md', '/index.md'));
+  assert(rewrittenSample.includes('[Stage](../../docs/stage/index.md)'), rewrittenSample);
+  assert(rewrittenSample.includes('[ignored](fake.md)') && rewrittenSample.includes('[also ignored](fake2.md)'), rewrittenSample);
+
+  // G3-m1: same-paragraph and same-table-row cases that specifically fail if the code-span defence
+  // OR the GFM table-cell split defence is removed (no blank line separates the lone backtick from the link).
+  // In CommonMark 6.1 an unmatched single backtick cannot close on a double-backtick span or swallow the paragraph.
+  const sameParagraphSample = 'Press ` to fly, then read [Stage](../../docs/stage.md) and ``double`` or [Loading](../../docs/loading.md).';
+  assert.deepEqual(collectMarkdownLinks(sameParagraphSample), ['../../docs/stage.md', '../../docs/loading.md']);
+  assert(rewriteMarkdownLinks(sameParagraphSample, (h) => h.replace('.md', '/index.md')).includes('[Stage](../../docs/stage/index.md)'));
+
+  const sameTableRowSample = '| **`** | Read [Stage](../../docs/stage.md) and `assets::Stream` |';
+  assert.deepEqual(collectMarkdownLinks(sameTableRowSample), ['../../docs/stage.md']);
+  assert(rewriteMarkdownLinks(sameTableRowSample, (h) => h.replace('.md', '/index.md')).includes('[Stage](../../docs/stage/index.md)'));
+
+  // Negative control 1: broken single-line, multi-line, post-District-row, same-paragraph AND same-table-row
+  // links in a copied guide MUST be caught by validateLlmsSite() (I8/m-c/m-g/G3-m1).
   writeFileSync(join(out, 'docs/agents/index.md'), agentsCopy + '\nSee [Missing](../not-a-real-guide/index.md).\n');
   const copyErrs = validateLlmsSite(out);
   assert(copyErrs.some((e) => e.includes('docs/agents/index.md') && e.includes('../not-a-real-guide/index.md')),
@@ -65,6 +100,27 @@ test('site docs build writes valid llms.txt, llms-full.txt and plain Markdown co
   const multiErrs = validateLlmsSite(out);
   assert(multiErrs.some((e) => e.includes('docs/agents/index.md') && e.includes('../broken-multiline/index.md')),
     `expected broken multi-line link error, got ${multiErrs}`);
+  writeFileSync(
+    join(out, 'docs/agents/index.md'),
+    agentsCopy + '\n| **`** | Fly the camera |\n\nUses `assets::Stream` and [BrokenAfterBacktick](../../docs/stage.md).\n',
+  );
+  const backtickErrs = validateLlmsSite(out);
+  assert(backtickErrs.some((e) => e.includes('docs/agents/index.md') && e.includes('../../docs/stage.md')),
+    `m-g negative control failed: broken link after District backtick row was hidden! Got ${backtickErrs}`);
+  writeFileSync(
+    join(out, 'docs/agents/index.md'),
+    agentsCopy + '\nPress ` to fly, then see [BrokenSamePara](../missing-same-para/index.md) and ``double``.\n',
+  );
+  const sameParaErrs = validateLlmsSite(out);
+  assert(sameParaErrs.some((e) => e.includes('docs/agents/index.md') && e.includes('../missing-same-para/index.md')),
+    `G3-m1 same-paragraph negative control failed: got ${sameParaErrs}`);
+  writeFileSync(
+    join(out, 'docs/agents/index.md'),
+    agentsCopy + '\n| **`** | Read [BrokenSameRow](../missing-same-row/index.md) and `assets::Stream` |\n',
+  );
+  const sameRowErrs = validateLlmsSite(out);
+  assert(sameRowErrs.some((e) => e.includes('docs/agents/index.md') && e.includes('../missing-same-row/index.md')),
+    `G3-m1 same-table-row negative control failed: got ${sameRowErrs}`);
   writeFileSync(join(out, 'docs/agents/index.md'), agentsCopy);
 
   // Negative control 2: adding a broken link to llms.txt MUST be caught by validateLlmsSite().

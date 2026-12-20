@@ -32,6 +32,21 @@ template <class E, class F> void rejects(F&& f, const char* label) {
     }
 }
 
+template <class E, class F>
+void rejectsWith(F&& f, std::string_view required, std::string_view forbidden, const char* label) {
+    try {
+        f();
+        check(false, label);
+    } catch (const std::exception& e) {
+        const std::string_view msg = e.what();
+        check(typeid(e) == typeid(E) && msg.find(required) != std::string_view::npos &&
+                  (forbidden.empty() || msg.find(forbidden) == std::string_view::npos),
+              label);
+    } catch (...) {
+        check(false, label);
+    }
+}
+
 void records() {
     Hud hud;
     hud.rect({1, 2, 3, 4}, {.1f, .2f, .3f, .5f});
@@ -231,9 +246,23 @@ void sources() {
         add(next);
         checkHud(next.quads(), textures, targets);
     };
-    rejects<std::invalid_argument>([&] { draw([&](Hud& h) { h.sprite(2, box); }, {}); },
-                                   "unsupported format");
-    rejects<std::invalid_argument>([&] { draw([&](Hud& h) { h.sprite(3, box); }, {}); }, "missing texture");
+    const std::vector<render::Format> formats{render::Format::rgba8, render::Format::srgb8, render::Format::rgba16f};
+    rejectsWith<std::invalid_argument>(
+        [&] { draw([&](Hud& h) { h.sprite(2, box); }, {}); },
+        "HUD sprites need an 8-bit UNORM or block-compressed scene texture", "Stage::sync",
+        "unsupported format message");
+    rejectsWith<std::invalid_argument>(
+        [&] {
+            Hud next;
+            next.sprite(2, box);
+            checkHud(next.quads(), textures, {}, formats);
+        },
+        "HUD sprite cannot sample texture format rgba16f", "Stage::sync",
+        "unsupported format named message");
+    rejectsWith<std::invalid_argument>(
+        [&] { draw([&](Hud& h) { h.sprite(3, box); }, {}); },
+        "HUD sprite references texture 3, which this pipeline has not received yet; call Stage::sync before setHud",
+        "8-bit UNORM", "unsynced texture message");
     const std::vector<uint8_t> pending{0}, ready{1};
     rejects<std::logic_error>([&] { draw([&](Hud& h) { h.target(0, box); }, pending); }, "unrendered target");
     rejects<std::invalid_argument>([&] { draw([&](Hud& h) { h.target(1, box); }, ready); }, "missing target");

@@ -223,6 +223,35 @@ engine_shader(copyMS "${dir}" lobes-copy-ms-ps "${mip}" psCopy fragment -DMULTIS
 set(lobePrograms "${lobeScene}" "${lobePages}" "${lobeLight}" "${lobeCaster}" "${mipVS}" "${mipPS}" "${copyPS}" "${copyMS}")
 add_custom_target(engine-lobe-shaders DEPENDS ${lobePrograms})
 set_property(TARGET engine-lobe-shaders PROPERTY FILES "${lobePrograms}")
+# Ambient occlusion: horizon and filter programs for one and four scene samples.
+# Staged only by engine_stage_ambient_occlusion. See docs/ambient-occlusion.md.
+set(occlusion "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ambient-occlusion.slang")
+set(occlusions)
+foreach(suffix IN ITEMS "" 4)
+    set(flags)
+    if(suffix)
+        set(flags -DFOUR_SAMPLES=1)
+    endif()
+    engine_shader(horizon "${dir}" ambient-occlusion-horizon${suffix} "${occlusion}" horizonPass compute
+                  -DHORIZON=1 ${flags})
+    engine_shader(filter "${dir}" ambient-occlusion-filter${suffix} "${occlusion}" filterPass compute
+                  -DFILTER=1 ${flags})
+    list(APPEND occlusions "${horizon}" "${filter}")
+endforeach()
+# Camera programs that read the field. Quality::ambientOcclusion selects them instead of the
+# stock ones, which stay unchanged.
+foreach(profile IN ITEMS physical atmosphere)
+    set(flags -DPHOTOMETRIC=1 -DOCCLUSION=1)
+    if(profile STREQUAL "atmosphere")
+        list(APPEND flags -DATMOSPHERE=1)
+    endif()
+    engine_shader(scene "${dir}" ${profile}-occlusion-scene-ps "${advanced}" psScene fragment ${flags})
+    engine_shader(center "${dir}" ${profile}-occlusion-center-pages-ps "${advanced}" psScene fragment ${flags}
+                  -DSHADOW_PAGES=1 -DCENTER_PAGES=1)
+    list(APPEND occlusions "${scene}" "${center}")
+endforeach()
+add_custom_target(engine-ambient-occlusion-shaders DEPENDS ${occlusions})
+set_property(TARGET engine-ambient-occlusion-shaders PROPERTY FILES "${occlusions}")
 # Volumetric fog: froxel lighting, integration and the background. Staged only by
 # engine_stage_fog. The scene programs read its volume through one buffer binding.
 # Its own folder, so a browser build preloads it with one short link option.
@@ -244,7 +273,7 @@ add_custom_target(engine-pipeline-shaders DEPENDS ${passes})
 set_property(TARGET engine-pipeline-shaders PROPERTY FILES "${passes}")
 if(PROJECT_IS_TOP_LEVEL)
     add_dependencies(engine-device engine-forward-shaders engine-hud-shaders engine-pipeline-shaders
-                     engine-output-shaders engine-bloom-shaders)
+                     engine-output-shaders engine-bloom-shaders engine-ambient-occlusion-shaders)
 endif()
 if(BUILD_TESTING)
     add_executable(engine-device-tests tests.cpp)
@@ -265,6 +294,11 @@ endif()
 
 # Stage the stock profile only for consumers that use it. A specialized host
 # can link the same device primitives without shipping these two shaders.
+# Stage the programs of the custom target `shaders` with `target`. Windows copies them into
+# shaders/ beside the player. A browser build copies them into one engine-owned folder,
+# <build>/<target>-shaders, preloaded as /shaders. That folder is emptied when the target links,
+# so a program the host stops staging, or stages under a new name, is not preloaded. Keep no
+# files of your own there.
 function(engine_stage_shaders target shaders)
     get_target_property(files ${shaders} FILES)
     add_dependencies(${target} ${shaders})
@@ -287,6 +321,12 @@ function(engine_stage_shaders target shaders)
             set_property(TARGET ${target} PROPERTY ENGINE_SHADER_FOLDER "${folder}")
             file(MAKE_DIRECTORY "${folder}")
             target_link_options(${target} PRIVATE "SHELL:--preload-file \"${folder}@/shaders\"")
+            # Empty it before the copies below, so a program the host stops staging is neither
+            # preloaded nor found by name.
+            add_custom_command(TARGET ${target} PRE_LINK
+                COMMAND "${CMAKE_COMMAND}" -E remove_directory "${folder}"
+                COMMAND "${CMAKE_COMMAND}" -E make_directory "${folder}"
+                VERBATIM)
         endif()
         add_custom_command(TARGET ${target} PRE_LINK
             COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${files} "${folder}"
@@ -351,6 +391,12 @@ function(engine_stage_bloom target)
     engine_stage_shaders(${target} engine-bloom-shaders)
 endfunction()
 
+# Ambient occlusion. Pair with Quality::ambientOcclusion, and stage host surface shaders with
+# engine_stage_material(... OCCLUSION). See docs/ambient-occlusion.md.
+function(engine_stage_ambient_occlusion target)
+    engine_stage_shaders(${target} engine-ambient-occlusion-shaders)
+endfunction()
+
 function(engine_stage_joint_filtering target)
     engine_stage_shaders(${target} engine-joint-filtering-shaders)
 endfunction()
@@ -362,11 +408,13 @@ endfunction()
 # Compile a host's surface shader for every pass that draws it. NAME goes into
 # Quality::shaders. FILTERS lists the PageFilter programs to build, soft by default.
 # SOURCE defines materialSurface and materialColor. VERTEX also compiles its
-# materialVertex into the camera, sun map and shadow page vertex programs. See docs/shaders.md.
+# materialVertex into the camera, sun map and shadow page vertex programs. OCCLUSION also builds
+# the programs that Quality::ambientOcclusion draws with. See docs/shaders.md and
+# docs/ambient-occlusion.md.
 function(engine_stage_material target)
-    cmake_parse_arguments(PARSE_ARGV 1 arg "VERTEX" "NAME;SOURCE" "FILTERS")
+    cmake_parse_arguments(PARSE_ARGV 1 arg "VERTEX;OCCLUSION" "NAME;SOURCE" "FILTERS")
     if(NOT arg_NAME MATCHES "^[a-z0-9_]+$" OR NOT arg_SOURCE OR arg_UNPARSED_ARGUMENTS)
-        message(FATAL_ERROR "Use engine_stage_material(<target> NAME <a-z0-9_> SOURCE <file.slang> [VERTEX] [FILTERS soft compact hard])")
+        message(FATAL_ERROR "Use engine_stage_material(<target> NAME <a-z0-9_> SOURCE <file.slang> [VERTEX] [FILTERS soft compact hard] [OCCLUSION])")
     endif()
     if(arg_NAME STREQUAL "terrain_layers" AND NOT ENGINE_STAGING_TERRAIN_LAYERS)
         message(FATAL_ERROR "terrain_layers is the engine's terrain layer program. Stage it with "
@@ -411,6 +459,13 @@ function(engine_stage_material target)
         endif()
         list(APPEND files "${ps}")
     endforeach()
+    if(arg_OCCLUSION)
+        engine_shader(scene "${dir}" ${stem}-occlusion-scene-ps "${shaders}/transport.slang" psScene fragment
+                      ${options} -DOCCLUSION=1)
+        engine_shader(center "${dir}" ${stem}-occlusion-center-pages-ps "${shaders}/transport.slang" psScene
+                      fragment ${options} ${pages} -DOCCLUSION=1)
+        list(APPEND files "${scene}" "${center}")
+    endif()
     add_custom_target(${target}-${stem} DEPENDS ${files})
     set_property(TARGET ${target}-${stem} PROPERTY FILES "${files}")
     engine_stage_shaders(${target} ${target}-${stem})

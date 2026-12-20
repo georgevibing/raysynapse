@@ -88,6 +88,16 @@ window.ready = (async () => {
         },
         refused: () => mod.UTF8ToString(mod._lobeRefusals()),
     };
+    // Ambient occlusion: occlusion.mjs draws each step frame by frame and captures what it measures.
+    window.occlusionDescribe = () => JSON.parse(mod.UTF8ToString(mod._occlusionDescribe()));
+    window.occlusionRefusals = () => JSON.parse(mod.UTF8ToString(mod._occlusionRefusals()));
+    window.occlusionDraw = async (step, frame) => {
+        if (!mod._drawOcclusion(step, frame)) throw Error('Occlusion step ' + step + ' frame ' + frame + ' failed. ' +
+                                                          window.errors.join('\n'));
+        await gpu.queue.onSubmittedWorkDone();
+        await new Promise(requestAnimationFrame);
+        if (window.errors.length) throw Error(window.errors.join('\n'));
+    };
     // ?temporal: thin detail in motion, one frame per call at the size the step draws. See temporal.mjs.
     window.temporalStep = step => JSON.parse(mod.UTF8ToString(mod._temporalStep(step)) || 'null');
     window.temporalFrame = async (step, frame, width, height) => {
@@ -98,7 +108,7 @@ window.ready = (async () => {
         await new Promise(requestAnimationFrame);
         if (window.errors.length) throw Error(window.errors.join('\n'));
     };
-    if (query.has('exposure') || query.has('lobes') || kind === 'bloom' || query.has('temporal')) {
+    if (query.has('exposure') || query.has('lobes') || query.has('occlusion') || kind === 'bloom' || query.has('temporal')) {
         const { vendor, architecture, description } = adapter.info;
         return { vendor, architecture, description };
     }

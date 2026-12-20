@@ -76,7 +76,7 @@ export function jobHost(host, { signal, log, serving = () => {} }) {
   return session;
 }
 
-export async function open(host, { input = process.stdin, output = process.stdout } = {}) {
+export async function open(host, { input = process.stdin, output = process.stdout, signal } = {}) {
   const file = host.path.join(host.root, 'out/launcher/preferences.json');
   let saved = {};
   try {
@@ -120,6 +120,7 @@ export async function open(host, { input = process.stdin, output = process.stdou
   function restore() {
     if (leaving) return;
     leaving = true;
+    signal?.removeEventListener('abort', quit);
     clearInterval(tick);
     input.off('keypress', keypress);
     // Stop reading before leaving raw mode. A pending read can disturb the parent PowerShell.
@@ -134,6 +135,7 @@ export async function open(host, { input = process.stdin, output = process.stdou
     controller?.abort();
     setImmediate(restore);
   }
+  signal?.addEventListener('abort', quit, { once: true });
   async function launch() {
     const item = selected(state), action = item.action;
     const job = state.job = { title: item.title, lines: [], start: performance.now(), status: 'Running', windowed: action.windowed };

@@ -53,6 +53,7 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `std::uint32_t localLights = 0`
 - `unsigned cascades = 0`
 - `bool autoExposure = false`
+- `bool ambientOcclusion = false` — Effects::ambientOcclusion of the last drawn frame.
 - `bool fog = false`
 - `engine::gpu::FrameStats::Totals* statsPtr() noexcept` — Returns a totals pointer for Pipeline::draw / renderTo while capturing, or nullptr in normal play.
 - `void record(const engine::render::Perspective& cam, const engine::gpu::Lighting& light, unsigned sunCascades = 0, bool autoExp = false, std::uint32_t locals = 0) noexcept` — Record camera, lighting and counts when using Pipeline::renderTo / present instead of Observed::draw.
@@ -127,9 +128,14 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `void apply(engine::gpu::Pipeline& pipeline)` — A new renderer after a preset change or a shader save needs the request again.
 - `std::string status(const engine::gpu::Pipeline& pipeline, bool allowed) const` — Shown for a moment after 5 or 6.
 
-### `host::Overlay` — Starter HUD overlay with greeting (y=22, cycles 6 languages every 2 s), game.json lines (y=84..114), status (y=142..166), animation errors (y=500) and ./dev reload problem (y=560).
+### `host::Overlay` — Starter HUD overlay with greeting (y=22, cycles 6 languages every 2 s), game.json lines (y=84..114), status (y=142..166), animation errors (y=errorY=500) and ./dev reload problem (y=problemY=560).
+- `static constexpr float safeTop = 195.f` — Virtual 720p band for text up to 32 px.
+- `static constexpr float safeBottom = 460.f`
+- `static constexpr float safeMaxSize = 32.f`
+- `static constexpr float errorY = safeBottom + safeMaxSize + 8.f` — Animation error line (500).
+- `static constexpr float problemY = errorY + 60.f` — ./dev reload problem line (560).
 - `explicit Overlay(const std::filesystem::path& content)`
-- `void text(std::string_view words, glm::vec2 at, float size = 22.f, glm::vec4 colour = glm::vec4(1))` — Queue one UTF-8 line in virtual 720p coordinates (safe band y=195..460) for the next draw/append.
+- `void text(std::string_view words, glm::vec2 at, float size = 22.f, glm::vec4 colour = glm::vec4(1))` — Queue one UTF-8 line in virtual 720p coordinates (safe band y=195..460 for text up to 32 px) for the next draw/append.
 - `void rect(glm::vec4 box, glm::vec4 colour)` — Queue a screen-pixel filled rectangle {x, y, w, h} drawn behind text on the next draw/append.
 - `void sprite(unsigned texture, glm::vec4 box, glm::vec4 uv = {0, 0, 1, 1}, glm::vec4 colour = glm::vec4(1))` — Queue a screen-pixel sprite {x, y, w, h} from scene.textures[texture] on the next draw/append.
 - `void append(engine::gpu::Hud& target, unsigned width, unsigned height, float time, std::span<const Words> lines, bool motionFilter, const engine::stage::UpdateReport& animation, std::string_view problem, std::string_view output = {})` — Append the starter overlay and queued extras onto an existing Hud (e.g. after Hud::target for multi-view).
@@ -152,6 +158,7 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `float sunDistance = 0`
 - `unsigned fogTile = 0` — Volumetric fog in froxels of fogTile² pixels and 64 depth slices, lit by the sun through its shadows. Zero builds no fog. fogExtinction is the share of light lost per metre: .01 keeps 37% of the light from 100 m away. Off by default: beam edges still widen while the camera pans (docs/fog.md#limits).
 - `float fogExtinction = 0`
+- `engine::gpu::AmbientOcclusion occlusion{}` — Darkens sky and bounce light in creases and under feet. Off by default: with history, a moving occluder leaves a fading trail, and a moving character's contact shade lags a frame.
 
 ### `Moves`
 - `bool drive(host::World& world, const host::Model& model, const glm::mat4& placed, float seconds, float speed, float turn, glm::vec3 eye)` — Pose the player for this frame. speed is 0 standing to 1 walking, turn is radians per second (left is positive) and eye is a point in the world the head follows. False when the model has no animation or its graph cannot be built: play a clip instead.
