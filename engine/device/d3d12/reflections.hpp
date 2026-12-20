@@ -80,8 +80,13 @@ class ReflectionPass {
         sources.at(slot) = {};
     }
     detail::ReflectionSource& source(UINT slot) { return sources.at(slot); }
-    // Frames this view has drawn, which shifts the step dither.
-    std::uint32_t frame(UINT slot) { return frames.at(slot)++; }
+    // Frames this view has drawn since its last host cut, which shifts the step dither. The frame
+    // after a cut dithers as a new view's first frame does.
+    std::uint32_t frame(UINT slot, bool cut) {
+        if (cut)
+            frames.at(slot) = 0;
+        return frames.at(slot)++;
+    }
 
     // This frame's constants for a view's flight. The returned address stays valid until the
     // flight is reused.

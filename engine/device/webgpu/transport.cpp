@@ -873,7 +873,7 @@ struct Pipeline::Impl final : MapScene {
             const auto& source = reflect.source(outputSlot);
             const bool usable = reflections && source.usable(packet.hostCut, {viewWidth, viewHeight});
             auto c = detail::reflectionConstants(source, usable, effects.reflections, effects.screenReflections,
-                                                 reflect.frame(outputSlot));
+                                                 reflect.frame(outputSlot, packet.hostCut));
             c.march.w = float(webgpu::ReflectionPass::levels(viewWidth, viewHeight));
             queue.WriteBuffer(reflect.uniform, 0, &c, sizeof(c));
             auto entries = shadingEntries;

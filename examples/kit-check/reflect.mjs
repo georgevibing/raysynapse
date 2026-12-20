@@ -37,7 +37,9 @@ function crossings(img, y) {
   const v = [];
   let peak = 0;
   for (let x = 0; x < W; ++x) { v.push(decode(img, x, y)); peak = Math.max(peak, v[x]); }
-  const half = peak / 2;
+  let base = peak;
+  for (const value of v) base = Math.min(base, value);
+  const half = (base + peak) / 2; // Half way above the row's floor, which may reflect the sky.
   let left = null, right = null;
   for (let x = 1; x < W; ++x) {
     if (left === null && v[x - 1] < half && v[x] >= half) left = x - 1 + (half - v[x - 1]) / (v[x] - v[x - 1]);
@@ -45,12 +47,17 @@ function crossings(img, y) {
   }
   return { peak, left, right };
 }
-// 10-90% width of the right edge of a measured row, outward from centre.
+// 10-90% width of the right edge of a measured row, outward from its peak. The row is the mean of
+// five rows, and the peak is searched within 60 pixels of the centre (a rough reflection need not
+// be brightest at the centre).
 function edgeWidth(img, y, centre) {
-  const inside = decode(img, Math.round(centre), y);
+  const row = (x) => { let s = 0; for (let k = -2; k <= 2; ++k) s += decode(img, x, y + k); return s / 5; };
+  let peak = 0, from = Math.round(centre);
+  for (let x = Math.round(centre) - 60; x <= Math.round(centre) + 60; ++x)
+    if (row(x) > peak) { peak = row(x); from = x; }
   let x90 = null, x10 = null;
-  for (let x = Math.round(centre); x < W && x10 === null; ++x) {
-    const v = decode(img, x, y) / inside;
+  for (let x = from; x < W && x10 === null; ++x) {
+    const v = row(x) / peak;
     if (x90 === null && v < .9) x90 = x;
     if (v < .1) x10 = x;
   }
@@ -88,7 +95,7 @@ function blocks(a, b, rows) {
 // Pixels of one hue: the channel well above the others.
 const dominant = (img, x, y, ch) => {
   const c = [0, 1, 2].map((k) => code(img, x, y, k));
-  return c[ch] >= 32 && c[ch] > 2 * Math.max(...c.filter((_, k) => k !== ch));
+  return c[ch] >= 32 && c[ch] > 1.3 * Math.max(...c.filter((_, k) => k !== ch));
 };
 
 function measure(dir, c) {
@@ -141,16 +148,16 @@ function measure(dir, c) {
         `per-pixel std 99th percentile ${p99.toFixed(3)}, max ${max.toFixed(2)} codes (at most ${c.maximum})`,
         number: p99 };
     }
-    case 'steps': {
+    case 'steps': { // Along rows: neighbouring columns of each band's mean.
       const img = image(dir, c.shot);
       let worst = 0;
-      for (const [x0, x1] of c.columns) {
+      for (const [y0, y1] of c.bands) {
         let last = null;
-        for (let y = Math.round(c.rows[0]); y < Math.round(c.rows[1]); ++y) {
+        for (let x = c.columns[0]; x < c.columns[1]; ++x) {
           const mean = [0, 1, 2].map((ch) => {
             let s = 0;
-            for (let x = x0; x < x1; ++x) s += code(img, x, y, ch);
-            return s / (x1 - x0);
+            for (let y = y0; y < y1; ++y) s += code(img, x, y, ch);
+            return s / (y1 - y0);
           });
           if (last) worst = Math.max(worst, ...mean.map((m, ch) => Math.abs(m - last[ch])));
           last = mean;

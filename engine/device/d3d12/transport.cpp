@@ -1305,7 +1305,7 @@ struct Pipeline::Impl {
             const auto& source = reflect.source(outputSlot);
             const bool usable = reflecting && source.usable(packet.hostCut, {viewWidth, viewHeight});
             auto c = detail::reflectionConstants(source, usable, effects.reflections, effects.screenReflections,
-                                                 reflect.frame(outputSlot));
+                                                 reflect.frame(outputSlot, packet.hostCut));
             c.march.w = float(ReflectionPass::levels(viewWidth, viewHeight));
             const UINT flightIndex = offscreen ? UINT(offscreen->cursor) : UINT(cursor);
             list.SetGraphicsRootConstantBufferView(states.reflectConstants, reflect.upload(outputSlot, flightIndex, c));

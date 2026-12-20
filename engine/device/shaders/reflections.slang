@@ -38,7 +38,11 @@ float reflectDepth(float2 p,float2 extent) {
     return reflectHistory.Load(int3(q,0)).a;
 }
 
-ReflectionHit reflectionMarch(float3 origin,float3 direction,float2 extent,float dither) {
+float reflectRayDepth(float z0,float z1,float k0,float k1,float s) {
+    return (z0+(z1-z0)*s)/(k0+(k1-k0)*s);
+}
+
+ReflectionHit reflectionMarch(float3 origin,float3 direction,float2 extent,float dither,uint steps) {
     ReflectionHit none;
     none.pixel=0;
     none.travelled=-1;
@@ -68,31 +72,33 @@ ReflectionHit reflectionMarch(float3 origin,float3 direction,float2 extent,float
     float span=max(abs(delta.x),abs(delta.y));
     float pixels=span*sEnd;
     if(!(pixels>=1) || !(sEnd>0)) return none;
-    uint steps=uint(reflection.march.x), refinements=uint(reflection.march.y);
+    uint refinements=uint(reflection.march.y);
     float s0=min(sEnd,1.5/pixels*sEnd);
     float stride=(sEnd-s0)/float(steps);
     float thickness=reflection.limits.z;
+    // The stored depth is the jittered sample of a whole texel. Near grazing the ray must pass a
+    // surface by what its own depth changes over 1.5 pixels, at most half the thickness.
+    float perPixel=(sEnd-s0)/pixels;
     float previous=s0;
-    float previousRay=(z0+(z1-z0)*s0)/(k0+(k1-k0)*s0);
+    float previousRay=reflectRayDepth(z0,z1,k0,k1,s0);
     [loop] for(uint i=0;i<steps;i++) {
         float s=s0+stride*(float(i)+dither);
-        float ray=(z0+(z1-z0)*s)/(k0+(k1-k0)*s);
+        float ray=reflectRayDepth(z0,z1,k0,k1,s);
         float d=reflectDepth(p0+delta*s,extent);
         float bias=d*(1./512);
+        float margin=min(.5*thickness,abs(reflectRayDepth(z0,z1,k0,k1,min(sEnd,s+1.5*perPixel))-ray));
         // A crossing (McGuire and Mara 2014): over the step the ray reaches the surface and is
         // not yet thickness behind it.
-        if(d>0 && max(previousRay,ray)>=d-bias && min(previousRay,ray)<=d+thickness+bias) {
+        if(d>0 && max(previousRay,ray)>=d-bias+margin && min(previousRay,ray)<=d+thickness+bias) {
             float lo=previous, hi=s;
             [loop] for(uint r=0;r<refinements;r++) {
                 float mid=.5*(lo+hi);
                 float m=reflectDepth(p0+delta*mid,extent);
-                if(m>0 && (z0+(z1-z0)*mid)/(k0+(k1-k0)*mid)>=m-m*(1./512)) hi=mid;
+                if(m>0 && reflectRayDepth(z0,z1,k0,k1,mid)>=m-m*(1./512)) hi=mid;
                 else lo=mid;
             }
             float h=reflectDepth(p0+delta*hi,extent);
-            float rayLo=(z0+(z1-z0)*lo)/(k0+(k1-k0)*lo), rayHi=(z0+(z1-z0)*hi)/(k0+(k1-k0)*hi);
-            float hb=h*(1./512);
-            if(!(h>0 && max(rayLo,rayHi)>=h-hb && min(rayLo,rayHi)<=h+thickness+hb)) hi=s;
+            if(!(h>0) || reflectRayDepth(z0,z1,k0,k1,hi)>h+thickness+h*(1./512)) hi=s;
             ReflectionHit result;
             result.pixel=p0+delta*hi;
             float k=k0+(k1-k0)*hi;
@@ -114,8 +120,28 @@ float reflectFade(float2 pixel,float2 extent,float travelled,float rough) {
            (1-smoothstep(.75*reflection.limits.w,reflection.limits.w,rough));
 }
 
-// Physical radiance seen along the mirror direction and its confidence, strength included. Zero
-// confidence leaves the environment alone.
+// One ray's radiance (premultiplied by its confidence) and confidence, strength not included.
+// spread is the pyramid radius in pixels per pixel of image distance.
+float4 reflectRay(float3 origin,float3 direction,float2 extent,float dither,uint steps,float rough,float spread) {
+    ReflectionHit hit=reflectionMarch(origin,direction,extent,dither,steps);
+    [branch] if(hit.travelled<0) return 0;
+    float fade=reflectFade(hit.pixel,extent,hit.travelled,rough);
+    float2 uv=hit.pixel/extent;
+    // Level 0 is the full image, level k a texel of 2^k pixels: the pyramid's mip k - 1,
+    // premultiplied with coverage.
+    float level=clamp(log2(max(1.,spread*hit.lengthPixels)),0.,reflection.march.w);
+    float4 full=float4(reflectHistory.SampleLevel(reflectClamp,uv,0).rgb,1);
+    float4 coarse=reflectPyramid.SampleLevel(reflectClamp,uv,max(0.,level-1));
+    float4 c=level<1 ? lerp(full,coarse,level) : coarse;
+    float w=fade*saturate(c.a);
+    return float4(c.rgb/max(c.a,1e-4)*w,w);
+}
+
+// Physical radiance seen along the reflection and its confidence, strength included. Zero
+// confidence leaves the environment alone. A mirror traces one ray whose pyramid level follows
+// the cone of tangent alpha = rough^2 (Uludag 2014). From roughness 0.2 four rays at half the
+// steps fan out by that tangent around the mirror direction, turning each frame, so the
+// reflection also widens beyond the silhouette that the mirror ray hits.
 float4 reflectTrace(float3 origin,float3 n,float3 v,float rough,float2 fragment) {
     float strength=reflection.limits.x;
     [branch] if(!(strength>0) || rough>=reflection.limits.w) return 0;
@@ -123,19 +149,25 @@ float4 reflectTrace(float3 origin,float3 n,float3 v,float rough,float2 fragment)
     reflectHistory.GetDimensions(width,height);
     float2 extent=float2(width,height);
     float3 direction=reflect(-v,n);
-    ReflectionHit hit=reflectionMarch(origin,direction,extent,reflectDither(fragment,reflection.forward.w));
-    [branch] if(hit.travelled<0) return 0;
-    float fade=reflectFade(hit.pixel,extent,hit.travelled,rough);
-    float2 uv=hit.pixel/extent;
-    // Cone of tangent alpha = rough^2 at the hit's image distance. Level 0 is the full image,
-    // level k a texel of 2^k pixels: the pyramid's mip k - 1, premultiplied with coverage.
-    float level=clamp(log2(max(1.,rough*rough*hit.lengthPixels)),0.,reflection.march.w);
-    float4 full=float4(reflectHistory.SampleLevel(reflectClamp,uv,0).rgb,1);
-    float4 coarse=reflectPyramid.SampleLevel(reflectClamp,uv,max(0.,level-1));
-    float4 c=level<1 ? lerp(full,coarse,level) : coarse;
-    float coverage=saturate(c.a);
-    float3 radiance=c.rgb/max(c.a,1e-4)*reflection.eye.w;
-    return float4(max(radiance,0.),fade*coverage*strength);
+    float alpha=rough*rough;
+    float dither=reflectDither(fragment,reflection.forward.w);
+    uint steps=uint(reflection.march.x);
+    float4 sum=0;
+    [branch] if(rough<.2) {
+        sum=reflectRay(origin,direction,extent,dither,steps,rough,alpha);
+    } else {
+        float3 side=unit(cross(direction,abs(direction.y)<.99 ? float3(0,1,0) : float3(1,0,0)));
+        float3 up=cross(side,direction);
+        [loop] for(uint k=0;k<4;k++) {
+            float angle=(float(k)+dither)*1.5707963;
+            float3 d=unit(direction+alpha*(cos(angle)*side+sin(angle)*up));
+            // A ray below the surface sees nothing: it keeps the environment's share.
+            [branch] if(dot(d,n)>.01)
+                sum+=.25*reflectRay(origin,d,extent,frac(dither+.37*float(k)),max(1u,steps/2),rough,.5*alpha);
+        }
+    }
+    [branch] if(!(sum.a>0)) return 0;
+    return float4(max(sum.rgb/sum.a*reflection.eye.w,0.),sum.a*strength);
 }
 
 // Split-sum weight of the base lobe without an environment table (Karis 2014).

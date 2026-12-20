@@ -173,12 +173,20 @@ inline ReflectionHit reflectionMarch(glm::vec3 origin, glm::vec3 direction, cons
         const int y = std::clamp(int(std::floor(p.y)), 0, int(size.y) - 1);
         return depth(x, y);
     };
+    // The stored depth is the jittered sample of a whole texel: it can sit up to about a pixel's
+    // worth of depth in front of the surface the ray passes. Near grazing that is about what the
+    // ray's own depth changes over a pixel and a half, so the ray must pass the surface by that
+    // much, at most half the thickness so a steep ray still lands inside the window.
+    const float perPixel = (sEnd - s0) / pixels;
+    const auto margin = [&](float s) {
+        return std::min(.5f * c.limits.z, std::abs(rayDepth(std::min(sEnd, s + 1.5f * perPixel)) - rayDepth(s)));
+    };
     // A crossing (McGuire and Mara 2014): over the step the ray reaches the surface and is not
     // yet thickness behind it.
     const auto crossing = [&](float sa, float sb) {
         const float d = scene(sb), ra = rayDepth(sa), rb = rayDepth(sb);
         const float bias = d * (1.f / 512);
-        return d > 0 && std::max(ra, rb) >= d - bias && std::min(ra, rb) <= d + c.limits.z + bias;
+        return d > 0 && std::min(ra, rb) <= d + c.limits.z + bias && std::max(ra, rb) >= d - bias + margin(sb);
     };
     float previous = s0;
     for (unsigned i = 0; i < steps; ++i) {
@@ -193,7 +201,7 @@ inline ReflectionHit reflectionMarch(glm::vec3 origin, glm::vec3 direction, cons
                 else
                     lo = mid;
             }
-            if (!crossing(lo, hi))
+            if (scene(hi) <= 0 || rayDepth(hi) > scene(hi) + c.limits.z + scene(hi) * (1.f / 512))
                 hi = s;
             ReflectionHit result;
             result.pixel = at(hi);

@@ -70,11 +70,19 @@ struct Image {
     std::vector<float> depth;
     float operator()(int x, int y) const { return depth[size_t(y) * size.x + size_t(x)]; }
 };
-Image render(const Perspective& camera, const Scene& scene, glm::uvec2 size) {
+// jitter moves each pixel's sample up to that many pixels from its centre, as the temporal
+// resolve's history stores the depth of the jittered sample.
+Image render(const Perspective& camera, const Scene& scene, glm::uvec2 size, float jitter = 0) {
     Image image{size, std::vector<float>(size_t(size.x) * size.y)};
+    unsigned seed = 1;
+    const auto random = [&] {
+        seed = seed * 1664525u + 1013904223u;
+        return float(seed >> 8) / float(1 << 24) - .5f;
+    };
     for (unsigned y = 0; y < size.y; ++y)
         for (unsigned x = 0; x < size.x; ++x) {
-            const auto ray = camera.ray((float(x) + .5f) / float(size.x), (float(y) + .5f) / float(size.y));
+            const float jx = 2 * jitter * random(), jy = 2 * jitter * random();
+            const auto ray = camera.ray((float(x) + .5f + jx) / float(size.x), (float(y) + .5f + jy) / float(size.y));
             const auto t = scene.rayHit(ray->origin, ray->direction);
             image.depth[size_t(y) * size.x + x] =
                 t ? glm::dot(ray->origin + ray->direction * *t - camera.eye, camera.forward) : 0.f;
@@ -121,7 +129,7 @@ void wallHit(const Perspective& camera, const char* name) {
 
 int main() {
     const glm::uvec2 size{320, 180};
-    Perspective camera{{0, 1.5f, 5}, {0, 0, -1}, 1.f, 16.f / 9, .1f, 200};
+    Perspective camera{{0, 1.5f, 5}, glm::normalize(glm::vec3(0, -.12f, -1)), 1.f, 16.f / 9, .1f, 200};
     wallHit(camera, "perspective");
     Perspective parallel = camera;
     parallel.orthoHeight = 6;
@@ -166,9 +174,10 @@ int main() {
         const auto image = render(camera, Scene{true, {wall}}, size);
         expect(!march(camera, image, {0, 1, 0}, {1, 0, -.05f}).hit(), "a ray leaving the image misses");
     }
-    // Mirror floor, nothing above: rays from every floor pixel must not hit the floor itself.
-    {
-        const auto image = render(camera, Scene{true, {}}, size);
+    // Mirror floor, nothing above: rays from every floor pixel must not hit the floor itself, also
+    // when the stored depth is that of a sample up to half a pixel from the centre.
+    for (const float jitter : {0.f, .5f}) {
+        const auto image = render(camera, Scene{true, {}}, size, jitter);
         unsigned self = 0, tried = 0;
         for (unsigned y = size.y / 2 + 2; y < size.y; y += 3)
             for (unsigned x = 0; x < size.x; x += 7) {
@@ -180,7 +189,8 @@ int main() {
                 for (const float dither : {0.f, .5f, .9f})
                     self += march(camera, image, p, r, {}, dither).hit();
             }
-        expect(tried > 100 && self == 0, "no floor pixel reflects the floor (" + std::to_string(self) + " self hits)");
+        expect(tried > 100 && self == 0, "no floor pixel reflects the floor (" + std::to_string(self) + " self hits, jitter " +
+                                             std::to_string(jitter) + ")");
     }
 
     // Fades, cone and constants.

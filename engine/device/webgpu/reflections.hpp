@@ -120,8 +120,13 @@ class ReflectionPass {
     }
 
     engine::gpu::detail::ReflectionSource& source(unsigned slot) { return sources.at(slot); }
-    // Frames this view has drawn, which shifts the step dither.
-    std::uint32_t frame(unsigned slot) { return frames.at(slot)++; }
+    // Frames this view has drawn since its last host cut, which shifts the step dither. The frame
+    // after a cut dithers as a new view's first frame does.
+    std::uint32_t frame(unsigned slot, bool cut) {
+        if (cut)
+            frames.at(slot) = 0;
+        return frames.at(slot)++;
+    }
 
     wgpu::Buffer uniform;
     wgpu::Sampler clamp;

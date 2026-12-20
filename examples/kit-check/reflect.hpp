@@ -8,6 +8,7 @@
 #include <engine/render/mesh.hpp>
 #include <engine/render/primitives.hpp>
 
+#include <array>
 #include <cmath>
 #include <functional>
 #include <memory>
@@ -32,7 +33,7 @@ inline render::Perspective view() {
 }
 // A parallel view of the post and its reflection: 5 m of height across the image.
 inline render::Perspective parallel() {
-    render::Perspective c{{0, .6f, 10}, glm::normalize(glm::vec3(0, -.06f, -1)), pi / 3, float(width) / height, .1f,
+    render::Perspective c{{0, 3.5f, 10}, glm::normalize(glm::vec3(0, -.3f, -1)), pi / 3, float(width) / height, .1f,
                           100};
     c.orthoHeight = 5;
     return c;
@@ -63,7 +64,7 @@ struct Check {
     };
     render::Scene scene;
     unsigned mirror = 0, rough = 0, post = 0, mirrored = 0, shifted = 0, wall = 0, wallMirrored = 0, thin = 0,
-             thinMirrored = 0, ball = 0, ballMirrored = 0;
+             thinMirrored = 0, ball = 0, ballMirrored = 0, side = 0, sideWall = 0, sideWallMirrored = 0;
     std::filesystem::path shaders;
     bool debug = false;
     std::string canvas;
@@ -80,6 +81,7 @@ struct Check {
         const auto unlit = [&](const char* name, glm::vec3 emissive) {
             render::Material m{.name = name, .base = {0, 0, 0, 1}, .emissive = emissive};
             m.unlit = true;
+            m.doubleSided = true;
             return b.material(m);
         };
         const auto glow = unlit("Post", postColour);
@@ -105,6 +107,13 @@ struct Check {
         const auto thinShape = b.geometry(render::box(.08f, 1.2f, .08f));
         thin = unsigned(b.mesh(thinShape, red, at({.6f, .6f, -1})).index());
         thinMirrored = unsigned(b.mesh(thinShape, red, at({.6f, -.6f, -1})).index());
+        // A mirror wall on the left at x = -1.5 facing +x, and a blue wall on the right at x = 3.
+        const auto turn = [](glm::vec3 p, float angle) { return glm::rotate(at(p), angle, {0, 1, 0}); };
+        side = unsigned(b.mesh(b.geometry(render::plane(30, 6)), metal("Side", .05f), turn({-1.5f, 3, -5}, pi / 2))
+                            .index());
+        const auto sideShape = b.geometry(render::plane(30, 6));
+        sideWall = unsigned(b.mesh(sideShape, blue, turn({3, 3, -5}, -pi / 2)).index());
+        sideWallMirrored = unsigned(b.mesh(sideShape, blue, turn({-6, 3, -5}, pi / 2)).index());
         const auto ballShape = b.geometry(render::sphere(ballRadius));
         ball = unsigned(b.mesh(ballShape, green, at({0, ballRadius, 1})).index());
         ballMirrored = unsigned(b.mesh(ballShape, green, at({0, -ballRadius, 1})).index());
@@ -160,6 +169,10 @@ struct Check {
             e.channel = 1;
         }
         return e;
+    }
+    // Measured shots: Effects::measurement needs single-sample frames.
+    static render::ViewInput single(const render::Perspective& camera) {
+        return {.camera = camera, .width = width, .height = height, .sampling = render::Sampling::single, .jitter = false};
     }
     static render::ViewInput temporal(const render::Perspective& camera) {
         return {.camera = camera, .width = width, .height = height, .sampling = render::Sampling::temporal, .jitter = true};
@@ -235,7 +248,7 @@ inline void Check::makeShots() {
                 c.show({c.mirror, c.post});
                 auto fx = effects(true);
                 fx.reflections = strength;
-                c.settleView(temporal(camera), fx);
+                c.settleView(single(camera), fx);
             };
         };
         add("mirror" + suffix, config, measuredMirror(1));
@@ -243,11 +256,11 @@ inline void Check::makeShots() {
         // The analytic image: the post reflected in the floor plane, floor hidden.
         add("mirror-reference" + suffix, config, [=](Check& c) {
             c.show({c.post, c.mirrored});
-            c.settleView(temporal(camera), effects(true));
+            c.settleView(single(camera), effects(true));
         });
         add("mirror-shifted" + suffix, config, [=](Check& c) { // Control: 2 pixels to the side.
             c.show({c.post, c.shifted});
-            c.settleView(temporal(camera), effects(true));
+            c.settleView(single(camera), effects(true));
         });
         // Edges of the reflection, row by row from contact to tip, against the analytic image.
         const auto contact = pixel(camera, {0, 0, postHalf}).y, tip = pixel(camera, {0, -postHeight, postHalf}).y;
@@ -287,7 +300,7 @@ inline void Check::makeShots() {
     // 85% of the way from contact to tip. Far at least 1.5 times near. Control: the mirror floor.
     add("rough", plain, [](Check& c) {
         c.show({c.rough, c.post});
-        c.settleView(temporal(view()), effects(true));
+        c.settleView(single(view()), effects(true));
     });
     {
         const auto contact = pixel(view(), {0, 0, postHalf}).y, tip = pixel(view(), {0, -postHeight, postHalf}).y;
@@ -342,10 +355,11 @@ inline void Check::makeShots() {
     };
     add("fade", env, fade(.1f));
     add("fade-sharp", env, fade(.01f));
+    // The rays leave the image at its sides: steps between neighbouring columns of 8-row means.
     for (const auto* shot : {"fade", "fade-sharp"})
         record(R"({"kind":"steps","check":"edge-fade","shot":")" + std::string(shot) +
-               R"(","columns":[[300,308],[476,484],[652,660]],"rows":[)" + num(pixel(low(), {0, 0, -3.9f}).y + 4) +
-               R"(,530],"maximum":2,"control":)" + flag(std::string(shot) == "fade-sharp") + "}");
+               R"(","bands":[[340,348],[420,428],[480,488]],"columns":[0,960],"maximum":2,"control":)" +
+               flag(std::string(shot) == "fade-sharp") + "}");
 
     // A flat mirror with nothing above reflects only the sky: within 1 code of no reflections.
     // Control: the post above it.
@@ -366,35 +380,36 @@ inline void Check::makeShots() {
     record(R"({"kind":"pixels","check":"no-self-hits","shot":"empty","other":"empty-off","rows":[280,540],"maximum":1,"control":false})");
     record(R"({"kind":"pixels","check":"no-self-hits","shot":"empty-post","other":"empty-off","rows":[280,540],"maximum":1,"control":true})");
 
-    // A thin post in front of the far wall does not smear red along the floor behind it: red
-    // pixels outside its analytic reflection, widened by 3 pixels, at most 0.5% of that
-    // reflection's area. Control: a thickness of 100 m.
+    // A thin post between a mirror wall and a far wall does not smear red along the mirror where
+    // rays pass behind it: red pixels outside the analytic reflection, widened by 3 pixels, at
+    // most 0.5% of that reflection's area. Control: a thickness of 100 m. (A horizontal mirror
+    // cannot show this: its rays stay in their own image column, away from anything in front.)
     const auto thinShot = [](float thickness) {
         return [=](Check& c) {
-            c.show({c.mirror, c.wall, c.thin});
-            c.place(c.wall, {0, 20, -6});
+            c.show({c.side, c.sideWall, c.thin});
+            c.place(c.thin, {-.6f, .6f, -3});
             auto fx = effects();
             fx.screenReflections.thickness = thickness;
             c.settleView(temporal(view()), fx);
-            c.place(c.wall, {0, 20, -4});
+            c.place(c.thin, {.6f, .6f, -1});
         };
     };
     add("thin", plain, thinShot(.3f));
     add("thin-thick", plain, thinShot(100));
     add("thin-reference", plain, [](Check& c) {
-        c.show({c.wall, c.wallMirrored, c.thin, c.thinMirrored});
-        c.place(c.wall, {0, 20, -6});
-        c.place(c.wallMirrored, {0, -20, -6});
+        c.show({c.sideWall, c.sideWallMirrored, c.thin, c.thinMirrored});
+        c.place(c.thin, {-.6f, .6f, -3});
+        c.place(c.thinMirrored, {-2.4f, .6f, -3});
         auto fx = effects();
         fx.reflections = 0;
         c.settleView(temporal(view()), fx);
-        c.place(c.wall, {0, 20, -4});
-        c.place(c.wallMirrored, {0, -20, -4});
+        c.place(c.thin, {.6f, .6f, -1});
+        c.place(c.thinMirrored, {.6f, -.6f, -1});
     });
     for (const auto* shot : {"thin", "thin-thick"})
         record(R"({"kind":"smear","check":"thin-post","shot":")" + std::string(shot) +
-               R"(","other":"thin-reference","rows":[)" + num(pixel(view(), {.6f, 0, -.96f}).y) +
-               R"(,540],"grow":3,"maximum":0.005,"control":)" + flag(std::string(shot) == "thin-thick") + "}");
+               R"(","other":"thin-reference","rows":[0,540],"grow":3,"maximum":0.005,"control":)" +
+               flag(std::string(shot) == "thin-thick") + "}");
 
     // After a cut no reflection of the previous view remains two frames later: within 2 codes
     // (8x8 means) of a new pipeline's second frame of the new view. Control: the same switch
@@ -460,35 +475,33 @@ inline void Check::makeShots() {
                    flag(std::string(other) == "ball-ahead") + "}");
     }
 
-    // A render target keeps its own source: drawn between window frames it matches the target
-    // drawn alone within 2 codes. Control: the window's view.
-    const auto targetShot = [](bool interleaved) {
+    // A render target keeps its own source: drawn after another target in every batch it matches
+    // the target drawn alone within 2 codes. Control: the other target's view.
+    const auto targetShot = [](bool both, unsigned shown) {
         return [=](Check& c) {
             c.show({c.mirror, c.post, c.wall});
-            const gpu::RenderTarget target{width, height};
-            c.pipeline->setTargets(std::span(&target, 1));
-            auto window = temporal(low());
-            auto other = temporal(view());
+            const std::array targets{gpu::RenderTarget{width, height}, gpu::RenderTarget{width, height}};
+            c.pipeline->setTargets(targets);
+            auto first = temporal(low()), second = temporal(view());
             for (unsigned i = 0; i < settle; ++i) {
-                window.cut = other.cut = i == 0;
-                if (interleaved)
-                    c.pipeline->draw(window, dark(), effects());
-                c.pipeline->renderTo(0, other, dark(), effects());
+                first.cut = second.cut = i == 0;
+                if (both)
+                    c.pipeline->renderTo(0, first, dark(), effects());
+                c.pipeline->renderTo(1, second, dark(), effects());
+                if (!both)
+                    c.pipeline->renderTo(0, second, dark(), effects());
                 gpu::Hud hud;
-                hud.target(0, {0, 0, float(width), float(height)});
+                hud.target(shown, {0, 0, float(width), float(height)});
                 c.pipeline->present(hud);
             }
             c.pipeline->setTargets({});
         };
     };
-    add("target", env, targetShot(true));
-    add("target-alone", env, targetShot(false));
-    add("target-window", env, [](Check& c) {
-        c.show({c.mirror, c.post, c.wall});
-        c.settleView(temporal(low()), effects());
-    });
+    add("target", env, targetShot(true, 1));
+    add("target-alone", env, targetShot(false, 1));
+    add("target-other", env, targetShot(true, 0));
     record(R"({"kind":"blocks","check":"target","shot":"target","other":"target-alone","rows":[0,540],"maximum":2,"control":false})");
-    record(R"({"kind":"blocks","check":"target","shot":"target-window","other":"target-alone","rows":[0,540],"maximum":2,"control":true})");
+    record(R"({"kind":"blocks","check":"target","shot":"target-other","other":"target-alone","rows":[0,540],"maximum":2,"control":true})");
 
     // Off: reserved but at strength 0 draws exactly what a pipeline without reflections draws.
     // Control: strength 1.
@@ -531,7 +544,7 @@ inline void Check::makeShots() {
             fx.fog.extinction = .08f;
             fx.fog.albedo = glm::vec3(0);
             fx.fog.distance = 32;
-            c.settleView(temporal(view()), fx);
+            c.settleView(single(view()), fx);
         };
     };
     add("fog", fogged, fogShot(false));
@@ -588,7 +601,7 @@ inline void Check::makeShots() {
             fx.screenReflections.maxDistance = 0;
             c.pipeline->draw(temporal(view()), dark(), fx);
         });
-        c.settleView(temporal(view()), effects(true));
+        c.settleView(single(view()), effects(true));
     });
     record(R"({"kind":"value","check":"refusal-recovers","shot":"refusals","px":)" +
            px(pixel(view(), floorPoint(view(), .5f * postHeight))) + R"(,"expected":)" +
