@@ -74,14 +74,14 @@ Headers: `engine/stage/stage.hpp`
 - `render::Scene& scene() noexcept` — Create devices from this scene.
 - `const render::Scene& scene() const noexcept`
 - `Policy policy() const noexcept`
-- `const render::Skinning* skinning() const noexcept` — With Skin::gpu, give this to Quality::skinning of every device that draws the scene.
+- `const render::Skinning* skinning() const noexcept` — With Skin::gpu, give this to Quality::skinning of every device that draws the scene. Null with Skin::cpu.
 - `const Budget& budget() const noexcept`
 - `void budget(const Budget& next) noexcept`
 - `render::CompressionSupport textureSupport() const noexcept`
 - `void setTextureSupport(render::CompressionSupport support) noexcept`
 - `void reserve(std::uint64_t vertexBytes, std::uint32_t draws = 0)` — Make room now for models without a skeleton that are loaded later. While animated copies are on the stage, a model that needs more room than is spare has every one of their vertices moved up first, and with a crowd that is a long frame. Call this before the crowd comes, with the most vertex bytes and parts such models hold at one time. Past a budget it throws Full and changes nothing.
 - `Model load(std::span<const std::byte> pack, std::string name = {})` — Take a model the build compiled: a scene pack, or a rigged pack with a skeleton and clips. The bytes are not kept. A file that cannot be read or does not fit a budget throws and leaves the stage as it was.
-- `Model load(render::Scene&& mesh, std::string name = {})` — Take a mesh made in code, for example with render::MeshBuilder.
+- `Model load(render::Scene&& mesh, std::string name = {})` — Take a mesh made in code, for example with render::MeshBuilder. It must not deform.
 - `bool unload(Model model)` — Remove a model, every copy of it and what they stored. Returns false for a model that is already gone.
 - `Object spawn(Model model, const glm::mat4& at = glm::mat4(1))` — Add a copy of a model.
 *Note: Every call below returns false, and does nothing, for an object that was removed.*

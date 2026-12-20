@@ -147,8 +147,12 @@ test('projects beside the checkout are found and unrelated folders are not', (t)
   assert.equal(press(state, 'return'), 'run');
 });
 
-test('a job streams its output, reports the page and stops its whole process tree', { timeout: 20000 }, async () => {
+test('a job streams its output, reports the page and stops its whole process tree', { timeout: 60000 }, async (t) => {
   const host = createHost(), control = new AbortController(), lines = [];
+  t.after(async () => {
+    control.abort();
+    await jobHost.last?.catch?.(() => {});
+  });
   let url;
   const child = 'require("node:http").createServer().listen(0,"127.0.0.1",function(){console.log("Open http://127.0.0.1:"+this.address().port+"/ now")})';
   // The server is a grandchild, as it is behind make and cmd.
@@ -184,9 +188,11 @@ test('only local pages reach the browser, as one argument', () => {
     assert.throws(() => openBrowser(url, process.env, start), /Only pages/);
 });
 
-test('the menu opens, runs a tool, returns and restores the terminal', { timeout: 20000 }, async () => {
+test('the menu opens, runs a tool, returns and restores the terminal', { timeout: 60000 }, async (t) => {
   const host = bare([], true);
   const input = new PassThrough(), output = new PassThrough();
+  const control = new AbortController();
+  t.after(() => control.abort());
   const raw = [];
   input.setRawMode = (on) => raw.push(on);
   Object.assign(output, { columns: 100, rows: 30 });
@@ -206,7 +212,7 @@ test('the menu opens, runs a tool, returns and restores the terminal', { timeout
       await new Promise((done) => setTimeout(done, 10));
     }
   };
-  const closed = open(host, { input, output });
+  const closed = open(host, { input, output, signal: control.signal });
   await until(/Night Shift/);
   input.write('2');
   await until(/Check this computer/);

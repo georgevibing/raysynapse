@@ -8,7 +8,11 @@ import { join, resolve } from 'node:path';
 import test from 'node:test';
 
 import { readGame } from './import.mjs';
+import { comparePngFiles } from './compare.mjs';
 import { createProject } from './create.mjs';
+import { runDoctor } from './agent.mjs';
+import { diffStateKeys } from './schema-validate.mjs';
+import { compileScript } from './script.mjs';
 import { activate, findEmscripten, findSlang, findVisualStudio, which } from '../../tools/toolchain.mjs';
 
 const root = resolve(import.meta.dirname, '../..');
@@ -116,14 +120,15 @@ ${stageCalls}
   return { cppFiles, slangShaders };
 }
 
-test('docs/recipes/ meets count (>= 24), <= 60 line budget, sections, index and game.json validation', (t) => {
+test('docs/recipes/ meets count (>= 25), <= 60 line budget, sections, index, game.json and shot-script validation', (t) => {
   const recipes = loadRecipes();
-  assert(recipes.length >= 24, `Expected >= 24 recipes (20 core + 4 merged features), got ${recipes.length}`);
+  assert(recipes.length >= 25, `Expected >= 25 recipes (20 core + 4 merged features + pickup), got ${recipes.length}`);
 
   const indexMd = readFileSync(join(recipesDir, 'index.md'), 'utf8');
   let cppCount = 0;
   let jsonCount = 0;
   let slangCount = 0;
+  let shotScriptCount = 0;
   const jsonCheckDir = temporary(t, 'recipes-json-');
 
   for (const r of recipes) {
@@ -146,6 +151,11 @@ test('docs/recipes/ meets count (>= 24), <= 60 line budget, sections, index and 
         // Validate against readGame() (same validator synced with game.schema.json)
         writeFileSync(join(jsonCheckDir, 'game.json'), b.code, 'utf8');
         readGame(jsonCheckDir);
+      } else if (b.lang === 'sh' || b.lang === 'bash') {
+        for (const m of b.code.matchAll(/--input\s+'([^']+)'/g)) {
+          compileScript(JSON.parse(m[1]));
+          ++shotScriptCount;
+        }
       }
     }
     // M3: assert per recipe that every recipe has at least one compiled C++ or Slang block.
@@ -154,13 +164,14 @@ test('docs/recipes/ meets count (>= 24), <= 60 line budget, sections, index and 
   assert(cppCount >= recipes.length, `Expected >= ${recipes.length} C++ recipe blocks, got ${cppCount}`);
   assert(jsonCount >= 1, 'Expected at least 1 game.json recipe block');
   assert(slangCount >= 1, 'Expected at least 1 Slang shader recipe block');
+  assert(shotScriptCount >= 1, 'Expected at least 1 validated --input shot script in recipes (pickup.md)');
 
   // Negative control: invalid game.json key must be rejected by readGame().
   writeFileSync(join(jsonCheckDir, 'game.json'), JSON.stringify({ player: { model: 'robot.glb' }, notAValidKey: 1 }), 'utf8');
   assert.throws(() => readGame(jsonCheckDir));
 });
 
-test('all 24 recipes compile as separate TUs on Windows (MSVC) + Slang with negative controls', async (t) => {
+test('all 25 recipes compile as separate TUs on Windows (MSVC) + Slang with negative controls', async (t) => {
   if (process.platform !== 'win32') {
     t.skip('Windows MSVC recipe build runs on win32');
     return;
@@ -241,7 +252,7 @@ test('all 24 recipes compile as separate TUs on Windows (MSVC) + Slang with nega
   }
 });
 
-test('all 24 recipes compile as separate TUs on Emscripten (WebGPU) + Slang with negative control', async (t) => {
+test('all 25 recipes compile as separate TUs on Emscripten (WebGPU) + Slang with negative control', async (t) => {
   const emscripten = findEmscripten(process.env);
   if (!emscripten) {
     t.skip('Emscripten not found (set EMSDK to compile recipes for WebGPU)');
@@ -315,24 +326,137 @@ function assertRecipeStateIntegrity(state, label) {
   assert(Array.isArray(state.hud.lines) && state.hud.lines.length >= 2, `${label}: host HUD lines must remain present`);
 }
 
-test('all 24 recipes run on Windows RTX 4090 via ./dev check --json keeping host HUD, problem channel and state snapshot, with negative controls (I4, M9)', async (t) => {
+export function hardwareSkipDecision(doctorReport, target = 'windows', env = process.env) {
+  if (doctorReport?.ready?.[target]) return { action: 'run', reason: null };
+  const ignored = target === 'windows'
+    ? new Set(['RS-SETUP-EMSCRIPTEN', 'RS-SETUP-BROWSER', 'RS-SETUP-GIT'])
+    : new Set(['RS-SETUP-MSVC', 'RS-SETUP-GIT']);
+  const details = (doctorReport?.problems ?? [])
+    .filter((p) => !p.code || !ignored.has(p.code))
+    .map((p) => `${p.code}: ${p.message}`)
+    .join('; ');
+  const label = target === 'windows' ? 'Windows' : 'WebGPU';
+  const base = `${label} player not ready per ./dev doctor (${details || 'GPU or toolchain unavailable'})`;
+  const req = String(env?.RAYSYNAPSE_REQUIRE_GPU ?? '').trim();
+  if (req === '1' || /^(true|yes)$/i.test(req)) {
+    return { action: 'fail', reason: `RAYSYNAPSE_REQUIRE_GPU=1 refuses to skip: ${base}` };
+  }
+  return { action: 'skip', reason: base };
+}
+
+export function windowsHardwareSkipReason(doctorReport, env = process.env) {
+  const decision = hardwareSkipDecision(doctorReport, 'windows', env);
+  return decision.action === 'run' ? null : decision.reason;
+}
+
+test('m-h: live recipe test skips by name without GPU and fails when RAYSYNAPSE_REQUIRE_GPU=1', () => {
+  assert.deepEqual(hardwareSkipDecision({ ready: { windows: true, web: true }, problems: [] }, 'windows', {}), { action: 'run', reason: null });
+  assert.deepEqual(hardwareSkipDecision({ ready: { windows: true, web: true }, problems: [] }, 'windows', { RAYSYNAPSE_REQUIRE_GPU: '1' }), { action: 'run', reason: null });
+  const noGpu = {
+    ready: { windows: false, web: false },
+    problems: [{ code: 'RS-RUN-START', message: 'No hardware graphics adapter was detected.' }],
+  };
+  const winSkip = hardwareSkipDecision(noGpu, 'windows', {});
+  assert.equal(winSkip.action, 'skip');
+  assert(winSkip.reason.includes('RS-RUN-START') && winSkip.reason.includes('./dev doctor'), winSkip.reason);
+  const winFail = hardwareSkipDecision(noGpu, 'windows', { RAYSYNAPSE_REQUIRE_GPU: '1' });
+  assert.equal(winFail.action, 'fail');
+  assert(winFail.reason.includes('RAYSYNAPSE_REQUIRE_GPU=1') && winFail.reason.includes('RS-RUN-START'), winFail.reason);
+  const webSkip = hardwareSkipDecision(noGpu, 'web', {});
+  assert.equal(webSkip.action, 'skip');
+  const webFail = hardwareSkipDecision(noGpu, 'web', { RAYSYNAPSE_REQUIRE_GPU: '1' });
+  assert.equal(webFail.action, 'fail');
+  assert(webFail.reason.includes('RAYSYNAPSE_REQUIRE_GPU=1') && webFail.reason.includes('WebGPU'), webFail.reason);
+});
+
+// Valid 16 MiB SCENE001 pack helper (1 textured box + 2048x2048 srgb8 texture) so LevelLoader is
+// deterministically still loading at frame 0 on both Windows (worker) and WebGPU (4 MiB cooperative chunks).
+const LARGE_ZONE_PACK_CPP = `
+static void writeLargeZonePack(const std::filesystem::path& path) {
+    std::filesystem::create_directories(path.parent_path());
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    auto pod = [&](const auto& v) { out.write(reinterpret_cast<const char*>(&v), sizeof(v)); };
+    auto str = [&](std::string_view s) {
+        const std::uint32_t n = static_cast<std::uint32_t>(s.size());
+        pod(n);
+        out.write(s.data(), static_cast<std::streamsize>(n));
+    };
+    const char magic[8] = {'S','C','E','N','E','0','0','1'};
+    out.write(magic, 8);
+    const glm::vec3 lo{1.3f, 0.f, -1.8f}, hi{2.5f, 1.4f, -0.6f};
+    std::vector<engine::render::Vertex> verts;
+    std::vector<std::uint32_t> inds;
+    auto face = [&](glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 d, glm::vec3 n, glm::vec3 t) {
+        const std::uint32_t base = static_cast<std::uint32_t>(verts.size());
+        const glm::vec4 tan{t, 1.f}, col{1.f};
+        verts.push_back({a, n, {0.f, 0.f}, tan, col});
+        verts.push_back({b, n, {1.f, 0.f}, tan, col});
+        verts.push_back({c, n, {1.f, 1.f}, tan, col});
+        verts.push_back({d, n, {0.f, 1.f}, tan, col});
+        inds.insert(inds.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
+    };
+    face({lo.x,lo.y,hi.z},{hi.x,lo.y,hi.z},{hi.x,hi.y,hi.z},{lo.x,hi.y,hi.z},{0,0,1},{1,0,0});
+    face({hi.x,lo.y,lo.z},{lo.x,lo.y,lo.z},{lo.x,hi.y,lo.z},{hi.x,hi.y,lo.z},{0,0,-1},{-1,0,0});
+    face({hi.x,lo.y,hi.z},{hi.x,lo.y,lo.z},{hi.x,hi.y,lo.z},{hi.x,hi.y,hi.z},{1,0,0},{0,0,-1});
+    face({lo.x,lo.y,lo.z},{lo.x,lo.y,hi.z},{lo.x,hi.y,hi.z},{lo.x,hi.y,lo.z},{-1,0,0},{0,0,1});
+    face({lo.x,hi.y,hi.z},{hi.x,hi.y,hi.z},{hi.x,hi.y,lo.z},{lo.x,hi.y,lo.z},{0,1,0},{1,0,0});
+    face({lo.x,lo.y,lo.z},{hi.x,lo.y,lo.z},{hi.x,lo.y,hi.z},{lo.x,lo.y,hi.z},{0,-1,0},{1,0,0});
+    const std::uint32_t counts[6] = {1u, 1u, 1u, 1u, static_cast<std::uint32_t>(verts.size()), static_cast<std::uint32_t>(inds.size())};
+    out.write(reinterpret_cast<const char*>(counts), sizeof(counts));
+    str("zone");
+    const std::int32_t parent = -1;
+    pod(parent);
+    const glm::mat4 ident(1.f);
+    pod(ident);
+    const engine::render::Draw draw{0u, 0u, 0u, static_cast<std::uint32_t>(inds.size()), lo, hi};
+    pod(draw);
+    str("ZoneMat");
+    pod(glm::vec4(1.f)); pod(glm::vec3(0.f));
+    const float rough = 0.45f, metal = 0.05f, nScale = 1.f, cutoff = 0.f;
+    pod(rough); pod(metal); pod(nScale); pod(cutoff);
+    const std::int32_t maps[3] = {0, -1, -1};
+    out.write(reinterpret_cast<const char*>(maps), sizeof(maps));
+    const std::uint32_t zero = 0u;
+    pod(zero); pod(zero);
+    out.write(reinterpret_cast<const char*>(verts.data()), static_cast<std::streamsize>(verts.size() * sizeof(verts[0])));
+    out.write(reinterpret_cast<const char*>(inds.data()), static_cast<std::streamsize>(inds.size() * sizeof(inds[0])));
+    str("ZoneTex");
+    const std::uint32_t texW = 2048u, texH = 2048u, levels = 1u;
+    const engine::render::Format fmt = engine::render::Format::srgb8;
+    pod(texW); pod(texH); pod(fmt); pod(levels);
+    std::vector<std::uint8_t> row(texW * 4u);
+    for (std::uint32_t x = 0; x < texW; ++x) {
+        const bool stripe = ((x / 128u) & 1u) == 0u;
+        row[x * 4u + 0u] = stripe ? 48 : 240;
+        row[x * 4u + 1u] = stripe ? 196 : 200;
+        row[x * 4u + 2u] = stripe ? 172 : 72;
+        row[x * 4u + 3u] = 255;
+    }
+    for (std::uint32_t y = 0; y < texH; ++y)
+        out.write(reinterpret_cast<const char*>(row.data()), static_cast<std::streamsize>(row.size()));
+    out.flush();
+}
+`;
+
+test('all recipes (25) run on Windows RTX 4090 via ./dev check --json keeping host HUD, problem channel and state snapshot, with negative controls (I4, M9, m-h, m-i)', async (t) => {
   if (process.platform !== 'win32') {
     t.skip('Windows hardware recipe check runs on win32');
     return;
   }
-  const studio = findVisualStudio(process.env);
-  if (!studio) {
-    t.skip('Visual Studio not found');
+  const work = temporary(t, 'recipes-all-hw-');
+  const project = join(work, 'game');
+  createProject(project, { renderer: { repository: 'https://github.com/example/r.git', revision: 'a'.repeat(40) }, local: root });
+  const doc = await runDoctor(project, { root, pinned: false });
+  const winDecision = hardwareSkipDecision(doc, 'windows');
+  if (winDecision.action === 'fail') assert.fail(winDecision.reason);
+  if (winDecision.action === 'skip') {
+    t.skip(winDecision.reason);
     return;
   }
   const allRecipes = loadRecipes();
   const recipes = new Map(allRecipes.map((r) => [r.id, r]));
   const cppOf = (id) => recipes.get(id).blocks.find((b) => b.lang === 'cpp' || b.lang === 'c++').code;
   const slangOf = (id) => recipes.get(id).blocks.find((b) => b.lang === 'slang').code;
-
-  const work = temporary(t, 'recipes-all-hw-');
-  const project = join(work, 'game');
-  createProject(project, { renderer: { repository: 'https://github.com/example/r.git', revision: 'a'.repeat(40) }, local: root });
 
   // Write every recipe's verbatim C++ block as its own header, plus custom-surface-shader's Slang shader.
   for (const r of allRecipes) {
@@ -368,10 +492,12 @@ test('all 24 recipes run on Windows RTX 4090 via ./dev check --json keeping host
 ${allRecipes.map((r) => `#include "r_${r.id.replace(/[^a-z0-9]/gi, '_')}.hpp"`).join('\n')}
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <string>
 
 using namespace engine;
 using glm::vec2, glm::vec3, glm::vec4;
+${LARGE_ZONE_PACK_CPP}
 
 struct OldBrokenScoreHud {
     text::Fonts fonts;
@@ -409,6 +535,7 @@ class RecipeHarness final : public host::Game {
     CharacterGraph charGraph;
     FollowCamera followCam;
     PlayerControl playerCtrl;
+    Pickups pickups;
     LevelZone zone;
     LevelLoader loader;
     text::Fonts loadFonts;
@@ -419,7 +546,9 @@ class RecipeHarness final : public host::Game {
     bool pickedHit = false;
     bool savedPng = false;
     bool didOneShot = false;
-    bool loadStarted = false, loadingShown = false;
+    bool loadStarted = false;
+    int loadingFrames = 0, levelFrames = 0;
+    std::filesystem::path zonePackPath;
     host::Input lastInput{};
     float lastDt = 1.f / 60.f;
 
@@ -454,12 +583,25 @@ class RecipeHarness final : public host::Game {
             badgeTex = static_cast<unsigned>(world->stage.materials(mdl)[0].albedo);
         }
         if (mode == "animation-graph") (void)charGraph.init(*world, world->models.front());
+        if (mode == "pickup") {
+            const std::array<vec3, 3> spots{{{0.f, 0.f, -2.f}, {2.f, 0.f, -2.f}, {2.f, 0.f, 0.f}}};
+            pickups.spawn(*world, spots); // Exercises spawning in constructor before first sync().
+        }
+        if (mode == "loading-state") {
+            zonePackPath = content / "models/slow_zone.pack";
+            writeLargeZonePack(zonePackPath);
+        }
     }
     gpu::Pipeline& renderer() override { return *pipeline; }
     void inspect(host::StateSnapshot& out) const override { host::fillState(out, *world, observed, moves.stateName()); }
     void state(host::StateWriter& out) const override {
         if (mode == "pick-under-pointer") out.flag("hit", pickedHit);
-        if (mode == "loading-state") out.flag("loadingShown", loadingShown);
+        if (mode == "pickup") pickups.writeState(out);
+        if (mode == "loading-state") {
+            out.integer("loadingFrames", loadingFrames);
+            out.integer("levelFrames", levelFrames);
+            out.flag("loadingShown", loadingFrames > 0);
+        }
         if (mode == "save-screenshot") {
             writeShotMetadata(out, 7, "ok");
             out.flag("savedPng", savedPng);
@@ -477,6 +619,14 @@ class RecipeHarness final : public host::Game {
             playerCtrl.step(input, seconds);
             position = playerCtrl.position;
             heading = playerCtrl.heading;
+        } else if (mode == "pickup") {
+            const vec2 m = input.move();
+            if (glm::length(m) > 0.f) {
+                const vec3 way(m.x, 0.f, -m.y);
+                position = glm::clamp(position + way * (4.f * seconds), vec3(-14.f, 0.f, -14.f), vec3(14.f, 0.f, 14.f));
+                heading = std::atan2(way.x, way.z);
+            }
+            pickups.update(*world, position, time);
         }
         world->place(player, position, heading);
         if (mode == "animation-graph") {
@@ -567,14 +717,21 @@ class RecipeHarness final : public host::Game {
             observed.draw(*pipeline, view, light, effects, world->stage.policy(), cascades);
             return;
         }
-        (void)world->stage.sync(*pipeline);
         if (mode == "loading-state") {
-            // Start at the first draw, so the first frames present while the pack still decodes: a slow load.
-            if (!loadStarted) loader.start(content / "models/robot.pack");
-            loadStarted = true;
-            loadingShown |= loader.busy(*pipeline, world->stage, loadHud, loadFonts, loadFont, problem);
+            // Start a 16 MiB pack at frame 0 and return early while LevelLoader::busy() presents the loading HUD.
+            if (!loadStarted) {
+                loadStarted = true;
+                loader.start(zonePackPath);
+            }
+            if (loader.busy(*pipeline, world->stage, loadHud, loadFonts, loadFont, problem)) {
+                ++loadingFrames;
+                return;
+            }
+            ++levelFrames;
         }
+        (void)world->stage.sync(*pipeline);
         if (mode == "text-and-counter") addScoreHud(hud, 42, position);
+        if (mode == "pickup") pickups.drawHud(hud);
         if (mode == "picture-on-screen") addPictureBadge(hud, badgeTex, width);
 
         if (mode == "second-camera-monitor") {
@@ -601,8 +758,8 @@ std::unique_ptr<host::Game> host::createGame(const gpu::Config& config, const st
 `;
   writeFileSync(join(project, 'main.cpp'), driverCpp, 'utf8');
 
-  const runMode = (recipeId, expectOk = true) => {
-    const r = spawnSync(process.execPath, [join(project, 'dev.mjs'), 'check', '--windows', '--frames', '10', '--json'], {
+  const runMode = (recipeId, expectOk = true, frames = 10) => {
+    const r = spawnSync(process.execPath, [join(project, 'dev.mjs'), 'check', '--windows', '--frames', String(frames), '--json'], {
       cwd: project,
       env: { ...process.env, RS_RECIPE: recipeId },
       encoding: 'utf8',
@@ -617,10 +774,10 @@ std::unique_ptr<host::Game> host::createGame(const gpu::Config& config, const st
     return { status: r.status, out };
   };
 
-  // Run EVERY SINGLE ONE of the 24 recipes on RTX 4090 hardware!
+  // Run EVERY SINGLE ONE of the 25 recipes on RTX 4090 hardware!
   const tested = new Set();
   for (const r of allRecipes) {
-    const state = runMode(r.id, true);
+    const state = runMode(r.id, true, r.id === 'loading-state' ? 240 : 10);
     assertRecipeStateIntegrity(state, r.id);
     if (r.id === 'text-and-counter') {
       assert(state.hud.lines.some((l) => l.includes('Score: 42')), `text-and-counter missing Score: 42: ${JSON.stringify(state.hud.lines)}`);
@@ -633,20 +790,63 @@ std::unique_ptr<host::Game> host::createGame(const gpu::Config& config, const st
       assert.equal(state.rendering.cascades, 4, 'sun-shadow-cascades must report 4 cascades');
     } else if (r.id === 'loading-state') {
       assert.equal(state.game.loadingShown, true, 'loading-state must present its loading screen while the pack decodes');
+      assert(state.game.loadingFrames >= 1, `loading-state must spend >= 1 frame loading, got ${state.game.loadingFrames}`);
+      assert(state.game.levelFrames >= 1, `loading-state must enter gameplay after load, got ${state.game.levelFrames}`);
+      assert(state.objects.some((o) => o.model === 'zone'), `loading-state must spawn loaded "zone" model: ${JSON.stringify(state.objects)}`);
     } else if (r.id === 'save-screenshot') {
       assert.equal(state.game.score, 7);
       assert.equal(state.game.savedPng, true);
+    } else if (r.id === 'pickup') {
+      assert.equal(state.game.score, 0);
+      assert.equal(state.game.remaining, 3);
+      assert.equal(state.game.total, 3);
+      assert.equal(state.game.allCollected, false);
+      assert(state.hud.lines.some((l) => l.includes('Collected 0 / 3')), JSON.stringify(state.hud.lines));
     }
     tested.add(r.id);
   }
   assert.equal(tested.size, allRecipes.length, 'Every recipe in docs/recipes/ must be exercised on hardware');
 
-  // Negative control 1 (I4): pre-fix picture-on-screen without sync before setHud MUST fail with RS-RUN-EXCEPTION!
+  // G3-m4: Compare AGENTS.md state JSON example keys against a REAL starter state capture recursively!
+  const agentsMd = readFileSync(join(templateDir, 'AGENTS.md'), 'utf8');
+  const agentsStateDoc = JSON.parse(/```json\r?\n([\s\S]*?)```/.exec(agentsMd)[1]);
+  const realPickupState = runMode('pickup', true);
+  assert.deepEqual(diffStateKeys(agentsStateDoc, realPickupState), [], 'AGENTS.md state example keys must match real Windows state at every nesting depth');
+  // Negative control (G3-m4): dropping a nested key (rendering.fog) from the example MUST fail!
+  const staleExample = structuredClone(agentsStateDoc);
+  delete staleExample.rendering.fog;
+  assert(diffStateKeys(staleExample, realPickupState).some((d) => d.includes('$.rendering')), 'G3-m4 negative control failed to catch missing rendering.fog');
+  // Also prove spawned pickup copies report model name ("robot.pack") in real objects[], matching AGENTS.md
+  assert(realPickupState.objects.filter((o) => o.name === 'robot.pack').length === 3, `Expected 3 spawned robot.pack copies: ${JSON.stringify(realPickupState.objects)}`);
+
+  // G3: Run pickup.md's exact documented ./dev shot script live on Windows and verify shots[*].game in stdout!
+  const pickupScriptMatch = /--input\s+'([^']+)'/.exec(recipes.get('pickup').raw);
+  assert(pickupScriptMatch, 'pickup.md must include a --input shot script');
+  const shotRun = spawnSync(process.execPath, [join(project, 'dev.mjs'), 'shot', '--windows', '--input', pickupScriptMatch[1], '--json'], {
+    cwd: project,
+    env: { ...process.env, RS_RECIPE: 'pickup' },
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  assert.equal(shotRun.status, 0, `pickup shot failed:\n${shotRun.stdout}\n${shotRun.stderr}`);
+  const shotOut = JSON.parse(shotRun.stdout);
+  assert.equal(shotOut.ok, true);
+  assert.deepEqual(shotOut.shots.map((s) => [s.name, s.game.score, s.game.remaining, s.game.allCollected]), [
+    ['start', 0, 3, false],
+    ['got1', 1, 2, false],
+    ['got2', 2, 1, false],
+    ['all', 3, 0, true],
+  ]);
+
+  // Negative control 1 (I4 + m-i): pre-fix picture-on-screen without sync before setHud MUST fail with RS-RUN-EXCEPTION
+  // naming the unsynced texture index and the Stage::sync fix (never blaming texture format)!
   const negPic = runMode('neg-picture-no-sync', false);
   assert.equal(negPic.status, 1, 'Crashing picture-on-screen without sync must exit 1');
   assert.equal(negPic.out.ok, false);
   assert.equal(negPic.out.problems[0].code, 'RS-RUN-EXCEPTION');
-  assert(negPic.out.problems[0].message.includes('HUD sprites need an 8-bit UNORM'), negPic.out.problems[0].message);
+  assert(negPic.out.problems[0].message.includes('HUD sprite references texture'), negPic.out.problems[0].message);
+  assert(negPic.out.problems[0].message.includes('Stage::sync before setHud'), negPic.out.problems[0].message);
+  assert(!negPic.out.problems[0].message.includes('8-bit UNORM'), negPic.out.problems[0].message);
 
   // Negative control 2 (I4): old text-and-counter replacing pipeline->setHud(...) MUST fail integrity check!
   const sOldHud = runMode('neg-old-hud', true);
@@ -655,4 +855,158 @@ std::unique_ptr<host::Game> host::createGame(const gpu::Config& config, const st
     /host::Overlay must stay active/,
     'Old text-and-counter recipe that wipes host::Overlay MUST fail integrity assertion',
   );
+});
+
+export function writeLoadingMainCpp(projectDir, baseMainText, placement = 'before-sync') {
+  let mainText = baseMainText;
+  mainText = mainText.replace(
+    '#include <algorithm>\n#include <cmath>',
+    `#include "r_loading_state.hpp"\n#include <algorithm>\n#include <cmath>\n#include <fstream>\n${LARGE_ZONE_PACK_CPP}`,
+  );
+  mainText = mainText.replace(
+    '    std::unique_ptr<gpu::Pipeline> pipeline;',
+    `    std::unique_ptr<gpu::Pipeline> pipeline;
+    LevelLoader loader;
+    text::Fonts loadFonts;
+    text::Fonts::Id loadFont;
+    gpu::Hud loadHud;
+    bool loadStarted = false;
+    int loadingFrames = 0, levelFrames = 0;
+    std::filesystem::path zonePackPath;`,
+  );
+  mainText = mainText.replace(
+    '          hud(content), pipeline(std::make_unique<gpu::Pipeline>(world->stage.scene(), config, quality())) {\n        raster::shadows(*pipeline);\n    }',
+    `          hud(content), pipeline(std::make_unique<gpu::Pipeline>(world->stage.scene(), config, quality())),
+          loadFont(loadFonts.add(host::readFile(content / "fonts/NotoSans.ttf"))) {
+        raster::shadows(*pipeline);
+        zonePackPath = content / "models/slow_zone.pack";
+        writeLargeZonePack(zonePackPath);
+    }`,
+  );
+  mainText = mainText.replace(
+    '    void inspect(host::StateSnapshot& out) const override { host::fillState(out, *world, observed, moves.stateName()); }',
+    `    void inspect(host::StateSnapshot& out) const override { host::fillState(out, *world, observed, moves.stateName()); }
+    void state(host::StateWriter& out) const override {
+        out.integer("loadingFrames", loadingFrames);
+        out.integer("levelFrames", levelFrames);
+    }`,
+  );
+  const busySnippet = `        if (!loadStarted) {
+            loadStarted = true;
+            loader.start(zonePackPath);
+        }
+        if (loader.busy(*pipeline, world->stage, loadHud, loadFonts, loadFont, problem)) {
+            ++loadingFrames;
+            return;
+        }
+        ++levelFrames;`;
+  if (placement === 'before-sync') {
+    const marker = '        pipeline->resize(width, height);\n        (void)world->stage.sync(*pipeline);';
+    assert(mainText.includes(marker), 'Expected resize + stage.sync lines in template main.cpp');
+    mainText = mainText.replace(marker, `        pipeline->resize(width, height);\n${busySnippet}\n        (void)world->stage.sync(*pipeline);`);
+  } else if (placement === 'after-sync') {
+    const marker = '        pipeline->setHud(hud.draw(';
+    assert(mainText.includes(marker), 'Expected pipeline->setHud line in template main.cpp');
+    mainText = mainText.replace(marker, `${busySnippet}\n${marker}`);
+  } else {
+    throw new Error(`Unknown loading-state placement: ${placement}`);
+  }
+  writeFileSync(join(projectDir, 'main.cpp'), mainText, 'utf8');
+}
+
+export function buildLoadingStateProject(projectDir, rendererRoot = root, placement = 'before-sync') {
+  createProject(projectDir, {
+    renderer: { repository: 'https://github.com/example/r.git', revision: 'a'.repeat(40) },
+    local: rendererRoot,
+  });
+  const loadingRecipe = loadRecipes().find((r) => r.id === 'loading-state');
+  const cppCode = loadingRecipe.blocks.find((b) => b.lang === 'cpp' || b.lang === 'c++').code;
+  writeFileSync(join(projectDir, 'r_loading_state.hpp'), '#pragma once\n' + cppCode, 'utf8');
+
+  const cmakePath = join(projectDir, 'CMakeLists.txt');
+  const cmakeText = readFileSync(cmakePath, 'utf8').replace(
+    'target_link_libraries(game PRIVATE engine::device engine::stage engine::text)',
+    'target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::assets-stream)',
+  );
+  writeFileSync(cmakePath, cmakeText, 'utf8');
+
+  const baseMainText = readFileSync(join(projectDir, 'main.cpp'), 'utf8');
+  writeLoadingMainCpp(projectDir, baseMainText, placement);
+  return baseMainText;
+}
+
+test('G3-I1/G3f-I1: loading-state works before AND after stage.sync while pack is loading at frame 0 on Windows and Chromium WebGPU', async (t) => {
+  const work = temporary(t, 'recipes-loading-both-');
+  const project = join(work, 'game');
+  const baseMainText = buildLoadingStateProject(project, root, 'before-sync');
+
+  const doc = await runDoctor(project, { root, pinned: false });
+  const winDec = process.platform === 'win32'
+    ? hardwareSkipDecision(doc, 'windows')
+    : { action: 'skip', reason: 'Windows player runs on win32' };
+  const webDec = hardwareSkipDecision(doc, 'web');
+  if (winDec.action === 'fail') assert.fail(winDec.reason);
+  if (webDec.action === 'fail') assert.fail(webDec.reason);
+
+  const targets = [];
+  if (winDec.action === 'run') targets.push('windows');
+  if (webDec.action === 'run') targets.push('web');
+  if (!targets.length) {
+    t.skip([winDec.reason, webDec.reason].filter(Boolean).join('; '));
+    return;
+  }
+
+  for (const placement of ['before-sync', 'after-sync']) {
+    writeLoadingMainCpp(project, baseMainText, placement);
+    for (const target of targets) {
+      // Headless Windows runs HUD-only frames at ~0.3 ms/frame (~40 frames while 16 MiB decodes on worker);
+      // WebGPU runs cooperative 4 MiB chunks via rAF (>= 5 loading frames including the spawn frame).
+      const checkFrames = target === 'windows' ? 240 : 20;
+      const waitFrames = target === 'windows' ? 200 : 15;
+      const shotScript = JSON.stringify([
+        { shot: 'loading' },
+        { wait: true, frames: waitFrames },
+        { shot: 'ready' },
+      ]);
+      const label = `loading-state (${placement}, ${target})`;
+      const checkRun = spawnSync(process.execPath, [join(project, 'dev.mjs'), 'check', `--${target}`, '--frames', String(checkFrames), '--json'], {
+        cwd: project,
+        encoding: 'utf8',
+        windowsHide: true,
+      });
+      assert.equal(checkRun.status, 0, `${label} check failed:\n${checkRun.stdout}\n${checkRun.stderr}`);
+      const checkOut = JSON.parse(checkRun.stdout);
+      assert.equal(checkOut.ok, true, `${label} check not ok: ${checkRun.stdout}`);
+      const checkState = JSON.parse(readFileSync(checkOut.players[target].state, 'utf8'));
+      assertRecipeStateIntegrity(checkState, label);
+      assert(checkState.game.loadingFrames >= 1, `${label}: expected >= 1 loading frame, got ${checkState.game.loadingFrames}`);
+      if (target === 'web') {
+        assert(checkState.game.loadingFrames >= 5, `${label}: 16 MiB pack + spawn frame must take >= 5 loading frames, got ${checkState.game.loadingFrames}`);
+      }
+      assert(checkState.game.levelFrames >= 1, `${label}: expected >= 1 level frame after load, got ${checkState.game.levelFrames}`);
+      assert(checkState.objects.some((o) => o.model === 'zone'), `${label}: loaded "zone" model missing from objects`);
+
+      const shotOutDir = join(work, `shots-${placement}-${target}`);
+      const shotRun = spawnSync(process.execPath, [
+        join(project, 'dev.mjs'), 'shot', `--${target}`, '--input', shotScript, '--out', shotOutDir, '--json',
+      ], {
+        cwd: project,
+        encoding: 'utf8',
+        windowsHide: true,
+      });
+      assert.equal(shotRun.status, 0, `${label} shot failed:\n${shotRun.stdout}\n${shotRun.stderr}`);
+      const shotOut = JSON.parse(shotRun.stdout);
+      assert.equal(shotOut.ok, true, `${label} shot not ok: ${shotRun.stdout}`);
+      const [loadingShot, readyShot] = shotOut.shots;
+      assert.equal(loadingShot.name, 'loading');
+      assert.equal(loadingShot.game.loadingFrames, 1, `${label}: frame 1 must be loading (got ${JSON.stringify(loadingShot.game)})`);
+      assert.equal(loadingShot.game.levelFrames, 0, `${label}: frame 1 must not draw the level yet`);
+      assert.equal(readyShot.name, 'ready');
+      assert(readyShot.game.loadingFrames >= 1 && readyShot.game.levelFrames >= 1, `${label}: ready shot must transition from loading to level (${JSON.stringify(readyShot.game)})`);
+      const readyState = JSON.parse(readFileSync(readyShot.state, 'utf8'));
+      assert(readyState.objects.some((o) => o.model === 'zone'), `${label}: ready shot missing loaded "zone" object`);
+      const diff = comparePngFiles(loadingShot.screenshot, readyShot.screenshot, { threshold: 2, maxPercent: 0 });
+      assert(diff.differingPixels > 1000, `${label}: loading and ready PNGs should visually differ, got ${diff.differingPixels} differing pixels`);
+    }
+  }
 });

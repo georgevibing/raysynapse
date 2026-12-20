@@ -170,19 +170,188 @@ function splitFencedSegments(markdown) {
  return segments;
 }
 
-// All alternatives inside [...] are disjoint on their first character so matching is strictly O(n).
-const MD_LINK_OR_CODE = /(!?\[(?:`[^`\n]*`|\\.|[^\]\\`\n]|\n(?!\n))*\])\(([^)\s]+)([^)\n]*)\)|(`+[^`]*`+)/g;
+// Find a CommonMark 6.1 closing backtick string of exact length `len` within `block`.
+// Backslash escapes are not processed inside code spans.
+function findClosingBackticks(block, from, len) {
+ let i = from;
+ while (i < block.length) {
+  if (block[i] === "`") {
+   const start = i;
+   while (i < block.length && block[i] === "`") ++i;
+   if (i - start === len) return start;
+   continue;
+  }
+  ++i;
+ }
+ return -1;
+}
 
-// Rewrite Markdown links (including multi-line link labels) outside fenced code blocks and inline code spans.
-function rewriteMarkdownLinks(markdown, rewriteHref) {
- return splitFencedSegments(markdown).map((seg) => {
-  if (seg.code) return seg.text;
-  const inlineDone = seg.text.replace(
-   MD_LINK_OR_CODE,
-   (full, label, href, rest, code) => (code ? code : `${label}(${rewriteHref(href)}${rest})`),
-  );
-  return inlineDone.replace(/^(\s*\[[^\]]+\]:\s*)(\S+)(.*)$/gm, (full, prefix, href, rest) => `${prefix}${rewriteHref(href)}${rest}`);
- }).join("\n");
+function findClosingBracket(block, openBracket) {
+ let depth = 0;
+ let i = openBracket;
+ while (i < block.length) {
+  const ch = block[i];
+  if (ch === "\\" && i + 1 < block.length) { i += 2; continue; }
+  if (ch === "`") {
+   const start = i;
+   while (i < block.length && block[i] === "`") ++i;
+   const len = i - start;
+   const close = findClosingBackticks(block, i, len);
+   if (close >= 0) i = close + len;
+   continue;
+  }
+  if (ch === "[") { ++depth; ++i; continue; }
+  if (ch === "]") {
+   --depth;
+   if (depth === 0) return i;
+   ++i;
+   continue;
+  }
+  ++i;
+ }
+ return -1;
+}
+
+function parseLinkDestination(block, openParen) {
+ if (block[openParen] !== "(") return null;
+ let i = openParen + 1;
+ while (i < block.length && (block[i] === " " || block[i] === "\t")) ++i;
+ if (i >= block.length || block[i] === "\n") return null;
+ const hrefStart = i;
+ let hrefEnd = i;
+ if (block[i] === "<") {
+  ++i;
+  while (i < block.length && block[i] !== ">" && block[i] !== "\n") {
+   if (block[i] === "\\" && i + 1 < block.length) i += 2;
+   else ++i;
+  }
+  if (i >= block.length || block[i] !== ">") return null;
+  hrefEnd = i + 1;
+  i = hrefEnd;
+ } else {
+  let parens = 0;
+  while (i < block.length && !/\s/.test(block[i])) {
+   if (block[i] === "\\" && i + 1 < block.length) { i += 2; continue; }
+   if (block[i] === "(") { ++parens; ++i; continue; }
+   if (block[i] === ")") {
+    if (parens === 0) break;
+    --parens;
+    ++i;
+    continue;
+   }
+   ++i;
+  }
+  hrefEnd = i;
+ }
+ if (hrefEnd <= hrefStart) return null;
+ while (i < block.length && block[i] !== ")" && block[i] !== "\n") {
+  if (block[i] === "\\" && i + 1 < block.length) i += 2;
+  else ++i;
+ }
+ if (i >= block.length || block[i] !== ")") return null;
+ return { hrefStart, hrefEnd, closeParen: i };
+}
+
+// Walk one inline block (a paragraph or one GFM table cell) following CommonMark code spans (m-g):
+// an unmatched backtick run is literal text, never hiding subsequent links.
+function processInlineBlock(block, rewriteHref, collected) {
+ let out = "";
+ let i = 0;
+ while (i < block.length) {
+  const ch = block[i];
+  if (ch === "\\" && i + 1 < block.length) {
+   if (rewriteHref) out += block.slice(i, i + 2);
+   i += 2;
+   continue;
+  }
+  if (ch === "`") {
+   const start = i;
+   while (i < block.length && block[i] === "`") ++i;
+   const len = i - start;
+   const close = findClosingBackticks(block, i, len);
+   const end = close >= 0 ? close + len : i;
+   if (rewriteHref) out += block.slice(start, end);
+   i = end;
+   continue;
+  }
+  const bracketPos = ch === "[" ? i : (ch === "!" && block[i + 1] === "[" ? i + 1 : -1);
+  if (bracketPos >= 0) {
+   const closeBracket = findClosingBracket(block, bracketPos);
+   if (closeBracket >= 0 && block[closeBracket + 1] === "(") {
+    const dest = parseLinkDestination(block, closeBracket + 1);
+    if (dest) {
+     const href = block.slice(dest.hrefStart, dest.hrefEnd);
+     if (collected) collected.push(href);
+     if (rewriteHref) {
+      out += block.slice(i, dest.hrefStart) + rewriteHref(href) + block.slice(dest.hrefEnd, dest.closeParen + 1);
+     }
+     i = dest.closeParen + 1;
+     continue;
+    }
+   }
+  }
+  if (rewriteHref) out += ch;
+  ++i;
+ }
+ return out;
+}
+
+// Split a GFM table row into cells on unescaped `|` while preserving delimiters losslessly.
+function splitTableCells(row) {
+ const parts = [];
+ let start = 0;
+ for (let i = 0; i < row.length; ++i) {
+  if (row[i] === "\\" && i + 1 < row.length) { ++i; continue; }
+  if (row[i] === "|") {
+   parts.push({ cell: true, text: row.slice(start, i) });
+   parts.push({ cell: false, text: "|" });
+   start = i + 1;
+  }
+ }
+ parts.push({ cell: true, text: row.slice(start) });
+ return parts;
+}
+
+// Split non-fenced prose into paragraphs and GFM table rows so code spans cannot leak across
+// blank lines or table cells, while multi-line paragraph links stay intact.
+function processProseSegment(text, rewriteHref, collected) {
+ const lines = text.split("\n");
+ const outLines = [];
+ let para = [];
+ const flushPara = () => {
+  if (!para.length) return;
+  const block = para.join("\n");
+  para = [];
+  const processed = processInlineBlock(block, rewriteHref, collected);
+  if (rewriteHref) {
+   outLines.push(processed.replace(/^([ \t]{0,3}\[[^\]]+\]:[ \t]*)(\S+)(.*)$/gm,
+    (full, prefix, href, rest) => `${prefix}${rewriteHref(href)}${rest}`));
+  } else if (collected) {
+   for (const refM of block.matchAll(/^[ \t]{0,3}\[[^\]]+\]:[ \t]*(\S+)/gm)) collected.push(refM[1]);
+  }
+ };
+ for (const line of lines) {
+  if (/^[ \t]*$/.test(line)) {
+   flushPara();
+   if (rewriteHref) outLines.push(line);
+  } else if (/^[ \t]*\|/.test(line)) {
+   flushPara();
+   const cells = splitTableCells(line);
+   const rebuilt = cells.map((p) => (p.cell ? processInlineBlock(p.text, rewriteHref, collected) : p.text)).join("");
+   if (rewriteHref) outLines.push(rebuilt);
+  } else {
+   para.push(line);
+  }
+ }
+ flushPara();
+ return rewriteHref ? outLines.join("\n") : "";
+}
+
+// Rewrite Markdown links (including multi-line link labels) outside fenced code blocks and CommonMark code spans.
+export function rewriteMarkdownLinks(markdown, rewriteHref) {
+ return splitFencedSegments(markdown).map((seg) => (
+  seg.code ? seg.text : processProseSegment(seg.text, rewriteHref, null)
+ )).join("\n");
 }
 
 function makeMarkdownHrefRewriter(source, root, gameFrames, rev) {
@@ -406,21 +575,22 @@ export function writeLlmsArtifacts(output, gameFrames = new Map(), rev = builtRe
   writeFileSync(output + "/llms.txt", llms.join("\n") + "\n");
 }
 
-function collectMarkdownLinks(markdown) {
+export function collectMarkdownLinks(markdown) {
   const hrefs = [];
   for (const seg of splitFencedSegments(markdown)) {
     if (seg.code) continue;
-    for (const m of seg.text.matchAll(MD_LINK_OR_CODE)) {
-      if (!m[4] && m[2]) hrefs.push(m[2]);
-    }
-    for (const refM of seg.text.matchAll(/^\s*\[[^\]]+\]:\s*(\S+)/gm)) {
-      hrefs.push(refM[1]);
-    }
+    processProseSegment(seg.text, null, hrefs);
   }
   return hrefs;
 }
 
-// Verify llms.txt layout, every link in llms.txt AND every relative link in every Markdown copy under docs/ resolves inside output (I8).
+// Unpacked verbatim from the pinned release archive raysynapse-<version>-web.zip under out/site/viewer/.
+// Its 15 unresolved relative links (examples/* and docs/last-coal-plan.md) are repository-root provenance
+// pointers from NOTICES.md rather than generated site guide copies.
+export const EXCLUDED_SITE_MD = new Set(["viewer/NOTICES.md"]);
+
+// Verify llms.txt layout, every link in llms.txt AND every relative link in every Markdown copy
+// across the built site (outside EXCLUDED_SITE_MD) resolves inside output (I8, m-g).
 export function validateLlmsSite(output) {
   const errors = [];
   const llmsPath = output + "/llms.txt";
@@ -454,6 +624,10 @@ export function validateLlmsSite(output) {
     for (const f of readdirSync(absDir)) {
       if (f.endsWith(".md")) mdCopies.push(dir + "/" + f);
     }
+  }
+  for (const entry of readdirSync(output, { recursive: true })) {
+    const rel = String(entry).replaceAll("\\", "/");
+    if (rel.endsWith(".md") && !EXCLUDED_SITE_MD.has(rel)) mdCopies.push(rel);
   }
   const uniqueCopies = [...new Set(mdCopies)];
   for (const rel of uniqueCopies) {

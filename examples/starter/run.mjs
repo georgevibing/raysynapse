@@ -37,7 +37,7 @@ export const usage = `./dev [command] [options] [-- player options]        (Powe
   (no command)    Build and play. The Windows player on Windows, the browser elsewhere
   build           Build without starting
   check           Build and run headless scripted verification (--windows|--web|--all)
-  shot            Play a JSON input script and save named PNGs and state JSONs (--input)
+  shot            Play a JSON input script (60 Hz default) and save PNGs + UTF-8 state JSONs (--input; defaults to Windows on Windows, web elsewhere)
   compare A B     Compare two PNG images (--out diff.png, --threshold N, --max-percent N)
   package         Build and write dist/windows and dist/web, ready to share
   serve           Serve dist/web under a subfolder, the way a plain web host does
@@ -280,6 +280,7 @@ async function packageGame(project, options, context) {
         capture: options.json,
         textures: 'compressed',
         timeoutMs: (options.timeout ?? 300) * 1000,
+        limitSeconds: options.timeout ?? 300,
         log: (chunk) => process.stderr.write(String(chunk)),
         json: options.json,
       });
@@ -447,6 +448,7 @@ async function run(project, options, context) {
           clean: options.clean,
           capture: options.json,
           timeoutMs: (options.timeout ?? 300) * 1000,
+          limitSeconds: options.timeout ?? 300,
           log: (chunk) => process.stderr.write(String(chunk)),
           json: options.json,
         });
@@ -482,6 +484,7 @@ async function run(project, options, context) {
     clean: options.clean,
     capture: false,
     timeoutMs: (options.timeout ?? 300) * 1000,
+    limitSeconds: options.timeout ?? 300,
     json: options.json,
   }), { json: options.json, command: 'run' });
   if (typeof built === 'number') return built;

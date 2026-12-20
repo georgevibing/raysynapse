@@ -6,7 +6,7 @@ Headers: `engine/text/fonts.hpp`, `engine/text/hud.hpp`
 
 ## Free Functions, Enums and Constants
 - `enum class engine::text::Align { left, center, right }`
-- `char32_t engine::text::decode(std::string_view& utf8) noexcept` — Decode the sequence at the front and remove it. Returns U+FFFD for a malformed one, consuming the longest valid prefix or one byte.
+- `char32_t engine::text::decode(std::string_view& utf8) noexcept` — Decode the sequence at the front and remove it. Returns U+FFFD for a malformed one, consuming the longest valid prefix or one byte. The view must not be empty.
 - `inline Layout engine::text::draw(gpu::Hud& hud, Fonts& fonts, Fonts::Id font, std::string_view utf8, glm::vec2 origin, const Style& style = {}, glm::vec4 color = glm::vec4(1))` — Lay out text and add it to a HUD.
 - `inline Layout engine::text::draw(gpu::Hud& hud, Fonts& fonts, Fonts::Id font, std::u8string_view utf8, glm::vec2 origin, const Style& style = {}, glm::vec4 color = glm::vec4(1))`
 

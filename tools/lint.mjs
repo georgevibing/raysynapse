@@ -1,7 +1,8 @@
-import {execFile, execFileSync, spawnSync} from "node:child_process";
+import {execFile, execFileSync} from "node:child_process";
 import {existsSync, globSync, readFileSync} from "node:fs";
 import {dirname, resolve} from "node:path";
 import {promisify} from "node:util";
+import {runNodeTests} from "./run-tests.mjs";
 
 process.chdir(resolve(import.meta.dirname, ".."));
 const files = existsSync(".git")
@@ -29,6 +30,5 @@ for (const file of files.filter(file => file.endsWith(".md"))) {
 }
 console.log(`Checked ${scripts.length} JavaScript files and ${links} local Markdown links.`);
 
-const tests = spawnSync(process.execPath, ["--test", "website/release.test.mjs", "website/llms.test.mjs", "tools/boundary.test.mjs", "tools/digest.test.mjs", "tools/dev.test.mjs", "tools/launcher/launcher.test.mjs", "examples/starter/starter.test.mjs", "examples/starter/reach.test.mjs", "examples/starter/agent.test.mjs", "packages/create-raysynapse/package.test.mjs", "examples/game/input.test.mjs", "examples/game/measure/metrics.test.mjs", "examples/game/measure/probe.test.mjs", "tools/particle-batch.test.mjs", "examples/particle-lab/preset.test.mjs", "examples/particle-lab/graph.test.mjs"], {stdio: "inherit"});
-if (tests.error) throw tests.error;
-process.exitCode = tests.status ?? 1;
+const testFiles = ["website/release.test.mjs", "website/llms.test.mjs", "tools/boundary.test.mjs", "tools/digest.test.mjs", "tools/dev.test.mjs", "tools/launcher/launcher.test.mjs", "examples/starter/starter.test.mjs", "examples/starter/reach.test.mjs", "examples/starter/agent.test.mjs", "packages/create-raysynapse/package.test.mjs", "examples/game/input.test.mjs", "examples/game/measure/metrics.test.mjs", "examples/game/measure/probe.test.mjs", "tools/particle-batch.test.mjs", "examples/particle-lab/preset.test.mjs", "examples/particle-lab/graph.test.mjs"];
+process.exitCode = await runNodeTests(testFiles, { timeoutMs: 600_000 });

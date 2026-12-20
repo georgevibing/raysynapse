@@ -124,9 +124,14 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `void apply(engine::gpu::Pipeline& pipeline)` — A new renderer after a preset change or a shader save needs the request again.
 - `std::string status(const engine::gpu::Pipeline& pipeline, bool allowed) const` — Shown for a moment after 5 or 6.
 
-### `host::Overlay` — Starter HUD overlay with greeting (y=22, cycles 6 languages every 2 s), game.json lines (y=84..114), status (y=142..166), animation errors (y=500) and ./dev reload problem (y=560).
+### `host::Overlay` — Starter HUD overlay with greeting (y=22, cycles 6 languages every 2 s), game.json lines (y=84..114), status (y=142..166), animation errors (y=errorY=500) and ./dev reload problem (y=problemY=560).
+- `static constexpr float safeTop = 195.f` — Virtual 720p band for text up to 32 px.
+- `static constexpr float safeBottom = 460.f`
+- `static constexpr float safeMaxSize = 32.f`
+- `static constexpr float errorY = safeBottom + safeMaxSize + 8.f` — Animation error line (500).
+- `static constexpr float problemY = errorY + 60.f` — ./dev reload problem line (560).
 - `explicit Overlay(const std::filesystem::path& content)`
-- `void text(std::string_view words, glm::vec2 at, float size = 22.f, glm::vec4 colour = glm::vec4(1))` — Queue one UTF-8 line in virtual 720p coordinates (safe band y=195..460) for the next draw/append.
+- `void text(std::string_view words, glm::vec2 at, float size = 22.f, glm::vec4 colour = glm::vec4(1))` — Queue one UTF-8 line in virtual 720p coordinates (safe band y=195..460 for text up to 32 px) for the next draw/append.
 - `void rect(glm::vec4 box, glm::vec4 colour)` — Queue a screen-pixel filled rectangle {x, y, w, h} drawn behind text on the next draw/append.
 - `void sprite(unsigned texture, glm::vec4 box, glm::vec4 uv = {0, 0, 1, 1}, glm::vec4 colour = glm::vec4(1))` — Queue a screen-pixel sprite {x, y, w, h} from scene.textures[texture] on the next draw/append.
 - `void append(engine::gpu::Hud& target, unsigned width, unsigned height, float time, std::span<const Words> lines, bool motionFilter, const engine::stage::UpdateReport& animation, std::string_view problem, std::string_view output = {})` — Append the starter overlay and queued extras onto an existing Hud (e.g. after Hud::target for multi-view).

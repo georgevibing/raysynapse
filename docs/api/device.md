@@ -67,7 +67,7 @@ Note: Low-level uniform packing (`Uniforms`, `HudQuad`) remains in `engine/devic
 - `void resize(unsigned width, unsigned height, glm::vec4 offscreenClear)` — Replace the hint when changing extent.
 - `void setMaterialMaps(std::span<const MaterialMap> overrides)` — Render-thread operation between draws.
 - `void render(const render::FramePacket<>& packet, const Lighting& lighting = {})`
-- `void setTargets(std::span<const RenderTarget> targets)` — Optional multi-view display. Requires materialMaps off. Reallocates (and on D3D12 waits for the GPU) only when the set changes. Both throw otherwise.
+- `void setTargets(std::span<const RenderTarget> targets)` — Optional multi-view display. Requires materialMaps off. Reallocates (and on D3D12 waits for the GPU) only when the set changes. Empty releases all. Feeds keep their contents across frames until the set changes. After renderTo(), call present() before setTargets() or render(). Both throw otherwise.
 - `void renderTo(unsigned target, const render::FramePacket<>& packet, const Lighting& lighting = {})` — Record one view into a target. The packet must be prepared at the target size. Rejects gpuDriven packets even when Config::gpuCulling is enabled.
 - `void present(const Hud& hud, glm::vec4 clear = {0, 0, 0, 1})` — Clear the window, composite the HUD after tone mapping and present.
 - `DisplayStats displayStats() const`
@@ -90,7 +90,7 @@ Note: Low-level uniform packing (`Uniforms`, `HudQuad`) remains in `engine/devic
 - `Hud& rect(glm::vec4 box, glm::vec4 color)`
 - `Hud& sprite(unsigned texture, glm::vec4 box, glm::vec4 uv = {0, 0, 1, 1}, glm::vec4 color = glm::vec4(1))` — Index into scene.textures.
 - `Hud& text(unsigned texture, std::string_view ascii, glm::vec2 origin, glm::vec2 cell, glm::vec4 color = glm::vec4(1))` — Each byte selects one cell of a 16 x 16 atlas, row-major from the top left. '\n' starts a new line at origin.x and a space only advances. cell is one glyph in pixels.
-- `Hud& glyphs(const std::shared_ptr<const render::GlyphSheet>& source, std::span<const render::GlyphQuad> quads, glm::vec2 origin, glm::vec4 color = glm::vec4(1))` — Text from engine::text, or any host cache that fills a GlyphSheet. The origin snaps to whole pixels so glyphs map one to one.
+- `Hud& glyphs(const std::shared_ptr<const render::GlyphSheet>& source, std::span<const render::GlyphQuad> quads, glm::vec2 origin, glm::vec4 color = glm::vec4(1))` — Text from engine::text, or any host cache that fills a GlyphSheet. The origin snaps to whole pixels so glyphs map one to one. The HUD keeps it alive.
 - `Hud& clip(glm::vec4 box)` — Restrict later quads to a rectangle.
 - `Hud& unclip() noexcept`
 - `void clear() noexcept`

@@ -36,5 +36,5 @@ An 88×88 pixel coloured badge framed by a dark translucent border appears in th
 
 ## Likely mistakes
 
-- **Referencing a newly loaded texture in `Hud::sprite` before `world->stage.sync(*pipeline)` runs**: the pipeline rejects unsynced texture indices with `HUD sprites need an 8-bit UNORM or block-compressed scene texture`. Call `world.stage.sync(pipeline)` after `stage.load(...)` and keep `stage.sync(*pipeline)` before `pipeline->setHud(...)`.
+- **Referencing a newly loaded texture in `Hud::sprite` before `world->stage.sync(*pipeline)` runs**: the pipeline rejects unsynced texture indices with `HUD sprite references texture N, which this pipeline has not received yet; call Stage::sync before setHud`. Call `world.stage.sync(pipeline)` after `stage.load(...)` and keep `stage.sync(*pipeline)` before `pipeline->setHud(...)`.
 - **Calling `pipeline->setHud(myOwnHud)` instead of `hud.rect`/`hud.sprite`**: replacing `Pipeline`'s HUD wipes `host::Overlay` and hides `./dev` reload errors.
