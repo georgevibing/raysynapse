@@ -752,20 +752,25 @@ extern "C" EMSCRIPTEN_KEEPALIVE int drawFrame(int sun, int frame) try {
     std::cerr << e.what() << '\n';
     return 0;
 }
-// The temporal check, one frame per call. temporalStep returns the step as JSON.
+// The temporal check, one frame per call. temporalStep returns the step as JSON, with the
+// exposure readings or refusals of its frames drawn so far.
+std::unique_ptr<temporalcheck::Check> temporal;
+const std::vector<temporalcheck::Step> temporalSteps = temporalcheck::makeSteps();
 extern "C" EMSCRIPTEN_KEEPALIVE int temporalFrame(int step, int frame) try {
-    static temporalcheck::Check check("/", false);
-    static const auto steps = temporalcheck::makeSteps();
-    check.draw(steps.at(std::size_t(step)), frame);
+    if (!temporal)
+        temporal = std::make_unique<temporalcheck::Check>("/", false);
+    temporal->draw(temporalSteps.at(std::size_t(step)), frame);
     return 1;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
     return 0;
 }
 extern "C" EMSCRIPTEN_KEEPALIVE const char* temporalStep(int step) {
-    static const auto steps = temporalcheck::makeSteps();
     static std::string json;
-    json = step < int(steps.size()) ? temporalcheck::Check::describe(steps.at(std::size_t(step))) : std::string();
+    const auto& steps = temporalSteps;
+    json = step >= int(steps.size()) ? std::string()
+         : temporal                  ? temporal->json(steps[std::size_t(step)])
+                                     : temporalcheck::Check::describe(steps[std::size_t(step)]);
     return json.c_str();
 }
 // One vertex mode per page load. The log holds the analytic shapes of the frames drawn so far.
