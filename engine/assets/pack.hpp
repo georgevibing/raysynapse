@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../render/scene.hpp"
+#include "tool-revision.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cstddef>
@@ -17,15 +18,57 @@
 #include <vector>
 
 namespace engine::assets {
+inline constexpr uint32_t kMinSceneVersion = 1;
+inline constexpr uint32_t kMaxSceneVersion = 2;
+
+// Feature bits carried in SCENE002 headers. Unknown bits are rejected by name so
+// an older reader never silently misinterprets a newer pack.
+namespace SceneFeature {
+inline constexpr uint32_t none = 0;
+// Universal UASTC 4x4 textures (Format::uastc = 9, Format::uastcsrgb = 10).
+inline constexpr uint32_t uastcTextures = 1u << 0;
+// Native ASTC 4x4 or ETC2 block textures (Format::astc4x4* = 5..6, Format::etc2* = 7..8).
+inline constexpr uint32_t mobileBlockTextures = 1u << 1;
+inline constexpr uint32_t knownMask = uastcTextures | mobileBlockTextures;
+} // namespace SceneFeature
+
+// Flags for trailing tagged extension chunks in v2 packs.
+// Chunk wire layout: char tag[4], uint32 version (>= 1), uint32 flags, uint32 byteLength, uint8 payload[byteLength].
+namespace ExtensionFlag {
+inline constexpr uint32_t none = 0;
+// If set, a reader that does not recognize the 4-byte chunk tag must reject the file by name.
+inline constexpr uint32_t required = 1u << 0;
+inline constexpr uint32_t knownMask = required;
+} // namespace ExtensionFlag
+
+struct PackInfo {
+    std::string magic;
+    uint32_t version = 0;
+    uint32_t requiredFeatures = 0;
+    uint32_t headerFlags = 0;
+    std::string toolRevision;
+    uint32_t skippedOptionalExtensions = 0;
+};
+
 struct Reserve {
     uint32_t vertices = 0, indices = 0;
 };
 // A host can wrap the versioned payload in its own file, validate an expected
 // vertex count against a preceding record and request capacity for later appends.
 struct ReadOptions {
-    // A view. Copying these options does not copy the text, so its storage must stay valid and
-    // unchanged until the load returns. A deferred load must own the text itself.
-    std::string_view magic = "SCENE001";
+    // A view. Empty accepts standard RaySynapse packs (SCENE001 v1 and SCENE002 v2) and
+    // diagnoses newer SCENE### versions by name. Supply an 8-byte custom signature for
+    // host-wrapped packs. Its storage must stay valid until the load returns.
+    std::string_view magic = {};
+    // Optional asset or file label included in error messages. loadScene(path) fills this
+    // from path.string() when empty. Its storage must stay valid until the load returns.
+    std::string_view sourceName = {};
+    // Optional rebuild command hint shown on version/feature/extension mismatch. Empty uses the
+    // scene compiler hint; container readers (such as rigs) pass their own command.
+    std::string_view rebuildHint = {};
+    // 0 selects automatically (v1 for SCENE001, v2 for SCENE002, v2 for custom magic).
+    // Set to 1 when reading a legacy v1 pack with a custom magic.
+    uint32_t formatVersion = 0;
     float coordinateLimit = std::numeric_limits<float>::max();
     uint32_t minimumTextures = 0;
     uint32_t expectedVertices = 0;
@@ -33,6 +76,8 @@ struct ReadOptions {
     // Validate calibrated metallic-roughness geometry and map semantics.
     // Leave off for custom shaders that reinterpret the vertex channels.
     bool validateSurface = false;
+    // Optional output filled with decoded pack header metadata on success.
+    PackInfo* info = nullptr;
 };
 
 inline void require(bool valid, const char* message) {
@@ -85,7 +130,7 @@ class Reader {
     explicit Reader(const std::filesystem::path& path) : input(path, std::ios::binary | std::ios::ate) {
         const auto size = input.tellg();
         if (size < 0)
-            throw std::runtime_error("Cannot read asset pack");
+            throw std::runtime_error("Cannot read asset pack: " + path.string());
         remaining = static_cast<uint64_t>(size);
         input.seekg(0);
     }
@@ -93,6 +138,8 @@ class Reader {
     // The span must remain valid and unchanged until the reader is destroyed.
     explicit Reader(std::span<const std::byte> bytes) noexcept
         : memory(bytes), inMemory(true), remaining(bytes.size()) {}
+
+    [[nodiscard]] uint64_t bytesRemaining() const noexcept { return remaining; }
 
     void requireBytes(uint64_t minimum) const { require(minimum <= remaining, "Truncated asset pack"); }
 
@@ -116,6 +163,20 @@ class Reader {
         }
     }
 
+    void skip(size_t count) {
+        requireBytes(count);
+        for (size_t done = 0; done < count;) {
+            CancelScope::check();
+            const auto n = std::min(count - done, slice);
+            if (!inMemory) {
+                input.seekg(static_cast<std::streamoff>(n), std::ios::cur);
+                require(input.good(), "Cannot skip asset pack data");
+            }
+            done += n;
+            remaining -= n;
+        }
+    }
+
     template <typename T> T scalar() {
         static_assert(std::is_trivially_copyable_v<T>);
         T result;
@@ -129,11 +190,14 @@ class Reader {
         return n;
     }
 
-    std::string name() {
-        std::string result(count(4096), '\0');
-        read(result.data(), result.size());
+    std::string string(uint32_t limit, uint32_t minimum = 1) {
+        std::string result(count(limit, minimum), '\0');
+        if (!result.empty())
+            read(result.data(), result.size());
         return result;
     }
+
+    std::string name() { return string(4096, 1); }
 
     template <typename T> void array(std::vector<T>& dst, size_t count, size_t extra = 0) {
         static_assert(std::is_trivially_copyable_v<T>);

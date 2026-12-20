@@ -1,0 +1,291 @@
+#include "pack.hpp"
+#include "../render/renderer.hpp"
+
+#include <array>
+#include <cstdint>
+#include <cstring>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace {
+using namespace engine::assets;
+
+void check(bool ok, const char* message) {
+    if (!ok)
+        throw std::runtime_error(message);
+}
+
+std::vector<std::byte> readAll(const std::filesystem::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    check(in.good(), "Cannot open pack fixture");
+    const std::string raw(std::istreambuf_iterator<char>(in), {});
+    std::vector<std::byte> out(raw.size());
+    std::memcpy(out.data(), raw.data(), raw.size());
+    return out;
+}
+
+void writeU32(std::vector<std::byte>& bytes, size_t offset, uint32_t value) {
+    check(offset + 4 <= bytes.size(), "Offset out of range");
+    std::memcpy(bytes.data() + offset, &value, 4);
+}
+
+void appendU32(std::vector<std::byte>& bytes, uint32_t value) {
+    const size_t at = bytes.size();
+    bytes.resize(at + 4);
+    std::memcpy(bytes.data() + at, &value, 4);
+}
+
+std::string expectFailure(auto fn, const char* context) {
+    try {
+        fn();
+    } catch (const std::runtime_error& err) {
+        return err.what();
+    }
+    throw std::runtime_error(std::string("Expected rejection: ") + context);
+}
+
+void checkContains(const std::string& text, std::string_view needle, const char* context) {
+    if (text.find(needle) == std::string::npos)
+        throw std::runtime_error(std::string(context) + ": missing '" + std::string(needle) + "' in: " + text);
+}
+
+std::vector<std::byte> withExtension(const std::vector<std::byte>& v2Pack, std::string_view tag,
+                                     uint32_t chunkVersion, uint32_t flags,
+                                     std::span<const std::byte> payload) {
+    check(v2Pack.size() >= 28 && tag.size() == 4, "Invalid extension test input");
+    // Replace trailing uint32 extensionCount (last 4 bytes of clean v2 pack).
+    std::vector<std::byte> out(v2Pack.begin(), v2Pack.end() - 4);
+    appendU32(out, 1u);
+    for (char c : tag)
+        out.push_back(static_cast<std::byte>(static_cast<unsigned char>(c)));
+    appendU32(out, chunkVersion);
+    appendU32(out, flags);
+    appendU32(out, static_cast<uint32_t>(payload.size()));
+    out.insert(out.end(), payload.begin(), payload.end());
+    return out;
+}
+
+void testMetadataAndErrors(const std::filesystem::path& path, const std::vector<std::byte>& bytes) {
+    PackInfo info;
+    const auto baseline = loadScene(path, {.validateSurface = true, .info = &info});
+    check(info.magic == "SCENE002" && info.version == 2 && info.requiredFeatures == 0 &&
+              info.headerFlags == 0 && info.toolRevision == kToolRevision &&
+              info.skippedOptionalExtensions == 0,
+          "Unexpected SCENE002 header metadata");
+
+    // 1. Newer magic version (SCENE003) must fail naming file, version, reader version, rebuild hint.
+    {
+        auto newer = bytes;
+        std::memcpy(newer.data(), "SCENE003", 8);
+        const auto err = expectFailure([&] { (void)loadScene(newer, {.sourceName = "hero.pack"}); }, "SCENE003");
+        checkContains(err, "hero.pack", "SCENE003");
+        checkContains(err, "v3", "SCENE003");
+        checkContains(err, "v1..v2", "SCENE003");
+        checkContains(err, "compile.mjs", "SCENE003");
+    }
+
+    // 2. SCENE002 with mismatched/newer inner version (3) and invalid version (0).
+    {
+        auto newer = bytes;
+        writeU32(newer, 8, 3u);
+        const auto err = expectFailure([&] { (void)loadScene(newer, {.sourceName = "level.pack"}); }, "inner v3");
+        checkContains(err, "level.pack", "inner v3");
+        checkContains(err, "v3", "inner v3");
+        checkContains(err, "v1..v2", "inner v3");
+        checkContains(err, "compile.mjs", "inner v3");
+
+        auto zero = bytes;
+        std::memcpy(zero.data(), "SCENE000", 8);
+        const auto err0 = expectFailure([&] { (void)loadScene(zero, {.sourceName = "zero.pack"}); }, "SCENE000");
+        checkContains(err0, "zero.pack", "SCENE000");
+        checkContains(err0, "v0", "SCENE000");
+        checkContains(err0, "v1..v2", "SCENE000");
+    }
+
+    // 3. Unknown requiredFeatures bit (e.g., future material-lobe feature bit 1<<2).
+    {
+        auto unknownFeat = bytes;
+        writeU32(unknownFeat, 12, 1u << 2);
+        const auto err =
+            expectFailure([&] { (void)loadScene(unknownFeat, {.sourceName = "glass.pack"}); }, "unknown feature");
+        checkContains(err, "glass.pack", "unknown feature");
+        checkContains(err, "v2", "unknown feature");
+        checkContains(err, "0x00000004", "unknown feature");
+        checkContains(err, "v1..v2", "unknown feature");
+        checkContains(err, "compile.mjs", "unknown feature");
+
+        auto highBit = bytes;
+        writeU32(highBit, 12, 1u << 31);
+        const auto errHigh =
+            expectFailure([&] { (void)loadScene(highBit, {.sourceName = "future.pack"}); }, "high feature bit");
+        checkContains(errHigh, "0x80000000", "high feature bit");
+    }
+
+    // 4. Known feature bits (uastcTextures, mobileBlockTextures) are accepted cleanly.
+    {
+        auto known = bytes;
+        writeU32(known, 12, SceneFeature::uastcTextures | SceneFeature::mobileBlockTextures);
+        PackInfo knownInfo;
+        const auto decoded = loadScene(known, {.info = &knownInfo});
+        check(knownInfo.requiredFeatures == (SceneFeature::uastcTextures | SceneFeature::mobileBlockTextures) &&
+                  decoded.draws.size() == baseline.draws.size(),
+              "Known feature bits rejected");
+    }
+
+    // 5. Nonzero headerFlags and damaged-file source naming (M1, M2).
+    {
+        auto badHeaderFlags = bytes;
+        writeU32(badHeaderFlags, 16, 0xdeadbeefu);
+        const auto err = expectFailure([&] { (void)loadScene(badHeaderFlags, {.sourceName = "flags.pack"}); },
+                                       "nonzero headerFlags");
+        checkContains(err, "flags.pack", "nonzero headerFlags");
+        checkContains(err, "headerFlags", "nonzero headerFlags");
+        checkContains(err, "0xdeadbeef", "nonzero headerFlags");
+        checkContains(err, "v1..v2", "nonzero headerFlags");
+        checkContains(err, "compile.mjs", "nonzero headerFlags");
+
+        const auto truncErr = expectFailure(
+            [&] { (void)loadScene(std::span(bytes).first(12), {.sourceName = "broken.pack"}); },
+            "damaged sourceName");
+        checkContains(truncErr, "broken.pack", "damaged sourceName");
+        checkContains(truncErr, "Truncated asset pack", "damaged sourceName");
+    }
+
+    // 6. Additive extension compatibility (material lobes: LOBE chunk with tag, version, flags, length).
+    {
+        // Simulated additive per-material lobe payload (16 bytes).
+        const std::array<float, 4> lobes{0.8f, 0.25f, 0.5f, 0.1f};
+        const auto payload = std::as_bytes(std::span(lobes));
+
+        // Optional additive chunk (flags = 0, version = 2): older v2 reader skips safely and loads base PBR.
+        const auto optionalPack = withExtension(bytes, "LOBE", 2u, ExtensionFlag::none, payload);
+        PackInfo optInfo;
+        const auto decoded = loadScene(optionalPack, {.validateSurface = true, .info = &optInfo});
+        check(optInfo.skippedOptionalExtensions == 1 && decoded.nodes.size() == baseline.nodes.size() &&
+                  decoded.draws.size() == baseline.draws.size() &&
+                  decoded.materials.size() == baseline.materials.size() &&
+                  decoded.vertices.size() == baseline.vertices.size() &&
+                  decoded.indices == baseline.indices,
+              "Optional additive LOBE extension broke v2 reader");
+
+        // Required additive chunk (flags = required): older v2 reader rejects by name.
+        const auto requiredPack = withExtension(bytes, "LOBE", 2u, ExtensionFlag::required, payload);
+        const auto err =
+            expectFailure([&] { (void)loadScene(requiredPack, {.sourceName = "lobes.pack"}); }, "required LOBE");
+        checkContains(err, "lobes.pack", "required LOBE");
+        checkContains(err, "v2", "required LOBE");
+        checkContains(err, "LOBE", "required LOBE");
+        checkContains(err, "v1..v2", "required LOBE");
+        checkContains(err, "compile.mjs", "required LOBE");
+
+        // Unknown chunk flag bits (e.g. bit 1) and chunk version 0 must be rejected by name (M1).
+        const auto badFlagsPack = withExtension(bytes, "LOBE", 2u, 1u << 1, payload);
+        const auto errFlags = expectFailure(
+            [&] { (void)loadScene(badFlagsPack, {.sourceName = "badflag.pack"}); }, "unknown chunk flags");
+        checkContains(errFlags, "badflag.pack", "unknown chunk flags");
+        checkContains(errFlags, "LOBE", "unknown chunk flags");
+        checkContains(errFlags, "extension flags", "unknown chunk flags");
+        checkContains(errFlags, "0x00000002", "unknown chunk flags");
+
+        const auto zeroVerPack = withExtension(bytes, "LOBE", 0u, ExtensionFlag::none, payload);
+        const auto errZero = expectFailure(
+            [&] { (void)loadScene(zeroVerPack, {.sourceName = "zerover.pack"}); }, "chunk version 0");
+        checkContains(errZero, "zerover.pack", "chunk version 0");
+        checkContains(errZero, "LOBE", "chunk version 0");
+
+        // Truncated optional extension payload must fail cleanly.
+        const auto truncExt = std::span(optionalPack).first(optionalPack.size() - 1);
+        (void)expectFailure([&] { (void)loadScene(truncExt); }, "truncated extension payload");
+    }
+}
+
+void fuzzScenePack(const std::vector<std::byte>& valid) {
+    auto tryLoad = [](std::span<const std::byte> data) {
+        try {
+            auto scene = loadScene(data);
+            // If a mutated pack still validates as legal, verify all references stay in bounds.
+            for (const auto& draw : scene.draws) {
+                check(draw.node < scene.nodes.size() && draw.material < scene.materials.size(),
+                      "Fuzz draw out of range");
+                check(draw.firstIndex <= scene.indices.size() &&
+                          draw.indexCount <= scene.indices.size() - draw.firstIndex,
+                      "Fuzz draw index range out of bounds");
+            }
+            for (const auto idx : scene.indices)
+                check(idx < scene.vertices.size(), "Fuzz index out of range");
+        } catch (const std::runtime_error&) {
+            // Expected rejection.
+        }
+    };
+
+    // Exhaustive prefix truncations: every length 0..size-1 must reject cleanly.
+    for (size_t len = 0; len < valid.size(); ++len) {
+        (void)expectFailure([&] { (void)loadScene(std::span(valid).first(len)); }, "prefix truncation");
+    }
+
+    // Single-bit flips: all 8 bits at every byte offset across the entire pack (M6).
+    std::vector<std::byte> mutated = valid;
+    for (size_t i = 0; i < valid.size(); ++i) {
+        for (int b = 0; b < 8; ++b) {
+            mutated[i] = valid[i] ^ static_cast<std::byte>(1u << b);
+            tryLoad(mutated);
+            mutated[i] = valid[i];
+        }
+    }
+
+    // Deterministic PRNG multi-byte mutations, count overflows, and trailing junk.
+    uint64_t rng = 0x52415953594e4150ULL;
+    auto next = [&]() {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        return rng;
+    };
+    for (int trial = 0; trial < 2000; ++trial) {
+        mutated = valid;
+        const auto mode = next() % 5;
+        if (mode == 0) {
+            const size_t flips = 1 + (next() % 6);
+            for (size_t f = 0; f < flips; ++f) {
+                const size_t pos = static_cast<size_t>(next() % mutated.size());
+                mutated[pos] ^= static_cast<std::byte>(1u << (next() % 8));
+            }
+        } else if (mode == 1) {
+            // Overwrite a 4-byte word with extreme boundary counts or NaN.
+            const size_t pos = static_cast<size_t>(next() % (mutated.size() - 3));
+            constexpr std::array<uint32_t, 5> extremes{0u, 1u, 0x7fffffffu, 0xffffffffu, 0x7fc00000u};
+            writeU32(mutated, pos, extremes[static_cast<size_t>(next() % extremes.size())]);
+        } else if (mode == 2) {
+            const size_t cut = static_cast<size_t>(next() % mutated.size());
+            mutated.resize(cut);
+        } else if (mode == 3) {
+            const size_t extra = 1 + static_cast<size_t>(next() % 32);
+            for (size_t e = 0; e < extra; ++e)
+                mutated.push_back(static_cast<std::byte>(next() & 0xffu));
+        } else {
+            // Mutate header version / feature / toolRevision length bytes specifically.
+            const size_t pos = static_cast<size_t>(next() % std::min<size_t>(mutated.size(), 48));
+            mutated[pos] = static_cast<std::byte>(next() & 0xffu);
+        }
+        tryLoad(mutated);
+    }
+}
+} // namespace
+
+int main(int argc, char** argv) try {
+    check(argc == 2, "Usage: engine-pack-stability-tests <studio.pack>");
+    const std::filesystem::path path(argv[1]);
+    const auto bytes = readAll(path);
+    testMetadataAndErrors(path, bytes);
+    fuzzScenePack(bytes);
+    const std::array<float, 4> lobes{0.5f, 0.2f, 0.3f, 0.1f};
+    fuzzScenePack(withExtension(bytes, "LOBE", 2u, ExtensionFlag::none, std::as_bytes(std::span(lobes))));
+    return 0;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 1;
+}

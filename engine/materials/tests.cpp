@@ -288,12 +288,13 @@ void snapshot() {
 #endif
 }
 
-// Lobe fields: v1 stays v1, lobes write v2, v1 with lobes is refused, apply reaches Material::lobes.
+// Lobe fields: stock surfaces write none, lobes round-trip in v2, a v1 document with lobes is
+// refused while the same document without them parses, apply reaches Material::lobes.
 void lobeFields(const Scope& scope) {
     Library plain;
     plain.define("Paint", {.roughness = .4f});
     const auto v1 = serializeLibrary(plain, scope);
-    require(v1.contains("engine.materials.v1") && !v1.contains("transmission"), "Stock library stays v1");
+    require(!v1.contains("transmission") && !v1.contains("sheen"), "Stock library writes no lobe fields");
     Library glass;
     Patch window{.roughness = .05f};
     window.transmission = 1;
@@ -318,9 +319,16 @@ void lobeFields(const Scope& scope) {
                 velvet.sheenColour == glm::vec3(.8f, .2f, .2f) && velvet.sheenRoughness == .5f,
             "Lobe inheritance");
     require(std::isinf(decoded.resolve("Clear").attenuationDistance), "Infinite attenuation");
-    auto downgraded = v2;
-    downgraded.replace(downgraded.find("engine.materials.v2"), 19, "engine.materials.v1");
-    rejects([&] { (void)parseLibrary(downgraded, scope); });
+    const auto asV1 = [](std::string text) {
+        auto doc = Json::parse(text);
+        doc["format"] = "engine.materials.v1";
+        doc.erase("version");
+        doc.erase("requiredFeatures");
+        doc.erase("toolRevision");
+        return doc.dump();
+    };
+    (void)parseLibrary(asV1(v1), scope); // The control: a v1 document without lobes parses.
+    rejects([&] { (void)parseLibrary(asV1(v2), scope); });
     auto newer = v2;
     newer.replace(newer.find("engine.materials.v2"), 19, "engine.materials.v3");
     rejects([&] { (void)parseLibrary(newer, scope); });
@@ -360,6 +368,95 @@ void sidecar() {
         rejects([&] { (void)parseLibrary(bad.dump(), scope); });
     }
     lobeFields(scope);
+
+    // Self-identification metadata, legacy v1 compatibility, additive extensions, and version/feature errors.
+    MaterialDocInfo v2Info;
+    (void)parseLibrary(json, scope, "look.materials.json", &v2Info);
+    require(v2Info.format == "engine.materials.v2" && v2Info.version == 2 &&
+                v2Info.requiredFeatures.empty() && v2Info.toolRevision == kMaterialToolRevision,
+            "Unexpected v2 material library metadata");
+
+    // Legacy v1 document still parses cleanly.
+    auto v1Doc = Json::parse(json);
+    v1Doc["format"] = "engine.materials.v1";
+    v1Doc.erase("version");
+    v1Doc.erase("requiredFeatures");
+    v1Doc.erase("toolRevision");
+    MaterialDocInfo v1Info;
+    const auto v1Parsed = parseLibrary(v1Doc.dump(), scope, "legacy.materials.json", &v1Info);
+    require(v1Info.version == 1 && v1Parsed.resolve("Cover") == decoded.resolve("Cover"),
+            "Legacy v1 material library compatibility failed");
+
+    // Additive optional material extensions are skipped cleanly by v2 reader.
+    auto withOptExt = Json::parse(json);
+    withOptExt["materials"]["Cover"]["extensions"] = {
+        {"KHR_materials_sheen", {{"sheenRoughnessFactor", 0.4}}},
+    };
+    const auto optParsed = parseLibrary(withOptExt.dump(), scope, "sheen.materials.json");
+    require(optParsed.resolve("Cover") == decoded.resolve("Cover"),
+            "Optional additive material extensions broke v2 reader");
+
+    // Non-canonical version spelling (v01, v0) must be rejected (M11), and damaged JSON names file (M2).
+    auto nonCanon = Json::parse(json);
+    nonCanon["format"] = "engine.materials.v01";
+    nonCanon.erase("version");
+    nonCanon.erase("requiredFeatures");
+    nonCanon.erase("toolRevision");
+    rejects([&] { (void)parseLibrary(nonCanon.dump(), scope, "padded.materials.json"); });
+    nonCanon["format"] = "engine.materials.v0";
+    rejects([&] { (void)parseLibrary(nonCanon.dump(), scope, "zero.materials.json"); });
+    {
+        bool namedDamage = false;
+        try {
+            (void)parseLibrary("{not json", scope, "damaged.materials.json");
+        } catch (const std::invalid_argument& e) {
+            namedDamage = std::string_view(e.what()).find("damaged.materials.json: ") == 0;
+        }
+        require(namedDamage, "Damaged material JSON must name sourceName");
+    }
+
+    // Newer v3 format and unknown requiredFeatures must fail naming file, version, reader version and rebuild hint.
+    auto expectNamedError = [&](const std::string& input, std::string_view file,
+                                std::initializer_list<std::string_view> needles) {
+        try {
+            (void)parseLibrary(input, scope, file);
+        } catch (const std::invalid_argument& e) {
+            const std::string_view msg(e.what());
+            for (const auto needle : needles)
+                require(msg.find(needle) != std::string_view::npos, "Missing diagnostic token in material error");
+            return;
+        }
+        throw std::runtime_error("Accepted incompatible material sidecar");
+    };
+    auto v3Doc = Json::parse(json);
+    v3Doc["format"] = "engine.materials.v3";
+    v3Doc["version"] = 3;
+    expectNamedError(v3Doc.dump(), "future.materials.json",
+                     {"future.materials.json", "v3", "v1..v2", "from-gltf.mjs"});
+
+    auto reqFeat = Json::parse(json);
+    reqFeat["requiredFeatures"] = Json::array({"transmission"});
+    expectNamedError(reqFeat.dump(), "glass.materials.json",
+                     {"glass.materials.json", "v2", "transmission", "v1..v2", "from-gltf.mjs"});
+
+    // Fuzz truncations and random byte mutations without crash.
+    for (size_t cut = 0; cut < json.size(); cut += std::max<size_t>(1, json.size() / 64))
+        rejects([&] { (void)parseLibrary(std::string_view(json).substr(0, cut), scope); });
+    uint64_t rng = 0x4d41545349444543ULL;
+    auto next = [&]() {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        return rng;
+    };
+    for (int trial = 0; trial < 300; ++trial) {
+        auto mutated = json;
+        mutated[static_cast<size_t>(next() % mutated.size())] ^= static_cast<char>(1u << (next() % 8));
+        try {
+            (void)parseLibrary(mutated, scope);
+        } catch (const std::invalid_argument&) {
+        }
+    }
 }
 #endif
 #ifdef MATERIAL_EDITOR_TESTS
@@ -505,6 +602,15 @@ void verifyImport(const char* pack, const char* json) {
 } // namespace
 
 int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv) try {
+    if (argc == 2 && std::string_view(argv[1]) == "--io-only") {
+#ifdef MATERIAL_IO_TESTS
+        sidecar();
+        snapshot();
+        return 0;
+#else
+        throw std::runtime_error("engine-material-tests built without MATERIAL_IO_TESTS");
+#endif
+    }
 #ifdef MATERIAL_GLTF_TESTS
     if (argc == 3) {
         verifyImport(argv[1], argv[2]);

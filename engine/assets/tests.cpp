@@ -64,20 +64,28 @@ void verify(const std::filesystem::path& path) {
         std::memcpy(&bad.at(offset), &count, sizeof(count));
         corrupt(bad);
     };
-    badCount(8, 65536); // Legal count with nowhere near enough data.
-    badCount(16, 16384);
-    badCount(20, 4097);
-    badCount(24, 16'000'001);
-    badCount(28, 96'000'001);
+    const auto isV2 = bytes.size() >= 24 && bytes.substr(0, 8) == "SCENE002";
+    uint32_t revLen = 0;
+    if (isV2)
+        std::memcpy(&revLen, &bytes.at(20), sizeof(revLen));
+    const size_t countsOffset = isV2 ? 24u + revLen : 8u;
+    const size_t recordsOffset = countsOffset + 24u;
+    const size_t trailerBytes = isV2 ? 4u : 0u;
+
+    badCount(countsOffset + 0, 65536); // Legal count with nowhere near enough data.
+    badCount(countsOffset + 8, 16384);
+    badCount(countsOffset + 12, 4097);
+    badCount(countsOffset + 16, 16'000'001);
+    badCount(countsOffset + 20, 96'000'001);
     // Albedo follows eleven factors. The image table only contains index zero.
-    const auto material = bytes.find(scene.materials.front().name, 32);
+    const auto material = bytes.find(scene.materials.front().name, recordsOffset);
     require(material != std::string::npos, "Missing material name");
     const auto map = material + scene.materials.front().name.size() + 11 * sizeof(float);
     bytes.at(map) = 1;
     corrupt(bytes);
     bytes.at(map) = 0;
     // Both generators end the image table with the single shared card map.
-    const auto format = bytes.size() - image.bytes.size() - 8;
+    const auto format = bytes.size() - trailerBytes - image.bytes.size() - 8;
     const auto mesh = format - 8 - image.name.size() - 4 - scene.indices.size() * sizeof(uint32_t) -
                       scene.vertices.size() * sizeof(engine::render::Vertex);
     auto replace = [&](size_t offset, const auto& value, bool strict = true) {
@@ -109,7 +117,7 @@ void verify(const std::filesystem::path& path) {
     for (const auto lane : {3, 6, 9, 15})
         replace(mesh + lane * sizeof(float), std::numeric_limits<float>::quiet_NaN());
     // Make the first node its own parent. Locate the field after the variable-length name.
-    const auto nodeName = bytes.find(scene.nodes.front().name, 32);
+    const auto nodeName = bytes.find(scene.nodes.front().name, recordsOffset);
     require(nodeName != std::string::npos, "Missing node name");
     std::fill_n(bytes.begin() + nodeName + scene.nodes.front().name.size(), 4, char{});
     corrupt(bytes);
@@ -152,9 +160,11 @@ void verifyPlain(const std::filesystem::path& path) {
 }
 } // namespace
 
-// Packs from lobes-tests.mjs: the LOBES001 section loads into Material::lobes, a stock pack
-// has none, and a damaged section is refused.
+// Packs from lobes-tests.mjs: the LOBE chunk loads into Material::lobes, a stock pack has
+// none, and a damaged chunk is refused. Damaged synthetic chunks are in stability-tests.cpp.
 static void verifyLobes(const std::filesystem::path& dir) {
+    // The LOBE chunk header: tag, version 1, flags 0. No fixture name contains these bytes.
+    const std::string lobeHeader("LOBE\x01\0\0\0\0\0\0\0", 12);
     const auto scene = loadScene(dir / "all.pack");
     const auto find = [&](std::string_view name) -> const engine::render::Material& {
         const auto it = std::ranges::find(scene.materials, name, &engine::render::Material::name);
@@ -172,7 +182,7 @@ static void verifyLobes(const std::filesystem::path& dir) {
     const auto& metal = find("Brushed metal").lobes;
     require(std::abs(metal.anisotropy - .8f) < 1e-6f && metal.anisotropyRotation == .5f, "Brushed lobes");
     require(!find("Floor").lobes.active(), "The floor is stock");
-    // LOBES002: the maps of the patterned materials, uncompressed and UASTC. The anisotropy map
+    // The maps of the patterned materials, uncompressed and UASTC. The anisotropy map
     // is on UV1 and stays -1.
     for (const auto* name : {"maps-fast.pack", "maps-compressed.pack"}) {
         const auto maps = loadScene(dir / name);
@@ -187,10 +197,10 @@ static void verifyLobes(const std::filesystem::path& dir) {
                 "Colour and linear lobe maps share a format");
         std::ifstream input(dir / name, std::ios::binary);
         std::string bytes(std::istreambuf_iterator<char>(input), {});
-        const auto at = bytes.rfind("LOBES002");
-        require(at != std::string::npos, "Missing LOBES002");
+        const auto at = bytes.find(lobeHeader);
+        require(at != std::string::npos, "Missing LOBE chunk");
         const int32_t outside = int32_t(maps.textures.size());
-        std::memcpy(bytes.data() + at + 12 + 4 + 17 * 4, &outside, 4); // First record's transmission map.
+        std::memcpy(bytes.data() + at + 20 + 4 + 17 * 4, &outside, 4); // First record's transmission map.
         const auto invalid = (dir / "maps.invalid").string();
         std::ofstream(invalid, std::ios::binary).write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
         rejects([&] { (void)loadScene(invalid); });
@@ -200,24 +210,22 @@ static void verifyLobes(const std::filesystem::path& dir) {
 
     std::ifstream input(dir / "all.pack", std::ios::binary);
     const std::string bytes(std::istreambuf_iterator<char>(input), {});
-    const auto at = bytes.rfind("LOBES001");
-    require(at != std::string::npos, "Missing lobe section");
+    const auto at = bytes.find(lobeHeader);
+    require(at != std::string::npos, "Missing LOBE chunk");
+    const size_t record = at + 20; // After the 16-byte chunk header and the record count.
     const auto invalid = (dir / "all.invalid").string();
     const auto corrupt = [&](std::string data) {
         std::ofstream(invalid, std::ios::binary).write(data.data(), static_cast<std::streamsize>(data.size()));
         rejects([&] { (void)loadScene(invalid); });
     };
     corrupt(bytes.substr(0, bytes.size() - 1)); // Truncated
-    corrupt(bytes + "x");                       // Trailing data after the section
-    auto magic = bytes;
-    magic[at + 7] = '3'; // An unknown section version
-    corrupt(magic);
+    corrupt(bytes + "x");                       // Trailing data after the table
     auto repeated = bytes; // The second record names the first record's material.
-    std::memcpy(repeated.data() + at + 12 + 72, repeated.data() + at + 12, 4);
+    std::memcpy(repeated.data() + record + 96, repeated.data() + record, 4);
     corrupt(repeated);
     auto ior = bytes; // ior 0.5 in the first record
     const float half = .5f;
-    std::memcpy(ior.data() + at + 12 + 4 + 4, &half, 4);
+    std::memcpy(ior.data() + record + 4 + 4, &half, 4);
     corrupt(ior);
     // Negative control: an unchanged copy loads.
     std::ofstream(invalid, std::ios::binary).write(bytes.data(), static_cast<std::streamsize>(bytes.size()));

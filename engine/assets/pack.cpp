@@ -4,6 +4,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstdio>
 #include <limits>
 #include <string_view>
 
@@ -12,6 +13,56 @@ using namespace engine::render;
 namespace {
 static_assert(std::endian::native == std::endian::little);
 static_assert(sizeof(glm::mat4) == 64 && sizeof(glm::vec3) == 12 && sizeof(Draw) == 40);
+
+constexpr std::string_view kRebuildHint =
+    "Rebuild from source with: node engine/assets/compile.mjs <source.glb> <out.pack> (or ./dev build --clean)";
+
+std::string hex32(uint32_t value) {
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), "0x%08x", value);
+    return buf;
+}
+
+std::string fileLabel(std::string_view sourceName) {
+    return sourceName.empty() ? std::string("scene pack") : std::string(sourceName);
+}
+
+bool parseSceneMagicVersion(std::string_view magic, uint32_t& outVersion) {
+    if (magic.size() != 8 || magic.substr(0, 5) != "SCENE")
+        return false;
+    uint32_t v = 0;
+    for (size_t i = 5; i < 8; ++i) {
+        const char c = magic[i];
+        if (c < '0' || c > '9')
+            return false;
+        v = v * 10u + static_cast<uint32_t>(c - '0');
+    }
+    outVersion = v;
+    return true;
+}
+
+std::string_view rebuildFor(const ReadOptions& options) {
+    return options.rebuildHint.empty() ? kRebuildHint : options.rebuildHint;
+}
+
+[[noreturn]] void throwVersionMismatch(std::string_view sourceName, uint32_t fileVersion,
+                                       std::string_view rebuild = kRebuildHint) {
+    const std::string src = fileLabel(sourceName);
+    const std::string rel = fileVersion > kMaxSceneVersion ? "is newer than this reader" : "is not supported by this reader";
+    throw std::runtime_error(src + ": scene pack format v" + std::to_string(fileVersion) + " " + rel +
+                             " (reader supports v" + std::to_string(kMinSceneVersion) + "..v" +
+                             std::to_string(kMaxSceneVersion) + "). " + std::string(rebuild));
+}
+
+std::string prefixSource(std::string_view sourceName, const char* message) {
+    const std::string text(message ? message : "");
+    if (sourceName.empty())
+        return text;
+    const std::string prefix = std::string(sourceName) + ": ";
+    if (text.size() >= prefix.size() && text.compare(0, prefix.size(), prefix) == 0)
+        return text;
+    return prefix + text;
+}
 
 bool bounded(glm::vec3 v, float limit) {
     return glm::all(glm::lessThan(glm::abs(v), glm::vec3(limit)));
@@ -85,34 +136,21 @@ Texture readTexture(Reader& file) {
     file.array(t.bytes, static_cast<size_t>(bytes));
     return t;
 }
-} // namespace
 
-Scene loadScene(const std::filesystem::path& path, ReadOptions options) {
-    Reader file(path);
-    return readScene(file, options);
-}
-
-Scene loadScene(std::span<const std::byte> bytes, ReadOptions options) {
-    Reader file(bytes);
-    return readScene(file, options);
-}
-
-// The optional LOBES001 section after the textures (engine/assets/lobes.mjs). One record per
-// material with lobes: its index and 17 floats. attenuationDistance 0 means infinite.
-// LOBES002 adds six int32 map indices per record, -1 for none.
-static void readLobes(Reader& file, std::vector<render::Material>& materials, uint32_t textures) {
-    // Anything else after the textures is still refused as trailing data.
-    require(file.left() >= 12, "Trailing data in asset pack");
-    const auto magic = file.scalar<std::array<char, 8>>();
-    const std::string_view name(magic.data(), magic.size());
-    require(name == "LOBES001" || name == "LOBES002", "Trailing data in asset pack");
-    const bool maps = name == "LOBES002";
-    const auto records = file.count(static_cast<uint32_t>(materials.size()));
-    file.requireBytes(uint64_t(records) * (4 + 17 * 4 + (maps ? 6 * 4 : 0)));
+// The LOBE chunk, version 1 (engine/assets/lobes.mjs lobeSection): a record count, then per
+// material with lobes its index, 17 floats (attenuationDistance 0 means infinite) and six int32
+// texture indices, -1 for none. Reads exactly byteLength bytes.
+void readLobes(Reader& file, uint32_t byteLength, std::vector<render::Material>& materials, uint32_t textures) {
+    constexpr uint32_t record = 4 + 17 * 4 + 6 * 4;
+    require(byteLength >= 4, "the chunk is shorter than its record count");
+    const auto records = file.scalar<uint32_t>();
+    require(records >= 1 && records <= materials.size(), "invalid record count");
+    require(uint64_t(byteLength) == 4 + uint64_t(records) * record, "the chunk length does not match its records");
     std::vector<bool> seen(materials.size());
     for (uint32_t r = 0; r < records; ++r) {
-        const auto index = file.count(static_cast<uint32_t>(materials.size()) - 1, 0);
-        require(!seen[index], "Repeated material lobes");
+        const auto index = file.scalar<uint32_t>();
+        require(index < materials.size(), "material index past the material count");
+        require(!seen[index], "repeated material");
         seen[index] = true;
         render::MaterialLobes l;
         l.transmission = file.scalar<float>();
@@ -128,12 +166,10 @@ static void readLobes(Reader& file, std::vector<render::Material>& materials, ui
         l.specularColour = file.scalar<glm::vec3>();
         l.anisotropy = file.scalar<float>();
         l.anisotropyRotation = file.scalar<float>();
-        if (maps) {
-            for (int* map : {&l.transmissionMap, &l.sheenColourMap, &l.sheenRoughnessMap, &l.anisotropyMap,
-                             &l.specularMap, &l.specularColourMap}) {
-                *map = file.scalar<int32_t>();
-                require(*map >= -1 && *map < int64_t(textures), "Invalid material lobe map");
-            }
+        for (int* map : {&l.transmissionMap, &l.sheenColourMap, &l.sheenRoughnessMap, &l.anisotropyMap,
+                         &l.specularMap, &l.specularColourMap}) {
+            *map = file.scalar<int32_t>();
+            require(*map >= -1 && *map < int64_t(textures), "lobe map index past the texture count");
         }
         try {
             render::lobes::validate(l, materials[index].name);
@@ -144,9 +180,149 @@ static void readLobes(Reader& file, std::vector<render::Material>& materials, ui
     }
 }
 
-Scene readScene(Reader& file, ReadOptions options) {
+// Reads the LOBE chunk it knows (version 1), skips and counts any other optional chunk, and
+// refuses a required one by name. A LOBE chunk of another version is optional data this reader
+// cannot draw: it is skipped and counted, and the materials keep their base surface.
+uint32_t readExtensions(Reader& file, std::string_view sourceName, uint32_t version, std::string_view rebuild,
+                        std::vector<render::Material>& materials, uint32_t textures) {
+    bool lobes = false;
+    const uint32_t extCount = file.count(64, 0);
+    file.requireBytes(static_cast<uint64_t>(extCount) * 16ULL);
+    uint32_t skippedOptional = 0;
+    for (uint32_t i = 0; i < extCount; ++i) {
+        const auto tag = file.scalar<std::array<char, 4>>();
+        for (char c : tag)
+            require(c >= 0x21 && c <= 0x7e, "Invalid extension tag in scene pack");
+        const uint32_t chunkVersion = file.scalar<uint32_t>();
+        const uint32_t flags = file.scalar<uint32_t>();
+        const uint32_t byteLength = file.scalar<uint32_t>();
+        const std::string tagStr(tag.data(), tag.size());
+        if (chunkVersion == 0) {
+            throw std::runtime_error(fileLabel(sourceName) + ": scene pack v" + std::to_string(version) +
+                                     " extension '" + tagStr + "' has invalid chunk version 0. " +
+                                     std::string(rebuild));
+        }
+        const uint32_t unknownFlags = flags & ~ExtensionFlag::knownMask;
+        if (unknownFlags != 0) {
+            throw std::runtime_error(fileLabel(sourceName) + ": scene pack v" + std::to_string(version) +
+                                     " extension '" + tagStr + "' has unsupported extension flags " +
+                                     hex32(unknownFlags) + " (reader supports v" +
+                                     std::to_string(kMinSceneVersion) + "..v" + std::to_string(kMaxSceneVersion) +
+                                     ", flag mask " + hex32(ExtensionFlag::knownMask) + "). " + std::string(rebuild));
+        }
+        require(byteLength <= 64u * 1024u * 1024u, "Oversized extension payload in scene pack");
+        if (byteLength > file.bytesRemaining())
+            throw std::runtime_error(fileLabel(sourceName) + ": scene pack v" + std::to_string(version) +
+                                     " extension '" + tagStr + "' v" + std::to_string(chunkVersion) +
+                                     " is longer than the file (Truncated asset pack). " + std::string(rebuild));
+        if (tagStr == "LOBE" && chunkVersion == 1) {
+            const std::string where = fileLabel(sourceName) + ": scene pack v" + std::to_string(version) +
+                                      " extension 'LOBE' v1: ";
+            if (lobes)
+                throw std::runtime_error(where + "repeated chunk. " + std::string(rebuild));
+            lobes = true;
+            try {
+                readLobes(file, byteLength, materials, textures);
+            } catch (const Cancelled&) {
+                throw;
+            } catch (const std::runtime_error& error) {
+                throw std::runtime_error(where + error.what() + ". " + std::string(rebuild));
+            }
+            continue;
+        }
+        if ((flags & ExtensionFlag::required) != 0) {
+            throw std::runtime_error(fileLabel(sourceName) + ": scene pack v" + std::to_string(version) +
+                                     " requires unsupported extension '" + tagStr + "' v" +
+                                     std::to_string(chunkVersion) + " (reader supports v" +
+                                     std::to_string(kMinSceneVersion) + "..v" + std::to_string(kMaxSceneVersion) +
+                                     "). " + std::string(rebuild));
+        }
+        file.skip(byteLength);
+        ++skippedOptional;
+    }
+    return skippedOptional;
+}
+} // namespace
+
+Scene loadScene(const std::filesystem::path& path, ReadOptions options) {
+    const std::string pathLabel = path.string();
+    if (options.sourceName.empty())
+        options.sourceName = pathLabel;
+    Reader file(path);
+    return readScene(file, options);
+}
+
+Scene loadScene(std::span<const std::byte> bytes, ReadOptions options) {
+    Reader file(bytes);
+    return readScene(file, options);
+}
+
+static Scene readSceneImpl(Reader& file, ReadOptions options) {
+    const std::string_view rebuild = rebuildFor(options);
     const auto header = file.scalar<std::array<char, 8>>();
-    require(std::string_view(header.data(), header.size()) == options.magic, "Unsupported scene pack");
+    const std::string_view magic(header.data(), header.size());
+    PackInfo info;
+    info.magic.assign(magic);
+
+    uint32_t version = 0;
+    if (options.magic.empty()) {
+        uint32_t parsed = 0;
+        if (!parseSceneMagicVersion(magic, parsed))
+            throw std::runtime_error("Unsupported scene pack");
+        if (parsed < kMinSceneVersion || parsed > kMaxSceneVersion)
+            throwVersionMismatch(options.sourceName, parsed, rebuild);
+        version = parsed;
+    } else {
+        if (magic != options.magic) {
+            uint32_t parsed = 0;
+            uint32_t wanted = 0;
+            if (parseSceneMagicVersion(options.magic, wanted) && parseSceneMagicVersion(magic, parsed) &&
+                parsed > kMaxSceneVersion)
+                throwVersionMismatch(options.sourceName, parsed, rebuild);
+            throw std::runtime_error("Unsupported scene pack");
+        }
+        if (options.formatVersion != 0) {
+            if (options.formatVersion < kMinSceneVersion || options.formatVersion > kMaxSceneVersion)
+                throwVersionMismatch(options.sourceName, options.formatVersion, rebuild);
+            version = options.formatVersion;
+        } else {
+            uint32_t parsed = 0;
+            if (parseSceneMagicVersion(magic, parsed)) {
+                if (parsed < kMinSceneVersion || parsed > kMaxSceneVersion)
+                    throwVersionMismatch(options.sourceName, parsed, rebuild);
+                version = parsed;
+            } else {
+                version = kMaxSceneVersion;
+            }
+        }
+    }
+
+    info.version = version;
+    if (version >= 2) {
+        const uint32_t headerVersion = file.scalar<uint32_t>();
+        if (headerVersion != version)
+            throwVersionMismatch(options.sourceName, headerVersion, rebuild);
+        info.requiredFeatures = file.scalar<uint32_t>();
+        const uint32_t unknownFeatures = info.requiredFeatures & ~SceneFeature::knownMask;
+        if (unknownFeatures != 0) {
+            throw std::runtime_error(fileLabel(options.sourceName) + ": scene pack v" + std::to_string(version) +
+                                     " requires unsupported feature bits " + hex32(unknownFeatures) +
+                                     " (reader supports v" + std::to_string(kMinSceneVersion) + "..v" +
+                                     std::to_string(kMaxSceneVersion) + ", feature mask " +
+                                     hex32(SceneFeature::knownMask) + "). " + std::string(rebuild));
+        }
+        info.headerFlags = file.scalar<uint32_t>();
+        if (info.headerFlags != 0) {
+            throw std::runtime_error(fileLabel(options.sourceName) + ": scene pack v" + std::to_string(version) +
+                                     " has unsupported headerFlags " + hex32(info.headerFlags) +
+                                     " (reader supports v" + std::to_string(kMinSceneVersion) + "..v" +
+                                     std::to_string(kMaxSceneVersion) + ", headerFlags 0x00000000). " +
+                                     std::string(rebuild));
+        }
+        info.toolRevision = file.string(128, 0);
+        require(info.toolRevision.find('\0') == std::string::npos, "Invalid tool revision in scene pack");
+    }
+
     const auto limit = options.coordinateLimit;
     require(std::isfinite(limit) && limit > 0, "Invalid coordinate limit");
     Scene scene;
@@ -161,8 +337,12 @@ Scene readScene(Reader& file, ReadOptions options) {
     // Require space for all fixed fields, one-byte names and at least one
     // RGBA8 texel per image before any count can drive a vector allocation.
     constexpr uint64_t name = 4 + 1;
-    file.requireBytes(nodes * (name + 4 + 64) + drawCount * 40ULL + materials * (name + 11 * 4 + 5 * 4) +
-                      textures * (name + 16 + 4) + vertices * 64ULL + indices * 4ULL);
+    file.requireBytes(static_cast<uint64_t>(nodes) * (name + 4 + 64) +
+                      static_cast<uint64_t>(drawCount) * 40ULL +
+                      static_cast<uint64_t>(materials) * (name + 11 * 4 + 5 * 4) +
+                      static_cast<uint64_t>(textures) * (name + 16 + 4) +
+                      static_cast<uint64_t>(vertices) * 64ULL + static_cast<uint64_t>(indices) * 4ULL +
+                      (version >= 2 ? 4ULL : 0ULL));
     scene.nodes.resize(nodes);
     scene.materials.resize(materials);
 
@@ -220,11 +400,26 @@ Scene readScene(Reader& file, ReadOptions options) {
     scene.textures.reserve(textures);
     for (uint32_t i = 0; i < textures; ++i)
         scene.textures.push_back(readTexture(file));
-    if (file.left())
-        readLobes(file, scene.materials, textures);
+    if (version >= 2)
+        info.skippedOptionalExtensions =
+            readExtensions(file, options.sourceName, version, rebuild, scene.materials, textures);
     file.finish();
     if (options.validateSurface)
         validateSurface(scene);
+    if (options.info)
+        *options.info = std::move(info);
     return scene;
+}
+
+Scene readScene(Reader& file, ReadOptions options) {
+    try {
+        return readSceneImpl(file, options);
+    } catch (const Cancelled&) {
+        throw;
+    } catch (const std::runtime_error& error) {
+        if (options.sourceName.empty())
+            throw;
+        throw std::runtime_error(prefixSource(options.sourceName, error.what()));
+    }
 }
 } // namespace engine::assets

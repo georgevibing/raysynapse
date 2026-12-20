@@ -20,10 +20,13 @@ import {
 import { extractCamera } from './glb-camera.mjs';
 // A byte copy of engine/assets/lobes.mjs. pack-glb.test.mjs keeps them identical.
 import { gltfLobes, LOBE_EXTENSIONS, lobeSection, lobeTextures } from './lobes.mjs';
+import { TOOL_REVISION } from './tool-revision.mjs';
 
 export { buildImportReportFromError, formatImportReportText, formatImportSummary, inspectGlb };
 
-const SCENE_MAGIC = new Uint8Array([0x53, 0x43, 0x45, 0x4e, 0x45, 0x30, 0x30, 0x31]); // 'SCENE001'
+const SCENE_MAGIC = new Uint8Array([0x53, 0x43, 0x45, 0x4e, 0x45, 0x30, 0x30, 0x32]); // 'SCENE002'
+const SCENE_VERSION = 2;
+const VIEWER_TOOL_REVISION = TOOL_REVISION;
 const FORMAT_RGBA8 = 0;
 const FORMAT_SRGB8 = 1;
 
@@ -2049,8 +2052,8 @@ function buildPrimitiveGeometry({
       const s = Math.sin(mapping.rotation);
       const transformed = new Float32Array(rawUvs.length);
       for (let i = 0; i < rawUvs.length; i += 2) {
-        const u = ou + c * su * rawUvs[i] - s * sv * rawUvs[i + 1];
-        const v = ov + s * su * rawUvs[i] + c * sv * rawUvs[i + 1];
+        const u = ou + c * su * rawUvs[i] + s * sv * rawUvs[i + 1];
+        const v = ov - s * su * rawUvs[i] + c * sv * rawUvs[i + 1];
         if (!isFiniteF32(u) || !isFiniteF32(v)) {
           throw new Error('KHR_texture_transform produced non-finite UV coordinates');
         }
@@ -2405,8 +2408,10 @@ function serializeScene001({
   const encodedNodeNames = nodes.map((n, i) => encodeName(n.name, `Node${i}`));
   const encodedMatNames = materials.map((m, i) => encodeName(m.name, `Material${i}`));
   const encodedTexNames = textures.map((t, i) => encodeName(t.name, `Texture${i}`));
+  const encodedToolRev = textEncoder.encode(VIEWER_TOOL_REVISION);
 
-  let totalBytes = 32; // 8-byte magic + 6 uint32 counts
+  // 8-byte magic + 16-byte v2 header (version, requiredFeatures, headerFlags, revLen) + rev + 6 counts + 4-byte extCount
+  let totalBytes = 8 + 16 + encodedToolRev.byteLength + 24 + 4;
   for (const name of encodedNodeNames) totalBytes += 4 + name.byteLength + 4 + 64;
   totalBytes += draws.length * 40;
   for (const name of encodedMatNames) totalBytes += 4 + name.byteLength + 11 * 4 + 5 * 4;
@@ -2414,7 +2419,7 @@ function serializeScene001({
   totalBytes += indexCount * 4;
   // Optional LOBES001 section after the textures, as in engine/assets/pack.mjs.
   const lobes = lobeSection(materials);
-  totalBytes += lobes.byteLength;
+  if (lobes) totalBytes += 16 + lobes.bytes.byteLength;
   for (let i = 0; i < textures.length; i++) {
     const tex = textures[i];
     totalBytes += 4 + encodedTexNames[i].byteLength + 16;
@@ -2464,8 +2469,13 @@ function serializeScene001({
     }
   }
 
-  // Header
+  // Header (SCENE002 v2)
   writeBytes(SCENE_MAGIC);
+  writeU32(SCENE_VERSION);
+  writeU32(0); // requiredFeatures (viewer packs RGBA8/sRGB8 only)
+  writeU32(0); // headerFlags
+  writeU32(encodedToolRev.byteLength);
+  writeBytes(encodedToolRev);
   writeU32(nodes.length);
   writeU32(draws.length);
   writeU32(materials.length);
@@ -2522,7 +2532,15 @@ function serializeScene001({
     writeU32(t.mips.length);
     for (const mip of t.mips) writeBytes(mip);
   }
-  writeBytes(lobes);
+  // Extension table: the optional LOBE chunk when a material has lobes (lobes.mjs).
+  writeU32(lobes ? 1 : 0); // extensionCount
+  if (lobes) {
+    for (let i = 0; i < 4; ++i) out[pos++] = lobes.tag.charCodeAt(i);
+    writeU32(lobes.version);
+    writeU32(lobes.flags);
+    writeU32(lobes.bytes.byteLength);
+    writeBytes(lobes.bytes);
+  }
 
   if (pos !== totalBytes) {
     throw new Error('Internal serialization size mismatch');

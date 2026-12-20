@@ -4,6 +4,7 @@ import { dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { lobeExtensionJson, readGeometry, textureName } from '../assets/geometry.mjs';
 import { gltfLobes, LOBE_EXTENSIONS, neutralLobes } from '../assets/lobes.mjs';
+import { TOOL_REVISION } from '../assets/pack.mjs';
 
 const supported = new Set([
   'KHR_materials_emissive_strength',
@@ -133,10 +134,16 @@ export function collectMaterials({ project, scene }) {
         orm,
       };
     }
-    // engine.materials.v2 adds the lobe fields. Without them the library stays v1.
-    const lobed = records.some(({ extra }) => LOBE_KEYS.some((key) => key in extra));
     const text = JSON.stringify(
-      { format: lobed ? 'engine.materials.v2' : 'engine.materials.v1', project, scene, materials },
+      {
+        format: 'engine.materials.v2',
+        version: 2,
+        requiredFeatures: [],
+        toolRevision: TOOL_REVISION,
+        project,
+        scene,
+        materials,
+      },
       null,
       2,
     );

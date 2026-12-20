@@ -6,6 +6,15 @@ Headers: `engine/assets/pack.hpp`, `engine/assets/stream.hpp`
 Note: Low-level binary `Reader` stays in `engine/assets/pack.hpp`.
 
 ## Free Functions, Enums and Constants
+- `inline constexpr uint32_t engine::assets::kMinSceneVersion = 1`
+- `inline constexpr uint32_t engine::assets::kMaxSceneVersion = 2`
+- `inline constexpr uint32_t engine::assets::SceneFeature::none = 0`
+- `inline constexpr uint32_t engine::assets::SceneFeature::uastcTextures = 1u << 0` — Universal UASTC 4x4 textures (Format::uastc = 9, Format::uastcsrgb = 10).
+- `inline constexpr uint32_t engine::assets::SceneFeature::mobileBlockTextures = 1u << 1` — Native ASTC 4x4 or ETC2 block textures (Format::astc4x4* = 5..6, Format::etc2* = 7..8).
+- `inline constexpr uint32_t engine::assets::SceneFeature::knownMask = uastcTextures | mobileBlockTextures`
+- `inline constexpr uint32_t engine::assets::ExtensionFlag::none = 0`
+- `inline constexpr uint32_t engine::assets::ExtensionFlag::required = 1u << 0` — If set, a reader that does not recognize the 4-byte chunk tag must reject the file by name.
+- `inline constexpr uint32_t engine::assets::ExtensionFlag::knownMask = required`
 - `render::Scene engine::assets::readScene(Reader& file, ReadOptions options = {})`
 - `render::Scene engine::assets::loadScene(const std::filesystem::path& path, ReadOptions options = {})`
 - `render::Scene engine::assets::loadScene(std::span<const std::byte> bytes, ReadOptions options = {})` — Same format, validation and limits as the file overload. Reads the caller's bytes in place and keeps no reference after returning. Truncated or trailing bytes throw std::runtime_error.
@@ -13,17 +22,29 @@ Note: Low-level binary `Reader` stays in `engine/assets/pack.hpp`.
 - `enum class engine::assets::LoadStatus : uint8_t { idle, loading, ready, failed, cancelled }`
 - `inline auto engine::assets::sceneDecoder(ReadOptions options = {})` — Decode a scene pack from either a path or bytes.
 
+### `engine::assets::PackInfo`
+- `std::string magic`
+- `uint32_t version = 0`
+- `uint32_t requiredFeatures = 0`
+- `uint32_t headerFlags = 0`
+- `std::string toolRevision`
+- `uint32_t skippedOptionalExtensions = 0`
+
 ### `engine::assets::Reserve`
 - `uint32_t vertices = 0`
 - `uint32_t indices = 0`
 
 ### `engine::assets::ReadOptions` — A host can wrap the versioned payload in its own file, validate an expected vertex count against a preceding record and request capacity for later appends.
-- `std::string_view magic = "SCENE001"` — A view. Copying these options does not copy the text, so its storage must stay valid and unchanged until the load returns.
+- `std::string_view magic = {}` — A view. Supply an 8-byte custom signature for host-wrapped packs. Its storage must stay valid until the load returns.
+- `std::string_view sourceName = {}` — Optional asset or file label included in error messages. loadScene(path) fills this from path.string() when empty. Its storage must stay valid until the load returns.
+- `std::string_view rebuildHint = {}` — Optional rebuild command hint shown on version/feature/extension mismatch.
+- `uint32_t formatVersion = 0` — 0 selects automatically (v1 for SCENE001, v2 for SCENE002, v2 for custom magic).
 - `float coordinateLimit = std::numeric_limits<float>::max()`
 - `uint32_t minimumTextures = 0`
 - `uint32_t expectedVertices = 0`
 - `Reserve reserve{}`
 - `bool validateSurface = false` — Validate calibrated metallic-roughness geometry and map semantics.
+- `PackInfo* info = nullptr` — Optional output filled with decoded pack header metadata on success.
 
 ### `engine::assets::Cancelled` — Thrown by a reader whose load was cancelled through CancelScope. Plain loads never throw it.
 - `Cancelled()`

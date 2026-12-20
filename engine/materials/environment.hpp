@@ -1,4 +1,5 @@
 #pragma once
+#include "../assets/tool-revision.hpp"
 #include <glm/glm.hpp>
 #include <glm/packing.hpp>
 #include <algorithm>
@@ -7,15 +8,35 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <numbers>
 #include <span>
 #include <stdexcept>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace engine::materials {
-// RSE1. One linear RGBA16F texture with 4 x 3 square tiles, no hardware mips.
+// RSE1 / RSE2. One linear RGBA16F texture with 4 x 3 square tiles, no hardware mips.
 // 0..9 hold GGX radiance, 10 irradiance / pi, 11 a directional response table.
 // Each square includes a one-texel seam margin on every side.
+inline constexpr std::string_view kEnvironmentToolRevision = assets::kToolRevision;
+inline constexpr uint32_t kMinEnvironmentVersion = 1;
+inline constexpr uint32_t kMaxEnvironmentVersion = 2;
+
+namespace EnvironmentFeature {
+inline constexpr uint32_t none = 0;
+inline constexpr uint32_t knownMask = 0;
+} // namespace EnvironmentFeature
+
+struct EnvironmentInfo {
+    std::string magic;
+    uint32_t version = 0;
+    uint32_t requiredFeatures = 0;
+    uint32_t headerFlags = 0;
+    std::string toolRevision;
+};
+
 struct Environment {
     uint32_t width{}, height{};
     std::vector<uint16_t> rgba16f;
@@ -89,27 +110,49 @@ inline void validateEnvironment(const Environment& p) {
             }
 }
 
-// Offline packet. The 16-byte little-endian header stores magic/version,
-// width, height and payload CRC-32. No device handle or implicit conversion.
-inline std::vector<std::byte> encodeEnvironment(const Environment& p) {
+// Offline packet. RSE2 stores a 32-byte little-endian header plus UTF-8 toolRevision:
+//   magic ("RSE2"), version (2), requiredFeatures, headerFlags, width, height, payload CRC-32,
+//   toolRevisionLength, toolRevision[len], followed by linear RGBA16F texels.
+// decodeEnvironment accepts both RSE1 (v1, 16-byte header) and RSE2 (v2).
+inline std::vector<std::byte> encodeEnvironment(const Environment& p,
+                                                std::string_view toolRevision = kEnvironmentToolRevision) {
     validateEnvironment(p);
-    std::vector<std::byte> bytes(16 + 2 * p.rgba16f.size());
+    ibl::check(toolRevision.size() <= 128 && toolRevision.find('\0') == std::string_view::npos);
+    const size_t headerBytes = 32 + toolRevision.size();
+    std::vector<std::byte> bytes(headerBytes + 2 * p.rgba16f.size());
     auto word = [&](size_t o, uint32_t v) {
         for (uint32_t i = 0; i < 4; i++)
             bytes[o + i] = std::byte((v >> (i * 8)) & 255);
     };
-    word(0, 0x31455352);
-    word(4, p.width);
-    word(8, p.height);
+    word(0, 0x32455352); // "RSE2"
+    word(4, kMaxEnvironmentVersion);
+    word(8, EnvironmentFeature::none);
+    word(12, 0u);
+    word(16, p.width);
+    word(20, p.height);
+    word(28, static_cast<uint32_t>(toolRevision.size()));
+    for (size_t i = 0; i < toolRevision.size(); ++i)
+        bytes[32 + i] = static_cast<std::byte>(static_cast<unsigned char>(toolRevision[i]));
     for (size_t i = 0; i < p.rgba16f.size(); i++) {
-        bytes[16 + 2 * i] = std::byte(p.rgba16f[i] & 255);
-        bytes[17 + 2 * i] = std::byte(p.rgba16f[i] >> 8);
+        bytes[headerBytes + 2 * i] = std::byte(p.rgba16f[i] & 255);
+        bytes[headerBytes + 2 * i + 1] = std::byte(p.rgba16f[i] >> 8);
     }
-    word(12, ibl::checksum(std::span(bytes).subspan(16)));
+    word(24, ibl::checksum(std::span(bytes).subspan(headerBytes)));
     return bytes;
 }
 
-inline Environment decodeEnvironment(std::span<const std::byte> bytes) {
+inline Environment decodeEnvironment(std::span<const std::byte> bytes, std::string_view sourceName = {},
+                                     EnvironmentInfo* info = nullptr) {
+    const auto failPrefix = [&](const std::invalid_argument& err) -> std::invalid_argument {
+        if (sourceName.empty())
+            return err;
+        const std::string text(err.what());
+        const std::string prefix = std::string(sourceName) + ": ";
+        if (text.size() >= prefix.size() && text.compare(0, prefix.size(), prefix) == 0)
+            return err;
+        return std::invalid_argument(prefix + text);
+    };
+    try {
     ibl::check(bytes.size() >= 16);
     auto word = [&](size_t o) {
         uint32_t v = 0;
@@ -117,16 +160,95 @@ inline Environment decodeEnvironment(std::span<const std::byte> bytes) {
             v |= std::to_integer<uint32_t>(bytes[o + i]) << (i * 8);
         return v;
     };
-    ibl::check(word(0) == 0x31455352);
-    Environment p{word(4), word(8), {}};
+    const std::string label = sourceName.empty() ? std::string("environment atlas") : std::string(sourceName);
+    constexpr std::string_view rebuild =
+        "Rebuild from source by rebaking with engine::materials::bakeEnvironment";
+    const char c0 = static_cast<char>(std::to_integer<uint8_t>(bytes[0]));
+    const char c1 = static_cast<char>(std::to_integer<uint8_t>(bytes[1]));
+    const char c2 = static_cast<char>(std::to_integer<uint8_t>(bytes[2]));
+    const char c3 = static_cast<char>(std::to_integer<uint8_t>(bytes[3]));
+    ibl::check(c0 == 'R' && c1 == 'S' && c2 == 'E' && c3 >= '0' && c3 <= '9');
+    const uint32_t magicVersion = static_cast<uint32_t>(c3 - '0');
+    if (magicVersion < kMinEnvironmentVersion || magicVersion > kMaxEnvironmentVersion) {
+        const std::string rel =
+            magicVersion > kMaxEnvironmentVersion ? "is newer than this reader" : "is not supported by this reader";
+        throw std::invalid_argument(label + ": environment format v" + std::to_string(magicVersion) + " " + rel +
+                                    " (reader supports v" + std::to_string(kMinEnvironmentVersion) + "..v" +
+                                    std::to_string(kMaxEnvironmentVersion) + "). " + std::string(rebuild));
+    }
+
+    EnvironmentInfo parsed;
+    parsed.magic = {c0, c1, c2, c3};
+    parsed.version = magicVersion;
+
+    uint32_t width = 0, height = 0, expectedCrc = 0;
+    size_t payloadOffset = 16;
+    if (magicVersion == 1) {
+        width = word(4);
+        height = word(8);
+        expectedCrc = word(12);
+    } else {
+        ibl::check(bytes.size() >= 32);
+        const uint32_t headerVersion = word(4);
+        if (headerVersion != magicVersion) {
+            const std::string rel =
+                headerVersion > kMaxEnvironmentVersion ? "is newer than this reader" : "is not supported by this reader";
+            throw std::invalid_argument(label + ": environment format v" + std::to_string(headerVersion) + " " +
+                                        rel + " (reader supports v" + std::to_string(kMinEnvironmentVersion) +
+                                        "..v" + std::to_string(kMaxEnvironmentVersion) + "). " +
+                                        std::string(rebuild));
+        }
+        parsed.requiredFeatures = word(8);
+        const uint32_t unknown = parsed.requiredFeatures & ~EnvironmentFeature::knownMask;
+        if (unknown != 0) {
+            char hex[16];
+            std::snprintf(hex, sizeof(hex), "0x%08x", unknown);
+            throw std::invalid_argument(label + ": environment v" + std::to_string(magicVersion) +
+                                        " requires unsupported feature bits " + std::string(hex) +
+                                        " (reader supports v" + std::to_string(kMinEnvironmentVersion) + "..v" +
+                                        std::to_string(kMaxEnvironmentVersion) + ", feature mask 0x00000000). " +
+                                        std::string(rebuild));
+        }
+        parsed.headerFlags = word(12);
+        if (parsed.headerFlags != 0) {
+            char hex[16];
+            std::snprintf(hex, sizeof(hex), "0x%08x", parsed.headerFlags);
+            throw std::invalid_argument(label + ": environment v" + std::to_string(magicVersion) +
+                                        " has unsupported headerFlags " + std::string(hex) +
+                                        " (reader supports v" + std::to_string(kMinEnvironmentVersion) + "..v" +
+                                        std::to_string(kMaxEnvironmentVersion) + ", headerFlags 0x00000000). " +
+                                        std::string(rebuild));
+        }
+        width = word(16);
+        height = word(20);
+        expectedCrc = word(24);
+        const uint32_t revLen = word(28);
+        ibl::check(revLen <= 128 && bytes.size() >= 32u + revLen);
+        parsed.toolRevision.resize(revLen);
+        for (size_t i = 0; i < revLen; ++i) {
+            const char ch = static_cast<char>(std::to_integer<uint8_t>(bytes[32 + i]));
+            ibl::check(ch != '\0');
+            parsed.toolRevision[i] = ch;
+        }
+        payloadOffset = 32u + revLen;
+    }
+
+    Environment p{width, height, {}};
     ibl::tileSize(p.width, p.height);
-    ibl::check(bytes.size() == 16 + 8 * p.width * p.height && word(12) == ibl::checksum(bytes.subspan(16)));
-    p.rgba16f.resize(4 * p.width * p.height);
+    const uint64_t payloadBytes = 8ULL * p.width * p.height;
+    ibl::check(bytes.size() - payloadOffset == payloadBytes &&
+               expectedCrc == ibl::checksum(bytes.subspan(payloadOffset)));
+    p.rgba16f.resize(static_cast<size_t>(4ULL * p.width * p.height));
     for (size_t i = 0; i < p.rgba16f.size(); i++)
-        p.rgba16f[i] = uint16_t(std::to_integer<unsigned>(bytes[16 + 2 * i]) |
-                                std::to_integer<unsigned>(bytes[17 + 2 * i]) << 8);
+        p.rgba16f[i] = uint16_t(std::to_integer<unsigned>(bytes[payloadOffset + 2 * i]) |
+                                std::to_integer<unsigned>(bytes[payloadOffset + 2 * i + 1]) << 8);
     validateEnvironment(p);
+    if (info)
+        *info = std::move(parsed);
     return p;
+    } catch (const std::invalid_argument& err) {
+        throw failPrefix(err);
+    }
 }
 
 namespace ibl {

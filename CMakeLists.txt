@@ -4,3 +4,47 @@ if(PROJECT_IS_TOP_LEVEL)
     include(CTest)
 endif()
 add_subdirectory(engine)
+
+if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING AND TARGET engine-assets AND TARGET engine-animation)
+    add_executable(golden-assets-tests tests/golden-tests.cpp)
+    target_link_libraries(golden-assets-tests PRIVATE engine::assets engine::animation engine::stage)
+    if(TARGET engine-material-io)
+        target_link_libraries(golden-assets-tests PRIVATE engine::material-io)
+        target_compile_definitions(golden-assets-tests PRIVATE GOLDEN_MATERIAL_IO)
+    endif()
+    if(MSVC)
+        target_compile_options(golden-assets-tests PRIVATE /W4 /WX /utf-8 /permissive-)
+    else()
+        target_compile_options(golden-assets-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    if(EMSCRIPTEN)
+        target_link_options(golden-assets-tests PRIVATE -sENVIRONMENT=node -sNODERAWFS=1 -sALLOW_MEMORY_GROWTH=1)
+        set_target_properties(golden-assets-tests PROPERTIES SUFFIX ".cjs")
+    endif()
+    add_test(NAME golden-assets-tests COMMAND golden-assets-tests "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/golden")
+    if(TARGET engine-material-io)
+        add_test(NAME golden-material-io-tests
+            COMMAND golden-assets-tests --material-io-only "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/golden")
+    elseif(ENGINE_MATERIAL_JSON)
+        add_test(NAME golden-material-io-tests
+            COMMAND "${CMAKE_COMMAND}" -E echo "SKIP: golden-material-io-tests skipped offline (material library and snapshot v1/v2 goldens require nlohmann_json 3.12.0)")
+        set_tests_properties(golden-material-io-tests PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP:")
+    endif()
+    find_program(RAYSYNAPSE_NODE node NO_CMAKE_FIND_ROOT_PATH)
+    if(RAYSYNAPSE_NODE)
+        add_test(
+            NAME tool-revision-tests
+            COMMAND "${RAYSYNAPSE_NODE}" --test "${CMAKE_CURRENT_SOURCE_DIR}/tools/tool-revision.test.mjs"
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+        add_test(
+            NAME golden-v2-tests
+            COMMAND "${RAYSYNAPSE_NODE}" --test "${CMAKE_CURRENT_SOURCE_DIR}/tools/golden-v2.test.mjs"
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+        if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/node_modules/@gltf-transform/core/package.json")
+            add_test(
+                NAME import-matrix-tests
+                COMMAND "${RAYSYNAPSE_NODE}" --test "${CMAKE_CURRENT_SOURCE_DIR}/tools/import-matrix.test.mjs"
+                WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+        endif()
+    endif()
+endif()

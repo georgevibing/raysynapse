@@ -5,6 +5,21 @@ import { closeSync, mkdirSync, openSync, renameSync, rmSync, writeSync } from 'n
 import { endianness } from 'node:os';
 import { dirname } from 'node:path';
 import { lobeSection } from './lobes.mjs';
+import { TOOL_REVISION } from './tool-revision.mjs';
+
+export { TOOL_REVISION };
+export const SCENE_VERSION = 2;
+export const SCENE_MAGIC = 'SCENE002';
+export const SCENE_FEATURE = Object.freeze({
+  none: 0,
+  uastcTextures: 1 << 0,
+  mobileBlockTextures: 1 << 1,
+});
+export const EXTENSION_FLAG = Object.freeze({
+  none: 0,
+  required: 1 << 0,
+  knownMask: 1 << 0,
+});
 
 function count(n, max, min = 1) {
   assert(Number.isInteger(n) && n >= min && n <= max, 'Invalid scene record count');
@@ -52,7 +67,19 @@ function affine(matrix, parent) {
   return m;
 }
 
-function emit(fd, { nodes, draws, materials, vertices, indices, textures = [] }, magic) {
+function emit(
+  fd,
+  { nodes, draws, materials, vertices, indices, textures = [] },
+  {
+    magic,
+    version,
+    requiredFeatures,
+    headerFlags,
+    toolRevision,
+    extensions,
+    sceneOffset,
+  },
+) {
   const vertexCount = count(elements(vertices, Float32Array, 16), 16_000_000);
   const indexCount = count(elements(indices, Uint32Array, 3) * 3, 96_000_000);
   function write(bytes) {
@@ -60,6 +87,9 @@ function emit(fd, { nodes, draws, materials, vertices, indices, textures = [] },
   }
   function ints(...values) {
     write(new Int32Array(values));
+  }
+  function uints(...values) {
+    write(new Uint32Array(values));
   }
   function floats(values, length) {
     const data = new Float32Array(values);
@@ -69,11 +99,12 @@ function emit(fd, { nodes, draws, materials, vertices, indices, textures = [] },
     );
     write(data);
   }
-  function string(value) {
+  function string(value, max = 4096, min = 1) {
     const bytes = Buffer.from(value, 'utf8');
-    ints(count(bytes.length, 4096));
-    write(bytes);
+    ints(count(bytes.length, max, min));
+    if (bytes.length) write(bytes);
   }
+  let detectedFeatures = requiredFeatures >>> 0;
   const textureRecords = [];
   function image({ name, width, height, format, mips, sourceFormat }) {
     string(name);
@@ -84,6 +115,8 @@ function emit(fd, { nodes, draws, materials, vertices, indices, textures = [] },
       count(format, 10, 0),
       count(mips.length, levels),
     );
+    if (format === 9 || format === 10) detectedFeatures |= SCENE_FEATURE.uastcTextures;
+    else if (format >= 5 && format <= 8) detectedFeatures |= SCENE_FEATURE.mobileBlockTextures;
     const block = format >= 3;
     assert(!block || (width % 4 === 0 && height % 4 === 0), 'Misaligned block-compressed image');
     let bytes = 0;
@@ -114,8 +147,15 @@ function emit(fd, { nodes, draws, materials, vertices, indices, textures = [] },
   }
 
   assert.equal(endianness(), 'LE');
+  assert(version === 1 || version === 2, 'Unsupported scene pack version');
+  assert(version >= 2 || !materials.some((m) => m.lobes), 'Material lobes need a SCENE002 pack: version 1 has no extension table');
   assert.equal(Buffer.byteLength(magic), 8, 'Expected eight magic bytes');
   write(Buffer.from(magic));
+  if (version >= 2) {
+    assert(typeof toolRevision === 'string' && !toolRevision.includes('\0'), 'Invalid toolRevision');
+    uints(version, detectedFeatures, headerFlags >>> 0);
+    string(toolRevision, 128, 0);
+  }
   ints(
     count(nodes.length, 65536),
     count(draws.length, 65536),
@@ -165,30 +205,85 @@ function emit(fd, { nodes, draws, materials, vertices, indices, textures = [] },
     write(chunk);
   }
   for (const source of textures) image(typeof source === 'function' ? source() : source);
-  // Optional LOBES001 section. Absent unless a material has lobes.
-  const lobes = lobeSection(materials);
-  if (lobes.byteLength) write(lobes);
-  return { vertexCount, indexCount, textures: textureRecords };
+  if (version >= 2) {
+    assert(Array.isArray(extensions), 'Invalid extensions list');
+    // Material lobes travel as the optional LOBE chunk (engine/assets/lobes.mjs).
+    const lobes = lobeSection(materials);
+    assert(!lobes || !extensions.some((ext) => ext.tag === 'LOBE'), 'The LOBE extension is written from materials');
+    const chunks = lobes ? [lobes, ...extensions] : extensions;
+    assert(chunks.length <= 64, 'Invalid extensions list');
+    uints(chunks.length);
+    for (const ext of chunks) {
+      const tag = Buffer.from(ext.tag ?? '', 'ascii');
+      assert.equal(tag.length, 4, 'Extension tag must be four ASCII bytes');
+      for (const byte of tag) assert(byte >= 0x21 && byte <= 0x7e, 'Invalid extension tag byte');
+      const chunkVersion = (ext.version ?? 1) >>> 0;
+      assert(chunkVersion >= 1, 'Extension chunk version must be >= 1');
+      const payload = ext.bytes instanceof Uint8Array ? ext.bytes : Buffer.from(ext.bytes ?? []);
+      const flags = (ext.flags ?? (ext.required ? EXTENSION_FLAG.required : 0)) >>> 0;
+      assert.equal(flags & ~EXTENSION_FLAG.knownMask, 0, 'Unsupported extension chunk flags');
+      write(tag);
+      uints(chunkVersion, flags, payload.byteLength);
+      if (payload.byteLength) write(payload);
+    }
+    if (detectedFeatures !== (requiredFeatures >>> 0)) {
+      const patch = Buffer.alloc(4);
+      patch.writeUInt32LE(detectedFeatures >>> 0, 0);
+      assert.equal(writeSync(fd, patch, 0, 4, sceneOffset + 12), 4, 'Failed to patch feature bits');
+    }
+  }
+  return {
+    version,
+    magic,
+    requiredFeatures: detectedFeatures >>> 0,
+    toolRevision: version >= 2 ? toolRevision : '',
+    vertexCount,
+    indexCount,
+    textures: textureRecords,
+  };
 }
 
 // A synchronous prefix writer lets a container share all mesh records and
 // atomic replacement. Its callback is valid only for the duration of this call.
-export function writePack(output, scene, { magic = 'SCENE001', writePrefix } = {}) {
+export function writePack(
+  output,
+  scene,
+  {
+    version = SCENE_VERSION,
+    magic = version === 1 ? 'SCENE001' : SCENE_MAGIC,
+    requiredFeatures = 0,
+    headerFlags = 0,
+    toolRevision = TOOL_REVISION,
+    extensions = [],
+    writePrefix,
+  } = {},
+) {
   mkdirSync(dirname(output), { recursive: true });
   const tmp = `${output}.${process.pid}.tmp`;
   const fd = openSync(tmp, 'w');
   try {
     let result;
     try {
+      let sceneOffset = 0;
       if (writePrefix) {
         const prefix = writePrefix((bytes) => {
           assert(ArrayBuffer.isView(bytes), 'Expected a prefix byte view');
-          if (bytes.byteLength)
+          if (bytes.byteLength) {
             assert.equal(writeSync(fd, bytes), bytes.byteLength, 'Incomplete prefix');
+            sceneOffset += bytes.byteLength;
+          }
         });
         assert(!prefix?.then, 'The prefix writer must be synchronous');
       }
-      result = emit(fd, scene, magic);
+      result = emit(fd, scene, {
+        magic,
+        version,
+        requiredFeatures,
+        headerFlags,
+        toolRevision,
+        extensions,
+        sceneOffset,
+      });
     } finally {
       closeSync(fd);
     }

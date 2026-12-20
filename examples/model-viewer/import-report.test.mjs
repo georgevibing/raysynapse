@@ -1679,8 +1679,9 @@ describe('import-report: KTX2 support, multi-mip preservation, and viewer/game c
     const packed = await packGlb(glb, {
       decodeKtx2: async () => ({ width: 4, height: 4, data: mip0, mips: [mip0, mip1, mip2] }),
     });
-    // The serialized SCENE001 ends with the raw texture mip bytes (mip0: 64B, mip1: 16B, mip2: 4B).
-    const tail = packed.bytes.subarray(packed.bytes.byteLength - (64 + 16 + 4));
+    // SCENE002 stores the raw texture mip bytes (mip0: 64B, mip1: 16B, mip2: 4B) right before the 4-byte extensionCount.
+    const texEnd = packed.bytes.byteLength - 4;
+    const tail = packed.bytes.subarray(texEnd - (64 + 16 + 4), texEnd);
     assert.deepEqual(tail.subarray(0, 64), mip0, 'mip 0 should match authored red');
     assert.deepEqual(tail.subarray(64, 80), mip1, 'mip 1 should preserve authored green (not regenerated red)');
     assert.deepEqual(tail.subarray(80, 84), mip2, 'mip 2 should preserve authored blue (not regenerated red)');

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Material lobe import: one GLB per extension and one with every lobe, through the engine
 // compiler (compileScene, compileRig's material path shares lobeExtensionJson) and the browser
-// importer (examples/model-viewer/web/pack-glb.mjs). Both must write the same LOBES001 section.
+// importer (examples/model-viewer/web/pack-glb.mjs). Both must write the same LOBE chunk.
 //   node engine/assets/lobes-tests.mjs <new directory>
 // Writes <name>.glb and <name>.pack for each fixture. all.glb is the viewer's glass, cloth and
 // brushed metal scene. engine-assets-tests --lobes reads the packs back.
@@ -19,7 +19,9 @@ import {
   KHRMaterialsVolume,
 } from '@gltf-transform/extensions';
 import { compileScene } from './gltf.mjs';
-import { gltfLobes, LOBE_MAPS, LOBES_MAGIC, LOBES_MAPS_MAGIC, lobeFloats, lobeSection, lobeTextures } from './lobes.mjs';
+import {
+  gltfLobes, LOBE_MAPS, LOBE_RECORD_BYTES, LOBE_VERSION, lobeFloats, lobeSection, lobeTextures, readLobeChunk,
+} from './lobes.mjs';
 import { PNG } from 'pngjs';
 import { foresee } from '../animation/model-report.mjs';
 import { compileRig } from '../animation/gltf.mjs';
@@ -124,11 +126,23 @@ async function write(name, materials) {
   return glb;
 }
 
-// The section a pack ends with, or null.
+// The payload of a pack's LOBE chunk (tag, version 1, flags 0, length), or null. The header
+// is found by its bytes: no fixture name contains them.
+const LOBE_HEADER = Buffer.from([0x4c, 0x4f, 0x42, 0x45, LOBE_VERSION, 0, 0, 0, 0, 0, 0, 0]);
 function section(bytes) {
-  const at = bytes.lastIndexOf(Buffer.from(LOBES_MAGIC));
-  return at < 0 ? null : bytes.subarray(at);
+  const at = bytes.indexOf(LOBE_HEADER);
+  if (at < 0) return null;
+  assert.equal(bytes.indexOf(LOBE_HEADER, at + 1), -1, 'One LOBE chunk');
+  const length = bytes.readUInt32LE(at + 12);
+  assert(at + 16 + length <= bytes.length, 'The LOBE chunk fits the file');
+  return bytes.subarray(at + 16, at + 16 + length);
 }
+// The map indices of each record of a LOBE payload.
+const recordMaps = (tail) =>
+  Array.from({ length: tail.readUInt32LE(0) }, (_, r) => {
+    const at = 4 + r * LOBE_RECORD_BYTES;
+    return { material: tail.readUInt32LE(at), maps: LOBE_MAPS.map((_, k) => tail.readInt32LE(at + 4 + 17 * 4 + k * 4)) };
+  });
 
 let checked = 0;
 for (const [name, materials] of Object.entries(fixtures)) {
@@ -145,20 +159,22 @@ for (const [name, materials] of Object.entries(fixtures)) {
   });
   assert.equal(records.length, materials.length, `${name}: every material has lobes`);
   const tail = section(engine);
-  assert(tail, `${name}: the engine pack has a LOBES001 section`);
-  assert.equal(tail.readUInt32LE(8), records.length);
+  assert(tail, `${name}: the engine pack has a LOBE chunk`);
+  assert.equal(tail.readUInt32LE(0), records.length);
   // The engine compiler orders materials by first use, as the browser importer does. Compare by value.
   const floats = [];
   for (let r = 0; r < records.length; ++r) {
-    const at = 12 + r * 72;
+    const at = 4 + r * LOBE_RECORD_BYTES;
     floats.push([...new Float32Array(tail.buffer.slice(tail.byteOffset + at + 4, tail.byteOffset + at + 72))]);
   }
   for (const { name: label, lobes } of records)
     assert(floats.some((f) => f.every((x, k) => x === Math.fround(lobeFloats(lobes)[k]))), `${name}: ${label} lobes`);
   const browser = await packGlb(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
   const web = section(Buffer.from(browser.bytes));
-  assert(web, `${name}: the browser pack has a LOBES001 section`);
+  assert(web, `${name}: the browser pack has a LOBE chunk`);
   assert.deepEqual(web, tail, `${name}: both importers write the same lobes`);
+  // The JavaScript reader decodes what both wrote.
+  assert.equal(readLobeChunk(tail, 64, 0).length, records.length, `${name}: readLobeChunk`);
   // Marked drawn in both reports, not left out.
   const report = inspectGlb(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
   const items = JSON.stringify(report);
@@ -184,10 +200,10 @@ for (const [name, materials] of Object.entries(fixtures)) {
   assert(!foresee(raw).leftOut.some((x) => x.includes('sheenColorTexture')), 'The game report lists a drawn map');
   assert.deepEqual(lobeTextures(raw.materials[0].extensions), ['KHR_materials_sheen.sheenColorTexture']);
 }
-// Neutral and empty cases: no section, so older packs stay byte-identical.
+// Neutral and empty cases: no chunk, so packs without lobes keep their bytes.
 assert.equal(gltfLobes({}, 'Plain'), null);
 assert.equal(gltfLobes({ KHR_materials_ior: { ior: 1.5 } }, 'Stock index'), null);
-assert.equal(lobeSection([{ name: 'Plain' }]).byteLength, 0);
+assert.equal(lobeSection([{ name: 'Plain' }]), null);
 // Invalid values name the material and the property. Negative control: a valid value passes.
 assert.throws(() => gltfLobes({ KHR_materials_transmission: { transmissionFactor: 2 } }, 'Bad'),
   /Material 'Bad': invalid KHR_materials_transmission.transmissionFactor/);
@@ -202,10 +218,10 @@ assert.equal(gltfLobes({ KHR_materials_ior: { ior: 0 } }, 'Mirror').ior, 5);
   const plain = await write('plain', [['Paint', [0.5, 0.5, 0.5, 1], 0.5, 0, []]]);
   const pack = join(dir, 'plain.pack');
   await compileScene(plain, pack);
-  assert.equal(section(readFileSync(pack)), null, 'A stock model has no LOBES001 section');
+  assert.equal(section(readFileSync(pack)), null, 'A stock model has no LOBE chunk');
 }
 // Lobe maps: a cloth and a lacquer with every map on UV0, and one map on UV1 that is listed,
-// not drawn. Both importers write LOBES002 with the five maps, in sRGB for the colour maps,
+// not drawn. Both importers write the LOBE chunk with the five maps, in sRGB for the colour maps,
 // uncompressed and as UASTC. engine-assets-tests --lobes reads the maps back.
 {
   const png = (rgba) => {
@@ -255,11 +271,8 @@ assert.equal(gltfLobes({ KHR_materials_ior: { ior: 0 } }, 'Mirror').ior, 5);
   const drawn = ['transmissionMap', 'sheenColourMap', 'sheenRoughnessMap', 'specularMap', 'specularColourMap'];
   // Records: per material the 17 floats, then six int32 maps.
   const records = (tail) => {
-    assert.equal(tail.subarray(0, 8).toString(), LOBES_MAPS_MAGIC, 'Maps write LOBES002');
-    return Array.from({ length: tail.readUInt32LE(8) }, (_, r) => {
-      const at = 12 + r * (4 + 17 * 4 + 6 * 4) + 4 + 17 * 4;
-      return LOBE_MAPS.map((_, k) => tail.readInt32LE(at + k * 4));
-    });
+    assert(tail, 'Maps write a LOBE chunk');
+    return recordMaps(tail).map(({ maps }) => maps);
   };
   const check = (label, tail, formats) => {
     const maps = records(tail);
@@ -283,8 +296,7 @@ assert.equal(gltfLobes({ KHR_materials_ior: { ior: 0 } }, 'Mirror').ior, 5);
     const result = await compileScene(glb, pack, { textures });
     const formats = result.textures.map((t) => t.storedFormat);
     if (textures === 'compressed') assert(formats.every((f) => /uastc/.test(f)), `UASTC maps: ${formats}`);
-    const tail = readFileSync(pack).subarray(readFileSync(pack).lastIndexOf(Buffer.from(LOBES_MAPS_MAGIC)));
-    check(`engine ${textures}`, tail, formats);
+    check(`engine ${textures}`, section(readFileSync(pack)), formats);
   }
   // Node has no image decoder for the browser importer: decode PNG with pngjs.
   globalThis.createImageBitmap = async (blob) => {
@@ -307,8 +319,7 @@ assert.equal(gltfLobes({ KHR_materials_ior: { ior: 0 } }, 'Mirror').ior, 5);
   delete globalThis.createImageBitmap;
   delete globalThis.OffscreenCanvas;
   const web = Buffer.from(browser.bytes);
-  check('browser', web.subarray(web.lastIndexOf(Buffer.from(LOBES_MAPS_MAGIC))),
-    browser.textures.map((t) => t.storedFormat));
+  check('browser', section(web), browser.textures.map((t) => t.storedFormat));
   // The UV1 map is listed by both reports. Negative control: a drawn map is not.
   const items = JSON.stringify(inspectGlb(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)));
   assert(items.includes('KHR_materials_anisotropy.anisotropyTexture is not drawn'), 'The UV1 map is listed');
@@ -338,13 +349,10 @@ assert.equal(gltfLobes({ KHR_materials_ior: { ior: 0 } }, 'Mirror').ior, 5);
   const glb = join(dir, 'cloth-robot.glb'), rig = join(dir, 'cloth-robot.rig');
   await io.write(glb, robot);
   await compileRig(glb, rig);
-  const tail = section(readFileSync(rig)) ?? readFileSync(rig).subarray(readFileSync(rig).lastIndexOf(Buffer.from(LOBES_MAPS_MAGIC)));
-  assert.equal(tail.subarray(0, 8).toString(), LOBES_MAPS_MAGIC, 'The rig writes LOBES002');
-  const count = tail.readUInt32LE(8);
-  const maps = Array.from({ length: count }, (_, r) => {
-    const at = 12 + r * (4 + 17 * 4 + 6 * 4);
-    return { material: tail.readUInt32LE(at), maps: LOBE_MAPS.map((_, k) => tail.readInt32LE(at + 4 + 17 * 4 + k * 4)) };
-  });
+  // The rig's embedded SCENE002 carries the LOBE chunk in its extension table.
+  const tail = section(readFileSync(rig));
+  assert(tail, 'The rig writes a LOBE chunk');
+  const maps = recordMaps(tail);
   const field = (name) => LOBE_MAPS.findIndex((m) => m.field === name);
   const silkRecord = maps.find((r) => r.maps[field('sheenColourMap')] >= 0);
   const brushRecord = maps.find((r) => r.maps[field('anisotropyMap')] >= 0);

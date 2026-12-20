@@ -16,6 +16,8 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { buildCameraScene, resolvePackModuleUrl, writeCameraPack } from './model.mjs';
 
+import { TOOL_REVISION } from '../../engine/assets/pack.mjs';
+
 const modelScript = resolve(import.meta.dirname, 'model.mjs');
 
 function resolveTestRepoRoot() {
@@ -30,7 +32,8 @@ function resolveTestRepoRoot() {
 
 function expectedPackBytes(scene) {
   const str = (s) => 4 + Buffer.byteLength(s, 'utf8');
-  let bytes = 8 + 6 * 4;
+  // SCENE002 header: 8 magic + 3*4 (version, requiredFeatures, headerFlags) + toolRevision + 6*4 counts + 4 extCount
+  let bytes = 8 + 12 + str(TOOL_REVISION) + 6 * 4 + 4;
   for (const node of scene.nodes) bytes += str(node.name) + 4 + 64;
   bytes += scene.draws.length * 40;
   for (const mat of scene.materials) bytes += str(mat.name) + 11 * 4 + 5 * 4;
@@ -112,7 +115,15 @@ function parsePackBinary(buffer) {
 
   const magic = buffer.subarray(0, 8).toString('ascii');
   off = 8;
-  assert.equal(magic, 'SCENE001');
+  assert(magic === 'SCENE001' || magic === 'SCENE002', `Unexpected magic ${magic}`);
+  if (magic === 'SCENE002') {
+    assert.equal(readU32(), 2);
+    readU32(); // requiredFeatures
+    readU32(); // headerFlags
+    const revLen = readU32();
+    assert(revLen <= 128);
+    off += revLen;
+  }
   const nodeCount = readU32();
   const drawCount = readU32();
   const materialCount = readU32();
@@ -150,6 +161,10 @@ function parsePackBinary(buffer) {
       mw = Math.max(1, mw >> 1);
       mh = Math.max(1, mh >> 1);
     }
+  }
+  if (magic === 'SCENE002') {
+    const extCount = readU32();
+    assert.equal(extCount, 0);
   }
   assert.equal(off, buffer.byteLength, 'Expected exact EOF with no trailing bytes');
   return { nodeCount, drawCount, materialCount, textureCount, vertexCount, indexCount };

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // glTF material lobes (render::MaterialLobes) from extension JSON, and their optional
-// pack section. No dependencies, so a browser importer can share the same rules.
+// LOBE pack chunk. No dependencies, so a browser importer can share the same rules.
 //
 // Factors, and the lobe textures an importer resolves to pack textures (LOBE_MAPS). The
 // thickness texture is not drawn: lobeTextures() names it, and any map an importer could not
@@ -20,9 +20,10 @@ export const LOBE_FIELDS = [
   'transmission', 'ior', 'thickness', 'attenuationColour', 'attenuationDistance', 'sheenColour',
   'sheenRoughness', 'specular', 'specularColour', 'anisotropy', 'anisotropyRotation',
 ];
-export const LOBES_MAGIC = 'LOBES001';
-// With any lobe map, LOBES002: each record also has the six map indices below, -1 for none.
-export const LOBES_MAPS_MAGIC = 'LOBES002';
+// The optional LOBE chunk of the SCENE002 extension table, version 1 (see lobeSection).
+export const LOBE_TAG = 'LOBE';
+export const LOBE_VERSION = 1;
+export const LOBE_RECORD_BYTES = 4 + 17 * 4 + 6 * 4;
 // MaterialLobes map fields, their glTF texture slots and how they are sampled: srgb colour in
 // RGB, linear data, or a linear alpha channel that either encoding keeps.
 export const LOBE_MAPS = [
@@ -165,19 +166,17 @@ export function lobeFloats(l) {
   ];
 }
 
-// The optional trailing section: magic, record count, then per record the material index
-// and 17 floats. Empty when no material has lobes, so older packs stay byte-identical. With
-// any lobe map it is LOBES002 and each record ends with the six LOBE_MAPS indices (int32).
+// The LOBE extension chunk, or null when no material has lobes, so packs without lobes keep
+// their bytes. Optional (flags 0): a reader that does not know it draws the base material.
+// Payload, version 1: uint32 record count, then per record the uint32 material index, the 17
+// floats of lobeFloats and the six LOBE_MAPS texture indices (int32, -1 for none).
 export function lobeSection(materials) {
   const records = materials.flatMap((m, i) => (m.lobes ? [[i, validateLobes(m.lobes, m.name)]] : []));
-  if (!records.length) return new Uint8Array(0);
-  const maps = records.some(([, l]) => drawnLobeMaps(l).length);
-  const bytes = new Uint8Array(12 + records.length * (4 + 17 * 4 + (maps ? 6 * 4 : 0)));
+  if (!records.length) return null;
+  const bytes = new Uint8Array(4 + records.length * LOBE_RECORD_BYTES);
   const view = new DataView(bytes.buffer);
-  const magic = maps ? LOBES_MAPS_MAGIC : LOBES_MAGIC;
-  for (let i = 0; i < 8; ++i) bytes[i] = magic.charCodeAt(i);
-  view.setUint32(8, records.length, true);
-  let at = 12;
+  view.setUint32(0, records.length, true);
+  let at = 4;
   for (const [index, l] of records) {
     view.setUint32(at, index, true);
     at += 4;
@@ -185,11 +184,59 @@ export function lobeSection(materials) {
       view.setFloat32(at, x, true);
       at += 4;
     }
-    if (maps)
-      for (const { field } of LOBE_MAPS) {
-        view.setInt32(at, mapOf(l, field), true);
-        at += 4;
-      }
+    for (const { field } of LOBE_MAPS) {
+      view.setInt32(at, mapOf(l, field), true);
+      at += 4;
+    }
   }
-  return bytes;
+  return { tag: LOBE_TAG, version: LOBE_VERSION, flags: 0, bytes };
+}
+
+// Reads a LOBE chunk payload of version 1 into [{ material, lobes }], validated as the C++
+// reader does: exact length, material indices below materialCount without repeats, map
+// indices below textureCount and factors within lobes::validate. Throws naming the problem.
+export function readLobeChunk(bytes, materialCount, textureCount) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const fail = (why) => {
+    throw new Error(`LOBE v${LOBE_VERSION}: ${why}`);
+  };
+  if (bytes.byteLength < 4) fail('the chunk is shorter than its record count');
+  const count = view.getUint32(0, true);
+  if (count < 1 || count > materialCount) fail('invalid record count');
+  if (bytes.byteLength !== 4 + count * LOBE_RECORD_BYTES) fail('the chunk length does not match its records');
+  const seen = new Set();
+  const out = [];
+  let at = 4;
+  const f = () => {
+    const x = view.getFloat32(at, true);
+    at += 4;
+    return x;
+  };
+  for (let r = 0; r < count; ++r) {
+    const material = view.getUint32(at, true);
+    at += 4;
+    if (material >= materialCount) fail('material index past the material count');
+    if (seen.has(material)) fail('repeated material');
+    seen.add(material);
+    const l = neutralLobes();
+    l.transmission = f();
+    l.ior = f();
+    l.thickness = f();
+    l.attenuationColour = [f(), f(), f()];
+    const distance = f();
+    l.attenuationDistance = distance === 0 ? Infinity : distance;
+    l.sheenColour = [f(), f(), f()];
+    l.sheenRoughness = f();
+    l.specular = f();
+    l.specularColour = [f(), f(), f()];
+    l.anisotropy = f();
+    l.anisotropyRotation = f();
+    for (const { field } of LOBE_MAPS) {
+      l[field] = view.getInt32(at, true);
+      at += 4;
+      if (l[field] < -1 || l[field] >= textureCount) fail('lobe map index past the texture count');
+    }
+    out.push({ material, lobes: validateLobes(l, String(material)) });
+  }
+  return out;
 }

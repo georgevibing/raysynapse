@@ -23,7 +23,7 @@ if(TARGET engine-assets)
         set(lobedRibbon "${CMAKE_CURRENT_BINARY_DIR}/lobed-ribbon.rig")
         add_custom_command(OUTPUT "${ribbon}" "${lobedRibbon}"
             COMMAND "${ENGINE_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/ribbon.mjs" "${ribbon}" "${lobedRibbon}"
-            DEPENDS ribbon.mjs pack.mjs ../assets/pack.mjs ../assets/lobes.mjs
+            DEPENDS ribbon.mjs pack.mjs ../assets/pack.mjs ../assets/lobes.mjs ../assets/tool-revision.mjs
             COMMENT "Packing the independent skeletal animation fixture"
             VERBATIM)
         add_custom_target(engine-animation-pack DEPENDS "${ribbon}")
@@ -63,13 +63,14 @@ if(BUILD_TESTING)
         add_dependencies(engine-rig-tests engine-animation-pack)
         add_test(NAME engine-rig-tests COMMAND engine-rig-tests "${ribbon}")
         # Skinning contracts. Tests that read a pack take the ribbon fixture as argv[1].
-        foreach(component IN ITEMS skinning skin-range byte)
+        foreach(component IN ITEMS skinning skin-range byte stability)
             set(test engine-${component}-tests)
             add_executable(${test} ${component}-tests.cpp)
             check_animation(${test})
             target_link_libraries(${test} PRIVATE engine::animation)
             if(EMSCRIPTEN)
                 target_link_options(${test} PRIVATE -sENVIRONMENT=node -sNODERAWFS=1 -sALLOW_MEMORY_GROWTH=1)
+                set_target_properties(${test} PROPERTIES SUFFIX ".cjs")
             endif()
             add_dependencies(${test} engine-animation-pack)
             if(component STREQUAL "skinning")

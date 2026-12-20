@@ -96,7 +96,7 @@ bool accepts(render::Format format, bool colour) {
                   : format == Format::rgba8 || format == Format::rgba16f || format == Format::bc7;
 }
 
-// Lobe fields only where they differ from the default, so stock surfaces stay engine.materials.v1.
+// Lobe fields only where they differ from the default, so stock surfaces write none.
 Patch Patch::complete(const Surface& s) {
     Patch p{s.base,  s.emissive, s.roughness,   s.metallic, s.normalScale, s.coat,   s.anisotropy, s.rotation,
             s.alpha, s.cutoff,   s.doubleSided, s.unlit,    s.albedo,      s.normal, s.orm};
