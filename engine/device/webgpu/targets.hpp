@@ -4,6 +4,7 @@
 // images because their layouts depend on its quality settings.
 
 #include "scene-pass.hpp"
+#include "reflections.hpp"
 #include "../hud.hpp"
 #include <array>
 #include <cstdint>
@@ -19,6 +20,7 @@ struct ViewImages {
     Image hdr, motion, depth;
     std::array<Image, 2> history;
     std::array<wgpu::BindGroup, 2> resolve; // Indexed by write, reads the other history.
+    ReflectionImages reflect;               // Quality::screenReflections only.
     unsigned write = 0;
 };
 
@@ -35,6 +37,7 @@ struct DisplayTarget {
                                  scene.history[0].texture, scene.history[1].texture})
             if (item)
                 item.Destroy();
+        scene.reflect.destroy();
     }
 };
 

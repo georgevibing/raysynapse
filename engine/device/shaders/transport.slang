@@ -149,6 +149,10 @@ float3 occlusionScale(float4 previous,bool parallel,float slope,float3 albedo,fl
 #define VOLUME_FOG 1
 #include "fog.slang"
 #endif
+// Screen-space reflections (docs/reflections.md) in the REFLECT programs only.
+#if defined(REFLECT) && defined(VOLUME_FOG) && !defined(MATERIAL)
+#include "reflections.slang"
+#endif
 
 // With standard [0,1] orthographic depth the affine Z row points forward
 // and its length is 1/(far-near). Normalize after rescaling so a long clip
@@ -461,6 +465,23 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #ifdef JOINT_FILTER
     if(useGrid) light+=fill;
     else
+#endif
+#ifdef REFLECT
+    // The previous frame along the mirror direction replaces the environment's base specular
+    // lobe by its confidence, or adds to the analytic lobe without an environment.
+    float4 traced=0;
+    [branch] if(a.detail.w==0 && !meter) traced=reflectTrace(i.position,s.n,v,s.rough,i.clip.xy);
+    [branch] if(traced.a>0) {
+        [branch] if(frame.reserved[0].w>0) reflectSpecular=float4(traced.rgb/frame.reserved[0].w,traced.a);
+        else {
+            float3 f0=lerp(float3(.04),saturate(s.base.rgb),s.metal);
+            float3 n=s.n, w=unit(v+n*max(0.,.001-dot(v,n)));
+            light+=traced.a*traced.rgb*reflectWeight(f0,max(.072,s.rough),saturate(dot(n,w)))*s.ao;
+        }
+    }
+#endif
+#if defined(REFLECT) && defined(OCCLUSION_APPLY)
+#error Screen-space reflections and ambient occlusion have no combined program yet
 #endif
 #ifdef OCCLUSION_APPLY
     [branch] if(frame.reserved[0].w>0 && a.detail.w==0 && !meter && frame.occlusion.x>0.)

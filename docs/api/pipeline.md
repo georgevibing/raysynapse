@@ -51,6 +51,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `unsigned fogTile = 0` — Volumetric fog grid for Effects::fog: pixels per froxel across, zero for none, and slices in depth. Requires photometric raster and engine_stage_fog.
 - `unsigned fogSlices = 64`
 - `bool bloomPyramid = false` — Reserve the bloom pyramid for Finish::bloomFilter pyramid. Requires outputPass and engine_stage_bloom.
+- `bool screenReflections = false` — Reserve screen-space reflections of the previous frame for Effects::screenReflections. Requires photometric raster and engine_stage_reflections.
 - `bool indirectSurfaces = false` — Replace the sun gather with setIndirectSurfaces.
 
 ### `engine::gpu::Finish` — Optional display-stage finishing. Defaults preserve the stock Reinhard sRGB output.
@@ -79,7 +80,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `float indirect = 1` — Single-bounce indirect diffuse light weight (0 disables).
 - `float bounceRadius = 1.5f` — World-space radius in metres for indirect bounce gathering.
 - `float feedback = .9f` — Temporal accumulation weight in [0, 1).
-- `float reflections = 1` — Dynamic reflection weight (0 disables).
+- `float reflections = 1` — Dynamic reflection strength (0 disables): DXR reflections when tracing, screen-space reflections, 0 to 1, with Quality::screenReflections.
 - `bool shadows = true` — Enable sun shadow casting.
 - `unsigned samples = 16` — Sampling count for indirect/shadow integration.
 - `bool packedMotion = false` — Decode previous position and RGB8 in a suffix of the dynamic draws.
@@ -103,9 +104,10 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `Exposure exposure{}` — Manual by default. Automatic needs Quality::outputPass.
 - `AmbientOcclusion ambientOcclusion{}` — Off by default. Needs Quality::ambientOcclusion.
 - `Fog fog{}` — Volumetric fog. Empty by default. Needs Quality::fogTile.
+- `ScreenReflections screenReflections{}` — Shape of the screen-space reflections. Needs Quality::screenReflections to change from the defaults.
 - `unsigned indirectGrid = 4` — Cells along each indirect surface axis, 1..8.
 - `float motionStart(unsigned firstDynamic, std::size_t drawCount) const`
-- `bool sharesHistory(Effects previous) const` — Surface inspection replaces scene colour before the history write.
+- `bool sharesHistory(Effects previous, bool reflectionsReserved = false) const` — Surface inspection replaces scene colour before the history write. reflectionsReserved: Quality::screenReflections is on, so a change of reflections (the strength) changes the scene colour smoothly and keeps history, like fog.
 
 ### `engine::gpu::SceneStorage` — What one scene edit cost on the GPU.
 - `std::uint64_t uploaded = 0` — Bytes staged by this edit.

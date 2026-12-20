@@ -112,5 +112,24 @@ export function check(out) {
     omitted = Math.max(omitted,Math.abs(visibility-1));
   }
   test('single AO factor',mismatch,.005,omitted);
+  // The same white floor and sunlit red wall. Look below the wall, after a fresh cut
+  // and seven history frames. Each effect must still add light with the other enabled.
+  for (const samples of [1,4]) {
+    const red = [0,1,2,3,4,5].map(mask => {
+      const shot = image('gloss'+samples+'-'+mask);
+      let sum = 0;
+      for (let y=68;y<=76;y++)
+        for (let x=120;x<=136;x++) sum += shot[index(x,y)];
+      return sum/(9*17);
+    });
+    console.log(samples+'x floor red (neither, bounce, reflection, both, no proxy, cold)',red);
+    for (const [effect,bit,minimum] of [['bounce',1,30],['reflection',2,1]]) {
+      const other = 3-bit;
+      const gain = Math.min(red[bit]-red[0],red[3]-red[other]);
+      // Same two strengths. Removing the proxy loses diffuse, cutting history loses specular.
+      const missing = red[bit === 1 ? 4 : 5]-red[other];
+      test(samples+'x '+effect+' deficit',minimum-gain,0,minimum-missing);
+    }
+  }
   if (failures.length) throw Error('indirect: '+failures.join(', '));
 }

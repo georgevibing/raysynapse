@@ -154,6 +154,7 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `float sunDistance = 0`
 - `unsigned fogTile = 0` — Volumetric fog in froxels of fogTile² pixels and 64 depth slices, lit by the sun through its shadows. Zero builds no fog. fogExtinction is the share of light lost per metre: .01 keeps 37% of the light from 100 m away. Off by default: beam edges still widen while the camera pans (docs/fog.md#limits).
 - `float fogExtinction = 0`
+- `bool reflections = false` — Screen-space reflections on glossy surfaces (roughness under 0.5), traced in the previous frame. Off by default: objects thinner than the 0.3 m thickness still draw a little wider in their reflection, and the far tip of a mirror reflection can fall short by a few pixels (docs/reflections.md#limits). Not with occlusion below yet: the pipeline refuses the pair by name.
 - `engine::gpu::AmbientOcclusion occlusion{}` — Darkens sky and bounce light in creases and under feet. Off by default: with history, a moving occluder leaves a fading trail, and a moving character's contact shade lags a frame.
 
 ### `Moves`

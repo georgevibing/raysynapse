@@ -14,6 +14,9 @@
 // Volumetric fog against the references kit-check --fog writes beside its shots (fog.mjs).
 //   node check.mjs --fog <capture directory from kit-check --fog>
 //   node check.mjs --fog --web <player folder> <new directory> [--games]
+// Screen-space reflections against the analytic mirror images kit-check --reflections draws (reflect.mjs).
+//   node check.mjs --reflections <capture directory from kit-check --reflections>
+//   node check.mjs --reflections --web <player folder> <new directory>
 // The bloom pyramid on a moving point, every resolve program and output route. See bloom.mjs.
 //   node check.mjs --bloom <capture directory from kit-check --bloom>
 //   node check.mjs --bloom --web <player folder> <new directory>
@@ -34,6 +37,7 @@ import { reach } from './reach.mjs';
 import { checkReceiver } from './receiver.mjs';
 import * as vertex from './vertex.mjs';
 import * as fog from './fog.mjs';
+import * as reflections from './reflect.mjs';
 import * as terrain from './terrain.mjs';
 
 const FRAMES = ['whole', 'half', 'gone', 'hidden', 'stock', 'toon', 'text', 'late', 'flood', 'after', 'feed', 'loading',
@@ -535,6 +539,10 @@ else if (args[0] === '--fog' && args[1] === '--web' && (args.length === 4 || (ar
   await fog.capture(serve, args[2], args[3], args[4] === '--games');
   fog.check(args[3]);
 } else if (args[0] === '--fog' && args.length === 2) fog.check(args[1]);
+else if (args[0] === '--reflections' && args[1] === '--web' && args.length === 4) {
+  await reflections.capture(serve, args[2], args[3]);
+  reflections.check(args[3]);
+} else if (args[0] === '--reflections' && args.length === 2) reflections.check(args[1]);
 else if (args[0] === '--agree' && args.length === 3) agree(args[1], args[2]);
 else if (args[0] === '--terrain' && args[1] === '--web' && args.length === 4) {
   await terrain.capture(serve, args[2], args[3]);
@@ -545,4 +553,4 @@ else if (args[0] === '--web' && args.length === 3) {
   await captureReceiver(args[1], args[2]);
   check(args[2]);
 } else if (args.length === 1 && !args[0].startsWith('-')) check(args[0]);
-else throw Error('Usage: node check.mjs <capture directory> | --web <player folder> <new directory> | --exposure [--web <player folder>] <directory> | --agree <directory> <directory> | --fog [--web <player folder>] <directory> | --bloom [--web <player folder>] <directory> | --terrain [--web <player folder>] <directory> | --receiver [--web <player folder>] <directory> | --temporal [--gates] [--web <player folder>] <directory> | --indirect [--web <player folder>] <directory> | --occlusion [--web <player folder>] <directory>');
+else throw Error('Usage: node check.mjs <capture directory> | --web <player folder> <new directory> | --exposure [--web <player folder>] <directory> | --agree <directory> <directory> | --fog [--web <player folder>] <directory> | --bloom [--web <player folder>] <directory> | --terrain [--web <player folder>] <directory> | --receiver [--web <player folder>] <directory> | --temporal [--gates] [--web <player folder>] <directory> | --indirect [--web <player folder>] <directory> | --occlusion [--web <player folder>] <directory> | --reflections [--web <player folder>] <directory>');

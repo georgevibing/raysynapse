@@ -223,7 +223,40 @@ set_property(TARGET engine-indirect-shaders PROPERTY FILES "${indirectPrograms}"
 
 function(engine_stage_indirect_light target)
     engine_stage_shaders(${target} engine-indirect-shaders)
+    set_property(TARGET ${target} PROPERTY ENGINE_INDIRECT_STAGED TRUE)
+    _engine_stage_reflected_indirect(${target})
 endfunction()
+
+# Only hosts that stage both features need these camera programs. No extra bindings.
+engine_shader(returnScene "${dir}" physical-reflect-indirect-scene-ps "${advanced}" psScene fragment
+              -DPHOTOMETRIC=1 -DREFLECT=1 -DINDIRECT_SURFACES=1)
+engine_shader(returnPages "${dir}" physical-reflect-indirect-center-pages-ps "${advanced}" psScene fragment
+              -DPHOTOMETRIC=1 -DREFLECT=1 -DINDIRECT_SURFACES=1 -DSHADOW_PAGES=1 -DCENTER_PAGES=1)
+add_custom_target(engine-reflected-indirect-shaders DEPENDS "${returnScene}" "${returnPages}")
+set_property(TARGET engine-reflected-indirect-shaders PROPERTY FILES "${returnScene};${returnPages}")
+
+function(_engine_stage_reflected_indirect target)
+    get_target_property(diffuse ${target} ENGINE_INDIRECT_STAGED)
+    get_target_property(specular ${target} ENGINE_REFLECTIONS_STAGED)
+    get_target_property(staged ${target} ENGINE_REFLECTED_INDIRECT_STAGED)
+    if(diffuse AND specular AND NOT staged)
+        engine_stage_shaders(${target} engine-reflected-indirect-shaders)
+        set_property(TARGET ${target} PROPERTY ENGINE_REFLECTED_INDIRECT_STAGED TRUE)
+    endif()
+endfunction()
+
+# Screen-space reflections: the scene programs that trace the previous frame and its pyramid.
+# Staged only by engine_stage_reflections. See docs/reflections.md.
+set(pyramid "${CMAKE_CURRENT_SOURCE_DIR}/shaders/reflect-pyramid.slang")
+engine_shader(reflectScene "${dir}" physical-reflect-scene-ps "${advanced}" psScene fragment
+              -DPHOTOMETRIC=1 -DREFLECT=1)
+engine_shader(reflectPages "${dir}" physical-reflect-center-pages-ps "${advanced}" psScene fragment
+              -DPHOTOMETRIC=1 -DSHADOW_PAGES=1 -DCENTER_PAGES=1 -DREFLECT=1)
+engine_shader(reflectFirst "${dir}" reflect-first "${pyramid}" reflectFirst compute)
+engine_shader(reflectReduce "${dir}" reflect-reduce "${pyramid}" reflectReduce compute)
+set(reflectPrograms "${reflectScene}" "${reflectPages}" "${reflectFirst}" "${reflectReduce}")
+add_custom_target(engine-reflection-shaders DEPENDS ${reflectPrograms})
+set_property(TARGET engine-reflection-shaders PROPERTY FILES "${reflectPrograms}")
 
 # Ambient occlusion: horizon and filter programs for one and four scene samples.
 # Staged only by engine_stage_ambient_occlusion. See docs/ambient-occlusion.md.
@@ -275,7 +308,8 @@ add_custom_target(engine-pipeline-shaders DEPENDS ${passes})
 set_property(TARGET engine-pipeline-shaders PROPERTY FILES "${passes}")
 if(PROJECT_IS_TOP_LEVEL)
     add_dependencies(engine-device engine-forward-shaders engine-hud-shaders engine-pipeline-shaders
-                     engine-output-shaders engine-bloom-shaders engine-ambient-occlusion-shaders)
+                     engine-output-shaders engine-bloom-shaders engine-reflection-shaders
+                     engine-ambient-occlusion-shaders)
 endif()
 if(BUILD_TESTING)
     add_executable(engine-device-tests tests.cpp)
@@ -386,6 +420,14 @@ function(engine_stage_fog target)
     else()
         engine_stage_shaders(${target} engine-fog-shaders)
     endif()
+endfunction()
+
+# Screen-space reflections. Pair with Quality::screenReflections and engine_stage_photometric.
+# See docs/reflections.md.
+function(engine_stage_reflections target)
+    engine_stage_shaders(${target} engine-reflection-shaders)
+    set_property(TARGET ${target} PROPERTY ENGINE_REFLECTIONS_STAGED TRUE)
+    _engine_stage_reflected_indirect(${target})
 endfunction()
 
 # Finish::bloomFilter pyramid. Pair with Quality::bloomPyramid and engine_stage_output.

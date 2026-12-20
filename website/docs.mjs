@@ -28,6 +28,7 @@ const pages = [
   ["Build a game", "indirect-light", "Indirect light", "docs/indirect-light.md"],
   ["Build a game", "ambient-occlusion", "Ambient occlusion", "docs/ambient-occlusion.md"],
   ["Build a game", "fog", "Volumetric fog and light shafts", "docs/fog.md"],
+  ["Build a game", "reflections", "Screen-space reflections", "docs/reflections.md"],
   ["Build a game", "lighting-motion", "Small lights in motion", "docs/lighting-motion.md"],
   ["Build a game", "night-shift", "Play Night Shift", "docs/night-shift.md"],
   ["Build a game", "game", "Night Shift source", "examples/game/README.md"],

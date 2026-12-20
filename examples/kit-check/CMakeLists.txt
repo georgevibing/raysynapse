@@ -24,6 +24,7 @@ engine_stage_indirect_light(kit-check)
 engine_stage_output(kit-check)
 engine_stage_fog(kit-check) # The fog check.
 engine_stage_bloom(kit-check) # kit-check --bloom: the bloom pyramid.
+engine_stage_reflections(kit-check) # kit-check --reflections: screen-space reflections.
 engine_stage_ambient_occlusion(kit-check) # The occlusion check.
 engine_stage_bend(kit-check) # The occlusion check bends a stalk with Quality::computeBend.
 engine_stage_atmosphere(kit-check) # The exposure check's atmosphere steps.

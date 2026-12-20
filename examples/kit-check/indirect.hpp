@@ -21,6 +21,7 @@ struct Shot {
     int channel = -1;
     int frame = -1;
     int pan = -1;
+    int pair = -1; // 0..3 select diffuse and specular. 4 removes the proxy, 5 cuts every frame.
 };
 
 struct Check {
@@ -64,10 +65,14 @@ struct Check {
         shots.push_back({"alone", panel, target});
         shots.push_back({"interleaved", panel, paired});
         shots.push_back({"other", panel, paired});
+        for (auto v : {on, four})
+            for (int mask = 0; mask < 6; ++mask)
+                shots.push_back({std::string(v == four ? "gloss4-" : "gloss1-") + std::to_string(mask),
+                                 sun, v, -1, -1, 0, mask});
     }
-    void make(Fixture f) {
+    void make(Fixture f, bool glossy = false) {
         render::MeshBuilder b;
-        const auto white = b.material({.name = "Diffuse", .roughness = 1});
+        const auto white = b.material({.name = "Diffuse", .roughness = glossy ? .08f : 1.f});
         const auto black = b.material({.name = "Absorber", .base = {0, 0, 0, 1}, .doubleSided = true});
         const auto at = [](vec3 p) { return glm::translate(glm::mat4(1), p); };
         const auto sheet = [&](Patch s, auto material) {
@@ -113,12 +118,14 @@ struct Check {
         const auto v = shot.variant;
         const bool occlusion = v == ao || v == fillAo;
         const bool feed = v == target || v == paired;
-        const int setup = 16 * f + (v == legacy) + 2 * (v == four) + 4 * occlusion + 8 * feed;
+        const bool glossy = shot.pair >= 0;
+        const int setup = 32 * f + 16 * glossy + (v == legacy) + 2 * (v == four) + 4 * occlusion + 8 * feed;
         if (setup != key || shot.frame == 0 || shot.frame == 126 || feed) {
             pipeline.reset();
-            make(f);
+            make(f, glossy);
             gpu::Quality q{.shadowResolution = 512, .sceneSamples = v == four ? 4u : 1u, .photometric = true};
             q.ambientOcclusion = occlusion;
+            q.screenReflections = glossy;
             q.indirectSurfaces = v != legacy;
             pipeline = std::make_unique<gpu::Pipeline>(scene, config, q);
             key = setup;
@@ -136,6 +143,8 @@ struct Check {
         }
         if (v != legacy) {
             auto walls = surfaces;
+            if (shot.pair == 4)
+                walls.clear();
             if (v == absent)
                 walls.erase(walls.begin() + 1, walls.begin() + 3);
             pipeline->setIndirectSurfaces(walls);
@@ -159,6 +168,11 @@ struct Check {
         }
         gpu::Effects fx{.extent = 4, .indirect = v == off || shot.name.starts_with("legacy-off") ? 0.f : 1.f,
                         .bounceRadius = 8, .samples = 64};
+        if (glossy) {
+            const int mask = shot.pair < 4 ? shot.pair : 3;
+            fx.indirect = (mask & 1) ? 1.f : 0.f;
+            fx.reflections = (mask & 2) ? 1.f : 0.f;
+        }
         if (v == fill || v == fillAo) {
             light.ambient = vec3(.5f);
             fx.indirect = 0;
@@ -199,9 +213,9 @@ struct Check {
                 pipeline->present(hud);
             }
         } else {
-            for (int k = 0; k < (occlusion ? 8 : 1); ++k) {
+            for (int k = 0; k < (occlusion || glossy ? 8 : 1); ++k) {
                 pipeline->draw(view, light, fx);
-                view.cut = false;
+                view.cut = shot.pair == 5;
             }
         }
     }

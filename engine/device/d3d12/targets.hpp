@@ -25,6 +25,7 @@ struct TargetView {
     RenderTarget shape;
     UINT64 imageBytes = 0;
     std::array<Resource, IMAGES> images;
+    Resource pyramid; // Quality::screenReflections: the previous frame, halved. See reflections.hpp.
     Descriptors rtvs, dsv, heap;
     // Separate from the window path, so several views in one frame do not wait on each other.
     std::array<Flight, FRAME_COUNT> flights;
