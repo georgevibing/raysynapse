@@ -10,6 +10,8 @@ An [environment atlas](../engine/materials/README.md#bake-an-environment-light) 
 
 For changing lamps or sunlit walls, supply [indirect light surfaces](indirect-light.md) alongside this bake. Leave their dynamic light out of the baked volume to avoid counting it twice.
 
+For a moving lamp or block in a small interior, try [scene-derived diffuse light](indirect-light.md#light-a-small-scene). Supplied probes remain useful for baked environments and glossy lighting.
+
 ## Bake a room
 
 Supply one function that returns the linear RGB light arriving at a position from a direction. Use the same radiance units as your lights. The function can trace your own geometry or evaluate a simple model.

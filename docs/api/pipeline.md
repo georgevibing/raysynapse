@@ -7,6 +7,9 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 ## Free Functions, Enums and Constants
 - `inline constexpr const char* engine::gpu::terrainLayersShader = "terrain_layers"` — Name of the engine's terrain layer program in Quality::shaders.
 - `enum class engine::gpu::Tracing { raster, automatic, required }` — Automatic chooses hardware queries if available.
+- `enum class engine::gpu::ShadowTechnique { raster, rayTraced }`
+- `enum class engine::gpu::DiffuseLight { off, low, shared, automatic }` — Scene-derived diffuse lighting, independent of the legacy full ray camera.
+- `enum class engine::gpu::DiffuseTechnique { off, surface, rayTraced }`
 - `enum class engine::gpu::PageFilter { soft, compact, hard }` — Edge filter for shadow pages, from best looking to cheapest.
 - `enum class engine::gpu::Measurement { none, illuminance, exposed }` — Diagnostic readouts bypass display encoding. The selected linear channel is the upper three bytes of its IEEE-754 value, most significant byte in red.
 - `enum class engine::gpu::BloomFilter { local, pyramid }` — How Finish::bloom spreads light. local: the original 5x5 glow above a soft knee. pyramid: a linear, energy-conserving pyramid in the output pass that keeps the halo of a small moving source steady.
@@ -56,6 +59,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `bool indirectSurfaces = false` — Replace the sun gather with setIndirectSurfaces.
 - `unsigned sunCascades = 0` — Fitted cascades at construction. Zero for both leaves page selection to the caller.
 - `float sunDistance = 0` — Metres. A zero shadowPages count reserves one page per cascade.
+- `bool diffuseGrid = false` — Stage engine_stage_diffuse_grid after camera and material programs.
 
 ### `engine::gpu::Finish` — Optional display-stage finishing. Defaults preserve the stock Reinhard sRGB output.
 - `static constexpr int shadedNormals = 6` — Inspect the mapped world normal in raster mode.
@@ -88,7 +92,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `float extent = 6` — Half-width of the non-cascaded sun map in metres. One texel spans 2*extent/resolution metres.
 - `float bias = .002f` — Receiver depth bias in metres for directional shadows.
 - `float penumbra = 1.5f` — Shadow filter penumbra scale.
-- `float indirect = 1` — Single-bounce indirect diffuse light weight (0 disables).
+- `float indirect = 1` — Indirect diffuse light weight (0 disables).
 - `float bounceRadius = 1.5f` — World-space radius in metres for indirect bounce gathering.
 - `float feedback = .9f` — Temporal accumulation weight in [0, 1).
 - `float reflections = 1` — Dynamic reflection strength (0 disables): DXR reflections when tracing, screen-space reflections, 0 to 1, with Quality::screenReflections.
@@ -98,7 +102,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `float environmentScale = 1` — Multiplier for Quality::environment sky/IBL radiance.
 - `Measurement measurement = Measurement::none`
 - `unsigned channel = 0`
-- `bool traceLocalShadows = false`
+- `bool traceLocalShadows = false` — Automatic tracing uses shadow pages when queries are unavailable.
 - `InferredFlag filterNormals{}`
 - `bool continuousLighting = false` — The host guarantees continuous lighting within this take.
 - `float seaLevel = 0` — World-space Y in metres, relative to the current origin.
@@ -118,6 +122,8 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `ScreenReflections screenReflections{}` — Shape of the screen-space reflections. Needs Quality::screenReflections to change from the defaults.
 - `unsigned indirectGrid = 4` — 1..8 cells per axis. Active draws require grid² × reflecting or emitting rectangles × all rectangles <= 256, including blockers in the last count.
 - `bool disableLobes = false` — Draw stock materials without their extra lobes on this view. Requires Quality::lobes.
+- `DiffuseLight diffuseLight = DiffuseLight::off`
+- `unsigned diffuseSamples = 8` — 4, 8 or 16 area samples and four times as many visibility rays.
 - `float motionStart(unsigned firstDynamic, std::size_t drawCount) const`
 - `bool sharesHistory(Effects previous, bool reflectionsReserved = false) const` — Surface inspection replaces scene colour before the history write. reflectionsReserved: Quality::screenReflections is on, so a change of reflections (the strength) changes the scene colour smoothly and keeps history, like fog.
 
@@ -146,6 +152,9 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `std::optional<std::uint64_t> localMemoryHeadroom() const noexcept` — Local budget minus current usage, in bytes, on the selected adapter.
 - `unsigned compiling() const noexcept` — Render pipelines the browser is still compiling in the background. Zero on Windows, where they are ready when the constructor returns. Drawing while this is not zero is correct, and compiles what the frame needs at that moment, which can hold the page for a second. To avoid that, skip drawing until it is zero.
 - `bool tracing() const` — True when hardware ray tracing (DXR) is active on this pipeline.
+- `ShadowTechnique shadowTechnique() const noexcept`
+- `DiffuseTechnique diffuseLight() const noexcept` — Last submitted view. Working bytes include the share of the existing light buffer and the peak acceleration payload, excluding driver alignment and shader binaries.
+- `std::uint64_t diffuseBytes() const noexcept`
 - `bool editable() const` — Whether edit() takes scene edits: Tracing::raster, Quality::computeBend = false and Quality::materialMaps = false. render::checkTerrainDevice asks it.
 - `void resize(unsigned width, unsigned height)` — Resize the window targets in pixels.
 - `bool hasLobes() const noexcept`

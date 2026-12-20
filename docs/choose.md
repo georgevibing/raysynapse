@@ -20,7 +20,7 @@ In your game, edit `raster.hpp` and CMakeLists.txt. Save, rebuild with `./dev ch
 
 ### [Indirect light](indirect-light.md)
 
-**Panel lighting is off** because missing dividers leak light and coarse contact can jump. There is no tier field for it. In `raster.hpp`, in `prepared`, replace `q.shaders = looks::shaders;` with `q.indirectSurfaces = true;`, start the `single` expression with `q.indirectSurfaces ||` and remove the `if constexpr (!switchQuality)` block in `select` to keep one map. In `frame` replace `fx.indirect = fx.bounceRadius = 0;` with `fx.indirect = 1; fx.bounceRadius = 8; fx.indirectGrid = 2;`. Add `engine_stage_indirect_light(game)` in CMake. Remove the `choose` calls for keys 2 and 3 in `main.cpp` and use plain materials without lobes. Supply opaque blockers and emitters with `pipeline.setIndirectSurfaces(walls);` before drawing. The same Quality and Effects assignments apply in your loop. Clear the list or set strength to zero. See [the working return build](../examples/meridian/create.mjs).
+**Scene lighting is off by default.** Try it in a small interior with a ceiling emitter. Add `engine_stage_diffuse_grid(game)` after the last shader staging call in `CMakeLists.txt`. In `raster.hpp` add `q.diffuseGrid = true;` after `q.shaders = looks::shaders;` in `prepared`. In `frame` replace `fx.indirect = fx.bounceRadius = 0;` with `fx.indirect = 1; fx.diffuseLight = engine::gpu::DiffuseLight::shared;`. Keep the photometric pipeline and the existing shaders. The renderer uses the scene for visibility. No light rectangles or baked probes are required. Set `fx.indirect = 0` to disable the return. The [light room](../examples/light-room/README.md) shows the comparison.
 
 ### [Glass, cloth and metal](meshes.md)
 

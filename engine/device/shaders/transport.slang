@@ -63,6 +63,8 @@ LightSample psLight(Varying i,bool front:SV_IsFrontFace) {
 #include "lights.slang"
 #ifdef INDIRECT_SURFACES
 #include "indirect.slang"
+#elif defined(DIFFUSE_GRID)
+#include "diffuse-grid.slang"
 #endif
 #include "environment.slang"
 [[vk::binding(6,0)]] Texture2D<float4> irradianceAtlas : register(t1,space1);
@@ -446,10 +448,18 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #ifdef INDIRECT_SURFACES
         diffuse+=frame.bounce.x*patchLight(i.position,s.n);
 #else
+#ifdef DIFFUSE_GRID
+        [branch] if(frame.bounce.w<0.)
+            diffuse+=frame.bounce.x*diffuseGrid(i.id,i.position,s.n);
+        else {
+#endif
         // Flux already carries this frame's exposure from the light pass.
         exposedBounce=frame.bounce.x*indirectLight(i.position,s.n)*s.base.rgb*(1-s.metal);
 #ifdef LOBES
         exposedBounce*=lobeDiffuseWeight(s.lobe,max(dot(s.n,v),.001));
+#endif
+#ifdef DIFFUSE_GRID
+        }
 #endif
 #endif
 #else

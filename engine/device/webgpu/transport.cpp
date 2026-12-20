@@ -29,6 +29,35 @@ struct Pipeline::Impl final : MapScene {
     webgpu::SkinPass skins;
     Image environment, atmosphere;
     wgpu::Buffer localData, pageTable, pageMatrices;
+    struct DiffuseKernel {
+        wgpu::ComputePipeline program;
+        wgpu::BindGroup bindings;
+    };
+    std::array<DiffuseKernel, 4> diffuseKernels;
+    void solveDiffuse(const wgpu::CommandEncoder& encoder, unsigned cells) {
+        const auto dispatch = [&](unsigned index) {
+            auto& kernel = diffuseKernels[index];
+            if (!kernel.program) {
+                constexpr const char* names[]{"diffuse-seed", "diffuse-step", "diffuse-return", "diffuse-filter"};
+                const auto module = shader(shaderDirectory, names[index]);
+                const wgpu::ComputePipelineDescriptor desc{
+                    .compute = {.module = module, .entryPoint = index == 3 ? "filterDiffuse" : index ? "propagateDiffuse" : "captureDiffuse"}};
+                kernel.program = gpu.CreateComputePipeline(&desc);
+                kernel.bindings = group(kernel.program.GetBindGroupLayout(0), {bind(0, frame), bind(1, localData)});
+            }
+            auto pass = encoder.BeginComputePass();
+            pass.SetPipeline(kernel.program);
+            pass.SetBindGroup(0, kernel.bindings);
+            pass.DispatchWorkgroups((cells + 63) / 64);
+            pass.End();
+        };
+        dispatch(0);
+        for (unsigned pair = 0; pair < 2; ++pair) {
+            dispatch(1);
+            dispatch(2);
+        }
+        dispatch(3);
+    }
     std::vector<wgpu::TextureView> pageLayers;
     std::vector<wgpu::BindGroup> pageGroups;
     std::vector<detail::PageFrame> transforms;
@@ -116,6 +145,14 @@ struct Pipeline::Impl final : MapScene {
     };
     std::unique_ptr<Overlay> overlay;
     std::filesystem::path shaderDirectory;
+    // Only the camera fragment program reads the diffuse grid. Keep the
+    // original programs for vertex, light, shadow and supplied-panel passes.
+    wgpu::ShaderModule scenePixel(const Quality& quality, std::string name) const {
+        if (quality.diffuseGrid && quality.photometric && !quality.indirectSurfaces)
+            name.insert(0, "grid-");
+        return shader(shaderDirectory, name.c_str());
+    }
+
     std::vector<wgpu::TextureView> sceneViews;
     std::vector<uint8_t> modes;
     std::vector<render::Format> formats;
@@ -208,7 +245,7 @@ struct Pipeline::Impl final : MapScene {
                 image(extent, HDR, ATTACH), {}};
     }
 
-    Impl(render::Scene& scene, const Config& cfg, Quality quality)
+    Impl(render::Scene& scene, const Config& cfg, Quality& quality)
         : MapScene(scene, cfg.canvas, sizeof(detail::Constants), quality.materialMaps, cfg.forceUncompressedTextures),
           skin(scene), scene(scene) {
         if (std::ranges::find(quality.shaders, terrainLayersShader) != quality.shaders.end()) {
@@ -226,6 +263,7 @@ struct Pipeline::Impl final : MapScene {
                                             " storage buffers and 3 bind groups on WebGPU. Use a stock ground material instead.");
         }
         moving = detail::movingShaders(cfg.shaderDirectory, quality);
+        detail::resolveShadowFallback(quality, false);
         if (quality.tracing == Tracing::required)
             throw std::invalid_argument("Inline ray queries are unavailable on WebGPU");
         const auto maps = render::bindMaterials(scene);
@@ -325,10 +363,10 @@ struct Pipeline::Impl final : MapScene {
         const wgpu::SamplerDescriptor sampling{.magFilter = wgpu::FilterMode::Linear,
                                                .minFilter = wgpu::FilterMode::Linear};
         clamp = gpu.CreateSampler(&sampling);
-        const auto load = [&](std::string name) {
+        const auto load = [&](std::string name, bool cameraPixel = false) {
             if (quality.photometric && name.ends_with("-ps"))
                 name.insert(0, quality.atmosphere ? "atmosphere-" : "physical-");
-            return shader(cfg.shaderDirectory, name.c_str());
+            return cameraPixel ? scenePixel(quality, std::move(name)) : shader(shaderDirectory, name.c_str());
         };
         constexpr std::array outputs{HDR, HDR};
         lightStates = pipelines({pipelineLayout({lightLayout, materialLayout}), load("light-vs"),
@@ -343,9 +381,10 @@ struct Pipeline::Impl final : MapScene {
         const auto vertex = quality.differentialMotion      ? "physical-motion-scene-vs"
                             : quality.directionalRefinement ? "pages-scene-vs"
                                                             : "scene-vs";
-        const auto vs = load(vertex), ps = load(quality.differentialMotion ? "motion-scene-ps"
-                                                : reflecting                ? "reflect-" + scenePass
-                                                                            : scenePass);
+        const auto vs = load(vertex);
+        const auto ps = load(quality.differentialMotion ? "motion-scene-ps"
+                             : reflecting                ? "reflect-" + scenePass
+                                                         : scenePass, true);
         Program program{shaders, vs, ps, outputs, "vsScene", "psScene"};
         program.samples = camera.samples;
         reverse = quality.reversedDepth;
@@ -366,14 +405,14 @@ struct Pipeline::Impl final : MapScene {
             layers = pipelines(count);
         }
         if (quality.jointFiltering) {
-            const auto shaderModule = load("joint-ps");
+            const auto shaderModule = load("joint-ps", true);
             Program joint{shaders, vs, shaderModule, outputs, "vsScene", "psScene"};
             joint.samples = camera.samples;
             joint.reversed = reverse;
             integrated = pipelines(joint);
         }
         if (quality.sampleCutouts) {
-            const auto coverage = load("coverage-" + scenePass);
+            const auto coverage = load("coverage-" + scenePass, true);
             Program cutouts{shaders, vs, coverage, outputs, "vsScene", "psScene"};
             cutouts.samples = camera.samples;
             cutouts.reversed = reverse;
@@ -419,8 +458,9 @@ struct Pipeline::Impl final : MapScene {
                                    host("light"), outputs, "vsLight", "psLight"});
             // The terrain layer program has no occlusion variant: layered ground is drawn
             // without darkening, and still occludes through its depth.
-            const auto surface = host(std::string(quality.ambientOcclusion && !terrain ? "occlusion-" : "") +
-                                      (quality.shadowPages ? detail::pageProgram(quality) : "scene"));
+            const auto pass = std::string(quality.ambientOcclusion && !terrain ? "occlusion-" : "") +
+                              (quality.shadowPages ? detail::pageProgram(quality) : "scene");
+            const auto surface = scenePixel(quality, detail::materialProgram(name, pass.c_str()));
             Program colour{terrain ? layered(sceneLayout) : shaders, moves ? moved("scene", "") : vs, surface, outputs,
                            "vsScene", "psScene"};
             colour.reversed = reverse;
@@ -778,7 +818,7 @@ struct Pipeline::Impl final : MapScene {
         const auto make = [&](const wgpu::BindGroupLayout& maps, const char* prefix,
                               Camera::Surface& states, std::optional<Sides>& inspection) {
             const auto shaders = pipelineLayout({sceneLayout, materialLayout, maps});
-            const auto surface = shader(shaderDirectory, (prefix + pass + "-ps").c_str());
+            const auto surface = scenePixel(quality, prefix + pass + "-ps");
             Program material{shaders, vs, surface, outputs, "vsScene", "psScene"};
             material.reversed = reverse;
             material.samples = camera.samples;
@@ -1003,6 +1043,8 @@ struct Pipeline::Impl final : MapScene {
         auto uniforms = detail::constants(packet, exposed, effects, sun.resolution, skin.firstDraw());
         if (packet.patchOffset)
             uniforms.bounce.w = -float(packet.patchOffset);
+        if (packet.diffuseOffset)
+            uniforms.bounce.w = -float(packet.diffuseOffset);
         checkMaps();
         // Reject CPU tail revisions and unsupported packing before acquiring.
         const auto skinning = skins.profile(effects.packedMotion, effects.firstPackedDraw);
@@ -1059,6 +1101,8 @@ struct Pipeline::Impl final : MapScene {
         const bool occluding = occlusion.ready() && occlusion.running();
         writeFrame(std::as_bytes(std::span(&uniforms, 1)), packet.instances);
         auto encoder = gpu.CreateCommandEncoder();
+        if (packet.diffuseOffset && !packet.diffuseReuse)
+            solveDiffuse(encoder, packet.diffuseCells);
         // An unchanged still pose records nothing. Views recorded for one present share the
         // pose the first of them wrote.
         if (skinning.count) {
@@ -1374,6 +1418,9 @@ void Pipeline::resize(unsigned w, unsigned h) {
 }
 bool Pipeline::submit(const Packet& packet, const Lighting& light, const Effects& effects,
                       FrameStats::Totals* stats) {
-    return impl_->record(packet, light, effects, stats);
+    if (!impl_->record(packet, light, effects, stats))
+        return false;
+    activeDiffuse = packet.diffuseOffset ? DiffuseTechnique::surface : DiffuseTechnique::off;
+    return true;
 }
 } // namespace engine::gpu

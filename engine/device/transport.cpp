@@ -96,6 +96,8 @@ void Pipeline::initShadows(const render::Scene& scene, const Quality& quality) {
         atmosphereHeight = float(render::atmosphere::profile(*quality.atmosphere).height);
     if (!quality.shadowPages)
         return;
+    automaticPages = quality.tracing == Tracing::automatic;
+    pagesSelected = automaticPages;
     shadowSet = std::make_unique<render::shadows::Set>();
     directionalRefinement = quality.directionalRefinement;
     pageCount = quality.shadowPages;
@@ -159,6 +161,9 @@ bool Pipeline::selectMaterialMaps(const MaterialMapVersion& version, bool enable
 }
 
 void Pipeline::setShadowPages(const render::shadows::Options& options) {
+    if (automaticPages)
+        throw std::invalid_argument(
+            "Automatic shadow pages are internal. Use Tracing::raster and reserve Quality::shadowPages for manual selection");
     preparedOptions.call(detail::Option::Pipeline_setShadowPages);
     detail::validatePages(pageCount, pageSize, directionalRefinement, options);
     (void)render::shadows::requirePages(pageCount, options, sources);
@@ -371,7 +376,16 @@ void Pipeline::prepareShadows(Packet& packet, const Lighting& light, const Effec
 #endif
         pagesSelected = true;
     }
-    shadowSet->build(pageCount, pageSize, active ? shadowOptions : render::shadows::Options{}, *shadowScene,
+    render::shadows::Options fallback;
+    if (automaticPages && active) {
+        fallback.divisions = 1;
+        fallback.point = glm::any(glm::greaterThan(light.pointIntensity, glm::vec3(0)));
+        if (effects.traceLocalShadows)
+            for (unsigned i = 0; i < std::min<std::size_t>(7, sources.size()); ++i)
+                fallback.lights.push_back(i);
+    }
+    const auto& selected = automaticPages || !active ? fallback : shadowOptions;
+    shadowSet->build(pageCount, pageSize, selected, *shadowScene,
                      packet.instances, packet.casters, sources, light.direction, light.pointPosition,
                      effects.center, effects.extent, packet.view, &camera,
                      target == UINT32_MAX ? 0u : target + 1);
@@ -449,6 +463,7 @@ SceneStorage Pipeline::edit(const render::SceneEdit& change) {
     for (const auto& view : views)
         view->renderer.checkGrowth();
     const auto storage = store(change);
+    lastDiffuse.clear();
     const auto refresh = [&](render::Renderer<1, Packet>& view) {
         view.grow();
         for (const auto& r : change.draws)
@@ -520,6 +535,10 @@ void Pipeline::checkShaders(const render::Scene& scene) const {
 void Pipeline::checkProfile(const render::ViewInput& input, const Lighting& lighting,
                             const Effects& effects) const {
     detail::frameOptions(preparedOptions, effects, bool(shadowOptions.directional)).check();
+    if (effects.diffuseLight < DiffuseLight::off || effects.diffuseLight > DiffuseLight::automatic)
+        throw std::invalid_argument("Unknown Effects::diffuseLight technique");
+    if (effects.diffuseSamples != 4 && effects.diffuseSamples != 8 && effects.diffuseSamples != 16)
+        throw std::invalid_argument("Effects::diffuseSamples must be 4, 8 or 16");
     if (effects.indirectGrid < 1 || effects.indirectGrid > 8)
         throw std::invalid_argument("Effects::indirectGrid must be 1..8");
     detail::validateFinish(effects.finish);
@@ -587,8 +606,8 @@ void Pipeline::checkProfile(const render::ViewInput& input, const Lighting& ligh
     if (!(effects.environmentScale >= 0 && std::isfinite(effects.environmentScale)) || effects.channel > 2 ||
         effects.measurement < Measurement::none || effects.measurement > Measurement::exposed)
         throw std::invalid_argument("Invalid environment scale or meter");
-    if (effects.traceLocalShadows && !tracing())
-        throw std::invalid_argument("Local ray shadows require active DXR");
+    if (effects.traceLocalShadows && !tracing() && !automaticPages)
+        throw std::invalid_argument("Effects::traceLocalShadows needs Tracing::automatic without differentialMotion or active DXR");
     if (effects.measurement != Measurement::none && input.sampling != render::Sampling::single)
         throw std::invalid_argument("Use a single sample for linear measurements");
 }

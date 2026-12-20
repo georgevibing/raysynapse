@@ -4,6 +4,8 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ## [Unreleased](https://github.com/georgevibing/raysynapse/compare/v0.1.0-alpha.4...HEAD)
 
+- Try [scene-derived diffuse lighting](docs/indirect-light.md) in the [Blender light room](examples/light-room/README.md). Force shared visibility on both players or compare automatic DXR on Windows. It stays off by default. Photometric automatic local ray shadows now fall back to raster pages and report the selection.
+
 ## [0.1.0-alpha.4](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.4) · 2026-12-20
 
 This is a developer prerelease. See the [changes since alpha 3](https://github.com/georgevibing/raysynapse/compare/v0.1.0-alpha.3...v0.1.0-alpha.4).

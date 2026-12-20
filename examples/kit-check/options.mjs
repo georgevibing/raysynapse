@@ -14,8 +14,13 @@ for (const [, left, right] of rules.matchAll(/^RS_CONFLICT\(Quality_(\w+), Quali
 }
 const names = features.flatMap((a, i) => features.slice(i + 1).map(b => a + '-' + b))
   .filter(name => !excluded.includes(name));
+for (const feature of features) if (feature !== 'indirect') {
+  const offset = names.findIndex(name => features.indexOf(name.split('-')[0]) > features.indexOf(feature));
+  names.splice(offset < 0 ? names.length : offset, 0, feature + '-diffuse');
+}
+for (const feature of ['cloth', 'brush', 'host', 'vertex', 'skin']) names.push('diffuse-' + feature);
 const shots = names.flatMap(name => [name, ...name.split('-').map(f => name + '-no-' + f)]);
-shots.push('cascades-prepared');
+shots.push('cascades-prepared', 'automatic-shadows', 'automatic-unshadowed');
 
 // Matched eight-frame controls. Count RGB changes above two codes in the
 // receiving region. Leave the named partner on throughout both histories.
@@ -26,7 +31,13 @@ const gates = {
   indirect:    [0, 0, 960, 540, 100000],
   cascades:    [0, 0, 960, 540, 100],
   terrain:     [0, 250, 960, 540, 50000],
-  lobes:       [0, 0, 600, 540, 5000]
+  lobes:       [0, 0, 600, 540, 5000],
+  diffuse:     [0, 0, 960, 540, 10000],
+  cloth:       [240, 150, 720, 540, 100],
+  brush:       [240, 150, 720, 540, 100],
+  host:        [240, 150, 720, 540, 100],
+  vertex:      [240, 150, 720, 540, 100],
+  skin:        [240, 0, 960, 540, 100]
 };
 export function effect(name, feature, on, off) {
   const [x0, y0, x1, y1, minimum] = gates[feature];
@@ -58,6 +69,18 @@ export async function capture(serve, player, out) {
   } finally { await close(); }
 }
 
+function shadowPixels(on, off) {
+  // Same point source in the enclosed room, with the local shadow request changed.
+  // Count darkening only, avoiding the ceiling and the visible emitter.
+  let darker = 0;
+  for (let y = 390; y < 510; ++y) for (let x = 170; x < 790; ++x) {
+    const p = (960 * y + x) * 4;
+    if (off[p + 1] - on[p + 1] > 2) ++darker;
+  }
+  assert(darker >= 100, 'missing local shadows, only ' + darker + ' darker pixels');
+  return darker;
+}
+
 export function check(dir) {
   assert.deepEqual(readdirSync(dir).filter(n => n.endsWith('.png')).sort(), shots.map(n => n + '.png').sort());
   const failures = [];
@@ -83,6 +106,10 @@ export function check(dir) {
       catch (error) { failures.push(error.message); }
     }
   }
+  const shadows = PNG.sync.read(readFileSync(join(dir, 'automatic-shadows.png'))).data;
+  const clear = PNG.sync.read(readFileSync(join(dir, 'automatic-unshadowed.png'))).data;
+  assert.throws(() => shadowPixels(clear, clear), /missing local shadows/);
+  console.log('automatic shadows, darker pixels', shadowPixels(shadows, clear));
   assert(!failures.length, failures.join('\n'));
-  console.log('options:', names.length + 1, 'allowed,', excluded.length, 'refused');
+  console.log('options:', names.length + 2, 'allowed,', excluded.length, 'refused');
 }

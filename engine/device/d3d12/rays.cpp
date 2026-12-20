@@ -24,13 +24,16 @@ UINT64 aligned(UINT64 bytes) {
 
 struct Build {
     UINT draw;
-    bool animated = false;
+    bool animated = false, minimize = false;
     D3D12_RAYTRACING_GEOMETRY_DESC shape{};
     UINT64 resultOffset{}, temporarySize{};
     [[nodiscard]] D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS inputs() const {
         D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS input{};
         input.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
         input.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
+        if (minimize)
+            input.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_MINIMIZE_MEMORY |
+                          D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD;
         if (animated)
             input.Flags |= D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_UPDATE;
         input.NumDescs = 1;
@@ -51,6 +54,12 @@ sizes(Context& context, const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPU
 } // namespace
 
 void Rays::create(Context& context, const Geometry& geometry, std::span<const RayPolicy> policy) {
+    UINT64 unused = 0;
+    (void)tryCreate(context, geometry, policy, UINT64_MAX, unused);
+}
+
+bool Rays::tryCreate(Context& context, const Geometry& geometry, std::span<const RayPolicy> policy,
+                     UINT64 limit, UINT64& peak) {
     if (!context.raytracing)
         throw std::invalid_argument("DXR 1.1 unavailable");
     if (meshes || !refits.empty())
@@ -79,6 +88,7 @@ void Rays::create(Context& context, const Geometry& geometry, std::span<const Ra
         auto& build = builds.emplace_back();
         build.draw = index;
         build.animated = rule.refittable;
+        build.minimize = !build.animated && limit != UINT64_MAX;
         build.shape.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
         build.shape.Flags =
             rule.opaque ? D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE : D3D12_RAYTRACING_GEOMETRY_FLAG_NONE;
@@ -104,13 +114,46 @@ void Rays::create(Context& context, const Geometry& geometry, std::span<const Ra
     }
     if (builds.empty())
         throw std::invalid_argument("DXR requires at least one included draw");
+    const auto budget = std::min(scratchBytes, std::max<UINT64>(largest, 32 * 1024 * 1024));
+    top.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL;
+    top.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
+    top.NumDescs = static_cast<UINT>(builds.size());
+    top.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
+    if (limit != UINT64_MAX)
+        top.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_MINIMIZE_MEMORY |
+                    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD;
+    const auto size = sizes(context, top);
+    if (limit != UINT64_MAX) {
+        const auto charge = [&](UINT64& total, UINT64 bytes, D3D12_RESOURCE_FLAGS flags = UAV, UINT copies = 1) {
+            if (!bytes)
+                return true;
+            const auto desc = bufferDesc(bytes, flags);
+            const auto used = context.gpu->GetResourceAllocationInfo(0, 1, &desc).SizeInBytes;
+            if (used > (limit - total) / copies)
+                return false;
+            total += used * copies;
+            return true;
+        };
+        // The BLAS build staging dies before the TLAS and upload ring are allocated.
+        UINT64 construction = 0, live = 0;
+        if (!charge(construction, budget) || !charge(live, size.ResultDataMaxSizeInBytes) ||
+            !charge(live, size.ScratchDataSizeInBytes) ||
+            !charge(live, builds.size() * sizeof(descriptors.front()), D3D12_RESOURCE_FLAG_NONE, FRAME_COUNT)) {
+            refits.clear();
+            return false;
+        }
+        peak = std::max(construction, live);
+        if (!charge(peak, storageBytes) || !charge(peak, refitBytes)) {
+            refits.clear();
+            return false;
+        }
+    }
     meshes = context.buffer(storageBytes, TREE, LOCAL, L"DXR mesh hierarchy", UAV);
     if (refitBytes)
         refitScratch = context.buffer(refitBytes, SCRATCH, LOCAL, L"DXR deformation refit", UAV);
     for (auto& refit : refits)
         refit.destination += meshes->GetGPUVirtualAddress();
-    const auto budget = std::min(scratchBytes, std::max<UINT64>(largest, 32 * 1024 * 1024));
-    const auto temporary = context.buffer(budget, SCRATCH, LOCAL, L"DXR mesh staging", UAV);
+    auto temporary = context.buffer(budget, SCRATCH, LOCAL, L"DXR mesh staging", UAV);
     const auto allocator = context.allocator();
     const auto list = context.commandList(*allocator.Get());
     UINT64 offset = 0;
@@ -137,13 +180,10 @@ void Rays::create(Context& context, const Geometry& geometry, std::span<const Ra
     context.wait(context.submit(*list.Get()));
     context.diagnostics();
 
-    top.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL;
-    top.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
-    top.NumDescs = static_cast<UINT>(descriptors.size());
-    top.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
-    const auto size = sizes(context, top);
+    temporary.Reset();
     sceneTree = context.buffer(size.ResultDataMaxSizeInBytes, TREE, LOCAL, L"DXR scene hierarchy", UAV);
     scratch = context.buffer(size.ScratchDataSizeInBytes, SCRATCH, LOCAL, L"DXR scene staging", UAV);
+    return true;
 }
 
 void Rays::setMasks(std::span<const std::uint8_t> masks) {
@@ -156,7 +196,7 @@ void Rays::setMasks(std::span<const std::uint8_t> masks) {
     }
 }
 
-void Rays::update(List& list, std::span<const render::Instance> instances, ID3D12Resource& staging,
+bool Rays::update(List& list, std::span<const render::Instance> instances, ID3D12Resource& staging,
                   bool deformed) {
     // Included draws are built in ascending ID order. Validate the whole
     // span once, outside both the per-instance and refit loops.
@@ -195,7 +235,7 @@ void Rays::update(List& list, std::span<const render::Instance> instances, ID3D1
         }
     }
     if (!dirty)
-        return;
+        return false;
     const Mapping map(staging);
     std::memcpy(map.data(), descriptors.data(), stagingBytes());
     if (initialized) {
@@ -212,6 +252,7 @@ void Rays::update(List& list, std::span<const render::Instance> instances, ID3D1
     orderWrites(list, sceneTree.Get());
     initialized = true;
     masksChanged = false;
+    return true;
 }
 
 } // namespace engine::gpu::d3d12

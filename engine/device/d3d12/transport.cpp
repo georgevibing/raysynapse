@@ -6,6 +6,7 @@
 #include "skinning.hpp"
 #include "pipeline.hpp"
 #include "rays.hpp"
+#include "diffuse.hpp"
 #include "slot.hpp"
 #include "overlay.hpp"
 #include "output.hpp"
@@ -227,8 +228,11 @@ struct TransportStates {
             reflectTable = fogVolume + 1;
             reflectConstants = fogVolume + 2;
         }
-        const auto pixel = [&](std::string name) {
-            return dir / ((sky ? "atmosphere-" : physical ? "physical-" : "") + name + "-ps.dxil");
+        // Only camera pixel shaders read the diffuse grid. Keep the original
+        // binaries for unreserved profiles and every other pass.
+        const std::string grid = quality.diffuseGrid && physical && !trace && !quality.indirectSurfaces ? "grid-" : "";
+        const auto pixel = [&](const std::string& name, const std::string& prefix = {}) {
+            return dir / (prefix + (sky ? "atmosphere-" : physical ? "physical-" : "") + name + "-ps.dxil");
         };
         // Ambient occlusion has its own camera programs. The stock ones stay as they are.
         const std::string scene = std::string(quality.indirectSurfaces ? "indirect-" : "") +
@@ -238,18 +242,17 @@ struct TransportStates {
                             : quality.directionalRefinement ? "pages-scene-vs.dxil"
                             : physical                      ? "physical-scene-vs.dxil"
                                                             : "scene-vs.dxil";
-        const Shader vs(dir / vertex), ps(pixel(quality.differentialMotion ? "motion-" + scene
-                                                : reflect                   ? "reflect-" + scene
-                                                                            : scene));
+        const auto passName = quality.differentialMotion ? "motion-" + scene : reflect ? "reflect-" + scene : scene;
+        const Shader vs(dir / vertex), ps(pixel(passName, grid));
         std::optional<Shader> coverage, filter;
         if (quality.jointFiltering) {
-            filter.emplace(pixel("joint"));
+            filter.emplace(pixel("joint", grid));
             integrated.emplace();
         }
         if (quality.separateCoverage)
             alternate.emplace();
         if (quality.sampleCutouts) {
-            coverage.emplace(pixel("coverage-" + scene));
+            coverage.emplace(pixel("coverage-" + scene, grid));
             masked.emplace();
         }
         if (quality.layerInspection) {
@@ -314,8 +317,8 @@ struct TransportStates {
             }
         }
         for (const auto& name : quality.shaders) {
-            const auto program = [&](const char* pass) {
-                return Shader(dir / (detail::materialProgram(name, pass) + ".dxil"));
+            const auto program = [&](const char* pass, const std::string& prefix = {}) {
+                return Shader(dir / (prefix + detail::materialProgram(name, pass) + ".dxil"));
             };
             auto& host = hosts.emplace_back();
             // A host shader staged with VERTEX moves vertices in every pass that draws it.
@@ -330,7 +333,7 @@ struct TransportStates {
             const std::string camera = quality.ambientOcclusion && name == terrainLayersShader
                                            ? scene.substr(std::string_view("occlusion-").size())
                                            : scene;
-            const Shader surface(program(camera.c_str())), sunVs(vertexProgram("light", "light-vs.dxil")),
+            const Shader surface(program(camera.c_str(), grid)), sunVs(vertexProgram("light", "light-vs.dxil")),
                 sun(program("light"));
             if (quality.layerInspection)
                 host.layers.emplace();
@@ -386,7 +389,7 @@ struct TransportStates {
             // The lobe programs have no occlusion variant: with ambient occlusion lobed surfaces
             // draw unoccluded (docs/ambient-occlusion.md), so the name drops the occlusion prefix.
             const std::string lobePass = pages ? std::string(detail::pageProgram(quality)) : std::string("scene");
-            const Shader surface(dir / ("lobes-" + lobePass + "-ps.dxil"));
+            const Shader surface(dir / (grid + "lobes-" + lobePass + "-ps.dxil"));
             if (quality.layerInspection)
                 lobed.layers.emplace();
             for (size_t side = 0; side < 2; ++side) {
@@ -526,6 +529,7 @@ struct Pipeline::Impl {
     d3d12::BendPass bends;
     d3d12::SkinPass skins;
     std::unique_ptr<d3d12::Rays> rays;
+    d3d12::DiffusePass diffuse;
     // Optional post-resolve HUD, created by the first nonempty setHud.
     struct Overlay {
         d3d12::HudPass pass;
@@ -588,7 +592,7 @@ struct Pipeline::Impl {
     }
 #endif
 
-    Impl(render::Scene& scene, const Config& config, Quality quality)
+    Impl(render::Scene& scene, const Config& config, Quality& quality)
         : context(config.debug, config.preferLowPower ? DXGI_GPU_PREFERENCE_MINIMUM_POWER
                                                         : DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE),
           scene(scene), skin(scene) {
@@ -597,6 +601,7 @@ struct Pipeline::Impl {
         checkExtent(config.width, config.height);
         shaderDirectory = config.shaderDirectory;
         vsync = config.vsync;
+        detail::resolveShadowFallback(quality, context.raytracing);
         const bool trace = quality.tracing != Tracing::raster && context.raytracing;
         if (!trace && quality.tracing == Tracing::required)
             throw std::runtime_error("Required DXR 1.1 unavailable");
@@ -680,7 +685,9 @@ struct Pipeline::Impl {
             context.gpu->CreateShaderResourceView(environment.Get(), nullptr, heap.cpu(RESERVED));
             localData = context.buffer(render::lights::MAX_BYTES +
                                            (quality.shadowPages ? render::shadows::MAX_BYTES : 0),
-                                       D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, L"Local lights");
+                                       D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, L"Local lights",
+                                       quality.diffuseGrid ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
+                                                           : D3D12_RESOURCE_FLAG_NONE);
         }
         if (quality.computeBend) {
             const auto pose = skin.bindPose();
@@ -916,7 +923,10 @@ struct Pipeline::Impl {
         (void)detail::SkinUpload{scene}; // The tail must describe the edited scene.
         skins.follows(scene);
         (void)geometry.collect(context);
+        const auto vertices = geometry.vbv.SizeInBytes / sizeof(render::Vertex);
+        const auto indices = geometry.ibv.SizeInBytes / sizeof(std::uint32_t);
         const auto result = geometry.edit(context, heap, scene, change);
+        diffuse.edited(change, vertices, indices, scene);
         const auto serial = context.latest();
         skin.rebind();
         skins.edited();
@@ -1320,6 +1330,8 @@ struct Pipeline::Impl {
         auto frame = detail::constants(packet, exposed, effects, resolution, skin.firstDraw());
         if (packet.patchOffset)
             frame.bounce.w = -float(packet.patchOffset);
+        if (packet.diffuseOffset)
+            frame.bounce.w = -float(packet.diffuseOffset);
         if (localData)
             detail::configurePhotometry(frame, effects, hasEnvironment, packet.hasLocalLights(),
                                         packet.reconstructSpots);
@@ -1376,6 +1388,10 @@ struct Pipeline::Impl {
                 context, outputSlot, viewWidth, viewHeight, effects.ambientOcclusion,
                 packet.hostCut || (offscreen && !views->drawn[packet.target]), packet.view.reset,
                 detail::occlusionCamera(packet.view.inverseVP, glm::vec3(packet.view.eyeTime)), accumulate);
+        const auto technique = packet.diffuseOffset
+                                   ? diffuse.prepare(context, shaderDirectory, geometry, scene, skin.firstDraw(),
+                                                     effects.diffuseLight)
+                                   : DiffuseTechnique::off;
         auto& list = slot.begin(context, frame, packet.instances);
         if (offscreen)
             views->failed = true; // Cleared once this view is submitted.
@@ -1438,6 +1454,9 @@ struct Pipeline::Impl {
             rays->update(list, packet.instances, *slot.acceleration.Get(), deformed);
         }
         const auto base = slot.upload->GetGPUVirtualAddress();
+        if (packet.diffuseOffset)
+            diffuse.encode(list, *localData.Get(), base, packet.diffuseCells, technique, packet.diffuseReuse,
+                           packet.masks, packet.instances, deformed);
         ID3D12DescriptorHeap* heaps[] = {active.get()};
         list.SetDescriptorHeaps(1, heaps);
         list.SetGraphicsRootSignature(states.mesh.Get());
@@ -1687,6 +1706,7 @@ struct Pipeline::Impl {
                 slot.serial = context.submit(*transfer);
             }
             slot.serial = context.submit(list);
+            diffuse.submitted(technique, slot.serial, deformed);
             if (sets)
                 sets->budget.submitted(cursor);
             if (linear)
@@ -1856,7 +1876,11 @@ void Pipeline::resize(unsigned w, unsigned h) {
 }
 bool Pipeline::submit(const Packet& packet, const Lighting& light, const Effects& effects,
                       FrameStats::Totals* stats) {
-    return impl_->record(packet, light, effects, stats);
+    if (!impl_->record(packet, light, effects, stats))
+        return false;
+    activeDiffuse = impl_->diffuse.active();
+    activeDiffuseBytes = impl_->diffuse.bytes();
+    return true;
 }
 void Pipeline::capture(const std::filesystem::path& path) const {
     d3d12::capture(impl_->context, impl_->display, impl_->rendered, path,

@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: MIT
+// kit-check --indirect. Preserve the supplied-panel captures in indirect.hpp.
+#pragma once
+#include "indirect-room.hpp"
+
+namespace roomcheck {
+enum class View { front, doorway, removed, pan, block, light, window, sealed, inside, yard };
+struct Shot {
+    std::string file;
+    Mode mode;
+    View view = View::front;
+    int channel = -1;
+    unsigned tick = 0;
+    unsigned warm = 0;
+};
+
+inline render::Scene yardScene() {
+    render::MeshBuilder builder;
+    const auto stone = builder.material({.name = "Stone", .base = {.62f, .6f, .56f, 1}});
+    const auto clay = builder.material({.name = "Clay", .base = {.58f, .12f, .06f, 1}});
+    const auto box = [&](auto material, vec3 centre, vec3 size) {
+        builder.mesh(builder.geometry(render::box(size.x, size.y, size.z)), material, Room::at(centre));
+    };
+    box(stone, {0, -.05f, 0}, {12, .1f, 12});
+    box(clay, {0, 1.5f, -2}, {7, 3, .15f});
+    box(stone, {0, 3, -.75f}, {7, .15f, 2.5f});
+    for (float x : {-3.f, 3.f})
+        box(stone, {x, 1.5f, .3f}, {.2f, 3, .2f});
+    builder.mesh(builder.geometry(render::sphere(.55f, 32, 16)), stone, Room::at({0, .55f, -1.1f}));
+    return builder.finish();
+}
+
+struct Images {
+    gpu::Config config;
+    std::vector<Shot> shots;
+    Room room;
+    Room enclosed{true};
+    render::Scene yard = yardScene();
+    render::Scene* current = nullptr;
+    std::unique_ptr<gpu::Pipeline> pipeline;
+
+    Images(const std::filesystem::path& shaders, bool debug)
+        : config{.width = width, .height = height, .shaderDirectory = shaders, .debug = debug} {
+        config.offscreenClear = lighting().clear;
+        for (auto mode : modes) {
+            const std::string prefix = std::string("room-") + name(mode) + "-";
+            shots.push_back({prefix + "front", mode});
+            if (mode == Mode::low)
+                continue;
+            for (int c = 0; c < 3; ++c) {
+                const auto suffix = "-" + std::to_string(c);
+                shots.push_back({prefix + "front" + suffix, mode, View::front, c});
+                if (mode == Mode::off)
+                    continue;
+                shots.push_back({prefix + "doorway" + suffix, mode, View::doorway, c});
+                shots.push_back({prefix + "removed" + suffix, mode, View::removed, c});
+                // Each channel repeats exactly the same motion from the initial pose.
+                for (auto view : {View::block, View::light}) {
+                    const auto edit = prefix + (view == View::block ? "block-" : "light-");
+                    for (unsigned tick = 0; tick <= 90; ++tick)
+                        shots.push_back({edit + std::to_string(tick) + suffix, mode, view, c, tick});
+                }
+            }
+            if (mode != Mode::off) {
+                for (unsigned i = 0; i < 30; ++i)
+                    shots.push_back({prefix + "still-" + std::to_string(i), mode, View::front, -1, i, i ? 0u : 60u});
+                for (unsigned i = 0; i <= 20; ++i)
+                    shots.push_back({prefix + "pan-" + std::to_string(i), mode, View::pan, -1, i});
+            }
+        }
+        shots.push_back({"room-switch-a", Mode::shared});
+        shots.push_back({"room-switch-b", Mode::automatic});
+        shots.push_back({"room-switch-c", Mode::shared});
+        shots.push_back({"room-switch-d", Mode::off});
+        for (auto mode : {Mode::off, Mode::shared, Mode::automatic}) {
+            const std::string prefix = std::string("room-") + name(mode) + "-";
+            shots.push_back({prefix + "closed", mode, View::inside});
+            shots.push_back({prefix + "sealed", mode, View::sealed});
+            shots.push_back({prefix + "window", mode, View::window});
+        }
+        for (auto mode : {Mode::off, Mode::shared, Mode::automatic})
+            shots.push_back({std::string("room-") + name(mode) + "-yard", mode, View::yard});
+    }
+
+    const char* draw(std::size_t index) {
+        const auto& shot = shots.at(index);
+        const auto v = shot.view;
+        const bool closed = v == View::window || v == View::sealed || v == View::inside;
+        auto& next = closed ? enclosed.scene : v == View::yard ? yard : room.scene;
+        const bool opening = v == View::doorway || v == View::removed || v == View::window || v == View::sealed;
+        const float shift = v == View::pan ? .015f * (10.f - std::abs(float(shot.tick) - 10.f)) : 0;
+        render::ViewInput view{.camera = camera(opening, shift), .width = width, .height = height,
+                               .time = float(shot.tick) / 60, .jitter = false};
+        auto light = lighting();
+        if (closed) {
+            next.nodes[enclosed.shutter].visible = v != View::window;
+            if (v == View::inside)
+                view.camera.eye.z = 2.9f;
+        } else if (v == View::yard) {
+            light.direction = glm::normalize(vec3(.4f, 1, .2f));
+            light.radiance = vec3(5);
+        } else {
+            room.move(v == View::block && shot.tick ? 1.f : 0.f, v == View::light && shot.tick ? 1.f : 0.f,
+                      v == View::removed);
+        }
+        if (current != &next) {
+            pipeline.reset();
+            gpu::Quality q{.photometric = true};
+            q.diffuseGrid = true;
+            pipeline = std::make_unique<gpu::Pipeline>(next, config, q);
+            current = &next;
+        }
+        gpu::Effects fx;
+        fx.diffuseLight = shot.mode;
+        fx.indirect = shot.mode == Mode::off ? 0.f : 1.f;
+        fx.reflections = 0;
+        if (shot.channel >= 0) {
+            fx.measurement = gpu::Measurement::exposed;
+            fx.channel = unsigned(shot.channel);
+        }
+        if (shot.file == "room-switch-c") {
+            auto invalid = fx;
+            invalid.diffuseSamples = 0;
+            const auto previous = pipeline->diffuseLight();
+            try {
+                pipeline->draw(view, light, invalid);
+                throw std::runtime_error("Accepted zero samples");
+            } catch (const std::invalid_argument& error) {
+                if (!std::string_view(error.what()).contains("Effects::diffuseSamples") ||
+                    pipeline->diffuseLight() != previous)
+                    throw;
+            }
+        }
+        for (unsigned i = 0; i <= shot.warm; ++i)
+            pipeline->draw(view, light, fx);
+        const auto technique = pipeline->diffuseLight();
+        if ((shot.mode == Mode::off) != (technique == gpu::DiffuseTechnique::off) ||
+            (shot.mode == Mode::shared && technique != gpu::DiffuseTechnique::surface))
+            throw std::runtime_error("Unexpected technique in " + shot.file);
+        return active(*pipeline);
+    }
+};
+} // namespace roomcheck

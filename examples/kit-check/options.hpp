@@ -3,13 +3,17 @@
 // per pair, with a moving GPU-skinned stalk and a translucent box.
 #pragma once
 #include "occlusion.hpp"
+#include "indirect-room.hpp"
 #include <engine/device/raster-options.hpp>
 #include <engine/render/skinning.hpp>
 
 namespace optioncheck {
 using namespace engine;
-enum Feature : unsigned { fog, occlusionField, reflections, indirect, cascades, terrain, lobes, count };
-inline constexpr std::array names{"fog", "occlusion", "reflections", "indirect", "cascades", "terrain", "lobes"};
+enum Feature : unsigned {
+    fog, occlusionField, reflections, indirect, cascades, terrain, lobes, diffuse, cloth, brush, host, vertex, pose, count
+};
+inline constexpr std::array names{"fog", "occlusion", "reflections", "indirect", "cascades", "terrain", "lobes",
+                                  "diffuse", "cloth", "brush", "host", "vertex", "skin"};
 struct Pair {
     unsigned first, second;
     std::string name;
@@ -18,11 +22,12 @@ struct Pair {
 };
 struct Check {
     OcclusionCheck room;
+    roomcheck::Room shadowScene;
     std::vector<render::SkinWeights> weights;
     std::optional<render::Skinning> skin;
     std::unique_ptr<gpu::Pipeline> pipeline;
     std::vector<Pair> pairs;
-    unsigned refused = 0;
+    unsigned refused = 0, emitter = 0;
     int tint = -1, scalar = -1;
     gpu::Config config;
     gpu::Quality quality(const Pair& pair) const {
@@ -32,19 +37,22 @@ struct Check {
         q.ambientOcclusion = pair.has(occlusionField);
         q.screenReflections = pair.has(reflections);
         q.indirectSurfaces = pair.has(indirect);
-        q.lobes = pair.has(lobes);
+        q.diffuseGrid = pair.has(diffuse);
+        q.lobes = pair.has(lobes) || pair.has(cloth) || pair.has(brush);
         if (pair.has(cascades)) {
             q.sunCascades = 3;
             q.sunDistance = 32;
             if (pair.name == "cascades-prepared")
                 q.alternateRaster = gpu::RasterProfile{4, 256};
         }
-        // Indirect light currently refuses host surfaces. The same ball uses
+        // The legacy panels refuse host surfaces. The same ball uses
         // its stock material there. The terrain pair must exercise that refusal.
         if (!q.indirectSurfaces || pair.has(terrain))
             q.shaders = {"toon"};
         if (pair.has(terrain))
             q.shaders.push_back(gpu::terrainLayersShader);
+        if (pair.has(vertex))
+            q.shaders = {"wave"};
         return q;
     }
     Check(const std::filesystem::path& root, bool debug)
@@ -70,14 +78,18 @@ struct Check {
         scene.nodes[room.postNode].local = glm::scale(
             glm::translate(glm::mat4(1), glm::vec3(.71f, -.012f, -1.32f)), glm::vec3(11.f,.003f,25.f));
         scene.updateWorld();
+        emitter = unsigned(scene.materials.size());
+        scene.materials.push_back({.name = "Emitter", .base = {0, 0, 0, 1}, .emissive = {8, 3, 1}});
         weights.resize(room.stalkBind.size());
         for (auto& w : weights)
             w.weights[0] = 1;
         const render::SkinActor actor{.rest = room.stalkBind, .weights = weights, .joints = 1,
                                       .firstVertex = scene.deform.firstVertex};
         skin.emplace(scene, std::span(&actor, 1));
-        for (unsigned a = 0; a < count; ++a)
+        for (unsigned a = 0; a <= diffuse; ++a)
             for (unsigned b = a + 1; b < count; ++b) {
+                if ((a < diffuse && b > diffuse) || (a == indirect && b == diffuse))
+                    continue;
                 Pair pair{a, b, std::string(names[a]) + "-" + names[b]};
                 auto q = quality(pair);
                 const auto options = gpu::detail::rasterOptions(q);
@@ -105,19 +117,76 @@ struct Check {
                 }
             }
         pairs.push_back({cascades, count, "cascades-prepared"});
+        pairs.push_back({count, count, "automatic-shadows"});
+        pairs.push_back({count, count, "automatic-unshadowed"});
     }
     void draw(unsigned index) {
         pipeline.reset();
         const auto& pair = pairs.at(index);
+        if (pair.name.starts_with("automatic-")) {
+            const gpu::Quality automatic{.tracing = gpu::Tracing::automatic, .photometric = true};
+            pipeline = std::make_unique<gpu::Pipeline>(shadowScene.scene, config, automatic);
+            // The automatic fallback's internal pool must not accept manual overrides.
+            for (bool sun : {false, true}) {
+                try {
+                    if (sun)
+                        pipeline->setSunCascades(1, 10);
+                    else
+                        pipeline->setShadowPages({});
+                    throw std::runtime_error("Automatic shadows accepted a manual reservation");
+                } catch (const std::invalid_argument& error) {
+                    if (std::string_view(error.what()).find("Quality::shadowPages") == std::string_view::npos)
+                        throw;
+                }
+            }
+            const render::lights::Light point{.position = {0, 3.8f, 0}, .intensity = {24, 24, 24}};
+            pipeline->setLights(std::span(&point, 1));
+            const render::ViewInput view{.camera = roomcheck::camera(), .width = config.width, .height = config.height};
+            const bool enabled = pair.name == "automatic-shadows";
+            pipeline->draw(view, roomcheck::lighting(),
+                           {.indirect = 0, .reflections = 0, .traceLocalShadows = enabled});
+            const auto technique = pipeline->shadowTechnique();
+            if (technique != (pipeline->tracing() ? gpu::ShadowTechnique::rayTraced : gpu::ShadowTechnique::raster))
+                throw std::runtime_error("Wrong automatic shadow technique");
+            std::cout << pair.name << ' ' << (pipeline->tracing() ? "rayTraced" : "raster") << '\n';
+            return;
+        }
         auto q = quality(pair);
         if (pair.off == cascades)
             q.sunCascades = 0, q.sunDistance = 0;
         auto& scene = room.scene;
         scene.nodes[room.postNode].visible = pair.has(reflections);
-        scene.materials[scene.draws[room.ballNode].material].shader = q.shaders.empty() ? -1 : 0;
+        auto& ball = scene.materials[scene.draws[room.ballNode].material];
+        ball.shader = q.shaders.empty() || pair.off == host || pair.off == vertex ||
+                              pair.has(cloth) || pair.has(brush) ? -1 : 0;
+        ball.parameters = {.3f, 0, 0, glm::half_pi<float>()};
+        ball.displacement = pair.has(vertex) && pair.off != vertex ? .3f : 0;
+        if (!pair.has(vertex))
+            ball.parameters = {};
+        ball.lobes = {};
+        ball.roughness = pair.has(brush) ? .4f : .6f;
+        ball.metallic = pair.has(brush) ? .95f : 0;
+        if (pair.has(cloth)) {
+            ball.lobes.sheenColour = {1, .1f, 1};
+            ball.lobes.sheenRoughness = .65f;
+        }
+        if (pair.has(brush))
+            ball.lobes.anisotropy = .92f;
+        // The unused remote plane becomes a downward emitter above the crease.
+        // Leave it in both views. Only the diffuse setting changes in its off control.
+        if (pair.has(diffuse)) {
+            auto& far = scene.nodes[room.farNode];
+            far.local = glm::scale(glm::rotate(roomcheck::Room::at({0, 2.8f, -1.6f}), glm::half_pi<float>(),
+                                               glm::vec3(1, 0, 0)), glm::vec3(.055f, .08f, 1));
+            scene.draws[room.farNode].material = emitter;
+        } else {
+            scene.nodes[room.farNode].local = roomcheck::Room::at({-30, 15, -22});
+            scene.draws[room.farNode].material = scene.draws[room.floorNode].material;
+        }
+        scene.updateWorld();
         auto& pane = scene.materials[scene.draws[room.boxNode].material];
         pane.lobes = {};
-        if (q.lobes) {
+        if (pair.has(lobes)) {
             pane.lobes.transmission = .7f;
             pane.lobes.specular = .6f;
             pane.lobes.specularColourMap = tint;
@@ -148,6 +217,10 @@ struct Check {
         fx.reflections = q.screenReflections && pair.off != reflections ? 1.f : 0.f;
         fx.indirect = q.indirectSurfaces && pair.off != indirect ? 1.f : 0.f;
         fx.bounceRadius = q.indirectSurfaces ? 6.f : 0.f;
+        if (pair.has(diffuse) && pair.off != diffuse) {
+            fx.diffuseLight = gpu::DiffuseLight::shared;
+            fx.indirect = 1;
+        }
         for (unsigned k = 0; k < 8; ++k) {
             if (q.alternateRaster) {
                 if (k == 3) {
@@ -171,16 +244,20 @@ struct Check {
                 (void)pipeline->edit({});
             }
             // Exercise plain, lobed and restored materials without re-creating the pipeline.
-            fx.disableLobes = q.lobes && (pair.off == lobes || (k >= 2 && k < 4));
+            fx.disableLobes = q.lobes && (pair.off == lobes || pair.off == cloth || pair.off == brush ||
+                                          (k >= 2 && k < 4));
             if (q.lobes && (k == 2 || k == 4))
                 pipeline->reset();
-            const auto pose = glm::translate(glm::mat4(1), glm::vec3(-.03f * k, 0, 0));
-            if (!skin->setPalette(0, std::span(&pose, 1)))
+            const auto transform = glm::translate(glm::mat4(1), glm::vec3(pair.off == pose ? 0.f : -.03f * k, 0, 0));
+            if (!skin->setPalette(0, std::span(&transform, 1)))
                 throw std::runtime_error("Palette rejected");
             render::ViewInput view{.camera = occlusion::lens(occlusion::crease, 0), .width = occlusion::width,
                                    .height = occlusion::height, .time = float(k) / 60,
                                    .sampling = render::Sampling::temporal};
             pipeline->draw(view, {}, fx);
+            if (fx.diffuseLight == gpu::DiffuseLight::shared &&
+                pipeline->diffuseLight() != gpu::DiffuseTechnique::surface)
+                throw std::runtime_error("Diffuse path missing in " + pair.name);
         }
     }
 };

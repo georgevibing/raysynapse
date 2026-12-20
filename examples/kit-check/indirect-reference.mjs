@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: MIT
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 // Double-precision, one diffuse bounce. Trace from a known receiver through
 // stratified points on a quad, then to the sun or point source (next-event
 // estimation). Integrate radiance in area measure. No disk or distance clamp.
@@ -77,4 +80,64 @@ export function trace(f, side, locations = receivers(f)) {
       }
     }
   return mul(sum,area/(side*side*locations.length));
+}
+
+
+// Synthetic room at 320 × 180. Regions are fixed in the two Blender cameras
+// before running the renderer. Keep the sampled floor visible in both poses.
+// With the horizontal front camera 1 m projects to (y + .5 - 90) / 2 pixels.
+export function roomRegions() {
+  const box = (x0, y0, x1, y1, step = 3) => {
+    const points = [];
+    for (let y = y0; y <= y1; y += step)
+      for (let x = x0; x <= x1; x += step) points.push([x, y]);
+    return points;
+  };
+  const floor = box(46, 135, 274, 168).filter(([x, y]) =>
+    Math.abs(floorX(x, y)) <= 2.85 && (x <= 100 || x >= 229 || y >= 159));
+  return {
+    floor,
+    red: floor.filter(([x, y]) => floorX(x, y) <= -2.4),
+    green: floor.filter(([x, y]) => floorX(x, y) >= 2.4),
+    ceiling: box(60, 12, 260, 48).filter(([x, y]) =>
+      Math.abs(x - 159.5) <= 1.4 * (89.5 - y) && (x < 134 || x > 186 || y < 31 || y > 45)),
+    tall: box(107, 79, 132, 118, 2).concat(box(139, 79, 151, 116, 2)),
+    short: box(170, 116, 185, 140, 2).concat(box(191, 116, 222, 151, 2)),
+    wall: box(32, 99, 96, 114, 2).concat(box(221, 99, 285, 114, 2)),
+    rear: box(20, 107, 300, 174, 4)
+  };
+}
+
+function floorX(x, y) { return 2 * (x - 159.5) / (y - 89.5); }
+
+// row-major float32 RGB, little-endian. Repack from room.py's linear EXRs,
+// with neither display encoding nor tone mapping. Preserve the same tile order.
+export function roomSamples(directory) {
+  const regions = roomRegions();
+  const shots = {
+    front: ['floor', 'ceiling', 'tall', 'short'],
+    block: ['floor'], light: ['floor'], doorway: ['wall', 'rear'], removed: ['wall', 'rear']
+  };
+  const data = directory ? null : readFileSync(new URL('indirect-room.bin', import.meta.url));
+  const parts = [], samples = {};
+  let offset = 0;
+  for (const [shot, groups] of Object.entries(shots)) {
+    const image = directory && readFileSync(join(directory, shot + '.rgb'));
+    if (image && image.length !== 320 * 180 * 12) throw Error(shot + ' reference size');
+    samples[shot] = new Map();
+    for (const group of groups) for (const [x, y] of regions[group]) {
+      const index = y * 320 + x;
+      if (directory) {
+        parts.push(image.subarray(index * 12, index * 12 + 12));
+      } else {
+        const rgb = [0, 4, 8].map(i => data.readFloatLE(offset + i));
+        if (!rgb.every(v => Number.isFinite(v) && v >= 0)) throw Error(shot + ' invalid reference sample');
+        samples[shot].set(index, rgb);
+      }
+      offset += 12;
+    }
+  }
+  if (directory) return Buffer.concat(parts);
+  if (offset !== data.length) throw Error('Wrong Cycles reference size');
+  return samples;
 }

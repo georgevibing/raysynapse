@@ -1,0 +1,50 @@
+# Light room
+
+Compare [diffuse lighting](../../docs/indirect-light.md) on the same level in Windows D3D12 and browser WebGPU. The ceiling panel is the only source. The floor, blocks and sphere all use the same white material. Look for red and green reflections on them and for darkening where they touch.
+
+## Run
+
+Follow the [starter prerequisites](../starter/README.md#what-you-need). From the renderer root, choose an empty folder outside the checkout and run
+
+```sh
+node examples/light-room/create.mjs ../light-room
+cd ../light-room
+./dev
+```
+
+On Windows PowerShell use `./dev.cmd`. Stop with Ctrl+C, then run `./dev --web` and open the printed address in Chrome or Edge. The starter checks for WebGPU before downloading the room. If the check fails, follow the instructions on the page or run the Windows build. The [level](room.glb) is included, so playing needs no Blender installation.
+
+| Control | Result |
+| --- | --- |
+| **1** | Turn off diffuse lighting. The emitter remains visible from the front. Away from the panel the picture goes dark. |
+| **2** | Use the shared technique, including on capable hardware. This forces the fallback. |
+| **3** | Request automatic selection. Read `game.diffuseLight` in a saved state to see which technique drew the frame. |
+| **Space** | Slide the short block and watch its shadow. Press again to reverse. |
+| **4** | Move the light towards the green wall and back. |
+| **5** | Show or hide the starter character walking through the door. It is absent from the reference images. |
+| **Enter** | Switch bloom off or back on. Exposure stays fixed. |
+| **C** | Cycle through front, floor strip, doorway and behind the tall block. The doorway view looks back from the unlit room. |
+| **Backtick** | Fly from the current view with WASD, Q/E and drag. Press again to return. |
+
+On Windows F5 chooses Auto and F6–F8 choose Low, Medium and High. Use the quality menu in the browser. Changing tiers selects reduced shared lighting at Low, shared at Medium or automatic at High. Use the number keys to compare techniques at the same resolution. These settings belong to [this game](main.cpp).
+
+In a fixed view, flick the browser stick right to change camera, left to move the light, up to toggle the character or down to switch between off and the current quality. Tap Space to move the block. The front view widens in portrait. Use 16:9 for the reference framing.
+
+## Compare
+
+In the generated game run these separately. [shots.json](shots.json) disables bloom, takes each camera with the light off, shared and automatic, then checks the moving objects and return from free flight.
+
+```sh
+./dev shot --windows --input shots.json --out out/shots/windows --json
+./dev shot --web --input shots.json --out out/shots/web --json
+```
+
+Each PNG has a matching JSON file. Compare `front-shared`, `front-forced` and `front-restored` on each player. The game fields give the requested setting, active technique, slide positions from 0 to 1, bloom, character visibility and draw slots. In the live browser read `(await window.game.snapshot()).game`.
+
+Use the [Cycles references](reference/README.md) to judge the result. The game uses a bounded approximation and its own display transform. The [kit](../kit-check/README.md) measures linear light on matching synthetic geometry. See the [limits and test plan](../../docs/engineering/indirect-light-plan.md) before relying on this experimental setting in another level.
+
+## Edit
+
+Open [room.blend](room.blend) in Blender 5.1. Export to `levels/room.glb` using the [level settings](../../docs/levels.md#export-settings). Keep the four cameras and the `delta` custom properties on `Short` and `Panel`. Keep the starter player in `game.json` for the walking test. If the importer rejects an edit or a control stops working, restore the supplied GLB and the original player settings.
+
+To verify the original level and input script after installing the repository packages, run `node --test examples/light-room/room.test.mjs` from the renderer root.

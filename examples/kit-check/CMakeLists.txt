@@ -38,6 +38,7 @@ engine_stage_skinning(kit-check) # The vertex check poses a bar on the GPU.
 if(KIT_CHECK_COST AND NOT EMSCRIPTEN)
     engine_stage_material(kit-check NAME still SOURCE still.slang)
 endif()
+engine_stage_diffuse_grid(kit-check)
 if(MSVC)
     target_compile_options(kit-check PRIVATE /W4 /utf-8)
 endif()

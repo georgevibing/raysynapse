@@ -16,6 +16,7 @@
 #include "vertex.hpp"
 #include "fog.hpp"
 #include "indirect.hpp"
+#include "indirect-images.hpp"
 #include "options.hpp"
 #include "reflect.hpp"
 
@@ -1033,6 +1034,45 @@ extern "C" EMSCRIPTEN_KEEPALIVE int drawOptions(int index) try {
     std::cerr << e.what() << '\n';
     return 0;
 }
+roomcheck::Images& roomImages() {
+    static roomcheck::Images images("/shaders", false);
+    return images;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE const char* roomNames() {
+    static std::string files;
+    files.clear();
+    for (const auto& shot : roomImages().shots)
+        files += shot.file + ",";
+    return files.c_str();
+}
+extern "C" EMSCRIPTEN_KEEPALIVE const char* roomDraw(unsigned index) try {
+    return roomImages().draw(index);
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return "";
+}
+double workingBytes = 0;
+extern "C" EMSCRIPTEN_KEEPALIVE double roomBytes() { return workingBytes; }
+extern "C" EMSCRIPTEN_KEEPALIVE const char* roomTime(unsigned mode, unsigned bound, unsigned moving,
+                                                   unsigned tick, unsigned draws) try {
+    static std::unique_ptr<roomcheck::Cost> trial;
+    if (!tick) {
+        trial.reset();
+        const roomcheck::Trial config{roomcheck::modes.at(mode), bound, moving != 0, draws};
+        trial = std::make_unique<roomcheck::Cost>("/shaders", config);
+    }
+    if (draws) {
+        const char* status = trial->scaleDraw(tick);
+        workingBytes = double(trial->pipeline->diffuseBytes());
+        return status;
+    }
+    trial->draw(tick);
+    workingBytes = double(trial->pipeline->diffuseBytes());
+    return roomcheck::active(*trial->pipeline);
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return "";
+}
 indirectcheck::Check& indirectCheck() {
     static indirectcheck::Check check("/shaders", false, "#view");
     return check;
@@ -1302,6 +1342,10 @@ int main(int argc, char** argv) try {
         vertex::cost(fs::absolute(argv[0]).parent_path() / "shaders");
         return 0;
     }
+    if (argc == 3 && std::string_view(argv[2]) == "--indirect-cost") {
+        roomcheck::cost(fs::absolute(argv[0]).parent_path() / "shaders", fs::path(argv[1]));
+        return 0;
+    }
     if (argc == 2 && std::string_view(argv[1]) == "--indirect-cost") {
         indirectcheck::cost(fs::absolute(argv[0]).parent_path() / "shaders");
         return 0;
@@ -1355,11 +1399,23 @@ int main(int argc, char** argv) try {
             check.draw(i);
             check.pipeline->capture(out / (check.pairs[i].name + ".png"));
         }
-        std::cout << "options " << (check.pairs.size() - 1) / 3 + 1 << " allowed, " << check.refused << " refused, "
+        std::cout << "options " << (check.pairs.size() - 3) / 3 + 2 << " allowed, " << check.refused << " refused, "
                   << check.pipeline->adapter() << '\n';
         return 0;
     }
     if (indirect) {
+        {
+            roomcheck::Images images(root / "shaders", debug);
+            std::ofstream states(out / "room.txt");
+            for (std::size_t i = 0; i < images.shots.size(); ++i) {
+                const auto* technique = images.draw(i);
+                const auto& file = images.shots[i].file;
+                states << file << ' ' << technique << '\n';
+                images.pipeline->capture(out / (file + ".png"));
+            }
+            if (!states) throw std::runtime_error("Unable to write room.txt");
+            std::cout << "indirect room " << images.shots.size() << " shots " << images.pipeline->adapter() << '\n';
+        }
         indirectcheck::Check check(root / "shaders", debug);
         for (std::size_t i = 0; i < check.shots.size(); ++i) {
             check.draw(i);
