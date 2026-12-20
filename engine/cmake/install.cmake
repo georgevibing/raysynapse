@@ -1,6 +1,6 @@
 include(CMakePackageConfigHelpers)
 
-set(RAYSYNAPSE_PACKAGE_VERSION "0.1.0-cpp.1" CACHE STRING "C++ SDK version, independent of viewer releases")
+set(RAYSYNAPSE_PACKAGE_VERSION "0.1.0-cpp.1" CACHE STRING "C++ SDK version, the version of the release it ships in")
 if(NOT RAYSYNAPSE_PACKAGE_VERSION MATCHES "^([0-9]+[.][0-9]+[.][0-9]+)(-[0-9A-Za-z.-]+)?$")
     message(FATAL_ERROR "Use a numeric SDK version with an optional prerelease suffix")
 endif()

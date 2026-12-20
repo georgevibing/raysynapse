@@ -122,11 +122,11 @@ Add the absolute path to `sdk` to the consumer's `CMAKE_PREFIX_PATH` and use the
 - If CMake cannot find RaySynapse, check the vcpkg toolchain setting, Conan preset or install prefix. Reconfigure in a fresh directory after changing toolchains.
 - A missing requested component names the available set. Add its feature or option, rebuild the SDK and relink. Keep the GLM installation, architecture and Windows C runtime compatible with the player.
 - Keep the installed headers, libraries, CMake files and shader data together. Use separate prefixes for different module sets and versions. Rebuild shaders, assets and the application together on upgrade. Revert the dependency pins and rebuild to roll back.
-- SDK versions move independently of the [viewer releases](releases.md). Pin the full prerelease through the package manager. CMake checks the numeric part and reports the full identifier in `RaySynapse_SDK_VERSION`.
+- The SDK carries the version of the [release](releases.md#pick-a-version) it ships in. `0.1.0-cpp.1` was published once on its own page before that rule and is not updated. Pin the full prerelease through the package manager. CMake checks the numeric part and reports the full identifier in `RaySynapse_SDK_VERSION`.
 
 ## Distribution tracker
 
-Adoption P0.1 covers distribution to other projects. This table tracks the user-facing delivery paths. Keep the [test log](progress.md#install-the-c-sdk) and [maintenance steps](../packaging/README.md) current with each change.
+Adoption P0.1 covers distribution to other projects. This table tracks the user-facing delivery paths. Every channel ships in the one [release](releases.md#maintain-a-release) under its version. Keep the [test log](progress.md#install-the-c-sdk) and the [packaging notes](../packaging/README.md) current with each change.
 
 | Language and channel | State | Next check |
 | --- | --- | --- |

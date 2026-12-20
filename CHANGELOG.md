@@ -7,7 +7,12 @@ Notable changes to the RaySynapse developer preview are recorded here.
 ### Added
 
 - Try [scene-derived diffuse lighting](docs/indirect-light.md) in the [Blender light room](examples/light-room/README.md). Force shared visibility on both players or compare automatic DXR on Windows. It stays off by default. Photometric automatic local ray shadows now fall back to raster pages and report the selection.
-- [C++ SDK 0.1.0-cpp.1](docs/distribution.md) with a project vcpkg registry, Conan 2 recipe and relocatable CMake packages. Link `RaySynapse::render` or opt into the device and [stage the stock shaders](examples/installed/README.md). Existing source integrations keep their `engine::` targets.
+- [C++ SDK 0.1.0-cpp.1](docs/distribution.md), published on 20 December 2026 on its own page, with a project vcpkg registry, Conan 2 recipe and relocatable CMake packages. Link `RaySynapse::render` or opt into the device and [stage the stock shaders](examples/installed/README.md). Existing source integrations keep their `engine::` targets.
+
+### Changed
+
+- [One version, one release](docs/releases.md#maintain-a-release). From the next release the C++ SDK, its vcpkg port and its Conan recipe carry the release version and ship on the same page as `raysynapse-<version>-sdk.tar.gz` and `raysynapse-<version>-vcpkg.zip`. One `SHA256SUMS.txt` lists every file. `0.1.0-cpp.1` stays published under `sdk-0.1.0-cpp.1` and is not updated. To move from it, change the registry baseline or the Conan requirement.
+- `node packaging/release.mjs` makes every release file from one commit. The SDK scripts write to `out/release` in place of `out/sdk`.
 
 ### Fixed
 

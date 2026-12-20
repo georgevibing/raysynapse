@@ -1,8 +1,9 @@
 // Assemble copyable C++ projects from a tested Git commit. Neither needs a renderer checkout.
 import {execFileSync} from "node:child_process";
 import {createHash} from "node:crypto";
-import {mkdirSync, readFileSync, writeFileSync} from "node:fs";
+import {mkdirSync, readFileSync, rmSync, writeFileSync} from "node:fs";
 import {resolve} from "node:path";
+import {names} from "./names.mjs";
 
 process.chdir(resolve(import.meta.dirname, ".."));
 const git = (...args) => execFileSync("git", args, {encoding: "utf8"}).trimEnd();
@@ -13,14 +14,15 @@ const version = port["version-semver"];
 const entry = JSON.parse(read("versions/r-/raysynapse.json")).versions[0];
 if (version !== entry["version-semver"] || entry["git-tree"] !== git("rev-parse", pin + ":ports/raysynapse"))
   throw new Error("The registry must point to the tested port before making examples.");
-const dir = resolve("out/sdk");
-const source = "raysynapse-" + version + ".tar.gz";
+const dir = resolve("out/release");
+const source = names(version).sdk;
 const sha = (file, algorithm = "sha256") => createHash(algorithm).update(readFileSync(resolve(dir, file))).digest("hex");
 if (!read("ports/raysynapse/portfile.cmake").includes("SHA512 " + sha(source, "sha512")))
   throw new Error("Run node packaging/archive.mjs and verify the source hash in the port.");
-const root = "raysynapse-vcpkg-" + version;
-const archive = root + ".zip";
+const archive = names(version).vcpkg;
+const root = archive.slice(0, -4);
 const folder = resolve(dir, root);
+rmSync(folder, {recursive: true, force: true});
 mkdirSync(folder);
 function put(path, text) {
   const file = resolve(folder, path);
@@ -60,6 +62,6 @@ put("README.md", [
   "Public SDK commit `" + pin + "`.",
 ].join("\n"));
 execFileSync("cmake", ["-E", "tar", "cf", archive, "--format=zip", "--mtime=2000-01-01 00:00:00 UTC", root], {cwd: dir});
-const sums = [source, archive].map(file => sha(file) + "  " + file).join("\n");
-writeFileSync(resolve(dir, "SHA256SUMS.txt"), sums + "\n");
-console.log(sums);
+rmSync(folder, {recursive: true});
+console.log("out/release/" + archive);
+console.log("SHA256", sha(archive));

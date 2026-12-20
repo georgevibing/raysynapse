@@ -1,6 +1,6 @@
 # Versions, stability and checksums
 
-For C++ dependency installation see [SDK versions and package managers](distribution.md). The following tags cover the full renderer and viewer.
+One version covers the renderer, the web viewer and the C++ SDK. Each release has one tag and one page with every download. To add the SDK with vcpkg or Conan, see [Install the C++ SDK](distribution.md).
 
 [Download v0.1.0-alpha.4](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.4) · [Changelog](../CHANGELOG.md) · [All releases](https://github.com/georgevibing/raysynapse/releases)
 
@@ -9,6 +9,18 @@ For C++ dependency installation see [SDK versions and package managers](distribu
 The project uses [Semantic Versioning](https://semver.org/). A tag such as `v0.1.0-alpha.4` identifies the fourth prerelease of 0.1.0. Higher numeric alpha suffixes are newer. Pin a tag or commit in `raysynapse.json` (or clone a tag) and rebuild the host, shaders and compiled assets together when upgrading.
 
 Check the [changelog](../CHANGELOG.md) for migration instructions and the [drawing guide](drawing.md) for API coverage.
+
+A release page holds these files. The version in every name is the version of the tag.
+
+| File | Use it to |
+| --- | --- |
+| `raysynapse-<version>-web.zip` | Run the model viewer on your computer |
+| `raysynapse-<version>-source.zip` | Build the renderer, the examples and a game without Git |
+| `raysynapse-<version>-sdk.tar.gz` | [Install the C++ library](distribution.md) with CMake or Conan. The vcpkg port downloads it |
+| `raysynapse-<version>-vcpkg.zip` | Start from two ready-to-build vcpkg projects with exact pins |
+| `SHA256SUMS.txt` | [Check a download](#check-a-download) |
+
+The SDK and vcpkg files start with the release after `v0.1.0-alpha.4`. Before that, one SDK was published on its own page as [`0.1.0-cpp.1`](https://github.com/georgevibing/raysynapse/releases/tag/sdk-0.1.0-cpp.1). It stays available and is not updated. Version order places `0.1.0-cpp.1` above every `0.1.0-alpha` version, so move to a newer release by changing the registry baseline or the Conan requirement, not with a minimum-version constraint.
 
 ```sh
 git clone --branch v0.1.0-alpha.4 --depth 1 https://github.com/georgevibing/raysynapse.git
@@ -56,7 +68,7 @@ Every compiled asset written by RaySynapse identifies itself with a **magic sign
 
 ## Check a download
 
-Use the named `raysynapse-…-web.zip` to run the viewer or `raysynapse-…-source.zip` for the repository contents. Download `SHA256SUMS.txt` from the same release. The automatically generated GitHub archives have different bytes.
+Download `SHA256SUMS.txt` from the same release as the files. It lists every named file on that page. The automatically generated GitHub archives have different bytes.
 
 On Windows, run this in the download folder and compare each hash with the line for that filename.
 
@@ -65,12 +77,27 @@ Get-FileHash -Algorithm SHA256 .\raysynapse-0.1.0-alpha.4-*.zip
 Get-Content .\SHA256SUMS.txt
 ```
 
-With both archives present, use `sha256sum --check SHA256SUMS.txt` on Linux or `shasum -a 256 --check SHA256SUMS.txt` on macOS. Stop if a hash differs. These checks detect a changed download. They do not authenticate the publisher.
+On Linux use `sha256sum --check --ignore-missing SHA256SUMS.txt`, which checks the files you downloaded. On macOS use `shasum -a 256 --check SHA256SUMS.txt` with every listed file present. Stop if a hash differs. These checks detect a changed download. They do not authenticate the publisher.
 
 ## Maintain a release
 
-1. Set the version in [package.json](../package.json). Update the release links, badge and [dated changelog](../CHANGELOG.md). Document breaking changes and how to migrate.
-2. Build the viewer in a clean directory. Package the web player with license texts and a working local server. Record its version and SHA-256 in [viewer.json](../website/viewer.json). Put the candidate ZIP in `out/` for local testing.
-3. Run `make check`, `make portable` and `make site`. Verify an extracted source build against the web bundle, then test on both backends. Check the archive manifests for private assets and unnecessary files.
-4. Tag the exact tested commit with an annotated `v` tag. Wait for tag CI. Upload the named ZIPs and checksums together as a prerelease. Verify the downloads before pointing the main site at the new viewer.
-5. Check Pages and the hosted viewer. Never replace published artifacts or move an existing tag. Ship corrections under a new version.
+**One release is one version, one annotated `v<version>` tag and one release page.** The renderer, the viewer, the source archive, the C++ SDK, its vcpkg port and its Conan recipe all carry that version. [names.mjs](../packaging/names.mjs) fixes the tag and file names. [The release test](../website/release.test.mjs) fails when a version, link or registry entry disagrees. This is the only release procedure. Extend it for a new package or language. Do not start a second one.
+
+Release only when the owner asks. Work on a local branch from a commit of `main` with green CI. Push nothing until step 7.
+
+1. **Set the version.** Write it in [package.json](../package.json), [install.cmake](../engine/cmake/install.cmake), the [Conan recipe](../packaging/conan/conanfile.py) and the [vcpkg port](../ports/raysynapse/vcpkg.json). Run `node tools/tool-revision.mjs --write`. The port downloads `raysynapse-${VERSION}-sdk.tar.gz` from `v${VERSION}`. Update the release links, the badge, the download names and the [install guide](distribution.md). Date the [changelog](../CHANGELOG.md) section. Document each breaking change and how to migrate.
+2. **Build the viewer once.** Use a clean folder, for example `make viewer-web BUILD=out/candidate`. Run `node packaging/release.mjs web out/candidate/viewer-web`. Record the version and the printed SHA-256 in [viewer.json](../website/viewer.json). Every later step uses this build.
+3. **Register the SDK.** Stage all changes. Run `node packaging/archive.mjs --index` and write the printed SHA-512 into the [portfile](../ports/raysynapse/portfile.cmake). Commit. vcpkg reads the committed port, so only now run `vcpkg x-add-version raysynapse --x-builtin-ports-root=./ports --x-builtin-registry-versions-dir=./versions`. It adds the new version above the earlier entries, which stay as they are. Stage the two version files and amend the commit. The release is this one commit.
+4. **Check the commit.** Run `make check`, `make portable`, `make site`, `pnpm lint`, `node --test tools/boundary.test.mjs` and `cmake -P packaging/test.cmake`. Run kit-check on Direct3D 12 with `--debug` and in Chromium WebGPU. A change after this point means a new commit and these checks again.
+5. **Make the files.** Run `node packaging/release.mjs out/candidate/viewer-web`. It writes the four archives and `SHA256SUMS.txt` to `out/release` from the commit. It stops on uncommitted changes, a viewer hash that [viewer.json](../website/viewer.json) does not record, a port that names another archive or a registry that points at another port.
+6. **Test the files before anyone can download them.**
+   - Source: extract it outside the checkout and build the portable suite. `tools/revision.txt` holds the commit.
+   - Web: extract it, run its own `serve.mjs` and open it in hardware Chromium. Drop a model. Check the page without WebGPU explains itself before the download.
+   - vcpkg: copy the SDK archive into an empty downloads folder. From a folder without a `vcpkg.json`, run `vcpkg install raysynapse --overlay-ports=<checkout>/ports --downloads-root=<that folder>` with `--x-install-root`, `--x-buildtrees-root` and `--x-packages-root` set to new folders. Look for `Using cached raysynapse-<version>-sdk.tar.gz` and the version in `RaySynapse_SDK_VERSION`. Repeat with `raysynapse[device]` and build the device project of the vcpkg ZIP against it. vcpkg fetches its own helper tools into an empty downloads folder.
+   - Conan: extract the SDK archive and run the [Conan test](../packaging/conan/README.md) with a fresh cache.
+   - List every archive. Remove private assets, build output and local paths at the source, then start again from step 3.
+7. **Tag and publish.** Create the annotated tag `v<version>` on the tested commit and push only the tag. Wait for tag CI. It rebuilds the SDK archive and checks the registry. Create the prerelease with all five files in one step.
+8. **Verify the published files.** Wait for the *C++ package downloads* workflow, which installs from the public registry and builds the Conan recipe. Download every file and check it against `SHA256SUMS.txt`.
+9. **Point `main` at the release.** Set the registry `baseline` in the [install guide](distribution.md) to the commit of the tag. Add the result to the [test log](progress.md). Commit, merge the latest `main` and push. The site build downloads the published web archive, so `main` cannot go first. Check Pages and the hosted viewer.
+
+**Published means frozen.** Never replace a file, move a tag or change a published registry entry. Ship a correction as a new version. A fix to the vcpkg port alone keeps the version, raises `port-version` and adds a registry entry.

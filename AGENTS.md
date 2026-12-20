@@ -43,6 +43,17 @@ RaySynapse is a C++23 renderer for real-time 3D games. A team should be able to 
 - **Keep it short.** The test limits the page, each section, the single code block and the badges, and checks every link and anchor. When a section is full, move detail into a guide. Do not raise a limit to make room.
 - Run `node --test tools/readme.test.mjs` after any README edit.
 
+## One version, one release
+
+**Owner decision · 20 December 2026.** A release is one version, one annotated `v<version>` tag and one release page. The renderer, the web viewer, the source archive, the C++ SDK, its vcpkg port and its Conan recipe all carry that version. Do not add a second version line, tag prefix or release page for a package, a language binding or a tool.
+
+- **Follow the one checklist.** [Maintain a release](docs/releases.md#maintain-a-release) is the only procedure. `node packaging/release.mjs` makes every file from the release commit and [names.mjs](packaging/names.mjs) fixes the tag and file names. Add a new channel to that script and that checklist. Never write a second procedure.
+- **Release only when the owner asks.** Tag the exact tested commit, wait for tag CI and attach every file in one step. Push `main` after the published downloads are verified.
+- **Test before publishing.** Install from the candidate files with each package manager before the tag exists. The workflow that runs after publishing confirms the downloads. It is not the first test.
+- **Published means frozen.** Never replace a file, move a tag or change a published registry entry. Ship a correction as a new version. A fix to packaging alone uses the package manager's own revision.
+- **Keep every version checked.** [The release test](website/release.test.mjs) compares each version string, download link and registry entry. Add a new place to it in the same change.
+- The C++ SDK `0.1.0-cpp.1` under the tag `sdk-0.1.0-cpp.1` predates this rule. It stays as published and the next release replaces it.
+
 ## Prioritize playable games
 
 Start with [what works and the work order](docs/roadmap.md#building-a-game), then read the relevant [result](docs/progress.md). Pick one task a developer or player will be able to do. Name the affected project, public entry point and the smallest test that will decide it. Prefer fixing a broken game workflow, missing content, obvious defects in normal play or a repeatable frame budget miss over polishing a single close-up. Reuse existing scenes.

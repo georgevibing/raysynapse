@@ -30,6 +30,18 @@ The working set was 1,553,616 bytes shared. Browser buffer accounting excludes d
 
 Windows shared and DXR first completions took up to 367 and 777 ms. A fresh Chromium process missed 1 s with shared at 1,837 ms and off at 1,527 ms. The first shared frame already lit the ceiling. Activation in a running browser took up to 279 ms for shared. Keep the loading state and separate first-submit work from steady playback before revisiting startup. The standalone kit and the room do not establish the [release gate](qualification.md).
 
+## Ship the SDK in the one release
+
+20 December 2026 · Adoption P0.1 · [One version, one release](releases.md#maintain-a-release) · [Packaging scripts](../packaging/README.md)
+
+The C++ SDK had its own version, tag prefix, release page and checklist. From the next release it carries the release version and ships on the release page. `0.1.0-cpp.1` stays as published. No release was made in this change.
+
+- **The script reproduces the published files.** `packaging/release.mjs` rebuilt the `v0.1.0-alpha.4` web archive from the viewer build that release used and the source archive from the tag. Both matched the published files byte for byte: `9c822621…ba23` and `20889260…011f`.
+- **A dummy next version went through steps 1 to 6** in a separate worktree that was deleted afterwards. The release test passed with every version string moved. The script wrote four archives and one `SHA256SUMS.txt`. The SDK archive had the same hash from staged files and from the commit. A stand-in copy of the alpha 4 viewer build with the new revision file took the place of a clean viewer build, so this run does not qualify a viewer.
+- **vcpkg installed the candidate before any download existed.** vcpkg 2024-02-07 on Windows x64 built the port from the overlay with the SDK archive in a local downloads folder and reported `RaySynapse_SDK_VERSION` as the dummy version. The device feature, Conan and the published-download workflow on a `v` tag were not run. They run at the next release.
+- **Controls.** The script stopped on an uncommitted change and on a viewer file changed after its hash was recorded. The release test failed on a tag that did not match the version.
+- **Two corrections to the earlier SDK steps.** `vcpkg x-add-version` reads the committed port. Run on staged files it changed nothing and said so. The checklist now commits first and amends. `--classic` is not a switch of every vcpkg. The checklist runs the install from a folder without a manifest.
+
 ## Install the C++ SDK
 
 20 December 2026 · Adoption P0.1 · [C++ SDK `0.1.0-cpp.1`](https://github.com/georgevibing/raysynapse/releases/tag/sdk-0.1.0-cpp.1) shipped from [`ad90734`](https://github.com/georgevibing/raysynapse/commit/ad9073493e2efa8fa6c6e1edafc6530df4c55b4c) after [Windows and Linux CI](https://github.com/georgevibing/raysynapse/actions/runs/50646604762). [Distribution and next checks](distribution.md#distribution-tracker) · [Reproduce the package checks](../packaging/README.md).

@@ -4,6 +4,7 @@ import {createHash} from "node:crypto";
 import {mkdirSync, writeFileSync} from "node:fs";
 import {resolve} from "node:path";
 import {gzipSync} from "node:zlib";
+import {legacySdk, names} from "./names.mjs";
 
 process.chdir(resolve(import.meta.dirname, ".."));
 const git = (...args) => execFileSync("git", args, {maxBuffer: 32 * 1024 * 1024});
@@ -15,19 +16,20 @@ if (args.length > 1 || (args.length && args[0] !== "--index")) {
 const tree = git(...(args.length ? ["write-tree"] : ["rev-parse", "HEAD^{tree}"])).toString().trim();
 const read = file => git("show", tree + ":" + file).toString();
 const version = JSON.parse(read("ports/raysynapse/vcpkg.json"))["version-semver"];
-if (!/^\d+\.\d+\.\d+-cpp\.\d+$/.test(version) ||
+// The SDK carries the version of the release it ships in.
+if ((version !== JSON.parse(read("package.json")).version && version !== legacySdk) ||
     !read("engine/cmake/install.cmake").includes('set(RAYSYNAPSE_PACKAGE_VERSION "' + version + '"') ||
     !read("packaging/conan/conanfile.py").includes('version = "' + version + '"')) {
-  throw new Error("Align the vcpkg, CMake and Conan SDK versions before packaging.");
+  throw new Error("Set the release version in package.json, the vcpkg port, CMake and Conan before packaging.");
 }
-const name = "raysynapse-" + version;
+const name = "raysynapse-" + version, file = names(version).sdk;
 const archive = gzipSync(git("archive", "--format=tar", "--mtime=2000-01-01T00:00:00Z",
     "--prefix=" + name + "/", tree, "--", "CMakeLists.txt", "LICENSE", "NOTICES.md", "engine",
     "packaging/conan", "examples/first-frame/CMakeLists.txt", "examples/first-frame/main.cpp",
     "examples/installed"), {level: 9});
 const digest = name => createHash(name).update(archive).digest("hex");
-mkdirSync("out/sdk", {recursive: true});
-writeFileSync("out/sdk/" + name + ".tar.gz", archive);
-writeFileSync("out/sdk/SHA256SUMS.txt", digest("sha256") + "  " + name + ".tar.gz\n");
-console.log("out/sdk/" + name + ".tar.gz", archive.length, "bytes");
+mkdirSync("out/release", {recursive: true});
+writeFileSync("out/release/" + file, archive);
+console.log("out/release/" + file, archive.length, "bytes");
+console.log("SHA256", digest("sha256"));
 console.log("SHA512", digest("sha512"));

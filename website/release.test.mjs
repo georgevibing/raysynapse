@@ -1,11 +1,13 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
+import {execFileSync} from "node:child_process";
 import {existsSync, readFileSync} from "node:fs";
 import {resolve, dirname} from "node:path";
 import {repo, version, release, site} from "./layout.mjs";
 import metadata from "../package.json" with {type:"json"};
 import viewer from "./viewer.json" with {type:"json"};
 import {home} from "./home.mjs";
+import {legacySdk, names} from "../packaging/names.mjs";
 
 const read = file => readFileSync(file, "utf8").replaceAll("\r\n","\n");
 test("package, clone instructions and hosted pages point to the public project", () => {
@@ -36,6 +38,51 @@ test("alpha versions, release badge, downloads and viewer agree", () => {
   assert.ok(read("CHANGELOG.md").includes(`## [${version}](${release})`));
   assert.ok(read("CHANGELOG.md").includes(`${repo}/compare/v${version}...HEAD`));
   assert.ok(read("docs/examples.md").includes(site+"viewer/"));
+});
+
+// One release carries one version. See docs/releases.md#maintain-a-release.
+const sdk = JSON.parse(read("ports/raysynapse/vcpkg.json"))["version-semver"];
+test("the C++ SDK, its vcpkg port and its Conan recipe carry the release version", () => {
+  // One SDK was published under its own version before releases were unified. The next release replaces it.
+  assert.ok(sdk === version || (sdk === legacySdk && version === "0.1.0-alpha.4"),
+    `The vcpkg port is ${sdk} and the release is ${version}. Set one version everywhere.`);
+  assert.ok(read("engine/cmake/install.cmake").includes(`set(RAYSYNAPSE_PACKAGE_VERSION "${sdk}"`));
+  assert.ok(read("packaging/conan/conanfile.py").includes(`version = "${sdk}"`));
+  assert.equal(JSON.parse(read("versions/baseline.json")).default.raysynapse.baseline, sdk);
+  const entries = JSON.parse(read("versions/r-/raysynapse.json")).versions;
+  assert.equal(entries[0]["version-semver"], sdk);
+  // A published registry entry is never rewritten or removed.
+  assert.deepEqual(entries.find(entry => entry["version-semver"] === legacySdk),
+    {"git-tree": "265e4299a387b559159d6596afad647cf7a5e5cf", "version-semver": legacySdk, "port-version": 0});
+});
+
+test("the port, the install guides and the release guide name the same tag and assets", () => {
+  const name = names(sdk), download = `${repo}/releases/download/${name.tag}/`;
+  const port = read("ports/raysynapse/portfile.cmake"), inPort = text => text.split(sdk).join("${VERSION}");
+  assert.ok(port.includes(`URLS "${inPort(download + name.sdk)}"`), "The port downloads " + name.sdk + " from " + name.tag);
+  assert.ok(port.includes(`FILENAME "${inPort(name.sdk)}"`));
+  const guide = read("docs/distribution.md"), conan = read("packaging/conan/README.md");
+  assert.ok(guide.includes(`${repo}/releases/tag/${name.tag}`) && guide.includes(download + name.vcpkg));
+  assert.ok(guide.includes(download + name.sdk) && conan.includes(download + name.sdk));
+  assert.ok(guide.includes("`raysynapse/" + sdk + "`") && conan.includes("\nraysynapse/" + sdk + "\n"));
+  const releases = read("docs/releases.md");
+  for (const suffix of ["-web.zip", "-source.zip", "-sdk.tar.gz", "-vcpkg.zip", name.sums]) assert.ok(releases.includes(suffix), suffix);
+  for (const step of ["packaging/release.mjs", "packaging/archive.mjs --index", "x-add-version", "packaging/test.cmake"])
+    assert.ok(releases.includes(step), "The release checklist names " + step);
+  const rules = read("AGENTS.md");
+  assert.ok(rules.includes("## One version, one release") && rules.includes("docs/releases.md#maintain-a-release"));
+});
+
+test("the install guide pins the registry commit of the published release", t => {
+  // Checked where the tag is present and later commits exist: after publishing, before main is pushed.
+  let tagged, head;
+  try {
+    const git = (...args) => execFileSync("git", args, {encoding: "utf8", stdio: ["ignore", "pipe", "ignore"]}).trim();
+    tagged = git("rev-parse", "--verify", "--quiet", "refs/tags/" + names(sdk).tag + "^{commit}");
+    head = git("rev-parse", "HEAD");
+  } catch { return t.skip("The release tag is not in this checkout."); }
+  if (tagged === head) return t.skip("This is the release commit.");
+  assert.ok(read("docs/distribution.md").includes(`"baseline": "${tagged}"`), "Pin the vcpkg registry to " + tagged);
 });
 
 test("the examples page planet is the exact compiled C++ example", () => {

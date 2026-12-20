@@ -108,6 +108,14 @@ jobs:
       - name: Check JavaScript syntax, local links, release version, tag, the starter and its package
         run: node tools/lint.mjs
 
+      # A release attaches these two. The tag fails here when the port does not name this exact archive
+      # or the registry does not point at this port.
+      - name: Build the SDK archive and the registry examples of a release tag
+        if: github.ref_type == 'tag'
+        run: |
+          node packaging/archive.mjs
+          node packaging/examples.mjs
+
       - name: Test offline glTF conversion and import support matrix
         run: |
           node --test examples/installed/preflight.test.mjs examples/light-room/room.test.mjs

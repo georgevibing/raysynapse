@@ -10,7 +10,8 @@ permissions:
 
 jobs:
   install:
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'sdk-')
+    # Runs when a release is published, on the tag. Run it by hand on main to recheck the latest release.
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'v') || startsWith(github.event.release.tag_name, 'sdk-')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -21,21 +22,26 @@ jobs:
         shell: bash
         run: |
           version=$(jq -r '."version-semver"' ports/raysynapse/vcpkg.json)
-          tag="sdk-$version"
+          # Keep these names the same as packaging/names.mjs. One SDK was published under its own tag.
+          case "$version" in
+            0.1.0-cpp.1) tag="sdk-$version"; sdk="raysynapse-$version.tar.gz"; examples="raysynapse-vcpkg-$version" ;;
+            *) tag="v$version"; sdk="raysynapse-$version-sdk.tar.gz"; examples="raysynapse-$version-vcpkg" ;;
+          esac
+          test "$GITHUB_EVENT_NAME" != release || test "$GITHUB_REF_NAME" = "$tag"
           base="https://github.com/georgevibing/raysynapse/releases/download/$tag"
-          sdk="raysynapse-$version"
-          echo "SDK=$RUNNER_TEMP/$sdk" >> "$GITHUB_ENV"
+          echo "SDK=$RUNNER_TEMP/raysynapse-$version" >> "$GITHUB_ENV"
           echo "TAG=$tag" >> "$GITHUB_ENV"
-          examples="raysynapse-vcpkg-$version"
           echo "EXAMPLES=$RUNNER_TEMP/$examples" >> "$GITHUB_ENV"
           sha=$(awk '/^    SHA512 / {print $2}' ports/raysynapse/portfile.cmake)
           cd "$RUNNER_TEMP"
-          for file in "$sdk.tar.gz" "$examples.zip" SHA256SUMS.txt; do
+          for file in "$sdk" "$examples.zip" SHA256SUMS.txt; do
             curl -fsSL --retry 3 "$base/$file" -o "$file"
           done
-          sha256sum --strict -c SHA256SUMS.txt
-          echo "$sha  $sdk.tar.gz" | sha512sum -c
-          tar -xzf "$sdk.tar.gz"
+          # The same file lists the web and source archives of the release.
+          sha256sum --strict --ignore-missing -c SHA256SUMS.txt
+          grep -q "  $sdk\$" SHA256SUMS.txt && grep -q "  $examples.zip\$" SHA256SUMS.txt
+          echo "$sha  $sdk" | sha512sum -c
+          tar -xzf "$sdk"
           unzip -q "$examples.zip"
       - name: Install using the public vcpkg registry
         shell: bash
