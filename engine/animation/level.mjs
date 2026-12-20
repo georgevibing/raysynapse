@@ -483,10 +483,8 @@ export async function importLevel(input, output, options = {}) {
     : { name: camera.name || `Camera${i}`, type: 'orthographic', yfov: 0, aspect: 0, znear: camera.orthographic.znear, zfar: camera.orthographic.zfar, xmag: camera.orthographic.xmag, ymag: camera.orthographic.ymag });
 
   const skipped = [], stillNodes = [], nodes = [];
-  const suns = [], normalMapped = new Set();
+  const suns = [];
   let localLights = 0;
-  for (const model of models)
-    if (model.mesh.listPrimitives().some((primitive) => primitive.getMaterial()?.getNormalTexture())) normalMapped.add(model);
   for (const { node, parent } of order) {
     const i = jsonIndex.get(node), raw = json.nodes[i];
     const name = node.getName() || `Node${i}`;
@@ -498,7 +496,6 @@ export async function importLevel(input, output, options = {}) {
       ++models[model].placements;
       if (determinant(world) < 0) {
         ++models[model].mirrored;
-        if (normalMapped.has(models[model])) notes.push(`"${name}" is mirrored and its mesh has a normal map. Its bumps turn the wrong way along one direction. Apply its scale in Blender (Ctrl+A) to fix it.`);
       }
     }
     const light = raw.extensions?.KHR_lights_punctual?.light ?? -1;

@@ -126,6 +126,25 @@ test('writeLevel reproduces the frozen LEVEL001 fixture byte-for-byte and decode
   assert.throws(() => decodeLevel(required, 'v1-level.level'), /requires unsupported extension 'NEXT' v1/);
   const optional = Buffer.concat([frozen.subarray(0, frozen.length - 4), Buffer.from([1, 0, 0, 0]), Buffer.from('NEXT'), Buffer.from([1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])]);
   assert.equal(decodeLevel(optional, 'v1-level.level').skippedOptionalExtensions, 1);
+  // Chunks that carry bytes: the reader must skip each payload, or the next chunk and the end are misread.
+  const chunk = (tag, flags, payload) => {
+    const head = Buffer.alloc(12);
+    head.writeUInt32LE(1, 0), head.writeUInt32LE(flags, 4), head.writeUInt32LE(payload.length, 8);
+    return Buffer.concat([Buffer.from(tag, 'latin1'), head, payload]);
+  };
+  const withChunks = (...chunks) => {
+    const count = Buffer.alloc(4);
+    count.writeUInt32LE(chunks.length);
+    return Buffer.concat([frozen.subarray(0, frozen.length - 4), count, ...chunks]);
+  };
+  const filled = withChunks(chunk('NEXT', 0, Buffer.from('twelve bytes', 'latin1')));
+  assert.equal(decodeLevel(filled, 'v1-level.level').skippedOptionalExtensions, 1);
+  assert.equal(decodeLevel(filled, 'v1-level.level').nodes.length, level.nodes.length);
+  const two = withChunks(chunk('NEXT', 0, Buffer.alloc(5, 0xab)), chunk('MORE', 0, Buffer.alloc(3, 0xcd)));
+  assert.equal(decodeLevel(two, 'v1-level.level').skippedOptionalExtensions, 2);
+  const thenRequired = withChunks(chunk('NEXT', 0, Buffer.alloc(5, 0xab)), chunk('MUST', 1, Buffer.alloc(3)));
+  assert.throws(() => decodeLevel(thenRequired, 'v1-level.level'), /requires unsupported extension 'MUST' v1/);
+  assert.throws(() => decodeLevel(filled.subarray(0, filled.length - 1), 'v1-level.level'), /v1-level\.level/);
   for (let cut = 0; cut < frozen.length; cut += 7) assert.throws(() => decodeLevel(frozen.subarray(0, cut), 'v1-level.level'), /v1-level\.level/);
 });
 
