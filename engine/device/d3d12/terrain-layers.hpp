@@ -45,6 +45,10 @@ class TerrainLayerSet {
     // Upload a material's layers into `slot` (0 to 3), waiting for the copy. The caller then
     // rewrites the views of every heap. Returns the bytes sent.
     std::uint64_t place(Context& context, unsigned material, unsigned slot, const detail::TerrainPack& pack) {
+        // Refuse a format this device cannot take before any texture is made.
+        for (const auto& maps : pack.maps)
+            for (const auto* map : maps)
+                (void)detail::plannedTextureFormat(*map, compression, "D3D12 setTerrainLayers");
         Slot next;
         std::uint64_t bytes = 0;
         Batch batch(context);

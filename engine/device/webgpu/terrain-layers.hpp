@@ -40,6 +40,10 @@ class TerrainLayerSet {
 
     // Upload a material's layers into `slot`, replacing what it held. Returns the bytes sent.
     std::uint64_t place(unsigned material, unsigned slot, const gpu::detail::TerrainPack& pack) {
+        // Refuse a format this device cannot take before any texture is made.
+        for (const auto& maps : pack.maps)
+            for (const auto* map : maps)
+                (void)gpu::detail::plannedTextureFormat(*map, compression, "WebGPU setTerrainLayers");
         Layers next;
         std::uint64_t bytes = 0;
         for (int kind = 0; kind < 3; ++kind) {
