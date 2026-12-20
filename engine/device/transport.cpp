@@ -396,6 +396,11 @@ void Pipeline::checkProfile(const render::ViewInput& input, const Lighting& ligh
         throw std::invalid_argument("Use Pipeline::setLights to supply photometric spots");
     if (lighting.fogDensity > 0 && (!photometric || atmosphereHeight > 0))
         throw std::invalid_argument("Simple fog requires photometric rendering without atmosphere");
+    detail::validateFog(effects.fog);
+    if (effects.fog.enabled() && !fogTile)
+        throw std::invalid_argument("Effects::fog requires Quality::fogTile");
+    if (effects.fog.enabled() && lighting.fogDensity > 0)
+        throw std::invalid_argument("Effects::fog cannot be combined with Lighting::fogDensity. Choose one fog");
     if (effects.guardHistory && (!photometric || tracing()))
         throw std::invalid_argument("History guarding requires photometric raster");
     if (effects.finish.coverageBloom && effects.finish.bloom > 0 && tracing())
@@ -528,6 +533,18 @@ void validateQuality(const Quality& quality) {
         throw std::invalid_argument("Quality::outputPass requires Quality::photometric");
     if (quality.outputPass && quality.tracing != Tracing::raster)
         throw std::invalid_argument("Quality::outputPass cannot be combined with Tracing::automatic or Tracing::required");
+    detail::validateFogGrid(quality.fogTile, quality.fogSlices);
+    if (quality.fogTile) {
+        if (!quality.photometric || quality.tracing != Tracing::raster)
+            throw std::invalid_argument("Quality::fogTile requires Quality::photometric and Tracing::raster");
+        if (quality.atmosphere)
+            throw std::invalid_argument("Quality::fogTile cannot be combined with Quality::atmosphere");
+        if (quality.alternateRaster)
+            throw std::invalid_argument("Quality::fogTile cannot be combined with Quality::alternateRaster");
+        if (quality.sampleCutouts || quality.jointFiltering || quality.differentialMotion)
+            throw std::invalid_argument("Quality::fogTile cannot be combined with Quality::sampleCutouts, "
+                                        "jointFiltering or differentialMotion");
+    }
     if (quality.bloomPyramid && !quality.outputPass)
         throw std::invalid_argument("Quality::bloomPyramid requires Quality::outputPass");
     if (quality.layerInspection && (quality.tracing != Tracing::raster || quality.separateCoverage))

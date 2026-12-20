@@ -25,7 +25,7 @@ Long-running commands (`./dev --json`, `./dev serve --json`) print one JSON `"ev
 - [main.cpp](main.cpp) — game rules, camera, lighting, input handling and `Game::state(host::StateWriter&)` for custom state assertions.
 - [game.json](game.json) — player model, animation actions, sky, sun, scenery placement, material overrides and HUD text (validated strictly against [game.schema.json](game.schema.json)).
 - [moves.hpp](moves.hpp) — player animation graph (blend spaces, transitions, look-at).
-- [raster.hpp](raster.hpp) — quality presets: sun shadow cascades (`cascades`, `pageSize`, `sunDistance`), automatic exposure (`autoExposure`), shadow map size and bloom.
+- [raster.hpp](raster.hpp) — quality presets: sun shadow cascades (`cascades`, `pageSize`, `sunDistance`), automatic exposure (`autoExposure`), volumetric fog (`fogTile`, `fogExtinction`, off by default), shadow map size and bloom.
 - `models/` — `.glb` files (player and scenery). Export walks in place; apply transforms in Blender.
 - `shaders/` — Slang surface shaders (list names in `CMakeLists.txt` and `Quality::shaders`).
 - `fonts/` — TTF fonts for HUD text.
@@ -46,8 +46,10 @@ Long-running commands (`./dev --json`, `./dev serve --json`) print one JSON `"ev
 - **Models live in `models/`:** reference them by bare filename (e.g. `"robot.glb"`), case-sensitively. Never include `models/` in `game.json` values.
 - **Actions match `GAME_ACTIONS`:** every action listed in `GAME_ACTIONS` in [CMakeLists.txt](CMakeLists.txt) must exist under `player.actions` in [game.json](game.json) for animated models.
 - **Custom state for assertions:** override `void state(host::StateWriter& out) const override` in [main.cpp](main.cpp) to add fields (score, health, mode) under `"game"` in state JSON.
-- **Input script keys and stick:** valid key names for `./dev shot` match `host::Key` in `host/game.hpp`: `w`, `a`, `s`, `d`, `up`, `left`, `down`, `right`, `q`, `e`, `space`, `enter`, `shift`, `backtick`, `digit1`, `digit2`, `digit3`, `digit4`, `digit5` (HDR), `digit6` (auto exposure). `stick: [x, y]` is quantised to `w`/`a`/`s`/`d` outside a `0.25` deadzone (no analog speed scaling).
-- **Compressed textures on package:** `./dev`, `check` and `shot` pack fast offline textures; `./dev package` packs compressed UASTC textures (needs Basis cache via `node engine/assets/basis.mjs --fetch` or `RAYSYNAPSE_BASIS_DIR`, else reports `RS-BUILD-BASIS-CACHE`). State JSON reports `rendering.cascades`, `rendering.autoExposure` and `rendering.textureFormats`.
+- **Starter HUD layout and greeting cycle:** `host::Overlay` draws the greeting at `y=22` (cycles 6 languages every 2 s by elapsed time, not OS locale: `Hello!`, `Γειά σου!`, `Привет!`, `こんにちは`, `你好`, `안녕하세요`), `game.json` lines at `y=84..114`, status at `y=142..166`, animation errors at `y=500` and `./dev` reload `problem` at `y=560`. Queue custom HUD items via `hud.text(...)` (safe band `y=195..460`), `hud.rect(...)`, `hud.sprite(...)` or `hud.append(...)` rather than calling `pipeline->setHud(...)` directly.
+- **Input script steps (`./dev shot --input`):** JSON array of `{"shot":"name"}`, `{"wait":s}` (or `{"wait":true,"frames":n}`), `{"hold":"key","seconds":s}` (`"frames":n`), `{"press":"key"}`, `{"stick":[x,y],"seconds":s}`, `{"look":[dx,dy],"seconds":s}`. Valid keys match `host::Key`: `w`, `a`, `s`, `d`, `up`, `left`, `down`, `right`, `q`, `e`, `space`, `enter`, `shift`, `backtick`, `digit1`..`digit6` (`digit5` HDR, `digit6` auto exposure). `stick: [x, y]` is quantised to `w`/`a`/`s`/`d` outside a `0.25` deadzone.
+- **Compressed textures on package:** `./dev`, `check` and `shot` pack fast offline textures; `./dev package` packs compressed UASTC textures (needs Basis cache via `node engine/assets/basis.mjs --fetch` or `RAYSYNAPSE_BASIS_DIR`, else reports `RS-BUILD-BASIS-CACHE`). State JSON reports `rendering.cascades`, `rendering.autoExposure`, `rendering.fog` and `rendering.textureFormats`.
+- **No-GPU machines (Linux containers):** `./dev check`, `./dev shot` and running the player do not work yet without a hardware GPU (software WebGPU loses the device after 3–7 frames and reports `RS-RUN-SOFTWARE-ADAPTER`; see `docs/roadmap.md#parked-issues`). Without a GPU you can still run `./dev build`, shader compilation, `./dev doctor`, `./dev docs` and Node tests.
 - **Never edit the pinned renderer:** run `./dev doctor --json` and check `checks.renderer.root` for where the renderer lives on disk.
 
 ## Renderer documentation on disk
@@ -63,7 +65,26 @@ Find the active renderer root in `checks.renderer.root` from `./dev doctor --jso
 <!-- raysynapse:digest:start -->
 ## API digest and recipes
 
-*Reserved for the generated API digest and recipe index arriving in a follow-up RaySynapse release. Until then, consult the `<renderer-root>/docs/` guides listed above.*
+**Check the digest before calling a function; if it is not there, it does not exist.**
+Query the offline pinned digest and recipes in `.raysynapse/api/` and `.raysynapse/recipes/` without network access:
+`./dev docs` (index), `./dev docs <module>`, `./dev docs <recipe>`, `./dev docs <symbol>` (add `--json` for JSON).
+
+**API modules (`.raysynapse/api/`):**
+- `host` — `Game`, `Input`, `World`, `Model`, `FreeFlight`, `OutputSwitch`, `Overlay`, `StateWriter`, `raster::*`, `Moves`
+- `stage` — `Stage::load`, `spawn`, `move`, `tint`, `glow`, `opacity`, `retexture`, `play`, `update`, `sync`, `unload`, `Budget`
+- `pipeline` — `Pipeline`, `Quality`, `Effects`, `Finish`, `setSunCascades`, `Exposure`, `Output`, `setOutput`, `setLights`, `setTargets`
+- `device` — `Device`, `Config`, `Lighting`, `TextureStats`, `prepareSceneTextures`, `Hud`, `RenderTarget`, `FrameStats`
+- `render` — `Perspective`, `Ray`, `Scene`, `Material`, `ViewInput`, `Format`, `CompressionSupport`, `MeshBuilder`, `raycast`
+- `lights` — `lights::Light`, `shadows::Options`, `shadows::sunSplits`, `materials::Environment`, `bakeEnvironment`
+- `animation` — `Rig`, `Player`, `Graph`, `Animator` (blend spaces, transitions, IK, look-at, root motion), `attachment()`
+- `text` — `Fonts`, `Style`, `Layout`, `text::draw`
+- `assets` — `loadScene`, `CancelScope`, background `Stream<T>`, `Source`, `sceneDecoder`
+- `gameplay` — fixed-topology pooled `game::World`, `game::Style`, BVH `game::Picker`
+
+**Compiled recipes (`.raysynapse/recipes/` — fetch any with `./dev docs <name>`):**
+- Scene & animation: `place-a-model`, `move-each-frame`, `play-and-blend-clips`, `animation-graph`, `attach-to-hand`, `load-unload-level`
+- Lighting & materials: `add-and-move-light`, `day-and-night`, `custom-surface-shader`, `change-material-runtime`, `sun-shadow-cascades`, `automatic-exposure`, `hdr-display`, `compressed-textures`
+- HUD, input & cameras: `text-and-counter`, `picture-on-screen`, `input-key-pad-touch`, `pick-under-pointer`, `second-camera-monitor`, `follow-camera`, `change-quality-slow-device`, `loading-state`, `report-error-to-player`, `save-screenshot`
 <!-- raysynapse:digest:end -->
 <!-- raysynapse:managed:end -->
 

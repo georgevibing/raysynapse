@@ -30,7 +30,10 @@ async function main(args) {
   const pin = JSON.parse(readFileSync(join(here, 'pin.json'), 'utf8'));
   const { createProject } = await import('./create.mjs');
   const { folder, title, renderer } = createProject(options.folder, {
-    template: join(here, 'template'), local: false,
+    template: join(here, 'template'),
+    api: join(here, 'api'),
+    recipes: join(here, 'recipes'),
+    local: false,
     renderer: { repository: options.repository ?? pin.repository, revision: options.revision ?? pin.revision },
   });
   if (options.json) {

@@ -54,6 +54,7 @@ set_target_properties(district PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${player}")
 engine_stage_pipeline(district)
 engine_stage_photometric(district)
 engine_stage_output(district) # Quality::outputPass: automatic exposure.
+engine_stage_fog(district) # DISTRICT=fog: volumetric fog.
 engine_stage_bloom(district) # Quality::bloomPyramid.
 engine_stage_ambient_occlusion(district) # Quality::ambientOcclusion.
 engine_stage_hud(district)

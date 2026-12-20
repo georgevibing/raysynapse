@@ -3,6 +3,7 @@
 #include "device.hpp"
 #include "frame-stats.hpp"
 #include "output.hpp"
+#include "fog.hpp"
 #include <optional>
 #include "../materials/probes.hpp"
 #include "../render/bend.hpp"
@@ -77,6 +78,10 @@ struct Quality {
     // compute programs and 12 bytes a pixel for each view that turns it on. Requires
     // photometric raster and engine_stage_ambient_occlusion. See docs/ambient-occlusion.md.
     bool ambientOcclusion = false;
+    // Volumetric fog grid for Effects::fog: pixels per froxel across, zero for none, and
+    // slices in depth. Requires photometric raster and engine_stage_fog. See docs/fog.md.
+    unsigned fogTile = 0;
+    unsigned fogSlices = 64;
     // Reserve the bloom pyramid for Finish::bloomFilter pyramid. Requires outputPass and
     // engine_stage_bloom. See docs/finish.md#bloom-pyramid.
     bool bloomPyramid = false;
@@ -122,18 +127,18 @@ struct Finish {
 
 // World-space bounds of the directional light. One texel covers 2*extent/resolution.
 struct Effects {
-    glm::vec3 center{0};
-    float extent = 6;
-    float bias = .002f;
-    float penumbra = 1.5f;
-    float indirect = 1;
-    float bounceRadius = 1.5f;
-    float feedback = .9f;
-    float reflections = 1;
-    bool shadows = true;
-    unsigned samples = 16;
+    glm::vec3 center{0};       // World-space focus point (metres) for the non-cascaded sun shadow map.
+    float extent = 6;          // Half-width of the non-cascaded sun shadow map in metres.
+    float bias = .002f;        // Receiver depth bias in metres for directional shadows.
+    float penumbra = 1.5f;     // Shadow filter penumbra scale.
+    float indirect = 1;        // Single-bounce indirect diffuse light weight (0 disables).
+    float bounceRadius = 1.5f; // World-space radius in metres for indirect bounce gathering.
+    float feedback = .9f;      // Temporal accumulation weight in [0, 1).
+    float reflections = 1;     // Dynamic reflection weight (0 disables).
+    bool shadows = true;       // Enable sun shadow casting.
+    unsigned samples = 16;     // Sampling count for indirect/shadow integration.
     bool packedMotion = false; // Decode previous position and RGB8 in a suffix of the dynamic draws.
-    float environmentScale = 1;
+    float environmentScale = 1; // Multiplier for Quality::environment sky/IBL radiance.
     Measurement measurement = Measurement::none;
     unsigned channel = 0;
     bool traceLocalShadows = false;
@@ -168,6 +173,8 @@ struct Effects {
     Exposure exposure{};
     // Off by default. Needs Quality::ambientOcclusion. See docs/ambient-occlusion.md.
     AmbientOcclusion ambientOcclusion{};
+    // Volumetric fog. Empty by default. Needs Quality::fogTile. See docs/fog.md.
+    Fog fog{};
     bool operator==(const Effects&) const = default;
 
     [[nodiscard]] float motionStart(unsigned firstDynamic, std::size_t drawCount) const {
@@ -186,6 +193,7 @@ struct Effects {
             return false;
         previous.finish = finish;
         previous.exposure = exposure; // The output pass rescales history as exposure adapts.
+        previous.fog = fog;           // Fog keeps its own history and changes the scene colour smoothly.
         return *this == previous;
     }
 };
@@ -214,8 +222,11 @@ class Pipeline final {
     Pipeline(const Pipeline&) = delete;
     Pipeline& operator=(const Pipeline&) = delete;
 
+    // Active GPU adapter description string.
     [[nodiscard]] std::string adapter() const;
+    // Uploaded texture counts, memory bytes and selected compression formats.
     [[nodiscard]] TextureStats textureStats() const;
+    // Hardware block-compression support detected on this adapter.
     [[nodiscard]] render::CompressionSupport compressionSupport() const { return textureStats().support; }
     // Local budget minus current usage, in bytes, on the selected adapter. A snapshot,
     // not a reservation. Unavailable on WebGPU or when the driver cannot report it.
@@ -226,11 +237,14 @@ class Pipeline final {
     // a second. To avoid that, skip drawing until it is zero. It can rise again after a
     // quality or shader change that makes new pipelines.
     [[nodiscard]] unsigned compiling() const noexcept;
+    // True when hardware ray tracing (DXR) is active on this pipeline.
     [[nodiscard]] bool tracing() const;
+    // Resize the window targets in pixels. Same-size calls are a cheap no-op.
     void resize(unsigned width, unsigned height);
     [[nodiscard]] RasterProfile rasterProfile() const noexcept { return activeRaster; }
     // Select between frames. False leaves the current profile and history intact.
     [[nodiscard]] bool selectRaster(RasterProfile profile);
+    // Clear temporal accumulation history (call after camera cuts or look switches).
     void reset();
     // Declare persistent offscreen views before recording a batch. Each target has
     // independent camera cuts and linear history. Present consumes the batch.
@@ -338,6 +352,7 @@ class Pipeline final {
     }
 
 #ifndef __EMSCRIPTEN__
+    // Save the last presented frame as an 8-bit PNG at path (Windows only; waits for GPU).
     void capture(const std::filesystem::path& path) const;
 #ifdef ENGINE_STUDIO_BENCHMARK
     // Serialized studio measurements only. Both wait for the latest submitted frame.
@@ -361,6 +376,7 @@ class Pipeline final {
         std::span<const render::shadows::Update> changes;
         unsigned firstDynamic = UINT32_MAX;
         render::BendProfile bend{};
+        render::Perspective camera{}; // The view's camera, for passes that rebuild its rays.
         detail::VertexMotion motion;
         void classify(unsigned id, bool visible, const render::Material& material, const render::DrawStyle& style,
                       bool restart) {
@@ -447,6 +463,7 @@ class Pipeline final {
     void presentTargets(const Hud& hud, glm::vec4 clear);
     bool outputPass = false, hdrRequested = false, bloomPyramid = false;
     bool occlusionReserved = false; // Quality::ambientOcclusion
+    unsigned fogTile = 0; // Quality::fogTile.
     void applyOutput(const Output& output);
     [[nodiscard]] OutputState outputState() const;
     // Slot 0 is the window, slot 1 + i render target i.
@@ -501,6 +518,7 @@ class Pipeline final {
                 lastOrder = order->order(active.output().transparent, packet.instances, input.camera);
             active.output().target = target;
             active.output().clipPlanes = {input.camera.nearClip, input.camera.farClip};
+            active.output().camera = input.camera;
             active.output().exposureCut = exposureCut;
             if (photometric) {
                 localSet.build(packet.view, sources, selection);

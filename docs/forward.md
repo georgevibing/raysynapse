@@ -4,7 +4,7 @@
 
 The single-pass forward `engine::gpu::Device` can turn its one point light into a soft cone and blend every surface toward a fog colour with distance. Both are off by default. The host supplies every value each frame. Nothing here adds a light, a scene object or a preset.
 
-The photometric HDR `Pipeline` accepts the same fog fields and takes its spots from a light list. See [use fog and spots in the Pipeline](#use-fog-and-spots-in-the-pipeline).
+The photometric HDR `Pipeline` accepts the same fog fields and takes its spots from a light list. See [use fog and spots in the Pipeline](#use-fog-and-spots-in-the-pipeline). For fog lit by the sun through its shadows, with light shafts, use the Pipeline's [volumetric fog](fog.md) instead. The two cannot be combined.
 
 ## Try it
 

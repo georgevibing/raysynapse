@@ -55,6 +55,7 @@
         "medianMs": { "type": "number", "minimum": 0 },
         "worstMs": { "type": "number", "minimum": 0 },
         "adapter": { "type": "string" },
+        "softwareAdapter": { "type": "boolean" },
         "screenshot": { "type": ["string", "null"] },
         "state": { "type": ["string", "null"] },
         "durationMs": { "type": "number", "minimum": 0 },
@@ -72,6 +73,7 @@
         "command": { "const": "check" },
         "project": { "type": "string" },
         "targets": { "type": "array", "minItems": 1, "items": { "type": "string", "enum": ["windows", "web"] } },
+        "timeoutSeconds": { "type": "number", "minimum": 1 },
         "players": {
           "type": "object",
           "additionalProperties": false,
@@ -99,7 +101,12 @@
         },
         "dropped": { "type": "integer", "minimum": 0 },
         "log": { "type": ["string", "null"] },
-        "problems": { "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/problem" } }
+        "problems": {
+          "type": "array",
+          "maxItems": 20,
+          "description": "Always non-empty when ok is false: one pointer problem per failing player (full lists live under players.<target>.problems) plus any comparison diff.",
+          "items": { "$ref": "#/$defs/problem" }
+        }
       }
     },
     "shotOutput": {
@@ -113,10 +120,12 @@
         "target": { "type": "string", "enum": ["windows", "web"] },
         "stage": { "type": ["string", "null"], "enum": ["setup", "import", "build", "start", "run", "shot", null] },
         "outDir": { "type": "string" },
+        "timeoutSeconds": { "type": "number", "minimum": 1 },
         "frames": { "type": "integer", "minimum": 0 },
         "medianMs": { "type": "number", "minimum": 0 },
         "worstMs": { "type": "number", "minimum": 0 },
         "adapter": { "type": "string" },
+        "softwareAdapter": { "type": "boolean" },
         "shots": {
           "type": "array",
           "items": {
@@ -167,7 +176,8 @@
         "ok": { "type": "boolean" },
         "found": { "type": ["string", "null"] },
         "fix": { "type": ["string", "null"] },
-        "requiredFor": { "type": "array", "items": { "type": "string" } }
+        "requiredFor": { "type": "array", "items": { "type": "string" } },
+        "softwareAdapter": { "type": "boolean" }
       }
     },
     "doctorOutput": {
@@ -435,11 +445,12 @@
     "gameState": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["frame", "elapsedSeconds", "quality", "rendering", "renderSize", "camera", "stats", "lights", "objects", "game"],
+      "required": ["frame", "elapsedSeconds", "quality", "locale", "rendering", "renderSize", "camera", "stats", "lights", "objects", "hud", "game"],
       "properties": {
         "frame": { "type": "integer", "minimum": 0 },
         "elapsedSeconds": { "type": "number", "minimum": 0 },
         "quality": { "type": "string", "enum": ["low", "medium", "high"] },
+        "locale": { "type": "string", "minLength": 2 },
         "rendering": {
           "type": "object",
           "additionalProperties": false,
@@ -448,6 +459,7 @@
             "cascades": { "type": "integer", "minimum": 0 },
             "autoExposure": { "type": "boolean" },
             "ambientOcclusion": { "type": "boolean" },
+            "fog": { "type": "boolean" },
             "textureFormats": { "type": "string" }
           }
         },
@@ -521,10 +533,46 @@
             }
           }
         },
+        "hud": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["hostOverlay", "problemChannel", "lines"],
+          "properties": {
+            "hostOverlay": { "type": "boolean" },
+            "problemChannel": { "type": "boolean" },
+            "lines": { "type": "array", "items": { "type": "string" } }
+          }
+        },
         "game": { "type": "object" }
+      }
+    },
+    "docsOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "command", "kind", "content", "problems"],
+      "properties": {
+        "ok": { "const": true },
+        "command": { "const": "docs" },
+        "kind": { "type": "string", "enum": ["index", "module", "recipe", "recipes", "symbol"] },
+        "topic": { "type": ["string", "null"] },
+        "file": { "type": ["string", "null"] },
+        "lines": { "type": "integer", "minimum": 0 },
+        "modules": { "type": "array", "items": { "type": "string" } },
+        "recipes": { "type": "array", "items": { "type": "string" } },
+        "matches": { "type": "array" },
+        "content": { "type": "string" },
+        "problems": { "type": "array", "maxItems": 0 }
       }
     }
   },
+  "allOf": [
+    {
+      "anyOf": [
+        { "properties": { "ok": { "const": true } } },
+        { "properties": { "ok": { "const": false }, "problems": { "type": "array", "minItems": 1 } } }
+      ]
+    }
+  ],
   "oneOf": [
     { "$ref": "#/$defs/checkOutput" },
     { "$ref": "#/$defs/shotOutput" },
@@ -537,6 +585,7 @@
     { "$ref": "#/$defs/upgradeOutput" },
     { "$ref": "#/$defs/newOutput" },
     { "$ref": "#/$defs/listOutput" },
+    { "$ref": "#/$defs/docsOutput" },
     { "$ref": "#/$defs/helpOutput" },
     { "$ref": "#/$defs/errorOutput" }
   ]

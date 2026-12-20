@@ -235,6 +235,22 @@ foreach(profile IN ITEMS physical atmosphere)
 endforeach()
 add_custom_target(engine-ambient-occlusion-shaders DEPENDS ${occlusions})
 set_property(TARGET engine-ambient-occlusion-shaders PROPERTY FILES "${occlusions}")
+# Volumetric fog: froxel lighting, integration and the background. Staged only by
+# engine_stage_fog. The scene programs read its volume through one buffer binding.
+# Its own folder, so a browser build preloads it with one short link option.
+set(fog "${CMAKE_CURRENT_SOURCE_DIR}/shaders/fog-passes.slang")
+set(fogDir "${CMAKE_CURRENT_BINARY_DIR}/fog-shaders")
+engine_shader(fogInject "${fogDir}" fog-inject "${fog}" injectFog compute -DPHOTOMETRIC=1)
+engine_shader(fogPages "${fogDir}" fog-pages-inject "${fog}" injectFog compute -DPHOTOMETRIC=1 -DSHADOW_PAGES=1
+              -DCENTER_PAGES=1 -DPAGE_FILTER=2)
+engine_shader(fogTemporal "${fogDir}" fog-temporal "${fog}" temporalFog compute -DPHOTOMETRIC=1)
+engine_shader(fogIntegrate "${fogDir}" fog-integrate "${fog}" integrateFog compute -DPHOTOMETRIC=1)
+engine_shader(fogSkyVS "${fogDir}" fog-sky-vs "${fog}" vsFogSky vertex -DPHOTOMETRIC=1 -DFOG_SKY=1)
+engine_shader(fogSkyPS "${fogDir}" fog-sky-ps "${fog}" psFogSky fragment -DPHOTOMETRIC=1 -DFOG_SKY=1)
+set(fogPrograms "${fogInject}" "${fogPages}" "${fogTemporal}" "${fogIntegrate}" "${fogSkyVS}" "${fogSkyPS}")
+add_custom_target(engine-fog-shaders DEPENDS ${fogPrograms})
+set_property(TARGET engine-fog-shaders PROPERTY FILES "${fogPrograms}")
+set_property(TARGET engine-fog-shaders PROPERTY ENGINE_FOLDER "${fogDir}")
 
 add_custom_target(engine-pipeline-shaders DEPENDS ${passes})
 set_property(TARGET engine-pipeline-shaders PROPERTY FILES "${passes}")
@@ -326,6 +342,20 @@ endfunction()
 # Automatic exposure and HDR output. Pair with Quality::outputPass.
 function(engine_stage_output target)
     engine_stage_shaders(${target} engine-output-shaders)
+endfunction()
+
+# Volumetric fog. Pair with Quality::fogTile and the photometric programs. See docs/fog.md.
+function(engine_stage_fog target)
+    if(EMSCRIPTEN)
+        get_target_property(files engine-fog-shaders FILES)
+        get_target_property(folder engine-fog-shaders ENGINE_FOLDER)
+        add_dependencies(${target} engine-fog-shaders)
+        set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS ${files})
+        set_property(TARGET ${target} PROPERTY CXX_SCAN_FOR_MODULES OFF)
+        target_link_options(${target} PRIVATE "SHELL:--preload-file \"${folder}@/shaders\"")
+    else()
+        engine_stage_shaders(${target} engine-fog-shaders)
+    endif()
 endfunction()
 
 # Finish::bloomFilter pyramid. Pair with Quality::bloomPyramid and engine_stage_output.

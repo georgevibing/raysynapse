@@ -209,6 +209,7 @@ Set [Effects](pipeline.hpp) per frame. Use finite nonnegative strengths and dist
 | `reflections` | DXR reflection strength, default 1. Set 0 to skip the reflected ray |
 | `feedback` | Upper bound on temporal history weight, default 0.9. Use 0 to disable reuse. Values must be below 1 |
 | `packedMotion` | Off by default. Enable when all deformed draws carry previous local positions and packed RGB8 |
+| `fog` | Empty, so no fog. A medium in metres lit by the sun through its shadows, the local lights and the ambient. Needs `Quality::fogTile` and `engine_stage_fog`. See [volumetric fog](../../docs/fog.md) |
 | `exposure` | Manual by default, using `Lighting::exposure`. `ExposureMode::automatic` meters each view on the GPU and adapts at rates in 1/s. Needs `Quality::outputPass` and `engine_stage_output`. See [automatic exposure](../../docs/exposure.md) |
 | `ambientOcclusion` | Off by default. Darkens ambient, environment, probe and bounce light where nearby geometry hides the sky, within `radius` metres. Needs `Quality::ambientOcclusion` and `engine_stage_ambient_occlusion`. See [ambient occlusion](../../docs/ambient-occlusion.md) |
 

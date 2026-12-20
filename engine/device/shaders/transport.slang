@@ -72,7 +72,7 @@ LightSample psLight(Varying i,bool front:SV_IsFrontFace) {
 // The view's ambient occlusion from the last frame (ambient-occlusion.slang, FILTER).
 // frame.occlusion: x strength, or 0 with no usable field; y 1 where the renderer reset the
 // motion; zw the field's width and height.
-[[vk::binding(12,0)]] StructuredBuffer<uint> occlusionField : register(t5,space1);
+[[vk::binding(13,0)]] StructuredBuffer<uint> occlusionField : register(t5,space1);
 // Jimenez et al. 2016, equation 10, per channel. ambient-occlusion.hpp, multiBounce.
 float3 occlusionBounce(float v,float3 albedo) {
     float3 a=2.0404*albedo-.3324, b=-4.7951*albedo+.6417, c=2.7552*albedo+.6903;
@@ -138,6 +138,13 @@ float3 occlusionScale(float4 previous,bool parallel,float slope,float3 albedo,fl
 
 #ifdef JOINT_FILTER
 #include "joint.slang"
+#endif
+
+// Volumetric fog (docs/fog.md) in the photometric programs that Quality::fogTile accepts.
+#if defined(PHOTOMETRIC) && !defined(ATMOSPHERE) && !defined(RAY) && !defined(SAMPLE_CUTOUTS) && \
+    !defined(JOINT_FILTER) && !defined(DIFFERENTIAL_MOTION)
+#define VOLUME_FOG 1
+#include "fog.slang"
 #endif
 
 // With standard [0,1] orthographic depth the affine Z row points forward
@@ -480,6 +487,14 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         light=lerp(frame.fog.rgb*frame.reserved[1].x,light,exp(-frame.fog.w*path));
     }
 #endif
+#ifdef VOLUME_FOG
+    // The fog in front of this surface, transparent or not: blending keeps the order right.
+    float4 volume=float4(0,0,0,1);
+    [branch] if(!meter && fogOn()) {
+        volume=fogIntegrated(i.clip.xy,axialDepth);
+        light=light*volume.a+volume.rgb;
+    }
+#endif
     if(meter) {
         // Encode the requested lux channel in two linear half lanes. Dim
         // values retain their mantissa and sunlight keeps its old range.
@@ -504,6 +519,9 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         if(alpha<=0.) discard;
         Result source;
         float3 exposed=a.emissive.rgb*frame.reserved[1].x*frame.reserved[1].w;
+#ifdef VOLUME_FOG
+        exposed=exposed*volume.a+volume.rgb*frame.reserved[1].w;
+#endif
         source.hdr=float4(frame.reserved[0].y==1?float3(0):min(exposed,65000.),alpha);
         source.motion=float4(0);
         return source;

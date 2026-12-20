@@ -5,6 +5,7 @@ import {existsSync, readFileSync, readdirSync, statSync} from "node:fs";
 import {spawn} from "node:child_process";
 import {once} from "node:events";
 import {site, worlds} from "./layout.mjs";
+import {validateLlmsSite} from "./docs.mjs";
 
 const base = site;
 const output = "out/site/";
@@ -246,4 +247,8 @@ test("the local player can seek to the end of the reel", {timeout: 10000}, async
   const beyond = await fetch(url,{headers:{Range:"bytes="+size+"-"}});
   assert.equal(beyond.status,416);
   assert.equal(beyond.headers.get("content-range"),"bytes */"+size);
+});
+
+test("llms.txt, llms-full.txt and plain Markdown guide copies resolve cleanly", () => {
+  assert.deepEqual(validateLlmsSite("out/site"), []);
 });

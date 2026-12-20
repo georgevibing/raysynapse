@@ -25,6 +25,8 @@ enum class Key : unsigned {
 enum class Preset : unsigned { low, medium, high };
 // The quality in use. The platform file sets it before createGame and before Game::choose.
 inline Preset preset = Preset::high;
+// Pinned locale for deterministic automated captures (default "en-US").
+inline std::string locale = "en-US";
 
 struct Input {
     std::uint32_t held = 0, edges = 0; // One bit for each Key.
@@ -59,6 +61,25 @@ struct Lost : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 
+namespace detail {
+struct HudReport {
+    bool active = false;
+    bool hostOverlay = false;
+    bool problemChannel = false;
+    std::vector<std::string> lines;
+    void reset(bool enable) {
+        active = enable;
+        hostOverlay = false;
+        problemChannel = false;
+        lines.clear();
+    }
+};
+inline HudReport& observedHud() noexcept {
+    static HudReport report;
+    return report;
+}
+} // namespace detail
+
 // Lightweight per-frame capture guard owned by Game. Does nothing while active is false.
 struct Observed {
     bool active = false;
@@ -70,13 +91,16 @@ struct Observed {
     unsigned cascades = 0;
     bool autoExposure = false;
     bool ambientOcclusion = false; // Effects::ambientOcclusion of the last drawn frame.
+    bool fog = false;
 
+    // Returns a totals pointer for Pipeline::draw / renderTo while capturing, or nullptr in normal play.
     [[nodiscard]] engine::gpu::FrameStats::Totals* statsPtr() noexcept {
         if (!active)
             return nullptr;
         stats = {};
         return &stats;
     }
+    // Record camera, lighting and counts when using Pipeline::renderTo / present instead of Observed::draw.
     void record(const engine::render::Perspective& cam, const engine::gpu::Lighting& light,
                 unsigned sunCascades = 0, bool autoExp = false, std::uint32_t locals = 0) noexcept {
         if (!active)
@@ -88,14 +112,18 @@ struct Observed {
         autoExposure = autoExp;
         hasCamera = true;
     }
+    // Draw to the window and record camera, frame stats and active local light count when capturing.
     template <class Policy>
     void draw(engine::gpu::Pipeline& pipeline, const engine::render::ViewInput& view,
               const engine::gpu::Lighting& light, const engine::gpu::Effects& effects, const Policy& policy,
               unsigned sunCascades = 0) {
         pipeline.draw(view, light, effects, policy, nullptr, statsPtr());
-        record(view.camera, light, sunCascades, effects.exposure.mode == engine::gpu::ExposureMode::automatic);
-        if (active)
+        record(view.camera, light, sunCascades, effects.exposure.mode == engine::gpu::ExposureMode::automatic,
+               pipeline.lightStats().lights);
+        if (active) {
             ambientOcclusion = effects.ambientOcclusion.enabled;
+            fog = effects.fog.enabled();
+        }
     }
 };
 
@@ -123,7 +151,15 @@ class Game {
     virtual void restore(std::span<const float> saved) { (void)saved; }
     // On-demand state snapshot hooks for ./dev check, ./dev shot and window.game.snapshot().
     // Keep observation off during normal play so ordinary frames pay nothing.
-    virtual void observeState(bool enabled) { observed.active = enabled; }
+    virtual void observeState(bool enabled) {
+        observed.active = enabled;
+        if (enabled) {
+            observed.hasCamera = false;
+            detail::observedHud().reset(true);
+        } else {
+            detail::observedHud().active = false;
+        }
+    }
     virtual void inspect(StateSnapshot& out) const { (void)out; }
     // Override to add game-specific fields (for example score or health). Default adds nothing.
     virtual void state(StateWriter& out) const { (void)out; }

@@ -22,13 +22,21 @@ struct Level {
     // See docs/sun-shadows.md in the RaySynapse repository.
     unsigned cascades = 0, pageSize = 512;
     float sunDistance = 0;
+    // Volumetric fog in froxels of fogTile² pixels and 64 depth slices, lit by the sun through
+    // its shadows. Zero builds no fog. fogExtinction is the share of light lost per metre: .01
+    // keeps 37% of the light from 100 m away. See docs/fog.md in the RaySynapse repository.
+    // Off by default: beam edges still widen while the camera pans (docs/fog.md#limits). To try
+    // it, set fogTile to 16 for Medium or 8 for High.
+    unsigned fogTile = 0;
+    float fogExtinction = 0;
     // Darkens sky and bounce light in creases and under feet. Off skips the pass and its
     // buffers. See docs/ambient-occlusion.md in the RaySynapse repository.
     engine::gpu::AmbientOcclusion occlusion{};
 };
-inline constexpr Level levels[]{{512, 0, false},
-                                {1024, .15f, true, 3, 512, 40, {.enabled = true}},
-                                {2048, .15f, true, 4, 1024, 80, {.enabled = true, .quality = engine::gpu::OcclusionQuality::high}}};
+inline constexpr Level levels[]{
+    {512, 0, false},
+    {1024, .15f, true, 3, 512, 40, 0, .01f, {.enabled = true}},
+    {2048, .15f, true, 4, 1024, 80, 0, .01f, {.enabled = true, .quality = engine::gpu::OcclusionQuality::high}}};
 inline const Level& level() {
     return levels[unsigned(host::preset)];
 }
@@ -56,14 +64,17 @@ inline engine::gpu::Quality quality(const engine::materials::Environment& sky) {
         q.pageSize = level().pageSize;
     }
     q.ambientOcclusion = !switchQuality && level().occlusion.enabled; // Refuses a second raster profile.
+    q.fogTile = switchQuality ? 0 : level().fogTile; // Fog cannot be combined with a second profile.
     return q;
 }
-// The effects of the preset. main.cpp sets the rest every frame.
+// The effects a level asks for. main.cpp sets the rest each frame.
 inline engine::gpu::Effects effects() {
-    engine::gpu::Effects e;
-    e.ambientOcclusion = level().occlusion;
-    e.ambientOcclusion.enabled = e.ambientOcclusion.enabled && !switchQuality;
-    return e;
+    engine::gpu::Effects fx;
+    if (!switchQuality && level().fogTile)
+        fx.fog.extinction = level().fogExtinction;
+    fx.ambientOcclusion = level().occlusion;
+    fx.ambientOcclusion.enabled = fx.ambientOcclusion.enabled && !switchQuality;
+    return fx;
 }
 // Bloom of every frame. The pyramid keeps the light of small moving highlights steady. Key 4 (the
 // motion filter) compares the older Finish::coverageBloom on the local filter, with guarded history.

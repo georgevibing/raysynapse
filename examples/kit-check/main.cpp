@@ -11,6 +11,7 @@
 
 #include "cost.hpp"
 #include "vertex.hpp"
+#include "fog.hpp"
 
 #include <array>
 #include <cmath>
@@ -799,6 +800,30 @@ extern "C" EMSCRIPTEN_KEEPALIVE int drawReach(int set, int frame) try {
     std::cerr << e.what() << '\n';
     return 0;
 }
+// Volumetric fog: one page draws every shot in order. fogLog describes them and the checks.
+std::unique_ptr<fogcheck::Check> fogged;
+std::string fogText;
+// Games mode (fog.hpp): Effects::center moves 1 mm a frame. Before the first shot.
+extern "C" EMSCRIPTEN_KEEPALIVE void fogGames() {
+    if (!fogged)
+        fogged = std::make_unique<fogcheck::Check>("/shaders", false, "#view");
+    fogged->games = true;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE int drawFog(int shot) try {
+    if (!fogged)
+        fogged = std::make_unique<fogcheck::Check>("/shaders", false, "#view");
+    fogged->draw(std::size_t(shot));
+    return 1;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 0;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE const char* fogLog() {
+    if (!fogged)
+        fogged = std::make_unique<fogcheck::Check>("/shaders", false, "#view");
+    fogText = fogged->describe();
+    return fogText.c_str();
+}
 extern "C" EMSCRIPTEN_KEEPALIVE const char* reachFrames(int set) {
     static std::string json;
     json = Reach::describe(Reach::Set(set));
@@ -878,14 +903,22 @@ int main(int argc, char** argv) try {
         vertex::cost(fs::absolute(argv[0]).parent_path() / "shaders");
         return 0;
     }
+    if (argc == 2 && std::string_view(argv[1]) == "--fog-cost") {
+        fogcheck::cost(fs::absolute(argv[0]).parent_path() / "shaders");
+        return 0;
+    }
 #endif
     const std::vector<std::string_view> args(argv + 1, argv + argc);
     const bool debug = std::ranges::find(args, "--debug") != args.end();
     const bool exposure = std::ranges::find(args, "--exposure") != args.end();
     const bool occlusion = std::ranges::find(args, "--occlusion") != args.end();
+    const bool fog = std::ranges::find(args, "--fog") != args.end();
     const bool bloom = std::ranges::find(args, "--bloom") != args.end();
-    if (args.empty() || args.size() != 1u + debug + exposure + occlusion + bloom || exposure + occlusion + bloom > 1)
-        throw std::invalid_argument("Usage: kit-check <new directory> [--exposure | --occlusion | --bloom] [--debug]");
+    const bool games = std::ranges::find(args, "--games") != args.end();
+    if (args.empty() || args.size() != 1u + debug + exposure + occlusion + fog + bloom + games ||
+        int(exposure) + occlusion + fog + bloom > 1 || (games && !fog))
+        throw std::invalid_argument(
+            "Usage: kit-check <new directory> [--exposure | --occlusion | --fog [--games] | --bloom] [--debug]");
     const fs::path out(argv[1]);
     if (!fs::create_directories(out))
         throw std::runtime_error("Choose a fresh capture directory");
@@ -894,6 +927,17 @@ int main(int argc, char** argv) try {
         return exposureMain(root, out, debug);
     if (occlusion)
         return occlusionMain(root, out, debug);
+    if (fog) {
+        fogcheck::Check check(root / "shaders", debug);
+        check.games = games;
+        for (std::size_t i = 0; i < check.shots.size(); ++i) {
+            check.draw(i);
+            check.pipeline->capture(out / (check.shots[i].name + ".png"));
+        }
+        std::ofstream(out / "fog.json") << check.describe();
+        std::cout << "fog " << check.shots.size() << " shots " << check.pipeline->adapter() << '\n';
+        return 0;
+    }
     if (bloom)
         return bloomMain(root, out, debug);
     for (auto sun : {Sun::map, Sun::pages, Sun::cascades}) {

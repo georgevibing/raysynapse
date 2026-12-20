@@ -4,7 +4,7 @@
 // Every operation runs under a strict watchdog that force-closes Chromium and the server on
 // timeout or SIGINT/SIGTERM so no browser process or port is ever left behind.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { accessSync, constants as fsConstants, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
@@ -156,11 +156,13 @@ export function findBrowser(project, root, env = process.env) {
       fix: playwrightInstallFix(installedChromium),
     };
   }
-  let executable = null;
-  try {
-    executable = mod.chromium.executablePath();
-  } catch {
-    executable = null;
+  let executable = env.RAYSYNAPSE_CHROMIUM_EXECUTABLE || env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || null;
+  if (!executable) {
+    try {
+      executable = mod.chromium.executablePath();
+    } catch {
+      executable = null;
+    }
   }
   if (!executable || !existsSync(executable)) {
     return {
@@ -182,20 +184,65 @@ export function findBrowser(project, root, env = process.env) {
   };
 }
 
-function launchArgs(disableWebgpu, env = process.env) {
+// Check whether this Linux host has a readable/writable /dev/dri/renderD* hardware GPU node.
+export function hasLinuxHardwareGpu(platform = process.platform, driDir = '/dev/dri') {
+  if (platform !== 'linux') return true;
+  if (!existsSync(driDir)) return false;
+  try {
+    const nodes = readdirSync(driDir).filter((name) => /^renderD\d+$/.test(name));
+    return nodes.some((name) => {
+      try {
+        accessSync(join(driDir, name), fsConstants.R_OK | fsConstants.W_OK);
+        return true;
+      } catch {
+        return false;
+      }
+    });
+  } catch {
+    return false;
+  }
+}
+
+export function detectSoftwareAdapter(info) {
+  if (!info) return false;
+  if (info.support?.slow === true) return true;
+  if (info.adapter?.isFallbackAdapter === true) return true;
+  const text = [info.adapter?.vendor, info.adapter?.architecture, info.adapter?.description]
+    .filter(Boolean)
+    .join(' ');
+  return /swiftshader|llvmpipe|software|microsoft basic render|\bwarp\b/i.test(text);
+}
+
+export function launchArgs(disableWebgpu, env = process.env, locale = 'en-US', { platform = process.platform, softwareGpu } = {}) {
   const extra = (env.RAYSYNAPSE_BROWSER_ARGS ?? '').split(/\s+/).filter(Boolean);
+  const langArg = locale ? [`--lang=${locale}`] : [];
   if (disableWebgpu) {
-    return ['--disable-blink-features=WebGPU', '--disable-gpu', ...extra];
+    return ['--disable-blink-features=WebGPU', '--disable-gpu', ...langArg, ...extra];
+  }
+  const useSoftware = softwareGpu ?? (env.RAYSYNAPSE_SOFTWARE_GPU === '1' || (platform === 'linux' && !hasLinuxHardwareGpu(platform)));
+  if (useSoftware && platform === 'linux') {
+    // Software WebGPU via Dawn Vulkan SwiftShader (WebGPU-only, never WebGL).
+    return [
+      '--enable-unsafe-webgpu',
+      '--enable-features=Vulkan',
+      '--use-vulkan=swiftshader',
+      '--enable-unsafe-swiftshader',
+      '--ignore-gpu-blocklist',
+      '--disable-gpu-sandbox',
+      ...langArg,
+      ...extra,
+    ];
   }
   return [
     '--enable-unsafe-webgpu',
     '--force-high-performance-gpu',
-    ...(process.platform === 'win32' ? ['--use-angle=d3d11'] : []),
+    ...(platform === 'win32' ? ['--use-angle=d3d11'] : []),
+    ...langArg,
     ...extra,
   ];
 }
 
-function classifyWebFailure(state, consoleErrors, pageErrors) {
+export function classifyWebFailure(state, consoleErrors, pageErrors, { softwareAdapter = false } = {}) {
   const problems = [];
   if (state?.support && state.support.ok === false) {
     const fix = Array.isArray(state.support.steps) && state.support.steps.length
@@ -211,6 +258,22 @@ function classifyWebFailure(state, consoleErrors, pageErrors) {
   const stage = (state?.frames ?? 0) > 0 || /Game::(?:update|draw)/.test(state?.failurePhase ?? '') ? 'run' : 'start';
   const errorText = String(state?.error ?? '');
   const phase = state?.failurePhase || (stage === 'run' ? 'Game::update' : 'createGame');
+  const lost = state?.deviceLost;
+  const isSoftwareDeviceLoss = softwareAdapter && (
+    Boolean(lost) ||
+    /device was lost|Device was destroyed|Instance reference no longer exists/i.test(errorText) ||
+    consoleErrors.some((e) => /device was lost|Device was destroyed|Instance reference no longer exists/i.test(e))
+  );
+  if (isSoftwareDeviceLoss) {
+    const reason = lost?.reason || 'unknown';
+    const detail = lost?.message || errorText || consoleErrors.find((e) => /device|lost|destroyed/i.test(e)) || '';
+    const frameNote = Number.isInteger(state?.frames) ? ` at frame ${state.frames}` : '';
+    problems.push(makeProblem('RS-RUN-SOFTWARE-ADAPTER', {
+      stage,
+      message: `Software WebGPU adapter lost the graphics device${frameNote} (device.lost reason: ${reason}${detail ? `; message: ${detail}` : ''}).`,
+    }));
+    return { stage, problems };
+  }
   if (/Graphics error\.|device was lost|uncaptured/i.test(errorText)) {
     problems.push(makeProblem('RS-RUN-WEBGPU-ERROR', { stage, message: errorText }));
   } else if (errorText) {
@@ -276,6 +339,7 @@ export async function runWebSmoke({
   width = 1280,
   height = 720,
   quality = 'high',
+  locale = 'en-US',
   outPng,
   outState,
   timeoutMs = 60000,
@@ -290,13 +354,25 @@ export async function runWebSmoke({
   if (outState) rmSync(resolve(outState), { force: true });
   try {
     return await runWithWatchdog(timeoutMs, async (ctx) => {
-      ctx.server = await startStaticServer(player);
-      ctx.browser = await browserInfo.module.chromium.launch({
-        channel: 'chromium',
+      const server = await startStaticServer(player);
+      if (ctx.timedOut) { await forceClose(null, server); throw new WatchdogTimeout(timeoutMs); }
+      ctx.server = server;
+      const launchOpts = {
         headless: true,
-        args: launchArgs(disableWebgpu, env),
-      });
-      const page = await ctx.browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
+        args: launchArgs(disableWebgpu, env, locale),
+        ...(env.RAYSYNAPSE_CHROMIUM_EXECUTABLE || env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
+          ? { executablePath: browserInfo.executable }
+          : { channel: 'chromium' }),
+      };
+      const browser = await browserInfo.module.chromium.launch(launchOpts);
+      if (ctx.timedOut) { await forceClose(browser, ctx.server); throw new WatchdogTimeout(timeoutMs); }
+      ctx.browser = browser;
+      const context = browser.newContext
+        ? await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1, locale })
+        : null;
+      const page = context
+        ? await context.newPage()
+        : await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
       const consoleErrors = [], pageErrors = [];
       page.on('console', (msg) => {
         logLines.push(`[console:${msg.type()}] ${msg.text()}`);
@@ -312,7 +388,7 @@ export async function runWebSmoke({
           stage = 'run';
         }
       });
-      await page.goto(`http://127.0.0.1:${ctx.server.port}/?smoke=${frames}&quality=${encodeURIComponent(quality)}`, {
+      await page.goto(`http://127.0.0.1:${ctx.server.port}/?smoke=${frames}&quality=${encodeURIComponent(quality)}&locale=${encodeURIComponent(locale)}`, {
         timeout: ctx.remaining(),
       });
       stage = 'run';
@@ -322,14 +398,16 @@ export async function runWebSmoke({
         frames: window.game?.frames ?? 0,
         error: window.game?.error ?? '',
         failurePhase: window.game?.failurePhase ?? '',
+        deviceLost: window.game?.deviceLost ?? null,
         support: window.game?.support ?? null,
         adapter: window.game?.adapter ?? null,
         timing: window.game?.timing ?? null,
       }));
       lastFrame = Math.max(lastFrame, info.frames ?? 0);
       const adapterName = [info.adapter?.vendor, info.adapter?.architecture, info.adapter?.description].filter(Boolean).join(' ');
+      const softwareAdapter = detectSoftwareAdapter(info);
       if (info.state !== 'done' || pageErrors.length || consoleErrors.some((e) => /uncaptured|validation|Graphics error/i.test(e))) {
-        const failed = classifyWebFailure(info, consoleErrors, pageErrors);
+        const failed = classifyWebFailure(info, consoleErrors, pageErrors, { softwareAdapter });
         return {
           ok: false,
           stage: failed.stage,
@@ -337,6 +415,7 @@ export async function runWebSmoke({
           medianMs: info.timing?.medianMs ?? 0,
           worstMs: info.timing?.worstMs ?? 0,
           adapter: adapterName,
+          softwareAdapter,
           screenshot: null,
           state: null,
           rawLog: logLines.join('\n'),
@@ -362,6 +441,7 @@ export async function runWebSmoke({
         medianMs: Math.round((info.timing?.medianMs ?? 0) * 1000) / 1000,
         worstMs: Math.round((info.timing?.worstMs ?? 0) * 1000) / 1000,
         adapter: adapterName,
+        softwareAdapter,
         screenshot: pngPath,
         state: statePath,
         rawLog: logLines.join('\n'),
@@ -395,6 +475,7 @@ export async function runWebScript({
   player,
   compiled,
   outDir,
+  locale = 'en-US',
   timeoutMs = 120000,
   disableWebgpu = false,
   browserInfo,
@@ -413,13 +494,25 @@ export async function runWebScript({
   const logLines = [];
   try {
     return await runWithWatchdog(timeoutMs, async (ctx) => {
-      ctx.server = await startStaticServer(player);
-      ctx.browser = await browserInfo.module.chromium.launch({
-        channel: 'chromium',
+      const server = await startStaticServer(player);
+      if (ctx.timedOut) { await forceClose(null, server); throw new WatchdogTimeout(timeoutMs); }
+      ctx.server = server;
+      const launchOpts = {
         headless: true,
-        args: launchArgs(disableWebgpu, env),
-      });
-      const page = await ctx.browser.newPage({ viewport: { width: compiled.width, height: compiled.height }, deviceScaleFactor: 1 });
+        args: launchArgs(disableWebgpu, env, locale),
+        ...(env.RAYSYNAPSE_CHROMIUM_EXECUTABLE || env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
+          ? { executablePath: browserInfo.executable }
+          : { channel: 'chromium' }),
+      };
+      const browser = await browserInfo.module.chromium.launch(launchOpts);
+      if (ctx.timedOut) { await forceClose(browser, ctx.server); throw new WatchdogTimeout(timeoutMs); }
+      ctx.browser = browser;
+      const context = browser.newContext
+        ? await browser.newContext({ viewport: { width: compiled.width, height: compiled.height }, deviceScaleFactor: 1, locale })
+        : null;
+      const page = context
+        ? await context.newPage()
+        : await browser.newPage({ viewport: { width: compiled.width, height: compiled.height }, deviceScaleFactor: 1 });
       const consoleErrors = [], pageErrors = [];
       page.on('console', (msg) => {
         logLines.push(`[console:${msg.type()}] ${msg.text()}`);
@@ -429,7 +522,7 @@ export async function runWebScript({
         logLines.push(`[pageerror] ${error.message}`);
         pageErrors.push(error.message);
       });
-      await page.goto(`http://127.0.0.1:${ctx.server.port}/?script=1&quality=${encodeURIComponent(compiled.quality)}`, {
+      await page.goto(`http://127.0.0.1:${ctx.server.port}/?script=1&quality=${encodeURIComponent(compiled.quality)}&locale=${encodeURIComponent(locale)}`, {
         timeout: ctx.remaining(),
       });
       stage = 'run';
@@ -439,14 +532,16 @@ export async function runWebScript({
         frames: window.game?.frames ?? 0,
         error: window.game?.error ?? '',
         failurePhase: window.game?.failurePhase ?? '',
+        deviceLost: window.game?.deviceLost ?? null,
         support: window.game?.support ?? null,
         adapter: window.game?.adapter ?? null,
       }));
       let info = await readInfo();
       adapterName = [info.adapter?.vendor, info.adapter?.architecture, info.adapter?.description].filter(Boolean).join(' ');
+      const softwareAdapter = detectSoftwareAdapter(info);
       if (info.state !== 'script') {
-        const failed = classifyWebFailure(info, consoleErrors, pageErrors);
-        return { ok: false, stage: failed.stage, frames: info.frames, medianMs: 0, worstMs: 0, adapter: adapterName, shots: [], rawLog: logLines.join('\n'), problems: failed.problems };
+        const failed = classifyWebFailure(info, consoleErrors, pageErrors, { softwareAdapter });
+        return { ok: false, stage: failed.stage, frames: info.frames, medianMs: 0, worstMs: 0, adapter: adapterName, softwareAdapter, shots: [], rawLog: logLines.join('\n'), problems: failed.problems };
       }
 
       stage = 'run';
@@ -455,15 +550,24 @@ export async function runWebScript({
       for (let i = 0; i < compiled.frames.length; ++i) {
         const f = compiled.frames[i];
         const wantState = f.shots.length > 0;
-        const ms = await page.evaluate(
-          ([s, held, edges, lx, ly, want]) => window.game.step(s, held, edges, lx, ly, want),
-          [dt, f.held, f.edges, f.look[0], f.look[1], wantState],
-        );
-        if (ms < 0 || pageErrors.length) {
-          info = await readInfo();
+        let ms = -1;
+        let evalErr = null;
+        try {
+          ms = await page.evaluate(
+            ([s, held, edges, lx, ly, want]) => window.game.step(s, held, edges, lx, ly, want),
+            [dt, f.held, f.edges, f.look[0], f.look[1], wantState],
+          );
+        } catch (err) {
+          if (ctx.timedOut || err?.isTimeout) throw err;
+          evalErr = String(err?.message ?? err);
+          logLines.push(`[evaluate] ${evalErr}`);
+        }
+        if (ms < 0 || evalErr || pageErrors.length) {
+          info = await readInfo().catch(() => info);
           lastFrame = Math.max(lastFrame, info.frames ?? i);
-          const failed = classifyWebFailure(info, consoleErrors, pageErrors);
-          return { ok: false, stage: failed.stage, frames: lastFrame, medianMs: 0, worstMs: 0, adapter: adapterName, shots, rawLog: logLines.join('\n'), problems: failed.problems };
+          if (evalErr && !info.error) info = { ...info, error: evalErr };
+          const failed = classifyWebFailure(info, consoleErrors, pageErrors, { softwareAdapter });
+          return { ok: false, stage: failed.stage, frames: lastFrame, medianMs: 0, worstMs: 0, adapter: adapterName, softwareAdapter, shots, rawLog: logLines.join('\n'), problems: failed.problems };
         }
         lastFrame = i + 1;
         times.push(ms);
@@ -492,6 +596,7 @@ export async function runWebScript({
         medianMs: sorted.length ? Math.round(sorted[sorted.length >> 1] * 1000) / 1000 : 0,
         worstMs: sorted.length ? Math.round(sorted[sorted.length - 1] * 1000) / 1000 : 0,
         adapter: adapterName,
+        softwareAdapter,
         shots,
         rawLog: logLines.join('\n'),
         problems: [],
