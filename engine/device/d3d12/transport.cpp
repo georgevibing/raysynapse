@@ -9,8 +9,10 @@
 #include "slot.hpp"
 #include "overlay.hpp"
 #include "output.hpp"
+#include "fog.hpp"
 #include "targets.hpp"
 #include "lobes.hpp"
+#include "terrain-layers.hpp"
 #include <algorithm>
 #include <bit>
 #include <cstdio>
@@ -139,10 +141,15 @@ ComPtr<ID3D12RootSignature> transportSignature(ID3D12Device& gpu, bool physical,
                 D3D12_TEXTURE_ADDRESS_MODE_WRAP),
         compare, sampler(2, D3D12_FILTER_MIN_MAG_MIP_POINT, D3D12_TEXTURE_ADDRESS_MODE_CLAMP)};
     const size_t count = sky ? params.size() : size_t(pages ? ATMOSPHERE : physical ? PAGE_TABLE : LOCALS);
-    auto chosen = params;
+    // Photometric programs without atmosphere read the volumetric fog, or a header that says off.
+    std::vector<D3D12_ROOT_PARAMETER> chosen(params.begin(), params.begin() + count);
     if (lobes)
         chosen[MATERIAL].DescriptorTable = {UINT(materialRanges.size()), materialRanges.data()};
-    return signature(gpu, std::span(chosen).first(count), std::span(samplers).first(pages ? 3 : 1));
+    if (physical && !sky) {
+        chosen.push_back(srv(8));
+        chosen.back().Descriptor.RegisterSpace = 1;
+    }
+    return signature(gpu, chosen, std::span(samplers).first(pages ? 3 : 1));
 }
 
 struct TransportStates {
@@ -154,6 +161,7 @@ struct TransportStates {
     std::optional<Sides> masked, integrated, alternate, layers, maskedLayers;
     Pipeline resolve;
     Pipeline resolveLinear; // With Quality::outputPass: exposed linear colour for the output pass.
+    UINT fogVolume = 0;     // Root parameter of the fog volume. Zero when the programs have none.
     // One set per host shader, in Quality::shaders order.
     struct Host {
         Sides light, opaque, blended, caster;
@@ -192,6 +200,7 @@ struct TransportStates {
                    sky = quality.atmosphere != nullptr;
         const UINT samples = quality.sceneSamples;
         mesh = transportSignature(*ctx.gpu.Get(), physical, pages, sky, quality.lobes);
+        fogVolume = physical && !sky ? UINT(pages ? ATMOSPHERE : PAGE_TABLE) : 0;
         const auto pixel = [&](std::string name) {
             return dir / ((sky ? "atmosphere-" : physical ? "physical-" : "") + name + "-ps.dxil");
         };
@@ -399,6 +408,25 @@ struct Pipeline::Impl {
         detail::MapBudget<d3d12::Bindings, d3d12::FRAME_COUNT> budget;
     };
     std::unique_ptr<MapSets> sets;
+    // The terrain_layers host shader reads each material's layers through the MAPS table.
+    d3d12::TerrainLayerSet terrainLayers;
+    int terrainHost = -1;
+    template <class Emit>
+    void layered(d3d12::List& list, const d3d12::Descriptors& table, std::span<const unsigned> ids, int shader,
+                 Emit&& emit) const {
+        if (shader < 0 || shader != terrainHost) {
+            emit(ids);
+            return;
+        }
+        size_t first = 0;
+        for (size_t i = 1; i <= ids.size(); ++i)
+            if (i == ids.size() || scene.draws[ids[i]].material != scene.draws[ids[first]].material) {
+                const auto material = scene.draws[ids[first]].material;
+                list.SetGraphicsRootDescriptorTable(d3d12::MAPS, table.gpu(terrainLayers.first(material)));
+                emit(ids.subspan(first, i - first));
+                first = i;
+            }
+    }
     struct WindowImages {
         d3d12::Resource depth;
         std::array<d3d12::Resource, d3d12::COUNT - d3d12::HDR> color;
@@ -452,6 +480,7 @@ struct Pipeline::Impl {
     UINT shadowSize = 0;
     bool reverse = false;
     bool hasEnvironment = false;
+    glm::vec3 fogSky{0}; // The environment's mean radiance, which fog scatters as its ambient.
     UINT firstMaterial = d3d12::RESERVED;
     const render::Scene& scene;
     detail::SkinUpload skin;
@@ -475,6 +504,10 @@ struct Pipeline::Impl {
     // Quality::outputPass: automatic exposure and HDR for the window.
     d3d12::OutputPass mapping;
     detail::OutputTrack track{d3d12::OutputPass::SLOTS};
+    // Quality::fogTile: volumetric fog. Every photometric program without atmosphere reads fogOff
+    // when the pass is absent or the medium is empty.
+    d3d12::FogPass fog;
+    d3d12::Resource fogOff;
     Output request;
     OutputState state;
     bool hdrActive = false;
@@ -523,6 +556,12 @@ struct Pipeline::Impl {
             colour->srv = firstMaterial;
             firstMaterial += d3d12::SceneColour::VIEWS;
         }
+        for (size_t i = 0; i < quality.shaders.size(); ++i)
+            if (quality.shaders[i] == terrainLayersShader) {
+                terrainHost = int(i);
+                terrainLayers.base = firstMaterial;
+                firstMaterial += TerrainLayerSet::DESCRIPTORS;
+            }
         if (quality.atmosphere)
             ++firstMaterial;
         if (quality.alternateRaster) {
@@ -547,6 +586,10 @@ struct Pipeline::Impl {
         geometry.compression.forceUncompressed = config.forceUncompressedTextures;
         geometry.upload(context, heap, scene, bindings,
                         {.reserved = firstMaterial, .hitRecords = trace, .lobes = lobeMaps});
+        if (terrainHost >= 0) {
+            terrainLayers.create(context, geometry.compression, terrainLayers.base);
+            terrainLayers.views(*context.gpu.Get(), heap);
+        }
         if (quality.materialMaps) {
             sets = std::make_unique<MapSets>();
             sets->originals = std::move(bindings);
@@ -562,6 +605,8 @@ struct Pipeline::Impl {
         if (quality.photometric) {
             hasEnvironment = quality.environment != nullptr;
             const auto* env = quality.environment;
+            if (env && quality.fogTile)
+                fogSky = detail::environmentMean(*env);
             const std::array<uint16_t, 4> black{};
             environment = env ? uploadAtlas(context, env->width, env->height, env->rgba16f)
                               : uploadAtlas(context, 1, 1, black);
@@ -613,6 +658,11 @@ struct Pipeline::Impl {
         resize(config.width, config.height);
         if (quality.outputPass)
             mapping.create(context, config.shaderDirectory, quality.bloomPyramid);
+        if (primary.states.fogVolume)
+            fogOff = FogPass::offHeader(context);
+        if (quality.fogTile)
+            fog.create(context, config.shaderDirectory, quality.shadowPages != 0, *primary.states.mesh.Get(),
+                       quality.sceneSamples, quality.fogTile, quality.fogSlices);
         state.format = "R8G8B8A8_UNORM sRGB";
     }
 
@@ -757,6 +807,8 @@ struct Pipeline::Impl {
             context.gpu->CreateShaderResourceView(atmosphere.Get(), nullptr, table.cpu(firstMaterial - 1));
         if (colour)
             colour->views(context, table);
+        if (terrainLayers)
+            terrainLayers.views(*context.gpu.Get(), table);
     }
     void targetTables(d3d12::TargetView& target, std::span<const UINT> materials) {
         using namespace d3d12;
@@ -951,6 +1003,8 @@ struct Pipeline::Impl {
                     track.forget(i);
                     if (mapping.ready())
                         mapping.release(i);
+                    if (fog.ready())
+                        fog.release(i);
                 }
                 for (UINT i = 0; i < maxTargets; ++i)
                     views->hud.setFeed(context, i, nullptr);
@@ -1011,6 +1065,8 @@ struct Pipeline::Impl {
             track.forget(i);
             if (mapping.ready())
                 mapping.release(i);
+            if (fog.ready())
+                fog.release(i);
         }
         v.targets = std::move(next);
         v.drawn = std::move(drawn);
@@ -1090,6 +1146,32 @@ struct Pipeline::Impl {
             throw std::invalid_argument("Invalid render target packet");
         (void)skin.changed(); // Reject a changed vertex or draw range here.
         return &target;
+    }
+
+    // Light and integrate the view's fog. Before the scene pass, with its heap bound.
+    D3D12_GPU_VIRTUAL_ADDRESS fogVolume(d3d12::List& list, const Packet& packet, const Effects& effects,
+                                        const Lighting& exposed, const detail::Constants& frame,
+                                        const d3d12::Descriptors& active, D3D12_GPU_VIRTUAL_ADDRESS base, UINT slot,
+                                        glm::uvec2 size, d3d12::TargetView* offscreen) {
+        using namespace d3d12;
+        FogPass::Inputs in;
+        in.frame = base;
+        in.lights = localData->GetGPUVirtualAddress();
+        in.sunMap = active.gpu(raster->srv + NORMALS);
+        in.textures = {surface(*raster, NORMALS, offscreen).Get(), localData.Get()};
+        if (shadowDepth) {
+            in.pageTable = localData->GetGPUVirtualAddress() + render::lights::MAX_BYTES;
+            in.pageAtlas = active.gpu(RESERVED + 1);
+            in.textures.push_back(shadowDepth.Get());
+        }
+        in.owner = offscreen ? static_cast<const void*>(&offscreen->flights[offscreen->cursor])
+                             : static_cast<const void*>(&slots[cursor]);
+        in.ambient = exposed.ambient; // Surfaces add the environment to the ambient.
+        if (hasEnvironment)
+            in.ambient += fogSky * effects.environmentScale;
+        in.gain = frame.reserved[1].x;
+        in.cut = packet.exposureCut; // Not view.reset: see detail::fogCut.
+        return fog.record(context, list, slot, effects.fog, packet.camera, size, in);
     }
 
     bool record(const Packet& packet, const Lighting& lights, const Effects& effects, FrameStats::Totals* stats) {
@@ -1337,11 +1419,20 @@ struct Pipeline::Impl {
             viewport(list, resolution, resolution);
             start(NORMALS, 1, glm::vec4(0));
             detail::splitShaders(packet.shadows[0], scene, custom, lobeProgram, [&](auto ids, int shader) {
-                draw(ids, shader < 0 ? states.light : states.hosts[size_t(shader)].light);
+                layered(list, active, ids, shader, [&](auto part) {
+                    draw(part, shader < 0 ? states.light : states.hosts[size_t(shader)].light);
+                });
             });
             finish(NORMALS);
             list.SetGraphicsRootDescriptorTable(SUN, active.gpu(raster->srv + NORMALS));
         }
+        const bool fogged = fog.ready() && effects.fog.enabled() && effects.measurement != Measurement::illuminance &&
+                            effects.finish.debug != Finish::layers;
+        if (states.fogVolume)
+            list.SetGraphicsRootShaderResourceView(
+                states.fogVolume, fogged ? fogVolume(list, packet, effects, exposed, frame, active, base, outputSlot,
+                                                     {viewWidth, viewHeight}, offscreen)
+                                         : fogOff->GetGPUVirtualAddress());
 #ifdef ENGINE_STUDIO_BENCHMARK
         timer.mark(list, StudioTimestamps::SCENE_START);
 #endif
@@ -1359,13 +1450,15 @@ struct Pipeline::Impl {
                 if (shader == lobeProgram && needColour)
                     detail::holdTransmissive(run, scene, held, [&](auto ids) { draw(ids, chosen, opaqueStats); });
                 else
-                    draw(run, chosen, opaqueStats);
+                    layered(list, active, run, shader, [&](auto part) { draw(part, chosen, opaqueStats); });
                 return;
             }
             detail::drawOpaque(run, packet.instances, solid, cutouts,
                                [&](auto ids, const auto& statesForPart) { draw(ids, statesForPart, opaqueStats); },
                                effects.jointFiltering ? &states.integrated.value() : nullptr);
         });
+        if (fogged) // The background has no surface to carry the fog in front of it.
+            fog.background(list, reverse);
         if (needColour) {
             // Transmissive surfaces see the opaque scene. Then blended surfaces draw over them.
             colour->record(list, *surface(*raster, HDR, offscreen).Get(), *surface(*raster, MOTION, offscreen).Get(),
@@ -1381,7 +1474,9 @@ struct Pipeline::Impl {
         detail::splitShaders(packet.transparent, scene, custom, lobeProgram, [&](auto run, int shader) {
             if (shader >= 0) {
                 const auto& host = states.hosts[size_t(shader)];
-                draw(run, inspect ? host.layers.value() : host.blended, transparentStats);
+                layered(list, active, run, shader, [&](auto part) {
+                    draw(part, inspect ? host.layers.value() : host.blended, transparentStats);
+                });
             } else {
                 draw(run, inspect ? solid : states.blended, transparentStats);
             }
@@ -1479,6 +1574,7 @@ Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
       height(config.height), bendSize(quality.computeBend ? impl_->skin.bindPose().size() : 0),
       photometric(quality.photometric), jointFiltering(quality.jointFiltering) {
     outputPass = quality.outputPass;
+    fogTile = quality.fogTile;
     bloomPyramid = quality.bloomPyramid;
     initShadows(scene, quality);
     renderer.output().motion.configure(impl_->moving, scene.draws.size());
@@ -1525,6 +1621,22 @@ bool Pipeline::selectResidentMaps(bool enabled) {
         return false;
     sets.hidden = !enabled;
     return true;
+}
+std::uint64_t Pipeline::layTerrain(unsigned material, unsigned slot, const detail::TerrainPack& pack) {
+    auto& impl = *impl_;
+    impl.requireUsable();
+    const auto bytes = impl.terrainLayers.place(impl.context, material, slot, pack);
+    impl.terrainLayers.views(*impl.context.gpu.Get(), impl.heap);
+    if (impl.views)
+        for (auto& target : impl.views->targets)
+            impl.terrainLayers.views(*impl.context.gpu.Get(), target.heap);
+    impl.context.diagnostics();
+    return bytes;
+}
+std::uint64_t Pipeline::paintTerrain(unsigned slot, std::uint32_t column, std::uint32_t row, std::uint32_t columns,
+                                     std::uint32_t rows, std::span<const std::uint8_t> rgba) {
+    impl_->requireUsable();
+    return impl_->terrainLayers.paint(impl_->context, slot, column, row, columns, rows, rgba);
 }
 SceneStorage Pipeline::store(const render::SceneEdit& change) {
     return impl_->edit(change);

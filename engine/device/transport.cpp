@@ -1,4 +1,5 @@
 #include "transport.hpp"
+#include "terrain-layers.hpp"
 #include "../materials/environment.hpp"
 #include "../render/atmosphere.hpp"
 #include <algorithm>
@@ -74,6 +75,9 @@ void Pipeline::initShadows(const render::Scene& scene, const Quality& quality) {
     reversedDepth = quality.reversedDepth;
     layerInspection = quality.layerInspection;
     shaderCount = quality.shaders.size();
+    for (std::size_t i = 0; i < quality.shaders.size(); ++i)
+        if (quality.shaders[i] == terrainLayersShader)
+            terrainShader = int(i);
     hasEnvironment = quality.environment != nullptr;
     gpuDeformation = quality.computeBend || quality.skinning != nullptr;
     renderer.output().firstDynamic = scene.deform.firstDraw;
@@ -303,6 +307,53 @@ void Pipeline::prepareShadows(Packet& packet, const Lighting& light, const Effec
     packet.changes = shadowSet->updates();
 }
 
+std::uint64_t Pipeline::setTerrainLayers(unsigned material, const render::TerrainLayers& layers,
+                                         const render::Terrain& terrain) {
+    if (batch || preparing)
+        throw std::logic_error("Set terrain layers between frames");
+    const auto& scene = renderer.source();
+    if (material >= scene.materials.size())
+        throw std::invalid_argument("Pipeline::setTerrainLayers material " + std::to_string(material) +
+                                    " is not in the scene");
+    const auto& m = scene.materials[material];
+    if (terrainShader < 0 || m.shader != terrainShader)
+        throw std::invalid_argument("Pipeline::setTerrainLayers material " + m.name +
+                                    " must select the terrain layer program: list \"terrain_layers\" in "
+                                    "Quality::shaders, stage engine_stage_terrain_layers and set Material::shader to "
+                                    "its index");
+    if (tracing() || !mapState.empty())
+        throw std::invalid_argument("Pipeline::setTerrainLayers needs Tracing::raster and Quality::materialMaps = "
+                                    "false");
+    auto pack = detail::packTerrain(layers, terrain);
+    terrainSlots.resize(std::max(terrainSlots.size(), scene.materials.size()), -1);
+    int slot = terrainSlots[material];
+    if (slot < 0) {
+        slot = int(std::ranges::count_if(terrainSlots, [](int s) { return s >= 0; }));
+        if (slot >= int(detail::maxTerrainMaterials))
+            throw std::invalid_argument("Pipeline::setTerrainLayers takes at most 4 materials; " + m.name +
+                                        " would be the fifth");
+    }
+    const auto bytes = layTerrain(material, unsigned(slot), pack);
+    terrainSlots[material] = slot;
+    return bytes;
+}
+
+std::uint64_t Pipeline::paintTerrainLayers(unsigned material, const render::Terrain& terrain, std::uint32_t column,
+                                           std::uint32_t row, std::uint32_t columns, std::uint32_t rows) {
+    if (batch || preparing)
+        throw std::logic_error("Paint terrain layers between frames");
+    if (material >= terrainSlots.size() || terrainSlots[material] < 0)
+        throw std::invalid_argument("Pipeline::paintTerrainLayers material " + std::to_string(material) +
+                                    " has no terrain layers: call setTerrainLayers first");
+    if (!terrain.weighted() || columns == 0 || rows == 0 || column >= terrain.columns() || row >= terrain.rows() ||
+        columns > terrain.columns() - column || rows > terrain.rows() - row)
+        throw std::invalid_argument("Pipeline::paintTerrainLayers region (column " + std::to_string(column) + ", row " +
+                                    std::to_string(row) + ", " + std::to_string(columns) + " by " +
+                                    std::to_string(rows) + ") lies outside the terrain's weight map");
+    const auto rgba = detail::terrainWeights(terrain, column, row, columns, rows);
+    return paintTerrain(unsigned(terrainSlots[material]), column, row, columns, rows, rgba);
+}
+
 SceneStorage Pipeline::edit(const render::SceneEdit& change) {
     if (batch || preparing)
         throw std::logic_error("Edit the scene between frames");
@@ -418,6 +469,11 @@ void Pipeline::checkProfile(const render::ViewInput& input, const Lighting& ligh
         throw std::invalid_argument("Use Pipeline::setLights to supply photometric spots");
     if (lighting.fogDensity > 0 && (!photometric || atmosphereHeight > 0))
         throw std::invalid_argument("Simple fog requires photometric rendering without atmosphere");
+    detail::validateFog(effects.fog);
+    if (effects.fog.enabled() && !fogTile)
+        throw std::invalid_argument("Effects::fog requires Quality::fogTile");
+    if (effects.fog.enabled() && lighting.fogDensity > 0)
+        throw std::invalid_argument("Effects::fog cannot be combined with Lighting::fogDensity. Choose one fog");
     if (effects.guardHistory && (!photometric || tracing()))
         throw std::invalid_argument("History guarding requires photometric raster");
     if (effects.finish.coverageBloom && effects.finish.bloom > 0 && tracing())
@@ -502,6 +558,12 @@ void validatePages(unsigned count, unsigned size, bool directionalRefinement,
     render::shadows::validate(count, size, options);
 }
 void validateQuality(const Quality& quality) {
+    if (std::ranges::count(quality.shaders, std::string(terrainLayersShader)) &&
+        (quality.tracing != Tracing::raster || quality.computeBend || quality.materialMaps ||
+         quality.alternateRaster || quality.atmosphere))
+        throw std::invalid_argument("Quality::shaders lists terrain_layers, which needs Tracing::raster, "
+                                    "Quality::computeBend = false, Quality::materialMaps = false, no "
+                                    "Quality::alternateRaster and no Quality::atmosphere");
     if (const auto& other = quality.alternateRaster) {
         if (quality.shadowPages)
             throw std::invalid_argument("Quality::alternateRaster does not support Quality::shadowPages. Choose one "
@@ -523,6 +585,18 @@ void validateQuality(const Quality& quality) {
         throw std::invalid_argument("Quality::outputPass requires Quality::photometric");
     if (quality.outputPass && quality.tracing != Tracing::raster)
         throw std::invalid_argument("Quality::outputPass cannot be combined with Tracing::automatic or Tracing::required");
+    detail::validateFogGrid(quality.fogTile, quality.fogSlices);
+    if (quality.fogTile) {
+        if (!quality.photometric || quality.tracing != Tracing::raster)
+            throw std::invalid_argument("Quality::fogTile requires Quality::photometric and Tracing::raster");
+        if (quality.atmosphere)
+            throw std::invalid_argument("Quality::fogTile cannot be combined with Quality::atmosphere");
+        if (quality.alternateRaster)
+            throw std::invalid_argument("Quality::fogTile cannot be combined with Quality::alternateRaster");
+        if (quality.sampleCutouts || quality.jointFiltering || quality.differentialMotion)
+            throw std::invalid_argument("Quality::fogTile cannot be combined with Quality::sampleCutouts, "
+                                        "jointFiltering or differentialMotion");
+    }
     if (quality.bloomPyramid && !quality.outputPass)
         throw std::invalid_argument("Quality::bloomPyramid requires Quality::outputPass");
     if (quality.layerInspection && (quality.tracing != Tracing::raster || quality.separateCoverage))

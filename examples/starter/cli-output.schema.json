@@ -458,6 +458,7 @@
           "properties": {
             "cascades": { "type": "integer", "minimum": 0 },
             "autoExposure": { "type": "boolean" },
+            "fog": { "type": "boolean" },
             "textureFormats": { "type": "string" }
           }
         },

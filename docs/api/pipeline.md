@@ -5,6 +5,7 @@ Target: `engine::device` · `#include <engine/device/pipeline.hpp>`
 Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 
 ## Free Functions, Enums and Constants
+- `inline constexpr const char* engine::gpu::terrainLayersShader = "terrain_layers"` — Name of the engine's terrain layer program in Quality::shaders.
 - `enum class engine::gpu::Tracing { raster, automatic, required }` — Automatic chooses hardware queries if available.
 - `enum class engine::gpu::PageFilter { soft, compact, hard }` — Edge filter for shadow pages, from best looking to cheapest.
 - `enum class engine::gpu::Measurement { none, illuminance, exposed }` — Diagnostic readouts bypass display encoding. The selected linear channel is the upper three bytes of its IEEE-754 value, most significant byte in red.
@@ -40,6 +41,8 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `std::optional<RasterProfile> alternateRaster{}` — Reserve a second profile for direct photometric raster draws on the same display.
 - `bool outputPass = false` — Reserve the output pass for Effects::exposure automatic and setOutput HDR. Requires photometric raster and engine_stage_output.
 - `bool lobes = false` — Draw Material::lobes (transmission, volume, sheen, specular, ior, glTF anisotropy) with their own programs. Requires photometric raster and engine_stage_lobes.
+- `unsigned fogTile = 0` — Volumetric fog grid for Effects::fog: pixels per froxel across, zero for none, and slices in depth. Requires photometric raster and engine_stage_fog.
+- `unsigned fogSlices = 64`
 - `bool bloomPyramid = false` — Reserve the bloom pyramid for Finish::bloomFilter pyramid. Requires outputPass and engine_stage_bloom.
 
 ### `engine::gpu::Finish` — Optional display-stage finishing. Defaults preserve the stock Reinhard sRGB output.
@@ -90,6 +93,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `materials::Probes probes{}`
 - `bool guardHistory = false` — Photometric raster only.
 - `Exposure exposure{}` — Manual by default. Automatic needs Quality::outputPass.
+- `Fog fog{}` — Volumetric fog. Empty by default. Needs Quality::fogTile.
 - `float motionStart(unsigned firstDynamic, std::size_t drawCount) const`
 - `bool sharesHistory(Effects previous) const` — Surface inspection replaces scene colour before the history write.
 
@@ -110,6 +114,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `std::optional<std::uint64_t> localMemoryHeadroom() const noexcept` — Local budget minus current usage, in bytes, on the selected adapter.
 - `unsigned compiling() const noexcept` — Render pipelines the browser is still compiling in the background. Zero on Windows, where they are ready when the constructor returns. Drawing while this is not zero is correct, and compiles what the frame needs at that moment, which can hold the page for a second. To avoid that, skip drawing until it is zero.
 - `bool tracing() const` — True when hardware ray tracing (DXR) is active on this pipeline.
+- `bool editable() const` — Whether edit() takes scene edits: Tracing::raster, Quality::computeBend = false and Quality::materialMaps = false. render::checkTerrainDevice asks it.
 - `void resize(unsigned width, unsigned height)` — Resize the window targets in pixels.
 - `RasterProfile rasterProfile() const noexcept`
 - `bool selectRaster(RasterProfile profile)` — Select between frames.
@@ -126,6 +131,8 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `MaterialMapVersion cacheMaterialMaps(std::span<const MaterialMap> maps)` — A fresh nonempty replacement. A stale, foreign or unsubmitted version returns false without changing state.
 - `bool selectMaterialMaps(const MaterialMapVersion& version, bool enabled)`
 - `SceneStorage edit(const render::SceneEdit& change)` — The caller appended to the scene or rewrote part of it. Call between frames, after changing the arrays and before the next draw. Returns without waiting for the GPU: frames already submitted finish with the old data, and storage they still read is released when they are done. Throws std::invalid_argument before anything changes when the edit is not usable, and std::length_error naming the limit when the scene outgrows the device. D3D12 reports texture data that does not match its size as std::runtime_error, also before any change. Needs Tracing::raster, Quality::computeBend = false and Quality::materialMaps = false. A setup that did not follow a moved tail throws std::invalid_argument, and on WebGPU one that outgrew a storage buffer throws std::length_error, both before anything changes.
+- `std::uint64_t setTerrainLayers(unsigned material, const render::TerrainLayers& layers, const render::Terrain& terrain)` — Textured layers for terrain drawn with `material`, which must select terrainLayersShader in Quality::shaders (staged with engine_stage_terrain_layers). Copies the layers' maps into three texture arrays, the terrain's weight map into a texture sampled per pixel and the factors into a small buffer; the host can free its data after the call. Between frames only. D3D12 waits for the upload to finish; WebGPU queues it before the next frame. Throws std::invalid_argument naming the layer and field (render::checkTerrainLayers), the material or the setting before anything changes. At most 4 materials; calling it again for a material replaces its layers. Returns the bytes uploaded. Needs Tracing::raster and Quality::materialMaps = false.
+- `std::uint64_t paintTerrainLayers(unsigned material, const render::Terrain& terrain, std::uint32_t column, std::uint32_t row, std::uint32_t columns, std::uint32_t rows)` — Send a rectangle of the terrain's weight map after Terrain::paint changed it, in samples. Between frames. Does not wait for the GPU. Returns the bytes uploaded, 4 a sample.
 - `void setLights(std::span<const render::lights::Light> lights, render::lights::Options options = {})` — Copies the sources.
 - `render::lights::Stats lightStats() const`
 - `void setShadowPages(const render::shadows::Options& options)` — Only the selected sources use the page pool. Change options between frames. A pool too small for the selection throws std::invalid_argument naming Quality::shadowPages.

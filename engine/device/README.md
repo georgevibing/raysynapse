@@ -211,6 +211,7 @@ Set [Effects](pipeline.hpp) per frame. Use finite nonnegative strengths and dist
 | `reflections` | DXR reflection strength, default 1. Set 0 to skip the reflected ray |
 | `feedback` | Upper bound on temporal history weight, default 0.9. Use 0 to disable reuse. Values must be below 1 |
 | `packedMotion` | Off by default. Enable when all deformed draws carry previous local positions and packed RGB8 |
+| `fog` | Empty, so no fog. A medium in metres lit by the sun through its shadows, the local lights and the ambient. Needs `Quality::fogTile` and `engine_stage_fog`. See [volumetric fog](../../docs/fog.md) |
 | `exposure` | Manual by default, using `Lighting::exposure`. `ExposureMode::automatic` meters each view on the GPU and adapts at rates in 1/s. Needs `Quality::outputPass` and `engine_stage_output`. See [automatic exposure](../../docs/exposure.md) |
 
 `Pipeline::setOutput({.hdr = gpu::Hdr::available})` sends highlights above paper white to an HDR display: FP16 scRGB on Windows, an `rgba16float` canvas with extended tone mapping in the browser. `output()` reports what is in use and why. See [HDR display output](../../docs/hdr-display.md).

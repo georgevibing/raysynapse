@@ -20,7 +20,7 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `inline constexpr bool raster::switchQuality = false` — Set true to reserve both profiles at startup and switch with Enter.
 - `inline constexpr engine::gpu::RasterProfile raster::performance{1, 512}`
 - `inline constexpr engine::gpu::RasterProfile raster::fine{4, 2048}`
-- `inline constexpr Level raster::levels[]{{512, 0, false}, {1024, .15f, true, 3, 512, 40}, {2048, .15f, true, 4, 1024, 80}}`
+- `inline constexpr Level raster::levels[]{ {512, 0, false}, {1024, .15f, true, 3, 512, 40, 0, .01f}, {2048, .15f, true, 4, 1024, 80, 0, .01f}}`
 - `inline const Level& raster::level()`
 - `inline bool raster::cascades()` — A pipeline has either a second raster profile or shadow pages.
 - `inline engine::gpu::Quality raster::quality(const engine::materials::Environment& sky)`
@@ -28,6 +28,7 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `inline bool raster::lobesBuilt = false` — Whether the last quality() turned them on.
 - `inline engine::gpu::Quality raster::quality(const engine::materials::Environment& sky, const engine::render::Scene& scene)`
 - `inline bool raster::needsLobes(const engine::render::Scene& scene)` — True when a model saved while the game runs brings the first lobed material.
+- `inline engine::gpu::Effects raster::effects()` — The effects a level asks for. main.cpp sets the rest each frame.
 - `inline constexpr float raster::pyramidBloom = .06f` — Bloom of every frame. The pyramid spreads a little of every light over the whole frame: at 0.06 near-black pixels rise by under 2 codes (docs/finish.md#bloom-pyramid).
 - `inline void raster::bloom(engine::gpu::Effects& effects, bool motionFilter)`
 - `inline void raster::shadows(engine::gpu::Pipeline& pipeline)` — Call after every new pipeline.
@@ -52,6 +53,7 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `std::uint32_t localLights = 0`
 - `unsigned cascades = 0`
 - `bool autoExposure = false`
+- `bool fog = false`
 - `engine::gpu::FrameStats::Totals* statsPtr() noexcept` — Returns a totals pointer for Pipeline::draw / renderTo while capturing, or nullptr in normal play.
 - `void record(const engine::render::Perspective& cam, const engine::gpu::Lighting& light, unsigned sunCascades = 0, bool autoExp = false, std::uint32_t locals = 0) noexcept` — Record camera, lighting and counts when using Pipeline::renderTo / present instead of Observed::draw.
 - `template <class Policy> void draw(engine::gpu::Pipeline& pipeline, const engine::render::ViewInput& view, const engine::gpu::Lighting& light, const engine::gpu::Effects& effects, const Policy& policy, unsigned sunCascades = 0)` — Draw to the window and record camera, frame stats and active local light count when capturing.
@@ -148,6 +150,8 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `unsigned cascades = 0` — Compensation for new content: run once at 0, then use pipeline->exposure()->metered - log2(1 / (1.2 * Lighting::exposure)). Sun shadows in cascades fitted to the camera, out to `sunDistance` metres. Zero cascades keeps one sun map around the player. Each cascade holds a page of pageSize² × 4 bytes.
 - `unsigned pageSize = 512`
 - `float sunDistance = 0`
+- `unsigned fogTile = 0` — Volumetric fog in froxels of fogTile² pixels and 64 depth slices, lit by the sun through its shadows. Zero builds no fog. fogExtinction is the share of light lost per metre: .01 keeps 37% of the light from 100 m away. Off by default: beam edges still widen while the camera pans (docs/fog.md#limits).
+- `float fogExtinction = 0`
 
 ### `Moves`
 - `bool drive(host::World& world, const host::Model& model, const glm::mat4& placed, float seconds, float speed, float turn, glm::vec3 eye)` — Pose the player for this frame. speed is 0 standing to 1 walking, turn is radians per second (left is positive) and eye is a point in the world the head follows. False when the model has no animation or its graph cannot be built: play a clip instead.

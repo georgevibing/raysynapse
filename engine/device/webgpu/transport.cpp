@@ -6,7 +6,9 @@
 #include "skinning.hpp"
 #include "overlay.hpp"
 #include "output.hpp"
+#include "fog.hpp"
 #include "targets.hpp"
+#include "terrain-layers.hpp"
 #include <emscripten/emscripten.h>
 #include <algorithm>
 #include <cmath>
@@ -28,6 +30,7 @@ struct Pipeline::Impl final : MapScene {
     std::vector<detail::PageFrame> transforms;
     Sides casters;
     bool hasEnvironment = false, reverse = false;
+    glm::vec3 fogSky{0}; // The environment's mean radiance, which fog scatters as its ambient.
     wgpu::BindGroup light;
     wgpu::BindGroupLayout lightLayout, sceneLayout, pageBindings;
     wgpu::Sampler clamp, pageCompare, pageNearest;
@@ -55,7 +58,31 @@ struct Pipeline::Impl final : MapScene {
     Prepared mipState, copyState;
     Image noColourImage;
     wgpu::BindGroup noColour; // Group 2 before the copy exists.
+    // The pass-wide group 2 of the pass being recorded: noColour or the copy. A terrain run sets
+    // its own layers there and layered() restores this after it. Empty without lobes.
+    mutable wgpu::BindGroup passColour;
+    void bindColour(const wgpu::RenderPassEncoder& cmds, const wgpu::BindGroup& group) const {
+        passColour = group;
+        cmds.SetBindGroup(2, group);
+    }
     std::vector<unsigned> held;
+    // The terrain_layers host shader binds each material's layers as group 2.
+    TerrainLayerSet terrainLayers;
+    int terrainHost = -1;
+    template <class Emit> void layered(const wgpu::RenderPassEncoder& cmds, std::span<const unsigned> ids, int shader,
+                                       Emit&& emit) const {
+        if (shader < 0 || shader != terrainHost) {
+            emit(ids);
+            return;
+        }
+        size_t first = 0;
+        for (size_t i = 1; i <= ids.size(); ++i)
+            if (i == ids.size() || scene.draws[ids[i]].material != scene.draws[ids[first]].material) {
+                cmds.SetBindGroup(2, terrainLayers.group(scene.draws[ids[first]].material));
+                emit(ids.subspan(first, i - first));
+                first = i;
+            }
+    }
     struct Camera {
         unsigned samples;
         ViewImages window; // Direct path. Active depth is shared with ScenePass.
@@ -90,6 +117,10 @@ struct Pipeline::Impl final : MapScene {
     // Quality::outputPass: automatic exposure and the extended-range canvas.
     webgpu::OutputPass mapping;
     detail::OutputTrack track{webgpu::OutputPass::SLOTS};
+    // Quality::fogTile: volumetric fog. Every photometric scene program without atmosphere reads
+    // binding 12: the pass's volume, or fogOff without the pass.
+    webgpu::FogPass fog;
+    wgpu::Buffer fogOff;
     Output request;
     OutputState state{.format = "bgra8unorm sRGB"};
     bool hdrActive = false;
@@ -114,6 +145,14 @@ struct Pipeline::Impl final : MapScene {
     // layouts and resource counts for every other shader family.
     template <class... E> wgpu::BindGroupLayout skyLayout(unsigned slot, const E&... entries) const {
         return atmosphere.view ? layout({entries..., sampled(slot)}) : layout({entries...});
+    }
+    // The photometric scene layout and its groups: the atmosphere atlas, or the fog volume.
+    template <class... E> wgpu::BindGroupLayout sceneSchema(const E&... entries) const {
+        return atmosphere.view ? skyLayout(11, entries...) : layout({entries..., storage(12, FRAGMENT)});
+    }
+    template <class... E> wgpu::BindGroup sceneGroup(const wgpu::BindGroupLayout& schema, const E&... entries) const {
+        return atmosphere.view ? skyGroup(schema, 11, entries...)
+                               : group(schema, {entries..., bind(12, fog.ready() ? fog.volumeBuffer() : fogOff)});
     }
     template <class... E>
     wgpu::BindGroup skyGroup(const wgpu::BindGroupLayout& schema, unsigned slot, const E&... entries) const {
@@ -180,6 +219,8 @@ struct Pipeline::Impl final : MapScene {
         if (quality.photometric) {
             localData = buffer(wgpu::BufferUsage::Storage, render::lights::MAX_BYTES);
             hasEnvironment = quality.environment != nullptr;
+            if (quality.environment && quality.fogTile)
+                fogSky = detail::environmentMean(*quality.environment);
             environment = uploadAtlas(quality.environment);
             if (quality.shadowPages) {
                 makePages(cfg, quality);
@@ -191,13 +232,23 @@ struct Pipeline::Impl final : MapScene {
                 pageNearest = gpu.CreateSampler(&point);
                 auto gather = sampler(10);
                 gather.sampler.type = wgpu::SamplerBindingType::NonFiltering;
-                sceneLayout = skyLayout(11, uniform(0, BOTH), storage(1, BOTH), sampler(2), sampled(3),
-                                        sampled(4), storage(5, FRAGMENT), sampled(6), storage(7, FRAGMENT),
-                                        sampled(8, true, true), sampler(9, true), gather);
+                sceneLayout = sceneSchema(uniform(0, BOTH), storage(1, BOTH), sampler(2), sampled(3),
+                                          sampled(4), storage(5, FRAGMENT), sampled(6), storage(7, FRAGMENT),
+                                          sampled(8, true, true), sampler(9, true), gather);
             } else {
-                sceneLayout = skyLayout(11, uniform(0, BOTH), storage(1, BOTH), sampler(2), sampled(3),
-                                        sampled(4), storage(5, FRAGMENT), sampled(6));
+                sceneLayout = sceneSchema(uniform(0, BOTH), storage(1, BOTH), sampler(2), sampled(3),
+                                          sampled(4), storage(5, FRAGMENT), sampled(6));
             }
+            if (!atmosphere.view)
+                fogOff = webgpu::FogPass::offHeader(gpu);
+            if (quality.fogTile)
+                fog.create(gpu,
+                           {shader(cfg.shaderDirectory, quality.shadowPages ? "fog-pages-inject" : "fog-inject"),
+                            shader(cfg.shaderDirectory, "fog-temporal"), shader(cfg.shaderDirectory, "fog-integrate"),
+                            shader(cfg.shaderDirectory, "fog-sky-vs"),
+                            shader(cfg.shaderDirectory, "fog-sky-ps")},
+                           sceneLayout, quality.shadowPages != 0, quality.sceneSamples, quality.fogTile,
+                           quality.fogSlices);
         } else {
             sceneLayout = layout({uniform(0, BOTH), storage(1, BOTH), sampler(2), sampled(3), sampled(4)});
         }
@@ -278,14 +329,24 @@ struct Pipeline::Impl final : MapScene {
             auto& set = hosts.emplace_back();
             // A host shader staged with VERTEX moves vertices in every pass that draws it.
             const bool moves = detail::movesVertices(cfg.shaderDirectory, name);
+            const bool terrain = name == terrainLayersShader;
+            if (terrain) {
+                terrainLayers.create(gpu, queue, compressionSupport());
+                terrainHost = int(hosts.size() - 1);
+            }
+            const auto layered = [&](const wgpu::BindGroupLayout& first) {
+                return terrain ? pipelineLayout({first, materialLayout, terrainLayers.layout})
+                               : pipelineLayout({first, materialLayout});
+            };
             const auto moved = [&](const char* pass, const char* stock) {
                 return moves ? shader(cfg.shaderDirectory, detail::materialVertexProgram(name, pass).c_str())
                              : shader(cfg.shaderDirectory, stock);
             };
-            set.light = pipelines({pipelineLayout({lightLayout, materialLayout}), moved("light", "light-vs"),
+            set.light = pipelines({layered(lightLayout), moved("light", "light-vs"),
                                    host("light"), outputs, "vsLight", "psLight"});
             const auto surface = host(quality.shadowPages ? detail::pageProgram(quality) : "scene");
-            Program colour{shaders, moves ? moved("scene", "") : vs, surface, outputs, "vsScene", "psScene"};
+            Program colour{terrain ? layered(sceneLayout) : shaders, moves ? moved("scene", "") : vs, surface, outputs,
+                           "vsScene", "psScene"};
             colour.reversed = reverse;
             prepare([&](Camera& view) {
                 auto& states = view.surfaces.emplace_back();
@@ -379,13 +440,13 @@ struct Pipeline::Impl final : MapScene {
                                               bind(3, sun.normals.view), bind(4, sun.flux.view)});
         } else if (pageTable) {
             const wgpu::TextureViewDescriptor array{.dimension = wgpu::TextureViewDimension::e2DArray};
-            sun.shading = skyGroup(
-                sceneLayout, 11, bind(0, frame), bind(1, instances), bind(2, wrap), bind(3, sun.normals.view),
+            sun.shading = sceneGroup(
+                sceneLayout, bind(0, frame), bind(1, instances), bind(2, wrap), bind(3, sun.normals.view),
                 bind(4, sun.flux.view), bind(5, localData), bind(6, environment.view), bind(7, pageTable),
                 bind(8, pageDepth.texture.CreateView(&array)), bind(9, pageCompare), bind(10, pageNearest));
         } else {
             const auto bindSun = [&](Sun& map) {
-                map.shading = skyGroup(sceneLayout, 11, bind(0, frame), bind(1, instances), bind(2, wrap),
+                map.shading = sceneGroup(sceneLayout, bind(0, frame), bind(1, instances), bind(2, wrap),
                                        bind(3, map.normals.view), bind(4, map.flux.view), bind(5, localData),
                                        bind(6, environment.view));
             };
@@ -726,6 +787,8 @@ struct Pipeline::Impl final : MapScene {
             track.forget(i);
             if (mapping.ready())
                 mapping.release(i);
+            if (fog.ready())
+                fog.release(i);
         }
         std::swap(display, next);
         // Release large attachments now instead of at the next garbage collection.
@@ -888,13 +951,36 @@ struct Pipeline::Impl final : MapScene {
                 copy->encode(encoder, copyState, mipState);
         };
         const bool custom = !hosts.empty();
+        passColour = nullptr; // Set by the passes that bind the scene-colour copy.
         pass("Reflective shadow map", light, sun.normals.view, sun.flux.view, sun.depth.view,
              [&](auto& cmds) {
                  detail::splitShaders(packet.shadows[0], scene, custom, lobeProgram, [&](auto ids, int shader) {
-                     draw(cmds, ids, shader < 0 ? lightStates : hosts[size_t(shader)].light);
+                     layered(cmds, ids, shader, [&](auto run) {
+                         draw(cmds, run, shader < 0 ? lightStates : hosts[size_t(shader)].light);
+                     });
                  });
              },
              {0, 0, 0, 0});
+        // After the sun map, which the fog samples, and before the scene that reads the volume.
+        const bool fogged = fog.ready() && effects.fog.enabled() && effects.measurement != Measurement::illuminance &&
+                            effects.finish.debug != Finish::layers;
+        if (fog.ready()) {
+            webgpu::FogPass::Inputs in{.frame = frame, .lights = localData, .pageTable = pageTable,
+                                       .normals = sun.normals.view};
+            if (pageTable) {
+                const wgpu::TextureViewDescriptor array{.dimension = wgpu::TextureViewDimension::e2DArray};
+                in.pageAtlas = pageDepth.texture.CreateView(&array);
+                in.pageCompare = pageCompare;
+            }
+            in.ambient = exposed.ambient; // Surfaces add the environment to the ambient.
+            if (hasEnvironment)
+                in.ambient += fogSky * effects.environmentScale;
+            in.gain = uniforms.reserved[1].x;
+            in.cut = packet.exposureCut; // Not view.reset: see detail::fogCut.
+            if (fog.encode(queue, encoder, outputSlot, fogged ? effects.fog : Fog{}, packet.camera,
+                           {viewWidth, viewHeight}, in))
+                bindScene(); // The volume grew.
+        }
         const bool needColour = images.colour && (detail::anyTransmissive(packet.opaque, scene) ||
                                                   detail::anyTransmissive(packet.transparent, scene));
         const bool inspect = effects.finish.debug == Finish::layers;
@@ -907,8 +993,10 @@ struct Pipeline::Impl final : MapScene {
             detail::splitShaders(packet.transparent, scene, custom, lobeProgram, [&](auto run, int shader) {
                 if (shader >= 0) {
                     const auto index = size_t(shader);
-                    draw(cmds, run, inspect ? hosts[index].layers.value() : camera.surfaces[index].blended,
-                         nullptr, transparentStats);
+                    layered(cmds, run, shader, [&](auto part) {
+                        draw(cmds, part, inspect ? hosts[index].layers.value() : camera.surfaces[index].blended,
+                             nullptr, transparentStats);
+                    });
                 } else {
                     draw(cmds, run, inspect ? solid : camera.blends, nullptr, transparentStats);
                 }
@@ -921,7 +1009,7 @@ struct Pipeline::Impl final : MapScene {
              [&](auto& cmds) {
                  const auto& cutouts = inspect ? maskedLayers : masked;
                  if (lobeProgram >= 0)
-                     cmds.SetBindGroup(2, noColour);
+                     bindColour(cmds, noColour);
                  detail::splitShaders(packet.opaque, scene, custom, lobeProgram, [&](auto run, int shader) {
                      if (shader >= 0) {
                          const auto index = size_t(shader);
@@ -932,7 +1020,7 @@ struct Pipeline::Impl final : MapScene {
                                  draw(cmds, ids, chosen, nullptr, opaqueStats);
                              });
                          else
-                             draw(cmds, run, chosen, nullptr, opaqueStats);
+                             layered(cmds, run, shader, [&](auto part) { draw(cmds, part, chosen, nullptr, opaqueStats); });
                          return;
                      }
                      detail::drawOpaque(
@@ -940,6 +1028,8 @@ struct Pipeline::Impl final : MapScene {
                          [&](auto ids, const Sides& states) { draw(cmds, ids, states, nullptr, opaqueStats); },
                          effects.jointFiltering ? &integrated.value() : nullptr);
                  });
+                 if (fogged) // The background has no surface to carry the fog in front of it.
+                     fog.background(cmds, reverse);
                  if (!needColour)
                      transparentDraws(cmds);
              },
@@ -957,7 +1047,7 @@ struct Pipeline::Impl final : MapScene {
                                                   .depthStencilAttachment = &depthTarget};
             auto cmds = encoder.BeginRenderPass(&desc);
             cmds.SetBindGroup(0, sun.shading);
-            cmds.SetBindGroup(2, images.colour->sample);
+            bindColour(cmds, images.colour->sample);
             const auto index = size_t(lobeProgram);
             draw(cmds, held, inspect ? hosts[index].layers.value() : camera.surfaces[index].opaque, nullptr,
                  opaqueStats);
@@ -1002,6 +1092,7 @@ Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
       height(config.height), bendSize(quality.computeBend ? impl_->skin.bindPose().size() : 0),
       photometric(quality.photometric), jointFiltering(quality.jointFiltering) {
     outputPass = quality.outputPass;
+    fogTile = quality.fogTile;
     bloomPyramid = quality.bloomPyramid;
     initShadows(scene, quality);
     renderer.output().motion.configure(impl_->moving, scene.draws.size());
@@ -1035,6 +1126,13 @@ void Pipeline::setMaterialMaps(std::span<const MaterialMap> maps) {
 }
 bool Pipeline::selectResidentMaps(bool enabled) {
     return impl_->selectResident(enabled);
+}
+std::uint64_t Pipeline::layTerrain(unsigned material, unsigned slot, const detail::TerrainPack& pack) {
+    return impl_->terrainLayers.place(material, slot, pack);
+}
+std::uint64_t Pipeline::paintTerrain(unsigned slot, std::uint32_t column, std::uint32_t row, std::uint32_t columns,
+                                     std::uint32_t rows, std::span<const std::uint8_t> rgba) {
+    return impl_->terrainLayers.paint(slot, column, row, columns, rows, rgba);
 }
 void Pipeline::setHud(const Hud& hud) {
     auto& impl = *impl_;
