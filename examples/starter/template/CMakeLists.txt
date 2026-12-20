@@ -95,12 +95,20 @@ endif()
 # Import every model and copy the fonts. New and removed files are noticed on each build.
 find_program(NODE_EXECUTABLE node REQUIRED NO_CMAKE_FIND_ROOT_PATH)
 set(importer "${engine}/examples/starter/import.mjs")
-set(import_writers
+set(import_writers)
+foreach(_writer IN ITEMS
     "${engine}/engine/assets/pack.mjs"
     "${engine}/engine/assets/tool-revision.mjs"
     "${engine}/engine/animation/pack.mjs"
     "${engine}/engine/animation/model.mjs")
-file(SHA256 "${engine}/engine/assets/tool-revision.mjs" tool_revision_digest)
+    if(EXISTS "${_writer}")
+        list(APPEND import_writers "${_writer}")
+    endif()
+endforeach()
+set(tool_revision_digest "none")
+if(EXISTS "${engine}/engine/assets/tool-revision.mjs")
+    file(SHA256 "${engine}/engine/assets/tool-revision.mjs" tool_revision_digest)
+endif()
 file(GLOB models CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/models" "models/*.glb")
 file(GLOB fonts CONFIGURE_DEPENDS "fonts/*")
 # Compile into the build tree. Never change the working player at configure time.
