@@ -12,6 +12,24 @@ The first integrated camera changed 343 channel bytes across 303 of 3,222 Window
 
 Reserve unordered access on the D3D12 light buffer only for grid cameras. An unreserved camera keeps its original allocation flags, no compute pipelines and no hierarchy. The [kit](../examples/kit-check/README.md) also checks 63 separate draws with 106,528 indexed triangles, then splits two tiles without changing triangle count to test rejection at 65. This matches the imported observatory's primitive and triangle counts before the game adds terrain and characters. It does not qualify the game.
 
+### Light room measurements
+
+At `f89e269` the default kit matched all 3,222 original PNGs on each API byte for byte. The automatic shadow pool now refuses both manual setters. The DXR query skips segments shorter than its near bound after the emitter offset. All eleven new diffuse pairs have separate controls for each partner. The [kit replay](../examples/kit-check/README.md) reports the actual technique.
+
+With the fixed Cycles reference, shared mean / worst errors in percent were 3.85 / 21.05 floor, 8.25 / 30.75 ceiling, 3.63 / 17.17 tall face and 7.31 / 30.74 short face. Red and green tint errors were 13.74% and 8.89%. Both measured back regions had zero positive excess with the wall present. The removed wall failed both. The stationary view held exactly, the pan moved by at most 3 codes and both edits settled in one frame. **Close contact still fails visual review.** Under the sphere a moving shadow jumps by 29 codes on shared and 26 with triangle visibility. The doorway beam spreads too wide. The geometric approximation needs a finer receiving surface before another default-on trial.
+
+High at 1920 × 1080 on RTX 4090, driver 616.92, Chromium 160.0.8195.19. Three runs of 360 frames after 60 warmup frames per configuration. Highest added GPU medians / p95 in ms over the paired off camera follow. Both the block and lamp move. Browser automatic used shared.
+
+| Visibility | Still | Moving | Low moving median |
+|---|---:|---:|---:|
+| Windows shared | 0.026 / 0.027 | 0.157 / 0.158 | 0.065 |
+| Chromium shared | 0.019 / 0.019 | 0.186 / 0.361 | 0.072 |
+| Windows DXR | 0.029 / 0.032 | 0.148 / 0.150 | Uses shared |
+
+The working set was 1,553,616 bytes shared. Browser buffer accounting excludes driver memory. DXR fast trace increased process-local memory by 118,255,616 bytes. Fast build with minimum memory cut the explicit hierarchy from 589,824 to 524,288 bytes but still added 118,124,544 bytes against 96,000,000. The grader now tests both measures. At 63 draws DXR added 124,149,760 bytes against 256,000,000. Keep DXR experimental pending a first-allocation trace.
+
+Windows shared and DXR first completions took up to 367 and 777 ms. A fresh Chromium process missed 1 s with shared at 1,837 ms and off at 1,527 ms. The first shared frame already lit the ceiling. Activation in a running browser took up to 279 ms for shared. Keep the loading state and separate first-submit work from steady playback before revisiting startup. The standalone kit and the room do not establish the [release gate](qualification.md).
+
 ## Find a feature before changing a game
 
 20 December 2026 · Adoption P0.1, P0.3, P1.2 and Agent kit · D1 on the Meridian tree (`a38f9aa`). Start at the [feature matrix](features.md), then copy the [High tier edits](choose.md) into a generated game. A follow-up on `6675b48` covers opt-in features outside the seven new guides, from baked probes to streamed meshes and timing. The guide checks compare their opening instructions with the settings page and walk every Opt-in row. The compatibility source and starter are inputs to `node tools/features.mjs`. The guide and link checks in `node --test tools/manual.test.mjs` reject a missing option, a changed tier, a broken anchor, a trial date in guide text and an oversized timing table. The [engineering notes](engineering/measurements.md) retain 27 blocks from the guides. Earlier entries remain below.
