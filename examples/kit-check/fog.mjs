@@ -51,6 +51,27 @@ function blocks(a, b, rows, columns = [0, W], c = null, d = null) {
   return worst;
 }
 
+// The largest 8x8 mean difference of a from b over the blocks where the twins without fog, c
+// and d, differ by at most half a code in every channel: the fog's own figure away from the scene's.
+function away(a, b, c, d) {
+  let worst = 0, kept = 0, total = 0;
+  for (let by = 0; by + 8 <= H; by += 8)
+    for (let bx = 0; bx + 8 <= W; bx += 8) {
+      const mean = (x, y) => {
+        const m = [0, 0, 0];
+        for (let yy = by; yy < by + 8; ++yy)
+          for (let xx = bx; xx < bx + 8; ++xx)
+            for (let ch = 0; ch < 3; ++ch) { const i = (yy * W + xx) * 4 + ch; m[ch] += (x[i] - y[i]) / 64; }
+        return m;
+      };
+      ++total;
+      if (Math.max(...mean(c, d).map(Math.abs)) > .5) continue;
+      ++kept;
+      worst = Math.max(worst, ...mean(a, b).map(Math.abs));
+    }
+  return { worst, share: kept / total };
+}
+
 // Standard deviation of each pixel channel over a series of SDR shots.
 function deviations(dir, names) {
   const series = names.map((shot) => image(dir, shot));
@@ -101,6 +122,22 @@ function measure(dir, c) {
       return { pass: width <= c.maximum, text: `10-90% over ${width} px, ${(width / 8).toFixed(2)} froxels ` +
         `(at most ${c.maximum} px)`, number: width };
     }
+    case 'crossing': { // Where the profile from inside to outside first falls below half.
+      const img = image(dir, c.shot), y = Math.round(c.row);
+      const from = Math.round(c.inside), to = Math.round(c.outside);
+      const inside = row(img, from, y), outside = row(img, to, y);
+      let x50 = null;
+      for (let x = from; x <= to && x50 === null; ++x)
+        if ((row(img, x, y) - outside) / (inside - outside) < .5) x50 = x;
+      const off = x50 === null ? Infinity : Math.abs(x50 - c.at);
+      return { pass: off <= c.within, text: `half way at x ${x50}, ${off} px from ${c.at.toFixed(1)} ` +
+        `(at most ${c.within} px)`, number: off };
+    }
+    case 'most': { // A value at a pixel that must stay at or under a bound.
+      const got = at(image(dir, c.shot), c.px);
+      return { pass: got <= c.maximum, text: `${got.toPrecision(4)}, at most ${c.maximum.toPrecision(4)}` +
+        (c.open ? `, ${(100 * got / c.open).toFixed(2)}% of the unshadowed ${c.open.toPrecision(4)}` : ''), number: got };
+    }
     case 'same': {
       const a = image(dir, c.shot), b = image(dir, c.other);
       let differ = 0;
@@ -128,6 +165,11 @@ function measure(dir, c) {
       return { pass: true, text: `largest 8x8 mean difference of the fog's share from ${c.other} ` +
         `${worst.toFixed(2)} codes`, number: worst };
     }
+    case 'away': {
+      const r = away(image(dir, c.shot), image(dir, c.other), image(dir, `${c.shot}-nofog`), image(dir, `${c.other}-nofog`));
+      return { pass: true, text: `largest 8x8 mean difference from ${c.other} ${r.worst.toFixed(2)} codes over the ` +
+        `${(100 * r.share).toFixed(1)}% of blocks where the scene without fog is the same`, number: r.worst };
+    }
     case 'blocks':
     case 'report': {
       const worst = blocks(image(dir, c.shot), image(dir, c.other), c.rows, c.columns);
@@ -147,10 +189,12 @@ const REFUSALS = [['Quality::fogTile', 'Quality::atmosphere'], ['Quality::fogTil
 export function check(dir) {
   const log = JSON.parse(readFileSync(join(dir, 'fog.json'), 'utf8'));
   const failures = [], results = [];
+  console.log(`fog: ${log.games ? 'games mode, Effects::center moving 1 mm a frame' : 'still Effects::center'}`);
   for (const c of log.checks) {
     const r = measure(dir, c);
     const ok = c.control ? !r.pass : r.pass;
-    const label = `${c.check}${c.control ? ' control' : ''}${c.report || c.kind === 'report' || c.kind === 'share' ? ' (report)' : ''} ${c.shot ?? ''}`.trim();
+    const report = c.report || ['report', 'share', 'away'].includes(c.kind);
+    const label = `${c.check}${c.control ? ' control' : ''}${report ? ' (report)' : ''} ${c.shot ?? ''}`.trim();
     console.log(`${ok ? 'ok  ' : 'FAIL'} ${label}: ${r.text}${c.control ? (r.pass ? ' — control passed' : ' — fails as it must') : ''}`);
     results.push({ check: c.check, shot: c.shot, control: !!c.control, pass: r.pass, ok, number: r.number, text: r.text });
     if (!ok) failures.push(label);
@@ -167,13 +211,13 @@ export function check(dir) {
 }
 
 // Draw every shot in one page and keep the canvas of each.
-export async function capture(serve, player, out) {
+export async function capture(serve, player, out, games = false) {
   const { mkdirSync } = await import('node:fs');
   mkdirSync(out);
   const { browser, open, close } = await serve(player);
   try {
     const page = await browser.newPage({ viewport: { width: W, height: H }, deviceScaleFactor: 1 });
-    await open(page, '?fog');
+    await open(page, games ? '?fog&games' : '?fog');
     console.log('fog', JSON.stringify(await page.evaluate(() => window.ready)));
     const shots = JSON.parse(await page.evaluate(() => window.fogLog())).shots;
     for (const [i, name] of shots.entries()) {

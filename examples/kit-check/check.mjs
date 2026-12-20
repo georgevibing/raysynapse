@@ -9,7 +9,7 @@
 //   node check.mjs --agree <exposure directory> <exposure directory>
 // Volumetric fog against the references kit-check --fog writes beside its shots (fog.mjs).
 //   node check.mjs --fog <capture directory from kit-check --fog>
-//   node check.mjs --fog --web <player folder> <new directory>
+//   node check.mjs --fog --web <player folder> <new directory> [--games]
 // The bloom pyramid on a moving point, every resolve program and output route. See bloom.mjs.
 //   node check.mjs --bloom <capture directory from kit-check --bloom>
 //   node check.mjs --bloom --web <player folder> <new directory>
@@ -413,8 +413,8 @@ else if (args[0] === '--exposure' && args[1] === '--web' && args.length === 4) {
   await captureExposure(args[2], args[3]);
   checkExposure(args[3]);
 } else if (args[0] === '--exposure' && args.length === 2) checkExposure(args[1]);
-else if (args[0] === '--fog' && args[1] === '--web' && args.length === 4) {
-  await fog.capture(serve, args[2], args[3]);
+else if (args[0] === '--fog' && args[1] === '--web' && (args.length === 4 || (args.length === 5 && args[4] === '--games'))) {
+  await fog.capture(serve, args[2], args[3], args[4] === '--games');
   fog.check(args[3]);
 } else if (args[0] === '--fog' && args.length === 2) fog.check(args[1]);
 else if (args[0] === '--agree' && args.length === 3) agree(args[1], args[2]);

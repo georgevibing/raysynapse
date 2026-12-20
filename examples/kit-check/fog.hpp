@@ -62,8 +62,8 @@ inline glm::vec3 overhead() {
 }
 
 struct Check {
-    enum Config { plain, off, msaa, pages, cascades, automatic, configs };
-    static constexpr std::array configNames{"plain", "off", "msaa", "pages", "cascades", "automatic"};
+    enum Config { plain, off, msaa, pages, cascades, automatic, bloomOff, bloom, configs };
+    static constexpr std::array configNames{"plain", "off", "msaa", "pages", "cascades", "automatic", "bloom-off", "bloom"};
     struct Shot {
         std::string name;
         Config config;
@@ -71,7 +71,7 @@ struct Check {
     };
     render::Scene scene;
     std::vector<unsigned> cards, black, room, glass;
-    unsigned back = 0, wall = 0, floor = 0, roofLeft = 0, roofRight = 0, haloWall = 0, volumeBack = 0;
+    unsigned back = 0, wall = 0, floor = 0, roofLeft = 0, roofRight = 0, haloWall = 0, nearWall = 0, volumeBack = 0;
     std::filesystem::path shaders;
     bool debug = false;
     std::string canvas;
@@ -82,6 +82,11 @@ struct Check {
     std::vector<std::string> refusals;
     float roofShift = 0;
     bool clear = false; // A twin shot without fog, to tell the fog's share from the scene's.
+    // Games mode moves Effects::center 1 mm a frame, as a game that centres the sun map on its
+    // player does, which restarts the colour history every frame. `remaining` counts the frames to
+    // the end of the shot, so every shot ends with the same centre and compared shots match.
+    bool games = false;
+    unsigned remaining = 0;
 
     Check(std::filesystem::path shaderDirectory, bool debugLayer, std::string canvasId = {})
         : shaders(std::move(shaderDirectory)), debug(debugLayer), canvas(std::move(canvasId)) {
@@ -116,6 +121,7 @@ struct Check {
         roofLeft = unsigned(b.mesh(b.geometry(render::box(19.5f, .2f, 34)), roof, at({-10.25f, 4.1f, -5})).index());
         roofRight = unsigned(b.mesh(b.geometry(render::box(19.5f, .2f, 34)), roof, at({10.25f, 4.1f, -5})).index());
         haloWall = unsigned(b.mesh(b.geometry(render::plane(80, 40)), dark, at({0, 1.5f, -30})).index());
+        nearWall = unsigned(b.mesh(b.geometry(render::plane(80, 40)), dark, at({0, 1.5f, -10})).index());
         scene = b.finish();
         room = {wall, floor, roofLeft, roofRight};
         makeShots();
@@ -130,7 +136,7 @@ struct Check {
             c.canvas = canvas;
         c.offscreenClear = {0, 0, 0, 1};
         gpu::Quality q{.shadowResolution = 2048, .photometric = true};
-        if (config != off) {
+        if (config != off && config != bloomOff) {
             q.fogTile = tile;
             q.fogSlices = slices;
         }
@@ -140,7 +146,8 @@ struct Check {
             q.shadowPages = 24;
             q.pageSize = 512;
         }
-        q.outputPass = config == automatic;
+        q.bloomPyramid = config == bloomOff || config == bloom;
+        q.outputPass = config == automatic || q.bloomPyramid;
         pipeline = std::make_unique<gpu::Pipeline>(scene, c, q);
         if (config == pages) {
             render::shadows::Options options;
@@ -202,18 +209,29 @@ struct Check {
     void settleView(render::ViewInput view, const gpu::Lighting& light, const gpu::Effects& fx, unsigned frames) {
         for (unsigned i = 0; i < frames; ++i) {
             view.cut = i == 0;
+            remaining = frames - 1 - i;
             frame(view, light, fx);
         }
     }
     void frame(const render::ViewInput& view, const gpu::Lighting& light, gpu::Effects fx) {
         if (clear)
             fx.fog = {};
+        if (games)
+            fx.center.x += .001f * float(remaining);
         pipeline->draw(view, light, fx);
     }
     void frameTo(const render::ViewInput& view, const gpu::Lighting& light, gpu::Effects fx) {
         if (clear)
             fx.fog = {};
+        if (games)
+            fx.center.x += .001f * float(remaining);
         pipeline->renderTo(0, view, light, fx);
+    }
+    // A new pipeline, as the reference for what the first frame after a cut must draw.
+    void renew(Config config) {
+        pipeline.reset();
+        current = configs;
+        use(config);
     }
     static render::ViewInput single(const render::Perspective& camera) {
         return {.camera = camera, .width = width, .height = height, .sampling = render::Sampling::single, .jitter = false};
@@ -256,6 +274,7 @@ struct Check {
     }
     std::string describe() const {
         std::string s = R"({"tile":)" + std::to_string(tile) + R"(,"slices":)" + std::to_string(slices) +
+                        R"(,"games":)" + (games ? "true" : "false") +
                         R"(,"shots":)" + names() + R"(,"refusals":[)";
         for (size_t i = 0; i < refusals.size(); ++i) {
             std::string text;
@@ -355,6 +374,8 @@ inline void Check::makeShots() {
     };
     add("shaft", plain, shaft(true));
     add("shaft-open", plain, shaft(false));
+    add("shaft-pages", pages, shaft(true));
+    add("shaft-cascades", cascades, shaft(true));
     {
         const auto row = pixel(across(), {0, 2, -20}).y;
         const auto left = pixel(across(), {-.5f, 2, -20}).x, right = pixel(across(), {.5f, 2, -20}).x;
@@ -373,6 +394,34 @@ inline void Check::makeShots() {
                    num(right + 2 * ppm) + R"(,"maximum":)" + std::to_string(2 * tile) +
                    R"(,"control":)" + (control ? "true" : "false") + "}");
         }
+    }
+    // The beam against its closed form, E p(0) (1 - exp(-sigma 30 m)) along the 30 m from the
+    // camera to the back wall, all inside the slit's light. Control: the same reference 0.5 m to
+    // the side, where a beam misregistered by half a metre would be read.
+    // Each sun shadow source: the sun map, its pages and the fitted cascades.
+    for (const std::string source : {"", "-pages", "-cascades"}) {
+        const auto row = pixel(across(), {0, 2, -20}).y;
+        const double beam = 4 / (4 * pi) * (1 - std::exp(-.05 * 30));
+        const auto shot = "shaft" + source;
+        value("shaft-beam" + source, shot, {pixel(across(), {0, 2, -20}).x, row}, beam, .05);
+        value("shaft-beam" + source, shot, {pixel(across(), {.5f, 2, -20}).x, row}, beam, .05, true);
+        // The edge is where the slit's is, within one froxel: the 50% crossing on the right.
+        // Control: the slit's edge half a metre further out.
+        const auto edge = pixel(across(), {.5f, 2, -20}).x, inside = pixel(across(), {0, 2, -20}).x;
+        const auto outside = pixel(across(), {1.5f, 2, -20}).x;
+        for (const float shift : {0.f, .5f})
+            record(R"({"kind":"crossing","check":"shaft-edge-position)" + source + R"(","shot":")" + shot +
+                   R"(","row":)" + num(row) +
+                   R"(,"inside":)" + num(inside) + R"(,"outside":)" + num(outside) + R"(,"at":)" +
+                   num(pixel(across(), {.5f + shift, 2, -20}).x) + R"(,"within":)" + std::to_string(tile) +
+                   R"(,"control":)" + (shift > 0 ? "true" : "false") + "}");
+        // Light leaks past a shadow edge by at most one froxel: one froxel outside the slit's edge
+        // the fog is under a tenth of the beam. Control: the open room.
+        for (const std::string read : {shot, std::string("shaft-open")})
+            if (source.empty() || read == shot)
+                record(R"({"kind":"ratio","check":"shaft-leak)" + source + R"(","shot":")" + read + R"(","beam":)" +
+                       px({inside, row}) + R"(,"beside":)" + px({edge + float(tile), row}) +
+                       R"(,"minimum":10,"control":)" + (read == "shaft-open" ? "true" : "false") + "}");
     }
     // The same beam in perspective, for each sun shadow source. From 2 m to the side, rays toward
     // the slit cross the beam over the last few metres; rays to 4 m on the far side never do.
@@ -427,6 +476,32 @@ inline void Check::makeShots() {
     };
     add("halo", plain, halo(1));
     add("halo-double", plain, halo(2)); // Control: twice the intensity.
+    // The first frame after a cut has no history and must have the same mean.
+    add("halo-first", plain, [=](Check& c) {
+        c.show({c.haloWall});
+        const render::lights::Light l{.position = lamp, .range = 40, .intensity = glm::vec3(intensity)};
+        c.pipeline->setLights(std::span(&l, 1));
+        auto fx = measured();
+        fx.fog = medium(haloSigma, 1, 0, 64);
+        c.settleView(single(straight()), dark(), fx, 1);
+        c.pipeline->setLights({});
+    });
+    // With a shadow page on the light: unoccluded fog keeps its halo.
+    add("halo-page", pages, [=](Check& c) {
+        c.show({c.haloWall});
+        const render::lights::Light l{.position = lamp, .range = 40, .intensity = glm::vec3(intensity)};
+        c.pipeline->setLights(std::span(&l, 1));
+        render::shadows::Options options;
+        options.directional = true;
+        options.lights = {0};
+        c.pipeline->setShadowPages(options);
+        auto fx = measured();
+        fx.fog = medium(haloSigma, 1, 0, 64);
+        c.settleView(single(straight()), dark(), fx, settle);
+        options.lights.clear();
+        c.pipeline->setShadowPages(options);
+        c.pipeline->setLights({});
+    });
     for (const float b : {.5f, 1.f, 2.f}) {
         // The pixel whose ray passes b metres beside the lamp, at its depth.
         const auto p = pixel(straight(), lamp + glm::vec3(b, 0, 0));
@@ -446,6 +521,75 @@ inline void Check::makeShots() {
         const auto name = "halo-" + num(b);
         value(name, "halo", p, sum, .10);
         value(name, "halo-double", p, sum, .10, true);
+        value(name + "-first", "halo-first", p, sum, .10);
+        value(name + "-first", "halo-first", p, 2 * sum, .10, true); // Control: the doubled light's reference.
+        value(name + "-page", "halo-page", p, sum, .10);
+        value(name + "-page", "halo-double", p, sum, .10, true);
+    }
+
+    // A light 2 m behind a wall that fills the view. With its shadow page the fog in front of
+    // the wall is dark, except what the slice the wall cuts through gathers from behind it: at
+    // most the in-scatter of one slice beyond the wall. Control: the same light without a page.
+    // Once for a local light and once for Lighting::point, each with its own page.
+    const glm::vec3 hidden{0, 1.5f, -12};
+    const auto scatter = [=](glm::vec3 ray, double from, double to, bool windowed) {
+        double sum = 0;
+        const int steps = 100000;
+        for (int k = 0; k < steps; ++k) {
+            const double t = from + (k + .5) * (to - from) / steps;
+            const auto d = glm::dvec3(hidden) - (glm::dvec3(eye) + glm::dvec3(ray) * t);
+            const double r2 = glm::dot(d, d);
+            const double w = windowed ? std::pow(std::clamp(1 - (r2 / 1600) * (r2 / 1600), 0., 1.), 2) : 1;
+            sum += haloSigma * intensity * w / std::max(r2, windowed ? 1e-4 : 1e-3) / (4 * std::numbers::pi) *
+                   std::exp(-haloSigma * (t + std::sqrt(r2))) * (to - from) / steps;
+        }
+        return sum;
+    };
+    for (const bool local : {true, false}) {
+        const std::string kind = local ? "wall-light" : "wall-point";
+        for (const bool paged : {true, false}) {
+            add(kind + (paged ? "-page" : "-open"), pages, [=](Check& c) {
+                c.show({c.nearWall});
+                const render::lights::Light l{.position = hidden, .range = 40, .intensity = glm::vec3(intensity)};
+                auto light = dark();
+                if (local)
+                    c.pipeline->setLights(std::span(&l, 1));
+                else {
+                    light.pointPosition = hidden;
+                    light.pointIntensity = glm::vec3(intensity);
+                }
+                render::shadows::Options options;
+                options.directional = true;
+                if (paged && local)
+                    options.lights = {0};
+                options.point = paged && !local;
+                c.pipeline->setShadowPages(options);
+                auto fx = measured();
+                fx.fog = medium(haloSigma, 1, 0, 64);
+                c.settleView(single(straight()), light, fx, settle);
+                c.pipeline->setShadowPages(render::shadows::Options{.directional = true});
+                c.pipeline->setLights({});
+            });
+        }
+        for (const float b : {.5f, 1.f}) {
+            const auto target = glm::vec3(b, 1.5f, -10);
+            const auto ray = glm::normalize(target - eye);
+            const double wallT = glm::length(target - eye);
+            const double depth = 10;
+            // Axial thickness of the slice that holds the wall, along this ray.
+            const double w = gpu::detail::fogSliceCoordinate(depth, 64) * slices;
+            const double thickness = (gpu::detail::fogSliceDepth((std::floor(w) + 1) / slices, 64) -
+                                      gpu::detail::fogSliceDepth(std::floor(w) / slices, 64)) *
+                                     wallT / depth;
+            const double bound = scatter(ray, wallT, wallT + thickness, local);
+            const auto p = pixel(straight(), target);
+            const auto name = kind + "-" + num(b);
+            record(R"({"kind":"most","check":")" + name + R"(","shot":")" + kind + R"(-page","px":)" + px(p) +
+                   R"(,"maximum":)" + num(bound) + R"(,"open":)" + num(scatter(ray, 0, wallT, local)) +
+                   R"(,"control":false})");
+            record(R"({"kind":"most","check":")" + name + R"(","shot":")" + kind + R"(-open","px":)" + px(p) +
+                   R"(,"maximum":)" + num(bound) + R"(,"control":true})");
+        }
     }
 
     // 5. Depth order. Grey glass of opacity 0.5 in front of a glowing card at 45 m. Fog in front of
@@ -481,20 +625,22 @@ inline void Check::makeShots() {
         f.distance = 64;
         return f;
     }();
-    for (int i = 0; i < 2; ++i) {
-        const std::string name = i == 0 ? "glass-front" : "glass-behind";
+    for (int i = 0; i < 4; ++i) {
+        const bool first = i >= 2; // The first frame after a cut.
+        const std::string name = std::string(i % 2 == 0 ? "glass-front" : "glass-behind") + (first ? "-first" : "");
         add(name, plain, [=](Check& c) {
-            c.show({c.back, c.glass[size_t(i)]});
+            c.show({c.back, c.glass[size_t(i % 2)]});
             auto fx = measured();
             fx.fog = box;
-            c.settleView(single(straight()), dark(), fx, settle);
+            c.settleView(single(straight()), dark(), fx, first ? 1 : settle);
         });
         const double t = std::exp(-1.);
-        const double expected = alpha * .5 * (i == 0 ? 1 : t) + (1 - alpha) * t;
-        const auto p = pixel(straight(), eye + glm::vec3(.5f, .5f, i == 0 ? -20 : -40));
+        const bool front = i % 2 == 0;
+        const double expected = alpha * .5 * (front ? 1 : t) + (1 - alpha) * t;
+        const auto p = pixel(straight(), eye + glm::vec3(.5f, .5f, front ? -20 : -40));
         value(name, name, p, expected, .05);
         // Control: the glass of the other shot.
-        value(name, name, p, alpha * .5 * (i == 0 ? t : 1) + (1 - alpha) * t, .05, true);
+        value(name, name, p, alpha * .5 * (front ? t : 1) + (1 - alpha) * t, .05, true);
     }
 
     // 6. Off is off: a pipeline with the grid and an empty medium draws the bytes of one without it.
@@ -520,6 +666,65 @@ inline void Check::makeShots() {
     });
     record(R"({"kind":"same","check":"off","shot":"empty-plain","other":"empty-off","control":false})");
     record(R"({"kind":"same","check":"off","shot":"lit-plain","other":"empty-off","control":true})");
+    // With the bloom pyramid too: an empty medium draws the bytes of a pipeline without fogTile,
+    // and the fogged view reaches the bloom.
+    const auto bloomed = [](float extinction) {
+        return [=](Check& c) {
+            c.showRoom();
+            auto light = dark();
+            light.direction = overhead();
+            light.radiance = glm::vec3(4);
+            light.ambient = glm::vec3(.05f);
+            auto fx = shaded();
+            fx.finish.bloom = .5f;
+            fx.finish.bloomFilter = gpu::BloomFilter::pyramid;
+            if (extinction > 0)
+                fx.fog = medium(extinction, 1, .4f, 40);
+            c.settleView(temporal(player()), light, fx, 8);
+        };
+    };
+    add("empty-bloom-off", bloomOff, bloomed(0));
+    add("empty-bloom", bloom, bloomed(0));
+    add("lit-bloom", bloom, bloomed(.05f));
+    record(R"({"kind":"same","check":"off-bloom","shot":"empty-bloom","other":"empty-bloom-off","control":false})");
+    record(R"({"kind":"same","check":"off-bloom","shot":"lit-bloom","other":"empty-bloom-off","control":true})");
+
+    // Fog::ambientScale. Beside the beam the fog sees only the ambient: s a (1 - exp(-sigma 30 m)).
+    // Indoors a host lowers s so the sky the walls hide does not light the fog. Control: the
+    // shot at scale 1 read against the reference for 0.5.
+    for (const float scale : {.5f, 1.f}) {
+        add("ambient-" + num(scale), plain, [=](Check& c) {
+            c.showRoom();
+            auto light = dark();
+            light.direction = overhead();
+            light.radiance = glm::vec3(4);
+            light.ambient = glm::vec3(.2f);
+            auto fx = shaded();
+            fx.measurement = gpu::Measurement::exposed;
+            fx.channel = 1;
+            fx.fog = shaftFog;
+            fx.fog.ambientScale = scale;
+            c.settleView(single(across()), light, fx, settle);
+        });
+        // The player's view of the room lit by its ambient, for people.
+        add("view-ambient-" + num(scale), plain, [=](Check& c) {
+            c.showRoom();
+            auto light = dark();
+            light.direction = overhead();
+            light.radiance = glm::vec3(4);
+            light.ambient = glm::vec3(.2f);
+            auto fx = shaded();
+            fx.fog = medium(.05f, 1, .4f, 40);
+            fx.fog.ambientScale = scale;
+            c.settleView(temporal(player()), light, fx, settle);
+        });
+    }
+    {
+        const auto p = pixel(across(), {3, 2, -20});
+        const double reference = .5 * .2 * (1 - std::exp(-.05 * 30));
+        value("ambient-scale", "ambient-0.5", p, reference, .05);
+        value("ambient-scale", "ambient-1", p, reference, .05, true);
+    }
 
     // 7. Stability in a player's view: a still camera over 120 temporal frames. After frame 30
     // the 99th percentile of each pixel's standard deviation stays within 1 SDR code.
@@ -545,6 +750,7 @@ inline void Check::makeShots() {
                 auto view = temporal(player());
                 for (unsigned i = frame == 30 ? 1 : frame; i <= frame; ++i) {
                     view.cut = i == 1;
+                    c.remaining = 120 - i;
                     c.frame(view, playerLight(), playerFx());
                 }
             });
@@ -552,14 +758,19 @@ inline void Check::makeShots() {
                 list += (frame > 31 ? ",\"" : "\"") + name + "\"";
         }
     }
-    // Control: every frame a cut, so neither the fog nor the scene keeps history.
+    // Control: every frame a cut and the extinction alternating between 0.05 and 0.07 per metre,
+    // a flicker of under half the fog. (A cut alone no longer flickers: the first frame after one
+    // is the same every time.)
     for (unsigned frame = 1; frame <= 30; ++frame) {
         const auto name = "flicker-" + std::to_string(frame);
         add(name, plain, [=](Check& c) {
             c.showRoom();
             auto view = temporal(player());
             view.cut = true;
-            c.frame(view, playerLight(), playerFx());
+            auto fx = playerFx();
+            fx.fog.extinction = frame % 2 ? .07f : .05f;
+            c.remaining = 0;
+            c.frame(view, playerLight(), fx);
         });
         flicker += (frame > 1 ? ",\"" : "\"") + name + "\"";
     }
@@ -589,6 +800,7 @@ inline void Check::makeShots() {
         auto view = temporal(across(-1));
         c.settleView(view, acrossLight(), acrossFx(), settle);
         for (unsigned i = 1; i <= 23; ++i) {
+            c.remaining = 23 - i;
             view.camera = across(-1 + std::min(1.f, float(i) / 20));
             c.frame(view, acrossLight(), acrossFx());
         }
@@ -625,6 +837,7 @@ inline void Check::makeShots() {
             c.slit(3);
             for (unsigned i = 0; i < after; ++i) {
                 view.cut = cut && i == 0;
+                c.remaining = after - 1 - i;
                 c.frame(view, acrossLight(), acrossFx());
             }
             c.slit(0);
@@ -652,6 +865,81 @@ inline void Check::makeShots() {
                    R"(","other":"cut-settled","rows":)" + rows(across()) + R"(,"columns":)" + region + "}");
     }
 
+    // 9b. What starts the fog again (detail::fogCut). The slit moves 3 m and, on that frame, one
+    // signal changes. The frame must draw the same bytes as the first frame of a new pipeline in
+    // the same state. Each control changes something that must keep the history, and so draws
+    // other bytes: the clamp limits the old beam to this frame's neighbours but cannot remove it.
+    struct Signal {
+        std::string name, check;
+        bool cut = false, reset = false;
+        unsigned fromWidth = width;
+        float fromX = 0, centre = 0, fromExposure = 1, exposure = 1, anisotropy = 0;
+        std::string fresh;
+    };
+    const std::vector<Signal> signals{
+        {.name = "host-cut", .check = "host", .cut = true, .fresh = "fresh"},
+        {.name = "host-reset", .check = "host", .reset = true, .fresh = "fresh"},
+        {.name = "size", .check = "size", .fromWidth = 640, .fresh = "fresh"},
+        {.name = "jump", .check = "jump", .fromX = -3, .fresh = "fresh"},
+        {.name = "settings", .check = "settings", .anisotropy = .01f, .fresh = "fresh-settings"},
+        {.name = "exposure", .check = "exposure", .exposure = 2.5f, .fresh = "fresh-exposure"},
+        {.name = "kept-host", .check = "host", .fresh = "fresh"},
+        {.name = "kept-size", .check = "size", .fresh = "fresh"}, // Pipeline::resize to the size it has.
+        {.name = "kept-jump", .check = "jump", .fromX = -2, .fresh = "fresh"},
+        {.name = "kept-centre", .check = "settings", .centre = .01f, .fresh = "fresh-centre"},
+        {.name = "kept-exposure", .check = "exposure", .exposure = 1.5f, .fresh = "fresh-exposure-small"},
+    };
+    const auto signalState = [=](const Signal& sig, bool before) {
+        auto light = acrossLight();
+        light.exposure = before ? sig.fromExposure : sig.exposure;
+        auto fx = acrossFx();
+        if (!before) {
+            fx.center.x += sig.centre;
+            fx.fog.anisotropy = sig.anisotropy;
+        }
+        return std::pair(light, fx);
+    };
+    for (const auto& sig : signals) {
+        add("signal-" + sig.name, plain, [=](Check& c) {
+            c.showRoom();
+            c.slit(0);
+            auto view = single(across(sig.fromX));
+            if (sig.fromWidth != width) {
+                c.pipeline->resize(sig.fromWidth, sig.fromWidth * height / width);
+                view.width = sig.fromWidth;
+                view.height = sig.fromWidth * height / width;
+            }
+            const auto [l0, f0] = signalState(sig, true);
+            c.settleView(view, l0, f0, settle);
+            c.slit(3);
+            c.pipeline->resize(width, height);
+            view = single(across());
+            view.cut = sig.cut;
+            if (sig.reset)
+                c.pipeline->reset();
+            const auto [l1, f1] = signalState(sig, false);
+            c.remaining = 0;
+            c.frame(view, l1, f1);
+            c.slit(0);
+        });
+        record(R"({"kind":"same","check":"cut-)" + sig.check +
+               R"(","shot":"signal-)" + sig.name + R"(","other":")" + sig.fresh + R"(","control":)" +
+               (sig.name.starts_with("kept-") ? "true" : "false") + "}");
+    }
+    for (const Signal& sig : {Signal{.fresh = "fresh"}, Signal{.anisotropy = .01f, .fresh = "fresh-settings"},
+                            Signal{.centre = .01f, .fresh = "fresh-centre"},
+                            Signal{.exposure = 2.5f, .fresh = "fresh-exposure"},
+                            Signal{.exposure = 1.5f, .fresh = "fresh-exposure-small"}})
+        add(sig.fresh, plain, [=](Check& c) {
+            c.renew(plain);
+            c.showRoom();
+            c.slit(3);
+            const auto [l1, f1] = signalState(sig, false);
+            c.remaining = 0;
+            c.frame(single(across()), l1, f1);
+            c.slit(0);
+        });
+
     // 10. A render target keeps its own history: interleaved with the window it matches a target
     // drawn alone. Control: the window's view.
     const auto targetShot = [=](bool interleaved) {
@@ -663,6 +951,7 @@ inline void Check::makeShots() {
             auto other = temporal(player());
             for (unsigned i = 0; i < settle; ++i) {
                 window.cut = other.cut = i == 0;
+                c.remaining = settle - 1 - i;
                 if (interleaved)
                     c.frame(window, acrossLight(), acrossFx());
                 c.frameTo(other, playerLight(), playerFx());
@@ -673,6 +962,33 @@ inline void Check::makeShots() {
             c.pipeline->setTargets({});
         };
     };
+    // A target that changes size and returns settles to the same image.
+    const auto resizedTarget = [=](Check& c) {
+        c.showRoom();
+        auto other = temporal(player());
+        for (const auto [w, frames] : {std::pair(width, 10u), std::pair(640u, 10u), std::pair(width, settle)}) {
+            const gpu::RenderTarget target{w, w * height / width};
+            c.pipeline->setTargets(std::span(&target, 1));
+            auto view = other;
+            view.width = target.width;
+            view.height = target.height;
+            for (unsigned i = 0; i < frames; ++i) {
+                view.cut = i == 0;
+                c.remaining = frames - 1 - i;
+                c.frameTo(view, playerLight(), playerFx());
+                gpu::Hud hud;
+                hud.target(0, {0, 0, float(width), float(height)});
+                c.pipeline->present(hud);
+            }
+        }
+        c.pipeline->setTargets({});
+    };
+    add("target-resized", plain, resizedTarget);
+    add("target-resized-nofog", plain, resizedTarget);
+    record(R"({"kind":"blocks","check":"target-resize","shot":"target-resized","other":"target-alone","rows":[0,540],"maximum":2,"control":false})");
+    record(R"({"kind":"blocks","check":"target-resize","shot":"pan-settled","other":"target-alone","rows":[0,540],"maximum":2,"control":true})");
+    record(R"({"kind":"report","check":"target-resize-nofog","shot":"target-resized-nofog","other":"target-alone-nofog","rows":[0,540]})");
+    record(R"({"kind":"share","check":"target-resize-fog-share","shot":"target-resized","other":"target-alone","rows":[0,540]})");
     add("target", plain, targetShot(true));
     add("target-alone", plain, targetShot(false));
     add("target-nofog", plain, targetShot(true));
@@ -681,25 +997,33 @@ inline void Check::makeShots() {
     record(R"({"kind":"blocks","check":"target","shot":"pan-settled","other":"target-alone","rows":[0,540],"maximum":2,"control":true})");
     record(R"({"kind":"report","check":"target-nofog","shot":"target-nofog","other":"target-alone-nofog","rows":[0,540]})");
     record(R"({"kind":"share","check":"target-fog-share","shot":"target","other":"target-alone","rows":[0,540]})");
+    record(R"({"kind":"away","check":"target-fog-away","shot":"target","other":"target-alone"})");
 
     // 11. Resize and back: the grid is made again and the view settles to the same image.
-    for (const std::string suffix : {"", "-nofog"}) add("resize" + suffix, plain, [=](Check& c) {
+    // Control: the same with a fifth more extinction.
+    for (const std::string suffix : {"", "-nofog", "-thick"}) add("resize" + suffix, plain, [=](Check& c) {
         c.showRoom();
         auto view = temporal(player());
-        c.settleView(view, playerLight(), playerFx(), 10);
+        const auto resizeFx = [&] {
+            auto fx = Check::shaded();
+            fx.fog = medium(suffix == "-thick" ? .06f : .05f, 1, .4f, 40);
+            return fx;
+        };
+        c.settleView(view, playerLight(), resizeFx(), 10);
         c.pipeline->resize(640, 360);
         auto small = view;
         small.width = 640;
         small.height = 360;
         small.camera.aspect = 640.f / 360;
-        c.settleView(small, playerLight(), playerFx(), 10);
+        c.settleView(small, playerLight(), resizeFx(), 10);
         c.pipeline->resize(width, height);
-        c.settleView(view, playerLight(), playerFx(), settle);
+        c.settleView(view, playerLight(), resizeFx(), settle);
     });
     record(R"({"kind":"blocks","check":"resize","shot":"resize","other":"still-120","rows":[0,540],"maximum":2,"control":false})");
-    record(R"({"kind":"blocks","check":"resize","shot":"lit-plain","other":"still-120","rows":[0,540],"maximum":2,"control":true})");
+    record(R"({"kind":"blocks","check":"resize","shot":"resize-thick","other":"still-120","rows":[0,540],"maximum":2,"control":true})");
     record(R"({"kind":"report","check":"resize-nofog","shot":"resize-nofog","other":"still-120-nofog","rows":[0,540]})");
     record(R"({"kind":"share","check":"resize-fog-share","shot":"resize","other":"still-120","rows":[0,540]})");
+    record(R"({"kind":"away","check":"resize-fog-away","shot":"resize","other":"still-120"})");
 
     // 12. Automatic exposure meters the fogged scene. Drawn for inspection, no numeric check.
     add("automatic", automatic, [=](Check& c) {
@@ -783,11 +1107,12 @@ inline void cost(const std::filesystem::path& shaders) {
     struct Tier {
         const char* name;
         unsigned tile, slices;
-        bool on, pages = false;
+        bool on, pages = false, cut = false;
     };
     const Tier tiers[]{{"no fogTile", 0, 64, false}, {"tile 16, fog off", 16, 64, false}, {"tile 16 x 64", 16, 64, true},
                        {"tile 8 x 64", 8, 64, true},  {"tile 8 x 128", 8, 128, true},  {"tile 4 x 64", 4, 64, true},
-                       {"pages, no fog", 8, 64, false, true},       {"pages, tile 8 x 64", 8, 64, true, true}};
+                       {"pages, no fog", 8, 64, false, true},       {"pages, tile 8 x 64", 8, 64, true, true},
+                       {"tile 8 x 64, a cut every frame", 8, 64, true, false, true}};
     auto light = Check::dark();
     light.direction = overhead();
     light.radiance = glm::vec3(4);
@@ -816,7 +1141,7 @@ inline void cost(const std::filesystem::path& shaders) {
         std::vector<double> lightMs, sceneMs, gpuMs;
         double first = 0;
         for (int frame = 0; frame < 360; ++frame) {
-            view.cut = frame == 0;
+            view.cut = frame == 0 || tier.cut; // A cut frame takes 8 samples per froxel.
             const auto start = std::chrono::steady_clock::now();
             pipeline.draw(view, light, fx);
             pipeline.benchmarkWait();

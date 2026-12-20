@@ -27,6 +27,7 @@ window.ready = (async () => {
     if (reach >= 0) window.frames = JSON.parse(mod.UTF8ToString(mod._reachFrames(reach)));
     window.vertexLog = () => mod.UTF8ToString(mod._vertexLog());
     window.fogLog = () => mod.UTF8ToString(mod._fogLog());
+    if (fog && query.has('games')) mod._fogGames(); // Effects::center moves 1 mm a frame.
     window.draw = async frame => {
         const drawn = fog ? mod._drawFog(frame) : reach >= 0 ? mod._drawReach(reach, frame)
                     : vertex >= 0 ? mod._drawVertex(vertex, frame) : mod._drawFrame(sun, frame);
