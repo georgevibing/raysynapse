@@ -4,7 +4,8 @@
 // (engine/animation/model-report.mjs foreseeLines), verifies decoded SCENE002/SKIN0002
 // binary records against known values, and renders/checks docs/import-support.md.
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Document, NodeIO } from '@gltf-transform/core';
@@ -36,8 +37,129 @@ import {
   report,
 } from '../engine/animation/model-report.mjs';
 import { encodeKtx2, ensureBasisEncoder } from '../engine/assets/basis.mjs';
+import { packGlb } from '../examples/model-viewer/web/pack-glb.mjs';
 
 export const SUPPORT_DOC_PATH = resolve(import.meta.dirname, '../docs/import-support.md');
+
+class NodePngImageDecoder {
+  constructor({ data }) {
+    this.data = Buffer.from(data);
+  }
+  async decode() {
+    const p = PNG.sync.read(this.data);
+    return {
+      image: {
+        codedWidth: p.width,
+        codedHeight: p.height,
+        format: 'RGBA',
+        allocationSize: () => p.data.byteLength,
+        copyTo: (dst) => {
+          new Uint8Array(dst.buffer, dst.byteOffset, dst.byteLength).set(p.data);
+          return [{ offset: 0, stride: p.width * 4 }];
+        },
+        close() {},
+      },
+    };
+  }
+  close() {}
+}
+
+export function deriveGameStatus({ result, error }) {
+  if (error) return 'Stopped by name';
+  if (result.frozen) return 'Frozen with note';
+  if ((result.dropped ?? []).length > 0) return 'Dropped with note';
+  if ((result.leftOut ?? []).length > 0) return 'Listed, not drawn';
+  return 'Supported';
+}
+
+export function deriveBrowserPreviewStatus({ viewerPack, viewerError }) {
+  if (viewerError) return 'Stopped by name';
+  if (viewerPack.report.status === 'compatible_with_warnings') return 'Preview with warning';
+  return 'Supported';
+}
+
+export function assertFullReportParity(entryId, { foreseeResult, foreseeText, result, error, gameText }) {
+  const viewerRefused = foreseeResult.refused.length > 0;
+  assert.equal(
+    viewerRefused,
+    Boolean(error),
+    `${entryId}: viewer foresee refusal (${viewerRefused}) disagrees with game importer (${Boolean(error)})`,
+  );
+  if (error) {
+    assert.ok(foreseeText.length >= 2 && gameText.length >= 2, `${entryId}: expected refusal message and advice`);
+    assert.equal(
+      foreseeText[foreseeText.length - 1],
+      gameText[gameText.length - 1],
+      `${entryId}: viewer and game refusal advice disagree`,
+    );
+    return;
+  }
+  assert.deepEqual(
+    foreseeResult.clips,
+    result.clips,
+    `${entryId}: clip list mismatch between viewer foresee and game importer`,
+  );
+  assert.deepEqual(
+    foreseeResult.leftOut,
+    result.leftOut,
+    `${entryId}: leftOut mismatch between viewer foresee and game importer`,
+  );
+  const expectedNotes = [...(result.frozen ? ['manyJoints'] : []), ...(result.dropped ?? [])];
+  assert.deepEqual(
+    foreseeResult.notes,
+    expectedNotes,
+    `${entryId}: notes/dropped/frozen mismatch between viewer foresee and game importer`,
+  );
+  for (const key of expectedNotes) {
+    const noteText = NOTES[key];
+    assert.ok(
+      foreseeText.some((line) => line.includes(noteText)),
+      `${entryId}: viewer foreseeLines missing note '${key}'`,
+    );
+    const expectedGamePhrase =
+      key === 'manyJoints' ? 'It stands still because its animation could not be used.' : noteText;
+    assert.ok(
+      gameText.some((line) => line.includes(expectedGamePhrase)),
+      `${entryId}: game report missing note '${key}'`,
+    );
+  }
+  for (const feature of result.leftOut) {
+    assert.ok(
+      foreseeText.some((line) => line.includes(feature)),
+      `${entryId}: viewer foreseeLines missing leftOut '${feature}'`,
+    );
+    assert.ok(
+      gameText.some((line) => line.includes(feature)),
+      `${entryId}: game report missing leftOut '${feature}'`,
+    );
+  }
+}
+
+export const EXPECTED_BROWSER_PREVIEW = Object.freeze({
+  'emissive-texture': 'Preview with warning',
+  'emissive-texture-uv-mismatch': 'Preview with warning',
+  'texture-transform': 'Supported',
+  'texture-transform-mismatch': 'Stopped by name',
+  'ktx2-etc1s': 'Supported',
+  'ktx2-uastc': 'Supported',
+  meshopt: 'Stopped by name',
+  draco: 'Stopped by name',
+  webp: 'Stopped by name',
+  'multi-uv-selected': 'Preview with warning',
+  'multi-uv-conflict': 'Stopped by name',
+  'sparse-accessor': 'Supported',
+  'morph-targets-animated': 'Preview with warning',
+  'morph-targets-static': 'Preview with warning',
+  'skin-six-influences': 'Preview with warning',
+  'skin-nine-influences': 'Preview with warning',
+  cameras: 'Preview with warning',
+  'lights-punctual': 'Preview with warning',
+  'emissive-strength': 'Supported',
+  clearcoat: 'Preview with warning',
+  'material-lobes-out-of-scope': 'Preview with warning',
+  'unknown-required-extension': 'Stopped by name',
+  'unknown-optional-extension': 'Preview with warning',
+});
 
 // Decode a SCENE002 (or SCENE001) binary pack into plain JS objects for exact value assertions.
 export function decodeScenePack(buf, startOffset = 0) {
@@ -692,7 +814,7 @@ export const IMPORT_MATRIX = [
   {
     id: 'multi-uv-selected',
     feature: 'Multiple UV sets (all material maps on `TEXCOORD_1`, `TEXCOORD_0` unused)',
-    status: 'Supported with note',
+    status: 'Listed, not drawn',
     behavior: 'Keeps `TEXCOORD_1` as UV0; both viewer and game list `extra UV maps` as not shown so unused sets are never silently dropped.',
     renderable: true,
     async buildGlb(dir) {
@@ -1137,17 +1259,77 @@ export async function runMatrixEntry(entry, dir) {
   } else {
     assert.ifError(error);
   }
-  entry.verify({ glbPath, outPath, glbBytes, result, error, foreseeResult, foreseeText, gameText });
-  return { glbPath, outPath, result, error, foreseeResult, foreseeText, gameText };
+
+  // Run the browser model viewer's own drop packer (pack-glb.mjs) on the exact same GLB bytes (I6).
+  const ab = glbBytes.buffer.slice(glbBytes.byteOffset, glbBytes.byteOffset + glbBytes.byteLength);
+  let viewerPack = null;
+  let viewerError = null;
+  const prevDecoder = globalThis.ImageDecoder;
+  if (typeof globalThis.ImageDecoder !== 'function') globalThis.ImageDecoder = NodePngImageDecoder;
+  try {
+    viewerPack = await packGlb(ab);
+  } catch (err) {
+    viewerError = err;
+  } finally {
+    if (prevDecoder === undefined) delete globalThis.ImageDecoder;
+    else globalThis.ImageDecoder = prevDecoder;
+  }
+
+  // Derive both statuses from the actual runtime outcomes and verify against the matrix (I5, I6).
+  const derivedStatus = deriveGameStatus({ result, error });
+  assert.equal(
+    derivedStatus,
+    entry.status,
+    `${entry.id}: derived game status '${derivedStatus}' disagrees with matrix entry '${entry.status}'`,
+  );
+  const derivedBrowserPreview = deriveBrowserPreviewStatus({ viewerPack, viewerError });
+  const expectedBrowserPreview = EXPECTED_BROWSER_PREVIEW[entry.id];
+  assert.equal(
+    derivedBrowserPreview,
+    expectedBrowserPreview,
+    `${entry.id}: derived browser viewer status '${derivedBrowserPreview}' disagrees with expected '${expectedBrowserPreview}'`,
+  );
+
+  // Full viewer ("In a game") vs game importer report parity (I6).
+  assertFullReportParity(entry.id, { foreseeResult, foreseeText, result, error, gameText });
+
+  entry.verify({
+    glbPath,
+    outPath,
+    glbBytes,
+    result,
+    error,
+    foreseeResult,
+    foreseeText,
+    gameText,
+    viewerPack,
+    viewerError,
+    derivedStatus,
+    derivedBrowserPreview,
+  });
+  return {
+    glbPath,
+    outPath,
+    glbBytes,
+    result,
+    error,
+    foreseeResult,
+    foreseeText,
+    gameText,
+    viewerPack,
+    viewerError,
+    derivedStatus,
+    derivedBrowserPreview,
+  };
 }
 
-export function renderSupportMarkdown() {
+export function renderSupportMarkdown(measured = null) {
   const lines = [
     '# glTF 2.0 Import Support Matrix',
     '',
     '<!-- Generated by tools/import-matrix.mjs and verified by tools/import-matrix.test.mjs. Do not edit the table by hand. -->',
     '',
-    'Every row below is generated as a real `.glb` fixture using `@gltf-transform`, compiled through the shared game importer ([engine/animation/model.mjs](../engine/animation/model.mjs)), checked against the decoded `SCENE002` / `SKIN0002` binary bytes, and verified to produce the same **In a game** report in both the browser model viewer ([engine/animation/model-report.mjs](../engine/animation/model-report.mjs)) and the game build. Nothing is dropped silently.',
+    'Every row below is generated as a real `.glb` fixture using `@gltf-transform`, compiled through the shared game importer ([engine/animation/model.mjs](../engine/animation/model.mjs)), packed through the browser viewer drop packer ([examples/model-viewer/web/pack-glb.mjs](../examples/model-viewer/web/pack-glb.mjs)), checked against the decoded `SCENE002` / `SKIN0002` binary bytes, and verified to produce the same **In a game** report (`foreseeLines` vs `report`/`failure`) in both the browser viewer and the game build. Both status columns are derived directly from running each fixture. Nothing is dropped silently.',
     '',
     'To re-run the matrix without a GPU (runs in `make portable`, `make check` and CI):',
     '',
@@ -1163,18 +1345,23 @@ export function renderSupportMarkdown() {
     '',
     '## Feature matrix',
     '',
-    '| Fixture ID | glTF 2.0 feature | Status | Viewer and game behavior |',
-    '| --- | --- | --- | --- |',
+    '| Fixture ID | glTF 2.0 feature | Game status | Browser viewer drop (`pack-glb.mjs`) | Viewer and game behavior |',
+    '| --- | --- | --- | --- | --- |',
   ];
   for (const row of IMPORT_MATRIX) {
-    lines.push(`| \`${row.id}\` | ${row.feature} | **${row.status}** | ${row.behavior} |`);
+    const live = measured?.get(row.id);
+    const gameStatus = live?.derivedStatus ?? row.status;
+    const browserStatus = live?.derivedBrowserPreview ?? EXPECTED_BROWSER_PREVIEW[row.id];
+    lines.push(
+      `| \`${row.id}\` | ${row.feature} | **${gameStatus}** | **${browserStatus}** | ${row.behavior} |`,
+    );
   }
   lines.push(
     '',
     '## Notes',
     '',
+    '- **Game vs browser viewer drop differences:** The browser viewer prints **In a game** at the top of its **Import report** using `foreseeLines` from `engine/animation/model-report.mjs`, which matches the game importer (`engine/animation/model.mjs`) on every row above (refusals, clips, notes, dropped items and left-out features). Its in-page static drop preview (`pack-glb.mjs`) does not bundle Draco, Meshopt or WebP decoders (refusing `KHR_draco_mesh_compression`, `EXT_meshopt_compression` and `EXT_texture_webp` by name), warns on `emissiveTexture` while drawing the constant `emissiveFactor`, and draws skins/morphs in rest pose. Compile with `node engine/animation/model.mjs` or the starter build to preview and ship those features.',
     '- **KTX2 offline builds:** KTX2 fixtures (`ktx2-etc1s`, `ktx2-uastc`) use the pinned Basis Universal `v1_50_0_2` Wasm transcoder cached under `out/tools/basis-1.50.0.2/` (or `RAYSYNAPSE_BASIS_DIR`). Run `node engine/assets/basis.mjs --fetch` once while online to exercise them locally; default builds and tests never require the network.',
-    '- **Viewer preview vs game import:** Dropping a `.glb` onto the browser model viewer shows a quick static preview and prints **In a game** at the top of **Import report** using `foreseeLines` from `engine/animation/model-report.mjs`, matching the game importer on every row above. See [Local GLB Compatibility Report](import-report.md).',
     '- **Material sidecars:** Scalar clear coat (`KHR_materials_clearcoat`), anisotropy (`KHR_materials_anisotropy`) and unlit mode (`KHR_materials_unlit`) are supported through [material sidecars](../engine/materials/README.md#gltf-sidecars) (`engine/materials/from-gltf.mjs`). Full shader lobes for transmission, sheen and anisotropy are tracked in a separate task and remain listed as not drawn in stock model packs.',
     '',
   );
@@ -1184,8 +1371,18 @@ export function renderSupportMarkdown() {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const args = process.argv.slice(2);
   if (args.includes('--write')) {
-    writeFileSync(SUPPORT_DOC_PATH, renderSupportMarkdown(), 'utf8');
-    console.log(`Wrote ${SUPPORT_DOC_PATH}`);
+    const tmp = mkdtempSync(join(tmpdir(), 'rs-matrix-write-'));
+    const measured = new Map();
+    try {
+      for (const entry of IMPORT_MATRIX) {
+        const res = await runMatrixEntry(entry, tmp);
+        measured.set(entry.id, res);
+      }
+      writeFileSync(SUPPORT_DOC_PATH, renderSupportMarkdown(measured), 'utf8');
+      console.log(`Wrote ${SUPPORT_DOC_PATH} (${measured.size} rows verified live)`);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   } else if (args[0] === '--emit-fixtures' && args[1]) {
     const outDir = resolve(args[1]);
     mkdirSync(outDir, { recursive: true });
