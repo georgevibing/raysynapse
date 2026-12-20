@@ -1333,6 +1333,11 @@ struct Pipeline::Impl {
                     list.SetGraphicsRootDescriptorTable(ATLAS, table.gpu(RESERVED));
                     if (atmosphere)
                         list.SetGraphicsRootDescriptorTable(ATMOSPHERE, table.gpu(firstMaterial - 1));
+                    // Every bound table must lie in the heap that is set, also one these draws
+                    // do not read.
+                    if (reflect.ready())
+                        list.SetGraphicsRootDescriptorTable(states.reflectTable,
+                                                            table.gpu(reflectBase + 2 * (1 - historyWrite)));
                 };
                 if (offscreen)
                     select(maps);
