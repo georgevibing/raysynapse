@@ -1,8 +1,12 @@
 # Frame a scene with a camera
 
-[Perspective](../engine/render/camera.hpp) describes the view the renderer culls, sorts and jitters. The same value places HUD labels and casts pick rays, so the overlay, the cursor and the image agree. It has a perspective lens and a parallel (orthographic) lens. This C++23 API is part of `engine::render` and needs only GLM.
+A [Perspective](../engine/render/camera.hpp) value is the view the renderer culls, sorts and jitters. The same value places HUD labels and casts pick rays, so the overlay, the cursor and the image agree. It has a perspective lens and a parallel (orthographic) lens.
 
-## Place a label over a top-down map
+## Use it
+
+The camera is part of `engine::render`, a C++23 API that needs only GLM.
+
+### Place a label over a top-down map
 
 Save this as `main.cpp`. A parallel camera looks straight down on a map 20 metres tall in a 1280×720 window. It places a label anchor, casts the centre pick ray and prepares one temporal frame. Expect three lines without opening a window.
 
@@ -37,7 +41,7 @@ history reset
 
 Build it like the [mesh guide](meshes.md#make-a-two-tone-kite) with `target_link_libraries(app PRIVATE engine::render)`. Supply your own scene to the renderer. For pixels multiply `uv` by the window size.
 
-## Draw it on hardware
+### Draw it on hardware
 
 The forward [Device](../engine/device/README.md) draws both lenses on Direct3D 12 and WebGPU. Prepare a direct single-sample frame from the same camera. `Sampling::single` is the default.
 
@@ -46,31 +50,35 @@ engine::gpu::Device device(scene, {.width = width, .height = height, .shaderDire
 device.render(renderer.prepare({.camera = camera, .width = width, .height = height}), lighting);
 ```
 
-Expect the scene seen straight down with no perspective foreshortening. A flat glossy floor under the sun shows one even highlight rather than a spot at the screen centre. Fog in the [forward lighting](forward.md) grows with distance from the eye plane. After `device.resize(w, h)` set `camera.aspect = float(w) / h` before the next prepare.
+Expect the scene seen straight down with no foreshortening. A flat glossy floor under the sun shows one even highlight rather than a spot at the screen centre. Fog in the [forward lighting](forward.md) grows with distance from the eye plane. After `device.resize(w, h)` set `camera.aspect = float(w) / h` before the next prepare.
 
-## Choose a lens
+### Choose a lens
 
-- `Perspective{eye, forward, fovY, aspect, nearClip, farClip, up, orthoHeight}` keeps its earlier field order. Existing six and seven value initializers still select the perspective lens.
-- Leave `orthoHeight` at 0 for perspective. `fovY` is the vertical field of view in radians, strictly between 0 and π.
-- Set `orthoHeight` above 0 for a parallel lens. It is the full vertical extent in world units. The width is `orthoHeight * aspect`. `fovY` is then ignored but must be finite.
-- `forward` must be unit length within 0.001 and must not be parallel to `up`. Both lenses need `0 < nearClip < farClip`, all finite. Clip depths are measured along `forward` from the eye plane, so a parallel lens also clips geometry behind its eye. Move the eye back to include it.
-- On resize set `aspect = width / height` before the next prepare. A parallel lens keeps its vertical extent and shows more or less width. Zoom by scaling `orthoHeight`.
+`Perspective{eye, forward, fovY, aspect, nearClip, farClip, up, orthoHeight}`. Existing six and seven value initializers still select the perspective lens.
 
-## Project points and pick
+| Field | Meaning | Rule |
+|---|---|---|
+| `orthoHeight` | 0 for perspective. Above 0, the full vertical extent of a parallel lens in world units. Its width is `orthoHeight * aspect` | Finite, not negative |
+| `fovY` | Vertical field of view in radians. Ignored by a parallel lens | Strictly between 0 and π, finite |
+| `forward` | View direction | Unit length within 0.001, not parallel to `up` |
+| `nearClip`, `farClip` | Clip depths along `forward` from the eye plane | `0 < nearClip < farClip`, finite |
+| `aspect` | `width / height` | Set it again after a resize, before the next prepare |
+
+A parallel lens also clips geometry behind its eye: move the eye back to include it. On resize it keeps its vertical extent and shows more or less width. Zoom it by scaling `orthoHeight`.
+
+### Project points and pick
 
 `camera.project(point)` returns `Projection{uv, depth, inside}` from the same matrices as the image, without temporal jitter.
 
-- `uv` starts at (0,0) top left and reaches (1,1) bottom right. It is not clamped, so an offscreen label can point toward its target.
-- `depth` is the distance along `forward` from the eye plane in world units. Use it to fade or sort labels.
-- `inside` is true when `uv` is in [0,1] on both axes and `depth` is in [nearClip, farClip], edges included.
-- A perspective lens returns no value for points on or behind the eye plane. Points between the eye and the near plane project with `inside` false. A parallel lens places every finite point and reports points outside the clip range with `inside` false.
-- It also returns no value for an invalid camera, a nonfinite point or an overflowing result.
+- **`uv`** runs from (0,0) top left to (1,1) bottom right. It is not clamped, so an offscreen label can point toward its target.
+- **`depth`** is the distance along `forward` from the eye plane in world units. Use it to fade or sort labels.
+- **`inside`** is true when `uv` is in [0,1] on both axes and `depth` is in [nearClip, farClip], edges included.
 
-`camera.ray(u, v)` takes the same coordinates. A perspective ray starts on the near plane and points away from the eye. A parallel ray starts on the near plane under the cursor and travels along `forward`. Both end on the far plane and `distance` is the length between them. `project` of any point on that ray returns the same `uv`, so hover highlights match the label.
+`camera.ray(u, v)` takes the same coordinates. A perspective ray starts on the near plane and points away from the eye. A parallel ray starts on the near plane under the cursor and travels along `forward`. Both end on the far plane, and `distance` is the length between them. `project` of any point on that ray returns the same `uv`, so hover highlights match the label.
 
-## History and jitter
+### History and jitter
 
-Temporal and progressive frames jitter the image by less than a pixel. The parallel lens shifts every depth by the same amount and reports it in `frame.view.jitter` like the perspective lens. Keep HUD and picking on the unjittered `project` and `ray`.
+Temporal and progressive frames jitter the image by less than a pixel. Both lenses report the shift in `frame.view.jitter`. Keep HUD and picking on the unjittered `project` and `ray`.
 
 | Change | Temporal history | Progressive accumulation |
 | --- | --- | --- |
@@ -83,7 +91,7 @@ Temporal and progressive frames jitter the image by less than a pixel. The paral
 
 Call `renderer.reset()` or set `ViewInput::cut` for any other discontinuity.
 
-## Light a parallel view
+### Light a parallel view
 
 The photometric raster [Pipeline](../engine/device/README.md) draws orthographic views on Direct3D 12 and WebGPU. Stage both `engine_stage_pipeline(my_player)` and `engine_stage_photometric(my_player)`. With a populated scene, the camera above, a window configuration and `<engine/device/pipeline.hpp>`, create the pipeline once and add a warm point lamp over the map.
 
@@ -97,17 +105,7 @@ map.draw({.camera = camera, .width = width, .height = height, .sampling = r::Sam
          {}, {.center = {0, 0, 0}, .extent = 24});
 ```
 
-Zooming changes the lamp's screen footprint. Its range and falloff still use world metres. Reflections see a constant viewing direction across the image. Clustered lights, fog and temporal history use depth along the camera axis. The shadow map has its own projection. Set `sceneSamples = 1` for a single raster sample, or use `Sampling::single` to skip temporal accumulation independently.
-
-## Limits and recovery
-
-- `renderer.prepare` throws `std::invalid_argument("Invalid render view")` for an invalid camera and keeps the previous history. `camera.valid()` returns the same answer without throwing. Check a unit `forward`, a non-parallel `up`, positive finite clip planes and a finite non-negative `orthoHeight`, then retry. A camera is also rejected when its extent or matrices overflow or collapse. Examples are a denormal aspect or height, a perspective `nearClip * farClip` beyond the float range and an eye so far out that `eye + forward` rounds back to `eye`. Bring the values into a normal float range.
-- Parallel views require photometric raster in `Pipeline`. Active ray tracing, reverse depth or an atmosphere atlas cause `draw` to throw `std::invalid_argument`. Use the settings above or switch back to perspective with `orthoHeight = 0`.
-- The forward `Device` also draws parallel views with `Sampling::single`. For `renderTo`, prepare the packet at the [target size](display.md) with a matching aspect.
-- `project`, `ray` and the image share one view matrix in single precision. The test requires UV agreement within 1e-4 for an axis-aligned eye at the origin, at fields of view of 0.001 and 3.1 radians, parallel heights of 0.001 and 100,000 and a clip ratio of 10⁸. Tens of thousands of units from the origin, positions and the view direction itself lose precision visibly. Keep coordinates near the camera with [world coordinates](../engine/world/README.md).
-- `ray` returns no value if its length overflows, for example with `farClip` near the largest float.
-
-Run `ctest --test-dir out/core -R "engine-(camera|lights)-tests" -V`. The [camera tests](../engine/render/camera-tests.cpp) check projection, picking, culling, jitter, history and the parallel receiver calculation. The [light tests](../engine/render/lights-tests.cpp) check tile and depth boundaries, including oblique cameras and subpixel offsets.
+Zooming changes the lamp's screen footprint. Its range and falloff still use world metres. Reflections see one viewing direction across the image. Clustered lights, fog and temporal history use depth along the camera axis. The shadow map has its own projection. Set `sceneSamples = 1` for a single raster sample, or use `Sampling::single` to skip temporal accumulation.
 
 ## Cost
 
@@ -115,6 +113,18 @@ Reuse a prepared view for picking within the same frame.
 
 ## Limits
 
-Screen points lose depth. Pick with a ray and keep the original viewport.
+- **Parallel views in the Pipeline** need photometric raster. They do not work with active ray tracing, reverse depth or an atmosphere atlas.
+- **The forward Device** draws parallel views with `Sampling::single`. For `renderTo`, prepare the packet at the [target size](display.md) with a matching aspect.
+- **Precision.** `project`, `ray` and the image share one view matrix in single precision. Tens of thousands of units from the origin, positions and the view direction lose precision visibly. Keep coordinates near the camera with [world coordinates](../engine/world/README.md).
+- **Screen points lose depth.** Pick with a ray and keep the original viewport.
+- **No projection.** A perspective lens returns no value for points on or behind the eye plane. Points between the eye and the near plane project with `inside` false. A parallel lens places every finite point and reports points outside the clip range with `inside` false.
 
-[Compiled example](../examples/starter/template/main.cpp) · [How this was measured](progress.md)
+## When it fails
+
+- **`std::invalid_argument("Invalid render view")`.** `renderer.prepare` throws this for an invalid camera and keeps the previous history. `camera.valid()` gives the same answer without throwing. Check for a unit `forward`, a non-parallel `up`, positive finite clip planes and a finite non-negative `orthoHeight`, then retry.
+- **A valid-looking camera is rejected.** Its extent or matrices overflow or collapse: a denormal aspect or height, a perspective `nearClip * farClip` beyond the float range, or an eye so far out that `eye + forward` rounds back to `eye`. Bring the values into a normal float range.
+- **`draw` throws `std::invalid_argument` for a parallel view.** Active ray tracing, reverse depth or an atmosphere atlas is on. Use the settings above, or switch back to perspective with `orthoHeight = 0`.
+- **`project` returns no value.** The camera is invalid, the point is not finite or the result overflows.
+- **`ray` returns no value.** Its length overflows, for example with `farClip` near the largest float.
+
+[Compiled example](../examples/starter/template/main.cpp) · [How this was measured](progress.md) · [How it works](engineering/how-it-works.md#cameras-and-projection)

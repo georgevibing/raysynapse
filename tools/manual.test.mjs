@@ -7,6 +7,7 @@ import { posix as path } from 'node:path';
 import { Marked } from 'marked';
 import { pages } from '../website/docs.mjs';
 import { featureMatrix, update } from './features.mjs';
+import { activation, shape, tables } from './guides.mjs';
 import { rules, pipeline } from './raster-options.mjs';
 
 const read = f => readFileSync(f, 'utf8').replaceAll('\r\n','\n');
@@ -87,8 +88,7 @@ test('the feature matrix accounts for every switch and the actual starter tiers'
   assert.throws(()=>featureMatrix(rules,pipeline,read('examples/starter/template/raster.hpp').replace('1024, 80','1024, 81')),/tiers changed/);
   const choose=read('docs/choose.md');
   for (const name of ['fog','ambient-occlusion','reflections','indirect-light','meshes','terrain','shaders']) {
-    const top=read('docs/'+name+'.md').split('\n\n')[1];
-    assert(top.includes('raster.hpp') && choose.includes(top),name);
+    assert(activation(read('docs/'+name+'.md'), choose),name);
   }
 });
 test('every opt-in links to activation instructions shared with the settings guide', () => {
@@ -99,15 +99,31 @@ test('every opt-in links to activation instructions shared with the settings gui
     const guide = row.match(/\]\(([-a-z]+\.md)(?:#[^)]*)?\)/)?.[1];
     assert(guide, row);
     pages.add(guide);
-    const intro = read('docs/' + guide).split('\n## ')[0].split('\n\n');
-    assert(intro[1].includes('raster.hpp') && choose.includes(intro[1]), guide);
-    assert(intro.some(p => p.startsWith('Medium and High already give you sun cascades')), guide);
+    assert(activation(read('docs/' + guide), choose), guide);
   }
   assert(pages.size >= 14);
   for (const [guide, key] of [['meshes', 'q.materialMaps'], ['game-api', 'q.sceneSamples']]) {
     const paragraph = read('docs/' + guide + '.md').split('\n\n').find(p => p.includes(key));
     assert(paragraph && choose.includes(paragraph), guide);
   }
+});
+// AGENTS.md, "Guides have one shape".
+test('every feature guide has the same five parts', () => {
+  // Guides another run is editing. Remove a name here in the change that brings its guide into shape.
+  const waiting = ['fog', 'ambient-occlusion', 'reflections', 'indirect-light', 'lighting-motion'];
+  const features = pages.filter(([group, id]) => group === 'Features' && !tables.includes(id));
+  assert(features.length >= 50);
+  for (const [, id, , file] of features) {
+    const problems = shape(read(file));
+    if (waiting.includes(id)) assert(problems.length, id + ' now has the shape. Remove it from the waiting list');
+    else assert.deepEqual(problems, [], id + '. Run node tools/guides.mjs ' + id);
+  }
+  const good = read('docs/sun-shadows.md');
+  assert(shape(good.replace('\n## When it fails\n', '\n## Recovery\n')).length);
+  assert(shape(good.replace('\n## Cost\n', '\n## Later\n').replace('\n## Limits\n', '\n## Cost\n').replace('\n## Later\n', '\n## Limits\n')).length);
+  assert(shape(good.replace('\n\n## Turn it on\n', '\n\nA second paragraph before the first section, which a guide may not have.\n\n## Turn it on\n')).length);
+  assert(shape(good.replace('\n## Cost\n', '\n#### Deep\n\n## Cost\n')).length);
+  assert(shape(good + '\n' + 'word '.repeat(1500)).length);
 });
 test('the engineering record keeps its trial entries', () => {
   const count = text => (text.match(/^## /gm)||[]).length;

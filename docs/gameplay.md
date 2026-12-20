@@ -1,10 +1,14 @@
 # Spawn, style and pick actors
 
-Build the meshes once, then reuse them as actors while the game runs. [`gameplay.hpp`](../engine/render/gameplay.hpp) adds pooled actors, per-actor looks and indexed CPU picking to any scene from [`MeshBuilder`](meshes.md). It needs GLM and the `engine::render` target. The caller supplies every mesh, material, transform and rule.
+Build the meshes once, then reuse them as actors while the game runs. Spawn and destroy them from pools, tint, flash or fade each one, find the one under a ray and attach an item to a joint. Your game supplies every mesh, material, transform and rule.
 
-## Run a complete example
+## Use it
 
-Link `engine::render` as shown in [the build guide](build.md#integrate-with-cmake). This program owns its geometry, spawns one actor, picks it through the camera and fades it. It prints `Transparent draws: 1`.
+[`gameplay.hpp`](../engine/render/gameplay.hpp) works with any scene from [`MeshBuilder`](meshes.md). It needs GLM and the `engine::render` target. Link `engine::render` as shown in [the build guide](build.md#integrate-with-cmake).
+
+### Run a complete example
+
+This program owns its geometry, spawns one actor, picks it through the camera and fades it. It prints `Transparent draws: 1`.
 
 ```cpp
 #include <engine/render/gameplay.hpp>
@@ -52,18 +56,16 @@ int main() {
 
 To draw on a device, pass the same policy as the fourth argument of [`gpu::Pipeline::draw`](../engine/device/README.md).
 
-## Follow the frame order
+### Follow the frame order
 
 1. Call `spawn`, `move`, `style` and `destroy` as game logic runs. These calls stage changes.
 2. Call `world.update()` once. It commits the changes and recomputes all world matrices, so it replaces `scene.updateWorld()`.
 3. Call `picker.refit()` if `picker.stale()` is true.
 4. Pick, then call `prepare` or `draw` for each view.
 
-Until `update()`, renderers and pickers keep seeing the last committed state. A destroyed handle becomes invalid at once, while its meshes stay on screen until the update. Two calls take effect immediately. `world.pool` hides its slots, and `world.sceneLayers(bits)` changes the layers of draws outside every pool.
+Until `update()`, renderers and pickers see the last committed state, and a destroyed actor stays on screen. A few things apply at once: a destroyed handle is invalid, `world.pool` hides its slots, `world.sceneLayers(bits)` changes the layers of draws outside every pool, and `world.actor(draw)` names the current owner, including a staged spawn or destroy. So resolve `hit->draw` before staging more changes.
 
-`world.actor(draw)` reports the current owner at once, including a staged spawn or destroy. If a slot is recycled and you pick before `update()`, the ray meets the old geometry and the lookup names the new actor. Commit and refit first, then resolve `hit->draw` before staging more changes.
-
-## Create pools
+### Create pools
 
 `world.pool(nodeIndices)` takes the root node of each slot. Read indices from `b.group(...).index()` or `b.mesh(...).index()` before `finish()`. A slot owns its root and all descendants. One World can hold several pools.
 
@@ -73,11 +75,9 @@ Until `update()`, renderers and pickers keep seeing the last committed state. A 
 | Each slot contains at least one draw | `std::invalid_argument` |
 | Slots in a pool share one node tree, draw order and set of index ranges. Materials may differ. | `std::invalid_argument` |
 
-Register each shape once with `b.geometry(...)` and use that same handle in every slot. Calling `b.mesh(Geometry, ...)` per slot stores a new index range each time, and `pool` rejects the mismatch even when the shapes are identical.
+Register each shape once with `b.geometry(...)` and use that handle in every slot. Calling `b.mesh(Geometry, ...)` per slot stores a new index range each time, and `pool` rejects the mismatch even when the shapes are identical. Leave the `local` and `visible` fields of slot roots to the World. Other nodes remain yours to edit before `update()`.
 
-A rejected pool changes nothing. Leave the `local` and `visible` fields of slot roots to the World. Other nodes remain yours to edit before `update()`.
-
-## Control actors
+### Control actors
 
 | Call | Behaviour |
 |---|---|
@@ -92,7 +92,7 @@ A rejected pool changes nothing. Leave the `local` and `visible` fields of slot 
 | `actor(draw)` | Current occupant of the slot owning that draw. Empty for other scene draws and free slots. |
 | `capacity(pool)`, `live(pool)` | Registered slots and live actors. |
 
-Save styles and transforms by copy. Adding another pool can invalidate the returned references. A copy also lets you change one field and keep the rest.
+Save styles and transforms by copy, because adding another pool can invalidate the returned references. A copy also lets you change one field and keep the rest.
 
 ```cpp
 auto look = world.style(actor);
@@ -100,11 +100,7 @@ look.opacity = .5f;
 world.style(actor, look);
 ```
 
-`local` is relative to the parent of the slot root. Transforms must be finite and affine with a positive determinant, so bake mirrors into the geometry. The product with the parent’s last committed world matrix is checked too. A rejected call leaves the actor as it was.
-
-`update()` also checks the world matrix of every node in a live slot that moved or is activating. Use `visible` to hide a child node, since a zero scale is rejected. A failed update throws `std::invalid_argument`, writes nothing and keeps the changes staged. Correct the transform or destroy the actor, then call it again. Nodes outside pools remain yours to validate.
-
-An `Actor` carries a World identity, a slot and a generation. Reusing a slot advances the generation, so old handles stay invalid. Handles from another or destroyed World are rejected. A slot is retired when its 32-bit generation runs out.
+`local` is relative to the parent of the slot root. Transforms must be finite and affine with a positive determinant, also after multiplying by the parent's last committed world matrix. Bake mirrors into the geometry. Hide a child node with `visible`, since a zero scale is rejected.
 
 ### Style fields
 
@@ -119,17 +115,15 @@ An `Actor` carries a World identity, a slot and a generation. Reusing a slot adv
 
 `visible = false` and `opacity = 0` both hide the actor from rendering, shadows and picking. A hidden actor stays alive and keeps its slot.
 
-Pass the same mask to `world.policy(mask)` and the picker to get matching visibility. Draws outside every pool use the layers given to `game::World world(scene, layers)`, which default to 1. Node visibility applies to both. The default `ScenePolicy` skips free and hidden slots and ignores layers, colours and opacity.
+Pass the same mask to `world.policy(mask)` and the picker to get matching visibility. Draws outside every pool use the layers given to `game::World world(scene, layers)`, 1 by default. The default `ScenePolicy` skips free and hidden slots and ignores layers, colours and opacity. For host rules, derive from `game::Policy` and call its `configure` first. A custom packet's `classify` reads `style.blend` for the effective blend state.
 
-To add host rules, derive from `game::Policy` and call its `configure` first. A custom packet’s `classify` should read `style.blend` for the effective blend state.
+### Keep motion history correct
 
-## Keep motion history correct
+A spawn or a teleport restarts motion history for that actor only. A view that skipped the respawn frame applies the restart when it next renders. Colour and opacity changes do not reset temporal colour history.
 
-Each renderer remembers the last spawn or teleport it saw for every draw. On a change it sets `Instance::previous` to the current transform for one frame. Other actors keep their history. A view that skipped the respawn frame applies the restart when it next renders. Changes to colour or opacity do not reset temporal colour history.
+The restart covers rigid node transforms. If your deformed vertices store previous positions, write the current pose as the previous pose on the spawn or teleport frame.
 
-The restart covers rigid node transforms. If your deformed vertices store previous positions, you must reset those too. Write the current pose as the previous pose on the spawn or teleport frame.
-
-## Pick actors
+### Pick actors
 
 `picker.raycast(ray, mask)` returns the nearest visible triangle as `std::optional<MeshHit>`. Add a predicate to skip draws, such as the parts of the shooter.
 
@@ -139,9 +133,7 @@ const auto hit = picker.raycast(ray, mask, [&](std::size_t draw) {
 });
 ```
 
-Picking tests the CPU triangles in `Scene` and skips any draw whose bounds the ray misses. Each draw’s local `minimum` and `maximum` must therefore enclose every vertex, including deformed ones. Equal distances resolve to the lowest draw, then the lowest triangle.
-
-A surface shader that [moves vertices on the GPU](shaders.md#move-the-surface) does not change what the picker sees. Rays meet the rest shape, after CPU skinning and morphs. When a hit must follow the moved surface, run the same offset on the CPU: for a hit at mesh position `p`, compute the moved point and compare it with the ray. Or move a separate collision mesh on the CPU.
+Picking tests the CPU triangles in `Scene` and skips any draw whose bounds the ray misses. Each draw's local `minimum` and `maximum` must enclose every vertex, including deformed ones. Rays need a finite origin, a unit direction and a positive finite distance. Equal distances resolve to the lowest draw, then the lowest triangle.
 
 Choose the query by how many rays share one committed update.
 
@@ -151,17 +143,11 @@ Choose the query by how many rays share one committed update.
 | Many rays per update, or draws that rarely move | `picker.refit()` once, then `picker.raycast`. The refit visits every draw and each ray searches the tree. |
 | Many actors have moved far since the last build | `picker.rebuild()`. Refits keep the old tree shape, so rays may visit more boxes. Results are the same. |
 
-Both queries return the same hit on a refitted picker, and `game::same(a, b)` compares them. Time both on your own scene to find the crossover.
+Both queries return the same hit on a refitted picker, and `game::same(a, b)` compares them. Time both on your scene.
 
-`refit()` rebuilds by itself when the set of active draws changes. `picker.rebuildCount()` counts completed builds and `picker.stats()` reports the draws, nodes and depth of the tree. If the count climbs every frame, spawns and destroys are forcing builds. Hiding an actor with `visible` keeps its slot active and avoids one.
+Style changes need `world.update()` only. Direct edits to vertices or draw bounds need `world.touch()` and a refit. `update()` notices a new `scene.deform.revision`.
 
-Style changes need `world.update()` only. Direct edits to vertices or draw bounds need `world.touch()` and a refit. A new `scene.deform.revision` is noticed by `update()`.
-
-A stale picker throws `std::logic_error` with both revisions. Bad bounds make the refit throw and leave the picker unusable until a later refit succeeds. Adding or removing nodes or draws throws `std::invalid_argument`. Editing a node’s parent or a draw’s node is caught by the next `update()`. Rebuild the World, pickers and renderers after such a change. Rays need a finite origin, a unit direction and a positive finite distance.
-
-The picker reserves its storage at construction. The spatial index is per draw, and a candidate draw still tests all of its triangles. Refits and queries allocate only to report an error. A predicate may allocate if your code does.
-
-## Attach an item to a joint
+### Attach an item to a joint
 
 [`attachments.hpp`](../engine/animation/attachments.hpp) is header-only and needs no animation library.
 
@@ -172,35 +158,33 @@ const auto hand = engine::animation::attachment(actorWorld, player.joints(), bon
 world.move(item, hand);
 ```
 
-The result is `actorWorld * joints[boneIndex] * offset`. A bone outside the array throws `std::out_of_range`, including the `-1` returned by a failed `Rig::bone` lookup. Nonfinite or projective matrices throw `std::invalid_argument`. The move above suits an item whose slot root has no parent. For a parented slot, multiply by the inverse of the parent’s world matrix first. The helper accepts mirrored matrices and `World::move` rejects them.
-
-## Lifetimes and limits
-
-- The scene must outlive the World. The World must outlive its pickers and policies. World and scene stay at fixed addresses.
-- Use one thread at a time for a World and its pickers.
-- Topology is fixed. Size each pool for the most actors you need at once.
-- Transparent draws sort by draw centre. Parts of a faded actor can show through one another.
-- A fade scales a cutout material’s alpha cutoff by the same opacity, so the authored mask keeps its shape.
-- Alpha masks, GPU skinning and GPU displacement need a host hit test.
-
-## Run the tests
-
-The [tests](../engine/render/gameplay-tests.cpp) cover handles, rejected input, visibility, fades, shadow page updates, two-view history, indexed and linear picks, recovery and attachments. They link only `engine::render`. Use a C++23 toolchain.
-
-```sh
-cmake -S engine -B out/gameplay -DCMAKE_BUILD_TYPE=Release
-cmake --build out/gameplay --config Release --target engine-gameplay-tests
-ctest --test-dir out/gameplay -C Release -R engine-gameplay-tests --output-on-failure
-```
-
-These checks run on the CPU. Inspect fades and motion on your target device before shipping.
+The result is `actorWorld * joints[boneIndex] * offset`. The move above suits an item whose slot root has no parent. For a parented slot, multiply by the inverse of the parent's world matrix first.
 
 ## Cost
 
-Keep transient event queues bounded in the update loop.
+- **Memory.** The picker reserves its storage at construction. Refits and queries allocate only to report an error. A predicate may allocate if your code does.
+- **Picking.** The spatial index is per draw, so a candidate draw still tests all of its triangles. A refit visits every draw.
+- **Rebuilds.** `refit()` rebuilds when the set of active draws changes. If `picker.rebuildCount()` climbs every frame, spawns and destroys are forcing builds: hide actors with `visible` instead, which keeps the slot active. `picker.stats()` reports the draws, nodes and depth of the tree.
 
 ## Limits
 
-Your game owns physics and input policy. Validate object handles after removal.
+- **Lifetimes.** The scene outlives the World, and the World its pickers and policies, all at fixed addresses. Use one thread at a time for a World and its pickers.
+- **Fixed topology.** Size each pool for the most actors you need at once.
+- **Handles.** Reusing a slot invalidates its old handles. A slot is retired when its 32-bit generation runs out.
+- **Transparency.** Transparent draws sort by draw centre, so parts of a faded actor can show through one another. A fade scales a cutout material's alpha cutoff by the same opacity, so the mask keeps its shape.
+- **The picker sees the CPU shape.** Alpha masks, GPU skinning and GPU displacement, including a surface shader that [moves vertices on the GPU](shaders.md#move-the-surface), need a host hit test. Run the same offset on the CPU and compare the moved point with the ray, or move a separate collision mesh.
+- **Mirrors.** The attachment helper accepts mirrored matrices and `World::move` rejects them.
+- **Your game owns** physics and input policy.
 
-[Compiled example](../examples/starter/template/main.cpp) · [How this was measured](progress.md)
+## When it fails
+
+- **A pool is rejected.** `world.pool` throws `std::invalid_argument` for the rules in the table and changes nothing.
+- **A call is rejected.** `spawn` on a full pool throws `std::length_error`. A bad transform leaves the actor as it was. Handles from another or a destroyed World are rejected.
+- **`update()` throws `std::invalid_argument`.** A moved or activating node in a live slot has a bad world matrix. Nothing is written and the changes stay staged. Correct the transform or destroy the actor, then call it again. Nodes outside pools remain yours to validate.
+- **A pick names the wrong actor.** A slot was recycled before `update()`: the ray met the old geometry and the lookup named the new actor. Commit and refit before picking.
+- **The picker throws `std::logic_error`.** It is stale, and the message gives both revisions.
+- **The refit throws.** A draw's bounds are bad. The picker stays unusable until a later refit succeeds.
+- **The scene changed shape.** Adding or removing nodes or draws throws `std::invalid_argument`. A new parent for a node or a new node for a draw is caught by the next `update()`. Rebuild the World, pickers and renderers.
+- **The attachment throws.** A bone outside the array throws `std::out_of_range`, including the `-1` of a failed `Rig::bone` lookup. Non-finite or projective matrices throw `std::invalid_argument`.
+
+[Compiled example](../examples/starter/template/main.cpp) · [How this was measured](progress.md) · [How it works](engineering/how-it-works.md#pick-pool-and-attach)

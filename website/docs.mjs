@@ -37,7 +37,7 @@ const sources = [
   ["Features", "Image", "finish", "Bloom and colour", "docs/finish.md", "Glow, tone and the final look of the frame."],
   ["Features", "Image", "hdr-display", "HDR screens", "docs/hdr-display.md", "Brighter highlights on screens that can show them."],
   ["Features", "Image", "lighting-motion", "Stable detail in motion", "docs/lighting-motion.md", "Keep thin detail and small lights steady while the camera moves."],
-  ["Features", "Image", "optics", "Camera settings", "docs/optics.md", "Aperture, shutter and sensitivity, like a real camera."],
+  ["Features", "Image", "optics", "Camera settings", "docs/optics.md", "Lens, exposure and clean edges for a studio camera."],
   ["Features", "Image", "game-optics", "Focus and motion blur", "docs/game-optics.md", "Depth of field and blur for a game camera."],
   ["Features", "Image", "cameras", "Cameras and projection", "docs/cameras.md", "Perspective, orthographic and screen-to-world maths."],
   ["Features", "Image", "display", "Second views, HUD and vsync", "docs/display.md", "Draw to a texture, add a HUD and control presentation."],
@@ -59,7 +59,7 @@ const sources = [
   ["Features", "Worlds", "terrain", "Terrain", "docs/terrain.md", "Ground from a height map."],
   ["Features", "Worlds", "lod", "Level of detail", "docs/lod.md", "Simpler models in the distance."],
   ["Features", "Worlds", "culling", "Culling", "docs/culling.md", "Skip what the camera cannot see."],
-  ["Features", "Worlds", "weather", "Weather", "docs/weather.md", "Rain, wind and wet surfaces."],
+  ["Features", "Worlds", "weather", "Weather", "docs/weather.md", "Rain, snow, dust and fire as particles you can replay."],
   ["Features", "Effects", "gpu-particles", "GPU particles", "docs/gpu-particles.md", "Large numbers of particles simulated on the GPU."],
   ["Features", "Effects", "particle-batch", "Managed particles", "docs/particle-batch.md", "Particles the pipeline sorts and draws for you."],
   ["Features", "Effects", "fx-runtime", "Emitters", "docs/fx-runtime.md", "Start, stop and place particle effects in a game."],
@@ -137,6 +137,7 @@ const sources = [
   ["Engineering record", "", "qualification", "Acceptance tests", "docs/qualification.md", "The gates a feature must pass."],
   ["Engineering record", "", "progress", "Test log", "docs/progress.md", "Every measured result, newest first."],
   ["Engineering record", "", "measurements", "Feature measurements", "docs/engineering/measurements.md", ""],
+  ["Engineering record", "", "how-it-works", "How the features work", "docs/engineering/how-it-works.md", "The technique behind each feature guide."],
   ["Engineering record", "", "phase-review", "Phase 1 and 2 review", "docs/engineering/phase-review.md", ""],
   ["Engineering record", "", "temporal-quality", "Temporal detail and memory budgets", "docs/engineering/temporal-quality.md", ""],
   ["Engineering record", "", "temporal-plan", "Temporal reconstruction plan", "docs/engineering/temporal-plan.md", ""],
@@ -468,7 +469,7 @@ ${brand(root)}<nav aria-label="Site"><a href="${root}docs/">Guides</a><a href="$
 <div class="layout"><nav id="chapters" aria-label="Guides">${chapters(id, root)}</nav>
 <main id="main">${trail ? `<p class="trail">${trail}</p>` : ""}
 <article>${body}</article>${jumps}</main>
-<aside>${toc.length ? "<p>On this page</p>" : ""}${toc.map(([a,t,d])=>`<a ${d===3?'class="sub" ':""}href="#${a}">${t}</a>`).join("")}${side}</aside></div>
+<aside>${toc.length ? "<p>On this page</p>" : ""}${toc.map(([a,t,d])=>`<a ${d===3?(id.startsWith("api-")?'class="sub type" ':'class="sub" '):""}href="#${a}">${t}</a>`).join("")}${side}</aside></div>
 ${foot(root)}
 <dialog id="finder" aria-label="Search the guides"><div>${icon("search")}<input type="search" aria-label="Search the guides" placeholder="Search pages and sections" autofocus><button aria-label="Close search">${icon("close")}</button></div><ul></ul></dialog>
 <script type="module" src="${root}docs.mjs"></script></body></html>`;
@@ -552,8 +553,8 @@ export function docs(output) {
       let anchor = slug;
       for(let n=1;seen.has(anchor);n++) anchor=slug+"-"+n;
       seen.add(anchor);
-      // An API page lists its types, so a reader can jump to one.
-      if (depth===2 || (depth===3 && id.startsWith("api-"))) toc.push([anchor,esc(depth===3 ? label.split(" — ")[0] : label), depth]);
+      // An API page lists its types and a feature guide its tasks, so a reader can jump to one.
+      if (depth===2 || (depth===3 && (id.startsWith("api-") || group === "Features"))) toc.push([anchor,esc(depth===3 ? label.split(" — ")[0] : label), depth]);
       if (depth<=3) (hidden && group !== "Recipes" ? records : index).push([name,label,route(id)+"#"+anchor]);
       return `<h${depth} id="${anchor}">${title}<a class="hash" aria-label="Link to this section" href="#${anchor}">#</a></h${depth}>`;
     },
@@ -563,7 +564,8 @@ export function docs(output) {
   const rawMarkdown = readFileSync(source,"utf8") + appended(id);
   const summary = pages.find(page => page[1] === id)[5];
   // A feature guide opens with what the player gets, in the words of the map.
-  const body = parser.parse(rawMarkdown).replace(/<p>(?:\s|<a [^>]*><\/a>)*<\/p>\n?/g, "")
+  // A line that only names an old address keeps the address and takes no room.
+  const body = parser.parse(rawMarkdown).replace(/<p>((?:\s|<a [^>]*><\/a>)*)<\/p>\n?/g, (all, anchors) => anchors.trim())
    .replace("</h1>", () => "</h1>" + (group === "Features" && summary ? `<p class="lede">${esc(summary)}</p>` : ""));
   const at = visible.findIndex(page => page[1] === id);
   const jump = (other,dir) => other ? `<a href="${relative(other[1])}"><small>${dir}</small>${other[2]}</a>` : '<span></span>';

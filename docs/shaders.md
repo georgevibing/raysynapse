@@ -1,14 +1,14 @@
 # Write your own surface shader
 
+Change how a mesh looks, or move its vertices, with one Slang file. The stock lights, shadows, fog and display stay in place. A hole you cut in the surface also appears in its shadow, on Direct3D 12 and WebGPU.
+
+## Use it
+
+The [starter project](../examples/starter/README.md) has a [toon](../examples/starter/template/shaders/toon.slang), a [dissolve](../examples/starter/template/shaders/dissolve.slang) and a [wobble](../examples/starter/template/shaders/wobble.slang) shader running on your own model. The wobble [moves the vertices](#move-the-surface).
+
 **Vertex motion is a material choice.** The starter already sets `q.shaders = looks::shaders;` in `raster.hpp`. No tier or Effects switch controls it. Stage `engine_stage_material(game NAME wobble SOURCE shaders/wobble.slang VERTEX)` and select wobble with 3. Use 1 to restore the ordinary material. In your loop supply the same shader list and a matching material shader index and displacement bound. Motion cannot be inferred safely because an understated bound clips the moving silhouette.
 
-Medium and High already give you sun cascades, automatic exposure, subtle bloom and temporal antialiasing while walking. The player requests HDR output on a capable display and otherwise uses SDR.
-
-Change how a mesh looks with one Slang file. The stock lights, shadows, fog and display stay in place. A hole you cut in the surface also appears in its shadow. This works in the photometric raster [Pipeline](../engine/device/README.md) on Direct3D 12 and WebGPU without changes to the engine.
-
-The [starter project](../examples/starter/README.md) has a [toon](../examples/starter/template/shaders/toon.slang), a [dissolve](../examples/starter/template/shaders/dissolve.slang) and a [wobble](../examples/starter/template/shaders/wobble.slang) shader running on your own model. The wobble moves the vertices, as described in [Move the surface](#move-the-surface).
-
-## Draw stripes
+### Draw stripes
 
 Save this as `shaders/stripes.slang`. Both functions are required.
 
@@ -45,9 +45,11 @@ material.shader = 0;                        // Index into quality.shaders. -1 is
 material.parameters = {6, time * .2f, 0, 0}; // Your four numbers. Change them on any frame.
 ```
 
-Set `DrawStyle::parameters` in the draw policy instead to give two objects with one material different values.
+Pass time through `parameters`. Set `DrawStyle::parameters` in the draw policy instead to give two objects with one material different values.
 
-## What the functions receive
+With `shadowPages`, `engine_stage_material` compiles the soft filter. If you set `Quality::pageFilter` to another one, name it, for example `FILTERS compact` or `FILTERS soft compact hard`, and also call `engine_stage_page_filters(my_player)` for the stock surfaces.
+
+### What the functions receive
 
 `materialSurface` runs in the camera pass and in every shadow pass. Use `discard` or lower `s.alpha` below the material cutoff to cut both. `materialColor` runs in the camera pass after lighting and before fog. Return `lit` to keep the stock lighting.
 
@@ -68,17 +70,7 @@ Set `DrawStyle::parameters` in the draw policy instead to give two objects with 
 
 `view` points from the surface to the camera. `lit` is linear light already multiplied by the exposure, before fog and tone mapping. A white unlit surface at an exposure of 2 arrives as 2. Compare it with values you scale the same way.
 
-## Rules
-
-- Pass time through `parameters`. Cached shadow pages redraw when the parameters, material factors or map indices change. Maps replaced with `setMaterialMaps` redraw them too.
-- `position` and `normal` in a shadow pass describe the same surface point. The view direction is not available there, so a camera-dependent `discard` is not supported.
-- Use up to 16 shaders. Names take lowercase letters, digits and underscores, up to 32 characters.
-- The name `terrain_layers` is reserved for the engine's [terrain layer program](terrain.md#layers). `engine_stage_material` refuses it; stage it with `engine_stage_terrain_layers`.
-- Every shader adds its own GPU programs. With `shadowPages`, `engine_stage_material` compiles the soft filter. If you set `Quality::pageFilter` to another one, name it, for example `FILTERS compact` or `FILTERS soft compact hard`, and also call `engine_stage_page_filters(my_player)` for the stock surfaces.
-- `Effects::filterNormals` still softens fine normal maps, but the extra pass that averages sun highlights inside a pixel runs only on the stock surface. Very fine maps can sparkle more.
-- Vertices move only in a shader staged with `VERTEX`. See [Move the surface](#move-the-surface).
-
-## Move the surface
+### Move the surface
 
 Add a third function to move vertices on the GPU, for water, cloth in the wind, a pulse or a squash. It is optional. A file without it compiles exactly as before.
 
@@ -102,7 +94,11 @@ material.parameters = {.25f, 3.1416f, 3, 0};
 material.displacement = .25f; // In mesh units, like the function. Culling and shadows grow by it.
 ```
 
-**Units.** The function works in mesh space, in the units the mesh was authored in, before the draw's world transform. Declare `Material::displacement` in the same units. A model drawn at a scale of 0.01, such as a file in centimetres, needs its reach and lengths divided by 0.01 to move by metres. The [starter's looks.hpp](../examples/starter/template/looks.hpp) converts its numbers with the model's scale. The Pipeline grows the world bounds by the declared reach times the draw's largest stretch, so a non-uniform scale such as (0.5, 2, 1) is covered by its long axis.
+- **Units.** The function works in mesh space, in the units the mesh was authored in, before the draw's world transform. Declare `Material::displacement` in the same units, from 0 to 10000. A model drawn at a scale of 0.01, such as a file in centimetres, needs its reach and lengths divided by 0.01 to move by metres. The [starter's looks.hpp](../examples/starter/template/looks.hpp) converts its numbers with the model's scale.
+- **Bounds.** Culling and shadows use the world bounds grown by the declared reach times the draw's largest stretch. A policy can add to `DrawStyle::padding`, which starts at that world value.
+- **Keep the surface closed.** A hard edge, a UV seam or the join between two parts stores the same position twice. Derive the offset from `position`, `time` and `parameters` only. An offset along `normal` or from `uv` opens a crack at every such seam.
+- **Keep the normal yourself.** `MaterialVertex` starts with the posed `position`, `normal` and `tangent`. Change them in mesh space. The engine does not recompute the normal. [wobble.slang](../examples/starter/template/shaders/wobble.slang) shows how to turn it with the shape.
+- **Every pass sees the same shape.** The function runs after skinning and morphs. Shadows and motion vectors follow the moved surface.
 
 | `MaterialVertexInput` | Meaning |
 | --- | --- |
@@ -112,31 +108,25 @@ material.displacement = .25f; // In mesh units, like the function. Culling and s
 | `time` | `ViewInput::time` in seconds. A 32-bit float steps by about 1 ms after 2 hours and 8 ms after 18 hours. Keep it small: wrap it at a period of your motion, or pass the time since the effect started |
 | `origin` | World position of the draw's origin, to vary the motion between copies |
 
-`MaterialVertex` starts with the posed `position`, `normal` and `tangent`. Change them in mesh space. Keep the normal of a moved surface yourself, as in [wobble.slang](../examples/starter/template/shaders/wobble.slang). The engine does not recompute it.
+## Cost
 
-**Keep the surface closed.** A hard edge, a UV seam or the join between two parts stores the same position twice, with a different normal or UV. Vertices that share a position must move the same way, so derive the offset from `position`, `time` and `parameters` only. An offset along `normal` or from `uv` opens a crack at every such seam. The starter's wobble pushes away from the model's vertical axis for this reason. Moving the normal and tangent with the shape needs the derivative of the offset. The wobble shows the Jacobian and its cofactor, which turns the normal.
+- **Programs.** Every shader adds its own GPU programs. A save can exceed two seconds. A Pipeline without moving shaders keeps its stock programs and output.
+- **Shadow pages.** Cached shadow pages redraw when the parameters, material factors or map indices change. Maps replaced with `setMaterialMaps` redraw them too.
+- **Moving surfaces.** A moving draw runs the function twice in the camera pass and once in each shadow pass. While its time or parameters change, the shadow pages its padded bounds touch redraw every frame. Pages it cannot reach stay cached. A draw whose shader stays on the same time and parameters redraws nothing. In the starter, a wobbling robot redraws the pages around it, the same as a walking one.
 
-**Every pass sees the same shape.** The camera pass (`material-<name>-scene-vs`), the sun map (`-light-vs`) and the shadow pages (`-page-vs`) run the function, so the sun and local shadows follow the moved surface. The same programs serve 1 and 4 samples, display targets and the layer view. The forward `Device` draws the rest shape.
+## Limits
 
-**Motion vectors.** The vertex program evaluates displacement twice using the current and previous position, time, parameters and mesh origin. Pipeline remembers each draw's parameters per view. With [temporal reconstruction](lighting-motion.md), switching a vertex function, editing a draw or changing its history stamp rejects that draw's previous sample. Set `ViewInput::cut` when you teleport the camera or jump the time. Both evaluations use the current `normal`, `tangent`, `uv` and `color`. For accurate motion, derive displacement from position, time, parameters and origin. Animated texture coordinates have no separate geometric velocity. Use a changed history stamp to invalidate a surface when its material jumps.
+- **Photometric raster Pipeline only.** The forward `Device` draws the stock surface, ignores `shader` and draws the rest shape.
+- **Unsupported combinations.** The Pipeline rejects `Quality::shaders` together with ray tracing, the sky atmosphere, sample-rate cutouts, joint filtering or the experimental lighting options. `Quality::computeBend` cannot be combined with a moving shader. The message names the conflict.
+- **16 shaders.** Names take lowercase letters, digits and underscores, up to 32 characters. `Quality::lobes` uses one of the 16 slots, so a pipeline with lobes takes at most 15 host shaders.
+- **Reserved name.** `terrain_layers` is the engine's [terrain layer program](terrain.md#layers). `engine_stage_material` refuses it. Stage it with `engine_stage_terrain_layers`.
+- **Lobes.** A material with both `shader` and [lobes](meshes.md#glass-cloth-and-brushed-metal) draws your shader without its glass, sheen or specular, so a game can switch a cloth or glass model to a host look and back. The brush direction in `Instance.detail.xy` is shared: glTF anisotropy and the library brush both write it, and your shader can read it there.
+- **Shadow passes have no view direction.** `position` and `normal` in a shadow pass describe the same surface point. The view direction is not available there, so a camera-dependent `discard` is not supported.
+- **Fine normal maps.** `Effects::filterNormals` still softens them, but the extra pass that averages sun highlights inside a pixel runs only on the stock surface. Very fine maps can sparkle more.
+- **Picking uses the rest shape.** So do [`game::Picker`](gameplay.md) and the CPU bounds. For a hit that follows the surface, evaluate the same offset on the CPU at the hit point, or move a separate collision shape on the CPU.
+- **Animated texture coordinates** have no separate geometric velocity.
 
-**Bounds.** Culling, the sun map's caster list and the choice of shadow pages use the world bounds grown by `Material::displacement` times the draw's largest stretch. It must be from 0 to 10000 mesh units. `MeshBuilder::material` and `prepare` reject anything else, or a reach that is not finite in world space, and name the material. A policy can add to `DrawStyle::padding`, which starts at that world value. Moving a vertex further than you declared is a host error. The camera then culls the draw when its rest bounds leave the view. The sun map loses its shadow when the rest bounds leave the sun box. A shadow page draws the surface only if the rest bounds reach the page, so the shadow vanishes under a page that does not hold them, and can remain from a coarse page that does. Which one you get changes as the camera moves. To see the declared reach, draw the padded bounds with [debug lines](draw-tools.md): `lines.box(draw.minimum - reach, draw.maximum + reach, node.world, colour, 2)`, with `reach` in mesh units as declared. A surface that leaves the box has a reach that is too small.
-
-**Order.** CPU skinning, morphs and GPU skinning come first. The function then moves the posed vertex. `Quality::computeBend` cannot be combined with a moving shader. The Pipeline refuses it and names both settings.
-
-**Cost.** A moving draw runs the function twice in the camera pass and once in each shadow pass. While its time or parameters change, the shadow pages its padded bounds touch redraw every frame. Pages it cannot reach stay cached. A draw whose shader stays on the same time and parameters redraws nothing. kit-check measures this: with the wave 24 m from the camera, 4 of 10 pages redraw when it moves and none when it stops. In the starter, a wobbling robot redraws the pages around it, the same as a walking one. A Pipeline without moving shaders keeps its stock programs and output.
-
-**Picking** with [`game::Picker`](gameplay.md) and the CPU bounds use the rest shape. For a hit that follows the surface, evaluate the same offset on the CPU at the hit point, or move a separate collision shape on the CPU.
-
-kit-check [compares a travelling wave](../examples/kit-check/README.md#moving-surfaces) with the analytic curve on both GPU backends.
-
-The hook works in the same space as shipped engines: the Position block of Unity's [Shader Graph vertex context](https://docs.unity3d.com/Packages/com.unity.shadergraph@17.0/manual/Built-In-Blocks.html) is an object-space position, and Godot's [`VERTEX` in `vertex()`](https://docs.godotengine.org/en/stable/tutorials/shaders/shader_reference/spatial_shader.html) is in model space by default. Both pages leave culling bounds and motion vectors to other settings.
-
-## Where it does not apply
-
-A material with both `shader` and [lobes](meshes.md#glass-cloth-and-brushed-metal) draws your shader without its glass, sheen or specular, so a game can switch a cloth or glass model to a host look and back. The brush direction in `Instance.detail.xy` is shared: glTF anisotropy and the library brush both write it, and your shader can read it there. `Quality::lobes` uses one of the 16 shader slots, so a pipeline with lobes takes at most 15 host shaders.
-
-The forward `Device` draws the stock surface and ignores `shader`. The Pipeline rejects `Quality::shaders` together with ray tracing, the sky atmosphere, sample-rate cutouts, joint filtering or the experimental lighting options. The message names the conflict. Leave `Quality::shaders` empty to turn the feature off. The output is then identical to a build without it.
+## When it fails
 
 | Message | What to do |
 | --- | --- |
@@ -150,14 +140,9 @@ The forward `Device` draws the stock surface and ignores `shader`. The Pipeline 
 | A CMake warning that the source defines `materialVertex` | Add `VERTEX` to `engine_stage_material`. Without it the function is not run |
 | A CMake error that the source has no `materialVertex` | Define the function, or remove `VERTEX` |
 
-[kit-check](../examples/kit-check/README.md) compares these paths on both GPU backends.
+- **A moving surface pops out of view or loses its shadow.** It moves further than `Material::displacement` declares, which is a host error. To see the declared reach, draw the padded bounds with [debug lines](draw-tools.md): `lines.box(draw.minimum - reach, draw.maximum + reach, node.world, colour, 2)`, with `reach` in mesh units as declared. A surface that leaves the box has a reach that is too small.
+- **A moved surface cracks at its seams.** The offset depends on `normal` or `uv`. Derive it from `position`, `time` and `parameters` only.
+- **After a teleport or a time jump.** Set `ViewInput::cut` when you teleport the camera or jump the time. Use a changed history stamp to invalidate a surface when its material jumps.
+- **Turn it off.** Leave `Quality::shaders` empty. The output is then identical to a build without it.
 
-## Cost
-
-A vertex hook can run again for sun and page shadows. A save can exceed two seconds.
-
-## Limits
-
-Update the displacement bound. A shader override on a lobed material suppresses the lobes.
-
-[Compiled example](../examples/meridian/main.cpp) · [How this was measured](progress.md)
+[Compiled example](../examples/meridian/main.cpp) · [How this was measured](progress.md) · [How it works](engineering/how-it-works.md#your-own-shaders)

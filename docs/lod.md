@@ -1,8 +1,12 @@
 # Draw distant meshes with fewer triangles
 
-Generate simpler versions of your own mesh, then let each camera pick one by its error in pixels. The [LOD header](../engine/render/lod.hpp) is opt-in C++23 and needs only GLM. Start with [a mesh and material](meshes.md).
+Generate simpler versions of your own mesh once while loading. Each camera then picks the level whose error on screen stays within a pixel budget, so near objects keep their full detail and far ones cost fewer triangles.
 
-## Select a level for a camera
+## Use it
+
+The [LOD header](../engine/render/lod.hpp) is opt-in C++23 and needs only GLM. Start with [a mesh and material](meshes.md).
+
+### Select a level for a camera
 
 Save this as `main.cpp` and build it with the [mesh project](meshes.md#make-a-two-tone-kite). It prints the level and triangle count for a near and a far camera.
 
@@ -49,11 +53,9 @@ int main() {
 }
 ```
 
-In a game, create the chain once while loading. Keep each `Renderer` and `LodView` across frames and call `prepare` with a new `LodPolicy` every frame. The [two-camera example](../examples/lod/main.cpp) adds material sections, UV seams, several placements and different settings.
+In a game, create the chain once while loading. Keep each `Renderer` and `LodView` across frames and call `prepare` with a new `LodPolicy` every frame. The hardware pipeline accepts the same policy as the fourth argument of `draw`. The [two-camera example](../examples/lod/main.cpp) adds material sections, UV seams, several placements and different settings.
 
-**Always pass the policy.** The scene stores every level as a draw. Without `LodPolicy` all levels appear on top of each other. The hardware pipeline accepts the same policy as the fourth argument of `draw`.
-
-## Choose the levels
+### Choose the levels
 
 Pass `LodSettings` as the third argument of `generateLods`.
 
@@ -66,25 +68,25 @@ Pass `LodSettings` as the third argument of `generateLods`.
 | `maxFaceTurn` | 1 | Radians a face may rotate in a single collapse, below π |
 | `lockBorders` | false | Keep every open boundary vertex. Use it for tiles that must meet |
 
-Pass section index counts as the second argument for a mesh with several materials. Give `lodMaterials` one material per section. Every section survives in every level.
+**Several materials.** Pass section index counts as the second argument. Give `lodMaterials` one material per section. Every section survives in every level.
 
-Each entry in `chain.levels` has its triangle count, an `error` in local units and a `remap` from each original vertex to its replacement. Use the remap to move an attachment to a coarse vertex.
+**Attachments.** Each entry in `chain.levels` has its triangle count, an `error` in local units and a `remap` from each original vertex to its replacement. Use the remap to move an attachment to a coarse vertex.
 
-## Tune each view
+### Tune each view
 
 `LodView` takes a `LodSelection`.
 
-- `pixelError` is the allowed projected deviation, 1 pixel by default. Raise it to save triangles.
-- `hysteresis` delays coarsening until the error falls below the budget by this fraction, 0.25 by default. Refinement is immediate.
-- `minLevel` and `maxLevel` clamp the choice. Set `maxLevel` to 0 to draw the originals. A forced `minLevel` can exceed the pixel budget.
+| Setting | Default | Effect |
+|---|---|---|
+| `pixelError` | 1 | Allowed projected deviation in pixels. Raise it to save triangles |
+| `hysteresis` | 0.25 | Coarsening waits until the error falls below the budget by this fraction. Refinement is immediate |
+| `minLevel`, `maxLevel` | | Clamp the choice. `maxLevel` 0 draws the originals. A forced `minLevel` can exceed the pixel budget |
 
 Read `stats()` for selected triangles, switches and the worst projected error. Call `reset()` after a camera cut to discard the previous choice.
 
-Use one `LodView` per camera. Views can share a `LodSet` across threads after the last `add`, provided nothing edits the scene meanwhile. Never update one `LodView` from two threads.
+**One `LodView` per camera.** Views can share a `LodSet` across threads after the last `add`, provided nothing edits the scene meanwhile. Never update one `LodView` from two threads.
 
-Selection reads the view projection. An orthographic projection therefore selects by scale and ignores distance. If the bounding sphere crosses the eye plane, the finest allowed level is used.
-
-## Combine it with another policy
+### Combine it with another policy
 
 Pass your existing policy last. It runs first and its world matrices drive selection.
 
@@ -94,9 +96,28 @@ renderer.prepare(input, {}, r::LodPolicy(lods, view, materialPolicy));
 
 A named policy is held by reference and must outlive the call. A temporary is moved into the wrapper.
 
-## Fix a short or rejected chain
+## Cost
 
-Level 0 is always your input. If simplification is unsafe, the chain ends early and `chain.stop` gives the reason.
+- **Memory.** Extra mesh levels cost storage. In exchange distant objects draw less geometry.
+- **Draws.** Every placement adds one draw per level and section toward the 65,536 draw limit.
+- **CPU.** Hidden levels still cost CPU work per frame. Create the chain while loading, not during play.
+
+Triangle counts do not prove a faster frame. Measure your scene on hardware.
+
+## Limits
+
+- **The error covers original vertices only.** It does not bound every point inside a face, or changes in normals, UVs and texture detail. Inspect silhouettes and normal maps in motion.
+- **Some meshes barely reduce.** Flat-shaded meshes have their own vertices on every face. Pole fans and points where several seams meet also stay fixed.
+- **Levels pop.** They switch in a single frame without a fade. Keep silhouettes compatible across levels. Shadows use the level chosen by the camera.
+- **Cutout textures have no coverage test.** Compare foliage and fences before using a coarse level.
+- **Skinned meshes are measured in the input pose.** Shared vertices follow CPU deformation. Keep draw bounds current and test skinned meshes through their full motion. The player's skinning path has not been qualified with LOD.
+- **Projection decides.** An orthographic projection selects by scale and ignores distance. If the bounding sphere crosses the eye plane, the finest allowed level is used.
+- **`raycast` ignores policies** and can hit any level. Keep a separate scene for exact picking or collision.
+
+## When it fails
+
+- **All levels draw on top of each other.** The scene stores every level as a draw. Pass `LodPolicy` to every `prepare` and `draw`.
+- **The chain is shorter than you asked.** Level 0 is always your input. If simplification is unsafe, the chain ends early and `chain.stop` gives the reason.
 
 | `LodStop` | What to try |
 |---|---|
@@ -106,31 +127,8 @@ Level 0 is always your input. If simplification is unsafe, the chain ends early 
 | `noProgress` | Weld unneeded vertex splits or unlock borders |
 | `fragile` | Remove sections that contain only zero-area triangles, or split a mesh near the index limit |
 
-Invalid vertices, indices, sections or settings throw `std::invalid_argument`. If `LodSet::add` rejects a node, place it with `lodMaterials` and register it once. Rebuild the set after adding or removing nodes or draws.
+- **Input is rejected.** Invalid vertices, indices, sections or settings throw `std::invalid_argument`.
+- **`LodSet::add` rejects a node.** Place it with `lodMaterials` and register it once. Rebuild the set after adding or removing nodes or draws.
+- **Turn it off.** Set `maxLevel` to 0 to draw the originals.
 
-## Know the limits
-
-- The error covers original vertices. It does not bound every point inside a face, or changes in normals, UVs and texture detail. Inspect silhouettes and normal maps in motion.
-- Flat-shaded meshes barely reduce because every face has its own vertices. Pole fans and points where several seams meet also stay fixed.
-- Levels switch in a single frame without a fade. Shadows use the level chosen by the camera.
-- Cutout textures have no coverage test. Compare foliage and fences before using a coarse level.
-- Shared vertices follow CPU deformation, but errors are measured in the input pose. Keep draw bounds current and test skinned meshes through their full motion. The player’s skinning path has not been qualified with LOD.
-- `raycast` ignores policies and can hit any level. Keep a separate scene for exact picking or collision.
-- Every placement adds one draw per level and section toward the 65,536 draw limit. Hidden levels still cost CPU work per frame.
-- Triangle counts do not prove a faster frame. Measure your scene on hardware.
-
-## How it works
-
-Generation collapses edges in order of [quadric error](https://www.cs.cmu.edu/~garland/Papers/quadrics.pdf) and reuses existing vertices, so attributes are never averaged. Extra planes hold borders, seams and material boundaries in place. A collapse is rejected if it changes topology, turns a face too far, folds UVs or empties a section. Triangles with two corners at the same position appear only in level 0.
-
-After each level, the code measures the distance from every original position to nearby simplified faces. It retries twice with a tighter limit before giving up. The [tests](../engine/render/lod-tests.cpp) compare that error with an exhaustive search and cross the level boundaries in both directions.
-
-## Cost
-
-Extra mesh levels cost storage and reduce distant geometry work.
-
-## Limits
-
-Keep silhouettes compatible across levels to avoid popping.
-
-[Compiled example](../examples/lod/main.cpp) · [How this was measured](progress.md)
+[Compiled example](../examples/lod/main.cpp) · [How this was measured](progress.md) · [How it works](engineering/how-it-works.md#level-of-detail)

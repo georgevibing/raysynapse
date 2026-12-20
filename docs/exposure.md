@@ -1,8 +1,10 @@
 # Automatic exposure
 
-A photometric `gpu::Pipeline` can meter each view on the GPU and adapt its exposure like an eye. Walk from a dark room into daylight and the image starts too bright, then settles. The default is manual: `Lighting::exposure` sets the gain, as before.
+The renderer meters each view on the GPU and adapts its exposure like an eye. Walk from a dark room into daylight and the image starts too bright, then settles. Without it, `Lighting::exposure` sets a fixed gain.
 
 ## Turn it on
+
+The [starter](../examples/starter/template/main.cpp) uses it on Medium and High. Press **6** to switch it off and on. In your own loop, link `engine::device` and stage the shaders with `engine_stage_pipeline(game)`, `engine_stage_photometric(game)` and `engine_stage_output(game)` in CMake.
 
 ```cpp
 #include <engine/device/pipeline.hpp>
@@ -22,68 +24,59 @@ if (const auto reading = pipeline.exposure()) // Never waits. Empty until the GP
 
 Pass your frame time in `seconds` every frame. Zero holds the exposure, so a host that forgets it sees the exposure move only at cuts.
 
-Link `engine::device` and stage the shaders with `engine_stage_pipeline(game)`, `engine_stage_photometric(game)` and `engine_stage_output(game)` in CMake. The [starter](../examples/starter/template/main.cpp) uses this on Medium and High. Press **6** to switch it off and on.
-
-## Controls
-
-Every field is in `gpu::Exposure`. Rejected values throw `std::invalid_argument` naming the field. The previous frame stays drawable.
-
-| Field | Unit | Default | Range | What it does |
+| `gpu::Exposure` | Unit | Default | Range | What it does |
 |---|---|---|---|---|
 | `mode` | | `manual` | `manual`, `automatic` | Manual uses `Lighting::exposure` as the gain |
 | `compensation` | EV | 0 | ±16 | +1 doubles the gain. See [high-key scenes](#high-key-scenes) for why the starter uses +1.8 |
 | `minimum`, `maximum` | EV100 | −6, 18 | −20 to 30, ordered | Limits on the metered scene before compensation. −6 is a starlit night. Bright snow in sun is about 16 |
-| `brighter` | 1/s | 3 | (0, 1000] | Rate when the scene gets brighter. The time constant is 1 / rate, so 0.33 s. A rate, not a speed in EV/s: a bigger change moves faster |
+| `brighter` | 1/s | 3 | (0, 1000] | Rate when the scene gets brighter. The time constant is 1 / rate, so 0.33 s. A bigger change moves faster |
 | `darker` | 1/s | 1 | (0, 1000] | Rate when the scene gets darker. 1 s, as eyes adapt to the dark more slowly |
 | `low`, `high` | fraction | 0.1, 0.9 | at least 1% apart in [0, 1] | Share of metered pixels kept, from dark to bright. The darkest 10% and brightest 10% do not vote |
 | `seconds` | s | 0 | [0, 3600] | Elapsed time since this view's previous frame. Zero holds the exposure |
+
+The rates adapt alike at 30, 60 and 120 Hz.
+
+### Read the exposure
 
 `Pipeline::exposure()` returns the window's reading and `exposure(target)` a render target's. A reading has `ev100` in use with compensation, `gain` = 1 / (1.2 · 2^ev100), `metered` scene EV100 before limits and compensation, and the `frame` it belongs to. A manual view reports `Lighting::exposure`. Readings arrive one to three frames late.
 
 `frame` counts every frame the view has drawn, in either mode, starting at 1. The window counts from the first frame of the `Pipeline`. A render target counts from the `setTargets` call that made it, and readings of the view it replaced are dropped. The GPU keeps the low 32 bits.
 
-## How it works
+### Cuts and several views
 
-1. The scene passes store colour multiplied by a pre-exposure gain, as Frostbite does. The pre-exposure of frame n is the GPU reading of frame n − 3, or `Lighting::exposure` before there is one. Three frames is how far the GPU may run behind on D3D12, so the readings have arrived and the same frames store the same values on every run. If a reading is late the newest earlier one is used. Temporal history is multiplied by the ratio of this frame's pre-exposure to the last one's, so adapting never resets history.
-2. The resolve writes the exposed linear image and its luminance into a view-sized RGBA16F image. Only the output pass reads it. While the view adapts, bloom is extracted at the gain the view displayed in the previous frame rather than at the pre-exposure, because the bloom knee is not linear.
-3. A compute pass builds a 128-bin histogram of log2 luminance from −14 to 18 (2^−14 to 2^18 cd/m²), one vote per 2×2 pixel block. Black below 2^−14 does not vote. Each bin also sums where its votes fall inside it, so the mean is not limited to the bin width.
-4. One 128-thread group forms the mean of log2 luminance between the `low` and `high` percentiles: EV100 = mean + log2(100 / 12.5). It clamps that to `minimum` and `maximum`, subtracts `compensation` and steps the view's state with `ev += (target − ev) · (1 − e^(−seconds · rate))`. The step is exact for any frame time, so 30, 60 and 120 Hz adapt alike. A cut jumps straight to the target.
-5. The display pass multiplies by gain / pre-exposure and applies the [display finish](finish.md) or the default curve. A card that fills the view ends at 1 / 9.6 linear, which is code 87 without a finish.
-
-A cut is the first frame, `ViewInput::cut`, `Pipeline::reset()`, a size change or a change of `Exposure::mode`. A change of mode also starts temporal history again, because the manual path cannot rescale history stored at an automatic pre-exposure. A change of lighting resets temporal history but keeps the exposure. The window and each render target keep their own exposure, so a monitor in the scene does not pull the main view.
-
-## Cost and limits
-
-- `Quality::outputPass` allocates two small buffers and the output pipelines at construction. A frame with manual exposure and no HDR output takes the original path and draws the same pixels as without it.
-- An automatic frame adds one RGBA16F image per view (8 bytes a pixel, created on first use and again on resize), a histogram dispatch over a quarter of the pixels, one 128-thread dispatch, a full-screen pass and a 32-byte readback. Readbacks never stall. On D3D12 a frame whose readback slot is busy skips its copy.
-- Photometric raster only: 1× and 4× scene samples, with or without temporal sampling and with or without the atmosphere. A non-photometric `Pipeline` throws `Quality::outputPass requires Quality::photometric`. Ray tracing throws `Quality::outputPass cannot be combined with Tracing::automatic or Tracing::required`. The forward `Device` has no output pass.
-- `Effects::measurement` cannot be combined with automatic exposure or HDR output and throws naming both.
-- Scripted runs draw the same pixels when the GPU keeps within three frames, which D3D12 guarantees and a browser normally does. A browser that delivers a reading later uses an earlier one, and that frame can differ by a code. Pin `ExposureMode::manual` when pixels must match across machines.
-- Bloom while adapting follows the displayed gain one frame late. At the strongest bloom the halo differs from a fixed exposure at the same gain by 0.14 codes RMS and 2 codes at most in kit-check, where extracting at the pre-exposure differed by 0.53 and 8.
-- The adapted state lives on the GPU. A device reset or `Pipeline` rebuild starts from `Lighting::exposure`.
-
-## Recovery
-
-Set `effects.exposure.mode = gpu::ExposureMode::manual` to go back to `Lighting::exposure` on the next frame. A rejected `Exposure` throws before anything is recorded and the last frame stays presentable.
-
-## Cost
-
-A histogram and reduction run per metered view. Keep the same view ID across frames.
-
-## Limits
-
-Zero seconds holds exposure. Check compensation in EV and use a cut when teleporting.
-
-[Compiled example](../examples/meridian/main.cpp) · [How this was measured](engineering/measurements.md#exposure-55)
-
-### Why a trimmed histogram
-
-[Technical notes](engineering/measurements.md#exposure-55)
+A cut jumps straight to the target. A cut is the first frame, `ViewInput::cut`, `Pipeline::reset()`, a size change or a change of `Exposure::mode`. A change of mode also starts temporal history again. A change of lighting resets temporal history but keeps the exposure. Adapting never resets history. The window and each render target keep their own exposure, so a monitor in the scene does not pull the main view.
 
 ### High-key scenes
 
-[Technical notes](engineering/measurements.md#exposure-55)
+Metering makes every scene average out to mid-grey. A scene lit bright on purpose, like the starter's sunlit pale ground, comes out darker than its author lit it, and a night scene comes out brighter. Choose compensation from the exposure your art was lit for: run once at compensation 0, read `pipeline.exposure()->metered`, and set compensation = metered − log2(1 / (1.2 · `Lighting::exposure`)). A positive result brightens a high-key scene and a negative one darkens a night scene. The starter's +1.8 comes from this rule, so it opens at the brightness it had with a fixed exposure.
 
-### Tests
+## Cost
 
-[Technical notes](engineering/measurements.md#exposure-91)
+- **At construction.** `Quality::outputPass` allocates two small buffers and the output pipelines. A frame with manual exposure and no HDR output takes the original path and draws the same pixels as without it.
+- **Each automatic frame.** One RGBA16F image per view (8 bytes a pixel, created on first use and again on resize), a histogram dispatch over a quarter of the pixels, one 128-thread dispatch, a full-screen pass and a 32-byte readback.
+- **No stalls.** Readbacks never wait. On D3D12 a frame whose readback slot is busy skips its copy.
+- **Per view.** A histogram and reduction run for every metered view. Keep the same view ID across frames.
+
+## Limits
+
+- **Photometric raster only.** 1× and 4× scene samples, with or without temporal sampling and with or without the atmosphere. Ray tracing is refused, and the forward `Device` has no output pass.
+- **Not with `Effects::measurement`.** It cannot be combined with automatic exposure or HDR output.
+- **Pixels can differ in a browser.** Scripted runs draw the same pixels when the GPU keeps within three frames, which D3D12 guarantees and a browser normally does. A browser that delivers a reading later uses an earlier one, and that frame can differ by a code. Pin `ExposureMode::manual` when pixels must match across machines.
+- **Bloom lags while adapting.** It follows the displayed gain one frame late.
+- **The adapted state lives on the GPU.** A device reset or `Pipeline` rebuild starts from `Lighting::exposure`.
+
+## When it fails
+
+- **A value is rejected.** Every field of `gpu::Exposure` is checked. A rejected value throws `std::invalid_argument` naming the field before anything is recorded, and the last frame stays presentable.
+- **`Quality::outputPass requires Quality::photometric`.** Create the pipeline with `photometric = true`.
+- **`Quality::outputPass cannot be combined with Tracing::automatic or Tracing::required`.** Use raster, or leave `outputPass` off.
+- **Measurement is refused.** `Effects::measurement` with automatic exposure or HDR output throws naming both. Switch to manual exposure for the measurement.
+- **The exposure never moves.** Pass the frame time in `seconds`.
+- **The image eases in after a teleport.** Set `ViewInput::cut` on that frame.
+- **The scene looks too dark or too bright.** Set `compensation` as in [high-key scenes](#high-key-scenes).
+- **Turn it off.** Set `effects.exposure.mode = gpu::ExposureMode::manual` to go back to `Lighting::exposure` on the next frame.
+
+<a id="tests"></a>
+[The exposure tests](engineering/measurements.md#exposure-91) check metering, adaptation and both backends.
+
+[Compiled example](../examples/meridian/main.cpp) · [How this was measured](engineering/measurements.md#exposure-55) · [How it works](engineering/how-it-works.md#automatic-exposure)

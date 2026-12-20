@@ -1,8 +1,8 @@
 # Draw debug lines and sort glass
 
-**Experimental** · [Cameras](cameras.md) · [HUD](display.md) · [Meshes](drawing.md)
+Draw boxes, axes and camera volumes over a running game, and fix blended meshes whose far walls cover their near walls. Both tools are experimental, opt-in headers. Projects that do not include them keep the same code and output.
 
-Draw boxes, axes and camera volumes over a running game, and fix blended meshes whose far walls cover their near walls. Both tools are opt-in headers. Projects that do not include them keep the same code and output.
+## Use it
 
 | Header | Use | Needs |
 |---|---|---|
@@ -10,9 +10,9 @@ Draw boxes, axes and camera volumes over a running game, and fix blended meshes 
 | [`device/debug.hpp`](../engine/device/debug.hpp) | Put those rectangles in a `gpu::Hud` | GLM |
 | [`render/transparency.hpp`](../engine/render/transparency.hpp) | Split blended meshes and order their triangles | GLM |
 
-## Run both on the CPU
+### Run both on the CPU
 
-Link `engine::render` as shown in [the build guide](build.md#integrate-with-cmake). This program builds a U-shaped glass block, orders its walls for one camera and outlines it. It needs no device.
+Link `engine::render` as shown in [the build guide](build.md#integrate-with-cmake). This program orders the walls of a U-shaped glass block for one camera and outlines it, with no device.
 
 ```cpp
 #include <engine/device/debug.hpp>
@@ -57,9 +57,9 @@ int main() {
 
 The block has 28 triangles and the list has 15 lines.
 
-## Use them in a frame
+### Use them in a frame
 
-On the forward [Device](display.md), sort after `prepare` and before submission. Add lines after the image they describe and before panels that should cover them.
+On the forward [Device](display.md), sort after `prepare` and before submission. Add lines after the image they describe and before panels that cover them.
 
 ```cpp
 renderer.prepare(view, {}, policy);
@@ -73,9 +73,11 @@ if (showDebug)
 device.present(hud);
 ```
 
-Use the same rectangle for `hud.target` and `drawDebug`. Lines stay inside it, so split views do not leak into each other. With the HDR [Pipeline](display.md), enable per-view ordering with `pipeline.setTriangleOrder(engine::render::TriangleOrderLimits{})`. The Pipeline prepares each view internally. Pass the Hud to `present(hud)` when drawing targets. For a direct `draw`, use the whole window rectangle and call `setHud` before drawing. Restore the default sort with `pipeline.setTriangleOrder(std::nullopt)`.
+Use the same rectangle for `hud.target` and `drawDebug`, so lines stay inside their view.
 
-## Draw debug lines
+With the HDR [Pipeline](display.md), call `pipeline.setTriangleOrder(engine::render::TriangleOrderLimits{})` once before drawing. Both `draw` and `renderTo` then order each view after culling. Pass the Hud to `present(hud)` when drawing targets. For a direct `draw`, use the whole window rectangle and call `setHud` before drawing.
+
+### Draw debug lines
 
 | Call | Draws |
 |---|---|
@@ -87,24 +89,14 @@ Use the same rectangle for `hud.target` and `drawDebug`. Lines stay inside it, s
 | `sphere(center, radius, color, segments, width)` | Three great circles |
 | `frustum(camera, color, distance, width)` | The volume of another camera, shortened to `distance` when nonzero |
 
-- Colours use straight alpha in display units from 0 to 1. Widths are pixels from 1 to 64 and use the nearest whole number.
-- Lines are clipped to the near and far planes, then to the rectangle. Perspective and parallel cameras both work.
-- The list keeps its contents until `clear()`. Clear and refill it each frame for moving objects.
-- For another output, call `lines.draw(camera, viewport, sink)`. The sink receives a pixel rectangle and a colour.
+- **Colours** use straight alpha in display units from 0 to 1. **Widths** are pixels from 1 to 64, rounded to the nearest whole number.
+- **Clipping.** Lines are clipped to the near and far planes, then to the rectangle. Perspective and parallel cameras both work.
+- **Lifetime.** The list keeps its contents until `clear()`. Refill it each frame for moving objects.
+- **Other outputs.** `lines.draw(camera, viewport, sink)` sends each pixel rectangle and colour to your sink.
 
-A HUD rectangle cannot rotate, so a diagonal line becomes a staircase with about one rectangle per pixel of its shorter side. A line across a 1080-pixel-high view can use 1024 of them. Check the returned `DebugStats`.
+### Choose a transparent path
 
-| Field | Meaning and response |
-|---|---|
-| `culled` | The line is outside the clip planes or rectangle |
-| `dropped` | The line did not fit in `DebugOptions::maxQuads` or the space left in the Hud. Raise the budget or draw fewer lines |
-| `coarse` | The line reached `quadsPerLine` and uses taller steps |
-
-A line is drawn whole or dropped whole. A full Hud never throws from `drawDebug`.
-
-## Choose a transparent path
-
-The renderer sorts blended draws by the centre of their bounds and draws each one in index order. One draw for a whole bowl or bottle can therefore show its far wall over its near wall. Start with the first row and move down only if you still see the defect.
+The renderer sorts blended draws by the centre of their bounds and draws each one in index order, so one draw for a whole bowl or bottle can show its far wall over its near wall. Start with the first row and move down only if you still see the defect.
 
 | Setup | Order | Cost |
 |---|---|---|
@@ -117,9 +109,7 @@ Set `doubleSided = true` to see the inner walls. With the default single-sided m
 
 ### Split a mesh
 
-Use `splitSections(geometry, options)` before `MeshBuilder::geometry` and supply one material per section, as in the first example. Placements of that shape share the split mesh, which also suits [actor pools](gameplay.md#create-pools).
-
-Use `splitDraw` for a scene that already exists, such as an imported one. Call it before creating a renderer, device, `game::World` or deformation range.
+Use `splitSections(geometry, options)` before `MeshBuilder::geometry` and supply one material per section, as in the first example. Placements of that shape share the split mesh, which also suits [actor pools](gameplay.md#create-pools). For a scene that already exists, such as an imported one, call `splitDraw` before creating a renderer, device, `game::World` or deformation range.
 
 ```cpp
 const auto split = splitDraw(scene, glassDraw, {.maxEdge = .25f, .trianglesPerDraw = 8});
@@ -127,34 +117,11 @@ const auto split = splitDraw(scene, glassDraw, {.maxEdge = .25f, .trianglesPerDr
 
 The original draw ID remains valid and holds the first group. New draws follow at `split.firstAdded`, with the same node and material. A policy that selects this draw by ID must also accept the added IDs.
 
-`maxEdge` is in local units. It halves longer edges until none remain. Neighbouring triangles split shared edges at the same point, so no cracks open. Use it when long triangles sort badly by centre. `TriangleOrder` does not need it unless triangles cross or form a cycle. `subdivide(geometry, maxEdge)` returns a refined mesh without grouping it.
+`maxEdge`, in local units, halves longer edges without opening cracks. Use it when long triangles sort badly by centre. `TriangleOrder` needs it only where triangles cross or form a cycle. `subdivide(geometry, maxEdge)` returns a refined mesh without grouping it.
 
-### Read the sorting result
+### Run the tests
 
-`TriangleOrder` compares all single-triangle blended draws in the view together, including those of different meshes.
-
-| Result | Meaning and response |
-|---|---|
-| `exact` | Every compared overlap is drawn back to front |
-| `approximate` | `intersections` counts overlapping pairs that cross and `cycles` counts broken loops. Separate the meshes or set `maxEdge` to shrink the affected area |
-| `skipped` | The view exceeds `maxTriangles` or `maxPairs`. The renderer order is unchanged. Raise the limit, use larger groups or split fewer meshes |
-
-## Limits and recovery
-
-- Debug lines always show through the scene, because the HUD has no depth test. They have no antialiasing or temporal jitter. For thick world-space lines hidden by objects, use [line geometry](paths.md).
-- One list holds up to 65,536 lines. The Hud holds 65,536 rectangles, shared with your interface.
-- Splits default to at most 4,096 triangles and 4,096 draws. A scene holds up to 65,536 draws. Every draw adds a 256-byte instance per view and an indexed draw call, so keep this for the few meshes that need it. Neither the split nor the sort has been benchmarked. Measure your own scene.
-- `TriangleOrder` defaults to 4,096 triangles and 1,048,576 compared pairs per view. Its time grows with the pairs that share screen columns.
-- Blended draws with more than one triangle keep their slots in the list. Sorted triangles can move past them, so the relative order of the two groups is approximate. Split every interacting surface for pairwise ordering.
-- Call `pipeline.setTriangleOrder(engine::render::TriangleOrderLimits{})` once before drawing. Both `draw` and `renderTo` apply the order after culling. Inspect `pipeline.triangleOrderStats()` immediately after each view. Between batches, pass `std::nullopt` to restore the usual sort. Both changes reset temporal history.
-- The sort reads CPU vertices and the prepared instance transforms. Do not use it for vertices moved only on the GPU.
-- Sorting fixes blend order. It adds no refraction or coloured absorption.
-- Bad input and a full scene throw `std::invalid_argument`. A full line list or a split past `maxTriangles` or `maxDraws` throws `std::length_error`. In both cases the list, geometry, scene or packet stays unchanged.
-- To turn sorting off, stop calling `apply`. To remove the extra draws, load the scene without splitting it.
-
-## Run the tests
-
-The [tests](../engine/render/draw-tools-tests.cpp) compare lines with `Perspective::project`, check split meshes for open seams and cast rays through a concave mesh to verify the drawn order. They need no GPU.
+The tests need no GPU.
 
 ```sh
 cmake -S engine -B out/draw-tools -DCMAKE_BUILD_TYPE=Release
@@ -162,14 +129,43 @@ cmake --build out/draw-tools --config Release --target engine-draw-tools-tests
 ctest --test-dir out/draw-tools -C Release -R engine-draw-tools-tests --output-on-failure
 ```
 
-Inspect moving glass and lines on your target device before shipping.
-
 ## Cost
 
-Reuse debug geometry between views when the inputs agree.
+- **Debug lines.** A HUD rectangle cannot rotate, so a diagonal line becomes a staircase of about one rectangle per pixel of its shorter side, up to 1024 across a 1080-pixel-high view. Reuse debug geometry between views when the inputs agree, and disable overlays before measuring the game.
+- **Split draws.** Every draw adds a 256-byte instance per view and an indexed draw call, so keep splitting for the few meshes that need it.
+- **Triangle order.** One CPU pass per view. Its time grows with the pairs that share screen columns. Turning it on or off in Pipeline resets temporal history.
+- **Not benchmarked.** Neither the split nor the sort has been timed. Measure your own scene.
 
 ## Limits
 
-Disable overlays before measuring the game.
+- **Lines show through the scene**, because the HUD has no depth test. They have no antialiasing or temporal jitter. For thick world-space lines hidden by objects, use [line geometry](paths.md).
+- **Capacity.** One list holds up to 65,536 lines. The Hud holds 65,536 rectangles, shared with your interface. A scene holds up to 65,536 draws.
+- **Split defaults.** At most 4,096 triangles and 4,096 draws.
+- **Sort defaults.** `TriangleOrder` compares up to 4,096 triangles and 1,048,576 pairs per view, across all single-triangle blended draws, including those of different meshes.
+- **Mixed groups are approximate.** Blended draws with more than one triangle keep their slots in the list, and sorted triangles can move past them. Split every interacting surface for pairwise ordering.
+- **CPU vertices only.** The sort reads CPU vertices and the prepared instance transforms. Do not use it for vertices moved only on the GPU.
+- **Order only.** Sorting fixes blend order. It adds no refraction or coloured absorption.
 
-[Compiled example](../examples/district/main.cpp) · [How this was measured](progress.md)
+## When it fails
+
+- **Lines are missing or blocky.** Check the `DebugStats` that `drawDebug` returns. A line is drawn whole or dropped whole, and a full Hud never throws from `drawDebug`.
+
+| Field | Meaning and response |
+|---|---|
+| `culled` | The line is outside the clip planes or rectangle |
+| `dropped` | The line did not fit in `DebugOptions::maxQuads` or the space left in the Hud. Raise the budget or draw fewer lines |
+| `coarse` | The line reached `quadsPerLine` and uses taller steps |
+
+- **Glass still sorts wrongly.** Read the result of `apply`, or `pipeline.triangleOrderStats()` immediately after each view.
+
+| Result | Meaning and response |
+|---|---|
+| `exact` | Every compared overlap is drawn back to front |
+| `approximate` | `intersections` counts overlapping pairs that cross and `cycles` counts broken loops. Separate the meshes or set `maxEdge` to shrink the affected area |
+| `skipped` | The view exceeds `maxTriangles` or `maxPairs`. The renderer order is unchanged. Raise the limit, use larger groups or split fewer meshes |
+
+- **A call throws.** Bad input and a full scene throw `std::invalid_argument`. A full line list or a split past `maxTriangles` or `maxDraws` throws `std::length_error`. The list, geometry, scene or packet stays unchanged.
+- **Check before shipping.** Inspect moving glass and lines on your target device.
+- **Turn it off.** Stop calling `apply`, or pass `std::nullopt` to `pipeline.setTriangleOrder`. To remove the extra draws, load the scene without splitting it.
+
+[Compiled example](../examples/district/main.cpp) · [How this was measured](progress.md) · [How it works](engineering/how-it-works.md#debug-lines-and-transparency)

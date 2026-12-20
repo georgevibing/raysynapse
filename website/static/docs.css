@@ -1,9 +1,5 @@
 /* The guides. Same colours and type as the landing page, set for long reading.
    The page follows the reader's light or dark setting. */
-@media(prefers-color-scheme:light){:root{color-scheme:light;
-  --water:#f3f6f3;--deep:#e6ece8;--shoal:#d9e2dd;--chalk:#0b2327;--mist:#4b6462;--ember:#b8491a;--glass:#0c6c66;
-  --line:#0b232726;--soft:#0b23270d;--on-ember:#fff;--lit:#0b6b64;--veil:#f3f6f3e0}
-  ::selection{background:#0b6b64;color:#fff}}
 .bar{position:sticky;top:0;z-index:5;height:64px;display:flex;align-items:center;gap:22px;padding:0 var(--gutter);background:color-mix(in srgb,var(--water) 92%,transparent);backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}
 .bar nav{display:flex;gap:2px}
 .bar nav a{padding:8px 12px;font-size:15px;font-weight:550;color:var(--mist);border-radius:4px}
@@ -31,7 +27,9 @@ details[open]{padding-bottom:14px}
 aside p{font-size:13px;font-weight:600;margin-bottom:10px}
 aside a{display:block;font-size:14px;line-height:1.4;color:var(--mist);padding:5px 0 5px 12px;border-left:1px solid var(--line)}
 aside a:hover{color:var(--chalk)}
-aside .sub{padding-left:22px;font:500 12.5px/1.4 var(--mono)}
+aside .sub{padding-left:22px;font-size:13.5px;line-height:1.4}
+/* On an API page the entries are type names. */
+aside .sub.type{font:500 12.5px/1.4 var(--mono)}
 aside .current{color:var(--chalk);border-color:var(--ember)}
 aside .source{display:flex;align-items:center;gap:8px;margin-top:22px;border:none;padding-left:0}
 aside .source svg{width:14px;height:14px}
@@ -66,7 +64,9 @@ pre code{padding:0;background:none;font-size:14px}
 .snippet:hover button,.snippet button:focus-visible{opacity:1}
 .snippet button:hover{color:var(--chalk);background:var(--soft)}
 .table{overflow:auto;margin:22px 0;border:1px solid var(--line);border-radius:4px}
-table{border-collapse:collapse;width:100%;font-size:15px;line-height:1.5}
+/* A cell never breaks inside a word or a name. A table that needs more room scrolls in its frame. */
+table{border-collapse:collapse;width:100%;font-size:15px;line-height:1.5;overflow-wrap:normal}
+td code{white-space:nowrap}
 th,td{text-align:left;vertical-align:top;padding:11px 14px;border-bottom:1px solid var(--line)}
 th{font-weight:620;background:var(--soft);white-space:nowrap}
 tr:last-child td{border-bottom:none}

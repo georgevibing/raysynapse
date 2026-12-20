@@ -1,5 +1,9 @@
 # Build a mesh from a shape
 
+Make planes, boxes, spheres, cylinders, cones, capsules, tori and polyhedra in code. Each shape comes with UVs, tangent frames and white vertex colours, ready for a material.
+
+## Use it
+
 Start with a teal cylinder and give its two ends a polished metal finish. The side and caps share one transform. Their material assignments can change independently.
 
 ```cpp
@@ -22,13 +26,16 @@ engine::render::Scene drum() {
 }
 ```
 
-Link [engine::render](../engine/README.md#use-it-in-another-cmake-project). This function builds one node with three indexed draws. Pass the scene to [your renderer](../engine/render/README.md#first-frame) and aim the camera slightly down to see the top. For a single finish, replace the section counts and placement with `builder.mesh(cylinder(.5f, .5f, .75f, 32), shell);`. For copies, register the geometry once and reuse the shape handle with different local transforms before calling `finish()`.
+Link [engine::render](../engine/README.md#use-it-in-another-cmake-project). This function builds one node with three indexed draws. Pass the scene to [your renderer](../engine/render/README.md#first-frame) and aim the camera slightly down to see the top.
 
-See how [Pocket Cosmos](../examples/model-viewer/orrery.hpp) turns a sphere and a torus into a planet, paints the surface with per-vertex colours and reuses a single box for the scale marks. Try changing the ring tilt or the number of segments, then [rebuild the viewer](../examples/model-viewer/README.md).
+- **One finish.** Replace the section counts and placement with `builder.mesh(cylinder(.5f, .5f, .75f, 32), shell);`.
+- **Copies.** Register the geometry once and reuse the shape handle with different local transforms before calling `finish()`.
 
-## Choose a shape
+[Pocket Cosmos](../examples/model-viewer/orrery.hpp) turns a sphere and a torus into a planet, paints the surface with per-vertex colours and reuses a single box for the scale marks. Try changing the ring tilt or the number of segments, then [rebuild the viewer](../examples/model-viewer/README.md).
 
-Each [factory](../engine/render/primitives.hpp) returns an owning [Geometry](../engine/render/geometry.hpp) with local 32-bit triangle indices, white vertex colours, UVs and tangent frames. The table shows parameter order and defaults. Use scene units for dimensions, integer counts for subdivisions and radians for angles. Here `turn` means 2π.
+### Choose a shape
+
+Each [factory](../engine/render/primitives.hpp) returns an owning [Geometry](../engine/render/geometry.hpp) with local 32-bit triangle indices. Dimensions are in scene units, subdivisions are integer counts and angles are in radians. Here `turn` means 2π.
 
 | Call | How to use it |
 | --- | --- |
@@ -44,39 +51,33 @@ Each [factory](../engine/render/primitives.hpp) returns an owning [Geometry](../
 | `tetrahedron(radius=1, detail=0)`, `octahedron`, `icosahedron`, `dodecahedron` | Flat faces at zero detail. Positive detail projects a triangular grid onto a sphere with smooth normals. |
 | `polyhedron(positions, indices, radius=1, detail=0)` | Supply spans of `glm::vec3` directions and `std::uint32_t` triangle indices. Face the triangles outwards around the origin. Each input triangle yields `(detail + 1)²` triangles. |
 
-Angles start at +X and sweep toward +Y on XY shapes or −Z around the Y axis. Partial sweeps leave the cuts open. Cylinder caps cover only their angular interval. Polyhedron vertices are normalized before subdivision. For arbitrary distances from the origin or your own UVs, use [triangles or raw vertex data](../engine/render/mesh.hpp).
+Angles start at +X and sweep toward +Y on XY shapes or −Z around the Y axis. Partial sweeps leave the cuts open. Cylinder caps cover only their angular interval.
 
-## Keep edges and seams clean
+### Keep edges and seams clean
 
-The UV origin is at the top left of each box face. The sphere wraps in U and runs from north to south in V. Each pole uses a separate tangent per wedge. The cylinder side wraps once and each cap has its own planar UVs. Polyhedra use planar UVs for each source triangle, so adjacent faces can repeat a pattern. Keep duplicate vertices along UV seams, sharp corners and cap boundaries. Welding by position alone can turn a crisp edge into a shading streak.
+The UV origin is at the top left of each box face. The sphere wraps in U and runs from north to south in V. Each pole uses a separate tangent per wedge. The cylinder side wraps once and each cap has its own planar UVs. Polyhedra use planar UVs for each source triangle, so adjacent faces can repeat a pattern. Keep duplicate vertices along UV seams, sharp corners and cap boundaries.
 
-Invalid dimensions, counts, nonfinite angles or collapsed faces throw `std::invalid_argument`. Retry with fewer subdivisions or a larger gap between radii.
+## Cost
 
-- Use positive dimensions between 10⁻⁶ and 10⁶. One cylinder radius may be zero. Use at least three angular segments, two sphere rings and one subdivision elsewhere.
-- Keep sweeps within one turn, polar angles in [0, π] and angular steps at least 10⁻⁶ radians. The tube radius must be smaller than the torus radius and at least `1e-6 × sides × radius`. A ring needs `outer − inner ≥ 1e-6 × rings × outer`.
-- Each subdivision parameter allows up to 4,096 steps. A zero-length capsule uses `2 × capRings` sphere rings. A polyhedron uses `detail + 1` steps per edge. Each result can contain up to 1,048,576 vertices and 2,097,152 triangles. Very thin shapes can hit floating-point precision limits earlier.
+More subdivisions mean more vertex and index storage. Smooth cells share indices, so a 256 × 128 sphere holds 33,151 vertices and 195,072 indices in 2,901,952 bytes. Storing every triangle corner separately would take 12,484,608 bytes for vertex data alone. These are CPU sizes. GPU upload, shading and frame time are separate.
 
-## Check the result
+## Limits
 
-Run the [topology and material controls](../engine/render/primitives-tests.cpp) from the project root.
+- **Sizes.** Use positive dimensions between 10⁻⁶ and 10⁶. One cylinder radius may be zero. Use at least three angular segments, two sphere rings and one subdivision elsewhere.
+- **Angles.** Keep sweeps within one turn, polar angles in [0, π] and angular steps at least 10⁻⁶ radians.
+- **Thin shapes.** The tube radius must be smaller than the torus radius and at least `1e-6 × sides × radius`. A ring needs `outer − inner ≥ 1e-6 × rings × outer`. Very thin shapes can hit floating-point precision limits earlier.
+- **Counts.** Each subdivision parameter allows up to 4,096 steps. A zero-length capsule uses `2 × capRings` sphere rings. A polyhedron uses `detail + 1` steps per edge. Each result can contain up to 1,048,576 vertices and 2,097,152 triangles.
+- **Fixed placement.** Polyhedron vertices are normalized before subdivision. For arbitrary distances from the origin or your own UVs, use [triangles or raw vertex data](../engine/render/mesh.hpp).
+
+## When it fails
+
+- **A factory throws `std::invalid_argument`.** A dimension, count or angle is invalid, nonfinite or collapses a face. Retry with fewer subdivisions or a larger gap between radii.
+- **A crisp edge shades as a streak.** Welding by position alone does this. Keep the duplicate vertices along seams, corners and cap boundaries.
+- **Check the factories.** Run the [topology and material tests](../engine/render/primitives-tests.cpp) from the project root:
 
 ```sh
 make core
 ctest --test-dir out/core -C Release -R engine-primitives-tests -V
 ```
 
-The test checks winding, matching edge positions on closed shapes, tangent frames, UV orientation and the three cylinder sections above. It also times CPU construction of a 256 × 128 sphere, including allocation and validation. The 33,151 vertices and 195,072 indices occupy 2,901,952 bytes. Storing all triangle corners separately would take 12,484,608 bytes for vertex data alone. GPU upload, shading and frame time require separate measurements.
-
-### Design references
-
-The angular controls follow familiar [Three.js sphere](https://threejs.org/docs/pages/SphereGeometry.html) and [cylinder](https://threejs.org/docs/pages/CylinderGeometry.html) concepts. Check axis, angle and UV conventions when porting. [Godot's primitive meshes](https://github.com/godotengine/godot/blob/master/scene/resources/3d/primitive_meshes.cpp) illustrate preallocation and cap separation. RaySynapse samples each angular column once and shares indices across smooth cells. See [PBRT on spherical parameterization](https://pbr-book.org/4ed/Shapes/Spheres) for the pole singularity, [triangle storage](https://pbr-book.org/4ed/Shapes/Triangle_Meshes) for the memory tradeoff and [Lengyel on tangent frames](https://www.terathon.com/lengyel/Lengyel-SelectedPapers.pdf#page=9) for the handedness used to recover the bitangent.
-
-## Cost
-
-Additional subdivisions increase vertex and index storage.
-
-## Limits
-
-Set dimensions in scene units and avoid degenerate shapes.
-
-[Compiled example](../examples/orbit/main.cpp) · [How this was measured](progress.md)
+[Compiled example](../examples/orbit/main.cpp) · [How this was measured](progress.md) · [How it works](engineering/how-it-works.md#built-in-shapes)
