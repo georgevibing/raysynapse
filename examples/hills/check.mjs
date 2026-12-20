@@ -78,11 +78,13 @@ try {
       assert(r.worst <= PIXEL_ERROR && !r.limited, `${view} frame ${r.frame}: error ${r.worst} px, limited ${r.limited}`);
       assert(r.shown <= DRAWS, `${view} frame ${r.frame}: ${r.shown} chunks`);
       assert(r.contact <= CONTACT, `${view} frame ${r.frame}: a wheel is ${r.contact} m off the ground plane`);
+      assert(r.layers > 0, `${view} frame ${r.frame}: no terrain layers were sent`);
     }
     if (view === 'walk') painted = reports.reduce((sum, r) => sum + r.painted, 0);
     const last = reports.at(-1);
     console.log(`${view}: ${last.shown} chunks, ${last.triangles} triangles, worst ${last.worst} px, ` +
-      `wheel gap at most ${Math.max(...reports.map((r) => r.contact)).toFixed(4)} m, terrain built in ${last.build} ms`);
+      `wheel gap at most ${Math.max(...reports.map((r) => r.contact)).toFixed(4)} m, terrain built in ${last.build} ms, ` +
+      `layers ${(last.layers / 1048576).toFixed(2)} MiB`);
   }
   assert(painted > 0, 'The walk painted no tracks');
   console.log(`hills: ${web ? 'WebGPU' : 'D3D12'} walk, slope, ridge and far views passed; tracks rewrote ${painted} ` +

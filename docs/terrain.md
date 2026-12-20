@@ -100,7 +100,40 @@ drawn.paint(30, 41, 3, 3, path);
 
 ## Layers
 
-Up to four layers are blended by the caller's weight map. The terrain does not blend them itself: it writes the weights, divided by 255, into each vertex's colour, and a [host surface shader](shaders.md) blends four layers by them. [ground.slang](../examples/hills/shaders/ground.slang) is a complete one in 20 lines:
+Up to four textured layers are blended per pixel by the caller's weight map: red weighs layer 0, green layer 1, blue layer 2 and alpha layer 3. Each layer is an ordinary material, base colour, normal and ORM maps with their factors, plus how many metres one repeat of its maps covers. The engine's terrain program samples the weight map as a texture, so a 1 m path keeps its width and contrast however coarse the chunk under it is.
+
+```cpp
+#include <engine/device/pipeline.hpp>
+#include <engine/render/terrain-layers.hpp>
+
+// CMake: engine_stage_terrain_layers(game), and quality.shaders lists gpu::terrainLayersShader.
+render::TerrainLayers layers;
+layers.textures = {grassColour, grassNormal, rockColour, rockNormal}; // Caller's images, any count.
+layers.layers.push_back({{.name = "grass", .roughness = .9f, .albedo = 0, .normal = 1}, 2}); // 2 m a repeat.
+layers.layers.push_back({{.name = "rock", .roughness = .7f, .albedo = 2, .normal = 3}, 4});
+scene.materials.push_back({.name = "Ground", .shader = 0}); // Index of "terrain_layers" in Quality::shaders.
+render::TerrainScene drawn(scene, terrain, groundMaterial); // A terrain built with Heights::weights.
+gpu::Pipeline pipeline(scene, config, quality);
+pipeline.setTerrainLayers(groundMaterial, layers, terrain); // Copies; free `layers` afterwards.
+
+// After drawn.paint(column, row, columns, rows, rgba): send the same samples to the weight map.
+pipeline.paintTerrainLayers(groundMaterial, terrain, column, row, columns, rows);
+```
+
+[Hills](../examples/hills/main.cpp) generates four layers in [ground.hpp](../examples/hills/ground.hpp); [kit-check](../examples/kit-check/layers.hpp) has a courtyard set of paving, gravel, moss and sand.
+
+- **Maps.** Each kind (base colour, normal, ORM) goes into one texture array of four layers, so every layer has a map of that kind or none does, and those maps share size, mip count and format. A mismatch is refused naming both layers, what each is and what to change. Sources go through the same format check and transcoder as scene textures: RGBA8 and the device's native block formats as they are, UASTC transcoded on upload with `ENGINE_BASIS_TRANSCODER`. Without the transcoder a UASTC layer is refused before any texture is made, naming the option. The checks ran uncompressed layers only; no UASTC layer has been drawn yet. Normal and ORM maps must be linear. A kind no layer has draws white or flat.
+- **Factors.** Base colour, roughness, metallic and normal scale apply as on a mesh, and the ORM map is occlusion, roughness and metallic in red, green and blue. Blending, double sides, cutoff, emission, clear coat, `reflection`, `unlit`, `shader` and `displacement` are refused naming the layer and the field. The terrain material's own maps and factors are not used, and nor is the vertex colour.
+- **Weights.** The four channels are normalized per pixel; where all are zero layer 0 shows. Weights are read with bilinear filtering between samples, a texel a sample. A terrain without weights is refused. The weight map may be at most 8,192 samples a side.
+- **Coordinates.** Texture coordinates are metres from the terrain's corner over the layer's `tiling`, the same as `Vertex::uv` with `TerrainSettings::tiling`: the stock surface with the same maps and tiling draws the same ground. Maps are projected straight down, so on a slope of angle θ they stretch by 1 / cos θ along the fall line: 1.15 at 30°, 1.41 at 45°, 2 at 60°. Hills' rock bands show it on its steepest faces. Triplanar mapping would take three times the samples and is not provided.
+- **Repetition.** Each layer repeats every `tiling` metres. Hiding the repeat (stochastic tiling, macro variation) is not provided; blend layers of different tilings or paint variation into the weights.
+- **Depth.** Layers change no depth or coverage. Shadow pages and cascades draw the terrain's depth as it is, and the sun map and the camera pass read the layers for colour and normals.
+- **Lifetime.** `setTerrainLayers` copies every map and the weights, then waits for the upload on D3D12. Calling it again replaces that material's layers. A new `Pipeline` starts without them: call it again after recreating the pipeline. Until it is called the material draws white. At most four materials have layers in one pipeline.
+- **Limits.** Not with ray tracing, `Quality::computeBend`, `Quality::materialMaps`, `Quality::alternateRaster` or `Quality::atmosphere`: a pipeline whose `Quality::shaders` lists `terrain_layers` with any of them is refused at construction. `Effects::filterNormals` softens fine layer normals as on the stock surface, but the extra pass that averages sun highlights inside a pixel runs on the stock surface only, as for any [host shader](shaders.md).
+
+### The cheap fallback: weights as vertex colours
+
+Without the layer program the terrain still writes the weights, divided by 255, into each vertex's colour. A [host surface shader](shaders.md) can blend four colours by them without any texture:
 
 ```slang
 void materialSurface(MaterialInput i, inout MaterialSurface s) {
@@ -110,11 +143,16 @@ void materialSurface(MaterialInput i, inout MaterialSurface s) {
 }
 ```
 
-- **One texel per sample.** A coarser weight map is refused: scale it up first.
-- **Filtered per level.** A chunk at level L carries the weights filtered with a 1-2-1 tent over each level below, so a narrow path fades out at a distance instead of flickering.
-- **Colours, not textures.** A host surface shader cannot sample a texture, so the layers are colours and roughnesses the shader computes, or the material's own texture tinted by the blend. Textured layers need the material path to sample more maps: not provided.
-- **Stock surface.** Without a host shader the stock surface multiplies the base colour by the vertex colour. With weights that tints the ground by the map. Leave `weights` empty for a plain material: every vertex colour is then white and the ground draws as before.
-- **Steep faces.** Texture coordinates are the world x and z over `tiling`. A material texture stretches on slopes steeper than about 45°, by 1 / cos of the slope.
+It costs no texture and no upload, but a chunk at level L carries the weights filtered over 2^L samples: a 1 m path keeps only about half its contrast at 60 m in the kit-check flight and fades further away. Without a host shader the stock surface multiplies the base colour by the vertex colour; leave `weights` empty for a plain material.
+
+### What a new pass must do to draw layers
+
+The program is a [host surface shader](shaders.md) staged under the reserved name `terrain_layers`, so it runs wherever a host shader runs: the camera pass at 1 or 4 samples, the sun map and the shadow page and cascade casters. A pass that draws terrain with layers must:
+
+1. Use the host shader's programs for draws whose material selects `terrain_layers`, split by `detail::splitShaders` as the existing passes are.
+2. Before each run of one material, bind that material's layers: on WebGPU bind group 2 (`TerrainLayerSet::group(material)`) with a pipeline layout of its own group 0, the material layout and `TerrainLayerSet::layout`; on D3D12 point the `MAPS` root table (t10 to t14) at `TerrainLayerSet::first(material)` in the heap the pass uses.
+3. On D3D12, if the pass uses its own descriptor heap, write the layer views into its reserved prefix with `TerrainLayerSet::views`, again after every `setTerrainLayers`.
+4. Depth-only passes need nothing: the page program compiles without the layer resources.
 
 ## Cost
 
