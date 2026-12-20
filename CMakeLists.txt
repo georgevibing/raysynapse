@@ -45,6 +45,14 @@ if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING AND TARGET engine-assets AND TARGET en
                 NAME import-matrix-tests
                 COMMAND "${RAYSYNAPSE_NODE}" --test "${CMAKE_CURRENT_SOURCE_DIR}/tools/import-matrix.test.mjs"
                 WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+            if(TARGET engine-level-tests)
+                # A glTF level through the importer and the C++ reader, without a GPU.
+                add_test(
+                    NAME level-import-tests
+                    COMMAND "${CMAKE_COMMAND}" -E env "RAYSYNAPSE_LEVEL_DUMP=$<TARGET_FILE:engine-level-tests>"
+                            "${RAYSYNAPSE_NODE}" --test "${CMAKE_CURRENT_SOURCE_DIR}/engine/animation/level-tests.mjs"
+                    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+            endif()
         endif()
     endif()
 endif()

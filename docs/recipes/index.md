@@ -10,6 +10,7 @@ Short, copy-paste tasks for `examples/starter/` (`main.cpp`, `game.json`, `shade
 - [animation-graph](animation-graph.md) — Drive blend spaces, transitions, triggers and look-at with `Graph` + `Animator`.
 - [attach-to-hand](attach-to-hand.md) — Attach a prop to an animated skeleton joint.
 - [load-unload-level](load-unload-level.md) — Load a `.pack` zone and unload it to reclaim GPU memory.
+- [load-a-level](load-a-level.md) — Read the spawn point and triggers of the Blender level `game.json` names.
 
 ## Lighting, materials and shaders
 - [add-and-move-light](add-and-move-light.md) — Submit and animate clustered point lights and spotlights.

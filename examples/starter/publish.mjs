@@ -5,7 +5,7 @@ import { copyFileSync, createReadStream, existsSync, lstatSync, mkdirSync, mkdte
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { coded } from './errors.mjs';
-import { failure, ImportError, importForGame, readGame, report } from './import.mjs';
+import { failure, ImportError, importForGame, importLevelForGame, levelReport, readGame, report } from './import.mjs';
 
 // Each line names a pack. The installed list can add the player's actions after tabs.
 function roster(folder) {
@@ -16,6 +16,17 @@ function roster(folder) {
 }
 
 const packOf = (file) => file.replace(/\.glb$/i, '.pack');
+const levelOf = (file) => file.replace(/\.glb$/i, '.level');
+
+// levels.txt names each imported level. Projects made before levels have none.
+function levelRoster(folder) {
+  const file = join(folder, 'levels.txt');
+  if (!existsSync(file)) return [];
+  const names = readFileSync(file, 'utf8').split(/\r?\n/).filter(Boolean);
+  for (const name of names)
+    if (!/^[^/\\:\r\n\t]+\.level$/u.test(name)) throw Error(`Invalid level name in ${folder}/levels.txt: ${name}`);
+  return names;
+}
 
 // What the game reads at start and again when ./dev sends a change. One line each, with tabs
 // between the numbers and the names. The player is the first model.
@@ -25,7 +36,8 @@ const packOf = (file) => file.replace(/\.glb$/i, '.pack');
 //   model   size x y z turn | pack | action=clip ...
 //   material mask r g b a roughness metallic r g b | pack | name      mask 1 colour, 2 roughness, 4 metallic, 8 glow
 //   text    when x y size | words            when 0 always, 1 wide, 2 narrow
-export function describeScene(names, stage, game) {
+//   level   | file                             the level game.json names, from levels/
+export function describeScene(names, stage, game, levels = []) {
   const have = names.map((name) => name.replace(/\.pack$/, '.glb'));
   const missing = (file, where) => {
     const near = have.find((name) => name.toLowerCase() === file.toLowerCase());
@@ -60,6 +72,15 @@ export function describeScene(names, stage, game) {
     lines.push(row('material', [mask, ...colour, ...(colour.length === 3 ? [1] : []), roughness, metallic, ...glow], packOf(material.model), material.name));
   }
   for (const line of text) lines.push(row('text', [['always', 'wide', 'narrow'].indexOf(line.when), ...line.at, line.size], line.words));
+  if (game.level) {
+    const file = levelOf(game.level), held = levels.map((name) => name.replace(/\.level$/, '.glb'));
+    if (!levels.includes(file)) {
+      const near = held.find((name) => name.toLowerCase() === game.level.toLowerCase());
+      throw coded(new ImportError(`game.json names ${game.level} as its level, but levels/ ${held.length ? `holds ${held.join(', ')}` : 'is empty'}.`,
+        near ? `File names are case sensitive. Use "${near}".` : 'Export the level into levels/, or change "level" in game.json.'), 'RS-LEVEL-MISSING', { stage: 'import', file: 'game.json' });
+    }
+    lines.push(row('level', [], file));
+  }
   return lines.join('\n') + '\n';
 }
 
@@ -144,20 +165,47 @@ export async function refreshModels(project, stage, output, actions, cache, log,
         for (const line of report(importing, result)) log(line);
       }
       if (input !== stamp(source)) throw coded(new ImportError('The source changed during import. Save it again.'), 'RS-IMPORT-PUBLISH', { stage: 'import', file: importing });
-      next.set(name, { input, hash, binding, pack: stamp(pack), sidecar: stamp(sidecar) });
+      next.set(name, { input, hash, binding, pack: stamp(pack), sidecar: stamp(sidecar), file });
+    }
+    // Levels are imported the same way. A level that cannot be used stops the batch, so the
+    // game keeps the last level that worked.
+    const levelFolder = join(project, 'levels');
+    const levels = existsSync(levelFolder) ? readdirSync(levelFolder).filter((name) => /\.glb$/i.test(name)).sort() : [];
+    for (const name of levels) {
+      importing = 'levels/' + name;
+      const source = join(levelFolder, name), file = levelOf(name), level = join(stage, file);
+      const old = cache.get(importing), input = stamp(source);
+      let hash = old?.hash;
+      if (!input || input !== old?.input || !dirty || dirty.has(importing)) {
+        const digest = createHash('sha256');
+        for await (const chunk of createReadStream(source)) {
+          digest.update(chunk);
+          readBytes += chunk.length;
+        }
+        hash = digest.digest('hex');
+      }
+      if (hash === old?.hash && old.pack && old.pack === stamp(level)) {
+        if (old.installed && old.installed === stamp(join(output, file))) retained.add(file);
+      } else {
+        for (const line of levelReport(importing, await importLevelForGame(source, level))) log(line);
+      }
+      if (input !== stamp(source)) throw coded(new ImportError('The source changed during import. Save it again.'), 'RS-IMPORT-PUBLISH', { stage: 'import', file: importing });
+      next.set(importing, { input, hash, pack: stamp(level), file });
     }
     importing = '';
+    if (levels.length || existsSync(join(stage, 'levels.txt'))) writeFileSync(join(stage, 'levels.txt'), levels.map((name) => levelOf(name) + '\n').join(''));
     writeFileSync(join(stage, 'list.txt'), names.map(packOf).join('\n') + '\n');
     publishModels(stage, output, project, actions.split(',').filter(Boolean), retained);
     // Only the installed set is authoritative. Failed batches cannot bless partial imports.
     cache.clear();
     for (const [name, entry] of next) {
-      entry.installed = stamp(join(output, packOf(name)));
+      entry.installed = stamp(join(output, entry.file));
       cache.set(name, entry);
     }
-    return { ok: true, readBytes, copiedPacks: names.length - retained.size };
+    return { ok: true, readBytes, copiedPacks: names.length + levels.length - retained.size };
   } catch (error) {
-    const lines = importing ? failure(importing, error) : [`game.json cannot be used. ${error.message}`, ...(error.steps ?? [])];
+    const lines = importing.startsWith('levels/') ? [`${importing} was not imported. ${error.message}`, ...(error.steps ?? [])]
+      : importing ? failure(importing, error) : [`game.json cannot be used. ${error.message}`, ...(error.steps ?? [])];
     return { ok: false, output: lines.join('\n') };
   }
 }
@@ -165,13 +213,15 @@ export async function refreshModels(project, stage, output, actions, cache, log,
 // project is the game folder. Projects made before game.json pass none and keep name order.
 // required is what GAME_ACTIONS holds. Projects made before it pass none and are not checked.
 export function publishModels(stage, output, project, required, retained = new Set()) {
-  const names = roster(stage);
+  const names = roster(stage), levels = levelRoster(stage);
   const game = project && readGame(project);
   const list = game ? gameList(names, stage, game) : readFileSync(join(stage, 'list.txt'));
   if (game && required?.length) requireActions(game, JSON.parse(readFileSync(join(stage, packOf(game.player.model) + '.json'), 'utf8')), required);
-  const extra = game ? { 'scene.txt': describeScene(names, stage, game) } : {};
-  const updates = names.filter(name => !retained.has(name));
-  const old = existsSync(join(output, 'list.txt')) ? roster(output) : [];
+  const extra = game ? { 'scene.txt': describeScene(names, stage, game, levels) } : {};
+  // Projects made before levels have no levels.txt and get none.
+  if (existsSync(join(stage, 'levels.txt'))) extra['levels.txt'] = levels.map((name) => name + '\n').join('');
+  const updates = [...names, ...levels].filter(name => !retained.has(name));
+  const old = [...(existsSync(join(output, 'list.txt')) ? roster(output) : []), ...levelRoster(output)];
   mkdirSync(output, { recursive: true });
   const pending = mkdtempSync(join(output, '.pending-'));
   const backup = join(pending, 'previous');
@@ -187,7 +237,7 @@ export function publishModels(stage, output, project, required, retained = new S
     mkdirSync(backup);
     // Keep the last working files until the list is installed. Ignore files
     // outside the old and new sets, including any user-created directories.
-    for (const name of new Set([...old, ...names, 'list.txt', 'scene.txt'])) {
+    for (const name of new Set([...old, ...names, ...levels, 'list.txt', 'scene.txt', 'levels.txt'])) {
       if (retained.has(name)) continue;
       const file = join(output, name);
       const info = lstatSync(file, { throwIfNoEntry: false });

@@ -211,6 +211,18 @@ export const CODES = Object.freeze({
     cause: 'The file in models/ is not a valid binary glTF (.glb), is truncated, has mirrored/singular transforms, non-triangle primitives, unsupported KTX2 formats, or mismatched texture mappings.',
     fix: 'Re-export the model from Blender as a clean glTF Binary (.glb) with applied transforms and triangle meshes.',
   },
+  'RS-LEVEL-INVALID': {
+    category: 'Import',
+    summary: 'Level in levels/ cannot be used',
+    cause: 'A .glb in levels/ is damaged, requires an unknown extension, holds a skinned mesh, a spot light with an invalid cone, more than 4096 point and spot lights, or refers to a mesh, light or camera it does not have. The message names the object.',
+    fix: 'Fix the named object in Blender and export again with the settings in docs/levels.md. A running game keeps the last level that worked.',
+  },
+  'RS-LEVEL-MISSING': {
+    category: 'Import',
+    summary: 'Level named in game.json not found in levels/',
+    cause: '"level" in game.json names a .glb file that does not exist in levels/ (matching is case-sensitive).',
+    fix: 'Export the level into levels/ or change "level" in game.json to one of the files there.',
+  },
   'RS-IMPORT-CLIP-MISSING': {
     category: 'Import',
     summary: 'Animation clip named in game.json not found in model',
@@ -561,7 +573,7 @@ export function parseBuildProblems(output, project = '', { maxProblems = MAX_PRO
   for (let i = 0; i < lines.length; ++i) {
     const line = lines[i].trim();
     if (!line) continue;
-    const importMatch = /^(models\/[^\s]+\.glb)\s+(?:was not|could not be) imported\.\s*(.*)$/i.exec(line);
+    const importMatch = /^((?:models|levels)\/[^\s]+\.glb)\s+(?:was not|could not be) imported\.\s*(.*)$/i.exec(line);
     if (importMatch) {
       const modelFile = resolveProjectFile(project, importMatch[1]);
       const follow = [];
@@ -572,7 +584,8 @@ export function parseBuildProblems(output, project = '', { maxProblems = MAX_PRO
       }
       const head = importMatch[2] || follow[0] || line;
       const all = [head, ...follow].join(' ');
-      const code = /has no clip named|has no animation the game can play/i.test(all) ? 'RS-IMPORT-CLIP-MISSING' : 'RS-IMPORT-MODEL-INVALID';
+      const code = importMatch[1].startsWith('levels/') ? 'RS-LEVEL-INVALID'
+        : /has no clip named|has no animation the game can play/i.test(all) ? 'RS-IMPORT-CLIP-MISSING' : 'RS-IMPORT-MODEL-INVALID';
       const fixLine = follow.find((l) => /Export|Fix|Use|Apply|Connect|KTX2|actions/i.test(l)) ?? follow.at(-1) ?? CODES[code].fix;
       rawProblems.push(makeProblem(code, {
         stage: 'import',
@@ -598,6 +611,7 @@ export function parseBuildProblems(output, project = '', { maxProblems = MAX_PRO
       else if (/plays .* on .* has (?:only|no actions)/i.test(all)) code = 'RS-IMPORT-ACTION-MISSING';
       else if (/has no material named/i.test(all)) code = 'RS-IMPORT-MATERIAL-MISSING';
       else if (/names .* but models\//i.test(all)) code = 'RS-IMPORT-MODEL-MISSING';
+      else if (/names .* as its level, but levels\//i.test(all)) code = 'RS-LEVEL-MISSING';
       else if (/GAME_ACTIONS/i.test(all)) code = 'RS-IMPORT-PUBLISH';
       rawProblems.push(makeProblem(code, {
         stage: 'import',

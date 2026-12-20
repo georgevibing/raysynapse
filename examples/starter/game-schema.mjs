@@ -20,7 +20,7 @@ export const GAME_RULES = Object.freeze({
   textSize: { min: 4, max: 400, default: 20 },
   textWhen: ['always', 'wide', 'narrow'],
   textWhenDefault: 'always',
-  topKeys: ['$schema', 'player', 'scene', 'materials', 'text'],
+  topKeys: ['$schema', 'player', 'level', 'scene', 'materials', 'text'],
   playerKeys: ['model', 'actions', 'size'],
   sceneKeys: ['sky', 'sun', 'objects'],
   sunKeys: ['toward', 'light'],
@@ -89,6 +89,11 @@ export function buildGameSchema() {
             description: 'Longest dimension of the player model in metres.',
           },
         },
+      },
+      level: {
+        type: 'string',
+        pattern: R.modelPattern,
+        description: 'File name of a .glb level in levels/: scenery, lights, cameras and a node with the custom property spawn = "player". See docs/levels.md.',
       },
       scene: {
         type: 'object',

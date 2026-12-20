@@ -70,6 +70,25 @@ Run [kit-check](../examples/kit-check/README.md) with `--fog --games` for the re
 
 WebGPU also refuses a 1024² view with 4 px tiles and 256 slices against the granted 128 MiB binding, including on resize and target replacement. The 64-byte header previously made submission invalid. The test draws again at the retained size. At this resolution use 255 slices or a larger tile. The CPU test accepts the exact byte limit and rejects one byte less. No motion threshold changed. Retest the [existing fog misses](roadmap.md#parked-issues) separately before enabling it in a game.
 
+## Build a level in Blender and play it
+
+**20 December 2026 · adoption P2.5 · rendering P3.3 · branch `baseline/level` from `4ecb889`.** A glTF scene from Blender, or any tool, becomes a level the starter plays: `node engine/animation/level.mjs level.glb out.level` writes a frozen `LEVEL001` file with one model for each mesh, every placement, `KHR_lights_punctual` lights in lux and candela, cameras and typed custom properties. `engine/stage/level.hpp` puts it on a Stage. The starter ships `levels/yard.glb` and a [guide](levels.md). Checked on the RTX 4090 only.
+
+| Check (frozen before the first run) | Result | Control that fails |
+|---|---|---|
+| Round trip without a GPU (`level-import-tests` in `make portable`): 3 meshes, 50 placements with a mirror, a scale that differs per axis and a three-level hierarchy, 1 sun, 2 spots, 1 point, 2 cameras, typed extras | Every world matrix within 1e-5, every light within 1% of the KHR formulas, every camera and property kept, exactly 3 models on the Stage | Importer colour forced to white: candela mismatches |
+| Light units (`engine-level-tests`) | Hand-computed lux and candela, spot falloff 0.2990 at 25° in a 20°–30° cone | Intensity without colour: fails |
+| Refusals by name | Unknown required extension, skinned `Crate.001`, inner cone not below outer, outer above 90°, missing mesh | Removing the trailing-bytes check: `Expected a refusal` |
+| Golden `v1-level.level` (3,668 B), every truncation and bit flip, in `make portable` (Release) and in a separate Debug build with the MSVC debug runtime | Pass in both | Golden intensity changed: `writeLevel output drifted` |
+| JS chunk walker with payloads: a 12-byte optional chunk, two chunks of 5 and 3 bytes, an optional chunk then a required one | Pass | Payload skip removed: fails |
+| Starter level on D3D12 (debug layer, 0 messages) and Chromium WebGPU (no `uncapturederror`) | Draws on both; 5 level models in 5 draws for 21 placements; 5 local lights; C selects `Overview` and `Gate view` and returns to the player | `./dev check` fails on a debug message (`RS-RUN-D3D12-DEBUG`) |
+| Live edit gate (`review/live.mjs`) | 28 of 28 saves on D3D12 and on WebGPU. Level save 0.1 s on D3D12, 0.2 s on WebGPU; a damaged level and an impossible spot cone keep the last level and name the reason; recovery 0.1 s; the player keeps its place | The two broken saves are the controls |
+| Blender 5.1.0 headless export with the guide's settings (`review/blender-level.py`, then `review/blender-level.mjs`) | Ran: 3 models, 11 placements (6 linked duplicates in one model, 1 mirrored). Sun (1, 0.9, 0.8) at 3 lux, lamp (1, 0.8, 0.6) at 7.958 cd, spot (0.6, 0.8, 1) at 15.92 cd, cameras and properties as authored, all within 1% | `--plain`, Emission nodes left at their defaults: every light white and the sun at 1 lux, fails |
+| A mirrored copy of a normal-mapped plate against its twin's mirror image (`review/mirror.mjs`), D3D12 and WebGPU; limits mean ≤ 2 codes, 99% ≤ 8 codes | Mean 0.001, 99% 0 codes on both. A game without a level draws the same bytes before and after (0 pixels differ on either player) | The code before the fix: mean 43.2 codes on both |
+| Sun precedence (`examples/starter/level.test.mjs`, Windows player) | The yard's sun replaces `game.json`'s; a yard without its sun and a game without a level show `game.json`'s | The level sun ignored: fails |
+
+The browser gate passed whole in every run. On D3D12 every level step passed in every run, and the whole gate passed in the last one, with shader saves of 1.7–1.9 s. Earlier runs on a busy machine missed the 2 s shader limit (up to 6.2 s) and once left a `game.json` save unanswered; the review reproduced both on the base `4ecb889`, so they predate levels. The first shader save after a live level edit imports the level once more (about 0.4 s), as it does for models. After merging `stock-baseline` (`976b8b6`), a clean checkout's `make portable` passes 61 of 61. Not run: the Low preset with a level, more than one sun or more than 4096 lights on hardware (unit-tested only), an orthographic level camera on hardware, and mirrored copies on the ray-traced path.
+
 ## Ambient occlusion as the games run it
 
 **20 December 2026 · rendering S2, merge round · One history regime, layered terrain drawn, the no-history field on the image.** Based on `fb2e07c`, which merged `stock-baseline` (`7444827`: the cascade receiver fix, colour history that survives a moving `Effects::center`, `Packet::hostCut`, a HUD-only present). The occlusion step reads `Packet::hostCut` as the host's cut.

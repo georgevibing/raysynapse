@@ -5,6 +5,7 @@
 
 #include <engine/materials/environment.hpp>
 #include <engine/render/mesh.hpp>
+#include <engine/stage/level.hpp>
 #include <engine/stage/stage.hpp>
 
 #include <algorithm>
@@ -15,6 +16,7 @@
 #include <iterator>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <span>
 #include <sstream>
 #include <stdexcept>
@@ -98,6 +100,7 @@ struct Description {
     std::vector<Placed> models;
     std::vector<Finish> finishes;
     std::vector<Words> text;
+    std::string level; // The level file, from "level" in game.json. Empty without one.
 };
 
 inline Description readDescription(const std::filesystem::path& content) {
@@ -140,6 +143,9 @@ inline Description readDescription(const std::filesystem::path& content) {
         } else if (part[0] == "material") {
             need(10, 2);
             out.finishes.push_back({part[2], part[3], unsigned(n[0]), {n[1], n[2], n[3], n[4]}, n[5], n[6], {n[7], n[8], n[9]}});
+        } else if (part[0] == "level") {
+            need(0, 1);
+            out.level = part[2];
         } else if (part[0] == "text") {
             need(4, 1);
             out.text.push_back({std::u8string(part[2].begin(), part[2].end()), {n[1], n[2]}, n[3], int(n[0])});
@@ -205,14 +211,59 @@ inline Fit fit(glm::vec3 low, glm::vec3 high) {
 struct World {
     engine::stage::Stage stage;
     std::vector<Model> models; // The player first, then the scenery.
-    // From game.json. ./dev updates them while the game runs.
+    // From game.json. ./dev updates them while the game runs. A level with a sun replaces the sun.
     glm::vec3 sky{.3f, .45f, .7f}, sunToward{.5f, 1, .45f}, sunLight{3.4f, 3.1f, 2.7f};
     std::vector<Words> text;
+    // The level game.json names, built from levels/ (docs/levels.md). Null without one. Its
+    // objects are on the stage, its point and spot lights go to the renderer in light().
+    std::unique_ptr<engine::stage::Level> level;
+    std::string levelName;
+    engine::stage::Object ground; // The tiles. Hidden while a level is shown.
+    std::size_t view = 0;         // 0 follows the player. n shows the level's camera n. C cycles.
 
-    // The build imports models/*.glb and describes the scene in content/models/scene.txt.
+    // The build imports models/*.glb and levels/*.glb and describes the scene in content/models/scene.txt.
     explicit World(const std::filesystem::path& content) {
-        (void)stage.spawn(stage.load(makeGround(), "ground"));
+        ground = stage.spawn(stage.load(makeGround(), "ground"));
         reload(content, true);
+    }
+
+    // Where the level starts the player: its node with the custom property spawn = "player".
+    void start(glm::vec3& position, float& heading) const {
+        if (!level)
+            return;
+        for (const auto i : level->having("spawn"))
+            if (const auto& node = level->nodes()[i]; node.is("spawn", "player")) {
+                const auto facing = glm::mat3(node.world) * glm::vec3(0, 0, 1);
+                position = {node.position().x, 0, node.position().z}, heading = std::atan2(facing.x, facing.z);
+                return;
+            }
+    }
+    // The level's point and spot lights. Unchanged lists cost a comparison.
+    void light(engine::gpu::Pipeline& pipeline) const {
+        pipeline.setLights(level ? level->lights() : std::span<const engine::render::lights::Light>{});
+    }
+    // C cycles from the player's camera through the cameras of the level and back.
+    void nextView() { view = level && level->cameras() ? (view + 1) % (level->cameras() + 1) : 0; }
+    // Once a frame, after a reload or a new renderer: C picks the next camera, and the lamps go to the renderer.
+    void update(const Input& input, engine::gpu::Pipeline& pipeline) {
+        if (input.pressed(Key::c))
+            nextView();
+        light(pipeline);
+    }
+    void look(const Input& input) {
+        if (input.pressed(Key::c))
+            nextView();
+    }
+    // Sends what was loaded, spawned or removed since the last call, then the level's lamps.
+    auto sync(engine::gpu::Pipeline& pipeline) {
+        auto edit = stage.sync(pipeline);
+        light(pipeline);
+        return edit;
+    }
+    [[nodiscard]] std::optional<engine::render::Perspective> levelView(float aspect) const {
+        if (!level || view == 0 || view > level->cameras())
+            return std::nullopt;
+        return level->camera(view - 1, aspect);
     }
 
     // Where a copy of the model stands at a position, turned around the vertical.
@@ -252,16 +303,46 @@ struct World {
         const auto description = readDescription(content);
         if (!files && restyle(description))
             return;
+        // A new or changed level is built beside the old one, so a level that cannot be used
+        // throws before anything changed.
+        std::unique_ptr<engine::stage::Level> fresh;
+        PackStamp stamp;
+        bool change = description.level != levelName;
+        if (!description.level.empty()) {
+            const auto bytes = readFile(content / "models" / std::filesystem::path(std::u8string(description.level.begin(), description.level.end())));
+            stamp = PackStamp(bytes);
+            if (change || stamp != levelStamp) {
+                fresh = std::make_unique<engine::stage::Level>(engine::stage::readLevel(bytes, description.level));
+                (void)fresh->build(stage);
+                change = true;
+            }
+        }
         std::vector<bool> kept(models.size());
-        auto next = admit(content, description, kept);
+        std::vector<Model> next;
+        try {
+            next = admit(content, description, kept);
+        } catch (...) {
+            if (fresh)
+                (void)fresh->clear(stage);
+            throw;
+        }
         for (std::size_t i = 0; i < models.size(); ++i)
             if (!kept[i])
                 (void)stage.unload(models[i].model);
         models = std::move(next);
+        if (change) {
+            if (level)
+                (void)level->clear(stage);
+            level = std::move(fresh), levelName = description.level, levelStamp = stamp;
+            view = level && view <= level->cameras() ? view : 0;
+            (void)stage.show(ground, !level);
+        }
         (void)restyle(description);
     }
 
   private:
+    PackStamp levelStamp;
+
     std::vector<Model> admit(const std::filesystem::path& content, const Description& description,
                              std::vector<bool>& kept) {
         // Match repeated placements of a file in order. Never give two placements the same object.
@@ -330,12 +411,14 @@ struct World {
     // Take the values that need no new geometry: sky, sun, text, positions and material values.
     // False when the models themselves changed and have to be loaded again.
     bool restyle(const Description& d) {
-        if (d.models.size() != models.size())
+        if (d.models.size() != models.size() || d.level != levelName)
             return false;
         for (std::size_t i = 0; i < models.size(); ++i)
             if (d.models[i].name != models[i].name || d.models[i].size != models[i].size || d.models[i].actions != models[i].actions)
                 return false;
         sky = d.sky, sunToward = d.sunToward, sunLight = d.sunLight, text = d.text;
+        if (level && level->sun()) // The level's first directional light, in lux.
+            sunToward = level->sun()->toward, sunLight = level->sun()->light;
         for (std::size_t i = 0; i < models.size(); ++i)
             models[i].at = d.models[i].at, models[i].turn = d.models[i].turn;
         for (auto& model : models) {
