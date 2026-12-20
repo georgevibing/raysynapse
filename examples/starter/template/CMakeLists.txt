@@ -96,18 +96,20 @@ endif()
 find_program(NODE_EXECUTABLE node REQUIRED NO_CMAKE_FIND_ROOT_PATH)
 set(importer "${engine}/examples/starter/import.mjs")
 set(import_writers)
-foreach(_writer IN ITEMS
-    "${engine}/engine/assets/pack.mjs"
-    "${engine}/engine/assets/tool-revision.mjs"
-    "${engine}/engine/animation/pack.mjs"
-    "${engine}/engine/animation/model.mjs")
-    if(EXISTS "${_writer}")
+if(EXISTS "${engine}/engine/assets/CMakeLists.txt")
+    foreach(_writer IN ITEMS
+        "${engine}/engine/assets/pack.mjs"
+        "${engine}/engine/assets/tool-revision.mjs"
+        "${engine}/engine/animation/pack.mjs"
+        "${engine}/engine/animation/model.mjs")
+        if(NOT EXISTS "${_writer}")
+            message(FATAL_ERROR "Missing RaySynapse pack writer dependency: ${_writer}")
+        endif()
         list(APPEND import_writers "${_writer}")
-    endif()
-endforeach()
-set(tool_revision_digest "none")
-if(EXISTS "${engine}/engine/assets/tool-revision.mjs")
+    endforeach()
     file(SHA256 "${engine}/engine/assets/tool-revision.mjs" tool_revision_digest)
+else()
+    set(tool_revision_digest "none")
 endif()
 file(GLOB models CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/models" "models/*.glb")
 file(GLOB fonts CONFIGURE_DEPENDS "fonts/*")

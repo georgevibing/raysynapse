@@ -87,10 +87,11 @@ export function assertFullReportParity(entryId, { foreseeResult, foreseeText, re
   );
   if (error) {
     assert.ok(foreseeText.length >= 2 && gameText.length >= 2, `${entryId}: expected refusal message and advice`);
-    assert.equal(
-      foreseeText[foreseeText.length - 1],
-      gameText[gameText.length - 1],
-      `${entryId}: viewer and game refusal advice disagree`,
+    const normalizedGameText = gameText.map((line) => line.replace('could not be', 'cannot be'));
+    assert.deepEqual(
+      normalizedGameText,
+      foreseeText,
+      `${entryId}: viewer and game refusal sentences or advice disagree`,
     );
     return;
   }
@@ -1241,6 +1242,23 @@ export const IMPORT_MATRIX = [
   },
 ];
 
+export function assertPackBytesEqual(entryId, gameBytes, viewerBytes) {
+  const a = Buffer.isBuffer(gameBytes) ? gameBytes : Buffer.from(gameBytes);
+  const b = Buffer.isBuffer(viewerBytes) ? viewerBytes : Buffer.from(viewerBytes);
+  if (a.equals(b)) return;
+  const limit = Math.min(a.length, b.length);
+  let diffAt = limit;
+  for (let i = 0; i < limit; ++i) {
+    if (a[i] !== b[i]) {
+      diffAt = i;
+      break;
+    }
+  }
+  assert.fail(
+    `${entryId}: browser viewer pack-glb.mjs (${b.length} B) differs from game importer (${a.length} B) at byte ${diffAt}`,
+  );
+}
+
 export async function runMatrixEntry(entry, dir) {
   const glbPath = await entry.buildGlb(dir);
   const glbBytes = readFileSync(glbPath);
@@ -1296,6 +1314,11 @@ export async function runMatrixEntry(entry, dir) {
 
   // Full viewer ("In a game") vs game importer report parity (I6).
   assertFullReportParity(entry.id, { foreseeResult, foreseeText, result, error, gameText });
+
+  // For every row marked Supported in both game and browser viewer, assert byte-identical packs (m-new-1).
+  if (derivedStatus === 'Supported' && derivedBrowserPreview === 'Supported') {
+    assertPackBytesEqual(entry.id, readFileSync(outPath), viewerPack.bytes);
+  }
 
   entry.verify({
     glbPath,
