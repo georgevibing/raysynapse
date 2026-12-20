@@ -9,6 +9,7 @@
 #include "bloom.hpp"
 
 #include "cost.hpp"
+#include "temporal.hpp"
 #include "vertex.hpp"
 
 #include <array>
@@ -751,6 +752,22 @@ extern "C" EMSCRIPTEN_KEEPALIVE int drawFrame(int sun, int frame) try {
     std::cerr << e.what() << '\n';
     return 0;
 }
+// The temporal check, one frame per call. temporalStep returns the step as JSON.
+extern "C" EMSCRIPTEN_KEEPALIVE int temporalFrame(int step, int frame) try {
+    static temporalcheck::Check check("/", false);
+    static const auto steps = temporalcheck::makeSteps();
+    check.draw(steps.at(std::size_t(step)), frame);
+    return 1;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 0;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE const char* temporalStep(int step) {
+    static const auto steps = temporalcheck::makeSteps();
+    static std::string json;
+    json = step < int(steps.size()) ? temporalcheck::Check::describe(steps.at(std::size_t(step))) : std::string();
+    return json.c_str();
+}
 // One vertex mode per page load. The log holds the analytic shapes of the frames drawn so far.
 std::unique_ptr<vertex::Check> moving;
 std::string movingLog;
@@ -826,6 +843,25 @@ int bloomMain(const fs::path& root, const fs::path& out, bool debug) {
     return json ? 0 : 1;
 }
 
+int temporalMain(const fs::path& root, const fs::path& out, bool debug) {
+    temporalcheck::Check check(root, debug);
+    std::ofstream json(out / "temporal.json");
+    json << "{\"steps\":[";
+    const auto steps = temporalcheck::makeSteps();
+    for (std::size_t s = 0; s < steps.size(); ++s) {
+        const auto& step = steps[s];
+        for (int i = 0; i < step.frames; ++i) {
+            check.draw(step, i);
+            check.pipeline->capture(out / (step.name + "-" + std::to_string(i) + ".png"));
+        }
+        if (s == 0)
+            std::cout << "temporal " << check.pipeline->adapter() << '\n';
+        json << (s ? "," : "") << "\n" << check.json(step);
+    }
+    json << "]}\n";
+    return json ? 0 : 1;
+}
+
 int main(int argc, char** argv) try {
 #ifdef ENGINE_STUDIO_BENCHMARK
     if (argc == 2 && std::string_view(argv[1]) == "--cost") {
@@ -837,8 +873,9 @@ int main(int argc, char** argv) try {
     const bool debug = std::ranges::find(args, "--debug") != args.end();
     const bool exposure = std::ranges::find(args, "--exposure") != args.end();
     const bool bloom = std::ranges::find(args, "--bloom") != args.end();
-    if (args.empty() || args.size() != 1u + debug + exposure + bloom || (exposure && bloom))
-        throw std::invalid_argument("Usage: kit-check <new directory> [--exposure | --bloom] [--debug]");
+    const bool temporal = std::ranges::find(args, "--temporal") != args.end();
+    if (args.empty() || args.size() != 1u + debug + exposure + bloom + temporal || exposure + bloom + temporal > 1)
+        throw std::invalid_argument("Usage: kit-check <new directory> [--exposure | --bloom | --temporal] [--debug]");
     const fs::path out(argv[1]);
     if (!fs::create_directories(out))
         throw std::runtime_error("Choose a fresh capture directory");
@@ -847,6 +884,8 @@ int main(int argc, char** argv) try {
         return exposureMain(root, out, debug);
     if (bloom)
         return bloomMain(root, out, debug);
+    if (temporal)
+        return temporalMain(root, out, debug);
     for (auto sun : {Sun::map, Sun::pages, Sun::cascades}) {
         Check check(root, sun, debug);
         std::cout << suns[size_t(sun)] << ' ' << check.pipeline->adapter() << '\n';

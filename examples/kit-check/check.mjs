@@ -7,6 +7,10 @@
 //   node check.mjs --exposure <capture directory from kit-check --exposure>
 //   node check.mjs --exposure --web <player folder> <new directory>
 //   node check.mjs --agree <exposure directory> <exposure directory>
+// Thin detail in motion under temporal antialiasing against a converged reference. See temporal.mjs.
+//   node check.mjs --temporal <capture directory from kit-check --temporal>
+//   node check.mjs --temporal --web <player folder> <new directory>
+// Add --gates to fail on the frozen gates that are not met.
 // The bloom pyramid on a moving point, every resolve program and output route. See bloom.mjs.
 //   node check.mjs --bloom <capture directory from kit-check --bloom>
 //   node check.mjs --bloom --web <player folder> <new directory>
@@ -19,6 +23,7 @@ import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import { PNG } from 'pngjs';
 import { checkBloom } from './bloom.mjs';
+import { checkTemporal, W, H, MARGIN, EVENT } from './temporal.mjs';
 import { reach } from './reach.mjs';
 import * as vertex from './vertex.mjs';
 
@@ -130,6 +135,35 @@ async function captureExposure(player, out, kind = 'exposure') {
       steps.push(step);
     }
     writeFileSync(join(out, `${kind}.json`), JSON.stringify({ steps }));
+  } finally {
+    await close();
+  }
+}
+
+// Thin detail in motion: every frame of every step at the size it draws. See temporal.mjs.
+async function captureTemporal(player, out) {
+  mkdirSync(out);
+  const { browser, open, close } = await serve(player);
+  try {
+    const page = await browser.newPage({ viewport: { width: 960, height: 540 }, deviceScaleFactor: 1 });
+    await open(page, '?temporal');
+    console.log('temporal', JSON.stringify(await page.evaluate(() => window.ready)));
+    const steps = [];
+    for (let i = 0; ; ++i) {
+      const step = await page.evaluate((s) => window.temporalStep(s), i);
+      if (!step) break;
+      for (let frame = 0; frame < step.frames; ++frame) {
+        const scale = step.event === 'reference' ? step.samples : 1;
+        const small = step.event === 'resize' && frame >= EVENT && frame < EVENT + 3;
+        const [width, height] = step.event === 'reference' ? [(W + MARGIN) * scale, H * scale]
+          : small ? [W * 3 / 4, H * 3 / 4] : [W, H];
+        await page.setViewportSize({ width: Math.max(width, 960), height: Math.max(height, 540) });
+        await page.evaluate(([s, f, w, h]) => window.temporalFrame(s, f, w, h), [i, frame, width, height]);
+        writeFileSync(join(out, `${step.name}-${frame}.png`), await page.locator('#view').screenshot());
+      }
+      steps.push(await page.evaluate((s) => window.temporalStep(s), i));
+    }
+    writeFileSync(join(out, 'temporal.json'), JSON.stringify({ steps }));
   } finally {
     await close();
   }
@@ -400,8 +434,23 @@ function bloom(dir) {
   console.log('bloom: pyramid halo, routes, variants, flat card, dark field and refusals passed');
 }
 
+// Fails on a regression of Effects::holdDetail. The frozen gates of docs/qualification.md are
+// listed; --gates fails on them too.
+function temporal(dir, strict = true) {
+  const { results, gates } = checkTemporal(dir, { strict });
+  for (const line of results) console.log(line);
+  console.log(`temporal: holdDetail beat the stock resolve in every run, kept every cut and refused its combinations; ` +
+    `${gates.length} frozen gate results not met (docs/roadmap.md#parked-issues)`);
+}
+
 const args = process.argv.slice(2);
-if (args[0] === '--bloom' && args[1] === '--web' && args.length === 4) {
+const gates = args.includes('--gates') ? 'gates' : true;
+if (gates === 'gates') args.splice(args.indexOf('--gates'), 1);
+if (args[0] === '--temporal' && args[1] === '--web' && args.length === 4) {
+  await captureTemporal(args[2], args[3]);
+  temporal(args[3], gates);
+} else if (args[0] === '--temporal' && args.length === 2) temporal(args[1], gates);
+else if (args[0] === '--bloom' && args[1] === '--web' && args.length === 4) {
   await captureExposure(args[2], args[3], 'bloom');
   bloom(args[3]);
 } else if (args[0] === '--bloom' && args.length === 2) bloom(args[1]);
@@ -414,4 +463,4 @@ else if (args[0] === '--web' && args.length === 3) {
   await capture(args[1], args[2]);
   check(args[2]);
 } else if (args.length === 1 && !args[0].startsWith('-')) check(args[0]);
-else throw Error('Usage: node check.mjs <capture directory> | --web <player folder> <new directory> | --exposure [--web <player folder>] <directory> | --agree <directory> <directory> | --bloom [--web <player folder>] <directory>');
+else throw Error('Usage: node check.mjs <capture directory> | --web <player folder> <new directory> | --exposure [--web <player folder>] <directory> | --agree <directory> <directory> | --bloom [--web <player folder>] <directory> | --temporal [--gates] [--web <player folder>] <directory>');
