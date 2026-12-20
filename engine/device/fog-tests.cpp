@@ -277,6 +277,14 @@ void cuts() {
 }
 
 int main() {
+    // A 128 MiB binding holds the samples but is 64 bytes short of the scene header.
+    constexpr std::uint64_t limit = 128ull << 20;
+    const auto full = detail::fogGrid(1024, 1024, 4, 256);
+    detail::validateFogStorage(full, limit + 64);
+    detail::validateFogStorage(detail::fogGrid(1024, 1024, 4, 255), limit);
+    rejects([&] { detail::validateFogStorage(full, limit); }, "Quality::fogTile");
+    rejects([&] { detail::validateFogStorage(full, limit + 63); }, "Quality::fogSlices");
+    rejects([&] { detail::validateFogStorage(detail::fogGrid(~0u, ~0u, 4, 256), limit); }, "fogTile");
     cuts();
     environment();
     depthDistribution();

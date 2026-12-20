@@ -80,7 +80,6 @@ class FogPass {
         desc.RasterizerState.MultisampleEnable = samples > 1;
         sky = build(context, desc);
         views.resize(SLOTS);
-        off = offHeader(context);
     }
     [[nodiscard]] bool ready() const { return root != nullptr; }
 
@@ -94,15 +93,14 @@ class FogPass {
         bool cut = false;
     };
 
-    // Before the scene pass, with the view's descriptor heap bound. Returns the volume the scene
-    // reads, or the off header when the medium is empty.
+    // The disabled draw binds the shared off header and records no compute work.
+    // Invalidate only this view, keeping in-flight allocations alive.
+    void disable(UINT slot) { views.at(slot).memory.valid = false; }
+
+    // Before the scene pass, with the view's descriptor heap bound.
     D3D12_GPU_VIRTUAL_ADDRESS record(Context& context, List& list, UINT slot, const Fog& fog,
                                      const render::Perspective& camera, glm::uvec2 size, const Inputs& in) {
         auto& view = views.at(slot);
-        if (!fog.enabled()) {
-            view.memory.valid = false; // The next frame with fog starts without history.
-            return off->GetGPUVirtualAddress();
-        }
         const auto grid = detail::fogGrid(size.x, size.y, tile, slices);
         const auto bytes = detail::fogVolumeBytes(grid);
         const auto basis = detail::fogBasis(camera);
@@ -209,7 +207,6 @@ class FogPass {
     void release(UINT slot) { views.at(slot) = {}; }
     // Why the latest frame of a view started its fog again: detail::FogCut bits, zero if it kept history.
     [[nodiscard]] unsigned lastCut(UINT slot) const { return views.at(slot).cut; }
-    [[nodiscard]] D3D12_GPU_VIRTUAL_ADDRESS offAddress() const { return off->GetGPUVirtualAddress(); }
     // Bytes held for one view's history, and the shared volume.
     [[nodiscard]] UINT64 historyBytes(UINT slot) const {
         const auto& view = views.at(slot);
@@ -232,7 +229,7 @@ class FogPass {
     ComPtr<ID3D12RootSignature> root;
     Pipeline inject, temporal, integrate, sky;
     std::vector<View> views;
-    Resource raw, integrated, off;
+    Resource raw, integrated;
     std::unordered_map<const void*, Resource> uploads;
     unsigned tile = 0, slices = 0;
 };
