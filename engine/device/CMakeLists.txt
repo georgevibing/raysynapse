@@ -299,6 +299,12 @@ function(engine_stage_shaders target shaders)
             set_property(TARGET ${target} PROPERTY ENGINE_SHADER_FOLDER "${folder}")
             file(MAKE_DIRECTORY "${folder}")
             target_link_options(${target} PRIVATE "SHELL:--preload-file \"${folder}@/shaders\"")
+            # Empty it before the copies below, so a program the host stops staging is neither
+            # preloaded nor found by name.
+            add_custom_command(TARGET ${target} PRE_LINK
+                COMMAND "${CMAKE_COMMAND}" -E remove_directory "${folder}"
+                COMMAND "${CMAKE_COMMAND}" -E make_directory "${folder}"
+                VERBATIM)
         endif()
         add_custom_command(TARGET ${target} PRE_LINK
             COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${files} "${folder}"
