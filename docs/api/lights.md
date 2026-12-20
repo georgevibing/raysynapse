@@ -7,22 +7,22 @@ Note: Internal shadow scheduler types (`Set`, `State`, `Update`) remain in `engi
 
 ## Free Functions, Enums and Constants
 - `enum class engine::render::lights::Method { exhaustive, tiled, clustered }`
-- `constexpr uint32_t MAX_LIGHTS = 4096`
-- `constexpr uint32_t MAX_BYTES = 4 * 1024 * 1024`
-- `constexpr uint32_t MAX_BYTES = 262144` — Depth32Float array including the page filter guard.
-- `constexpr uint32_t capacity(uint32_t size)`
-- `constexpr uint32_t MAX_FITTED = 4` — Camera-fitted sun cascades. Depth tolerance of fitted cascades in their own root texels, on top of Options::bias.
-- `constexpr float FADE = .1f`
-- `constexpr float TEXEL_BIAS = .5f`
-- `constexpr uint64_t residentBytes(uint32_t count, uint32_t size, uint32_t inFlight = 3)` — One array, one live table, a staging table per frame and one 256-byte draw constant per layer per frame.
-- `inline std::array<float, MAX_FITTED> sunSplits(uint32_t count, float nearClip, float distance, float blend)` — View depths in metres where fitted cascades 0..count-1 end.
-- `inline Slice sunSlice(const Perspective& camera, float from, float to)`
-- `inline bool needsCube(const lights::Light& light)` — A light whose spot is wider than 60 degrees, or a point light, needs a cube of six pages.
-- `inline uint32_t requirePages(uint32_t slots, const Options& options, std::span<const lights::Light> sources)` — Every selected source needs its whole root in the pool: one page per sun cascade, six for the legacy point light, six for a cube light and one for a spot. Throws naming Quality::shadowPages.
-- `inline void validateEnvironment(const Environment& p)` — Call once before staging caller-provided data.
-- `inline std::vector<std::byte> encodeEnvironment(const Environment& p)` — Offline packet. The 16-byte little-endian header stores magic/version, width, height and payload CRC-32.
-- `inline Environment decodeEnvironment(std::span<const std::byte> bytes)`
-- `inline Environment bakeEnvironment(uint32_t width, uint32_t height, std::span<const glm::vec3> linearLatLong, uint32_t tileSize = 128, uint32_t samples = 256)` — Offline operation. Linear scene radiance with +Y up, +X at (0.5,0.5), +Z at (0.75,0.5). Equirectangular texel centres are half a pixel in.
+- `constexpr uint32_t engine::render::lights::MAX_LIGHTS = 4096`
+- `constexpr uint32_t engine::render::lights::MAX_BYTES = 4 * 1024 * 1024`
+- `constexpr uint32_t engine::render::shadows::MAX_BYTES = 262144` — Depth32Float array including the page filter guard.
+- `constexpr uint32_t engine::render::shadows::capacity(uint32_t size)`
+- `constexpr uint32_t engine::render::shadows::MAX_FITTED = 4` — Camera-fitted sun cascades. Depth tolerance of fitted cascades in their own root texels, on top of Options::bias.
+- `constexpr float engine::render::shadows::FADE = .1f`
+- `constexpr float engine::render::shadows::TEXEL_BIAS = .5f`
+- `constexpr uint64_t engine::render::shadows::residentBytes(uint32_t count, uint32_t size, uint32_t inFlight = 3)` — One array, one live table, a staging table per frame and one 256-byte draw constant per layer per frame.
+- `inline std::array<float, MAX_FITTED> engine::render::shadows::sunSplits(uint32_t count, float nearClip, float distance, float blend)` — View depths in metres where fitted cascades 0..count-1 end.
+- `inline Slice engine::render::shadows::sunSlice(const Perspective& camera, float from, float to)`
+- `inline bool engine::render::shadows::needsCube(const lights::Light& light)` — A light whose spot is wider than 60 degrees, or a point light, needs a cube of six pages.
+- `inline uint32_t engine::render::shadows::requirePages(uint32_t slots, const Options& options, std::span<const lights::Light> sources)` — Every selected source needs its whole root in the pool: one page per sun cascade, six for the legacy point light, six for a cube light and one for a spot. Throws naming Quality::shadowPages.
+- `inline void engine::materials::validateEnvironment(const Environment& p)` — Call once before staging caller-provided data.
+- `inline std::vector<std::byte> engine::materials::encodeEnvironment(const Environment& p)` — Offline packet. The 16-byte little-endian header stores magic/version, width, height and payload CRC-32.
+- `inline Environment engine::materials::decodeEnvironment(std::span<const std::byte> bytes)`
+- `inline Environment engine::materials::bakeEnvironment(uint32_t width, uint32_t height, std::span<const glm::vec3> linearLatLong, uint32_t tileSize = 128, uint32_t samples = 256)` — Offline operation. Linear scene radiance with +Y up, +X at (0.5,0.5), +Z at (0.75,0.5). Equirectangular texel centres are half a pixel in.
 
 ### `engine::render::lights::Light` — Same world-space metres and origin as the view. Linear RGB on-axis candela. radius limits near-source irradiance. A zero range means no distance cut. outer == 0 selects a point. Spot half-angles are radians from the emission axis.
 - `glm::vec3 position{}`
@@ -42,11 +42,11 @@ Note: Internal shadow scheduler types (`Set`, `State`, `Update`) remain in `engi
 - `bool farBounds = false` — Append a second XY grid past a shared depth.
 
 ### `engine::render::lights::Stats`
-- `uint32_t lights{}` — references and maxOverlap count conservative XY assignments before depth filtering.
+- `uint32_t lights{}`
 - `uint32_t tiles{}`
 - `uint32_t overflow{}`
 - `uint32_t maxOverlap{}`
-- `uint32_t references{}`
+- `uint32_t references{}` — references and maxOverlap count conservative XY assignments before depth filtering.
 - `uint32_t bytes = 16`
 - `bool gridFallback{}`
 

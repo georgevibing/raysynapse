@@ -6,7 +6,7 @@ Headers: `engine/render/gameplay.hpp`
 
 ## Free Functions, Enums and Constants
 - `enum class engine::render::game::Motion { continuous, teleport }` — A teleport restarts the actor's motion history in every renderer.
-- `inline bool same(const std::optional<MeshHit>& a, const std::optional<MeshHit>& b) noexcept` — Same draw, triangle and bitwise distance, or both empty.
+- `inline bool engine::render::game::same(const std::optional<MeshHit>& a, const std::optional<MeshHit>& b) noexcept` — Same draw, triangle and bitwise distance, or both empty.
 
 ### `engine::render::game::Style` — Per-actor look.
 - `glm::vec3 tint{1}` — Multiplies the material base colour. Each channel in [0, 1].

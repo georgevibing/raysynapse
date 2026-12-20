@@ -88,9 +88,10 @@ function signatureMatchesRawHeader(rawHeader, item) {
     const tail = tailMatch[0];
     return normHeader.includes(',' + tail + ';') || normHeader.includes(',' + tail + ',');
   }
-  // Function / method: exact normalised signature must appear before ';', '{', or ':' (ctor initializer).
+  // Function / method: exact normalised signature must appear before ';', '{', or ':' / ' :' (ctor initializer).
   const normSig = stripCommentsAndNormalise(item.signature);
-  return normHeader.includes(normSig + ';') || normHeader.includes(normSig + '{') || normHeader.includes(normSig + ':');
+  return normHeader.includes(normSig + ';') || normHeader.includes(normSig + '{') ||
+    normHeader.includes(normSig + ':') || normHeader.includes(normSig + ' :');
 }
 
 test('API digest is up to date and within every line budget', () => {
@@ -207,66 +208,97 @@ test('negative control: renaming a public function or adding a new declaration f
   assert.equal(checkDigest(scratch2).ok, true);
 });
 
-test('I2: 30 seeded symbols match raw header declarations verbatim (including defaults), with dropped-default negative control', () => {
+test('I2 + m-a: ALL extracted digest signatures match raw header declarations verbatim (with dropped-default and ref-to-value negative controls)', () => {
   const { modules } = renderDigest(root);
   const { signatures } = collectSymbols(modules);
-  const candidates = signatures.filter((s) => (s.kind === 'func' || s.kind === 'enum' || s.kind === 'var') && s.signature.length >= 8);
-  assert(candidates.length >= 60);
+  const candidates = signatures.filter((s) => (s.kind === 'func' || s.kind === 'enum' || s.kind === 'var') && s.signature.length >= 4);
+  assert(candidates.length >= 200, `Expected >= 200 extracted signatures, got ${candidates.length}`);
 
-  let seed = 0x52415953;
-  const nextRand = () => {
-    seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
-    return seed / 0x100000000;
+  const headerCache = new Map();
+  const readHeader = (rel) => {
+    if (!headerCache.has(rel)) headerCache.set(rel, readFileSync(join(root, rel), 'utf8'));
+    return headerCache.get(rel);
+  };
+  const checkedInCache = new Map();
+  const readDoc = (mod) => {
+    if (!checkedInCache.has(mod)) checkedInCache.set(mod, readFileSync(join(root, 'docs/api', `${mod}.md`), 'utf8'));
+    return checkedInCache.get(mod);
   };
 
-  const picked = [];
-  const used = new Set();
-  for (const mod of MODULES) {
-    const inMod = candidates.filter((c) => c.module === mod.id);
-    assert(inMod.length >= 2, `module ${mod.id} should have >= 2 symbols`);
-    for (let k = 0; k < 2; ++k) {
-      const idx = Math.floor(nextRand() * inMod.length);
-      const item = inMod[(idx + k) % inMod.length];
-      const key = `${item.module}:${item.signature}`;
-      if (!used.has(key)) { used.add(key); picked.push(item); }
-    }
-  }
-  // Ensure at least 4 functions with default arguments are also checked.
-  for (const withDefault of candidates.filter((c) => c.kind === 'func' && c.signature.includes('='))) {
-    if (picked.length >= 24) break;
-    const key = `${withDefault.module}:${withDefault.signature}`;
-    if (!used.has(key)) { used.add(key); picked.push(withDefault); }
-  }
-  while (picked.length < 30) {
-    const item = candidates[Math.floor(nextRand() * candidates.length)];
-    const key = `${item.module}:${item.signature}`;
-    if (!used.has(key)) { used.add(key); picked.push(item); }
-  }
-
-  assert.equal(picked.length, 30);
-  for (const item of picked) {
-    const checkedIn = readFileSync(join(root, 'docs/api', `${item.module}.md`), 'utf8');
-    const needle = item.kind === 'enum' ? item.name : `\`${item.signature}\``;
-    assert(checkedIn.includes(needle), `Symbol ${item.qualifiedName} (${needle}) missing from docs/api/${item.module}.md`);
+  for (const item of candidates) {
+    const checkedIn = readDoc(item.module);
+    assert(checkedIn.includes(item.name), `Symbol ${item.qualifiedName} missing from docs/api/${item.module}.md`);
     // Non-circular check against the raw header text itself (independent of parseHeader):
-    const rawHeader = readFileSync(join(root, item.file), 'utf8');
+    const rawHeader = readHeader(item.file);
     assert(
       signatureMatchesRawHeader(rawHeader, item),
       `Digest signature for ${item.qualifiedName} does not match raw header ${item.file}: ${item.signature}`,
     );
   }
 
-  // Negative control (I2): dropping a default argument from a parsed signature MUST be caught!
-  const withDefault = picked.find((p) => p.kind === 'func' && p.signature.includes('='));
-  assert(withDefault, 'picked set must contain at least one function with a default argument');
-  const rawHeader = readFileSync(join(root, withDefault.file), 'utf8');
+  // Negative control 1 (I2): dropping a default argument from a parsed signature MUST be caught!
+  const withDefault = candidates.find((p) => p.kind === 'func' && p.signature.includes('='));
+  assert(withDefault, 'digest must contain at least one function with a default argument');
   const droppedDefault = { ...withDefault, signature: withDefault.signature.replace(/\s*=\s*[^,)]+/, '') };
   assert.notEqual(droppedDefault.signature, withDefault.signature);
   assert.equal(
-    signatureMatchesRawHeader(rawHeader, droppedDefault),
+    signatureMatchesRawHeader(readHeader(withDefault.file), droppedDefault),
     false,
     `Negative control failed: dropped-default signature "${droppedDefault.signature}" unexpectedly matched ${withDefault.file}`,
   );
+
+  // Negative control 2 (m-a): mangling const std::filesystem::path& -> std::filesystem::path MUST be caught!
+  const withPathRef = candidates.find((p) => p.kind === 'func' && p.signature.includes('const std::filesystem::path&'));
+  assert(withPathRef, 'digest must contain a function taking const std::filesystem::path&');
+  const mangledRef = { ...withPathRef, signature: withPathRef.signature.replace('const std::filesystem::path&', 'std::filesystem::path') };
+  assert.equal(
+    signatureMatchesRawHeader(readHeader(withPathRef.file), mangledRef),
+    false,
+    `Negative control failed: by-value mangled signature "${mangledRef.signature}" unexpectedly matched ${withPathRef.file}`,
+  );
+});
+
+test('M2 + m-f: comments are attributed to the right declarations and MAX_BYTES is namespace-qualified', () => {
+  const readMod = (name) => readFileSync(join(root, 'docs/api', `${name}.md`), 'utf8');
+
+  // 1. OutputSwitch.seconds must NOT get the note comment; OutputSwitch.note gets it.
+  const hostMd = readMod('host');
+  const secLine = hostMd.split('\n').find((l) => l.includes('`float seconds = 0`')) ?? '';
+  const noteLine = hostMd.split('\n').find((l) => l.includes('`float note = 0`')) ?? '';
+  assert(!secLine.includes('note:'), `OutputSwitch.seconds got note comment: ${secLine}`);
+  assert(noteLine.includes('seconds left'), `OutputSwitch.note missing comment: ${noteLine}`);
+
+  // 2. Stage::remove must NOT carry the "Every call below" section banner as its own comment.
+  const stageMd = readMod('stage');
+  const removeLine = stageMd.split('\n').find((l) => l.includes('`bool remove(Object object)`')) ?? '';
+  assert(!removeLine.includes('Every call below'), `Stage::remove got section banner: ${removeLine}`);
+  assert(stageMd.includes('*Note: Every call below returns false'), 'Stage section note should still be preserved');
+
+  // 3. Effects heading must NOT carry the directional shadow-bounds comment; Effects::extent carries it.
+  const pipeMd = readMod('pipeline');
+  const effectsHeading = pipeMd.split('\n').find((l) => l.startsWith('### `engine::gpu::Effects`')) ?? '';
+  const extentLine = pipeMd.split('\n').find((l) => l.includes('`float extent = 6`')) ?? '';
+  assert(!effectsHeading.includes('2*extent/resolution'), `Effects heading got extent comment: ${effectsHeading}`);
+  assert(extentLine.includes('2*extent/resolution'), `Effects::extent missing texel formula: ${extentLine}`);
+
+  // 4. Format comment must NOT start mid-sentence ("cross-platform texture support.").
+  const renderMd = readMod('render');
+  const formatLine = renderMd.split('\n').find((l) => l.includes('enum class engine::render::Format')) ?? '';
+  assert(!formatLine.includes('— cross-platform'), `Format comment starts mid-sentence: ${formatLine}`);
+  assert(formatLine.includes('Values 5..10'), `Format comment missing block-format note: ${formatLine}`);
+
+  // 5. lights::Stats.lights must NOT carry the "references and maxOverlap" comment; references carries it.
+  const lightsMd = readMod('lights');
+  const statsIdx = lightsMd.indexOf('### `engine::render::lights::Stats`');
+  const statsBlock = lightsMd.slice(statsIdx, lightsMd.indexOf('\n\n', statsIdx));
+  const statsLightsLine = statsBlock.split('\n').find((l) => l.includes('`uint32_t lights{}`')) ?? '';
+  const statsRefsLine = statsBlock.split('\n').find((l) => l.includes('`uint32_t references{}`')) ?? '';
+  assert(!statsLightsLine.includes('references and maxOverlap'), `lights::Stats.lights got references comment: ${statsLightsLine}`);
+  assert(statsRefsLine.includes('references and maxOverlap'), `lights::Stats.references missing comment: ${statsRefsLine}`);
+
+  // m-f: both MAX_BYTES constants carry their owning namespace.
+  assert(lightsMd.includes('engine::render::lights::MAX_BYTES = 4 * 1024 * 1024'), 'lights::MAX_BYTES must be qualified');
+  assert(lightsMd.includes('engine::render::shadows::MAX_BYTES = 262144'), 'shadows::MAX_BYTES must be qualified');
 });
 
 test('guides and recipes only reference real digest symbols (with negative control)', () => {

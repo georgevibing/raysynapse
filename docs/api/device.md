@@ -6,10 +6,10 @@ Headers: `engine/device/device.hpp`, `engine/device/hud.hpp`, `engine/device/fra
 Note: Low-level uniform packing (`Uniforms`, `HudQuad`) remains in `engine/device/device.hpp` and `engine/device/hud.hpp`.
 
 ## Free Functions, Enums and Constants
-- `render::Texture prepareTexture(const render::Texture& source, render::CompressionSupport support, std::string_view path = "prepareTexture")` — Thread-safe CPU pre-transcoding helpers so a host or background worker (such as engine::assets::Stream) can transcode universal UASTC textures off the render thread before calling Device/Pipeline/Pipeline::edit/MeshStream. Allocates one output buffer per universal texture. Throws std::invalid_argument on unsupported formats or when ENGINE_BASIS_TRANSCODER=OFF.
-- `std::uint32_t prepareSceneTextures(render::Scene& scene, render::CompressionSupport support, std::string_view path = "prepareSceneTextures")`
+- `render::Texture engine::gpu::prepareTexture(const render::Texture& source, render::CompressionSupport support, std::string_view path = "prepareTexture")` — Thread-safe CPU pre-transcoding helpers so a host or background worker (such as engine::assets::Stream) can transcode universal UASTC textures off the render thread before calling Device/Pipeline/Pipeline::edit/MeshStream. Allocates one output buffer per universal texture. Throws std::invalid_argument on unsupported formats or when ENGINE_BASIS_TRANSCODER=OFF.
+- `std::uint32_t engine::gpu::prepareSceneTextures(render::Scene& scene, render::CompressionSupport support, std::string_view path = "prepareSceneTextures")`
 - `enum class engine::gpu::Channel : unsigned { albedo, normal, orm }` — Full set of overlays on the original bindings. Texture bytes are borrowed only until setMaterialMaps returns.
-- `inline constexpr size_t maxTargets = 16`
+- `inline constexpr size_t engine::gpu::maxTargets = 16`
 - `inline constexpr uint64_t maxTargetPixels = uint64_t(1) << 25` — Colour and depth together use 8 bytes per pixel, 256 MiB at this limit.
 
 ### `engine::gpu::Lighting`

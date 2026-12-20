@@ -6,37 +6,37 @@ Headers: `engine/render/camera.hpp`, `engine/render/material.hpp`, `engine/rende
 Note: Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `Weather`, `Fx`) stays in `engine/render/README.md`.
 
 ## Free Functions, Enums and Constants
-- `inline glm::vec2 haltonJitter(unsigned sample)` — One-based Halton sample in pixel units, centred on the pixel.
+- `inline glm::vec2 engine::render::haltonJitter(unsigned sample)` — One-based Halton sample in pixel units, centred on the pixel.
 - `enum class engine::render::Sampling { single, temporal, progressive }`
-- `enum class engine::render::Format : std::uint32_t { rgba8 = 0, srgb8 = 1, rgba16f = 2, bc7 = 3, bc7srgb = 4, astc4x4 = 5, astc4x4srgb = 6, etc2 = 7, etc2srgb = 8, uastc = 9, uastcsrgb = 10 }` — cross-platform texture support. Values 5..10 are 4x4 16-byte block formats.
-- `constexpr bool isKnownFormat(Format format) noexcept`
-- `constexpr bool isSrgbFormat(Format format) noexcept`
-- `constexpr bool isBlockFormat(Format format) noexcept`
-- `constexpr bool isUniversalFormat(Format format) noexcept`
-- `inline std::string formatName(Format format)`
-- `constexpr std::uint32_t blockEdge(Format format) noexcept`
-- `constexpr std::uint32_t blockBytes(Format format) noexcept`
-- `constexpr std::uint64_t mipByteSize(Format format, std::uint32_t width, std::uint32_t height) noexcept`
-- `constexpr std::uint64_t textureByteSize(Format format, std::uint32_t width, std::uint32_t height, std::uint32_t levels) noexcept`
-- `constexpr Format selectCompressionFormat(CompressionSupport support, bool srgb = false) noexcept` — Preferred target format family for UASTC universal textures.
-- `constexpr Format selectTextureFormat(Format source, CompressionSupport support) noexcept`
-- `constexpr bool supportsNativeFormat(Format format, CompressionSupport support) noexcept`
-- `inline std::string compressionFallbackReason(CompressionSupport support)`
-- `inline std::string compressionSummary(CompressionSupport support)`
-- `inline std::string formatListFromMask(std::uint32_t mask)`
-- `inline void recomputeFrames(Geometry& geometry)` — Area-weighted vertex normals.
-- `inline Geometry triangles(std::span<const glm::vec3> positions, std::span<const std::uint32_t> indices = {}, std::span<const glm::vec2> uv = {}, std::span<const glm::vec4> colors = {})`
-- `inline std::optional<MeshHit> raycast(const Scene& scene, const Ray& ray)` — Closest visible CPU triangle.
+- `enum class engine::render::Format : std::uint32_t { rgba8 = 0, srgb8 = 1, rgba16f = 2, bc7 = 3, bc7srgb = 4, astc4x4 = 5, astc4x4srgb = 6, etc2 = 7, etc2srgb = 8, uastc = 9, uastcsrgb = 10 }` — Values 5..10 are 4x4 16-byte block formats.
+- `constexpr bool engine::render::isKnownFormat(Format format) noexcept`
+- `constexpr bool engine::render::isSrgbFormat(Format format) noexcept`
+- `constexpr bool engine::render::isBlockFormat(Format format) noexcept`
+- `constexpr bool engine::render::isUniversalFormat(Format format) noexcept`
+- `inline std::string engine::render::formatName(Format format)`
+- `constexpr std::uint32_t engine::render::blockEdge(Format format) noexcept`
+- `constexpr std::uint32_t engine::render::blockBytes(Format format) noexcept`
+- `constexpr std::uint64_t engine::render::mipByteSize(Format format, std::uint32_t width, std::uint32_t height) noexcept`
+- `constexpr std::uint64_t engine::render::textureByteSize(Format format, std::uint32_t width, std::uint32_t height, std::uint32_t levels) noexcept`
+- `constexpr Format engine::render::selectCompressionFormat(CompressionSupport support, bool srgb = false) noexcept` — Preferred target format family for UASTC universal textures.
+- `constexpr Format engine::render::selectTextureFormat(Format source, CompressionSupport support) noexcept`
+- `constexpr bool engine::render::supportsNativeFormat(Format format, CompressionSupport support) noexcept`
+- `inline std::string engine::render::compressionFallbackReason(CompressionSupport support)`
+- `inline std::string engine::render::compressionSummary(CompressionSupport support)`
+- `inline std::string engine::render::formatListFromMask(std::uint32_t mask)`
+- `inline void engine::render::recomputeFrames(Geometry& geometry)` — Area-weighted vertex normals.
+- `inline Geometry engine::render::triangles(std::span<const glm::vec3> positions, std::span<const std::uint32_t> indices = {}, std::span<const glm::vec2> uv = {}, std::span<const glm::vec4> colors = {})`
+- `inline std::optional<MeshHit> engine::render::raycast(const Scene& scene, const Ray& ray)` — Closest visible CPU triangle.
 
 ### `engine::render::Ray`
 - `glm::vec3 origin`
 - `glm::vec3 direction`
 - `float distance`
 
-### `engine::render::Perspective` — A right-handed view with a [0,1] depth range. The host chooses the pose, vertical field of view (radians), width/height ratio and clipping depths. A positive orthoHeight selects a parallel projection whose full vertical extent is orthoHeight world units. fovY is then ignored but must be finite. Zero keeps the perspective lens.
+### `engine::render::Perspective`
 - `glm::vec3 eye` — Camera world position in metres.
 - `glm::vec3 forward` — Unit look direction.
-- `float fovY` — Vertical field of view in radians (ignored when orthographic).
+- `float fovY` — Vertical field of view in radians (ignored when orthographic). A right-handed view with a [0,1] depth range. The host chooses the pose, vertical field of view (radians), width/height ratio and clipping depths. A positive orthoHeight selects a parallel projection whose full vertical extent is orthoHeight world units. fovY is then ignored but must be finite. Zero keeps the perspective lens.
 - `float aspect` — Viewport width / height ratio.
 - `float nearClip` — Near clip plane distance along forward in metres (> 0).
 - `float farClip` — Far clip plane distance along forward in metres (> nearClip).
@@ -131,8 +131,8 @@ Note: Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `We
   - `std::uint32_t firstVertex = UINT32_MAX`
   - `std::uint64_t revision{}`
     - **`struct Change`** — Optional bounded history of published vertex ranges. Producers increment `revision` once per publication, then call record() for every vertex range written under that revision. history[index(r)] describes revision r only while r is within HISTORY of `recorded`, the last revision passed to record(). Readers trust it only when `revision == recorded`. A rollback that restores an unpublished revision number cannot be detected.
-    - `std::uint32_t firstVertex{}` — count == 0: unrecorded or rejected
-    - `std::uint32_t count{}`
+    - `std::uint32_t firstVertex{}`
+    - `std::uint32_t count{}` — count == 0: unrecorded or rejected
   - `static constexpr std::size_t HISTORY = 16`
   - `static constexpr Change POISONED{UINT32_MAX, 0}`
   - `std::array<Change, HISTORY> history{}`

@@ -8,24 +8,24 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 ## Free Functions, Enums and Constants
 - `enum class host::Key : unsigned { w, a, s, d, up, left, down, right, q, e, space, enter, shift, backtick, digit1, digit2, digit3, digit4, digit5, digit6 }` — Physical positions on a US keyboard.
 - `enum class host::Preset : unsigned { low, medium, high }` — How much the game asks of the computer.
-- `inline Preset preset = Preset::high` — The quality in use.
-- `inline std::string locale = "en-US"` — Pinned locale for deterministic automated captures (default "en-US").
+- `inline Preset host::preset = Preset::high` — The quality in use.
+- `inline std::string host::locale = "en-US"` — Pinned locale for deterministic automated captures (default "en-US").
 - `enum class host::Saved { values, models, shaders }` — What ./dev saw saved while the game runs.
-- `std::unique_ptr<Game> createGame(const engine::gpu::Config& config, const std::filesystem::path& content)` — Defined in main.cpp. content holds fonts/ and the imported models/.
-- `inline std::vector<std::byte> readFile(const std::filesystem::path& path)`
-- `inline engine::materials::Environment makeSky()` — A soft sky over a grey floor.
-- `inline engine::render::Scene makeGround()` — Square tiles in two tones, so movement is visible.
-- `template <class MakeQuality> void restartRenderer(std::unique_ptr<engine::gpu::Pipeline>& pipeline, World& world, const engine::gpu::Config& config, MakeQuality&& quality)` — A saved shader is compiled into the renderer, so the renderer starts again on the same stage.
-- `inline const char* presetName(Preset value) noexcept`
-- `inline constexpr bool switchQuality = false` — Set true to reserve both profiles at startup and switch with Enter.
-- `inline constexpr engine::gpu::RasterProfile performance{1, 512}`
-- `inline constexpr engine::gpu::RasterProfile fine{4, 2048}`
-- `inline constexpr Level levels[]{{512, 0, false}, {1024, .15f, true, 3, 512, 40}, {2048, .15f, true, 4, 1024, 80}}`
-- `inline const Level& level()`
-- `inline bool cascades()` — A pipeline has either a second raster profile or shadow pages.
-- `inline engine::gpu::Quality quality(const engine::materials::Environment& sky)`
-- `inline void shadows(engine::gpu::Pipeline& pipeline)` — Call after every new pipeline.
-- `inline void toggle(engine::gpu::Pipeline& pipeline)`
+- `std::unique_ptr<Game> host::createGame(const engine::gpu::Config& config, const std::filesystem::path& content)` — Defined in main.cpp. content holds fonts/ and the imported models/.
+- `inline std::vector<std::byte> host::readFile(const std::filesystem::path& path)`
+- `inline engine::materials::Environment host::makeSky()` — A soft sky over a grey floor.
+- `inline engine::render::Scene host::makeGround()` — Square tiles in two tones, so movement is visible.
+- `template <class MakeQuality> void host::restartRenderer(std::unique_ptr<engine::gpu::Pipeline>& pipeline, World& world, const engine::gpu::Config& config, MakeQuality&& quality)` — A saved shader is compiled into the renderer, so the renderer starts again on the same stage.
+- `inline const char* host::presetName(Preset value) noexcept`
+- `inline constexpr bool raster::switchQuality = false` — Set true to reserve both profiles at startup and switch with Enter.
+- `inline constexpr engine::gpu::RasterProfile raster::performance{1, 512}`
+- `inline constexpr engine::gpu::RasterProfile raster::fine{4, 2048}`
+- `inline constexpr Level raster::levels[]{{512, 0, false}, {1024, .15f, true, 3, 512, 40}, {2048, .15f, true, 4, 1024, 80}}`
+- `inline const Level& raster::level()`
+- `inline bool raster::cascades()` — A pipeline has either a second raster profile or shadow pages.
+- `inline engine::gpu::Quality raster::quality(const engine::materials::Environment& sky)`
+- `inline void raster::shadows(engine::gpu::Pipeline& pipeline)` — Call after every new pipeline.
+- `inline void raster::toggle(engine::gpu::Pipeline& pipeline)`
 
 ### `host::Input`
 - `std::uint32_t held = 0` — One bit for each Key.
@@ -64,10 +64,10 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `virtual void state(StateWriter& out) const` — Override to add game-specific fields (for example score or health). Default adds nothing.
 - `std::string problem` — Why the last save could not be used. Show it until ./dev clears it.
 
-### `host::Model` — One model of game.json and the copy of it the game shows.
+### `host::Model`
 - `std::string name`
 - `PackStamp stamp`
-- `engine::stage::Model model` — The file. world.stage.spawn(model.model) adds another copy at any time.
+- `engine::stage::Model model` — The file. world.stage.spawn(model.model) adds another copy at any time. One model of game.json and the copy of it the game shows.
 - `engine::stage::Object object` — The copy game.json placed. Move, tint, hide or remove it through world.stage.
 - `float size = 1.6f` — Metres along its longest side.
 - `float scale = 1` — Metres in the world for each unit in the file.
@@ -108,11 +108,11 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `bool update(const Input& input, float seconds, const engine::render::Perspective& from)`
 - `engine::render::Perspective camera(float aspect) const`
 
-### `host::OutputSwitch` — Keys 5 and 6: HDR output where the display has it, and automatic exposure.
+### `host::OutputSwitch`
 - `bool hdr = true`
-- `bool automatic = true`
-- `float seconds = 0` — note: seconds left to show what changed.
-- `float note = 0`
+- `bool automatic = true` — Keys 5 and 6: HDR output where the display has it, and automatic exposure.
+- `float seconds = 0`
+- `float note = 0` — note: seconds left to show what changed.
 - `const engine::gpu::Pipeline* configured = nullptr` — The renderer with the current request.
 - `void update(const Input& input, float elapsed)`
 - `engine::gpu::Exposure exposure(bool allowed, float compensation) const`

@@ -6,7 +6,7 @@ Headers: `engine/animation/animation.hpp`, `engine/animation/graph.hpp`, `engine
 Note: Low-level track/morph asset structs (`Binding`, `Influence`, `Track`) remain in `engine/animation/animation.hpp`.
 
 ## Free Functions, Enums and Constants
-- `bool sampleCues(std::span<const Cue> cues, double from, double to, double loopDuration, std::vector<Cue>& out)` — Ordered source times in [0, loopDuration), or nonnegative for a one-shot (duration 0). Names are borrowed, input and output must not alias. Rejects more than 4096 hits per call.
+- `bool engine::animation::sampleCues(std::span<const Cue> cues, double from, double to, double loopDuration, std::vector<Cue>& out)` — Ordered source times in [0, loopDuration), or nonnegative for a one-shot (duration 0). Names are borrowed, input and output must not alias. Rejects more than 4096 hits per call.
 - `enum class engine::animation::graph::Kind { number, flag, trigger }` — number holds any finite float, flag holds 0 or 1. A trigger is set by Animator::trigger and cleared at the end of the update in which a transition that tests it fires, in every layer that tests it, or after it has waited `lasts` seconds, or by Animator::reset.
 - `enum class engine::animation::graph::Is { greater, less, atLeast, atMost, set, clear }`
 - `enum class engine::animation::graph::Ease { linear, smooth, in, out }` — Shape of the blend weight over a transition. smooth is smoothstep.

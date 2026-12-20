@@ -56,9 +56,9 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `bool coverageBloom = false` — Extract bloom before averaging raster samples. Dormant when bloom is zero.
 - `bool inspectsSurface() const`
 
-### `engine::gpu::Effects` — World-space bounds of the directional light. One texel covers 2*extent/resolution.
+### `engine::gpu::Effects`
 - `glm::vec3 center{0}` — World-space focus point (metres) for the non-cascaded sun shadow map.
-- `float extent = 6` — Half-width of the non-cascaded sun shadow map in metres.
+- `float extent = 6` — Half-width of the non-cascaded sun shadow map in metres. World-space bounds of the directional light. One texel covers 2*extent/resolution.
 - `float bias = .002f` — Receiver depth bias in metres for directional shadows.
 - `float penumbra = 1.5f` — Shadow filter penumbra scale.
 - `float indirect = 1` — Single-bounce indirect diffuse light weight (0 disables).

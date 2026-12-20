@@ -6,12 +6,12 @@ Headers: `engine/assets/pack.hpp`, `engine/assets/stream.hpp`
 Note: Low-level binary `Reader` stays in `engine/assets/pack.hpp`.
 
 ## Free Functions, Enums and Constants
-- `render::Scene readScene(Reader& file, ReadOptions options = {})`
-- `render::Scene loadScene(const std::filesystem::path& path, ReadOptions options = {})`
-- `render::Scene loadScene(std::span<const std::byte> bytes, ReadOptions options = {})` — Same format, validation and limits as the file overload. Reads the caller's bytes in place and keeps no reference after returning. Truncated or trailing bytes throw std::runtime_error.
+- `render::Scene engine::assets::readScene(Reader& file, ReadOptions options = {})`
+- `render::Scene engine::assets::loadScene(const std::filesystem::path& path, ReadOptions options = {})`
+- `render::Scene engine::assets::loadScene(std::span<const std::byte> bytes, ReadOptions options = {})` — Same format, validation and limits as the file overload. Reads the caller's bytes in place and keeps no reference after returning. Truncated or trailing bytes throw std::runtime_error.
 - `enum class engine::assets::Schedule : uint8_t { automatic, worker, cooperative }`
 - `enum class engine::assets::LoadStatus : uint8_t { idle, loading, ready, failed, cancelled }`
-- `inline auto sceneDecoder(ReadOptions options = {})` — Decode a scene pack from either a path or bytes.
+- `inline auto engine::assets::sceneDecoder(ReadOptions options = {})` — Decode a scene pack from either a path or bytes.
 
 ### `engine::assets::Reserve`
 - `uint32_t vertices = 0`

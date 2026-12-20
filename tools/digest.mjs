@@ -211,8 +211,10 @@ function summarizeComment(lines) {
   if (!lines || lines.length === 0) return '';
   const cleaned = lines
     .map((l) => l.replace(/^\s*\/\/\/?\s?/, '').trim())
-    .filter((l) => l && !MAINTAINER_NOTE.test(l));
+    .filter((l) => l && !/^(?:SPDX-|---|===)/i.test(l));
   if (cleaned.length === 0) return '';
+  // Join BEFORE splitting into sentences so multi-line maintainer notes (e.g. "Values 0..4 preserve
+  // ... cross-platform texture support.") are removed as whole sentences instead of starting mid-sentence (M2).
   const joined = cleaned.join(' ').replace(/\s+/g, ' ').trim();
   const sentences = splitSentences(joined).filter((s) => !MAINTAINER_NOTE.test(s));
   if (sentences.length === 0) return '';
@@ -706,12 +708,16 @@ export function parseHeader(rawSource, relPath) {
           /=\s*delete\b/.test(sig) ||
           (!typeScope && isOutOfLineMemberDef(sig));
         if (name && !skipCtorDtorNoise) {
+          const isSectionNote = Boolean(typeScope && comment && /^(?:Every|All)\s+\w+\s+below\b/i.test(comment));
+          if (isSectionNote) {
+            typeScope.typeItem.members.push({ kind: 'note', comment, file: relPath });
+          }
           const item = {
             kind: 'func',
             namespace: currentNamespace(),
             name,
             signature: sig,
-            comment,
+            comment: isSectionNote ? '' : comment,
             winOnly: stmtWinOnly,
             file: relPath,
           };
@@ -756,23 +762,44 @@ export function parseHeader(rawSource, relPath) {
               const sig = normalizeFuncSignature(stripped);
               const name = extractSignatureName(sig);
               if (name && (typeScope || !isOutOfLineMemberDef(sig))) {
-                const item = { kind: 'func', namespace: currentNamespace(), name, signature: sig, comment, winOnly: stmtWinOnly, file: relPath };
+                const isSectionNote = Boolean(typeScope && comment && /^(?:Every|All)\s+\w+\s+below\b/i.test(comment));
+                if (isSectionNote) {
+                  typeScope.typeItem.members.push({ kind: 'note', comment, file: relPath });
+                }
+                const item = { kind: 'func', namespace: currentNamespace(), name, signature: sig, comment: isSectionNote ? '' : comment, winOnly: stmtWinOnly, file: relPath };
                 if (typeScope) typeScope.typeItem.members.push(item);
                 else items.push(item);
               }
             } else {
-              // Field or variable(s): attach a group/block comment only to the first declarator
-              // to prevent repeating the same note across sibling fields (M2).
+              // Field or variable(s): attribute a multi-declarator comment to the specific field
+              // it names (e.g. "note: ..." or "references and maxOverlap ..."), never a sibling (M2).
               const decls = parseFieldList(stripped);
-              for (let fi = 0; fi < decls.length; ++fi) {
-                const sig = decls[fi].replace(/\s+/g, ' ').trim();
-                const name = extractSignatureName(sig);
-                if (name) {
-                  const fieldComment = fi === 0 ? comment : '';
-                  const item = { kind: 'var', namespace: currentNamespace(), name, signature: sig, comment: fieldComment, winOnly: stmtWinOnly, file: relPath };
-                  if (typeScope) typeScope.typeItem.members.push(item);
-                  else items.push(item);
+              const parsedDecls = decls.map((d) => {
+                const sig = d.replace(/\s+/g, ' ').trim();
+                return { sig, name: extractSignatureName(sig) };
+              }).filter((d) => d.name);
+              let commentOwner = 0;
+              if (parsedDecls.length > 1 && comment) {
+                const prefixM = /^([A-Za-z_]\w*)\s*:/.exec(comment);
+                const prefixIdx = prefixM ? parsedDecls.findIndex((d) => d.name === prefixM[1]) : -1;
+                if (prefixIdx >= 0) {
+                  commentOwner = prefixIdx;
+                } else {
+                  const mentioned = parsedDecls
+                    .map((d, idx) => ({ idx, pos: comment.search(new RegExp(`\\b${d.name}\\b`)) }))
+                    .filter((m) => m.pos >= 0)
+                    .sort((a, b) => a.pos - b.pos);
+                  if (mentioned.length > 0 && mentioned.length < parsedDecls.length) {
+                    commentOwner = mentioned[0].idx;
+                  }
                 }
+              }
+              for (let fi = 0; fi < parsedDecls.length; ++fi) {
+                const { sig, name } = parsedDecls[fi];
+                const fieldComment = fi === commentOwner ? comment : '';
+                const item = { kind: 'var', namespace: currentNamespace(), name, signature: sig, comment: fieldComment, winOnly: stmtWinOnly, file: relPath };
+                if (typeScope) typeScope.typeItem.members.push(item);
+                else items.push(item);
               }
             }
           }
@@ -795,19 +822,62 @@ function renderType(typeItem, indent = '') {
   const lines = [];
   const nsPrefix = typeItem.namespace && !indent ? `${typeItem.namespace}::` : '';
   const heading = indent ? `${indent}- **\`${typeItem.signature}\`**` : `### \`${nsPrefix}${typeItem.name}\``;
-  if (indent) {
-    lines.push(`${heading}${typeItem.comment ? ` — ${typeItem.comment}` : ''}`);
-  } else {
-    lines.push(`${heading}${typeItem.comment ? ` — ${typeItem.comment}` : ''}`);
+  // M2: if a large struct's pre-struct comment actually describes one of its opening fields
+  // (for example "// World-space bounds... 2*extent/resolution" above Effects) rather than the
+  // struct as a whole, attach it to that field instead of the struct heading.
+  let typeComment = typeItem.comment;
+  const memberExtraComment = new Map();
+  if (typeComment && typeItem.members.length >= 8 && !new RegExp(`\\b${typeItem.name}\\b`).test(typeComment)) {
+    const firstVars = typeItem.members.filter((m) => m.kind === 'var').slice(0, 3);
+    const mentioned = firstVars.filter((m) => new RegExp(`\\b${m.name}\\b`).test(typeComment));
+    if (mentioned.length === 1) {
+      memberExtraComment.set(mentioned[0], typeComment);
+      typeComment = '';
+    }
   }
+  lines.push(`${heading}${typeComment ? ` — ${typeComment}` : ''}`);
   for (const m of typeItem.members) {
     if (m.kind === 'type') {
       lines.push(...renderType(m, indent + '  '));
+    } else if (m.kind === 'note') {
+      lines.push(`${indent}*Note: ${m.comment}*`);
     } else {
-      lines.push(`${indent}${formatLine(m.signature, m.comment, m.winOnly)}`);
+      const extra = memberExtraComment.get(m);
+      const combined = extra ? (m.comment ? `${m.comment} ${extra}` : extra) : m.comment;
+      lines.push(`${indent}${formatLine(m.signature, combined, m.winOnly)}`);
     }
   }
   return lines;
+}
+
+function qualifyFreeSignature(item) {
+  const nsPrefix = item.namespace ? `${item.namespace}::` : '';
+  if (!nsPrefix || !item.name) return item.signature;
+  if (item.kind === 'enum') {
+    return item.signature.replace(/^(enum(?:\s+\w+)?\s+)/, `$1${nsPrefix}`);
+  }
+  if (item.kind === 'alias') {
+    return item.signature.replace(/^(using\s+)/, `$1${nsPrefix}`);
+  }
+  // Qualify the declared identifier name (before '(' for functions, before '=', '{', '[' or end for vars).
+  if (item.kind === 'func') {
+    const p = findCharOutside(item.signature, '(');
+    if (p > 0) {
+      const head = item.signature.slice(0, p);
+      const rx = new RegExp(`\\b(${item.name})\\s*$`);
+      if (rx.test(head) && !head.trimEnd().endsWith(`::${item.name}`)) {
+        return head.replace(rx, `${nsPrefix}$1`) + item.signature.slice(p);
+      }
+    }
+    return item.signature;
+  }
+  if (item.kind === 'var') {
+    const rx = new RegExp(`\\b(${item.name})(?=\\s*(?:[={\\[]|$))`);
+    if (rx.test(item.signature) && !item.signature.includes(`::${item.name}`)) {
+      return item.signature.replace(rx, `${nsPrefix}$1`);
+    }
+  }
+  return item.signature;
 }
 
 export function extractDigest(rootDir) {
@@ -846,11 +916,7 @@ export function renderDigest(rootDir) {
     if (freeItems.length) {
       lines.push('## Free Functions, Enums and Constants');
       for (const item of freeItems) {
-        const nsPrefix = item.namespace ? `${item.namespace}::` : '';
-        const sig = item.kind === 'enum'
-          ? item.signature.replace(/^(enum(?:\s+\w+)?\s+)/, `$1${nsPrefix}`)
-          : item.signature;
-        lines.push(formatLine(sig, item.comment, item.winOnly));
+        lines.push(formatLine(qualifyFreeSignature(item), item.comment, item.winOnly));
       }
       lines.push('');
     }
@@ -922,6 +988,7 @@ export function collectSymbols(modules) {
   const signatures = []; // { module, qualifiedName, name, signature, file }
 
   const walk = (modId, item, typePath = []) => {
+    if (item.kind === 'note' || !item.name) return;
     const ns = item.namespace ? item.namespace.split('::') : [];
     const parts = [...ns, ...typePath, item.name];
     const q = parts.join('::');

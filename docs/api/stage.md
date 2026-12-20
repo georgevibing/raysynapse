@@ -84,7 +84,8 @@ Headers: `engine/stage/stage.hpp`
 - `Model load(render::Scene&& mesh, std::string name = {})` — Take a mesh made in code, for example with render::MeshBuilder.
 - `bool unload(Model model)` — Remove a model, every copy of it and what they stored. Returns false for a model that is already gone.
 - `Object spawn(Model model, const glm::mat4& at = glm::mat4(1))` — Add a copy of a model.
-- `bool remove(Object object)` — Every call below returns false, and does nothing, for an object that was removed.
+*Note: Every call below returns false, and does nothing, for an object that was removed.*
+- `bool remove(Object object)`
 - `bool alive(Object object) const noexcept`
 - `bool loaded(Model model) const noexcept`
 - `bool visible(Object object) const noexcept`
