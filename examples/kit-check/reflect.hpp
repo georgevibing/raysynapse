@@ -36,12 +36,25 @@ inline render::Perspective view() {
     const glm::vec3 eye{0, 1.2f, 6};
     return {eye, glm::normalize(glm::vec3(0, .5f, 0) - eye), pi / 3, float(width) / height, .1f, 100};
 }
-// A parallel view of the post and its reflection: 5 m of height across the image.
+// A parallel view of the post and its reflection: 5 m of height across the image. Frozen with the
+// first run (5c31ddd). Its lower rows start below the floor plane (see docs/reflections.md).
 inline render::Perspective parallel() {
+    render::Perspective c{{0, .6f, 10}, glm::normalize(glm::vec3(0, -.06f, -1)), pi / 3, float(width) / height, .1f,
+                          100};
+    c.orthoHeight = 5;
+    return c;
+}
+// Added after the first run (ff35137, disclosed in fix round 1): a steeper parallel view whose
+// every row above the reflection's tip starts above the floor.
+inline render::Perspective parallelSteep() {
     render::Perspective c{{0, 3.5f, 10}, glm::normalize(glm::vec3(0, -.3f, -1)), pi / 3, float(width) / height, .1f,
                           100};
     c.orthoHeight = 5;
     return c;
+}
+// Added in fix round 1: the frozen parallel camera as a perspective view, grazing the floor.
+inline render::Perspective grazing() {
+    return {{0, .6f, 10}, glm::normalize(glm::vec3(0, -.06f, -1)), pi / 3, float(width) / height, .1f, 100};
 }
 // Low over the floor toward a tall wall whose top leaves the image.
 inline render::Perspective low() {
@@ -69,7 +82,8 @@ struct Check {
     };
     render::Scene scene;
     unsigned mirror = 0, rough = 0, post = 0, mirrored = 0, shifted = 0, wall = 0, wallMirrored = 0, thin = 0,
-             thinMirrored = 0, ball = 0, ballMirrored = 0, side = 0, sideWall = 0, sideWallMirrored = 0;
+             thinMirrored = 0, ball = 0, ballMirrored = 0, side = 0, sideWall = 0, sideWallMirrored = 0, block = 0,
+             blockMirrored = 0, twin = 0;
     std::filesystem::path shaders;
     bool debug = false;
     std::string canvas;
@@ -119,6 +133,12 @@ struct Check {
         const auto sideShape = b.geometry(render::plane(30, 6));
         sideWall = unsigned(b.mesh(sideShape, blue, turn({3, 3, -5}, -pi / 2)).index());
         sideWallMirrored = unsigned(b.mesh(sideShape, blue, turn({-6, 3, -5}, pi / 2)).index());
+        // Fix round 1: a block 1 m deep, 0.4 m wide and 1.2 m tall beside the mirror wall, and its
+        // mirror image; and a second post for the single-maximum control.
+        const auto blockShape = b.geometry(render::box(.4f, 1.2f, 1));
+        block = unsigned(b.mesh(blockShape, glow, at({-.6f, .6f, -3})).index());
+        blockMirrored = unsigned(b.mesh(blockShape, glow, at({-2.4f, .6f, -3})).index());
+        twin = unsigned(b.mesh(postShape, glow, at({.7f, postHeight / 2, 0})).index());
         const auto ballShape = b.geometry(render::sphere(ballRadius));
         ball = unsigned(b.mesh(ballShape, green, at({0, ballRadius, 1})).index());
         ballMirrored = unsigned(b.mesh(ballShape, green, at({0, -ballRadius, 1})).index());
@@ -300,6 +320,34 @@ inline void Check::makeShots() {
     mirrorShots("-4x", msaa, view(), false);
     mirrorShots("-ortho", plain, parallel(), false);
     mirrorShots("-env", env, view(), true);
+    mirrorShots("-ortho-steep", plain, parallelSteep(), false); // Added after the first run.
+    mirrorShots("-grazing", plain, grazing(), false);            // Added in fix round 1.
+
+    // Fix round 1: on the rough floor after 60 temporal frames the post's reflection has one
+    // maximum across its width. Profile: the red code averaged over 5 rows at 25, 50 and 75% of
+    // the way from contact to tip, 90 px each side of the centre; walking out from the peak no
+    // rise above the lowest value so far of more than 10% of the peak. Controls: the code before
+    // fix round 1 (run separately), and two posts 0.7 m apart.
+    const auto roughSettled = [](bool two) {
+        return [=](Check& c) {
+            if (two)
+                c.show({c.rough, c.post, c.twin});
+            else
+                c.show({c.rough, c.post});
+            c.settleView(temporal(view()), effects());
+        };
+    };
+    add("rough-settled", plain, roughSettled(false));
+    add("rough-two", plain, roughSettled(true));
+    {
+        const auto contact = pixel(view(), {0, 0, postHalf}).y, tip = pixel(view(), {0, -postHeight, postHalf}).y;
+        const auto centre = pixel(view(), {0, 0, postHalf}).x;
+        for (const auto* shot : {"rough-settled", "rough-two"})
+            record(R"({"kind":"single","check":"rough-one-maximum","shot":")" + std::string(shot) + R"(","rows":[)" +
+                   num(contact + .25 * (tip - contact)) + "," + num(contact + .5 * (tip - contact)) + "," +
+                   num(contact + .75 * (tip - contact)) + R"(],"centre":)" + num(centre) +
+                   R"(,"reach":90,"maximum":0.1,"control":)" + flag(std::string(shot) == "rough-two") + "}");
+    }
 
     // Rough floor: the reflection widens further from contact. 10-90% edge widths at rows 15% and
     // 85% of the way from contact to tip. Far at least 1.5 times near. Control: the mirror floor.
@@ -318,17 +366,20 @@ inline void Check::makeShots() {
     }
     // Noise on the rough floor: 30 frames after settling, the 99th percentile of per-pixel
     // standard deviation at most 1.5 SDR codes where the same frames without reflections are still.
-    // Control: reflection strength alternating between 1 and 0.5 each frame.
+    // Control: every frame a cut. (Until fix round 1 the control alternated the strength between 1
+    // and 0.5, which restarted the history; a strength change now keeps it.)
     const auto series = [=](const std::string& name, bool reflect, bool flicker) {
         for (unsigned f = 0; f < 30; ++f)
             add(name + "-" + std::to_string(f), env, [=](Check& c) {
                 c.show({c.rough, c.post});
                 auto fx = effects();
-                fx.reflections = !reflect ? 0.f : flicker && f % 2 ? .5f : 1.f;
+                fx.reflections = reflect ? 1.f : 0.f;
+                auto v = temporal(view());
+                v.cut = flicker;
                 if (f == 0)
-                    c.settleView(temporal(view()), fx);
+                    c.settleView(v, fx);
                 else
-                    c.pipeline->draw(temporal(view()), dark(), fx);
+                    c.pipeline->draw(v, dark(), fx);
             });
     };
     series("noise", true, false);
@@ -360,10 +411,17 @@ inline void Check::makeShots() {
     };
     add("fade", env, fade(.1f));
     add("fade-sharp", env, fade(.01f));
-    // The rays leave the image at its sides: steps between neighbouring columns of 8-row means.
+    // The rays leave the image at its sides: steps between neighbouring columns of 8-row means
+    // (changed after the first run from rows, whose control did not fail).
     for (const auto* shot : {"fade", "fade-sharp"})
         record(R"({"kind":"steps","check":"edge-fade","shot":")" + std::string(shot) +
                R"(","bands":[[340,348],[420,428],[480,488]],"columns":[0,960],"maximum":2,"control":)" +
+               flag(std::string(shot) == "fade-sharp") + "}");
+    // Fix round 1: the rays of the lowest floor rows leave through the top of the image. Steps
+    // between neighbouring rows of 8-column means, rows 480 to 540. Same limit and control.
+    for (const auto* shot : {"fade", "fade-sharp"})
+        record(R"({"kind":"vsteps","check":"edge-fade-top","shot":")" + std::string(shot) +
+               R"(","bands":[[300,308],[476,484],[652,660]],"rows":[480,540],"maximum":2,"control":)" +
                flag(std::string(shot) == "fade-sharp") + "}");
 
     // A flat mirror with nothing above reflects only the sky: within 1 code of no reflections.
@@ -416,6 +474,34 @@ inline void Check::makeShots() {
                R"(","other":"thin-reference","rows":[0,540],"grow":3,"maximum":0.005,"control":)" +
                flag(std::string(shot) == "thin-thick") + "}");
 
+    // Fix round 1: a block 1 m deep still stops the rays that pass through it, at the default
+    // thickness: inside the block's analytic reflection at most 5% of the pixels show the blue
+    // wall behind it. Control: a thickness of 0.05 m.
+    const auto blockShot = [](float thickness) {
+        return [=](Check& c) {
+            c.show({c.side, c.sideWall, c.block});
+            auto fx = effects();
+            fx.screenReflections.thickness = thickness;
+            c.settleView(temporal(view()), fx);
+        };
+    };
+    add("block", plain, blockShot(.3f));
+    add("block-thin", plain, blockShot(.05f));
+    add("block-reference", plain, [](Check& c) {
+        c.show({c.sideWall, c.sideWallMirrored, c.block, c.blockMirrored});
+        auto fx = effects();
+        fx.reflections = 0;
+        c.settleView(temporal(view()), fx);
+    });
+    {
+        // Left of the mirror wall's line at the block's height: only the reflection.
+        const auto right = pixel(view(), {-1.5f, .6f, -3.5f}).x;
+        for (const auto* shot : {"block", "block-thin"})
+            record(R"({"kind":"leak","check":"thick-block","shot":")" + std::string(shot) +
+                   R"(","other":"block-reference","columns":[0,)" + num(right) +
+                   R"(],"shrink":2,"maximum":0.05,"control":)" + flag(std::string(shot) == "block-thin") + "}");
+    }
+
     // After a cut no reflection of the previous view remains two frames later: within 2 codes
     // (8x8 means) of a new pipeline's second frame of the new view. Control: the same switch
     // without the cut.
@@ -467,6 +553,30 @@ inline void Check::makeShots() {
         };
     };
     add("ball", plain, rolling(false, 0));
+    // Fix round 1: the same roll at three times the speed, the trail check's control.
+    add("ball-fast", plain, [](Check& c) {
+        c.show({c.mirror, c.ball});
+        auto v = temporal(view());
+        for (unsigned i = 0; i < ballFrames; ++i) {
+            const float last = -.8f + ballStep * float(ballFrames - 1);
+            c.place(c.ball, {last - 3 * ballStep * float(ballFrames - 1 - i), ballRadius, 1});
+            v.cut = i == 0;
+            c.pipeline->draw(v, dark(), effects());
+        }
+        c.place(c.ball, {0, ballRadius, 1});
+    });
+    // The analytic ball at its last position in one unjittered frame: no history, no trail.
+    add("ball-exact", plain, [](Check& c) {
+        c.show({c.ball, c.ballMirrored});
+        const float last = -.8f + ballStep * float(ballFrames - 1);
+        c.place(c.ball, {last, ballRadius, 1});
+        c.place(c.ballMirrored, {last, -ballRadius, 1});
+        auto v = single(view());
+        v.cut = true;
+        c.pipeline->draw(v, dark(), effects());
+        c.place(c.ball, {0, ballRadius, 1});
+        c.place(c.ballMirrored, {0, -ballRadius, 1});
+    });
     add("ball-reference", plain, rolling(true, 0));
     add("ball-ahead", plain, rolling(true, 3));
     {
@@ -478,6 +588,42 @@ inline void Check::makeShots() {
                    R"(","rows":[)" + num(top) + "," + num(pixel(view(), {x, -2 * ballRadius, 1 - ballRadius}).y + 4) +
                    R"(],"step":)" + num(stepPx) + R"(,"maximum":)" + num(stepPx + 1) + R"(,"control":)" +
                    flag(std::string(other) == "ball-ahead") + "}");
+        // Fix round 1: the reflection's trail, green pixels outside the exact ball, at most 1.5
+        // times the analytic ball's own antialiasing trail plus one frame of motion across the
+        // ball (the lag the guide accepts). Control: the roll at three times the speed.
+        const float diameter = pixel(view(), {x, 0, 1 + ballRadius}).y - pixel(view(), {x, -2 * ballRadius, 1 + ballRadius}).y;
+        for (const auto* shot : {"ball", "ball-fast"})
+            record(R"({"kind":"trail","check":"ball-trail","shot":")" + std::string(shot) +
+                   R"(","other":"ball-reference","exact":"ball-exact","rows":[)" + num(top) + "," +
+                   num(pixel(view(), {x, -2 * ballRadius, 1 - ballRadius}).y + 4) + R"(],"factor":1.5,"strip":)" +
+                   num(std::abs(diameter) * stepPx) + R"(,"control":)" + flag(std::string(shot) == "ball-fast") + "}");
+    }
+
+    // Fix round 1 (M1): a strength change keeps the colour history. The post's own rows, which no
+    // reflection reaches, after one frame at strength 0.8 match the frame before within 2 codes.
+    // Control: the same frame with a cut.
+    const auto strengthShot = [](int step) {
+        return [=](Check& c) {
+            c.show({c.mirror, c.post});
+            c.settleView(temporal(view()), effects());
+            if (step > 0) {
+                auto fx = effects();
+                fx.reflections = .8f;
+                auto v = temporal(view());
+                v.cut = step == 2;
+                c.pipeline->draw(v, dark(), fx);
+            }
+        };
+    };
+    add("strength-before", env, strengthShot(0));
+    add("strength-after", env, strengthShot(1));
+    add("strength-cut", env, strengthShot(2));
+    {
+        const auto topRow = pixel(view(), {0, postHeight, postHalf}).y - 2, contact = pixel(view(), {0, 0, postHalf}).y;
+        for (const auto* shot : {"strength-after", "strength-cut"})
+            record(R"({"kind":"pixels","check":"strength-keeps-history","shot":")" + std::string(shot) +
+                   R"(","other":"strength-before","rows":[)" + num(topRow) + "," + num(contact - 2) +
+                   R"(],"maximum":2,"control":)" + flag(std::string(shot) == "strength-cut") + "}");
     }
 
     // A render target keeps its own source: drawn after another target in every batch it matches

@@ -169,6 +169,26 @@ int main() {
         expect(wrong.hit() && glm::length(wrong.pixel - pixelOf(camera, expected, size)) > 4,
                "control: a thickness of 5 m stops the ray on the post");
     }
+    // Fix round 1: a ray that passes 0.1 m behind the back of a box 8 cm deep, 0.18 m behind its
+    // stored front, continues to the wall beyond with a thickness of 0.05 m. Control: with 0.3 m
+    // the box stops it.
+    {
+        const Box slab{{-.04f, 0, -2.04f}, {.04f, 3, -1.96f}};
+        const Box side{{2, 0, -10}, {2.5f, 5, 0}};
+        const auto image = render(camera, Scene{true, {slab, side}}, size);
+        const glm::vec3 origin{-1, .5f, -2.14f}, direction = glm::normalize(glm::vec3(1, .02f, 0));
+        const glm::vec3 expected = origin + direction * (3 / direction.x);
+        ScreenReflections thin;
+        thin.thickness = .05f;
+        for (const float dither : {0.f, .5f, .9f}) {
+            const auto hit = march(camera, image, origin, direction, thin, dither);
+            expect(hit.hit() && glm::length(hit.pixel - pixelOf(camera, expected, size)) <= 1.5f,
+                   "a ray 0.1 m behind a thin box reaches the wall (dither " + std::to_string(dither) + ")");
+            const auto stopped = march(camera, image, origin, direction, {}, dither);
+            expect(stopped.hit() && glm::length(stopped.pixel - pixelOf(camera, expected, size)) > 4,
+                   "control: a thickness of 0.3 m stops the ray on the box (dither " + std::to_string(dither) + ")");
+        }
+    }
     // A ray that leaves the image misses.
     {
         const auto image = render(camera, Scene{true, {wall}}, size);

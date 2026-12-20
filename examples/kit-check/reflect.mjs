@@ -163,8 +163,72 @@ function measure(dir, c) {
           last = mean;
         }
       }
+      return { pass: worst <= c.maximum, text: `largest step between neighbouring columns ${worst.toFixed(2)} codes ` +
+        `(at most ${c.maximum})`, number: worst };
+    }
+    case 'vsteps': { // Down columns: neighbouring rows of each band's mean.
+      const img = image(dir, c.shot);
+      let worst = 0;
+      for (const [x0, x1] of c.bands) {
+        let last = null;
+        for (let y = c.rows[0]; y < c.rows[1]; ++y) {
+          const mean = [0, 1, 2].map((ch) => {
+            let s = 0;
+            for (let x = x0; x < x1; ++x) s += code(img, x, y, ch);
+            return s / (x1 - x0);
+          });
+          if (last) worst = Math.max(worst, ...mean.map((m, ch) => Math.abs(m - last[ch])));
+          last = mean;
+        }
+      }
       return { pass: worst <= c.maximum, text: `largest step between neighbouring rows ${worst.toFixed(2)} codes ` +
         `(at most ${c.maximum})`, number: worst };
+    }
+    case 'single': { // One maximum across the reflection's width.
+      const img = image(dir, c.shot);
+      let worst = 0;
+      for (const y of c.rows.map(Math.round)) {
+        const x0 = Math.round(c.centre) - c.reach, x1 = Math.round(c.centre) + c.reach;
+        const p = [];
+        for (let x = x0; x <= x1; ++x) { let s = 0; for (let k = -2; k <= 2; ++k) s += code(img, x, y + k, 0); p.push(s / 5); }
+        let at = 0;
+        p.forEach((v, i) => { if (v > p[at]) at = i; });
+        for (const dir of [-1, 1]) {
+          let low = p[at];
+          for (let i = at; i >= 0 && i < p.length; i += dir) { low = Math.min(low, p[i]); worst = Math.max(worst, (p[i] - low) / Math.max(1, p[at])); }
+        }
+      }
+      return { pass: worst <= c.maximum, text: `largest rise after a fall, walking out from the peak, ` +
+        `${(100 * worst).toFixed(1)}% of the peak (at most ${100 * c.maximum}%)`, number: worst };
+    }
+    case 'leak': { // Blue inside the analytic reflection of a red-dominant object.
+      const a = image(dir, c.shot), b = image(dir, c.other);
+      const x0 = Math.max(0, Math.round(c.columns[0])), x1 = Math.min(W, Math.round(c.columns[1]));
+      let area = 0, leak = 0;
+      for (let y = c.shrink; y < H - c.shrink; ++y)
+        for (let x = x0 + c.shrink; x < x1 - c.shrink; ++x) {
+          let inside = true;
+          for (let dy = -c.shrink; dy <= c.shrink && inside; ++dy)
+            for (let dx = -c.shrink; dx <= c.shrink && inside; ++dx) inside = dominant(b, x + dx, y + dy, 0);
+          if (!inside) continue;
+          ++area;
+          if (dominant(a, x, y, 2)) ++leak;
+        }
+      const share = leak / Math.max(1, area);
+      return { pass: area > 50 && share <= c.maximum, text: `${leak} blue pixels inside the ${area} of the block's ` +
+        `analytic reflection, ${(100 * share).toFixed(2)}% (at most ${100 * c.maximum}%)`, number: share };
+    }
+    case 'trail': { // Green outside the exact ball, against the analytic ball's own trail.
+      const a = image(dir, c.shot), b = image(dir, c.other), e = image(dir, c.exact);
+      const count = (img) => {
+        let n = 0;
+        for (let y = Math.round(c.rows[0]); y < Math.round(c.rows[1]); ++y)
+          for (let x = 0; x < W; ++x) if (dominant(img, x, y, 1) && !dominant(e, x, y, 1)) ++n;
+        return n;
+      };
+      const trail = count(a), own = count(b), limit = c.factor * own + c.strip;
+      return { pass: trail <= limit, text: `trail ${trail} px outside the exact ball; the analytic ball's own ` +
+        `${own} px, limit ${c.factor} x ${own} + ${c.strip.toFixed(0)} = ${limit.toFixed(0)} px`, number: trail };
     }
     case 'pixels': {
       const a = image(dir, c.shot), b = image(dir, c.other);
