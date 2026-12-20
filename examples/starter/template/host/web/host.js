@@ -362,7 +362,12 @@ async function boot() {
   status.adapter = { vendor: support.adapter.info?.vendor ?? '', architecture: support.adapter.info?.architecture ?? '',
     description: support.adapter.info?.description ?? '' };
   device = support.device;
-  device.lost.then((info) => fail('The graphics device was lost. Reload the page. ' + info.message));
+  device.lost.then((info) => {
+    const reason = info?.reason || 'unknown';
+    const message = info?.message || '';
+    status.deviceLost = { reason, message };
+    fail(`The graphics device was lost (reason: ${reason}). Reload the page.${message ? ' ' + message : ''}`);
+  });
   device.addEventListener('uncapturederror', (event) => fail('Graphics error. ' + event.error.message));
   limit = Math.min(limit, device.limits.maxTextureDimension2D);
   const bar = document.getElementById('bar');
@@ -373,6 +378,10 @@ async function boot() {
     printErr: (line) => line && console.error(line) });
   fit();
   report();
+  if (runtime.FS) {
+    const loc = params.get('locale') || 'en-US';
+    try { runtime.FS.writeFile('/locale.txt', loc); } catch {}
+  }
   const forceUncompressed = params.get('textures') === 'uncompressed' ? 1 : 0;
   if (!runtime._startGame(canvas.width, canvas.height, PRESETS.indexOf(status.quality), forceUncompressed)) throw Error(failure());
   await prepared();

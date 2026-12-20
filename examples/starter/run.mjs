@@ -7,14 +7,17 @@ import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join, relative, resolve } from 'node:path';
 import { SLANG, ToolError as Stop } from '../../tools/toolchain.mjs';
-import { defaultBasisCacheDir, fetchAllBasis, hasCachedBasis } from '../../engine/assets/basis.mjs';
+import { fetchAllBasis, hasCachedBasis } from '../../engine/assets/basis.mjs';
 import {
+  absoluteBasisMessage,
   acquireProjectLock,
+  basisFetchFix,
   buildPlayer,
   formatCheckText,
   formatCompareText,
   formatDoctorText,
   formatShotText,
+  resolveBasisDir,
   runCheck,
   runDoctor,
   runList,
@@ -40,6 +43,7 @@ export const usage = `./dev [command] [options] [-- player options]        (Powe
   serve           Serve dist/web under a subfolder, the way a plain web host does
   upgrade [REV]   Move to the newest renderer, or to a commit, branch or tag
   doctor          Check Node, git, compilers, Emscripten, Slang, Playwright/Chromium and GPU
+  docs [TOPIC]    Read offline API digest index, module, recipe or symbol lookup
   list            List starter commands and built players
   help            Show this text
 
@@ -54,7 +58,8 @@ export const usage = `./dev [command] [options] [-- player options]        (Powe
   --max-percent N With compare or check, allowed differing pixel percentage (default 0.5)
   --quality NAME  With shot, low, medium or high
   --size WxH      With shot, capture size (default 1280x720)
-  --timeout SEC   Maximum build/run time in seconds (default 300)
+  --timeout SEC   Whole-command timeout in seconds across build and run (default 300)
+  --locale TAG    Pin capture locale tag for check/shot (default en-US)
   --no-debug      With check or shot on Windows, skip the D3D12 debug layer
   --disable-webgpu With check or shot on Web, launch Chromium without WebGPU
   --port N        Port for the browser. Default 8080, 0 picks a free one
@@ -63,7 +68,7 @@ export const usage = `./dev [command] [options] [-- player options]        (Powe
 
 Windows player options follow --, for example -- --smoke 180 --capture frame.png`;
 
-const COMMANDS = ['run', 'build', 'check', 'shot', 'compare', 'package', 'serve', 'doctor', 'list', 'help'];
+const COMMANDS = ['run', 'build', 'check', 'shot', 'compare', 'package', 'serve', 'doctor', 'docs', 'list', 'help'];
 
 const cliStop = (code, ...lines) => coded(new Stop(...lines), code, { stage: 'usage' });
 
@@ -96,6 +101,7 @@ export function parse(args, platform = process.platform) {
     quality: undefined,
     width: undefined,
     height: undefined,
+    locale: undefined,
     debug: true,
     disableWebgpu: false,
     positionals: [],
@@ -128,6 +134,11 @@ export function parse(args, platform = process.platform) {
       out.frames = parseNumberFlag('--frames', own[++i], 1, 36000, true);
     } else if (arg === '--timeout') {
       out.timeout = parseNumberFlag('--timeout', own[++i], 1, 3600, false);
+    } else if (arg === '--locale') {
+      const value = own[++i] ?? '';
+      if (!/^[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{2,8})*$/.test(value))
+        throw cliStop('RS-CLI-OPTION', 'Use --locale with a BCP-47 tag such as en-US.');
+      out.locale = value.replace('_', '-');
     } else if (arg === '--threshold') {
       out.threshold = parseNumberFlag('--threshold', own[++i], 0, 255, true);
     } else if (arg === '--max-percent') {
@@ -158,6 +169,7 @@ export function parse(args, platform = process.platform) {
   out.help = out.command === 'help';
   if (out.windows && chosenWeb) throw cliStop('RS-CLI-TARGET', 'Choose one of --web and --windows.');
   if (out.all && (out.windows || chosenWeb)) throw cliStop('RS-CLI-TARGET', 'Do not combine --all with --windows or --web.');
+  if (out.all && out.command !== 'check') throw cliStop('RS-CLI-TARGET', `--all only applies to check, not ${out.command}.`, `Run ./dev ${out.command} with --windows or --web.`);
   if (out.windows && platform !== 'win32') throw cliStop('RS-CLI-TARGET', 'The Windows player is built on Windows.', 'Use --web here.');
   if (out.windows) out.web = false;
   if (out.web && out.extra.length) throw cliStop('RS-CLI-OPTION', 'Options after -- belong to the Windows player.', 'For the browser add ?smoke=180 to the address.');
@@ -195,28 +207,40 @@ function origin(project, context) {
 }
 
 // Install SIGINT/SIGTERM cleanup around bounded commands so Ctrl-C kills child trees,
-// closes browsers/servers, releases locks and exits cleanly with 130 (C1).
-async function withSignalCleanup(fn) {
+// closes browsers/servers, releases locks, prints RS-CLI-INTERRUPTED JSON (under --json) and exits 130 (C1, N1).
+export async function withSignalCleanup(fn, { json = false, command = 'check', exit = (code) => process.exit(code) } = {}) {
+  let interrupted = false;
   let cleanupPromise = null;
   const onSignal = () => {
-    if (cleanupPromise) return;
-    cleanupPromise = runAllCleanups().catch(() => {});
+    if (interrupted) return;
+    interrupted = true;
+    cleanupPromise = (async () => {
+      await runAllCleanups().catch(() => {});
+      if (json) {
+        emitJson({
+          ok: false,
+          command,
+          stage: 'run',
+          problems: [makeProblem('RS-CLI-INTERRUPTED', {
+            stage: 'run',
+            message: `Command "${command}" was interrupted by signal (exit 130).`,
+          })],
+        });
+      } else {
+        console.error(`\n[RS-CLI-INTERRUPTED] Command "${command}" was interrupted (exit 130).`);
+      }
+      return exit(130);
+    })();
   };
   process.on('SIGINT', onSignal);
   process.on('SIGTERM', onSignal);
   if (windows) process.on('SIGBREAK', onSignal);
   try {
-    const result = await fn();
-    if (cleanupPromise) {
-      await cleanupPromise;
-      return 130;
-    }
+    const result = await fn(() => interrupted);
+    if (cleanupPromise) return (await cleanupPromise) ?? 130;
     return result;
   } catch (error) {
-    if (cleanupPromise) {
-      await cleanupPromise;
-      return 130;
-    }
+    if (cleanupPromise) return (await cleanupPromise) ?? 130;
     throw error;
   } finally {
     process.off('SIGINT', onSignal);
@@ -229,18 +253,18 @@ async function packageGame(project, options, context) {
   const { title } = settingsOf(project);
   // Populate the unified Basis Universal cache once (Wasm encoder/transcoder + C++ transcoder)
   // so every packaged target builds with matched compressed packs + transcoder, never a mismatch.
-  const basisDir = process.env.RAYSYNAPSE_BASIS_DIR || defaultBasisCacheDir();
+  const basisDir = resolveBasisDir(process.env);
   if (!hasCachedBasis('all', { cacheDir: basisDir })) {
     try {
       await fetchAllBasis({ cacheDir: basisDir });
     } catch (error) {
       throw new ProblemError(
         'RS-BUILD-BASIS-CACHE',
-        `Cannot package compressed textures: ${error.message}`,
+        `Cannot package compressed textures: ${absoluteBasisMessage(error.message, context.root)}`,
         {
           stage: 'setup',
           file: basisDir,
-          fix: 'Run "node engine/assets/basis.mjs --fetch" while online, or set RAYSYNAPSE_BASIS_DIR to a populated Basis cache folder.',
+          fix: basisFetchFix(context.root),
         },
       );
     }
@@ -367,7 +391,7 @@ async function run(project, options, context) {
     return report.ok ? 0 : 1;
   }
   if (options.command === 'check') {
-    return withSignalCleanup(async () => {
+    return withSignalCleanup(async (isInterrupted) => {
       const report = await runCheck(project, context, {
         windows: options.windows,
         web: options.chosenWeb,
@@ -376,19 +400,21 @@ async function run(project, options, context) {
         out: options.out,
         clean: options.clean,
         timeout: options.timeout,
+        locale: options.locale,
         threshold: options.threshold,
         maxPercent: options.maxPercent,
         debug: options.debug,
         disableWebgpu: options.disableWebgpu,
         log: (chunk) => process.stderr.write(String(chunk)),
       });
+      if (isInterrupted()) return 130;
       if (options.json) emitJson(report);
       else console.log(formatCheckText(report));
       return report.ok ? 0 : 1;
-    });
+    }, { json: options.json, command: 'check' });
   }
   if (options.command === 'shot') {
-    return withSignalCleanup(async () => {
+    return withSignalCleanup(async (isInterrupted) => {
       const report = await runShot(project, context, {
         windows: options.windows,
         web: options.chosenWeb,
@@ -396,6 +422,7 @@ async function run(project, options, context) {
         out: options.out,
         clean: options.clean,
         timeout: options.timeout,
+        locale: options.locale,
         width: options.width,
         height: options.height,
         quality: options.quality,
@@ -403,15 +430,16 @@ async function run(project, options, context) {
         disableWebgpu: options.disableWebgpu,
         log: (chunk) => process.stderr.write(String(chunk)),
       });
+      if (isInterrupted()) return 130;
       if (options.json) emitJson(report);
       else console.log(formatShotText(report));
       return report.ok ? 0 : 1;
-    });
+    }, { json: options.json, command: 'shot' });
   }
-  if (options.command === 'package') return withSignalCleanup(() => packageGame(project, options, context));
+  if (options.command === 'package') return withSignalCleanup(() => packageGame(project, options, context), { json: options.json, command: 'package' });
   if (options.command === 'serve') return serve(project, options);
   if (options.build) {
-    return withSignalCleanup(async () => {
+    return withSignalCleanup(async (isInterrupted) => {
       const target = options.web ? 'web' : 'windows';
       const lock = acquireProjectLock(project, 'build');
       try {
@@ -422,6 +450,7 @@ async function run(project, options, context) {
           log: (chunk) => process.stderr.write(String(chunk)),
           json: options.json,
         });
+        if (isInterrupted()) return 130;
         if (options.json) {
           emitJson({
             ok: built.ok,
@@ -444,7 +473,7 @@ async function run(project, options, context) {
       } finally {
         lock.release();
       }
-    });
+    }, { json: options.json, command: 'build' });
   }
 
   // Interactive / live dev run (uses shared buildPlayer, M12).
@@ -454,7 +483,7 @@ async function run(project, options, context) {
     capture: false,
     timeoutMs: (options.timeout ?? 300) * 1000,
     json: options.json,
-  }));
+  }), { json: options.json, command: 'run' });
   if (typeof built === 'number') return built;
   const { player } = built;
   // A scripted native run draws its frames and leaves. Nothing to follow.
@@ -537,7 +566,8 @@ export async function main(project, args, context = {}) {
           problems: [problemFromError(error, error.stage ?? 'setup', 'RS-CLI-OPTION')],
         });
       } else {
-        console.error('\n' + error.message);
+        const prefix = error.code ? `[${error.code}] ` : '';
+        console.error('\n' + prefix + error.message);
       }
       return 1;
     }
