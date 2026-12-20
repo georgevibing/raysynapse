@@ -94,7 +94,6 @@ function select(index) {
     button.setAttribute("aria-pressed", i === current);
     backgrounds[i].setAttribute("aria-hidden", i !== current);
   });
-  document.documentElement.dataset.world = worlds[current];
   name.textContent = names[current];
   name.classList.remove("swap");
   void name.offsetWidth;

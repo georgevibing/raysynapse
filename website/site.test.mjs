@@ -296,6 +296,26 @@ test("no page asks another server for anything and the privacy page says so", ()
   for (const promise of ["No cookies", "No analytics", "Nothing from other servers"]) assert.ok(privacy.includes(promise), promise);
   assert.match(readFileSync(output+"docs/fog/index.html","utf8"), /href="\.\.\/\.\.\/docs\/privacy\/"/);
 });
+// AGENTS.md, "One look".
+test("the ground is black or white, follows the system setting and carries no gradient", () => {
+  const strip = file => readFileSync(output+file,"utf8").replace(/\/\*[\s\S]*?\*\//g,"");
+  const base = strip("base.css"), all = base+strip("home.css")+strip("docs.css");
+  // Neutral tokens only: a hue would tint the ground.
+  assert.doesNotMatch(all, /oklch\(|hsl\(|--hue|data-world/);
+  const tokens = [...base.matchAll(/--(water|deep|shoal|pit|chalk|mist|line|soft|veil):(#[0-9a-f]+)/g)];
+  assert.ok(tokens.length >= 27);
+  for (const [, name, value] of tokens) {
+    const hex = value.length < 6 ? value[1].repeat(2)+value[2].repeat(2)+value[3].repeat(2) : value.slice(1,7);
+    assert.ok(hex.slice(0,2) === hex.slice(2,4) && hex.slice(2,4) === hex.slice(4,6), "--"+name+" "+value+" is not a neutral grey");
+  }
+  assert.match(base, /:root\{color-scheme:dark;\s*--water:#000;/);
+  assert.match(base, /@media\(prefers-color-scheme:light\)\{:root\{color-scheme:light;\s*--water:#fff;/);
+  // A section, the page and the footer are a flat colour.
+  for (const [, selector, body] of all.matchAll(/([^{}]+)\{([^{}]*)\}/g))
+    if (/gradient\(/.test(body)) assert.match(selector, /:after|:before|\.frames span|\.link|\.more/, "a gradient sits behind content: "+selector.trim());
+  assert.match(readFileSync(output+"index.html","utf8"), /Made by <a href="https:\/\/x\.com\/georgevibing"/);
+  assert.match(readFileSync(output+"docs/index.html","utf8"), /Made by <a href="https:\/\/x\.com\/georgevibing"/);
+});
 // AGENTS.md, "Motion has a reason".
 test("landing motion is optional, answers a hovering pointer only and uses no library", () => {
   const css = (readFileSync(output+"home.css","utf8")+readFileSync(output+"base.css","utf8")).replace(/\/\*[\s\S]*?\*\//g,"");

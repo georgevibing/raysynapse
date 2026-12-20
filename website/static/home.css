@@ -31,7 +31,7 @@
 .preview{z-index:2;opacity:0;transition:opacity .7s ease;pointer-events:none}
 .preview.show{opacity:1}
 /* The frame runs into the page: the bottom of the picture fades to the colour of the room. */
-.landscape:after{content:"";position:absolute;inset:0;z-index:3;background:linear-gradient(180deg,oklch(.158 .032 var(--hue)/.66),transparent 22%,transparent 42%,oklch(.2 .036 var(--hue)/.7) 74%,var(--water)),linear-gradient(90deg,oklch(.158 .032 var(--hue)/.58),transparent 62%)}
+.landscape:after{content:"";position:absolute;inset:0;z-index:3;background:linear-gradient(180deg,#000000a8,transparent 22%,transparent 42%,#000000b3 74%,#000),linear-gradient(90deg,#00000094,transparent 62%)}
 .pitch h1{font-size:clamp(46px,7.3vw,116px);max-width:10.6em}
 .w{display:inline-block;overflow:hidden;vertical-align:bottom;padding:.1em .03em .16em;margin:-.1em -.03em -.16em}
 .w>span{display:inline-block;animation:rise .95s var(--arrive) calc(.18s + var(--i)*65ms) backwards}
@@ -48,10 +48,10 @@
 .thumb{position:relative;border-radius:9px;overflow:hidden;opacity:.62;outline:1px solid var(--line);transition:opacity .25s ease,transform .16s var(--out)}
 .thumb img{width:98px;height:57px;object-fit:cover;transition:transform .7s var(--arrive)}
 .thumb[aria-pressed=true]{opacity:1;outline:2px solid var(--chalk)}
-.thumb:focus-visible{outline:2px solid var(--lit);outline-offset:3px}
+.thumb:focus-visible{outline:2px solid var(--chalk);outline-offset:3px}
 .thumb:active{transform:scale(.95)}
 /* While the worlds take turns, a line under the current one shows how long it stays. */
-.thumb:after{content:"";position:absolute;inset:auto 0 0;height:3px;background:var(--lit);transform:scaleX(0);transform-origin:0 50%}
+.thumb:after{content:"";position:absolute;inset:auto 0 0;height:3px;background:var(--chalk);transform:scaleX(0);transform-origin:0 50%}
 .hero.touring .thumb[aria-pressed=true]:after{animation:wait 9s linear both}
 .hero.touring.held .thumb:after{animation-play-state:paused}
 .scene .btn,.scene .circle{background:var(--veil);backdrop-filter:blur(10px);min-height:46px}
@@ -59,6 +59,8 @@
 #motion.running svg:first-child,#motion:not(.running) svg:last-child{display:none}
 .link,.more,.also a{font-weight:600;background:linear-gradient(var(--ember),var(--ember)) 0 100%/100% 2px no-repeat;padding-bottom:5px;transition:color .2s ease}
 .link,.more{font-size:15.5px}
+/* A finger gets a taller target than the words. */
+@media(pointer:coarse){.link,.more{position:relative}:is(.link,.more):before{content:"";position:absolute;inset:-7px -4px}}
 
 main>section:not(.hero){padding:clamp(84px,12vw,170px) var(--gutter)}
 h2.display{font-size:clamp(34px,4.7vw,74px)}
@@ -80,10 +82,10 @@ h2.display{font-size:clamp(34px,4.7vw,74px)}
 /* The cut leans like the mark. */
 .pair .over{clip-path:polygon(calc(var(--cut) + 7%) 0,100% 0,100% 100%,calc(var(--cut) - 7%) 100%)}
 .cut{position:absolute;inset:0;z-index:1;background:var(--chalk);clip-path:polygon(calc(var(--cut) + 7% - 1.2px) 0,calc(var(--cut) + 7% + 1.2px) 0,calc(var(--cut) - 7% + 1.2px) 100%,calc(var(--cut) - 7% - 1.2px) 100%);pointer-events:none}
-.grip{position:absolute;z-index:2;top:50%;left:var(--cut);width:48px;height:48px;margin:-24px 0 0 -24px;border-radius:50%;background:var(--chalk) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230b1517' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 7-5 5 5 5m6-10 5 5-5 5'/%3E%3C/svg%3E") center/21px no-repeat;box-shadow:0 6px 22px #0007;pointer-events:none;transition:transform .2s var(--out)}
+.grip{position:absolute;z-index:2;top:50%;left:var(--cut);width:48px;height:48px;margin:-24px 0 0 -24px;border-radius:50%;background:var(--chalk) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230a0a0a' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 7-5 5 5 5m6-10 5 5-5 5'/%3E%3C/svg%3E") center/21px no-repeat;box-shadow:0 6px 22px #0007;pointer-events:none;transition:transform .2s var(--out)}
 .pair.dragging .grip{transform:scale(.9)}
 .pair input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;pointer-events:none}
-.pair:has(input:focus-visible){outline:2px solid var(--lit);outline-offset:5px}
+.pair:has(input:focus-visible){outline:2px solid var(--chalk);outline-offset:5px}
 .tag{position:absolute;z-index:2;top:16px;font-size:13.5px;font-weight:600;padding:6px 13px;background:var(--veil);backdrop-filter:blur(8px);border-radius:999px;pointer-events:none;transition:opacity .25s ease,transform .4s var(--out)}
 .tag.left{left:16px}.tag.right{right:16px}
 .pair.far-left .tag.left{opacity:0;transform:translateX(-8px)}
@@ -94,13 +96,13 @@ h2.display{font-size:clamp(34px,4.7vw,74px)}
 .draws dl div{position:relative;padding:28px 0 42px}
 /* Each row is ruled as it arrives, and its rule lights up under the pointer. */
 .draws dl div:before,.draws dl div:after{content:"";position:absolute;inset:0 0 auto;height:1px;background:var(--line);transform-origin:0 50%}
-.draws dl div:after{height:2px;background:radial-gradient(circle at var(--x,50%) 50%,var(--lit),transparent 190px);opacity:0;transition:opacity .35s ease}
+.draws dl div:after{height:2px;background:radial-gradient(circle at var(--x,50%) 50%,var(--chalk),transparent 190px);opacity:0;transition:opacity .35s ease}
 .js .draws dl div:before{transform:scaleX(0)}
 .js .draws dl div.seen:before{transform:none;transition:transform 1.2s var(--arrive) calc(var(--i,0)*70ms)}
 .draws dt{font-size:clamp(24px,2.3vw,34px);letter-spacing:-.028em;line-height:1.1;transition:transform .45s var(--out),opacity .25s ease}
 .draws dt a:after{content:"";position:absolute;inset:0}
 .draws dt a:focus-visible{outline:none}
-.draws dl div:has(a:focus-visible){outline:2px solid var(--lit);outline-offset:6px;border-radius:3px}
+.draws dl div:has(a:focus-visible){outline:2px solid var(--chalk);outline-offset:6px;border-radius:3px}
 .draws dd{color:var(--mist);margin-top:12px;max-width:26em;transition:opacity .25s ease}
 
 /* A second frame, edge to edge and cut like a film strip, between the list and the agents. */
@@ -114,7 +116,7 @@ main>section.strip{padding:0}
 }
 .strip p{position:absolute;left:var(--gutter);bottom:24px;font-size:14.5px;font-weight:560;background:var(--veil);backdrop-filter:blur(8px);padding:8px 16px;border-radius:999px;transition:transform .45s var(--out),color .2s ease}
 
-.agents{background:radial-gradient(64% 90% at 88% 0,color-mix(in oklch,var(--lit) 16%,transparent),transparent 72%),var(--deep)}
+.agents{background:var(--deep)}
 .agents ul{list-style:none;padding:0;margin-top:28px;font-size:clamp(18px,1.45vw,21px)}
 .agents li{padding:7px 0 7px 2em;position:relative}
 /* The mark is two strokes. They stand in for the bullets here and nowhere else. */
@@ -123,11 +125,11 @@ main>section.strip{padding:0}
 .term pre{margin:0;background:var(--pit);border:1px solid var(--line);border-radius:16px;padding:clamp(20px,2.6vw,38px);overflow:auto;font:500 clamp(12.5px,1.05vw,15px)/1.7 var(--mono);color:var(--mist)}
 .term b{display:block;font-weight:500;color:var(--chalk)}
 .term b i{font-style:normal;color:var(--ember)}
-.term u{text-decoration:none;color:var(--lit)}
+.term u{text-decoration:none;color:var(--chalk)}
 .term em{font-style:normal;color:var(--ember)}
 .ln{display:block}
 /* The command is typed when the terminal comes into view, then the answer prints line by line. */
-.term.typing .typed:after{content:"";display:inline-block;width:.58em;height:1.05em;margin-left:2px;vertical-align:-.16em;background:var(--lit);animation:blink .9s steps(1) infinite}
+.term.typing .typed:after{content:"";display:inline-block;width:.58em;height:1.05em;margin-left:2px;vertical-align:-.16em;background:var(--chalk);animation:blink .9s steps(1) infinite}
 .js .term[data-reveal] .ln{opacity:0;transform:translateY(6px)}
 .js .term.ran .ln{opacity:1;transform:none;transition:opacity .4s var(--out) calc(var(--i)*55ms),transform .5s var(--out) calc(var(--i)*55ms)}
 
@@ -137,15 +139,15 @@ main>section.strip{padding:0}
 .frames a:nth-child(2),.frames a:nth-child(3){grid-column:span 5}
 .frames a:active{transform:scale(.985)}
 .frames img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transition:transform 1.2s var(--arrive)}
-.frames span{position:absolute;inset:auto 0 0;padding:80px 24px 22px;background:linear-gradient(transparent,oklch(.125 .028 var(--hue)/.95));color:var(--mist);font-size:15.5px;line-height:1.45;transition:transform .5s var(--out)}
+.frames span{position:absolute;inset:auto 0 0;padding:80px 24px 22px;background:linear-gradient(transparent,#000000f2);color:var(--mist);font-size:15.5px;line-height:1.45;transition:transform .5s var(--out)}
 .frames strong{display:block;color:var(--chalk);font-size:clamp(22px,1.95vw,30px);letter-spacing:-.026em;line-height:1.1;margin-bottom:4px}
 .frames em{font-style:normal;float:right;color:var(--chalk);font-size:13px;font-weight:600;border:1px solid var(--line);border-radius:999px;padding:3px 11px;margin-left:12px}
-.frames i{position:absolute;z-index:1;right:18px;top:18px;width:48px;height:48px;border-radius:50%;display:none;place-items:center;background:var(--ember);color:var(--on-ember);opacity:0;transform:scale(.9);transition:transform .45s var(--out),opacity .25s ease}
+.frames i{position:absolute;z-index:1;right:18px;top:18px;width:48px;height:48px;border-radius:50%;display:none;place-items:center;background:var(--go);color:#1d0d05;opacity:0;transform:scale(.9);transition:transform .45s var(--out),opacity .25s ease}
 .frames i svg{width:15px;height:15px;margin-left:2px}
 .also{margin-top:30px;color:var(--mist)}
 .also a{color:var(--chalk)}
 
-.start{background:radial-gradient(70% 100% at 8% 100%,color-mix(in oklch,var(--ember) 15%,transparent),transparent 72%),var(--deep)}
+.start{background:var(--deep)}
 .commands{position:relative;margin-top:clamp(32px,4vw,56px);max-width:780px;background:var(--pit);border:1px solid var(--line);border-radius:16px;padding:clamp(22px,2.6vw,34px) clamp(22px,2.8vw,38px)}
 .commands pre{margin:0;font:500 clamp(15px,1.6vw,22px)/1.85 var(--mono);overflow:auto}
 .commands .ln:before{content:"$ ";color:var(--ember)}
@@ -154,7 +156,7 @@ main>section.strip{padding:0}
 .copy{position:absolute;top:14px;right:14px;display:inline-flex;align-items:center;gap:8px;font-size:14px;font-weight:600;min-height:40px;padding:0 15px;border:1px solid var(--line);border-radius:999px;background:var(--veil);transition:transform .16s var(--out),background-color .2s ease,border-color .2s ease,color .2s ease}
 .copy svg{width:15px;height:15px}
 .copy:active{transform:scale(.96)}
-.copy.done{color:var(--lit);border-color:var(--lit)}
+.copy.done{color:var(--chalk);border-color:var(--chalk)}
 .start p{color:var(--mist);max-width:34em;margin-top:28px}
 
 @media(hover:hover) and (pointer:fine){
@@ -173,12 +175,12 @@ main>section.strip{padding:0}
   .pair:hover .grip{transform:scale(1.08)}
   .pair.dragging .grip{transform:scale(.9)}
   #moment:hover span{opacity:1}
-  .copy:hover{background:var(--soft);border-color:oklch(.972 .008 95/.42)}
+  .copy:hover{background:var(--soft);border-color:color-mix(in srgb,var(--chalk) 42%,transparent)}
 }
 
 /* The reel and the live flight open over the page. */
 .close{z-index:2;background:var(--veil)}
-#film{width:min(1200px,94vw);max-width:100%;max-height:96svh;background:#020608;overflow:hidden}
+#film{width:min(1200px,94vw);max-width:100%;max-height:96svh;background:#000;overflow:hidden}
 #film video{width:100%;max-height:95svh}
 #film .close{position:absolute;right:15px;top:15px}
 #flight{width:100%;height:100%;max-width:none;max-height:none;overflow:hidden;border:0;border-radius:0;background:var(--deep)}
@@ -232,8 +234,9 @@ main>section.strip{padding:0}
   .top nav a:after{display:none}
   .hero{padding-top:118px}
   .back,.preview{object-position:66% 40%}
-  .landscape:after{background:linear-gradient(180deg,oklch(.158 .032 var(--hue)/.66),transparent 18%,oklch(.2 .036 var(--hue)/.5) 40%,oklch(.2 .036 var(--hue)/.9) 62%,var(--water))}
+  .landscape:after{background:linear-gradient(180deg,#000000a8,transparent 18%,#00000080 40%,#000000e6 62%,#000)}
   .strip img{aspect-ratio:16/10}
+  .strip p{right:var(--gutter);bottom:16px;border-radius:18px;padding:10px 16px}
   .draws dl{grid-template-columns:1fr}
   .draws dl div{padding:22px 0 28px}
   .frames a,.frames a:nth-child(n){grid-column:1/-1;min-height:0;aspect-ratio:16/11}

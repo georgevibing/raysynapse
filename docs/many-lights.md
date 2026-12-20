@@ -1,42 +1,55 @@
 # Many lights in one frame
 
-**L03 · Experimental in 0.1.0-alpha.2.** A lamp behind a wall or far beyond a surface can still overlap the same screen tile. Clustered selection also tests depth to reduce the number of lights the shader evaluates. A light on the list is a candidate. The shader still evaluates its contribution.
+Each part of the screen gets a short list of the lamps that could reach it, and the shader evaluates only those. Clustered selection also tests depth, so a lamp far behind a surface drops off the list even when it overlaps the same screen tile.
 
-## Try it in a minute
+## Use it
 
-Run `make lights` or use the [CMake commands](../examples/light-selection/README.md). For one pixel, tiled selection keeps lights 7, 23 and 42. The depth test removes 23. When the example forces an overflow, the renderer returns to checking all 64 in their original order.
+Run `make lights` or use the [CMake commands](../examples/light-selection/README.md). For one pixel, tiled selection keeps lights 7, 23 and 42. The depth test removes 23. When the example forces an overflow, the renderer returns to checking all 64 in their original order. This is a CPU check of the selection lists, not of lighting quality or GPU time.
 
-This is a CPU check of the selection masks. It doesn't measure lighting quality or GPU time.
+In your renderer, pass the lamps and a `render::lights::Options` to `Pipeline::setLights`, then check `lightStats()` after drawing.
 
-## Use it in your renderer
+1. **Build together.** Build the [device](../engine/device/README.md) and its shaders from the same revision. Rebuild consumers that use the light list layout.
+2. **Keep a reference.** Start with `lights::Method::exhaustive`. Keep camera, exposure, geometry and light order fixed. Compare `tiled` and `clustered`, then lower `maxPerTile` to exercise the fallback.
+3. **Moving spots and layered transparency.** Follow the [four-sample example](../engine/device/README.md#experimental-coverage-and-selection). Try `separateCoverage`, `reconstructSpots`, `spotBounds` and `farBounds` one at a time.
 
-1. Build the [device](../engine/device/README.md) and its shaders from the same revision. Rebuild consumers that use the light list layout.
-2. Start with `lights::Method::exhaustive` as a reference. Keep camera, exposure, geometry and light order fixed. Compare `tiled` and `clustered`, then lower the tile capacity to exercise fallback. Check `lightStats()` after drawing.
-3. For moving spotlights and layered transparency, follow the [four-sample example](../engine/device/README.md#experimental-coverage-and-selection). Try `separateCoverage`, `reconstructSpots`, `spotBounds` and `farBounds` individually. The additional far grid requires spot bounds.
-4. To return to defaults, rebuild the pipeline with its original quality settings and call `setLights` again with default options. The model viewer and the three browser flights don't activate the new experimental options.
+| `lights::Options` | Meaning | Default |
+|---|---|---|
+| `method` | `exhaustive`, `tiled` or `clustered` | `clustered` |
+| `tileSize` | Pixels along a tile side: a power of two from 16 to 256 | 32 |
+| `maxPerTile` | Lights a tile may list, 1 to 4096. A tile with more checks every light | 4096 |
+| `reconstructSpots` | Rebuild the eye ray for broad spots too. Can change lighting at cone edges | false |
+| `spotBounds` | Skip tiles outside a finite spot cone | false |
+| `farBounds` | Add a second grid past a shared depth. Needs `spotBounds` | false |
 
-## What passed and what failed
+A `lights::Light` takes a position in metres, a `range` in metres (zero means no distance cut), an `intensity` in linear RGB candela and a `radius` that limits light near the source (default 0.01). `outer` of zero makes a point light. Spot half-angles `inner` and `outer` are radians from `direction`. One set holds up to 4096 lights.
 
-In a development scene with opaque and transparent surfaces, the tested selection paths matched their exhaustive reference on each backend. A separate analytical check still found errors above 1% for some dim contributions, including values rounding to zero.
-
-With 512 lights, the typical clustered path stayed under the 16.67 ms GPU target in this test. Exhaustive evaluation and forced overflow exceeded the target on both backends. Some CPU list builds also exceeded 0.5 ms.
-
-| GPU time, p95 | D3D12 raster | Chromium WebGPU |
-| --- | ---: | ---: |
-| Clustered | 11.58 ms | 15.89 ms |
-| Exhaustive | 29.95 ms | 45.41 ms |
-| Clustered with forced overflow | 29.42 ms | 41.96 ms |
-
-Measured on an RTX 4090 at 1672 × 941 with four samples. Each number is the median of three trial p95s, with 60 warmup frames and 360 measured frames per trial. Browser GPU times exclude queue writes. These results describe one development workload outside the release. They aren't measurements of the viewer, the CPU example or the browser flights.
-
-Independent inspection of a new camera route, broader device testing and worst-case frame pacing remain open. Budget for the fallback in your scene before relying on this path.
+`Quality::separateCoverage` keeps four samples and the transparency order, and draws transparent geometry a second time with disjoint sample masks.
 
 ## Cost
 
-Budget light selection for every active view.
+Budget light selection for every active view. Rebuild the list when the view or the lights change.
+
+- **Clustered.** In a development scene with 512 lights on a fast desktop GPU, it stays under a 60 Hz frame on both backends and costs about a third of exhaustive evaluation.
+- **Exhaustive or overflowing.** Evaluating every light, or a tile that overflows into a full scan, misses 60 Hz on both backends with 512 lights. Budget for the fallback in your scene before relying on the list.
+- **CPU.** Some list builds take more than 0.5 ms.
+- **Memory.** One list is at most 4 MiB. A grid that would not fit checks every light instead.
+- **`separateCoverage`.** A second pass over transparent geometry.
 
 ## Limits
 
-Use finite ranges. Remove distant lamps before increasing the list capacity.
+- **Experimental.** It matched its exhaustive reference on each backend in a development scene. Some dim contributions still differ by more than 1%, and some come out as zero. It has not yet been checked on a wide range of devices or for worst-case frame pacing.
+- **Not on by default.** The model viewer and the three browser flights do not turn on the experimental options.
+- **Candidates only.** A light on the list can still contribute nothing. The shader evaluates every candidate.
+- **Use finite ranges.** A zero range has no distance cut.
+- **The far grid** needs `spotBounds`. When it would not fit in the list budget, the first grid still works.
 
-[Compiled example](../examples/meridian/main.cpp) · [How this was measured](progress.md)
+## When it fails
+
+- **Many tiles overflow.** `lightStats().overflow` counts them, and those tiles check every light in source order. Remove distant lamps or reduce overlap before raising `maxPerTile`.
+- **No photometric pipeline.** `setLights` throws `std::logic_error`: `Local light lists require the photometric pipeline`. Create the pipeline with `Quality::photometric`.
+- **Options are rejected.** `setLights` throws `std::invalid_argument` with `Invalid light set or grid options` for an unknown method, a tile size that is not a power of two from 16 to 256, a `maxPerTile` of zero or over 4096, or more than 4096 lights. The lights and options you set before stay in use.
+- **A light is rejected.** `Invalid light, radius, range or intensity` names a non-finite position, a negative intensity or a range or radius out of bounds. `Invalid spotlight axis or unresolved cone angle` means `inner` is not below `outer`, `outer` is over 90° or the direction is zero.
+- **Lighting changes at spot edges.** `reconstructSpots` changes cone boundaries. Use the same setting on the exhaustive reference.
+- **Turn it off.** Rebuild the pipeline with its original quality settings and call `setLights` again with default options.
+
+[Compiled example](../examples/meridian/main.cpp) · [How this was measured](progress.md) · [How it works](engineering/how-it-works.md#many-lights)

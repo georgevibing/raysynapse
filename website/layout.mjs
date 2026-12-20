@@ -31,7 +31,7 @@ const strokes = {
 export const icon = key => `<svg aria-hidden="true" viewBox="0 0 24 24" fill="${key === 'play' ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="${key === 'pause' ? '3' : '1.8'}" stroke-linecap="round" stroke-linejoin="round"><path d="${strokes[key]}"/></svg>`;
 export const brand = root => `<a class="brand" href="${root}" aria-label="RaySynapse home"><img width="26" height="26" src="${root}mark.svg" alt="">RaySynapse</a>`;
 // One footer for the landing page and every guide.
-export const foot = root => `<footer class="foot"><div>${brand(root)}<p>An open-source renderer for real-time 3D games. MIT licensed.</p></div>
+export const foot = root => `<footer class="foot"><div>${brand(root)}<p>An open-source renderer for real-time 3D games. MIT licensed.</p><p class="by">Made by <a href="https://x.com/georgevibing" rel="me noopener">georgevibing<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg></a></p></div>
 <div><h2>Use it</h2><a href="${root}docs/starter/">Make a game</a><a href="${root}docs/">Guides</a><a href="${root}docs/api/">API reference</a><a href="${root}docs/agents/">Build with an agent</a></div>
 <div><h2>See it</h2><a href="${root}docs/examples/">Games and examples</a><a href="${root}viewer/">Model viewer</a><a href="${root}docs/features/">All features</a></div>
 <div><h2>Project</h2><a href="${repo}">GitHub</a><a href="${release}">Release v${version}</a><a href="${root}docs/privacy/">Privacy</a><a href="${root}docs/notices/">Credits</a></div></footer>`;
@@ -46,11 +46,11 @@ export function head(title, root, css, description, page = {}) {
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>${title.replaceAll('&', '&amp;').replaceAll('<', '&lt;')}</title><meta name="description" content="${desc}">
 <meta name="robots" content="${page.hidden ? 'noindex' : 'index,follow,max-image-preview:large'}">${page.hidden ? '' : `<link rel="canonical" href="${url}">`}
-<meta name="theme-color" content="#0c1d22"><meta property="og:type" content="${page.article ? 'article' : 'website'}">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)"><meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)"><meta property="og:type" content="${page.article ? 'article' : 'website'}">
 <meta property="og:site_name" content="RaySynapse"><meta property="og:url" content="${url}">
 <meta property="og:title" content="${name}"><meta property="og:description" content="${desc}">
 <meta property="og:image" content="${site}media/share.jpg"><meta property="og:image:width" content="1440"><meta property="og:image:height" content="810">
-<meta property="og:image:alt" content="RaySynapse. Open source, C++23, Direct3D 12 and WebGPU. A ring-shaped gate glows above dunes at night.">
+<meta property="og:image:alt" content="RaySynapse. Open source, C++23, Direct3D 12 and WebGPU. A ring-shaped gate stands above dunes at sunset.">
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="${name}"><meta name="twitter:description" content="${desc}"><meta name="twitter:image" content="${site}media/share.jpg">
 ${page.extra ?? ''}<link rel="icon" href="${root}mark.svg" type="image/svg+xml">
 <link rel="preload" href="${root}bricolage.woff2" as="font" type="font/woff2" crossorigin>

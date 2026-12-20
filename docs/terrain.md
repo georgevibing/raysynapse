@@ -1,14 +1,14 @@
 # Heightfield terrain
 
+Build ground from a grid of heights that your game generates or loads. It draws in chunks whose detail follows the camera, answers height and ray queries on the surface it draws, and takes height and weight edits during play.
+
+## Use it
+
 **Terrain is game content.** A new game's level has no heightfield. Supply your own samples to `TerrainModel` and call `update` before synchronising Stage. No tier or Effects switch creates geometry. For layers reserve `engine::gpu::terrainLayersShader` in `q.shaders` in `raster.hpp`, stage `engine_stage_terrain_layers(game)` and call `pipeline.setTerrainLayers(groundMaterial, layers, terrain);`. A single ground material needs none of these. Steep slopes stretch planar textures.
 
-Medium and High already give you sun cascades, automatic exposure, subtle bloom and temporal antialiasing while walking. The player requests HDR output on a capable display and otherwise uses SDR.
+The chunks are ordinary static draws, so sun cascades, shadow pages, 4× samples, render targets and Stage work unchanged. [Hills](../examples/hills/README.md) walks a robot over generated hills along a painted path.
 
-Use [`render::Terrain`](../engine/render/terrain.hpp) for ground that a game generates or loads as a grid of heights. It draws the grid in chunks whose detail follows the camera, answers height and ray queries on the surface it draws, and takes height and weight edits during play. The chunks are ordinary static draws, so sun cascades, shadow pages, 4× samples, render targets and Stage work with it unchanged.
-
-Walk over it in [Hills](../examples/hills/README.md): the robot climbs generated hills along a painted path and leaves tracks.
-
-## Build terrain from your heights
+### Build terrain from your heights
 
 Link `engine::render`. This needs only GLM and the headers. The heights are yours; the terrain copies them.
 
@@ -42,13 +42,14 @@ int main() {
 }
 ```
 
-With a [Pipeline](../engine/device/README.md), create it after the `TerrainScene`, then every frame call `drawn.update(camera, height)` and `drawn.sync(pipeline)` before drawing. On a [Stage](stage.md) use `stage::TerrainModel(stage, ground, material)` instead, call `render::checkTerrainDevice(pipeline)` once after making the pipeline, and call `update` before `stage.sync`. Both need the camera you are about to draw with and the view's height in pixels.
+- **With a [Pipeline](../engine/device/README.md),** create it after the `TerrainScene`, then every frame call `drawn.update(camera, height)` and `drawn.sync(pipeline)` before drawing.
+- **On a [Stage](stage.md),** use `stage::TerrainModel(stage, ground, material)` instead, call `render::checkTerrainDevice(pipeline)` once after making the pipeline, and call `update` before `stage.sync`.
 
-**One cut for every view.** `update` chooses the chunks for one camera. A second view drawn in the same frame, such as a render target with another camera, a mirror or a minimap, draws the chunks chosen for that camera. Far from it, the second view can show up to `pixelError` pixels of error times the ratio of the distances. Update with the camera nearest the ground, or give the second view its own `Terrain` and scene.
+Pass the camera you draw with and the view's height in pixels. Keep the `Terrain`, and the `Scene` or `Stage`, alive and at the same address while they are used.
 
-**Threads.** The queries (`height`, `normal`, `raycast`) only read and may run on several threads at once. `update`, `edit` and `paint` write: never run them while a query or another call runs.
+**Threads.** The queries may run on several threads at once. Never run `update`, `edit` or `paint` while a query or another call runs.
 
-## Units and limits
+### Settings
 
 | Input | Unit and default | Limits |
 |---|---|---|
@@ -59,38 +60,18 @@ With a [Pipeline](../engine/device/README.md), create it after the `TerrainScene
 | `Heights::weights` | RGBA8, 4 bytes a sample in the same order, or empty | Exactly `4 * columns * rows` bytes |
 | `TerrainSettings::chunk` | Quads along a chunk's edge at every level, 32 | 8, 16, 32, 64 or 128 |
 | `TerrainSettings::pixelError` | Largest height error a drawn chunk may show, in pixels, 2 | 0.05 to 64 |
-| `TerrainSettings::chunks` | Chunk slots: the most chunks drawn at once, 256 | 1 to 4,096, and at most 128 MiB of slot geometry (below) |
+| `TerrainSettings::chunks` | Chunk slots: the most chunks drawn at once, 256 | 1 to 4,096, and at most 128 MiB of slot geometry (see Cost) |
 | `TerrainSettings::tiling` | Metres of ground per unit of `Vertex::uv`, 1 | |
 
-Slot geometry, `slots × (chunkVertices × 64 B + chunkIndices × 4 B)`, is capped at 128 MiB (`Terrain::maxSlotBytes`) so it fits a WebGPU storage binding beside the rest of the scene. Past it the constructor throws naming both settings, for example `Terrain slots need 152 MiB of vertices and indices at TerrainSettings::chunks = 4096 and TerrainSettings::chunk = 64; the limit is 128 MiB. Lower either`. The slots are the smaller of `chunks` and the number of chunks the grid has. The CPU side is bounded by the grid: at most 4 B a sample of heights, under 2 B a sample of chunk tables at `chunk = 8`, and 10.7 B a sample of weights when given, so the largest grid takes about 1.1 GiB with weights. Keep wasm grids well under that.
+Everything is in world metres. `update` splits chunks until each is within `pixelError` or the slots run out. It always covers the whole terrain, so the sun has casters behind the camera too.
 
-Each invalid input throws `std::invalid_argument` naming the field, for example `Terrain Heights::metres[17] must be finite and within 100000 metres` or `Terrain Heights::weights has 16380 bytes; RGBA8 at one texel a sample needs 4 * columns * rows = 16384`. Nothing is built. An empty grid is valid: it draws nothing and every query misses.
+### Query the ground
 
-The terrain is placed by `Heights::origin` alone. A rotated or scaled terrain is refused: `TerrainScene::update` and `TerrainScene::sync` throw if a chunk node's transform is not the identity, and `TerrainModel::update` throws if its Stage copy was moved. Every bound the terrain reports, every query and every drawn vertex is in world metres.
+- **`height(x, z)`** returns the height in metres at a world position, or nothing outside the grid. It uses the same triangles as the mesh, so a character stands exactly on what is drawn.
+- **`normal(x, z)`** returns the unit normal there.
+- **`raycast(ray)`** returns the nearest hit within `Ray::distance`: distance in metres, position and normal.
 
-**The material.** It must be opaque and single-sided. The constructors check it. A Stage caller who later edits the model's material through `stage.materials(model)` is not checked again: keep `blend` and `doubleSided` off. A host shader's `materialVertex` displacement moves the drawn ground away from what `height`, `normal` and `raycast` answer: do not displace terrain, or move your characters by the same function.
-
-## Level of detail and its error limit
-
-The grid is split into a quadtree of chunks. A chunk at level 0 has one vertex per sample. Each level up doubles the step, so every chunk has the same `(chunk + 1)²` vertices. `update` starts from the root and splits the chunk whose projected error is largest until every drawn chunk is within `pixelError` or the slots run out. A chunk's error is the largest vertical distance between its mesh and the finest surface under it, in metres. Its projected error is that distance times the view height over `2 tan(fovY / 2)`, divided by the distance from the eye to the chunk's box, in pixels. For a parallel lens it is the view height over `orthoHeight`.
-
-The whole terrain is always covered, also behind the camera, so the sun still has casters there. If the slots run out first, `TerrainCost::limited` is true and the worst projected error is in `TerrainCost::worstError`. Give more slots or a larger error.
-
-Neighbouring chunks at different levels meet with a crack along their shared edge. Each chunk hangs a **skirt** below its edges, deep enough to reach the lowest level's surface there plus one of its cells. A skirt lies under the ground, inside the solid hill, so it fills the gap without changing the silhouette or the shadows. The skirt's triangles face both ways, so the material must be opaque and single-sided: a blended or double-sided material is refused by name. The skirts are a fifth of each chunk's triangles: 512 of 2,560 at the default chunk. Facing them one way only would save half of that, but draw order then decides more seam pixels: up to 12 in a frame instead of 1 in the kit-check flight.
-
-Vertex normals come from the finest heights at every level, so two chunks of different levels give their shared vertices the same normal and the light does not step along their border. A coarse chunk's normals still interpolate across its large triangles.
-
-A chunk changes level at once, without morphing. With the default 2 px limit a ridge's silhouette moves by at most about 2 px when the camera crosses a level border.
-
-## Queries
-
-- `height(x, z)` returns the drawn finest surface's height in metres at a world position, or nothing outside the grid. It interpolates on the same two triangles per cell as the mesh, split along the diagonal from (c, r) to (c + 1, r + 1), so a character stands exactly on what is drawn. Bilinear interpolation would differ by up to 3 cm on the test hills.
-- `normal(x, z)` returns the drawn finest surface's unit normal, interpolated like the vertex normals.
-- `raycast(ray)` walks the cells along the ray and returns the nearest hit on the finest surface within `Ray::distance`: distance in metres, position and normal.
-
-The queries read the finest level, not the level drawn at that moment. Far away the drawn surface can be up to `pixelError` pixels off.
-
-## Edits
+### Edit during play
 
 ```cpp
 std::vector<float> crater(9 * 9, -2.f); // Metres, relative to origin.y.
@@ -100,11 +81,13 @@ for (std::size_t i = 0; i < 9; ++i) path[4 * i + 2] = 255;
 drawn.paint(30, 41, 3, 3, path);
 ```
 
-`edit` replaces heights over a rectangle of samples; `paint` replaces weights. Both check everything first and change nothing on failure, so the last good terrain keeps drawing. They recompute the chunk errors in the rectangle and mark every drawn chunk whose vertices change: vertices on the edited samples, normals one sample around, and skirts whose edge lies within a cell of an edited sample of each level. The next `sync` sends only those chunks. A 64 × 64 edit of the 1 km test terrain marks 3 chunks: 0.22 MiB. In the CPU test a 6 × 5 edit marks the 4 chunks that change.
+`edit` replaces heights over a rectangle of samples; `paint` replaces weights. Both check everything first and change nothing on failure, so the last good terrain keeps drawing. The next `sync` sends only the drawn chunks whose vertices change.
 
-## Layers
+<a id="textured-layers"></a>
 
-Up to four textured layers are blended per pixel by the caller's weight map: red weighs layer 0, green layer 1, blue layer 2 and alpha layer 3. Each layer is an ordinary material, base colour, normal and ORM maps with their factors, plus how many metres one repeat of its maps covers. The engine's terrain program samples the weight map as a texture, so a 1 m path keeps its width and contrast however coarse the chunk under it is.
+### Layers
+
+Up to four textured layers are blended per pixel by your weight map: red weighs layer 0, green layer 1, blue layer 2 and alpha layer 3. Each layer is an ordinary material with base colour, normal and ORM maps, plus the metres one repeat covers. The weight map is sampled per pixel, so a 1 m path keeps its width and contrast on coarse chunks.
 
 ```cpp
 #include <engine/device/pipeline.hpp>
@@ -124,24 +107,15 @@ pipeline.setTerrainLayers(groundMaterial, layers, terrain); // Copies; free `lay
 pipeline.paintTerrainLayers(groundMaterial, terrain, column, row, columns, rows);
 ```
 
-[Hills](../examples/hills/main.cpp) generates four layers in [ground.hpp](../examples/hills/ground.hpp); [kit-check](../examples/kit-check/layers.hpp) has a courtyard set of paving, gravel, moss and sand.
+[Hills](../examples/hills/main.cpp) generates four layers in [ground.hpp](../examples/hills/ground.hpp).
 
-- **Maps.** Each kind (base colour, normal, ORM) goes into one texture array of four layers, so every layer has a map of that kind or none does, and those maps share size, mip count and format. A mismatch is refused naming both layers, what each is and what to change. Sources go through the same format check and transcoder as scene textures: RGBA8 and the device's native block formats as they are, UASTC transcoded on upload with `ENGINE_BASIS_TRANSCODER`. Without the transcoder a UASTC layer is refused before any texture is made, naming the option. The checks ran uncompressed layers only; no UASTC layer has been drawn yet. Normal and ORM maps must be linear. A kind no layer has draws white or flat.
-- **Factors.** Base colour, roughness, metallic and normal scale apply as on a mesh, and the ORM map is occlusion, roughness and metallic in red, green and blue. Blending, double sides, cutoff, emission, clear coat, `reflection`, `unlit`, `shader`, `displacement` and `lobes` are refused naming the layer and the field. The terrain material's own maps and factors are not used, and nor is the vertex colour.
-- **Weights.** The four channels are normalized per pixel; where all are zero layer 0 shows. Weights are read with bilinear filtering between samples, a texel a sample. A terrain without weights is refused. The weight map may be at most 8,192 samples a side.
-- **Coordinates.** Texture coordinates are metres from the terrain's corner over the layer's `tiling`, the same as `Vertex::uv` with `TerrainSettings::tiling`: the stock surface with the same maps and tiling draws the same ground. Maps are projected straight down, so on a slope of angle θ they stretch by 1 / cos θ along the fall line: 1.15 at 30°, 1.41 at 45°, 2 at 60°. Hills' rock bands show it on its steepest faces. Triplanar mapping would take three times the samples and is not provided.
-- **Repetition.** Each layer repeats every `tiling` metres. Hiding the repeat (stochastic tiling, macro variation) is not provided; blend layers of different tilings or paint variation into the weights.
-- **Depth.** Layers change no depth or coverage. Shadow pages and cascades draw the terrain's depth as it is, and the sun map and the camera pass read the layers for colour and normals.
-- **Lifetime.** `setTerrainLayers` copies every map and the weights, then waits for the upload on D3D12. Reserve it for setup or a loading screen. A repeat upload took 11.7 ms on D3D12, most of a 60 Hz frame. Use `paintTerrainLayers` to edit weights during play. Calling it again replaces that material's layers. A new `Pipeline` starts without them: call it again after recreating the pipeline. Until it is called the material draws white. At most four materials have layers in one pipeline.
-- **Limits.** Not with ray tracing, `Quality::computeBend`, `Quality::materialMaps`, `Quality::alternateRaster` or `Quality::atmosphere`: a pipeline whose `Quality::shaders` lists `terrain_layers` with any of them is refused at construction. With [ambient occlusion](ambient-occlusion.md) layered ground gets no contact shade; stock-material terrain does; terrain still occludes other objects. `Effects::filterNormals` softens fine layer normals as on the stock surface, but the extra pass that averages sun highlights inside a pixel runs on the stock surface only, as for any [host shader](shaders.md).
-
-On WebGPU the layered camera layout uses three groups, ten sampled textures and four fragment storage buffers. Shadow pages add one texture and one storage buffer. Occlusion adds a storage buffer and reflections add two textures. Occlusion and reflections are mutually exclusive. If the device limit check fails, use a stock material.
+- **Maps.** Every layer has a map of each kind or none does, and maps of one kind share size, mip count and format. Normal and ORM maps must be linear. ORM is occlusion, roughness and metallic in red, green and blue. UASTC needs `ENGINE_BASIS_TRANSCODER`.
+- **Weights.** The channels are normalized per pixel; where all are zero layer 0 shows. The weight map may be at most 8,192 samples a side.
+- **When to call it.** Call `setTerrainLayers` at setup or on a loading screen, and again after recreating the pipeline. Use `paintTerrainLayers` during play.
 
 ### The cheap fallback: weights as vertex colours
 
-The following host shader is illustrative. The automated test visualises weights with an unlit material. It does not compile this snippet.
-
-Without the layer program the terrain still writes the weights, divided by 255, into each vertex's colour. A [host surface shader](shaders.md) can blend four colours by them without any texture:
+The terrain also writes the weights into each vertex's colour, so a [host surface shader](shaders.md) can blend four colours by them. This shader is illustrative and no test compiles it.
 
 ```slang
 void materialSurface(MaterialInput i, inout MaterialSurface s) {
@@ -151,51 +125,50 @@ void materialSurface(MaterialInput i, inout MaterialSurface s) {
 }
 ```
 
-It costs no texture and no upload, but a chunk at level L carries the weights filtered over 2^L samples: a 1 m path keeps only about half its contrast at 60 m in the kit-check flight and fades further away. Without a host shader the stock surface multiplies the base colour by the vertex colour; leave `weights` empty for a plain material.
-
-### What a new pass must do to draw layers
-
-The program is a [host surface shader](shaders.md) staged under the reserved name `terrain_layers`, so it runs wherever a host shader runs: the camera pass at 1 or 4 samples, the sun map and the shadow page and cascade casters. A pass that draws terrain with layers must:
-
-1. Use the host shader's programs for draws whose material selects `terrain_layers`, split by `detail::splitShaders` as the existing passes are.
-2. Before each run of one material, bind that material's layers: on WebGPU bind group 2 (`TerrainLayerSet::group(material)`) with a pipeline layout of its own group 0, the material layout and `TerrainLayerSet::layout`; on D3D12 point the `MAPS` root table (t10 to t14) at `TerrainLayerSet::first(material)` in the heap the pass uses.
-3. On D3D12, if the pass uses its own descriptor heap, write the layer views into its reserved prefix with `TerrainLayerSet::views`, again after every `setTerrainLayers`.
-4. Depth-only passes need nothing: the page program compiles without the layer resources.
-5. After each run, give bind group 2 and the `MAPS` table back to the pass's own binding, or have each program bind its own before its draws. On WebGPU each lobed draw binds its maps in group 2. Binding 18 in group 0 holds the scene copy. On D3D12 the camera and transmissive passes restore the scene copy after layered runs. Run `kit-check --lobes` in both draw orders.
+It costs no texture or upload, but a thin path fades with distance. Without a host shader the stock surface multiplies the base colour by the vertex colour; leave `weights` empty for a plain material.
 
 ## Cost
 
-Drawing the 1 km heightfield adds 0.07–0.27 ms at 1672 × 941 with four cascades on the RTX 4090.
-
-`update` reuses lists reserved at construction. Only rewritten chunks are sent: 78,144 bytes each at the default chunk of 32 quads. Indices never change.
-
-## Recovery
-
-- An edit or paint that throws changes nothing. The terrain keeps drawing what it drew.
-- `TerrainScene::sync` keeps the change pending if the device throws, and sends it again on the next call.
-- A `Terrain` feeds one `TerrainScene` or `TerrainModel`: they share its slots. A second one is refused naming the terrain, before the scene changes. Build a second `Terrain` for a second scene.
-- Keep the `Terrain`, and the `Scene` or `Stage`, alive and at the same address for as long as the `TerrainScene` or `TerrainModel` uses them. Spans in `Heights` are read only during the constructor.
-
-## What it does not do
-
-- **Overhangs and caves.** A heightfield has one height per position. Use meshes for arches and caves and place them on top.
-- **Holes.** Not supported. Cover an entrance with a mesh or lower the ground under it.
-- **Water, vegetation and grass.** Not provided. Draw them as your own meshes, [particles](fx-runtime.md) or instances.
-- **Morphing between levels.** Not provided: a level changes at once, bounded by `pixelError`.
-- **Streaming from disk.** One `Terrain` holds all its heights. For a world larger than memory, split it into regions and stream each region's heights yourself; give each region its own `Terrain` and `TerrainScene`, and place neighbouring regions so they share their border samples. Their skirts then also cover the seam between regions. [MeshStream](streaming.md) suits replaceable meshes on top of the ground; the terrain does not write into its pages.
-- **Ray tracing, `Quality::computeBend` and `Quality::materialMaps`.** Refused. The chunks change through scene edits, which a Pipeline with any of them does not take. `TerrainScene::sync` and `render::checkTerrainDevice` throw `Terrain chunks change through scene edits, which need Tracing::raster, Quality::computeBend = false and Quality::materialMaps = false` before anything is sent.
-- **Forward Device.** Refused. `gpu::Device` has no `edit` and would keep the chunks of its first upload. `TerrainScene::sync` does not compile for it: `render::TerrainDevice<gpu::Device>` is false.
-- **Sun cascades under a low sun.** Cascades used to draw dark specks along triangle creases on curved ground under a low sun, and the terrain's coarse chunks showed about three times more than a fine mesh. Since 20 December 2026 the cascade receiver compares each sample with the receiver's own depth where the receiver's plane falls away from the light. Kit check's `--terrain` step now finds 1, 0 and 1 of 27,933 deep-lit pixels dark in its fixed, 4× and Stage modes, down from 63, 44 and 63, on D3D12 and WebGPU. A few specks remain on curved ground in general ([sun shadow limits](sun-shadows.md#limits)). Hills uses cascades on Medium and High.
-- **Layers on steep faces and repetition.** Layer textures are projected straight down, so they stretch by 1 / cos of the slope: twice as long at 60°. There is no triplanar mapping. Nothing breaks up repetition; pick tilings and textures that hide it. [Hills](../examples/hills/README.md)'s rock shows both.
-- **Layers with ray tracing, `computeBend`, `materialMaps`, `alternateRaster` or `atmosphere`.** A Pipeline that lists `terrain_layers` with any of them is refused at construction, naming them. More than four layered materials in one Pipeline is refused naming the fifth.
-- **Ambient occlusion and probes.** Layered terrain occludes other objects. Its custom surface receives no screen-space occlusion. Stock-material ground can receive it. Light probes on layered ground remain unverified.
+- **Frame.** Drawing the 1 km test heightfield with four cascades adds well under a millisecond on a high-end desktop GPU.
+- **Uploads.** `update` reuses lists reserved at construction and sends only rewritten chunks, 78,144 bytes each at the default chunk. Indices never change.
+- **Triangles.** Skirts that hide cracks between levels are a fifth of each chunk's triangles.
+- **GPU memory.** Slot geometry, `slots × (chunkVertices × 64 B + chunkIndices × 4 B)`, is capped at 128 MiB (`Terrain::maxSlotBytes`) to fit a WebGPU storage binding.
+- **CPU memory.** About 1.1 GiB for the largest grid with weights. Keep wasm grids well under that.
+- **Layers.** `setTerrainLayers` copies every map and the weights and waits for the upload on D3D12, which takes most of a 60 Hz frame. On WebGPU the layered pass needs three bind groups, at least ten sampled textures and at least four fragment storage buffers.
 
 ## Limits
 
-Layers stretch on steep slopes. There is no triplanar projection. Use a separate cliff mesh where necessary.
+- **One height per position.** No overhangs, caves or holes. Place meshes on top for arches and caves.
+- **No water, vegetation or grass.** Draw your own meshes, [particles](fx-runtime.md) or instances.
+- **Levels pop** by at most `pixelError`, without morphing.
+- **One cut for every view.** A second view in the same frame, such as a mirror or a minimap, draws the chunks chosen for the first camera. Update with the camera nearest the ground, or give the second view its own `Terrain` and scene.
+- **Queries read the finest level,** so far away they can be up to `pixelError` pixels off what is drawn.
+- **Placed by `Heights::origin` alone.** A rotated or scaled terrain is refused.
+- **Opaque, single-sided material.** Edits through `stage.materials(model)` are not checked again: keep `blend` and `doubleSided` off. Do not displace terrain in `materialVertex`: queries answer the undisplaced ground.
+- **No streaming from disk.** One `Terrain` holds all its heights. For a larger world give each region its own `Terrain` and `TerrainScene` and let neighbours share their border samples.
+- **Raster Pipeline and Stage only.** Not with ray tracing, `Quality::computeBend`, `Quality::materialMaps` or the forward Device, because the chunks change through scene edits.
+- **Sun cascades under a low sun** leave a few dark specks on curved ground ([sun shadow limits](sun-shadows.md#limits)).
+- **Layers stretch on steep slopes,** twice as long at 60°, because maps are projected straight down. There is no triplanar projection. Use a separate cliff mesh where necessary.
+- **Layers repeat** every `tiling` metres. Paint variation into the weights.
+- **Layers are refused with** ray tracing, `Quality::computeBend`, `Quality::materialMaps`, `Quality::alternateRaster` or `Quality::atmosphere`. At most four materials have layers in one pipeline. No UASTC layer has been drawn yet.
+- **Layers and other effects.** With [ambient occlusion](ambient-occlusion.md) layered ground gets no contact shade but still occludes other objects. Light probes on layered ground remain unverified.
+- **A custom pass** that draws layered terrain must bind the layers itself. [How it works](engineering/how-it-works.md#terrain) lists the steps.
 
-[Compiled example](../examples/hills/main.cpp) · [How this was measured](engineering/measurements.md#terrain-164)
+## When it fails
 
-### How it was chosen
+Input errors throw `std::invalid_argument` naming the field and change nothing.
 
-[Technical notes](engineering/measurements.md#terrain-202)
+- **Bad heights or weights.** `Terrain Heights::metres[17] must be finite and within 100000 metres`. An empty grid is valid and draws nothing.
+- **Too many slots.** `Terrain slots need 152 MiB of vertices and indices at TerrainSettings::chunks = 4096 and TerrainSettings::chunk = 64; the limit is 128 MiB. Lower either`.
+- **Distant ground is too coarse.** `TerrainCost::limited` is true: the slots ran out. Give more slots or a larger error.
+- **The terrain was moved.** `update` and `sync` throw if a chunk node or the Stage copy is not at the identity.
+- **The material is blended or double-sided.** It is refused by name.
+- **An edit, paint or `sync` fails.** The terrain keeps drawing what it drew. A `sync` that the device rejects keeps the change and sends it on the next call.
+- **A second scene uses the same terrain.** It is refused naming the terrain. Build a second `Terrain`.
+- **The pipeline cannot take scene edits.** `Terrain chunks change through scene edits, which need Tracing::raster, Quality::computeBend = false and Quality::materialMaps = false`. With the forward Device, `sync` does not compile.
+- **Layers are refused.** The message names the layer and the mismatch or the field the program does not draw, such as blending, emission or `lobes`. So are a terrain without weights, UASTC without the transcoder and a fifth layered material.
+- **The ground draws white.** Call `setTerrainLayers`, also after recreating the pipeline.
+- **The WebGPU device limit check fails.** Use a stock material.
+- **Turn layers off.** Give the ground a stock material.
+
+[Compiled example](../examples/hills/main.cpp) · [How this was measured](engineering/measurements.md#terrain-164) · [How it works](engineering/how-it-works.md#terrain)

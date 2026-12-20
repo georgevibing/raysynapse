@@ -1,10 +1,12 @@
 # Move a field through a grid
 
-Use the experimental [flow solver](../engine/device/flow.hpp) to move four user-defined values per cell. For example, put dye concentrations in the first two channels and leave the other two zero. You choose the field, velocities and visualization.
+Carry four values of your choosing through a 3D grid on the GPU, for example two dye concentrations. You supply the velocities and decide how to draw the result. The [flow solver](../engine/device/flow.hpp) is experimental.
 
-## Plan a step
+## Use it
 
-~~~cpp
+### Plan a step
+
+```cpp
 #include <engine/device/flow.hpp>
 namespace flow = engine::device::flow;
 
@@ -20,13 +22,24 @@ int main() {
     flow::step(8, [&](flow::Dispatch pass) { ++passes; });
     return grid.cells == 315 && grid.bytes == 25200 && passes == 11 ? 0 : 1;
 }
-~~~
+```
 
-This calculates storage and dispatches on the CPU. To run it, use the [CMake setup for a standalone host](fx-runtime.md). The default [Slang kernels](../engine/device/shaders/flow.slang) transport a passive field. They do not inject material or issue draws.
+This calculates storage and dispatches on the CPU. To run it, use the [CMake setup for a standalone host](fx-runtime.md). The default [Slang kernels](../engine/device/shaders/flow.slang) transport a passive field.
 
-## Supply buffers
+| Setting | Meaning | Range |
+|---|---|---|
+| `grid.xyz` | Cells along each axis | Integers from 3 to 2,048, at most 2²⁸ cells in all |
+| `grid.w` | Cell width, in metres | Above 0 |
+| `origin.xyz`, `origin.w` | Lower corner, and seconds per tick | Tick above 0 |
+| `boundary.xyz` | Inflow at the negative faces, in m/s | Finite |
+| `boundary.w` | Speed cap. 0 has none | 0 or more |
+| `options.x` | Fraction of pressure retained between ticks. 0 is a cold solve | 0 to 1 |
+| `options.y` | 1 for bounded quadratic scalar sampling, 0 for linear | 0 or 1 |
+| `step(sweeps, ...)` | Pressure sweeps per tick | Even, 2 to 64 |
 
-Allocate two sets of the following buffers. Store X first, then Y, then Z. Each cell needs 80 bytes total across both sets. Check each allocation against your device limits.
+### Supply buffers
+
+Allocate two sets of the following buffers. Store X first, then Y, then Z.
 
 | Data | Per cell | Read binding | Write binding |
 | --- | --- | --- | --- |
@@ -38,33 +51,32 @@ Bind the 64-byte `Params` block at 0. Initialize both sets, including pressure, 
 
 For each callback, bind velocity and scalars from `pass.field`, pressure from `pass.pressure` and writes to the opposite slots. Dispatch `grid.groups` and finish writes before the next dependent pass. The kernel order is `advectMain`, `divergenceMain`, an even 2–64 sweeps of `pressureMain` and `projectMain`. Draw from slot zero. Reuse it for extra cameras. Pause by skipping the step.
 
-The default boundary supplies inflow at the negative faces. The positive faces open to zero pressure. Set `boundary.w` to a positive speed cap if needed. Set `options.x` to a fraction in [0,1] to retain pressure between ticks and `options.y` to 1 for bounded quadratic scalar sampling. Clear both sets on reset. Each dimension must be an integer from 3 to 2,048, with at most 2²⁸ cells total. Invalid layouts throw before scheduling. Validate storage and binding sizes in your host.
-
-## Add a different source
+### Add a different source
 
 Define `FLOW_CUSTOM` and supply a compatible `FlowParams` with `grid` and `origin`, your own advection step, inflow, expansion, pressure retention and speed limit. Write velocity W below −1.5 only to mark a solid in the intermediate field. The [example shader](../examples/last-coal/combustion.slang) implements these hooks. Its block, lighting and optical model belong to that example.
 
-## Check the kernels
+## Cost
 
-`make check` checks the layout, rejected inputs and dispatch order. To run the translation test for both interpolation modes, use a Visual Studio developer PowerShell with Slang 2026.24 on PATH. The following commands assume a fresh `make coal` has fetched GLM into its default directory. Substitute your own GLM include path if needed.
+- **Memory.** 80 bytes per cell across both sets. `grid.bytes` gives the total: 25,200 bytes for the 315 cells above.
+- **Dispatches.** Three per tick plus one per pressure sweep: 11 with 8 sweeps. Each dispatches `grid.groups`.
+- **Views.** Compute each stage once, however many views draw the volume.
 
-~~~powershell
-New-Item -ItemType Directory -Force out/flow | Out-Null
-$source = 'engine/device/shaders/flow.slang'
-$entries = @()
-foreach ($pass in 'advectMain','divergenceMain','pressureMain','projectMain') {
-    $entries += @('-entry', $pass, '-stage', 'compute')
-    slangc $source -entry $pass -stage compute -I . -matrix-layout-column-major -O2 -target dxil -profile sm_6_5 -o "out/flow/$pass.dxil"
-    if ($LASTEXITCODE) { throw 'DXIL build failed' }
-    slangc $source -entry $pass -stage compute -I . -matrix-layout-column-major -O2 -target wgsl -DWEB=1 -o "out/flow/$pass.wgsl"
-    if ($LASTEXITCODE) { throw 'WGSL build failed' }
-}
-slangc $source @entries -I . -matrix-layout-column-major -O2 -target cpp -o out/flow/flow-cpu.hpp
-if ($LASTEXITCODE) { throw 'CPU translation failed' }
-cl /nologo /O2 /std:c++latest /EHsc /I. /Iout/flow /Iout/coal-native/_deps/glm-src examples/last-coal/review/flow-tests.cpp /Fo:out/flow/flow.obj /Fe:out/flow/check.exe
-if ($LASTEXITCODE){throw 'Build failed'}
-& out/flow/check.exe
-if ($LASTEXITCODE){throw 'Flow test failed'}
-~~~
+## Limits
 
-The [translation test](../examples/last-coal/review/flow-tests.cpp) runs the translated kernels on the CPU. It checks all four components and a padded dispatch. It does not measure optical quality or device cost.
+- **Passive transport.** The default kernels do not inject material or issue draws. No image, emitter or obstacle is implied. Use `FLOW_CUSTOM` for sources and solids.
+- **Fixed boundaries.** The default boundary supplies inflow at the negative faces. The positive faces open to zero pressure.
+- **Grid size.** Each dimension is an integer from 3 to 2,048, with at most 2²⁸ cells total.
+- **The host owns the buffers.** The solver does not check storage, bindings or device limits.
+
+## When it fails
+
+- **Layout rejected.** Invalid layouts throw `std::invalid_argument` before scheduling: `Non-finite flow parameter`, `Flow dimensions must be integers in [3,2048]`, `Check flow spacing, time step, speed limit and sampling options` or `Flow buffer exceeds 32-bit byte addressing`. Correct the named setting.
+- **`Use an even pressure sweep count in [2,64]`.** Pass an even sweep count in that range.
+- **An allocation fails.** Check each allocation against your device limits. Validate storage and binding sizes in your host.
+- **Old values return after a reset.** Clear both sets on reset.
+- **Turn it off.** Skip the step to pause the field. Stop drawing from slot zero to hide it.
+
+<a id="check-the-kernels"></a>
+`make check` checks the layout, rejected inputs and dispatch order. The [kernel translation test](engineering/how-it-works.md#fluid-grids) runs the shaders on the CPU.
+
+[How it works](engineering/how-it-works.md#fluid-grids)

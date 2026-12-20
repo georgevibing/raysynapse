@@ -1,8 +1,15 @@
 # HDR display output
 
-A photometric `gpu::Pipeline` can send highlights above paper white to an HDR display. On Windows the swap chain switches to FP16 scRGB. In the browser the canvas becomes `rgba16float` with extended tone mapping. Diffuse white and the HUD stay at paper white, so an HDR picture looks like the SDR one with brighter highlights. Off is the default and draws the same pixels as before.
+On an HDR screen, highlights above paper white get brighter while diffuse white and the HUD stay where they were, so the picture looks like the SDR one with more headroom. Windows uses an FP16 scRGB swap chain and the browser an extended `rgba16float` canvas. Off is the default and draws the same pixels as before.
 
 ## Turn it on
+
+The [starter](../examples/starter/template/main.cpp) asks for `Hdr::available` at every quality. Press **5** to switch it off and on. The HUD line says which one is in use and why.
+
+- **Windows.** Turn on **Use HDR** under Settings, System, Display, then run the starter with `./dev start` and press **5**. The HUD reads `5  HDR 445 nits peak` on a display that reports 445 nits. Bright sky and specular highlights get brighter while the robot's diffuse colours and the HUD stay as they were. Drag the window to an SDR display and the line changes to the reason within half a second.
+- **Browser.** In Chromium on an HDR display, open the starter page and press **5**. The line reads `5  HDR 1000 nits peak`, or `5  SDR. The browser reports a standard dynamic range display`.
+
+In your own loop, reserve the output pass and ask for HDR:
 
 ```cpp
 #include <engine/device/pipeline.hpp>
@@ -16,13 +23,7 @@ const auto state = pipeline.output();
 std::printf("%s, %s\n", state.hdr ? "HDR" : "SDR", state.hdr ? state.format.c_str() : state.reason.c_str());
 ```
 
-The [starter](../examples/starter/template/main.cpp) asks for `Hdr::available` at every quality. Press **5** to switch it off and on. The HUD line that appears says which one is in use and why.
-
-## Controls
-
-`gpu::Output` is validated by `setOutput`, which throws `std::invalid_argument` naming the field. It never throws because a display lacks HDR.
-
-| Field | Unit | Default | Range | What it does |
+| `gpu::Output` | Unit | Default | Range | What it does |
 |---|---|---|---|---|
 | `hdr` | | `off` | `off`, `available`, `always` | `available` uses HDR when the display or browser reports it. `always` uses HDR regardless, which offscreen pipelines use for HDR captures |
 | `paperWhite` | nits | 203 | 80 to 1000 | Diffuse white and the HUD. 203 is the reference white of ITU-R BT.2408 |
@@ -30,57 +31,40 @@ The [starter](../examples/starter/template/main.cpp) asks for `Hdr::available` a
 
 `pipeline.output()` returns `OutputState`: `hdr`, the surface `format`, `paperWhite` and `peak` in use (zero in SDR), the `displayPeak` Windows reported, and `reason` when HDR was requested and not used.
 
-## What the curve does
+With `Hdr::available` the pipeline follows the window. On Windows it checks the display that holds most of the window on `resize` and every 30 window frames. In the browser it checks `matchMedia('(dynamic-range: high)')` at the same times and reconfigures the canvas.
 
-Without HDR nothing changes. With HDR the SDR curve s, with the [display finish](finish.md) if any, is lifted toward the headroom W = peak / paper white: h = s · (1 + (W − 1) · s³), applied to the brightest channel so hue holds. W = 1 is the SDR curve. A metered mid-grey card moves by under 1% at a 1000-nit peak, highlights roll off to the peak and more headroom never makes a value darker. Contrast grading pivots in paper-white units and leaves values above paper white alone. The CPU tests in `engine/device/output-tests.cpp` check these properties.
+### Paper white in the browser
 
-| Backend | Surface | Value written |
-|---|---|---|
-| D3D12 | `R16G16B16A16_FLOAT`, `DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709` | Linear scRGB: h · paperWhite / 80, as 1.0 is 80 nits |
-| WebGPU | `rgba16float`, `toneMapping: {mode: "extended"}`, sRGB colour space | Extended sRGB-encoded h. 1.0 is the system's SDR white |
+The browser maps display value 1 to its own SDR white, so there `paperWhite` changes only the headroom, peak / paperWhite, and with it how far highlights are lifted. On D3D12 `paperWhite` sets the nits of display value 1. A page cannot read the display's peak, so the browser assumes `peak` if given, otherwise 1000 nits over 203. Set `peak` lower for a dim panel.
 
-On D3D12 `paperWhite` sets the nits of display value 1 and, with `peak`, the headroom. The browser maps value 1 to its own SDR white, so there `paperWhite` changes only the headroom W = peak / paperWhite, and with it how far highlights are lifted. A page cannot read the display's peak, so the browser headroom is an assumption: `peak` if given, otherwise 1000 nits over 203. On a 400-nit panel whose SDR white is near 200 nits, the compositor has about 2× headroom and clips values the curve lifted above that, without a roll-off. Set `peak` lower for such displays. Chromium screenshots of an extended canvas show values up to 1 exactly; the check found code 125 for an expected 125.
+### Captures and targets
 
-## Moving between displays
-
-On Windows the pipeline asks DXGI which display holds most of the window, as the [D3D12HDR sample](https://github.com/microsoft/DirectX-Graphics-Samples/tree/master/Samples/Desktop/D3D12HDR) does. It checks on `resize` and every 30 window frames while `Hdr::available` is set. Each direct draw and each `present` counts once, including a HUD-only loading screen. Drawing several targets with `renderTo` before that `present` does not advance the count. A check costs about 0.02 µs while the DXGI factory is current and the window is on the same monitor, which reuses the last answer. Otherwise it makes a new factory and lists every adapter and output, about 0.3 ms on the test machine (`IDXGIFactory::IsCurrent` turns false when displays or their HDR mode change). Turning Windows HDR off or dragging the window to an SDR display switches back to 8-bit sRGB within 30 frames. The swap chain change drains the GPU once. A failed query never stops a frame: the output stays as it is, `output().reason` says what failed and the next check asks again. In the browser the pipeline checks `matchMedia('(dynamic-range: high)')` at the same times and reconfigures the canvas.
-
-## Captures and targets
-
-- `Pipeline::capture("frame.png")` on an HDR surface saves an SDR rendition: paper white becomes display white and brighter light clips. Use a `.pfm` path for the raw linear scRGB floats.
-- Render targets stay 8-bit. Their pictures use the SDR curve, and a monitor in the scene shows them at paper white.
-- The HUD composites at paper white. On D3D12 it blends in linear light, so the soft edges of text are slightly lighter than in SDR. In the browser it blends as in SDR.
-
-## Cost and limits
-
-- An HDR window runs the output pass every frame: one RGBA16F image the size of the window and a full-screen pass. The FP16 swap chain doubles the bytes of each back buffer.
-- Requires `Quality::outputPass`; `setOutput` with HDR throws `Output::hdr requires Quality::outputPass` otherwise. The forward `Device` has no HDR output.
-- `setOutput` cannot be called while a batch is open.
-- Wide gamut is not used. Colours stay within Rec.709.
-- The browser path needs extended canvas tone mapping, in Chrome 129 or later. A browser that reports an HDR display but ignores `toneMapping` clips the canvas at SDR white while `output()` still reports HDR.
-
-## Recovery
-
-`pipeline.setOutput({})` returns to SDR on the next frame. When the display loses HDR the pipeline returns to SDR by itself and `output().reason` says why.
-
-## Try it
-
-On Windows, turn on **Use HDR** under Settings, System, Display, then run the starter with `./dev start` and press **5**. The HUD line reads `5  HDR 445 nits peak` on a display that reports 445 nits. Bright sky and specular highlights should get brighter while the robot's diffuse colours and the HUD stay as they were. Drag the window to an SDR display and the line changes to the reason within half a second. In Chromium on an HDR display, open the starter page and press **5**: the line reads `5  HDR 1000 nits peak`, or `5  SDR. The browser reports a standard dynamic range display`.
+- **Captures.** `Pipeline::capture("frame.png")` on an HDR surface saves an SDR rendition: paper white becomes display white and brighter light clips. Use a `.pfm` path for the raw linear scRGB floats.
+- **Render targets stay 8-bit.** Their pictures use the SDR curve, and a monitor in the scene shows them at paper white.
+- **The HUD composites at paper white.** On D3D12 it blends in linear light, so the soft edges of text are slightly lighter than in SDR. In the browser it blends as in SDR.
 
 ## Cost
 
-HDR uses the output pass. Inspect the active mode after a window move.
+- **Every frame.** An HDR window runs the output pass: one RGBA16F image the size of the window and a full-screen pass. The FP16 swap chain doubles the bytes of each back buffer.
+- **Display checks.** A check on the same monitor reuses the last answer and costs almost nothing. After displays or their HDR mode change, it lists every adapter and output again, a fraction of a millisecond.
+- **Switching.** The swap chain change drains the GPU once.
 
 ## Limits
 
-Display capability and browser support determine headroom. Fall back to SDR when unavailable.
+- **Photometric `Pipeline` with the output pass.** The forward `Device` has no HDR output.
+- **Rec.709 only.** Wide gamut is not used.
+- **Browser support.** The browser path needs extended canvas tone mapping, in Chrome 129 or later. A browser that reports an HDR display but ignores `toneMapping` clips the canvas at SDR white while `output()` still reports HDR.
+- **Browser headroom is a guess.** On a 400-nit panel whose SDR white is near 200 nits, the compositor has about 2× headroom and clips values the curve lifted above that, without a roll-off.
+- **Display capability sets the headroom.** Without HDR the pipeline draws SDR.
 
-[Compiled example](../examples/meridian/main.cpp) · [How this was measured](engineering/measurements.md#hdr-display-70)
+## When it fails
 
-### Tests
+- **A field is rejected.** `setOutput` throws `std::invalid_argument` naming the field. It never throws because a display lacks HDR: read `output().reason` instead.
+- **`Output::hdr requires Quality::outputPass`.** Create the pipeline with `Quality::outputPass` and stage `engine_stage_output`.
+- **`Present the active batch before changing the output`.** `setOutput` cannot be called while a batch is open. Call it between frames.
+- **The display loses HDR.** Turning Windows HDR off or dragging the window to an SDR display switches back to 8-bit sRGB within 30 frames, and `output().reason` says why.
+- **A display query fails.** The frame still draws and the output stays as it is. `output().reason` says what failed and the next check asks again.
+- **Highlights clip flat in the browser.** Set `peak` to what the panel can show.
+- **Turn it off.** `pipeline.setOutput({})` returns to SDR on the next frame.
 
-[Technical notes](engineering/measurements.md#hdr-display-70)
-
-### Sources
-
-[Technical notes](engineering/measurements.md#hdr-display-70)
+[Compiled example](../examples/meridian/main.cpp) · [How this was measured](engineering/measurements.md#hdr-display-70) · [How it works](engineering/how-it-works.md#hdr-screens)

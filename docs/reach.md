@@ -1,69 +1,84 @@
 # Choose quality and use touch controls
 
-Start a [new game](../examples/starter/README.md) with `./dev` on Windows or `./dev --web` in the browser. The starter picks a quality level. You can override it at any time.
+A new game picks Low, Medium or High for the device it runs on, and the player can override it at any time. In the browser a touchscreen gets a stick for movement and a Space button, and both work at once.
 
-## Windows
+## Turn it on
 
-Press **F5** for Auto, **F6** for Low, **F7** for Medium or **F8** for High. The window title shows the active tier and internal size. The window stays the same size. A command-line override such as `--quality low` sets the initial choice. Windows does not store a change across launches.
+Start a [new game](../examples/starter/README.md) with `./dev` on Windows or `./dev --web` in the browser.
 
-Auto reads [local memory headroom](../engine/device/README.md#choose-the-size-and-filter) once on the selected adapter after setup. Below 1 GiB it picks Low, below 4 GiB it picks Medium, otherwise High. An unavailable reading selects Medium. The pixel budgets below apply to client pixels, with an 8192 limit on either dimension. A Windows smoke run keeps its requested size unless you supply `--quality`.
+### Windows
 
-## Browser
+Press **F5** for Auto, **F6** for Low, **F7** for Medium or **F8** for High. The window title shows the active tier and internal size. `--quality low` on the command line sets the initial choice.
 
-Choose **Auto**, **High**, **Medium** or **Low** in the top right. The page shows the actual canvas size. A manual selection is saved for this game when storage is available. Auto clears the saved manual choice and any previous measurement. Older site-wide choices are ignored so that one game cannot change another.
+Auto reads [local memory headroom](../engine/device/README.md#choose-the-size-and-filter) once on the selected adapter after setup. Below 1 GiB it picks Low, below 4 GiB it picks Medium, otherwise High. An unavailable reading selects Medium.
 
-On a touchscreen hold the left stick for movement and tap Space with your right thumb to leave a copy. Both inputs work at once. Dragging elsewhere on the left also moves. On the right, a short tap presses Space and a drag controls the camera in free flight. Press backtick on a keyboard to enter or leave free flight. The starter's material and profile switches still require a keyboard.
+### Browser
 
-## Presets
+Choose **Auto**, **High**, **Medium** or **Low** in the top right. The page shows the actual canvas size. A manual choice is saved for this game when storage is available. Auto clears it and any previous measurement.
 
-| Preset | Browser pixel ratio cap | Approximate pixel budget | Shadow map | Bloom |
-|---|---|---|---|---|
-| High | 2 | 2560 × 1440 | 2048 | On |
-| Medium | 1.5 | 1920 × 1080 | 1024 | On |
-| Low | 1 | 1280 × 720 | 512 | Off |
+On a touchscreen the left stick, or a drag on the left, moves. On the right a short tap presses Space to leave a copy, and a drag turns the camera in free flight. Backtick on a keyboard enters or leaves free flight.
 
-The pixel budget preserves the viewport shape up to the device's dimension limits. The starter uses [raster.hpp](../examples/starter/template/raster.hpp) to select shadows and bloom. Changing tiers calls `Game::choose`. The starter selects [prepared resources](game-api.md#prepared-tier-costs) between frames. The browser waits for startup compilation before drawing. The pixel budget can still trigger a resize. Games can override that policy. [District](../examples/district/README.md) keeps both target sizes resident. If you enable the starter's separate Enter switch, its prepared profiles control shadow size.
+### Presets
 
-## How the start is chosen
+| Preset | Browser pixel ratio cap | Approximate pixel budget | Shadow map | Sun cascades | Bloom |
+|---|---|---|---|---|---|
+| High | 2 | 2560 × 1440 | 2048 | 4 of 1024, out to 80 m | On |
+| Medium | 1.5 | 1920 × 1080 | 1024 | 3 of 512, out to 40 m | On |
+| Low | 1 | 1280 × 720 | 512 | Off | Off |
 
-The [browser policy](../examples/starter/template/host/web/support.js) starts at Low for software graphics, two or fewer cores, 4 GB of memory or less, a mobile device or touch as the main pointer. Otherwise it reads the adapter's texture and buffer limits. Below 8192 pixels on a side starts at Low. At least 16384 pixels and 1 GiB per buffer starts at High. Everything in between starts at Medium. When texture limits are missing it tries High for reported NVIDIA or AMD graphics and Medium otherwise.
+The pixel budget keeps the viewport shape. The starter selects shadows and bloom in [raster.hpp](../examples/starter/template/raster.hpp). Change the presets there and in `host/web/support.js` and `host/resolution.hpp` in your project. A tier change calls `Game::choose`, which you can override. If you enable the starter's separate Enter switch, its prepared profiles control shadow size.
 
-Auto skips 45 frames and measures the next 90. A median interval over 25 ms lowers the preset one step and repeats the check. It stops at Low or once the frame time fits. It remembers reductions per game. A slow display can also trigger a reduction. Manually choose a tier to keep it fixed.
+### How the start is chosen
 
-## Read and force the choice
+The [browser policy](../examples/starter/template/host/web/support.js) starts at Low on software graphics, a weak or mobile device or touch as the main pointer. Otherwise the adapter's texture and buffer limits choose Low, Medium or High.
 
-- `window.game.quality` is the current tier name. `window.game.resolution` reports the mode, tier, canvas width and height, suggested tier and reason.
-- `?quality=low`, `medium` or `high` overrides storage. `?quality=auto` starts with a fresh suggestion. Browser and Windows accept `balanced` and `full` as aliases for Medium and High.
-- `?smoke=120` uses fixed High and hides the controls. At 1280 × 720 with pixel ratio 1 the canvas stays 1280 × 720. Add `&quality=low` for a scripted Low run.
-- A browser missing WebGPU, an adapter or a device shows recovery steps before requesting the game payload.
+Auto skips 45 frames and measures the next 90. A median interval over 25 ms lowers the preset one step and repeats the check. It stops at Low or once the frame time fits. It remembers reductions per game. Manually choose a tier to keep it fixed.
 
-## Check it without a device
+### Read and force the choice
+
+- **Read it.** `window.game.quality` is the current tier name. `window.game.resolution` reports the mode, tier, canvas width and height, suggested tier and reason.
+- **Force it.** `?quality=low`, `medium` or `high` overrides storage. `?quality=auto` starts with a fresh suggestion. Browser and Windows accept `balanced` and `full` as aliases for Medium and High.
+- **Script it.** `?smoke=120` uses fixed High and hides the controls. At 1280 × 720 with pixel ratio 1 the canvas stays 1280 × 720. Add `&quality=low` for a scripted Low run. A Windows smoke run keeps its requested size unless you supply `--quality`.
+
+### Check it without a device
 
 ```sh
 node --test examples/starter/starter.test.mjs examples/starter/reach.test.mjs
 ```
 
-These cover device selection, slow frames, pixel budgets, manual overrides, eight stick directions, simultaneous presses and loss of focus.
+### Check it on a device
 
-## Check it on a device
-
-Set `PLAYWRIGHT_PATH` to an installed Playwright module. From the renderer checkout run the checks against a packaged starter with fresh output directories.
+Set `PLAYWRIGHT_PATH` to an installed Playwright module and run these from the renderer checkout, with fresh output directories.
 
 ```sh
 node examples/starter/review/controls.mjs ../my-game/dist/web out/touch-check chromium
 node examples/starter/review/reach.mjs ../my-game/dist/web out/browser-check chromium chrome msedge
 ```
 
-The first checks 120 frames, three unavailable-device cases, two fingers at the C++ input boundary, cancellation, rotation and saved choices. The second compares preset sizes and checks visible movement. See [devices and browsers](devices.md) for hardware coverage and the [MacBook Air check](devices.md#check-another-device).
+The first checks touch and the unavailable-device cases, the second the preset sizes. [Devices and browsers](devices.md) says how to check a MacBook Air or another computer.
 
-On a phone or tablet, serve the web folder over HTTPS. In portrait and landscape, walk in all eight directions, copy while moving, lift both fingers and switch apps. Reject a stuck direction, a double copy, unreadable text or a control under a screen cutout. Check Low and High. Record the device, browser, power mode and `JSON.stringify(game)`. Desktop touch simulation alone cannot establish mobile support.
+On a phone or tablet, serve the web folder over HTTPS. In portrait and landscape, walk in all eight directions, copy while moving, lift both fingers and switch apps. Reject a stuck direction, a double copy, unreadable text or a control under a screen cutout. Check Low and High. Record the device, browser, power mode and `JSON.stringify(game)`.
 
 ## Cost
 
-A lower pixel cap reduces view storage and fragment work.
+- **Pixels.** A lower pixel cap reduces view storage and fragment work.
+- **Shadows.** With [sun cascades](sun-shadows.md) the shadow map lights only the bounce, but its memory stays: 4 MiB at 1024 and 16 MiB at 2048, beside 3 and 16 MiB of cascade pages.
+- **A tier change.** The starter switches [prepared resources](game-api.md#prepared-tier-costs) between frames. The pixel budget can still trigger a resize. [District](../examples/district/README.md) keeps both target sizes resident.
+- **First frames.** The browser waits for startup compilation before drawing.
 
 ## Limits
 
-An unsupported WebGPU device stops before the payload download. Use a supported browser and adapter.
+- **Keyboard for the rest.** The starter's material and profile switches still require a keyboard.
+- **No memory on Windows.** Windows does not store a change across launches.
+- **A slow display looks like a slow device.** It can also trigger a reduction.
+- **One choice per game.** Older site-wide choices are ignored so that one game cannot change another.
+- **Emulated touch is not a phone.** Desktop touch simulation alone cannot establish mobile support.
 
-[Compiled example](../examples/starter/template/main.cpp) · [How this was measured](progress.md)
+## When it fails
+
+- **The page shows recovery steps in place of the game.** WebGPU, an adapter or a device is missing, and the page stops before it downloads the game. Use a supported browser and adapter.
+- **Auto lowered the quality.** The median frame interval was over 25 ms. Choose a tier by hand, or open the page with `?quality=high`, to keep it fixed.
+- **Windows Auto picked a lower tier than you expected.** Auto reads free local memory, not the card's total, and an unavailable reading selects Medium. Press **F8** or start with `--quality high`.
+- **Turn Auto off.** Choose a tier in the box, press F6 to F8, or pass `?quality=` or `--quality`.
+
+[Compiled example](../examples/starter/template/main.cpp) · [How this was measured](progress.md) · [How it works](engineering/how-it-works.md#quality-tiers-and-touch)

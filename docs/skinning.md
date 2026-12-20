@@ -1,28 +1,24 @@
 # GPU skeletal skinning
 
+Your characters deform on the graphics card, on Direct3D 12 and WebGPU. From your rest vertices, joint influences and one palette per actor, the device skins every actor into the vertex stream before any scene pass.
+
+## Turn it on
+
+The [stage](stage.md#pose-crowds-on-the-gpu) does all of this for you. Read on to drive it yourself. To reduce the uploads of CPU skinning instead, see [skinned vertex ranges](skin-ranges.md).
+
 **CPU skinning is the default** because a missing palette or an incomplete deformation tail gives the wrong pose. A tier edit in `raster.hpp` cannot build a skeleton. In `prepared`, after supplying the setup below, set `q.skinning = &skinning;` and in CMake add `engine_stage_skinning(game)`. In your loop keep the setup alive, set `scene.poser = &skinning;` and update its palettes before drawing. There is no Effects switch. Remove both pointers to return to CPU poses. Do not combine with compute bend or explicit triangle order.
 
-Medium and High already give you sun cascades, automatic exposure, subtle bloom and temporal antialiasing while walking. The player requests HDR output on a capable display and otherwise uses SDR.
+### What the caller supplies
 
-Opt-in compute skinning for `engine::gpu::Pipeline` on D3D12 and WebGPU. The caller supplies rest vertices, up to eight joint influences per vertex and one palette per actor. The device skins the whole deformation tail and copies the result into the vertex stream before any scene pass. CPU skinning stays the default. To reduce its uploads, see [skinned vertex ranges](skin-ranges.md).
+- **A deformation tail.** `Scene::deform.firstDraw` and `firstVertex` mark the last vertices of `Scene::vertices`.
+- **One `render::SkinActor` per mesh** with rest vertices, `render::SkinWeights` (8 joints, 8 weights), palette size and its first scene vertex. Actors fill the tail contiguously, in order, up to the last vertex. `animation::skinActor` tags the actor with its `Rig` address, so keep the rig in place.
+- **One palette per actor**, written before every `Pipeline::draw`. A palette matrix maps bind space to the draw's local space: joint world × inverse bind, as `Player::writePalette` writes it.
 
-For characters that come and go, the [stage](stage.md#pose-crowds-on-the-gpu) does all of this for you. Read on to drive it yourself, or to [add and remove actors](#add-and-remove-actors-while-the-game-runs) in your own scene.
+`render::Skinning` ([skinning.hpp](../engine/render/skinning.hpp)) needs GLM only. It copies and validates the setup once.
 
-**Status.** The raster path is experimental and has not passed [qualification](qualification.md). Use with D3D12 ray tracing (DXR) is unverified. Run the [skinning probe](../examples/skin-probe/README.md) to compare GPU and CPU skinning on your hardware.
+### Pose actors yourself
 
-## What the caller supplies
-
-- A scene with a declared deformation tail, `Scene::deform.firstDraw` and `firstVertex`, covering the last vertices of `Scene::vertices`.
-- One `render::SkinActor` per mesh with rest vertices, `render::SkinWeights` (8 joints, 8 weights), palette size and its first scene vertex. Actors must fill the tail contiguously, in order, up to the last vertex. `animation::skinActor` also tags the actor with its `Rig` address, so keep the rig in place. `writePose` then returns `GpuPose::invalid` for any other rig, even one of the same size.
-- One palette per actor, written before every `Pipeline::draw`. A palette matrix maps bind space to the draw's local space (joint world × inverse bind, as `Player::writePalette`).
-
-`render::Skinning` ([skinning.hpp](../engine/render/skinning.hpp)) depends only on GLM. It copies and validates the setup once and throws `std::invalid_argument` for non-finite rest data, positive weights on out-of-range joints (zero-weight slots need no valid joint), negative or non-finite weights, sums outside 1 ± 0.001, gaps, overlaps, a missing tail, more than 65535 × 128 vertices or more than 65536 joints. Weights are renormalized like the CPU path.
-
-## Usage
-
-The adapter in [animation/skinning.hpp](../engine/animation/skinning.hpp) converts a `Rig` and writes a `Player` pose. [skinning-tests.cpp](../engine/animation/skinning-tests.cpp) exercises it.
-
-Append every actor after the static content, then create the setup and the pipeline. Here `scene`, `config`, both rig paths and the clip index `0` are your content.
+The adapter in [animation/skinning.hpp](../engine/animation/skinning.hpp) writes a `Player` pose. Append every actor after the static content, then create the setup and the pipeline. Here `scene`, `config`, both rig paths and the clip index `0` are your content.
 
 ```cpp
 #include "engine/animation/import.hpp"
@@ -72,20 +68,16 @@ const auto poseGpu = [&] {
 };
 ```
 
-Call `poseGpu` once per frame after advancing the players. Draw only when it returns `posed`. The [CPU fallback](#cpu-fallback) shows the complete frame and handles the other results.
+Call `poseGpu` once per frame after advancing the players and draw only when it returns `posed`, as the [CPU fallback](#cpu-fallback) shows. Without a `Player`, use `skinning.setPalette(actor, matrices)` or `skinning.writePalette(actor, fill)` and check the result before drawing.
 
-Without a `Player`, use `skinning.setPalette(actor, matrices)` or `skinning.writePalette(actor, fill)`. Both return false for a wrong size or a non-finite matrix and keep the previous palette. Check the result before drawing.
-
-## Shader staging
-
-Stage the compute shader next to the stock shaders.
+Stage the compute shader next to the stock shaders:
 
 ```cmake
 engine_stage_pipeline(my-game)
 engine_stage_skinning(my-game) # skin.dxil and skin-posed.dxil on Windows, skin.wgsl on WebGPU
 ```
 
-## Add and remove actors while the game runs
+### Add and remove actors while the game runs
 
 Build the setup from the scene alone and it starts empty. Actors then arrive and leave between frames, together with a [scene edit](../engine/device/README.md#edit-a-scene-under-its-pipeline). The scene needs no deformation tail until the first actor arrives.
 
@@ -111,40 +103,24 @@ const render::SceneEdit::Range indices{firstIndex, std::uint32_t(triangles.size(
 pipeline.edit({.indices = {&indices, 1}, .draws = {&draws, 1}});
 ```
 
-- **`add`** places an actor anywhere in the tail that no other actor uses and returns its number. Write its palette with that number. It starts in its rest pose and its first frame has no motion. An actor that cannot be used throws `std::invalid_argument` and leaves the setup as it was. You need not list the actor's vertices in the edit, because the device writes them itself.
-- **`remove`** frees the number, the vertices and the palette rows for the next actor. Hide or reuse its draws yourself.
-- **`follow`** takes the tail's new place after you moved it, for example to make room below it for static meshes. Actors keep their place relative to the start of the tail. `add` calls it. Call it yourself before `Pipeline::edit` when the tail moved and no actor was added. An edit with a setup that did not follow throws `std::invalid_argument` and changes nothing.
-- **`restart`** forgets one actor's earlier pose, so the next frame draws it without motion. Use it when a hidden actor is shown again.
-- **`reshape`** replaces one actor's rest vertices. For shape keys, use `animation::morphRest(rig, player, vertices)` to apply the player's weights as `Player::skin` does, then write the palette with `skinning.writePalette`. The default path tracks the joints alone. [Temporal reconstruction](lighting-motion.md) also tracks shape changes when it can reuse the previous posed vertices.
-- Set `scene.poser = &skinning` so that a pipeline or forward Device created without this setup throws `std::invalid_argument` instead of drawing the rest pose. The stage sets it.
-- A setup built from a list of actors stays fixed. `add`, `remove` and `follow` throw `std::logic_error` on it.
+- **`add`** places an actor in a free part of the tail and returns the number to write its palette with. It starts in its rest pose and its first frame has no motion. The edit need not list its vertices.
+- **`remove`** frees the number, vertices and palette rows. Hide or reuse its draws yourself.
+- **`follow`** takes the tail's new place after you moved it. `add` calls it. Call it yourself before `Pipeline::edit` when the tail moved and no actor was added.
+- **`restart`** forgets one actor's earlier pose. Use it when a hidden actor is shown again.
+- **`reshape`** replaces one actor's rest vertices. For shape keys, apply the player's weights with `animation::morphRest(rig, player, vertices)`, then write the palette.
+- **`scene.poser = &skinning`** makes a pipeline or forward Device created without this setup throw instead of drawing the rest pose. The stage sets it.
 
-Storage for rest vertices, influences and results doubles when the tail outgrows it. `SceneStorage::skinning`, returned by `Pipeline::edit`, is the size in bytes after the next frame. On WebGPU an edit throws `std::length_error` when the tail no longer fits one storage buffer of the device.
+### Behavior and compatibility
 
-## Behavior and compatibility
-
-- **Uploads.** Rest vertices and influences upload with the first frame. Later only the ranges of new and reshaped actors are sent. A dispatched frame uploads 48 bytes per joint, or 96 with packed motion, plus a 16-byte profile. The device skips the upload, dispatch and vertex copy when no palette changed and neither this frame nor the last submitted one uses packed motion. D3D12 writes the palette buffer of the current fenced frame slot. WebGPU uses ordered queue writes. Skinning adds no readback or per-frame wait.
-- **Device memory.** Each tail vertex adds 192 bytes, with 64 each for the rest vertex, the influence and the output. With a setup that grows, room is rounded up to a power of two. Palette buffers reserve 96 bytes per joint. WebGPU has one and D3D12 has one per frame slot in use.
-- **The GPU owns the tail.** Do not change `Scene::deform.revision` while this pipeline exists. The next draw throws if the revision changed, or if the tail layout changed without a [scene edit](#add-and-remove-actors-while-the-game-runs). The deformed vertices never return to `scene.vertices`.
-- **Scene edits.** `Pipeline::edit` works with skinning. After an edit the device skins the tail again, also when the vertex buffer was replaced by a larger one. Poses and motion carry over.
-- **Render targets.** `setTargets`, `renderTo` and `present` work with skinning. The first view recorded for a present poses the tail and the others share the result. With `Quality::temporalScale` enabled, a camera cut drops that view's history and preserves the other views' shared pose. The [motion replay](../examples/kit-check/README.md#reproject-the-previous-pose) checks two cameras with one crowd.
-- **Shape changes.** With temporal reconstruction and packed motion, each thread reads the previous position from its own output slot before replacing it. This needs 48 bytes per joint plus the profile, with no second position buffer. On buffer growth, an actor restart or addition, or a retry after an interrupted dispatch, the whole batch uses both palettes again. A simultaneous change of shape then has no vector of its own. Set `ViewInput::cut` for that frame or use CPU posing for those actors.
-- **Second raster profile.** `Quality::alternateRaster` and `selectRaster` work with skinning.
-- **Same algorithm as the CPU path.** Both blend affine matrices, use cofactor normals, orthogonalize the tangent and flip handedness on reflection. UVs are preserved, and so is RGBA without packed motion. Arithmetic order can differ, so do not expect identical bits.
-- **Packed motion and temporal views.** With `Effects::packedMotion` the kernel writes the previous position and packed RGB8 into COLOR, like `Player::skin(output, true)`. The prior pose is the last one successfully submitted. The first frame and a direct window reset use the current pose instead. Leave `firstPackedDraw` at its default, because the whole tail is packed. Without packed motion, deformation produces no velocity and temporal accumulation may ghost.
 - **Bounds.** The renderer culls with draw bounds. Update every draw of the actor from `Skinning::bounds(actor)` after writing its pose. For stable shadow and camera fits, use `animation::clipBounds(rig)` from [motion-bounds.hpp](../engine/animation/motion-bounds.hpp) and check the returned optional.
-- **Ray tracing.** The D3D12 code refits the tail BLAS after a copy. This combination is unverified.
-- **GPU only results.** Skinned vertices are not read back and are not authoritative for CPU collisions or picking. Use the `Player` pose or CPU skinning there. With packed motion COLOR holds the previous position and RGB8, so alpha and higher color precision are lost.
+- **The GPU owns the tail.** Do not change `Scene::deform.revision` while this pipeline exists. Change the tail layout only with a scene edit. The deformed vertices never return to `scene.vertices`.
+- **Works with** `Pipeline::edit`, `setTargets`, `renderTo`, `present`, `Quality::alternateRaster` and `selectRaster`. Poses and motion carry over an edit, also when the vertex buffer grows. The first view recorded for a present poses the tail and the others share it. With `Quality::temporalScale`, a camera cut drops that view's history and keeps the shared pose.
+- **Packed motion.** With `Effects::packedMotion` the kernel writes the previous position and packed RGB8 into COLOR, like `Player::skin(output, true)`. Leave `firstPackedDraw` at its default. Without packed motion, deformation produces no velocity and temporal accumulation may ghost.
+- **Same algorithm as the CPU path**, but do not expect identical bits. UVs are kept, and so is RGBA without packed motion.
 
-## Why linear blend skinning
+### CPU fallback
 
-Each palette matrix is the joint transform times its inverse bind matrix, as in the [glTF skinning tutorial](https://github.khronos.org/glTF-Tutorials/gltfTutorial/gltfTutorial_020_Skins.html). Blending these matrices linearly follows the same method as `Player::skin`. It can lose volume under large rotations, as described in the [direct methods course notes](https://skinning.org/direct-methods.pdf). [Dual quaternions](https://dcgi.felk.cvut.cz/home/zara/papers/KavanEtAll-TOG08.pdf) avoid that loss for rigid joints but need two phases to support scale and shear (§4.2). Linear blending handles both in one pass.
-
-## CPU fallback
-
-A pipeline skins its whole tail on the GPU or none of it. Nothing falls back automatically. `writePose` returns `GpuPose::morphs` when a morph target with deltas has a nonzero weight. Then either send the shape with [`reshape`](#add-and-remove-actors-while-the-game-runs) or switch to the CPU as below. `GpuPose::invalid` means a wrong rig, an unbound player or a non-finite pose, so reject the frame and fix the input.
-
-After the switch, publish every actor with [`skinRange`](skin-ranges.md). This continues the example above.
+A pipeline skins its whole tail on the GPU or none of it. `writePose` returns `GpuPose::morphs` when a morph target with deltas has a nonzero weight. Then send the shape with [`reshape`](#add-and-remove-actors-while-the-game-runs) or switch to the CPU, and publish every actor with [`skinRange`](skin-ranges.md). This continues the example above.
 
 ```cpp
 bool cpu = false, primed = false;
@@ -184,23 +160,36 @@ const auto drawFrame = [&](double dt, const render::ViewInput& view, const gpu::
 };
 ```
 
-Destroy the GPU pipeline before the first `skinRange` call, because that call changes the tail revision. The new pipeline starts with empty temporal history. Apply lights, shadow pages, material maps and the HUD to it again. Creating a pipeline can stall, so use the CPU route from the start for actors that often morph. Set `primed = false` when you turn packed motion on later.
-
-If `render::Skinning` or the GPU pipeline throws during setup, create the pipeline without `Quality::skinning` and start with `cpu = true`.
+Destroy the GPU pipeline before the first `skinRange` call, because that call changes the tail revision. The new pipeline starts with empty temporal history. Apply lights, shadow pages, material maps and the HUD to it again. Set `primed = false` when you turn packed motion on later.
 
 ## Cost
 
-GPU skinning needs per-instance palette data and motion history.
+- **First frame.** Rest vertices and influences upload once. Later only new and reshaped actors are sent.
+- **Each posed frame** uploads 48 bytes per joint, or 96 with packed motion, plus a 16-byte profile, with no readback or wait. Frames with no palette change and no packed motion in this frame or the last skip the upload, dispatch and copy.
+- **Device memory.** 192 bytes per tail vertex, rounded up to a power of two for a setup that grows. Palette buffers reserve 96 bytes per joint, once on WebGPU and once per frame slot on D3D12. `SceneStorage::skinning`, returned by `Pipeline::edit`, is the size in bytes after the next frame.
+- **Switching to the CPU** creates a pipeline, which can stall. Pose actors that often morph on the CPU from the start.
 
 ## Limits
 
-Rebuild or return to CPU poses when a rig exceeds the reserved layout.
+- **Experimental.** The raster path has not passed [qualification](qualification.md) and use with D3D12 ray tracing (DXR) is unverified. Compare GPU and CPU skinning on your hardware with the [skinning probe](../examples/skin-probe/README.md).
+- **Nothing falls back automatically.** Your code switches, as in the [CPU fallback](#cpu-fallback).
+- **Sizes.** Up to eight influences per vertex, 65535 × 128 tail vertices and 65536 joints across actors.
+- **WebGPU** also needs four storage buffers per shader stage, each skinning buffer within `maxStorageBufferBindingSize` and at most `maxComputeWorkgroupsPerDimension` × 128 tail vertices.
+- **Morph targets.** `writePose` refuses active morph targets, and `Skinning::reshape` sends them as new rest vertices. Motion vectors follow the joints alone unless [temporal reconstruction](lighting-motion.md) can reuse the previous posed vertices. A shape change in the frame of a buffer growth, an actor added or restarted, or a retried dispatch has no motion vector. Set `ViewInput::cut` for that frame or pose those actors on the CPU.
+- **Results stay on the GPU.** Use the `Player` pose or CPU skinning for collisions and picking. With packed motion, COLOR loses alpha and higher colour precision.
+- **Not combined.** `Quality::computeBend` cannot be combined with skinning, because both own the tail.
+- **Threads and lifetime.** Change palettes only between draws, on the render thread. The `Skinning` object must outlive the pipeline and cannot be copied or moved.
 
-- Up to eight influences per vertex, 65535 × 128 tail vertices and 65536 joints across actors.
-- WebGPU also needs four storage buffers per shader stage, each skinning buffer within `maxStorageBufferBindingSize` and at most `maxComputeWorkgroupsPerDimension` × 128 tail vertices.
-- `writePose` refuses active morph targets. `Skinning::reshape` sends them as new rest vertices.
-- `Quality::computeBend` cannot be combined with skinning, because both own the tail.
-- Change palettes only between draws, on the render thread. The `Skinning` object must outlive the pipeline and cannot be copied or moved.
-- The portable test compares a CPU reference of the GPU data layout with `Player::skin`. It does not run the shader. The [skinning probe](../examples/skin-probe/README.md) runs it on hardware with one fixed scene. The [stage check](../examples/stage-check/README.md) runs a setup that grows, moves and shrinks, through the window, a render target and the second raster profile, and compares every frame with CPU skinning. Neither covers ray tracing.
+## When it fails
 
-[Compiled example](../examples/district/main.cpp) · [How this was measured](progress.md)
+- **The setup throws `std::invalid_argument`.** It names non-finite rest data, positive weights on out-of-range joints (zero-weight slots need no valid joint), negative or non-finite weights, sums outside 1 ± 0.001, gaps, overlaps, a missing tail, more than 65535 × 128 vertices or more than 65536 joints. `add` throws the same way and leaves the setup as it was.
+- **`writePose` returns `GpuPose::invalid`.** A wrong rig, even of the same size, an unbound player or a non-finite pose. Reject the frame and fix the input.
+- **`writePose` returns `GpuPose::morphs`.** Use `reshape` or the [CPU fallback](#cpu-fallback).
+- **`setPalette` or `writePalette` returns false.** A wrong size or a non-finite matrix. The previous palette stays.
+- **The draw throws.** `Scene::deform.revision` changed, or the tail layout changed without a scene edit.
+- **An edit throws `std::invalid_argument`.** The tail moved and the setup did not `follow`. Nothing changed. On WebGPU an edit throws `std::length_error` when the tail no longer fits one storage buffer of the device.
+- **`add`, `remove` or `follow` throws `std::logic_error`.** A setup built from a list of actors stays fixed. Build it from the scene alone.
+- **Setup throws.** Create the pipeline without `Quality::skinning` and start with `cpu = true`.
+- **Turn it off.** Remove `q.skinning` and `scene.poser` to return to CPU poses.
+
+[Compiled example](../examples/district/main.cpp) · [How this was measured](progress.md) · [How it works](engineering/how-it-works.md#skinning)

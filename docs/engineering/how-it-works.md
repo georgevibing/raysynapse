@@ -1,0 +1,1197 @@
+# How the features work
+
+The feature guides say what you get, how to turn it on, what it costs and where it stops. This page keeps the rest: how each technique works, why it was chosen and what its settings do inside. Measured results are in [the feature measurements](measurements.md) and [the test log](../progress.md).
+
+## Sun shadows
+
+Guide: [Sun shadows over a whole level](../sun-shadows.md). See also the [technical notes](measurements.md#sun-shadows-95).
+
+**Where the cascades end.** The first cascade ends near `near × (D / near)^(1/N)` blended with `D / N`. With N = 3, D = 80, near = 0.1 and the default split it covers the first 7 m, so the ground around the player gets the finest texels. A texel of cascade *i* is about `2 × radius / pageSize` metres, where the radius bounds that slice of the view. Doubling `pageSize` halves it. Halving D shrinks the far cascades most.
+
+**When a cascade is redrawn.**
+
+- **A still camera with still casters** draws none.
+- **An animated caster** (skinned, or marked dynamic) redraws every cascade its bounds reach, padded by its own size. Each coarser cascade also covers the ground near the camera, so a character beside the player redraws all of them every frame and one 100 m away redraws only the last. Each redraw is one depth pass over the casters in that cascade's box. This relies on the draw bounds following the deformed mesh: update them from `Skinning::bounds` after posing, as the [skinning bounds contract](../skinning.md#behavior-and-compatibility) says (Stage does this for you). A host that moves vertices without updating the bounds loses the shadow in cascades the stale box does not reach. Where bounds cannot follow, pad them with `DrawStyle::padding` (or `shadows::State::padding`) by the furthest a vertex can move.
+- **Turning or walking** usually redraws all of them.
+- **Each view keeps its own.** With `cascades` pages per view, a still second view keeps its cascades while another view moves. With fewer, the views take turns and redraw every frame.
+
+- **Fits the view.** Each cascade is a sphere around its slice of the camera's view, for perspective and orthographic cameras. Its size does not change when the camera turns.
+- **Holds still.** The box moves in whole texels of its own page, so edges do not crawl as the camera turns or walks.
+- **Reaches behind.** A tower behind the camera or above the view still casts into it. The box extends toward the sun over every caster in its column.
+- **Covers its depth.** The depth range spans the receivers in the column away from the sun as well as the casters toward it, with a quarter to spare on each side, so ground seen from eye height in any direction stays inside its cascade.
+- **Blends.** Near the edge of a cascade, sideways or in depth, a receiver mixes it with the next. Past `sunDistance` the shadow fades out over the last tenth.
+- **Biases by texel.** Each cascade's depth bias is at least half its own texel size, so far cascades do not stripe flat lit ground. Its filter is at least one texel wide, so near edges do not show stairs.
+- **Trusts the receiver's plane only toward the light.** Each filter sample is compared with the plane of the receiver's own triangle, extended to the sample. Where that plane falls away from the light, the sample is compared with the receiver's own depth instead, so a lit slope that rises out of a concave crease next to the pixel no longer shadows it. Where the plane comes toward the light, the sample allows twice that rise. This applies to every page filter, for cascades and nested sun pages, and costs one `abs` and one multiply-add per sample. The comparison at the pixel itself is unchanged, so contact shadows stay attached. The price is at the edge of very low casters. A blocker beside the pixel and less than about a texel above the receiver's plane is ignored on the side facing the sun, so the penumbra of such a caster narrows by less than a texel.
+- **Two bias settings, one for each path.** `shadows::Options::bias`, in metres (default 0.0005), is the least depth offset of every shadow page: sun cascades, nested sun pages and local lights. Fitted cascades add half their own texel on top of it. `Effects::bias` (default 0.002) moves only the single sun map, which Low uses and which the bounce light reads. Neither one changes the other path.
+- **Every view fits its own.** A monitor drawn with `renderTo` and the main view each get cascades for their own camera from the same pool. With pages for both, each keeps its own while still. Draw the monitor less often if its camera moves and that costs too much.
+
+Surface shaders that cut out or dissolve change the shadow in every cascade. GPU and CPU skinning, `Pipeline::edit`, Stage spawns and removes, render targets, four samples and spot and point pages in the same pool all work with it. [Kit check](../../examples/kit-check/README.md) and [Stage check](../../examples/stage-check/README.md) test each on both backends.
+
+`setSunCascades` keeps the rest of the current `shadows::Options`. It is the same as `setShadowPages(shadows::Options::sun(3, 80))` when there are no shadowed lights. A fitted cascade is one whole page unless you set `directionalDivisions`. `Effects::center` and `extent` keep placing only the sun map that feeds the bounce light.
+
+**The overhead sun.** The light's axes come from the sun direction. When the sun passes within about 2.6° of straight up the axes turn by 90° and every cascade is drawn again once. Any continuous choice of axes has such a point somewhere.
+
+**Counts.** A slight leak and 11 specks remain against zero.
+
+## Many lights
+
+Guide: [Many lights in one frame](../many-lights.md).
+
+**What passed and what failed.** In a development scene with opaque and transparent surfaces, the tested selection paths matched their exhaustive reference on each backend. A separate analytical check still found errors above 1% for some dim contributions, including values rounding to zero.
+
+With 512 lights, the typical clustered path stayed under the 16.67 ms GPU target in this test. Exhaustive evaluation and forced overflow exceeded the target on both backends. Some CPU list builds also exceeded 0.5 ms.
+
+| GPU time, p95 | D3D12 raster | Chromium WebGPU |
+| --- | ---: | ---: |
+| Clustered | 11.58 ms | 15.89 ms |
+| Exhaustive | 29.95 ms | 45.41 ms |
+| Clustered with forced overflow | 29.42 ms | 41.96 ms |
+
+Measured on an RTX 4090 at 1672 × 941 with four samples. Each number is the median of three trial p95s, with 60 warmup frames and 360 measured frames per trial. Browser GPU times exclude queue writes. These results describe one development workload outside the release. They aren't measurements of the viewer, the CPU example or the browser flights.
+
+**Still open.** Independent inspection of a new camera route, broader device testing and worst-case frame pacing remain open.
+
+**Status.** Experimental in 0.1.0-alpha.2 (roadmap item L03).
+
+## Distance fog and a flashlight
+
+Guide: [Distance fog and a flashlight](../forward.md).
+
+The forward `Device` cone and fog work on Direct3D 12 and WebGPU because both backends pack the same uniforms and run the same forward shader. Nothing here adds a light, a scene object or a preset. [Contract tests](../../engine/device/tests.cpp) check the fields.
+
+### Math reference
+
+This section describes the forward `Device`. The `Pipeline` uses the same fog formula and its own spot and parallel view code.
+
+Let `l` be the unit vector from the receiver to `pointPosition`, `a` the unit spot axis, `d` the distance to the source and `f(v, l)` the material response used for every light.
+
+- **Cone.** `c = dot(-l, a)`, `t = saturate((c - outer) / (inner - outer))` and `w = t² (3 − 2t)`. The point term becomes `w · I · f(v, l) / max(0.001, d²)`. With the cone inactive the shader skips `w` and the point term is computed exactly as before.
+- **Fog.** Transmittance is `T = exp(−σ s)` with density `σ`. The shaded colour becomes `C_fog + T (L − C_fog)` before exposure and display mapping. Alpha is unchanged. Unlit and emissive surfaces are fogged too. For a perspective view `s` is the distance from the eye. For a parallel view `s = max(0, dot(v, eye − p))`, the distance from the eye plane along the view ray. Over fogged opaque geometry, source-over blending of a fogged translucent fragment gives the same result as fogging the composite, because the medium is homogeneous.
+- **Parallel view vector.** Clip `w` is the dot product of the matrix W row with `(p, 1)`. A parallel projection has a zero world part in that row, so `w` is constant. Points that land on one pixel then differ only along `n = r0 × r1`, the cross product of the world parts of the X and Y rows. The shader uses `v = ±n / |n|`, oriented toward the eye side of the receiver. Each row is scaled by its largest component before normalization so very small or very large orthographic extents do not overflow. A singular matrix falls back to the eye vector. A lens shift only moves the translation column, so detection and the vector are unaffected. A perspective matrix keeps `normalize(eye − p)` with unchanged arithmetic.
+
+The parallel rule lives in [forward.slang](../../engine/device/shaders/forward.slang). The CPU mirror in [tests.cpp](../../engine/device/tests.cpp) checks it against rolled and tilted orthographic cameras, shifted lenses and extreme extents.
+
+### What to check on hardware
+
+- Point the cone at a floor and rotate the camera. The edge should stay soft and follow the axis with no ring at the outer angle.
+- Walk away from a lit wall with fog on. It should approach the clear colour from `fogClear`.
+- Switch the camera to `orthoHeight > 0` over a flat glossy floor under the sun. The highlight should be uniform across the floor instead of a spot that follows the screen centre.
+
+## Baked room light
+
+Guide: [Light a room with local probes](../local-probes.md).
+
+**Sources.** [API](../../engine/materials/probes.hpp) · [Shader](../../engine/device/shaders/environment.slang) · [Tests](../../engine/materials/probes-tests.cpp) · [Example](../../examples/game/probes.hpp)
+
+An [environment atlas](../../engine/materials/README.md#bake-an-environment-light) looks the same from every position. One box makes it belong to a room: diffuse light varies between eight baked positions, and reflections line up with the walls of the box.
+
+### How it works
+
+Each corner stores the mean incoming radiance and its first directional moment. The cosine response to these two terms follows [Ramamoorthi and Hanrahan](https://graphics.stanford.edu/papers/envmap/). The shader adds the moment along the surface normal and interpolates between corners.
+
+For reflections, the shader follows each ray to the box and looks up that point from the capture position, as described by [Lagarde and Zanuttini](https://seblagarde.wordpress.com/2012/09/29/image-based-lighting-approaches-and-parallax-corrected-cubemap/). Near a wall it selects a sharper level of the atlas, using the distance-based roughness from [Lagarde and de Rousiers](https://seblagarde.files.wordpress.com/2015/07/course_notes_moving_frostbite_to_pbr_v32.pdf). Brushed metal corrects each of its samples separately.
+
+### Check the bake without a GPU
+
+```sh
+cmake -S engine -B out/materials -G Ninja -DBUILD_TESTING=ON -DENGINE_BUILD_MATERIALS=ON
+cmake --build out/materials
+ctest --test-dir out/materials -R probe --output-on-failure
+```
+
+The test uses two unrelated boxes. It compares uniform, directional and position-dependent light with exact answers, and checks reflected points with a separate intersection. It covers the C++ counterparts of the shader functions. Use a player to check the shader itself.
+
+## Automatic exposure
+
+Guide: [Automatic exposure](../exposure.md). See also [why a trimmed histogram and high-key scenes](measurements.md#exposure-55) and [the tests](measurements.md#exposure-91).
+
+### How it works
+
+1. The scene passes store colour multiplied by a pre-exposure gain, as Frostbite does. The pre-exposure of frame n is the GPU reading of frame n − 3, or `Lighting::exposure` before there is one. Three frames is how far the GPU may run behind on D3D12, so the readings have arrived and the same frames store the same values on every run. If a reading is late the newest earlier one is used. Temporal history is multiplied by the ratio of this frame's pre-exposure to the last one's, so adapting never resets history.
+2. The resolve writes the exposed linear image and its luminance into a view-sized RGBA16F image. Only the output pass reads it. While the view adapts, bloom is extracted at the gain the view displayed in the previous frame rather than at the pre-exposure, because the bloom knee is not linear.
+3. A compute pass builds a 128-bin histogram of log2 luminance from −14 to 18 (2^−14 to 2^18 cd/m²), one vote per 2×2 pixel block. Black below 2^−14 does not vote. Each bin also sums where its votes fall inside it, so the mean is not limited to the bin width.
+4. One 128-thread group forms the mean of log2 luminance between the `low` and `high` percentiles: EV100 = mean + log2(100 / 12.5). It clamps that to `minimum` and `maximum`, subtracts `compensation` and steps the view's state with `ev += (target − ev) · (1 − e^(−seconds · rate))`. The step is exact for any frame time, so 30, 60 and 120 Hz adapt alike. A cut jumps straight to the target.
+5. The display pass multiplies by gain / pre-exposure and applies the [display finish](../finish.md) or the default curve. A card that fills the view ends at 1 / 9.6 linear, which is code 87 without a finish.
+
+The rates `brighter` and `darker` are rates in 1/s, not speeds in EV/s, so a bigger change moves faster. A change of `Exposure::mode` restarts temporal history because the manual path cannot rescale history stored at an automatic pre-exposure.
+
+**Bloom while adapting.** Bloom follows the displayed gain one frame late. At the strongest bloom the halo differs from a fixed exposure at the same gain by 0.14 codes RMS and 2 codes at most in kit-check, where extracting at the pre-exposure differed by 0.53 and 8.
+
+## Bloom and colour
+
+Guide: [Grade a frame and inspect highlights](../finish.md). See also the [acceptance tests](../qualification.md#image-checks), [choosing the pyramid's strength](measurements.md#finish-89) and the [finish probe](finish-oracle.md#schema-3-the-bloom-pyramid).
+
+### How the image is formed
+
+The [resolve shader](../../engine/device/shaders/resolve.slang) keeps the temporal buffer in linear units. Local bloom uses exposed scene values from the current frame before temporal filtering. It extracts bright energy per pixel with a soft knee from 0.5 to 1.5 and a smooth ceiling of 8. A 5×5 filter uses weights `[1, 4, 6, 4, 1] / 16` along each axis and mirrored edges. The filtered contribution is scaled by `0.25 × bloom` and added to the resolved colour. Setting bloom to zero skips the neighbour reads.
+
+This is a two-pixel local glow. The separately integrated atmospheric sky contributes no bloom. The filter can still flicker on undersampled moving highlights. Four-sample rendering resolves each neighbour before extraction and can cost more. Wider glare and motion stability remain open checks.
+
+**Albedo mip estimate.** The shader takes the longer of the two screen derivatives of UV in texels, computes its base-two logarithm and clamps to the bound mip range.
+
+### The bloom pyramid
+
+**What it does.** The output pass reads the exposed linear image (RGBA16F, before tone mapping and HDR encoding). A compute pass halves it with a 13-tap filter, five overlapping 4×4 boxes weighted ½ and ⅛ each, into up to six levels. The coarsest has a short side of 4 to 8 texels on small views and more on large ones: 12 at 1280×720, 15 at 1672×941. Each downsample tap is held below 65504/6, so the sum of six levels stays finite in RGBA16F; only pixels brighter than that, such as a sun disk, lose light to the bloom. A second pass walks back up, adding a 3×3 tent of each coarser level to the level below. The display pass reads the sum with one more tent and divides by the number of levels, so the blur has unit gain. It replaces `0.25 × bloom` of the pixel with the blur: `lerp(scene, blur, 0.25 × bloom)`. There is no threshold: everything glows in proportion to its light, as in a lens, the sky included. With the sun in view the sky around it brightens: in `kit-check --bloom` at `bloom = 0.5` the green channel rose by a mean of 7.4 codes over the frame. Edges are mirrored. This is the design of [Jimenez 2014, Next Generation Post Processing in Call of Duty: Advanced Warfare](https://www.iryoku.com/next-generation-post-processing-in-call-of-duty-advanced-warfare/), with the 13-tap downsample and 3×3 tent upsample that [Filament](https://github.com/google/filament/blob/main/filament/src/materials/bloom/bloomDownsample.mat) ships ([upsample](https://github.com/google/filament/blob/main/filament/src/materials/bloom/bloomUpsample.mat)).
+
+**Exposure, HDR and history.** The blur runs on exposed light, so the halo scales with exposure. Automatic exposure meters the image before bloom, and the temporal history is written before bloom, so bloom never feeds back into either.
+
+**Which sources stay steady.** The pyramid keeps whatever light the rasterizer gives it. A source at least one pixel across keeps its halo within 1% while it moves (1.4% for a 2 pixel square at 4×). A smaller source is missed by the samples at some positions and pulses however it is filtered: a 0.375 pixel square varies by 167% at 1× and 180% at 4×, a 0.5 pixel square by 100% and 108%, a 0.75 pixel square by 100% and 37%. A sphere 0.4 pixels across drawn with the [filtered emitter](../../engine/render/emitter.hpp) kept its halo within 1.75% at 1× and 4×. Switching between the profiles of `Quality::alternateRaster` (1× and 4×) during a pan kept the halo within 0.61%.
+
+**Cost.** In one indicative reading on the RTX 4090 at 1672×941 with 4× samples, grading with the pyramid added 0.06 ms GPU p95 over the plain resolve, including the switch to the output pass, against 0.21 ms for the local filter.
+
+**Firefly suppression.** The Karis average of Jimenez 2014 on the first downsample is not applied: at full strength it made a moving point pulse by 13%.
+
+**Tests.** `kit-check --bloom` and the [schema-3 probe](finish-oracle.md#schema-3-the-bloom-pyramid).
+
+## HDR screens
+
+Guide: [HDR display output](../hdr-display.md). See also the [tests and sources](measurements.md#hdr-display-70).
+
+### What the curve does
+
+Without HDR nothing changes. With HDR the SDR curve s, with the [display finish](../finish.md) if any, is lifted toward the headroom W = peak / paper white: h = s · (1 + (W − 1) · s³), applied to the brightest channel so hue holds. W = 1 is the SDR curve. A metered mid-grey card moves by under 1% at a 1000-nit peak, highlights roll off to the peak and more headroom never makes a value darker. Contrast grading pivots in paper-white units and leaves values above paper white alone. The CPU tests in `engine/device/output-tests.cpp` check these properties.
+
+| Backend | Surface | Value written |
+|---|---|---|
+| D3D12 | `R16G16B16A16_FLOAT`, `DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709` | Linear scRGB: h · paperWhite / 80, as 1.0 is 80 nits |
+| WebGPU | `rgba16float`, `toneMapping: {mode: "extended"}`, sRGB colour space | Extended sRGB-encoded h. 1.0 is the system's SDR white |
+
+Chromium screenshots of an extended canvas show values up to 1 exactly; the check found code 125 for an expected 125.
+
+### Moving between displays
+
+On Windows the pipeline asks DXGI which display holds most of the window, as the [D3D12HDR sample](https://github.com/microsoft/DirectX-Graphics-Samples/tree/master/Samples/Desktop/D3D12HDR) does. It checks on `resize` and every 30 window frames while `Hdr::available` is set. Each direct draw and each `present` counts once, including a HUD-only loading screen. Drawing several targets with `renderTo` before that `present` does not advance the count. A check costs about 0.02 µs while the DXGI factory is current and the window is on the same monitor, which reuses the last answer. Otherwise it makes a new factory and lists every adapter and output, about 0.3 ms on the test machine (`IDXGIFactory::IsCurrent` turns false when displays or their HDR mode change).
+
+## Camera settings
+
+Guide: [Studio camera settings](../optics.md).
+
+**Field of view precision.** The viewer evaluates the ratio and arctangent in double precision and rounds the result once. This keeps the recorded 31.26 mm lens matched across the tested Windows and browser players.
+
+**History and the sun map.** Since 20 December 2026 a `Pipeline` also keeps history when only the sun map's footprint moves (`Effects::center` and `extent`, which follow a player or camera every frame).
+
+**Stage takes and their sources.** The distinction between cuts and continuous motion follows [Sequencer camera cuts](https://dev.epicgames.com/documentation/en-us/unreal-engine/cinematic-camera-cut-track-in-unreal-engine). The [pbrt camera interface](https://www.pbr-book.org/4ed/Cameras_and_Film/Camera_Interface) separates pose at sample time from lens and shutter integration. This example samples one time per draw.
+
+**Jitter compensation inside.** The [resolve shader](../../engine/device/shaders/resolve.slang) evaluates the current HDR colour at output pixel centres using a 16-tap separable Catmull–Rom filter clamped to the four enclosing samples. Depth stays unfiltered. Motion already compensates for jitter changes. The [comparison](../progress.md) keeps the uncorrected and bilinear controls. Background reading includes [Yang, Liu and Salvi](https://www.leiy.cc/publications/TAA/TemporalAA.pdf), [Playdead’s implementation](https://github.com/playdeadgames/temporal/blob/master/Assets/Shaders/TemporalReprojection.shader) and [FidelityFX reconstruction](https://gpuopen.com/manuals/fidelityfx_sdk/techniques/super-resolution-temporal/).
+
+**Verification.** Build and run [`examples/model-viewer/optics-tests.cpp`](../../examples/model-viewer/optics-tests.cpp) against `engine::render` (C++23 + GLM, CPU-only). Use the [capture guide](viewer-review.md) for device checks and consult the [test log](../progress.md) for open comparisons.
+
+**When the renderer cuts history.** `engine::render::Renderer` (constructed by `Pipeline` with default `CutPolicy`) resets history when eye movement exceeds `0.25` world units/frame (fixed world-space threshold, so large-radius models can reset during fast orbit), direction dot `< 0.94`, `|ΔfovY| > 0.02`, or `nearClip`/`farClip` changes. `makePerspective` keeps clip planes bitwise constant during fixed-zoom orbit and close free flight; zoom changes or distant free flight update clip planes and reset history.
+
+## Focus and motion blur
+
+Guide: [Add depth of field and motion blur](../game-optics.md).
+
+**Where the blur runs.** The [resolve shader](../../engine/device/shaders/resolve.slang) writes the sharp linear history first. It then filters the displayed colour before local bloom is added and tone mapping runs, so blur never accumulates from frame to frame.
+
+**How a pixel gathers.** Each pixel checks its own surface and 8 neighbours for a nearer blurred surface. If the radius and the half streak are both below half a pixel, the colour passes through unchanged. Otherwise 16 taps cover the lens and the shutter together. A nearer tap contributes when its own blur reaches the pixel. A farther tap contributes only as far as the surface at the pixel is blurred. Rejected taps return their weight to the centre. This limits background colour leaking onto a sharp foreground.
+
+**Jitter and samples.** Taps follow the stable pixel grid under temporal jitter. With four scene samples, each tap averages the colour and takes depth and motion from its nearest covered sample. An atmospheric sky adds at most one sky integration to a pixel that did not already need one.
+
+## Cameras and projection
+
+Guide: [Frame a scene with a camera](../cameras.md).
+
+**Field order.** `Perspective{eye, forward, fovY, aspect, nearClip, farClip, up, orthoHeight}` keeps its earlier field order, so existing six and seven value initializers still select the perspective lens.
+
+**Precision tested.** `project`, `ray` and the image share one view matrix in single precision. The test requires UV agreement within 1e-4 for an axis-aligned eye at the origin, at fields of view of 0.001 and 3.1 radians, parallel heights of 0.001 and 100,000 and a clip ratio of 10⁸.
+
+**Verification.** Run `ctest --test-dir out/core -R "engine-(camera|lights)-tests" -V`. The [camera tests](../../engine/render/camera-tests.cpp) check projection, picking, culling, jitter, history and the parallel receiver calculation. The [light tests](../../engine/render/lights-tests.cpp) check tile and depth boundaries, including oblique cameras and subpixel offsets.
+
+**Parallel jitter.** The parallel lens shifts every depth by the same amount and reports it in `frame.view.jitter` like the perspective lens.
+
+## Second views, HUD and vsync
+
+Guide: [Draw several cameras and a HUD](../display.md).
+
+**Why a monitor never shows itself.** A view into a target with a `material` uses the original scene materials, so a monitor seen by its own camera shows its original texture. This keeps a target from being sampled while it is drawn, which the [WebGPU usage rules](https://www.w3.org/TR/webgpu/#resource-usages) forbid within one pass. On Windows each view uses [resource barriers](https://learn.microsoft.com/en-us/windows/win32/direct3d12/using-resource-barriers-to-synchronize-resource-states-in-direct3d-12) to switch its target between drawing and sampling.
+
+**Clear hints in detail.** A matching hint lets Windows clear faster and avoids debug layer warning 820 for that clear. The first draw that sees an undrawn monitor clears that monitor to black, which may cause a one-time mismatch with a nonblack hint. To avoid that warning, draw monitors first with a matching `Lighting::clear`. The hint never changes a pixel. `Lighting::clear` still sets the colour. WebGPU and the HDR Pipeline validate the hint, then ignore it. Changing only the hint leaves the old targets unchanged, including their old hint. To apply a new one, call `setTargets({})` first, then draw every target again.
+
+**Loading screens on Windows.** The window is created with an opaque black clear hint: another colour clears more slowly and the debug layer reports warning 820, so draw a full-window HUD rectangle for a coloured screen. A loading screen restarts every target's history and needs the same photometric raster pipeline as render targets.
+
+**Measured cost of spotlight shadow pages.** Reserving a pool selects a larger surface shader for every view, even with no light chosen. [Night Shift's measured cost](../progress.md#cast-spotlight-shadows-in-every-view) added 1.0 ms with hard edges and 2.5 ms with soft edges on an RTX 4090.
+
+**Replacing a target set.** During replacement both sets may be alive. WebGPU can report a device error asynchronously. Leave headroom for the previous set and other GPU resources. Each set of targets may use up to 768 MiB, on top of the limits of 16 targets and 33,554,432 pixels.
+
+**Verification.** The [CPU checks](../../engine/device/hud-tests.cpp) cover layout, clipping, batching and validation. Compare a monitor in motion, a window resize and both backends on hardware before relying on a new setup.
+
+**How views are submitted.** Windows records all views into one command list. WebGPU submits each view separately.
+
+## Meshes and materials
+
+Guide: [Give a mesh a material](../meshes.md). See also the [implementation notes](measurements.md#meshes-154).
+
+**Building and copying geometry.** With indexed data, larger adjacent faces contribute more to shared normals. `recomputeFrames` gives missing or collapsed UVs a perpendicular tangent, which is why normal mapping needs real UVs. Scene node, material and texture indices remain valid in that scene after `finish()`. `scene.instanceRuns = true` preserves opaque submission order. Compare it against the default front-to-back path for your scene.
+
+**What the mesh test measures.** Run `make core` and `ctest --test-dir out/core -R engine-mesh-tests -V`. The [test](../../engine/render/mesh-tests.cpp) places 4,096 quads in alternating trials. Shared geometry stores 280 bytes versus 1,146,880 bytes for independent copies. The timings cover CPU assembly through finish. Byte counts exclude capacity and node and draw records. Measure hardware frame cost separately.
+
+**Picking in detail.** `camera.ray(u,v)` starts at the near plane and ends at the far plane. `raycast` returns the closest visible CPU triangle. Hits contain draw index, triangle within the draw, distance from the ray origin, world position, geometric normal facing the ray origin, barycentric weights and UV. Exact ties favour the first draw and triangle. Picking respects sidedness and parent visibility. It scans draw bounds, then the triangles in candidate draws.
+
+**The library brush.** `materials::Surface::anisotropy` stays the stock brush. A material that only has the brush is not lobed and draws the same pixels with and without `Quality::lobes`. glTF `KHR_materials_anisotropy` is a lobe and uses the glTF roughness stretch.
+
+**Why lobes are on only when a model uses them.** The model viewer turns lobes on at Cinematic and the starter at Medium and High, each only when a model in the scene uses them, because the Pipeline keeps a scene copy while `Quality::lobes` is on. When a saved model brings the first lobed material into a running starter game, the game starts its renderer again once, as it does for a saved shader, and the lobes draw from the next frame.
+
+**How glass draws.** The Pipeline draws opaque surfaces, copies the HDR image and its view depth to a scene colour with a blurred mip chain, then draws transmissive surfaces from it and finally blended ones. A transmissive surface sees the opaque scene behind it but not other glass or blended surfaces, so smoke behind a window disappears. It refracts with one screen offset, as the [glTF sample viewer](https://github.com/KhronosGroup/glTF-Sample-Renderer) does, so the top of a thick sphere shows what is behind it, not what is beneath. The offset is at most an eighth of the shorter side of the view (`lobes::maxScreenOffset`). Where the lookup would leave the view or land on a surface nearer than the glass, the glass shows the scene directly behind it, unbent. Rougher glass reads a blurrier level.
+
+**Why glass shadows are binary.** Clear glass casts none, glass with transmission 0.55 none, clear glass with metallic 0.55 a full shadow, and opaque and cloth surfaces a full shadow. A shadow of part strength was drawn by dropping that share of the caster in a pattern of shadow texels; on the page and cascade filters it showed as a hatch and a dot grid that moved with the camera, so it was removed. The picture in the guide compares the two. Without `Quality::lobes` glass casts a full shadow.
+
+**Sheen terminator.** Sheen softens its light-side terminator as Estevez and Kulla do ([2017](https://blog.selfshadow.com/publications/s2017-shading-course/imageworks/s2017_pbs_imageworks_sheen.pdf), eq. 4), the one non-reciprocal step. glTF anisotropy and the brush keep the stock hard cut where the surface turns from the sun.
+
+**The scene copy.** With `Quality::lobes` the Pipeline keeps a scene colour of `8 × width × height × 4/3` bytes, whether or not a surface is transmissive. On Direct3D 12 one copy serves every view and display target. It is sized to the largest view, never shrinks, and waits for the GPU to finish when a larger view first needs it to grow. On WebGPU each view and display target has its own copy, made again when that view is resized. At 1672 × 941 one copy is about 16 MiB. The copy runs only in frames that draw a transmissive surface. The copy and mips took about 0.03 ms on an RTX 4090 at 4× samples, measured on spheres. Sheen, specular and anisotropy cost no measurable time in the same test. These are indicative numbers from one machine.
+
+**Combinations.** `Quality::lobes` throws, naming both settings, with ray tracing, the atmosphere, sample cutouts, directional refinement, joint filtering, differential motion, separate coverage, a second raster profile, compact or hard page filters, material maps, compute bends, indirect surfaces and screen-space reflections (the lobed shaders have no variants for these last two). Blended and alpha-cutout lobed materials, sun cascades and display targets work, and kit-check runs each of them. A material with a host surface shader draws that shader without its lobes, including a shader that moves vertices, in every pass and its shadow. See the [compatibility table](../game-api.md#which-features-work-together).
+
+**Ambient occlusion.** With [ambient occlusion](../ambient-occlusion.md) (`Quality::ambientOcclusion`) lobed surfaces are not occluded: the lobe programs have no occlusion term, so glass, cloth and brushed metal keep their sky and bounce light in a crease while stock surfaces beside them darken as before. A blended surface drawn after glass is occluded as it is without the glass. Kit-check `--lobes` checks the three on both backends.
+
+**Lobe map bindings.** With `Quality::lobes` Direct3D 12 keeps the six maps separate, for nine descriptors per material. WebGPU puts the scene copy at binding 18 in group 0. Group 1 holds the base maps and group 2 holds the lobes. WebGPU combines sheen roughness with sheen colour and specular strength with specular colour. The scalar goes into linear alpha at each mip. RGB keeps its original transfer function. Map IDs and files stay unchanged.
+
+**Map packing on WebGPU.** Packing requires RGBA8 or sRGB8 maps with matching dimensions and mip counts within each pair. A missing channel gets white. Each distinct nonempty pair costs one extra four-byte-per-texel upload with its mip chain, alongside the original maps. The renderer reuses it until either input is replaced. If a pair cannot be packed, the scene uses six independent lobe maps, preserving both footprints. Both shader layouts are prepared by `engine_stage_lobes` on WebGPU. A scene edit can select either without recompilation. The lobed pass uses three bind groups and samples 12 textures with pages or 11 without. The independent layout requires 14 or 13 respectively. The pass also reads 4 storage buffers per stage with shadow pages and 3 without, one more of each with ambient occlusion (its field). Fog and GPU skinning add none: the fog's buffer is always in the layout, and skinning runs in a compute pass of its own. WebGPU guarantees 16 textures, 8 storage buffers and 4 bind groups. A device created below any of the three is refused naming `Quality::lobes` and the three limits. A missing map binds white, or for the direction a 1 × 1 half-float map that leaves the factors unchanged; the Pipeline adds both to the scene once. Each scene edit makes the lobed materials' map bind groups on WebGPU again.
+
+**Lobes in files.** glTF files carry these as `KHR_materials_transmission`, `_volume`, `_ior`, `_sheen`, `_specular` and `_anisotropy`. The [importers](import-report.md) read the factors and the transmission, sheen, specular and anisotropy maps. The engine scene compiler (`compileScene`) draws a map on UV0 without a texture transform, as it requires for the base colour, and refuses a transmission or direction map that shares an image with a colour map, naming the material and the map. The rig compiler (`compileRig`, which the starter uses) draws a map on UV0 without a transform too, so a skinned cloth character keeps its sheen colour and direction maps; it stores a map in sRGB for the sheen and specular colours and in linear for the others, a separate copy when one image serves both. The model viewer draws a map on the material's UV set and transform. Any other map and the thickness map are listed and not drawn: the factor draws across the material. A `Stage` and `render::append` move lobe maps with the model's textures, as they move the colour map. A scene pack or rig stores the lobes as the optional `LOBE` chunk of its `SCENE002` extension table ([layout](../../engine/assets/README.md#material-lobes-the-lobe-chunk)). A reader without it skips the chunk and draws the base material; version 1 packs never carry lobes.
+
+**Glass in fog.** In [volumetric fog](../fog.md) and with `Lighting::fogDensity` the scene copy holds the fog in front of the opaque surfaces, and the glass surface adds the fog in front of itself, so the glass passes the copy minus that front fog: what is seen through clear glass matches the fogged scene without it. kit-check compares a fogged terrain through a clear pane (transmission 1, specular 0, roughness 0) with the frame without the pane: within 1 code on both backends, with volumetric fog at 1 and 4 samples, with the sun map, cascades and a point light's shadow pages, and with `fogDensity`. Adding the front fog twice missed by 27 codes with volumetric fog and by 28 with `fogDensity`. The distance fog is not added to the clear colour, so where clear glass is in front of the sky and the fog is brighter than the sky in a channel, that channel is darker through the glass.
+
+**Glass on a GPU-skinned character.** With GPU skinning (a Stage with `Skin::gpu` and `Quality::skinning = stage.skinning()`) a posed character's own materials can be glass, cloth or brushed metal, and lobed models beside it draw as elsewhere. The skinning shader writes the posed vertices that every program reads, and the lobe factors travel with each draw's instance, so the colour, light and shadow programs see both. kit-check poses the starter robot on the GPU, gives its body transmission 1 and its trim sheen, and compares them with a static copy posed on the CPU at three poses: they match to the byte on both backends. The glass body casts no shadow and the sheen trim a full one, following the pose on the sun map, pages and cascades. The character beside a clear pane, a sheen sphere and an anisotropic sphere is unchanged by turning lobes on, at 1 and 4 samples with the sun map and cascades. [Hills](../../examples/hills/README.md) shows a glass pane beside its GPU-posed robot with `HILLS=glass`.
+
+**Lobes on terrain.** On [textured terrain](../terrain.md#layers) lobed meshes and glass draw in the same pass as the layers. Lobes on a terrain layer are refused naming the layer and `Material::lobes`. On WebGPU each program binds its own group 2 before drawing. The copy stays in group 0. On D3D12 the Pipeline restores the copy in the `MAPS` table after a layered run. kit-check draws spheres with sheen and anisotropy on a layered terrain and glass in front of it, terrain first and lobed first, at 1 and 4 samples, with the sun map and with cascades.
+
+**Exposure and bloom.** The scene stores colour at the view's pre-exposure (see [exposure](../exposure.md)), and the scene copy holds the same values, so glass adds what is behind it without exposing it again. Glass shows the scene behind it at the same brightness as the uncovered scene at every exposure, with automatic exposure and with HDR output; kit-check checks gains of 0.5, 1 and 2 against the CPU, and glass that skipped the gain misses by 25 to 32 codes. The [bloom pyramid](../finish.md#bloom-pyramid) reads the resolved image after the transmissive and blended surfaces. Glass and sheen add no light that is not in the scene or the sun: transmission passes at most the copied scene, and sheen peaks below the stock specular highlight. The pyramid has no firefly filter, so a bright refracted highlight spreads as the same highlight would without glass.
+
+## Your own shaders
+
+Guide: [Write your own surface shader](../shaders.md).
+
+**Units and scale.** The Pipeline grows the world bounds by the declared reach times the draw's largest stretch, so a non-uniform scale such as (0.5, 2, 1) is covered by its long axis.
+
+**Why seams stay closed.** A hard edge, a UV seam or the join between two parts stores the same position twice, with a different normal or UV. Vertices that share a position must move the same way, so the offset is derived from `position`, `time` and `parameters` only. The starter's wobble pushes away from the model's vertical axis for this reason. Moving the normal and tangent with the shape needs the derivative of the offset. The [wobble](../../examples/starter/template/shaders/wobble.slang) shows the Jacobian and its cofactor, which turns the normal.
+
+**Every pass sees the same shape.** The camera pass (`material-<name>-scene-vs`), the sun map (`-light-vs`) and the shadow pages (`-page-vs`) run the function, so the sun and local shadows follow the moved surface. The same programs serve 1 and 4 samples, display targets and the layer view. The forward `Device` draws the rest shape.
+
+**Motion vectors.** The vertex program evaluates displacement twice using the current and previous position, time, parameters and mesh origin. Pipeline remembers each draw's parameters per view. With [temporal reconstruction](../lighting-motion.md), switching a vertex function, editing a draw or changing its history stamp rejects that draw's previous sample. Both evaluations use the current `normal`, `tangent`, `uv` and `color`. For accurate motion, derive displacement from position, time, parameters and origin.
+
+**Bounds in detail.** Culling, the sun map's caster list and the choice of shadow pages use the world bounds grown by `Material::displacement` times the draw's largest stretch. It must be from 0 to 10000 mesh units. `MeshBuilder::material` and `prepare` reject anything else, or a reach that is not finite in world space, and name the material. Moving a vertex further than declared is a host error. The camera then culls the draw when its rest bounds leave the view. The sun map loses its shadow when the rest bounds leave the sun box. A shadow page draws the surface only if the rest bounds reach the page, so the shadow vanishes under a page that does not hold them, and can remain from a coarse page that does. Which one you get changes as the camera moves.
+
+**Order.** CPU skinning, morphs and GPU skinning come first. The function then moves the posed vertex.
+
+**Measured cost.** kit-check measures the shadow-page cost of a moving surface: with the wave 24 m from the camera, 4 of 10 pages redraw when it moves and none when it stops. kit-check [compares a travelling wave](../../examples/kit-check/README.md#moving-surfaces) with the analytic curve on both GPU backends.
+
+**Other engines.** The hook works in the same space as shipped engines: the Position block of Unity's [Shader Graph vertex context](https://docs.unity3d.com/Packages/com.unity.shadergraph@17.0/manual/Built-In-Blocks.html) is an object-space position, and Godot's [`VERTEX` in `vertex()`](https://docs.godotengine.org/en/stable/tutorials/shaders/shader_reference/spatial_shader.html) is in model space by default. Both pages leave culling bounds and motion vectors to other settings.
+
+[kit-check](../../examples/kit-check/README.md) compares the surface shader paths on both GPU backends.
+
+## Built-in shapes
+
+Guide: [Build a mesh from a shape](../primitives.md).
+
+**What the tests check.** The [topology and material controls](../../engine/render/primitives-tests.cpp) check winding, matching edge positions on closed shapes, tangent frames, UV orientation and the three cylinder sections of the drum example. They also time CPU construction of a 256 × 128 sphere, including allocation and validation. The 33,151 vertices and 195,072 indices occupy 2,901,952 bytes. Storing all triangle corners separately would take 12,484,608 bytes for vertex data alone. GPU upload, shading and frame time require separate measurements.
+
+**Design references.** The angular controls follow familiar [Three.js sphere](https://threejs.org/docs/pages/SphereGeometry.html) and [cylinder](https://threejs.org/docs/pages/CylinderGeometry.html) concepts. Check axis, angle and UV conventions when porting. [Godot's primitive meshes](https://github.com/godotengine/godot/blob/master/scene/resources/3d/primitive_meshes.cpp) illustrate preallocation and cap separation. RaySynapse samples each angular column once and shares indices across smooth cells. See [PBRT on spherical parameterization](https://pbr-book.org/4ed/Shapes/Spheres) for the pole singularity, [triangle storage](https://pbr-book.org/4ed/Shapes/Triangle_Meshes) for the memory tradeoff and [Lengyel on tangent frames](https://www.terathon.com/lengyel/Lengyel-SelectedPapers.pdf#page=9) for the handedness used to recover the bitangent.
+
+## Paths and outlines
+
+Guide: [Draw paths and outlines](../paths.md).
+
+**What the tests check.** The [CPU checks](../../engine/render/paths-tests.cpp) prepare the brass-trimmed window from the guide. They compare the area of a 6 × 4 panel with two 1 × 2 holes against 20 square units. A concave footprint of area 4 extruded by 0.25 must enclose one cubic unit in either winding. The patch `(u, v, u*v)` needs exactly 24 samples on a 5 × 3 grid. Its unit normals must match normalized `(-v, -u, 1)` within 10⁻⁵. A closed knot must share positions, normals and tangents across its seam.
+
+**How sweeps and tubes orient their section.** The frame follows [Hanson and Ma's parallel transport method](https://hdl.handle.net/2022/34260) to avoid a flip at zero curvature. Like [Three.js](https://github.com/mrdoob/three.js/blob/dev/src/extras/core/Curve.js), it corrects residual rotation on closed curves. Here the correction follows distance, including between uneven samples. Compare [VTK's sliding normals and length coordinates](https://github.com/Kitware/VTK/blob/master/Filters/Core/vtkTubeFilter.cxx).
+
+**How polygons are triangulated.** For polygons see [Eberly's ear clipping analysis](https://www.geometrictools.com/Documentation/TriangulationByEarClipping.pdf) and [Mapbox Earcut](https://github.com/mapbox/earcut). Each proposed bridge to a hole is checked for visibility before clipping.
+
+## Animation graph
+
+Guide: [Drive a character with an animation graph](../animation-graph.md). See also the [technical notes on how it was chosen](measurements.md#animation-graph-172).
+
+**In the starter.** Idle blends into Walk as the speed eases in and blends back when the key is released. When the robot turns on the spot it plays Turn with one wheel rolling forward and the other back, at a rate proportional to how fast it turns and backward for a right turn. The head and chest turn to look at the camera. Press backtick and fly around: the head follows the flying camera while it is in front of the robot.
+
+**Triggers in detail.** In the update when a transition fires on a trigger, every layer that tests it sees it, whichever layer comes first. It clears at the end of that update. The update in which a trigger was set always tests it. `reset(index)` clears it at once, for example when the jump it asked for is no longer possible.
+
+**States.** A one-shot that plays backward starts at its end, also as the entry state.
+
+**Blend spaces.** In 1D the two samples either side of the value blend linearly. Below the first or above the last sample the nearest one plays alone. In 2D the samples are triangulated once when the graph is built (Delaunay). Inside a triangle the three corners blend with barycentric weights. Outside the samples the point moves to the nearest edge. Weights never go negative and sum to one.
+
+**Phase.** All samples share one normalized time. A 0.8 s walk and a 1.2 s run blended half and half both take 1.0 s per cycle. Each update the phase advances by the time step divided by the weighted mean of the sample durations.
+
+**Transitions.** Each update a layer advances its states, then tests transitions out of the current state and from any state, highest priority first. The source keeps playing during the blend. When a higher-priority transition interrupts a blend, the pose the blend shows at that moment is held and blended into the new destination. The held pose does not move, so a long blend from it looks briefly frozen. Its root motion keeps the velocity it had when it froze, so a character moved by root motion does not brake. Interruptions and reloads hold the shown pose rather than inertializing it.
+
+**Blend.** Translations and scales are mixed linearly. Rotations take a normalized linear blend along the shorter arc. Morph weights are mixed linearly.
+
+**Layers.** The base layer has weight 1. A joint's mask weight covers its subtree by default. Joints outside the mask keep the base pose bit for bit. An unmasked layer blends morph weights with its weight. A layer whose weight is zero keeps its clock, transitions and markers but is not sampled.
+
+**Markers.** Markers fire in order, across loops and with any time step, including steps longer than the clip. One update fires the markers of at most five passes through a clip, so a longer step, such as resuming after a pause, skips the later loops' markers. A marker exactly at the start fires when the state is entered. In a blend space markers fire from the shared phase, each once, from the samples that have weight. With `reverseEvents(true)` a backward state fires its markers in reverse order. Event names borrow from the graph. The event list is reserved for the most markers one update can fire. The rig format has no place for markers, so the importer does not read them from a file.
+
+**Root motion.** The returned translation and turn are blended with the same weights as the pose. The root joint keeps its starting horizontal position and heading. A blend space blends its samples' travel with their weights, a transition blends both states' travel, and a step over several loops composes them. An interrupted blend and a reload keep the root velocity of the pose they froze. The in-place pose keeps the starting offset of the root. Unlike `sampleCues`, which refuses more than 4,096 hits, the graph keeps playing past 4,096 loops in one update.
+
+**IK.** Goals are in the character's own space. Weight 0 leaves the pose untouched. In a look chain each joint takes an equal share of the remaining turn and the last one takes the rest. The twist already in the pose is kept.
+
+**Stage.** A driven player keeps its pose through `advance`. Stage reports the driven layout to the pipeline, which is why `effects.packedMotion` stays unset.
+
+**Reload.** When a new graph fails to build, the animator never saw it.
+
+**Allocations.** A test counts allocations over 2,000 updates and in a 60 s step and finds none.
+
+## Play an animation
+
+Guide: [Play a skeletal animation](../playback.md).
+
+**The ribbon** is a diagnostic fixture.
+
+**Formats.** The [browser viewer](../../examples/model-viewer/README.md) shows a dropped GLB in its rest pose. The starter's loader reads the file signature, so its build directory can use `.pack` for both formats. When you copy an animated starter pack to a `.rig` name, keep the original in place. A standalone `.rig` still works in the viewer with a stage.
+
+**Relay.** [Relay](../../examples/relay/README.md) builds a telegraph key from Blender and drives it with the same public animation API. Press **Space** to blend the actions while watching the contacts and **Tab** to replace the key.
+
+**Viewer details.** In your own loop, resume after `clips.setPlaying(false)` with `clips.setPlaying(true)`. Use an inactive player for static scenes. Default skinning preserves vertex RGBA. Actor draw bounds follow each pose even when the viewer bounds leave space around the model. Remove the query string or open the example again to return to the static camera.
+
+**Stage and take clocks.** During a camera take, **J/L** step whole camera frames. The take drives animation even if orbit was paused. **M/N** still change clips. Reversing time or switching clocks resamples the selected clip at the destination time.
+
+**Keep the camera take, step by step.** Press **Shift+U** once before replacing the stage copy: the take stays paused at frame 38. Wait for Studio to settle, then replace the copy and press **Shift+U** again. Step back with **J** and forward with **L**. Resume with **P**. Press **backtick** to hold the take in free flight. **Backtick** returns to the take and resumes it if it was playing. **T** returns to the previous orbit clock.
+
+**The compiler replaces the rig file in one step.**
+
+**Rig checker limits** are inspection limits, not limits of the player.
+
+**Held-pose reuse in Relay.** Press **C** in [Relay](../../examples/relay/README.md) to disable [held-pose reuse](../../engine/animation/README.md#skip-a-held-pose). The image should stay the same.
+
+**Compare edits across a reload.** Press **N** to select an action and **L** to pause and step. Check its name in the window title or browser inspector. Reorder the actions in Blender, export, recompile and press **Shift+U**. The clip number can change. The name, playback speed, play or pause state and fraction of the clip stay the same. Halfway through a two-second action becomes two seconds into a four-second edit. A zero-duration clip starts at zero. To test a transition, press **M** and then **Shift+U** during the fade. Try the same edit in Relay with **Space** and **Shift+U**. For another player path on Windows, change the compiler's output argument to match.
+
+**The reload check.** The [reload check](viewer-review.md#check-a-live-replacement) exercises both refusal and recovery. For the Chromium check, put the original ticket in a fresh player copy at `out/ticket/web` and run the following. Inspect the changed image alongside the restored one. The check also tries a broken rig and a stage without a camera track.
+
+```sh
+node examples/model-viewer/review/reload.mjs --player out/ticket/web --stage examples/night-line/ticket-stamp.stage --rig out/ticket/arc/ticket.rig --shot 38 --out out/review-ticket
+```
+
+**What the rig checker computes.** The [checker](../../examples/model-viewer/pose-oracle.cpp) samples each clip at 60 Hz including its exact end, then blends into the next clip for a quarter second, wrapping from last to first. It uses the player's local transforms and morph weights. It independently computes joint matrices, normalized weighted skinning and inverse-transpose normals in double precision. This leaves track interpolation and the importer's interpretation of the source for a separate authoring-tool comparison. It checks positions within 0.1 mm, normals within 0.5°, exact packed previous positions, and containment by live and clip bounds.
+
+**Several UV maps.** After selecting the intended map, check its colour and normal detail on both sides of a fold.
+
+**Surface reconstruction** in the ticket runs on the CPU after skinning and before upload.
+
+## Skinning
+
+Guide: [GPU skeletal skinning](../skinning.md).
+
+**Tests.** [skinning-tests.cpp](../../engine/animation/skinning-tests.cpp) exercises the adapter in `animation/skinning.hpp`. The portable test compares a CPU reference of the GPU data layout with `Player::skin`. It does not run the shader. The [skinning probe](../../examples/skin-probe/README.md) runs it on hardware with one fixed scene. The [stage check](../../examples/stage-check/README.md) runs a setup that grows, moves and shrinks, through the window, a render target and the second raster profile, and compares every frame with CPU skinning. Neither covers ray tracing. The [motion replay](../../examples/kit-check/README.md#reproject-the-previous-pose) checks two cameras with one crowd.
+
+**Why linear blend skinning.** Each palette matrix is the joint transform times its inverse bind matrix, as in the [glTF skinning tutorial](https://github.khronos.org/glTF-Tutorials/gltfTutorial/gltfTutorial_020_Skins.html). Blending these matrices linearly follows the same method as `Player::skin`. It can lose volume under large rotations, as described in the [direct methods course notes](https://skinning.org/direct-methods.pdf). [Dual quaternions](https://dcgi.felk.cvut.cz/home/zara/papers/KavanEtAll-TOG08.pdf) avoid that loss for rigid joints but need two phases to support scale and shear (§4.2). Linear blending handles both in one pass.
+
+**Same algorithm as the CPU path.** Weights are renormalized like the CPU path. Both blend affine matrices, use cofactor normals, orthogonalize the tangent and flip handedness on reflection.
+
+**Rig tags.** Because `animation::skinActor` tags the actor with its `Rig` address, `writePose` returns `GpuPose::invalid` for any other rig, even one of the same size.
+
+**Following a moved tail.** Actors keep their place relative to the start of the tail.
+
+**Palette uploads.** D3D12 writes the palette buffer of the current fenced frame slot. WebGPU uses ordered queue writes.
+
+**Packed motion.** The prior pose is the last one successfully submitted. The first frame and a direct window reset use the current pose instead.
+
+**Shape changes.** With temporal reconstruction and packed motion, each thread reads the previous position from its own output slot before replacing it. This needs 48 bytes per joint plus the profile, with no second position buffer. On buffer growth, an actor restart or addition, or a retry after an interrupted dispatch, the whole batch uses both palettes again. A simultaneous change of shape then has no vector of its own.
+
+**Ray tracing.** The D3D12 code refits the tail BLAS after a copy. This combination is unverified.
+
+**GPU-only results.** Skinned vertices are not read back and are not authoritative for CPU collisions or picking. With packed motion COLOR holds the previous position and RGB8.
+
+**Moving the tail.** A typical reason to move the tail is to make room below it for static meshes. `restart` makes the next frame draw the actor without motion. `scene.poser` makes a pipeline or forward Device without this setup throw `std::invalid_argument`. When a rig exceeds the reserved layout, rebuild or return to CPU poses.
+
+## Skinned vertex ranges
+
+Guide: [Incremental skinned vertex uploads](../skin-ranges.md).
+
+**D3D12 uploads.** Each frame slot waits for its fence, then reserves upload memory before opening its command list. It packs disjoint source ranges together. Capacity grows to a power of two, capped at the complete tail.
+
+**The history ring.** The compact history is a ring of 16 entries of 8 bytes (first vertex and count) plus one 64-bit `recorded` revision. It takes 136 bytes in every scene and never allocates. Entries hold no revision number, so they count only relative to `recorded`. Recording a new revision replaces one entry. Only a gap or rollback clears the ring. Aggregate initialization such as `scene.deform = {firstDraw, firstVertex, revision}` still compiles and starts with an empty history.
+
+**Why a ring keyed by revision.** Three.js merges pending update ranges of one attribute in [`WebGLAttributes`](https://github.com/mrdoob/three.js/blob/dev/src/renderers/webgl/WebGLAttributes.js#L81-L109) and keeps the list until upload. RaySynapse instead keys a fixed ring by revision, so several devices can each catch up from their own last commit.
+
+**Tests.**
+
+- `engine/device/tests.cpp` (`skinRanges`) covers the history footprint, multiple actors, adjacent and reversed ranges, lagging devices, retries, poisoned revisions in both orders, legacy revisions, rollback, history overflow, fragmentation and the topology guard.
+- `engine/animation/skin-range-tests.cpp` takes a rig pack path as its only argument. It appends two copies of that pack and checks real publication, rejected players, clearing after a legacy revision and the bounded history.
+- `engine/animation/import-tests.cpp` (`heldPose`) checks that `SkinCache` records the published actor range, that exact repeats leave the revision and history unchanged and that adjacent actors record consecutive ranges.
+
+## Pick, pool and attach
+
+Guide: [Spawn, style and pick actors](../gameplay.md).
+
+**Motion history.** Each renderer remembers the last spawn or teleport it saw for every draw. On a change it sets `Instance::previous` to the current transform for one frame. Other actors keep their history.
+
+**Handles.** An `Actor` carries a World identity, a slot and a generation.
+
+**Visibility.** Node visibility applies to both the render policy and the picker.
+
+**Tests.** The [tests](../../engine/render/gameplay-tests.cpp) cover handles, rejected input, visibility, fades, shadow page updates, two-view history, indexed and linear picks, recovery and attachments. They link only `engine::render`. Use a C++23 toolchain.
+
+```sh
+cmake -S engine -B out/gameplay -DCMAKE_BUILD_TYPE=Release
+cmake --build out/gameplay --config Release --target engine-gameplay-tests
+ctest --test-dir out/gameplay -C Release -R engine-gameplay-tests --output-on-failure
+```
+
+These checks run on the CPU. Inspect fades and motion on your target device before shipping.
+
+## Levels from Blender
+
+Guide: [Build a level in Blender](../levels.md).
+
+**Copies and draws.** Linked duplicates share one mesh, so the game loads that mesh once and draws its copies together: one call per model while all its copies are on screen, a few more when some are out of view and culling splits the run. Each model's copies are spawned one after another, so the renderer draws them in one run while they are all on screen.
+
+**Mirrored copies.** A mirrored copy (a negative scale) faces the right way and its normal map's bumps turn with it, so a mirrored linked duplicate stays a copy of the same model.
+
+**Spot fade.** The fade from the inner to the outer cone is the squared ramp KHR_lights_punctual recommends.
+
+**Blender 5 light node trees.** Every light in Blender 5 has a node tree, whether you add it from **Add > Light** or from a script, and the glTF exporter reads the light's colour from that tree's **Emission** node. For a sun it reads the strength from that node too. The node starts white with strength 1, so a light coloured only in the light's panel exports white, and every sun exports at 1 lux. [blender-level.py](../../examples/starter/review/blender-level.py) sets the nodes for its sun, lamp and spot, and [blender-level.mjs](../../examples/starter/review/blender-level.mjs) checks that the level holds their colours and the sun's 3 lux.
+
+**Import cost of the yard.** The yard (5 meshes, 13 KB) takes about half a second on a desktop, and its `.level` is 17 KB. The next build after a live save, for example after a shader edit, imports the changed level once more, about half a second for the yard. `./dev` imports it live outside the build, as it does for models.
+
+**Building a level.** A copy of the model data stays with the level so it can build again, about twice the packs in memory. A level that cannot be built is refused, and the old one stays.
+
+**The report.** The import report lists the placements of every model. To see a refusal, export a file that cannot be used, for example one with a skinned character in it. The game keeps the last level and shows the reason with the object's name.
+
+## Load and spawn models
+
+Guide: [Load, spawn and remove models while the game runs](../stage.md).
+
+**Static copies.** Copies of a static model share one mesh. The stage keeps them next to each other in the scene, so the renderer draws a run of copies in one call. A file that cannot be read throws and leaves the stage as it was.
+
+**Handles.** A model or object belongs to the stage that issued it. A different stage rejects it even if the slot matches or a new stage uses the old address.
+
+**Shape keys on the GPU.** When a copy's weights change the stage sends that copy's vertices again in their new shape. The change of shape itself leaves no motion blur. A copy that was hidden appears in its new pose without a streak, as on the CPU.
+
+**Signal Crossing.** [Signal Crossing](../../examples/stage-check/README.md#signal-crossing) loads and spawns the rig as usual. The example recolours a model and changes its surface properties. It does not replace a texture binding in flight.
+
+### What it costs, measured
+
+Measured on one RTX 4090 workstation with Windows D3D12 and Chromium WebGPU. See the [test log](../progress.md#spawn-and-remove-models-without-a-pause) for the full tables.
+
+- **Moving many copies.** 5,000 separately moving copies of 16 models cost 0.8 ms of main-thread time a frame in Chromium.
+- **Growing.** Loading three models never seen before and spawning fifteen copies, in a scene that had to grow every time, took one frame of at most 11 ms while the scene held up to 20 MiB and at most 21 ms up to 100 MiB on D3D12. Chromium took at most 8 ms and 16 ms. A usual frame was 6.9 ms.
+- **Scenery beside a crowd.** In the [District](../../examples/district/README.md) level a city block that arrived beside 114 robots took 56 ms on the test computer, because every animated vertex had to move up.
+
+**One block a frame.** Measured in the District level on the test computer, with 26 blocks of 1.3 MiB each:
+
+| | Windows D3D12 | Chromium WebGPU |
+|---|---:|---:|
+| Longest frame, one block a frame | 4.5 ms | 7.1 ms |
+| Longest frame, all 26 in one frame | 49.5 ms | 30.8 ms |
+
+The same holds for a crowd. Six robots a frame stayed under one frame of a 60 Hz display on both players.
+
+**GPU or CPU posing.** In the [District](../../examples/district/README.md#measured) level 127 robots of about 6,400 vertices each took 1.2 ms of program time a frame posed on the GPU and 11.6 ms posed on the CPU, on Windows with an RTX 4090. In Chromium it was 2.0 ms and 12.9 ms. GPU posing reserved 192 MiB for them and CPU posing nothing.
+
+**Same picture.** On the test computer the [stage check](../../examples/stage-check/README.md) drew frames posed on the GPU and on the CPU without one differing pixel, on D3D12 and in Chromium, through the window, a render target and the second raster profile. Two views drawn in one frame, such as a monitor and the main view, use one pose. Each matched the same view drawn alone, pixel for pixel, on both players.
+
+### Check it
+
+`engine-stage-tests` covers handles, budgets, reuse and 4,000 random operations without a GPU. `make portable` runs it. [stage-check](../../examples/stage-check/README.md) grows a scene on a GPU and compares the frames with a scene uploaded at once, on D3D12 and WebGPU.
+
+### Detail cut from the guide's steps
+
+- The starter keeps existing copies when an unrelated model changes.
+- The pipeline infers `effects.packedMotion` from Stage. Setting it to false explicitly overrides that choice.
+- `sync` returns an empty optional if there are no edits.
+- Keep the whole handle value in memory. Borrowed `std::string_view`s stay valid across other `load()`, `spawn()` and `remove()` calls. Loading another model can reallocate the scene's material storage.
+- After `retexture`, shadows cut out by the old image are drawn again. The material gets its own texture the first time and later calls reuse that texture.
+- The reversed index set of mirrored copies is returned by `unload`.
+- Animated copies live after everything else in the scene, which is why a static model that arrives without spare room moves every animated vertex up. `stage.stats().moves` counts those moves.
+- The Stage owns the GPU skinning data for the pipeline's whole lifetime.
+
+## Recover from a bad edit
+
+Guide: [Recover animation and bound a Stage edit](../stage-recovery.md).
+
+**How a pose is published.** The CPU path keeps a single reusable scratch buffer sized to the largest animated copy spawned so far. It checks each result and copies the complete pose to the scene. When a moving copy freezes, the stage publishes a range only if previous positions need clearing. The GPU path checks new joint matrices and shape changes together before publishing. It rejects extreme coordinates or transforms that could overflow the conservative bound. A device error still follows the renderer's own recovery path.
+
+**What `editBytes` charges.** Each GPU spawn charges one complete set of rest vertices and skin influences, even when reusing space. The device reads these at draw time.
+
+**Reproduce the checks.** From the checkout run `make portable`. The [Stage tests](../../engine/stage/tests.cpp) exercise a finite input whose last morph overflows, an unbound player, a second healthy copy, motion after recovery and an over-budget edit retried at its exact byte count. Both CPU poses and GPU palette preparation run in this test without a graphics device. Use [the device checks](../../examples/stage-check/README.md) to verify actual rendering.
+
+## Streaming
+
+Guide: [Stream live meshes](../streaming.md).
+
+**Partial replacement.** A partial replacement writes into a hidden page. The old version stays visible until the last triangle and its material and maps can all publish together. Unused triangles in a page collapse to a vertex inside the new bounds.
+
+**Texture submission.** The stream submits the complete active map set whenever an image or mapped page changes. It reserves a flat normal binding at construction and applies normal scale only when that channel is populated.
+
+**Motion history of the prefix.** The optional prefix uses ordinary vertex colour and carries no previous positions. See [the page replacement test](../../examples/kit-check/README.md#reproject-the-previous-pose).
+
+**How a flush is charged.** `Stats::bytes` accounts for the device's whole-tail copy at 75% coverage. [D3D12 staging](../skin-ranges.md#fallback-limits) grows with changed ranges. A device that skips submissions can catch up with a larger copy.
+
+**How maps are admitted.** The stream and device share [one admission check](../../engine/render/map-charges.hpp) for a 96 MiB map set. It pads rows to 256 bytes, starts mips at 512-byte offsets and rounds each image up to 64 KiB. The stream reserves the larger resident or queued charge per slot independently of the raw limit. The device also tracks a 512 MiB outstanding allowance.
+
+**What was tested.** The [CPU tests](../../engine/render/stream-tests.cpp) exercise pressure, delayed completion, failed admission, visibility and 108,000 simulated ticks. Real-time pacing and adapter memory require a separate hardware run.
+
+### Why pages stay allocated
+
+[Three.js update ranges](https://threejs.org/docs/pages/BufferAttribute.html#updateRanges) and [Godot vertex regions](https://docs.godotengine.org/en/stable/classes/class_arraymesh.html#class-arraymesh-method-surface-update-vertex-region) illustrate partial buffer updates. RaySynapse records each range in the [scene revision history](../../engine/render/scene.hpp). Each device reads its own [pending ranges](../../engine/device/transport.cpp). The spare page protects the visible mesh during a multi-frame upload. It does not replace GPU synchronization.
+
+Native [frame slots](../../engine/device/d3d12/slot.hpp) wait on [D3D12 fences](https://learn.microsoft.com/en-us/windows/win32/direct3d12/fence-based-resource-management) before staging memory is reused. [Map resources](../../engine/device/map-budget.hpp) remain held through the last referencing submission. [WebGPU writes](https://www.w3.org/TR/webgpu/#dom-gpuqueue-writebuffer) copy the source bytes and run in queue order. Its [map registry](../../engine/device/webgpu/map-scene.hpp) waits for submitted GPU work before releasing the reservation. Return to the browser event loop between frames.
+
+### Detail cut from the guide's steps
+
+- A newly published page drops the old image even when it occupies the same depth. Other draws retain their motion. Streamed draws use the world's scene layers.
+- For picking, `world.touch()` after stream changes also covers a texture-only publication that releases a waiting page without another vertex write.
+- Multiple animated draws can share vertices. The stream appends its own mesh pages after the animated prefix. Omit the prefix entirely for a page-only stream. The source span of `publishVertices` can go out of scope after the call. Do not mix in a separate animation writer or packed previous positions on the same range.
+- The device may copy the whole dynamic range if the recorded history cannot describe all pending edits.
+- A visible small mesh still incurs the page's full index count. Split larger areas at authoring time.
+- `textureBytes` counts both copies of a slot because resident and queued maps may coexist. `maps` also throws `std::length_error` when the padded allocation limit is exceeded. The stream copies the pixels.
+- Track elapsed time separately from the payload budget.
+- After `stream.clearMaps(pipeline)` the next flush proceeds with flat bindings. A failed reset leaves the stream unchanged. Repeating a batch the device rejected with `std::invalid_argument` can stall every update behind it.
+
+## Large worlds
+
+Guide: [World coordinates, streaming and editing](../../engine/world/README.md).
+
+**Why a local frame keeps precision.** The `LocalFrame` path preserves the precision of the original root and avoids adding fine offsets at its larger magnitude. It cannot restore information already discarded by a source file. A split cannot recover detail the source already lost.
+
+**Stale reads.** A stale completion releases its IO permit without publishing.
+
+### Replay geometry and texture streaming independently
+
+The [residency test](../../engine/world/residency-tests.cpp) builds an instrument archive in a temporary directory, streams it and removes it. Reproduce the CPU comparison from the repository root in a C++23 developer shell. Use a fresh output filename for each export.
+
+```sh
+cmake -S engine -B out/residency-control/native -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+cmake --build out/residency-control/native --target engine-residency-tests
+ctest --test-dir out/residency-control/native -V -R "^engine-residency-tests$" --no-tests=error
+out/residency-control/native/engine-residency-tests --packet out/residency-control/paired.bin
+```
+
+On Windows use the `.exe` suffix. For a Node repeat, configure with `emcmake cmake` under `out/residency-control/web`, then build and test in that directory. Export packets from native builds. A checksum failure means the publication order or data changed. Inspect the first divergent tick before changing the recorded checksum.
+
+The 328 ticks cover 177 synthetic instruments in two sparse rows of 32 m cells, including negative coordinates. Each object has independent triangle and RGBA8 pages. The loader keeps a two-triangle profile and a single texel per object available until **both** pages arrive. Native reads run on workers. Node uses the Wasm virtual filesystem on one thread. The test delivers results after two to five fixed ticks by page ID, waiting at that boundary if needed. These are deterministic traffic counts. They cannot establish disk latency or frame pacing.
+
+On 16 December 2026 the native MSVC Release, AddressSanitizer and Emscripten/Node runs agreed on all 673 visible object samples. The streaming cases allowed 18 slots, 32 KiB of selected payload and six pending reads. The permanent fallback adds 13,452 bytes. Counts exclude container overhead, the independent reference, the archive and replay recording.
+
+| Selection | Reads | Bytes read | Peak selected bytes | Peak staging bytes | Fallback samples | Stale reads rejected |
+|---|---:|---:|---:|---:|---:|---:|
+| Load everything up front | 354 | 552,992 | 552,992 | 0 | 0 | 0 |
+| Read every visible pair synchronously each tick | 1,346 | 2,042,056 | 0 | 12,824 | 0 | 0 |
+| Request only visible pages | 213 | 334,296 | 12,824 | 11,584 | 475 | 8 |
+| Eight-cell ring | 242 | 378,448 | 32,680 | 13,448 | 34 | 8 |
+| Shift that ring by six ticks of velocity | 260 | 409,656 | 32,680 | 12,608 | 35 | 10 |
+
+Both prefetch policies protect the visible cells first. Neither needed a fallback in the first 12 ticks of reversal or at the landing announced by a second source 16 ticks ahead. At tick 296 an unannounced cut also corrupts the central instrument's first texture read. All three streaming cases rejected it, retried and delivered full visible detail by tick 305. The ring used 31,208 fewer bytes than the velocity lead for one fewer fallback on this trace. Test other travel speeds and IO distributions before adopting a predictor. The test rejects omitted and duplicate submissions, stale textures and mixed detail. It checks every published page byte against the reference.
+
+### RMS1 replay packet
+
+Version 2 of the ring trace is 963,892 bytes, SHA-256 `170ff6f8cd4db0012032779e1aad4cf8191325e490da77c89dd0491498aff371`. All fields are little-endian 32-bit words. Only cell indices are signed. Each CRC is IEEE CRC-32 of the payload bytes alone.
+
+1. Header `[0x31534D52, 2, 328 ticks, 18 dynamic slots, 177 objects, 6 upload limit]`.
+2. Permanent pairs in object order. Each record contains `[slot, object, meshWords, mapSide, meshCRC, mapCRC]`, then the mesh and `mapSide²` RGBA8 texels. Slots start at 18. Meshes contain unindexed XYZ triangles in millimetres. Each coarse mesh has 18 words and one texel.
+3. For each tick read `[tick, uploadCount, drawCount]`. Apply every `[slot, object, kind, words, CRC]` upload followed by its payload. Kind 0 is a mesh of up to 468 words. Kind 1 is a square texture with side 8, 16, 24 or 32. Each draw is `[object, meshSlot, mapSlot, cellX, cellZ]`. Object IDs start at zero. Expect 233 committed uploads, 639 fine draws and 34 fallback draws. Failed and stale requests never publish.
+4. Full detail pairs in the same format as the permanent records start at slot 195. For an exact device control, render from these immutable pairs for the fine draws and from the permanent pairs for the fallback draws. A separate all-fine comparison measures the cost in detail during loading.
+
+### Verify
+
+Configure the engine with `BUILD_TESTING=ON` and `ENGINE_BUILD_EDITOR=ON`, then build and run CTest. The [coordinate tests](../../engine/world/coordinates-tests.cpp) and [document tests](../../engine/editor/world-tests.cpp) accept `--benchmark` for warmed CPU measurements. [Residency tests](../../engine/world/residency-tests.cpp) exercise request retirement and capacity. These tests run without a graphics device. Check each integration separately with stationary and moving views, boundaries in both directions, a teleport, pending reads, unload, redo, restart and malformed saves.
+
+Save and import remain explicit operations. The writer emits the ordered version 1 records into a single output stream. The reader constructs an isolated candidate before publishing edits. Preserve the previous file until a complete temporary write and replacement succeed. Large files can exceed an interactive frame. Keep disk operations off frame-critical work, and do not read and mutate a live document concurrently. The large-document replay covers native and Wasm controls.
+
+## Terrain
+
+Guide: [Heightfield terrain](../terrain.md). See also the [technical notes](measurements.md#terrain-202).
+
+**Measured cost.** Drawing the 1 km heightfield adds 0.07–0.27 ms at 1672 × 941 with four cascades on the RTX 4090 ([how this was measured](measurements.md#terrain-164)). A 64 × 64 edit of the 1 km test terrain marks 3 chunks: 0.22 MiB. In the CPU test a 6 × 5 edit marks the 4 chunks that change. A repeat `setTerrainLayers` upload took 11.7 ms on D3D12, most of a 60 Hz frame.
+
+### Level of detail and its error limit
+
+The grid is split into a quadtree of chunks. A chunk at level 0 has one vertex per sample. Each level up doubles the step, so every chunk has the same `(chunk + 1)²` vertices. `update` starts from the root and splits the chunk whose projected error is largest until every drawn chunk is within `pixelError` or the slots run out. A chunk's error is the largest vertical distance between its mesh and the finest surface under it, in metres. Its projected error is that distance times the view height over `2 tan(fovY / 2)`, divided by the distance from the eye to the chunk's box, in pixels. For a parallel lens it is the view height over `orthoHeight`.
+
+The whole terrain is always covered, also behind the camera, so the sun still has casters there. If the slots run out first, `TerrainCost::limited` is true and the worst projected error is in `TerrainCost::worstError`.
+
+Neighbouring chunks at different levels meet with a crack along their shared edge. Each chunk hangs a **skirt** below its edges, deep enough to reach the lowest level's surface there plus one of its cells. A skirt lies under the ground, inside the solid hill, so it fills the gap without changing the silhouette or the shadows. The skirt's triangles face both ways, so the material must be opaque and single-sided: a blended or double-sided material is refused by name. The skirts are a fifth of each chunk's triangles: 512 of 2,560 at the default chunk. Facing them one way only would save half of that, but draw order then decides more seam pixels: up to 12 in a frame instead of 1 in the kit-check flight.
+
+Vertex normals come from the finest heights at every level, so two chunks of different levels give their shared vertices the same normal and the light does not step along their border. A coarse chunk's normals still interpolate across its large triangles.
+
+A chunk changes level at once, without morphing. With the default 2 px limit a ridge's silhouette moves by at most about 2 px when the camera crosses a level border.
+
+**One cut for every view.** `update` chooses the chunks for one camera. A second view drawn in the same frame, such as a render target with another camera, a mirror or a minimap, draws the chunks chosen for that camera. Far from it, the second view can show up to `pixelError` pixels of error times the ratio of the distances.
+
+### Queries
+
+- `height(x, z)` returns the drawn finest surface's height in metres at a world position, or nothing outside the grid. It interpolates on the same two triangles per cell as the mesh, split along the diagonal from (c, r) to (c + 1, r + 1), so a character stands exactly on what is drawn. Bilinear interpolation would differ by up to 3 cm on the test hills.
+- `normal(x, z)` returns the drawn finest surface's unit normal, interpolated like the vertex normals.
+- `raycast(ray)` walks the cells along the ray and returns the nearest hit on the finest surface within `Ray::distance`: distance in metres, position and normal.
+
+The queries (`height`, `normal`, `raycast`) only read. `update`, `edit` and `paint` write.
+
+### Edits
+
+`edit` and `paint` recompute the chunk errors in the rectangle and mark every drawn chunk whose vertices change: vertices on the edited samples, normals one sample around, and skirts whose edge lies within a cell of an edited sample of each level. The next `sync` sends only those chunks.
+
+### Memory and input
+
+Slot geometry, `slots × (chunkVertices × 64 B + chunkIndices × 4 B)`, is capped at 128 MiB (`Terrain::maxSlotBytes`) so it fits a WebGPU storage binding beside the rest of the scene. The slots are the smaller of `chunks` and the number of chunks the grid has. The CPU side is bounded by the grid: at most 4 B a sample of heights, under 2 B a sample of chunk tables at `chunk = 8`, and 10.7 B a sample of weights when given, so the largest grid takes about 1.1 GiB with weights. Each rewritten chunk is 78,144 bytes at the default chunk of 32 quads.
+
+Spans in `Heights` are read only during the constructor. Another input error: `Terrain Heights::weights has 16380 bytes; RGBA8 at one texel a sample needs 4 * columns * rows = 16384`. An empty grid is valid: it draws nothing and every query misses.
+
+The terrain is placed by `Heights::origin` alone. A rotated or scaled terrain is refused: `TerrainScene::update` and `TerrainScene::sync` throw if a chunk node's transform is not the identity, and `TerrainModel::update` throws if its Stage copy was moved. Every bound the terrain reports, every query and every drawn vertex is in world metres.
+
+**The material.** It must be opaque and single-sided. The constructors check it. A Stage caller who later edits the model's material through `stage.materials(model)` is not checked again. A host shader's `materialVertex` displacement moves the drawn ground away from what `height`, `normal` and `raycast` answer: do not displace terrain, or move your characters by the same function.
+
+### Layers in detail
+
+The engine's terrain program samples the weight map as a texture, so a 1 m path keeps its width and contrast however coarse the chunk under it is. [Kit-check](../../examples/kit-check/layers.hpp) has a courtyard set of paving, gravel, moss and sand.
+
+- **Maps.** Each kind (base colour, normal, ORM) goes into one texture array of four layers, so every layer has a map of that kind or none does, and those maps share size, mip count and format. A mismatch is refused naming both layers, what each is and what to change. Sources go through the same format check and transcoder as scene textures: RGBA8 and the device's native block formats as they are, UASTC transcoded on upload with `ENGINE_BASIS_TRANSCODER`. Without the transcoder a UASTC layer is refused before any texture is made, naming the option. The checks ran uncompressed layers only; no UASTC layer has been drawn yet. Normal and ORM maps must be linear. A kind no layer has draws white or flat.
+- **Factors.** Base colour, roughness, metallic and normal scale apply as on a mesh, and the ORM map is occlusion, roughness and metallic in red, green and blue. Blending, double sides, cutoff, emission, clear coat, `reflection`, `unlit`, `shader`, `displacement` and `lobes` are refused naming the layer and the field. The terrain material's own maps and factors are not used, and nor is the vertex colour.
+- **Weights.** The four channels are normalized per pixel; where all are zero layer 0 shows. Weights are read with bilinear filtering between samples, a texel a sample. A terrain without weights is refused. The weight map may be at most 8,192 samples a side.
+- **Coordinates.** Texture coordinates are metres from the terrain's corner over the layer's `tiling`, the same as `Vertex::uv` with `TerrainSettings::tiling`: the stock surface with the same maps and tiling draws the same ground. Maps are projected straight down, so on a slope of angle θ they stretch by 1 / cos θ along the fall line: 1.15 at 30°, 1.41 at 45°, 2 at 60°. Hills' rock bands show it on its steepest faces. Triplanar mapping would take three times the samples and is not provided.
+- **Repetition.** Each layer repeats every `tiling` metres. Hiding the repeat (stochastic tiling, macro variation) is not provided; blend layers of different tilings or paint variation into the weights, and pick tilings and textures that hide it.
+- **Depth.** Layers change no depth or coverage. Shadow pages and cascades draw the terrain's depth as it is, and the sun map and the camera pass read the layers for colour and normals.
+- **Lifetime.** `setTerrainLayers` copies every map and the weights, then waits for the upload on D3D12. Calling it again replaces that material's layers. A new `Pipeline` starts without them. Until it is called the material draws white.
+- **Other effects.** With ambient occlusion layered ground gets no contact shade; stock-material terrain does; terrain still occludes other objects. `Effects::filterNormals` softens fine layer normals as on the stock surface, but the extra pass that averages sun highlights inside a pixel runs on the stock surface only, as for any [host shader](../shaders.md).
+
+On WebGPU the layered camera layout uses three groups, ten sampled textures and four fragment storage buffers. Shadow pages add one texture and one storage buffer. Occlusion adds a storage buffer and reflections add two textures. Occlusion and reflections are mutually exclusive. If the device limit check fails, use a stock material.
+
+**Vertex-colour fallback.** The automated test visualises weights with an unlit material. It does not compile the illustrative host shader in the guide. The weights are divided by 255 into each vertex's colour. A chunk at level L carries the weights filtered over 2^L samples: a 1 m path keeps only about half its contrast at 60 m in the kit-check flight and fades further away.
+
+### What a new pass must do to draw layers
+
+The program is a [host surface shader](../shaders.md) staged under the reserved name `terrain_layers`, so it runs wherever a host shader runs: the camera pass at 1 or 4 samples, the sun map and the shadow page and cascade casters. A pass that draws terrain with layers must:
+
+1. Use the host shader's programs for draws whose material selects `terrain_layers`, split by `detail::splitShaders` as the existing passes are.
+2. Before each run of one material, bind that material's layers: on WebGPU bind group 2 (`TerrainLayerSet::group(material)`) with a pipeline layout of its own group 0, the material layout and `TerrainLayerSet::layout`; on D3D12 point the `MAPS` root table (t10 to t14) at `TerrainLayerSet::first(material)` in the heap the pass uses.
+3. On D3D12, if the pass uses its own descriptor heap, write the layer views into its reserved prefix with `TerrainLayerSet::views`, again after every `setTerrainLayers`.
+4. Depth-only passes need nothing: the page program compiles without the layer resources.
+5. After each run, give bind group 2 and the `MAPS` table back to the pass's own binding, or have each program bind its own before its draws. On WebGPU each lobed draw binds its maps in group 2. Binding 18 in group 0 holds the scene copy. On D3D12 the camera and transmissive passes restore the scene copy after layered runs. Run `kit-check --lobes` in both draw orders.
+
+### What it does not do, and why
+
+- **Holes.** Not supported. Cover an entrance with a mesh or lower the ground under it.
+- **Streaming from disk.** For a world larger than memory, split it into regions and stream each region's heights yourself; give each region its own `Terrain` and `TerrainScene`, and place neighbouring regions so they share their border samples. Their skirts then also cover the seam between regions. [MeshStream](../streaming.md) suits replaceable meshes on top of the ground; the terrain does not write into its pages.
+- **Ray tracing, `Quality::computeBend` and `Quality::materialMaps`.** The chunks change through scene edits, which a Pipeline with any of them does not take.
+- **Forward Device.** `gpu::Device` has no `edit` and would keep the chunks of its first upload. `TerrainScene::sync` does not compile for it: `render::TerrainDevice<gpu::Device>` is false.
+- **Sun cascades under a low sun.** Cascades used to draw dark specks along triangle creases on curved ground under a low sun, and the terrain's coarse chunks showed about three times more than a fine mesh. Since 20 December 2026 the cascade receiver compares each sample with the receiver's own depth where the receiver's plane falls away from the light. Kit check's `--terrain` step now finds 1, 0 and 1 of 27,933 deep-lit pixels dark in its fixed, 4× and Stage modes, down from 63, 44 and 63, on D3D12 and WebGPU. A few specks remain on curved ground in general ([sun shadow limits](../sun-shadows.md#limits)). Hills uses cascades on Medium and High.
+
+## Level of detail
+
+Guide: [Draw distant meshes with fewer triangles](../lod.md).
+
+**Generation.** Generation collapses edges in order of [quadric error](https://www.cs.cmu.edu/~garland/Papers/quadrics.pdf) and reuses existing vertices, so attributes are never averaged. Extra planes hold borders, seams and material boundaries in place. A collapse is rejected if it changes topology, turns a face too far, folds UVs or empties a section. Triangles with two corners at the same position appear only in level 0.
+
+**Measuring the error.** After each level, the code measures the distance from every original position to nearby simplified faces. It retries twice with a tighter limit before giving up. The [tests](../../engine/render/lod-tests.cpp) compare that error with an exhaustive search and cross the level boundaries in both directions.
+
+## Culling
+
+Guide: [Cull forward draws on the GPU](../culling.md).
+
+**The box test.** Shears, mirrors, moving nodes and orthographic cameras use the exact box corners. The test uses the zero-to-one clip depth of D3D12 and WebGPU. It culls a box that lies wholly between the camera and the near plane, for perspective and orthographic views. A box within a small rounding margin of any clip plane is kept.
+
+**What the cull probe covers.** [Cull probe](../../examples/cull-probe/probe.hpp) alternates a dense view with a nearly empty one and covers moving, sheared, merged and transparent draws. The probe works out the path from the same capability check and planner as the device. The browser page also compares it with the fallback message from the device. The kept counts are calculated on the CPU, not read from the GPU.
+
+**CPU tests.** The [CPU tests](../../engine/device/cull-tests.cpp) cover the shared test, command layout and fallback without a GPU.
+
+## Weather
+
+Guide: [Add rain, snow, dust, fog and fire](../weather.md).
+
+**What `make weather` checks.** The CPU [Renderer](../../engine/render/README.md) builds every frame and the program checks that switches, fog, storage reuse and replay behave as expected.
+
+## GPU particles
+
+Guide: [GPU particles](../gpu-particles.md).
+
+**The point source in detail.** In the example particles rise, drift and bounce. To reverse the wind, call `setMotion` with the same acceleration and restitution and a wind velocity of `{-1, 0, 0}`. The point integrator applies linear drag relative to the flow or wind velocity. The slot number, seed and tick determine random choices. Lowering the active slot limit never reduces the dispatched slot count either. The indirect arguments use zero first vertex and first instance.
+
+**Migration from the earlier experiment.** Recompile host and kernels together. Remove the flake argument from `configure`, omit the wood flag and replace `variationHeat` with `velocityVariation` and your own `style`. Multiply the former emission multiplier by 7.5 to get the point rate. Set acceleration, wind, bounce and launch explicitly.
+
+**The plan records.** Each generation uses five float4 records. The first carries the trigger, count, seed and next generation's first band. The next three hold launch velocity and radius, velocity variation and lifetime, then draw style. The fifth holds the current half-open band range and minimum incoming speed. The final leaf band has no outgoing rule. Triangle vertices start at record 45.
+
+**Who owns a slot.** One invocation owns every slot in a family. Slot `band × roots + root` can only be written by that root. Visiting leaves first lets a child that expires this tick release its slot before another birth. Newly emitted children enter the same frame's sort at age zero. There is no global append race. A full branch drops the new birth even if another branch is empty.
+
+**The tree.** For 129–32,768 triangles the host appends a preorder bounding volume hierarchy to the plan. Each node uses two float4 records. XYZ bound all descendant vertices. Low W points to the first node beyond this subtree. High W stores zero for an interior node or `8 × first + count` for a leaf of up to four triangles. Test the box swept by the centre expanded by the radius. A disjoint box skips its subtree. Equal contact times prefer the floor and then the original triangle ID stored in the first vertex's W component. The direct path through 128 triangles needs no tree. Both paths allow up to three contacts per tick.
+
+**Pose pairs in the plan.** The CPU writes the end pose in the existing triangle slots and appends the start pose after the tree in the same sorted order. Each pose has three float4 records per triangle. For trees, refit leaf bounds over both poses, then merge internal bounds in reverse order. A fixed tree avoids repeated sorting but large deformations can make the bounds overlap. The managed batch retains a CPU copy. D3D12 also reuses up to three fenced upload buffers.
+
+### Design checks · 18 December 2026
+
+Translation uses the static sphere test in the receiver's frame. For unequal vertex motion the kernel finds the closest point on the moving triangle. Divide the gap between the sphere and the triangle by the largest closing speed of any vertex relative to the particle, projected onto the separating normal. Every point on the triangle has a weighted average of those velocities. This bounds how far the solver can advance while that separating plane remains clear, following [Tang, Kim and Manocha, §V](https://gamma-web.iacs.umd.edu/papers/documents/articles/2010/tang10.pdf#page=4). The same weights at impact give the local velocity for friction and restitution. The [C-IPC additive method](https://ipc-sim.github.io/C-IPC/file/paper.pdf#page=11) instead uses a displacement norm bound and thickness. It provides a useful comparison when motion is mostly tangential.
+
+[Bullet](https://github.com/bulletphysics/bullet3/blob/master/src/BulletCollision/NarrowPhaseCollision/btContinuousConvexCollision.cpp#L131-L195) bounds projected velocity for rotating rigid bodies and checks for stalled progress. [Box2D 3.1.1](https://github.com/erincatto/box2d/blob/v3.1.1/src/distance.c#L1061-L1155) limits separating-axis iterations and distinguishes initial overlap. Here each deforming triangle gets at most 48 advances per sweep. A missing normal, exhaustion or loss of progress outside the contact tolerance stops this particle for the remaining tick and reports −2. The shader never generates a child for that unresolved event. The contact tolerance in metres is the greater of 5 × 10⁻⁸ and 0.000005 times the radius. At floating-point stagnation it rises to the greater of 2 × 10⁻⁷ and 0.001 times the radius. Treat grazing, nearly collapsed and initially overlapping poses as experimental. No mesh receives forces.
+
+The tree uses [subtree skip connections](https://arxiv.org/pdf/2402.00665#page=2) and the overlap traversal used in [Bullet](https://github.com/bulletphysics/bullet3/blob/master/src/BulletCollision/BroadphaseCollision/btQuantizedBvh.cpp). The CPU median split bounds the depth, with strict leaf sizes as in [three-mesh-bvh](https://github.com/gkjohnson/three-mesh-bvh/blob/master/src/core/build/buildTree.js). Absolute jumps keep the shader free of traversal stacks. [Multi-BVH traversal](https://afra.dev/publications/Afra2013Stackless.pdf) supports alternative child orders with skip codes. A near-first order may reduce work for elongated sweeps. This implementation keeps input-order ties and checks every overlapping leaf.
+
+The face, bounded edge and vertex tests follow [Fauerby's swept sphere](https://www.peroxide.dk/papers/collision/collision.pdf) and [Eberly's moving sphere and triangle](https://www.geometrictools.com/Documentation/IntersectionMovingSphereTriangle.pdf). The incoming quadratic root uses `c / (sqrt(b² − ac) − b)` for the polynomial `at² + 2bt + c` with negative b. This avoids subtracting two close values at the beginning of a sweep. Compare the finite edge checks in [Babylon.js](https://github.com/BabylonJS/Babylon.js/blob/master/packages/dev/core/src/Collisions/collider.ts) and the [Jolt sphere cast](https://github.com/jrouwe/JoltPhysics/blob/master/Jolt/Physics/Collision/CastSphereVsTriangles.cpp). Jolt can use adjacency to suppress internal edges. This bounded triangle list has no adjacency. Inspect sliding across seams and near-tangent paths. Float rounding can still choose the wrong feature.
+
+[Reeves's particle hierarchies](https://graphics.cs.cmu.edu/courses/15-869-F07/Papers/Reeves-1983-PSA.pdf#page=7) motivate a parent tree. [Unity GPU Events](https://docs.unity3d.com/Packages/com.unity.visualeffectgraph@17.0/manual/Events.html#gpu-events) connect triggers to a child's initialization. [Godot's particle shader](https://github.com/godotengine/godot/blob/master/servers/rendering/renderer_rd/shaders/particles.glsl) claims a destination atomically. Fixed bands here give reproducible ownership under pressure. A dynamic alternative is [Blelloch's segmented allocation](https://www.cs.cmu.edu/~guyb/papers/Ble93.pdf#page=20) using a prefix scan of birth requests. Compare that approach when unused family slots and drops dominate. Preserve the same seeded replay and live-child protection controls.
+
+### Lifetime curve layout
+
+Pack each curve as 33 aligned float4 values, 528 bytes. Header X holds the key count as a float, followed by up to 16 pairs of float4 values. The first vector holds time and scale in XY. The second holds straight RGBA. Zero unused fields with the packer. A standalone D3D12 constant buffer occupies 768 bytes after rounding to 256-byte alignment.
+
+The shader visits at most 16 keys in order. With a vertex shader the search repeats for every vertex. Compare a texture ramp when operating on many vertices or many curves. [Godot](https://github.com/godotengine/godot/blob/master/scene/resources/particle_process_material.cpp#L639-L647) samples colour and alpha textures over lifetime. [Babylon.js](https://github.com/BabylonJS/Babylon.js/blob/master/packages/dev/core/src/Particles/gpuParticleSystem.pure.ts#L753-L799) updates gradient textures in place for compatible edits. Direct keys avoid resampling narrow transitions into a fixed texture grid. Profile both options on your workload.
+
+[Reeves](https://cgvr.cs.uni-bremen.de/teaching/vr_literatur/Reeves%20-%20Particle%20Systems.pdf#page=5) varies size, colour and transparency over time. [Krajcevski and Reppy](https://people.cs.uchicago.edu/~jhr/papers/2011/padl-particles.pdf#page=2) separate particle creation, evolution and rendering. The [Lab vertex stage](../../examples/particle-lab/sprite.slang) keeps these appearance changes in the draw. Test the same keys at the same age before comparing full images. The example's blend and display conversion are separate material choices.
+
+### The Last Coal hooks
+
+The example alone defines its launch strips, wood contact, flakes, sparks and cooling. It reads a scalar grid at binding 2. Its simplified cylinders omit split edges, grate and bowl, so fast particles can cross thin geometry.
+
+### The sort
+
+1. `particleStep` integrates slots and writes depth keys, or `particleKeys` computes keys alone. Both use 128 threads per group. Reject inactive slots and centres outside the depth interval. No horizontal or vertical frustum test is performed.
+2. Run eight stable four-bit radix passes, least significant digit first. For each digit dispatch `particleHistogram` with B groups, `particlePrefix` with one, then `particleScatter` with B. Each group uses one invocation. A block owns up to 128 consecutive keys. The prefix kernel scans bucket counts in digit and block order. The scatter kernel preserves original order inside the block. Equal positive depths keep increasing slot IDs.
+3. `particleIndirect` uses one invocation to locate the first invalid key. The first draw-count pairs at binding 4 now hold far-to-near keys and slot IDs.
+
+The prefix is serial and the sorted path costs 26 dispatches including the step. Compare it against the dense path on hardware. No speedup is assumed.
+
+### Verify the kernels
+
+In an x64 Visual Studio developer PowerShell with Slang 2026.24 on PATH, run the following from the repository root. The [test](../../examples/last-coal/review/particles-tests.cpp) runs the CPU translation and depends on generated type names. Keep the header local.
+
+```powershell
+foreach ($kind in 'pool','motes') {
+    $out = "out/particle-check/$kind"
+    New-Item -ItemType Directory -Force $out | Out-Null
+    $source = 'engine/device/shaders/particles.slang'
+    $defines = @()
+    if ($kind -eq 'motes') {
+        $source = 'examples/last-coal/motes.slang'
+        $defines = @('/DTEST_MOTES=1')
+    }
+    $entries = @()
+    foreach ($pass in 'particleStep','particleKeys','particleHistogram','particlePrefix','particleScatter','particleIndirect') {
+        $entries += @('-entry', $pass, '-stage', 'compute')
+        slangc $source -entry $pass -stage compute -I . -matrix-layout-column-major -O2 -target dxil -profile sm_6_5 -o "$out/$pass.dxil"
+        if ($LASTEXITCODE) { throw 'DXIL build failed' }
+        slangc $source -entry $pass -stage compute -I . -matrix-layout-column-major -O2 -target wgsl -DWEB=1 -o "$out/$pass.wgsl"
+        if ($LASTEXITCODE) { throw 'WGSL build failed' }
+    }
+    slangc $source @entries -I . -matrix-layout-column-major -O2 -target cpp -o "$out/particles-cpu.hpp"
+    if ($LASTEXITCODE) { throw 'CPU translation failed' }
+    cl.exe /nologo /O2 /std:c++20 /EHsc @defines "/I$out" examples/last-coal/review/particles-tests.cpp "/Fo:$out/particles-tests.obj" "/Fe:$out/particles-tests.exe"
+    if ($LASTEXITCODE) { throw 'Test build failed' }
+    & "$out/particles-tests.exe"
+    if ($LASTEXITCODE) { throw 'Particle tests failed' }
+}
+```
+
+On 18 December 2026 both variants compiled to DXIL and WGSL. The generated CPU kernels matched a stable C++ reference at 0, 1, 127, 128, 129, 1,024 and 65,536 slots, including ties and reversed cameras. The point tests check an idle pool, arbitrary acceleration, custom vertex counts, unchanged style data and drain. Both variants test floor contact, reversed wind and flow drag. The example also checks wood contact, restart and cutoff. Its synthetic 2³ grid with 0.8 m/s upward velocity and 0.5 heat averaged 27.01 live sparks and 10.53 live flakes over ticks 61–240 across two runs.
+
+Test the sorted path on each backend before depending on its timing, draw counts or visual result. Include interrupted emission, paused camera changes, transparent layers crossing smoke, overflow, depth contacts and matched disabled recovery. Compare native and browser motion against the [qualification guide](../qualification.md).
+
+## Managed particles
+
+Guide: [Draw GPU particles](../particle-batch.md).
+
+**Queue order.** `run` submits to the device queue and queue order protects the shared state, so a draw submitted before the next `run` reads a consistent pool. Loading replaces the first tick. After `reset` the first step overwrites stale slots. On D3D12 steady playback waits for each slot's previous submission before reusing its command allocator and uniform buffer.
+
+**Curves in Particle Lab.** [Particle Lab](../../examples/particle-lab/sprite.slang) puts the curve after its camera constants in the same binding. Storage and cost of the curve are in [GPU particles](../gpu-particles.md#lifetime-curves).
+
+**Receivers.** Meshes of up to 128 triangles go through a direct scan, even in a batch with a larger budget. Budget for the [receiver storage](../gpu-particles.md#add-mesh-contact-and-child-emission).
+
+**Contact and child details.**
+
+- The swept sphere tests both sides of each triangle, including edges and corners. Far from the origin, float precision can lose tiny features or grazing hits. After three contacts in a tick the solver stops at the last contact. Reduce the step if fast particles get stuck in tight corners.
+- With a floor, the centre of a new or loaded particle starts at least one radius above it. Correcting a low starting position by itself does not trigger an impact.
+- Children share the batch acceleration, drag, wind, flow, floor and contact response. A request for an occupied or disabled slot is dropped and existing children keep running.
+- Counters stay unchanged when the camera moves during pause. When interactions are disabled, the counter accessor returns null.
+
+**Moving receivers.**
+
+- **In Particle Lab.** After raising **Travel**, return it to zero to compare.
+- **Playback.** A new pair replaces any pending pair and preserves live particles, child rules and counters. A paused view keeps the pair pending. The next simulation tick consumes it. Reset discards pending motion and holds the last submitted end pose.
+- **Response.** The impact child follows the contact point to its end pose, offset by one child radius along the impact normal. The child's launch velocity stays in world space.
+- **Diagnostics.** With motion enabled, the [event buffer](../gpu-particles.md#pose-pairs) also stores four floats per slot after the counters. After a step, read byte offset `16 * (capacity + slot)`. The first float is the first impact time as a fraction of the latest tick, −1 for no contact or −2 for an unresolved sweep. The other three give the receiver velocity in m/s for a resolved hit. Only the latest tick survives a multi-step call.
+- **Sampling.** See [the rotating tip](../fx-events.md#catch-a-rotating-tip) for a case where sampling only at the two ends of the original tick misses an impact. For a separate CPU implementation see [moving collision meshes](../fx-events.md#move-a-collision-mesh).
+
+### Check both paths
+
+Run `node --test tools/particle-batch.test.mjs` for the CPU command checks. To run the optional WebGPU readback test, start `make particle-lab`, install a Playwright Chromium browser and set `PARTICLE_LAB_URL` to the served directory URL ending in a slash. Run the same command. Set `PARTICLE_REQUIRE_4090=1` for the production adapter checks in Chromium. If Playwright lives outside the checkout set `VIEWER_PLAYWRIGHT` to its module path.
+
+For the native probe use a Visual Studio x64 developer shell with Slang, CMake, Ninja and Windows Graphics Tools installed. The probe uses the renderer's pinned GLM for CPU curve keys. For an offline build add `-DFETCHCONTENT_SOURCE_DIR_GLM=path/to/glm` to the configure command.
+
+```sh
+cmake -S tools/particle-batch -B out/particle-batch -G Ninja -DCMAKE_BUILD_TYPE=Release -DTEST_SLANG_CPU=ON
+cmake --build out/particle-batch
+ctest --test-dir out/particle-batch -V
+```
+
+Both hardware probes check an indirect pixel, velocity sampling, floor contact and active cutoff. Expect 130,383 sorted slot comparisons across 0, 1, 129, 1,024 and 65,536 slots at 30, 60 and 120 Hz. The tests include depth ties, camera reversal, paused state, repeat and drain. A separate 11-slot probe checks mesh hits, misses, edge and corner contact at radii down to 0.0001, floor recovery, impact and death generations, bounded drops, paused counters, replay and disabled recovery. Readbacks make these correctness checks unsuitable for timing.
+
+To check the lifetime shader without a GPU, run `ctest --test-dir out/particle-batch -R particle-curve-cpu -V`. It compares 4,369 samples to the CPU curve. The D3D12 pixel test checks an empty curve and an interpolated radius and tint. The WebGPU test uses the real Lab vertex shader to compare coverage and colour at fixed age. It changes keys without advancing the clock, then verifies empty-curve recovery and the original particle record.
+
+The moving tests check a lifting surface against a stationary particle, the child's launch point, a bending face, a fast edge and corner, a close miss and two bounces in a moving corridor. A shuffled 257-triangle mesh catches incorrect pairing or bounds that cover only the end pose. The CPU translation also constructs 128 known impacts on a shearing face and checks time and velocity independently. A particle centred exactly on the deforming face must report −2 without adding a contact.
+
+The [dense receiver](../../tools/particle-batch/receiver.hpp) checks 257 drops against 32,768 triangles, replacement with two triangles and the winner of an equal-time corner contact. Both hardware probes use analytical expected heights. For just the CPU translation use `ctest --test-dir out/particle-batch -R particle-cpu -V`. This optional probe depends on Slang 2026.24 generated names. It checks 13,107 families in 65,536 slots, the dense drops against an independent double-precision search and 4,096 oblique sweeps against the linear version of the same kernel. Omit `-DTEST_SLANG_CPU=ON` when building only the native probe in a fresh directory.
+
+### Why this schedule
+
+The D3D12 path uses UAV barriers between dependent dispatches and [buffer promotion and decay](https://learn.microsoft.com/en-us/windows/win32/direct3d12/using-resource-barriers-to-synchronize-resource-states-in-direct3d-12#state-decay-to-common) between submissions. [Indirect drawing](https://learn.microsoft.com/en-us/windows/win32/direct3d12/indirect-drawing) consumes a 16-byte draw record. Combining lists in one submission would change the resource transition requirements.
+
+The [six kernels](../gpu-particles.md) use the stable split principle from [Blelloch's prefix sums](https://www.cs.cmu.edu/~guyb/papers/Ble93.pdf) and per-block histograms as in [Satish, Harris and Garland](https://www.cs.umd.edu/class/spring2021/cmsc714/readings/Satish-sorting.pdf). Equal depth retains slot order. Eight four-bit passes match the digit width in [FidelityFX Parallel Sort](https://gpuopen.com/manuals/fidelityfx_sdk/techniques/parallel-sort/). Here one invocation scans offsets serially. Benchmark this cost before increasing capacity.
+
+[WebGPU's sample](https://github.com/webgpu/webgpu-samples/blob/main/sample/particles/main.ts) shares storage with a vertex stream. [Babylon.js](https://github.com/BabylonJS/Babylon.js/blob/master/packages/dev/core/src/Particles/computeShaderParticleSystem.pure.ts) alternates two particle buffers. Independent slots let this integrator update in place. Only key and index pairs alternate. Each dispatch sees a distinct aligned uniform offset for its tick or digit. The [WebGPU indirect draw](https://gpuweb.github.io/gpuweb/#dom-gpurendercommandsmixin-drawindirect) uses first instance zero. A one-step sorted view uses 26 dispatches and no CPU readback. Centre sorting can still misorder intersecting translucent geometry.
+
+## Emitters
+
+Guide: [Simulate particles in C++](../fx-runtime.md).
+
+**The emitter test.** The [CPU test](../../engine/render/fx-runtime-tests.cpp) run with `--inspect 60` reports GPU time as null.
+
+**Migrate from runtime version 1.** Replace the old fire preset with an `fx::Emitter` and explicit sources. Set the particle parameters and emission rate in your application. Replace the old wind and fuel setters with `setWind` and `setEnabled`. Rename the effect capacity to `limits.emitters`. The version 2 inspection record reports `enabled`. Derive any colour or brightness curve from age and lifetime in your host.
+
+[The Last Coal](../../examples/last-coal/README.md) owns its burn and cooling curves, meshes and GPU simulation. Its [scene code](../../examples/last-coal/scene.hpp) shows how a host supplies those controls. It runs its particles on the GPU and does not create a CPU particle world.
+
+### Repeat the range check
+
+Use this separate viewer test to check that animated vertices and particle vertices do not overwrite each other.
+
+Build the [model viewer](../../examples/model-viewer/README.md) with its clip tests to obtain `tests/ribbon.rig`. On Windows use `model-viewer.exe night-line.pack --stage night-line.stage --rig tests/ribbon.rig --studio`. On WebGPU put the files beside the player as `demo.pack`, `demo.stage` and `demo.rig`, then open `?stage&rig`. Add `&still` to hold the start. In a copy of the stage add the line `rig-origin -0.28 2.4 1.65` to place the diagnostic green strip among the motes. This optional world translation defaults to zero. The server receives fixed filenames only.
+
+Press P to pause or resume the stage and clip. During an active camera take, its controls take precedence. Backtick enters and leaves free flight. To restore the original stage, omit `--rig` or open `?stage`. No attachment setting persists. A failed stage or rig load leaves the previous viewer scene available.
+
+The [mixed tests](../../examples/model-viewer/clip-tests.cpp) check both update orders, frozen topology, replay, pause, cuts and detach. The [metrics runner](../../examples/model-viewer/metrics/runner.mjs) accepts `--rig` with `--stage`. Check the 1,024 dust vertices, 256 live motes and a packed start one draw after the motes in Studio. Both producers still upload the entire dynamic tail when either changes. GPU particle simulation, depth fades and independent per-range transfers remain open.
+
+This is a diagnostic ribbon, separate from the fire. Use the original [Night Line stage](../../examples/night-line/night-line.stage) with its lighting and emitter. Replace the camera track in a copy named `crossing.stage` and add the translation as follows.
+
+```text
+rig-origin -0.28 2.4 1.65
+cut 0 -0.28 2.6 4.65 0 2.4 1.95
+move 30 0.85 2.25 4.35 0 2.4 1.95
+cut 31 -0.95 2.25 4.35 0 2.4 1.95
+move 60 -0.28 2.6 4.65 0 2.4 1.95
+move 240 0.75 2.47 4.70 0 2.4 1.95
+```
+
+Build the [measurement players](../../examples/model-viewer/metrics/CMakeLists.txt) for Windows and WebGPU with `VIEWER_METRICS=ON` and `RAYSYNAPSE_ROOT` pointing to the checkout. Use fresh output directories for each run. With `VIEWER_PLAYWRIGHT` pointing to the installed Playwright module, run the following from the checkout.
+
+```sh
+node examples/model-viewer/metrics/runner.mjs --native out/coal-contract/metrics/player --web out/coal-contract/metrics-web/player --pack out/night-line/night-line.pack --stage out/coal-contract/crossing.stage --variants studio --api both --rig out/coal-contract/viewer/tests/ribbon.rig --mode capture --route take --frames 121 --capture-at 0,15,30,45,59,60,61,62,75,90,105,120 --out out/coal-contract/mixed
+```
+
+Omit `--rig` and its path for the dust control. For timing, replace everything from `--mode` onward with `--mode timing --route take --warm 60 --frames 360 --trials 3` and a fresh `--out` path. Compare the hinge at tick 60, the camera cut at 62 and the restored pose at 120. Keep exposure, lights and emitter position fixed.
+
+### Measurements on 18 December 2026
+
+The RTX 4090 ran the same 1672 × 941, four-sample Studio take on D3D12 and Chromium 160.0.8195.19 WebGPU with driver 32.0.16.1692. The input SHA-256 prefixes were `985a05579f25` for the station, `5596ab01657f` for the ribbon and `73fd3aa5a7dc` for the diagnostic stage. Each variant ran three trials on each API with 60 warmup and 360 measured frames per trial. Timings are for the entire player. The three variants ran in separate batches. Small differences between batches need an interleaved retest.
+
+| Variant | API | GPU p95 in each trial (ms) | CPU submission p95 in each trial (ms) |
+|---|---|---|---|
+| Dust and rig | D3D12 | 7.291, 7.223, 6.925 | 1.223, 1.218, 1.153 |
+| Dust and rig | WebGPU | 8.061, 8.126, 7.995 | 2.175, 2.230, 2.225 |
+| Dust alone | D3D12 | 4.696, 4.840, 4.758 | 0.411, 0.431, 0.471 |
+| Dust alone | WebGPU | 5.833, 5.833, 5.833 | 0.655, 0.680, 0.640 |
+| Rig without the stage `fx` line | D3D12 | 6.845, 7.007, 6.878 | 1.026, 1.104, 1.148 |
+| Rig without the stage `fx` line | WebGPU | 8.126, 7.995, 7.995 | 2.035, 2.065, 2.050 |
+
+With both producers active, the worst GPU p99 was 7.887 ms on D3D12 and 8.389 ms on WebGPU. CPU submission p99 reached 1.382 and 2.485 ms. Explicit payload reached 403,234,816 and 358,867,612 bytes respectively. Setup took 389–437 ms and 1,034–1,462 ms. No measured wall interval exceeded 33 ms. The second WebGPU dust-only trial had one 38.775 ms interval at warmup tick 1. Submission measurements exclude presentation pacing.
+
+The lighting pass accounts for most of the extra time. Its p95 stayed under 0.79 ms for dust alone and reached 3.65 ms with the rig. The [shadow-page cache](../../engine/render/shadow-pages.hpp) conservatively treats a moving opaque caster as touching every page. The actor-only control retained this cost. The next comparison should measure tighter caster bounds, including off-camera shadow contacts, before changing that policy.
+
+In the 121-frame capture, dust occupied draw 93 and the six-vertex rig began at draw 94. Both APIs retained 256 motes through the cut. The twelve sampled frames repeated exactly on each API. Across APIs the largest frame mean absolute difference was 0.00432 in 8-bit RGB codes. Of 319 pixels with any channel differing by more than ten codes across the twelve pairs, 313 also differed by more than ten in the dust-only control. At tick 90, pixel (926, 428) differed by 118 codes and by 117 with the actor removed. The isolated differences remain unresolved. These checks cover one diagnostic actor and emitter. Full particle qualification and independent visual inspection remain open.
+
+## Contacts and events
+
+Guide: [Bounce particles and trigger bursts](../fx-events.md).
+
+**Edits in detail.** `restart(h)` keeps particle IDs advancing. Each child rule consumes events at its own depth and creates particles at the next depth. The pool frees expired particles, accepts child requests, then handles continuous emission. Earlier arrivals take priority.
+
+**Moving meshes in detail.** Only the application needs the animation module. Pausing the whole world and calling `advance()` leaves the interval pending, and one paused emitter freezes its particles while the rest of the world advances. Restarting one emitter leaves the shared mesh alone. `tickFraction` runs from 0 to 1 across the whole tick, including repeat bounces. `surfaceVelocity` is interpolated from the three vertices. The event preserves the actual impact position. A child born at tick end follows the contact point to the end pose and offsets along the impact normal. In the two-joint example both endpoint poses clear the stationary particle.
+
+**Sampled poses in detail.** In the rotating tip test the hit lands within 7 µs of the exact circular path. The event reports the velocity during the segment that hit. At a shared boundary the incoming hit wins. Child particles follow the contacted material point to the last pose, even if the surface changes direction. Their offset uses the normal at impact. The world copies the input during the call. Rejected counts, invalid vertices and degenerate faces leave the last good submission active.
+
+**The rig probe.** It places a stationary 0.35 mm radius particle half a radius beyond the vertex that bends farthest from its chord at the midpoint. It excludes triangles collapsed at any of 65 sampled poses. It compares first contact across 1, 2, 4, 8, 16 and 32 intervals, checks exact event replay and compares 32 joined intervals to 32 separate sweeps. The 64-sweep reference measures convergence on the same solver. Use the circular tip test for an independent timing check. Limit input to 65,536 triangles and use a native build for this offline study.
+
+**Events in detail.** An impact records the integrated velocity before response. The event seed depends on the spawn seed, ordinal, particle tick and contact number. Child rules mix in their own seed. In `world.stats()`, `impacts` and `deaths` count simulation results and `events` still counts spawn batches. `droppedEvents` includes events that could have spawned children.
+
+**The approximation.** The response redirects unused displacement and velocity. After four contacts, a fifth would freeze that particle at its last resolved point with zero velocity and increment `contactClamps`.
+
+### Design and checks
+
+The [CPU tests](../../engine/render/fx-runtime-tests.cpp) compare 1,600 high-speed sweeps with independent 2D distances, including duplicate faces, then test parallel motion, repeated hits, capacity, replay and live edits. Run `ctest --test-dir build -R engine-fx-runtime-tests --output-on-failure` after building the engine tests in `build`.
+
+Motion tests include 256 stretching-face crossings at 780 m/s, 128 known contacts on a turning face, 16 narrow translated edge hits, a moving corner, a close miss and two bounces in a moving corridor. Early versions missed a one-micrometre moving face contact and a smaller translated edge contact. The solver now evaluates the distance directly during refinement and uses perpendicular distance for translated edge tests.
+
+The [Unity sweep guide](https://docs.unity3d.com/6000.0/Documentation/Manual/sweep-based-ccd.html) illustrates why a rotating tip can evade a linear test. [Ferguson et al., section 4.3](https://cims.nyu.edu/gcl/papers/2021-RigidIPC.pdf#page=6) bound rigid trajectory error and subdivide adaptively. Our caller can supply arbitrary deformation, so the renderer only knows the sampled positions. One tree encloses every pose. The search walks equal intervals in time order and stops at the first contact. The CPU controls check boundary hits, late invalid inputs, response across a speed change, motion reversal before birth and a known contact inside each of 32 intervals.
+
+Translation uses the surface frame. For [deforming faces](../../engine/render/fx-moving.hpp), vertex, edge and face contacts give equations of degree 2, 4 and 6. The solver separates roots at stationary points and bisects each bracket at most 56 times. It checks the nearest finite feature and accepts inward motion. [Wang et al.](https://cims.nyu.edu/gcl/papers/2021-CCD.pdf) describe the higher-order equations and their numerical limits. [Li et al.](https://ipc-sim.github.io/C-IPC/file/paper.pdf) describe a conservative alternative based on distance and displacement bounds. The current solver has no formal guarantee against missed contacts. [Bullet](https://github.com/bulletphysics/bullet3/blob/master/src/BulletCollision/NarrowPhaseCollision/btContinuousConvexCollision.cpp) illustrates relative motion for rigid shapes. [Blender](https://github.com/blender/blender/blob/main/source/blender/blenkernel/intern/collision.cc) interpolates contact velocity over a moving triangle.
+
+- [Fauerby's swept sphere study](https://peroxide.dk/papers/collision/collision.pdf) and [Eberly's moving sphere and triangle analysis](https://www.geometrictools.com/Documentation/IntersectionMovingSphereTriangle.pdf) motivate separate face, segment and corner tests. [Babylon.js](https://github.com/BabylonJS/Babylon.js/blob/master/packages/dev/core/src/Collisions/collider.ts) uses quadratic feature tests. [PhysX 4.1](https://github.com/NVIDIAGameWorks/PhysX/blob/4.1/physx/source/geomutils/src/sweep/GuSweepSphereTriangle.cpp) considers alignment for nearly equal hits. Here exact ties prefer the earlier input triangle.
+- [Reeves on particle hierarchies](https://graphics.cs.cmu.edu/courses/15-869-F07/Papers/Reeves-1983-PSA.pdf) and [Krajcevski and Reppy on particle rules](https://people.cs.uchicago.edu/~jhr/papers/2011/padl-particles.pdf) inform the separation of birth, simulation and presentation. [Unity](https://docs.unity3d.com/6000.0/Documentation/Manual/PartSysSubEmitModule.html) and [Godot](https://docs.godotengine.org/en/stable/classes/class_particleprocessmaterial.html) both expose collision and death triggers. RaySynapse limits automatic links to a chain so storage and replay order stay predictable.
+
+## Trails and ribbons
+
+Guide: [Turn any path into a ribbon](../trails.md).
+
+**Why this frame.** [Hanson and Ma](https://hdl.handle.net/2022/34260) transport a frame along a curve, which remains useful on straight runs where the Frenet normal is undefined. [Wang et al.](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/12/Computation-of-rotation-minimizing-frames.pdf) use two reflections to reduce transport error. Both are appropriate when following an authored orientation. Here the strip must face the viewer. We cross the eye vector with the tangent, preserve the side sign and project the previous side into the normal plane near alignment. The first aligned sample uses an orthogonal basis. A perfect reversal uses the outgoing tangent.
+
+**Compared with other engines.** [Unity's trail API](https://docs.unity3d.com/ja/current/ScriptReference/TrailRenderer.html) exposes spacing and lifetime. [Godot's ribbon mesh](https://docs.godotengine.org/en/stable/classes/class_ribbontrailmesh.html) exposes sections and subdivisions. This API keeps sampling with the caller, bounds history independently and splits on discontinuities.
+
+**Tests.** The [tests](../../engine/render/trail-tests.cpp) cover expiry, ring wraps, reversals, near-duplicate drift, texture coordinates and cuts.
+
+## Decals and dust
+
+Guide: [A panel label and drifting sparks](../fx.md).
+
+**How the projector clips.** Corners are clipped against six planes and winding accounts for mirrored source transforms. In the [parcel builder](../../examples/game/props.hpp) the narrow projector depth and facing test exclude the sides and bottom of the parcel.
+
+**How the roughness mask fills the mips.** The helper averages coverage separately over each mip footprint and preserves other channels.
+
+**The bending print in the examples.** The binding only visits attached triangles. The [viewer implementation](../../examples/model-viewer/rig-stamp.hpp) packs the previous position into each opaque vertex and includes the mark in the actor upload. This example uses one solid material. In [Tidal Relay](../../examples/orbit/README.md#bend-the-wings) the markings' [finite vertex range](../streaming.md#animate-vertices-while-pages-change) uses ordinary colours and a camera without temporal history.
+
+**The model viewer effect.** Both textures and their mip chains come from the example itself. The example reserves its own dynamic span. The two spans, dust and skinned model, share a single upload and revision while preserving particle alpha. The [example tests](../../examples/model-viewer/scene-fx-tests.cpp) check projection, texture bindings, sort order, bounds, unchanged indices and exact replay through the CPU frame builder.
+
+**Tests.** [CPU tests](../../engine/render/fx-tests.cpp) cover the projection, reversal, lifetime, drag, bounds, 65,536 particles, renderer submission and rollback. The [receiver check](../progress.md#check-the-panel-receiver) compares each clipped face and its UVs to an independent construction. If it fails, inspect the reported transform and the source winding before changing the offset. The printed timings measure one CPU workload. Check actual GPU blending and motion in your player separately.
+
+**Checking the examples by hand.** In [Night Shift](../../examples/game/README.md), press **N**, look down, then hold **Z**. Press **X**, turn and press **N** again. The old ticket should disappear with its box. In the [model viewer example](../../examples/model-viewer/scene-fx.hpp) the motes drift through a 4 × 2.6 × 1.5 m volume, and the plate needs one visible opaque draw that covers a flat 17 × 9 cm patch facing +Z within 4 mm of the specified centre. Pass both centres to `effects.prepare` in world metres. Move through the motes, reverse the view, then return to the same time and pose. The plate should stay on its receiver and the motes should reproduce their earlier positions. The [enamel case](../../examples/model-viewer/scene-fx.hpp) uses subpixel coverage around curved letters. [Measure the game](../../examples/game/measure/README.md#compare-printed-finishes) or [inspect the case](../../examples/night-line/README.md#play-the-ten-second-take).
+
+**After a projector change.** To check an edge, run `ctest --test-dir out/core -R engine-fx-tests --output-on-failure` after the core build.
+
+## Scattering and refraction
+
+Guide: [Light and bend a volume](../medium.md).
+
+**The Last Coal switches.** The direct link in the tutorial opens with **B**, **L** and **T** on. The unparameterized example starts with all three off. Run `make coal` for the [analytic controls](../../engine/render/medium-tests.cpp) and [switch checks](../../examples/last-coal/optics-tests.cpp). Follow the [hardware comparison](../../examples/last-coal/review/README.md#compare-optics) for pixel and timing tests. Check silhouettes and moving detail in the original frames.
+
+**The second bounce.** `indirectIncident` returns the radiance arriving at a second scattering site from one homogeneous interval of diffuse source. The result includes scattering into the return path and extinction along it. This is an isotropic approximation for indirect light. Use [the analytic shell test](../../engine/render/medium-tests.cpp) to check weights and units.
+
+**The curved ray.** `advanceRay` takes one symmetric drift, kick and drift step along arc length. It integrates the perpendicular component of the gradient with an implicit midpoint rotation, so the ray speed stays one. The [fire example](../../examples/last-coal/coal.slang) follows its 24 steps through a normalized heat field. It approximates the logarithm of air index by its small departure from one. The example cannot reveal hidden geometry or recover light outside the frame.
+
+**The projected refraction.** `refractiveStep` is a first-order image displacement in tangent space. All distances use the same unbent eye ray in metres. The [example shader](../../examples/last-coal/coal.slang) projects central differences onto the two perspective axes and smoothly bounds the shift below one pixel. Spending rejected bilinear weights on the unwarped colour avoids edge halos.
+
+**The dielectric surface.** Equal indices give zero reflection. The [Fresnel equations](https://www.pbr-book.org/4ed/Reflection_Models/Specular_Reflection_and_Transmission) here assume unpolarized light and a smooth, lossless boundary. The CPU check below compares 42,069 samples with an independent double-precision angle calculation. It also checks the signed distance, tangent coordinates and round trip of mirrored points. Expect absolute errors up to 0.00003 in reflected fraction and 0.000005 in the plane checks on these inputs.
+
+Three extra samples test the critical angle for total internal reflection. Rounding the cosine to a float can move a ray across the boundary. The check brackets each result with the values at the two adjacent representable cosines. At a ratio of 1.333 the translated shader returned 1 versus 0.999191 in double precision. Avoid using equality to 1 as a precise geometric test near that limit.
+
+### Check the shader math without a GPU
+
+After `make coal`, run these commands from a Visual Studio Developer PowerShell with Slang on PATH. The [test shader](../../examples/last-coal/review/medium-oracle.slang) runs on the CPU. The [comparison](../../examples/last-coal/review/medium-oracle.cpp) sweeps 50,652 combinations of optical depth, angle, asymmetry and sample position.
+
+```powershell
+New-Item -ItemType Directory -Force out/medium | Out-Null
+slangc examples/last-coal/review/medium-oracle.slang -entry measureMedium -stage compute -I . -matrix-layout-column-major -O2 -target cpp -o out/medium/medium-cpu.hpp
+if ($LASTEXITCODE -ne 0) { throw 'Shader translation failed' }
+cl /nologo /O2 /std:c++latest /EHsc /I. /Iout/medium /Iout/coal-native/_deps/glm-src examples/last-coal/review/medium-oracle.cpp /Fo:out/medium/check.obj /Fe:out/medium/check.exe
+if ($LASTEXITCODE -ne 0) { throw 'Reference build failed' }
+out/medium/check.exe
+```
+
+Expect finite results. The maximum scattering error divided by the greater of 1 and the reference magnitude must be at most 0.00002. Absolute displacement and depth weight errors must stay within 1e−10 and 0.000005 respectively. The absolute tolerance for the additional indirect and curved-ray samples is 5e−7. Use the actual players to check shader compilation, displayed motion and cost on each GPU backend.
+
+### Why these approximations
+
+Research reviewed 18 December 2026. These references informed the implementation. No external shader code or assets are bundled.
+
+- [PBRT on phase functions](https://pbr-book.org/4ed/Volume_Scattering/Phase_Functions) and [light transport](https://www.pbr-book.org/4ed/Light_Transport_II_Volume_Rendering/The_Equation_of_Transfer) separate camera transmission from the incoming light. The sign of our cosine follows propagation directions. The tests integrate the normalized Henyey–Greenstein function over the sphere and recover its first moment.
+- [Sun et al.](https://cseweb.ucsd.edu/~ravir/papers/singlescat/scattering.pdf) derive a fast homogeneous point-light solution. The example's heterogeneous flow needs local density and shadow samples. [Godot](https://github.com/godotengine/godot/blob/master/servers/rendering/renderer_rd/shaders/environment/volumetric_fog_process.glsl) evaluates the phase per light. [Unity HDRP](https://github.com/Unity-Technologies/Graphics/blob/master/Packages/com.unity.render-pipelines.high-definition/Runtime/Lighting/VolumetricLighting/VolumetricLighting.compute) separates direction-dependent shading from temporal history. This example evaluates the current field without history.
+- [Teh et al., equation 2](https://imaging.cs.cmu.edu/adjoint_nonlinear_tracing/assets/AdjointNonlinearRayTracingAuthorCopy.pdf) describe the curved path in a varying index. Linearizing about the straight ray gives the remaining distance factor `1 − t/D`. Strong gradients need a curved-ray solver.
+- [GPU Gems 2](https://developer.nvidia.com/gpugems/gpugems2/part-ii-shading-lighting-and-shadows/chapter-19-generic-refraction-simulation) checks a displaced sample against a mask. [Unreal](https://dev.epicgames.com/documentation/en-us/unreal-engine/using-refraction-in-unreal-engine) uses a depth bias to suppress foreground bleed. Our tap weights use the available multisample depths and require no mask pass.
+
+## Fluid grids
+
+Guide: [Move a field through a grid](../flow.md).
+
+**Storage.** `flow::layout` stores `cells × (16 + 16 + 8) × 2` bytes: two sets of a float4 velocity, a float4 of scalars and a float2 of pressure and divergence. The cell count stays at or under 2²⁸ so the byte offset of the last float4 fits 32-bit addressing. A thread group covers 8 × 4 × 4 cells.
+
+**Check the kernels.** `make check` checks the layout, rejected inputs and dispatch order. To run the translation test for both interpolation modes, use a Visual Studio developer PowerShell with Slang 2026.24 on PATH. The following commands assume a fresh `make coal` has fetched GLM into its default directory. Substitute your own GLM include path if needed.
+
+```powershell
+New-Item -ItemType Directory -Force out/flow | Out-Null
+$source = 'engine/device/shaders/flow.slang'
+$entries = @()
+foreach ($pass in 'advectMain','divergenceMain','pressureMain','projectMain') {
+    $entries += @('-entry', $pass, '-stage', 'compute')
+    slangc $source -entry $pass -stage compute -I . -matrix-layout-column-major -O2 -target dxil -profile sm_6_5 -o "out/flow/$pass.dxil"
+    if ($LASTEXITCODE) { throw 'DXIL build failed' }
+    slangc $source -entry $pass -stage compute -I . -matrix-layout-column-major -O2 -target wgsl -DWEB=1 -o "out/flow/$pass.wgsl"
+    if ($LASTEXITCODE) { throw 'WGSL build failed' }
+}
+slangc $source @entries -I . -matrix-layout-column-major -O2 -target cpp -o out/flow/flow-cpu.hpp
+if ($LASTEXITCODE) { throw 'CPU translation failed' }
+cl /nologo /O2 /std:c++latest /EHsc /I. /Iout/flow /Iout/coal-native/_deps/glm-src examples/last-coal/review/flow-tests.cpp /Fo:out/flow/flow.obj /Fe:out/flow/check.exe
+if ($LASTEXITCODE){throw 'Build failed'}
+& out/flow/check.exe
+if ($LASTEXITCODE){throw 'Flow test failed'}
+```
+
+The [translation test](../../examples/last-coal/review/flow-tests.cpp) runs the translated kernels on the CPU. It checks all four components and a padded dispatch. It does not measure optical quality or device cost.
+
+## Fire and smoke
+
+Guide: [Fire and smoke in The Last Coal](../pyro.md).
+
+**Connect the fuel and the visible grain.** [Water](../../examples/last-coal/water.slang) is a separate example pass. The host mirrors the geometry about a level plane, clips submerged fragments and integrates the current flame and smoke up to the nearest reflected surface. The ripple normal steers the lookup. A second ray samples the bed through the water. Where a stone sticks out, its own depth keeps it dry. The [dielectric helpers](../../engine/device/shaders/dielectric.slang) only need vectors, distances and an index ratio. Your scene supplies the meshes, targets, materials and lighting.
+
+The host projects each sample onto the nearest log in [billet.slang](../../examples/last-coal/billet.slang). A broad field controls where the gas escapes. A finer pattern breaks up the glowing seams on the surface. Both use stationary coordinates, so a moving camera cannot drag the grain through the wood. The volume uses the current gas, heat, soot and reaction fields.
+
+**The host boundary.** In The Last Coal, the [host boundary](../../examples/last-coal/bed.slang) closes the iron wall and models a few last pockets of gas in the wood. It reads residual heat from the host frame immediately after the standard simulation block. The core solver also builds without this extension.
+
+**Transport and pressure.** The first pass traces upstream through the previous velocity, advects the fields, mixes fuel into hot seams and exposed surfaces, and adds buoyancy and stirring. The higher-order option subtracts a local estimate of the interpolation error from the scalar sample. It uses centered second differences and clamps each component to the eight departure-cell donors. The velocity uses trilinear transport in all modes. Fine motion comes from several transverse waves with a phase perturbed by the transported tracer.
+
+The second pass computes the flux imbalance minus the intended expansion in hot fuel. Pressure sweeps solve a six-neighbor Poisson stencil. The final pass subtracts the forward pressure gradient and closes faces at the cylinder obstacles. Negative exterior faces prescribe inflow. Positive exterior faces have zero exterior pressure. A four-cell absorbing layer reduces recirculation of clamped samples near the grid edge.
+
+**The rolling plume.** In modes 4 to 7 the first velocity estimate averages the opposing faces. A second sample midway along that trace guides the departure point. Two larger rotating flows and a horizontal swirl act on the heated and smoky regions. Lateral motion in this plume relaxes more slowly toward the prescribed wind.
+
+### Reproduce the numerical check
+
+Use an x64 Visual Studio developer PowerShell with Slang 2026.24 on PATH. The [test](../../examples/last-coal/review/pyro-tests.cpp) runs the CPU translation of the four kernels. Its generated type names depend on the Slang version. Keep the generated header with the local toolchain. The GPU builds use the [device compiler flags](../../engine/device/compile.cmake).
+
+```powershell
+New-Item -ItemType Directory -Force out/coal-solver | Out-Null
+$source = 'examples/last-coal/combustion.slang'
+$entries = @()
+foreach ($pass in 'advectMain','divergenceMain','pressureMain','projectMain') {
+    $entries += @('-entry', $pass, '-stage', 'compute')
+    slangc $source -entry $pass -stage compute -I . -matrix-layout-column-major -O2 -target dxil -profile sm_6_5 -o "out/coal-solver/$pass.dxil"
+    if ($LASTEXITCODE) { throw 'DXIL build failed' }
+    slangc $source -entry $pass -stage compute -I . -matrix-layout-column-major -O2 -target wgsl -DWEB=1 -o "out/coal-solver/$pass.wgsl"
+    if ($LASTEXITCODE) { throw 'WGSL build failed' }
+}
+slangc $source @entries -I . -matrix-layout-column-major -O2 -target cpp -o out/coal-solver/pyro-cpu.hpp
+if ($LASTEXITCODE) { throw 'CPU translation failed' }
+cl.exe /nologo /O2 /openmp /std:c++20 /EHsc /Iout/coal-solver examples/last-coal/review/pyro-tests.cpp /Fo:out/coal-solver/check.obj /Fe:out/coal-solver/check.exe
+if ($LASTEXITCODE) { throw 'Test build failed' }
+& out/coal-solver/check.exe
+if ($LASTEXITCODE) { throw 'Compact test failed' }
+& out/coal-solver/check.exe --full
+```
+
+The compact run uses 32 × 64 × 32 and the full run uses 64 × 128 × 64. Both include an odd-width padding case, NaN-initialized buffers, deterministic restart through mode changes, seed sensitivity, a cold restart and a quadratic interpolation control. Each mode burns for 60 ticks in still air, 30 ticks at +0.8 m/s and 30 ticks at −0.8 m/s. Fuel and wind then stop for 60 ticks. The check rejects nonfinite fields, out-of-range scalars, flux through marked solid faces and a pressure solve that increases the sum of squared divergence errors by more than 0.1% plus a 10⁻⁷ numerical floor.
+
+The reported RMS ratio is the square root of the total squared divergence error after projection divided by the total before projection, accounting for expansion. A smaller value means closer agreement with the expansion target. Tip height is the highest cell centre in world metres with heat above 0.38 and glowing products above 0.05. Drift is soot-weighted X velocity. Review actual rendered brightness and motion separately.
+
+### Results on 18 December 2026
+
+The CPU translation passed 180 ticks in each of eight modes on each grid, 2,880 ticks in all. These controls use the library multipliers of 1, seed 42 and eight pressure sweeps. The figures below use the full grid.
+
+| Mode | RMS ratio | Drift at tick 90 (m/s) | Drift at tick 120 (m/s) | Peak heat one second after cutoff | Peak soot one second after cutoff |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 0 | 0.625 | 0.639 | −0.606 | 0.075 | 0.462 |
+| 1 | 0.607 | 0.637 | −0.603 | 0.075 | 0.462 |
+| 2 | 0.593 | 0.643 | −0.613 | 0.075 | 0.462 |
+| 3 | 0.575 | 0.640 | −0.611 | 0.075 | 0.462 |
+| 4 | 0.649 | 0.556 | −0.560 | 0.039 | 0.181 |
+| 5 | 0.626 | 0.547 | −0.566 | 0.056 | 0.275 |
+| 6 | 0.616 | 0.565 | −0.570 | 0.037 | 0.166 |
+| 7 | 0.594 | 0.554 | −0.577 | 0.055 | 0.269 |
+
+A trial reusing 75% of the penultimate pressure passed the compact run and failed at full resolution. At tick 80 the squared divergence error grew from 798.226 to 979.257. The reduced 35% factor passed that check. This leaves an appreciable residual. Keep the zero-pressure control and test new wind and obstacle layouts before drawing conclusions about reuse.
+
+In a separate still-air CPU comparison with the example multipliers, full grid and seed 42, mode 1 produced a mean tip of 0.764 m over ticks 80 through 144. Mode 5 gave 0.771 m. For cells above 0.76 m the soot-weighted RMS horizontal speed rose from 0.171 to 0.285 m/s, while the mean vertical speed fell from 0.662 to 0.638 m/s. The sum of the soot field in those upper cells rose by 59%. Check both the movement and the additional optical thickness in motion.
+
+The CPU check cannot establish visual quality, GPU execution, cross-device agreement or frame cost.
+
+## Text and fonts
+
+Guide: [Draw text with your own fonts](../text.md).
+
+**Placement.** Glyphs up to 48 pixels are placed on quarter pixels.
+
+**Damaged fonts.** Damaged files are rejected with `std::invalid_argument`. The parser was run against thousands of damaged fonts, but it is not a sandbox for files from players.
+
+**Line breaks.** Closing marks stay with the previous character. `missing` characters draw as a box or the font's own replacement mark.
+
+## Quality tiers and touch
+
+Guide: [Choose quality and use touch controls](../reach.md).
+
+**What the checks cover.** `node --test examples/starter/starter.test.mjs examples/starter/reach.test.mjs` covers device selection, slow frames, pixel budgets, manual overrides, eight stick directions, simultaneous presses and loss of focus. No browser or GPU starts.
+
+On a device, `controls.mjs` checks 120 frames, three unavailable-device cases, two fingers at the C++ input boundary, cancellation, rotation and saved choices. `reach.mjs` compares preset sizes and checks visible movement.
+
+**How the browser picks the first tier.** The [browser policy](../../examples/starter/template/host/web/support.js) starts at Low for software graphics, two or fewer cores, 4 GB of memory or less, a mobile device or touch as the main pointer. Otherwise it reads the adapter's texture and buffer limits. Below 8192 pixels on a side starts at Low. At least 16384 pixels and 1 GiB per buffer starts at High. Everything in between starts at Medium. When texture limits are missing it tries High for reported NVIDIA or AMD graphics and Medium otherwise.
+
+**Pixel budget.** The pixel budget preserves the viewport shape up to the device's dimension limits.
+
+**Windows sizes.** The pixel budgets apply to client pixels, with an 8192 limit on either dimension. The window stays the same size when the tier changes.
+
+## Devices and browsers
+
+Guide: [Devices and browsers](../devices.md).
+
+**What was run.** Earlier checks on one Windows 11 computer with a GeForce RTX 4090 are recorded below. See [the merged player checks](../progress.md#integrate-the-two-game-workflows) for the current starter.
+
+| Browser | Starter | District |
+|---|---|---|
+| Chromium 160 | Plays. Starts at high | Plays. Its [check](../../examples/district/README.md#check-it) passes |
+| Edge 159 | Plays. Starts at high | Not run |
+| Firefox 162, the build Playwright installs, in a window | Plays. Starts at medium, because Firefox does not name the graphics card | Not run |
+| The same Firefox without a window | Stops before the download with "no graphics adapter is available" | Not run |
+| WebKit 27.2, the build Playwright installs | Stops before the download with "cannot show 3D graphics with WebGPU" | Not run |
+
+Mac, phone, tablet, Linux and laptop graphics remain unverified. Touch was tried with emulated fingers in Chromium and Edge on the desktop. No real touch screen was used. The Windows player was run on the same computer only.
+
+**How the page measures its guess.** After the first 45 frames the page looks at the next 90. If the middle one took longer than 25 ms, it goes one step lower, tells the player and measures again. The lower quality is remembered for the next visit.
+
+**What the repeat check does.** [reach.mjs](../../examples/starter/review/reach.mjs) reports the starting quality, changes it in the box, compares the pixels drawn at each preset, removes WebGPU to read the message and moves the character with emulated touch, checking that the floor moves past. The `JSON.stringify(game)` line from each device holds what decides the next step.
+
+**Touch on the page.** Use the stick to hold W, A, S and D. Press the Space button with a second finger. You can also drag from the left half to move, drag on the right to look around or tap on the right for Space.
+
+## Loading
+
+Guide: [Load packs from memory or in the background](../loading.md).
+
+**Decoder ownership.** `sceneDecoder` copies `magic` before it returns. You can change or free your string straight away and copy or move the decoder.
+
+**Scopes and readers.** `CancelScope` applies to every read on its thread while it is alive, including reads from a `Reader` opened earlier. A `Reader` that leaves the scope no longer observes the flag.
+
+**Transcoding cost.** Transcoding allocates a temporary buffer of the resolved GPU format size per mip. Measured in Release on one desktop CPU (`engine-transcode-tests`, varied multi-mode UASTC 4×4 blocks covering modes 12, 19, 27, 28, 31): **16.79 ms** on first use (includes one-time `basisu_transcoder_init` lookup table setup), then steady-state **11.25 ms/MP** (BC7), **5.17 ms/MP** (ASTC 4×4) and **6.56 ms/MP** (RGBA8) single-threaded. See [Compressed textures for every WebGPU device](../../engine/assets/README.md#compressed-textures-for-every-webgpu-device) for the design rationale, byte budgets and limits.
+
+**What the tests cover.** The [stream test](../../engine/assets/stream-tests.cpp) compares byte and file loads, rejects truncated and trailing data, checks bounded cooperative steps, stale replacement, scoped cancellation, decoder ownership, byte limits and failed loads that keep the running scene, and runs the worker cases when threads exist. The [actor byte test](../../engine/animation/byte-tests.cpp) does the same for `appendActor`.
+
+**One parser.** Both forms of `loadScene` and `appendActor` share one parser with the same format, validation, limits and error messages. Byte and file loads throw `std::runtime_error` with matching messages on identical options.
+
+**Replacing a job.** A new `submit` returns at once and never waits for the old decode. Results from replaced tickets are discarded and never reach `poll()`. The decode runs on the worker or inside `poll()`.
+
+**Deferred views.** Capturing a pointer, span or `string_view` by value copies the view and leaves its target behind. The innermost `CancelScope` applies.
+
+**Browser fetch.** The fetch runs during gameplay and the stream decodes on a later frame.
+
+## Frame statistics
+
+Guide: [Count frame work on the CPU](../frame-stats.md).
+
+**What the Pipeline snapshot observes.** The instrumented encoder observes the actual opaque and transparent camera draws on D3D12 and WebGPU, including material splits and repeated transparency draws. Each call overwrites the destination and releases the pointer before returning.
+
+**Night Shift target bytes.** In [Night Shift](../night-shift.md) the monitor is charged once. **G** shows active and idle MiB rounded individually. Narrow views omit the total.
+
+**How the forward prediction works.** `FrameStats` reads your scene and the prepared packet. It never touches the GPU, allocates or adds a pass. It depends only on the `engine/render` headers, GLM and the standard library. The pass counts come from running `render::encodeInstances` with `scene.instanceRuns` on `packet.opaque` and then `packet.transparent`, the same call the D3D12 and WebGPU devices make for a direct packet. The totals predict that direct CPU encoding, including culling holes that split a run and back-to-front transparency that prevents merging. The prediction holds for a successful, unmodified direct submission. Night Shift uses direct offscreen targets on both D3D12 and WebGPU.
+
+**GPU-driven packets.** When `packet.gpuDriven` is set, `record` returns `Status::gpuDriven` and leaves the totals unchanged, whatever the value of `Config::gpuCulling`. That option only lets `Device::render` draw such packets. `Device::renderTo` always refuses them. Before counting, `record` also rejects the packets both calls refuse on sampling, wireframe and instance count. Temporal and progressive sampling are rejected, and `packet.instances.size()` must equal `scene.draws.size()` exactly, so a packet with extra entries is rejected too.
+
+**Overhead.** `record` scans every `packet.wireframe` flag, validates every opaque and transparent ID once, then makes one `encodeInstances` scan with counting callbacks. The cost is linear in the material count plus the visible draws, with no allocation, locks or GPU work.
+
+**HUD counts.** `displayStats` values describe one frame and do not accumulate, so keep them apart from the `FrameStats` totals.
+
+**Early timestamps.** Counting a timestamp up to 1 ms early, or a quarter period if shorter, as on time absorbs callback jitter and does not move the grid. 50 at 120 Hz alternates between two and three refreshes.
+
+**What the tests cover.** The [standalone tests](../../engine/device/frame-stats-tests.cpp) use a real `Renderer` on empty, repeated and nonrepeated placements, hidden copies and disabled batching. They also cover every rejection with unchanged totals, the 2^53 bound, timing with an exception, and reset. The rejection controls include temporal and progressive sampling and instance buffers shorter or longer than the scene. A passing run prints `frame-stats: all checks passed`. The [pacing tests](../../engine/device/pacing-tests.cpp) use synthetic timestamps. They do not measure a real display or sleep. A passing run prints `pacing: all checks passed`.
+
+**Counting rules.** Duplicate IDs are counted as submitted, as the device would draw them. A range whose index count is not a multiple of three contributes the whole triangles only, matching a triangle list. `binds` counts the material-run callbacks. Each device sets one material table or bind group per callback.
+
+**What `FrameStats` does not count.** GPU execution time, completion time and frame pacing. Shaded fragments, overdraw, vertex invocations and depth rejection: `pixels` is only the target size. Shadow maps, shadow pages, light, bounce, resolve, display finish, particle and custom passes. Pipeline state and index buffer changes, uploads, skinning, descriptor writes and memory. Draws culled before the packet: only submitted IDs count. HUD quads and batches: read `device.displayStats()` for those. GPU-driven packets, and frames that `Device::render` or `Device::renderTo` drops or rejects.
+
+**View size.** `Device::render` also requires the view at the current device size, and `Device::renderTo` at the size of its target. The collector cannot see either.
+
+**Timing on D3D12.** `Device::render` can wait for a frame slot and for presentation, so the figure can include display pacing. `Device::present` submits what `renderTo` recorded. Neither backend reports when the GPU completed the work.
+
+**Sleep overshoot.** An overshooting Windows sleep delays or skips frames.
+
+## Debug lines and transparency
+
+Guide: [Draw debug lines and sort glass](../draw-tools.md).
+
+**What the tests check.** The [tests](../../engine/render/draw-tools-tests.cpp) compare lines with `Perspective::project`, check split meshes for open seams and cast rays through a concave mesh to verify the drawn order. They need no GPU.
+
+**Pipeline preparation.** The Pipeline prepares each view internally.
+
+**How `maxEdge` splits.** It halves longer edges until none remain. Neighbouring triangles split shared edges at the same point, so no cracks open.
+
+## Faster starts on Windows
+
+Guide: [Keep D3D12 pipelines between runs](../pipeline-cache.md).
+
+**When an entry is reused.** The file name is a SHA-256 key over the following content.
+
+- All shader bytes and the serialized root signature
+- Every field of the pipeline description, including the input layout, blend, raster, depth, sample and target formats
+- The GPU vendor, device, subsystem and revision
+- The user-mode driver version
+
+A change to any of these selects a different file, so a shader edit or driver update needs no manual cleanup. The Direct3D runtime and driver then check the blob again when it is loaded. If they refuse it, the entry is deleted and the pipeline compiles normally.
+
+**How it is checked.** The [file tests](../../engine/device/d3d12/cache-tests.cpp) cover hashing, replacement, corruption, limits and unusable paths without a GPU. A passing run prints `pipeline-cache: all checks passed`.
+
+The [hardware proof](../../engine/device/d3d12/cache-proof.cpp) builds real graphics and compute pipelines and checks the counters for misses, hits, changed state, damaged files and refused blobs. Give it a directory that contains the forward and culling shaders. Add `--debug` to run it with the Direct3D debug layer. It uses its own temporary directory.
