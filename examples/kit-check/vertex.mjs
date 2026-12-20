@@ -9,7 +9,8 @@ import { PNG } from 'pngjs';
 export const MODES = ['sun', 'pages', 'msaa', 'skin'];
 export const FRAMES = ['front', 'rest', 'top', 'top-rest', 'drawn', 'culled', 'shadow', 'unshadowed', 'noplate',
   'temporal', 'velocity', 'single', 'feed', 'layers', 'lines', 'drawn-small', 'drawn-large', 'drawn-skew',
-  'shadow-large', 'cache', 'velocity-front', 'trail', 'far-shadow', 'far-unshadowed', 'far-noplate'];
+  'shadow-large', 'cache', 'velocity-front', 'trail', 'far-shadow', 'far-unshadowed', 'far-noplate', 'trail-guard',
+  'trail-recenter', 'trail-held'];
 export const SKIN_FRAMES = ['skin-hook', 'skin-shift', 'skin-before'];
 const W = 960, H = 540, SCALE = 180; // Orthographic views: 3 m over 540 rows.
 const SILHOUETTE = 1, SHADOW_TEXELS = 2, GHOST = 2, EDGE = 2, SPEED = .25, TRAIL = 2;
@@ -278,6 +279,9 @@ export function check(dir) {
     results.cache = { still: cache.still, moved: cache.moved };
     results.speed = speed(image['velocity-front'], shape(mode, 'velocity-front'));
     results.trail = trails(image.trail, shape(mode, 'trail'));
+    // The same moving surface with guardHistory, recenter and holdDetail (one scene sample; msaa draws without it).
+    for (const frame of ['trail-guard', 'trail-recenter', 'trail-held'])
+      results[frame] = trails(image[frame], shape(mode, frame));
     const at = shape(mode, 'shadow').shadowAt;
     results.shadowDrop = 1 - windowLuma(image.shadow, at) / windowLuma(image.noplate, at);
     results.unshadowedSame = sameWindow(image.unshadowed, image.noplate, at);
@@ -316,6 +320,8 @@ export function check(dir) {
     }
     assert(results.speed <= SPEED, `${mode}: wave velocity is ${results.speed} px off the analytic speed`);
     assert(results.trail <= TRAIL, `${mode}: the moving edge leaves a trail of ${results.trail} codes`);
+    for (const frame of ['trail-guard', 'trail-recenter', 'trail-held'])
+      assert(results[frame] <= TRAIL, `${mode}: the moving edge leaves a trail of ${results[frame]} codes in ${frame}`);
     assert(results.ghost.worst <= GHOST, `${mode}: temporal ghost ${results.ghost.worst} codes`);
     const { wave, moving, ground, still } = results.motion;
     assert(wave > 5000 && moving >= .9 * wave, `${mode}: wave velocity ${moving} of ${wave}`);

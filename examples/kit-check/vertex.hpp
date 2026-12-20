@@ -37,10 +37,11 @@ constexpr std::array modes{"sun", "pages", "msaa", "skin"};
 constexpr std::array frames{"front", "rest", "top", "top-rest", "drawn", "culled", "shadow", "unshadowed",
                             "noplate", "temporal", "velocity", "single", "feed", "layers", "lines",
                             "drawn-small", "drawn-large", "drawn-skew", "shadow-large", "cache", "velocity-front",
-                            "trail", "far-shadow", "far-unshadowed", "far-noplate"};
+                            "trail", "far-shadow", "far-unshadowed", "far-noplate", "trail-guard",
+                            "trail-recenter", "trail-held"};
 enum Frame { front, rest, top, topRest, drawn, culled, shadow, unshadowed, noplate, temporal, velocity, single,
              feed, layers, lines, drawnSmall, drawnLarge, drawnSkew, shadowLarge, cache, velocityFront, trail,
-             farShadow, farUnshadowed, farNoplate };
+             farShadow, farUnshadowed, farNoplate, trailGuard, trailRecenter, trailHeld };
 // Node scales of the lifted plate copies and of the large dropped plate. The mesh is scaled
 // inversely, so every copy has the same world size and the same world move.
 constexpr std::array plateScales{glm::vec3(.1f), glm::vec3(10), glm::vec3(.5f, 2, 1)};
@@ -298,7 +299,14 @@ struct Check {
             view.time = start + float(steps) / 60;
             fx.finish.debug = 2;
             break;
-        case trail: { // 60 jittered temporal frames in the front view. Nothing may trail the edges.
+        case trail: // 60 jittered temporal frames in the front view. Nothing may trail the edges.
+        case trailGuard: // The same with Effects::guardHistory, Effects::recenter and Effects::holdDetail.
+        case trailRecenter:
+        case trailHeld: {
+            fx.guardHistory = frame == trailGuard;
+            fx.recenter = frame == trailRecenter;
+            // Four scene samples refuse holdDetail (kit-check --temporal checks it): msaa draws without it.
+            fx.holdDetail = frame == trailHeld && mode != 2;
             show({ground, wave, wall});
             light.direction = glm::normalize(glm::vec3(0, 1, -1)); // Shadows fall toward the camera, off the wall.
             view.sampling = render::Sampling::temporal;
@@ -309,7 +317,7 @@ struct Check {
                 view.time = start + float(i) / 60;
                 pipeline->draw(view, light, fx);
             }
-            record("trail", view.camera, view.time, light.direction);
+            record(frames[frame], view.camera, view.time, light.direction);
             return;
         }
         case farShadow: // The drop over the far ground, where the finer sun pages nest.
