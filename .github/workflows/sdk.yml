@@ -26,24 +26,43 @@ jobs:
           sdk="raysynapse-$version"
           echo "SDK=$RUNNER_TEMP/$sdk" >> "$GITHUB_ENV"
           echo "TAG=$tag" >> "$GITHUB_ENV"
+          examples="raysynapse-vcpkg-$version"
+          echo "EXAMPLES=$RUNNER_TEMP/$examples" >> "$GITHUB_ENV"
           sha=$(awk '/^    SHA512 / {print $2}' ports/raysynapse/portfile.cmake)
           cd "$RUNNER_TEMP"
-          curl -fsSL --retry 3 "$base/$sdk.tar.gz" -o "$sdk.tar.gz"
+          for file in "$sdk.tar.gz" "$examples.zip" SHA256SUMS.txt; do
+            curl -fsSL --retry 3 "$base/$file" -o "$file"
+          done
+          sha256sum --strict -c SHA256SUMS.txt
           echo "$sha  $sdk.tar.gz" | sha512sum -c
           tar -xzf "$sdk.tar.gz"
+          unzip -q "$examples.zip"
       - name: Install using the public vcpkg registry
         shell: bash
         run: |
           url=https://github.com/georgevibing/raysynapse.git
           pin=$(git ls-remote "$url" "refs/tags/$TAG^{}" | cut -f1)
           test "${#pin}" = 40
-          cd "$SDK/examples/first-frame"
-          echo '{"builtin-baseline":"9818f30a97c7d9a6e00fc86708cd065773d16ec8","dependencies":["raysynapse"]}' > vcpkg.json
-          jq -n --arg url "$url" --arg pin "$pin" '{registries:[{kind:"git",repository:$url,baseline:$pin,packages:["raysynapse"]}]}' > vcpkg-configuration.json
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRAYSYNAPSE_USE_PACKAGE=ON \
-            -DCMAKE_TOOLCHAIN_FILE="$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+          for project in cpu device; do
+            jq -e --arg url "$url" --arg pin "$pin" \
+              '.registries == [{kind:"git",repository:$url,baseline:$pin,packages:["raysynapse"]}]' \
+              "$EXAMPLES/$project/vcpkg-configuration.json"
+          done
+          cd "$EXAMPLES/cpu"
+          # Hosted vcpkg installations can predate the project's built-in registry pin.
+          builtin=$(jq -er '."builtin-baseline"' vcpkg.json)
+          test "$builtin" = "$(jq -er '."builtin-baseline"' ../device/vcpkg.json)"
+          export VCPKG_ROOT="$RUNNER_TEMP/vcpkg"
+          git init -q "$VCPKG_ROOT"
+          git -C "$VCPKG_ROOT" fetch --depth=1 https://github.com/microsoft/vcpkg.git "$builtin"
+          git -C "$VCPKG_ROOT" checkout --detach "$builtin"
+          "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
           cmake --build build
-          ctest --test-dir build -V --no-tests=error
+          output=$(./build/my-game)
+          echo "$output"
+          test "$output" = "Opaque draws: 1"
       - name: Build and consume the Conan recipe
         shell: bash
         run: |
