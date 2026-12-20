@@ -23,6 +23,25 @@ const MAP_CONTROLS = { 'row-maps-swapped': ['thin', 'sheen', 'specular', 'all'],
 const SHADOWS = ['shadow', 'shadow-pages', 'shadow-cascades', 'shadow-off'];
 export const STEPS = [...ROWS, ...Object.keys(MAP_CONTROLS), 'furnace', 'slab', 'slab-4x', 'globe', 'globe-resized', ...SHADOWS, 'host-plain', 'host-stock', 'host-bare',
   'host-flat'];
+// Lobes on a layered terrain (lobe-terrain.hpp), added in the S6 final merge round. Frozen
+// before the first run: the four spheres within the row bounds above against the row
+// reference; the terrain away from every object and shadow within GROUND codes of the terrain
+// drawn alone with lobes off (the terrain check's own SAME); the clear pane within GROUND codes
+// of the frame without it, 4 px in from its edges, also in fog; the draw order as named; lobed
+// casters shadow the terrain like the stock sphere (within 0.1), glass and pane not at all
+// (within 0.1 of none); the ridge leaves every sphere at most RIDGE of its unshadowed light.
+// Controls: the pane tinted to 85%, the terrain moved 15 m, and the fog frame against the
+// unfogged one, must each miss GROUND. The first pane control, the stock 4% reflectance, came
+// within 2 codes (mean 1.65) on D3D12 and could not fail: the tint replaced it after that run.
+const GROUND = 2, RIDGE = 0.6;
+const GROUND_BALLS = ['stock', 'sheen', 'anisotropy', 'specular'];
+const VARIANTS = [];
+for (const order of ['terrain-first', 'lobed-first'])
+  for (const samples of ['', '-4x'])
+    for (const sun of ['', '-cascades']) VARIANTS.push({ order, name: `ground-${order}${samples}${sun}` });
+export const GROUND_STEPS = [...VARIANTS.flatMap(({ name }) => [name, `${name}-bare`, `${name}-alone`]),
+  'ground-pane-tinted', 'ground-fog', 'ground-fog-bare', 'ground-fog-cascades', 'ground-fog-cascades-bare', 'ground-shadows', 'ground-shadows-alone', 'ground-ridge',
+  'ground-ridge-flat'];
 // Mean codes per sphere: the frozen limit and the tighter one added in fix round 1.
 // Added in fix round 2: the sheen sphere within 0.2 codes, which the sheen terminator without
 // its softening misses (0.32 to 0.33 codes in every row but the blended one).
@@ -218,6 +237,108 @@ function hosted(read) {
   return lines;
 }
 
+// Largest channel difference and pixel count where the mask's channel holds `value`.
+function worstWhere(a, b, mask, channel, value) {
+  let worst = 0, count = 0;
+  for (let i = 0; i < mask.width * mask.height; ++i) {
+    if (mask.rgb[i * 3 + channel] !== value) continue;
+    ++count;
+    for (let c = 0; c < 3; ++c) worst = Math.max(worst, Math.abs(a.rgb[i * 3 + c] - b.rgb[i * 3 + c]));
+  }
+  return { worst, count };
+}
+const radiance = (img, i) => (linear(img.rgb[i * 3]) + linear(img.rgb[i * 3 + 1]) + linear(img.rgb[i * 3 + 2])) / 3;
+function ground(read, ref, references) {
+  const lines = [];
+  const order = JSON.parse(readFileSync(join(references, 'ground.json'), 'utf8'));
+  const masks = { 'terrain-first': ref('ground-terrain-first.mask'), 'lobed-first': ref('ground-lobed-first.mask') };
+  const rowMask = ref('row.mask'), rowRef = ref('row');
+  const balls = (step) => compare(read(step), rowRef, rowMask).filter((r) => GROUND_BALLS.includes(r.ball));
+  const spheres = (step) => {
+    const results = balls(step);
+    assert.equal(results.length, GROUND_BALLS.length, `${step}: a sphere is missing from the mask`);
+    for (const r of results) {
+      assert(r.mean <= FROZEN && r.mean <= TIGHT, `${step}: ${r.ball} is ${r.mean.toFixed(2)} codes from the CPU reference`);
+      if (r.ball === 'sheen') assert(r.mean <= SHEEN, `${step}: sheen is ${r.mean.toFixed(2)} codes, over ${SHEEN}`);
+      assert.equal(r.black, 0, `${step}: ${r.ball} has ${r.black} black pixels`);
+    }
+    return results.map((r) => `${r.ball} ${r.mean.toFixed(2)}`).join(', ');
+  };
+  // The order the queue sorts: flags bit 1 is terrain first.
+  for (const o of order) {
+    const first = (o.flags & 1) === 1;
+    if (o.flags & 16 && !(o.flags & 1024)) // Not the overhead view of the shadows.
+      assert(first ? o.terrain < o.nearest : o.terrain > o.farthest,
+        `flags ${o.flags}: terrain depth ${o.terrain} against spheres ${o.nearest} to ${o.farthest}`);
+  }
+  for (const { order: o, name } of VARIANTS) {
+    const mask = masks[o];
+    const full = read(name), bare = read(`${name}-bare`), alone = read(`${name}-alone`);
+    const pane = worstWhere(full, bare, mask, 0, 50), seen = worstWhere(full, bare, mask, 2, 1);
+    const terrain = worstWhere(full, alone, mask, 0, 60), terrainBare = worstWhere(bare, alone, mask, 0, 60);
+    lines.push(`${name}: spheres ${spheres(name)}; without the pane ${spheres(`${name}-bare`)}; pane within ` +
+      `${pane.worst} codes over ${pane.count} px; terrain within ${terrain.worst} and ${terrainBare.worst} codes of ` +
+      `the terrain alone over ${terrain.count} px`);
+    assert(pane.count > 2000 && seen.count > 20000, `${name}: the pane covers ${pane.count} px`);
+    assert(pane.worst <= GROUND, `${name}: through the pane ${pane.worst} codes from the frame without it`);
+    assert(terrain.count > 20000, `${name}: the terrain region covers ${terrain.count} px`);
+    assert(terrain.worst <= GROUND && terrainBare.worst <= GROUND,
+      `${name}: the terrain is ${Math.max(terrain.worst, terrainBare.worst)} codes from the terrain alone`);
+  }
+  const mask = masks['terrain-first'];
+  const reflecting = worstWhere(read('ground-pane-tinted'), read('ground-terrain-first-bare'), mask, 0, 50);
+  const moved = worstWhere(read('ground-terrain-first-alone'), read('ground-lobed-first-alone'), mask, 0, 60);
+  lines.push(`negative controls: the pane tinted to 85% ${reflecting.worst} codes, the terrain moved 15 m ` +
+    `${moved.worst} codes`);
+  assert(reflecting.worst > GROUND, 'negative control passed: the pane check cannot see a tinted pane');
+  assert(moved.worst > GROUND, 'negative control passed: the terrain check cannot see the terrain moved');
+  // Fog: what the clear pane shows must equal the fogged frame without it.
+  const fog = read('ground-fog'), fogBare = read('ground-fog-bare');
+  const fogPane = worstWhere(fog, fogBare, mask, 0, 50);
+  const clearAir = worstWhere(fogBare, read('ground-terrain-first-bare'), mask, 0, 60);
+  lines.push(`ground-fog: spheres ${balls('ground-fog').map((r) => `${r.ball} ${r.mean.toFixed(2)}`).join(', ')} ` +
+    `(against the unfogged reference, not bounded); pane within ${fogPane.worst} codes of the fogged frame without ` +
+    `it over ${fogPane.count} px (negative control, fog against none on the terrain: ${clearAir.worst} codes)`);
+  assert(fogPane.count > 2000 && fogPane.worst <= GROUND, `ground-fog: through the pane ${fogPane.worst} codes`);
+  // Added after the first runs, with the same limit: fog lit through the sun cascades.
+  const cascaded = worstWhere(read('ground-fog-cascades'), read('ground-fog-cascades-bare'), mask, 0, 50);
+  lines.push(`ground-fog-cascades: pane within ${cascaded.worst} codes of the fogged frame without it over ${cascaded.count} px`);
+  assert(cascaded.count > 2000 && cascaded.worst <= GROUND, `ground-fog-cascades: through the pane ${cascaded.worst} codes`);
+  assert(clearAir.worst > GROUND, 'negative control passed: the fog frame shows no fog');
+  for (const r of balls('ground-fog')) assert.equal(r.black, 0, `ground-fog: ${r.ball} has black pixels`);
+  // Shadows on the terrain, from above: 1 - shadow core / the same pixels, terrain alone.
+  const above = ref('ground-shadows.mask');
+  const strength = (img, base, core) => {
+    let a = 0, b = 0, n = 0;
+    for (let i = 0; i < above.width * above.height; ++i)
+      if (above.rgb[i * 3 + 1] === 70 + core) [a, b, n] = [a + radiance(img, i), b + radiance(base, i), n + 1];
+    return { strength: 1 - a / b, count: n };
+  };
+  const casters = [...GROUND_BALLS, 'globe', 'pane'].map((name, k) => ({ name, ...strength(read('ground-shadows'), read('ground-shadows-alone'), k) }));
+  lines.push('ground-shadows, shadow strength on the terrain: ' + casters.map((c) => `${c.name} ${c.strength.toFixed(3)} (${c.count} px)`).join(', '));
+  for (const c of casters) {
+    assert(c.count > 50, `${c.name}: its shadow core covers ${c.count} px`);
+    const expected = c.name === 'globe' || c.name === 'pane' ? 0 : casters[0].strength;
+    assert(Math.abs(c.strength - expected) <= 0.1, `${c.name} shadows the terrain at ${c.strength.toFixed(3)}, not ${expected.toFixed(3)}`);
+  }
+  assert(casters[0].strength > 0.3, `the stock sphere shadows the terrain only at ${casters[0].strength.toFixed(3)}`);
+  // The terrain's ridge on the spheres: light kept per sphere.
+  const kept = (img, base) => {
+    const sums = new Map();
+    for (let i = 0; i < rowMask.width * rowMask.height; ++i) {
+      const ball = rowMask.rgb[i * 3];
+      if (!ball || ball > 4 || rowMask.rgb[i * 3 + 1]) continue;
+      const e = sums.get(ball) ?? [0, 0];
+      sums.set(ball, [e[0] + radiance(img, i), e[1] + radiance(base, i)]);
+    }
+    return [...sums].sort((a, b) => a[0] - b[0]).map(([ball, [a, b]]) => ({ ball: BALLS[ball - 1], kept: a / b }));
+  };
+  const ridged = kept(read('ground-ridge'), read('ground-ridge-flat'));
+  lines.push('ground-ridge, light the spheres keep behind the ridge: ' + ridged.map((r) => `${r.ball} ${r.kept.toFixed(3)}`).join(', '));
+  for (const r of ridged) assert(r.kept <= RIDGE, `ground-ridge: ${r.ball} keeps ${r.kept.toFixed(3)} of its light`);
+  return lines;
+}
+
 export function checkLobes(dir, references = dir) {
   const lines = [];
   const read = (name) => readImage(join(dir, `${name}.png`));
@@ -262,6 +383,7 @@ export function checkLobes(dir, references = dir) {
 
   lines.push(...shadows(read, ref, references));
   lines.push(...hosted(read));
+  lines.push(...ground(read, ref, references));
 
   const edges = JSON.parse(readFileSync(join(references, 'slab.json'), 'utf8')).edges;
   const wrong = JSON.parse(readFileSync(join(references, 'slab-negative.json'), 'utf8')).edges;

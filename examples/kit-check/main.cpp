@@ -29,6 +29,7 @@
 #ifdef __EMSCRIPTEN__
 #include <emscripten/emscripten.h>
 #endif
+#include "lobe-terrain.hpp"
 #include "lobes.hpp"
 
 namespace {
@@ -809,18 +810,38 @@ extern "C" EMSCRIPTEN_KEEPALIVE int drawReach(int set, int frame) try {
     return 0;
 }
 // Material lobes: one step per call. check.mjs --lobes --web captures each.
+// The ground steps (lobe-terrain.hpp) follow the others, with a pipeline of their own.
+const std::vector<lobecheck::GroundStep>& groundSteps() {
+    static const auto steps = lobecheck::groundSteps();
+    return steps;
+}
 extern "C" EMSCRIPTEN_KEEPALIVE int lobeSteps() {
-    return int(lobecheck::steps.size());
+    return int(lobecheck::steps.size() + groundSteps().size());
 }
 extern "C" EMSCRIPTEN_KEEPALIVE const char* lobeStepName(int step) {
-    return lobecheck::steps.at(std::size_t(step)).name;
+    const auto i = std::size_t(step);
+    return i < lobecheck::steps.size() ? lobecheck::steps[i].name
+                                       : groundSteps().at(i - lobecheck::steps.size()).name.c_str();
 }
 lobecheck::Check& lobes() {
     static lobecheck::Check check("/", false);
     return check;
 }
+std::unique_ptr<gpu::Pipeline> groundPipeline;
+lobecheck::GroundCheck& lobeGround() {
+    static lobecheck::GroundCheck check("/", false);
+    return check;
+}
 extern "C" EMSCRIPTEN_KEEPALIVE int drawLobes(int step) try {
-    lobes().draw(lobecheck::steps.at(std::size_t(step)).setup);
+    const auto i = std::size_t(step);
+    if (i < lobecheck::steps.size()) {
+        lobeGround().release(groundPipeline);
+        lobes().draw(lobecheck::steps[i].setup);
+    } else {
+        lobes().pipeline.reset();
+        lobes().current.reset();
+        lobeGround().draw(groundSteps().at(i - lobecheck::steps.size()).flags, groundPipeline);
+    }
     return 1;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
@@ -846,6 +867,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE int drawFog(int shot) try {
 }
 extern "C" EMSCRIPTEN_KEEPALIVE const char* lobeRefusals() {
     static std::string json;
+    lobeGround().release(groundPipeline);
     json = lobes().refused();
     return json.c_str();
 }
@@ -889,8 +911,9 @@ int exposureMain(const fs::path& root, const fs::path& out, bool debug) {
 int lobesMain(const fs::path& root, const fs::path& out, bool debug) {
     lobecheck::Check check(root, debug);
     for (const auto& step : lobecheck::steps) {
+        std::cout << step.name << std::flush; // A crash in the step still names it.
         check.draw(step.setup);
-        std::cout << step.name << ' ' << check.pipeline->adapter() << '\n';
+        std::cout << ' ' << check.pipeline->adapter() << std::endl;
         check.pipeline->capture(out / (std::string(step.name) + ".png"));
         if (lobecheck::isRow(step.setup) || step.setup == lobecheck::Setup::furnace)
             check.reference(step.setup, out / (std::string(step.name) + ".ppm"));
@@ -914,6 +937,24 @@ int lobesMain(const fs::path& root, const fs::path& out, bool debug) {
     const auto yard = check.yardReference();
     yard.mask.write(out / "yard.mask.ppm");
     std::ofstream(out / "yard.json") << yard.json;
+    // Lobes on a layered terrain, in a pipeline of their own.
+    check.pipeline.reset();
+    check.current.reset();
+    {
+        lobecheck::GroundCheck ground(root, debug);
+        std::unique_ptr<gpu::Pipeline> pipeline;
+        for (const auto& step : lobecheck::groundSteps()) {
+            std::cout << step.name << std::flush;
+            ground.draw(step.flags, pipeline);
+            std::cout << ' ' << pipeline->adapter() << std::endl;
+            pipeline->capture(out / (step.name + ".png"));
+        }
+        pipeline.reset();
+        ground.mask(true).write(out / "ground-terrain-first.mask.ppm");
+        ground.mask(false).write(out / "ground-lobed-first.mask.ppm");
+        ground.mask(true, lobecheck::GroundCheck::overheadView()).write(out / "ground-shadows.mask.ppm");
+        std::ofstream(out / "ground.json") << ground.describe();
+    }
     std::ofstream(out / "refused.json") << check.refused();
     return 0;
 }
