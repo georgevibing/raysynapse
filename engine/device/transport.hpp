@@ -1,6 +1,7 @@
 #pragma once
 #include "pipeline.hpp"
 #include <array>
+#include <filesystem>
 #include <optional>
 #include <bit>
 
@@ -21,6 +22,8 @@ static_assert(sizeof(Constants) == 768 && sizeof(Constants) % 256 == 0 &&
               offsetof(Constants, finishBloom) == 528);
 void validateFinish(const Finish& finish);
 bool finishEnabled(const Finish& finish) noexcept;
+// Finish::bloomFilter pyramid with a visible strength: the output pass draws the glow.
+bool pyramidBloom(const Finish& finish) noexcept;
 Constants constants(const render::FramePacket<1>& packet, const Lighting& lighting, const Effects& effects,
                     unsigned resolution, unsigned firstDraw);
 void validateQuality(const Quality& quality);
@@ -37,6 +40,33 @@ inline std::string materialProgram(const std::string& name, const char* pass) {
     return "material-" + name + "-" + pass + "-ps";
 }
 inline constexpr size_t maxShaders = 16;
+// Vertex programs of a host shader staged with VERTEX. Their presence turns materialVertex on.
+inline std::string materialVertexProgram(const std::string& name, const char* pass) {
+    return "material-" + name + "-" + pass + "-vs";
+}
+inline bool movesVertices(const std::filesystem::path& directory, const std::string& name) {
+#ifdef __EMSCRIPTEN__
+    return std::filesystem::exists(directory / (materialVertexProgram(name, "scene") + ".wgsl"));
+#else
+    return std::filesystem::exists(directory / (materialVertexProgram(name, "scene") + ".dxil"));
+#endif
+}
+// One flag per Quality::shaders entry, or empty when none moves vertices. Throws before any
+// GPU work for a combination the vertex programs do not support.
+inline std::vector<uint8_t> movingShaders(const std::filesystem::path& directory, const Quality& quality) {
+    std::vector<uint8_t> moving;
+    bool any = false;
+    for (const auto& name : quality.shaders) {
+        moving.push_back(movesVertices(directory, name) ? 1 : 0);
+        if (moving.back() && quality.computeBend)
+            throw std::invalid_argument("Quality::computeBend cannot be combined with host shader " + name +
+                                        ", which moves vertices with materialVertex");
+        any = any || moving.back();
+    }
+    if (!any)
+        moving.clear();
+    return moving;
+}
 
 // Throws when a material selects a shader the pipeline does not have.
 void checkShaders(const render::Scene& scene, std::size_t count);

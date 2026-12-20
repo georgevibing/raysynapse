@@ -521,6 +521,17 @@ void animated(const std::vector<std::byte>& rig) {
     const auto a = stage.spawn(ribbon, at(0)), b = stage.spawn(ribbon, at(5));
     const auto& scene = stage.scene();
     check(scene.deform.firstDraw == 1 && scene.deform.firstVertex == 3, "Animated copies start the moving part");
+    // Reshape writes static vertices in place. An animated model is refused by name, unchanged.
+    {
+        const std::vector<render::Vertex> one(1, scene.vertices[scene.deform.firstVertex]);
+        bool refused = false;
+        try {
+            (void)stage.reshape(ribbon, 0, one);
+        } catch (const std::invalid_argument& e) {
+            refused = std::string(e.what()).find("ribbon is animated") != std::string::npos;
+        }
+        check(refused, "Stage::reshape refuses an animated model by name");
+    }
     const auto shownFirst = view.frame();
     check(shownFirst.size() >= 2 && stage.player(a) && stage.player(b) && stage.player(a) != stage.player(b),
           "Each copy has its own player");
@@ -921,6 +932,61 @@ void graphDriven(const std::vector<std::byte>& rig, stage::Skin skin) {
     check(stage.play(copy, 0) && !stage.player(copy)->driven(), "Playing a clip ends the driven pose");
 }
 
+void inspectObjects(const std::vector<std::byte>& rig) {
+    stage::Stage empty;
+    check(empty.objects().empty(), "Empty stage has no objects");
+    check(!empty.visible(stage::Object{}), "Empty handle is not visible");
+    check(empty.modelOf(stage::Object{}) == stage::Model{}, "Empty handle has no model");
+    check(empty.modelName(stage::Model{}).empty(), "Empty model has no name");
+    check(empty.clipName(stage::Model{}, 0).empty(), "Empty model has no clip");
+
+    stage::Stage stage;
+    const auto cube = stage.load(strip(1, 1, 0, 0), "cube");
+    const auto actor = stage.load(rig, "actor");
+    const auto a = stage.spawn(cube, glm::translate(glm::mat4(1), {1, 2, 3}));
+    const auto b = stage.spawn(actor, glm::translate(glm::mat4(1), {-4, 0, 5}));
+    check(stage.modelName(cube) == "cube" && stage.modelName(actor) == "actor", "Model names");
+    check(stage.modelOf(a) == cube && stage.modelOf(b) == actor, "Object model lookup");
+    check(stage.visible(a) && stage.visible(b), "Spawned objects are visible");
+    check(stage.show(a, false) && !stage.visible(a), "Hidden object reports invisible");
+    check(stage.show(a, true) && stage.opacity(a, 0.f) && !stage.visible(a), "Zero opacity reports invisible");
+    check(stage.opacity(a, 1.f) && stage.visible(a), "Restored opacity reports visible");
+    check(!stage.clipName(actor, 0).empty() && stage.clipName(actor, 99).empty(), "Clip name bounds");
+
+    const auto list = stage.objects();
+    check(list.size() == 2, "Two live objects listed");
+    check(list[0].object == a && list[0].model == cube && list[0].modelName == "cube" && !list[0].animated &&
+              list[0].clip == -1 && list[0].visible && glm::length(glm::vec3(list[0].world[3]) - glm::vec3(1, 2, 3)) < 1e-5f,
+          "Static object snapshot");
+    check(list[1].object == b && list[1].model == actor && list[1].modelName == "actor" && list[1].animated &&
+              list[1].clip == 0 && list[1].clipName == stage.clipName(actor, 0) && !list[1].driven,
+          "Animated object snapshot");
+
+    // Foreign stage rejects handles cleanly.
+    check(!empty.visible(a) && empty.modelOf(a) == stage::Model{} && empty.modelName(cube).empty(), "Foreign handle rejected");
+    check(stage.remove(a) && stage.objects().size() == 1 && !stage.visible(a), "Removed object omitted");
+
+    // Borrowed string_views (both SSO short names and long heap names) remain valid across
+    // repeated load() calls that reallocate Stage::assets.
+    stage::Stage growth;
+    const auto shortModel = growth.load(strip(1, 1, 0, 0), "s");
+    const std::string longText = "very-long-model-name-exceeding-small-string-optimisation-buffer-64-bytes";
+    const auto longModel = growth.load(strip(1, 1, 0, 0), longText);
+    const auto shortObj = growth.spawn(shortModel);
+    const auto longObj = growth.spawn(longModel);
+    const std::string_view shortView = growth.modelName(shortModel);
+    const std::string_view longView = growth.modelName(longModel);
+    const auto snapBefore = growth.objects();
+    const std::string_view snapShort = snapBefore[0].modelName;
+    const std::string_view snapLong = snapBefore[1].modelName;
+    for (int i = 0; i < 64; ++i)
+        (void)growth.load(strip(1, 1, 0, 0), "extra-" + std::to_string(i));
+    check(shortView == "s" && snapShort == "s", "Short SSO modelName view survived assets reallocation");
+    check(longView == longText && snapLong == longText, "Long modelName view survived assets reallocation");
+    check(growth.remove(shortObj) && growth.remove(longObj), "Cleanup objects");
+    check(growth.unload(shortModel) && growth.modelName(shortModel).empty(), "Unloaded model returns empty view");
+}
+
 void gpuTextureBudget() {
     // I6: Stage must charge resolved GPU texture bytes, not stored UASTC bytes.
     // A 256x256 9-mip UASTC texture is 87,392 bytes stored (BC7/ASTC) but 349,524 bytes uncompressed RGBA8.
@@ -990,6 +1056,7 @@ int main(int argc, char** argv) {
         churn(rig, stage::Skin::gpu);
         graphDriven(rig, stage::Skin::cpu);
         graphDriven(rig, stage::Skin::gpu);
+        inspectObjects(rig);
     } catch (const std::exception& error) {
         std::cerr << "stage tests failed: " << error.what() << '\n';
         return 1;

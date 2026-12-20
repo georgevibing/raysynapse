@@ -15,12 +15,15 @@ From a RaySynapse checkout:
 cd ../my-game
 ./dev             # Windows
 ./dev --web       # Browser, http://127.0.0.1:8080
+./dev check --all --json  # Headless verification on both players (AI agent workflow)
 ./dev package     # dist/windows/MyGame.exe and dist/web/ to share
 ```
 
+Every generated game also includes `AGENTS.md`, `CLAUDE.md`, `game.schema.json` and structured `--json` commands (`check`, `shot`, `compare`, `doctor`). See [Build a game with an AI agent](../../docs/agents.md) and [Error codes](../../docs/errors.md).
+
 In PowerShell use `./dev.cmd`. The first run downloads a pinned [Slang](https://github.com/shader-slang/slang) compiler and installs the model importer with pnpm. Later runs rebuild only what changed.
 
-A robot drives with WASD. Its [animation graph](template/moves.hpp) blends Idle into Walk by speed, plays Turn when it spins on the spot and turns its head toward the camera. See [Drive a character with an animation graph](../../docs/animation-graph.md). Press Space to leave a blue copy of it behind. Press 1, 2 or 3 for the standard, toon and dissolve looks. Press backtick to fly and again to return. Press 4 to try [coverage bloom and the history guard](../../docs/lighting-motion.md), then 4 again for the original filters. Press 5 to switch [HDR output](../../docs/hdr-display.md) where the display has it, and 6 to switch [automatic exposure](../../docs/exposure.md), which Medium and High use. Low keeps `Lighting::exposure`. On Windows `playtest.exe --hdr-probe 300` plays the tour, presses 5 twice and prints what the display accepted.
+A robot drives with WASD. Its [animation graph](template/moves.hpp) blends Idle into Walk by speed, plays Turn when it spins on the spot and turns its head toward the camera. See [Drive a character with an animation graph](../../docs/animation-graph.md). Press Space to leave a blue copy of it behind. Press 1, 2 or 3 for the standard, toon and dissolve looks, and 3 again for a wobble that moves the vertices in a [vertex function](../../docs/shaders.md#move-the-surface). Press backtick to fly and again to return. Medium and High use the [bloom pyramid](../../docs/finish.md#bloom-pyramid). Press 4 to try the local filter with [coverage bloom and the history guard](../../docs/lighting-motion.md), then 4 again for the pyramid. Press 5 to switch [HDR output](../../docs/hdr-display.md) where the display has it, and 6 to switch [automatic exposure](../../docs/exposure.md), which Medium and High use. Low keeps `Lighting::exposure`. [Volumetric fog](../../docs/fog.md) is off at every level, because the edges of light shafts still widen while the camera pans. To try a light haze over the distance and the sky, set `fogTile` to 16 for Medium or 8 for High in `raster.hpp`. On Windows `playtest.exe --hdr-probe 300` plays the tour, presses 5 twice and prints what the display accepted.
 
 A new player chooses its initial quality. On Windows, **F5–F8** select Auto, Low, Medium and High. In the browser use the list in the upper right. On a touchscreen steer with the stick and tap Space with your other thumb. See [resolution and touch](../../docs/reach.md) for the exact limits and tests.
 

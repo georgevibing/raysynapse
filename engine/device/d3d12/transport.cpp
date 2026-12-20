@@ -9,7 +9,9 @@
 #include "slot.hpp"
 #include "overlay.hpp"
 #include "output.hpp"
+#include "fog.hpp"
 #include "targets.hpp"
+#include "terrain-layers.hpp"
 #include <algorithm>
 #include <bit>
 #include <cstdio>
@@ -132,7 +134,13 @@ ComPtr<ID3D12RootSignature> transportSignature(ID3D12Device& gpu, bool physical,
                 D3D12_TEXTURE_ADDRESS_MODE_WRAP),
         compare, sampler(2, D3D12_FILTER_MIN_MAG_MIP_POINT, D3D12_TEXTURE_ADDRESS_MODE_CLAMP)};
     const size_t count = sky ? params.size() : size_t(pages ? ATMOSPHERE : physical ? PAGE_TABLE : LOCALS);
-    return signature(gpu, std::span(params).first(count), std::span(samplers).first(pages ? 3 : 1));
+    // Photometric programs without atmosphere read the volumetric fog, or a header that says off.
+    std::vector<D3D12_ROOT_PARAMETER> chosen(params.begin(), params.begin() + count);
+    if (physical && !sky) {
+        chosen.push_back(srv(8));
+        chosen.back().Descriptor.RegisterSpace = 1;
+    }
+    return signature(gpu, chosen, std::span(samplers).first(pages ? 3 : 1));
 }
 
 struct TransportStates {
@@ -144,6 +152,7 @@ struct TransportStates {
     std::optional<Sides> masked, integrated, alternate, layers, maskedLayers;
     Pipeline resolve;
     Pipeline resolveLinear; // With Quality::outputPass: exposed linear colour for the output pass.
+    UINT fogVolume = 0;     // Root parameter of the fog volume. Zero when the programs have none.
     // One set per host shader, in Quality::shaders order.
     struct Host {
         Sides light, opaque, blended, caster;
@@ -182,6 +191,7 @@ struct TransportStates {
                    sky = quality.atmosphere != nullptr;
         const UINT samples = quality.sceneSamples;
         mesh = transportSignature(*ctx.gpu.Get(), physical, pages, sky);
+        fogVolume = physical && !sky ? UINT(pages ? ATMOSPHERE : PAGE_TABLE) : 0;
         const auto pixel = [&](std::string name) {
             return dir / ((sky ? "atmosphere-" : physical ? "physical-" : "") + name + "-ps.dxil");
         };
@@ -270,11 +280,19 @@ struct TransportStates {
                 return Shader(dir / (detail::materialProgram(name, pass) + ".dxil"));
             };
             auto& host = hosts.emplace_back();
-            const Shader surface(program(scene.c_str())), sunVs(dir / "light-vs.dxil"), sun(program("light"));
+            // A host shader staged with VERTEX moves vertices in every pass that draws it.
+            const bool moves = detail::movesVertices(dir, name);
+            const auto vertexProgram = [&](const char* pass, const char* stock) {
+                return dir / (moves ? detail::materialVertexProgram(name, pass) + ".dxil" : stock);
+            };
+            const std::optional<Shader> cameraVs = moves ? std::optional<Shader>(vertexProgram("scene", "")) : std::nullopt;
+            const Shader& surfaceVs = cameraVs ? *cameraVs : vs;
+            const Shader surface(program(scene.c_str())), sunVs(vertexProgram("light", "light-vs.dxil")),
+                sun(program("light"));
             if (quality.layerInspection)
                 host.layers.emplace();
             for (size_t side = 0; side < 2; ++side) {
-                auto desc = graphics(mesh.Get(), vs, surface.code(), side != 0);
+                auto desc = graphics(mesh.Get(), surfaceVs, surface.code(), side != 0);
                 desc.NumRenderTargets = 2;
                 desc.RTVFormats[0] = desc.RTVFormats[1] = HDR_FORMAT;
                 desc.SampleDesc.Count = samples;
@@ -291,7 +309,7 @@ struct TransportStates {
                 host.light[side] = build(ctx, reflected);
             }
             if (pages) {
-                const Shader pageVs(dir / "page-vs.dxil"), pagePs(program("page"));
+                const Shader pageVs(vertexProgram("page", "page-vs.dxil")), pagePs(program("page"));
                 for (size_t side = 0; side < 2; ++side) {
                     auto depth = graphics(mesh.Get(), pageVs, pagePs.code(), side != 0);
                     depth.NumRenderTargets = 0;
@@ -343,6 +361,25 @@ struct Pipeline::Impl {
         detail::MapBudget<d3d12::Bindings, d3d12::FRAME_COUNT> budget;
     };
     std::unique_ptr<MapSets> sets;
+    // The terrain_layers host shader reads each material's layers through the MAPS table.
+    d3d12::TerrainLayerSet terrainLayers;
+    int terrainHost = -1;
+    template <class Emit>
+    void layered(d3d12::List& list, const d3d12::Descriptors& table, std::span<const unsigned> ids, int shader,
+                 Emit&& emit) const {
+        if (shader < 0 || shader != terrainHost) {
+            emit(ids);
+            return;
+        }
+        size_t first = 0;
+        for (size_t i = 1; i <= ids.size(); ++i)
+            if (i == ids.size() || scene.draws[ids[i]].material != scene.draws[ids[first]].material) {
+                const auto material = scene.draws[ids[first]].material;
+                list.SetGraphicsRootDescriptorTable(d3d12::MAPS, table.gpu(terrainLayers.first(material)));
+                emit(ids.subspan(first, i - first));
+                first = i;
+            }
+    }
     struct WindowImages {
         d3d12::Resource depth;
         std::array<d3d12::Resource, d3d12::COUNT - d3d12::HDR> color;
@@ -392,6 +429,7 @@ struct Pipeline::Impl {
     UINT shadowSize = 0;
     bool reverse = false;
     bool hasEnvironment = false;
+    glm::vec3 fogSky{0}; // The environment's mean radiance, which fog scatters as its ambient.
     UINT firstMaterial = d3d12::RESERVED;
     const render::Scene& scene;
     detail::SkinUpload skin;
@@ -415,6 +453,10 @@ struct Pipeline::Impl {
     // Quality::outputPass: automatic exposure and HDR for the window.
     d3d12::OutputPass mapping;
     detail::OutputTrack track{d3d12::OutputPass::SLOTS};
+    // Quality::fogTile: volumetric fog. Every photometric program without atmosphere reads fogOff
+    // when the pass is absent or the medium is empty.
+    d3d12::FogPass fog;
+    d3d12::Resource fogOff;
     Output request;
     OutputState state;
     bool hdrActive = false;
@@ -423,6 +465,7 @@ struct Pipeline::Impl {
     unsigned width = 0, height = 0, write = 0;
     size_t cursor = 0;
     bool rendered = false;
+    std::vector<uint8_t> moving; // Host shaders with materialVertex, by Quality::shaders index.
 
 #ifdef ENGINE_STUDIO_BENCHMARK
     [[nodiscard]] size_t latestSlot() const {
@@ -438,6 +481,7 @@ struct Pipeline::Impl {
           scene(scene), skin(scene) {
         using namespace d3d12;
         detail::validateQuality(quality);
+        moving = detail::movingShaders(config.shaderDirectory, quality);
         checkExtent(config.width, config.height);
         shaderDirectory = config.shaderDirectory;
         vsync = config.vsync;
@@ -456,6 +500,12 @@ struct Pipeline::Impl {
             ++firstMaterial;
         if (quality.shadowPages)
             ++firstMaterial;
+        for (size_t i = 0; i < quality.shaders.size(); ++i)
+            if (quality.shaders[i] == terrainLayersShader) {
+                terrainHost = int(i);
+                terrainLayers.base = firstMaterial;
+                firstMaterial += TerrainLayerSet::DESCRIPTORS;
+            }
         if (quality.atmosphere)
             ++firstMaterial;
         if (quality.alternateRaster) {
@@ -478,6 +528,10 @@ struct Pipeline::Impl {
         auto bindings = render::bindMaterials(scene);
         geometry.compression.forceUncompressed = config.forceUncompressedTextures;
         geometry.upload(context, heap, scene, bindings, {.reserved = firstMaterial, .hitRecords = trace});
+        if (terrainHost >= 0) {
+            terrainLayers.create(context, geometry.compression, terrainLayers.base);
+            terrainLayers.views(*context.gpu.Get(), heap);
+        }
         if (quality.materialMaps) {
             sets = std::make_unique<MapSets>();
             sets->originals = std::move(bindings);
@@ -493,6 +547,8 @@ struct Pipeline::Impl {
         if (quality.photometric) {
             hasEnvironment = quality.environment != nullptr;
             const auto* env = quality.environment;
+            if (env && quality.fogTile)
+                fogSky = detail::environmentMean(*env);
             const std::array<uint16_t, 4> black{};
             environment = env ? uploadAtlas(context, env->width, env->height, env->rgba16f)
                               : uploadAtlas(context, 1, 1, black);
@@ -535,7 +591,12 @@ struct Pipeline::Impl {
         display.create(context, static_cast<HWND>(config.window), config.width, config.height);
         resize(config.width, config.height);
         if (quality.outputPass)
-            mapping.create(context, config.shaderDirectory);
+            mapping.create(context, config.shaderDirectory, quality.bloomPyramid);
+        if (primary.states.fogVolume)
+            fogOff = FogPass::offHeader(context);
+        if (quality.fogTile)
+            fog.create(context, config.shaderDirectory, quality.shadowPages != 0, *primary.states.mesh.Get(),
+                       quality.sceneSamples, quality.fogTile, quality.fogSlices);
         state.format = "R8G8B8A8_UNORM sRGB";
     }
 
@@ -544,12 +605,14 @@ struct Pipeline::Impl {
         const bool wanted = request.hdr != Hdr::off;
         static_assert(noexcept(display.probe()), "A display check must never throw out of a frame");
         const auto found = wanted ? display.probe() : d3d12::Display::Capability{};
+        // probe() leaves the reason empty when it ran out of memory.
+        const std::string reason = found.failed && found.reason.empty() ? "Display check failed" : found.reason;
         // A failed display query keeps what is shown and asks again at the next check.
         const bool use = found.failed && request.hdr == Hdr::available
                              ? hdrActive
                              : mapping.ready() && (request.hdr == Hdr::always || (request.hdr == Hdr::available && found.hdr));
         if (found.failed && request.hdr == Hdr::available) {
-            state.reason = found.reason; // Keep the format and peak in use.
+            state.reason = reason; // Keep the format and peak in use.
             return;
         }
         if (use != display.hdr()) {
@@ -569,7 +632,7 @@ struct Pipeline::Impl {
                  .paperWhite = use ? request.paperWhite : 0,
                  .peak = use ? std::max(peak, request.paperWhite) : 0,
                  .displayPeak = found.peak,
-                 .reason = wanted && !use ? found.reason : std::string{}};
+                 .reason = wanted && !use ? reason : std::string{}};
         context.diagnostics();
     }
     // scRGB value of display white, zero in SDR.
@@ -676,6 +739,8 @@ struct Pipeline::Impl {
             pageView(table, shadowDepth->GetDesc().DepthOrArraySize);
         if (atmosphere)
             context.gpu->CreateShaderResourceView(atmosphere.Get(), nullptr, table.cpu(firstMaterial - 1));
+        if (terrainLayers)
+            terrainLayers.views(*context.gpu.Get(), table);
     }
     void targetTables(d3d12::TargetView& target, std::span<const UINT> materials) {
         using namespace d3d12;
@@ -854,6 +919,8 @@ struct Pipeline::Impl {
                     track.forget(i);
                     if (mapping.ready())
                         mapping.release(i);
+                    if (fog.ready())
+                        fog.release(i);
                 }
                 for (UINT i = 0; i < maxTargets; ++i)
                     views->hud.setFeed(context, i, nullptr);
@@ -911,6 +978,8 @@ struct Pipeline::Impl {
             track.forget(i);
             if (mapping.ready())
                 mapping.release(i);
+            if (fog.ready())
+                fog.release(i);
         }
         v.targets = std::move(next);
         v.drawn = std::move(drawn);
@@ -992,6 +1061,32 @@ struct Pipeline::Impl {
         return &target;
     }
 
+    // Light and integrate the view's fog. Before the scene pass, with its heap bound.
+    D3D12_GPU_VIRTUAL_ADDRESS fogVolume(d3d12::List& list, const Packet& packet, const Effects& effects,
+                                        const Lighting& exposed, const detail::Constants& frame,
+                                        const d3d12::Descriptors& active, D3D12_GPU_VIRTUAL_ADDRESS base, UINT slot,
+                                        glm::uvec2 size, d3d12::TargetView* offscreen) {
+        using namespace d3d12;
+        FogPass::Inputs in;
+        in.frame = base;
+        in.lights = localData->GetGPUVirtualAddress();
+        in.sunMap = active.gpu(raster->srv + NORMALS);
+        in.textures = {surface(*raster, NORMALS, offscreen).Get(), localData.Get()};
+        if (shadowDepth) {
+            in.pageTable = localData->GetGPUVirtualAddress() + render::lights::MAX_BYTES;
+            in.pageAtlas = active.gpu(RESERVED + 1);
+            in.textures.push_back(shadowDepth.Get());
+        }
+        in.owner = offscreen ? static_cast<const void*>(&offscreen->flights[offscreen->cursor])
+                             : static_cast<const void*>(&slots[cursor]);
+        in.ambient = exposed.ambient; // Surfaces add the environment to the ambient.
+        if (hasEnvironment)
+            in.ambient += fogSky * effects.environmentScale;
+        in.gain = frame.reserved[1].x;
+        in.cut = packet.exposureCut; // Not view.reset: see detail::fogCut.
+        return fog.record(context, list, slot, effects.fog, packet.camera, size, in);
+    }
+
     bool record(const Packet& packet, const Lighting& lights, const Effects& effects, FrameStats::Totals* stats) {
         using namespace d3d12;
         if (!geometry.retired.empty())
@@ -1011,7 +1106,8 @@ struct Pipeline::Impl {
         if (!offscreen && request.hdr == Hdr::available && ++checks % 30 == 0)
             evaluate();
         const bool automatic = effects.exposure.mode == ExposureMode::automatic;
-        const bool linear = mapping.ready() && (automatic || (!offscreen && hdrActive));
+        const bool pyramid = detail::pyramidBloom(effects.finish); // Validated: needs the output pass.
+        const bool linear = mapping.ready() && (automatic || (!offscreen && hdrActive) || pyramid);
         const UINT outputSlot = offscreen ? 1 + packet.target : 0;
         Lighting exposed = lights;
         D3D12_CPU_DESCRIPTOR_HANDLE linearTarget{};
@@ -1029,6 +1125,8 @@ struct Pipeline::Impl {
         }
         if (linear)
             linearTarget = mapping.prepare(context, outputSlot, viewWidth, viewHeight);
+        if (linear && pyramid)
+            mapping.prepareBloom(context, outputSlot);
         auto frame = detail::constants(packet, exposed, effects, resolution, skin.firstDraw());
         if (localData)
             detail::configurePhotometry(frame, effects, hasEnvironment, packet.lightWords.size() > 4,
@@ -1051,7 +1149,8 @@ struct Pipeline::Impl {
             const bool hdrView = !offscreen && hdrActive;
             const auto& f = effects.finish;
             finalPass = detail::outputFrame(
-                effects.exposure, {frame.finishTone, detail::finishEnabled(f)}, pre, packet.exposureCut, outputSlot,
+                effects.exposure, {frame.finishTone, detail::finishEnabled(f), pyramid ? .25f * f.bloom : 0.f}, pre,
+                packet.exposureCut, outputSlot,
                 viewWidth, viewHeight, hdrView, hdrView ? state.peak / state.paperWhite : 1.f, hdrScale(),
                 track.views[outputSlot].frames);
         }
@@ -1106,7 +1205,7 @@ struct Pipeline::Impl {
                 std::memcpy(data.data(), packet.shadowWords.data(), packet.shadowWords.size_bytes());
                 auto* transforms = static_cast<std::byte*>(data.data()) + render::shadows::MAX_BYTES;
                 for (const auto& change : packet.changes) {
-                    const detail::PageFrame constant{change.matrix, {frame.temporal.z, 0, 0, 0}};
+                    const detail::PageFrame constant{change.matrix, {frame.temporal.z, frame.eyeTime.w, 0, 0}};
                     std::memcpy(transforms + change.slot * sizeof(constant), &constant, sizeof(constant));
                 }
                 list.CopyBufferRegion(localData.Get(), render::lights::MAX_BYTES, &upload, 0,
@@ -1227,11 +1326,20 @@ struct Pipeline::Impl {
             viewport(list, resolution, resolution);
             start(NORMALS, 1, glm::vec4(0));
             detail::splitShaders(packet.shadows[0], scene, custom, [&](auto ids, int shader) {
-                draw(ids, shader < 0 ? states.light : states.hosts[size_t(shader)].light);
+                layered(list, active, ids, shader, [&](auto part) {
+                    draw(part, shader < 0 ? states.light : states.hosts[size_t(shader)].light);
+                });
             });
             finish(NORMALS);
             list.SetGraphicsRootDescriptorTable(SUN, active.gpu(raster->srv + NORMALS));
         }
+        const bool fogged = fog.ready() && effects.fog.enabled() && effects.measurement != Measurement::illuminance &&
+                            effects.finish.debug != Finish::layers;
+        if (states.fogVolume)
+            list.SetGraphicsRootShaderResourceView(
+                states.fogVolume, fogged ? fogVolume(list, packet, effects, exposed, frame, active, base, outputSlot,
+                                                     {viewWidth, viewHeight}, offscreen)
+                                         : fogOff->GetGPUVirtualAddress());
 #ifdef ENGINE_STUDIO_BENCHMARK
         timer.mark(list, StudioTimestamps::SCENE_START);
 #endif
@@ -1245,17 +1353,23 @@ struct Pipeline::Impl {
         detail::splitShaders(packet.opaque, scene, custom, [&](auto run, int shader) {
             if (shader >= 0) {
                 const auto& host = states.hosts[size_t(shader)];
-                draw(run, inspect ? host.layers.value() : host.opaque, opaqueStats);
+                layered(list, active, run, shader, [&](auto part) {
+                    draw(part, inspect ? host.layers.value() : host.opaque, opaqueStats);
+                });
                 return;
             }
             detail::drawOpaque(run, packet.instances, solid, cutouts,
                                [&](auto ids, const auto& statesForPart) { draw(ids, statesForPart, opaqueStats); },
                                effects.jointFiltering ? &states.integrated.value() : nullptr);
         });
+        if (fogged) // The background has no surface to carry the fog in front of it.
+            fog.background(list, reverse);
         detail::splitShaders(packet.transparent, scene, custom, [&](auto run, int shader) {
             if (shader >= 0) {
                 const auto& host = states.hosts[size_t(shader)];
-                draw(run, inspect ? host.layers.value() : host.blended, transparentStats);
+                layered(list, active, run, shader, [&](auto part) {
+                    draw(part, inspect ? host.layers.value() : host.blended, transparentStats);
+                });
             } else {
                 draw(run, inspect ? solid : states.blended, transparentStats);
             }
@@ -1353,7 +1467,10 @@ Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
       height(config.height), bendSize(quality.computeBend ? impl_->skin.bindPose().size() : 0),
       photometric(quality.photometric), jointFiltering(quality.jointFiltering) {
     outputPass = quality.outputPass;
+    fogTile = quality.fogTile;
+    bloomPyramid = quality.bloomPyramid;
     initShadows(scene, quality);
+    renderer.output().motion.configure(impl_->moving, scene.draws.size());
     if (tracing())
         renderer.output().masks.resize(scene.draws.size());
 }
@@ -1397,6 +1514,22 @@ bool Pipeline::selectResidentMaps(bool enabled) {
         return false;
     sets.hidden = !enabled;
     return true;
+}
+std::uint64_t Pipeline::layTerrain(unsigned material, unsigned slot, const detail::TerrainPack& pack) {
+    auto& impl = *impl_;
+    impl.requireUsable();
+    const auto bytes = impl.terrainLayers.place(impl.context, material, slot, pack);
+    impl.terrainLayers.views(*impl.context.gpu.Get(), impl.heap);
+    if (impl.views)
+        for (auto& target : impl.views->targets)
+            impl.terrainLayers.views(*impl.context.gpu.Get(), target.heap);
+    impl.context.diagnostics();
+    return bytes;
+}
+std::uint64_t Pipeline::paintTerrain(unsigned slot, std::uint32_t column, std::uint32_t row, std::uint32_t columns,
+                                     std::uint32_t rows, std::span<const std::uint8_t> rgba) {
+    impl_->requireUsable();
+    return impl_->terrainLayers.paint(impl_->context, slot, column, row, columns, rows, rgba);
 }
 SceneStorage Pipeline::store(const render::SceneEdit& change) {
     return impl_->edit(change);

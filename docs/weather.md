@@ -108,7 +108,7 @@ Use game time for `seconds` and stop advancing it to pause. `evaluate` appends, 
 
 ## Choose one kind of fog
 
-With the forward `Device`, use its [per-pixel fog](forward.md). It fogs every surface and sprite by its distance.
+With the forward `Device`, use its [per-pixel fog](forward.md). It fogs every surface and sprite by its distance. With a photometric `Pipeline`, use [volumetric fog](fog.md): the sun, its shadows and local lights light it, so it shows light shafts.
 
 ```cpp
 engine::gpu::Lighting lighting;

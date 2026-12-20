@@ -49,6 +49,8 @@ constexpr unsigned feedWidth = 480, feedHeight = 270;
 //   main     At frame `compare` draw only the main view.
 //   monitor  At frame `compare` draw only the monitor.
 //   manual   Fixed exposure instead of automatic, for pixel comparisons between runs.
+//   dusk     A low orange sun and a darker sky.
+//   fog      Volumetric fog that thickens near the ground, lit by the sun through its shadows.
 std::string options() {
 #ifdef __EMSCRIPTEN__
     return emscripten_run_script_string("new URLSearchParams(location.search).get('district') || ''");
@@ -193,6 +195,7 @@ class District final : public host::Game {
     const bool onCpu = asked.contains("cpu"), burst = asked.contains("burst");
     const bool onlyMain = asked.contains("main"), onlyMonitor = asked.contains("monitor");
     const bool pinned = asked.contains("manual");
+    const bool dusk = asked.contains("dusk"), fogged = asked.contains("fog");
     float frameSeconds = 1.f / 60;
     stage::Stage stage{{}, onCpu ? stage::Skin::cpu : stage::Skin::gpu};
     assets::Stream<render::Scene> loads;
@@ -404,11 +407,13 @@ class District final : public host::Game {
         // The output pass adapts the exposure of the street and the screen's camera separately.
         gpu::Quality quality{.shadowResolution = 2048, .photometric = true, .environment = &sky, .outputPass = true};
         quality.skinning = stage.skinning();
+        quality.bloomPyramid = true; // Bloom that keeps small moving lights steady (docs/finish.md#bloom-pyramid).
         // Sun shadows over the streets in three cascades fitted to each view, out to 90 m. The
         // feed and the main view fit their own: six pages keep both sets, so a still camera
         // redraws only the cascades a walking robot can reach.
         quality.shadowPages = 6;
         quality.pageSize = 1024;
+        quality.fogTile = fogged ? 8 : 0; // Froxels of 8x8 pixels. See docs/fog.md.
         pipeline = std::make_unique<gpu::Pipeline>(stage.scene(), config, quality);
         pipeline->setSunCascades(3, 90);
         stage.setTextureSupport(pipeline->compressionSupport());
@@ -564,10 +569,17 @@ class District final : public host::Game {
         const float phase = std::fmod(time, cloudEvery);
         const float cover = phase >= cloudFrom && phase < cloudFrom + cloudFor ? 1.f / 16 : 1.f;
         gpu::Lighting light;
-        light.clear = vec4(vec3(skyColour) * cover, 1);
-        light.direction = glm::normalize(vec3(.5f, 1, .45f));
-        light.radiance = vec3(3.4f, 3.1f, 2.7f) * cover;
+        light.clear = vec4(vec3(dusk ? vec4(.16f, .13f, .2f, 1) : skyColour) * cover, 1);
+        light.direction = glm::normalize(dusk ? vec3(-.9f, .2f, .35f) : vec3(.5f, 1, .45f));
+        light.radiance = (dusk ? vec3(2.6f, 1.3f, .55f) : vec3(3.4f, 3.1f, 2.7f)) * cover;
         gpu::Effects effects;
+        if (fogged) { // Haze over the town and a thicker layer in the streets.
+            effects.fog.extinction = .006f;
+            effects.fog.layerExtinction = .03f;
+            effects.fog.layerHeight = 0;
+            effects.fog.layerFalloff = 6;
+            effects.fog.distance = 96;
+        }
         effects.center = position;
         effects.extent = 40;
         effects.bias = .01f;
@@ -575,11 +587,14 @@ class District final : public host::Game {
         effects.samples = 1;
         effects.packedMotion = true; // Posed characters report how they moved, so they leave no trail.
         effects.environmentScale = .6f * cover;
-        effects.finish = {.filmic = true, .contrast = 1.05f, .saturation = 1.1f, .bloom = fast ? 0 : .15f};
+        effects.finish = {.filmic = true, .contrast = 1.05f, .saturation = 1.1f, .bloom = fast ? 0 : .06f};
+        effects.finish.bloomFilter = gpu::BloomFilter::pyramid;
         // Automatic exposure: the street in the shade of the buildings and in the sun. Lighting::exposure
-        // stays the fixed exposure that `manual` pins. Each view adapts on its own.
+        // stays the fixed exposure that `manual` pins. Each view adapts on its own. The street meters at
+        // EV100 0.43 at frame 540 and was lit for Lighting::exposure 1 (EV100 -0.26), so +0.7 EV keeps
+        // the brightness it was lit for (docs/exposure.md, high-key scenes).
         if (!pinned)
-            effects.exposure = {.mode = gpu::ExposureMode::automatic, .seconds = frameSeconds};
+            effects.exposure = {.mode = gpu::ExposureMode::automatic, .compensation = .7f, .seconds = frameSeconds};
         const float aspect = float(width) / float(height);
         const render::ViewInput watch{.camera = watcher(), .width = feedWidth, .height = feedHeight, .time = time,
                                       .sampling = render::Sampling::temporal};

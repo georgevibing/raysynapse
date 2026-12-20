@@ -103,6 +103,22 @@ struct Stats {
     std::uint32_t moves = 0; // Times animated storage moved up to make room for other models.
 };
 
+// Read-only snapshot of one live object on a stage. Borrowed string_views (modelName,
+// clipName) remain valid across other load(), spawn(), move() and remove() calls until the
+// owning model is unloaded or the stage is destroyed.
+struct ObjectInfo {
+    Object object{};
+    Model model{};
+    std::string_view modelName;
+    glm::mat4 world{1};
+    bool visible = true;
+    bool animated = false;
+    bool driven = false;
+    int clip = -1;
+    std::string_view clipName;
+    double clipTime = 0;
+};
+
 class Stage;
 
 // Pass stage.policy() to the device's draw call. It places and colours every copy.
@@ -167,6 +183,7 @@ class Stage {
     struct Part {
         std::uint32_t firstIndex = 0, indexCount = 0, material = 0;
         glm::vec3 minimum{0}, maximum{0};
+        std::uint32_t low = UINT32_MAX, high = 0; // Vertices its indices use, found by reshape().
         glm::mat4 rest{1};
         bool placed = false;              // rest is not the identity.
         std::vector<Range> chunks;        // Scene draws holding copies of this part.
@@ -175,7 +192,7 @@ class Stage {
     struct Asset {
         std::uint32_t version = 0;
         bool alive = false;
-        std::string name;
+        std::unique_ptr<std::string> name; // Heap-stable so modelName() views survive assets vector growth.
         std::vector<Part> parts;
         Range vertices, indices, materials, textures; // Static models own vertices and indices.
         std::uint64_t textureBytes = 0;
@@ -213,6 +230,7 @@ class Stage {
         glm::mat4 at{1};
         Look look;
         std::vector<std::uint32_t> slots; // One scene draw for each part of a static model.
+        std::vector<std::uint8_t> hidden; // Parts hidden by show(object, part, false). Empty: none.
         std::unique_ptr<Pose> pose;
     };
     struct Shown {
@@ -429,15 +447,15 @@ class Stage {
         return first;
     }
 
-    void show(std::uint32_t id, const Thing& thing) {
-        const std::uint32_t on = thing.look.visible && thing.look.opacity > 0 ? 1 : 0;
+    void show(std::uint32_t id, const Thing& thing, bool part = true) {
+        const std::uint32_t on = part && thing.look.visible && thing.look.opacity > 0 ? 1 : 0;
         shownDraws += on;
         shownDraws -= shown[id].on;
         shown[id] = {thing.look.tint, thing.look.opacity, thing.look.glow, on};
     }
     void restyle(const Thing& thing) {
-        for (const auto id : thing.slots)
-            show(id, thing);
+        for (std::size_t i = 0; i < thing.slots.size(); ++i)
+            show(thing.slots[i], thing, i >= thing.hidden.size() || !thing.hidden[i]);
         if (thing.pose)
             for (auto id = thing.pose->draws.first; id < thing.pose->draws.first + thing.pose->draws.count; ++id)
                 show(id, thing);
@@ -666,7 +684,7 @@ class Stage {
     Model admit(render::Scene&& source, std::unique_ptr<animation::Rig> rig, std::string name) {
         const bool animated = rig != nullptr;
         Asset next;
-        next.name = std::move(name);
+        next.name = std::make_unique<std::string>(std::move(name));
         next.rig = std::move(rig);
         if (!animated)
             source.updateWorld();
@@ -824,7 +842,7 @@ class Stage {
             }
             auto pose = std::make_unique<Pose>();
             if (!pose->player.bind(*asset->rig))
-                throw std::runtime_error("The skeleton of " + asset->name + " cannot be played");
+                throw std::runtime_error("The skeleton of " + *asset->name + " cannot be played");
             if (!asset->rig->clips.empty())
                 (void)pose->player.play(0);
             if (gpu_) {
@@ -865,13 +883,13 @@ class Stage {
                 // A new actor has no earlier pose, so it starts without motion.
                 if (!skinOnDevice(*asset, *pose)) {
                     releasePose(*pose);
-                    throw std::runtime_error("The animation of " + asset->name + " cannot be played");
+                    throw std::runtime_error("The animation of " + *asset->name + " cannot be played");
                 }
                 // The device reads both streams at draw time. Charge them to the spawn batch.
                 spawnedSkinBytes += vertexBytes + std::uint64_t(vertices) * sizeof(render::SkinInfluence);
             } else if (!skin(*pose, true)) {
                 releasePose(*pose);
-                throw std::runtime_error("The animation of " + asset->name + " cannot be played");
+                throw std::runtime_error("The animation of " + *asset->name + " cannot be played");
             } else {
                 editVertices.push_back(pose->vertices);
             }
@@ -926,6 +944,56 @@ class Stage {
     }
     [[nodiscard]] bool alive(Object object) const noexcept { return find(object) != nullptr; }
     [[nodiscard]] bool loaded(Model model) const noexcept { return find(model) != nullptr; }
+    [[nodiscard]] bool visible(Object object) const noexcept {
+        const auto* thing = find(object);
+        return thing != nullptr && thing->look.visible && thing->look.opacity > 0;
+    }
+    [[nodiscard]] Model modelOf(Object object) const noexcept {
+        const auto* thing = find(object);
+        return thing ? Model{thing->model, assets[thing->model].version, owner} : Model{};
+    }
+    // Returned string_views remain valid across other load(), spawn(), move() and remove()
+    // calls until the owning model is unloaded or this stage is destroyed. Empty on stale or
+    // foreign handles.
+    [[nodiscard]] std::string_view modelName(Model model) const noexcept {
+        const auto* asset = find(model);
+        return asset && asset->name ? std::string_view(*asset->name) : std::string_view{};
+    }
+    [[nodiscard]] std::string_view clipName(Model model, int clip) const noexcept {
+        const auto* asset = find(model);
+        if (asset && asset->rig && clip >= 0 && std::size_t(clip) < asset->rig->clips.size())
+            return asset->rig->clips[std::size_t(clip)].name;
+        return {};
+    }
+    // Snapshot every live object on the stage in slot order. Allocates only when called.
+    // Borrowed string_views stay valid until each object's owning model is unloaded or the stage
+    // is destroyed.
+    [[nodiscard]] std::vector<ObjectInfo> objects() const {
+        std::vector<ObjectInfo> out;
+        out.reserve(liveObjects);
+        for (std::uint32_t slot = 0; slot < things.size(); ++slot) {
+            const auto& thing = things[slot];
+            if (!thing.alive)
+                continue;
+            const auto& asset = assets[thing.model];
+            ObjectInfo info;
+            info.object = {slot, thing.version, owner};
+            info.model = {thing.model, asset.version, owner};
+            info.modelName = asset.name ? std::string_view(*asset.name) : std::string_view{};
+            info.world = thing.at;
+            info.visible = thing.look.visible && thing.look.opacity > 0;
+            if (thing.pose) {
+                info.animated = true;
+                info.driven = thing.pose->player.driven();
+                info.clip = thing.pose->player.clip();
+                info.clipTime = thing.pose->player.time();
+                if (asset.rig && info.clip >= 0 && std::size_t(info.clip) < asset.rig->clips.size())
+                    info.clipName = asset.rig->clips[std::size_t(info.clip)].name;
+            }
+            out.push_back(info);
+        }
+        return out;
+    }
 
     // A teleport draws no motion blur or reprojection across the jump.
     bool move(Object object, const glm::mat4& at, Motion motion = Motion::continuous) {
@@ -974,6 +1042,72 @@ class Stage {
             return false;
         thing->look.visible = visible;
         restyle(*thing);
+        return true;
+    }
+    // Hide or show one part of a copy of a static model, in the order of the model's draws,
+    // for example a terrain chunk that is not drawn. The copy's own show() still applies.
+    // False for a copy that is gone, an animated copy or a part it does not have.
+    bool show(Object object, std::uint32_t part, bool visible) {
+        auto* thing = find(object);
+        if (!thing || part >= thing->slots.size())
+            return false;
+        if (thing->hidden.empty())
+            thing->hidden.assign(thing->slots.size(), 0);
+        thing->hidden[part] = visible ? 0 : 1;
+        show(thing->slots[part], *thing, visible);
+        return true;
+    }
+
+    // Write new vertices into a static model in place, for geometry the game rebuilds during
+    // play, such as terrain chunks. `first` counts from the model's first vertex. Indices,
+    // materials and the vertex count stay. Each part that uses a written vertex gets bounds
+    // that enclose its vertices again, and every copy shows the new shape after the next sync,
+    // which sends the vertices and restarts the parts' motion history and cached shadows.
+    // The vertices are copied. Costs 64 bytes a vertex in the next sync. False for a model
+    // that is gone. Throws std::invalid_argument for an animated model, a range outside the
+    // model or a vertex that is not finite, before anything changes.
+    bool reshape(Model model, std::uint32_t first, std::span<const render::Vertex> vertices) {
+        auto* asset = find(model);
+        if (!asset)
+            return false;
+        if (asset->rig)
+            throw std::invalid_argument("Stage::reshape takes a static model. " + *asset->name + " is animated");
+        if (first > asset->vertices.count || vertices.size() > asset->vertices.count - first)
+            throw std::invalid_argument("Stage::reshape range lies outside the " +
+                                        std::to_string(asset->vertices.count) + " vertices of " + *asset->name);
+        for (const auto& v : vertices)
+            if (!finite(v.position) || !finite(v.normal) || !finite(glm::vec3(v.tangent)) || !std::isfinite(v.tangent.w) ||
+                !std::isfinite(v.uv.x) || !std::isfinite(v.uv.y))
+                throw std::invalid_argument("Stage::reshape vertices of " + *asset->name + " must be finite");
+        if (vertices.empty())
+            return true;
+        const auto begin = asset->vertices.first + first, end = begin + std::uint32_t(vertices.size());
+        std::ranges::copy(vertices, scene_.vertices.begin() + begin);
+        editVertices.push_back({begin, std::uint32_t(vertices.size())});
+        for (auto& part : asset->parts) {
+            const auto indices = std::span(scene_.indices).subspan(part.firstIndex, part.indexCount);
+            if (part.low == UINT32_MAX)
+                for (const auto i : indices) {
+                    part.low = std::min(part.low, i);
+                    part.high = std::max(part.high, i);
+                }
+            if (part.high < begin || part.low >= end)
+                continue;
+            glm::vec3 low(std::numeric_limits<float>::max()), high(-std::numeric_limits<float>::max());
+            for (const auto i : indices) {
+                low = glm::min(low, scene_.vertices[i].position);
+                high = glm::max(high, scene_.vertices[i].position);
+            }
+            part.minimum = low;
+            part.maximum = high;
+            for (const auto chunk : part.chunks) {
+                for (auto id = chunk.first; id < chunk.first + chunk.count; ++id) {
+                    scene_.draws[id].minimum = low;
+                    scene_.draws[id].maximum = high;
+                }
+                touchDraws(chunk);
+            }
+        }
         return true;
     }
 

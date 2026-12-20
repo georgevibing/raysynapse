@@ -3,15 +3,20 @@
 ```sh
 ./dev             # Build and play on Windows
 ./dev --web       # Build and play in the browser, on Windows, macOS or Linux
+./dev check       # Build and run headless verification (--all for both players, --json for agents)
+./dev shot        # Play a JSON input script and save named PNGs + state JSONs (--input ...)
+./dev compare A B # Compare two PNG screenshots (--out diff.png)
 ./dev package     # Write dist/ to share
 ./dev help        # Every command
 ```
+
+AI coding agents should read [AGENTS.md](AGENTS.md) (and [game.schema.json](game.schema.json) before editing [game.json](game.json)).
 
 Keep `RAYSYNAPSE.md` with the starter code and robot. It records their MIT license and the included font credits. The `dist/windows` and `dist/web` directories and ZIPs are generated outputs. Store your own files outside them.
 
 In PowerShell type `./dev.cmd`. Anywhere, `node dev.mjs` does the same.
 
-Move with WASD or the arrow keys. Space leaves a blue copy of the player behind, up to eight. Press 1, 2 or 3 for the standard, toon and dissolve looks. Backtick flies the camera with WASD, Q, E and dragging. Press it again to return. Escape closes the Windows player. Press 4 to compare coverage bloom and temporal history filtering. Both start off.
+Move with WASD or the arrow keys. Space leaves a blue copy of the player behind, up to eight. Press 1, 2 or 3 for the standard, toon and dissolve looks, and 3 again for the wobble from shaders/wobble.slang, which moves the vertices. [looks.hpp](looks.hpp) sets each look on the materials. Backtick flies the camera with WASD, Q, E and dragging. Press it again to return. Escape closes the Windows player. Medium and High use the [bloom pyramid](https://github.com/georgevibing/raysynapse/blob/main/docs/finish.md#bloom-pyramid), which keeps moving lights steady. Press 4 to compare the local filter with coverage bloom and temporal history filtering. Both start off.
 
 The game picks a starting quality. On Windows press F5 for Auto, F6 for Low, F7 for Medium or F8 for High. In the browser use the quality list. Its selection survives a reload. On a touchscreen the left stick moves and the right button copies. A missing WebGPU adapter stops startup before the game downloads.
 
@@ -147,7 +152,7 @@ If `raysynapse.local.json` exists, it names a RaySynapse folder on this computer
 
 ## Quality, touch and other devices
 
-Choose Low, Medium or High. [raster.hpp](raster.hpp) sets shadow size and bloom. Medium and High shadow the sun in three and four [cascades](https://github.com/georgevibing/raysynapse/blob/main/docs/sun-shadows.md) out to 40 and 80 m. Low keeps one shadow map around the player. Set `cascades` to zero in a level to turn them off. With `switchQuality` the cascades are off, because a second raster profile cannot have shadow pages. The pixel budgets live in [host/resolution.hpp](host/resolution.hpp) and [host/web/support.js](host/web/support.js). Read `host::preset` for the current tier. Changing tiers calls `Game::choose`. The starter rebuilds the renderer, so expect a short pause.
+Choose Low, Medium or High. [raster.hpp](raster.hpp) sets shadow size and bloom, and reserves the bloom pyramid where a level has bloom. Medium and High shadow the sun in three and four [cascades](https://github.com/georgevibing/raysynapse/blob/main/docs/sun-shadows.md) out to 40 and 80 m. Low keeps one shadow map around the player. Set `cascades` to zero in a level to turn them off. With `switchQuality` the cascades are off, because a second raster profile cannot have shadow pages. The pixel budgets live in [host/resolution.hpp](host/resolution.hpp) and [host/web/support.js](host/web/support.js). Read `host::preset` for the current tier. Changing tiers calls `Game::choose`. The starter rebuilds the renderer, so expect a short pause.
 
 - **Browser.** Set `?quality=low`, `medium`, `high` or `auto` in the address, or use the menu at the top right. A manual selection is saved for this game. Auto starts from the device's reported capabilities and can lower the preset if the median frame interval exceeds 25 ms during startup. To forget a saved choice, pick Auto.
 - **Windows.** Start with `--quality auto`, `low`, `medium` or `high`. Auto checks available graphics memory at startup. The F5–F8 keys change the choice until you quit.
@@ -178,10 +183,11 @@ host::Input script(unsigned frame) override {
 
 ```sh
 ./dev -- --smoke 180 --capture frame.png   # 180 frames without a window, the last one saved
+./dev -- --smoke 120 --frames frames       # also save every frame as frames/N.png
 ./dev -- --tour 600                        # 600 frames in the window, at the display's pace
 ```
 
-In the browser add `?smoke=180` to the address. `window.game.state` becomes `done` when the frames are drawn. The [District](https://github.com/georgevibing/raysynapse/tree/main/examples/district#readme) level is tested this way on both players.
+In the browser add `?smoke=180` to the address. `window.game.state` becomes `done` when the frames are drawn. Add `&step` to wait after each frame until a test calls `window.game.step()`. The [District](https://github.com/georgevibing/raysynapse/tree/main/examples/district#readme) level is tested this way on both players.
 
 ## If something stops
 

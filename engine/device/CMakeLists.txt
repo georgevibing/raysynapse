@@ -199,12 +199,35 @@ foreach(profile IN ITEMS physical atmosphere)
 endforeach()
 add_custom_target(engine-output-shaders DEPENDS ${outputs})
 set_property(TARGET engine-output-shaders PROPERTY FILES "${outputs}")
+# Bloom pyramid of the output pass. Staged only by engine_stage_bloom.
+set(bloom "${CMAKE_CURRENT_SOURCE_DIR}/shaders/bloom.slang")
+engine_shader(bloomDown "${dir}" bloom-down "${bloom}" bloomDown compute)
+engine_shader(bloomUp "${dir}" bloom-up "${bloom}" bloomUp compute)
+add_custom_target(engine-bloom-shaders DEPENDS "${bloomDown}" "${bloomUp}")
+set_property(TARGET engine-bloom-shaders PROPERTY FILES "${bloomDown};${bloomUp}")
+
+# Volumetric fog: froxel lighting, integration and the background. Staged only by
+# engine_stage_fog. The scene programs read its volume through one buffer binding.
+# Its own folder, so a browser build preloads it with one short link option.
+set(fog "${CMAKE_CURRENT_SOURCE_DIR}/shaders/fog-passes.slang")
+set(fogDir "${CMAKE_CURRENT_BINARY_DIR}/fog-shaders")
+engine_shader(fogInject "${fogDir}" fog-inject "${fog}" injectFog compute -DPHOTOMETRIC=1)
+engine_shader(fogPages "${fogDir}" fog-pages-inject "${fog}" injectFog compute -DPHOTOMETRIC=1 -DSHADOW_PAGES=1
+              -DCENTER_PAGES=1 -DPAGE_FILTER=2)
+engine_shader(fogTemporal "${fogDir}" fog-temporal "${fog}" temporalFog compute -DPHOTOMETRIC=1)
+engine_shader(fogIntegrate "${fogDir}" fog-integrate "${fog}" integrateFog compute -DPHOTOMETRIC=1)
+engine_shader(fogSkyVS "${fogDir}" fog-sky-vs "${fog}" vsFogSky vertex -DPHOTOMETRIC=1 -DFOG_SKY=1)
+engine_shader(fogSkyPS "${fogDir}" fog-sky-ps "${fog}" psFogSky fragment -DPHOTOMETRIC=1 -DFOG_SKY=1)
+set(fogPrograms "${fogInject}" "${fogPages}" "${fogTemporal}" "${fogIntegrate}" "${fogSkyVS}" "${fogSkyPS}")
+add_custom_target(engine-fog-shaders DEPENDS ${fogPrograms})
+set_property(TARGET engine-fog-shaders PROPERTY FILES "${fogPrograms}")
+set_property(TARGET engine-fog-shaders PROPERTY ENGINE_FOLDER "${fogDir}")
 
 add_custom_target(engine-pipeline-shaders DEPENDS ${passes})
 set_property(TARGET engine-pipeline-shaders PROPERTY FILES "${passes}")
 if(PROJECT_IS_TOP_LEVEL)
     add_dependencies(engine-device engine-forward-shaders engine-hud-shaders engine-pipeline-shaders
-                     engine-output-shaders)
+                     engine-output-shaders engine-bloom-shaders)
 endif()
 if(BUILD_TESTING)
     add_executable(engine-device-tests tests.cpp)
@@ -239,10 +262,18 @@ function(engine_stage_shaders target shaders)
     set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS ${files})
     if(EMSCRIPTEN)
         set_property(TARGET ${target} PROPERTY CXX_SCAN_FOR_MODULES OFF)
-        foreach(file IN LISTS files)
-            get_filename_component(name "${file}" NAME)
-            target_link_options(${target} PRIVATE "SHELL:--preload-file \"${file}@/shaders/${name}\"")
-        endforeach()
+        # Copy into one folder and preload it once. A preload per file outgrew the Windows
+        # command line once a host staged about fifty programs.
+        get_target_property(folder ${target} ENGINE_SHADER_FOLDER)
+        if(NOT folder)
+            set(folder "${CMAKE_CURRENT_BINARY_DIR}/${target}-shaders")
+            set_property(TARGET ${target} PROPERTY ENGINE_SHADER_FOLDER "${folder}")
+            file(MAKE_DIRECTORY "${folder}")
+            target_link_options(${target} PRIVATE "SHELL:--preload-file \"${folder}@/shaders\"")
+        endif()
+        add_custom_command(TARGET ${target} PRE_LINK
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${files} "${folder}"
+            VERBATIM)
     else()
         add_custom_command(TARGET ${target} POST_BUILD
             COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:${target}>/shaders"
@@ -284,6 +315,25 @@ function(engine_stage_output target)
     engine_stage_shaders(${target} engine-output-shaders)
 endfunction()
 
+# Volumetric fog. Pair with Quality::fogTile and the photometric programs. See docs/fog.md.
+function(engine_stage_fog target)
+    if(EMSCRIPTEN)
+        get_target_property(files engine-fog-shaders FILES)
+        get_target_property(folder engine-fog-shaders ENGINE_FOLDER)
+        add_dependencies(${target} engine-fog-shaders)
+        set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS ${files})
+        set_property(TARGET ${target} PROPERTY CXX_SCAN_FOR_MODULES OFF)
+        target_link_options(${target} PRIVATE "SHELL:--preload-file \"${folder}@/shaders\"")
+    else()
+        engine_stage_shaders(${target} engine-fog-shaders)
+    endif()
+endfunction()
+
+# Finish::bloomFilter pyramid. Pair with Quality::bloomPyramid and engine_stage_output.
+function(engine_stage_bloom target)
+    engine_stage_shaders(${target} engine-bloom-shaders)
+endfunction()
+
 function(engine_stage_joint_filtering target)
     engine_stage_shaders(${target} engine-joint-filtering-shaders)
 endfunction()
@@ -294,11 +344,16 @@ endfunction()
 
 # Compile a host's surface shader for every pass that draws it. NAME goes into
 # Quality::shaders. FILTERS lists the PageFilter programs to build, soft by default.
-# SOURCE defines materialSurface and materialColor. See docs/shaders.md.
+# SOURCE defines materialSurface and materialColor. VERTEX also compiles its
+# materialVertex into the camera, sun map and shadow page vertex programs. See docs/shaders.md.
 function(engine_stage_material target)
-    cmake_parse_arguments(PARSE_ARGV 1 arg "" "NAME;SOURCE" "FILTERS")
+    cmake_parse_arguments(PARSE_ARGV 1 arg "VERTEX" "NAME;SOURCE" "FILTERS")
     if(NOT arg_NAME MATCHES "^[a-z0-9_]+$" OR NOT arg_SOURCE OR arg_UNPARSED_ARGUMENTS)
-        message(FATAL_ERROR "Use engine_stage_material(<target> NAME <a-z0-9_> SOURCE <file.slang> [FILTERS soft compact hard])")
+        message(FATAL_ERROR "Use engine_stage_material(<target> NAME <a-z0-9_> SOURCE <file.slang> [VERTEX] [FILTERS soft compact hard])")
+    endif()
+    if(arg_NAME STREQUAL "terrain_layers" AND NOT ENGINE_STAGING_TERRAIN_LAYERS)
+        message(FATAL_ERROR "terrain_layers is the engine's terrain layer program. Stage it with "
+                            "engine_stage_terrain_layers(${target}) or give your shader another NAME")
     endif()
     cmake_path(ABSOLUTE_PATH arg_SOURCE BASE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" NORMALIZE)
     if(NOT EXISTS "${arg_SOURCE}")
@@ -323,6 +378,7 @@ function(engine_stage_material target)
     engine_shader(page "${dir}" ${stem}-page-ps "${shaders}/shadow-pages.slang" psPage fragment
                   -DPAGE_CAST=1 -DMATERIAL=1 -I "${include}")
     set(files "${light}" "${scene}" "${page}")
+    engine_material_vertex(files "${target}" "${dir}" "${stem}" "${arg_SOURCE}" "${include}" ${arg_VERTEX})
     foreach(filter IN LISTS arg_FILTERS)
         if(filter STREQUAL "soft")
             engine_shader(ps "${dir}" ${stem}-center-pages-ps "${shaders}/transport.slang" psScene fragment
@@ -341,6 +397,62 @@ function(engine_stage_material target)
     add_custom_target(${target}-${stem} DEPENDS ${files})
     set_property(TARGET ${target}-${stem} PROPERTY FILES "${files}")
     engine_stage_shaders(${target} ${target}-${stem})
+endfunction()
+
+# The engine's terrain layer program, Quality::shaders name terrain_layers, for
+# Pipeline::setTerrainLayers. FILTERS as engine_stage_material. See docs/terrain.md.
+function(engine_stage_terrain_layers target)
+    cmake_parse_arguments(PARSE_ARGV 1 arg "" "" "FILTERS")
+    if(arg_UNPARSED_ARGUMENTS)
+        message(FATAL_ERROR "Use engine_stage_terrain_layers(<target> [FILTERS soft compact hard])")
+    endif()
+    get_target_property(shaders engine-device SOURCE_DIR)
+    set(ENGINE_STAGING_TERRAIN_LAYERS TRUE)
+    if(arg_FILTERS)
+        engine_stage_material(${target} NAME terrain_layers SOURCE "${shaders}/shaders/terrain-layers.slang"
+                              FILTERS ${arg_FILTERS})
+    else()
+        engine_stage_material(${target} NAME terrain_layers SOURCE "${shaders}/shaders/terrain-layers.slang")
+    endif()
+endfunction()
+
+# Vertex programs for a host shader that defines materialVertex. Without VERTEX, remove
+# programs an earlier build staged beside a Windows player on every build, so the Pipeline
+# does not use them.
+function(engine_material_vertex list target dir stem source include vertex)
+    get_target_property(shaders engine-device SOURCE_DIR)
+    set(shaders "${shaders}/shaders")
+    file(READ "${source}" text)
+    set(defines FALSE)
+    if(text MATCHES "void[ \t\r\n]+materialVertex[ \t\r\n]*\\(")
+        set(defines TRUE)
+    endif()
+    if(NOT vertex)
+        if(defines)
+            message(WARNING "${source} defines materialVertex. Add VERTEX to engine_stage_material to run it")
+        endif()
+        if(NOT EMSCRIPTEN)
+            add_custom_target(${target}-${stem}-no-vertex ALL COMMAND "${CMAKE_COMMAND}" -E rm -f
+                "$<TARGET_FILE_DIR:${target}>/shaders/${stem}-scene-vs.dxil"
+                "$<TARGET_FILE_DIR:${target}>/shaders/${stem}-light-vs.dxil"
+                "$<TARGET_FILE_DIR:${target}>/shaders/${stem}-page-vs.dxil" VERBATIM)
+        endif()
+        return()
+    endif()
+    if(NOT defines)
+        message(FATAL_ERROR "${source} has no materialVertex function. Define void materialVertex("
+                            "MaterialVertexInput i, inout MaterialVertex v) or remove VERTEX")
+    endif()
+    set(options -DPHOTOMETRIC=1 -DMATERIAL=1 -DMATERIAL_VERTEX=1 -I "${include}")
+    set(camera ${options})
+    if(NOT EMSCRIPTEN)
+        list(APPEND camera -DPRECISE_CAMERA=1) # Matches physical-scene-vs.
+    endif()
+    engine_shader(scene "${dir}" ${stem}-scene-vs "${shaders}/transport.slang" vsScene vertex ${camera})
+    engine_shader(light "${dir}" ${stem}-light-vs "${shaders}/transport.slang" vsLight vertex ${options})
+    engine_shader(page "${dir}" ${stem}-page-vs "${shaders}/shadow-pages.slang" vsPage vertex
+                  -DPAGE_CAST=1 -DMATERIAL=1 -DMATERIAL_VERTEX=1 -I "${include}")
+    set(${list} ${${list}} "${scene}" "${light}" "${page}" PARENT_SCOPE)
 endfunction()
 
 function(engine_stage_differential_motion target)

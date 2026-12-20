@@ -13,7 +13,9 @@ Run these in a Visual Studio x64 developer shell with `slangc` on PATH. The outp
 
 For WebGPU configure with `emcmake`, set `PLAYWRIGHT_PATH` to a Playwright package and run `node examples/kit-check/check.mjs --web out/kit-check-web/player out/kit-check-web/shots`.
 
-`kit-check <new folder> --exposure [--debug]` and `node examples/kit-check/check.mjs --exposure <folder>` check [automatic exposure](../../docs/exposure.md) and [HDR output](../../docs/hdr-display.md) against CPU references. The temporal steps capture every frame: jittered history while the exposure adapts must end within 1 code RMS of a fresh run at the final gain, and so must every frame after a switch from automatic to manual and after turning on HDR in manual. It also checks bloom while adapting, a render target's own exposure and a target swap, 4× samples, the atmosphere and that ray tracing is refused by name. In the browser use `--exposure --web <player folder> <new folder>`. `node examples/kit-check/check.mjs --agree <folder> <folder>` requires the two backends' readings to agree within 0.05 EV.
+`kit-check <new folder> --exposure [--debug]` and `node examples/kit-check/check.mjs --exposure <folder>` check [automatic exposure](../../docs/exposure.md) and [HDR output](../../docs/hdr-display.md) against CPU references. The temporal steps capture every frame: jittered history while the exposure adapts must end within 1 code RMS of a fresh run at the final gain, and so must every frame after a switch from automatic to manual and after turning on HDR in manual. It also checks bloom while adapting (within 1.5 codes RMS and 4 codes per pixel of a fixed exposure at the same gain), a render target's own exposure and a target swap, 4× samples, the atmosphere and that ray tracing is refused by name. In the browser use `--exposure --web <player folder> <new folder>`. `node examples/kit-check/check.mjs --agree <folder> <folder>` requires the two backends' readings to agree within 0.05 EV.
+
+`kit-check <new folder> --bloom [--debug]` and `node examples/kit-check/check.mjs --bloom <folder>` check the [bloom pyramid](../../docs/finish.md#bloom-pyramid). A one-pixel emitter on black moves right by 1/8 pixel a frame for 32 frames, with no bloom, the local filter and the pyramid, at 1× and 4×, with and without the atmosphere, through manual and automatic exposure, HDR output and a render target. Each pyramid pan must keep its halo energy within 3% of its mean at every phase, leave black 400 pixels away at code 0 and show a halo. A flat card must stay within 1 code, automatic exposure must meter the same gain with and without the pyramid, and reserving the pyramid must leave the local and off frames byte for byte as without it. Squares of 0.375, 0.5, 0.75 and 2 pixels and a sphere drawn with `render::filterEmissiveSphere` are reported without a limit: the small squares pulse because the raster misses them. A pan that switches the `Quality::alternateRaster` profiles from 1× to 4× and back must keep the same 3% limit. After a pyramid frame, the local filter, a resize and a resize back, the next pyramid frame must equal a fresh pyramid's byte for byte. With the sun in view no lit pixel may turn black. The four refused combinations must throw naming both settings, and measurement at `bloom = 0` must be accepted. The halo is judged against its own mean: absolute energy is gated by the [finish probe](../../docs/finish-oracle.md#schema-3-the-bloom-pyramid). In the browser use `--bloom --web <player folder> <new folder>`.
 
 The check passes when all of these hold with the sun map, with shadow pages and with [sun cascades](../../docs/sun-shadows.md).
 
@@ -21,6 +23,22 @@ The check passes when all of these hold with the sun map, with shadow pages and 
 - A shader that is loaded but not selected matches the stock surface.
 - Toon and dissolve change the image.
 - The same text gives identical pixels through `Pipeline::setHud`, `Pipeline::present` and `Device::present`, also after new characters arrive and after the sheet overflows.
+
+## Moving surfaces
+
+[wave.slang](wave.slang) moves a strip with a travelling sine through `materialVertex`. [vertex.hpp](vertex.hpp) draws it in four modes: the sun map, shadow pages, 4 samples, and a GPU-skinned bar. [vertex.mjs](vertex.mjs) compares every frame with the analytic shape that kit-check writes to `vertex.jsonl`. These must hold on both backends.
+
+- The silhouette lies within 1 pixel of the curve, also in a display target and the layer view. The unmoved strip fails the same test.
+- The shadow edges on the ground lie within 2 texels of the moved strip's shadow. With shadow pages a texel is the finest page's. The unmoved strip's shadow fails.
+- A plate whose rest bounds lie outside the view is drawn when `Material::displacement` covers the move, and culled without it. Three copies under node scales of 0.1, 10 and (0.5, 2, 1) declare the same move in mesh units and are drawn the same.
+- A plate dropped from above the sun box casts its shadow when the move is declared, also under a node scale of 10. A plate dropped over ground 24 m from the origin, under a low sun, casts its shadow only when declared, with the sun map and under the shadow page tile that covers that ground. With shadow pages near the origin, an undeclared drop can still cast from a page its rest bounds reach. That is the documented failure of an under-declared reach.
+- With shadow pages, a wave whose time does not change redraws no page. When it moves, only the pages its padded bounds touch redraw: 4 of 10 with the camera 24 m away.
+- After 60 temporal frames at a constant speed, the image differs from a single-sample frame at the same time by at most 2 codes away from edges. The velocity view is nonzero on the strip and zero on the ground.
+- In a front view the velocity on the strip matches the analytic vertical speed within 0.25 px, and the horizontal velocity is zero. After 60 jittered temporal frames in front of a wall, pixels more than 1.5 px outside the analytic strip, edges included, match the wall within 2 codes. The sky keeps no history, so the wall is needed.
+- The vertex function moves the skinned bar after its pose.
+- The debug box of an under-declared reach lies at that reach, within 3 pixels, and the crests leave it.
+
+The frames from before the moving shader existed must stay byte-identical. Compare them with a build of the previous commit.
 
 ## Sun cascades over a long ground
 
@@ -35,3 +53,22 @@ The same run draws a 480 m ground with four 2 × 10 × 2 m posts 2, 10, 40 and 1
 
 The thresholds are fixed. A failure names the frame, the point and its cascade.
 
+
+## Volumetric fog
+
+`kit-check <new folder> --fog [--games] [--debug]` draws 293 shots of [volumetric fog](../../docs/fog.md) from [fog.hpp](fog.hpp) and writes `fog.json`, which lists each check with its reference and limit. `node examples/kit-check/check.mjs --fog <folder>` runs [fog.mjs](fog.mjs) on them. In the browser use `--fog --web <player folder> <new folder> [--games]`. `--games` moves `Effects::center` 1 mm a frame, as a game that centres the sun map on its player does; each shot ends at the same centre so compared shots match. Values are read through `Effects::measurement` exposed radiance, so they are linear and before display encoding. Every check has a control, a shot made to fail it, and the control must fail.
+
+- Beer-Lambert. Unlit emissive cards at 5, 20 and 80 m behind a non-scattering medium of 0.02 /m keep `exp(-0.02 d)` within 2%, with 1 and 4 samples. Control: the grid ends at 40 m.
+- In-scatter. Black cards at the same distances in a uniformly sunlit medium show `E·p·(1 − exp(-σ d))` within 5%. Control: half the albedo.
+- Shaft. Seen across a 1 m slit in a roof, orthographically, the beam is at least 5 times the shadow beside it and its edge is at most 2 froxels (16 px) from 10% to 90%. Control: the roof opened. In perspective, looking along the beam, the ratio holds with the sun map, shadow pages and sun cascades. Control: cascades that end before the room. For the sun map, pages and cascades, the beam's centre is within 5% of `E·p·(1 − exp(-σ 30 m))` and its half-way point within one froxel of the slit's edge, and one froxel outside the edge the fog is under a tenth of the beam. Controls: the reference read half a metre aside, the edge half a metre out, the roof opened.
+- Halo. A local light in a medium of 0.03 /m that only scatters matches single scattering, integrated numerically along each ray, within 10% where the ray passes 0.5, 1 and 2 m from the lamp. Control: twice the intensity. The same on the first frame after a cut (control: the doubled light's reference) and with a shadow page on the light. A local light and `Lighting::point` 2 m behind a wall, each with its page, leave the fog in front of the wall within one slice's in-scatter from behind it. Control: no page.
+- Depth order. A half-transparent pane at 20 m in front of a glowing card at 45 m reads what the fog in front of the pane, the pane and the fogged card give, within 2%, with 1 and 4 samples. Control: the fog applied in the wrong order. A box of fog between 25 and 35 m dims a pane behind it and leaves one in front of it, within 5%. Control: the two swapped.
+- Off. An empty medium draws the same bytes as a pipeline without `fogTile`. Control: a lit medium. The same with the bloom pyramid.
+- Ambient. Beside the beam the fog is `Fog::ambientScale · ambient · (1 − T)` within 5%. Control: scale 1 read against 0.5.
+- Stability. 90 still temporal frames after frame 30 have a 99th percentile per-pixel standard deviation of at most 1 SDR code. Control: every frame a cut and the extinction alternating between 0.05 and 0.07.
+- Pan. Three frames after an orthographic pan stops, no 8 × 8 block differs by more than 2 codes from the settled view. Control: settled 3 cm aside.
+- Cut. The first frame after a cut that moved the slit shows no old beam. Control: the frame before the move. Each signal that starts the fog again (`ViewInput::cut`, `Pipeline::reset`, a resize, a 3 m jump, a fog setting, an exposure step of 2.5) draws the same bytes as a new pipeline's first frame. Controls keep the history: no cut, a resize to the same size, a 2 m step, `Effects::center` moved 1 cm, an exposure step of 1.5.
+- Render target and resize. A target drawn between window frames matches the target drawn alone, a target resized and restored matches it too, and a view resized and resized back matches one that never was, within 2 codes. Controls: another view, and fog a fifth thicker. Reports give the fog's figure where the scene without fog is the same.
+- Refusals. Each refused combination throws and names both settings.
+
+The `-nofog` twins of the stability, pan, target and resize shots draw the same frames without fog and are reported beside them, so a difference the scene makes on its own is not taken for the fog's. Build with `-DKIT_CHECK_COST=ON` and run `kit-check --fog-cost` for the indicative D3D12 cost per grid.

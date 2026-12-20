@@ -1,20 +1,25 @@
 // Entry points for the browser. web/host.mjs calls them. Your game is in main.cpp.
 #include "game.hpp"
 #include "live.hpp"
+#include "state.hpp"
 
 #include <algorithm>
 #include <emscripten/emscripten.h>
 #include <exception>
+#include <fstream>
 #include <string>
 
 namespace {
 std::unique_ptr<host::Game> game;
-std::string message;
-std::string textureJson;
+std::string message, failurePhase;
+std::string stateJson, textureJson;
+unsigned frameCount = 0, lastWidth = 0, lastHeight = 0;
+double elapsedSeconds = 0;
 host::Live live; // Off until ./dev's page script calls liveGame.
 
-template <class Body> int guarded(Body&& body) {
+template <class Body> int guarded(const char* phase, Body&& body) {
     try {
+        failurePhase = phase;
         body();
         return 1;
     } catch (const std::exception& error) {
@@ -30,11 +35,21 @@ template <class Body> int guarded(Body&& body) {
 extern "C" {
 // preset is 0, 1 or 2 for low, medium and high. forceUncompressed != 0 forces RGBA8 fallback.
 EMSCRIPTEN_KEEPALIVE int startGame(unsigned width, unsigned height, unsigned preset, int forceUncompressed) {
-    return guarded([&] {
+    return guarded("createGame", [&] {
         engine::gpu::Config config{.width = width, .height = height, .shaderDirectory = "/shaders"};
         config.canvas = "#view";
         config.forceUncompressedTextures = forceUncompressed != 0;
         host::preset = host::Preset(std::min(preset, 2u));
+        if (std::ifstream locFile("/locale.txt"); locFile) {
+            std::string tag;
+            if (std::getline(locFile, tag) && !tag.empty())
+                host::locale = tag;
+        }
+        frameCount = 0;
+        elapsedSeconds = 0;
+        lastWidth = width;
+        lastHeight = height;
+        stateJson.clear();
         game = host::createGame(config, "/content");
     });
 }
@@ -64,17 +79,22 @@ EMSCRIPTEN_KEEPALIVE unsigned preparingGame() {
 }
 // The player picked another quality. A refusal ends the game with its message, as any failure does.
 EMSCRIPTEN_KEEPALIVE int chooseQuality(unsigned preset) {
-    return guarded([&] {
+    return guarded("Game::choose", [&] {
         host::preset = host::Preset(std::min(preset, 2u));
         game->choose();
     });
 }
 EMSCRIPTEN_KEEPALIVE int stepGame(float seconds, unsigned width, unsigned height, unsigned held, unsigned edges,
                                   float lookX, float lookY) {
-    return guarded([&] {
+    return guarded("Game::update", [&] {
         (void)live.poll(*game);
         game->update({held, edges, {lookX, lookY}}, seconds);
+        failurePhase = "Game::draw";
         game->draw(width, height);
+        ++frameCount;
+        elapsedSeconds += double(seconds);
+        lastWidth = width;
+        lastHeight = height;
         live.drawn();
     });
 }
@@ -88,12 +108,45 @@ EMSCRIPTEN_KEEPALIVE void restoreGame() {
 }
 // The same frames as --smoke on Windows.
 EMSCRIPTEN_KEEPALIVE int scriptedGame(unsigned frame, unsigned width, unsigned height) {
-    return guarded([&] {
+    return guarded("Game::update", [&] {
         game->update(game->script(frame), 1.f / 60);
+        failurePhase = "Game::draw";
         game->draw(width, height);
+        frameCount = frame + 1;
+        elapsedSeconds = double(frameCount) / 60.0;
+        lastWidth = width;
+        lastHeight = height;
     });
+}
+// Deterministic frame driven by ./dev shot (overrides Game::script).
+EMSCRIPTEN_KEEPALIVE int stepScriptGame(float seconds, unsigned width, unsigned height, unsigned held, unsigned edges,
+                                        float lookX, float lookY, int wantState) {
+    return guarded("Game::update", [&] {
+        game->observeState(wantState != 0);
+        game->update({held, edges, {lookX, lookY}}, seconds);
+        failurePhase = "Game::draw";
+        game->draw(width, height);
+        game->observeState(false);
+        ++frameCount;
+        elapsedSeconds += double(seconds);
+        lastWidth = width;
+        lastHeight = height;
+    });
+}
+EMSCRIPTEN_KEEPALIVE void observeGameState(int enabled) {
+    if (game)
+        game->observeState(enabled != 0);
+}
+EMSCRIPTEN_KEEPALIVE const char* stateGame() {
+    if (!game)
+        return "{}";
+    stateJson = host::serializeStateJson(*game, frameCount, elapsedSeconds, lastWidth, lastHeight);
+    return stateJson.c_str();
 }
 EMSCRIPTEN_KEEPALIVE const char* gameFailure() {
     return message.c_str();
+}
+EMSCRIPTEN_KEEPALIVE const char* gameFailurePhase() {
+    return failurePhase.c_str();
 }
 }

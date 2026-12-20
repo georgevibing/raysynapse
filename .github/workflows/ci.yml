@@ -222,3 +222,82 @@ jobs:
           ./dev build --web
           test -s out/web/player/game.wasm
           test "$(cat .raysynapse/renderer-*/.revision)" = "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)"
+
+  # Parked: Linux Chromium SwiftShader software WebGPU currently loses the graphics device
+  # after 3-7 frames (see docs/roadmap.md#parked-issues). Run manually via workflow_dispatch
+  # only so pushes/PRs cannot turn red and cannot report a false pass.
+  agent-linux-no-gpu:
+    name: Agent check on Linux without GPU (software WebGPU, parked)
+    if: github.event_name == 'workflow_dispatch' && github.event.repository.private == false
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: 4
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node 24
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+
+      - name: Set up pnpm and install converter dependencies
+        uses: pnpm/action-setup@a8198c4bff370c8506180b035930dea56dbd5288
+        with:
+          version: 12.29.0
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Install the pinned Emscripten
+        shell: bash
+        run: |
+          git clone --depth 1 --branch 7.0.5 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          cd "$RUNNER_TEMP/emsdk"
+          test "$(git rev-parse HEAD)" = 5ae2b4675db7bf3f066f9b2c74f6e45837e2c0dd
+          ./emsdk install 7.0.5
+          ./emsdk activate 7.0.5
+          echo "EMSDK=$RUNNER_TEMP/emsdk" >> "$GITHUB_ENV"
+
+      - name: Install Playwright and Chromium for software WebGPU
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/playwright"
+          npm --prefix "$RUNNER_TEMP/playwright" install --no-save playwright-core@1.66.0
+          "$RUNNER_TEMP/playwright/node_modules/.bin/playwright-core" install --with-deps chromium
+          echo "PLAYWRIGHT_PATH=$RUNNER_TEMP/playwright/node_modules/playwright-core" >> "$GITHUB_ENV"
+
+      - name: Pack create-raysynapse and create standalone game
+        shell: bash
+        run: |
+          git config uploadpack.allowAnySHA1InWant true
+          package="$(node packages/create-raysynapse/build.mjs "$RUNNER_TEMP/create" --pack | tail -n 1)"
+          cd "$RUNNER_TEMP"
+          npm exec --yes --package="$package" -- create-raysynapse linux-agent-game --repository "$GITHUB_WORKSPACE"
+
+      - name: Verify offline docs, doctor and software WebGPU check --web
+        shell: bash
+        working-directory: ${{ runner.temp }}/linux-agent-game
+        run: |
+          ./dev docs --json > /dev/null
+          ./dev docs stage --json > /dev/null
+          ./dev docs setSunCascades --json > /dev/null
+          ./dev doctor --json | tee "$RUNNER_TEMP/doctor.json"
+          node -e "const d = JSON.parse(require('node:fs').readFileSync(process.argv[1],'utf8')); if (!d.ok || !d.readyPlayers.includes('web')) process.exit(1);" "$RUNNER_TEMP/doctor.json"
+          ./dev check --web --frames 10 --timeout 180 --out "$RUNNER_TEMP/linux-check" --json | tee "$RUNNER_TEMP/check.json"
+          node -e "const c = JSON.parse(require('node:fs').readFileSync(process.argv[1],'utf8')); if (!c.ok || !c.players.web.softwareAdapter || !c.players.web.screenshot) process.exit(1);" "$RUNNER_TEMP/check.json"
+          test -s "$RUNNER_TEMP/linux-check/web.png"
+
+      - name: Upload Linux software WebGPU capture
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: linux-software-webgpu-check
+          path: |
+            ${{ runner.temp }}/linux-check/web.png
+            ${{ runner.temp }}/linux-check/web.state.json
+            ${{ runner.temp }}/check.json
+            ${{ runner.temp }}/doctor.json
+          if-no-files-found: ignore

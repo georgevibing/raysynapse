@@ -2,23 +2,33 @@
 #include "device.hpp"
 #include "frame-stats.hpp"
 #include "output.hpp"
+#include "fog.hpp"
 #include <optional>
 #include "../materials/probes.hpp"
 #include "../render/bend.hpp"
 #include "../render/shadow-pages.hpp"
 #include "../render/renderer.hpp"
 #include "../render/transparency.hpp"
+#include "vertex-motion.hpp"
 
 namespace engine::render::atmosphere {
 struct Atlas;
 }
 namespace engine::render {
 class Skinning;
+class Terrain;
+struct TerrainLayers;
 }
 namespace engine::materials {
 struct Environment;
 }
 namespace engine::gpu {
+namespace detail {
+struct TerrainPack;
+}
+// Name of the engine's terrain layer program in Quality::shaders. Stage it with
+// engine_stage_terrain_layers. See docs/terrain.md#textured-layers.
+inline constexpr const char* terrainLayersShader = "terrain_layers";
 // Automatic chooses hardware queries if available. Required fails explicitly.
 enum class Tracing { raster, automatic, required };
 // Edge filter for shadow pages, from best looking to cheapest. Fixed when the pipeline
@@ -64,13 +74,21 @@ struct Quality {
     // Create additive raster states for Finish::layers. No additional render targets.
     bool layerInspection = false;
     // Host surface shaders selected by Material::shader, in index order. Stage each name with
-    // engine_stage_material. Requires photometric raster. See docs/shaders.md.
+    // engine_stage_material. Requires photometric raster. See docs/shaders.md. The name
+    // terrainLayersShader selects the engine's terrain layer program (setTerrainLayers).
     std::vector<std::string> shaders{};
     // Reserve a second profile for direct photometric raster draws on the same display.
     std::optional<RasterProfile> alternateRaster{};
     // Reserve the output pass for Effects::exposure automatic and setOutput HDR. Requires
     // photometric raster and engine_stage_output. See docs/exposure.md and docs/hdr-display.md.
     bool outputPass = false;
+    // Volumetric fog grid for Effects::fog: pixels per froxel across, zero for none, and
+    // slices in depth. Requires photometric raster and engine_stage_fog. See docs/fog.md.
+    unsigned fogTile = 0;
+    unsigned fogSlices = 64;
+    // Reserve the bloom pyramid for Finish::bloomFilter pyramid. Requires outputPass and
+    // engine_stage_bloom. See docs/finish.md#bloom-pyramid.
+    bool bloomPyramid = false;
 };
 
 #ifdef ENGINE_STUDIO_BENCHMARK
@@ -83,6 +101,11 @@ struct BenchmarkSample {
 // Diagnostic readouts bypass display encoding. The selected linear channel is
 // the upper three bytes of its IEEE-754 value, most significant byte in red.
 enum class Measurement { none, illuminance, exposed };
+
+// How Finish::bloom spreads light. local: the original 5x5 glow above a soft knee.
+// pyramid: a linear, energy-conserving pyramid in the output pass that keeps the
+// halo of a small moving source steady. See docs/finish.md#bloom-pyramid.
+enum class BloomFilter { local, pyramid };
 
 // Optional display-stage finishing. Defaults preserve the stock Reinhard sRGB output.
 struct Finish {
@@ -99,24 +122,27 @@ struct Finish {
     // Extract bloom before averaging raster samples. For transparency over clear,
     // undo the accumulated coverage before the knee. Dormant when bloom is zero.
     bool coverageBloom = false;
+    // pyramid mixes 0.25 * bloom of a wide blur into the scene: lerp(scene, blur, 0.25 * bloom).
+    // Requires Quality::bloomPyramid. local keeps the original filter.
+    BloomFilter bloomFilter = BloomFilter::local;
     [[nodiscard]] bool inspectsSurface() const { return debug == shadedNormals || debug == albedoMip || debug == layers; }
     bool operator==(const Finish&) const = default;
 };
 
 // World-space bounds of the directional light. One texel covers 2*extent/resolution.
 struct Effects {
-    glm::vec3 center{0};
-    float extent = 6;
-    float bias = .002f;
-    float penumbra = 1.5f;
-    float indirect = 1;
-    float bounceRadius = 1.5f;
-    float feedback = .9f;
-    float reflections = 1;
-    bool shadows = true;
-    unsigned samples = 16;
+    glm::vec3 center{0};       // World-space focus point (metres) for the non-cascaded sun shadow map.
+    float extent = 6;          // Half-width of the non-cascaded sun shadow map in metres.
+    float bias = .002f;        // Receiver depth bias in metres for directional shadows.
+    float penumbra = 1.5f;     // Shadow filter penumbra scale.
+    float indirect = 1;        // Single-bounce indirect diffuse light weight (0 disables).
+    float bounceRadius = 1.5f; // World-space radius in metres for indirect bounce gathering.
+    float feedback = .9f;      // Temporal accumulation weight in [0, 1).
+    float reflections = 1;     // Dynamic reflection weight (0 disables).
+    bool shadows = true;       // Enable sun shadow casting.
+    unsigned samples = 16;     // Sampling count for indirect/shadow integration.
     bool packedMotion = false; // Decode previous position and RGB8 in a suffix of the dynamic draws.
-    float environmentScale = 1;
+    float environmentScale = 1; // Multiplier for Quality::environment sky/IBL radiance.
     Measurement measurement = Measurement::none;
     unsigned channel = 0;
     bool traceLocalShadows = false;
@@ -149,6 +175,8 @@ struct Effects {
     bool guardHistory = false;
     // Manual by default. Automatic needs Quality::outputPass. See docs/exposure.md.
     Exposure exposure{};
+    // Volumetric fog. Empty by default. Needs Quality::fogTile. See docs/fog.md.
+    Fog fog{};
     bool operator==(const Effects&) const = default;
 
     [[nodiscard]] float motionStart(unsigned firstDynamic, std::size_t drawCount) const {
@@ -167,6 +195,7 @@ struct Effects {
             return false;
         previous.finish = finish;
         previous.exposure = exposure; // The output pass rescales history as exposure adapts.
+        previous.fog = fog;           // Fog keeps its own history and changes the scene colour smoothly.
         return *this == previous;
     }
 };
@@ -195,8 +224,11 @@ class Pipeline final {
     Pipeline(const Pipeline&) = delete;
     Pipeline& operator=(const Pipeline&) = delete;
 
+    // Active GPU adapter description string.
     [[nodiscard]] std::string adapter() const;
+    // Uploaded texture counts, memory bytes and selected compression formats.
     [[nodiscard]] TextureStats textureStats() const;
+    // Hardware block-compression support detected on this adapter.
     [[nodiscard]] render::CompressionSupport compressionSupport() const { return textureStats().support; }
     // Local budget minus current usage, in bytes, on the selected adapter. A snapshot,
     // not a reservation. Unavailable on WebGPU or when the driver cannot report it.
@@ -207,11 +239,17 @@ class Pipeline final {
     // a second. To avoid that, skip drawing until it is zero. It can rise again after a
     // quality or shader change that makes new pipelines.
     [[nodiscard]] unsigned compiling() const noexcept;
+    // True when hardware ray tracing (DXR) is active on this pipeline.
     [[nodiscard]] bool tracing() const;
+    // Whether edit() takes scene edits: Tracing::raster, Quality::computeBend = false and
+    // Quality::materialMaps = false. render::checkTerrainDevice asks it.
+    [[nodiscard]] bool editable() const { return !tracing() && !bendSize && mapState.empty(); }
+    // Resize the window targets in pixels. Same-size calls are a cheap no-op.
     void resize(unsigned width, unsigned height);
     [[nodiscard]] RasterProfile rasterProfile() const noexcept { return activeRaster; }
     // Select between frames. False leaves the current profile and history intact.
     [[nodiscard]] bool selectRaster(RasterProfile profile);
+    // Clear temporal accumulation history (call after camera cuts or look switches).
     void reset();
     // Declare persistent offscreen views before recording a batch. Each target has
     // independent camera cuts and linear history. Present consumes the batch.
@@ -262,6 +300,22 @@ class Pipeline final {
     // follow a moved tail throws std::invalid_argument, and on WebGPU one that outgrew a
     // storage buffer throws std::length_error, both before anything changes.
     SceneStorage edit(const render::SceneEdit& change);
+
+    // Textured layers for terrain drawn with `material`, which must select terrainLayersShader
+    // in Quality::shaders (staged with engine_stage_terrain_layers). Copies the layers' maps
+    // into three texture arrays, the terrain's weight map into a texture sampled per pixel
+    // and the factors into a small buffer; the host can free its data after the call. Between
+    // frames only. D3D12 waits for the upload to finish; WebGPU queues it before the next frame. Throws std::invalid_argument naming
+    // the layer and field (render::checkTerrainLayers), the material or the setting before
+    // anything changes. At most 4 materials; calling it again for a material replaces its
+    // layers. Until it is called the material draws white. Returns the bytes uploaded.
+    // Needs Tracing::raster and Quality::materialMaps = false.
+    std::uint64_t setTerrainLayers(unsigned material, const render::TerrainLayers& layers,
+                                   const render::Terrain& terrain);
+    // Send a rectangle of the terrain's weight map after Terrain::paint changed it, in samples.
+    // Between frames. Does not wait for the GPU. Returns the bytes uploaded, 4 a sample.
+    std::uint64_t paintTerrainLayers(unsigned material, const render::Terrain& terrain, std::uint32_t column,
+                                     std::uint32_t row, std::uint32_t columns, std::uint32_t rows);
 
     // Copies the sources. The view determines clustering at draw time.
     void setLights(std::span<const render::lights::Light> lights, render::lights::Options options = {});
@@ -319,6 +373,7 @@ class Pipeline final {
     }
 
 #ifndef __EMSCRIPTEN__
+    // Save the last presented frame as an 8-bit PNG at path (Windows only; waits for GPU).
     void capture(const std::filesystem::path& path) const;
 #ifdef ENGINE_STUDIO_BENCHMARK
     // Serialized studio measurements only. Both wait for the latest submitted frame.
@@ -342,7 +397,12 @@ class Pipeline final {
         std::span<const render::shadows::Update> changes;
         unsigned firstDynamic = UINT32_MAX;
         render::BendProfile bend{};
-        void classify(unsigned id, bool visible, const render::Material&, const render::DrawStyle& style) {
+        render::Perspective camera{}; // The view's camera, for passes that rebuild its rays.
+        detail::VertexMotion motion;
+        void classify(unsigned id, bool visible, const render::Material& material, const render::DrawStyle& style,
+                      bool restart) {
+            // A moving surface stays bounded by its padding. prepareShadows stamps it with the time.
+            (void)motion.update(id, material, style, restart, instances[id]);
             if (!casters.empty())
                 casters[id] = {visible, style.castsShadow, style.padding, id >= firstDynamic};
             if (masks.empty())
@@ -379,6 +439,11 @@ class Pipeline final {
     std::shared_ptr<const std::vector<unsigned>> cachedAlbedo;
     std::vector<uint64_t> drawRevision; // Bumped when an edit gives a draw another mesh.
     SceneStorage store(const render::SceneEdit& change);
+    int terrainShader = -1;              // Quality::shaders index of terrainLayersShader, or -1.
+    std::vector<int> terrainSlots;       // By material: its terrain layer slot, or -1.
+    std::uint64_t layTerrain(unsigned material, unsigned slot, const detail::TerrainPack& pack);
+    std::uint64_t paintTerrain(unsigned slot, std::uint32_t column, std::uint32_t row, std::uint32_t columns,
+                               std::uint32_t rows, std::span<const std::uint8_t> rgba);
     bool selectResidentMaps(bool enabled);
     void prepareMaps(std::span<const MaterialMap> maps) const;
     void commitMaps(std::span<const MaterialMap> maps) noexcept;
@@ -397,10 +462,11 @@ class Pipeline final {
         std::uint64_t frames = 0;
     } direct;
     struct View {
-        View(const render::Scene& scene, bool pages) : renderer(scene) {
+        View(const render::Scene& scene, bool pages, const detail::VertexMotion& motion) : renderer(scene) {
             renderer.output().firstDynamic = scene.deform.firstDraw;
             if (pages)
                 renderer.output().casters.resize(scene.draws.size());
+            renderer.output().motion.configure(motion.shaders(), scene.draws.size());
         }
         render::Renderer<1, Packet> renderer;
         History history;
@@ -421,7 +487,8 @@ class Pipeline final {
     std::vector<std::unique_ptr<View>> views;
     void configureTargets(std::span<const RenderTarget> list);
     void presentTargets(const Hud& hud, glm::vec4 clear);
-    bool outputPass = false, hdrRequested = false;
+    bool outputPass = false, hdrRequested = false, bloomPyramid = false;
+    unsigned fogTile = 0; // Quality::fogTile.
     void applyOutput(const Output& output);
     [[nodiscard]] OutputState outputState() const;
     // Slot 0 is the window, slot 1 + i render target i.
@@ -476,6 +543,7 @@ class Pipeline final {
                 lastOrder = order->order(active.output().transparent, packet.instances, input.camera);
             active.output().target = target;
             active.output().clipPlanes = {input.camera.nearClip, input.camera.farClip};
+            active.output().camera = input.camera;
             active.output().exposureCut = exposureCut;
             if (photometric) {
                 localSet.build(packet.view, sources, selection);

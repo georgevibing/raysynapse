@@ -119,6 +119,14 @@ export const TARGETS = Object.freeze({
     native: {make: "district", exe: "out/district/player/district.exe"},
     web: {make: "district-web", player: "out/district-web/player", server: "site"},
   },
+  hills: {
+    title: "Hills",
+    summary: "The robot walks over generated hills with a painted path, ground layers and tracks it leaves",
+    aliases: ["terrain"],
+    guide: "examples/hills/README.md",
+    native: {make: "hills", exe: "out/hills/player/hills.exe"},
+    web: {make: "hills-web", player: "out/hills-web/player", server: "site"},
+  },
   relay: {
     title: "Relay",
     summary: "Brass telegraph keys modelled and animated in Blender, with blended calls and live replacement",
@@ -399,7 +407,7 @@ export function parseCommandLine(argv) {
   }
   if (request.json) request.dryRun = true;
   if (request.command !== "run") {
-    const allowed = ["help", "new", "start"].includes(request.command) ? [] : ["--json"];
+    const allowed = ["help", "start"].includes(request.command) ? [] : ["--json"];
     const stray = request.given.find(f => !allowed.includes(f));
     if (stray) throw usageError(`${stray} only applies to player commands such as dev fire.`);
     if (request.extra.length) throw usageError("Arguments after -- need a player command such as dev fire.");
@@ -910,14 +918,35 @@ export async function main(argv, host = createHost()) {
     if (request.command === "new") {
       const {createProject} = await import("../examples/starter/create.mjs");
       try {
-        const {folder, title} = createProject(request.folder);
+        const {folder, title, renderer, local} = createProject(request.folder);
         (await import("./projects.mjs")).remember(host, folder);
+        if (request.json) {
+          host.out(JSON.stringify({
+            ok: true,
+            command: "new",
+            project: folder,
+            title,
+            renderer: {repository: renderer.repository, revision: renderer.revision, local: local ? host.path.resolve(local) : null},
+            problems: [],
+          }, null, 2));
+          return 0;
+        }
         const dev = host.platform === "win32" ? "./dev.cmd" : "./dev";
         host.out([`Created ${title} in ${folder}`, "", `  cd "${folder}"`, `  ${dev}                  Build and play`,
-          `  ${dev} --web            Play in the browser`, `  ${dev} package          Write dist/ to share`, "",
-          "Edit main.cpp. Put .glb models in models/ and name the player in game.json. See README.md there."].join("\n"));
+          `  ${dev} --web            Play in the browser`, `  ${dev} check --json     Build and verify headless`,
+          `  ${dev} package          Write dist/ to share`, "",
+          "Edit main.cpp. Put .glb models in models/ and name the player in game.json. See README.md and AGENTS.md there."].join("\n"));
         return 0;
       } catch (error) {
+        if (error.user && request.json) {
+          host.out(JSON.stringify({
+            ok: false,
+            command: "new",
+            stage: "setup",
+            problems: [{code: "RS-SETUP-PROJECT-DIR", stage: "setup", message: error.message, fix: "Choose a new or empty folder outside the RaySynapse checkout."}],
+          }, null, 2));
+          return 1;
+        }
         throw error.user ? new DevError(error.message) : error;
       }
     }

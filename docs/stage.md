@@ -85,8 +85,13 @@ Copies of a static model share one mesh. The stage keeps them next to each other
 | `glow(object, {r, g, b})` | Adds light, in the units of `Material::emissive` |
 | `opacity(object, value)` | 1 is solid and 0 is hidden. Between them the copy is blended and casts no shadow |
 | `show(object, visible)` | Hides or shows it and keeps everything else |
+| `show(object, part, visible)` | Hides or shows one part of a copy: one of the model's draws, in load order. False for a stale handle or a part past the end |
+| `reshape(model, first, vertices)` | Rewrites vertices of a static model in place, from vertex `first`, and refits the bounds of the parts they touch. Every copy changes. Throws for an animated model, a range past the end or a vertex that is not finite. [Terrain](terrain.md) uses it |
 | `play(object, clip, loop, fadeSeconds)` | Starts a clip on an animated copy |
 | `player(object)` | The copy's `animation::Player`, for [layers, aiming and reaching](../engine/animation/README.md#control-playback) |
+| `visible(object)` | Whether the copy is shown (`show` is true and `opacity > 0`). False for stale or foreign handles |
+| `modelOf(object)`, `modelName(model)`, `clipName(model, clip)` | Read back a copy's model handle, loaded model name or clip name. Borrowed `std::string_view`s stay valid across other `load()`, `spawn()` and `remove()` calls until the owning model is unloaded or the stage is destroyed. Empty on stale or foreign handles |
+| `objects()` | Snapshot every live object (`Stage::ObjectInfo`: handles, model name, transform, visibility, clip and driven state) in slot order. Allocates only when called; borrowed `std::string_view`s stay valid until each owning model is unloaded or the stage is destroyed |
 | `remove(object)` | Takes the copy away |
 | `unload(model)` | Removes the model, every copy of it and its textures |
 | `materials(model)`, `material(model, "Name")` | The model's materials, shared by all its copies. Change colours, roughness, `shader` and `parameters` freely. Keep the three map numbers |
