@@ -277,6 +277,11 @@ endif()
 
 # Stage the stock profile only for consumers that use it. A specialized host
 # can link the same device primitives without shipping these two shaders.
+# Stage the programs of the custom target `shaders` with `target`. Windows copies them into
+# shaders/ beside the player. A browser build copies them into one engine-owned folder,
+# <build>/<target>-shaders, preloaded as /shaders. That folder is emptied when the target links,
+# so a program the host stops staging, or stages under a new name, is not preloaded. Keep no
+# files of your own there.
 function(engine_stage_shaders target shaders)
     get_target_property(files ${shaders} FILES)
     add_dependencies(${target} ${shaders})
