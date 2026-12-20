@@ -188,6 +188,9 @@ class Stage {
         bool placed = false;              // rest is not the identity.
         std::vector<Range> chunks;        // Scene draws holding copies of this part.
         std::vector<std::uint32_t> spare; // Unused draws in those chunks, lowest last.
+        // The same for mirrored copies, which draw the model's triangles in the opposite order.
+        std::vector<Range> flippedChunks;
+        std::vector<std::uint32_t> flippedSpare;
     };
     struct Asset {
         std::uint32_t version = 0;
@@ -195,6 +198,7 @@ class Stage {
         std::unique_ptr<std::string> name; // Heap-stable so modelName() views survive assets vector growth.
         std::vector<Part> parts;
         Range vertices, indices, materials, textures; // Static models own vertices and indices.
+        Range flipped;                                // Reversed triangles, made for the first mirrored copy.
         std::uint64_t textureBytes = 0;
         std::uint32_t objects = 0;
         // Animated models keep one skeleton and their mesh. Every copy gets its own vertices.
@@ -232,6 +236,7 @@ class Stage {
         std::vector<std::uint32_t> slots; // One scene draw for each part of a static model.
         std::vector<std::uint8_t> hidden; // Parts hidden by show(object, part, false). Empty: none.
         std::unique_ptr<Pose> pose;
+        bool mirrored = false; // Its transform turns space inside out, so its triangles are reversed.
     };
     struct Shown {
         glm::vec3 tint{1};
@@ -480,6 +485,55 @@ class Stage {
         if (!std::isfinite(d) || std::abs(d) < 1e-30f || !std::isfinite(at[3].x + at[3].y + at[3].z))
             throw std::invalid_argument("An object needs a finite transform that keeps its volume");
     }
+    // A transform with a negative determinant shows a mirror image. Its triangles wind the other
+    // way on screen, so a mirrored copy draws them in the opposite order to keep its front faces.
+    static bool mirrors(const glm::mat4& at) { return glm::determinant(glm::mat3(at)) < 0; }
+    // Give a static model the reversed copy of its triangles that mirrored copies share. Counts
+    // against Budget::indexBytes. Throws Full before anything changes.
+    void flip(Asset& asset) {
+        if (asset.flipped.count || !asset.indices.count)
+            return;
+        const auto count = asset.indices.count;
+        fits("indexBytes", "index", budget_.indexBytes, usedIndices, std::uint64_t(count) * sizeof(std::uint32_t), "MiB");
+        const auto first = takeEnd(triangles, scene_.indices, count, 0u);
+        for (std::uint32_t i = 0; i + 2 < count; i += 3) {
+            const auto from = asset.indices.first + i;
+            scene_.indices[first + i] = scene_.indices[from];
+            scene_.indices[first + i + 1] = scene_.indices[from + 2];
+            scene_.indices[first + i + 2] = scene_.indices[from + 1];
+        }
+        asset.flipped = {first, count};
+        editIndices.push_back(asset.flipped);
+        usedIndices += std::uint64_t(count) * sizeof(std::uint32_t);
+    }
+    // A scene draw for one copy of a part. Copies sit next to each other, so a device can draw a
+    // run of them at once. Mirrored copies have runs of their own.
+    std::uint32_t takeSlot(const Asset& asset, Part& part, bool mirrored) {
+        auto& spare = mirrored ? part.flippedSpare : part.spare;
+        auto& chunks = mirrored ? part.flippedChunks : part.chunks;
+        if (spare.empty()) {
+            // A few at first and more as copies arrive.
+            constexpr std::uint32_t sizes[] = {1, 3, 4, 8, 16};
+            const auto count = chunks.size() < std::size(sizes) ? sizes[chunks.size()] : 32u;
+            const Range chunk{takeFixedDraws(count), count};
+            const auto firstIndex = mirrored ? part.firstIndex - asset.indices.first + asset.flipped.first : part.firstIndex;
+            for (auto id = chunk.first + count; id-- > chunk.first;) {
+                scene_.draws[id] = {0, part.material, firstIndex, part.indexCount, part.minimum, part.maximum};
+                spare.push_back(id);
+            }
+            chunks.push_back(chunk);
+            touchDraws(chunk);
+        }
+        const auto id = spare.back();
+        spare.pop_back();
+        return id;
+    }
+    // Reverse the triangles of an animated copy in place, after its transform changed side.
+    void turnOver(Pose& pose) {
+        for (std::uint32_t i = 0; i + 2 < pose.indices.count; i += 3)
+            std::swap(scene_.indices[pose.indices.first + i + 1], scene_.indices[pose.indices.first + i + 2]);
+        editIndices.push_back(pose.indices);
+    }
     static bool finite(const glm::vec3& value) {
         return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
     }
@@ -565,7 +619,7 @@ class Stage {
             const auto id = thing.slots[i];
             shownDraws -= shown[id].on;
             shown[id].on = 0;
-            asset.parts[i].spare.push_back(id);
+            (thing.mirrored ? asset.parts[i].flippedSpare : asset.parts[i].spare).push_back(id);
         }
         usedDraws -= std::uint32_t(thing.slots.size());
         if (thing.pose) {
@@ -780,10 +834,11 @@ class Stage {
             if (thing.alive && thing.model == model.slot)
                 release(thing);
         for (auto& part : asset->parts)
-            for (const auto chunk : part.chunks) {
-                clearDraws(chunk);
-                fixedDraws.give(chunk);
-            }
+            for (const auto* chunks : {&part.chunks, &part.flippedChunks})
+                for (const auto chunk : *chunks) {
+                    clearDraws(chunk);
+                    fixedDraws.give(chunk);
+                }
         for (auto i = asset->textures.first; i < asset->textures.first + asset->textures.count; ++i) {
             scene_.textures[i] = blank(); // Devices drop the image when they see the small one.
             editTextures.push_back(i);
@@ -797,10 +852,11 @@ class Stage {
             scene_.materials[i] = {.name = "free"};
         fixedVertices.give(asset->vertices);
         triangles.give(asset->indices);
+        triangles.give(asset->flipped);
         materialSlots.give(asset->materials);
         textureSlots.give(asset->textures);
         usedVertices -= std::uint64_t(asset->vertices.count) * sizeof(render::Vertex);
-        usedIndices -= std::uint64_t(asset->indices.count) * sizeof(std::uint32_t);
+        usedIndices -= std::uint64_t(asset->indices.count + asset->flipped.count) * sizeof(std::uint32_t);
         usedTextures -= asset->textureBytes;
         usedMaterials -= asset->materials.count;
         const auto version = asset->version + 1;
@@ -824,6 +880,9 @@ class Stage {
         thing.alive = true;
         thing.model = model.slot;
         thing.at = at;
+        thing.mirrored = mirrors(at);
+        if (thing.mirrored && !asset->rig)
+            flip(*asset);
         const std::uint32_t slot = spareThings.empty() ? std::uint32_t(things.size()) : spareThings.back();
         if (asset->rig) {
             const auto vertices = std::uint32_t(asset->rig->vertices.size());
@@ -866,6 +925,9 @@ class Stage {
             }
             for (std::uint32_t i = 0; i < indices; ++i)
                 scene_.indices[pose->indices.first + i] = asset->triangles[i] + pose->vertices.first;
+            if (thing.mirrored)
+                for (std::uint32_t i = 0; i + 2 < indices; i += 3)
+                    std::swap(scene_.indices[pose->indices.first + i + 1], scene_.indices[pose->indices.first + i + 2]);
             for (std::uint32_t i = 0; i < parts; ++i) {
                 const auto& part = asset->parts[i];
                 scene_.draws[pose->draws.first + i] = {0, part.material, part.firstIndex + pose->indices.first,
@@ -902,24 +964,8 @@ class Stage {
             posed.push_back(slot);
         } else {
             thing.slots.reserve(parts);
-            for (auto& part : asset->parts) {
-                if (part.spare.empty()) {
-                    // A few at first and more as copies arrive, so copies sit next to each other
-                    // and a device can draw a run of them at once.
-                    constexpr std::uint32_t sizes[] = {1, 3, 4, 8, 16};
-                    const auto count = part.chunks.size() < std::size(sizes) ? sizes[part.chunks.size()] : 32u;
-                    const Range chunk{takeFixedDraws(count), count};
-                    for (auto id = chunk.first + count; id-- > chunk.first;) {
-                        scene_.draws[id] = {0, part.material, part.firstIndex, part.indexCount, part.minimum,
-                                            part.maximum};
-                        part.spare.push_back(id);
-                    }
-                    part.chunks.push_back(chunk);
-                    touchDraws(chunk);
-                }
-                thing.slots.push_back(part.spare.back());
-                part.spare.pop_back();
-            }
+            for (auto& part : asset->parts)
+                thing.slots.push_back(takeSlot(*asset, part, thing.mirrored));
         }
         usedDraws += parts;
         if (slot == things.size())
@@ -1002,6 +1048,29 @@ class Stage {
         if (!thing)
             return false;
         checkPlace(at);
+        if (const bool mirrored = mirrors(at); mirrored != thing->mirrored) {
+            // Through a mirror: the copy's triangles change order, and its motion starts again.
+            auto& asset = assets[thing->model];
+            if (thing->pose) {
+                turnOver(*thing->pose);
+            } else {
+                if (mirrored)
+                    flip(asset); // Throws Full before anything changed.
+                for (std::size_t i = 0; i < thing->slots.size(); ++i) {
+                    auto& part = asset.parts[i];
+                    const auto old = thing->slots[i];
+                    shownDraws -= shown[old].on;
+                    shown[old].on = 0;
+                    (thing->mirrored ? part.flippedSpare : part.spare).push_back(old);
+                    thing->slots[i] = takeSlot(asset, part, mirrored);
+                }
+            }
+            thing->mirrored = mirrored;
+            thing->at = at;
+            place(*thing, true);
+            restyle(*thing);
+            return true;
+        }
         thing->at = at;
         place(*thing, motion == Motion::teleport);
         return true;
@@ -1101,13 +1170,14 @@ class Stage {
             }
             part.minimum = low;
             part.maximum = high;
-            for (const auto chunk : part.chunks) {
-                for (auto id = chunk.first; id < chunk.first + chunk.count; ++id) {
-                    scene_.draws[id].minimum = low;
-                    scene_.draws[id].maximum = high;
+            for (const auto* chunks : {&part.chunks, &part.flippedChunks})
+                for (const auto chunk : *chunks) {
+                    for (auto id = chunk.first; id < chunk.first + chunk.count; ++id) {
+                        scene_.draws[id].minimum = low;
+                        scene_.draws[id].maximum = high;
+                    }
+                    touchDraws(chunk);
                 }
-                touchDraws(chunk);
-            }
         }
         return true;
     }
@@ -1171,6 +1241,8 @@ class Stage {
             if (asset->parts[part].material != index)
                 continue;
             for (const auto chunk : asset->parts[part].chunks)
+                touchDraws(chunk);
+            for (const auto chunk : asset->parts[part].flippedChunks)
                 touchDraws(chunk);
             for (const auto id : posed)
                 if (things[id].model == model.slot)
