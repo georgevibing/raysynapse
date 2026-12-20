@@ -81,6 +81,9 @@ if(ENGINE_NEED_NLOHMANN_JSON AND NOT TARGET nlohmann_json::nlohmann_json)
         if(FETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON AND EXISTS "${FETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON}/CMakeLists.txt")
             set(_rs_json_cached ON)
         elseif(EXISTS "${CMAKE_BINARY_DIR}/_deps/nlohmann_json-src/CMakeLists.txt")
+            # Reuse an existing FetchContent checkout (e.g. a build folder configured before
+            # the local archive download was introduced) without forcing repopulation.
+            set(FETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON "${CMAKE_BINARY_DIR}/_deps/nlohmann_json-src")
             set(_rs_json_cached ON)
         elseif(EXISTS "${_rs_json_archive}")
             file(SHA256 "${_rs_json_archive}" _rs_existing_sha256)
