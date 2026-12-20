@@ -5,6 +5,7 @@
 
 #include "scene-pass.hpp"
 #include "lobes.hpp"
+#include "reflections.hpp"
 #include "../hud.hpp"
 #include <array>
 #include <cstdint>
@@ -20,6 +21,7 @@ struct ViewImages {
     Image hdr, motion, depth;
     std::array<Image, 2> history;
     std::array<wgpu::BindGroup, 2> resolve; // Indexed by write, reads the other history.
+    ReflectionImages reflect;               // Quality::screenReflections only.
     unsigned write = 0;
     std::shared_ptr<SceneColour> colour; // Quality::lobes only.
 };
@@ -37,6 +39,7 @@ struct DisplayTarget {
                                  scene.history[0].texture, scene.history[1].texture})
             if (item)
                 item.Destroy();
+        scene.reflect.destroy();
     }
 };
 

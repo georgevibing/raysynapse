@@ -1,4 +1,9 @@
 // Include after mesh.slang. Atlas ABI in materials/environment.hpp.
+#ifdef REFLECT
+// Screen-space reflection of this pixel in environment units and its confidence. The scene
+// program sets it before environmentLight. See reflections.slang.
+static float4 reflectSpecular=0;
+#endif
 // Use linear filtering, a linear RGBA16F view and no automatic mip generation.
 float2 envOctahedron(float3 d) {
     d/=max(1e-8,dot(abs(d),float3(1)));
@@ -144,6 +149,9 @@ float3 environmentResponse(Texture2D<float4> atlas,SamplerState bilinear,Surface
 #endif
     float3 table=envIntegral(atlas,bilinear,invSize,nv,rough);
     float3 specular=envReflected(atlas,bilinear,invSize,n,v,rough,table.z,s.brush,q);
+#ifdef REFLECT
+    specular=lerp(specular,reflectSpecular.rgb,reflectSpecular.a);
+#endif
     float3 single,multiple;
 #ifdef LOBES
     // Coloured F0 and F90 = specular strength. Transmission takes its share of the diffuse.

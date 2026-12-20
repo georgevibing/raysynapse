@@ -4,6 +4,7 @@
 #include "frame-stats.hpp"
 #include "output.hpp"
 #include "fog.hpp"
+#include "reflections.hpp"
 #include <optional>
 #include "../materials/probes.hpp"
 #include "../render/bend.hpp"
@@ -98,6 +99,9 @@ struct Quality {
     // Reserve the bloom pyramid for Finish::bloomFilter pyramid. Requires outputPass and
     // engine_stage_bloom. See docs/finish.md#bloom-pyramid.
     bool bloomPyramid = false;
+    // Reserve screen-space reflections of the previous frame for Effects::screenReflections.
+    // Requires photometric raster and engine_stage_reflections. See docs/reflections.md.
+    bool screenReflections = false;
 };
 
 #ifdef ENGINE_STUDIO_BENCHMARK
@@ -147,7 +151,9 @@ struct Effects {
     float indirect = 1;        // Single-bounce indirect diffuse light weight (0 disables).
     float bounceRadius = 1.5f; // World-space radius in metres for indirect bounce gathering.
     float feedback = .9f;      // Temporal accumulation weight in [0, 1).
-    float reflections = 1;     // Dynamic reflection weight (0 disables).
+    // Dynamic reflection strength (0 disables): DXR reflections when tracing, screen-space
+    // reflections, 0 to 1, with Quality::screenReflections.
+    float reflections = 1;
     bool shadows = true;       // Enable sun shadow casting.
     unsigned samples = 16;     // Sampling count for indirect/shadow integration.
     bool packedMotion = false; // Decode previous position and RGB8 in a suffix of the dynamic draws.
@@ -188,6 +194,9 @@ struct Effects {
     AmbientOcclusion ambientOcclusion{};
     // Volumetric fog. Empty by default. Needs Quality::fogTile. See docs/fog.md.
     Fog fog{};
+    // Shape of the screen-space reflections. Needs Quality::screenReflections to change from the
+    // defaults. See docs/reflections.md.
+    ScreenReflections screenReflections{};
     bool operator==(const Effects&) const = default;
 
     [[nodiscard]] float motionStart(unsigned firstDynamic, std::size_t drawCount) const {
@@ -200,7 +209,9 @@ struct Effects {
     }
 
     // Surface inspection replaces scene colour before the history write.
-    [[nodiscard]] bool sharesHistory(Effects previous) const {
+    // reflectionsReserved: Quality::screenReflections is on, so a change of reflections (the
+    // strength) changes the scene colour smoothly and keeps history, like fog.
+    [[nodiscard]] bool sharesHistory(Effects previous, bool reflectionsReserved = false) const {
         if (finish.debug != previous.finish.debug &&
             (finish.inspectsSurface() || previous.finish.inspectsSurface()))
             return false;
@@ -212,6 +223,9 @@ struct Effects {
         previous.center = center;
         previous.extent = extent;
         previous.fog = fog;           // Fog keeps its own history and changes the scene colour smoothly.
+        previous.screenReflections = screenReflections; // Reflections read history, they keep none.
+        if (reflectionsReserved)
+            previous.reflections = reflections;
         return *this == previous;
     }
 };
@@ -528,6 +542,7 @@ class Pipeline final {
     bool outputPass = false, hdrRequested = false, bloomPyramid = false;
     bool occlusionReserved = false; // Quality::ambientOcclusion
     unsigned fogTile = 0; // Quality::fogTile.
+    bool screenReflections = false; // Quality::screenReflections.
     void applyOutput(const Output& output);
     [[nodiscard]] OutputState outputState() const;
     // Slot 0 is the window, slot 1 + i render target i.
@@ -562,7 +577,7 @@ class Pipeline final {
                                              history.effects.exposure.mode, effects.exposure.mode);
         // Manual and automatic exposure store history at different pre-exposures and the
         // stock resolve cannot rescale it, so a change of mode starts history again.
-        input.cut |= !effects.sharesHistory(history.effects) || lighting.exposure != compared.exposure ||
+        input.cut |= !effects.sharesHistory(history.effects, screenReflections) || lighting.exposure != compared.exposure ||
                      history.effects.exposure.mode != effects.exposure.mode ||
                      selection.reconstructSpots != history.reconstruction ||
                      (!effects.continuousLighting && (lighting != compared || history.lightsChanged));

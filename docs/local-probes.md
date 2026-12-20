@@ -100,6 +100,8 @@ Each corner stores the mean incoming radiance and its first directional moment. 
 
 For reflections, the shader follows each ray to the box and looks up that point from the capture position, as described by [Lagarde and Zanuttini](https://seblagarde.wordpress.com/2012/09/29/image-based-lighting-approaches-and-parallax-corrected-cubemap/). Near a wall it selects a sharper level of the atlas, using the distance-based roughness from [Lagarde and de Rousiers](https://seblagarde.files.wordpress.com/2015/07/course_notes_moving_frostbite_to_pbr_v32.pdf). Brushed metal corrects each of its samples separately.
 
+To show what is on screen in a glossy surface as well, add [screen-space reflections](reflections.md): where the trace finds the reflected object it replaces the box reflection, and elsewhere the box reflection stays.
+
 ## Check the bake without a GPU
 
 ```sh

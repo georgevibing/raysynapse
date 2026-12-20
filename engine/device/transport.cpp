@@ -479,6 +479,10 @@ void Pipeline::checkProfile(const render::ViewInput& input, const Lighting& ligh
     detail::validateFog(effects.fog);
     if (effects.fog.enabled() && !fogTile)
         throw std::invalid_argument("Effects::fog requires Quality::fogTile");
+    if (screenReflections)
+        detail::validateReflections(effects.reflections, effects.screenReflections);
+    else if (effects.screenReflections != ScreenReflections{})
+        throw std::invalid_argument("Effects::screenReflections requires Quality::screenReflections");
     if (effects.fog.enabled() && lighting.fogDensity > 0)
         throw std::invalid_argument("Effects::fog cannot be combined with Lighting::fogDensity. Choose one fog");
     if (effects.guardHistory && (!photometric || tracing()))
@@ -633,6 +637,26 @@ void validateQuality(const Quality& quality) {
     }
     if (quality.bloomPyramid && !quality.outputPass)
         throw std::invalid_argument("Quality::bloomPyramid requires Quality::outputPass");
+    if (quality.screenReflections) {
+        // Each refusal names the row in docs/game-api.md#which-features-work-together.
+        if (!quality.photometric || quality.tracing != Tracing::raster)
+            throw std::invalid_argument("Quality::screenReflections requires Quality::photometric and Tracing::raster");
+        if (quality.atmosphere)
+            throw std::invalid_argument("Quality::screenReflections cannot be combined with Quality::atmosphere");
+        if (quality.alternateRaster)
+            throw std::invalid_argument("Quality::screenReflections cannot be combined with Quality::alternateRaster");
+        if (quality.sampleCutouts || quality.jointFiltering || quality.differentialMotion)
+            throw std::invalid_argument("Quality::screenReflections cannot be combined with Quality::sampleCutouts, "
+                                        "jointFiltering or differentialMotion");
+        if (quality.shadowPages && (quality.directionalRefinement || quality.pageFilter != PageFilter::soft))
+            throw std::invalid_argument("Quality::screenReflections cannot be combined with "
+                                        "Quality::directionalRefinement or a compact or hard Quality::pageFilter");
+        // No program both traces and occludes yet: the occlusion must darken the environment
+        // fallback once and leave the traced reflection alone.
+        if (quality.ambientOcclusion)
+            throw std::invalid_argument("Quality::screenReflections cannot be combined with Quality::ambientOcclusion "
+                                        "yet: turn one of them off");
+    }
     if (quality.layerInspection && (quality.tracing != Tracing::raster || quality.separateCoverage))
         throw std::invalid_argument("Layer inspection requires raster without separate transparent coverage");
     if (quality.differentialMotion) {
@@ -722,6 +746,12 @@ void validateQuality(const Quality& quality) {
         for (const auto& [on, name] : refused)
             if (on)
                 throw std::invalid_argument(std::string("Quality::lobes cannot be combined with ") + name);
+        // The reflection history adds two textures to the lobed pass's 14 (16 of the 16 WebGPU
+        // allows per stage), and the lobe programs have no reflection variant.
+        if (quality.screenReflections)
+            throw std::invalid_argument("Quality::lobes cannot be combined with Quality::screenReflections: on WebGPU "
+                                        "the lobed pass would need 16 of the 16 sampled textures a stage allows, and "
+                                        "lobed surfaces have no reflection variant. Turn one of them off");
         if (quality.shaders.size() >= maxShaders)
             throw std::invalid_argument("Quality::lobes needs one of the 16 host shader slots. Use at most 15 "
                                         "host shaders");

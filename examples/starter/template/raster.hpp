@@ -31,6 +31,17 @@ struct Level {
     // it, set fogTile to 16 for Medium or 8 for High.
     unsigned fogTile = 0;
     float fogExtinction = 0;
+    // Screen-space reflections on glossy surfaces (roughness under 0.5), traced in the previous
+    // frame. They cost a half-size image pyramid and 0.14 ms on a mirror floor, 0.48 ms on a
+    // rough one, at 1672x941 on the RTX 4090 test machine (docs/reflections.md#cost). Off by
+    // default: objects thinner than the 0.3 m thickness still draw a little wider in their
+    // reflection, and the far tip of a mirror reflection can fall short by a few pixels
+    // (docs/reflections.md#limits). The stock ground has roughness 0.9 (host/world.hpp), above
+    // maxRoughness, so it shows no reflection: for a reflective floor set the Ground material's
+    // .roughness to .3f there. To try it, set reflections to true for High and add
+    // engine_stage_reflections(game) to CMakeLists.txt. Not with occlusion below yet: the pipeline
+    // refuses the pair by name.
+    bool reflections = false;
     // Darkens sky and bounce light in creases and under feet. Off by default: with history,
     // a moving occluder leaves a fading trail, and a moving character's contact shade lags a
     // frame. To try it, end a level with {.enabled = true} (Medium) or {.enabled = true,
@@ -68,6 +79,7 @@ inline engine::gpu::Quality quality(const engine::materials::Environment& sky) {
     }
     q.ambientOcclusion = !switchQuality && level().occlusion.enabled; // Refuses a second raster profile.
     q.fogTile = switchQuality ? 0 : level().fogTile; // Fog cannot be combined with a second profile.
+    q.screenReflections = !switchQuality && level().reflections; // Nor can reflections.
     return q;
 }
 // Also draws glass, cloth and brushed metal at Medium and High when a model in the scene uses them.
@@ -94,6 +106,8 @@ inline engine::gpu::Effects effects() {
     engine::gpu::Effects fx;
     if (!switchQuality && level().fogTile)
         fx.fog.extinction = level().fogExtinction;
+    // Screen-space strength 0 to 1 when reserved. Effects::screenReflections keeps its defaults.
+    fx.reflections = !switchQuality && level().reflections ? 1.f : 0.f;
     fx.ambientOcclusion = level().occlusion;
     fx.ambientOcclusion.enabled = fx.ambientOcclusion.enabled && !switchQuality;
     return fx;

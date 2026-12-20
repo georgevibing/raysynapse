@@ -15,6 +15,7 @@ if (reach >= 0) [canvas.width, canvas.height] = [3840, 2160];
 const vertex = query.has('vertex') ? Number(query.get('vertex')) : -1; // A mode of vertex.hpp.
 const receiver = query.has('receiver') ? Number(query.get('receiver')) : -1; // A setup of receiver.hpp.
 const fog = query.has('fog'); // The shots of fog.hpp, in order.
+const reflections = query.has('reflections'); // The shots of reflect.hpp, in order.
 const ground = query.has('terrain') ? Number(query.get('terrain')) : -1; // A mode of terrain.hpp.
 window.errors = [];
 window.ready = (async () => {
@@ -30,12 +31,13 @@ window.ready = (async () => {
     if (receiver >= 0) window.frames = JSON.parse(mod.UTF8ToString(mod._receiverFrames(receiver)));
     window.vertexLog = () => mod.UTF8ToString(mod._vertexLog());
     window.fogLog = () => mod.UTF8ToString(mod._fogLog());
+    window.reflectionLog = () => mod.UTF8ToString(mod._reflectionLog());
     if (fog && query.has('games')) mod._fogGames(); // Effects::center moves 1 mm a frame.
     window.terrainFrames = () => mod.UTF8ToString(mod._terrainFrames(ground)).split(',');
     window.terrainMask = () => mod.UTF8ToString(mod._terrainMask());
     window.terrainLog = () => mod.UTF8ToString(mod._terrainLog());
     window.draw = async frame => {
-        const drawn = fog ? mod._drawFog(frame) : ground >= 0 ? mod._drawTerrain(ground, frame)
+        const drawn = fog ? mod._drawFog(frame) : reflections ? mod._drawReflections(frame) : ground >= 0 ? mod._drawTerrain(ground, frame)
                     : reach >= 0 ? mod._drawReach(reach, frame) : receiver >= 0 ? mod._drawReceiver(receiver, frame)
                     : vertex >= 0 ? mod._drawVertex(vertex, frame) : mod._drawFrame(sun, frame);
         if (!drawn) throw Error('Frame ' + frame + ' failed. ' + window.errors.join('\n'));
@@ -112,7 +114,7 @@ window.ready = (async () => {
         const { vendor, architecture, description } = adapter.info;
         return { vendor, architecture, description };
     }
-    if (reach < 0 && vertex < 0 && receiver < 0 && !fog && ground < 0) await window.draw(5);
+    if (reach < 0 && vertex < 0 && receiver < 0 && !fog && !reflections && ground < 0) await window.draw(5);
     const { vendor, architecture, description } = adapter.info;
     return { vendor, architecture, description };
 })();

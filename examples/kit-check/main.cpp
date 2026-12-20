@@ -15,6 +15,7 @@
 #include "terrain.hpp"
 #include "vertex.hpp"
 #include "fog.hpp"
+#include "reflect.hpp"
 
 #include <array>
 #include <cmath>
@@ -962,6 +963,24 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char* fogLog() {
     fogText = fogged->describe();
     return fogText.c_str();
 }
+// Screen-space reflections: one page draws every shot in order. reflectionLog describes them.
+std::unique_ptr<reflectcheck::Check> reflected;
+std::string reflectionText;
+extern "C" EMSCRIPTEN_KEEPALIVE int drawReflections(int shot) try {
+    if (!reflected)
+        reflected = std::make_unique<reflectcheck::Check>("/shaders", false, "#view");
+    reflected->draw(std::size_t(shot));
+    return 1;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 0;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE const char* reflectionLog() {
+    if (!reflected)
+        reflected = std::make_unique<reflectcheck::Check>("/shaders", false, "#view");
+    reflectionText = reflected->describe();
+    return reflectionText.c_str();
+}
 extern "C" EMSCRIPTEN_KEEPALIVE const char* reachFrames(int set) {
     static std::string json;
     json = Reach::describe(Reach::Set(set));
@@ -1151,6 +1170,10 @@ int main(int argc, char** argv) try {
         fogcheck::cost(fs::absolute(argv[0]).parent_path() / "shaders");
         return 0;
     }
+    if (argc == 2 && std::string_view(argv[1]) == "--reflections-cost") {
+        reflectcheck::cost(fs::absolute(argv[0]).parent_path() / "shaders");
+        return 0;
+    }
     if (argc == 2 && std::string_view(argv[1]) == "--terrain-cost") {
         terrain::cost(fs::absolute(argv[0]).parent_path() / "shaders");
         return 0;
@@ -1167,11 +1190,14 @@ int main(int argc, char** argv) try {
     const bool games = std::ranges::find(args, "--games") != args.end();
     const bool receivers = std::ranges::find(args, "--receiver") != args.end();
     const bool ground = std::ranges::find(args, "--terrain") != args.end();
+    const bool reflections = std::ranges::find(args, "--reflections") != args.end();
     if (args.empty() ||
-        args.size() != 1u + debug + exposure + lobes + occlusion + fog + bloom + temporal + ground + games + receivers ||
-        int(exposure) + lobes + occlusion + fog + bloom + temporal + ground + receivers > 1 || (games && !fog))
-        throw std::invalid_argument("Usage: kit-check <new directory> [--exposure | --lobes | --occlusion | --fog [--games] "
-                                    "| --bloom | --temporal | --terrain | --receiver] [--debug]");
+        args.size() != 1u + debug + exposure + lobes + occlusion + fog + bloom + temporal + ground + games + receivers +
+                           reflections ||
+        int(exposure) + lobes + occlusion + fog + bloom + temporal + ground + receivers + reflections > 1 ||
+        (games && !fog))
+        throw std::invalid_argument("Usage: kit-check <new directory> [--exposure | --lobes | --occlusion | --fog "
+                                    "[--games] | --bloom | --temporal | --terrain | --receiver | --reflections] [--debug]");
     const fs::path out(argv[1]);
     if (!fs::create_directories(out))
         throw std::runtime_error("Choose a fresh capture directory");
@@ -1191,6 +1217,17 @@ int main(int argc, char** argv) try {
         }
         std::ofstream(out / "fog.json") << check.describe();
         std::cout << "fog " << check.shots.size() << " shots " << check.pipeline->adapter() << '\n';
+        return 0;
+    }
+    if (reflections) {
+        reflectcheck::Check check(root / "shaders", debug);
+        for (std::size_t i = 0; i < check.shots.size(); ++i) {
+            check.draw(i);
+            if (check.pipeline)
+                check.pipeline->capture(out / (check.shots[i].name + ".png"));
+        }
+        std::ofstream(out / "reflections.json") << check.describe();
+        std::cout << "reflections " << check.shots.size() << " shots\n";
         return 0;
     }
     if (bloom)
