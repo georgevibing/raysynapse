@@ -393,6 +393,16 @@ void Pipeline::checkProfile(const render::ViewInput& input, const Lighting& ligh
         throw std::invalid_argument("Simple fog requires photometric rendering without atmosphere");
     if (effects.guardHistory && (!photometric || tracing()))
         throw std::invalid_argument("History guarding requires photometric raster");
+    if (effects.holdDetail) {
+        if (!photometric || tracing() || atmosphereHeight > 0)
+            throw std::invalid_argument("Effects::holdDetail requires photometric raster without atmosphere");
+        if (activeRaster.sceneSamples != 1)
+            throw std::invalid_argument("Effects::holdDetail requires one scene sample. With Quality::sceneSamples "
+                                        "or a raster profile of 4, leave it off");
+        if (effects.guardHistory || effects.finish.coverageBloom)
+            throw std::invalid_argument("Effects::holdDetail cannot be combined with Effects::guardHistory or "
+                                        "Finish::coverageBloom. Choose one");
+    }
     if (effects.finish.coverageBloom && effects.finish.bloom > 0 && tracing())
         throw std::invalid_argument("Coverage bloom requires raster sample data");
     if (effects.finish.bloomFilter == BloomFilter::pyramid) {
@@ -627,7 +637,8 @@ Constants constants(const render::FramePacket<1>& packet, const Lighting& lighti
     const auto& f = effects.finish;
     // Keep the frame ABI. z is 0 for disabled, 1 for stock, 2 for per-sample extraction.
     const float finishMode = f.coverageBloom && f.bloom > 0 ? 2.f : finishEnabled(f) ? 1.f : 0.f;
-    const float temporalFlags = (effects.recenter ? 1.f : 0.f) + (effects.guardHistory ? 2.f : 0.f);
+    const float temporalFlags = (effects.recenter ? 1.f : 0.f) + (effects.guardHistory ? 2.f : 0.f) +
+                                (effects.holdDetail ? 4.f : 0.f);
     return {view.viewProjection,
             view.previousVP,
             sun,
