@@ -3,6 +3,7 @@
 #include "../../render/atmosphere.hpp"
 #include <cstring>
 #include "bend.hpp"
+#include "field.hpp"
 #include "skinning.hpp"
 #include "pipeline.hpp"
 #include "rays.hpp"
@@ -169,6 +170,20 @@ ComPtr<ID3D12RootSignature> transportSignature(ID3D12Device& gpu, bool physical,
         chosen.push_back(parameter);
     }
     return signature(gpu, chosen, std::span(samplers).first(reflect ? 4 : pages ? 3 : 1));
+}
+
+D3D12_STATIC_SAMPLER_DESC resolveSampler(UINT slot, ResolveSampler mode) {
+    switch (mode) {
+    case ResolveSampler::nearestClamp:
+        return sampler(slot, D3D12_FILTER_MIN_MAG_MIP_POINT, D3D12_TEXTURE_ADDRESS_MODE_CLAMP);
+    case ResolveSampler::linearClamp:
+        return sampler(slot, D3D12_FILTER_MIN_MAG_MIP_LINEAR, D3D12_TEXTURE_ADDRESS_MODE_CLAMP);
+    case ResolveSampler::linearRepeat:
+        return sampler(slot, D3D12_FILTER_MIN_MAG_MIP_LINEAR, D3D12_TEXTURE_ADDRESS_MODE_WRAP);
+    case ResolveSampler::anisotropicRepeat:
+        return sampler(slot, D3D12_FILTER_ANISOTROPIC, D3D12_TEXTURE_ADDRESS_MODE_WRAP);
+    }
+    throw std::invalid_argument("Invalid resolve sampler");
 }
 
 struct TransportStates {
@@ -407,25 +422,43 @@ struct TransportStates {
             }
         }
         const D3D12_DESCRIPTOR_RANGE inputs{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 0, 0, 0};
-        const D3D12_DESCRIPTOR_RANGE air{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 3, 0, 0};
-        const std::array params{descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 0), table(inputs), table(air)};
-        const std::array samplers{
-            sampler(0, D3D12_FILTER_MIN_MAG_MIP_LINEAR, D3D12_TEXTURE_ADDRESS_MODE_CLAMP)};
-        screen = signature(*ctx.gpu.Get(), std::span(params).first(sky ? 3 : 2), samplers);
-        const Shader screenVs(dir / "resolve-vs.dxil"),
-            screenPs(pixel(samples == 4 ? "resolve4" : "resolve"));
+        const auto* program = quality.resolve;
+        const UINT textures = program ? static_cast<UINT>(program->textures.size()) : (sky ? 1u : 0u);
+        const D3D12_DESCRIPTOR_RANGE extra{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, textures, 3, 0, 0};
+        const bool field = quality.field.enabled();
+        const std::array params{descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 0), table(inputs),
+                                field ? descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 3) : table(extra),
+                                descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 4)};
+        std::array<D3D12_STATIC_SAMPLER_DESC, 1 + ResolveProgram::maxSamplers> samplers{
+            resolveSampler(0, ResolveSampler::linearClamp)};
+        UINT samplerCount = 1;
+        if (program) {
+            for (const auto mode : program->samplers) {
+                samplers[samplerCount] = resolveSampler(samplerCount, mode);
+                ++samplerCount;
+            }
+        }
+        const size_t parameters = field ? 4 : (textures ? 3 : 2);
+        screen = signature(*ctx.gpu.Get(), std::span(params).first(parameters),
+                           std::span(samplers).first(samplerCount));
+        auto post = pixel(samples == 4 ? "resolve4" : "resolve");
+        if (program)
+            post = dir / (samples == 4 ? "custom-resolve4-ps.dxil" : "custom-resolve-ps.dxil");
+        if (field)
+            post = dir / (samples == 4 ? "field-resolve4-ps.dxil" : "field-resolve-ps.dxil");
+        const Shader screenVs(dir / "resolve-vs.dxil"), screenPs(post);
         auto desc = graphics(screen.Get(), screenVs, screenPs.code(), true, true);
         desc.NumRenderTargets = 2;
         desc.RTVFormats[0] = OUTPUT_FORMAT;
         desc.RTVFormats[1] = HDR_FORMAT;
         resolve = build(ctx, desc);
         if (quality.outputPass) {
-            const std::array linearParams{descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 0), table(inputs), table(air),
+            const std::array linearParams{descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 0), table(inputs), table(extra),
                                           descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 4)};
             std::vector<D3D12_ROOT_PARAMETER> chosen(linearParams.begin(), linearParams.begin() + (sky ? 3 : 2));
             chosen.push_back(linearParams[3]);
             linearState = UINT(chosen.size() - 1);
-            screenLinear = signature(*ctx.gpu.Get(), chosen, samplers);
+            screenLinear = signature(*ctx.gpu.Get(), chosen, std::span(samplers).first(samplerCount));
             const Shader linearPs(pixel(samples == 4 ? "linear-resolve4" : "linear-resolve"));
             desc.pRootSignature = screenLinear.Get();
             desc.PS = linearPs.code();
@@ -513,6 +546,9 @@ struct Pipeline::Impl {
     }
 #endif
     d3d12::Resource environment, localData, atmosphere;
+    std::vector<d3d12::Resource> resolveTextures;
+    std::unique_ptr<d3d12::FieldPass> field;
+    bool fieldFailure = false;
     // Quality::lobes: the opaque scene colour behind transmissive surfaces, and their program.
     std::unique_ptr<d3d12::SceneColour> colour;
     int lobeProgram = -1;
@@ -613,6 +649,8 @@ struct Pipeline::Impl {
         reverse = quality.reversedDepth;
         primary.profile = {quality.sceneSamples, quality.shadowResolution};
         primary.states.create(context, config.shaderDirectory, trace, quality);
+        if (quality.field.enabled())
+            field = std::make_unique<FieldPass>(context, config.shaderDirectory, quality.field);
         if (quality.photometric)
             ++firstMaterial;
         if (quality.shadowPages)
@@ -635,6 +673,8 @@ struct Pipeline::Impl {
             }
         if (quality.atmosphere)
             ++firstMaterial;
+        if (quality.resolve)
+            firstMaterial += static_cast<UINT>(quality.resolve->textures.size());
         if (quality.alternateRaster) {
             alternate = std::make_unique<Raster>();
             alternate->profile = *quality.alternateRaster;
@@ -683,6 +723,20 @@ struct Pipeline::Impl {
             environment = env ? uploadAtlas(context, env->width, env->height, env->rgba16f)
                               : uploadAtlas(context, 1, 1, black);
             context.gpu->CreateShaderResourceView(environment.Get(), nullptr, heap.cpu(RESERVED));
+            if (const auto* program = quality.resolve) {
+                resolveTextures.reserve(program->textures.size());
+                for (const auto& texture : program->textures) {
+                    if (!texture.layers.empty())
+                        resolveTextures.push_back(uploadArray(context, texture.layers));
+                    else if (!texture.rgba16f.empty())
+                        resolveTextures.push_back(
+                            uploadAtlas(context, texture.width, texture.height, texture.rgba16f));
+                    else
+                        resolveTextures.push_back(
+                            uploadAtlas(context, texture.width, texture.height, texture.rgba8));
+                }
+                resolveViews(heap);
+            }
             const auto lightBytes = quality.diffuseGrid
                                         ? diffuseEnd + detail::diffuseHistoryBytes(quality.temporalScale)
                                         : render::lights::MAX_BYTES + (quality.shadowPages ? render::shadows::MAX_BYTES : 0);
@@ -883,6 +937,12 @@ struct Pipeline::Impl {
                 context.gpu->CreateShaderResourceView(pyramid, nullptr, table.cpu(reflectBase + 2 * h + 1));
             }
     }
+    UINT firstResolve() const { return firstMaterial - static_cast<UINT>(resolveTextures.size()); }
+    void resolveViews(const d3d12::Descriptors& table) {
+        UINT slot = firstResolve();
+        for (const auto& texture : resolveTextures)
+            context.gpu->CreateShaderResourceView(texture.Get(), nullptr, table.cpu(slot++));
+    }
     // Recreate SRVs from resources. Shader-visible heaps cannot be copy sources.
     void reservedViews(const d3d12::Descriptors& table, d3d12::TargetView* offscreen = nullptr) {
         using namespace d3d12;
@@ -896,6 +956,7 @@ struct Pipeline::Impl {
             pageView(table, shadowDepth->GetDesc().DepthOrArraySize);
         if (atmosphere)
             context.gpu->CreateShaderResourceView(atmosphere.Get(), nullptr, table.cpu(firstMaterial - 1));
+        resolveViews(table);
         if (colour)
             colour->views(context, table);
         if (terrainLayers)
@@ -1292,13 +1353,15 @@ struct Pipeline::Impl {
         return fog.record(context, list, slot, effects.fog, packet.camera, size, in);
     }
 
-    bool record(const Packet& packet, const Lighting& lights, const Effects& effects, FrameStats::Totals* stats) {
+    bool record(const Packet& packet, const Lighting& lights, const Effects& effects, FrameStats::Totals* stats,
+                bool separateResolve) {
         using namespace d3d12;
         if (!geometry.retired.empty())
             (void)geometry.collect(context);
-        if (sets && sets->budget.failed())
+        if (fieldFailure || (sets && sets->budget.failed()))
             throw std::logic_error("Recreate the pipeline after a failed submission");
         requireUsable();
+        const auto plan = field ? field->prepare(context, packet.field) : FieldPass::Plan{};
         auto* const offscreen = selectTarget(packet);
         auto* const flight = offscreen ? &offscreen->flights[offscreen->cursor] : nullptr;
         auto& slot = flight ? flight->slot : slots[cursor];
@@ -1404,7 +1467,15 @@ struct Pipeline::Impl {
                                    ? diffuse.prepare(context, shaderDirectory, geometry, scene, skin.firstDraw(),
                                                      effects.diffuseLight)
                                    : DiffuseTechnique::off;
-        auto& list = slot.begin(context, frame, packet.instances);
+        // The extra resolve constants and the borrowed frame inputs share
+        // this slot's fence. Only the programmed paths need a second block.
+        const auto post = [&] {
+            if (field)
+                return detail::fieldResolve(frame, packet.field, field->program, lights.ambient);
+            return detail::customResolve(frame, effects.resolve, lights.ambient);
+        };
+        auto& list = separateResolve ? slot.begin(context, std::array{frame, post()}, packet.instances)
+                                     : slot.begin(context, frame, packet.instances);
         if (offscreen)
             views->failed = true; // Cleared once this view is submitted.
         // Hidden bindings stay charged as live. Resize refreshes their descriptor
@@ -1474,6 +1545,7 @@ struct Pipeline::Impl {
             rays->update(list, packet.instances, *slot.acceleration.Get(), deformed);
         }
         const auto base = slot.upload->GetGPUVirtualAddress();
+        const auto resolveBase = base + (separateResolve ? sizeof(frame) : 0);
         if (packet.diffuseOffset)
             diffuse.encode(list, *localData.Get(), base, packet.diffuseCells, packet.diffuseWide, technique,
                            packet.diffuseReuse, packet.masks, packet.instances, deformed);
@@ -1481,7 +1553,7 @@ struct Pipeline::Impl {
         list.SetDescriptorHeaps(1, heaps);
         list.SetGraphicsRootSignature(states.mesh.Get());
         list.SetGraphicsRootConstantBufferView(FRAME, base);
-        list.SetGraphicsRootShaderResourceView(INSTANCES, base + sizeof(frame));
+        list.SetGraphicsRootShaderResourceView(INSTANCES, resolveBase + sizeof(frame));
         if (localData) {
             list.SetGraphicsRootShaderResourceView(LOCALS, localData->GetGPUVirtualAddress());
             list.SetGraphicsRootDescriptorTable(ATLAS, active.gpu(RESERVED));
@@ -1674,6 +1746,7 @@ struct Pipeline::Impl {
 #endif
         if (packet.temporal.scale != TemporalScale::off)
             viewport(list, viewWidth, viewHeight);
+        const unsigned fieldResult = field ? field->encode(list, cursor, packet.field, plan) : 0;
         // Offscreen views never touch the swap chain. presentTargets acquires it once per frame.
         const UINT index = offscreen ? 0 : display.acquire();
         auto& target = offscreen ? *offscreen->images[TargetView::COLOR].Get() : display.surface(index);
@@ -1688,13 +1761,19 @@ struct Pipeline::Impl {
         list.OMSetRenderTargets(2, resolved, FALSE, nullptr);
         list.SetGraphicsRootSignature(linear ? states.screenLinear.Get() : states.screen.Get());
         list.SetPipelineState(linear ? states.resolveLinear.Get() : states.resolve.Get());
-        list.SetGraphicsRootConstantBufferView(0, base);
+        list.SetGraphicsRootConstantBufferView(0, resolveBase);
         list.SetGraphicsRootDescriptorTable(1, active.gpu(raster->srv + POST_INPUTS + 3 * historyWrite));
-        if (atmosphere)
+        if (field)
+            field->bind(list, fieldResult);
+        else if (!resolveTextures.empty())
+            list.SetGraphicsRootDescriptorTable(2, active.gpu(firstResolve()));
+        else if (atmosphere)
             list.SetGraphicsRootDescriptorTable(2, active.gpu(firstMaterial - 1));
         if (linear)
             list.SetGraphicsRootShaderResourceView(states.linearState, mapping.stateFor(list, outputSlot));
         list.DrawInstanced(3, 1, 0, 0);
+        if (field)
+            field->snapshot(list, fieldResult, plan);
         transition(list, feedback, DRAWING, READ);
         if (reflect.ready()) {
             // The pyramid of the history just written, for the next frame of this view. A view
@@ -1728,6 +1807,8 @@ struct Pipeline::Impl {
                 slot.serial = context.submit(*transfer);
             }
             slot.serial = context.submit(list);
+            if (field)
+                field->submitted(fieldResult, plan, slot.serial);
             diffuse.submitted(technique, slot.serial, deformed);
             if (sets)
                 sets->budget.submitted(cursor);
@@ -1738,6 +1819,7 @@ struct Pipeline::Impl {
             // this generation through an older fence after that point.
             if (sets)
                 sets->budget.fail();
+            fieldFailure = bool(field);
             if (linear)
                 mapping.abandon();
             throw;
@@ -1898,11 +1980,16 @@ void Pipeline::resize(unsigned w, unsigned h) {
 }
 bool Pipeline::submit(const Packet& packet, const Lighting& light, const Effects& effects,
                       FrameStats::Totals* stats) {
-    if (!impl_->record(packet, light, effects, stats))
+    if (!impl_->record(packet, light, effects, stats, customResolve || fieldProgram.enabled()))
         return false;
     activeDiffuse = impl_->diffuse.active();
     activeDiffuseBytes = impl_->diffuse.bytes();
     return true;
+}
+bool Pipeline::pollField(uint64_t tag, std::span<glm::vec4> destination) {
+    if (!impl_->field)
+        throw std::invalid_argument("Enable a field program before polling a field copy");
+    return impl_->field->poll(impl_->context, tag, destination);
 }
 void Pipeline::capture(const std::filesystem::path& path) const {
     d3d12::capture(impl_->context, impl_->display, impl_->rendered, path,

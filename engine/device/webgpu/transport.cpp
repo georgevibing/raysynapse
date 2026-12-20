@@ -5,6 +5,7 @@
 #include "../../materials/environment.hpp"
 #include "../../render/atmosphere.hpp"
 #include "bend.hpp"
+#include "field-copies.hpp"
 #include "skinning.hpp"
 #include "overlay.hpp"
 #include "output.hpp"
@@ -182,19 +183,179 @@ struct Pipeline::Impl final : MapScene {
     bool hdrActive = false;
     unsigned checks = 0;
 
-    // The textures outlive the caller's CPU bake. Environment and sky
-    // share the same single-level RGBA16F upload convention.
-    template <class Atlas> Image uploadAtlas(const Atlas* data) {
-        const wgpu::Extent3D extent{data ? data->width : 1u, data ? data->height : 1u, 1};
-        auto texture = image(extent, HDR, wgpu::TextureUsage::TextureBinding | wgpu::TextureUsage::CopyDst);
-        if (data) {
+    struct CustomStage {
+        wgpu::Buffer uniforms;
+        wgpu::BindGroupLayout layout;
+        Prepared post;
+        std::vector<wgpu::BindGroupEntry> resources;
+        std::array<wgpu::BindGroup, 2> groups;
+    } extension;
+
+    struct FieldStage {
+        // A queue write precedes the whole submission. Each dispatch needs
+        // its own aligned view of its constants, even in one compute pass.
+        struct Step {
+            detail::FieldDispatch dispatch;
+            std::byte padding[256 - sizeof(detail::FieldDispatch)];
+        };
+        static_assert(sizeof(Step) == 256);
+        FieldProgram program{};
+        wgpu::Buffer inputs, parameters, uniforms;
+        std::array<wgpu::Buffer, 2> states;
+        std::array<wgpu::BindGroup, 2> updates;
+        std::array<std::array<wgpu::BindGroup, 2>, 2> resolve;
+        wgpu::ComputePipeline compute;
+        std::vector<Step> steps;
+        FieldCopies copies;
+        unsigned read = 0;
+        unsigned buffers() const { return program.graph ? 1u : 2u; }
+    } field;
+
+    void makeField(const Config& cfg, FieldProgram program) {
+        constexpr auto stage = wgpu::ShaderStage::Compute;
+        if (!limits.minUniformBufferOffsetAlignment ||
+            sizeof(FieldStage::Step) % limits.minUniformBufferOffsetAlignment ||
+            !limits.maxDynamicUniformBuffersPerPipelineLayout ||
+            limits.maxStorageBuffersPerShaderStage < (program.graph ? 2u : 3u) ||
+            program.states > limits.maxStorageBufferBindingSize / sizeof(glm::vec4) ||
+            limits.maxComputeWorkgroupSizeX < 64 || limits.maxComputeInvocationsPerWorkgroup < 64 ||
+            (program.states + 63) / 64 > limits.maxComputeWorkgroupsPerDimension)
+            throw std::invalid_argument("WebGPU field exceeds compute or binding limits");
+        field.program = program;
+        field.inputs = buffer(wgpu::BufferUsage::Storage, sizeof(glm::vec4) * program.inputs);
+        for (unsigned i = 0; i < field.buffers(); ++i)
+            field.states[i] = buffer(wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopySrc,
+                                     sizeof(glm::vec4) * program.states);
+        field.uniforms = buffer(wgpu::BufferUsage::Uniform, sizeof(detail::Constants));
+        field.steps.resize(FieldFrame::maxSteps);
+        field.parameters = buffer(wgpu::BufferUsage::Uniform, sizeof(FieldStage::Step) * field.steps.size());
+        auto step = uniform(0, stage);
+        step.buffer.hasDynamicOffset = true;
+        auto output = storage(program.graph ? 2 : 3, stage);
+        output.buffer.type = wgpu::BufferBindingType::Storage;
+        const auto schema = program.graph ? layout({step, storage(1, stage), output})
+                                          : layout({step, storage(1, stage), storage(2, stage), output});
+        const wgpu::ComputePipelineDescriptor desc{
+            .layout = pipelineLayout({schema}),
+            .compute = {.module = shader(cfg.shaderDirectory, program.graph ? "field-graph" : "field-step"),
+                        .entryPoint = "csField"}};
+        field.compute = gpu.CreateComputePipeline(&desc);
+        auto range = bind(0, field.parameters);
+        range.size = program.graph ? sizeof(detail::FieldDispatch) : sizeof(detail::FieldDispatch::words);
+        if (program.graph)
+            field.updates[0] = group(schema, {range, bind(1, field.inputs), bind(2, field.states[0])});
+        else
+            for (unsigned i = 0; i < 2; ++i)
+                field.updates[i] = group(schema, {range, bind(1, field.inputs), bind(2, field.states[i]),
+                                                  bind(3, field.states[1 - i])});
+    }
+
+    unsigned encodeField(const wgpu::CommandEncoder& encoder, const FieldFrame& request,
+                         std::span<const detail::FieldDispatch> schedule) {
+        if (request.inputs.empty())
+            return field.read;
+        queue.WriteBuffer(field.inputs, 0, request.inputs.data(), request.inputs.size_bytes());
+        // WebGPU zero-initializes new buffers. Encode subsequent resets on
+        // this submission so an abandoned recording cannot erase the field.
+        unsigned read = field.read;
+        if (request.reset) {
+            for (unsigned i = 0; i < field.buffers(); ++i)
+                encoder.ClearBuffer(field.states[i]);
+            read = 0;
+        }
+        const unsigned count = field.program.graph ? unsigned(schedule.size()) : request.steps;
+        if (!count)
+            return read;
+        for (unsigned i = 0; i < count; ++i) {
+            auto& dispatch = field.steps[i].dispatch;
+            if (field.program.graph)
+                dispatch = schedule[i];
+            else
+                dispatch.words = {field.program.inputs, field.program.states, i, request.steps};
+        }
+        queue.WriteBuffer(field.parameters, 0, field.steps.data(), count * sizeof(FieldStage::Step));
+        auto pass = encoder.BeginComputePass();
+        pass.SetPipeline(field.compute);
+        // Each dispatch is a separate usage scope. Graph passes share one
+        // atomic arena, while ordinary steps alternate their state buffers.
+        for (unsigned i = 0; i < count; ++i) {
+            const uint32_t offset = i * sizeof(FieldStage::Step);
+            pass.SetBindGroup(0, field.updates[read], 1, &offset);
+            const auto lanes = field.program.graph ? schedule[i].words[3] : field.program.states;
+            pass.DispatchWorkgroups((lanes + 63) / 64, 1, 1);
+            if (!field.program.graph)
+                read = 1 - read;
+        }
+        pass.End();
+        return read;
+    }
+
+    // The textures outlive the caller's CPU bake.
+    template <class T> Image uploadAtlas(unsigned width, unsigned height, std::span<const T> pixels) {
+        const wgpu::Extent3D extent{width, height, 1};
+        const auto format = sizeof(T) == 1 ? wgpu::TextureFormat::RGBA8Unorm : HDR;
+        auto texture =
+            image(extent, format, wgpu::TextureUsage::TextureBinding | wgpu::TextureUsage::CopyDst);
+        if (!pixels.empty()) {
             const wgpu::TexelCopyTextureInfo out{.texture = texture.texture};
-            const wgpu::TexelCopyBufferLayout rows{.bytesPerRow = extent.width * 8,
+            const wgpu::TexelCopyBufferLayout rows{.bytesPerRow = extent.width * 4 * unsigned(sizeof(T)),
                                                    .rowsPerImage = extent.height};
-            queue.WriteTexture(&out, data->rgba16f.data(), data->rgba16f.size() * sizeof(uint16_t), &rows,
-                               &extent);
+            queue.WriteTexture(&out, pixels.data(), pixels.size_bytes(), &rows, &extent);
         }
         return texture;
+    }
+    template <class Atlas> Image uploadAtlas(const Atlas* data) {
+        return data ? uploadAtlas<uint16_t>(data->width, data->height, data->rgba16f)
+                    : uploadAtlas<uint16_t>(1, 1, {});
+    }
+
+    wgpu::TextureView resolveTexture(const ResolveTexture& src) {
+        if (!src.layers.empty())
+            return uploadLayers(src.layers);
+        return src.rgba16f.empty() ? uploadAtlas(src.width, src.height, src.rgba8).view
+                                   : uploadAtlas(src.width, src.height, src.rgba16f).view;
+    }
+
+    wgpu::Sampler resolveSampler(ResolveSampler mode) const {
+        if (mode == ResolveSampler::anisotropicRepeat)
+            return wrap;
+        wgpu::SamplerDescriptor desc{};
+        if (mode != ResolveSampler::nearestClamp) {
+            desc.minFilter = desc.magFilter = wgpu::FilterMode::Linear;
+            desc.mipmapFilter = wgpu::MipmapFilterMode::Linear;
+        }
+        if (mode == ResolveSampler::linearRepeat)
+            desc.addressModeU = desc.addressModeV = desc.addressModeW = wgpu::AddressMode::Repeat;
+        return gpu.CreateSampler(&desc);
+    }
+
+    void makeCustom(const ResolveProgram& program, std::vector<wgpu::BindGroupLayoutEntry> entries) {
+        constexpr unsigned firstTexture = 5, firstSampler = 20;
+        static_assert(firstTexture + ResolveProgram::maxTextures <= firstSampler);
+        if (3 + program.textures.size() > limits.maxSampledTexturesPerShaderStage ||
+            1 + program.samplers.size() > limits.maxSamplersPerShaderStage)
+            throw std::invalid_argument("Resolve textures or samplers exceed WebGPU device limits");
+        extension.uniforms = buffer(wgpu::BufferUsage::Uniform, sizeof(detail::Constants));
+        // Only the three frame textures change on resize. Keep the application
+        // resources alive through their views, without retaining its spans.
+        auto& resources = extension.resources;
+        resources.resize(firstTexture);
+        resources[0] = bind(0, extension.uniforms);
+        resources[4] = bind(4, clamp);
+        for (unsigned i = 0; i < program.textures.size(); ++i) {
+            const auto& src = program.textures[i];
+            entries.push_back(sampled(firstTexture + i, false, src.layers.size() > 1));
+            resources.push_back(bind(firstTexture + i, resolveTexture(src)));
+        }
+        for (unsigned i = 0; i < program.samplers.size(); ++i) {
+            const auto mode = program.samplers[i];
+            auto entry = sampler(firstSampler + i);
+            if (mode == ResolveSampler::nearestClamp)
+                entry.sampler.type = wgpu::SamplerBindingType::NonFiltering;
+            entries.push_back(entry);
+            resources.push_back(bind(firstSampler + i, resolveSampler(mode)));
+        }
+        extension.layout = layout(entries);
     }
 
     // Only the sky profiles declare the extra binding. Keep the existing
@@ -515,6 +676,26 @@ struct Pipeline::Impl final : MapScene {
                 }
                 return entry;
             };
+            // Both programmable paths use the direct window and the primary raster profile.
+            // Register their render pipelines with the normal background compiler.
+            if (quality.field.enabled()) {
+                makeField(cfg, quality.field);
+                view.postLayout = layout({uniform(0, FRAGMENT), colorInput(1), colorInput(2), sampled(3),
+                                          sampler(4), storage(5, FRAGMENT), storage(6, FRAGMENT)});
+                const auto pixel =
+                    shader(shaderDirectory, view.samples == 4 ? "field-resolve4-ps" : "field-resolve-ps");
+                view.post = pipeline({pipelineLayout({view.postLayout}), resolve, pixel, targets, "vsResolve",
+                                      "psResolve", true});
+                return;
+            }
+            if (quality.resolve) {
+                makeCustom(*quality.resolve,
+                           {uniform(0, FRAGMENT), colorInput(1), colorInput(2), sampled(3), sampler(4)});
+                const auto pixel =
+                    shader(shaderDirectory, view.samples == 4 ? "custom-resolve4-ps" : "custom-resolve-ps");
+                extension.post = pipeline({pipelineLayout({extension.layout}), resolve, pixel, targets,
+                                           "vsResolve", "psResolve", true});
+            }
             view.postLayout = skyLayout(5, uniform(0, FRAGMENT), colorInput(1), colorInput(2), sampled(3),
                                         sampler(4));
             view.post = pipeline({pipelineLayout({view.postLayout}), resolve,
@@ -706,6 +887,25 @@ struct Pipeline::Impl final : MapScene {
             return;
         camera.window = {};
         camera.window = viewImages(camera, size, depth);
+        const auto& images = camera.window;
+        for (unsigned i = 0; i < 2; ++i) {
+            if (field.program.enabled()) {
+                // Frame history and simulation steps have independent parity. Resize never resets state.
+                for (unsigned j = 0; j < field.buffers(); ++j)
+                    field.resolve[i][j] = group(
+                        camera.postLayout, {bind(0, field.uniforms), bind(1, images.hdr.view),
+                                            bind(2, images.motion.view), bind(3, images.history[1 - i].view),
+                                            bind(4, clamp), bind(5, field.inputs), bind(6, field.states[j])});
+            } else if (extension.uniforms) {
+                auto& entries = extension.resources;
+                entries[1] = bind(1, images.hdr.view);
+                entries[2] = bind(2, images.motion.view);
+                entries[3] = bind(3, images.history[1 - i].view);
+                const wgpu::BindGroupDescriptor desc{
+                    .layout = extension.layout, .entryCount = entries.size(), .entries = entries.data()};
+                extension.groups[i] = gpu.CreateBindGroup(&desc);
+            }
+        }
         if (spareCamera) {
             spareCamera->window = {};
             spareCamera->window = viewImages(*spareCamera, size,
@@ -888,9 +1088,10 @@ struct Pipeline::Impl final : MapScene {
             v.colour = sceneColour(extent, v.hdr, v.motion);
         for (auto& buffer : v.history)
             buffer = image(extent, HDR, ATTACH);
-        for (unsigned i = 0; i < 2; ++i)
-            v.resolve[i] = skyGroup(view.postLayout, 5, bind(0, frame), bind(1, v.hdr.view),
-                                    bind(2, v.motion.view), bind(3, v.history[1 - i].view), bind(4, clamp));
+        if (!field.program.enabled())
+            for (unsigned i = 0; i < 2; ++i)
+                v.resolve[i] = skyGroup(view.postLayout, 5, bind(0, frame), bind(1, v.hdr.view),
+                                        bind(2, v.motion.view), bind(3, v.history[1 - i].view), bind(4, clamp));
         if (reflect.ready())
             v.reflect = reflect.images(v.history[0].view, v.history[1].view, extent.width, extent.height);
         return v;
@@ -1024,6 +1225,11 @@ struct Pipeline::Impl final : MapScene {
     // Each view is one submission. Queue writes to the shared frame, instance
     // and light buffers stay ordered with it, so views need no extra copies.
     bool record(const Packet& packet, const Lighting& lights, const Effects& effects, FrameStats::Totals* stats) {
+        std::vector<detail::FieldDispatch> schedule;
+        if (field.program.graph)
+            schedule = detail::fieldSchedule(field.program, packet.field);
+        auto* snapshot = field.copies.available(packet.field.copy.tag);
+        const bool useCustom = effects.resolve.enabled;
         auto* const target = select(packet);
         auto& images = target ? target->scene : camera.window;
         if (!target)
@@ -1124,6 +1330,18 @@ struct Pipeline::Impl final : MapScene {
         const bool occluding = occlusion.ready() && occlusion.running();
         writeFrame(std::as_bytes(std::span(&uniforms, 1)), packet.instances);
         auto encoder = gpu.CreateCommandEncoder();
+        unsigned fieldRead = field.read;
+        if (field.program.enabled()) {
+            const auto postFrame =
+                detail::fieldResolve(uniforms, packet.field, field.program, exposed.ambient);
+            queue.WriteBuffer(field.uniforms, 0, &postFrame, sizeof(postFrame));
+            fieldRead = encodeField(encoder, packet.field, schedule);
+            if (snapshot)
+                snapshot->encode(gpu, encoder, field.states[fieldRead], packet.field.copy);
+        } else if (useCustom) {
+            const auto postFrame = detail::customResolve(uniforms, effects.resolve, exposed.ambient);
+            queue.WriteBuffer(extension.uniforms, 0, &postFrame, sizeof(postFrame));
+        }
         if (packet.diffuseOffset && !packet.diffuseReuse)
             solveDiffuse(encoder, packet.diffuseCells, packet.diffuseWide);
         // An unchanged still pose records nothing. Views recorded for one present share the
@@ -1306,10 +1524,13 @@ struct Pipeline::Impl final : MapScene {
                                                     viewHeight, effects.ambientOcclusion, occlusion.history(),
                                                     occlusion.history(), unsigned(uniforms.temporal.y), reverse),
                              effects.ambientOcclusion);
-        pass("Temporal resolve", images.resolve[images.write], linear ? linearTarget : output,
+        const auto& bindings = field.program.enabled() ? field.resolve[images.write][fieldRead]
+                               : useCustom             ? extension.groups[images.write]
+                                                       : images.resolve[images.write];
+        pass("Temporal resolve", bindings, linear ? linearTarget : output,
              images.history[images.write].view, {},
              [&](auto& cmds) {
-                 cmds.SetPipeline(linear ? camera.postLinear : camera.post);
+                 cmds.SetPipeline(useCustom ? extension.post : linear ? camera.postLinear : camera.post);
                  if (linear)
                      cmds.SetBindGroup(1, mapping.viewState(outputSlot));
                  cmds.Draw(3);
@@ -1333,6 +1554,9 @@ struct Pipeline::Impl final : MapScene {
                                  overlay->sheet, hdrActive);
         }
         ScenePass::submit(encoder);
+        field.read = fieldRead;
+        if (snapshot)
+            snapshot->submitted(packet.field.copy);
         if (linear)
             mapping.submitted();
         submission.submitted();
@@ -1359,6 +1583,9 @@ Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
     renderer.output().motion.configure(impl_->moving, scene.draws.size());
 }
 Pipeline::~Pipeline() = default;
+bool Pipeline::pollField(uint64_t tag, std::span<glm::vec4> destination) {
+    return impl_->field.copies.poll(tag, destination);
+}
 std::string Pipeline::adapter() const {
     return impl_->adapterName();
 }

@@ -18,4 +18,18 @@ float dielectricReflectance(float cosIncident, float eta) {
 float3 reflectPoint(float3 point, float3 normal, float distance) {
     return point - 2.*(dot(point,normal)-distance)*normal;
 }
+// n is the transmitted / incident index ratio. Includes internal reflection.
+float dielectricFresnel(float c,float n) {
+    c=saturate(c);
+    if(n==1.) return 0.;
+    float t2=1.-(1.-c*c)/(n*n);
+    if(t2<=0.) return 1.;
+    float transmitted=sqrt(t2);
+    float rs=(c-n*transmitted)/(c+n*transmitted);
+    float rp=(n*c-transmitted)/(n*c+transmitted);
+    return .5*(rs*rs+rp*rp);
+}
+float3 mediumRadiance(float3 background,float3 scatter,float3 extinction,float distance) {
+    return lerp(scatter,background,exp(-max(0.,extinction)*max(0.,distance)));
+}
 #endif

@@ -360,6 +360,12 @@ float3 layerColor(float count) {
 #include "temporal.slang"
 #endif
 
+#ifdef CUSTOM_RESOLVE
+#include "custom-resolve.slang"
+#elif defined(FIELD_PROGRAM)
+#include "field-resolve.slang"
+#endif
+
 Resolved psResolve(float4 position:SV_Position) {
     int2 pixel=int2(position.xy);
     float2 scenePosition=position.xy;
@@ -418,6 +424,17 @@ Resolved psResolve(float4 position:SV_Position) {
 #elif !defined(FOUR_SAMPLES)
     if(mv.w==0) value+=frame.clear.rgb*(1-current.a);
 #endif
+    // Geometry-only neighbour taps have no colour or depth for a pixel
+    // replaced by the application. Keep the shader result at those pixels.
+    bool programPixel=false;
+#ifdef CUSTOM_RESOLVE
+    // The application selects which pixels reject rigid history.
+    if(frame.reserved[3].w>0) programPixel=resolvePixel(position.xy,value);
+    if(programPixel) mv=0;
+#elif defined(FIELD_PROGRAM)
+    if(frame.reserved[2].w>0.) programPixel=resolveField(position.xy,value);
+    if(programPixel) mv=0.;
+#endif
 #ifdef ATMOSPHERE
     float3 bloomCenter=current.rgb;
 #else
@@ -427,7 +444,7 @@ Resolved psResolve(float4 position:SV_Position) {
     // Projection moved the current image by jitter.xy. Gather at that offset
     // to return to the stable pixel grid, including at a cut or a mixed edge
     // with no reusable history. Motion already cancels the jitter delta.
-    [branch] if(!sharedResolve && (uint(frame.finishBloom.w)&1u)!=0u) {
+    [branch] if(!programPixel && !sharedResolve && (uint(frame.finishBloom.w)&1u)!=0u) {
         float2 offset=frame.jitter.xy*frame.screen.xy;
         float2 f=abs(offset);
         int2 delta=int2(sign(offset));
@@ -529,7 +546,7 @@ Resolved psResolve(float4 position:SV_Position) {
 #else
     o.history=float4(value,storedDepth);
 #endif
-    [branch] if(opticsActive()) {
+    [branch] if(!programPixel && opticsActive()) {
         float4 blurred=opticsGather(scenePosition,value);
         value=blurred.rgb;
 #ifdef ATMOSPHERE
@@ -584,5 +601,7 @@ Resolved psResolve(float4 position:SV_Position) {
         }
     }
 #endif
+    // Invalid history must remain finite even for very bright output.
+    if(programPixel) o.history=0.;
     return o;
 }
