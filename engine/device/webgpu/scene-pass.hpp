@@ -13,6 +13,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 
 namespace engine::webgpu {
 constexpr auto HDR = wgpu::TextureFormat::RGBA16Float;
@@ -160,6 +161,9 @@ class ScenePass {
     Image image(wgpu::Extent3D extent, wgpu::TextureFormat fmt, wgpu::TextureUsage usage, unsigned mips = 1,
                 unsigned samples = 1) const;
     wgpu::BindGroupLayout layout(std::initializer_list<wgpu::BindGroupLayoutEntry> entries) const;
+    // Sampled texture bindings in a layout this pass created, for limit checks.
+    [[nodiscard]] unsigned sampledTextures(const wgpu::BindGroupLayout& layout) const;
+    mutable std::unordered_map<WGPUBindGroupLayout, unsigned> sampledCounts;
     wgpu::PipelineLayout pipelineLayout(std::initializer_list<wgpu::BindGroupLayout> layouts) const;
     wgpu::BindGroup group(const wgpu::BindGroupLayout& schema,
                           std::initializer_list<wgpu::BindGroupEntry> entries) const;

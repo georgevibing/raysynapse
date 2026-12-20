@@ -8,7 +8,7 @@
 
 | Check | Result |
 |---|---|
-| `engine-lobes-tests`, double-precision reference | Each lobe matches an independent evaluation within 3.4e-13 relative. White furnace 1.00545 (limit 1.02). Reciprocity 1.4e-15. Snell and dielectric Fresnel 2.2e-16. Beer–Lambert 3.3e-7. Each has a control that fails |
+| `engine-lobes-tests`, double-precision reference | Each lobe matches an independent evaluation within 3.4e-13 relative. White furnace 1.00545 (limit 1.02). Reciprocity 1.4e-15. Snell and normal-incidence dielectric Fresnel 2.2e-16 (at other angles see the Fresnel row below). Beer–Lambert 3.3e-7. Each has a control that fails |
 | Kit check `--lobes`, D3D12 debug layer, RTX 4090 | Sphere rows at 1×, 4×, shadow pages, render target, output pass and lobes off: mean error 0.04 to 0.30 codes per sphere (limit 3). Lobes-off control 14.05 to 70.06 codes. Furnace 0.94 to 1.00 of the background, control 1.16. Slab edges within 0.76 px of Snell at 1× and 0.60 px at 4× (limit 2), control 45.30 px. Tint within 0.2% (limit 5%), control 30% off |
 | Kit check `--lobes`, Chromium WebGPU, RTX 4090 | The same numbers. Ray tracing, sample cutouts and joint filtering are refused naming `Quality::lobes` on both |
 | Import | Seven GLB fixtures, one with every lobe, compile to the same `LOBES001` bytes in the engine and browser importers and are reported as drawn. Lobe textures and an unknown extension are listed. Corrupt sections are refused, an unchanged copy loads |

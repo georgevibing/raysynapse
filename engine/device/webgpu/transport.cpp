@@ -556,15 +556,21 @@ struct Pipeline::Impl final : MapScene {
     template <class Prepare>
     void createLobes(const Quality& quality, const wgpu::ShaderModule& vs, std::span<const wgpu::TextureFormat> outputs,
                      Prepare&& prepare) {
-        // The lobed scene pass with shadow pages samples 14 textures in four bind groups. WebGPU
-        // guarantees 16 and 4, so only a device created below the defaults refuses.
-        if (limits.maxSampledTexturesPerShaderStage < 14 || limits.maxBindGroups < 4)
-            throw std::invalid_argument("Quality::lobes needs 14 sampled textures per shader stage and 4 bind "
-                                        "groups. This WebGPU device allows " +
-                                        std::to_string(limits.maxSampledTexturesPerShaderStage) + " and " +
-                                        std::to_string(limits.maxBindGroups));
+        // The lobed scene pass samples the textures of its four bind groups: 14 with shadow pages
+        // (docs/meshes.md). Counted from the layouts made here, so a texture added to a group
+        // is refused by name below the device's limits rather than failing validation.
         colourLayout = layout({sampled(0)});
         lobeLayout = layout({sampled(0), sampled(1), sampled(2), sampled(3), sampled(4), sampled(5)});
+        const std::array groups{sceneLayout, materialLayout, colourLayout, lobeLayout};
+        unsigned textures = 0;
+        for (const auto& g : groups)
+            textures += sampledTextures(g);
+        if (limits.maxSampledTexturesPerShaderStage < textures || limits.maxBindGroups < groups.size())
+            throw std::invalid_argument("Quality::lobes needs " + std::to_string(textures) +
+                                        " sampled textures per shader stage and " + std::to_string(groups.size()) +
+                                        " bind groups. This WebGPU device allows " +
+                                        std::to_string(limits.maxSampledTexturesPerShaderStage) + " and " +
+                                        std::to_string(limits.maxBindGroups));
         bindLobes();
         mipLayout = layout({sampled(1), uniform(2, FRAGMENT)});
         auto input = [&](unsigned binding) {
@@ -578,7 +584,7 @@ struct Pipeline::Impl final : MapScene {
         copyLayout = layout({uniform(0, FRAGMENT), input(1), input(3)});
         noColourImage = image({1, 1, 1}, HDR, wgpu::TextureUsage::TextureBinding);
         noColour = group(colourLayout, {bind(0, noColourImage.view)});
-        const auto shaders = pipelineLayout({sceneLayout, materialLayout, colourLayout, lobeLayout});
+        const auto shaders = pipelineLayout({groups[0], groups[1], groups[2], groups[3]});
         const std::string pass = quality.shadowPages ? detail::pageProgram(quality) : "scene";
         const auto surface = shader(shaderDirectory, ("lobes-" + pass + "-ps").c_str());
         auto& set = hosts.emplace_back();
