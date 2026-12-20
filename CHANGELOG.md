@@ -7,6 +7,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 ### Added
 
 - [raysynapse.com](https://raysynapse.com/) has a new landing page and restyled guides. The guides open on a [map](https://raysynapse.com/docs/) with five groups, the [API reference](docs/api/index.md) and every [recipe](docs/recipes/index.md) are pages you can read and search, and test logs moved to an [engineering record](website/guides/records.md) outside the sidebar. Every link now uses `https://raysynapse.com/`. The old address redirects.
+- The landing page moves: a new world sweeps in and re-lights the page, the Direct3D 12 and WebGPU frames part on a leaning line you can drag, the agent's command types itself and the three start commands copy with one press. Motion stops on request and the page works without its script.
 - Search engines and assistants get a canonical address, a description and structured data on every page, plus `sitemap.xml`, `robots.txt` and a Markdown copy of every guide beside `llms.txt`.
 - A [privacy page](website/guides/privacy.md): no cookies, no analytics and nothing loaded from another server. The site test checks every built page.
 - Try [temporal reconstruction](docs/lighting-motion.md) at native resolution, 67% or 50% per axis on both players. Read the active filter and scene size after each draw. The opt-in tracks posed vertices, rejects replaced surfaces and reports the selected history size for each view. Existing sampling and lighting defaults stay in place.

@@ -296,6 +296,24 @@ test("no page asks another server for anything and the privacy page says so", ()
   for (const promise of ["No cookies", "No analytics", "Nothing from other servers"]) assert.ok(privacy.includes(promise), promise);
   assert.match(readFileSync(output+"docs/fog/index.html","utf8"), /href="\.\.\/\.\.\/docs\/privacy\/"/);
 });
+// AGENTS.md, "Motion has a reason".
+test("landing motion is optional, answers a hovering pointer only and uses no library", () => {
+  const css = (readFileSync(output+"home.css","utf8")+readFileSync(output+"base.css","utf8")).replace(/\/\*[\s\S]*?\*\//g,"");
+  const script = readFileSync(output+"home.mjs","utf8");
+  // Nothing is hidden unless the script has run and can show it again.
+  for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g))
+    if (selector.includes("[data-reveal") && /opacity:0|scaleX\(0\)/.test(body)) assert.ok(selector.trim().startsWith(".js "), selector);
+  assert.match(script, /document\.documentElement\.classList\.add\("js"\)/);
+  assert.match(css, /@media\(prefers-reduced-motion:reduce\)/);
+  assert.match(script, /prefers-reduced-motion: reduce/);
+  // Hover effects sit inside the block for a pointer that hovers.
+  const rest = css.replace(/@media\(hover:hover\) and \(pointer:fine\)\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, "");
+  assert.doesNotMatch(rest, /:hover/);
+  assert.doesNotMatch(css, /transition:all|ease-in(?!-out)|bounce|elastic/);
+  assert.doesNotMatch(script, /from "(?!\.\/)|gsap|framer|"wheel"/);
+  // The worlds take turns only where motion and data are welcome.
+  assert.match(script, /canPreview\(\)\) \{ hero\.classList\.add\("touring"\)/);
+});
 // AGENTS.md, "Guides have one shape".
 test("the guide map keeps five groups, one plain line per guide and the records out of the sidebar", () => {
   assert.deepEqual(groups.filter(group => !hiddenGroups.has(group)), ["Start","Features","Reference","Examples","Project"]);

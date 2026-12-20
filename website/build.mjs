@@ -13,7 +13,7 @@ mkdirSync(output+"/viewer", {recursive:true});
 cpSync("website/static",output,{recursive:true});
 cpSync("website/media",output+"/media",{recursive:true});
 for (const [module,file,short] of [
-  ["@fontsource-variable/archivo","archivo-latin-standard-normal","archivo"],
+  ["@fontsource-variable/bricolage-grotesque","bricolage-grotesque-latin-standard-normal","bricolage"],
   ["@fontsource/ibm-plex-mono","ibm-plex-mono-latin-500-normal","plex"]
 ]) {
   const pkg = "node_modules/"+module;
@@ -110,5 +110,5 @@ writeFileSync(output+"/sitemap.xml",'<?xml version="1.0" encoding="UTF-8"?>\n<ur
 writeFileSync(output+"/robots.txt","# Everyone may read this site, search engines and AI assistants included.\n# A short guide for language models: "+site+"llms.txt\nUser-agent: *\nAllow: /\n\nSitemap: "+site+"sitemap.xml\n");
 // GitHub Pages serves this for an address that does not exist, at any depth.
 writeFileSync(output+"/404.html",head("Page not found. RaySynapse","/","docs","This page does not exist.",{hidden:true})+
-  `<header class="bar">${brand("/")}</header><main id="main" class="lost"><h1 class="wide">This page does not exist.</h1><p>It may have moved. Start from one of these.</p>
+  `<header class="bar">${brand("/")}</header><main id="main" class="lost"><h1 class="display">This page does not exist.</h1><p>It may have moved. Start from one of these.</p>
 <p><a class="btn go" href="/">Home</a> <a class="btn" href="/docs/">Guides</a> <a class="btn" href="/docs/api/">API reference</a></p></main>${foot("/")}</body></html>`);

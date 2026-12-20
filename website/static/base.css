@@ -1,48 +1,72 @@
-/* Shared by the landing page and the guides. Colours come from the renderer's own frames:
-   the green water and the orange lanterns of the Drowned Choir. Type is one family, Archivo:
-   wide for headlines, like a film frame, and normal for reading. */
-@font-face{font-family:Archivo;src:url(archivo.woff2) format('woff2');font-style:normal;font-weight:100 900;font-stretch:62% 125%;font-display:swap}
+/* Shared by the landing page and the guides.
+   The page is a dark room and the frames are its light. Each world on the landing page
+   re-lights the room: it turns the hue of the ground (--hue) and names its own light (--lit).
+   The brand orange (--ember) is kept for the one thing to do next.
+   Type is one family, Bricolage Grotesque: tight and large for headlines, plain for reading. */
+@font-face{font-family:Bricolage;src:url(bricolage.woff2) format('woff2');font-style:normal;font-weight:200 800;font-stretch:75% 100%;font-display:swap}
 @font-face{font-family:Plex;src:url(plex.woff2) format('woff2');font-weight:500;font-display:swap}
+@property --hue{syntax:'<number>';inherits:true;initial-value:205}
+@property --lit{syntax:'<color>';inherits:true;initial-value:#7fe0d6}
 :root{color-scheme:dark;
-  --water:#0a2226;--deep:#06171a;--shoal:#123238;--chalk:#f2efe6;--mist:#a3b8b6;--ember:#ff8047;--glass:#86d9d0;
-  --line:#f2efe624;--soft:#f2efe60d;--on-ember:#1d0d05;
-  --gutter:clamp(20px,5vw,96px);--mono:Plex,Consolas,monospace;--wide:112%;
-  font:17px/1.6 Archivo,Arial,sans-serif;background:var(--water);color:var(--chalk);
-  scroll-behavior:smooth;scroll-padding-top:92px;-webkit-text-size-adjust:100%}
+  --hue:205;--lit:oklch(.86 .095 188);
+  --water:oklch(.2 .036 var(--hue));--deep:oklch(.158 .032 var(--hue));--shoal:oklch(.26 .04 var(--hue));--pit:oklch(.125 .028 var(--hue));
+  --chalk:oklch(.972 .008 95);--mist:oklch(.82 .03 var(--hue));--ember:#ff8047;--glass:var(--lit);
+  --line:oklch(.972 .008 95/.14);--soft:oklch(.972 .008 95/.06);--on-ember:#1d0d05;--veil:oklch(.158 .032 var(--hue)/.8);
+  --gutter:clamp(20px,5vw,96px);--mono:Plex,Consolas,monospace;
+  /* Motion. Things arrive on --out or --arrive, move across the screen on --move, and never ease in. */
+  --out:cubic-bezier(.23,1,.32,1);--arrive:cubic-bezier(.16,1,.3,1);--move:cubic-bezier(.77,0,.175,1);
+  font:17px/1.6 Bricolage,system-ui,sans-serif;font-optical-sizing:auto;background:var(--water);color:var(--chalk);
+  transition:--hue 1.4s var(--out),--lit 1.4s var(--out);
+  scroll-behavior:smooth;scroll-padding-top:92px;-webkit-text-size-adjust:100%;-webkit-font-smoothing:antialiased}
+:root[data-world=heliopause]{--hue:266;--lit:oklch(.87 .125 80)}
+:root[data-world=meridian]{--hue:232;--lit:oklch(.88 .15 165)}
 *{box-sizing:border-box}
 body,h1,h2,h3,h4,p,figure,ul,ol,dl,dd{margin:0}
-::selection{background:var(--ember);color:var(--on-ember)}
+::selection{background:var(--lit);color:var(--deep)}
 a,button,input,select{font:inherit;color:inherit}
 a{text-decoration:none}
 button{border:none;background:none;padding:0;cursor:pointer}
 svg{display:block;width:1.2em;height:1.2em;flex:none}
-button,a{touch-action:manipulation}
+button,a{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 button:disabled{opacity:.5;cursor:progress}
-:focus-visible{outline:2px solid var(--glass);outline-offset:4px;border-radius:2px}
+:focus-visible{outline:2px solid var(--lit);outline-offset:4px;border-radius:3px}
 img,video{display:block;max-width:100%}
 [hidden]{display:none!important}
-.skip{position:fixed;top:-8rem;left:1.5rem;background:var(--chalk);padding:10px 14px;color:var(--deep);z-index:101;font-weight:600}
+.skip{position:fixed;top:-8rem;left:1.5rem;background:var(--chalk);padding:10px 14px;color:#0b1517;z-index:101;font-weight:600}
 .skip:focus{top:12px}
-/* Headlines use the wide cut. */
-.wide{font-stretch:var(--wide);letter-spacing:-.012em}
-.brand{font-size:19px;font-weight:650;font-stretch:var(--wide);display:inline-flex;align-items:center;gap:11px;line-height:1}
-.brand img{width:26px;height:26px}
-.btn,.circle{display:inline-flex;align-items:center;justify-content:center;flex:none;font-weight:600;gap:10px;font-size:15px;min-height:48px;padding:0 22px;border:1px solid var(--line);border-radius:4px;transition:background .18s,border-color .18s}
-.circle{width:44px;height:44px;min-height:0;padding:0;border-radius:50%}
-.btn:hover,.circle:hover{background:var(--soft);border-color:#f2efe670}
+/* Headlines: the large optical size, drawn tight. */
+.display{font-weight:560;letter-spacing:-.026em;line-height:.98;text-wrap:balance}
+.brand{font-size:20px;font-weight:640;letter-spacing:-.02em;display:inline-flex;align-items:center;gap:10px;line-height:1}
+.brand img{width:26px;height:26px;transition:transform .5s var(--arrive)}
+/* A control answers a press at once: it gives a little, then comes back. */
+.btn,.circle{position:relative;overflow:hidden;display:inline-flex;align-items:center;justify-content:center;flex:none;font-weight:600;gap:10px;font-size:15.5px;min-height:50px;padding:0 24px;border:1px solid var(--line);border-radius:999px;transition:transform .16s var(--out),background-color .2s ease,border-color .2s ease,color .2s ease}
+.circle{width:46px;height:46px;min-height:0;padding:0}
+.btn:active,.circle:active{transform:scale(.97)}
 .btn.go{background:var(--ember);border-color:transparent;color:var(--on-ember)}
-.btn.go:hover{background:#ff9968}
+/* Light crosses the main button once when the pointer arrives. */
+.btn.go:after{content:"";position:absolute;inset:0;background:linear-gradient(112deg,transparent 38%,#fff6 50%,transparent 62%);transform:translateX(-110%);pointer-events:none}
 .btn svg{width:17px;height:17px}
+@media(hover:hover) and (pointer:fine){
+  .btn:hover,.circle:hover{background:var(--soft);border-color:oklch(.972 .008 95/.42)}
+  .btn.go:hover{background:#ff9463;border-color:transparent}
+  .btn.go:hover:after{transform:translateX(110%);transition:transform .7s var(--out)}
+  .brand:hover img{transform:translateX(3px)}
+}
 kbd{font:500 .8em var(--mono);border:1px solid var(--line);border-radius:4px;display:inline-block;padding:1px 6px}
-dialog{background:var(--deep);color:var(--chalk);border:1px solid var(--line);border-radius:6px;padding:0}
-dialog::backdrop{background:#020a0cdd;backdrop-filter:blur(10px)}
+dialog{background:var(--deep);color:var(--chalk);border:1px solid var(--line);border-radius:10px;padding:0}
+dialog[open]{animation:open .28s var(--out)}
+dialog::backdrop{background:oklch(.1 .03 var(--hue)/.86);backdrop-filter:blur(10px)}
+dialog[open]::backdrop{animation:fade .28s ease}
+@keyframes open{from{opacity:0;transform:scale(.97)}}
+@keyframes fade{from{opacity:0}}
 body:has(dialog[open]){overflow:hidden}
 dialog:focus{outline:none}
 /* The same footer closes every page. */
-.foot{border-top:1px solid var(--line);padding:44px var(--gutter) 52px;display:grid;grid-template-columns:minmax(0,1.3fr) repeat(3,minmax(0,1fr));gap:36px 28px;font-size:15px}
+.foot{border-top:1px solid var(--line);padding:52px var(--gutter) 60px;display:grid;grid-template-columns:minmax(0,1.3fr) repeat(3,minmax(0,1fr));gap:36px 28px;font-size:15.5px}
 .foot p{color:var(--mist);max-width:32ch;margin-top:14px}
-.foot h2{font-size:15px;font-weight:600;margin-bottom:12px}
-.foot a:not(.brand){display:block;color:var(--mist);padding:5px 0}
-.foot a:not(.brand):hover{color:var(--chalk)}
+.foot h2{font-size:15.5px;font-weight:600;margin-bottom:12px}
+.foot a:not(.brand){display:block;width:fit-content;color:var(--mist);padding:5px 0;transition:color .2s ease,transform .3s var(--out)}
+@media(hover:hover) and (pointer:fine){.foot a:not(.brand):hover{color:var(--chalk);transform:translateX(4px)}}
 @media(max-width:760px){.foot{grid-template-columns:1fr 1fr}.foot>div:first-child{grid-column:1/-1}}
-@media(prefers-reduced-motion:reduce){*,:before,:after{scroll-behavior:auto!important;animation-duration:0s!important;transition:none!important}}
+/* Less motion on request: nothing travels, nothing loops. Colour and state still change. */
+@media(prefers-reduced-motion:reduce){*,:before,:after{scroll-behavior:auto!important;animation-duration:0s!important;animation-delay:0s!important;transition-duration:0s!important;transition-delay:0s!important}}

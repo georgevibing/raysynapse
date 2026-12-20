@@ -19,6 +19,9 @@ const plays = [
   ['tidal-relay/', 'media/tidal-relay.webp', 'A tug tows glowing buoys across a bright reef, seen from above', 'Tidal Relay', 'Tow the buoys home before the tide turns.', 'A game'],
 ];
 
+// Each word of the headline rises from behind its own baseline when the page opens.
+const rise = words => words.map((word, i) => `<span class="w" style="--i:${i}"><span>${word}</span></span>`).join(" ");
+
 export function home() {
  const about = 'RaySynapse is an open-source C++ renderer for real-time 3D games. Write your game once. Ship it to Windows and to the browser with WebGPU. Made for AI agents.';
  const sizes = '(max-width: 580px) 100vw, (max-aspect-ratio: 1/1) 160vw, 100vw';
@@ -43,11 +46,11 @@ export function home() {
 </header>
 <main id="main">
 <section id="worlds" class="hero" aria-label="A world drawn by RaySynapse">
-<div class="landscape">
-${worlds.map(([id,,alt],i) => `<img data-id="${id}" class="back ${i?'':'shown'}" src="media/${id}${i?'-thumb':''}.webp" ${i?'data-':''}srcset="media/${id}-small.webp 960w, media/${id}.webp 1920w" sizes="(max-width: 580px) 100vw, (max-aspect-ratio: 1/1) 160vw, 100vw" width="1920" height="1080" fetchpriority="${i?'low':'high'}" alt="${alt}" aria-hidden="${!!i}">`).join('')}
-</div>
+<div class="landscape"><div class="depth">
+${worlds.map(([id,,alt],i) => `<img data-id="${id}" class="back ${i?'':'shown enter'}" src="media/${id}${i?'-thumb':''}.webp" ${i?'data-':''}srcset="media/${id}-small.webp 960w, media/${id}.webp 1920w" sizes="(max-width: 580px) 100vw, (max-aspect-ratio: 1/1) 160vw, 100vw" width="1920" height="1080" fetchpriority="${i?'low':'high'}" alt="${alt}" aria-hidden="${!!i}">`).join('')}
+</div></div>
 <div class="pitch">
-<h1 class="wide">A renderer for real&#8209;time 3D&nbsp;games.</h1>
+<h1 class="display">${rise(['A', 'renderer', 'for', 'real&#8209;time', '3D&nbsp;games.'])}</h1>
 <p>RaySynapse is an open-source C++ renderer. Write your game once. Ship it to Windows, and to a link anyone can open.</p>
 <div class="actions"><a class="btn go" href="docs/starter/">Make a game</a><a class="btn" href="docs/">Read the guides</a></div>
 </div>
@@ -64,34 +67,35 @@ ${worlds.map(([id,name],i)=>`<button aria-label="Show ${name}" aria-pressed="${!
 </section>
 
 <section class="screens" aria-labelledby="screens">
-<div class="say"><h2 id="screens" class="wide">One game. Two screens.</h2>
+<div class="say" data-reveal><h2 id="screens" class="display">One game. Two screens.</h2>
 <p>The same code and the same shaders make a Windows program and a web page. Players open the page. Nothing to install.</p>
 <a class="more" href="docs/observatory/">See how Meridian is built</a></div>
 <figure class="compare" style="--cut:50%">
-<img src="media/meridian-d3d12.png" width="1280" height="720" loading="lazy" alt="A small robot walks toward a domed observatory, drawn by Direct3D 12 on Windows">
+<div class="pair" data-reveal="wipe"><img src="media/meridian-d3d12.png" width="1280" height="720" loading="lazy" alt="A small robot walks toward a domed observatory, drawn by Direct3D 12 on Windows">
 <img class="over" src="media/meridian-webgpu.png" width="1280" height="720" loading="lazy" alt="The same frame drawn by WebGPU in a browser">
 <span class="tag left">Windows, Direct3D 12</span><span class="tag right">Browser, WebGPU</span>
-<input type="range" min="0" max="100" value="50" aria-label="Slide between the Windows frame and the browser frame">
-<figcaption>Meridian uses only what every new game gets. Drag the line.</figcaption>
+<span class="cut" aria-hidden="true"></span><span class="grip" aria-hidden="true"></span>
+<input type="range" min="0" max="100" step="2" value="50" aria-label="Slide between the Windows frame and the browser frame"></div>
+<figcaption data-reveal>Meridian uses only what every new game gets. Drag the line.</figcaption>
 </figure>
 </section>
 
 <section class="draws" id="engine" aria-labelledby="draws">
-<h2 id="draws" class="wide">You keep the game. It draws the frame.</h2>
-<p class="lede">Your loop, your physics, your art. Hand over a scene and a camera each frame.</p>
+<h2 id="draws" class="display" data-reveal>You keep the game. It draws the frame.</h2>
+<p class="lede" data-reveal>Your loop, your physics, your art. Hand over a scene and a camera each frame.</p>
 <dl>
-${draws.map(([term,body,guide]) => `<div><dt class="wide"><a href="docs/${guide}/">${term}</a></dt><dd>${body}</dd></div>`).join('')}
+${draws.map(([term,body,guide],i) => `<div data-reveal style="--i:${i}"><dt class="display"><a href="docs/${guide}/">${term}</a></dt><dd>${body}</dd></div>`).join('')}
 </dl>
-<a class="more" href="docs/features/">Every feature, with its cost and its limits</a>
+<a class="more" href="docs/features/" data-reveal>Every feature, with its cost and its limits</a>
 </section>
 
-<section class="strip" aria-label="Blue Meridian">
+<section class="strip" aria-label="Blue Meridian" data-reveal="wipe">
 <a href="?world=meridian"><img src="media/meridian-small.webp" srcset="media/meridian-small.webp 960w, media/meridian.webp 1920w" sizes="100vw" width="1920" height="1080" loading="lazy" alt="Northern lights and a ringed planet above a glacial fjord">
 <p>Blue Meridian. Drawn live in a browser tab. Fly through it.</p></a>
 </section>
 
 <section class="agents" id="agents" aria-labelledby="agent">
-<div class="say"><h2 id="agent" class="wide">Made for agents.</h2>
+<div class="say" data-reveal><h2 id="agent" class="display">Made for agents.</h2>
 <p>Give the project to Claude Code, Codex or Cursor. It can build the game, run it, look at the frame and fix what it broke.</p>
 <ul>
 <li>Every command answers in JSON.</li>
@@ -99,36 +103,37 @@ ${draws.map(([term,body,guide]) => `<div><dt class="wide"><a href="docs/${guide}
 <li>${recipes} recipes that compile. The whole API in one file.</li>
 </ul>
 <div class="actions"><a class="btn" href="docs/agents/">Build with an agent</a><a class="more" href="llms.txt">llms.txt</a></div></div>
-<figure class="term" aria-label="An agent checks a game on both players">
-<pre><code><b>$ ./dev check --all --json</b>
-{
-  "ok": true,
-  "players": {
-    "windows": { "frames": 60, "medianMs": 1.42, "problems": [] },
-    "web":     { "frames": 60, "medianMs": 2.15, "problems": [] }
-  },
-  "comparison": { "ok": true, "percent": 0.0015 }
-}</code></pre>
+<figure class="term" aria-label="An agent checks a game on both players" data-reveal="type">
+<pre><code><b><i>$ </i><span class="typed">./dev check --all --json</span></b>${[
+  '{',
+  '  <u>"ok"</u>: <em>true</em>,',
+  '  <u>"players"</u>: {',
+  '    <u>"windows"</u>: { <u>"frames"</u>: 60, <u>"medianMs"</u>: 1.42, <u>"problems"</u>: [] },',
+  '    <u>"web"</u>:     { <u>"frames"</u>: 60, <u>"medianMs"</u>: 2.15, <u>"problems"</u>: [] }',
+  '  },',
+  '  <u>"comparison"</u>: { <u>"ok"</u>: <em>true</em>, <u>"percent"</u>: 0.0015 }',
+  '}'].map((line, i) => `<span class="ln" style="--i:${i}">${line}</span>`).join('')}</code></pre>
 <figcaption>One command builds both players, plays 60 frames in each and compares the pictures. Output shortened.</figcaption>
 </figure>
 </section>
 
 <section class="play" id="play" aria-labelledby="plays">
-<h2 id="plays" class="wide">Play what it draws.</h2>
-<p class="lede">Each picture is a real frame. Open one in your browser.</p>
+<h2 id="plays" class="display" data-reveal>Play what it draws.</h2>
+<p class="lede" data-reveal>Each picture is a real frame. Open one in your browser.</p>
 <div class="frames">
-${plays.map(([href,src,alt,name,line,kind]) => `<a href="${href}"><img src="${src}" loading="lazy" width="1280" height="720" alt="${alt}"><span><strong class="wide">${name}</strong>${line} <em>${kind}</em></span></a>`).join('')}
+${plays.map(([href,src,alt,name,line,kind],i) => `<a href="${href}" data-reveal="wipe" style="--i:${i%2}"><img src="${src}" loading="lazy" width="1280" height="720" alt="${alt}"><span><strong class="display">${name}</strong>${line} <em>${kind}</em></span><i aria-hidden="true">${icon('play')}</i></a>`).join('')}
 </div>
-<p class="also">More to open: <a href="starter/">the starter game</a>, <a href="district/">District</a>, <a href="particle-lab/">Particle Lab</a> and <a href="docs/examples/">every example</a>.</p>
+<p class="also" data-reveal>More to open: <a href="starter/">the starter game</a>, <a href="district/">District</a>, <a href="particle-lab/">Particle Lab</a> and <a href="docs/examples/">every example</a>.</p>
 </section>
 
 <section class="start" aria-labelledby="begin">
-<h2 id="begin" class="wide">Three commands to a game you can play.</h2>
-<pre><code>./dev new ../my-game
-cd ../my-game
-./dev</code></pre>
-<p>Run them in a copy of the repository. You need Node 24, Git and a C++ compiler. It is a developer preview, so the API can still change.</p>
-<div class="actions"><a class="btn go" href="docs/starter/">Follow the starter guide</a><a class="btn" href="${repo}">${icon('git')} GitHub</a><a class="more" href="${release}">Release v${version}</a></div>
+<h2 id="begin" class="display" data-reveal>Three commands to a game you can play.</h2>
+<div class="commands" data-reveal="lines">
+<pre><code>${['./dev new ../my-game', 'cd ../my-game', './dev'].map((line, i) => `<span class="ln" style="--i:${i}">${line}</span>`).join('')}</code></pre>
+<button class="copy" type="button" aria-label="Copy the three commands">${icon('copy')}<span aria-live="polite">Copy</span></button>
+</div>
+<p data-reveal>Run them in a copy of the repository. You need Node 24, Git and a C++ compiler. It is a developer preview, so the API can still change.</p>
+<div class="actions" data-reveal><a class="btn go" href="docs/starter/">Follow the starter guide</a><a class="btn" href="${repo}">${icon('git')} GitHub</a><a class="more" href="${release}">Release v${version}</a></div>
 </section>
 </main>
 ${foot('./')}
