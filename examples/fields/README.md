@@ -39,9 +39,21 @@ Open [the beam](http://127.0.0.1:8080/prism/index.html?frames=120&samples=4&mode
 
 Use the target name in the path. Set 1–3600 ticks at 60 Hz and 1 or 4 samples per pixel. `run` advances the program. `off` bypasses it. `pause`, `resize` and `resume` should repeat the last frame exactly. `reset` repeats tick zero. `clear` displays zero simulation state or turns off the prism. In the prism, `recenter` uses jittered temporal rendering. The colour swatches must remain visible.
 
+## Use the installed SDK
+
+With a [device SDK](../../docs/distribution.md) built from a revision that includes programmable fields, you can copy just `examples/fields` to a new directory. Keep `slangc` available for the application shaders. From that directory point CMake at the installation prefix and make GLM available to `find_package`.
+
+```powershell
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRAYSYNAPSE_USE_PACKAGE=ON "-DCMAKE_PREFIX_PATH=$env:RAYSYNAPSE_PREFIX"
+cmake --build build --target prism tidal histogram
+build/prism/fields.exe build/beam.png 120 4 run
+```
+
+These three programs cover a pixel function, a field step and a pass graph. For a browser build, use a WebGPU SDK and prefix the configure command with `emcmake`. Use a separate build directory per toolchain. If CMake reports a missing helper, check the installed revision or use the source build above.
+
 ## Cost and limits
 
-The player renders at 640 × 360. On Windows append `--timing` for serialized timings after warmup. To capture every tick, use a fresh directory in place of the PNG, select `run` and append `--sequence`. The two programs with several kernels wait for the CPU check each tick. A game can do other work while a snapshot is pending.
+The player renders at 640 × 360. On Windows source builds append `--timing` for serialized timings after warmup. To capture every tick, use a fresh directory in place of the PNG, select `run` and append `--sequence`. The two programs with several kernels wait for the CPU check each tick. A game can do other work while a snapshot is pending.
 
 The [procedural inputs](assets.json) use the [project licence](../../LICENSE). The basin has one height per cell and cannot overturn. The hull follows a prescribed path. The smoke uses a low-resolution pressure solve. The beam illustrates texture sampling. These models are examples of application code.
 
