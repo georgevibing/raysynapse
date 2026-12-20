@@ -277,6 +277,7 @@ export function occlusion(dir) {
       separateCoverage: pair('Quality::separateCoverage'), directionalRefinement: pair('Quality::directionalRefinement'),
       pageFilter: pair('PageFilter::compact'), photometric: pair('Quality::photometric'),
       effects: ['Effects::ambientOcclusion', 'Quality::ambientOcclusion'],
+      terrainLayers: pair('terrain_layers'),
     };
     // A build without material maps (the browser player) refuses them before occlusion is asked.
     const unbuilt = { materialMaps: 'Build with ENGINE_MATERIAL_MAPS' };

@@ -585,6 +585,9 @@ void validateQuality(const Quality& quality) {
             refuse("Quality::directionalRefinement");
         if (quality.pageFilter != PageFilter::soft)
             refuse("PageFilter::compact or PageFilter::hard");
+        // The terrain layer program has no occlusion variant. Stock terrain materials are darkened.
+        if (std::ranges::find(quality.shaders, std::string(terrainLayersShader)) != quality.shaders.end())
+            refuse("the terrain_layers program (Pipeline::setTerrainLayers)");
     }
     if (quality.outputPass && !quality.photometric)
         throw std::invalid_argument("Quality::outputPass requires Quality::photometric");

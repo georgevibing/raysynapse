@@ -487,6 +487,9 @@ struct OcclusionCheck {
         q.separateCoverage = true;
         attempt("separateCoverage", q);
         q = on;
+        q.shaders = {gpu::terrainLayersShader};
+        attempt("terrainLayers", q);
+        q = on;
         q.directionalRefinement = true;
         attempt("directionalRefinement", q);
         q = on;
