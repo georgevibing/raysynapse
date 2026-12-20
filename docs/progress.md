@@ -47,6 +47,10 @@ The first version followed the rear surface under a detected ridge. Native 1× g
 
 Pairs give D3D12 then WebGPU. Motion met the limit at all three scales. Contrast and lost counts earned **reference parity** at all three. So did top-edge jumps at native and 67%, and reveal and still at 50%. All these still miss the original limits. The 67% still and 50% top edge also missed reference parity. Keep FSR in the test host. It offered no clear win. In the 120-frame pan, 117, 267 and 307 of 6,912,000 pixel-frames per scale differed by more than two codes between players. Peaks were 34, 56 and 67. The 67% peak at (211,120) on frame 10 is on the bright wire.
 
+At 4× there is no vendor reference. All three motion ratios still exceeded 0.70. Native, 67% and 50% gave 1.080 / 1.280 / 1.346, contrast 79.04% / 60.18% / 51.56%, and 3,917 or 3,918 / 9,258 / 15,589 lost tile-frames. The three top-edge changes were 1 / 4 / 4 against three. Uniform reveal peaks reached 0.491 / 2.318 / 8.318 against two. Both sample counts gave zero bright trails, zero target cross-talk and zero cold-start error after manual exposure changes, cuts and resizes. Detail can still disappear after the reset.
+
+A code review caught a Windows budget error for multiple offscreen views. With 170 MiB left after the attachments, the first 1080p view could take a large pair and leave too little for the second. Reserve all smaller pairs against both DXGI headroom and the 768 MiB total before upgrades. A compile-time test models this case. It does not simulate a change to the driver budget during allocation.
+
 ### P4.1 receiver withdrawal
 
 The first lit room frame at tick 61 matched retained single on 12,096 direct seed cells. Rotating the visibility disk changed propagation on 5,025 cells by up to 0.02291825 linear. Receiver reuse first changed the return at tick 62 by at most 0.000182986. On still frames 000 → 001 the grid was stable. Jitter had already changed depth at the sphere and jambs before the resolve, giving 18 / 24 / 18 codes against zero on single.
@@ -60,8 +64,22 @@ At the ceiling panel (1290,201), frame 053, all nine current inputs and depths m
 | Earlier temporal | 8 | 85 | 29 | 36 | 21 | 5 | 147 |
 | A · clamp channels independently with indirect light | 8 | 93 | 29 | 36 | 19 | 6 | 0 |
 | B · A without receiver reuse and rotation | 9 | 80 | 28 | 36 | 19 | 7 | 0 |
+| Integrated output-sized history | 9 | 80 | 28 | 36 | 19 | 7 | 0 |
+| Integrated twice-resolution history | 7 | 81 | 13 | 17 | 11 | 7 | 0 |
 
 Both variations failed. A still had a 143-code cross-player difference at frame 007, B had 139 at frame 016. Both kept the same 124 GI-off PNGs on each player. Withdraw the receiver cache and its 4,456,448 bytes, report `receiverHistory = false` and keep indirect light off by default. The image resolve itself can still change a contact. Use single sampling for the retained comparison.
+
+On `569cadf` both players repeated the same shared diffuse route with each history size. All 2,992 state checks reported receiver history off. The static numerical and negative checks passed. Both sizes missed all six full-route limits. Isolating the 15 front and 39 doorway pairs with unchanged camera, block, emitter and slider gives the following peaks in codes. Only the full route decides the result.
+
+| Still holds on both players | Tall | Short | Sphere | Left jamb | Right jamb | Sill |
+|---|---:|---:|---:|---:|---:|---:|
+| Retained single | 1 | 16 | 1 | 1 | 1 | 1 |
+| Earlier temporal | 2 | 22 | 25 | 36 | 20 | 3 |
+| A | 2 | 22 | 25 | 36 | 18 | 4 |
+| Output-sized history and B | 1 | 15 | 25 | 36 | 19 | 3 |
+| Twice-resolution history | 2 | 14 | 4 | 4 | 5 | 4 |
+
+The finer history reduced the first still pair to 1/1/2/2/2/1. Both players now give RGB 51/67/51 at the reported panel point. Elsewhere the same techniques still diverge. The finer history peaks at 74 codes at (1284,248) on frame 055 and the output-sized one at 139 at (856,202) on frame 016. Of 97 front frames, three and nine respectively contain a panel difference above 50, down from 37. Reopen with matching coverage and surface identity through partial pixels. Do not retain the earlier moving-receiver gains at the expense of still holds.
 
 ## Programmable pixels and field passes
 

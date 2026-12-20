@@ -28,6 +28,24 @@ namespace {
 constexpr auto READ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
 constexpr auto DRAWING = D3D12_RESOURCE_STATE_RENDER_TARGET;
 constexpr auto PRESENTING = D3D12_RESOURCE_STATE_PRESENT;
+constexpr UINT64 minimumHistory(UINT64 w, UINT64 h) {
+    constexpr UINT64 alignment = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
+    return 2 * ((w * h * 8 + alignment - 1) / alignment) * alignment;
+}
+// Both the target cap and the adapter budget must cover every pending pair.
+constexpr UINT64 historyAllowance(UINT64 cap, UINT64 headroom, UINT64 pending) {
+    const auto available = std::min(cap, headroom);
+    if (pending > available)
+        throw std::length_error("Temporal history exceeds device memory. Reduce target count or dimensions");
+    return available - pending;
+}
+// With 170 MiB left two 1080p output pairs fit, but upgrading the first would starve the second.
+static_assert([] {
+    constexpr auto pair = minimumHistory(1920, 1080);
+    constexpr auto spare = historyAllowance(UINT64(512) << 20, UINT64(170) << 20, 2 * pair);
+    return engine::gpu::detail::temporalStorage(TemporalHistory::automatic, 1920, 1080, UINT64(1) << 27,
+                                                spare + pair) == 1920 * 1080 * 8;
+}());
 enum Root : UINT {
     FRAME,
     DRAW,
@@ -1066,18 +1084,22 @@ struct Pipeline::Impl {
             return next;
         });
     }
+    std::optional<UINT64> localHeadroom() const noexcept {
+        DXGI_QUERY_VIDEO_MEMORY_INFO info{};
+        if (FAILED(context.adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info)))
+            return std::nullopt;
+        return info.Budget - std::min(info.CurrentUsage, info.Budget);
+    }
     // A failed DXGI query cannot establish headroom for the larger tier.
     d3d12::TemporalPair prepareHistory(unsigned w, unsigned h, UINT64 budget, UINT64& charge) const {
         using namespace d3d12;
         TemporalPair pair;
-        DXGI_QUERY_VIDEO_MEMORY_INFO info{};
-        const bool known = SUCCEEDED(context.adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info));
-        if (known)
-            budget = std::min(budget, info.Budget - std::min(info.CurrentUsage, info.Budget));
+        const auto headroom = localHeadroom();
+        budget = std::min(budget, headroom.value_or(budget));
         // A separate committed allocation is rounded up for each member.
         const auto alignment = UINT64(D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT);
         budget -= budget % (2 * alignment);
-        const auto bytes = detail::temporalStorage(known ? temporalHistory : TemporalHistory::output, w, h,
+        const auto bytes = detail::temporalStorage(headroom ? temporalHistory : TemporalHistory::output, w, h,
                                                    UINT64(1) << 27, budget);
         constexpr auto flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
         const auto desc = bufferDesc(bytes, flags);
@@ -1245,20 +1267,19 @@ struct Pipeline::Impl {
         if (primary.states.historyState) {
             // Reserve every output-size pair before considering larger histories.
             UINT64 remaining = targetMemoryLimit;
-            const auto minimum = [](const RenderTarget& shape) {
-                const UINT64 alignment = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
-                const auto bytes = UINT64(shape.width) * shape.height * 8;
-                return 2 * ((bytes + alignment - 1) / alignment) * alignment;
-            };
+            UINT64 pending = 0;
             for (const auto& view : next) {
-                const auto reserve = view.imageBytes + minimum(view.shape);
-                if (reserve > remaining)
+                if (view.imageBytes > remaining)
                     throw std::length_error("Temporal render targets exceed 768 MiB. Reduce target count or dimensions");
-                remaining -= reserve;
+                remaining -= view.imageBytes;
+                pending += minimumHistory(view.shape.width, view.shape.height);
             }
+            // Attachments are already resident. Reserve every minimum once
+            // against the smaller of the remaining cap and current headroom.
+            remaining = historyAllowance(remaining, localHeadroom().value_or(remaining), pending);
             for (auto& view : next) {
                 UINT64 charge = 0;
-                remaining += minimum(view.shape);
+                remaining += minimumHistory(view.shape.width, view.shape.height);
                 view.temporal = prepareHistory(view.shape.width, view.shape.height, remaining, charge);
                 view.imageBytes += charge;
                 remaining -= charge;
@@ -1963,10 +1984,7 @@ TextureStats Pipeline::textureStats() const {
     return impl_->geometry.textureStats();
 }
 std::optional<std::uint64_t> Pipeline::localMemoryHeadroom() const noexcept {
-    DXGI_QUERY_VIDEO_MEMORY_INFO info{};
-    if (FAILED(impl_->context.adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info)))
-        return std::nullopt;
-    return info.Budget > info.CurrentUsage ? info.Budget - info.CurrentUsage : 0;
+    return impl_->localHeadroom();
 }
 unsigned Pipeline::compiling() const noexcept {
     return 0; // Pipelines are compiled before the constructor returns.
