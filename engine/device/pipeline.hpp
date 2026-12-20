@@ -2,6 +2,7 @@
 #include "device.hpp"
 #include "frame-stats.hpp"
 #include "output.hpp"
+#include "fog.hpp"
 #include <optional>
 #include "../materials/probes.hpp"
 #include "../render/bend.hpp"
@@ -72,6 +73,10 @@ struct Quality {
     // Reserve the output pass for Effects::exposure automatic and setOutput HDR. Requires
     // photometric raster and engine_stage_output. See docs/exposure.md and docs/hdr-display.md.
     bool outputPass = false;
+    // Volumetric fog grid for Effects::fog: pixels per froxel across, zero for none, and
+    // slices in depth. Requires photometric raster and engine_stage_fog. See docs/fog.md.
+    unsigned fogTile = 0;
+    unsigned fogSlices = 64;
     // Reserve the bloom pyramid for Finish::bloomFilter pyramid. Requires outputPass and
     // engine_stage_bloom. See docs/finish.md#bloom-pyramid.
     bool bloomPyramid = false;
@@ -165,6 +170,8 @@ struct Effects {
     // current frame's samples miss, and fetch history with a sharper filter. See
     // docs/lighting-motion.md#keep-thin-detail-in-motion.
     bool holdDetail = false;
+    // Volumetric fog. Empty by default. Needs Quality::fogTile. See docs/fog.md.
+    Fog fog{};
     bool operator==(const Effects&) const = default;
 
     [[nodiscard]] float motionStart(unsigned firstDynamic, std::size_t drawCount) const {
@@ -188,6 +195,7 @@ struct Effects {
         // shading change. It is not a lighting change and keeps colour history.
         previous.center = center;
         previous.extent = extent;
+        previous.fog = fog;           // Fog keeps its own history and changes the scene colour smoothly.
         return *this == previous;
     }
 };
@@ -370,6 +378,7 @@ class Pipeline final {
         std::span<const render::shadows::Update> changes;
         unsigned firstDynamic = UINT32_MAX;
         render::BendProfile bend{};
+        render::Perspective camera{}; // The view's camera, for passes that rebuild its rays.
         detail::VertexMotion motion;
         void classify(unsigned id, bool visible, const render::Material& material, const render::DrawStyle& style,
                       bool restart) {
@@ -455,6 +464,7 @@ class Pipeline final {
     void configureTargets(std::span<const RenderTarget> list);
     void presentTargets(const Hud& hud, glm::vec4 clear);
     bool outputPass = false, hdrRequested = false, bloomPyramid = false;
+    unsigned fogTile = 0; // Quality::fogTile.
     void applyOutput(const Output& output);
     [[nodiscard]] OutputState outputState() const;
     // Slot 0 is the window, slot 1 + i render target i.
@@ -509,6 +519,7 @@ class Pipeline final {
                 lastOrder = order->order(active.output().transparent, packet.instances, input.camera);
             active.output().target = target;
             active.output().clipPlanes = {input.camera.nearClip, input.camera.farClip};
+            active.output().camera = input.camera;
             active.output().exposureCut = exposureCut;
             if (photometric) {
                 localSet.build(packet.view, sources, selection);

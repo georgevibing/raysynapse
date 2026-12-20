@@ -39,6 +39,8 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `std::vector<std::string> shaders{}` — Host surface shaders selected by Material::shader, in index order. Requires photometric raster.
 - `std::optional<RasterProfile> alternateRaster{}` — Reserve a second profile for direct photometric raster draws on the same display.
 - `bool outputPass = false` — Reserve the output pass for Effects::exposure automatic and setOutput HDR. Requires photometric raster and engine_stage_output.
+- `unsigned fogTile = 0` — Volumetric fog grid for Effects::fog: pixels per froxel across, zero for none, and slices in depth. Requires photometric raster and engine_stage_fog.
+- `unsigned fogSlices = 64`
 - `bool bloomPyramid = false` — Reserve the bloom pyramid for Finish::bloomFilter pyramid. Requires outputPass and engine_stage_bloom.
 
 ### `engine::gpu::Finish` — Optional display-stage finishing. Defaults preserve the stock Reinhard sRGB output.
@@ -90,6 +92,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `bool guardHistory = false` — Photometric raster only.
 - `Exposure exposure{}` — Manual by default. Automatic needs Quality::outputPass.
 - `bool holdDetail = false` — Photometric raster temporal sampling only.
+- `Fog fog{}` — Volumetric fog. Empty by default. Needs Quality::fogTile.
 - `float motionStart(unsigned firstDynamic, std::size_t drawCount) const`
 - `bool sharesHistory(Effects previous) const` — Surface inspection replaces scene colour before the history write.
 
