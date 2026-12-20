@@ -136,7 +136,8 @@
               "name": { "type": "string", "minLength": 1 },
               "frame": { "type": "integer", "minimum": 1 },
               "screenshot": { "type": "string" },
-              "state": { "type": "string" }
+              "state": { "type": "string" },
+              "game": { "type": "object" }
             }
           }
         },

@@ -13,9 +13,10 @@ export const KEY_NAMES = Object.freeze([
 ]);
 
 const KEY_BITS = new Map(KEY_NAMES.map((name, index) => [name, 1 << index]));
+export const DEFAULT_FPS = 60;
 const QUALITIES = ['low', 'medium', 'high'];
 const SHOT_NAME = /^[A-Za-z0-9._-]{1,64}$/;
-const MAX_FRAMES = 60 * 60 * 10; // 10 minutes at 60 fps cap against runaway scripts.
+const MAX_FRAMES = DEFAULT_FPS * 60 * 10; // 10 minutes at 60 fps cap against runaway scripts.
 
 const invalid = (message, fix) => new ProblemError('RS-SHOT-SCRIPT-INVALID', message, { stage: 'shot', fix });
 
@@ -88,7 +89,7 @@ export function loadScript(inputSpec, baseDir = process.cwd()) {
 }
 
 export function compileScript(rawData, overrides = {}) {
-  let fps = 60, width = 1280, height = 720, quality = 'high', steps;
+  let fps = DEFAULT_FPS, width = 1280, height = 720, quality = 'high', steps;
   if (Array.isArray(rawData)) {
     steps = rawData;
   } else if (rawData && typeof rawData === 'object') {
