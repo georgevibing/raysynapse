@@ -4,6 +4,26 @@
 
 ## Ambient occlusion as the games run it
 
+**20 December 2026 · rendering S2, fix round 2 · Off by default.** Based on `817c5fc`, which merged `stock-baseline` (`f520070`, volumetric fog and the agent kit). The review asked for one attempt at the trail a moving occluder leaves in the blended field, with a frozen target: the ball rolling past a still camera with history no worse than the frame-late figure by more than 25% (2,100 pixels, worst 22), the still view, the still view with resets and the pan unchanged, and a resting ball under a panning camera keeping all 15 frames of history.
+
+**Failed trial: an object-motion tile mask.** Three small dispatches after the horizons marked each 8 × 8 tile whose largest motion, less the motion the camera explains (from depth and the camera the filter stores beside the field), exceeded 0.25 pixels, then spread the mark along rows and columns by the horizon search's reach in tiles. The filter kept 1 frame of history where a marked tile was within a pixel's reach and 15 elsewhere. Pixels more than 2 codes darker than the frame held still, six checkpoints:
+
+| Run | D3D12 | Chromium |
+|---|---|---|
+| Ball rolling, history, mask | 7,422, worst 25 | 7,422, worst 25 |
+| Ball rolling, history, mask disabled (control) | 12,196, worst 26 | 12,196, worst 26 (round 1) |
+| Ball rolling under a panning camera, mask | 7,266, worst 20 | 7,268, worst 20 |
+| The same, mask disabled | 11,895, worst 20 | 11,895, worst 20 |
+| Ball rolling, motion restarted every frame | 1,680, worst 20 | 1,682, worst 20 |
+
+The still view and the pan (a resting ball under a panning camera) were byte-identical with and without the mask over all 240 frames on D3D12, and their figures matched on both backends, so a resting occluder kept its 15 frames. The roll missed the target by 3.5 times in pixels and 3 codes at worst on both backends. The mask was reverted without an option; the patch is kept with the evidence. A cap of one frame still blends half of last frame's field, so the trail halves each frame instead of vanishing.
+
+**Default.** The starter's levels and District no longer turn occlusion on or stage its programs. The [guide](ambient-occlusion.md#turn-it-on) shows the lines that do. With the sun-map history change from `baseline/post` (`8c8444c`) applied, a frame whose `Effects::center` moves no longer restarts motion: kit-check's reset runs then equal the history runs exactly on both backends (still 1 pixel at 1.13, pan 423 / 426 worst 5, roll 12,196 worst 26), so a walking game would show the full trail. The default stays off in both regimes.
+
+**Fog.** With a fog grid reserved and a fog of 0.1 per metre over the crease, occlusion darkened 73,901 (D3D12) and 73,904 (Chromium) pixels by at least 3 codes and brightened none. Fog's own check drew all 293 shots byte-identical to `f520070`, with its four parked failures (stability, pan, target and resize). The occlusion field and the fog volume are storage buffers: on WebGPU with occlusion, fog and shadow pages the camera pass binds 7 of the default 16 sampled textures and 5 of the default 8 fragment storage buffers.
+
+**Other.** A browser host's shader folder is now emptied when the target links, so a renamed or dropped program is not preloaded; a stale file placed there was gone after the next build, and an incremental build with nothing to relink did nothing. Bounce light and room probes with occlusion are marked not yet run on hardware, and HDR output with occlusion not run.
+
 **20 December 2026 · rendering S2, fix round 1.** Based on `f5aa683`, which merged `stock-baseline` (`b87666d`). An independent review found that District, and the starter while walking, restart motion every frame (`Effects::center` follows the player), and occlusion still reprojected its field through that zero motion: with a reset every frame, kit-check's pan left 25,112 pixels more than 2 codes darker than the same frames held still, worst 19. That also made District's GPU and CPU posing differ.
 
 Occlusion now treats a restart as a frame without history. It reuses last frame's field by projecting each surface's world position with the camera the filter pass stores beside the field, and blends nothing. A real cut draws one frame without occlusion. See [what each frame shows](ambient-occlusion.md#how-it-works).
