@@ -4,6 +4,22 @@
 
 ## Ambient occlusion as the games run it
 
+**20 December 2026 · rendering S2, final round · A field without history, not kept.** Based on `f94a883`, which merged `stock-baseline` (`ed5fef8`, heightfield terrain). Shipped ground-truth occlusion (XeGTAO) keeps no history of its own: one spatially filtered field a frame, with temporal stability left to the frame's antialiasing. One implementation of that approach removed the field's history read and blend, turned the 4 × 4 noise only on frames where colour history accumulates and kept the double buffer and the header. Its decision bounds were frozen before the run: the roll at most 4,800 pixels and worst 20, the roll under a panning camera no worse than the roll, the still view at most 100 pixels over 1 code and worst 2.5, the pan worst 10.
+
+| Run, pixels more than 2 codes darker than settled | 15-frame field, D3D12 / Chromium | No field history, D3D12 / Chromium |
+|---|---|---|
+| Ball rolling | 12,196 / 12,196, worst 26 | 4,226 / 4,225, worst 24 |
+| Ball rolling under a panning camera | 11,895 / 11,895, worst 20 | 3,903 / 3,903, worst 20 |
+| Pan | 423 / 426, worst 5 | 235 / 236, worst 8 |
+| Still view, pixels over 1 code | 1 / 1, worst 1.13 | 146 / 146, worst 2.39 |
+| Ball rolling, motion restarted every frame | 1,680 / 1,682, worst 20 | 1,680 / 1,682, worst 20 |
+
+The smear in the gradient behind the ball went (4× crops in the evidence), but the roll's worst (24 against 20) and the still view (146 pixels against 100) broke their bounds on both backends, so the change was reverted and its patch kept. The second history regime and the game captures were not run for it. The round-1 trial without blending had left 4,365 pixels (worst 19): the antialiasing's lag on the darkening plus the one-frame lag set a floor near there, below which no change confined to the field can go, and the frozen 2,100 lies under it. Whether to re-derive the roll target against the antialiasing's own lag, with same-frame application, is an owner question in the [parked entry](roadmap.md#parked-issues).
+
+**Terrain.** Heightfield terrain with a stock material is darkened like any surface: one capture of kit-check's terrain in its Stage mode with occlusion on, D3D12, no debug-layer message, up to 3 codes darker in the valleys under sky light of 0.12. The textured layer program has no occlusion variant, so a Pipeline that lists `terrain_layers` with `Quality::ambientOcclusion` is now refused naming both, on both backends.
+
+**Cost.** Not decided this round: another process drew on the same RTX 4090 at 42% load during the measurement, and repeated runs of the same build varied from 1.6 to 5.6 ms at high. The first, quietest run gave 0.54, 0.98 and 1.62 ms for low, medium and high with the 15-frame field and 0.64, 1.17 and 2.44 ms without history; neither is a figure to plan with.
+
 **20 December 2026 · rendering S2, fix round 2 · Off by default.** Based on `817c5fc`, which merged `stock-baseline` (`f520070`, volumetric fog and the agent kit). The review asked for one attempt at the trail a moving occluder leaves in the blended field, with a frozen target: the ball rolling past a still camera with history no worse than the frame-late figure by more than 25% (2,100 pixels, worst 22), the still view, the still view with resets and the pan unchanged, and a resting ball under a panning camera keeping all 15 frames of history.
 
 **Failed trial: an object-motion tile mask.** Three small dispatches after the horizons marked each 8 × 8 tile whose largest motion, less the motion the camera explains (from depth and the camera the filter stores beside the field), exceeded 0.25 pixels, then spread the mark along rows and columns by the horizon search's reach in tiles. The filter kept 1 frame of history where a marked tile was within a pixel's reach and 15 elsewhere. Pixels more than 2 codes darker than the frame held still, six checkpoints:
