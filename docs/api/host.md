@@ -24,6 +24,8 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `inline const Level& raster::level()`
 - `inline bool raster::cascades()` — A pipeline has either a second raster profile or shadow pages.
 - `inline engine::gpu::Quality raster::quality(const engine::materials::Environment& sky)`
+- `inline constexpr float raster::pyramidBloom = .06f` — Bloom of every frame. The pyramid spreads a little of every light over the whole frame: at 0.06 near-black pixels rise by under 2 codes (docs/finish.md#bloom-pyramid).
+- `inline void raster::bloom(engine::gpu::Effects& effects, bool motionFilter)`
 - `inline void raster::shadows(engine::gpu::Pipeline& pipeline)` — Call after every new pipeline.
 - `inline void raster::toggle(engine::gpu::Pipeline& pipeline)`
 
@@ -139,7 +141,7 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `unsigned shadowMap` — Pixels along a side.
 - `float bloom` — Glow around bright things. Zero skips the pass.
 - `bool autoExposure` — Meter the view and adapt like an eye. Off uses Lighting::exposure.
-- `unsigned cascades = 0` — Sun shadows in cascades fitted to the camera, out to `sunDistance` metres. Zero cascades keeps one sun map around the player. Each cascade holds a page of pageSize² × 4 bytes.
+- `unsigned cascades = 0` — Compensation for new content: run once at 0, then use pipeline->exposure()->metered - log2(1 / (1.2 * Lighting::exposure)). Sun shadows in cascades fitted to the camera, out to `sunDistance` metres. Zero cascades keeps one sun map around the player. Each cascade holds a page of pageSize² × 4 bytes.
 - `unsigned pageSize = 512`
 - `float sunDistance = 0`
 

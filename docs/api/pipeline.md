@@ -8,6 +8,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `enum class engine::gpu::Tracing { raster, automatic, required }` — Automatic chooses hardware queries if available.
 - `enum class engine::gpu::PageFilter { soft, compact, hard }` — Edge filter for shadow pages, from best looking to cheapest.
 - `enum class engine::gpu::Measurement { none, illuminance, exposed }` — Diagnostic readouts bypass display encoding. The selected linear channel is the upper three bytes of its IEEE-754 value, most significant byte in red.
+- `enum class engine::gpu::BloomFilter { local, pyramid }` — How Finish::bloom spreads light. local: the original 5x5 glow above a soft knee. pyramid: a linear, energy-conserving pyramid in the output pass that keeps the halo of a small moving source steady.
 - `enum class engine::gpu::ExposureMode { manual, automatic }`
 - `enum class engine::gpu::Hdr { off, available, always }`
 
@@ -38,6 +39,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `std::vector<std::string> shaders{}` — Host surface shaders selected by Material::shader, in index order. Requires photometric raster.
 - `std::optional<RasterProfile> alternateRaster{}` — Reserve a second profile for direct photometric raster draws on the same display.
 - `bool outputPass = false` — Reserve the output pass for Effects::exposure automatic and setOutput HDR. Requires photometric raster and engine_stage_output.
+- `bool bloomPyramid = false` — Reserve the bloom pyramid for Finish::bloomFilter pyramid. Requires outputPass and engine_stage_bloom.
 
 ### `engine::gpu::Finish` — Optional display-stage finishing. Defaults preserve the stock Reinhard sRGB output.
 - `static constexpr int shadedNormals = 6` — Inspect the mapped world normal in raster mode.
@@ -54,6 +56,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `float shutter = 0`
 - `float maxBlurPixels = 12`
 - `bool coverageBloom = false` — Extract bloom before averaging raster samples. Dormant when bloom is zero.
+- `BloomFilter bloomFilter = BloomFilter::local` — pyramid mixes 0.25 * bloom of a wide blur into the scene: lerp(scene, blur, 0.25 * bloom). Requires Quality::bloomPyramid. local keeps the original filter.
 - `bool inspectsSurface() const`
 
 ### `engine::gpu::Effects`
