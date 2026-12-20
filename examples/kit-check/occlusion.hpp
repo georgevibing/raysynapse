@@ -28,8 +28,9 @@ enum Kind {
     refused,  // Combinations the pipeline must refuse.
     cutting,  // Three frames at one view, then a cut and one more frame. Every frame is captured.
 };
-// Pipelines. Each is made when a step first asks for it. bent owns a bend (Quality::computeBend).
-enum Setup { base, four, sky, cascades, bent };
+// Pipelines. Each is made when a step first asks for it. bent owns a bend (Quality::computeBend),
+// fogged a fog grid (Quality::fogTile) with a thin fog over the crease.
+enum Setup { base, four, sky, cascades, bent, fogged };
 // Views of the analytic scene. roll keeps the camera still while the ball rolls along the wall;
 // rollPan pans the camera as pan does while the ball rolls.
 // contact shows the floor, the wall and the ball; bare the same without the ball. displaced
@@ -121,6 +122,7 @@ inline const std::vector<Step>& steps() {
         both("variant-cascades", display, crease, 6, cascades);
         both("variant-target", display, target, 6);
         both("variant-shaders", display, shaders, 6);
+        both("variant-fog", display, crease, 6, fogged);
         s.push_back({"refused", refused, crease, false, 1});
         return s;
     }();
@@ -244,8 +246,10 @@ struct OcclusionCheck {
                            .canvas = "#view"};
         config.debug = debug;
         gpu::Quality quality{.photometric = true, .outputPass = true, .ambientOcclusion = true};
-        if (setup == occlusion::base || setup == occlusion::four)
+        if (setup == occlusion::base || setup == occlusion::four || setup == occlusion::fogged)
             quality.shaders = {"toon", "wave"};
+        if (setup == occlusion::fogged)
+            quality.fogTile = 16;
         if (setup == occlusion::cascades || setup == occlusion::bent) // A bend refuses a moving shader.
             quality.shaders = {"toon"};
         quality.computeBend = setup == occlusion::bent;
@@ -309,6 +313,8 @@ struct OcclusionCheck {
         light.exposure = .6f;
         gpu::Effects effects{.extent = 30, .indirect = 0, .feedback = 0, .reflections = 0, .samples = 1};
         effects.ambientOcclusion = {.enabled = step.on, .radius = radius, .quality = step.tier};
+        if (step.setup == fogged)
+            effects.fog.extinction = .1f; // A quarter of the light from the crease 3 m away is lost.
         // As District and the walking starter do today: every Effects change resets history.
         if (step.reset)
             effects.center = glm::vec3(.001f * float(i), 0, 0);

@@ -256,7 +256,8 @@ export function occlusion(dir) {
     }
     return { darker, brighter };
   };
-  for (const name of ['variant-4x', 'variant-atmosphere', 'variant-cascades', 'variant-target', 'variant-shaders']) {
+  for (const name of ['variant-4x', 'variant-atmosphere', 'variant-cascades', 'variant-target', 'variant-shaders',
+                      'variant-fog']) {
     const { darker, brighter } = (results[name] = darkening(`${name}-on`, `${name}-off`));
     if (darker < VARIANT_DARKER || brighter) fail(`${name}: ${darker} pixels darker, ${brighter} brighter`);
   }
