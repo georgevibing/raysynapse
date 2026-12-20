@@ -2,6 +2,18 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Programmable pixels and field passes
+
+21 December 2026 · [Source `59b0a20`](https://github.com/georgevibing/raysynapse/commit/59b0a204caa44110caa45d7ad6d698509061ab8c) · Experimental. The [six applications](../examples/fields/README.md#check-both-players) use the ordinary photometric pipeline. One supplies a camera shader alone. Others update persistent records or order several dispatches before the draw.
+
+Run the linked comparison with Release builds, the D3D12 debug layer and Chromium 160.0.8195.19 on the RTX 4090, driver 616.92. Both players reported the card and the browser reported a hardware adapter. At 640 × 360 with 1 and 4 samples, all 106 image pairs passed. The largest mean absolute RGB error was 0.000294 display codes and the largest channel difference was two codes. The test requires a mean below one and checks same-device pause, resize, resume and reset exactly.
+
+- The prism found 379 partially covered pixels at 4 samples and zero at 1 on each device. The palette and wrapping controls passed. Recentring preserved the first swatch.
+- At step 48 the exchange returned 8,195 particles and 80 contacts. The CPU reference checked count, impulse, checksum and contacts at each step. The histogram checked scatter and append. Three staging slots also survived out-of-order polling, resize and tag reuse. A separate [mock](../examples/fields/web-copy/mock.mjs) exercised dropped submissions and failed maps.
+- With adoption P0.1 packaging, the same six targets built from a separate directory using only the installed device SDK, GLM and the compiler toolchain. All 113 staged DXIL files and 95 WGSL files matched the corresponding source builds byte for byte. An older installation without the staging helpers failed at configuration.
+
+The comparison checks the small examples on one card. It does not measure continuous frame pacing or qualify a game. The simulations choose their own collision models, time steps and response to delayed data.
+
 ## Shared temporal reconstruction
 
 20 December 2026 · Rendering P1.4 and P4.1 · [Player guide](lighting-motion.md) · [Research, first disagreement and frozen controls](engineering/temporal-plan.md). Base `89f03b8`. The owner reopened gap 2 to test a shared motion and depth history. The [earlier guard and holdDetail trials](#keep-thin-detail-in-motion) still count. Regrading both retained players reproduced all 46 missed gates each. On the first scored pair at (100,20), stock jumped from 43 to 151 codes while the 16² reference stayed at 130.66.

@@ -1,0 +1,18 @@
+cmake_minimum_required(VERSION 3.28)
+project(FieldCopyTest LANGUAGES CXX)
+if(NOT EMSCRIPTEN)
+    message(FATAL_ERROR "Configure the WebGPU field copy test with emcmake cmake")
+endif()
+find_program(NODE node REQUIRED NO_CMAKE_FIND_ROOT_PATH)
+enable_testing()
+set(BUILD_TESTING OFF)
+add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../../engine" renderer EXCLUDE_FROM_ALL)
+
+add_executable(web-copy copy.cpp)
+set_target_properties(web-copy PROPERTIES SUFFIX ".mjs" CXX_SCAN_FOR_MODULES OFF)
+target_link_libraries(web-copy PRIVATE engine::render)
+target_compile_options(web-copy PRIVATE --use-port=emdawnwebgpu -fexceptions)
+target_link_options(web-copy PRIVATE --use-port=emdawnwebgpu -fexceptions --no-entry
+                    -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=node)
+add_test(NAME web-copy COMMAND "${NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/mock.mjs" "$<TARGET_FILE:web-copy>")
+set_tests_properties(web-copy PROPERTIES TIMEOUT 30)

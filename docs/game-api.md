@@ -11,6 +11,7 @@ Want to play something first? [Create a game](../examples/starter/README.md) and
 ## Which draw call should I use?
 
 - **A lit 3D game with moving characters.** Start with [Stage](stage.md) and [`gpu::Pipeline::draw`](../engine/device/pipeline.hpp). Supply the camera view, lights, effects and Stage policy. The pipeline prepares and draws the frame.
+- **Your own pixel shader or simulation.** Use [custom pixels and fields](fields.md) on the same Pipeline. Pass `Effects::resolve` to `draw` for a pixel shader, or supply a `FieldFrame` to `drawField` to update and display GPU state. With a custom policy, pass the field as the last argument to `draw`.
 - **A forward renderer with your own draw policy.** Call [`gpu::Device::render`](../engine/device/device.hpp) with a prepared draw packet. You control preparation and submission.
 - **Your own passes or a CPU test.** Call [`render::Renderer<>::prepare`](../engine/render/README.md) with a scene and a view. Inspect draw lists or send them to your own encoder. No window or GPU required.
 
@@ -44,6 +45,7 @@ For an already prepared `Quality::lobes` pipeline (`pipeline.hasLobes()`), set `
 |---|---|---|
 | Reconstruct a view at native, 67% or 50% | [Shared temporal resolve](lighting-motion.md) on both players | Set `Quality::temporalScale` and use photometric raster with temporal sampling. Read `Pipeline::temporalState()` after the draw. Single sampling stays full size. Restore `off` for the stock filter. See the [exclusions](#which-features-work-together). |
 | HDR and temporal resolve | Photometric raster in [Pipeline](../engine/device/README.md) | Set `Quality::photometric` and stage the photometric shaders in addition to the base shaders. The default is off. |
+| Shade the camera image or draw persistent simulation data | [Custom pixels and fields](fields.md) with `Quality::resolve` or `Quality::field` | Choose one program at construction. Use the primary perspective view, photometric raster and 1× or 4× samples. Keep atmosphere, alternate raster, output pass and temporal scaling off. A custom resolve needs opaque or cutout geometry. For the ordinary image disable the resolve or omit the field inputs. |
 | Changing the scene while playing | [Stage and Pipeline edits](stage.md) | Use raster, CPU or GPU skinning and fixed map bindings. Updating authored model data differs from live texture overrides. |
 | A monitor or split view | [Photometric display targets](display.md) | Share one pose, CPU or GPU, with fixed maps. Prepared raster profile switching requires direct rendering. |
 | Changing coverage and shadow resolution | [Prepared raster profiles](engineering/quality-plan.md#change-coverage-during-gameplay) | Prepare a supported pair during setup. Check the return value before changing the settings menu. Both profiles can use the same `Quality::shadowPages` pool. Pass the count and distance to `selectRaster` to change cascades with the profile. |
@@ -106,7 +108,7 @@ This table covers photometric raster. Ray tracing and non-photometric paths are 
 | Option or call | Use | Direct exclusions |
 |---|---|---|
 | `Quality::shadowResolution` | Map side, 32 to 8192 | — |
-| `Quality::tracing` | Only raster covered | `Quality::temporalScale`, `Quality::diffuseGrid` |
+| `Quality::tracing` | Only raster covered | `Quality::temporalScale`, `Quality::resolve`, `Quality::field`, `Quality::diffuseGrid` |
 | `Quality::computeBend` | Supply the bend field and packed motion | `Quality::indirectSurfaces`, `Pipeline::setTerrainLayers`, `Quality::alternateRaster`, `Pipeline::setTargets`, `Pipeline::setTriangleOrder`, `Pipeline::edit`, `Quality::skinning`, `Quality::lobes` |
 | `Quality::sceneSamples` | One or four samples | — |
 | `Quality::photometric` | Required for this table | — |
@@ -114,7 +116,7 @@ This table covers photometric raster. Ray tracing and non-photometric paths are 
 | `Quality::shadowPages` | Select pages explicitly or fit sun cascades | `Quality::differentialMotion`, `Quality::jointFiltering` |
 | `Quality::pageSize` | Pixels per page | — |
 | `Quality::environment` | Borrow a validated baked atlas | — |
-| `Quality::atmosphere` | Use a perspective camera in the shell | `Quality::temporalScale`, `Quality::indirectSurfaces`, `Pipeline::setTerrainLayers`, `Quality::alternateRaster`, `Quality::fogTile`, `Quality::screenReflections`, `Quality::differentialMotion`, `Quality::jointFiltering`, `Quality::pageFilter`, `Quality::shaders`, `Effects::recenter`, `Quality::lobes` |
+| `Quality::atmosphere` | Use a perspective camera in the shell | `Quality::temporalScale`, `Quality::resolve`, `Quality::field`, `Quality::indirectSurfaces`, `Pipeline::setTerrainLayers`, `Quality::alternateRaster`, `Quality::fogTile`, `Quality::screenReflections`, `Quality::differentialMotion`, `Quality::jointFiltering`, `Quality::pageFilter`, `Quality::shaders`, `Effects::recenter`, `Quality::lobes` |
 | `Quality::benchmark` | Benchmark builds only | — |
 | `Quality::sampleCutouts` | Requires `Quality::sceneSamples`. Use four scene samples | `Quality::indirectSurfaces`, `Quality::alternateRaster`, `Quality::ambientOcclusion`, `Quality::fogTile`, `Quality::screenReflections`, `Quality::differentialMotion`, `Quality::pageFilter`, `Quality::shaders`, `Quality::lobes` |
 | `Quality::directionalRefinement` | Requires `Quality::shadowPages`. Reserve a page pool | `Quality::indirectSurfaces`, `Quality::ambientOcclusion`, `Quality::screenReflections`, `Quality::differentialMotion`, `Quality::pageFilter`, `Quality::shaders`, `Quality::lobes` |
@@ -126,15 +128,17 @@ This table covers photometric raster. Ray tracing and non-photometric paths are 
 | `Quality::skinning` | Borrow the scene skinning setup | `Pipeline::setTriangleOrder`, `Quality::computeBend` |
 | `Quality::layerInspection` | Single-frame raster inspection | `Quality::alternateRaster`, `Quality::separateCoverage` |
 | `Quality::shaders` | Stage every named surface | `Quality::indirectSurfaces`, `Quality::atmosphere`, `Quality::sampleCutouts`, `Quality::directionalRefinement`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::separateCoverage` |
-| `Quality::alternateRaster` | A distinct prepared window profile | `Quality::indirectSurfaces`, `Pipeline::setTerrainLayers`, `Quality::computeBend`, `Quality::materialMaps`, `Quality::atmosphere`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::separateCoverage`, `Quality::layerInspection`, `Quality::ambientOcclusion`, `Quality::fogTile`, `Quality::screenReflections`, `Pipeline::setTargets`, `Quality::lobes` |
-| `Quality::outputPass` | Reserve display output and exposure | — |
+| `Quality::alternateRaster` | A distinct prepared window profile | `Quality::resolve`, `Quality::field`, `Quality::indirectSurfaces`, `Pipeline::setTerrainLayers`, `Quality::computeBend`, `Quality::materialMaps`, `Quality::atmosphere`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::separateCoverage`, `Quality::layerInspection`, `Quality::ambientOcclusion`, `Quality::fogTile`, `Quality::screenReflections`, `Pipeline::setTargets`, `Quality::lobes` |
+| `Quality::outputPass` | Reserve display output and exposure | `Quality::resolve`, `Quality::field` |
 | `Quality::lobes` | Reserve material lobes and stage the scene copy | `Quality::atmosphere`, `Quality::sampleCutouts`, `Quality::directionalRefinement`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::separateCoverage`, `Quality::alternateRaster`, `Quality::pageFilter`, `Quality::materialMaps`, `Quality::computeBend`, `Quality::screenReflections`, `Quality::indirectSurfaces` |
 | `Quality::ambientOcclusion` | Reserve horizons and stage occlusion | `Quality::temporalScale`, `Quality::alternateRaster`, `Quality::differentialMotion`, `Quality::jointFiltering`, `Quality::materialMaps`, `Quality::sampleCutouts`, `Quality::separateCoverage`, `Quality::directionalRefinement`, `Quality::pageFilter`, `Quality::screenReflections` |
 | `Quality::fogTile` | Reserve the fog grid | `Quality::temporalScale`, `Quality::indirectSurfaces`, `Quality::atmosphere`, `Quality::alternateRaster`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::differentialMotion` |
 | `Quality::fogSlices` | Depth samples in that grid | — |
 | `Quality::bloomPyramid` | Requires `Quality::outputPass`. Stage output before bloom | — |
 | `Quality::screenReflections` | Stage the previous-frame tracer | `Quality::temporalScale`, `Quality::atmosphere`, `Quality::alternateRaster`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::directionalRefinement`, `Quality::pageFilter`, `Quality::ambientOcclusion`, `Quality::lobes` |
-| `Quality::temporalScale` | Requires `Quality::photometric`. Use a photometric raster camera | `Quality::tracing`, `Quality::atmosphere`, `Quality::screenReflections`, `Quality::fogTile`, `Quality::ambientOcclusion` |
+| `Quality::temporalScale` | Requires `Quality::photometric`. Use a photometric raster camera | `Quality::tracing`, `Quality::atmosphere`, `Quality::screenReflections`, `Quality::fogTile`, `Quality::ambientOcclusion`, `Quality::resolve`, `Quality::field` |
+| `Quality::resolve` | Requires `Quality::photometric`. Stage engine_stage_resolve for the primary view | `Quality::field`, `Quality::tracing`, `Quality::atmosphere`, `Quality::alternateRaster`, `Quality::outputPass`, `Quality::temporalScale`, `Pipeline::setTargets` |
+| `Quality::field` | Requires `Quality::photometric`. Stage engine_stage_field or engine_stage_field_graph for the primary view | `Quality::resolve`, `Quality::tracing`, `Quality::atmosphere`, `Quality::alternateRaster`, `Quality::outputPass`, `Quality::temporalScale`, `Pipeline::setTargets` |
 | `Quality::diffuseGrid` | Requires `Quality::photometric`. Use a photometric raster camera | `Quality::indirectSurfaces`, `Quality::tracing` |
 | `Quality::indirectSurfaces` | Register opaque rectangles and stage indirect light | `Quality::diffuseGrid`, `Quality::alternateRaster`, `Quality::separateCoverage`, `Quality::materialMaps`, `Quality::computeBend`, `Quality::fogTile`, `Quality::differentialMotion`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::directionalRefinement`, `Quality::pageFilter`, `Quality::shaders`, `Quality::atmosphere`, `Quality::lobes` |
 | `Quality::sunCascades` | One to four fitted cascades | — |
@@ -175,10 +179,11 @@ This table covers photometric raster. Ray tracing and non-photometric paths are 
 | `Effects::diffuseLight` | Requires `Quality::diffuseGrid`. Reserve the grid programs and stage engine_stage_diffuse_grid | — |
 | `Effects::diffuseSamples` | 4, 8 or 16 area samples per emitter | — |
 | `Effects::indirectGrid` | One to eight cells per dimension | — |
+| `Effects::resolve` | Requires `Quality::resolve`. Reserve a resolve program or leave it disabled | — |
 | `Pipeline::setTerrainLayers` | Name terrain_layers in Quality::shaders | `Quality::computeBend`, `Quality::materialMaps`, `Quality::alternateRaster`, `Quality::atmosphere` |
 | `Pipeline::setSunCascades` | Requires `Quality::shadowPages`. Reserve a page pool at construction | `Effects::extendSunReceivers` |
 | `Pipeline::setShadowPages` | Requires `Quality::shadowPages`. Reserve a page pool at construction | — |
-| `Pipeline::setTargets` | Fixed maps, no compute bend | `Quality::materialMaps`, `Quality::computeBend`, `Quality::alternateRaster` |
+| `Pipeline::setTargets` | Fixed maps, no compute bend | `Quality::resolve`, `Quality::field`, `Quality::materialMaps`, `Quality::computeBend`, `Quality::alternateRaster` |
 | `Pipeline::setIndirectSurfaces` | Requires `Quality::indirectSurfaces`. Reserve the indirect pass at construction | — |
 | `Pipeline::setLights` | Supply validated local lights | — |
 | `Pipeline::setOutput` | HDR requires outputPass | — |
