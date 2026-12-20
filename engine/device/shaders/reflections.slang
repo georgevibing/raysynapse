@@ -101,7 +101,8 @@ ReflectionHit reflectionMarch(float3 origin,float3 direction,float2 extent,float
             }
             // Exact at the refined sample: outside [surface, surface + thickness] the ray passed
             // behind something, so the march goes on. Confidence falls across the window
-            // (FidelityFX SSSR).
+            // (FidelityFX SSSR), from the grazing margin on: within it the sample is as close as
+            // the stored depth can tell.
             float h=reflectDepth(p0+delta*hi,extent);
             float behind=reflectRayDepth(z0,z1,k0,k1,hi)-h;
             if(!(h>0) || behind<-h*(1./512) || behind>thickness+h*(1./512)) {
@@ -110,7 +111,9 @@ ReflectionHit reflectionMarch(float3 origin,float3 direction,float2 extent,float
                 continue;
             }
             ReflectionHit result;
-            result.confidence=1-smoothstep(0.,thickness,max(0.,behind));
+            float hiRay=reflectRayDepth(z0,z1,k0,k1,hi);
+            float from=min(.5*thickness,abs(reflectRayDepth(z0,z1,k0,k1,min(sEnd,hi+1.5*perPixel))-hiRay));
+            result.confidence=1-smoothstep(from,thickness,behind);
             result.pixel=p0+delta*hi;
             float k=k0+(k1-k0)*hi;
             result.travelled=hi*k1/k*len/reflection.limits.y;
@@ -151,7 +154,7 @@ float4 reflectRay(float3 origin,float3 direction,float2 extent,float dither,uint
 // Physical radiance seen along the reflection and its confidence, strength included. Zero
 // confidence leaves the environment alone. A mirror traces one ray whose pyramid level follows
 // the cone of tangent alpha = rough^2 (Uludag 2014). From roughness 0.2 four rays at half the
-// steps fan out by that tangent around the mirror direction, turning each frame, so the
+// steps spread over that cone around the mirror direction, changing each frame, so the
 // reflection also widens beyond the silhouette that the mirror ray hits.
 float4 reflectTrace(float3 origin,float3 n,float3 v,float rough,float2 fragment) {
     float strength=reflection.limits.x;
@@ -169,9 +172,13 @@ float4 reflectTrace(float3 origin,float3 n,float3 v,float rough,float2 fragment)
     } else {
         float3 side=unit(cross(direction,abs(direction.y)<.99 ? float3(0,1,0) : float3(1,0,0)));
         float3 up=cross(side,direction);
+        // Over the whole lobe, not its rim: radius alpha * sqrt(u) spreads the four rays evenly
+        // over the cone's disc, a stratified radius and golden-angle turns, rotated each frame.
+        float turn=frac(dither*7.3123);
         [loop] for(uint k=0;k<4;k++) {
-            float angle=(float(k)+dither)*1.5707963;
-            float3 d=unit(direction+alpha*(cos(angle)*side+sin(angle)*up));
+            float u=frac((float(k)+.5)*.25+dither);
+            float angle=6.2831853*frac(float(k)*.618034+turn);
+            float3 d=unit(direction+alpha*sqrt(u)*(cos(angle)*side+sin(angle)*up));
             // A ray below the surface sees nothing: it keeps the environment's share.
             [branch] if(dot(d,n)>.01)
                 sum+=.25*reflectRay(origin,d,extent,frac(dither+.37*float(k)),max(1u,steps/2),rough,.5*alpha);

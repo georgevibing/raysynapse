@@ -204,14 +204,16 @@ inline ReflectionHit reflectionMarch(glm::vec3 origin, glm::vec3 direction, cons
             }
             // Exact at the refined sample: outside [surface, surface + thickness] the ray passed
             // behind something, so the march goes on. Confidence falls across the window
-            // (FidelityFX SSSR).
+            // (FidelityFX SSSR), from the grazing margin on: within it the sample is as close as
+            // the stored depth can tell.
             const float d = scene(hi), behind = rayDepth(hi) - d, bias = d * (1.f / 512);
             if (!(d > 0) || behind < -bias || behind > c.limits.z + bias) {
                 previous = s;
                 continue;
             }
             ReflectionHit result;
-            const float t = std::clamp(std::max(0.f, behind) / c.limits.z, 0.f, 1.f);
+            const float from = margin(hi);
+            const float t = std::clamp((behind - from) / std::max(1e-6f, c.limits.z - from), 0.f, 1.f);
             result.confidence = 1 - t * t * (3 - 2 * t);
             result.pixel = at(hi);
             const float k = k0 + (k1 - k0) * hi;
