@@ -107,7 +107,8 @@ inline double exposureGain(Setup s) {
 }
 // Row HDR: HDR output with headroom 1 (peak = paper white), which shows the SDR picture.
 // Row resized: the first frame at two thirds of the view, then full size, HDR on and off, and
-// the captured frame in SDR. Both compare with the row reference.
+// the captured frame in SDR, with the bloom pyramid reserved and drawing until that frame. Both
+// compare with the row reference.
 inline bool usesOutput(Setup s) { return s == Setup::rowOutput || isExposure(s) || s == Setup::rowHdr || s == Setup::rowResized; }
 
 // Row maps: one 1 x 8 texture per MaterialLobes map, band A in the top half of the sphere's V
@@ -417,6 +418,7 @@ struct Check {
             quality.shadowPages = 4;
         if (usesOutput(setup))
             quality.outputPass = true;
+        quality.bloomPyramid = setup == Setup::rowResized;
         if (setup == Setup::furnace) {
             if (!environment) {
                 const std::vector<glm::vec3> uniform(64 * 32, furnaceRadiance);
@@ -513,6 +515,8 @@ struct Check {
             return;
         }
         if (setup == Setup::rowResized) {
+            effects.finish.bloomFilter = gpu::BloomFilter::pyramid;
+            effects.finish.bloom = .06f;
             auto small = view;
             small.width = W * 2 / 3, small.height = H * 2 / 3;
             pipeline->resize(small.width, small.height);
@@ -523,6 +527,8 @@ struct Check {
             pipeline->draw(view, light, effects);
             const bool shown = pipeline->output().hdr;
             pipeline->setOutput({});
+            pipeline->draw(view, light, effects);
+            effects.finish.bloom = 0; // The pyramid off: the frame the row reference describes.
             pipeline->draw(view, light, effects);
             if (!shown || pipeline->output().hdr)
                 throw std::runtime_error("row-resized: HDR output did not turn on and off");
