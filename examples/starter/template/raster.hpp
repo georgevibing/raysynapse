@@ -52,16 +52,13 @@ inline engine::gpu::Quality quality(const engine::materials::Environment& sky) {
     }
     return q;
 }
-// Bloom and temporal history of every frame. The pyramid keeps the light of small moving highlights
-// steady. Key 4 (the motion filter) compares the older Finish::coverageBloom on the local filter,
-// with guarded history. The pyramid spreads a little of every light over the whole frame: at 0.06
-// near-black pixels rise by under 2 codes (docs/finish.md#bloom-pyramid). The local filter keeps
-// the level's strength. Effects::holdDetail keeps thin wires and small lights in history while
-// the view moves, at one scene sample (docs/lighting-motion.md#keep-thin-detail-in-motion).
+// Bloom of every frame. The pyramid keeps the light of small moving highlights steady. Key 4 (the
+// motion filter) compares the older Finish::coverageBloom on the local filter, with guarded history.
+// The pyramid spreads a little of every light over the whole frame: at 0.06 near-black pixels rise
+// by under 2 codes (docs/finish.md#bloom-pyramid). The local filter keeps the level's strength.
 inline constexpr float pyramidBloom = .06f;
-inline void bloom(engine::gpu::Effects& effects, bool motionFilter, const engine::gpu::Pipeline& pipeline) {
+inline void bloom(engine::gpu::Effects& effects, bool motionFilter) {
     effects.finish.coverageBloom = effects.guardHistory = motionFilter;
-    effects.holdDetail = !motionFilter && pipeline.rasterProfile().sceneSamples == 1;
     if (level().bloom > 0 && !motionFilter) {
         effects.finish.bloomFilter = engine::gpu::BloomFilter::pyramid;
         effects.finish.bloom = pyramidBloom;
