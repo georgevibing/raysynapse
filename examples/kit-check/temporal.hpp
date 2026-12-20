@@ -78,14 +78,12 @@ inline std::vector<Step> makeSteps() {
         steps.push_back({name, e, m, samples, route, e == pans || e == still ? 120 : e == walk ? 30 : eventFrames});
     };
     for (unsigned samples : {1u, 4u}) {
-        for (Mode m : {single, stock, nativeScale})
+        for (Mode m : {single, stock, nativeScale, scale67, scale50})
             for (Event e : {pans, occluder, light, exposure, automatic, resize, cut})
                 add(e, m, samples);
         for (Mode m : {guarded, centred})
             add(pans, m, samples);
-        for (Mode m : {scale67, scale50})
-            add(pans, m, samples);
-        for (Mode m : {stock, nativeScale, scale67}) {
+        for (Mode m : {stock, nativeScale, scale67, scale50}) {
             add(pans, m, samples, target);
             add(pans, m, samples, targets);
         }
@@ -94,7 +92,7 @@ inline std::vector<Step> makeSteps() {
             add(trail, m, samples);
         }
         // A cut, a manual exposure jump and a resize start history again: one cold frame each.
-        for (Mode m : {single, stock, nativeScale})
+        for (Mode m : {single, stock, nativeScale, scale67, scale50})
             for (Event e : {exposure, resize, cut}) {
                 const int at = e == resize ? eventFrame + 3 : eventFrame;
                 steps.push_back({std::string("cold-") + eventNames[e] + "-" + modeNames[m] + "-" + std::to_string(samples) + "x",

@@ -248,6 +248,9 @@ export function checkTemporal(dir, { strict = true } = {}) {
     const test = frames(step.name, step.frames);
     const contrast = { contrast: 0, tiles: 0, missing: [] };
     const cutAt = ['exposure', 'resize', 'cut'].includes(step.event) && step.mode !== 'single' ? (step.event === 'resize' ? EVENT + 3 : EVENT) : -1;
+    const native = step.mode === 'scale67' || step.mode === 'scale50'
+      ? frames(step.name.replace(step.mode, 'native'), step.frames) : null;
+    const relative = { contrast: 0, tiles: 0, missing: [] };
     let ghost = 0, ghostPixels = 0;
     const cover = (i) => -190 + 8 * i; // Occluder centre in pixels at the start of the pan.
     for (let i = SETTLE; i < step.frames; ++i) {
@@ -260,11 +263,15 @@ export function checkTemporal(dir, { strict = true } = {}) {
       if (step.event === 'occluder') {
         // Lines only in tiles the card leaves alone; reveals: pixels uncovered two frames or more.
         const masked = Float64Array.from(test[i]), refMasked = Float64Array.from(ref);
+        const nativeMasked = native && Float64Array.from(native[i]);
         for (let y = 0; y < H; ++y)
           for (let x = 0; x < W; ++x) {
             const world = x + 0.5 - W / 2 + shiftOf('occluder', i);
             const covered = (f) => Math.abs(world + (shiftOf('occluder', f) - shiftOf('occluder', i)) - cover(f)) < 31;
-            if (Math.abs(world - cover(i)) < 31 + TILE) { masked[y * W + x] = refMasked[y * W + x] = 0; }
+            if (Math.abs(world - cover(i)) < 31 + TILE) {
+              masked[y * W + x] = refMasked[y * W + x] = 0;
+              if (nativeMasked) nativeMasked[y * W + x] = 0;
+            }
             // Revealed at r: covered at r-1, not since. Check from r+2.
             let last = -1;
             for (let f = 0; f <= i; ++f) if (covered(f)) last = f;
@@ -279,7 +286,20 @@ export function checkTemporal(dir, { strict = true } = {}) {
             }
           }
         tiles(masked, refMasked, contrast);
-      } else tiles(test[i], ref, contrast);
+        if (nativeMasked) tiles(masked, nativeMasked, relative);
+      } else {
+        tiles(test[i], ref, contrast);
+        if (native) tiles(test[i], native[i], relative);
+      }
+    }
+    if (native) {
+      const key = step.name + '-vs-native';
+      assert(relative.tiles > 0, key + ': missing reference edges');
+      const c = relative.contrast / relative.tiles, missing = relative.missing.length;
+      table[key] = { contrast: c, missing };
+      results.push(key + ': contrast ' + (100 * c).toFixed(1) + '%, ' + missing + ' missing tile-frames');
+      if (c < 0.9) gate(key + ': below 90% contrast');
+      if (missing) gate(key + ': ' + missing + ' tile-frames below half');
     }
     const c = contrast.contrast / Math.max(1, contrast.tiles);
     let line = `${step.name}: contrast ${(100 * c).toFixed(1)}%, ${contrast.missing.length} missing tile-frames`;
@@ -310,6 +330,7 @@ export function checkTemporal(dir, { strict = true } = {}) {
       worst = Math.max(worst, peakDifference(png(dir, `${name}-target-${i}`), png(dir, `${name}-targets-${i}`)));
     }
     results.push(`${name}: a second target with its own history changes the first by ${worst} codes`);
+    table[name + '-isolation'] = { crossTalk: worst };
     if (worst > 0) fail(`${name}-targets: a second target changed the first target's frames by ${worst} codes`);
   }
   // History survives a sun map that follows the view: share of covered pixels with no history.
