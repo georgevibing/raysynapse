@@ -114,3 +114,7 @@ The pinned **Basis Universal `v1_50_0_2`** Wasm transcoder and encoder (`engine/
 ### Night Line ticket
 
 The original [print layout](examples/night-line/ticket-ink.mjs), [model and movement](examples/night-line/ticket.py) were authored for RaySynapse on 18 December 2026 under this repository's MIT licence. The generator uses the existing IBM Plex Mono and Manrope packages and credits above, both under [SIL OFL 1.1](https://openfontlicense.org/open-font-license-official-text/). It rasterizes the text into an ink atlas. No font files are embedded in the model. Chromium, Playwright and Blender 5.1 are local authoring tools. The generated images, Blender projects, GLBs, pose observations and runtime packs remain local.
+
+## Meridian
+
+The repository authors made the observatory geometry, textures, materials, lighting, cameras and route with examples/meridian/level.py and main.cpp. The example uses the starter robot. Its two PNGs are direct captures from the generated game. All are covered by the repository MIT licence. Blender is a separate build tool.

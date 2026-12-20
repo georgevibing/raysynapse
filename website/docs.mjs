@@ -7,6 +7,8 @@ import {brand, head, icon, site, repo} from "./layout.mjs";
 const pages = [
   ["Start here", "", "Get started", "website/guides/start.md"],
   ["Start here", "starter", "Start your own game", "examples/starter/README.md"],
+  ["Start here", "observatory", "Play Meridian", "examples/meridian/README.md"],
+  ["Start here", "make-meridian", "Build the observatory", "docs/meridian.md"],
   ["Start here", "agents", "Build a game with an AI agent", "docs/agents.md"],
   ["Start here", "api", "API digest", "docs/api/index.md"],
   ["Start here", "recipes", "Starter recipes", "docs/recipes/index.md"],
@@ -397,6 +399,8 @@ export function docs(output) {
  checkPages();
  const rev = builtRevision();
  const gameFrames = new Map([
+  ["examples/meridian/windows.png", "media/meridian-d3d12.png"],
+  ["examples/meridian/web.png", "media/meridian-webgpu.png"],
   ["docs/indirect-sun-4x.png", "media/indirect-sun-4x.png"],
   ["examples/game/counter.png", "media/night-shift-counter.png"],
   ["examples/game/salute.png", "media/night-shift-salute.png"]

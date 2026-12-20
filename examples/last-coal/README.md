@@ -1,5 +1,7 @@
 # The Last Coal
 
+This example uses experimental custom passes. [Meridian](../meridian/README.md) takes you through a level built on the stock path.
+
 [Light the fire](https://georgevibing.github.io/raysynapse/last-coal/?hearth&scatter&refraction&water&shore) · [Watch the recording](https://georgevibing.github.io/raysynapse/media/last-coal.mp4) · [Read the scene code](scene.hpp)
 
 A wood fire in a cast iron bowl. One simulation moves the hot gas, smoke, sparks and ash. The Windows and browser players share C++ scene code and Slang shaders. Build this experimental example from the source archive or main.

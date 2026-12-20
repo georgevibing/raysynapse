@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: MIT
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+
+const example = resolve(import.meta.dirname, '../meridian');
+const read = file => readFileSync(file, 'utf8');
+test('Meridian owns content and one optional material hook', () => {
+  const sources = readdirSync(example, {recursive:true}).filter(p => p.endsWith('.slang'));
+  assert.deepEqual(sources, ['silk.slang']);
+  const hook = read(join(example, sources[0]));
+  assert(hook.trim().split('\n').length < 40);
+  assert.match(hook, /void materialVertex\(/);
+  const externalPass = /setTargets|createRenderPipeline|RenderTarget|PassEncoder|CommandEncoder|customPass|beginRenderPass|ID3D12|WGPUDevice/i;
+  assert.doesNotMatch(read(join(example, 'main.cpp')) + hook, externalPass);
+  assert.match('encoder.beginRenderPass()', externalPass);
+});
+
+test('Generate each lighting choice into an existing marked project without Blender', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'meridian-'));
+  t.after(() => rmSync(dir, {recursive:true, force:true}));
+  for (const name of ['.raysynapse','shaders','levels','host']) mkdirSync(join(dir, name));
+  for (const name of ['.raysynapse/meridian','levels/meridian.glb']) writeFileSync(join(dir, name), '');
+  const generate = name => execFileSync(process.execPath, [join(example, 'create.mjs'), dir, name, '--reuse-level']);
+  for (const name of ['off','mirror','mist','return','glass']) {
+    generate(name);
+    const table = read(join(dir, 'raster.hpp'));
+    const build = read(join(dir, 'CMakeLists.txt'));
+    assert.equal(JSON.parse(read(join(dir, 'game.json'))).level, 'meridian.glb');
+    assert.equal(table.includes('glass = true'), ['glass','mist'].includes(name));
+    assert.equal(build.includes('engine_stage_reflections(game)'), name === 'mirror');
+    assert.equal(build.includes('engine_stage_ambient_occlusion(game)'), ['mist','return'].includes(name));
+    assert.equal(build.includes('engine_stage_indirect_light(game)'), name === 'return');
+    assert.equal(table.includes('fx.indirect = 1; fx.bounceRadius = 8;'), name === 'return');
+    assert.equal(build.includes('engine_stage_material(game NAME silk'), !['return','off'].includes(name));
+    assert.equal(build.includes('silk.slang VERTEX OCCLUSION)'), name === 'mist');
+    assert.equal(table.includes('16,.006f'), name === 'mist');
+    assert.equal(table.includes('output.hdr = false'), name === 'off');
+    assert.match(read(join(dir,'host/hud.hpp')), /for \(const auto& line : lines\)/);
+  }
+  assert.throws(() => generate('all'), /glass\|mist/);
+});

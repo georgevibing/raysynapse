@@ -2,6 +2,14 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Walk through Meridian
+
+20 December 2026 · Adoption P1.2 · [Meridian](../examples/meridian/README.md) on fba4e4e plus the example. Generate `../meridian`, run `./dev check --all --timeout 1200 --json` there and [compare the five views](../examples/meridian/stations.mjs). No renderer changes. The stock camera crosses from sun to shade and back, Space lights the instrument, C selects the survey views. The two-minute [replay](../examples/meridian/replay.mjs) completed on the RTX 4090 under D3D12 debug and hardware Chromium WebGPU on all tiers. At 1920 × 1080 High took 1.85 / 2.00 ms median through submission. Low capped at 1280 × 720. See the example for the complete table.
+
+The first terrain left a gap under the ridge. Extending the basin and adding a near heightfield closed it. Fixed survey views with temporal jitter had 2.04 to 5.88 codes RMS across 12 frames. With single sampling on the fixed cameras, all 15 station pairs agree at the two-code comparison threshold. The ridge and basalt floor have 0.02 and 0.05 codes temporal RMS. Doorway, armillary and keeper still exceed the one-code full-frame target at 3.13, 1.50 and 2.66 codes with the actors moving. The corresponding stationary windows stay within 0.5 code peak standard deviation. Those windows do not clear the full-frame gate. Follow retains temporal sampling. The first mist build missed `OCCLUSION` on the pennant. Both players named the missing program. The generator now requests it explicitly.
+
+Separate builds demonstrate incompatible lighting choices. Use the glass version for the lens. [Remaining gaps](roadmap.md#parked-issues) include thin ring edges, ground contact and the lack of simultaneous reflected and transmitted light. Next, check a motion-aware reference in the moving regions before accepting the static result.
+
 ## Check each contribution in a pair
 
 **20 December 2026 · adoption P1.2 · `a2297ae` with the compatibility fixes.** The Hills build lost the single-profile overload of `raster::quality(sky, scene)`. MSVC reproduced C2660. The restored call keeps the terrain path free of alternate profiles. Default frame 60 matched `e06b9db` byte for byte on Windows and hardware Chromium WebGPU on the RTX 4090. Windows `make check` now builds Hills and includes `engine-device-tests` in core CTest.

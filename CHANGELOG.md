@@ -4,6 +4,8 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ## [Unreleased](https://github.com/georgevibing/raysynapse/compare/v0.1.0-alpha.3...HEAD)
 
+- Play [Meridian](examples/meridian/README.md), a Blender observatory with a lamp to light, three animated characters and separate stock lighting options on Windows and WebGPU.
+
 ### Changed
 
 - Restore the single-profile starter helper used by Hills. The GPU option check now compares every feature pair with each effect switched off separately.
