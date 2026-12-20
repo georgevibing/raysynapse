@@ -34,7 +34,26 @@
 
 **Failed trials, fix round 1.** A glass occluder post at the first position never triggered the nearer-surface fallback; the second did. A clear pane changed the frame by under 8 codes, so the pane is tinted. Edge crossings on the tinted pane were 3.8 px off on green, so the check reads red. With white top bands, swapping the two colour maps moved the sheen and specular spheres by only 0.45 and 0.14 codes. The top bands now differ (2.70 and 2.89 codes), and the control also swaps the transmission and specular maps.
 
-**Next check.** Draw the lobes with GPU skinning on both backends, draw lobe maps in animated models, and measure the copy on the MacBook Air.
+**Fix round 2 · 20 December 2026.** After the second review. Merged `stock-baseline` at `db34f7c` and regenerated the API digest. Glass shadows are binary: a lobed caster casts none when `1 − transmission × (1 − metallic)` is below 0.5 and a full one otherwise. The 4 × 4 dither of fix round 1 showed a diagonal hatch on shadow pages and a dot grid on sun cascades that hopped when the camera moved 7 cm; it is removed, with no partial-shadow option ([before and after](lobe-shadows.png)).
+
+| Check | Result |
+|---|---|
+| Kit check `--lobes`, D3D12 debug layer and Chromium WebGPU, RTX 4090 | Shadow strength on the sun map, pages and cascades: opaque and cloth 1.000, glass 0.001, a caster of strength 0.45 0.001 and one of 0.55 1.000 (limit 0.1 from 0 or 1). Controls: lobes off, glass without a shadow and the partial rule each miss by more than 0.1. Globe resized, drawn after the pipeline grows from 640 × 360 to 960 × 540, 0.08 codes from the bounded offset (limit 3). Sheen sphere 0.04 to 0.06 codes in every row (limit 0.2, added this round) |
+| Faults, each rebuilt on both backends | Threshold moved to 0.4 and to 0.6, and every lobed caster full: each fails on both. Sheen without terminator softening: 0.33 codes, fails on both. D3D12 scene copy views not rewritten after a grow: the device is lost at globe resized and the check fails. WebGPU resize keeping the first scene copy: 38.88 codes, fails |
+| `engine-frame-tests`, `engine-byte-tests`, `engine-material-tests` | `render::appendStatic` and the actor import move lobe maps with the textures; each assertion fails with its rebase removed. A library commit keeps or replaces the glTF anisotropy strength, rotation and direction map together; this test needs `ENGINE_BUILD_EDITOR` or `ENGINE_MATERIAL_JSON` and fails with the map dropped |
+| WebGPU limits | The lobed pass counts the sampled textures of the layouts it creates (14 with shadow pages) instead of a fixed 14 |
+
+**Live edit, indicative.** `examples/starter/review/live.mjs` on D3D12, twice at this revision and twice at `b87666d`, the stock base the review named, one after another with nothing else of mine running. Other agents share the GPU and CPU; I could not control them. The glass crate, which restarts the renderer once, was on screen in 0.5 and 0.4 s (the 3.3 s of fix round 1 was not repeated). Every shader save restarts the renderer, so after the glass crate it builds the lobed programs again; fix round 1 said it did not, which was wrong. The shader steps were over the 2 s budget with and without lobes:
+
+| Step | With lobes on, two runs | `b87666d`, no lobed model, two runs |
+|---|---|---|
+| A surface shader | 3.1, 3.3 s | 3.8, 2.7 s |
+| The shader corrected | 1.8, 1.8 s | 2.3, 3.7 s |
+| A shader that moves vertices | 2.1, 2.4 s | 2.5, 2.5 s |
+
+The lobed programs add no time above the run-to-run spread, so they are still built with the renderer. The miss against the 2 s budget is the stock restart's. Each tree had one unrelated step that did not answer in one run (a game.json or model save).
+
+**Next check.** Draw the lobes with GPU skinning on both backends and measure the copy on the MacBook Air.
 
 ## Agent API digest, compiled recipes, llms.txt and Linux software WebGPU
 
