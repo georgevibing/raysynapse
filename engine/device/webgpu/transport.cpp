@@ -145,6 +145,14 @@ struct Pipeline::Impl final : MapScene {
     };
     std::unique_ptr<Overlay> overlay;
     std::filesystem::path shaderDirectory;
+    // Only the camera fragment program reads the diffuse grid. Keep the
+    // original programs for vertex, light, shadow and supplied-panel passes.
+    wgpu::ShaderModule scenePixel(const Quality& quality, std::string name) const {
+        if (quality.diffuseGrid && quality.photometric && !quality.indirectSurfaces)
+            name.insert(0, "grid-");
+        return shader(shaderDirectory, name.c_str());
+    }
+
     std::vector<wgpu::TextureView> sceneViews;
     std::vector<uint8_t> modes;
     std::vector<render::Format> formats;
@@ -355,10 +363,10 @@ struct Pipeline::Impl final : MapScene {
         const wgpu::SamplerDescriptor sampling{.magFilter = wgpu::FilterMode::Linear,
                                                .minFilter = wgpu::FilterMode::Linear};
         clamp = gpu.CreateSampler(&sampling);
-        const auto load = [&](std::string name) {
+        const auto load = [&](std::string name, bool cameraPixel = false) {
             if (quality.photometric && name.ends_with("-ps"))
                 name.insert(0, quality.atmosphere ? "atmosphere-" : "physical-");
-            return shader(cfg.shaderDirectory, name.c_str());
+            return cameraPixel ? scenePixel(quality, std::move(name)) : shader(shaderDirectory, name.c_str());
         };
         constexpr std::array outputs{HDR, HDR};
         lightStates = pipelines({pipelineLayout({lightLayout, materialLayout}), load("light-vs"),
@@ -373,9 +381,10 @@ struct Pipeline::Impl final : MapScene {
         const auto vertex = quality.differentialMotion      ? "physical-motion-scene-vs"
                             : quality.directionalRefinement ? "pages-scene-vs"
                                                             : "scene-vs";
-        const auto vs = load(vertex), ps = load(quality.differentialMotion ? "motion-scene-ps"
-                                                : reflecting                ? "reflect-" + scenePass
-                                                                            : scenePass);
+        const auto vs = load(vertex);
+        const auto ps = load(quality.differentialMotion ? "motion-scene-ps"
+                             : reflecting                ? "reflect-" + scenePass
+                                                         : scenePass, true);
         Program program{shaders, vs, ps, outputs, "vsScene", "psScene"};
         program.samples = camera.samples;
         reverse = quality.reversedDepth;
@@ -396,14 +405,14 @@ struct Pipeline::Impl final : MapScene {
             layers = pipelines(count);
         }
         if (quality.jointFiltering) {
-            const auto shaderModule = load("joint-ps");
+            const auto shaderModule = load("joint-ps", true);
             Program joint{shaders, vs, shaderModule, outputs, "vsScene", "psScene"};
             joint.samples = camera.samples;
             joint.reversed = reverse;
             integrated = pipelines(joint);
         }
         if (quality.sampleCutouts) {
-            const auto coverage = load("coverage-" + scenePass);
+            const auto coverage = load("coverage-" + scenePass, true);
             Program cutouts{shaders, vs, coverage, outputs, "vsScene", "psScene"};
             cutouts.samples = camera.samples;
             cutouts.reversed = reverse;
@@ -449,8 +458,9 @@ struct Pipeline::Impl final : MapScene {
                                    host("light"), outputs, "vsLight", "psLight"});
             // The terrain layer program has no occlusion variant: layered ground is drawn
             // without darkening, and still occludes through its depth.
-            const auto surface = host(std::string(quality.ambientOcclusion && !terrain ? "occlusion-" : "") +
-                                      (quality.shadowPages ? detail::pageProgram(quality) : "scene"));
+            const auto pass = std::string(quality.ambientOcclusion && !terrain ? "occlusion-" : "") +
+                              (quality.shadowPages ? detail::pageProgram(quality) : "scene");
+            const auto surface = scenePixel(quality, detail::materialProgram(name, pass.c_str()));
             Program colour{terrain ? layered(sceneLayout) : shaders, moves ? moved("scene", "") : vs, surface, outputs,
                            "vsScene", "psScene"};
             colour.reversed = reverse;
@@ -808,7 +818,7 @@ struct Pipeline::Impl final : MapScene {
         const auto make = [&](const wgpu::BindGroupLayout& maps, const char* prefix,
                               Camera::Surface& states, std::optional<Sides>& inspection) {
             const auto shaders = pipelineLayout({sceneLayout, materialLayout, maps});
-            const auto surface = shader(shaderDirectory, (prefix + pass + "-ps").c_str());
+            const auto surface = scenePixel(quality, prefix + pass + "-ps");
             Program material{shaders, vs, surface, outputs, "vsScene", "psScene"};
             material.reversed = reverse;
             material.samples = camera.samples;

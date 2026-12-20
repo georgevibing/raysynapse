@@ -1054,12 +1054,17 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char* roomDraw(unsigned index) try {
 double workingBytes = 0;
 extern "C" EMSCRIPTEN_KEEPALIVE double roomBytes() { return workingBytes; }
 extern "C" EMSCRIPTEN_KEEPALIVE const char* roomTime(unsigned mode, unsigned bound, unsigned moving,
-                                                   unsigned tick) try {
+                                                   unsigned tick, unsigned draws) try {
     static std::unique_ptr<roomcheck::Cost> trial;
     if (!tick) {
         trial.reset();
-        const roomcheck::Trial config{roomcheck::modes.at(mode), bound, moving != 0};
+        const roomcheck::Trial config{roomcheck::modes.at(mode), bound, moving != 0, draws};
         trial = std::make_unique<roomcheck::Cost>("/shaders", config);
+    }
+    if (draws) {
+        const char* status = trial->scaleDraw(tick);
+        workingBytes = double(trial->pipeline->diffuseBytes());
+        return status;
     }
     trial->draw(tick);
     workingBytes = double(trial->pipeline->diffuseBytes());

@@ -43,9 +43,16 @@ int main() try {
             if (!text.contains(optionNames[unsigned(option)]))
                 throw;
         }
-        for (auto r : requirements)
-            if (r.option == option)
-                request[r.needed] = true;
+        // A runtime switch can require a reserved pass which itself requires
+        // a particular camera. Enable the full chain before removing one link.
+        for (unsigned depth = 0; depth < size; ++depth) {
+            bool changed = false;
+            for (auto r : requirements)
+                if (request[r.option] && !request[r.needed])
+                    changed = request[r.needed] = true;
+            if (!changed)
+                break;
+        }
         request.checkRequirements();
         request[needed] = false;
         try {
@@ -79,11 +86,12 @@ int main() try {
         throw std::runtime_error("Accepted simultaneous occlusion and reflections");
     } catch (const std::invalid_argument&) {}
     Effects fx;
-    if (fx.diffuseLight != DiffuseLight::off || fx.diffuseSamples != 8)
+    if (q.diffuseGrid || fx.diffuseLight != DiffuseLight::off || fx.diffuseSamples != 8)
         throw std::runtime_error("Scene lighting must be opt-in");
     fx.diffuseLight = DiffuseLight::automatic;
     for (unsigned scenario = 0; scenario < 3; ++scenario) {
         Quality request;
+        request.diffuseGrid = true;
         request.photometric = scenario != 0;
         request.indirectSurfaces = scenario == 1;
         if (scenario == 2)
@@ -92,13 +100,13 @@ int main() try {
             frameOptions(rasterOptions(request), fx, false).check();
             throw std::runtime_error("Accepted incompatible scene lighting");
         } catch (const std::invalid_argument& error) {
-            if (!std::string_view(error.what()).contains("Effects::diffuseLight"))
+            if (!std::string_view(error.what()).contains("Quality::diffuseGrid"))
                 throw;
         }
     }
     for (auto mode : {DiffuseLight::low, DiffuseLight::shared, DiffuseLight::automatic}) {
         fx.diffuseLight = mode;
-        frameOptions(rasterOptions({.photometric = true}), fx, false).check();
+        frameOptions(rasterOptions({.photometric = true, .diffuseGrid = true}), fx, false).check();
     }
     fx.diffuseLight = DiffuseLight::off;
     fx.exposure.mode = ExposureMode::automatic;

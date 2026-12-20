@@ -228,8 +228,11 @@ struct TransportStates {
             reflectTable = fogVolume + 1;
             reflectConstants = fogVolume + 2;
         }
-        const auto pixel = [&](std::string name) {
-            return dir / ((sky ? "atmosphere-" : physical ? "physical-" : "") + name + "-ps.dxil");
+        // Only camera pixel shaders read the diffuse grid. Keep the original
+        // binaries for unreserved profiles and every other pass.
+        const std::string grid = quality.diffuseGrid && physical && !trace && !quality.indirectSurfaces ? "grid-" : "";
+        const auto pixel = [&](const std::string& name, const std::string& prefix = {}) {
+            return dir / (prefix + (sky ? "atmosphere-" : physical ? "physical-" : "") + name + "-ps.dxil");
         };
         // Ambient occlusion has its own camera programs. The stock ones stay as they are.
         const std::string scene = std::string(quality.indirectSurfaces ? "indirect-" : "") +
@@ -239,18 +242,17 @@ struct TransportStates {
                             : quality.directionalRefinement ? "pages-scene-vs.dxil"
                             : physical                      ? "physical-scene-vs.dxil"
                                                             : "scene-vs.dxil";
-        const Shader vs(dir / vertex), ps(pixel(quality.differentialMotion ? "motion-" + scene
-                                                : reflect                   ? "reflect-" + scene
-                                                                            : scene));
+        const auto passName = quality.differentialMotion ? "motion-" + scene : reflect ? "reflect-" + scene : scene;
+        const Shader vs(dir / vertex), ps(pixel(passName, grid));
         std::optional<Shader> coverage, filter;
         if (quality.jointFiltering) {
-            filter.emplace(pixel("joint"));
+            filter.emplace(pixel("joint", grid));
             integrated.emplace();
         }
         if (quality.separateCoverage)
             alternate.emplace();
         if (quality.sampleCutouts) {
-            coverage.emplace(pixel("coverage-" + scene));
+            coverage.emplace(pixel("coverage-" + scene, grid));
             masked.emplace();
         }
         if (quality.layerInspection) {
@@ -315,8 +317,8 @@ struct TransportStates {
             }
         }
         for (const auto& name : quality.shaders) {
-            const auto program = [&](const char* pass) {
-                return Shader(dir / (detail::materialProgram(name, pass) + ".dxil"));
+            const auto program = [&](const char* pass, const std::string& prefix = {}) {
+                return Shader(dir / (prefix + detail::materialProgram(name, pass) + ".dxil"));
             };
             auto& host = hosts.emplace_back();
             // A host shader staged with VERTEX moves vertices in every pass that draws it.
@@ -331,7 +333,7 @@ struct TransportStates {
             const std::string camera = quality.ambientOcclusion && name == terrainLayersShader
                                            ? scene.substr(std::string_view("occlusion-").size())
                                            : scene;
-            const Shader surface(program(camera.c_str())), sunVs(vertexProgram("light", "light-vs.dxil")),
+            const Shader surface(program(camera.c_str(), grid)), sunVs(vertexProgram("light", "light-vs.dxil")),
                 sun(program("light"));
             if (quality.layerInspection)
                 host.layers.emplace();
@@ -387,7 +389,7 @@ struct TransportStates {
             // The lobe programs have no occlusion variant: with ambient occlusion lobed surfaces
             // draw unoccluded (docs/ambient-occlusion.md), so the name drops the occlusion prefix.
             const std::string lobePass = pages ? std::string(detail::pageProgram(quality)) : std::string("scene");
-            const Shader surface(dir / ("lobes-" + lobePass + "-ps.dxil"));
+            const Shader surface(dir / (grid + "lobes-" + lobePass + "-ps.dxil"));
             if (quality.layerInspection)
                 lobed.layers.emplace();
             for (size_t side = 0; side < 2; ++side) {

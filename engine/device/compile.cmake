@@ -18,5 +18,13 @@ function(engine_shader output directory name source entry stage)
             -I "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../.."
             -target "${format}" -matrix-layout-column-major -O2 ${flags} ${ARGN} -o "${file}"
         DEPENDS ${deps} ${ENGINE_SHADER_DEPENDS} VERBATIM)
+    # Remember the exact camera recipe, including host shader includes. Only an
+    # explicitly staged target will build and package its grid variants.
+    if(entry STREQUAL "psScene" AND "-DPHOTOMETRIC=1" IN_LIST ARGN AND
+       NOT "-DINDIRECT_SURFACES=1" IN_LIST ARGN AND NOT "-DRAY=1" IN_LIST ARGN AND
+       NOT "-DDIFFUSE_GRID=1" IN_LIST ARGN)
+        set_property(GLOBAL PROPERTY "ENGINE_GRID_${file}" "grid-${name};${source};${entry};${stage};${ARGN}")
+        set_property(GLOBAL PROPERTY "ENGINE_GRID_DEPS_${file}" "${ENGINE_SHADER_DEPENDS}")
+    endif()
     set(${output} "${file}" PARENT_SCOPE)
 endfunction()

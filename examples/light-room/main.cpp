@@ -18,8 +18,8 @@ class LightRoom final : public host::Game {
     float time = 0;
 
     static gpu::Quality quality() {
-        return {.shadowResolution = 2048, .photometric = true, .shadowPages = 4,
-                .pageSize = 1024, .outputPass = true, .bloomPyramid = true, .sunCascades = 4, .sunDistance = 80};
+        return {.shadowResolution = 2048, .photometric = true, .shadowPages = 4, .pageSize = 1024, .outputPass = true,
+                .bloomPyramid = true, .sunCascades = 4, .sunDistance = 80, .diffuseGrid = true};
     }
 
     struct Slider {

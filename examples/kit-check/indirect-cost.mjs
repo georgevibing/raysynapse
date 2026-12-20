@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Both backends replay Cost::draw, including camera, pose, High and the timing probes.
 import assert from 'node:assert/strict';
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PNG } from 'pngjs';
 
@@ -39,7 +39,7 @@ async function time({ id, moving, samples, probe }) {
         };
       }
       const start = performance.now();
-      const state = window.roomTime(id, samples, moving, i);
+      const state = window.roomTime(id, samples, moving, i, 0);
       const submitted = performance.now() - start;
       const selection = window.technique(state);
       working = Math.max(working, window.roomBytes());
@@ -77,6 +77,26 @@ async function time({ id, moving, samples, probe }) {
   await queue.onSubmittedWorkDone();
   if (window.errors.length) throw Error(window.errors.join('\n'));
   return probe ? { active, firstMs, working } : { active, samples, moving, bytes, working, cpu, gpu };
+}
+
+// Supplemental memory samples only. Use the same buffer accounting as the room.
+async function memory({ id, draws }) {
+  const d = window.device, buffer = d.createBuffer.bind(d);
+  let bytes = 0, working = 0, active;
+  d.createBuffer = desc => {
+    bytes += Number(desc.size);
+    return buffer(desc);
+  };
+  try {
+    for (let tick = 0; tick < 6; ++tick) {
+      active = window.technique(window.roomTime(id, 8, 0, tick, draws));
+      if (!active || active === 'refused') break;
+      working = Math.max(working, window.roomBytes());
+    }
+    await d.queue.onSubmittedWorkDone();
+    if (!active || window.errors.length) throw Error(window.errors.join('\n') || 'No scale result');
+    return { active, working, bytes };
+  } finally { d.createBuffer = buffer; }
 }
 
 function checkProbe(out, moving, mode) {
@@ -135,6 +155,15 @@ export async function captureCost(serve, player, out) {
         for (let i = 0; i < modes.length; ++i) await run(repeat % 2 ? modes.length - i - 1 : i, moving, 8, repeat);
       for (const samples of [4, 16]) await run(1, 1, samples, repeat);
     }
+    for (let repeat = 0; repeat < 4; ++repeat) {
+      const draws = repeat === 3 ? 65 : 63;
+      for (let i = 0; i < modes.length; ++i) {
+        const id = repeat % 2 ? modes.length - i - 1 : i;
+        const result = await page.evaluate(memory, { id, draws });
+        const row = { draws, triangles: 106528, mode: modes[id], repeat, ...result };
+        appendFileSync(join(out, 'scale.jsonl'), JSON.stringify(row) + '\n');
+      }
+    }
     assert.deepEqual(await page.evaluate(() => window.errors), []);
   } finally { await close(); }
 }
@@ -144,6 +173,44 @@ function stats(xs) {
   assert(xs.every(x => Number.isFinite(x) && x >= 0));
   const values = xs.toSorted((a, b) => a - b);
   return [(values[179] + values[180]) / 2, values[341], values[356], values[359]];
+}
+
+function checkScale(out, failures) {
+  const path = join(out, 'scale.jsonl');
+  if (!existsSync(path)) {
+    console.log('Scale memory unmeasured in this capture');
+    return;
+  }
+  const rows = readFileSync(path, 'utf8').trim().split(/\r?\n/).map(line => JSON.parse(line));
+  assert.equal(rows.length, 16);
+  const results = [];
+  for (let repeat = 0; repeat < 4; ++repeat) {
+    const draws = repeat === 3 ? 65 : 63;
+    const find = mode => rows.find(r => r.repeat === repeat && r.draws === draws && r.mode === mode);
+    const off = find('off');
+    assert(off && off.active === 'off' && off.working === 0 && off.bytes > 0, 'Missing scale off control');
+    for (const mode of modes) {
+      const row = find(mode);
+      assert(row && row.triangles === 106528, 'Missing scale sample for ' + mode);
+      const { active, working, bytes } = row;
+      const key = ['scale', draws, mode, repeat].join('-');
+      if (draws === 65 && mode !== 'off') {
+        assert.equal(active, 'refused', key + ' must refuse at the 64-draw limit');
+        results.push(row);
+        console.log(key, active);
+        continue;
+      }
+      if (mode === 'automatic') assert(['surface', 'rayTraced'].includes(active));
+      else assert.equal(active, mode === 'off' ? 'off' : 'surface');
+      assert(bytes > 0 && (mode === 'off' || working > 0));
+      const allocationDelta = bytes - off.bytes, limit = active === 'rayTraced' ? 256e6 : 128e6;
+      const pass = Math.max(working, allocationDelta) <= limit;
+      if (!pass) failures.push(key);
+      results.push({ ...row, allocationDelta, limit, pass });
+      console.log(key, active, working, allocationDelta, limit, pass);
+    }
+  }
+  writeFileSync(join(out, 'scale.json'), JSON.stringify(results, null, 2) + '\n');
 }
 
 export function checkCost(out) {
@@ -182,5 +249,6 @@ export function checkCost(out) {
     console.log(JSON.stringify(result, (_, v) => typeof v === 'number' ? +v.toFixed(5) : v));
   }
   writeFileSync(join(out, 'timing.json'), JSON.stringify(results, null, 2) + '\n');
+  checkScale(out, failures);
   if (failures.length) throw Error('Room cost misses: ' + failures.join(', '));
 }

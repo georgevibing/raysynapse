@@ -37,6 +37,7 @@ struct Check {
         q.ambientOcclusion = pair.has(occlusionField);
         q.screenReflections = pair.has(reflections);
         q.indirectSurfaces = pair.has(indirect);
+        q.diffuseGrid = pair.has(diffuse);
         q.lobes = pair.has(lobes) || pair.has(cloth) || pair.has(brush);
         if (pair.has(cascades)) {
             q.sunCascades = 3;

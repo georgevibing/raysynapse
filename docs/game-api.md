@@ -61,7 +61,7 @@ For an already prepared `Quality::lobes` pipeline (`pipeline.hasLobes()`), set `
 | Glossy reflections and ambient occlusion together | Not supported yet | `Quality::screenReflections` with `Quality::ambientOcclusion` throws at construction naming both and asking you to turn one off. No program does both yet, and the occlusion must darken the environment fallback once and not the traced reflection, which needs its own check. Use one or the other. |
 | Glossy reflections and glass, cloth or brushed metal together | Not supported | `Quality::screenReflections` with `Quality::lobes` throws at construction naming both: lobed surfaces have no reflection variant. Turn one of them off. |
 | Automatic exposure or an HDR display | [Exposure](exposure.md) and [HDR output](hdr-display.md) in a photometric Pipeline | Set `Quality::outputPass` and stage `engine_stage_output`. Photometric raster only: `Tracing::automatic` or `Tracing::required` throws naming both. `Effects::measurement` throws with either. Render targets stay SDR. |
-| [Indirect light from the scene](indirect-light.md#light-a-small-scene) | Photometric raster with `Effects::diffuseLight`. Tested separately with fog, AO, reflections, glass, cloth, brushed metal, surface and vertex programs, terrain, cascades and GPU poses. | Up to 64 draws including hidden slots. Keep `Quality::indirectSurfaces` off and `Quality::tracing` at raster. Automatic uses inline rays where available. Read `diffuseLight()` after submission. |
+| [Indirect light from the scene](indirect-light.md#light-a-small-scene) | Photometric raster with `Quality::diffuseGrid`, `engine_stage_diffuse_grid` last and `Effects::diffuseLight`. Tested separately with fog, AO, reflections, glass, cloth, brushed metal, surface and vertex programs, terrain, cascades and GPU poses. | Up to 64 draws including hidden slots. Keep `Quality::indirectSurfaces` off and `Quality::tracing` at raster. Automatic uses inline rays where available. Read `diffuseLight()` after submission. |
 | [Indirect light](indirect-light.md) from supplied walls and emitters | Photometric raster, `Quality::indirectSurfaces` and `engine_stage_indirect_light`. Sun map or soft pages, 1× or 4×, skinned receivers and render targets. Pair with ambient occlusion or [screen-space reflections](reflections.md). Stage both features on the same target | Refuses non-photometric, automatic or required tracing, atmosphere, host shaders (including the starter and terrain layers), differential motion, sample cutouts, joint filtering, directional refinement and compact or hard page filters. Supply blockers too. Empty removes the dynamic return. |
 | `Quality::indirectSurfaces` with other raster settings or fog | Refused by name | Construction rejects `Quality::alternateRaster`, `Quality::separateCoverage`, `Quality::materialMaps` (live replacement), `Quality::computeBend` and `Quality::fogTile` (volumetric fog). A draw rejects positive `Lighting::fogDensity` (simple fog). Disable the conflicting setting or use the stock gather. |
 | [Indirect light work limit](indirect-light.md#cost-and-limits) | `Effects::indirectGrid`² × reflecting or emitting rectangles × all rectangles ≤ 256 per active draw | Before the cap, 32 panels cost 9.71 / **38.4** / 154.8 ms at grids 2 / 4 / 8 (RTX 4090 D3D12 camera, 1672 × 941, 1×). The default grid 4 target stays **2.0 ms**. All three lists now throw naming `Effects::indirectGrid`. Reduce the grid or list. |
@@ -105,7 +105,7 @@ This table covers photometric raster. Ray tracing and non-photometric paths are 
 | Option or call | Use | Direct exclusions |
 |---|---|---|
 | `Quality::shadowResolution` | Map side, 32 to 8192 | — |
-| `Quality::tracing` | Only raster covered | `Effects::diffuseLight` |
+| `Quality::tracing` | Only raster covered | `Quality::diffuseGrid` |
 | `Quality::computeBend` | Supply the bend field and packed motion | `Quality::indirectSurfaces`, `Pipeline::setTerrainLayers`, `Quality::alternateRaster`, `Pipeline::setTargets`, `Pipeline::setTriangleOrder`, `Pipeline::edit`, `Quality::skinning`, `Quality::lobes` |
 | `Quality::sceneSamples` | One or four samples | — |
 | `Quality::photometric` | Required for this table | — |
@@ -133,7 +133,8 @@ This table covers photometric raster. Ray tracing and non-photometric paths are 
 | `Quality::fogSlices` | Depth samples in that grid | — |
 | `Quality::bloomPyramid` | Requires `Quality::outputPass`. Stage output before bloom | — |
 | `Quality::screenReflections` | Stage the previous-frame tracer | `Quality::atmosphere`, `Quality::alternateRaster`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::directionalRefinement`, `Quality::pageFilter`, `Quality::ambientOcclusion`, `Quality::lobes` |
-| `Quality::indirectSurfaces` | Register opaque rectangles and stage indirect light | `Effects::diffuseLight`, `Quality::alternateRaster`, `Quality::separateCoverage`, `Quality::materialMaps`, `Quality::computeBend`, `Quality::fogTile`, `Quality::differentialMotion`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::directionalRefinement`, `Quality::pageFilter`, `Quality::shaders`, `Quality::atmosphere`, `Quality::lobes` |
+| `Quality::diffuseGrid` | Requires `Quality::photometric`. Use a photometric raster camera | `Quality::indirectSurfaces`, `Quality::tracing` |
+| `Quality::indirectSurfaces` | Register opaque rectangles and stage indirect light | `Quality::diffuseGrid`, `Quality::alternateRaster`, `Quality::separateCoverage`, `Quality::materialMaps`, `Quality::computeBend`, `Quality::fogTile`, `Quality::differentialMotion`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::directionalRefinement`, `Quality::pageFilter`, `Quality::shaders`, `Quality::atmosphere`, `Quality::lobes` |
 | `Quality::sunCascades` | One to four fitted cascades | — |
 | `Quality::sunDistance` | Positive metres with sunCascades | — |
 | `Effects::center` | Focus of the directional map | — |
@@ -169,7 +170,7 @@ This table covers photometric raster. Ray tracing and non-photometric paths are 
 | `Effects::fog` | Requires `Quality::fogTile`. Reserve the grid or disable fog | — |
 | `Effects::screenReflections` | Requires `Quality::screenReflections`. Reserve reflection history or use default settings | — |
 | `Effects::disableLobes` | Requires `Quality::lobes`. Leave disableLobes false on a plain pipeline | — |
-| `Effects::diffuseLight` | Requires `Quality::photometric`. Use a photometric raster camera | `Quality::indirectSurfaces`, `Quality::tracing` |
+| `Effects::diffuseLight` | Requires `Quality::diffuseGrid`. Reserve the grid programs and stage engine_stage_diffuse_grid | — |
 | `Effects::diffuseSamples` | 4, 8 or 16 area samples per emitter | — |
 | `Effects::indirectGrid` | One to eight cells per dimension | — |
 | `Pipeline::setTerrainLayers` | Name terrain_layers in Quality::shaders | `Quality::computeBend`, `Quality::materialMaps`, `Quality::alternateRaster`, `Quality::atmosphere` |

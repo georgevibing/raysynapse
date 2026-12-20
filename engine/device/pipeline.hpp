@@ -119,6 +119,8 @@ struct Quality {
     // Fitted cascades at construction. Zero for both leaves page selection to the caller.
     unsigned sunCascades = 0;
     float sunDistance = 0; // Metres. A zero shadowPages count reserves one page per cascade.
+    // Stage engine_stage_diffuse_grid after camera and material programs.
+    bool diffuseGrid = false;
 };
 
 #ifdef ENGINE_STUDIO_BENCHMARK
@@ -177,7 +179,7 @@ struct Effects {
     float extent = 6;          // Half-width of the non-cascaded sun map in metres. One texel spans 2*extent/resolution metres.
     float bias = .002f;        // Receiver depth bias in metres for directional shadows.
     float penumbra = 1.5f;     // Shadow filter penumbra scale.
-    float indirect = 1;        // Single-bounce indirect diffuse light weight (0 disables).
+    float indirect = 1;        // Indirect diffuse light weight (0 disables).
     float bounceRadius = 1.5f; // World-space radius in metres for indirect bounce gathering.
     float feedback = .9f;      // Temporal accumulation weight in [0, 1).
     // Dynamic reflection strength (0 disables): DXR reflections when tracing, screen-space

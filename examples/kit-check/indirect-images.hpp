@@ -105,7 +105,9 @@ struct Images {
         }
         if (current != &next) {
             pipeline.reset();
-            pipeline = std::make_unique<gpu::Pipeline>(next, config, gpu::Quality{.photometric = true});
+            gpu::Quality q{.photometric = true};
+            q.diffuseGrid = true;
+            pipeline = std::make_unique<gpu::Pipeline>(next, config, q);
             current = &next;
         }
         gpu::Effects fx;

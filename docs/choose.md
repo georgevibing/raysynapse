@@ -20,7 +20,7 @@ In your game, edit `raster.hpp` and CMakeLists.txt. Save, rebuild with `./dev ch
 
 ### [Indirect light](indirect-light.md)
 
-**Scene lighting is off by default.** Try it in a small interior with a ceiling emitter. In `raster.hpp`, in `frame`, replace `fx.indirect = fx.bounceRadius = 0;` with `fx.indirect = 1; fx.diffuseLight = engine::gpu::DiffuseLight::shared;`. Keep the photometric pipeline and the existing shaders. The renderer uses the scene for visibility. No light rectangles or baked probes are required. Set `fx.indirect = 0` to disable the return. The [light room](../examples/light-room/README.md) shows the comparison.
+**Scene lighting is off by default.** Try it in a small interior with a ceiling emitter. Add `engine_stage_diffuse_grid(game)` after the last shader staging call in `CMakeLists.txt`. In `raster.hpp` add `q.diffuseGrid = true;` after `q.shaders = looks::shaders;` in `prepared`. In `frame` replace `fx.indirect = fx.bounceRadius = 0;` with `fx.indirect = 1; fx.diffuseLight = engine::gpu::DiffuseLight::shared;`. Keep the photometric pipeline and the existing shaders. The renderer uses the scene for visibility. No light rectangles or baked probes are required. Set `fx.indirect = 0` to disable the return. The [light room](../examples/light-room/README.md) shows the comparison.
 
 ### [Glass, cloth and metal](meshes.md)
 

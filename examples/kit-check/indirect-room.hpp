@@ -15,6 +15,7 @@ namespace roomcheck {
 using namespace engine;
 using glm::vec3;
 inline constexpr unsigned width = 320, height = 180;
+inline constexpr unsigned scaleTriangles = 106528;
 
 struct Room {
     render::Scene scene;
@@ -29,12 +30,32 @@ struct Room {
     static glm::mat4 lamp(float phase) {
         return glm::rotate(at({1.4f * phase, 3.98f, 0}), glm::radians(90.f), vec3(1, 0, 0));
     }
-    explicit Room(bool enclosure = false) {
+    explicit Room(bool enclosure = false, unsigned draws = 0) {
         render::MeshBuilder b;
         const auto white = b.material({.name = "White", .base = {.72f, .72f, .72f, 1}, .roughness = 1});
         const auto red = b.material({.name = "Red", .base = {.65f, .035f, .025f, 1}, .roughness = 1});
         const auto green = b.material({.name = "Green", .base = {.04f, .52f, .06f, 1}, .roughness = 1});
         const auto panel = b.material({.name = "Panel", .base = {0, 0, 0, 1}, .emissive = vec3(12)});
+        if (draws) {
+            // Separate indexed meshes. Split two tiles in half for the refusal
+            // control, preserving triangle count, coverage and lighting.
+            for (unsigned i = 0; i < 60; ++i) {
+                const unsigned parts = draws == 65 && i < 2 ? 2 : 1;
+                const float w = .6f / float(parts);
+                for (unsigned j = 0; j < parts; ++j) {
+                    const vec3 p(-3 + .6f * float(i % 10) + w * (float(j) + .5f), 0, 2.5f - float(i / 10));
+                    b.mesh(b.geometry(render::plane(w, 1, 28 / parts, 30)), white,
+                           glm::rotate(at(p), glm::radians(-90.f), vec3(1, 0, 0)));
+                }
+            }
+            for (const float x : {-1.5f, 1.5f})
+                b.mesh(b.geometry(render::plane(3, 4, 31, 46)), white, at({x, 2, -3}));
+            b.mesh(b.geometry(render::plane(1.6f, 1.4f, 12, 1)), panel, lamp(0));
+            scene = b.finish();
+            if (scene.draws.size() != draws || scene.indices.size() != 3 * scaleTriangles)
+                throw std::logic_error("Unexpected scale scene geometry");
+            return;
+        }
         const auto box = [&](auto material, vec3 centre, vec3 size) {
             return unsigned(b.mesh(b.geometry(render::box(size.x, size.y, size.z)), material, at(centre)).index());
         };
@@ -102,6 +123,7 @@ struct Trial {
     Mode mode;
     unsigned samples;
     bool moving;
+    unsigned draws = 0;
 };
 inline constexpr std::array modes{Mode::off, Mode::shared, Mode::automatic, Mode::low};
 inline constexpr std::array names{"off", "shared", "automatic", "low"};
@@ -111,8 +133,9 @@ struct Cost {
     Room room;
     Trial trial;
     std::unique_ptr<gpu::Pipeline> pipeline;
-    Cost(const std::filesystem::path& shaders, Trial test) : trial(test) {
+    Cost(const std::filesystem::path& shaders, Trial test) : room(false, test.draws), trial(test) {
         gpu::Quality q{.shadowResolution = 2048, .photometric = true};
+        q.diffuseGrid = true;
         q.outputPass = q.bloomPyramid = true;
         q.sunCascades = 4;
         q.sunDistance = 80;
@@ -127,7 +150,8 @@ struct Cost {
 
     void draw(unsigned tick) {
         const float phase = trial.moving ? .5f - .5f * std::cos(float(tick) * glm::pi<float>() / 60) : 0;
-        room.move(phase, phase);
+        if (!trial.draws)
+            room.move(phase, phase);
         gpu::Effects fx;
         fx.diffuseLight = trial.mode;
         fx.diffuseSamples = trial.samples;
@@ -139,6 +163,18 @@ struct Cost {
         render::ViewInput view{.camera = camera(), .width = 1920, .height = 1080, .time = float(tick) / 60,
                                .sampling = render::Sampling::temporal, .cut = tick == 0};
         pipeline->draw(view, lighting(), fx);
+    }
+
+    const char* scaleDraw(unsigned tick) {
+        try {
+            draw(tick);
+            return active(*pipeline);
+        } catch (const std::invalid_argument& e) {
+            if (trial.draws != 65 || trial.mode == Mode::off ||
+                !std::string_view(e.what()).contains("Effects::diffuseLight needs at most 64 draws"))
+                throw;
+            return "refused";
+        }
     }
 };
 
@@ -220,6 +256,32 @@ inline void cost(const std::filesystem::path& shaders, const std::filesystem::pa
                 run({modes[repeat % 2 ? modes.size() - 1 - i : i], 8, moving}, repeat);
         for (unsigned bound : {4u, 16u})
             run({Mode::shared, bound, true}, repeat);
+    }
+
+    // Keep the larger fixture and its allocations out of every timing trial.
+    std::ofstream scale(out / "scale.jsonl");
+    for (unsigned repeat = 0; repeat < 4; ++repeat) {
+        const unsigned draws = repeat == 3 ? 65 : 63;
+        for (unsigned i = 0; i < modes.size(); ++i) {
+            const auto mode = modes[repeat % 2 ? modes.size() - 1 - i : i];
+            Cost c(shaders, {mode, 8, false, draws});
+            auto& p = *c.pipeline;
+            if (!p.adapter().contains("4090"))
+                throw std::runtime_error("Expected RTX 4090, got " + p.adapter());
+            std::uint64_t peak = 0, working = 0;
+            std::string_view selected;
+            for (unsigned tick = 0; tick < 6; ++tick) {
+                selected = c.scaleDraw(tick);
+                if (selected == "refused")
+                    break;
+                peak = std::max(peak, p.benchmarkSample().videoBytes);
+                working = std::max(working, p.diffuseBytes());
+            }
+            scale << "{\"draws\":" << draws << ",\"triangles\":" << scaleTriangles << ",\"mode\":\""
+                  << name(mode) << "\",\"active\":\"" << selected << "\",\"repeat\":" << repeat
+                  << ",\"working\":" << working << ",\"bytes\":" << peak << "}\n" << std::flush;
+            if (!scale) throw std::runtime_error("Could not save scale.jsonl");
+        }
     }
 }
 #endif
