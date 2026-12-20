@@ -91,9 +91,14 @@ test("the starter game and District are hosted under their own paths and check t
     assert.match(page,/src="\.\/host\.js"/);
     assert.doesNotMatch(page,/(?:src|href)="\//);
     // Each hosted game carries the licences of what is built into it.
-    for (const file of ["NOTICES.txt","RaySynapse.txt","GLM.txt","stb_truetype.txt","BasisUniversal.txt","Emscripten.txt","Emdawnwebgpu.txt","fonts-OFL.txt"])
+    for (const file of ["NOTICES.txt","RaySynapse.txt","GLM.txt","stb_truetype.txt","Emscripten.txt","Emdawnwebgpu.txt","fonts-OFL.txt"])
       assert.ok(statSync(output+game+"/licenses/"+file).size > 0, game+"/licenses/"+file);
-    assert.doesNotMatch(readFileSync(output+game+"/licenses/NOTICES.txt","utf8"),/was not found/);
+    const notices=readFileSync(output+game+"/licenses/NOTICES.txt","utf8");
+    assert.doesNotMatch(notices,/was not found/);
+    // The texture transcoder is optional. Its licence ships exactly when the build has it.
+    const transcoder=!/^ENGINE_BASIS_TRANSCODER:[^=]*=(?:OFF|FALSE|NO|0)\s*$/im.test(readFileSync("out/"+game+"-web/CMakeCache.txt","utf8"));
+    assert.equal(existsSync(output+game+"/licenses/BasisUniversal.txt"),transcoder,game+" Basis Universal licence");
+    assert.equal(/Basis Universal/.test(notices),transcoder);
   }
   // The download a player waits for. The guides state it.
   assert.ok(statSync(output+"district/game.data").size < 10*1024*1024);
