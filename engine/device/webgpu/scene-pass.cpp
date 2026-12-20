@@ -628,6 +628,8 @@ void ScenePass::draw(const RenderPassEncoder& pass, std::span<const unsigned> id
                 active = side;
             }
             pass.SetBindGroup(1, m.maps);
+            if (m.lobes)
+                pass.SetBindGroup(3, m.lobes);
         },
         [&](unsigned id, unsigned firstIndex, unsigned indexCount, unsigned copies) {
             if (active == 2)

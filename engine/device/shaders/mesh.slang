@@ -17,6 +17,28 @@ float4 vertexColor(float4 packed) {
 [[vk::binding(2,1)]] Texture2D<float4> orm : register(t3);
 #ifdef LOBES
 #include "lobes.slang"
+// MaterialLobes maps, bound per material. Missing maps are white, or for the direction
+// (1, 0.5, 1): the factors then draw unchanged.
+[[vk::binding(0,3)]] Texture2D<float4> transmissionMap : register(t0,space2);
+[[vk::binding(1,3)]] Texture2D<float4> sheenColourMap : register(t1,space2);
+[[vk::binding(2,3)]] Texture2D<float4> sheenRoughnessMap : register(t2,space2);
+[[vk::binding(3,3)]] Texture2D<float4> anisotropyMap : register(t3,space2);
+[[vk::binding(4,3)]] Texture2D<float4> specularMap : register(t4,space2);
+[[vk::binding(5,3)]] Texture2D<float4> specularColourMap : register(t5,space2);
+// Factors times maps as glTF defines them. The glTF anisotropy direction (red, green in the
+// tangent frame) turns detail.xy, and blue scales its strength. Mirrored by
+// render::lobes::sampled.
+void lobeMaps(inout Lobes l,inout float4 detail,float2 uv) {
+    l.transmission*=transmissionMap.Sample(wrap,uv).r;
+    l.sheen*=sheenColourMap.Sample(wrap,uv).rgb;
+    l.sheenRough*=sheenRoughnessMap.Sample(wrap,uv).a;
+    l.specular*=specularMap.Sample(wrap,uv).a;
+    l.specColour*=specularColourMap.Sample(wrap,uv).rgb;
+    float3 turn=anisotropyMap.Sample(wrap,uv).rgb;
+    float2 d=turn.xy*2-1;
+    d=dot(d,d)>1e-8 ? d*rsqrt(dot(d,d)) : float2(1,0);
+    if(l.gltfBrush) detail.xy=float2(detail.x*d.x-detail.y*d.y,detail.x*d.y+detail.y*d.x)*turn.z;
+}
 #endif
 #ifdef LOBE_SHADOW
 // Shadow of a transmissive lobed surface (Quality::lobes): strength 1 - transmission x
@@ -169,9 +191,12 @@ Surface readSurface(float2 uv,float4 color,float3 normal,float4 tangent,bool fro
     s.metal=saturate(a.surface.y*maps.b);
     s.ao=maps.r;
     a.emissive.rgb*=maps.a;
-    s.brush=materialBrush(a.detail,s.n,t,tangent.w*(front?1:-1));
 #ifdef LOBES
     s.lobe=readLobes(a.normal);
+    lobeMaps(s.lobe,a.detail,uv);
+#endif
+    s.brush=materialBrush(a.detail,s.n,t,tangent.w*(front?1:-1));
+#ifdef LOBES
     lobeBrush(s.rough,s.brush,s.lobe,a.detail);
 #endif
     return s;

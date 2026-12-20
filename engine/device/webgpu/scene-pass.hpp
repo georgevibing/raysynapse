@@ -30,6 +30,7 @@ struct Image {
 struct SurfaceMaterial {
     wgpu::BindGroup maps;
     bool doubleSided;
+    wgpu::BindGroup lobes; // Quality::lobes: the six MaterialLobes maps, group 3.
 };
 // A render pipeline the browser compiles in the background, so the page keeps running and
 // several compile at once. Reading one that is not ready compiles it at that moment, which

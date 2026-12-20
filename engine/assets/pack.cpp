@@ -99,13 +99,16 @@ Scene loadScene(std::span<const std::byte> bytes, ReadOptions options) {
 
 // The optional LOBES001 section after the textures (engine/assets/lobes.mjs). One record per
 // material with lobes: its index and 17 floats. attenuationDistance 0 means infinite.
-static void readLobes(Reader& file, std::vector<render::Material>& materials) {
+// LOBES002 adds six int32 map indices per record, -1 for none.
+static void readLobes(Reader& file, std::vector<render::Material>& materials, uint32_t textures) {
     // Anything else after the textures is still refused as trailing data.
     require(file.left() >= 12, "Trailing data in asset pack");
     const auto magic = file.scalar<std::array<char, 8>>();
-    require(std::string_view(magic.data(), magic.size()) == "LOBES001", "Trailing data in asset pack");
+    const std::string_view name(magic.data(), magic.size());
+    require(name == "LOBES001" || name == "LOBES002", "Trailing data in asset pack");
+    const bool maps = name == "LOBES002";
     const auto records = file.count(static_cast<uint32_t>(materials.size()));
-    file.requireBytes(uint64_t(records) * (4 + 17 * 4));
+    file.requireBytes(uint64_t(records) * (4 + 17 * 4 + (maps ? 6 * 4 : 0)));
     std::vector<bool> seen(materials.size());
     for (uint32_t r = 0; r < records; ++r) {
         const auto index = file.count(static_cast<uint32_t>(materials.size()) - 1, 0);
@@ -125,6 +128,13 @@ static void readLobes(Reader& file, std::vector<render::Material>& materials) {
         l.specularColour = file.scalar<glm::vec3>();
         l.anisotropy = file.scalar<float>();
         l.anisotropyRotation = file.scalar<float>();
+        if (maps) {
+            for (int* map : {&l.transmissionMap, &l.sheenColourMap, &l.sheenRoughnessMap, &l.anisotropyMap,
+                             &l.specularMap, &l.specularColourMap}) {
+                *map = file.scalar<int32_t>();
+                require(*map >= -1 && *map < int64_t(textures), "Invalid material lobe map");
+            }
+        }
         try {
             render::lobes::validate(l, materials[index].name);
         } catch (const std::invalid_argument& e) {
@@ -211,7 +221,7 @@ Scene readScene(Reader& file, ReadOptions options) {
     for (uint32_t i = 0; i < textures; ++i)
         scene.textures.push_back(readTexture(file));
     if (file.left())
-        readLobes(file, scene.materials);
+        readLobes(file, scene.materials, textures);
     file.finish();
     if (options.validateSurface)
         validateSurface(scene);

@@ -172,6 +172,29 @@ static void verifyLobes(const std::filesystem::path& dir) {
     const auto& metal = find("Brushed metal").lobes;
     require(std::abs(metal.anisotropy - .8f) < 1e-6f && metal.anisotropyRotation == .5f, "Brushed lobes");
     require(!find("Floor").lobes.active(), "The floor is stock");
+    // LOBES002: the maps of the patterned materials, uncompressed and UASTC. The anisotropy map
+    // is on UV1 and stays -1.
+    for (const auto* name : {"maps-fast.pack", "maps-compressed.pack"}) {
+        const auto maps = loadScene(dir / name);
+        const auto& cloth = std::ranges::find(maps.materials, "Patterned cloth", &engine::render::Material::name)->lobes;
+        const auto& lacquer =
+            std::ranges::find(maps.materials, "Patterned lacquer", &engine::render::Material::name)->lobes;
+        require(cloth.transmissionMap >= 0 && cloth.sheenColourMap >= 0 && cloth.sheenRoughnessMap >= 0 &&
+                    lacquer.specularMap >= 0 && lacquer.specularColourMap >= 0 && lacquer.anisotropyMap == -1 &&
+                    cloth.specularMap == -1,
+                "Lobe maps");
+        require(maps.textures[size_t(cloth.sheenColourMap)].format != maps.textures[size_t(cloth.transmissionMap)].format,
+                "Colour and linear lobe maps share a format");
+        std::ifstream input(dir / name, std::ios::binary);
+        std::string bytes(std::istreambuf_iterator<char>(input), {});
+        const auto at = bytes.rfind("LOBES002");
+        require(at != std::string::npos, "Missing LOBES002");
+        const int32_t outside = int32_t(maps.textures.size());
+        std::memcpy(bytes.data() + at + 12 + 4 + 17 * 4, &outside, 4); // First record's transmission map.
+        const auto invalid = (dir / "maps.invalid").string();
+        std::ofstream(invalid, std::ios::binary).write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        rejects([&] { (void)loadScene(invalid); });
+    }
     const auto plain = loadScene(dir / "plain.pack");
     require(!plain.materials.front().lobes.active(), "A stock pack has no lobes");
 
@@ -187,7 +210,7 @@ static void verifyLobes(const std::filesystem::path& dir) {
     corrupt(bytes.substr(0, bytes.size() - 1)); // Truncated
     corrupt(bytes + "x");                       // Trailing data after the section
     auto magic = bytes;
-    magic[at + 7] = '2'; // An unknown section version
+    magic[at + 7] = '3'; // An unknown section version
     corrupt(magic);
     auto repeated = bytes; // The second record names the first record's material.
     std::memcpy(repeated.data() + at + 12 + 72, repeated.data() + at + 12, 4);

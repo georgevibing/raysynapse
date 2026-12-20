@@ -20,6 +20,10 @@ void checkForwardLobes(const render::Scene& scene) {
                             : l.sheenColour != glm::vec3(0)                            ? "sheenColour"
                             : l.specular != 1 || l.specularColour != glm::vec3(1)      ? "specular"
                                                                                        : nullptr;
+        const auto maps = l.maps();
+        for (size_t i = 0; i < maps.size() && !field; ++i)
+            if (maps[i] >= 0)
+                field = render::MaterialLobes::mapNames[i];
         if (field)
             throw std::invalid_argument("Material '" + m.name + "': the forward Device does not draw MaterialLobes::" +
                                         field + ". Use a Pipeline with Quality::lobes");

@@ -95,8 +95,14 @@ struct StudioTimestamps {
 };
 #endif
 
-ComPtr<ID3D12RootSignature> transportSignature(ID3D12Device& gpu, bool physical, bool pages, bool sky) {
-    const D3D12_DESCRIPTOR_RANGE material{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 1, 0, 0};
+ComPtr<ID3D12RootSignature> transportSignature(ID3D12Device& gpu, bool physical, bool pages, bool sky,
+                                               bool lobes) {
+    // With Quality::lobes each material table also holds the six lobe maps, t0-t5 in space 2:
+    // the scene colour table (t10 on) is unbounded.
+    const std::array<D3D12_DESCRIPTOR_RANGE, 2> materialRanges{
+        D3D12_DESCRIPTOR_RANGE{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 1, 0, 0},
+        D3D12_DESCRIPTOR_RANGE{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 6, 0, 2, 3}};
+    const auto& material = materialRanges[0];
     const D3D12_DESCRIPTOR_RANGE fields{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 4, 0, 0};
     const D3D12_DESCRIPTOR_RANGE maps{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, UINT_MAX, 10, 0, 0};
     D3D12_ROOT_PARAMETER draw{};
@@ -133,7 +139,10 @@ ComPtr<ID3D12RootSignature> transportSignature(ID3D12Device& gpu, bool physical,
                 D3D12_TEXTURE_ADDRESS_MODE_WRAP),
         compare, sampler(2, D3D12_FILTER_MIN_MAG_MIP_POINT, D3D12_TEXTURE_ADDRESS_MODE_CLAMP)};
     const size_t count = sky ? params.size() : size_t(pages ? ATMOSPHERE : physical ? PAGE_TABLE : LOCALS);
-    return signature(gpu, std::span(params).first(count), std::span(samplers).first(pages ? 3 : 1));
+    auto chosen = params;
+    if (lobes)
+        chosen[MATERIAL].DescriptorTable = {UINT(materialRanges.size()), materialRanges.data()};
+    return signature(gpu, std::span(chosen).first(count), std::span(samplers).first(pages ? 3 : 1));
 }
 
 struct TransportStates {
@@ -182,7 +191,7 @@ struct TransportStates {
         const bool physical = quality.photometric, pages = quality.shadowPages != 0,
                    sky = quality.atmosphere != nullptr;
         const UINT samples = quality.sceneSamples;
-        mesh = transportSignature(*ctx.gpu.Get(), physical, pages, sky);
+        mesh = transportSignature(*ctx.gpu.Get(), physical, pages, sky, quality.lobes);
         const auto pixel = [&](std::string name) {
             return dir / ((sky ? "atmosphere-" : physical ? "physical-" : "") + name + "-ps.dxil");
         };
@@ -534,8 +543,10 @@ struct Pipeline::Impl {
             }
         }
         auto bindings = render::bindMaterials(scene);
+        const auto lobeMaps = quality.lobes ? render::bindLobeMaps(scene) : std::vector<render::LobeMaps>{};
         geometry.compression.forceUncompressed = config.forceUncompressedTextures;
-        geometry.upload(context, heap, scene, bindings, {.reserved = firstMaterial, .hitRecords = trace});
+        geometry.upload(context, heap, scene, bindings,
+                        {.reserved = firstMaterial, .hitRecords = trace, .lobes = lobeMaps});
         if (quality.materialMaps) {
             sets = std::make_unique<MapSets>();
             sets->originals = std::move(bindings);
@@ -751,13 +762,14 @@ struct Pipeline::Impl {
         // A monitor's own view keeps the scene textures, so it never samples its attachment.
         const bool monitors = target.shape.material == UINT32_MAX;
         for (const auto m : materials)
-            for (UINT j = 0; j < 3; ++j) {
+            for (UINT j = 0; j < geometry.stride; ++j) {
                 ID3D12Resource* feed = nullptr;
                 if (monitors && j == 0)
                     for (const auto& other : views->targets)
                         if (other.shape.material == m)
                             feed = other.images[TargetView::COLOR].Get();
-                context.gpu->CreateShaderResourceView(feed ? feed : geometry.textures.at(bound[m][j]).Get(),
+                const auto image = j < 3 ? bound[m][j] : geometry.lobeMaps.at(m)[j - 3];
+                context.gpu->CreateShaderResourceView(feed ? feed : geometry.textures.at(image).Get(),
                                                       feed ? &albedo : nullptr,
                                                       target.heap.cpu(geometry.materialOffset[m] + j));
             }
@@ -974,10 +986,11 @@ struct Pipeline::Impl {
             // A monitor's own view keeps the scene textures, so it never samples its attachment.
             const bool monitors = target.shape.material == UINT32_MAX;
             for (UINT m = 0; m < offsets.size(); ++m)
-                for (UINT j = 0; j < 3; ++j) {
+                for (UINT j = 0; j < geometry.stride; ++j) {
                     const bool feed = monitors && j == 0 && feeds[m] != UINT32_MAX;
+                    const auto image = j < 3 ? bound[m][j] : geometry.lobeMaps.at(m)[j - 3];
                     auto* source = feed ? next[feeds[m]].images[TargetView::COLOR].Get()
-                                        : geometry.textures.at(bound[m][j]).Get();
+                                        : geometry.textures.at(image).Get();
                     context.gpu->CreateShaderResourceView(source, feed ? &albedo : nullptr,
                                                           target.heap.cpu(offsets[m] + j));
                 }

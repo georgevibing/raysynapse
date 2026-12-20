@@ -51,7 +51,7 @@ struct Pipeline::Impl final : MapScene {
     std::vector<Host> hosts;
     // Quality::lobes: the program index of lobed stock materials and the scene-colour copy.
     int lobeProgram = -1;
-    wgpu::BindGroupLayout colourLayout, mipLayout, copyLayout;
+    wgpu::BindGroupLayout colourLayout, mipLayout, copyLayout, lobeLayout;
     Prepared mipState, copyState;
     Image noColourImage;
     wgpu::BindGroup noColour; // Group 2 before the copy exists.
@@ -135,6 +135,8 @@ struct Pipeline::Impl final : MapScene {
         if (quality.tracing == Tracing::required)
             throw std::invalid_argument("Inline ray queries are unavailable on WebGPU");
         const auto maps = render::bindMaterials(scene);
+        if (quality.lobes)
+            (void)render::bindLobeMaps(scene); // Appends the direction fallback before the upload.
         const auto views = uploadScene(scene, maps);
         if (quality.materialMaps)
             enableMaps(maps, views);
@@ -437,6 +439,7 @@ struct Pipeline::Impl final : MapScene {
             bindScene();
         if (overlay && !change.textures.empty())
             overlay->pass.forget();
+        bindLobes();
         if (!display.monitor.empty())
             display.monitor = monitorMaterials(display.items);
         return {result.uploaded, reserved(), result.retiring, skins.reserved(), result.grew};
@@ -527,10 +530,33 @@ struct Pipeline::Impl final : MapScene {
 
     // Last host slot. Its sun map and shadow page programs thin out the shadow of a
     // transmissive surface.
+    // A bind group of the six MaterialLobes maps for every lobed material. Made again after
+    // each scene edit.
+    void bindLobes() {
+        if (!lobeLayout)
+            return;
+        const auto maps = render::boundLobeMaps(scene);
+        for (size_t m = 0; m < materials.size(); ++m) {
+            materials[m].lobes = nullptr;
+            if (!scene.materials[m].lobes.active())
+                continue;
+            const auto& ids = maps[m];
+            for (size_t i = 0; i < ids.size(); ++i)
+                if (ids[i] >= sceneViews.size())
+                    throw std::invalid_argument("Material '" + scene.materials[m].name + "': MaterialLobes::" +
+                                                render::MaterialLobes::mapNames[i] + " needs a 2D texture");
+            materials[m].lobes =
+                group(lobeLayout, {bind(0, sceneViews[ids[0]]), bind(1, sceneViews[ids[1]]), bind(2, sceneViews[ids[2]]),
+                                   bind(3, sceneViews[ids[3]]), bind(4, sceneViews[ids[4]]), bind(5, sceneViews[ids[5]])});
+        }
+    }
+
     template <class Prepare>
     void createLobes(const Quality& quality, const wgpu::ShaderModule& vs, std::span<const wgpu::TextureFormat> outputs,
                      Prepare&& prepare) {
         colourLayout = layout({sampled(0)});
+        lobeLayout = layout({sampled(0), sampled(1), sampled(2), sampled(3), sampled(4), sampled(5)});
+        bindLobes();
         mipLayout = layout({sampled(1), uniform(2, FRAGMENT)});
         auto input = [&](unsigned binding) {
             auto entry = sampled(binding);
@@ -543,7 +569,7 @@ struct Pipeline::Impl final : MapScene {
         copyLayout = layout({uniform(0, FRAGMENT), input(1), input(3)});
         noColourImage = image({1, 1, 1}, HDR, wgpu::TextureUsage::TextureBinding);
         noColour = group(colourLayout, {bind(0, noColourImage.view)});
-        const auto shaders = pipelineLayout({sceneLayout, materialLayout, colourLayout});
+        const auto shaders = pipelineLayout({sceneLayout, materialLayout, colourLayout, lobeLayout});
         const std::string pass = quality.shadowPages ? detail::pageProgram(quality) : "scene";
         const auto surface = shader(shaderDirectory, ("lobes-" + pass + "-ps").c_str());
         auto& set = hosts.emplace_back();

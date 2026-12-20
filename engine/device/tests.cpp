@@ -1197,6 +1197,33 @@ void lobes() {
     forward([](auto& l) { l.ior = 1.33f; }, "ior");
     forward([](auto& l) { l.sheenColour = glm::vec3(.2f); }, "sheenColour");
     forward([](auto& l) { l.specularColour.g = .5f; }, "specular");
+    forward([](auto& l) { l.anisotropy = .5f, l.anisotropyMap = 0; }, "anisotropyMap");
+    // Lobe maps bind white, or the direction fallback, where a material has none, and an
+    // index outside the scene is refused naming the material and the map.
+    {
+        render::Scene scene;
+        scene.materials.resize(2);
+        scene.materials[1].name = "Velvet";
+        scene.materials[1].lobes.sheenColour = glm::vec3(.5f);
+        scene.textures.push_back({"cloth", 1, 1, 1, render::Format::srgb8, {200, 100, 50, 255}});
+        scene.materials[1].lobes.sheenColourMap = 0;
+        (void)render::bindMaterials(scene);
+        const auto maps = render::bindLobeMaps(scene);
+        const auto size = scene.textures.size();
+        require(render::bindLobeMaps(scene) == maps && scene.textures.size() == size, "A second bind grew the scene");
+        const auto& direction = scene.textures[maps[0][3]];
+        require(direction.format == render::Format::rgba16f && direction.name == render::lobeDirectionName,
+                "The direction fallback is not the half-float map");
+        require(maps[1][1] == 0 && maps[1][0] == maps[0][0] && maps[0][0] != 0, "Lobe maps bound out of order");
+        scene.materials[1].lobes.sheenColourMap = int(size);
+        try {
+            (void)render::boundLobeMaps(scene);
+            throw std::runtime_error("A lobe map outside the scene was bound");
+        } catch (const std::invalid_argument& e) {
+            const std::string text = e.what();
+            require(text.contains("Velvet") && text.contains("sheenColourMap"), text.c_str());
+        }
+    }
     // Negative control: glTF anisotropy and the stock surface are drawn and accepted.
     render::Scene brushed;
     brushed.materials.resize(1);

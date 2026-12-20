@@ -43,12 +43,25 @@ struct MaterialLobes {
     // KHR_materials_anisotropy. Strength 0-1 and radians counter-clockwise from the tangent.
     // Highlights stretch to alpha mix(roughness^2, 1, strength^2) along the direction.
     float anisotropy = 0, anisotropyRotation = 0;
+    // Optional maps, scene texture indices or -1, sampled with the base colour's UVs and
+    // multiplied into the factors as glTF does: transmission by red, sheen colour by RGB
+    // (sRGB), sheen roughness by alpha, specular by alpha, specular colour by RGB (sRGB), and
+    // anisotropy by blue with red and green as a tangent-space direction (linear, 0.5 is 0).
+    // Quality::lobes binds six more textures per material for them. Shadows use the factors.
+    int transmissionMap = -1, sheenColourMap = -1, sheenRoughnessMap = -1, anisotropyMap = -1,
+        specularMap = -1, specularColourMap = -1;
 
     // True when any lobe differs from the stock surface.
     [[nodiscard]] bool active() const {
         return transmission > 0 || ior != 1.5f || glm::any(glm::notEqual(sheenColour, glm::vec3(0))) ||
-               specular != 1 || glm::any(glm::notEqual(specularColour, glm::vec3(1))) || anisotropy > 0;
+               specular != 1 || glm::any(glm::notEqual(specularColour, glm::vec3(1))) || anisotropy > 0 ||
+               specularMap >= 0 || specularColourMap >= 0;
     }
+    [[nodiscard]] std::array<int, 6> maps() const {
+        return {transmissionMap, sheenColourMap, sheenRoughnessMap, anisotropyMap, specularMap, specularColourMap};
+    }
+    static constexpr std::array<const char*, 6> mapNames{"transmissionMap", "sheenColourMap", "sheenRoughnessMap",
+                                                         "anisotropyMap", "specularMap", "specularColourMap"};
     bool operator==(const MaterialLobes&) const = default;
 };
 
@@ -83,6 +96,28 @@ inline void validate(const MaterialLobes& l, const std::string& material) {
         fail("anisotropy (0-1)");
     if (!std::isfinite(l.anisotropyRotation))
         fail("anisotropyRotation (finite radians)");
+    const auto maps = l.maps();
+    for (size_t i = 0; i < maps.size(); ++i)
+        if (maps[i] < -1)
+            fail((std::string(MaterialLobes::mapNames[i]) + " (-1 or a texture)").c_str());
+}
+
+// The lobes a pixel draws with, given the six map texels in MaterialLobes::maps() order as
+// linear RGBA (colour maps decoded from sRGB). Mirrors lobeMaps in lobes.slang. The glTF
+// anisotropy direction turns the rotation and blue scales the strength.
+inline MaterialLobes sampled(MaterialLobes l, const std::array<glm::vec4, 6>& texel) {
+    l.transmission *= texel[0].r;
+    l.sheenColour *= glm::vec3(texel[1]);
+    l.sheenRoughness *= texel[2].a;
+    glm::vec2 d = glm::vec2(texel[3]) * 2.f - 1.f;
+    if (glm::dot(d, d) > 1e-8f)
+        l.anisotropyRotation += std::atan2(d.y, d.x);
+    l.anisotropy *= texel[3].b;
+    l.specular *= texel[4].a;
+    l.specularColour *= glm::vec3(texel[5]);
+    l.transmissionMap = l.sheenColourMap = l.sheenRoughnessMap = l.anisotropyMap = l.specularMap =
+        l.specularColourMap = -1;
+    return l;
 }
 
 // IEEE half, round to nearest even.
