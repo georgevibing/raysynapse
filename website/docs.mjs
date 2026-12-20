@@ -134,33 +134,52 @@ function builtRevision() {
  return "main";
 }
 
-// Rewrite Markdown links outside fenced code blocks and inline code spans.
-function rewriteMarkdownLinks(markdown, rewriteHref) {
+// Split Markdown into alternating prose vs fenced-code segments so multi-line links like
+// `[forward\npass](../README.md)` are rewritten and validated as one unit while code blocks stay untouched (m-c).
+function splitFencedSegments(markdown) {
  const lines = markdown.replace(/\r\n/g, "\n").split("\n");
+ const segments = [];
  let fence = null;
- const out = [];
+ let buf = [];
+ const flush = (code) => {
+  if (buf.length) { segments.push({ code, text: buf.join("\n") }); buf = []; }
+ };
  for (const line of lines) {
   const fm = /^\s*(`{3,}|~{3,})/.exec(line);
   if (fm) {
    const marker = fm[1][0];
-   if (!fence) fence = { char: marker, len: fm[1].length };
-   else if (fence.char === marker && fm[1].length >= fence.len && /^\s*(?:`{3,}|~{3,})\s*$/.test(line)) fence = null;
-   out.push(line);
+   if (!fence) {
+    flush(false);
+    fence = { char: marker, len: fm[1].length };
+    buf.push(line);
+   } else if (fence.char === marker && fm[1].length >= fence.len && /^\s*(?:`{3,}|~{3,})\s*$/.test(line)) {
+    buf.push(line);
+    flush(true);
+    fence = null;
+   } else {
+    buf.push(line);
+   }
    continue;
   }
-  if (fence) {
-   out.push(line);
-   continue;
-  }
-  // Match Markdown links (including code-styled labels like [`foo`](bar)) before standalone inline code spans.
-  const rewritten = line.replace(
-   /(!?\[(?:`[^`]*`|\\.|[^\]\\])*\])\(([^)\s]+)([^)]*)\)|(`+[^`]*`+)/g,
+  buf.push(line);
+ }
+ flush(Boolean(fence));
+ return segments;
+}
+
+// All alternatives inside [...] are disjoint on their first character so matching is strictly O(n).
+const MD_LINK_OR_CODE = /(!?\[(?:`[^`\n]*`|\\.|[^\]\\`\n]|\n(?!\n))*\])\(([^)\s]+)([^)\n]*)\)|(`+[^`]*`+)/g;
+
+// Rewrite Markdown links (including multi-line link labels) outside fenced code blocks and inline code spans.
+function rewriteMarkdownLinks(markdown, rewriteHref) {
+ return splitFencedSegments(markdown).map((seg) => {
+  if (seg.code) return seg.text;
+  const inlineDone = seg.text.replace(
+   MD_LINK_OR_CODE,
    (full, label, href, rest, code) => (code ? code : `${label}(${rewriteHref(href)}${rest})`),
   );
-  const finalLine = rewritten.replace(/^(\s*\[[^\]]+\]:\s*)(\S+)(.*)$/, (full, prefix, href, rest) => `${prefix}${rewriteHref(href)}${rest}`);
-  out.push(finalLine);
- }
- return out.join("\n");
+  return inlineDone.replace(/^(\s*\[[^\]]+\]:\s*)(\S+)(.*)$/gm, (full, prefix, href, rest) => `${prefix}${rewriteHref(href)}${rest}`);
+ }).join("\n");
 }
 
 function makeMarkdownHrefRewriter(source, root, gameFrames, rev) {
@@ -386,22 +405,14 @@ export function writeLlmsArtifacts(output, gameFrames = new Map(), rev = builtRe
 
 function collectMarkdownLinks(markdown) {
   const hrefs = [];
-  const lines = markdown.replace(/\r\n/g, "\n").split("\n");
-  let fence = null;
-  for (const line of lines) {
-    const fm = /^\s*(`{3,}|~{3,})/.exec(line);
-    if (fm) {
-      const ch = fm[1][0];
-      if (!fence) fence = { ch, len: fm[1].length };
-      else if (fence.ch === ch && fm[1].length >= fence.len && /^\s*(?:`{3,}|~{3,})\s*$/.test(line)) fence = null;
-      continue;
+  for (const seg of splitFencedSegments(markdown)) {
+    if (seg.code) continue;
+    for (const m of seg.text.matchAll(MD_LINK_OR_CODE)) {
+      if (!m[4] && m[2]) hrefs.push(m[2]);
     }
-    if (fence) continue;
-    for (const m of line.matchAll(/(!?\[(?:`[^`]*`|\\.|[^\]\\])*\])\(([^)\s]+)[^)]*\)|(`+[^`]*`+)/g)) {
-      if (!m[3] && m[2]) hrefs.push(m[2]);
+    for (const refM of seg.text.matchAll(/^\s*\[[^\]]+\]:\s*(\S+)/gm)) {
+      hrefs.push(refM[1]);
     }
-    const refM = /^\s*\[[^\]]+\]:\s*(\S+)/.exec(line);
-    if (refM) hrefs.push(refM[1]);
   }
   return hrefs;
 }

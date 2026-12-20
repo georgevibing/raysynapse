@@ -48,16 +48,23 @@ test('site docs build writes valid llms.txt, llms-full.txt and plain Markdown co
   assert(existsSync(join(out, 'docs/agents/index.md')));
   assert(existsSync(join(out, 'docs/api/stage.md')));
   assert(existsSync(join(out, 'docs/recipes/animation-graph.md')));
-  // I8: verify links inside agents/index.md were rewritten to site copies and GitHub blob URLs.
+  // I8 + m-c: verify single-line and multi-line links (e.g. docs/upscale/index.md "[forward\npass](...)") are rewritten.
   const agentsCopy = readFileSync(join(out, 'docs/agents/index.md'), 'utf8');
   assert(agentsCopy.includes('../../docs/errors/index.md'), 'guide-to-guide link should resolve to sibling index.md');
   assert(agentsCopy.includes('https://github.com/'), 'source-file link should rewrite to GitHub blob URL at built rev');
+  const upscaleCopy = readFileSync(join(out, 'docs/upscale/index.md'), 'utf8');
+  assert(!upscaleCopy.includes('](../README.md)'), 'm-c: multi-line link in docs/upscale/index.md must be rewritten');
+  assert(upscaleCopy.includes('../../docs/d3d12/index.md'), 'm-c: docs/upscale/index.md multi-line link should point to d3d12/index.md');
 
-  // Negative control 1: broken link in a copied guide Markdown file MUST be caught by validateLlmsSite() (I8).
+  // Negative control 1: broken single-line AND multi-line links in a copied guide MUST be caught by validateLlmsSite() (I8/m-c).
   writeFileSync(join(out, 'docs/agents/index.md'), agentsCopy + '\nSee [Missing](../not-a-real-guide/index.md).\n');
   const copyErrs = validateLlmsSite(out);
   assert(copyErrs.some((e) => e.includes('docs/agents/index.md') && e.includes('../not-a-real-guide/index.md')),
     `expected broken guide-copy link error, got ${copyErrs}`);
+  writeFileSync(join(out, 'docs/agents/index.md'), agentsCopy + '\nSee [multi\nline](../broken-multiline/index.md).\n');
+  const multiErrs = validateLlmsSite(out);
+  assert(multiErrs.some((e) => e.includes('docs/agents/index.md') && e.includes('../broken-multiline/index.md')),
+    `expected broken multi-line link error, got ${multiErrs}`);
   writeFileSync(join(out, 'docs/agents/index.md'), agentsCopy);
 
   // Negative control 2: adding a broken link to llms.txt MUST be caught by validateLlmsSite().
