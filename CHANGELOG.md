@@ -14,6 +14,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 - [Indirect light](docs/indirect-light.md) now accepts levels beyond 64 draws. Check `Pipeline::diffuseLimited()` for reduced coverage or detail. The shared solver uses scene triangles for visibility, including holes in a single mesh. `automatic` now selects shared on both players. Restage the grid shaders when updating.
 - [One version, one release](docs/releases.md#maintain-a-release). From the next release the C++ SDK, its vcpkg port and its Conan recipe carry the release version and ship on the same page as `raysynapse-<version>-sdk.tar.gz` and `raysynapse-<version>-vcpkg.zip`. One `SHA256SUMS.txt` lists every file. `0.1.0-cpp.1` stays published under `sdk-0.1.0-cpp.1` and is not updated. To move from it, change the registry baseline or the Conan requirement.
 - [Alpha, beta and stable channels](docs/releases.md#channels) on the one version line, with what each promises and how to follow one.
+- `node packaging/release.mjs version <version>` writes the next version in every file that names the current release. CI installs the C++ SDK archive of every commit with vcpkg and Conan, and `node packaging/candidate.mjs` runs the same test on Windows with the device module.
 - `node packaging/release.mjs` makes every release file from one commit. The SDK scripts write to `out/release` in place of `out/sdk`.
 
 ### Fixed

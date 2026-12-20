@@ -5,8 +5,9 @@ These scripts make the files a release attaches. The procedure is [Maintain a re
 | Script | What it does |
 | --- | --- |
 | [names.mjs](names.mjs) | Names the tag and each file of a version. Scripts, workflows and the release test use it |
-| [release.mjs](release.mjs) | `web <viewer build>` makes the web ZIP and prints its SHA-256. `<viewer build>` alone makes every file and `SHA256SUMS.txt` in `out/release` from a clean commit |
+| [release.mjs](release.mjs) | `version <version>` writes the next version in every file that names the current release. `web <viewer build>` makes the web ZIP and prints its SHA-256. `<viewer build>` alone makes every file and `SHA256SUMS.txt` in `out/release` from a clean commit |
 | [archive.mjs](archive.mjs) | Makes the SDK archive from `HEAD`, or from staged files with `--index`, and prints the SHA-512 for the port |
+| [candidate.mjs](candidate.mjs) | Installs the SDK archive of `HEAD` with vcpkg and Conan and builds a consumer with each, with the device module on Windows. Needs Conan 2, Ninja and `VCPKG_ROOT` |
 | [examples.mjs](examples.mjs) | Makes the two vcpkg projects from the [install guide](../docs/distribution.md), pinned to `HEAD` |
 | [test.cmake](test.cmake) | Installs the SDK, moves it and builds a separate project. A missing device must be refused by name |
 
@@ -22,6 +23,8 @@ The ZIP files have the same bytes on every computer: sorted paths, one fixed tim
 ## The vcpkg registry
 
 This repository is its own [Git registry](https://learn.microsoft.com/en-us/vcpkg/consume/git-registries). [ports/raysynapse](../ports/raysynapse) is the port and [versions](../versions) lists each published version with the Git tree of its port. Between releases both stay as the last release left them, so the registry at any commit of `main` installs a published version. Change them only in a release commit. An entry that was published is never edited or removed.
+
+CI makes the SDK archive from every commit and installs it with vcpkg and Conan on Linux, in the job **Install the candidate C++ SDK with vcpkg and Conan**. Between releases the port still names the published archive, so the job tests a copy of the port that names the new one.
 
 ## When a check fails
 

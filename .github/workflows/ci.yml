@@ -250,6 +250,56 @@ jobs:
   # Parked: Linux Chromium SwiftShader software WebGPU currently loses the graphics device
   # after 3-7 frames (see docs/roadmap.md#parked-issues). Run manually via workflow_dispatch
   # only so pushes/PRs cannot turn red and cannot report a false pass.
+  sdk-candidate:
+    name: Install the candidate C++ SDK with vcpkg and Conan
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node 24
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+
+      # The same archive a release attaches, made from this commit. Nothing is downloaded from a release.
+      - name: Build the SDK archive
+        shell: bash
+        run: |
+          node packaging/archive.mjs | tee "$RUNNER_TEMP/archive.txt"
+          sha=$(awk '/^SHA512 / {print $2}' "$RUNNER_TEMP/archive.txt")
+          test "${#sha}" = 128
+          mkdir "$RUNNER_TEMP/downloads" "$RUNNER_TEMP/sdk"
+          cp out/release/*.tar.gz "$RUNNER_TEMP/downloads/"
+          tar -xzf out/release/*.tar.gz -C "$RUNNER_TEMP/sdk" --strip-components=1
+          # Between releases the port names the published archive. Test a copy that names this one.
+          cp -r ports "$RUNNER_TEMP/ports"
+          sed -i -E "s/^(    SHA512 )[a-f0-9]{128}$/\\1$sha/" "$RUNNER_TEMP/ports/raysynapse/portfile.cmake"
+          grep -q "^    SHA512 $sha$" "$RUNNER_TEMP/ports/raysynapse/portfile.cmake"
+
+      - name: Install the port with vcpkg
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          version=$(jq -r '."version-semver"' "$GITHUB_WORKSPACE/ports/raysynapse/vcpkg.json")
+          "$VCPKG_INSTALLATION_ROOT/vcpkg" install raysynapse --overlay-ports="$RUNNER_TEMP/ports" \
+            --downloads-root="$RUNNER_TEMP/downloads" --x-install-root="$RUNNER_TEMP/installed" \
+            --x-buildtrees-root="$RUNNER_TEMP/buildtrees" --x-packages-root="$RUNNER_TEMP/packages"
+          grep -rq "RaySynapse_SDK_VERSION \"$version\"" "$RUNNER_TEMP/installed"
+
+      - name: Build and consume the Conan recipe
+        shell: bash
+        run: |
+          python3 -m venv "$RUNNER_TEMP/conan"
+          source "$RUNNER_TEMP/conan/bin/activate"
+          pip install conan==2.35.0
+          conan profile detect
+          cd "$RUNNER_TEMP/sdk"
+          conan create packaging/conan -s compiler.cppstd=23 -c tools.cmake.cmaketoolchain:generator=Ninja --build=missing
+
   agent-linux-no-gpu:
     name: Agent check on Linux without GPU (software WebGPU, parked)
     if: github.event_name == 'workflow_dispatch' && github.event.repository.private == false
