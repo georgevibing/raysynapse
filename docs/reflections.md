@@ -94,7 +94,7 @@ Rough floors cost more because from roughness 0.2 each pixel traces four rays at
 
 **What reruns.** With strength above 0 the pyramid is rebuilt from the history every frame: one compute dispatch per level. The trace runs in the scene pass for opaque glossy pixels only. Strength 0 skips both. A new view size makes a new pyramid on the next frame. `Quality::screenReflections` builds a reflecting variant of the scene program and two compute programs when the pipeline is created.
 
-**Bindings.** On WebGPU the scene pass gains two sampled textures (9 of 16 instead of 7), one uniform buffer and one sampler, and no storage buffer. On D3D12 the scene root signature gains one table of two shader resources (t9 and t10 in space1), one constant buffer (b2) and one static sampler (s3). Fog keeps binding 12 and t8, and binding 13 and t5 stay free for ambient occlusion.
+**Bindings.** On WebGPU the scene pass gains two sampled textures, one uniform buffer and one sampler, and no storage buffer: the stock scene layout goes from 7 to 9 of the 16 sampled textures a fragment stage may use, and the largest layout counted, with material maps, from 14 to 16, at the limit. On D3D12 the scene root signature gains one table of two shader resources (t9 and t10 in space1), one constant buffer (b2) and one static sampler (s3). Fog keeps binding 12 and t8, and binding 13 and t5 stay free for ambient occlusion.
 
 ## Which features work together
 
@@ -114,7 +114,7 @@ These are refused when the pipeline is created, naming both settings:
 
 ### Ambient occlusion
 
-The trace returns its radiance and confidence before the environment block in `transport.slang`. Screen-space ambient occlusion, when it is merged, should scale the environment's share only: `specular = lerp(envSpecular * specularOcclusion, traced, confidence)`. A traced hit already shows what occludes it, so occluding it again would darken it twice. The merge needs the occlusion's binding (13 and t5 in space1, kept free) in the reflecting scene program, and one line where `reflectSpecular` is blended in `environment.slang`.
+The trace returns its radiance and confidence before the environment block in `transport.slang`. Screen-space ambient occlusion, when it is merged, should scale the environment's share only: `specular = lerp(envSpecular * specularOcclusion, traced, confidence)`. A traced hit already shows what occludes it, so occluding it again would darken it twice. The merge needs the occlusion's binding (13 and t5 in space1, kept free) in the reflecting scene program, and one line where `reflectSpecular` is blended in `environment.slang`. On WebGPU the largest scene layout already uses 16 sampled textures with reflections, so the occlusion texture there needs a slot freed first, for example by reading the full-size history as level 0 of the pyramid instead of binding it separately.
 
 ## Limits
 
