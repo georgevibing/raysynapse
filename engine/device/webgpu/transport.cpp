@@ -82,6 +82,9 @@ struct Pipeline::Impl final : MapScene {
                 emit(ids.subspan(first, i - first));
                 first = i;
             }
+        // Give group 2 back to the pass: lobed programs read the scene-colour copy there.
+        if (passColour)
+            cmds.SetBindGroup(2, passColour);
     }
     struct Camera {
         unsigned samples;
@@ -623,14 +626,18 @@ struct Pipeline::Impl final : MapScene {
         colourLayout = layout({sampled(0)});
         lobeLayout = layout({sampled(0), sampled(1), sampled(2), sampled(3), sampled(4), sampled(5)});
         const std::array groups{sceneLayout, materialLayout, colourLayout, lobeLayout};
-        unsigned textures = 0;
-        for (const auto& g : groups)
+        unsigned textures = 0, buffers = 0;
+        for (const auto& g : groups) {
             textures += sampledTextures(g);
-        if (limits.maxSampledTexturesPerShaderStage < textures || limits.maxBindGroups < groups.size())
-            throw std::invalid_argument("Quality::lobes needs " + std::to_string(textures) +
-                                        " sampled textures per shader stage and " + std::to_string(groups.size()) +
-                                        " bind groups. This WebGPU device allows " +
-                                        std::to_string(limits.maxSampledTexturesPerShaderStage) + " and " +
+            buffers += storageBuffers(g);
+        }
+        if (limits.maxSampledTexturesPerShaderStage < textures || limits.maxStorageBuffersPerShaderStage < buffers ||
+            limits.maxBindGroups < groups.size())
+            throw std::invalid_argument("Quality::lobes needs " + std::to_string(textures) + " sampled textures and " +
+                                        std::to_string(buffers) + " storage buffers per shader stage and " +
+                                        std::to_string(groups.size()) + " bind groups. This WebGPU device allows " +
+                                        std::to_string(limits.maxSampledTexturesPerShaderStage) + ", " +
+                                        std::to_string(limits.maxStorageBuffersPerShaderStage) + " and " +
                                         std::to_string(limits.maxBindGroups));
         bindLobes();
         mipLayout = layout({sampled(1), uniform(2, FRAGMENT)});

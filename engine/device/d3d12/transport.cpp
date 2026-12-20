@@ -426,6 +426,9 @@ struct Pipeline::Impl {
                 emit(ids.subspan(first, i - first));
                 first = i;
             }
+        // Give MAPS back to the pass: lobed programs read the scene-colour copy there.
+        if (colour)
+            list.SetGraphicsRootDescriptorTable(d3d12::MAPS, table.gpu(colour->srv));
     }
     struct WindowImages {
         d3d12::Resource depth;

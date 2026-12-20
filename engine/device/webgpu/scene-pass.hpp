@@ -164,6 +164,9 @@ class ScenePass {
     // Sampled texture bindings in a layout this pass created, for limit checks.
     [[nodiscard]] unsigned sampledTextures(const wgpu::BindGroupLayout& layout) const;
     mutable std::unordered_map<WGPUBindGroupLayout, unsigned> sampledCounts;
+    // Storage buffers in each layout, for the same check.
+    [[nodiscard]] unsigned storageBuffers(const wgpu::BindGroupLayout& layout) const;
+    mutable std::unordered_map<WGPUBindGroupLayout, unsigned> storageCounts;
     wgpu::PipelineLayout pipelineLayout(std::initializer_list<wgpu::BindGroupLayout> layouts) const;
     wgpu::BindGroup group(const wgpu::BindGroupLayout& schema,
                           std::initializer_list<wgpu::BindGroupEntry> entries) const;

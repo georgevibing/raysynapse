@@ -362,7 +362,17 @@ BindGroupLayout ScenePass::layout(std::initializer_list<BindGroupLayoutEntry> en
                     e.texture.sampleType == TextureSampleType::UnfilterableFloat ||
                     e.texture.sampleType == TextureSampleType::Sint || e.texture.sampleType == TextureSampleType::Uint;
     sampledCounts[made.Get()] = textures;
+    unsigned buffers = 0;
+    for (const auto& e : entries)
+        buffers += e.buffer.type == BufferBindingType::Storage || e.buffer.type == BufferBindingType::ReadOnlyStorage;
+    storageCounts[made.Get()] = buffers;
     return made;
+}
+unsigned ScenePass::storageBuffers(const BindGroupLayout& layout) const {
+    const auto found = storageCounts.find(layout.Get());
+    if (found == storageCounts.end())
+        throw std::logic_error("A bind group layout the scene pass did not create");
+    return found->second;
 }
 unsigned ScenePass::sampledTextures(const BindGroupLayout& layout) const {
     const auto found = sampledCounts.find(layout.Get());

@@ -1006,7 +1006,8 @@ void checkLayers() {
              {"Material::coat", [](Material& m) { m.coat = .5f; }},
              {"Material::unlit", [](Material& m) { m.unlit = true; }},
              {"Material::shader", [](Material& m) { m.shader = 0; }},
-             {"Material::displacement", [](Material& m) { m.displacement = .1f; }}}) {
+             {"Material::displacement", [](Material& m) { m.displacement = .1f; }},
+             {"Material::lobes", [](Material& m) { m.lobes.sheenColour = glm::vec3(.5f); }}}) {
         auto lobe = make(2);
         set(lobe.layers[1].material);
         rejects([&] { checkTerrainLayers(lobe); }, std::string("layer 1 (layer1) sets ") + field);
