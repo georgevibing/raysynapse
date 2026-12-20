@@ -26,6 +26,7 @@ engine_stage_photometric(hills)
 engine_stage_output(hills)
 engine_stage_hud(hills)
 engine_stage_skinning(hills)
+engine_stage_bloom(hills) # Quality::bloomPyramid on Medium and High (the starter's raster.hpp).
 engine_stage_material(hills NAME ground SOURCE shaders/ground.slang)
 
 # The starter's robot, imported by the build.

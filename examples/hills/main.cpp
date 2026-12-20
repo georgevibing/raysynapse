@@ -315,6 +315,7 @@ class Hills final : public host::Game {
         effects.packedMotion = true;
         effects.environmentScale = .6f;
         effects.finish = {.filmic = true, .contrast = 1.05f, .saturation = 1.1f, .bloom = raster::level().bloom};
+        raster::bloom(effects, false); // The pyramid on Medium and High, as in the starter.
         pipeline->resize(width, height);
         pipeline->setHud(hud);
         (void)stage.sync(*pipeline);
