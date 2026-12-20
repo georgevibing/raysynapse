@@ -14,7 +14,7 @@ import { decodeLevel } from '../engine/animation/level.mjs';
 import { writeRig } from '../engine/animation/pack.mjs';
 import { bakeSurfaces } from '../examples/game/bake-surfaces.mjs';
 import { goldenLevel } from './golden-level.mjs';
-import { decodeRigPack, decodeScenePack } from './import-matrix.mjs';
+import { decodeRigPack, decodeScenePack } from './pack-decode.mjs';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const GOLDEN = resolve(ROOT, 'tests/fixtures/golden');
