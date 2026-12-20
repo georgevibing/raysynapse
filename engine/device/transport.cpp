@@ -400,6 +400,15 @@ void Pipeline::checkProfile(const render::ViewInput& input, const Lighting& ligh
         throw std::invalid_argument("History guarding requires photometric raster");
     if (effects.finish.coverageBloom && effects.finish.bloom > 0 && tracing())
         throw std::invalid_argument("Coverage bloom requires raster sample data");
+    if (effects.finish.bloomFilter == BloomFilter::pyramid) {
+        if (!bloomPyramid)
+            throw std::invalid_argument("Finish::bloomFilter pyramid requires Quality::bloomPyramid");
+        // With bloom 0 or a debug view the pyramid is off, and the combinations below are allowed.
+        if (effects.finish.coverageBloom && detail::pyramidBloom(effects.finish))
+            throw std::invalid_argument("Finish::bloomFilter pyramid cannot be combined with Finish::coverageBloom");
+        if (effects.measurement != Measurement::none && detail::pyramidBloom(effects.finish))
+            throw std::invalid_argument("Finish::bloomFilter pyramid cannot be combined with Effects::measurement");
+    }
     if (effects.recenter && (!photometric || tracing() || atmosphereHeight > 0 ||
                              effects.measurement != Measurement::none ||
                              input.sampling != render::Sampling::temporal || !input.jitter))
@@ -504,6 +513,8 @@ void validateQuality(const Quality& quality) {
             throw std::invalid_argument("Quality::fogTile cannot be combined with Quality::sampleCutouts, "
                                         "jointFiltering or differentialMotion");
     }
+    if (quality.bloomPyramid && !quality.outputPass)
+        throw std::invalid_argument("Quality::bloomPyramid requires Quality::outputPass");
     if (quality.layerInspection && (quality.tracing != Tracing::raster || quality.separateCoverage))
         throw std::invalid_argument("Layer inspection requires raster without separate transparent coverage");
     if (quality.differentialMotion) {
@@ -617,6 +628,9 @@ void validateFinish(const Finish& finish) {
         !(finish.maxBlurPixels >= 1 && finish.maxBlurPixels <= 32))
         throw std::invalid_argument("Invalid display finish parameters");
 }
+bool pyramidBloom(const Finish& finish) noexcept {
+    return finish.bloomFilter == BloomFilter::pyramid && finish.bloom > 0 && finish.debug == 0;
+}
 bool finishEnabled(const Finish& finish) noexcept {
     return finish.filmic || finish.temperature != 0.f || finish.contrast != 1.f ||
            finish.saturation != 1.f || finish.bloom != 0.f || finish.debug != 0 || finish.defocus > 0 || finish.shutter > 0;
@@ -650,7 +664,8 @@ Constants constants(const render::FramePacket<1>& packet, const Lighting& lighti
             view.jitter,
             {},
             {f.filmic ? 1.f : 0.f, f.temperature, f.contrast, f.saturation},
-            {f.bloom, float(f.debug), finishMode, temporalFlags},
+            // The pyramid runs in the output pass. The resolve then adds no glow of its own.
+            {pyramidBloom(f) ? 0.f : f.bloom, float(f.debug), finishMode, temporalFlags},
             {lighting.fogColor, lighting.fogDensity},
             {f.focusDistance, f.defocus, f.shutter, f.maxBlurPixels},
             effects.probes};

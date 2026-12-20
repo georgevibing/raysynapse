@@ -77,6 +77,9 @@ struct Quality {
     // slices in depth. Requires photometric raster and engine_stage_fog. See docs/fog.md.
     unsigned fogTile = 0;
     unsigned fogSlices = 64;
+    // Reserve the bloom pyramid for Finish::bloomFilter pyramid. Requires outputPass and
+    // engine_stage_bloom. See docs/finish.md#bloom-pyramid.
+    bool bloomPyramid = false;
 };
 
 #ifdef ENGINE_STUDIO_BENCHMARK
@@ -89,6 +92,11 @@ struct BenchmarkSample {
 // Diagnostic readouts bypass display encoding. The selected linear channel is
 // the upper three bytes of its IEEE-754 value, most significant byte in red.
 enum class Measurement { none, illuminance, exposed };
+
+// How Finish::bloom spreads light. local: the original 5x5 glow above a soft knee.
+// pyramid: a linear, energy-conserving pyramid in the output pass that keeps the
+// halo of a small moving source steady. See docs/finish.md#bloom-pyramid.
+enum class BloomFilter { local, pyramid };
 
 // Optional display-stage finishing. Defaults preserve the stock Reinhard sRGB output.
 struct Finish {
@@ -105,6 +113,9 @@ struct Finish {
     // Extract bloom before averaging raster samples. For transparency over clear,
     // undo the accumulated coverage before the knee. Dormant when bloom is zero.
     bool coverageBloom = false;
+    // pyramid mixes 0.25 * bloom of a wide blur into the scene: lerp(scene, blur, 0.25 * bloom).
+    // Requires Quality::bloomPyramid. local keeps the original filter.
+    BloomFilter bloomFilter = BloomFilter::local;
     [[nodiscard]] bool inspectsSurface() const { return debug == shadedNormals || debug == albedoMip || debug == layers; }
     bool operator==(const Finish&) const = default;
 };
@@ -436,7 +447,7 @@ class Pipeline final {
     std::vector<std::unique_ptr<View>> views;
     void configureTargets(std::span<const RenderTarget> list);
     void presentTargets(const Hud& hud, glm::vec4 clear);
-    bool outputPass = false, hdrRequested = false;
+    bool outputPass = false, hdrRequested = false, bloomPyramid = false;
     unsigned fogTile = 0; // Quality::fogTile.
     void applyOutput(const Output& output);
     [[nodiscard]] OutputState outputState() const;

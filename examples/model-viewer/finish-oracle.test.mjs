@@ -97,3 +97,56 @@ test('matched RTX 4090 capture pair', { skip: !native && !web && 'set FINISH_D3D
     assert.deepEqual(evaluateProbe(run).failures,[]);
   }
 });
+
+// Schema 3: the bloom pyramid (Finish::bloomFilter pyramid). Every gate has a fault that must fail it.
+import { PYRAMID_SCHEMA_VERSION, buildPyramidSuite, evaluatePyramidProbe, measurePyramidPoint, pyramidBloom, pyramidField, bloomLevels } from './finish-oracle.mjs';
+const pyramid = buildPyramidSuite();
+const provenance = { backend: 'd3d12', isFallbackAdapter: false, adapter: 'NVIDIA GeForce RTX 4090', input: 'rgba16f-linear',
+  driver: 'test', revision: 'a'.repeat(40), shaderSha256: 'b'.repeat(64), playerSha256: 'c'.repeat(64) };
+// A capture of the double-precision pyramid itself, with one case changed by `fault`.
+function pyramidCapture(fault = () => {}) {
+  const rows = Object.values(pyramid.bloom).flat().map((c) => ({ id: c.id, kind: c.kind, coord: c.coord, inputLinear: c.inputLinear,
+    linearRGB: Array.from(pyramidBloom(pyramidField(c), 96, 64)) }));
+  for (const row of rows) fault(row);
+  return { schemaVersion: PYRAMID_SCHEMA_VERSION, exposure: 1, dimensions: pyramid.dimensions, levels: pyramid.levels,
+    finish: pyramid.finish, device: provenance, bloomReadbacks: rows };
+}
+test('schema 3 levels follow detail::bloomLevels', () => {
+  assert.equal(bloomLevels(96, 64), 4);
+  assert.equal(bloomLevels(1672, 941), 6);
+  assert.equal(bloomLevels(8, 8), 1);
+  assert.equal(pyramid.bloom.phases32.length, 32);
+});
+test('the pyramid keeps the energy and position of a point at every 1/8 pixel phase', () => {
+  for (const p of pyramid.bloom.phases32) {
+    assert(p.energyErrorVsSupersampled < 1e-9, p.id + ' energy ' + p.energyErrorVsSupersampled);
+    assert(p.centroidErrorVsSupersampled < 0.1, p.id + ' centroid ' + p.centroidErrorVsSupersampled);
+  }
+  const radii = pyramid.bloom.phases32.map((p) => p.radius);
+  assert(Math.max(...radii) / Math.min(...radii) < 1.01, 'halo radius changes with phase: ' + radii);
+});
+test('Karis firefly weights at full strength make a moving point pulse (why the pyramid ships without them)', () => {
+  const worst = Math.max(...Array.from({ length: 32 }, (_, p) =>
+    Math.abs(measurePyramidPoint(40 + p / 8, 32, [8, 8, 8], { fireflies: 1 }).energyErrorVsSupersampled)));
+  assert(worst > 0.03, 'firefly weights passed the 3% energy limit: ' + worst);
+});
+test('schema 3 accepts the double-precision pyramid as a capture', () => {
+  const report = evaluatePyramidProbe(pyramidCapture());
+  assert.deepEqual(report.failures, []);
+  assert(report.bloomSummary.maxEnergyErrorRatio < 1e-9 && report.bloomSummary.maxCentroidErrorPx < 0.1);
+});
+test('schema 3 fails each frozen gate with a fault', () => {
+  const fails = (fault, pattern) => {
+    const { failures } = evaluatePyramidProbe(pyramidCapture(fault));
+    assert(failures.some((f) => pattern.test(f)), 'expected ' + pattern + ', got ' + JSON.stringify(failures));
+  };
+  // Energy: one phase 4% too bright.
+  fails((r) => { if (r.id === 'pyramid_phase_7') r.linearRGB = r.linearRGB.map((v) => v * 1.04); }, /pyramid_phase_7 energy/);
+  // Centroid: one phase drawn a pixel to the right.
+  fails((r) => { if (r.id === 'pyramid_phase_3') r.linearRGB = [0, 0, 0, ...r.linearRGB.slice(0, -3)]; }, /pyramid_phase_3 centroid/);
+  // Constant field: a flat grey changed by 4%.
+  fails((r) => { if (r.id === 'pyramid_flat_0.18') r.linearRGB = r.linearRGB.map((v) => v * 0.96); }, /pyramid_flat_0.18 energy/);
+  // Dark leakage: a black field with one value of 0.00001.
+  fails((r) => { if (r.id === 'pyramid_empty') r.linearRGB[5] = 1e-5; }, /pyramid_empty dark leak/);
+  assert.throws(() => evaluatePyramidProbe({ ...pyramidCapture(), device: { ...provenance, adapter: 'AMD Radeon(TM) Graphics' } }), /provenance/);
+});

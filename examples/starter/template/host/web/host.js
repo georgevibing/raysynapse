@@ -317,8 +317,10 @@ function frame(now) {
     requestAnimationFrame(frame);
   });
 }
-// ?smoke=N draws N scripted frames, then stops.
+// ?smoke=N draws N scripted frames, then stops. With &step it waits for game.step() after each
+// frame, so a test can save every frame.
 async function smoke(total) {
+  const stepping = new URLSearchParams(location.search).has('step');
   const times = [];
   for (; status.frames < total; ++status.frames) {
     if (status.state === 'failed') return;
@@ -332,6 +334,7 @@ async function smoke(total) {
     times.push(performance.now() - t0);
     if (typeof window.__rsProgress === 'function') window.__rsProgress(status.frames + 1);
     await new Promise(requestAnimationFrame);
+    if (stepping) await new Promise((go) => (status.step = () => go(delete status.step)));
   }
   await device.queue.onSubmittedWorkDone();
   if (times.length) {

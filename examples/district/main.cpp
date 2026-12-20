@@ -407,6 +407,7 @@ class District final : public host::Game {
         // The output pass adapts the exposure of the street and the screen's camera separately.
         gpu::Quality quality{.shadowResolution = 2048, .photometric = true, .environment = &sky, .outputPass = true};
         quality.skinning = stage.skinning();
+        quality.bloomPyramid = true; // Bloom that keeps small moving lights steady (docs/finish.md#bloom-pyramid).
         // Sun shadows over the streets in three cascades fitted to each view, out to 90 m. The
         // feed and the main view fit their own: six pages keep both sets, so a still camera
         // redraws only the cascades a walking robot can reach.
@@ -586,11 +587,14 @@ class District final : public host::Game {
         effects.samples = 1;
         effects.packedMotion = true; // Posed characters report how they moved, so they leave no trail.
         effects.environmentScale = .6f * cover;
-        effects.finish = {.filmic = true, .contrast = 1.05f, .saturation = 1.1f, .bloom = fast ? 0 : .15f};
+        effects.finish = {.filmic = true, .contrast = 1.05f, .saturation = 1.1f, .bloom = fast ? 0 : .06f};
+        effects.finish.bloomFilter = gpu::BloomFilter::pyramid;
         // Automatic exposure: the street in the shade of the buildings and in the sun. Lighting::exposure
-        // stays the fixed exposure that `manual` pins. Each view adapts on its own.
+        // stays the fixed exposure that `manual` pins. Each view adapts on its own. The street meters at
+        // EV100 0.43 at frame 540 and was lit for Lighting::exposure 1 (EV100 -0.26), so +0.7 EV keeps
+        // the brightness it was lit for (docs/exposure.md, high-key scenes).
         if (!pinned)
-            effects.exposure = {.mode = gpu::ExposureMode::automatic, .seconds = frameSeconds};
+            effects.exposure = {.mode = gpu::ExposureMode::automatic, .compensation = .7f, .seconds = frameSeconds};
         const float aspect = float(width) / float(height);
         const render::ViewInput watch{.camera = watcher(), .width = feedWidth, .height = feedHeight, .time = time,
                                       .sampling = render::Sampling::temporal};

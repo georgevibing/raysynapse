@@ -243,15 +243,225 @@ export function evaluateProbe(input) {
     numericPassed: !failures.length, device, disabledLinearSummary, disabledEncodedSummary, finishedEncodedSummary,
     bloomSummary: { count: fields.length, maxEnergyErrorRatio, maxCentroidErrorPx, maxSourceOffsetPx, maxDarkLeak }, failures };
 }
+// ---------------------------------------------------------------------------
+// Schema 3: the bloom pyramid (Finish::bloomFilter pyramid), written from the
+// description in docs/finish.md, not from the shader. Double precision, linear,
+// mirrored edges. Schema 2 above stays as recorded.
+export const PYRAMID_SCHEMA_VERSION = 3;
+const PW = 96, PH = 64;
+// Mirrors detail::bloomLevels: half size first, then halve until the short side
+// is about 4 texels at the last level, at most 6 levels.
+export function bloomLevels(width, height) {
+  const short = Math.min(width, height);
+  return Math.max(1, Math.min(6, Math.floor(Math.log2(Math.max(short, 1))) - 2));
+}
+const mirror = (i, n) => { const p = ((i % (2 * n)) + 2 * n) % (2 * n); return p < n ? p : 2 * n - 1 - p; };
+// A level is { w, h, data: Float64Array(w*h*3) }.
+const level = (w, h) => ({ w, h, data: new Float64Array(w * h * 3) });
+// Bilinear sample at a position in texel units (texel i spans [i, i+1]) with mirrored addressing.
+function sample(img, u, v, out) {
+  const x = u - 0.5, y = v - 0.5, x0 = Math.floor(x), y0 = Math.floor(y), fx = x - x0, fy = y - y0;
+  out[0] = out[1] = out[2] = 0;
+  for (const [dx, wx] of [[0, 1 - fx], [1, fx]]) for (const [dy, wy] of [[0, 1 - fy], [1, fy]]) {
+    const w = wx * wy;
+    if (!w) continue;
+    const k = (mirror(y0 + dy, img.h) * img.w + mirror(x0 + dx, img.w)) * 3;
+    out[0] += w * img.data[k]; out[1] += w * img.data[k + 1]; out[2] += w * img.data[k + 2];
+  }
+  return out;
+}
+const DOWN = [[-1, -1, .5 / 4], [1, -1, .5 / 4], [-1, 1, .5 / 4], [1, 1, .5 / 4]];
+for (const [cx, cy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]])
+  for (const [ox, oy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) DOWN.push([cx + ox, cy + oy, .125 / 4]);
+// Karis-style suppression evaluated here only: weight each 4-tap box by 1 / (1 + k * peak).
+function down(src, fireflies = 0) {
+  const dst = level(Math.ceil(src.w / 2), Math.ceil(src.h / 2)), t = [0, 0, 0];
+  for (let y = 0; y < dst.h; y++) for (let x = 0; x < dst.w; x++) {
+    const u = 2 * x + 1, v = 2 * y + 1, k = (y * dst.w + x) * 3;
+    if (!fireflies) {
+      for (const [ox, oy, w] of DOWN) {
+        sample(src, u + ox, v + oy, t);
+        dst.data[k] += w * t[0]; dst.data[k + 1] += w * t[1]; dst.data[k + 2] += w * t[2];
+      }
+      continue;
+    }
+    // Five boxes of four taps: centre (weight 1/2) and four corners (1/8 each).
+    const boxes = [[[-1, -1], [1, -1], [-1, 1], [1, 1], .5]];
+    for (const [cx, cy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]])
+      boxes.push([[cx - 1, cy - 1], [cx + 1, cy - 1], [cx - 1, cy + 1], [cx + 1, cy + 1], .125]);
+    let total = 0; const sum = [0, 0, 0];
+    for (const box of boxes) {
+      const c = [0, 0, 0];
+      for (const [ox, oy] of box.slice(0, 4)) { sample(src, u + ox, v + oy, t); c[0] += t[0] / 4; c[1] += t[1] / 4; c[2] += t[2] / 4; }
+      const w = box[4] / (1 + fireflies * peak3(c));
+      total += w; sum[0] += w * c[0]; sum[1] += w * c[1]; sum[2] += w * c[2];
+    }
+    dst.data[k] = sum[0] / total; dst.data[k + 1] = sum[1] / total; dst.data[k + 2] = sum[2] / total;
+  }
+  return dst;
+}
+const TENT = [];
+for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) TENT.push([i, j, (2 - Math.abs(i)) * (2 - Math.abs(j)) / 16]);
+// Tent over the coarse level at fine texel (x, y): the fine centre lies at half its coordinate.
+function tentAt(coarse, x, y, out) {
+  const u = (x + 0.5) / 2, v = (y + 0.5) / 2, t = [0, 0, 0];
+  out[0] = out[1] = out[2] = 0;
+  for (const [i, j, w] of TENT) {
+    sample(coarse, u + i, v + j, t);
+    out[0] += w * t[0]; out[1] += w * t[1]; out[2] += w * t[2];
+  }
+  return out;
+}
+// The normalized pyramid blur of a full-size field (the value the output pass mixes in).
+export function pyramidBloom(field, width, height, { levels = bloomLevels(width, height), fireflies = 0 } = {}) {
+  const base = level(width, height);
+  base.data.set(field);
+  const downs = [down(base, fireflies)];
+  for (let i = 1; i < levels; i++) downs.push(down(downs[i - 1]));
+  let up = downs[levels - 1];
+  const t = [0, 0, 0];
+  for (let i = levels - 2; i >= 0; i--) {
+    const fine = level(downs[i].w, downs[i].h);
+    for (let y = 0; y < fine.h; y++) for (let x = 0; x < fine.w; x++) {
+      tentAt(up, x, y, t);
+      const k = (y * fine.w + x) * 3;
+      for (let c = 0; c < 3; c++) fine.data[k + c] = downs[i].data[k + c] + t[c];
+    }
+    up = fine;
+  }
+  const out = new Float64Array(width * height * 3);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    tentAt(up, x, y, t);
+    const k = (y * width + x) * 3;
+    for (let c = 0; c < 3; c++) out[k + c] = t[c] / levels;
+  }
+  return out;
+}
+function splatField(cx, cy, rgb, width, height) {
+  const field = new Float64Array(width * height * 3);
+  for (const t of splatPoint(cx, cy, rgb)) {
+    if (t.x >= width || t.y >= height || !t.weight) continue;
+    const k = (t.y * width + t.x) * 3;
+    for (let c = 0; c < 3; c++) field[k + c] += t.rgb[c];
+  }
+  return field;
+}
+// The linear field a probe uploads for a schema-3 case: a bilinear splat, a flat grey or black.
+export function pyramidField(ref, width = PW, height = PH) {
+  if (ref.kind === 'constant' || ref.kind === 'empty') {
+    const field = new Float64Array(width * height * 3);
+    for (let i = 0; i < field.length; i++) field[i] = ref.inputLinear[i % 3];
+    return field;
+  }
+  return splatField(ref.coord[0], ref.coord[1], ref.inputLinear, width, height);
+}
+export function fieldMoments(values, width) {
+  let energy = 0, gx = 0, gy = 0;
+  for (let i = 0; i < values.length; i++) {
+    const pixel = Math.floor(i / 3), x = pixel % width, y = Math.floor(pixel / width), e = values[i] * LUMA[i % 3];
+    energy += e; gx += x * e; gy += y * e;
+  }
+  return { energy, centroid: energy ? [gx / energy, gy / energy] : null };
+}
+// Root-mean-square radius of the halo about the source: a shape witness across phases.
+function haloRadius(values, width, cx, cy) {
+  let all = 0, second = 0;
+  for (let i = 0; i < values.length; i++) {
+    const pixel = Math.floor(i / 3), x = pixel % width, y = Math.floor(pixel / width), e = values[i] * LUMA[i % 3];
+    all += e; second += e * ((x - cx) ** 2 + (y - cy) ** 2);
+  }
+  return all ? Math.sqrt(second / all) : 0;
+}
+// The reference of a point: its own energy and position (a linear filter with unit gain
+// keeps both), and the double-precision pyramid response, which must agree with them.
+export function measurePyramidPoint(cx, cy, rgb, { width = PW, height = PH, fireflies = 0 } = {}) {
+  assertNum(cx, 'x', 0, width - 1); assertNum(cy, 'y', 0, height - 1);
+  const input = fieldMoments(splatField(cx, cy, rgb, width, height), width);
+  const response = pyramidBloom(splatField(cx, cy, rgb, width, height), width, height, { fireflies });
+  const own = fieldMoments(response, width);
+  return { coord: [cx, cy], inputLinear: rgb, supersampledEnergy: input.energy, supersampledCentroid: input.centroid,
+    pyramidEnergy: own.energy, pyramidCentroid: own.centroid, radius: haloRadius(response, width, cx, cy),
+    energyErrorVsSupersampled: relative(own.energy, input.energy), centroidErrorVsSupersampled: distance(own.centroid, input.centroid) };
+}
+export function buildPyramidSuite(finish = { filmic: true, temperature: 0, contrast: 1, saturation: 1, bloom: 0.12 }) {
+  const f = normalizeFinish(finish);
+  const phases32 = Array.from({ length: 32 }, (_, p) => ({ id: `pyramid_phase_${p}`, kind: 'phase', phase: p, ...measurePyramidPoint(40 + p / 8, 32, [8, 8, 8]) }));
+  const centerEdge = [['pyramid_center', 48, 32], ['pyramid_edge_x0', 0, 32], ['pyramid_edge_xm', PW - 1, 32], ['pyramid_corner', 0, 0], ['pyramid_edge_y0', 48, 0], ['pyramid_edge_ym', 48, PH - 1]]
+    .map(([id, x, y]) => ({ id, kind: id === 'pyramid_center' ? 'center' : 'edge', ...measurePyramidPoint(x, y, [8, 8, 8]) }));
+  // Bright colour separately: a linear filter keeps the hue of the halo.
+  const colour = [{ id: 'pyramid_warm', kind: 'center', ...measurePyramidPoint(48.375, 31.625, [12, 4, 0.5]) }];
+  const constantGrey = [0.18, 2.0].map((v) => ({ id: 'pyramid_flat_' + v, kind: 'constant', coord: [48, 32], inputLinear: grey(v), level: v, analytic: grey(v) }));
+  return {
+    schemaVersion: PYRAMID_SCHEMA_VERSION, mode: 'cpu-reference', hardwareStatus: 'unverified-cpu-only', hardwarePassed: false,
+    dimensions: { width: PW, height: PH }, levels: bloomLevels(PW, PH), exposure: 1, finish: f, gates: GATES,
+    bloom: { phases32, centerEdge, colour, constantGrey, emptyField: { id: 'pyramid_empty', kind: 'empty', coord: [48, 32], inputLinear: grey(0) } },
+  };
+}
+// Linear readbacks of the pyramid result before the mix, row-major RGB, one per case.
+// Points compare with their own energy and position (3%, 0.5 px): an interior point
+// keeps both exactly. A point at an edge compares with the double-precision pyramid,
+// whose mirrored edge moves the centroid inward as the schema-2 kernel does.
+export function evaluatePyramidProbe(input) {
+  requireValue(input?.schemaVersion === PYRAMID_SCHEMA_VERSION && input.exposure === 1 &&
+    input.dimensions?.width === PW && input.dimensions?.height === PH && input.levels === bloomLevels(PW, PH),
+  `Expected schema 3, ${PW}x${PH} with ${bloomLevels(PW, PH)} levels at unity exposure`);
+  const { device } = input;
+  requireValue(['d3d12', 'webgpu'].includes(device?.backend) && device.isFallbackAdapter === false &&
+    typeof device.adapter === 'string' && /\bRTX 4090\b/i.test(device.adapter) && device.input === 'rgba16f-linear' && device.driver?.trim?.() &&
+    (device.backend !== 'webgpu' || device.browser?.trim?.()) && /^[a-f0-9]{40}$/.test(device.revision) &&
+    [device.shaderSha256, device.playerSha256].every(hash => typeof hash === 'string' && /^[a-f0-9]{64}$/.test(hash)), 'Missing hardware provenance');
+  const { bloom } = buildPyramidSuite(input.finish), failures = [];
+  const fields = matchRows(input.bloomReadbacks, Object.values(bloom).flat(), 'bloomReadbacks');
+  let maxEnergyErrorRatio = 0, maxCentroidErrorPx = 0, maxDarkLeak = 0, maxFieldError = 0, maxSourceOffsetPx = 0;
+  const near = [];
+  for (const [row, ref] of fields) {
+    const { linearRGB } = row, flat = ref.kind === 'constant' || ref.kind === 'empty';
+    requireValue(Array.isArray(linearRGB) && linearRGB.length === PW * PH * 3, ref.id + ' incomplete linearRGB');
+    linearRGB.forEach((v) => assertNum(v, ref.id, 0, 65504));
+    let err = 0, leak = 0;
+    if (flat) {
+      for (let i = 0; i < linearRGB.length; i++) {
+        if (ref.kind === 'empty') leak = Math.max(leak, linearRGB[i]);
+        else err = Math.max(err, relative(linearRGB[i], ref.analytic[i % 3]));
+      }
+    } else {
+      const own = fieldMoments(linearRGB, PW);
+      if (!own.energy) { failures.push(ref.id + ' empty impulse'); continue; }
+      const edge = ref.kind === 'edge';
+      const targetEnergy = edge ? ref.pyramidEnergy : ref.supersampledEnergy;
+      const targetCentroid = edge ? ref.pyramidCentroid : ref.supersampledCentroid;
+      err = relative(own.energy, targetEnergy);
+      const shift = distance(own.centroid, targetCentroid);
+      maxCentroidErrorPx = Math.max(maxCentroidErrorPx, shift);
+      maxSourceOffsetPx = Math.max(maxSourceOffsetPx, distance(own.centroid, ref.coord));
+      if (shift > GATES.maxBloomCentroidErrorPx) failures.push(ref.id + ' centroid err ' + shift);
+      // Agreement with the double-precision field, as a witness that the GPU runs this filter.
+      const expected = pyramidBloom(splatField(ref.coord[0], ref.coord[1], ref.inputLinear, PW, PH), PW, PH);
+      let peak = 0, diff = 0;
+      for (let i = 0; i < expected.length; i++) { peak = Math.max(peak, expected[i]); diff = Math.max(diff, Math.abs(expected[i] - linearRGB[i])); }
+      maxFieldError = Math.max(maxFieldError, diff / peak);
+      if (ref.kind === 'phase') near.push(haloRadius(linearRGB, PW, ref.coord[0], ref.coord[1]));
+    }
+    maxDarkLeak = Math.max(maxDarkLeak, leak); maxEnergyErrorRatio = Math.max(maxEnergyErrorRatio, err);
+    if (leak > GATES.maxDarkLeak) failures.push(ref.id + ' dark leak ' + leak);
+    if (err > GATES.maxBloomEnergyErrorRatio) failures.push(ref.id + ' energy err ' + err);
+  }
+  return { schemaVersion: PYRAMID_SCHEMA_VERSION, mode: 'offline-readbacks', hardwareStatus: 'unverified-offline', hardwarePassed: false,
+    numericPassed: !failures.length, device,
+    bloomSummary: { count: fields.length, maxEnergyErrorRatio, maxCentroidErrorPx, maxSourceOffsetPx, maxDarkLeak,
+      maxFieldErrorOfPeak: maxFieldError, haloRadiusRange: near.length ? [Math.min(...near), Math.max(...near)] : null }, failures };
+}
 if (import.meta.main) {
   const args = process.argv.slice(2);
   try {
     if (!args.length || (args.length === 1 && args[0] === '--reference')) console.log(JSON.stringify(buildReferenceSuite(), null, 2));
+    else if (args.length === 2 && args[0] === '--reference' && args[1] === '3') console.log(JSON.stringify(buildPyramidSuite(), null, 2));
     else if (args.length === 2 && args[0] === '--eval') {
-      const report = evaluateProbe(JSON.parse(readFileSync(args[1], 'utf8')));
+      const capture = JSON.parse(readFileSync(args[1], 'utf8'));
+      const report = capture?.schemaVersion === PYRAMID_SCHEMA_VERSION ? evaluatePyramidProbe(capture) : evaluateProbe(capture);
       console.log(JSON.stringify(report, null, 2));
       if (!report.numericPassed) process.exitCode = 1;
-    } else throw Error('Usage: node finish-oracle.mjs [--reference | --eval probe.json]');
+    } else throw Error('Usage: node finish-oracle.mjs [--reference [3] | --eval probe.json]');
   } catch (e) {
     console.error(JSON.stringify({ hardwarePassed: false, numericPassed: false, error: e.message }));
     process.exitCode = 2;

@@ -20,6 +20,7 @@ engine_stage_pipeline(kit-check)
 engine_stage_photometric(kit-check)
 engine_stage_output(kit-check)
 engine_stage_fog(kit-check) # The fog check.
+engine_stage_bloom(kit-check) # kit-check --bloom: the bloom pyramid.
 engine_stage_atmosphere(kit-check) # The exposure check's atmosphere steps.
 engine_stage_material(kit-check NAME toon SOURCE "${starter}/shaders/toon.slang")
 engine_stage_material(kit-check NAME dissolve SOURCE "${starter}/shaders/dissolve.slang")
