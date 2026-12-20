@@ -34,7 +34,7 @@ test('the packed package creates a pinned project with no checkout nearby', (t) 
   assert.match(made.version, /^\d+\.\d+\.\d+/);
   const names = unpack(pack(made.folder), join(work, 'installed'));
   for (const name of ['package/index.mjs', 'package/create.mjs', 'package/pin.json', 'package/LICENSE', 'package/NOTICES.md', 'package/template/dev.mjs', 'package/template/gitignore',
-    'package/template/models/robot.glb', 'package/template/host/web/support.js'])
+    'package/template/models/robot.glb', 'package/template/host/web/support.js', 'package/api/index.md', 'package/api/stage.md', 'package/recipes/index.md', 'package/recipes/animation-graph.md'])
     assert(names.includes(name), name);
   assert(!names.some((name) => /node_modules|\.test\.|build\.mjs|\.raysynapse-assembly/.test(name)), 'only what a new project needs is shipped');
 
@@ -49,7 +49,27 @@ test('the packed package creates a pinned project with no checkout nearby', (t) 
   const credits = readFileSync(join(game, 'RAYSYNAPSE.md'), 'utf8');
   assert.match(credits, /MIT License/);
   assert.match(credits, /\]\(fonts\/OFL\.txt\)/);
-  for (const file of ['dev', 'dev.cmd', 'dev.mjs', '.gitignore', 'main.cpp', 'CMakeLists.txt', 'models/robot.glb']) assert(existsSync(join(game, file)), file);
+  for (const file of ['dev', 'dev.cmd', 'dev.mjs', '.gitignore', 'main.cpp', 'CMakeLists.txt', 'models/robot.glb', '.raysynapse/api/index.md', '.raysynapse/recipes/index.md'])
+    assert(existsSync(join(game, file)), file);
+  // Offline ./dev docs works immediately in a packed standalone game without fetching the pinned revision.
+  const docsRun = (...args) => spawnSync(process.execPath, [join(game, 'dev.mjs'), 'docs', ...args], { cwd: game, encoding: 'utf8' });
+  const dIdx = docsRun('--json');
+  assert.equal(dIdx.status, 0, dIdx.stderr);
+  const dIdxJson = JSON.parse(dIdx.stdout);
+  assert.equal(dIdxJson.ok, true);
+  assert.equal(dIdxJson.kind, 'index');
+  assert(dIdxJson.modules.includes('stage') && dIdxJson.recipes.includes('animation-graph'));
+  const dMod = docsRun('stage', '--json');
+  assert.equal(dMod.status, 0, dMod.stderr);
+  assert.equal(JSON.parse(dMod.stdout).kind, 'module');
+  const dSym = docsRun('setSunCascades', '--json');
+  assert.equal(dSym.status, 0, dSym.stderr);
+  const dSymJson = JSON.parse(dSym.stdout);
+  assert.equal(dSymJson.kind, 'symbol');
+  assert(dSymJson.content.includes('setSunCascades'));
+  const dMiss = docsRun('totallyFakeSymbolName', '--json');
+  assert.equal(dMiss.status, 1);
+  assert.equal(JSON.parse(dMiss.stdout).problems[0].code, 'RS-DOCS-NOT-FOUND');
   // The same bytes as the template in this checkout.
   assert.deepEqual(readFileSync(join(game, 'main.cpp')), readFileSync(join(import.meta.dirname, '../../examples/starter/template/main.cpp')));
 

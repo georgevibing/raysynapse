@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <emscripten/emscripten.h>
 #include <exception>
+#include <fstream>
 #include <string>
 
 namespace {
@@ -39,6 +40,11 @@ EMSCRIPTEN_KEEPALIVE int startGame(unsigned width, unsigned height, unsigned pre
         config.canvas = "#view";
         config.forceUncompressedTextures = forceUncompressed != 0;
         host::preset = host::Preset(std::min(preset, 2u));
+        if (std::ifstream locFile("/locale.txt"); locFile) {
+            std::string tag;
+            if (std::getline(locFile, tag) && !tag.empty())
+                host::locale = tag;
+        }
         frameCount = 0;
         elapsedSeconds = 0;
         lastWidth = width;

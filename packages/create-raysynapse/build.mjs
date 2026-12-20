@@ -91,6 +91,10 @@ export function assemble(output, options = {}) {
     for (const [source, name] of [[join(here, 'index.mjs'), 'index.mjs'], [join(here, 'README.md'), 'README.md'], [join(from.root, 'LICENSE'), 'LICENSE'],
       [join(from.root, 'examples/starter/create.mjs'), 'create.mjs']]) cpSync(source, join(staging, name));
     cpSync(join(from.root, 'examples/starter/template'), join(staging, 'template'), { recursive: true });
+    if (existsSync(join(from.root, 'docs/api')))
+      cpSync(join(from.root, 'docs/api'), join(staging, 'api'), { recursive: true });
+    if (existsSync(join(from.root, 'docs/recipes')))
+      cpSync(join(from.root, 'docs/recipes'), join(staging, 'recipes'), { recursive: true });
     options.beforeSwap?.(staging); // For the tests: a failure here is a failure while assembling.
     if (options.pack) archive = join(folder, basename(pack(staging)));
     record(staging);
