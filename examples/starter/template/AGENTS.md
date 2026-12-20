@@ -55,7 +55,7 @@ Long-running commands (`./dev --json`, `./dev serve --json`) print one JSON `"ev
 ```json
 {
   "frame": 1, "elapsedSeconds": 0.0166667, "quality": "high", "locale": "en-US",
-  "rendering": { "cascades": 4, "autoExposure": true, "fog": false, "ambientOcclusion": false, "textureFormats": "srgb8", "temporal": "stock", "internalSize": { "width": 1280, "height": 720 } },
+  "rendering": { "cascades": 4, "autoExposure": true, "fog": false, "ambientOcclusion": false, "screenReflections": false, "receiverHistory": false, "textureFormats": "srgb8", "temporal": "stock", "internalSize": { "width": 1280, "height": 720 } },
   "renderSize": { "width": 1280, "height": 720 },
   "camera": { "eye": [0, 2.1, 4.2], "direction": [0, -0.285227, -0.95846], "fovY": 0.75, "aspect": 1.77778, "near": 0.05, "far": 120 },
   "stats": { "draws": 7, "triangles": 4216, "opaqueCalls": 7, "opaqueTriangles": 4216, "transparentCalls": 0, "transparentTriangles": 0, "instances": 7 },
@@ -69,7 +69,8 @@ Long-running commands (`./dev --json`, `./dev serve --json`) print one JSON `"ev
   "game": {}
 }
 ```
-- **Compressed textures on package:** `./dev`, `check` and `shot` pack fast offline textures; `./dev package` packs compressed UASTC textures (needs Basis cache via `node engine/assets/basis.mjs --fetch` or `RAYSYNAPSE_BASIS_DIR`, else reports `RS-BUILD-BASIS-CACHE`). State JSON reports `rendering.cascades`, `rendering.autoExposure`, `rendering.fog` and `rendering.textureFormats`.
+- **Compressed textures on package:** `./dev`, `check` and `shot` pack fast offline textures; `./dev package` packs compressed UASTC textures (needs Basis cache via `node engine/assets/basis.mjs --fetch` or `RAYSYNAPSE_BASIS_DIR`, else reports `RS-BUILD-BASIS-CACHE`). State JSON reports `rendering.textureFormats`.
+- **Rendering state** includes the active `temporal` technique (`single`, `stock`, `shared` or `supersampled`) and scene `internalSize`. Check `ambientOcclusion`, `screenReflections`, `receiverHistory`, `fog`, `cascades` and `autoExposure` under `rendering` after a scene draw.
 - **No-GPU machines (Linux containers):** `./dev check`, `./dev shot` and running the player do not work yet without a hardware GPU (software WebGPU loses the device after 3–7 frames and reports `RS-RUN-SOFTWARE-ADAPTER`; see `docs/roadmap.md#parked-issues`). Without a GPU you can still run `./dev build`, shader compilation, `./dev doctor`, `./dev docs` and Node tests.
 - **Never edit the pinned renderer:** run `./dev doctor --json` and check `checks.renderer.root` for where the renderer lives on disk.
 

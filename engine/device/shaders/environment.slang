@@ -3,6 +3,9 @@
 // Screen-space reflection of this pixel in environment units and its confidence. The scene
 // program sets it before environmentLight. See reflections.slang.
 static float4 reflectSpecular=0;
+#ifdef OCCLUSION
+static float3 reflectedVisibility=1.;
+#endif
 #endif
 // Use linear filtering, a linear RGBA16F view and no automatic mip generation.
 float2 envOctahedron(float3 d) {
@@ -150,6 +153,11 @@ float3 environmentResponse(Texture2D<float4> atlas,SamplerState bilinear,Surface
     float3 table=envIntegral(atlas,bilinear,invSize,nv,rough);
     float3 specular=envReflected(atlas,bilinear,invSize,n,v,rough,table.z,s.brush,q);
 #ifdef REFLECT
+#ifdef OCCLUSION
+    // Darken the distant fallback once. A screen hit already carries its own shading.
+    diffuse*=reflectedVisibility;
+    specular*=reflectedVisibility;
+#endif
     specular=lerp(specular,reflectSpecular.rgb,reflectSpecular.a);
 #endif
     float3 single,multiple;
@@ -176,6 +184,9 @@ float3 environmentResponse(Texture2D<float4> atlas,SamplerState bilinear,Surface
         float coatRough=max(.1432,rough*.76916);
         float3 film=envIntegral(atlas,bilinear,invSize,nv,coatRough);
         float3 reflected=envReflected(atlas,bilinear,invSize,n,v,coatRough,film.z,float4(0),q);
+#if defined(REFLECT) && defined(OCCLUSION)
+        reflected*=reflectedVisibility;
+#endif
         envWeights(float3(.04),film.xy,single,multiple);
         base=lerp(base,base*saturate(1-single-multiple)+single*reflected+multiple*diffuse,saturate(a.detail.z));
     }

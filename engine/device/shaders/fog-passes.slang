@@ -254,7 +254,10 @@ float4 fogSample(uint3 id,float3 offset) {
             source+=singleScatter(frame.pointIntensity.rgb*shadow/max(.001,dot(d,d)),0.,sigma,1.,
                                   dot(ray,normalize(d)),g);
         }
-        source+=fogLights(p,ray,sigma,g,(float2(id.xy)+offset.xy)*fog.grid.w,depth);
+        // The local light lists use the scene projection, including the subpixel shift.
+        float2 pixel=(float2(id.xy)+offset.xy)*fog.grid.w;
+        if(frame.finishBloom.w>=4.) pixel+=frame.jitter.xy*frame.screen.xy;
+        source+=fogLights(p,ray,sigma,g,pixel,depth);
         source*=fog.albedo.rgb*frame.reserved[1].x;
     }
     return float4(source,sigma);

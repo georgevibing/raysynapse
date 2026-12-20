@@ -2,6 +2,23 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Measure temporal detail
+
+20 December 2026 · Rendering P1.4 and P4.1 · [Player guide](lighting-motion.md) · [Predeclared budgets](engineering/temporal-quality.md) · [Earlier results](#shared-temporal-reconstruction)
+
+Start from `e1c7dca`. The [test-only AMD FSR 2.2.1 adapter](../examples/kit-check/README.md#amd-fsr-221-reference-on-windows) at `e74fe4a` used the unchanged 320 × 180 chart and first-party grader. The Direct3D 12 RTX 4090 run dispatched 12 sequences and matched all 246 prior controls byte for byte. Our motion is previous minus current UV without jitter. Convert to active pixels, scale jitter to the active size and encode orthographic D32 as perspective device depth at the same axial distance. The chart retains its orthographic rasterization. The perspective model uses the nominal 0.8 radian field of view. No new convention in the renderer.
+
+| FSR 2.2.1 at 1× | Motion ratio | Contrast | Lost | Top / border / interior | Reveal | Bright trail | Still vs native |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Original limit | ≤0.70 | ≥90% | 0 | ≤3 / 0 / 0 | ≤2 | ≤2 | ≤2 |
+| Native | 0.34030 | 81.61% | 2,623 | 13 / 0 / 0 | 10.31793 | 0 | — |
+| 67% | 0.29278 | 55.35% | 10,244 | 52 / 0 / 0 | 38.31793 | 0 | 69 |
+| 50% | 0.29565 | 37.46% | 17,234 | 11 / 0 / 0 | 66.31793 | 0 | 95 |
+
+Keep the [original limits](qualification.md). A missed limit may earn reference parity for this comparison only if both players are at least as good as the vendor result for that exact metric and scale. Never substitute one sample count for another.
+
+The nine bilinear Catmull–Rom lookup validated individual depths, fell back to the supported subset and clamped to the contributing range. Native 1× improved from 0.31583 to 0.30747 but contrast reached only 38.25% and 16,686 tile-frames were lost. Reject. Across the frozen measurements 159 improved on Windows and 160 in Chromium, but 11 got worse on each, including light-change contrast at 67%. Both ordinary checks passed. Each strict check still reported 233 misses including controls.
+
 ## Shared temporal reconstruction
 
 20 December 2026 · Rendering P1.4 and P4.1 · [Player guide](lighting-motion.md) · [Research, first disagreement and frozen controls](engineering/temporal-plan.md). Base `89f03b8`. The owner reopened gap 2 to test a shared motion and depth history. The [earlier guard and holdDetail trials](#keep-thin-detail-in-motion) still count. Regrading both retained players reproduced all 46 missed gates each. On the first scored pair at (100,20), stock jumped from 43 to 151 codes while the 16² reference stayed at 130.66.

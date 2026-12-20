@@ -1,6 +1,6 @@
 # Screen-space reflections
 
-**Screen-space reflections are off** because thin objects widen and the far tip can fall short. In `raster.hpp` replace High with `{2048, .15f, true, 4, 1024, 80, 0, .01f, true}`. Add `engine_stage_reflections(game)` to CMakeLists.txt. Use a visible floor with roughness `.3f`, below the `.5f` cutoff. The legacy Ground in `host/world.hpp` appears only without a level. In your loop set `q.screenReflections = true;` and `fx.reflections = 1;`. Zero strength restores environment reflections. Remove the reservation on all tiers for occlusion or glass.
+**Screen-space reflections are off** because thin objects widen and the far tip can fall short. In `raster.hpp` replace High with `{2048, .15f, true, 4, 1024, 80, 0, .01f, true}`. Add `engine_stage_reflections(game)` to CMakeLists.txt. Lower the visible floor's roughness below the `.5f` cutoff. The yard uses Paving. The legacy Ground in `host/world.hpp` appears only without a level. In your loop set `q.screenReflections = true;` and `fx.reflections = 1;`. Zero strength restores environment reflections. Remove the reservation on all tiers before enabling material lobes for glass.
 
 Medium and High already give you sun cascades, automatic exposure, subtle bloom and temporal antialiasing while walking. The player requests HDR output on a capable display and otherwise uses SDR.
 
@@ -34,7 +34,7 @@ engine_stage_photometric(my_game)
 engine_stage_reflections(my_game)
 ```
 
-To keep [diffuse light from nearby surfaces](indirect-light.md) on the same glossy floor, also call `engine_stage_indirect_light(my_game)`, reserve `Quality::indirectSurfaces` and supply the surfaces. Either staging order includes both camera programs. Leave `Quality::ambientOcclusion` off when using reflections.
+For [diffuse light from nearby surfaces](indirect-light.md) on the same glossy floor, call `engine_stage_indirect_light(my_game)`, reserve `Quality::indirectSurfaces` and supply the surfaces. To add [contact shade](#ambient-occlusion), stage ambient occlusion too. The staging helpers select the combined programs in any order. When using the diffuse grid, stage that grid last.
 
 Try it in District: `DISTRICT=wet out/district/player/district.exe` on Windows, or `?district=wet` in the browser. The streets become wet asphalt at roughness 0.25 and reflect the walking robots and the blocks. See [District](../examples/district/README.md).
 
@@ -56,7 +56,7 @@ Changing a `ScreenReflections` setting or, with `Quality::screenReflections` res
 
 ## How it works
 
-1. **Source.** After each frame's temporal resolve the pass builds a pyramid from the history image: half size, up to six levels, RGBA16F, each texel premultiplied by how much of it is covered by geometry (sky counts as empty). The history holds the exposed colour and the axial depth of each pixel. The pass keeps the camera, exposure gain and size of that frame per view, so the window and each [render target](display.md) trace their own previous frame.
+1. **Source.** After each resolve the pass builds an RGBA16F pyramid of up to six levels, starting at half the output size. Each texel stores colour multiplied by its geometry coverage. Sky has zero coverage. The pass reads exposed colour and positive axial depth at the unjittered output resolution, even if the [shared temporal technique](lighting-motion.md) draws a smaller scene or keeps a larger history. Each window and [render target](display.md) keeps its own source camera, exposure and size.
 2. **Trace.** In the next frame's scene pass, each opaque pixel below `maxRoughness` reflects the view ray about its normal and marches the reflected ray in the previous frame's image, in homogeneous screen coordinates so that perspective and orthographic cameras both work ([McGuire and Mara 2014](https://jcgt.org/published/0003/04/04/)). A step that reaches a stored surface is refined by bisection, and the refined sample must lie between the surface and `thickness` behind it; otherwise the ray passed behind something and the march goes on. Confidence falls from 1 to 0 across that window ([FidelityFX SSSR](https://gpuopen.com/fidelityfx-sssr/)), starting after the grazing margin below. Steps are dithered per pixel and per frame, so the temporal resolve averages them. Near grazing the ray must pass a surface by its own depth change over a pixel and a half, so a floor does not reflect itself through the jitter of its stored depth.
 3. **Rough surfaces.** A mirror traces one ray. From roughness 0.2 four rays at half the steps spread over the cone of the lobe's tangent α = roughness² around the mirror direction: at radius α·√u with a stratified u and golden-angle turns, rotated each frame, so they cover the disc rather than its rim. Each hit reads the pyramid at the level of a cone of that tangent at its image distance ([Uludag 2014](https://www.crcpress.com/GPU-Pro-5-Advanced-Rendering-Techniques/Engel/p/book/9781482208634)), so the reflection blurs with distance and roughness.
 4. **Blend.** The confidence of a hit falls to zero over `edgeFade` at the image edges, over the last fifth of `maxDistance`, over the top quarter of the roughness range and where the pyramid is empty. With an environment the traced radiance replaces the environment's base-lobe reflection by that confidence; clear coat keeps the environment. Without one it adds the traced radiance times the split-sum weight of the base lobe ([Karis 2014](https://www.unrealengine.com/en-US/blog/physically-based-shading-on-mobile)). Either way the result is never brighter than the source times the Fresnel weight.
@@ -87,13 +87,13 @@ A rough floor adds about 0.48 ms at 1672 × 941 on the RTX 4090.
 | Shadow pages + reflections | 9 | 4 | 2 |
 | Terrain layers + pages | 11 | 5 | 3 |
 | Terrain layers + pages + reflections | 13, the largest in this tree | 5 | 3 |
-| Ambient occlusion (refused with reflections for now) | +0 | +1 (13) | – |
+| Ambient occlusion, including with reflections | +0 | +1 (13) | unchanged |
 | Material lobes + pages | 14 | 4 (5 with ambient occlusion) | 4 |
 | Material lobes + pages + reflections | 16, at the limit; refused | – | – |
 
 On D3D12 the scene root signature gains one table of two shader resources (t9 and t10 in space1), one constant buffer (b2) and one static sampler (s3). Fog keeps binding 12 and t8; ambient occlusion takes storage binding 13 and t5 in space1, which do not collide.
 
-**What is made per frame.** On WebGPU the scene bind group that holds the pyramid and the history is created every frame for each reflecting view, because the history image alternates; it is a small CPU object and was not cached.
+**WebGPU bindings.** Each view caches a scene bind group for each combination of history image and ambient occlusion field that it uses. Changing the field buffer or the scene resources rebuilds the affected binding.
 
 ## Which features work together
 
@@ -110,12 +110,13 @@ These are refused when the pipeline is created, naming both settings:
 | `screenReflections` with `Quality::alternateRaster` | A second profile would need its own variant |
 | `screenReflections` with `sampleCutouts`, `jointFiltering` or `differentialMotion` | Those programs do not read the pyramid |
 | `screenReflections` with `directionalRefinement` or a compact or hard `pageFilter` while `shadowPages` is set | Those page programs have no reflecting variant |
-| `screenReflections` with `Quality::ambientOcclusion` (the message says to turn one off) | No program both traces and applies the occlusion field yet, and the field must darken the environment fallback once and leave the traced reflection alone, which is not yet checked |
 | `screenReflections` with `Quality::lobes` (the message names both and says to turn one off) | Lobed surfaces have no reflecting variant. The packed layout saves two texture bindings, but edits can still require the independent layout |
 
 ### Ambient occlusion
 
-Ambient occlusion is refused together with screen-space reflections for now: `Quality::screenReflections cannot be combined with Quality::ambientOcclusion yet: turn one of them off`. In the occlusion programs the field multiplies the whole environment term, and with reflections the traced radiance is blended into that term, so the traced reflection would be occluded although it already shows what occludes it. A combined program should scale the environment's share only: `specular = lerp(envSpecular * specularOcclusion, traced, confidence)`. It needs a check that the fallback `(1 − confidence) · environment` is occluded exactly once. The bindings do not collide: occlusion is a storage buffer at binding 13 on WebGPU and t5 in space1 on D3D12.
+You can use both effects in a photometric raster pipeline. Add `engine_stage_ambient_occlusion(my_game)`, add `OCCLUSION` to each host surface shader's `engine_stage_material` call, enable `Quality::ambientOcclusion` and set `Effects::ambientOcclusion.enabled`. The combined program applies contact shade to environment light and clear coat. The traced radiance already includes the lighting at the hit. The base reflection is `lerp(environment * visibility, traced, confidence)`.
+
+Call `pipeline.hasScreenReflections()` to check the reservation. At zero strength the pass skips the pyramid. On a shared history reset the view uses environment light for a frame, then traces the new source. To exercise both effects together, run the [starter replay](../examples/starter/README.md#check-the-combined-effects) and check `rendering.temporal` and `rendering.screenReflections` on both players. The replay uses the yard's Paving at roughness `.3f`.
 
 ## Limits
 

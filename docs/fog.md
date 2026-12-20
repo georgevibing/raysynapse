@@ -35,7 +35,15 @@ engine_stage_fog(my_game)
 
 What you should see: distant surfaces fade toward the colour of the lit fog, the sky turns hazy, and a sunlit gap in a roof shows a beam. Leave `Effects::fog` empty (the default) and the pipeline draws exactly what it drew before, byte for byte, even with `fogTile` set.
 
-The [starter](../examples/starter/README.md) has `fogTile` and `fogExtinction` in its [raster.hpp](../examples/starter/template/raster.hpp) level table, off at every level until beam edges hold still in a pan (see [Limits](#limits)). Set `fogTile` to 16 for Medium or 8 for High to try it. [District](../examples/district/README.md) shows a dusk haze with a street layer: `DISTRICT=dusk,fog` on Windows, `?district=dusk,fog` in the browser.
+The [starter](../examples/starter/README.md) has `fogTile` and `fogExtinction` in its [raster.hpp](../examples/starter/template/raster.hpp) level table, off at every level until beam edges hold still in a pan (see [Limits](#limits)). Set `fogTile` to 16 for Medium or 8 for High to try it. [District](../examples/district/README.md) shows a dusk haze with a street layer using `DISTRICT=dusk,fog` on Windows or `?district=dusk,fog` in the browser.
+
+## Scale a view with fog or sky
+
+[Shared temporal reconstruction](lighting-motion.md) counts the tile size in scene pixels. For example, 1920 × 1080 at 67% draws at 1287 × 724. Tile 8 gives 161 × 91 cells per slice. The fog grid follows the unjittered camera. The renderer accounts for the scene's subpixel shift when selecting local lights and looking up the volume. WebGPU validates the full output size too, since a single frame can request that size.
+
+For a planetary sky, use [atmospheric scattering](../engine/render/README.md#atmospheric-scattering) and clear `fogTile`. Stage `engine_stage_atmosphere(game)` with the photometric pipeline. With a temporal scale enabled, surface scattering uses the jittered scene samples. The resolve integrates sky once along each uncovered output ray, weighting it by the missing coverage of the scene samples. The sky stays out of surface history. An atmosphere still excludes screen-space reflections and volumetric fog.
+
+To check the combinations, configure a separate [kit-check](../examples/kit-check/README.md) build with `-DKIT_CHECK_TEMPORAL_EFFECTS=ON`. Run `--options` for fog, occlusion and reflections in pairs and `--exposure` for one and four scene samples with the atmospheric sky. The checks expect a 644 × 362 scene in a 960 × 540 output and verify the submitted technique and its storage. The default build keeps the original fixtures.
 
 ## The medium
 
@@ -76,19 +84,19 @@ Each frame and view with fog, three compute passes run before the scene pass:
 
 ### When the fog starts again
 
-The fog keeps its own history, separate from the colour history. Because it reprojects by world position, a moving `Effects::center` (a game that centres the sun map on its player), other `Effects` fields and a restart of the colour history leave it valid. It starts again, with the 8-sample frame, on exactly these signals (`detail::fogCut`):
+Fog keeps its own history and reprojects by world position. Moving the shadow centre with `Effects::center` keeps that history. Each of these signals restarts it with the eight-sample frame.
 
 | Signal | What causes it |
 |---|---|
-| Host | The view's first frame, `Pipeline::reset`, `ViewInput::cut` (which a `Bend` that no longer fits the last one also sets), or a change of exposure mode |
+| Host | First frame, `Pipeline::reset`, `ViewInput::cut`, a change of exposure mode or a reset of shared temporal history |
 | Size | The view's size in pixels changes |
 | Jump | In one frame the eye moves more than a sixteenth of `Fog::distance` (4 m at 64 m), turns more than 45 degrees, or switches between perspective and orthographic |
 | Settings | Any `Fog` field changes. Drawing one frame with empty fog discards that view’s fog history. Restoring even the same settings starts fresh. |
 | Exposure | The pre-exposure gain changes by more than a factor of 2 in one frame. Smaller changes rescale the history |
 
-Zoom, lighting changes and moving objects do not start it again: the neighbourhood limit holds old light to this frame's neighbours. Call `ViewInput::cut` when a scene changes all at once.
+With `TemporalScale::off`, changes in zoom and lighting keep fog history. The neighbourhood limit holds old light to this frame's neighbours. With shared reconstruction, a lens or lighting change large enough to reset scene colour resets fog too. Set `ViewInput::cut` for an abrupt scene change.
 
-A render target keeps its fog history across frames, though `Pipeline::draw` restarts each target's colour history every frame.
+A window draw resets each target's colour history. A target using shared reconstruction therefore starts its next fogged frame fresh. Use `renderTo` and `present` on consecutive frames to maintain history.
 Slices are spaced as `d(w) = k((1 + D/k)^w − 1)` with `k = D/32`: about `0.11 D/slices` thick near the eye and `3.5 D/slices` at the far end. For `D = 64` and 64 slices, the first slice is 11 cm and the last 3.5 m.
 
 In the scene pass every photometric surface program reads the integrated volume at its pixel and depth, with trilinear interpolation, and applies `colour · T + S`. This happens before the temporal resolve, bloom, exposure and the output pass, so the fog is scene-linear radiance like everything else. Order in a frame:

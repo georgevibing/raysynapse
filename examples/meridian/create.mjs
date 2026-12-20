@@ -51,7 +51,7 @@ const table=off ? '{512,0,false}, {512,0,false}, {512,0,false}' :
 let raster=load('raster.hpp').replace('namespace raster {','namespace raster {\ninline constexpr bool temporalOnly = '+(mirror||mist||returns)+', flags = '+flags+', glass = '+glass+', returns = '+returns+';')
   .replace(/inline constexpr Level levels\[\]\{[^;]*;/,'inline constexpr Level levels[]{\n    '+table+'};')
   .replace('q.lobes = lobes;', 'q.lobes = lobes;\n    q.indirectSurfaces = returns;')
-  .replace('const bool single = q.lobes', 'const bool single = returns || q.lobes')
+  .replace('const bool fixedShadowMap = q.lobes', 'const bool fixedShadowMap = returns || q.lobes')
   .replace('if (!pipeline.hasLobes()', 'if (!returns && !pipeline.hasLobes()')
   .replace('fx.environmentScale = .6f;', 'fx.environmentScale = .32f;')
   .replace('level().autoExposure, 1.8f','level().autoExposure, .92f');
@@ -59,7 +59,7 @@ if (returns) raster=raster.replace('fx.indirect = fx.bounceRadius = 0;',
     'fx.indirect = 1; fx.bounceRadius = 8; fx.indirectGrid = 2;');
 if (off) raster=raster.replace('output.apply(pipeline);','output.hdr = false;\n    output.apply(pipeline);');
 if (!raster.includes(table) || !raster.includes('q.indirectSurfaces = returns;') ||
-    !raster.includes('const bool single = returns ||') || !raster.includes('autoExposure, .92f') ||
+    !raster.includes('const bool fixedShadowMap = returns ||') || !raster.includes('autoExposure, .92f') ||
     (returns && !raster.includes('fx.indirect = 1;')) || !cmake.includes('engine_stage_hud(game)'))
   throw Error('Starter settings changed. Update the Meridian overlay in create.mjs.');
 put('raster.hpp',raster);

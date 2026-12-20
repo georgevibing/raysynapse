@@ -37,17 +37,16 @@ struct Level {
     // rough one, at 1672x941 on the RTX 4090 test machine (docs/reflections.md#cost). Off by
     // default: objects thinner than the 0.3 m thickness still draw a little wider in their
     // reflection, and the far tip of a mirror reflection can fall short by a few pixels
-    // (docs/reflections.md#limits). The stock ground has roughness 0.9 (host/world.hpp), above
-    // maxRoughness, so it shows no reflection: for a reflective floor set the Ground material's
-    // .roughness to .3f there. To try it, set reflections to true for High and add
-    // engine_stage_reflections(game) to CMakeLists.txt. Not with occlusion below yet: the pipeline
-    // refuses the pair by name.
+    // (docs/reflections.md#limits). The yard's Paving has roughness .92, above maxRoughness.
+    // To see reflections, lower it to .3, set reflections to true for High and add
+    // engine_stage_reflections(game) to CMakeLists.txt. It can share the level with occlusion.
     bool reflections = false;
     // Darkens sky and bounce light in creases and under feet. Off by default: with history,
     // a moving occluder leaves a fading trail, and a moving character's contact shade lags a
     // frame. To try it, end a level with {.enabled = true} (Medium) or {.enabled = true,
     // .quality = engine::gpu::OcclusionQuality::high} (High). Off skips the pass and its
-    // buffers. See docs/ambient-occlusion.md in the RaySynapse repository.
+    // buffers. Add engine_stage_ambient_occlusion(game) and OCCLUSION to each
+    // engine_stage_material in CMakeLists.txt. See docs/ambient-occlusion.md.
     engine::gpu::AmbientOcclusion occlusion{};
 };
 inline constexpr Level levels[]{
@@ -109,13 +108,13 @@ inline engine::gpu::Quality prepared(const engine::materials::Environment& sky, 
         if (entry.fogTile)
             q.fogTile = q.fogTile ? std::min(q.fogTile, entry.fogTile) : entry.fogTile;
     }
-    // With these opt-ins use one sun map. Enabling the extra Enter profile as well
-    // produces the engine's named refusal instead of silently turning an effect off.
-    const bool single = q.lobes || q.ambientOcclusion || q.screenReflections || q.fogTile;
-    q.shadowResolution = single && !switchQuality ? levels[2].shadowMap : levels[0].shadowMap;
+    // Keep temporal sampling at every level. These opt-ins fix only the shadow map.
+    // Requesting the extra Enter profile as well produces a named refusal.
+    const bool fixedShadowMap = q.lobes || q.ambientOcclusion || q.screenReflections || q.fogTile;
+    q.shadowResolution = fixedShadowMap && !switchQuality ? levels[2].shadowMap : levels[0].shadowMap;
     if (switchQuality)
         q.alternateRaster = fine;
-    else if (!single && levels[0].shadowMap != levels[2].shadowMap)
+    else if (!fixedShadowMap && levels[0].shadowMap != levels[2].shadowMap)
         q.alternateRaster = engine::gpu::RasterProfile{1, levels[2].shadowMap};
     return q;
 }

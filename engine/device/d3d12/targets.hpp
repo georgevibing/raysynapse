@@ -14,6 +14,14 @@ namespace engine::gpu::d3d12 {
 // Allocation size of one complete target set. Replacing a set briefly holds both.
 inline constexpr UINT64 targetMemoryLimit = UINT64(768) << 20;
 
+// Shared over raster profile switches (which always cut history), never
+// over simultaneous targets. The write index follows the colour history.
+struct TemporalPair {
+    std::array<Resource, 2> data;
+    UINT64 bytes = 0;
+    bool enhanced = false;
+};
+
 struct TargetView {
     // The first five entries are also RTV slots. HDR and MOTION must stay adjacent.
     enum Image : UINT { HDR, MOTION, HISTORY0, HISTORY1, COLOR, DEPTH, IMAGES };
@@ -24,6 +32,7 @@ struct TargetView {
     };
     RenderTarget shape;
     UINT64 imageBytes = 0;
+    TemporalPair temporal;
     std::array<Resource, IMAGES> images;
     Resource pyramid; // Quality::screenReflections: the previous frame, halved. See reflections.hpp.
     Descriptors rtvs, dsv, heap;

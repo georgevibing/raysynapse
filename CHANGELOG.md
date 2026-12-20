@@ -6,7 +6,9 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Added
 
-- Try [temporal reconstruction](docs/lighting-motion.md) at native resolution, 67% or 50% per axis on both players. Read the active filter and scene size after each draw. The opt-in tracks posed vertices, rejects replaced surfaces and keeps a separate indirect-light estimate for each view. Existing sampling and lighting defaults stay in place.
+- Try [temporal reconstruction](docs/lighting-motion.md) at native resolution, 67% or 50% per axis on both players. Read the active filter and scene size after each draw. The opt-in tracks posed vertices, rejects replaced surfaces and reports the selected history size for each view. Existing sampling and lighting defaults stay in place.
+- [Select output-sized or twice-resolution history](docs/lighting-motion.md) on either player. Scaled views can use ambient occlusion, screen reflections, fog tiles or atmosphere. The receiver cache was withdrawn after stationary lighting regressions. Thin detail remains experimental.
+- [Compare the AMD FSR 2.2.1 reference](examples/kit-check/README.md#amd-fsr-221-reference-on-windows) in an optional D3D12 test build.
 - [Replay a moving surface](examples/kit-check/README.md) against earlier CPU poses, or compare scaled images with a native pan, a still view and a moving light over a dark wall.
 
 ### Fixed

@@ -81,10 +81,11 @@ int main() try {
     } catch (const std::invalid_argument&) {}
     q.shadowPages = 3;
     q.ambientOcclusion = q.screenReflections = true;
-    try {
-        rasterOptions(q).validate();
-        throw std::runtime_error("Accepted simultaneous occlusion and reflections");
-    } catch (const std::invalid_argument&) {}
+    q.fogTile = 8;
+    for (auto scale : {TemporalScale::off, TemporalScale::native, TemporalScale::percent67, TemporalScale::percent50}) {
+        q.temporalScale = scale;
+        rasterOptions(q).check();
+    }
     Effects fx;
     if (q.diffuseGrid || fx.diffuseLight != DiffuseLight::off || fx.diffuseSamples != 8)
         throw std::runtime_error("Scene lighting must be opt-in");

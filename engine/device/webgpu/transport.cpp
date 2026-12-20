@@ -71,7 +71,7 @@ struct Pipeline::Impl final : MapScene {
     glm::vec3 fogSky{0}; // The environment's mean radiance, which fog scatters as its ambient.
     wgpu::BindGroup light;
     wgpu::BindGroupLayout lightLayout, sceneLayout, pageBindings;
-    // Quality::ambientOcclusion. Photometric scene groups bind a field at 12; the stock group
+    // Quality::ambientOcclusion. Photometric scene groups bind a field at 13; the stock group
     // binds the pass's empty buffer. sceneGeneration counts remakes of the stock group.
     webgpu::OcclusionPass occlusion;
     wgpu::Buffer noOcclusion;
@@ -137,6 +137,9 @@ struct Pipeline::Impl final : MapScene {
         std::vector<Surface> surfaces;
     };
     Camera camera;
+    std::optional<TemporalHistory> reconstruction;
+    std::uint64_t lastHistoryBytes = 0;
+    bool lastSupersampled = false;
     Camera::Surface otherLobes;
     std::optional<Camera> spareCamera;
     const render::Scene& scene;
@@ -172,11 +175,9 @@ struct Pipeline::Impl final : MapScene {
     // binding 12: the pass's volume, or fogOff without the pass.
     webgpu::FogPass fog;
     wgpu::Buffer fogOff;
-    // Quality::screenReflections: the pyramid pass and the scene group entries before 14 to 17,
-    // which each view completes with its own previous history and pyramid.
+    // Quality::screenReflections. Each view binds its own history and pyramid at 14 and 15.
     webgpu::ReflectionPass reflect;
     bool reflecting = false;
-    mutable std::vector<wgpu::BindGroupEntry> shadingEntries; // Set by sceneGroup when reflecting.
     Output request;
     OutputState state{.format = "bgra8unorm sRGB"};
     bool hdrActive = false;
@@ -204,12 +205,15 @@ struct Pipeline::Impl final : MapScene {
     }
     // The photometric scene layout and its groups: the atmosphere atlas, or the fog volume, and
     // with ambient occlusion the field (binding 13). With Quality::screenReflections (refused with
-    // the atmosphere and with ambient occlusion) also the previous frame: sampled 14 and 15,
+    // the atmosphere) also the previous frame: sampled 14 and 15,
     // uniform 16 and sampler 17.
     template <class... E> wgpu::BindGroupLayout sceneSchema(const E&... entries) const {
         if (noColourImage.view)
             return occlusionLayout ? layout({entries..., storage(12, FRAGMENT), storage(13, FRAGMENT), sampled(18)})
                                    : layout({entries..., storage(12, FRAGMENT), sampled(18)});
+        if (reflecting && occlusionLayout)
+            return layout({entries..., storage(12, FRAGMENT), storage(13, FRAGMENT), sampled(14), sampled(15),
+                           uniform(16, FRAGMENT), sampler(17)});
         if (occlusionLayout)
             return atmosphere.view ? layout({entries..., sampled(11), storage(13, FRAGMENT)})
                                    : layout({entries..., storage(12, FRAGMENT), storage(13, FRAGMENT)});
@@ -220,22 +224,25 @@ struct Pipeline::Impl final : MapScene {
     }
     template <class... E>
     wgpu::BindGroup sceneGroup(const wgpu::BindGroupLayout& schema, const wgpu::Buffer& field,
-                               const wgpu::TextureView& copy, const E&... entries) const {
+                               const wgpu::TextureView& copy, const wgpu::TextureView& pyramid,
+                               const wgpu::TextureView& previous, const E&... entries) const {
         const auto& volume = fog.ready() ? fog.volumeBuffer() : fogOff;
         if (noColourImage.view) {
             const auto background = bind(18, copy ? copy : noColourImage.view);
             return field ? group(schema, {entries..., bind(12, volume), bind(13, field), background})
                          : group(schema, {entries..., bind(12, volume), background});
         }
+        if (reflecting) {
+            const auto mips = bind(14, pyramid ? pyramid : reflect.placeholder);
+            const auto source = bind(15, previous ? previous : reflect.placeholder);
+            return field ? group(schema, {entries..., bind(12, volume), bind(13, field), mips, source,
+                                          bind(16, reflect.uniform), bind(17, reflect.clamp)})
+                         : group(schema, {entries..., bind(12, volume), mips, source,
+                                          bind(16, reflect.uniform), bind(17, reflect.clamp)});
+        }
         if (field)
             return atmosphere.view ? group(schema, {entries..., bind(11, atmosphere.view), bind(13, field)})
                                    : group(schema, {entries..., bind(12, volume), bind(13, field)});
-        if (reflecting) {
-            // The frame's group adds the pyramid and the history to these entries.
-            shadingEntries = {entries..., bind(12, volume), bind(16, reflect.uniform), bind(17, reflect.clamp)};
-            return group(schema, {entries..., bind(12, volume), bind(14, reflect.placeholder),
-                                  bind(15, reflect.placeholder), bind(16, reflect.uniform), bind(17, reflect.clamp)});
-        }
         return atmosphere.view ? skyGroup(schema, 11, entries...) : group(schema, {entries..., bind(12, volume)});
     }
     template <class... E>
@@ -322,9 +329,7 @@ struct Pipeline::Impl final : MapScene {
             reflect.create(gpu, shader(cfg.shaderDirectory, "reflect-first"), shader(cfg.shaderDirectory, "reflect-reduce"),
                            webgpu::OutputPass::SLOTS);
         if (quality.photometric) {
-            const auto lightBytes = quality.diffuseGrid ? diffuseEnd + detail::diffuseHistoryBytes(quality.temporalScale)
-                                                        : render::lights::MAX_BYTES;
-            localData = buffer(wgpu::BufferUsage::Storage, lightBytes);
+            localData = buffer(wgpu::BufferUsage::Storage, quality.diffuseGrid ? diffuseEnd : render::lights::MAX_BYTES);
             if (quality.diffuseGrid)
                 prepareDiffusePrograms();
             if (quality.ambientOcclusion) {
@@ -506,6 +511,8 @@ struct Pipeline::Impl final : MapScene {
             mapping.createBloom(shader(cfg.shaderDirectory, "bloom-down"), shader(cfg.shaderDirectory, "bloom-up"));
         constexpr std::array targets{OUTPUT, HDR};
         const auto resolve = load("resolve-vs");
+        if (quality.temporalScale != TemporalScale::off)
+            reconstruction = quality.temporalHistory;
         prepare([&](Camera& view) {
             const auto colorInput = [&](unsigned binding) {
                 auto entry = sampled(binding);
@@ -515,16 +522,27 @@ struct Pipeline::Impl final : MapScene {
                 }
                 return entry;
             };
-            view.postLayout = skyLayout(5, uniform(0, FRAGMENT), colorInput(1), colorInput(2), sampled(3),
-                                        sampler(4));
-            view.post = pipeline({pipelineLayout({view.postLayout}), resolve,
-                                  load(view.samples == 4 ? "resolve4-ps" : "resolve-ps"), targets,
+            if (reconstruction) {
+                auto next = storage(7, FRAGMENT);
+                next.buffer.type = wgpu::BufferBindingType::Storage;
+                view.postLayout = skyLayout(5, uniform(0, FRAGMENT), colorInput(1), colorInput(2), sampled(3),
+                                            sampler(4), storage(6, FRAGMENT), next);
+            } else {
+                view.postLayout = skyLayout(5, uniform(0, FRAGMENT), colorInput(1), colorInput(2), sampled(3),
+                                            sampler(4));
+            }
+            const auto post = [&](bool linear) {
+                std::string name = reconstruction ? "temporal-" : "";
+                if (linear)
+                    name += "linear-";
+                return load(name + (view.samples == 4 ? "resolve4-ps" : "resolve-ps"));
+            };
+            view.post = pipeline({pipelineLayout({view.postLayout}), resolve, post(false), targets,
                                   "vsResolve", "psResolve", true});
             if (quality.outputPass) {
                 static constexpr std::array linearTargets{HDR, HDR};
                 view.postLinear = pipeline({pipelineLayout({view.postLayout, mapping.viewStateLayout()}), resolve,
-                                            load(view.samples == 4 ? "linear-resolve4-ps" : "linear-resolve-ps"),
-                                            linearTargets, "vsResolve", "psResolve", true});
+                                            post(true), linearTargets, "vsResolve", "psResolve", true});
             }
         });
         resize(cfg.width, cfg.height);
@@ -561,17 +579,18 @@ struct Pipeline::Impl final : MapScene {
     // replaces the instance buffer.
     // A photometric scene group. With ambient occlusion it also reads one field.
     wgpu::BindGroup shadingGroup(const Sun& map, const wgpu::Buffer& field,
-                                  const wgpu::TextureView& copy = {}) const {
+                                  const wgpu::TextureView& copy = {}, const wgpu::TextureView& pyramid = {},
+                                  const wgpu::TextureView& previous = {}) const {
         if (pageTable) {
             const wgpu::TextureViewDescriptor array{.dimension = wgpu::TextureViewDimension::e2DArray};
-            return sceneGroup(sceneLayout, field, copy, bind(0, frame), bind(1, instances), bind(2, wrap),
-                              bind(3, map.normals.view), bind(4, map.flux.view), bind(5, localData),
+            return sceneGroup(sceneLayout, field, copy, pyramid, previous, bind(0, frame), bind(1, instances),
+                              bind(2, wrap), bind(3, map.normals.view), bind(4, map.flux.view), bind(5, localData),
                               bind(6, environment.view), bind(7, pageTable),
                               bind(8, pageDepth.texture.CreateView(&array)), bind(9, pageCompare),
                               bind(10, pageNearest));
         }
-        return sceneGroup(sceneLayout, field, copy, bind(0, frame), bind(1, instances), bind(2, wrap),
-                          bind(3, map.normals.view), bind(4, map.flux.view), bind(5, localData),
+        return sceneGroup(sceneLayout, field, copy, pyramid, previous, bind(0, frame), bind(1, instances),
+                          bind(2, wrap), bind(3, map.normals.view), bind(4, map.flux.view), bind(5, localData),
                           bind(6, environment.view));
     }
     void bindScene() {
@@ -696,20 +715,41 @@ struct Pipeline::Impl final : MapScene {
         }
     }
 
+    std::uint64_t historyLimit() const {
+        return std::min(limits.maxStorageBufferBindingSize, limits.maxBufferSize);
+    }
+
+    TemporalBuffers makeHistory(wgpu::Extent3D extent, std::uint64_t bytesPerBuffer) const {
+        TemporalBuffers result;
+        if (bytesPerBuffer) {
+            for (auto& field : result.fields)
+                field = buffer(wgpu::BufferUsage::Storage, std::size_t(bytesPerBuffer));
+            result.bytes = 2 * bytesPerBuffer;
+            result.supersampled = bytesPerBuffer > std::uint64_t(extent.width) * extent.height * 8;
+        }
+        return result;
+    }
+
     void resize(unsigned w, unsigned h) {
         checkMaps();
         if (!w || !h)
             throw std::invalid_argument("Invalid pipeline extent");
         fog.validateExtent(w, h);
+        // Check before reconfiguring the canvas. A rejected resize keeps the old view live.
+        constexpr auto budget = std::uint64_t(256) << 20;
+        const auto history = reconstruction ? detail::temporalStorage(*reconstruction, w, h, historyLimit(), budget) : 0;
         // Render targets keep their own size, images and history.
         if (!configure(w, h, camera.samples))
             return;
+        camera.window.temporal.destroy();
         camera.window = {};
-        camera.window = viewImages(camera, size, depth);
+        camera.window = viewImages(camera, size, depth, makeHistory(size, history));
         if (spareCamera) {
+            // Only one profile records at a time. Switching profiles always cuts history.
             spareCamera->window = {};
             spareCamera->window = viewImages(*spareCamera, size,
-                                             image(size, DEPTH, ATTACH, 1, spareCamera->samples));
+                                             image(size, DEPTH, ATTACH, 1, spareCamera->samples),
+                                             camera.window.temporal);
         }
     }
 
@@ -879,8 +919,10 @@ struct Pipeline::Impl final : MapScene {
         return c;
     }
 
-    ViewImages viewImages(const Camera& view, wgpu::Extent3D extent, const Image& sceneDepth) const {
+    ViewImages viewImages(const Camera& view, wgpu::Extent3D extent, const Image& sceneDepth,
+                          const TemporalBuffers& history) const {
         ViewImages v;
+        v.temporal = history;
         v.hdr = image(extent, HDR, ATTACH, 1, view.samples);
         v.motion = image(extent, HDR, ATTACH, 1, view.samples);
         v.depth = sceneDepth;
@@ -888,9 +930,14 @@ struct Pipeline::Impl final : MapScene {
             v.colour = sceneColour(extent, v.hdr, v.motion);
         for (auto& buffer : v.history)
             buffer = image(extent, HDR, ATTACH);
-        for (unsigned i = 0; i < 2; ++i)
-            v.resolve[i] = skyGroup(view.postLayout, 5, bind(0, frame), bind(1, v.hdr.view),
-                                    bind(2, v.motion.view), bind(3, v.history[1 - i].view), bind(4, clamp));
+        for (unsigned i = 0; i < 2; ++i) {
+            const auto groupFor = [&](const auto&... extra) {
+                return skyGroup(view.postLayout, 5, bind(0, frame), bind(1, v.hdr.view), bind(2, v.motion.view),
+                                bind(3, v.history[1 - i].view), bind(4, clamp), extra...);
+            };
+            v.resolve[i] = reconstruction ? groupFor(bind(6, history.fields[1 - i]), bind(7, history.fields[i]))
+                                          : groupFor();
+        }
         if (reflect.ready())
             v.reflect = reflect.images(v.history[0].view, v.history[1].view, extent.width, extent.height);
         return v;
@@ -909,13 +956,30 @@ struct Pipeline::Impl final : MapScene {
         detail::validateTargets(list, materials.size(), supported.maxTextureDimension2D);
         for (const auto& target : list)
             fog.validateExtent(target.width, target.height);
-        validateTargetMemory(list, camera.samples);
+        auto available = validateTargetMemory(list, camera.samples);
         if (display.recorded > 0)
             throw std::logic_error("Present the recorded views before changing targets");
         if (!list.empty() && bent)
             throw std::logic_error("Display targets require Quality::computeBend = false");
         if (std::ranges::equal(list, display.items, {}, {}, &DisplayTarget::shape))
             return;
+
+        // Make room for a lock on every view first. Spend only the surplus on
+        // higher-resolution histories, in target order, before creating any resources.
+        std::array<std::uint64_t, maxTargets> histories{};
+        if (reconstruction) {
+            for (std::size_t i = 0; i < list.size(); ++i) {
+                const auto& t = list[i];
+                histories[i] = detail::temporalStorage(TemporalHistory::output, t.width, t.height, historyLimit(), available);
+                available -= 2 * histories[i];
+            }
+            for (std::size_t i = 0; i < list.size(); ++i) {
+                const auto& t = list[i];
+                available += 2 * histories[i];
+                histories[i] = detail::temporalStorage(*reconstruction, t.width, t.height, historyLimit(), available);
+                available -= 2 * histories[i];
+            }
+        }
 
         // Build the replacement first, so a missing shader keeps the current set.
         DisplayTargets next;
@@ -940,7 +1004,8 @@ struct Pipeline::Impl final : MapScene {
                 target.view = target.texture.CreateView();
                 const wgpu::TextureViewDescriptor albedo{.format = decoded};
                 target.albedo = target.texture.CreateView(&albedo);
-                target.scene = viewImages(camera, extent, image(extent, DEPTH, ATTACH, 1, camera.samples));
+                target.scene = viewImages(camera, extent, image(extent, DEPTH, ATTACH, 1, camera.samples),
+                                          makeHistory(extent, histories[next.items.size()]));
                 // Opaque black until the first view, so monitors never read undefined alpha.
                 auto color = attachment(target.view);
                 color.clearValue = {0, 0, 0, 1};
@@ -1052,8 +1117,7 @@ struct Pipeline::Impl final : MapScene {
             mapping.prepareBloom(queue, outputSlot);
         auto uniforms = detail::constants(packet, exposed, effects, sun.resolution, skin.firstDraw());
         if (packet.temporal.scale != TemporalScale::off) {
-            uniforms.finishBloom.w += 4;
-            // Atmosphere owns these components on the mutually exclusive sky path.
+            uniforms.finishBloom.w += images.temporal.supersampled ? 12.f : 4.f;
             uniforms.reserved[2].z = float(viewWidth);
             uniforms.reserved[2].w = float(viewHeight);
         }
@@ -1118,8 +1182,8 @@ struct Pipeline::Impl final : MapScene {
         const bool accumulate = packet.view.sampling == render::Sampling::temporal;
         if (occlusion.ready())
             uniforms.occlusion = occlusion.prepare(
-                outputSlot, viewWidth, viewHeight, effects.ambientOcclusion,
-                packet.hostCut || (target && !display.rendered[packet.target]), packet.view.reset,
+                outputSlot, packet.temporal.width, packet.temporal.height, effects.ambientOcclusion,
+                packet.effectCut || (target && !display.rendered[packet.target]), packet.view.reset,
                 detail::occlusionCamera(packet.view.inverseVP, glm::vec3(packet.view.eyeTime)), accumulate);
         const bool occluding = occlusion.ready() && occlusion.running();
         writeFrame(std::as_bytes(std::span(&uniforms, 1)), packet.instances);
@@ -1189,14 +1253,14 @@ struct Pipeline::Impl final : MapScene {
             if (hasEnvironment)
                 in.ambient += fogSky * effects.environmentScale;
             in.gain = uniforms.reserved[1].x;
-            in.cut = packet.hostCut; // Not view.reset: see detail::fogCut.
+            in.cut = packet.effectCut;
             if (fog.encode(queue, encoder, outputSlot, fogged ? effects.fog : Fog{}, packet.camera,
-                           {viewWidth, viewHeight}, in))
+                           {packet.temporal.width, packet.temporal.height}, in))
                 bindScene(); // The volume grew.
         }
         // After the fog, whose growth makes the scene groups again. Every scene pass binds the
         // same group 0, so blended surfaces after glass read the occlusion field too.
-        wgpu::BindGroup shading = uniforms.occlusion.x > 0
+        wgpu::BindGroup shading = !reflect.ready() && uniforms.occlusion.x > 0
                                   ? occlusion.shading(outputSlot, sceneGeneration,
                                                       [&](const wgpu::Buffer& field) { return shadingGroup(sun, field); })
                                   : sun.shading;
@@ -1204,17 +1268,18 @@ struct Pipeline::Impl final : MapScene {
         const bool reflections = reflect.ready() && effects.reflections > 0;
         if (reflect.ready()) {
             const auto& source = reflect.source(outputSlot);
-            const bool usable = reflections && source.usable(packet.hostCut, {viewWidth, viewHeight});
+            const bool usable = reflections && source.usable(packet.effectCut, {viewWidth, viewHeight});
             auto c = detail::reflectionConstants(source, usable, effects.reflections, effects.screenReflections,
-                                                 reflect.frame(outputSlot, packet.hostCut));
+                                                 reflect.frame(outputSlot, packet.effectCut));
             c.march.w = float(webgpu::ReflectionPass::levels(viewWidth, viewHeight));
             queue.WriteBuffer(reflect.uniform, 0, &c, sizeof(c));
-            auto entries = shadingEntries;
-            entries.push_back(bind(14, images.reflect.all));
-            entries.push_back(bind(15, images.history[1 - images.write].view));
-            const wgpu::BindGroupDescriptor desc{.layout = sceneLayout, .entryCount = entries.size(),
-                                                 .entries = entries.data()};
-            shading = gpu.CreateBindGroup(&desc);
+            const bool ao = uniforms.occlusion.x > 0;
+            const auto& field = ao ? occlusion.readField(outputSlot) : noOcclusion;
+            auto& cache = images.reflect.samples[images.write][ao ? occlusion.readIndex() : 2];
+            if (!cache.group || cache.generation != sceneGeneration || cache.field.Get() != field.Get())
+                cache = {sceneGeneration, field, shadingGroup(sun, field, {}, images.reflect.all,
+                                                               images.history[1 - images.write].view)};
+            shading = cache.group;
         }
         const bool needColour = !effects.disableLobes && images.colour && (detail::anyTransmissive(packet.opaque, scene) ||
                                                   detail::anyTransmissive(packet.transparent, scene));
@@ -1302,9 +1367,10 @@ struct Pipeline::Impl final : MapScene {
         if (occluding)
             occlusion.encode(queue, encoder, outputSlot, images.depth.view, images.motion.view,
                              detail::occlusionFrame(uniforms.vp, glm::vec3(uniforms.eyeTime),
-                                                    glm::vec2(uniforms.jitter.z, uniforms.jitter.w), viewWidth,
-                                                    viewHeight, effects.ambientOcclusion, occlusion.history(),
-                                                    occlusion.history(), unsigned(uniforms.temporal.y), reverse),
+                                                    glm::vec2(uniforms.jitter.z, uniforms.jitter.w),
+                                                    packet.temporal.width, packet.temporal.height,
+                                                    effects.ambientOcclusion, occlusion.history(), occlusion.history(),
+                                                    unsigned(uniforms.temporal.y), reverse),
                              effects.ambientOcclusion);
         pass("Temporal resolve", images.resolve[images.write], linear ? linearTarget : output,
              images.history[images.write].view, {},
@@ -1338,6 +1404,8 @@ struct Pipeline::Impl final : MapScene {
         submission.submitted();
         skin.committed();
         skins.committed();
+        lastHistoryBytes = images.temporal.bytes;
+        lastSupersampled = images.temporal.supersampled;
         images.write = 1 - images.write;
         if (target) {
             display.rendered[packet.target] = 1;
@@ -1414,7 +1482,19 @@ void Pipeline::configureTargets(std::span<const RenderTarget> list) {
 }
 std::uint64_t Pipeline::targetStorage(unsigned index) const noexcept {
     const auto& items = impl_->display.items;
-    return index < items.size() ? webgpu::targetBytes(items[index].shape, impl_->camera.samples) : 0;
+    if (index >= items.size())
+        return 0;
+    return webgpu::targetBytes(items[index].shape, impl_->camera.samples) + items[index].scene.temporal.bytes;
+}
+void Pipeline::chargeTemporal(RasterStorage& storage) const noexcept {
+    storage.histories += impl_->camera.window.temporal.bytes;
+    for (const auto& item : impl_->display.items)
+        storage.targets += item.scene.temporal.bytes;
+}
+void Pipeline::reportTemporal(TemporalState& state) const noexcept {
+    state.historyBytes = impl_->lastHistoryBytes;
+    if (impl_->lastSupersampled)
+        state.technique = TemporalTechnique::supersampled;
 }
 void Pipeline::presentTargets(const Hud& hud, glm::vec4 clear) {
     impl_->presentTargets(hud, clear);

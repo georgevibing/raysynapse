@@ -253,7 +253,7 @@ Pass either a path to a `.json` file or an inline JSON string to `./dev shot --i
 
 After `./dev check` and at every `shot` step, both players write an identical UTF-8 pretty-printed JSON state file (`%.9g` numbers, normalised exponents). In the browser, call `await window.game.snapshot()` to read the same complete object on demand (this differs from the original design brief's `window.game.state()` name because `window.game.state` is already the lifecycle string `"loading" | "playing" | "smoke" | "script" | "done" | "failed"` used by existing browser checks). During ordinary gameplay, state observation stays off at zero cost; calling `await window.game.snapshot()` enables observation for the next rendered frame, captures the full camera, render stats, lights, objects and custom game fields, then turns observation back off.
 
-Read `rendering.temporal` and `rendering.internalSize` for the [last submitted scene view](lighting-motion.md). A loading HUD before the first scene view reports `single` with both dimensions zero. The output `renderSize` stays positive.
+Read `rendering.temporal` (`single`, `stock`, `shared` or `supersampled`), `rendering.internalSize`, `rendering.screenReflections` and `rendering.receiverHistory` for the [last submitted scene view](lighting-motion.md). A loading HUD before the first scene view reports `single` with both dimensions zero. The output `renderSize` stays positive.
 
 ### Coordinate conventions
 
@@ -269,7 +269,7 @@ Read `rendering.temporal` and `rendering.internalSize` for the [last submitted s
   "elapsedSeconds": 2.01667,
   "quality": "high",
   "locale": "en-US",
-  "rendering": { "cascades": 4, "autoExposure": true, "ambientOcclusion": true, "fog": true, "textureFormats": "srgb8", "temporal": "stock", "internalSize": { "width": 1280, "height": 720 } },
+  "rendering": { "cascades": 4, "autoExposure": true, "ambientOcclusion": true, "screenReflections": false, "receiverHistory": false, "fog": true, "textureFormats": "srgb8", "temporal": "stock", "internalSize": { "width": 1280, "height": 720 } },
   "renderSize": { "width": 1280, "height": 720 },
   "camera": {
     "eye": [0, 2.1, -3.8],

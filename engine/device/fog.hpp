@@ -216,12 +216,11 @@ inline FogFrame fogFrame(const Fog& fog, glm::uvec3 grid, unsigned tile, glm::uv
     return f;
 }
 
-// The fog keeps its own history and drops it only on a real cut. Its froxels are reprojected by
-// world position, so a moving Effects::center, other Effects fields and a restart of the colour
-// history leave it valid. Each bit names one reason to start again.
+// Froxels reproject by world position. Moving the shadow centre keeps history.
+// Shared reconstruction also propagates colour resets through Packet::effectCut.
 enum FogCut : unsigned {
     fogKept = 0,
-    fogHost = 1,     // First frame of the view, Pipeline::reset, ViewInput::cut or a change of exposure mode.
+    fogHost = 1,     // Packet::effectCut, including a view restart or change of exposure mode.
     fogSize = 2,     // The view's size in pixels changed.
     fogJump = 4,     // The eye moved more than fogJumpShare of Fog::distance, or turned more than 45 degrees.
     fogSettings = 8, // Any Fog field changed.

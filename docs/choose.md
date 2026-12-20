@@ -16,7 +16,7 @@ In your game, edit `raster.hpp` and CMakeLists.txt. Save, rebuild with `./dev ch
 
 ### [Screen-space reflections](reflections.md)
 
-**Screen-space reflections are off** because thin objects widen and the far tip can fall short. In `raster.hpp` replace High with `{2048, .15f, true, 4, 1024, 80, 0, .01f, true}`. Add `engine_stage_reflections(game)` to CMakeLists.txt. Use a visible floor with roughness `.3f`, below the `.5f` cutoff. The legacy Ground in `host/world.hpp` appears only without a level. In your loop set `q.screenReflections = true;` and `fx.reflections = 1;`. Zero strength restores environment reflections. Remove the reservation on all tiers for occlusion or glass.
+**Screen-space reflections are off** because thin objects widen and the far tip can fall short. In `raster.hpp` replace High with `{2048, .15f, true, 4, 1024, 80, 0, .01f, true}`. Add `engine_stage_reflections(game)` to CMakeLists.txt. Lower the visible floor's roughness below the `.5f` cutoff. The yard uses Paving. The legacy Ground in `host/world.hpp` appears only without a level. In your loop set `q.screenReflections = true;` and `fx.reflections = 1;`. Zero strength restores environment reflections. Remove the reservation on all tiers before enabling material lobes for glass.
 
 ### [Indirect light](indirect-light.md)
 
@@ -38,11 +38,13 @@ In your game, edit `raster.hpp` and CMakeLists.txt. Save, rebuild with `./dev ch
 
 The starter uses temporal antialiasing while you walk. In `raster.hpp`, change `q.temporalScale = engine::gpu::TemporalScale::off;` to `q.temporalScale = engine::gpu::TemporalScale::percent67;` to try the experimental resolve on both players. Rebuild and select High. Restore `off` to return to the original image filter.
 
+The [starter check](../examples/starter/README.md#check-the-combined-effects) shows how to combine a 67% scene with ambient occlusion, screen reflections and fog. In the captured state, `rendering.temporal` reports `supersampled` when the larger history fits or `shared` when only output-sized history fits.
+
 The starter leaves `inline constexpr bool switchQuality = false;` in `raster.hpp`. Set it to `true` and press Enter to compare 1× at 512 with 4× at 2048. In a separate loop set `q.alternateRaster = engine::gpu::RasterProfile{4, 2048};` at creation and call `pipeline.selectRaster({4, 2048});`. There is no Effects field. Four samples consume more memory and can flash at a temporal edge. Key 4 separately toggles the older local bloom comparison with `fx.finish.coverageBloom = true; fx.guardHistory = true;`. It does not repair thin-line flashes. For a dedicated four-sample build set `q.sceneSamples = 4;` before creating a photometric Pipeline.
 
 ### One profile without material hooks
 
-For options that exclude `alternateRaster` or custom shaders, leave `switchQuality = false`. In `raster.hpp` replace `q.shaders = looks::shaders;` in `prepared` with `q.shaders.clear();` and replace the `const bool single = …;` line with `const bool single = true;`. In `select` remove the block starting with `if constexpr (!switchQuality)`. Keep `pipeline.selectRaster(...)`. Remove the `choose` calls for keys 2 and 3 from `main.cpp` and use plain surfaces. Keep `engine_stage_pipeline(game)` and `engine_stage_photometric(game)`. These edits reserve a single large map for all tiers. Costs and limits for prepared switches no longer apply. Restore the original lines to return to the starter. For a caller with a fixed configuration, omit `q.alternateRaster` and `q.shaders` at creation.
+For options that exclude `alternateRaster` or custom shaders, leave `switchQuality = false`. In `raster.hpp` replace `q.shaders = looks::shaders;` in `prepared` with `q.shaders.clear();` and replace the `const bool fixedShadowMap = …;` line with `const bool fixedShadowMap = true;`. In `select` remove the block starting with `if constexpr (!switchQuality)`. Keep `pipeline.selectRaster(...)`. Remove the `choose` calls for keys 2 and 3 from `main.cpp` and use plain surfaces. Keep `engine_stage_pipeline(game)` and `engine_stage_photometric(game)`. These edits reserve a single large map for all tiers. Costs and limits for prepared switches no longer apply. Restore the original lines to return to the starter. For a caller with a fixed configuration, omit `q.alternateRaster` and `q.shaders` at creation.
 
 ### Baked probes
 
@@ -88,6 +90,6 @@ Prepared tiers share resources. Reserving an effect on any tier can keep memory 
 
 ## Limits
 
-Glass cannot share a Pipeline with screen reflections or indirect panels. Reflections cannot share it with ambient occlusion. Fog cannot share it with indirect panels. Keep the optional Enter switch off when trying any of these. An exception names conflicting settings. Remove one reservation from every tier, rebuild and retry. A missing program during startup names the shader to stage. See [the full compatibility table](game-api.md#which-features-work-together).
+Glass cannot share a Pipeline with screen reflections or indirect panels. To combine reflections with ambient occlusion, stage both effects and include `OCCLUSION` as above. Fog and indirect panels need separate pipelines. Keep the optional Enter switch off when trying any of these. An exception names conflicting settings. Remove one reservation from every tier, rebuild and retry. A missing program during startup names the shader to stage. See [the full compatibility table](game-api.md#which-features-work-together).
 
 [Compiled example](../examples/meridian/main.cpp) · [How this was measured](progress.md#check-each-contribution-in-a-pair)

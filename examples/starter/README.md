@@ -33,7 +33,17 @@ Leave `./dev` running while you work. [Saving a file changes the running game](#
 
 Without a checkout, the [create-raysynapse](../../packages/create-raysynapse/README.md) package makes the same project. It is not on the npm registry yet. [Build it from a checkout](#check-the-package) to try it.
 
-Change one row in [raster.hpp](template/raster.hpp) to tune a tier. The defaults prepare both sun maps and a shared pool of depth pages at startup. Medium uses three 512² regions, High uses four 1024² pages and Low uses the 512² sun map. The quality box and F5–F8 reuse that pipeline. A changed window size can still resize the view. With fog, contact shade or screen reflections requested on any tier, the starter reserves a single large map and the finest requested fog grid. Disable the optional Enter switch with those features. Reserve only one of contact shade and reflections per pipeline.
+Change one row in [raster.hpp](template/raster.hpp) to tune a tier. The defaults prepare both sun maps and a shared pool of depth pages at startup. Medium uses three 512² regions, High uses four 1024² pages and Low uses the 512² sun map. The quality box and F5–F8 reuse that pipeline. A changed window size can still resize the view. With fog, contact shade or screen reflections requested on any tier, the starter reserves a single large map and the finest requested fog grid. Disable the optional Enter switch with those features. Contact shade and reflections can share a level. Set `q.temporalScale` once in `quality()` to keep shared temporal sampling while switching levels.
+
+### Check the combined effects
+
+From the renderer root, make a scratch game with `./dev new ../my-game` and run the tier replay. Use `./dev.cmd` on Windows.
+
+```sh
+node examples/starter/review/tier.mjs ../my-game --compose
+```
+
+The replay temporarily changes High to 67% with contact shade, reflections, fog and a glossy floor. It stages both effect groups and adds `OCCLUSION` to each host material. It runs `./dev check --all --json` with the normal comparison limits, checks that both players report the effects and the `shared` or `supersampled` technique, then restores the source files. Read each player’s `state` and `screenshot` paths in that report. A missing shader usually means a staging call was skipped. Check `CMakeLists.txt` and rebuild.
 
 When a scene uses [material lobes](../../docs/meshes.md#glass-cloth-and-brushed-metal), the starter also keeps one large sun map. It reserves the copy even on Low. Low sets `Effects::disableLobes`, so switching to Medium can show glass and cloth immediately. The optional Enter switch always draws plain materials. Turn reflections off before loading a model with lobes. A first live import of such a model can still rebuild the renderer.
 

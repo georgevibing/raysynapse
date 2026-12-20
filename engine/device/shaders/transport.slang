@@ -509,9 +509,8 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     }
 #endif
 #if defined(REFLECT) && defined(OCCLUSION_APPLY)
-#error Screen-space reflections and ambient occlusion have no combined program yet
-#endif
-#ifdef OCCLUSION_APPLY
+    reflectedVisibility=occluded;
+#elif defined(OCCLUSION_APPLY)
     [branch] if(frame.reserved[0].w>0 && a.detail.w==0 && !meter && frame.occlusion.x>0.)
         light+=frame.reserved[0].w*environmentLight(irradianceAtlas,wrap,s,a,v,i.position)*occluded;
     else

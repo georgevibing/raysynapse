@@ -356,7 +356,7 @@ float3 layerColor(float count) {
     return lerp(c,float3(255,250,242),saturate((count-32.)*.03125))/255.;
 }
 
-#if defined(PHOTOMETRIC) && !defined(ATMOSPHERE)
+#ifdef RECONSTRUCTION
 #include "temporal.slang"
 #endif
 
@@ -364,7 +364,7 @@ Resolved psResolve(float4 position:SV_Position) {
     int2 pixel=int2(position.xy);
     float2 scenePosition=position.xy;
     bool sharedResolve=false;
-#if defined(PHOTOMETRIC) && !defined(ATMOSPHERE)
+#ifdef RECONSTRUCTION
     sharedResolve=frame.finishBloom.w>=4.;
     if(sharedResolve) {
         scenePosition=position.xy/frame.reserved[2].zw*frame.screen.xy;
@@ -394,7 +394,7 @@ Resolved psResolve(float4 position:SV_Position) {
     float4 current=readScene(pixel);
     float confidence;
     float4 mv=readMotion(pixel,confidence);
-#if defined(PHOTOMETRIC) && !defined(ATMOSPHERE)
+#ifdef RECONSTRUCTION
     if(sharedResolve) mv=surfaceAt(pixel);
 #endif
 #else
@@ -410,7 +410,9 @@ Resolved psResolve(float4 position:SV_Position) {
     // behind transparency. Sky pixels never reproject geometry history.
     float3 sky=0;
     bool skyReady=false;
-    if(mv.w==0 && current.a<1 && frame.reserved[0].y!=1) {
+    float uncovered=0;
+    float2 skyPixel=sharedResolve ? scenePosition+frame.jitter.xy*frame.screen.xy : position.xy;
+    if(!sharedResolve && mv.w==0 && current.a<1 && frame.reserved[0].y!=1) {
         sky=atmosphereSky(atmosphereAtlas,linearClamp,position.xy);
         skyReady=true;
         value+=sky*(frame.reserved[1].x*saturate(1-current.a));
@@ -453,12 +455,17 @@ Resolved psResolve(float4 position:SV_Position) {
     float historyWeight=0;
     float weight=frame.temporal.x;
     float storedDepth=mv.z>0?mv.w:0;
-#if defined(PHOTOMETRIC) && !defined(ATMOSPHERE)
+#ifdef RECONSTRUCTION
     [branch] if(sharedResolve) {
         Reconstruction sample=reconstruct(position.xy,pixel,value,mv);
-        value=sample.color;
+        nextDetail[detailIndex(int2(position.xy),frame.reserved[2].zw)]=packDetail(sample.detail);
+        [branch] if(frame.finishBloom.w>=12.) value=supersample(sample,position.xy);
+        else value=sample.color;
         storedDepth=sample.depth;
         historyWeight=sample.weight;
+#ifdef ATMOSPHERE
+        uncovered=sample.sky;
+#endif
     } else
 #endif
     if(weight>0&&mv.z>0&&all(uv>=0)&&all(uv<1)) {
@@ -525,7 +532,14 @@ Resolved psResolve(float4 position:SV_Position) {
     Resolved o;
     // Store the sharp linear result before any display effect changes it.
 #ifdef ATMOSPHERE
-    o.history=float4(mv.z>0?min(value,65000.):float3(0),mv.z>0?mv.w:0);
+    o.history=float4(storedDepth!=0?min(value,65000.):float3(0),storedDepth);
+    // Evaluate the analytic sky once at the output ray. It has no surface
+    // motion, so only premultiplied scene colour enters the shared history.
+    if(sharedResolve && uncovered>0 && frame.reserved[0].y!=1) {
+        sky=atmosphereSky(atmosphereAtlas,linearClamp,skyPixel);
+        skyReady=true;
+        value+=sky*(frame.reserved[1].x*uncovered);
+    }
 #else
     o.history=float4(value,storedDepth);
 #endif
@@ -535,7 +549,7 @@ Resolved psResolve(float4 position:SV_Position) {
 #ifdef ATMOSPHERE
         // Sky is smooth at this scale. One integration serves every open tap.
         if(blurred.w>0.) {
-            if(!skyReady) sky=atmosphereSky(atmosphereAtlas,linearClamp,position.xy);
+            if(!skyReady) sky=atmosphereSky(atmosphereAtlas,linearClamp,skyPixel);
             value+=sky*(frame.reserved[1].x*blurred.w);
         }
 #endif

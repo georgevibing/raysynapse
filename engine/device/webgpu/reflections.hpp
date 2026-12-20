@@ -20,6 +20,13 @@ struct ReflectionImages {
     std::array<wgpu::BindGroup, 2> first; // From history 0 or 1 into level 0.
     std::vector<wgpu::BindGroup> reduce;  // Level k - 1 into level k.
     std::array<unsigned, 2> size{};
+    // Scene group for each history texture and each AO field (or the empty binding).
+    struct Binding {
+        unsigned generation{};
+        wgpu::Buffer field;
+        wgpu::BindGroup group;
+    };
+    std::array<std::array<Binding, 3>, 2> samples;
     void destroy() const {
         if (pyramid)
             pyramid.Destroy();

@@ -193,6 +193,8 @@ RasterStorage Pipeline::rasterStorage() const noexcept {
     if (spareRaster)
         charge(*spareRaster, spareRaster->sceneSamples != activeRaster.sceneSamples,
                spareRaster->shadowResolution != activeRaster.shadowResolution);
+    if (temporalScale != TemporalScale::off)
+        chargeTemporal(out);
     out.pages = std::uint64_t(pageCount) * reservedPageSize * reservedPageSize * 4;
     for (const auto& target : targets)
         out.targets += std::uint64_t(target.width) * target.height * (20 * activeRaster.sceneSamples + 16 + 4);
@@ -664,6 +666,8 @@ void validateQuality(const Quality& quality) {
     rasterOptions(quality).check();
     if (quality.temporalScale < TemporalScale::off || quality.temporalScale > TemporalScale::percent50)
         throw std::invalid_argument("Unknown Quality::temporalScale. Select off, native, percent67 or percent50");
+    if (quality.temporalHistory != TemporalHistory::automatic && quality.temporalHistory != TemporalHistory::output)
+        throw std::invalid_argument("Unknown Quality::temporalHistory. Select automatic or output");
     // Pair exclusions are shared with the portable test and the compatibility guide.
     if (quality.indirectSurfaces && !quality.photometric)
         throw std::invalid_argument("Quality::indirectSurfaces requires Quality::photometric");
@@ -753,8 +757,10 @@ void validateQuality(const Quality& quality) {
         throw std::invalid_argument("Light map resolution must be 32 to 8192");
 }
 void configureAtmosphere(Constants& frame, const Effects& effects) {
-    auto& p = frame.reserved[2];
-    p.y = 1;
+    frame.reserved[2].y = 1;
+    // The shared resolve carries its output dimensions in reserved[2].zw.
+    // Sky programs never read the simple distance fog.
+    auto& p = frame.finishBloom.w >= 4 ? frame.fog : frame.reserved[2];
     p.z = frame.eyeTime.y - effects.seaLevel;
     p.w = float(effects.atmosphereSteps);
 }

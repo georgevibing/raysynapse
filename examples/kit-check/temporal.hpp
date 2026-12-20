@@ -115,6 +115,7 @@ struct Check {
     std::size_t lampNode{};
     glm::mat4 lampHome{1};
     unsigned internalWidth{}, internalHeight{};
+    std::string history;
     fs::path root;
     bool debug = false;
     std::unique_ptr<gpu::Pipeline> pipeline;
@@ -242,6 +243,9 @@ struct Check {
         gpu::Quality quality{.photometric = true, .outputPass = true};
         quality.sceneSamples = step.samples;
         quality.temporalScale = scaleFor(step.mode);
+#ifdef KIT_CHECK_OUTPUT_HISTORY
+        quality.temporalHistory = gpu::TemporalHistory::output;
+#endif
         if (step.event == cold || i == 0)
             current = 0; // A run starts on a new pipeline.
         use(step.samples * 4 + unsigned(step.route) + 1, config(width, height), quality);
@@ -284,11 +288,16 @@ struct Check {
         if (quality.temporalScale != gpu::TemporalScale::off) {
             const auto active = pipeline->temporalState();
             const unsigned percent = step.mode == scale67 ? 67 : step.mode == scale50 ? 50 : 100;
-            if (active.technique != gpu::TemporalTechnique::shared || active.scale != quality.temporalScale ||
+            const bool enhanced = active.technique == gpu::TemporalTechnique::supersampled;
+            const auto bytes = std::uint64_t(w) * h * (enhanced ? 80 : 16);
+            if ((!enhanced && active.technique != gpu::TemporalTechnique::shared) ||
+                (enhanced && quality.temporalHistory == gpu::TemporalHistory::output) ||
+                active.historyBytes != bytes || active.scale != quality.temporalScale ||
                 active.width != (w * percent + 99) / 100 ||
                 active.height != (h * percent + 99) / 100)
                 throw std::runtime_error(step.name + " frame " + std::to_string(frame) +
                                          " did not draw the requested temporal scale and dimensions");
+            history = enhanced ? "supersampled" : "shared";
             internalWidth = active.width;
             internalHeight = active.height;
         }
@@ -311,6 +320,7 @@ struct Check {
         auto result = describe(step, readings);
         if (scaleFor(step.mode) != gpu::TemporalScale::off) {
             result.pop_back();
+            result += ",\"technique\":\"" + history + "\"";
             result += ",\"internal\":[" + std::to_string(internalWidth) + "," + std::to_string(internalHeight) + "]}";
         }
         return result;

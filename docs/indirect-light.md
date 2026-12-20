@@ -67,13 +67,11 @@ Use `fx.diffuseSamples` of 4, 8 or 16. The default 8 gives eight samples per are
 
 ### Follow a moving receiver
 
-For an experimental comparison, add `q.temporalScale = gpu::TemporalScale::native;` **before** creating the grid pipeline above. Draw the same view with `view.sampling = engine::render::Sampling::temporal;`. The [temporal settings](lighting-motion.md) also work at 67% and 50%. Turn past a lit character, stop, then move the lamp. Keep `fx.indirect = 1` for both runs. Recreate the pipeline with `q.temporalScale = gpu::TemporalScale::off` to restore the previous solve. A single-sampled view always uses that solve.
+Use `q.temporalScale = gpu::TemporalScale::native;` before creating the grid pipeline above and set `view.sampling = engine::render::Sampling::temporal;`. Keep `fx.indirect = 1`. Walk past a lit object, stop and check its contact shadow. Repeat at [67% and 50%](lighting-motion.md) with the same camera. Recreate the pipeline with `TemporalScale::off` to restore the stock filter.
 
-The hemisphere turns with each rigid receiver. Each view retains the light reaching a grid cell before applying the receiver's colour and exposure. The visible result follows the same motion vectors and depth checks as the rest of the scene. The analytic contact calculation still runs at the current position. It can change sharply as a real shadow moves.
+Read `pipeline.temporalState().receiverHistory` after the draw. It returns `false`. Reusing the light stored at a receiver made several stationary contacts less stable, so that cache was withdrawn on both players. The grid computes the current return and the camera can still reuse the final shaded colour. A moving skin casts into the grid using its uploaded mesh pose. Its secondary visibility can disagree with the animated surface. A cut resets view history. Use `Sampling::single` for an unjittered comparison or leave indirect light off if contact flashes.
 
-Large changes get less weight for one four-frame cycle of visibility updates. This can delay a real lighting change. Set `view.cut = true` for one draw after an abrupt change, then clear it. A cut, a scene edit or an empty grid invalidates stored light. A cell also starts fresh if its draw, face or grid coordinates change. A moving skin still casts into the shared grid using the uploaded mesh pose. The camera follows the animated surface, but its secondary visibility can disagree. Keep the effect off if the character flashes or a light lingers.
-
-Reserving both features adds 4,456,448 bytes to the grid on either player. That covers the window and up to 16 targets with 16 bytes per cell. There is no additional image or per-frame allocation for this history. Preparing the shared compute programs moves their setup into loading. An explicit DXR request can still prepare a hierarchy on first use.
+The withdrawn cache used 4,456,448 bytes per Pipeline for up to 17 views. It is no longer allocated. The [colour history](lighting-motion.md#cost) has a separate budget. The shared compute programs prepare at load with temporal reconstruction. An explicit DXR request can still prepare a hierarchy on first use.
 
 ### Check the energy
 
@@ -116,7 +114,7 @@ Run `./dev district` with `DISTRICT=manual,dusk,lamp`, then `DISTRICT=manual,dus
 
 Call `engine_stage_pipeline(game)`, `engine_stage_photometric(game)` and `engine_stage_indirect_light(game)` for a target linked to `engine::device`. The last call builds the camera programs for the sun map and soft pages, each with and without ambient occlusion. Stock users can omit this call.
 
-For [screen-space reflections](reflections.md), also call `engine_stage_reflections(game)`. Calling the two staging functions in either order adds `physical-reflect-indirect-scene-ps` and `physical-reflect-indirect-center-pages-ps` to that target. Set `Quality::screenReflections` and `Quality::indirectSurfaces` before constructing the pipeline. Set `Effects::reflections` to 1 to see the glossy image over the diffuse light. A history cut removes the reflection for the first frame. The diffuse light still comes from the current surfaces. You can pair either reflections or ambient occlusion with indirect light. Enabling all three throws at construction.
+For [screen-space reflections](reflections.md), also call `engine_stage_reflections(game)`. Calling the two staging functions in either order adds `physical-reflect-indirect-scene-ps` and `physical-reflect-indirect-center-pages-ps` to that target. Set `Quality::screenReflections` and `Quality::indirectSurfaces` before constructing the pipeline. Set `Effects::reflections` to 1 to see the glossy image over the diffuse light. A history cut removes the reflection for the first frame. The diffuse light still comes from the current surfaces. To add contact shade, call `engine_stage_ambient_occlusion(game)` on that target and enable [ambient occlusion](ambient-occlusion.md). The combined programs darken the environment fallback once and preserve each reflection hit’s own shading.
 
 Compare `DISTRICT=manual,dusk,lamp,wet` with `DISTRICT=manual,dusk,bounce,wet` to keep the glossy street in both runs.
 

@@ -1,9 +1,19 @@
 // SPDX-License-Identifier: MIT
 // Shared photometric raster resolve. UVs are top-left, previous minus current,
 // without jitter. The scene occupies the top-left rectangle of the attachments.
-// History is always on the unjittered output grid. One bit (the sign of axial
-// depth) remembers a thin sample. Zero always means invalid, including blends.
-// Other consumers of unsigned history depth cannot reserve this permutation.
+// Axial depth stays positive for all readers. A separate pair follows the
+// unjittered output grid and the same write index as the colour history.
+[[vk::binding(6,0)]] StructuredBuffer<uint2> priorDetail : register(t5);
+[[vk::binding(7,0)]] RWStructuredBuffer<uint2> nextDetail : register(u2);
+
+uint2 packDetail(float4 v) {
+    v=clamp(v,0.,65000.);
+    return uint2(f32tof16(v.x)|(f32tof16(v.y)<<16u),f32tof16(v.z)|(f32tof16(v.w)<<16u));
+}
+float4 unpackDetail(uint2 v) {
+    return float4(f16tof32(v.x&65535u),f16tof32(v.x>>16u),f16tof32(v.y&65535u),f16tof32(v.y>>16u));
+}
+uint detailIndex(int2 p,float2 size) { return uint(p.y)*uint(size.x)+uint(p.x); }
 
 float4 surfaceAt(int2 p) {
 #ifdef FOUR_SAMPLES
@@ -37,6 +47,13 @@ struct Reconstruction {
     float3 color;
     float depth;
     float weight;
+    float4 detail; // Remaining frames, coverage, surrounding light, ridge observation.
+    float2 travel;
+    float3 lo,hi;
+    float2 anchor; // Previous and current depth of the supporting surface.
+#ifdef ATMOSPHERE
+    float sky;
+#endif
 };
 
 Reconstruction reconstruct(float2 outPixel,int2 home,float3 centre,float4 mv) {
@@ -48,9 +65,13 @@ Reconstruction reconstruct(float2 outPixel,int2 home,float3 centre,float4 mv) {
     float3 mean=0,second=0,lo=1e10,hi=-1e10;
     float3 filtered=0;
     float total=0;
+#ifdef ATMOSPHERE
+    float uncovered=0;
+#endif
     float4 sides=0;
     float4 front=mv;
     float backDepth=mv.z;
+    float backNow=mv.w;
     float spread=0;
     bool mixed=false;
     // The spatial reconstruction, clipping statistics and correspondence
@@ -72,28 +93,48 @@ Reconstruction reconstruct(float2 outPixel,int2 home,float3 centre,float4 mv) {
         float2 kernel=saturate(1.-dist*dist);
         float w=kernel.x*kernel.y;
         filtered+=rgb*w;
+#ifdef ATMOSPHERE
+        // Use the same spatial footprint for geometry and its missing coverage.
+        uncovered+=opticsColor(p).w*w;
+#endif
         total+=w;
         float4 s=surfaceAt(p);
         if(s.w>0) {
             mixed=mixed || s.z<=0;
             spread=max(spread,length((s.xy-mv.xy)*size));
-            if(s.w<front.w) front=s;
-            backDepth=max(backDepth,s.z);
+            if(front.w<=0 || s.w<front.w) front=s;
+            if(s.z>backDepth) {
+                backDepth=s.z;
+                backNow=s.w;
+            }
         }
     }
     float3 spatial=filtered/max(1e-5,total);
     float y=yCoCg(centre).x;
-    bool thin=ridge(sides.x,y,sides.w) || ridge(sides.y,y,sides.z);
+    bool vertical=ridge(sides.x,y,sides.w);
+    bool thin=vertical || ridge(sides.y,y,sides.z);
+    float surround=thin ? (vertical ? sides.x+sides.w : sides.y+sides.z)*.5 : y;
     bool coherent=spread<.25 && !mixed;
     bool valid=mv.w>0 && mv.z>0;
     Reconstruction result;
     result.color=spatial;
+#ifdef ATMOSPHERE
+    result.sky=uncovered/max(1e-5,total);
+#endif
     // A replacement can seed the next frame, blended samples cannot.
-    result.depth=mv.z!=0 && mv.w>0 ? (thin && coherent ? -mv.w : mv.w) : 0.;
+    result.depth=mv.z!=0 && mv.w>0 ? mv.w : 0.;
+    bool hit=thin && coherent && result.depth>0;
+    result.detail=float4(hit ? 8. : 0.,hit ? 1. : 0.,surround,hit ? 1. : 0.);
     result.weight=0.;
     // Mixed surfaces may share camera motion. Never transport a foreground
     // velocity onto a differently moving background or across a respawn.
     float2 travel=coherent ? front.xy : mv.xy;
+    result.travel=travel;
+    result.lo=lo;
+    result.hi=hi;
+    // A ridge can be intermittently covered. Its surroundings must move
+    // together before the rear surface can provide a persistent anchor.
+    result.anchor=coherent && valid ? (hit ? float2(backDepth,backNow) : mv.zw) : float2(0.);
     float2 oldUV=uv+travel;
     if(!valid || frame.temporal.x<=0 || any(oldUV<0) || any(oldUV>=1)) return result;
 
@@ -102,27 +143,43 @@ Reconstruction reconstruct(float2 outPixel,int2 home,float3 centre,float4 mv) {
     float2 phase=frac(at);
     float3 sum=0;
     float support=0,locked=0;
+    float3 carried=0;
+    float exposureRatio=1.;
+#ifdef LINEAR_OUTPUT
+    exposureRatio=abs(frame.temporal.w);
+#endif
     [unroll] for(int k=0;k<4;++k) {
         int2 d=int2(k%2,k/2);
         int2 p=clamp(start+d,0,int2(size)-1);
         float4 tap=previous.Load(int3(p,0));
         float2 kernel=1.-abs(float2(d)-phase);
         float w=kernel.x*kernel.y;
-        float distance=abs(tap.w);
+        float distance=tap.w;
+        float4 prior=unpackDetail(priorDetail[detailIndex(p,size)]);
         float tolerance=max(.005,.015*mv.z);
         bool match=abs(distance-mv.z)<tolerance;
         // A stripe newly revealed on a wall cannot admit a departed
         // occluder. Require a matching front or back surface in this frame.
         bool nearFront=abs(distance-front.z)<max(.005,.015*front.z);
         bool nearBack=abs(distance-backDepth)<max(.005,.015*backDepth);
-        bool bridge=coherent && ((thin && nearBack) || (tap.w<0 && nearFront));
+        bool bridge=coherent && ((thin && nearBack) || (prior.w>0 && nearFront));
         if(distance>0 && (match || bridge)) {
             sum+=tap.rgb*w;
             support+=w;
-            if(coherent && tap.w<0) locked+=w;
+            if(coherent && prior.w>0) locked+=w;
+            // Keep a lock through a missed observation only on a matching
+            // surface. A reveal, new shading or mixed motion ends the lock.
+            float light=prior.z*exposureRatio;
+            if(coherent && match && prior.x>1. && abs(light-surround)<max(.001,.05*surround))
+                carried+=float3(prior.x-1.,prior.y,1.)*w;
         }
     }
     if(support<.001) return result;
+    if(carried.z>0.) {
+        float2 prior=carried.xy/carried.z;
+        if(!hit) result.detail.x=prior.x;
+        result.detail.y=lerp(prior.y,hit ? 1. : 0.,.125);
+    }
     float3 old=sum/support;
 #ifdef LINEAR_OUTPUT
     old*=abs(frame.temporal.w);
@@ -131,15 +188,21 @@ Reconstruction reconstruct(float2 outPixel,int2 home,float3 centre,float4 mv) {
     mean/=9.;
     float3 span=1.5*sqrt(max(0.,second/9.-mean*mean));
     // Clip towards the box centre, preserving hue on saturated emitters.
-    // The lock broadens the box only within observed neighbourhood extrema.
+    // A surviving lock admits old contrast in proportion to coverage and remaining lifetime.
     float lockWeight=saturate(locked/support);
     float3 lower=lerp(max(lo,mean-span),lo,lockWeight);
     float3 upper=lerp(min(hi,mean+span),hi,lockWeight);
+    float carry=carried.z*result.detail.y*(result.detail.x/8.);
+    lower=lerp(lower,min(lower,history),carry);
+    upper=lerp(upper,max(upper,history),carry);
     float3 middle=.5*(lower+upper);
     float3 delta=history-middle;
     float3 unit=abs(delta)/max(.5*(upper-lower),1e-6);
     float limit=max(1.,max(unit.x,max(unit.y,unit.z)));
-    float3 clipped=max(0.,fromYCoCg(middle+delta/limit));
+    // A diffuse return can put a very bright emitter inside the box. A
+    // small chroma error must not drag valid luminance towards that source.
+    float3 corrected=frame.bounce.w<0. ? clamp(history,lower,upper) : middle+delta/limit;
+    float3 clipped=max(0.,fromYCoCg(corrected));
     // Reject a moving reveal or changing emissive signal more quickly than
     // subpixel jitter. Current samples closest to the output centre earn
     // higher weight when upscaling.
@@ -151,4 +214,64 @@ Reconstruction reconstruct(float2 outPixel,int2 home,float3 centre,float4 mv) {
     result.weight=trust/max(.001,trust+(1.-trust)*current);
     result.color=lerp(spatial,clipped,result.weight);
     return result;
+}
+
+// The tail of each detail buffer is a true 2W by 2H image. Only the
+// fragment for the parent pixel writes its four children. Work in stable
+// output space, with separate current-sample distances and reprojection
+// footprints for the four positions. The ordinary colour history remains
+// at display size for other passes.
+float3 supersample(Reconstruction r,float2 pixel) {
+    float2 size=frame.reserved[2].zw;
+    float2 fine=size*2.;
+    uint first=uint(size.x)*uint(size.y);
+    float3 sum=0.;
+    float gain=1.;
+#ifdef LINEAR_OUTPUT
+    gain=abs(frame.temporal.w);
+#endif
+    float2 delta=r.travel*fine;
+    int2 base=int2(floor(delta));
+    float2 fraction=frac(delta);
+    bool reusable=frame.temporal.x>0. && r.anchor.x>0.;
+    [unroll] for(int i=0;i<4;++i) {
+        int2 sub=int2(pixel)*2+int2(i%2,i/2);
+        float2 uv=(float2(sub)+.5)/fine;
+        float3 value=r.color;
+        if(reusable && all(uv+r.travel>=0.) && all(uv+r.travel<1.)) {
+            float3 history=0.;
+            float support=0.;
+            [unroll] for(int k=0;k<4;++k) {
+                int2 step=int2(k%2,k/2);
+                int2 p=clamp(sub+base+step,0,int2(fine)-1);
+                float4 tap=unpackDetail(priorDetail[first+detailIndex(p,fine)]);
+                float2 w=1.-abs(float2(step)-fraction);
+                if(tap.w>0. && abs(tap.w-r.anchor.x)<max(.005,.015*r.anchor.x)) {
+                    history+=tap.rgb*(w.x*w.y);
+                    support+=w.x*w.y;
+                }
+            }
+            if(support>.5) {
+                float2 pos=(uv+frame.jitter.xy)*frame.screen.xy;
+                int2 point=clamp(int2(floor(pos)),0,int2(frame.screen.xy)-1);
+                float2 error=pos-(float2(point)+.5);
+                float3 old=yCoCg(history*(gain/support));
+                // No permission to retain disappeared detail without a
+                // surviving observation of the same background light.
+                float3 bounded=clamp(old,r.lo,r.hi);
+                bool live=r.detail.x>0.;
+                float3 safe=max(0.,fromYCoCg(live ? old : bounded));
+                // A jittered texel close to a child centre carries more
+                // information than one near its corner. Normalise the
+                // parabolic footprint (mean pi/8 on a unit square).
+                float observation=saturate(1.-4.*dot(error,error))*2.546479;
+                float trust=frame.temporal.x*support;
+                float fresh=(1.-trust)*observation;
+                value=lerp(safe,bloomPixel(point),fresh/max(1e-5,trust+fresh));
+            }
+        }
+        nextDetail[first+detailIndex(sub,fine)]=packDetail(float4(value,r.anchor.y));
+        sum+=value;
+    }
+    return sum*.25;
 }

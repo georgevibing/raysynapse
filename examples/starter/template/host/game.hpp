@@ -91,6 +91,7 @@ struct Observed {
     unsigned cascades = 0;
     bool autoExposure = false;
     bool ambientOcclusion = false; // Effects::ambientOcclusion of the last drawn frame.
+    bool screenReflections = false;
     bool fog = false;
 
     // Returns a totals pointer for Pipeline::draw / renderTo while capturing, or nullptr in normal play.
@@ -122,6 +123,7 @@ struct Observed {
                pipeline.lightStats().lights);
         if (active) {
             ambientOcclusion = effects.ambientOcclusion.enabled;
+            screenReflections = pipeline.hasScreenReflections() && effects.reflections > 0;
             fog = effects.fog.enabled();
         }
     }

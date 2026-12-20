@@ -9,6 +9,23 @@
 
 namespace optioncheck {
 using namespace engine;
+#ifdef KIT_CHECK_TEMPORAL_EFFECTS
+// Both the measurement and its one-effect-off controls use the same scene viewport.
+inline void requireTemporal(const gpu::Pipeline& pipeline, const render::ViewInput& view,
+                            std::string_view name, bool first) {
+    const auto state = pipeline.temporalState();
+    const auto scaled = [](unsigned n) { return (n * 67 + 99) / 100; };
+    const bool enhanced = state.technique == gpu::TemporalTechnique::supersampled;
+    const auto bytes = std::uint64_t(view.width) * view.height * (enhanced ? 80 : 16);
+    if ((!enhanced && state.technique != gpu::TemporalTechnique::shared) ||
+        state.scale != gpu::TemporalScale::percent67 || state.historyBytes != bytes ||
+        state.width != scaled(view.width) || state.height != scaled(view.height))
+        throw std::runtime_error("Expected 67% temporal reconstruction in " + std::string(name));
+    if (first)
+        std::cout << name << (enhanced ? " supersampled " : " shared ") << state.width << 'x' << state.height
+                  << ", history " << state.historyBytes << " bytes\n";
+}
+#endif
 enum Feature : unsigned {
     fog, occlusionField, reflections, indirect, cascades, terrain, lobes, diffuse, cloth, brush, host, vertex, pose, count
 };
@@ -37,6 +54,11 @@ struct Check {
         q.fogTile = pair.has(fog) ? 16u : 0u;
         q.ambientOcclusion = pair.has(occlusionField);
         q.screenReflections = pair.has(reflections);
+#ifdef KIT_CHECK_TEMPORAL_EFFECTS
+        if ((q.fogTile && (q.ambientOcclusion || q.screenReflections)) ||
+            (q.ambientOcclusion && q.screenReflections))
+            q.temporalScale = gpu::TemporalScale::percent67;
+#endif
         q.indirectSurfaces = pair.has(indirect);
         q.diffuseGrid = pair.has(diffuse);
         q.lobes = pair.has(lobes) || pair.has(cloth) || pair.has(brush);
@@ -257,7 +279,15 @@ struct Check {
             render::ViewInput view{.camera = occlusion::lens(occlusion::crease, 0), .width = occlusion::width,
                                    .height = occlusion::height, .time = float(k) / 60,
                                    .sampling = render::Sampling::temporal};
+#ifdef KIT_CHECK_TEMPORAL_EFFECTS
+            if (q.temporalScale != gpu::TemporalScale::off)
+                view.cut = k == 4;
+#endif
             pipeline->draw(view, {}, fx);
+#ifdef KIT_CHECK_TEMPORAL_EFFECTS
+            if (q.temporalScale != gpu::TemporalScale::off)
+                requireTemporal(*pipeline, view, pair.name, k == 0);
+#endif
             if (pair.has(diffuse)) {
                 const auto active = pipeline->diffuseLight();
                 const auto expected = fx.diffuseLight == roomcheck::Mode::off ? gpu::DiffuseTechnique::off

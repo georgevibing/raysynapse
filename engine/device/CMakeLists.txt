@@ -99,6 +99,16 @@ if(NOT EMSCRIPTEN)
     list(APPEND physical "${ray}" "${camera}")
 endif()
 engine_shader(ms "${dir}" physical-resolve4-ps "${resolve}" psResolve fragment -DPHOTOMETRIC=1 -DFOUR_SAMPLES=1)
+# Keep storage bindings out of the default resolve. Shared reconstruction
+# has the same output-pass and MSAA choices on both raster transports.
+function(temporal_programs programs profile)
+    engine_shader(one "${dir}" ${profile}-temporal-resolve-ps "${resolve}" psResolve fragment
+                  -DPHOTOMETRIC=1 -DRECONSTRUCTION=1 ${ARGN})
+    engine_shader(four "${dir}" ${profile}-temporal-resolve4-ps "${resolve}" psResolve fragment
+                  -DPHOTOMETRIC=1 -DRECONSTRUCTION=1 -DFOUR_SAMPLES=1 ${ARGN})
+    set(${programs} ${${programs}} "${one}" "${four}" PARENT_SCOPE)
+endfunction()
+temporal_programs(physical physical)
 # Separate pixel program. Ordinary packages retain their original profiles.
 engine_shader(joint "${dir}" physical-joint-ps "${advanced}" psScene fragment -DPHOTOMETRIC=1 -DJOINT_FILTER=1)
 add_custom_target(engine-joint-filtering-shaders DEPENDS "${joint}")
@@ -198,6 +208,7 @@ engine_refinement_shaders(engine-atmosphere-shaders "${receiver}")
 engine_shader(center "${dir}" atmosphere-center-pages-ps "${advanced}" psScene fragment
               -DPHOTOMETRIC=1 -DATMOSPHERE=1 -DSHADOW_PAGES=1 -DCENTER_PAGES=1)
 list(APPEND sky "${ms}" "${center}")
+temporal_programs(sky atmosphere -DATMOSPHERE=1)
 engine_cutout_shaders(atmosphere -DATMOSPHERE=1)
 add_custom_target(engine-atmosphere-shaders DEPENDS ${sky})
 set_property(TARGET engine-atmosphere-shaders PROPERTY FILES "${sky}")
@@ -218,6 +229,11 @@ foreach(profile IN ITEMS physical atmosphere)
     engine_shader(one "${dir}" ${profile}-linear-resolve-ps "${resolve}" psResolve fragment ${flags})
     engine_shader(four "${dir}" ${profile}-linear-resolve4-ps "${resolve}" psResolve fragment ${flags} -DFOUR_SAMPLES=1)
     list(APPEND outputs "${one}" "${four}")
+    engine_shader(temporal "${dir}" ${profile}-temporal-linear-resolve-ps "${resolve}" psResolve fragment
+                  ${flags} -DRECONSTRUCTION=1)
+    engine_shader(temporal4 "${dir}" ${profile}-temporal-linear-resolve4-ps "${resolve}" psResolve fragment
+                  ${flags} -DRECONSTRUCTION=1 -DFOUR_SAMPLES=1)
+    list(APPEND outputs "${temporal}" "${temporal4}")
 endforeach()
 add_custom_target(engine-output-shaders DEPENDS ${outputs})
 set_property(TARGET engine-output-shaders PROPERTY FILES "${outputs}")
@@ -287,6 +303,21 @@ set(reflectPrograms "${reflectScene}" "${reflectPages}" "${reflectFirst}" "${ref
 add_custom_target(engine-reflection-shaders DEPENDS ${reflectPrograms})
 set_property(TARGET engine-reflection-shaders PROPERTY FILES "${reflectPrograms}")
 
+# Camera programs only for targets staging both reflection and occlusion.
+foreach(prefix IN ITEMS "" "indirect-")
+    set(flags -DPHOTOMETRIC=1 -DREFLECT=1 -DOCCLUSION=1)
+    if(prefix)
+        list(APPEND flags -DINDIRECT_SURFACES=1)
+    endif()
+    set(name physical-reflect-${prefix}occlusion)
+    engine_shader(scene "${dir}" ${name}-scene-ps "${advanced}" psScene fragment ${flags})
+    engine_shader(pages "${dir}" ${name}-center-pages-ps "${advanced}" psScene fragment
+                  ${flags} -DSHADOW_PAGES=1 -DCENTER_PAGES=1)
+    set(group engine-reflected-${prefix}occlusion-shaders)
+    add_custom_target(${group} DEPENDS "${scene}" "${pages}")
+    set_property(TARGET ${group} PROPERTY FILES "${scene};${pages}")
+endforeach()
+
 # Ambient occlusion: horizon and filter programs for one and four scene samples.
 # Staged only by engine_stage_ambient_occlusion. See docs/ambient-occlusion.md.
 set(occlusion "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ambient-occlusion.slang")
@@ -338,7 +369,7 @@ set_property(TARGET engine-pipeline-shaders PROPERTY FILES "${passes}")
 if(PROJECT_IS_TOP_LEVEL)
     add_dependencies(engine-device engine-forward-shaders engine-hud-shaders engine-pipeline-shaders
                      engine-output-shaders engine-bloom-shaders engine-reflection-shaders
-                     engine-ambient-occlusion-shaders)
+                     engine-ambient-occlusion-shaders engine-reflected-occlusion-shaders)
 endif()
 if(BUILD_TESTING)
     add_executable(engine-device-tests tests.cpp)

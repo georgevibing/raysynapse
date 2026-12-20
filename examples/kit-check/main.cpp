@@ -341,6 +341,9 @@ struct ExposureCheck {
             if (!air)
                 air = std::make_unique<render::atmosphere::Atlas>(render::atmosphere::bake());
             quality.atmosphere = air.get();
+#ifdef KIT_CHECK_TEMPORAL_EFFECTS
+            quality.temporalScale = gpu::TemporalScale::percent67;
+#endif
         }
         pipeline = std::make_unique<gpu::Pipeline>(scene, config, quality);
         current = setup;
@@ -497,6 +500,11 @@ struct ExposureCheck {
             showCard(step.level);
             if (step.setup == atmosphere || step.setup == atmosphereFour) {
                 // The card fills the lower part of the view and the sky the upper.
+#ifdef KIT_CHECK_TEMPORAL_EFFECTS
+                view.sampling = render::Sampling::temporal;
+                view.jitter = true;
+                effects.feedback = .9f;
+#endif
                 view.camera = {glm::vec3(0, 1, 5), glm::normalize(glm::vec3(0, .9f, -1)), .8f, float(width) / height,
                                .1f, 40};
                 light.direction = glm::normalize(glm::vec3(.3f, .4f, -.5f));
@@ -508,6 +516,10 @@ struct ExposureCheck {
         }
         ++viewFrames;
         pipeline->draw(view, light, effects);
+#ifdef KIT_CHECK_TEMPORAL_EFFECTS
+        if (step.setup == atmosphere || step.setup == atmosphereFour)
+            optioncheck::requireTemporal(*pipeline, view, step.name, i == 0);
+#endif
         return reading();
     }
     std::string reading(std::optional<unsigned> target = {}) {

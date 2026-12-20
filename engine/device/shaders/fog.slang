@@ -38,6 +38,8 @@ float4 fogIntegrated(float2 pixel,float depth) {
     uint4 h0=uint4(fogVolume[0],fogVolume[1]);
     uint4 h1=uint4(fogVolume[2],fogVolume[3]);
     uint3 n=h0.yzw;
+    // The froxel grid follows the unjittered camera.
+    if(frame.finishBloom.w>=4.) pixel-=frame.jitter.xy*frame.screen.xy;
     float2 xy=clamp(pixel/float(h1.w)-.5,0.,float2(n.xy)-1.);
     uint2 a=uint2(xy);
     uint2 b=min(a+1u,n.xy-1u);

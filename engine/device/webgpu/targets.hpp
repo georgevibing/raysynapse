@@ -15,11 +15,25 @@
 
 namespace engine::webgpu {
 
+// Two buffers alternate with the HDR histories. The lock occupies one uint2 per
+// output pixel. The larger technique appends four uint2 colour/depth records.
+struct TemporalBuffers {
+    std::array<wgpu::Buffer, 2> fields;
+    std::uint64_t bytes = 0; // Both buffers.
+    bool supersampled = false;
+    void destroy() const {
+        for (const auto& field : fields)
+            if (field)
+                field.Destroy();
+    }
+};
+
 // Everything one view writes before its display image. The window owns one set
 // and each render target another, so temporal history never crosses views.
 struct ViewImages {
     Image hdr, motion, depth;
     std::array<Image, 2> history;
+    TemporalBuffers temporal;
     std::array<wgpu::BindGroup, 2> resolve; // Indexed by write, reads the other history.
     ReflectionImages reflect;               // Quality::screenReflections only.
     unsigned write = 0;
@@ -40,6 +54,7 @@ struct DisplayTarget {
             if (item)
                 item.Destroy();
         scene.reflect.destroy();
+        scene.temporal.destroy();
     }
 };
 
@@ -59,12 +74,13 @@ constexpr uint64_t targetBytes(const gpu::RenderTarget& target, unsigned samples
 }
 
 // Call after detail::validateTargets, which bounds every extent.
-inline void validateTargetMemory(std::span<const gpu::RenderTarget> targets, unsigned samples) {
+inline uint64_t validateTargetMemory(std::span<const gpu::RenderTarget> targets, unsigned samples) {
     uint64_t bytes = 0;
     for (const auto& target : targets)
         bytes += targetBytes(target, samples);
     if (bytes > maxTargetBytes)
         throw std::length_error("HDR render targets exceed 768 MiB. Reduce their size, count or samples");
+    return maxTargetBytes - bytes;
 }
 
 // Show feeds on their materials for the lifetime of the scope, including when

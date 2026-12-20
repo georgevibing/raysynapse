@@ -56,7 +56,9 @@ float airMultipleX(float mu) {
 float airHeight(float radius,float delta) {
     return max(0.,delta)/(radius+sqrt(max(0.,radius*radius+delta)));
 }
-float airEye(AirModel a) {return clamp(frame.reserved[2].z*.001,0.,a.top);}
+// See configureAtmosphere. The shared resolve uses reserved[2].zw for output size.
+float2 airSettings() { return frame.finishBloom.w>=4. ? frame.fog.zw : frame.reserved[2].zw; }
+float airEye(AirModel a) {return clamp(airSettings().x*.001,0.,a.top);}
 
 float3 atmosphereSun(SKY_IMAGE data,SKY_FILTER state,float3 position) {
     AirModel a=airModel(data);
@@ -103,7 +105,7 @@ AirResponse airTrace(SKY_IMAGE data,SKY_FILTER state,AirModel a,float3 view,floa
     float farT=p>0?q/max(.000001,root+p):root-p;
     float nearT=d/max(.000001,-p+sqrt(max(0.,p*p-d)));
     float distance=sky?(hitsGround?nearT:farT):min(limit,farT);
-    uint maxSteps=clamp(uint(frame.reserved[2].w),1u,128u);
+    uint maxSteps=clamp(uint(airSettings().y),1u,128u);
     uint count=sky?maxSteps:min(maxSteps,1u+uint(min(127.,distance*2.)));
     float3 trans=1., radiance=0.;
     float previous=0.;
@@ -168,7 +170,8 @@ float3 atmosphereSky(SKY_IMAGE data,SKY_FILTER state,float2 pixel) {
     float3 b=float3(frame.vp.x.y,frame.vp.y.y,frame.vp.z.y)-ndc.y*w;
     float3 ray=normalize(cross(b,a));
     ray=dot(ray,w)<0?-ray:ray;
-    float pixelAngle=2.*frame.screen.w/max(.000001,length(b));
+    float heightInv=frame.finishBloom.w>=4. ? 1./frame.reserved[2].w : frame.screen.w;
+    float pixelAngle=2.*heightInv/max(.000001,length(b));
     return airTrace(data,state,airModel(data),ray,0.,pixelAngle,true).radiance;
 }
 #undef SKY_IMAGE

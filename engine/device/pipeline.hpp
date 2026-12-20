@@ -57,15 +57,31 @@ struct IndirectSurface {
 
 // Shared photometric raster resolve. The output and HUD remain at the requested size.
 enum class TemporalScale { off, native, percent67, percent50 };
-enum class TemporalTechnique { single, stock, shared };
+enum class TemporalHistory { automatic, output };
+enum class TemporalTechnique { single, stock, shared, supersampled };
 
 struct TemporalState {
     TemporalScale scale = TemporalScale::off;
     unsigned width = 0, height = 0; // Actual scene viewport in pixels.
     TemporalTechnique technique = TemporalTechnique::single;
+    std::uint64_t historyBytes = 0; // Extra history pair for this view, excluding the stock colour buffers.
+    bool receiverHistory = false;
 };
 
 namespace detail {
+// One uint2 per lock. When four more half4 samples fit, reserve those too.
+// The limit for a binding is per buffer. The available budget covers both.
+constexpr std::uint64_t temporalStorage(TemporalHistory requested, unsigned width, unsigned height,
+                                        std::uint64_t bindingLimit, std::uint64_t available) {
+    const auto pixels = std::uint64_t(width) * height;
+    const auto limit = std::min(bindingLimit, available / 2);
+    if (!pixels || pixels > limit / 8 || pixels > UINT32_MAX)
+        throw std::length_error("Temporal history exceeds the view budget. Reduce output dimensions or target count");
+    return pixels * (requested == TemporalHistory::automatic && pixels <= limit / 40 && pixels <= UINT32_MAX / 5
+                         ? 40
+                         : 8);
+}
+
 constexpr TemporalState temporalViewport(TemporalScale scale, unsigned width, unsigned height) {
     const unsigned percent = scale == TemporalScale::percent67 ? 67 : scale == TemporalScale::percent50 ? 50 : 100;
     const auto extent = [percent](unsigned n) { return unsigned((std::uint64_t(n) * percent + 99) / 100); };
@@ -143,6 +159,7 @@ struct Quality {
     bool diffuseGrid = false;
     // Opt in once at creation. A single-sampled view still uses the stock full-size resolve.
     TemporalScale temporalScale = TemporalScale::off;
+    TemporalHistory temporalHistory = TemporalHistory::automatic; // output caps an opted-in view at output resolution.
 };
 
 #ifdef ENGINE_STUDIO_BENCHMARK
@@ -297,8 +314,8 @@ namespace detail {
 // Packet::hostCut: the signals that start a view again whatever its settings. ViewInput::cut (a
 // camera jump, or a bend incompatible with the last one), the view's first frame or the frame
 // after Pipeline::reset (fresh), a new size, and a change of exposure mode. A changed setting
-// that makes Effects::sharesHistory fail cuts colour history but not this: exposure and fog
-// keep their own state across it.
+// that makes Effects::sharesHistory fail cuts colour history but keeps exposure. The shared
+// resolve propagates that stronger reset to screen-space effects through Packet::effectCut.
 [[nodiscard]] inline bool hostCut(bool viewCut, bool fresh, glm::uvec2 stored, glm::uvec2 size, ExposureMode was,
                                   ExposureMode now) {
     return viewCut || fresh || stored != size || was != now;
@@ -367,6 +384,8 @@ class Pipeline final {
     void resize(unsigned width, unsigned height);
     // Last submitted view (window or target). Zero extent before the first successful draw.
     [[nodiscard]] TemporalState temporalState() const noexcept { return activeTemporal; }
+    // True when this pipeline reserved the previous-frame screen tracer.
+    [[nodiscard]] bool hasScreenReflections() const noexcept { return screenReflections; }
     [[nodiscard]] bool hasLobes() const noexcept { return preparedOptions.active[unsigned(detail::Option::Quality_lobes)]; }
     [[nodiscard]] RasterProfile rasterProfile() const noexcept { return activeRaster; }
     // Select between frames. False leaves the current profile and history intact.
@@ -533,26 +552,24 @@ class Pipeline final {
         TemporalState temporal{};
         unsigned target = UINT32_MAX;
         glm::vec2 clipPlanes{};
-        // Read by automatic exposure and by the fog. See detail::hostCut for what sets it.
-        bool hostCut = false;
+        bool hostCut = false;   // Automatic exposure. See detail::hostCut.
+        bool effectCut = false; // AO, fog and reflections also restart with shared colour history.
         std::span<const uint32_t> lightWords;
         unsigned patchOffset = 0;
         unsigned diffuseOffset = 0, diffuseCells = 0;
-        unsigned priorDiffuseCells = 0;
         std::uint64_t diffuseStorage = 0;
         std::span<const uint32_t> diffuseUpload;
         unsigned diffuseDestination = triangleBegin;
         struct Candidate {
             float distance;
             unsigned draw;
-            bool restart;
             bool operator<(const Candidate& other) const {
                 return distance != other.distance ? distance < other.distance : draw < other.draw;
             }
         };
         std::vector<Candidate> nearby;
         std::span<const render::Draw> diffuseDraws;
-        void considerDiffuse(unsigned id, bool restart);
+        void considerDiffuse(unsigned id);
         unsigned diffusePass = 0;
         bool diffuseLimited = false, diffuseReuse = false, diffuseWide = false;
         bool diffuseMasks = false;
@@ -587,7 +604,7 @@ class Pipeline final {
             // Keep occlusion and shading independent, even outside both view frusta.
             if (diffuseMasks) {
                 if (visible)
-                    considerDiffuse(id, restart || switched);
+                    considerDiffuse(id);
                 masks[id] = visible ? ((style.castsShadow && !style.blend) ? 3 : 4) : 0;
                 return;
             }
@@ -735,7 +752,6 @@ class Pipeline final {
             // Two different output sizes can round to the same scene viewport.
             input.cut |= history.size != glm::uvec2(w, h);
         }
-        output.priorDiffuseCells = output.diffuseCells;
         output.diffuseOffset = output.diffuseCells = 0;
         output.diffuseReuse = output.diffuseLimited = false;
         output.diffuseUpload = {};
@@ -783,6 +799,7 @@ class Pipeline final {
             active.output().clipPlanes = {input.camera.nearClip, input.camera.farClip};
             active.output().camera = input.camera;
             active.output().hostCut = hostCut;
+            active.output().effectCut = hostCut || (temporalScale != TemporalScale::off && packet.view.reset);
             if (photometric) {
                 localSet.build(packet.view, sources, selection);
                 active.output().lightWords = localSet.words();
@@ -797,6 +814,8 @@ class Pipeline final {
                 prepareShadows(active.output(), lighting, effects, input.camera, target);
             if (submit(packet, lighting, effects, stats)) {
                 activeTemporal = packet.temporal;
+                if (activeTemporal.technique == TemporalTechnique::shared)
+                    reportTemporal(activeTemporal);
                 activeDiffuseLimited = packet.diffuseLimited;
                 if (packet.diffuseOffset) {
                     diffuseUploaded = unsigned(diffuseGeometry.size());
@@ -842,6 +861,8 @@ class Pipeline final {
     }
 
 
+    void chargeTemporal(RasterStorage& storage) const noexcept;
+    void reportTemporal(TemporalState& state) const noexcept;
     bool submit(const Packet& packet, const Lighting& light, const Effects& effects, FrameStats::Totals* stats);
 };
 } // namespace engine::gpu

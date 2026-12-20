@@ -63,8 +63,8 @@ inline void validateReflections(float strength, const ScreenReflections& r) {
 inline constexpr unsigned reflectionLevels = 6;
 
 // The previous frame of one view: where its camera was and how it stored colour. The history it
-// describes is rewritten by every resolve, colour cut or not, so only a host cut, a new size, a
-// measurement frame or a raster profile switch makes it unusable. Track it per view.
+// describes is rewritten by every resolve. Reject a host cut, a new size, a measurement frame
+// or a profile switch. Shared reconstruction also rejects a reset of colour history.
 struct ReflectionSource {
     glm::mat4 viewProjection{1}; // Unjittered: the resolved history lives at pixel centres.
     glm::vec3 eye{0}, forward{0, 0, -1};
@@ -73,7 +73,7 @@ struct ReflectionSource {
     bool valid = false;
 
     // Before drawing a frame: whether this frame may read the previous one.
-    [[nodiscard]] bool usable(bool hostCut, glm::uvec2 now) const { return valid && !hostCut && size == now; }
+    [[nodiscard]] bool usable(bool cut, glm::uvec2 now) const { return valid && !cut && size == now; }
     // After recording a frame. A measurement frame stores lux, not colour.
     void store(const render::Perspective& camera, float preExposure, glm::uvec2 now, bool measuring) {
         viewProjection = camera.projection() * camera.view();

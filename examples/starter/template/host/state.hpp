@@ -130,6 +130,7 @@ struct StateSnapshot {
     unsigned cascades = 0;
     bool autoExposure = false;
     bool ambientOcclusion = false;
+    bool screenReflections = false;
     bool fog = false;
     bool hostOverlay = false;
     bool problemChannel = false;
@@ -151,6 +152,7 @@ inline void fillState(StateSnapshot& out, const World& world, const Observed& ob
     out.cascades = observed.cascades;
     out.autoExposure = observed.autoExposure;
     out.ambientOcclusion = observed.ambientOcclusion;
+    out.screenReflections = observed.screenReflections;
     out.fog = observed.fog;
     out.hostOverlay = detail::observedHud().hostOverlay;
     out.problemChannel = detail::observedHud().problemChannel;
@@ -254,6 +256,8 @@ inline std::string serializeStateJson(Game& game, unsigned frame, double elapsed
     out += snap.autoExposure ? "true" : "false";
     out += ",\"ambientOcclusion\":";
     out += snap.ambientOcclusion ? "true" : "false";
+    out += ",\"screenReflections\":";
+    out += snap.screenReflections ? "true" : "false";
     out += ",\"fog\":";
     out += snap.fog ? "true" : "false";
     out += ",\"textureFormats\":";
@@ -261,8 +265,11 @@ inline std::string serializeStateJson(Game& game, unsigned frame, double elapsed
     const auto temporal = game.renderer().temporalState();
     using Technique = engine::gpu::TemporalTechnique;
     out += ",\"temporal\":";
-    appendJsonString(out, temporal.technique == Technique::shared ? "shared" :
+    appendJsonString(out, temporal.technique == Technique::supersampled ? "supersampled" :
+                          temporal.technique == Technique::shared ? "shared" :
                           temporal.technique == Technique::stock ? "stock" : "single");
+    out += ",\"receiverHistory\":";
+    out += temporal.receiverHistory ? "true" : "false";
     out += ",\"internalSize\":{\"width\":";
     out += std::to_string(temporal.width);
     out += ",\"height\":";
