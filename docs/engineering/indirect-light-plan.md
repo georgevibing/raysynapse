@@ -95,4 +95,3 @@ Use RTX 4090 only. Run D3D12 and Chromium hardware WebGPU serially at 1920 × 10
 | Low | ≤0.3 ms | Shared |
 
 Stop each line after two failed approaches. Keep both attempts and the cheaper passing option if any. Record all changes to the harness. A missing measurement or failed negative control leaves a gate open. Do not promote defaults in this work.
-
