@@ -165,6 +165,7 @@ void validation() {
     rejects([&] { with([](Fog& f) { f.layerFalloff = 0; }); }, "Fog::layerFalloff");
     rejects([&] { with([](Fog& f) { f.distance = .5f; }); }, "Fog::distance");
     rejects([&] { with([](Fog& f) { f.volumeCount = 9; }); }, "Fog::volumeCount");
+    rejects([&] { with([](Fog& f) { f.ambientScale = -.1f; }); }, "Fog::ambientScale");
     rejects([&] { with([](Fog& f) { f.volumeCount = 1; f.volumes[0].size.y = 0; }); }, "Fog::volumes[0].size");
     rejects([&] { with([](Fog& f) { f.volumeCount = 2; f.volumes[1].extinction = -1; }); }, "Fog::volumes[1].extinction");
     rejects([&] { with([](Fog& f) { f.volumeCount = 1; f.volumes[0].falloff = -1; }); }, "Fog::volumes[0].falloff");
@@ -230,7 +231,53 @@ void environment() {
     rejects([] { (void)detail::environmentMean({128, 96, {}}); }, "Quality::environment");
 }
 
+// Each signal that starts the fog again, with a change beside it that must not.
+void cuts() {
+    Fog fog;
+    fog.extinction = .05f;
+    fog.distance = 40;
+    const engine::render::Perspective camera{{0, 1.5f, 0}, {0, 0, -1}, 1.f, 16.f / 9, .1f, 100};
+    const auto basis = detail::fogBasis(camera);
+    const glm::uvec2 size(960, 540);
+    const detail::FogMemory last{true, size, basis, fog, 1};
+    const auto cut = [&](bool host, glm::uvec2 s, const engine::render::Perspective& c, const Fog& f, float gain) {
+        return detail::fogCut(last, host, s, detail::fogBasis(c), f, gain);
+    };
+    expect(detail::fogCut({}, false, size, basis, fog, 1) == detail::fogHost, "a new view starts without history");
+    expect(cut(false, size, camera, fog, 1) == detail::fogKept, "an unchanged frame keeps history");
+    expect(cut(true, size, camera, fog, 1) == detail::fogHost, "a host cut starts again");
+    expect(cut(false, {640, 360}, camera, fog, 1) == detail::fogSize, "a resize starts again");
+    auto moved = camera;
+    moved.eye.x += 2.6f; // 40 m / 16 = 2.5 m.
+    expect(cut(false, size, moved, fog, 1) == detail::fogJump, "a jump beyond a sixteenth of the grid starts again");
+    moved.eye.x = 2.4f;
+    expect(cut(false, size, moved, fog, 1) == detail::fogKept, "a step within it keeps history");
+    auto turned = camera;
+    turned.forward = glm::normalize(glm::vec3(std::sin(.8f), 0, -std::cos(.8f))); // 46 degrees.
+    expect(cut(false, size, turned, fog, 1) == detail::fogJump, "a turn beyond 45 degrees starts again");
+    turned.forward = glm::normalize(glm::vec3(std::sin(.76f), 0, -std::cos(.76f))); // 43.5 degrees.
+    expect(cut(false, size, turned, fog, 1) == detail::fogKept, "a smaller turn keeps history");
+    auto parallel = camera;
+    parallel.orthoHeight = 6;
+    expect(cut(false, size, parallel, fog, 1) == detail::fogJump, "a change of projection starts again");
+    auto zoomed = camera;
+    zoomed.fovY = .5f;
+    expect(cut(false, size, zoomed, fog, 1) == detail::fogKept, "a zoom is reprojected");
+    auto changed = fog;
+    changed.anisotropy = .01f;
+    expect(cut(false, size, camera, changed, 1) == detail::fogSettings, "a fog setting change starts again");
+    changed = fog;
+    changed.volumeCount = 1;
+    expect(cut(false, size, camera, changed, 1) == detail::fogSettings, "a fog volume change starts again");
+    expect(cut(false, size, camera, fog, 2.1f) == detail::fogExposure, "an exposure step above 2 starts again");
+    expect(cut(false, size, camera, fog, .45f) == detail::fogExposure, "an exposure step below 1/2 starts again");
+    expect(cut(false, size, camera, fog, 1.9f) == detail::fogKept, "a smaller exposure change is rescaled");
+    expect(cut(true, {640, 360}, moved, changed, 1) == (detail::fogHost | detail::fogSize | detail::fogSettings),
+           "several signals each set their bit");
+}
+
 int main() {
+    cuts();
     environment();
     depthDistribution();
     homogeneous();

@@ -121,7 +121,7 @@ class FogPass {
         using namespace wgpu;
         auto& view = views.at(slot);
         if (!fog.enabled()) {
-            view.valid = false;
+            view.memory.valid = false;
             if (lit) { // The header the last fogged view wrote still says on.
                 const std::array<std::uint32_t, 2> off{};
                 queue.WriteBuffer(volume, 0, off.data(), sizeof(off));
@@ -131,16 +131,27 @@ class FogPass {
         }
         const auto grid = gpu::detail::fogGrid(size.x, size.y, tile, slices);
         const auto bytes = gpu::detail::fogVolumeBytes(grid);
-        if (view.grid != grid) {
+        const auto basis = gpu::detail::fogBasis(camera);
+        view.cut = gpu::detail::fogCut(view.memory, in.cut, size, basis, fog, in.gain);
+        if (view.cut)
+            view.frames = 0; // The frame after a cut draws what a new view would.
+        if (view.grid != grid && view.scatter[0]) {
+            for (auto& buffer : view.scatter)
+                buffer.Destroy();
+            view.scatter = {};
+            view.stored = false;
+        }
+        // History is made on the first frame that can keep it for the next: a view drawn once,
+        // or cut every frame, never holds it.
+        if (!view.cut && !view.scatter[0]) {
             for (auto& buffer : view.scatter) {
-                if (buffer)
-                    buffer.Destroy();
                 const BufferDescriptor desc{.label = "Fog froxels", .usage = BufferUsage::Storage, .size = bytes};
                 buffer = gpu.CreateBuffer(&desc);
             }
             view.grid = grid;
-            view.valid = false;
+            view.stored = false;
         }
+        const bool keeping = bool(view.scatter[0]);
         bool replaced = false;
         if (!raw || raw.GetSize() < bytes) {
             if (raw)
@@ -156,13 +167,14 @@ class FogPass {
             volume = gpu.CreateBuffer(&desc);
             replaced = true;
         }
-        const bool history = view.valid && !in.cut;
-        const auto frame = gpu::detail::fogFrame(fog, grid, tile, size, camera, history ? &view.basis : nullptr,
-                                                 in.ambient, history && view.gain > 0 ? in.gain / view.gain : 1.f,
-                                                 view.frames);
+        const bool history = !view.cut && view.stored;
+        const auto frame = gpu::detail::fogFrame(fog, grid, tile, size, camera, history ? &view.memory.basis : nullptr,
+                                                 in.ambient, history ? in.gain / view.memory.gain : 1.f, view.frames);
+        // Every view writes the same constants and volume buffers. That is safe because the
+        // Pipeline submits each view before it encodes the next, so a view's passes have read
+        // them before the next write lands. Encoding several views into one submission would
+        // need a buffer per view.
         queue.WriteBuffer(constants, 0, &frame, sizeof(frame));
-        const auto& current = view.scatter[view.parity];
-        const auto& previous = view.scatter[1 - view.parity];
         const auto entry = [](unsigned id, const Buffer& b) { return BindGroupEntry{.binding = id, .buffer = b}; };
         std::vector<BindGroupEntry> entries{entry(0, in.frame), {.binding = 3, .textureView = in.normals},
                                             entry(5, in.lights), entry(13, constants), entry(15, raw)};
@@ -173,28 +185,33 @@ class FogPass {
         }
         const BindGroupDescriptor injectGroup{.layout = injectLayout, .entryCount = entries.size(),
                                               .entries = entries.data()};
-        const std::array temporalEntries{entry(13, constants), entry(14, previous), entry(16, raw),
-                                         entry(17, current)};
-        const BindGroupDescriptor temporalGroup{.layout = temporalLayout, .entryCount = temporalEntries.size(),
-                                                .entries = temporalEntries.data()};
-        const std::array integrateEntries{entry(13, constants), entry(18, current), entry(19, volume)};
-        const BindGroupDescriptor integrateGroup{.layout = integrateLayout, .entryCount = integrateEntries.size(),
-                                                 .entries = integrateEntries.data()};
         auto pass = encoder.BeginComputePass();
         pass.SetPipeline(inject);
         pass.SetBindGroup(0, gpu.CreateBindGroup(&injectGroup));
         pass.DispatchWorkgroups((grid.x + 7) / 8, (grid.y + 7) / 8, grid.z);
-        pass.SetPipeline(temporal);
-        pass.SetBindGroup(0, gpu.CreateBindGroup(&temporalGroup));
-        pass.DispatchWorkgroups((grid.x + 7) / 8, (grid.y + 7) / 8, grid.z);
+        Buffer litBuffer = raw; // Without history buffers the samples go straight to the integration.
+        if (keeping) {
+            const auto& current = view.scatter[view.parity];
+            const auto& previous = view.scatter[1 - view.parity];
+            const std::array temporalEntries{entry(13, constants), entry(14, previous), entry(16, raw),
+                                             entry(17, current)};
+            const BindGroupDescriptor temporalGroup{.layout = temporalLayout, .entryCount = temporalEntries.size(),
+                                                    .entries = temporalEntries.data()};
+            pass.SetPipeline(temporal);
+            pass.SetBindGroup(0, gpu.CreateBindGroup(&temporalGroup));
+            pass.DispatchWorkgroups((grid.x + 7) / 8, (grid.y + 7) / 8, grid.z);
+            litBuffer = current;
+            view.parity = 1 - view.parity;
+        }
+        const std::array integrateEntries{entry(13, constants), entry(18, litBuffer), entry(19, volume)};
+        const BindGroupDescriptor integrateGroup{.layout = integrateLayout, .entryCount = integrateEntries.size(),
+                                                 .entries = integrateEntries.data()};
         pass.SetPipeline(integrate);
         pass.SetBindGroup(0, gpu.CreateBindGroup(&integrateGroup));
         pass.DispatchWorkgroups((grid.x + 7) / 8, (grid.y + 7) / 8, 1);
         pass.End();
-        view.parity = 1 - view.parity;
-        view.basis = gpu::detail::fogBasis(camera);
-        view.gain = in.gain;
-        view.valid = true;
+        view.stored = keeping;
+        view.memory = {true, size, basis, fog, in.gain};
         ++view.frames;
         lit = true;
         return replaced;
@@ -213,6 +230,8 @@ class FogPass {
                 buffer.Destroy();
         view = {};
     }
+    // Why the latest frame of a view started its fog again: FogCut bits, zero if it kept history.
+    [[nodiscard]] unsigned lastCut(unsigned slot) const { return views.at(slot).cut; }
     [[nodiscard]] std::uint64_t historyBytes(unsigned slot) const {
         const auto& view = views.at(slot);
         return view.scatter[0] ? 2 * view.scatter[0].GetSize() : 0;
@@ -223,12 +242,11 @@ class FogPass {
   private:
     struct View {
         std::array<wgpu::Buffer, 2> scatter;
-        glm::uvec3 grid{0};
-        gpu::detail::FogBasis basis{};
-        float gain = 0;
+        glm::uvec3 grid{0}; // Of the history buffers.
+        gpu::detail::FogMemory memory;
         std::uint64_t frames = 0;
-        unsigned parity = 0;
-        bool valid = false;
+        unsigned parity = 0, cut = 0;
+        bool stored = false; // The last frame wrote its result to the history buffers.
     };
     wgpu::Device gpu;
     wgpu::BindGroupLayout injectLayout, temporalLayout, integrateLayout;

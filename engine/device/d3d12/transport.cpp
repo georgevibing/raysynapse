@@ -1051,7 +1051,7 @@ struct Pipeline::Impl {
         if (hasEnvironment)
             in.ambient += fogSky * effects.environmentScale;
         in.gain = frame.reserved[1].x;
-        in.cut = packet.view.reset;
+        in.cut = packet.exposureCut; // Not view.reset: see detail::fogCut.
         return fog.record(context, list, slot, effects.fog, packet.camera, size, in);
     }
 

@@ -38,6 +38,8 @@ struct Fog {
     float layerHeight = 0;     // World Y in metres where the layer has layerExtinction. Constant below.
     float layerFalloff = 10;   // Metres per e-fold of the layer above layerHeight.
     float distance = 64;       // Metres of view depth the grid covers. Beyond it the fog holds its last value.
+    float ambientScale = 1;    // Scales the ambient the fog scatters: Lighting::ambient plus the environment's
+                               // mean. Lower it indoors, where walls hide the sky the environment describes.
     std::array<FogVolume, maxFogVolumes> volumes{};
     unsigned volumeCount = 0; // Volumes in use, from the start of the array.
     bool operator==(const Fog&) const = default;
@@ -85,6 +87,8 @@ inline void validateFog(const Fog& fog) {
         throw std::invalid_argument("Fog::layerFalloff must be 0.01 to 100000 metres");
     if (!(fog.distance >= 1 && fog.distance <= 4096))
         throw std::invalid_argument("Fog::distance must be 1 to 4096 metres");
+    if (!(fog.ambientScale >= 0 && fog.ambientScale <= 16))
+        throw std::invalid_argument("Fog::ambientScale must be 0 to 16");
     if (fog.volumeCount > maxFogVolumes)
         throw std::invalid_argument("Fog::volumeCount must be at most 8");
     for (unsigned i = 0; i < fog.volumeCount; ++i) {
@@ -200,7 +204,7 @@ inline FogFrame fogFrame(const Fog& fog, glm::uvec3 grid, unsigned tile, glm::uv
         f.previousUp = {previous->up, 0};
     }
     f.temporal = {fogJitter(frame), f.previousEye.w > 0 ? fogHistory : 0.f};
-    f.ambient = {ambient, exposureRatio};
+    f.ambient = {ambient * fog.ambientScale, exposureRatio};
     unsigned spheres = 0;
     for (unsigned i = 0; i < fog.volumeCount; ++i) {
         const auto& v = fog.volumes[i];
@@ -210,6 +214,44 @@ inline FogFrame fogFrame(const Fog& fog, glm::uvec3 grid, unsigned tile, glm::uv
     }
     f.shapes = {float(fog.volumeCount), float(spheres), float(frame % 65536), 0};
     return f;
+}
+
+// The fog keeps its own history and drops it only on a real cut. Its froxels are reprojected by
+// world position, so a moving Effects::center, other Effects fields and a restart of the colour
+// history leave it valid. Each bit names one reason to start again.
+enum FogCut : unsigned {
+    fogKept = 0,
+    fogHost = 1,     // First frame of the view, Pipeline::reset, ViewInput::cut or a change of exposure mode.
+    fogSize = 2,     // The view's size in pixels changed.
+    fogJump = 4,     // The eye moved more than fogJumpShare of Fog::distance, or turned more than 45 degrees.
+    fogSettings = 8, // Any Fog field changed.
+    fogExposure = 16 // The pre-exposure gain changed by more than fogExposureStep in one frame.
+};
+inline constexpr float fogJumpShare = 1.f / 16, fogTurnCosine = .7071f, fogExposureStep = 2;
+
+// What the fog remembers of the last frame it drew for a view.
+struct FogMemory {
+    bool valid = false;
+    glm::uvec2 size{0};
+    FogBasis basis{};
+    Fog fog{};
+    float gain = 0;
+};
+inline unsigned fogCut(const FogMemory& last, bool host, glm::uvec2 size, const FogBasis& basis, const Fog& fog,
+                       float gain) {
+    if (!last.valid)
+        return fogHost;
+    unsigned cut = host ? fogHost : fogKept;
+    if (last.size != size)
+        cut |= fogSize;
+    if (glm::length(basis.eye - last.basis.eye) > fogJumpShare * fog.distance ||
+        glm::dot(basis.forward, last.basis.forward) < fogTurnCosine || basis.orthographic != last.basis.orthographic)
+        cut |= fogJump;
+    if (!(fog == last.fog))
+        cut |= fogSettings;
+    if (!(gain > 0 && last.gain > 0 && gain <= fogExposureStep * last.gain && last.gain <= fogExposureStep * gain))
+        cut |= fogExposure;
+    return cut;
 }
 
 // Words the scene shaders read first in the integrated volume, as fog.slang lays them out.

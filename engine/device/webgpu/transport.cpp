@@ -803,7 +803,7 @@ struct Pipeline::Impl final : MapScene {
             if (hasEnvironment)
                 in.ambient += fogSky * effects.environmentScale;
             in.gain = uniforms.reserved[1].x;
-            in.cut = packet.view.reset;
+            in.cut = packet.exposureCut; // Not view.reset: see detail::fogCut.
             if (fog.encode(queue, encoder, outputSlot, fogged ? effects.fog : Fog{}, packet.camera,
                            {viewWidth, viewHeight}, in))
                 bindScene(); // The volume grew.

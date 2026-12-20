@@ -233,13 +233,11 @@ bool reproject(float3 p,uint3 n,out float3 c) {
     return all(c>=0.) && all(c<=float3(n));
 }
 
-// This frame's jittered sample of the lit medium, before any history.
-[numthreads(8,8,1)]
-void injectFog(uint3 id:SV_DispatchThreadID) {
-    uint3 n=uint3(fog.grid.xyz);
-    if(any(id>=n)) return;
+// The lit medium at one point of a froxel, offset in froxel units from its corner: in-scattered
+// radiance per metre and extinction.
+float4 fogSample(uint3 id,float3 offset) {
     float depth;
-    float3 p=froxelPosition(float3(id)+frac(fog.temporal.xyz+froxelRotation(id)),depth);
+    float3 p=froxelPosition(float3(id)+offset,depth);
     float3 ray=fog.depth.w>0. ? fog.forward.xyz : normalize(p-fog.eye.xyz);
     float sigma=fogExtinction(p);
     float3 source=0;
@@ -256,11 +254,41 @@ void injectFog(uint3 id:SV_DispatchThreadID) {
             source+=singleScatter(frame.pointIntensity.rgb*shadow/max(.001,dot(d,d)),0.,sigma,1.,
                                   dot(ray,normalize(d)),g);
         }
-        float2 pixel=(float2(id.xy)+frac(fog.temporal.xy+froxelRotation(id).xy))*fog.grid.w;
-        source+=fogLights(p,ray,sigma,g,pixel,depth);
+        source+=fogLights(p,ray,sigma,g,(float2(id.xy)+offset.xy)*fog.grid.w,depth);
         source*=fog.albedo.rgb*frame.reserved[1].x;
     }
-    fogScatter[froxelIndex(int3(id),n)]=fogPack(float4(source,sigma));
+    return float4(source,sigma);
+}
+float fogRadical(uint i,uint base) {
+    float f=1., r=0.;
+    for(;i>0u;i/=base) {
+        f/=float(base);
+        r+=f*float(i%base);
+    }
+    return r;
+}
+// Samples per froxel on a frame without history. A slice near the eye is shallow, but at 10 m it
+// is 0.66 m deep at the default grid, deeper than the halo of a light beside the ray, so a single
+// point in it misses or hits the peak. History averages 16 jittered points; a frame without it
+// takes the first FOG_FIRST of the same sequence instead, so its mean is the settled one.
+#define FOG_FIRST 8u
+
+// This frame's jittered sample of the lit medium, before any history.
+[numthreads(8,8,1)]
+void injectFog(uint3 id:SV_DispatchThreadID) {
+    uint3 n=uint3(fog.grid.xyz);
+    if(any(id>=n)) return;
+    float3 rotation=froxelRotation(id);
+    float4 value;
+    [branch] if(fog.temporal.w>0.) {
+        value=fogSample(id,frac(fog.temporal.xyz+rotation));
+    } else {
+        value=0;
+        [loop] for(uint k=1u;k<=FOG_FIRST;++k)
+            value+=fogSample(id,frac(float3(fogRadical(k,2u),fogRadical(k,3u),fogRadical(k,5u))+rotation));
+        value/=float(FOG_FIRST);
+    }
+    fogScatter[froxelIndex(int3(id),n)]=fogPack(value);
 }
 
 // Blend this frame's sample with the history reprojected to the froxel's centre, limited to
