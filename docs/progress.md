@@ -2,6 +2,52 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Specks on curved ground under a low sun
+
+**20 December 2026 · rendering S1b · Not fixed, parked.** Based on `b87666d`. With a low sun, sun cascades and nested sun pages draw dark specks on the lit slopes of rolling ground, and the specks crawl as the camera moves. A new test step, `kit-check --receiver`, counts them. It fails on the unchanged shaders on both backends. Two variations of one fix were tried and rejected, and the shaders are unchanged. See [the parked issue](roadmap.md#parked-issues).
+
+**Reproduce.** Build kit-check, then run `kit-check.exe <new folder> --receiver --debug` and `node examples/kit-check/check.mjs --receiver <folder>`. In the browser, run `check.mjs --receiver --web <player> <new folder>`. [The README](../examples/kit-check/README.md#shadows-on-curved-ground) gives the fixtures, views and limits. Each setup draws 200 frames at 960 × 540, and the analysis takes about 6 minutes.
+
+**Cause.** Each sample of the page filter is compared with the plane of the receiver's own triangle, extended to the sample. The comparison tolerance grows as 1/n·l. In a concave crease the neighbouring triangle rises above that plane, by the angle between the triangles times the distance. A scratch analysis of the soft cascade frames at 1× showed the following. Every speck lay within half a light-space texel of a triangle edge, against 62% of other lit pixels. The nearest edge was concave for 77% of specks on the sheet at 11°, 75% at 25° and 92% on nested pages at 60°, against 33–43% for other pixels. Most specks sat where n·l was below 0.3. Fitted cascades add half a root texel of tolerance; nested pages have none, so they show the triangle wireframe even with the sun 60° up.
+
+**Counts with the unchanged shaders.** RTX 4090. D3D12 used the debug layer and logged no messages; Chromium WebGPU logged no `uncapturederror`. Both backends gave the same counts. Each number is the total over 88 views: 2 fixtures × 4 elevations × 11 camera positions.
+
+| Setup | 1× | 4× | Sheet 11°, first view, 1× |
+|---|---|---|---|
+| Cascades, soft | 10,567 | 6,420 | 229 |
+| Cascades, compact | 10,570 | 6,427 | 229 |
+| Cascades, hard | 10,570 | 6,430 | 229 |
+| Nested pages, soft | 818,150 | 1,250,656 | 3,033 |
+| Single sun map, reported only | 152,729 (D3D12), 152,734 (WebGPU) | | 1 |
+
+The filters count alike because a small blocker distance makes the soft filter fall back to the bilinear 2 × 2. The sun map leaves the sheet at 11° almost clean, but it stripes the sheet at 60° (6,022) and the saddle at every elevation. Contact, the wall and the post pass on every setup.
+
+**How the measurement changed.** Each change is listed with the counts before and after it.
+
+1. Before any shader change, the post rule became stricter. As first written, it applied only where a texel was at most the post's width. That never happened, because the finest cascade texel is 2.08 cm. It now applies wherever a pixel is at most half the post's width. The stricter rule then flagged 1 of 1,173 cross-sections with cascades and 4 of 1,504 with nested pages, at 2.09 m and 8.17 m along the shadow. Those cross-sections lay at x = −1 and x = 960, half outside the image, so only cross-sections wholly inside the image now count. Afterwards no cross-section is broken.
+2. Before any shader change, the contact views got a point sun (`Effects::penumbra = 0`). Nested pages at 11° still had 27 lit samples inside the cube's shadow. Every one lay 1.0 to 1.4 texels before the shadow's analytic far end. The depth tolerance shortens the tip along a low sun, so the rule now skips the last 2 texels, as the post rule already did. Afterwards there are 0. The start of contact did not change: within 0.26 cm with cascades and 0.40 cm with nested pages, against a texel of 2.08 and 1.62 cm.
+3. After the trials, pixels within 4 px of a silhouette stopped counting, where ground stands in front of ground farther away. At 4×, the samples of such a pixel see two slopes. The remaining 4× specks of trial 2 sat where the distance to the ground jumped by 11–25% within 5 px. With the unchanged shaders, soft cascades went from 10,860 to 10,567 at 1× and from 7,625 to 6,420 at 4×. Soft nested pages went from 901,757 to 818,150 at 1× and from 1,376,530 to 1,250,656 at 4×. The single sun map went from 176,294 to 152,729.
+
+**Trial 1: lift by curvature.** This follows Holbert's normal offset ("Normal Offset Shadows", 2011). Filament (`surface_shadowing.glsl`, `computeLightSpacePosition`) and Godot (`scene_forward_clustered.glsl`) offset along the geometric normal by a multiple of the texel. Here the offset grew with the receiver's curvature instead, so flat faces stay where they are. `psScene` passed the bend to `pageVisibility` for the sun pages only. The bend was twice the angle between the face and shading normals, and how fast the shading normal turns per metre. The lift was `min(reach × max(bend, 0.5 × turn × reach), 8 texels)`, with `reach = 2 texels / max(n·l, 0.05)`. Results, D3D12, final rules:
+- Cascades at 1×: 0 specks.
+- Cascades at 4×: 46.
+- Nested pages: 1,066 at 1× and 22,425 at 4×.
+At 4×, every remaining speck fell on a pixel whose four samples covered more than one triangle. The shader shades such samples beyond their own triangle.
+
+**Trial 2: add the pixel's width to the reach.** Results on both backends, which agreed:
+- Cascades: 7 to 11 specks at 1× and 0 to 5 at 4×.
+- Nested pages: 11 at 1× and 0 at 4×.
+The 1× remainder is one or two pixels per view on the sheet at 25°, near the shadow line. Contact, the wall and the post still passed. The deciding check was the starter. On High at frame 20, the robot's shadows on its own body narrowed visibly: under the arm, under the belt and below the head. That changed 5,679 pixels by up to 93 codes, and by up to 91 codes more than 3 px from any edge. Medium was the same: up to 91 codes. The wobble frames 240–290 changed by up to 83 codes away from edges. Distant ridges of the sheet also gained short light streaks. A 2 m robot's body bends far more per metre than terrain, so the lift moves the lookup by centimetres and lets light into shadows that touch the body.
+
+**Decision.** The stop rule applies after two failed variations, so the curvature lift is not merged. Its patch is kept with the evidence as `lift-v2.patch`. Retuning its constants would be a third variation of the same idea. A different approach would change the page depth pass to store second-nearest or back-face depth for closed casters (Wang and Molnar, 1994). That changes pipelines on both backends and the depth that fog shafts read, so it needs a decision first. Low keeps the single sun map, which has its own stripes on these fixtures.
+
+**Off path.** The engine is unchanged. The default `kit-check --debug` output, 616 files, was byte-identical to a build of `b87666d`. Both builds logged the same 3 known `ClearRenderTargetView` messages. The starter's Low frames, every tenth frame from 0 to 290 (30 frames), were identical. That comparison ran with trial 2's shaders. Low has no shadow pages, so the shaders could not change it.
+
+Evidence is in `out/evidence/S1b/` in the shadow worktree:
+- `sheet-e11-cascades-before-v1-v2.png`: unchanged, trial 1 and trial 2.
+- `lift-v2-residuals-on-off-before.png`
+- `starter-high-f20-before-lift-diff.png`: before, trial 2, and the difference.
+
 ## Bloom that holds still on moving lights
 
 **19 December 2026 · rendering P1.2 · Opt-in, used by the starter on Medium and High.** Based on `259d3bb`, merged with `51ed2e0`. `Finish::bloomFilter = BloomFilter::pyramid` adds a linear, energy-conserving bloom pyramid in the output pass ([Jimenez 2014](https://www.iryoku.com/next-generation-post-processing-in-call-of-duty-advanced-warfare/), Filament's 13-tap and tent filters). See [bloom pyramid](finish.md#bloom-pyramid). The stock soft knee and `coverageBloom` were not changed.
