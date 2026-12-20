@@ -26,6 +26,18 @@ The SDK and vcpkg files start with the release after `v0.1.0-alpha.4`. Before th
 git clone --branch v0.1.0-alpha.4 --depth 1 https://github.com/georgevibing/raysynapse.git
 ```
 
+## Channels
+
+There is one line of versions. A version moves through three channels and the channel is part of its name. Version order follows it: `0.2.0-alpha.3` is older than `0.2.0-beta.1`, which is older than `0.2.0`.
+
+| Channel | Looks like | What you can rely on | Use it when |
+| --- | --- | --- | --- |
+| Alpha | `0.2.0-alpha.3` | Each feature works where the [feature matrix](features.md) says. The API, compiled formats and defaults can change in any release. The changelog says how to migrate | You want the newest work and can rebuild |
+| Beta | `0.2.0-beta.1` | The features of this version are fixed. Later betas only fix defects. An API or format changes only when a defect requires it. Every claim passes its [release gates](qualification.md) on both players | You are building a game to ship on the coming stable version |
+| Stable | `0.2.0` | No known blocker. Patch releases such as `0.2.1` only fix defects and keep the API and compiled assets compatible | You ship |
+
+Every release so far is an alpha. GitHub marks alpha and beta releases as prereleases and shows the newest stable release as the latest. To follow a channel, pin its newest tag in `raysynapse.json`, the commit of that tag as the vcpkg registry baseline, or that version in Conan. Nothing moves you to another channel on its own.
+
 ## Compiled asset format stability (0.x)
 
 Every compiled asset written by RaySynapse identifies itself with a **magic signature**, a **format version**, the **required feature bits or feature names** a reader must understand, and the **tool revision** that wrote it:
@@ -85,7 +97,7 @@ On Linux use `sha256sum --check --ignore-missing SHA256SUMS.txt`, which checks t
 
 Release only when the owner asks. Work on a local branch from a commit of `main` with green CI. Push nothing until step 7.
 
-1. **Set the version.** Write it in [package.json](../package.json), [install.cmake](../engine/cmake/install.cmake), the [Conan recipe](../packaging/conan/conanfile.py) and the [vcpkg port](../ports/raysynapse/vcpkg.json). Run `node tools/tool-revision.mjs --write`. The port downloads `raysynapse-${VERSION}-sdk.tar.gz` from `v${VERSION}`. Update the release links, the badge, the download names and the [install guide](distribution.md). Date the [changelog](../CHANGELOG.md) section. Document each breaking change and how to migrate.
+1. **Set the version.** Choose the [channel](#channels) first. An alpha needs the checks in step 4. A beta also needs every claim in the feature matrix to pass its [release gates](qualification.md) and no parked issue that contradicts one. A stable release is the last beta with only its version changed and its checks run again. Moving up a channel is an owner decision, and a version never moves back. Write the version in [package.json](../package.json), [install.cmake](../engine/cmake/install.cmake), the [Conan recipe](../packaging/conan/conanfile.py) and the [vcpkg port](../ports/raysynapse/vcpkg.json). Run `node tools/tool-revision.mjs --write`. The port downloads `raysynapse-${VERSION}-sdk.tar.gz` from `v${VERSION}`. Update the release links, the badge, the download names and the [install guide](distribution.md). Date the [changelog](../CHANGELOG.md) section. Document each breaking change and how to migrate.
 2. **Build the viewer once.** Use a clean folder, for example `make viewer-web BUILD=out/candidate`. Run `node packaging/release.mjs web out/candidate/viewer-web`. Record the version and the printed SHA-256 in [viewer.json](../website/viewer.json). Every later step uses this build.
 3. **Register the SDK.** Stage all changes. Run `node packaging/archive.mjs --index` and write the printed SHA-512 into the [portfile](../ports/raysynapse/portfile.cmake). Commit. vcpkg reads the committed port, so only now run `vcpkg x-add-version raysynapse --x-builtin-ports-root=./ports --x-builtin-registry-versions-dir=./versions`. It adds the new version above the earlier entries, which stay as they are. Stage the two version files and amend the commit. The release is this one commit.
 4. **Check the commit.** Run `make check`, `make portable`, `make site`, `pnpm lint`, `node --test tools/boundary.test.mjs` and `cmake -P packaging/test.cmake`. Run kit-check on Direct3D 12 with `--debug` and in Chromium WebGPU. A change after this point means a new commit and these checks again.
@@ -96,7 +108,7 @@ Release only when the owner asks. Work on a local branch from a commit of `main`
    - vcpkg: copy the SDK archive into an empty downloads folder. From a folder without a `vcpkg.json`, run `vcpkg install raysynapse --overlay-ports=<checkout>/ports --downloads-root=<that folder>` with `--x-install-root`, `--x-buildtrees-root` and `--x-packages-root` set to new folders. Look for `Using cached raysynapse-<version>-sdk.tar.gz` and the version in `RaySynapse_SDK_VERSION`. Repeat with `raysynapse[device]` and build the device project of the vcpkg ZIP against it. vcpkg fetches its own helper tools into an empty downloads folder.
    - Conan: extract the SDK archive and run the [Conan test](../packaging/conan/README.md) with a fresh cache.
    - List every archive. Remove private assets, build output and local paths at the source, then start again from step 3.
-7. **Tag and publish.** Create the annotated tag `v<version>` on the tested commit and push only the tag. Wait for tag CI. It rebuilds the SDK archive and checks the registry. Create the prerelease with all five files in one step.
+7. **Tag and publish.** Create the annotated tag `v<version>` on the tested commit and push only the tag. Wait for tag CI. It rebuilds the SDK archive and checks the registry. Create the release with all five files in one step, as a prerelease for an alpha or a beta.
 8. **Verify the published files.** Wait for the *C++ package downloads* workflow, which installs from the public registry and builds the Conan recipe. Download every file and check it against `SHA256SUMS.txt`.
 9. **Point `main` at the release.** Set the registry `baseline` in the [install guide](distribution.md) to the commit of the tag. Add the result to the [test log](progress.md). Commit, merge the latest `main` and push. The site build downloads the published web archive, so `main` cannot go first. Check Pages and the hosted viewer.
 

@@ -47,6 +47,7 @@ RaySynapse is a C++23 renderer for real-time 3D games. A team should be able to 
 
 **Owner decision · 20 December 2026.** A release is one version, one annotated `v<version>` tag and one release page. The renderer, the web viewer, the source archive, the C++ SDK, its vcpkg port and its Conan recipe all carry that version. Do not add a second version line, tag prefix or release page for a package, a language binding or a tool.
 
+- **Three channels on that one line.** A version is an alpha, a beta or stable, as [the release guide](docs/releases.md#channels) defines them: `0.2.0-alpha.3`, then `0.2.0-beta.1`, then `0.2.0`. A channel never gets its own tag prefix, page or package name. Moving up a channel is an owner decision.
 - **Follow the one checklist.** [Maintain a release](docs/releases.md#maintain-a-release) is the only procedure. `node packaging/release.mjs` makes every file from the release commit and [names.mjs](packaging/names.mjs) fixes the tag and file names. Add a new channel to that script and that checklist. Never write a second procedure.
 - **Release only when the owner asks.** Tag the exact tested commit, wait for tag CI and attach every file in one step. Push `main` after the published downloads are verified.
 - **Test before publishing.** Install from the candidate files with each package manager before the tag exists. The workflow that runs after publishing confirms the downloads. It is not the first test.
