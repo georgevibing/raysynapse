@@ -942,7 +942,8 @@ int main(int argc, char** argv) try {
             reach.pipeline->capture(out / (names[i] + ".png"));
         }
     }
-    return 0;
+    // Shadow receivers on curved ground. See receiver.mjs.
+    return receiver::run(root, out, debug);
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
     return 1;
