@@ -14,9 +14,11 @@ import { join } from 'node:path';
 import { PNG } from 'pngjs';
 
 const ROWS = ['row', 'row-4x', 'row-pages', 'row-target', 'row-output', 'row-off', 'row-blend', 'row-cutout',
-  'row-cascades'];
+  'row-cascades', 'row-maps'];
+// Negative controls for the lobe maps, compared with the row-maps reference: each must miss.
+const MAP_CONTROLS = { 'row-maps-swapped': ['thin', 'sheen', 'specular', 'all'], 'row-maps-flipped': ['anisotropy', 'all'] };
 const SHADOWS = ['shadow', 'shadow-pages', 'shadow-cascades', 'shadow-off'];
-export const STEPS = [...ROWS, 'furnace', 'slab', 'slab-4x', 'globe', ...SHADOWS, 'host-plain', 'host-stock', 'host-bare',
+export const STEPS = [...ROWS, ...Object.keys(MAP_CONTROLS), 'furnace', 'slab', 'slab-4x', 'globe', ...SHADOWS, 'host-plain', 'host-stock', 'host-bare',
   'host-flat'];
 // Mean codes per sphere: the frozen limit and the tighter one added in fix round 1.
 const FROZEN = 3, TIGHT = 0.5;
@@ -227,6 +229,13 @@ export function checkLobes(dir, references = dir) {
   lines.push('negative control, row without sheen and transmission: ' + broken.map((r) => `${r.ball} ${r.mean.toFixed(2)}`).join(', '));
   for (const name of ['sheen', 'thin', 'volume', 'all'])
     assert(broken.find((r) => r.ball === name).mean > 3, `negative control passed for ${name}`);
+  for (const [step, names] of Object.entries(MAP_CONTROLS)) {
+    const results = compare(read(step), ref('row-maps'), ref('row-maps.mask'));
+    lines.push(`negative control, ${step}: ` + results.map((r) => `${r.ball} ${r.mean.toFixed(2)}`).join(', '));
+    // Each listed ball must miss the bound that the maps meet. One miss is enough.
+    assert(names.some((name) => results.find((r) => r.ball === name).mean > TIGHT),
+      `negative control passed: ${step} matches the row-maps reference`);
+  }
 
   const background = linear(ref('furnace').rgb[0]);
   const heat = furnace(read('furnace'), ref('furnace.mask'), background);

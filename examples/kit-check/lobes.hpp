@@ -17,6 +17,7 @@
 #include <fstream>
 #include <memory>
 #include <optional>
+#include <tuple>
 #include <string>
 #include <vector>
 
@@ -35,6 +36,9 @@ enum class Setup {
     rowBlend,
     rowCutout,
     rowCascades,
+    rowMaps,
+    rowMapsSwapped,
+    rowMapsFlipped,
     furnace,
     slab,
     slab4,
@@ -61,6 +65,9 @@ constexpr std::array steps{Step{"row", Setup::row},
                            Step{"row-blend", Setup::rowBlend},
                            Step{"row-cutout", Setup::rowCutout},
                            Step{"row-cascades", Setup::rowCascades},
+                           Step{"row-maps", Setup::rowMaps},
+                           Step{"row-maps-swapped", Setup::rowMapsSwapped},
+                           Step{"row-maps-flipped", Setup::rowMapsFlipped},
                            Step{"furnace", Setup::furnace},
                            Step{"slab", Setup::slab},
                            Step{"slab-4x", Setup::slab4},
@@ -82,6 +89,53 @@ inline bool lobesOn(Setup s) { return s != Setup::rowOff && s != Setup::shadowOf
 // Row blending: every ball at this opacity. Row cutout: even balls below the cutoff.
 constexpr float blendAlpha = .6f, cutAlpha = .3f, cutoff = .5f;
 inline bool cutAway(Setup s, std::size_t ball) { return s == Setup::rowCutout && ball % 2 == 0; }
+
+// Row maps: one 1 x 8 texture per MaterialLobes map, band A in the top half of the sphere's V
+// and band B in the bottom half. The controls bind the transmission and specular maps and the
+// sheen and specular colour maps the wrong way round, or a direction map with green flipped
+// (the other handedness).
+inline bool withMaps(Setup s) { return s == Setup::rowMaps || s == Setup::rowMapsSwapped || s == Setup::rowMapsFlipped; }
+struct LobeMap {
+    render::Format format;
+    std::array<std::array<std::uint8_t, 4>, 2> bands;
+};
+constexpr std::array lobeMaps{
+    LobeMap{render::Format::rgba8, {{{255, 0, 0, 255}, {102, 0, 0, 255}}}},       // transmission, red
+    LobeMap{render::Format::srgb8, {{{255, 200, 150, 255}, {200, 120, 60, 255}}}}, // sheen colour
+    LobeMap{render::Format::rgba8, {{{0, 0, 0, 255}, {0, 0, 0, 64}}}},            // sheen roughness, alpha
+    LobeMap{render::Format::rgba8, {{{255, 128, 255, 255}, {191, 238, 200, 255}}}}, // direction, strength
+    LobeMap{render::Format::rgba8, {{{0, 0, 0, 255}, {0, 0, 0, 128}}}},           // specular, alpha
+    LobeMap{render::Format::srgb8, {{{150, 220, 255, 255}, {120, 200, 255, 255}}}}}; // specular colour
+// The maps each row ball uses, in MaterialLobes::maps() order.
+inline bool usesMap(std::size_t ball, std::size_t map) {
+    constexpr std::array<std::array<bool, 6>, 7> uses{{{},
+                                                        {false, true, true, false, false, false},
+                                                        {false, false, false, true, false, false},
+                                                        {false, false, false, false, true, true},
+                                                        {true, false, false, false, false, false},
+                                                        {},
+                                                        {true, true, true, true, true, true}}};
+    return uses[ball][map];
+}
+inline double srgbDecode(double c) { return c <= .04045 ? c / 12.92 : std::pow((c + .055) / 1.055, 2.4); }
+// The linear texels a ball's pixel at sphere V samples, neutral where it uses no map.
+inline std::array<glm::vec4, 6> mapTexels(std::size_t ball, double v) {
+    std::array<glm::vec4, 6> out;
+    for (std::size_t i = 0; i < 6; ++i) {
+        if (!usesMap(ball, i)) {
+            out[i] = i == 3 ? glm::vec4(1, .5f, 1, 1) : glm::vec4(1);
+            continue;
+        }
+        const auto& t = lobeMaps[i].bands[v < .5 ? 0 : 1];
+        for (int k = 0; k < 4; ++k) {
+            const double c = t[k] / 255.0;
+            out[i][k] = float(k < 3 && lobeMaps[i].format == render::Format::srgb8 ? srgbDecode(c) : c);
+        }
+    }
+    return out;
+}
+// Masked out: V within this of a band edge, where the bilinear lookup blends two bands.
+constexpr double bandMargin = .07;
 
 // Yard casters: their shadow strength is render::lobes::shadowStrength(transmission, metal).
 // The glass is a thick sphere: its view of the floor shows the bounded screen offset.
@@ -281,7 +335,22 @@ struct Check {
                        .index();
         yardEnd = paneNode + 1;
         scene = b.finish();
+        const auto band = [&](const LobeMap& map, bool flip) {
+            render::Texture t{"Lobe map", 1, 8, 1, map.format, {}};
+            for (int y = 0; y < 8; ++y)
+                for (int k = 0; k < 4; ++k) {
+                    const auto c = map.bands[y < 4 ? 0 : 1][k];
+                    t.bytes.push_back(flip && k == 1 ? std::uint8_t(255 - c) : c);
+                }
+            scene.textures.push_back(std::move(t));
+            return int(scene.textures.size() - 1);
+        };
+        for (std::size_t i = 0; i < lobeMaps.size(); ++i)
+            mapTexture[i] = band(lobeMaps[i], false);
+        flippedDirection = band(lobeMaps[3], true);
     }
+    std::array<int, 6> mapTexture{};
+    int flippedDirection = -1;
 
     render::Material& material(std::size_t node) { return scene.materials[scene.draws[node].material]; }
     // Show the row, the yard or else the slab and checker.
@@ -357,6 +426,18 @@ struct Check {
             m.metallic = balls[i].metal;
             m.blend = setup == Setup::rowBlend;
             m.cutoff = setup == Setup::rowCutout ? cutoff : 0;
+            std::array<int, 6> maps;
+            for (std::size_t k = 0; k < 6; ++k)
+                maps[k] = withMaps(setup) && usesMap(i, k) ? mapTexture[k] : -1;
+            if (setup == Setup::rowMapsSwapped) {
+                std::swap(maps[0], maps[4]);
+                std::swap(maps[1], maps[5]);
+            }
+            if (setup == Setup::rowMapsFlipped && maps[3] >= 0)
+                maps[3] = flippedDirection;
+            auto& l = m.lobes;
+            std::tie(l.transmissionMap, l.sheenColourMap, l.sheenRoughnessMap, l.anisotropyMap, l.specularMap,
+                     l.specularColourMap) = std::tuple(maps[0], maps[1], maps[2], maps[3], maps[4], maps[5]);
         }
         // The wave ball: lobes and a moving host shader, which draws without them.
         auto& wave = material(waveNode);
@@ -549,6 +630,9 @@ struct Check {
                     continue;
                 }
                 auto lobes = balls[hit->index].lobes;
+                const double band = std::acos(std::clamp(n.y, -1.0, 1.0)) / glm::pi<double>();
+                if (withMaps(setup))
+                    lobes = render::lobes::sampled(lobes, mapTexels(hit->index, band));
                 if (broken) { // Negative control: sheen and transmission ignored.
                     lobes.sheenColour = glm::vec3(0);
                     lobes.transmission = 0;
@@ -567,7 +651,10 @@ struct Check {
                     hdr = background;
                 colour.set(x, y, display(hdr));
                 const double l = glm::dot(n, glm::normalize(glm::dvec3(sunDirection)));
-                const bool edge = glm::dot(n, v) < .3, terminator = l > -.05 && l < .2;
+                const bool edge = glm::dot(n, v) < .3 ||
+                                  (withMaps(setup) && (band < bandMargin || band > 1 - bandMargin ||
+                                                       std::abs(band - .5) < bandMargin)),
+                           terminator = l > -.05 && l < .2;
                 if (!edge && (furnace || !terminator))
                     mask.set(x, y, {float(hit->index + 1) / 255.f, furnace ? 1.f : 0.f, 0});
             }
