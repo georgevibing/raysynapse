@@ -298,7 +298,12 @@ struct TransportStates {
             };
             const std::optional<Shader> cameraVs = moves ? std::optional<Shader>(vertexProgram("scene", "")) : std::nullopt;
             const Shader& surfaceVs = cameraVs ? *cameraVs : vs;
-            const Shader surface(program(scene.c_str())), sunVs(vertexProgram("light", "light-vs.dxil")),
+            // The terrain layer program has no occlusion variant: layered ground is drawn
+            // without darkening, and still occludes through its depth.
+            const std::string camera = quality.ambientOcclusion && name == terrainLayersShader
+                                           ? scene.substr(std::string_view("occlusion-").size())
+                                           : scene;
+            const Shader surface(program(camera.c_str())), sunVs(vertexProgram("light", "light-vs.dxil")),
                 sun(program("light"));
             if (quality.layerInspection)
                 host.layers.emplace();

@@ -31,6 +31,18 @@ const WALL_ROWS = 250; // Rows above this see only the far wall.
 const PAN_MOVED = 2;
 const VARIANT_DARKER = 1000; // Pixels at least 3 codes darker with occlusion on, in each variant.
 const WIDTH = 960, HEIGHT = 540;
+// Checks that fail their frozen limit and are parked (docs/roadmap.md#parked-issues), with the
+// figure recorded there: the larger of D3D12 and Chromium. Each is reported against its record and
+// its limit. A figure above its record is a regression and fails as a new failure does. A -centre
+// step shares the record of the step it repeats.
+const PARKED = {
+  still: { entry: 'S2 · Ambient occlusion in a pan', pixels: 1, worst: 1.128, limit: `0 pixels over ${FLICKER_CODES} code` },
+  pan: { entry: 'S2 · Ambient occlusion in a pan', pixels: 426, worst: 5, limit: `0 pixels over ${GHOST_CODES} codes` },
+  roll: { entry: 'S2 · Ambient occlusion trails a moving occluder', pixels: 12196, worst: 26,
+          limit: `0 pixels over ${GHOST_CODES} codes` },
+  'roll-pan': { entry: 'S2 · Ambient occlusion trails a moving occluder', pixels: 11895, worst: 20,
+                limit: `0 pixels over ${GHOST_CODES} codes` },
+};
 
 const read = (dir, name) => {
   const png = PNG.sync.read(readFileSync(join(dir, `${name}.png`)));
@@ -63,8 +75,13 @@ const unbounce = (scale, albedo) => {
 export function occlusion(dir) {
   const meta = JSON.parse(readFileSync(join(dir, 'occlusion.json'), 'utf8'));
   const { albedo, radius } = meta;
-  const failures = [], results = {};
-  const fail = (text) => failures.push(text);
+  const failures = [], parked = [], results = {};
+  // A parked check passes its figure as well: the pixels over the limit and the worst.
+  const fail = (text, check, pixels, worst) => {
+    const record = check && PARKED[check.replace('-centre', '')];
+    if (!record) return failures.push(text);
+    parked.push({ check, pixels, worst, record, regressed: pixels > record.pixels || worst > record.worst + 0.001 });
+  };
   // Visibility per pixel from the exposed ratio of a step with and without occlusion.
   const visibility = (name) => {
     const on = exposed(read(dir, `${name}-on`)), off = exposed(read(dir, `${name}-off`));
@@ -138,7 +155,7 @@ export function occlusion(dir) {
     if (count || lit < 10000) fail(`direct: ${count} bytes differ with ${lit} lit pixels`);
   }
 
-  // 5. A still view does not flicker: with history, and with the renderer resetting every frame.
+  // 5. A still view does not flicker, with a fixed effects.center and with one following the player.
   // The largest standard deviation of the three channels.
   const deviation = (name) => {
     const sum = new Float64Array(3 * WIDTH * HEIGHT), squares = new Float64Array(3 * WIDTH * HEIGHT);
@@ -156,7 +173,7 @@ export function occlusion(dir) {
       out[Math.floor(i / 3)] = Math.max(out[Math.floor(i / 3)], Math.sqrt(Math.max(0, squares[i] / n - (sum[i] / n) ** 2)));
     return out;
   };
-  for (const run of ['still', 'still-reset']) {
+  for (const run of ['still', 'still-centre']) {
     const on = deviation(`${run}-on`), off = deviation(`${run}-off`);
     let worst = 0, count = 0, measured = 0;
     for (let i = 0; i < on.length; ++i) {
@@ -166,7 +183,8 @@ export function occlusion(dir) {
       if (on[i] > FLICKER_CODES) ++count;
     }
     results[run] = { measured, worst: +worst.toFixed(3), above: count };
-    if (count) fail(`${run}: ${count} of ${measured} pixels deviate more than ${FLICKER_CODES} code, worst ${worst.toFixed(3)}`);
+    if (count) fail(`${run}: ${count} of ${measured} pixels deviate more than ${FLICKER_CODES} code, worst ${worst.toFixed(3)}`,
+                    run, count, worst);
   }
 
   // 6. No trailing dark ghost while panning or while the ball rolls, against the same frame held
@@ -212,8 +230,8 @@ export function occlusion(dir) {
     return { samples: changes.length, mean: +mean.toFixed(3), p99: changes[Math.floor(0.99 * changes.length)],
              worst: changes.at(-1) };
   };
-  for (const [moving, settled] of [['pan', 'settled'], ['pan-reset', 'settled-reset'], ['roll', 'rolled'],
-                                   ['roll-reset', 'rolled-reset'], ['roll-pan', 'rolled-pan']]) {
+  for (const [moving, settled] of [['pan', 'settled'], ['pan-centre', 'settled-centre'], ['roll', 'rolled'],
+                                   ['roll-centre', 'rolled-centre'], ['roll-pan', 'rolled-pan']]) {
     const verdict = ghost(moving, settled, REACH, true);
     results[moving] = {
       ghosts: verdict.ghosts, total: verdict.total, worst: verdict.worst,
@@ -223,25 +241,14 @@ export function occlusion(dir) {
       withoutMovedExclusion: (({ total, worst }) => ({ total, worst }))(ghost(moving, settled, REACH, false)),
       flicker: flicker(moving),
     };
-    if (verdict.total) fail(`${moving}: ${verdict.total} pixels darker than settled by more than ${GHOST_CODES} codes, worst ${verdict.worst}`);
+    if (verdict.total) fail(`${moving}: ${verdict.total} pixels darker than settled by more than ${GHOST_CODES} codes, worst ${verdict.worst}`,
+                            moving, verdict.total, verdict.worst);
   }
-  // A single frame's field against fifteen accumulated: the noise a walking game sees today.
-  {
-    const diffs = [];
-    for (const at of [20, 60, 100]) {
-      const single = read(dir, `settled-reset-${at}-on`), singleOff = read(dir, `settled-reset-${at}-off`);
-      const many = read(dir, `settled-${at}-on`), manyOff = read(dir, `settled-${at}-off`);
-      for (let i = 1; i < single.length; i += 4) {
-        const x = ((i - 1) / 4) % WIDTH;
-        if (x < REACH || x >= WIDTH - REACH) continue;
-        // The moving origin of the reset run moves some silhouettes by a pixel.
-        if ([-1, 0, 1].some((c) => Math.abs(singleOff[i + c] - manyOff[i + c]) > PAN_MOVED)) continue;
-        diffs.push(Math.abs((singleOff[i] - single[i]) - (manyOff[i] - many[i])));
-      }
-    }
-    diffs.sort((a, b) => a - b);
-    results.singleFrame = { mean: +(diffs.reduce((s, x) => s + x, 0) / diffs.length).toFixed(3),
-                            p99: diffs[Math.floor(0.99 * diffs.length)], worst: diffs.at(-1) };
+  // A centre that follows the player keeps history: the -centre steps measure as the others.
+  for (const name of ['still', 'pan', 'roll']) {
+    const [a, b] = [results[name], results[`${name}-centre`]];
+    const same = name === 'still' ? a.above === b.above && a.worst === b.worst : a.total === b.total && a.worst === b.worst;
+    if (!same) fail(`${name}-centre: ${JSON.stringify(b)} against ${JSON.stringify(a)} with a fixed centre`);
   }
 
   // 7. Every other supported path darkens the crease and never brightens.
@@ -266,6 +273,24 @@ export function occlusion(dir) {
     if (darker < VARIANT_DARKER || brighter) fail(`${name}: ${darker} pixels darker, ${brighter} brighter`);
   }
 
+  // 7b. Layered terrain is drawn without darkening: its pixels (the green layer, which nothing else
+  // in the view is) are identical with occlusion on and off, while the wall and the ball beside it
+  // are darkened as in the variants.
+  {
+    const on = read(dir, 'layered-on'), off = read(dir, 'layered-off');
+    let ground = 0, changed = 0, darker = 0, brighter = 0;
+    for (let i = 0; i < on.length; i += 4) {
+      const green = off[i + 1] > off[i] + 20 && off[i + 1] > off[i + 2] + 20;
+      const differs = on[i] !== off[i] || on[i + 1] !== off[i + 1] || on[i + 2] !== off[i + 2];
+      if (green) { ++ground; if (differs) ++changed; continue; }
+      if (Math.max(off[i] - on[i], off[i + 1] - on[i + 1], off[i + 2] - on[i + 2]) >= 3) ++darker;
+      if (Math.max(on[i] - off[i], on[i + 1] - off[i + 1], on[i + 2] - off[i + 2]) > 1) ++brighter;
+    }
+    results.layered = { ground, changed, darker, brighter };
+    if (ground < 10000 || changed || darker < VARIANT_DARKER || brighter)
+      fail(`layered: ${changed} of ${ground} ground pixels changed, ${darker} other pixels darker, ${brighter} brighter`);
+  }
+
   // 8. Refusals name both settings.
   {
     const refusals = JSON.parse(readFileSync(join(dir, 'refused.json'), 'utf8'));
@@ -277,7 +302,6 @@ export function occlusion(dir) {
       separateCoverage: pair('Quality::separateCoverage'), directionalRefinement: pair('Quality::directionalRefinement'),
       pageFilter: pair('PageFilter::compact'), photometric: pair('Quality::photometric'),
       effects: ['Effects::ambientOcclusion', 'Quality::ambientOcclusion'],
-      terrainLayers: pair('terrain_layers'),
     };
     // A build without material maps (the browser player) refuses them before occlusion is asked.
     const unbuilt = { materialMaps: 'Build with ENGINE_MATERIAL_MAPS' };
@@ -378,10 +402,27 @@ export function occlusion(dir) {
       fail(`bend: ${same} pixels apart from the CPU bend, ${darker} darker, ${brighter} brighter, ${results.bend.straight} from the straight stalk`);
   }
 
+  // Every parked check, failing or not, against its record and its frozen limit.
+  const report = [];
+  for (const check of ['still', 'still-centre', 'pan', 'pan-centre', 'roll', 'roll-centre', 'roll-pan']) {
+    const record = PARKED[check.replace('-centre', '')];
+    const found = parked.find((p) => p.check === check);
+    const figure = found ? `${found.pixels} worst ${+found.worst.toFixed(3)}` : 'within the limit: unpark it';
+    const status = !found ? 'passes' : found.regressed ? 'REGRESSED' : 'at or below its record';
+    report.push(`  ${check}: ${figure}; recorded ${record.pixels} worst ${record.worst}; frozen limit ${record.limit}; ${status} (${record.entry})`);
+  }
+  results.parked = report.map((line) => line.trim());
   writeFileSync(join(dir, 'occlusion-results.json'), JSON.stringify(results, null, 1));
   console.log(JSON.stringify(results));
-  if (failures.length) throw Error(`occlusion: ${failures.length} checks failed\n${failures.join('\n')}`);
-  console.log('occlusion: open plane, crease, halo, direct, still, pan, roll, variant, refusal, cut, contact, displaced and bend checks passed');
+  console.log(`occlusion: parked checks\n${report.join('\n')}`);
+  const regressed = parked.filter((p) => p.regressed);
+  if (failures.length || regressed.length)
+    throw Error(`occlusion: ${failures.length} new failures, ${regressed.length} parked checks above their record\n` +
+                failures.join('\n'));
+  // A parked failure still blocks the claim it contradicts: the moving-object limits.
+  if (parked.length)
+    throw Error(`occlusion: no new failures; ${parked.length} parked checks fail their frozen limits at or below their records`);
+  console.log('occlusion: every check passed, including the parked ones');
 }
 
 // The same steps in Chromium WebGPU, captured from the canvas.

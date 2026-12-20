@@ -353,7 +353,9 @@ struct Pipeline::Impl final : MapScene {
             };
             set.light = pipelines({layered(lightLayout), moved("light", "light-vs"),
                                    host("light"), outputs, "vsLight", "psLight"});
-            const auto surface = host(std::string(quality.ambientOcclusion ? "occlusion-" : "") +
+            // The terrain layer program has no occlusion variant: layered ground is drawn
+            // without darkening, and still occludes through its depth.
+            const auto surface = host(std::string(quality.ambientOcclusion && !terrain ? "occlusion-" : "") +
                                       (quality.shadowPages ? detail::pageProgram(quality) : "scene"));
             Program colour{terrain ? layered(sceneLayout) : shaders, moves ? moved("scene", "") : vs, surface, outputs,
                            "vsScene", "psScene"};

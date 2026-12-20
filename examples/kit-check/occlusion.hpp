@@ -11,6 +11,8 @@
 #include <engine/render/bend.hpp>
 #include <engine/render/mesh.hpp>
 #include <engine/render/primitives.hpp>
+#include <engine/render/terrain-layers.hpp>
+#include <engine/render/terrain.hpp>
 #include <cstdio>
 #include <filesystem>
 #include <memory>
@@ -29,15 +31,17 @@ enum Kind {
     cutting,  // Three frames at one view, then a cut and one more frame. Every frame is captured.
 };
 // Pipelines. Each is made when a step first asks for it. bent owns a bend (Quality::computeBend),
-// fogged a fog grid (Quality::fogTile) with a thin fog over the crease.
-enum Setup { base, four, sky, cascades, bent, fogged };
+// fogged a fog grid (Quality::fogTile) with a thin fog over the crease. layered selects the
+// terrain layer program (Pipeline::setTerrainLayers) for a heightfield ground.
+enum Setup { base, four, sky, cascades, bent, fogged, layered };
 // Views of the analytic scene. roll keeps the camera still while the ball rolls along the wall;
 // rollPan pans the camera as pan does while the ball rolls.
 // contact shows the floor, the wall and the ball; bare the same without the ball. displaced
 // draws a box moved onto the floor by its vertex function, placed the box there itself.
 // bend draws a stalk bent by the pipeline or on the CPU (bentCpu), straight leaves it straight.
+// layeredGround replaces the floor with layered terrain under the wall and the ball.
 enum View { open90, open45, open15, open5, crease, ortho, post, still, pan, target, shaders, skyView, roll, contact,
-            bare, displaced, placed, raised, bend, bentCpu, straight, rollPan };
+            bare, displaced, placed, raised, bend, bentCpu, straight, rollPan, layeredGround };
 // How the cutting steps cut at their fourth frame.
 enum Cut { teleport, turn, flag, pipelineReset, resize, firstTarget };
 inline constexpr std::array cutNames{"teleport", "turn", "flag", "reset", "resize", "target"};
@@ -49,7 +53,7 @@ struct Step {
     int frames;
     Setup setup = base;
     int at = 0;         // Frame of a settled step.
-    bool reset = false; // effects.center moves 1 mm a frame, so the renderer resets every frame, as games run.
+    bool centre = false; // effects.center moves 1 mm a frame, as it follows a walking player. History is kept.
     int cut = -1;       // Cut of a cutting step.
     gpu::OcclusionQuality tier = gpu::OcclusionQuality::medium;
 };
@@ -62,9 +66,9 @@ inline const std::vector<Step>& steps() {
     static const std::vector<Step> list = [] {
         std::vector<Step> s;
         const auto both = [&](const std::string& name, Kind kind, View view, int frames, Setup setup = base, int at = 0,
-                              bool reset = false) {
+                              bool centre = false) {
             for (const bool on : {true, false})
-                s.push_back({name + (on ? "-on" : "-off"), kind, view, on, frames, setup, at, reset});
+                s.push_back({name + (on ? "-on" : "-off"), kind, view, on, frames, setup, at, centre});
         };
         both("open-90", measured, open90, 3);
         both("open-45", measured, open45, 3);
@@ -75,17 +79,18 @@ inline const std::vector<Step>& steps() {
         both("crease-4x", measured, crease, 3, four);
         both("post", display, post, 3);
         both("direct", direct, crease, 3);
-        // Motion twice: as the pipeline keeps history, and as games run it today, with the
-        // renderer resetting every frame because effects.center follows the player.
-        for (const bool reset : {false, true}) {
-            const std::string run = reset ? "-reset" : "";
-            both("still" + run, moving, still, sequence, base, 0, reset);
-            both("pan" + run, moving, pan, sequence, base, 0, reset);
+        // Motion twice: with a fixed effects.center, and with the centre following the player
+        // as District and the walking starter move it. A moving centre keeps history, so the
+        // -centre steps must measure the same as the others.
+        for (const bool centre : {false, true}) {
+            const std::string run = centre ? "-centre" : "";
+            both("still" + run, moving, still, sequence, base, 0, centre);
+            both("pan" + run, moving, pan, sequence, base, 0, centre);
             for (const int at : checkpoints)
-                both("settled" + run + "-" + std::to_string(at), settled, pan, settle, base, at, reset);
-            both("roll" + run, moving, roll, sequence, base, 0, reset);
+                both("settled" + run + "-" + std::to_string(at), settled, pan, settle, base, at, centre);
+            both("roll" + run, moving, roll, sequence, base, 0, centre);
             for (const int at : checkpoints)
-                both("rolled" + run + "-" + std::to_string(at), settled, roll, settle, base, at, reset);
+                both("rolled" + run + "-" + std::to_string(at), settled, roll, settle, base, at, centre);
         }
         // The camera pans while the ball rolls: object motion under camera motion.
         both("roll-pan", moving, rollPan, sequence);
@@ -123,6 +128,8 @@ inline const std::vector<Step>& steps() {
         both("variant-target", display, target, 6);
         both("variant-shaders", display, shaders, 6);
         both("variant-fog", display, crease, 6, fogged);
+        // Layered terrain draws without darkening; the wall and the ball beside it are darkened.
+        both("layered", display, layeredGround, 6, layered);
         s.push_back({"refused", refused, crease, false, 1});
         return s;
     }();
@@ -182,6 +189,13 @@ struct OcclusionCheck {
     engine::render::Scene scene;
     int floorNode = 0, wallNode = 0, postNode = 0, farNode = 0, ballNode = 0, cardNode = 0, boxNode = 0, stalkNode = 0;
     std::vector<engine::render::Vertex> stalkBind; // The stalk's vertices before any bend.
+    // Layered ground: 16 m of flat heightfield in one green layer, in place of the floor.
+    std::vector<float> groundMetres;
+    std::vector<std::uint8_t> groundWeights;
+    std::unique_ptr<engine::render::Terrain> ground;
+    std::unique_ptr<engine::render::TerrainScene> groundScene;
+    std::vector<int> groundShown; // Chunk nodes drawn at the crease view.
+    std::uint32_t groundMaterial = 0;
     std::filesystem::path root;
     bool debug = false;
     occlusion::Setup current = occlusion::base;
@@ -213,6 +227,22 @@ struct OcclusionCheck {
                                                                                   .roughness = 1}),
                              at(boxHigh)).index());
         scene = b.finish();
+        // The layered ground, added before the animated range. Its chunks are chosen once for the
+        // crease view and hidden in every other step.
+        constexpr std::uint32_t samples = 33;
+        groundMetres.assign(samples * samples, 0.f);
+        for (std::uint32_t i = 0; i < samples * samples; ++i)
+            groundWeights.insert(groundWeights.end(), {255, 0, 0, 0});
+        ground = std::make_unique<render::Terrain>(
+            render::Heights{samples, samples, .5f, {-8, 0, -12}, groundMetres, {}, 1, groundWeights},
+            render::TerrainSettings{.chunk = 16});
+        scene.materials.push_back({.name = "Layered ground", .roughness = 1});
+        groundMaterial = std::uint32_t(scene.materials.size() - 1);
+        groundScene = std::make_unique<render::TerrainScene>(scene, *ground, groundMaterial);
+        (void)groundScene->update(occlusion::lens(occlusion::crease, 0), occlusion::height);
+        for (std::uint32_t s = 0; s < ground->slots(); ++s)
+            if (scene.nodes[groundScene->firstNode() + s].visible)
+                groundShown.push_back(int(groundScene->firstNode() + s));
         // The stalk is the deformed tail: bent by the pipeline (computeBend) or on the CPU.
         const auto shape = render::box(.1f, 1.2f, .1f);
         scene.deform.firstDraw = std::uint32_t(scene.draws.size());
@@ -252,6 +282,9 @@ struct OcclusionCheck {
             quality.fogTile = 16;
         if (setup == occlusion::cascades || setup == occlusion::bent) // A bend refuses a moving shader.
             quality.shaders = {"toon"};
+        if (setup == occlusion::layered)
+            quality.shaders = {"toon", gpu::terrainLayersShader};
+        scene.materials[groundMaterial].shader = setup == occlusion::layered ? 1 : -1;
         quality.computeBend = setup == occlusion::bent;
         // The bend pipeline takes the stalk's vertices as its bind pose.
         std::copy(stalkBind.begin(), stalkBind.end(), scene.vertices.begin() + scene.deform.firstVertex);
@@ -268,6 +301,11 @@ struct OcclusionCheck {
         pipeline = std::make_unique<gpu::Pipeline>(scene, config, quality);
         if (setup == occlusion::cascades)
             pipeline->setSunCascades(3, 30);
+        if (setup == occlusion::layered) {
+            render::TerrainLayers layers;
+            layers.layers.push_back({{.name = "Green layer", .base = {.08f, .45f, .1f, 1}, .roughness = 1}, 2});
+            (void)pipeline->setTerrainLayers(groundMaterial, layers, *ground);
+        }
         current = setup;
     }
 
@@ -315,8 +353,8 @@ struct OcclusionCheck {
         effects.ambientOcclusion = {.enabled = step.on, .radius = radius, .quality = step.tier};
         if (step.setup == fogged)
             effects.fog.extinction = .1f; // A quarter of the light from the crease 3 m away is lost.
-        // As District and the walking starter do today: every Effects change resets history.
-        if (step.reset)
+        // As District and the walking starter move it. Since 7444827 this keeps history.
+        if (step.centre)
             effects.center = glm::vec3(.001f * float(i), 0, 0);
         const int frame = step.kind == settled ? step.at : i;
         render::ViewInput view{.camera = lens(step.view, frame), .width = width, .height = height,
@@ -353,6 +391,11 @@ struct OcclusionCheck {
             break;
         case bare:
             show({floorNode, wallNode});
+            break;
+        case layeredGround:
+            show({wallNode, ballNode});
+            for (const int n : groundShown)
+                scene.nodes[std::size_t(n)].visible = true;
             break;
         case displaced:
         case placed:
@@ -486,9 +529,6 @@ struct OcclusionCheck {
         q = on;
         q.separateCoverage = true;
         attempt("separateCoverage", q);
-        q = on;
-        q.shaders = {gpu::terrainLayersShader};
-        attempt("terrainLayers", q);
         q = on;
         q.directionalRefinement = true;
         attempt("directionalRefinement", q);
