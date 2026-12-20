@@ -10,6 +10,7 @@ import test from 'node:test';
 import { packed } from '../engine/assets/fidelity-reference.mjs';
 import { neutralLobes, readLobeChunk } from '../engine/assets/lobes.mjs';
 import { writePack } from '../engine/assets/pack.mjs';
+import { writeRig } from '../engine/animation/pack.mjs';
 import { bakeSurfaces } from '../examples/game/bake-surfaces.mjs';
 import { decodeRigPack, decodeScenePack } from './import-matrix.mjs';
 
@@ -280,6 +281,44 @@ test('JavaScript pack readers read or skip the LOBE chunk, and refuse damaged ch
     // uncompressed station packs only, so not the UASTC v2-lobed.pack.)
     const palette = Buffer.alloc(4 * (768 + (4 * 256 * 256 - 1) / 3), 0x40);
     assert.ok(bakeSurfaces(readFileSync(file), palette).equals(readFileSync(file)));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// The rig-level extension table sits before the embedded SCENE002. No frozen fixture carries a
+// chunk there, so write one: decodeRigPack must step over it by its length and read the same
+// scene, LOBE chunk included. Until 47ac8d7 the decoder added the length before reading it and
+// failed here (review G2).
+test('decodeRigPack steps over an optional rig-level chunk (writeRig rigExtensions)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rs-rig-chunk-'));
+  try {
+    const corners = [[-0.5, 0, 0], [0.5, 0, 0], [0, 1, 0]];
+    const vertices = new Float32Array(corners.flatMap((p) => [...p, 0, 0, 1, 0, 0, 1, 0, 0, 1, 1, 1, 1, 1]));
+    const skin = new Uint32Array(16 * 3);
+    const weights = new Float32Array(skin.buffer);
+    for (let i = 0; i < 3; ++i) weights[i * 16 + 8] = 1;
+    const rig = { bones: [{ name: 'base', parent: -1 }], bindings: [{ bone: 0 }], influences: [skin] };
+    const mesh = {
+      draws: [{ node: 0, material: 0, first: 0, count: 3, min: [-0.5, 0, 0], max: [0.5, 1, 0] }],
+      materials: [{ name: 'Velvet', factors: [0.5, 0.5, 0.5, 1, 0, 0, 0, 1, 0, 1, 0], maps: [-1, -1, -1], both: true,
+        lobes: { ...neutralLobes(), sheenColour: [0.9, 0.7, 0.8], sheenRoughness: 0.5 } }],
+      vertices: [vertices],
+      indices: [new Uint32Array([0, 1, 2])],
+    };
+    const plain = join(dir, 'plain.rig'), chunked = join(dir, 'chunked.rig');
+    writeRig(plain, rig, mesh, { name: 'Strip' });
+    const payload = Buffer.from('rig-level chunk payload', 'latin1');
+    writeRig(chunked, rig, mesh, { name: 'Strip', rigExtensions: [{ tag: 'XRIG', version: 1, flags: 0, bytes: payload }] });
+    const [a, b] = [readFileSync(plain), readFileSync(chunked)];
+    // Control: the chunk is written (16-byte header and payload), so the read below steps over it.
+    assert.equal(b.length - a.length, 16 + payload.length);
+    assert(b.indexOf(Buffer.from('XRIG', 'latin1')) > 0 && a.indexOf(Buffer.from('XRIG', 'latin1')) < 0);
+    const [left, right] = [decodeRigPack(a), decodeRigPack(b)];
+    assert.deepEqual(right.bones, left.bones);
+    assert.deepEqual(right.scene.extensions.map(({ tag }) => tag), ['LOBE']);
+    assert.deepEqual(right.scene.materials, left.scene.materials);
+    assert.equal(right.scene.materials[0].lobes.sheenRoughness, 0.5);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
