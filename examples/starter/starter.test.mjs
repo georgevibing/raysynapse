@@ -437,6 +437,11 @@ test('every package carries the licences of what is built into it', (t) => {
   writeFileSync(join(shared, 'stb_truetype.h'), 'code\nThis software is available under 2 licenses\nstb terms\n*/\n');
   writeFileSync(join(away, 'CMakeCache.txt'), `FETCHCONTENT_SOURCE_DIR_GLM:PATH=\nFETCHCONTENT_SOURCE_DIR_STB_TRUETYPE:PATH=${shared.replaceAll('\\', '/')}\n`);
   assert.deepEqual(writeNotices(join(project, 'hosted'), { project, title: 'x', web: false, build: away }), ['Basis Universal']);
+  // A build with the texture transcoder off has no Basis Universal code, so none is listed.
+  writeFileSync(join(away, 'CMakeCache.txt'), readFileSync(join(away, 'CMakeCache.txt'), 'utf8') + 'ENGINE_BASIS_TRANSCODER:BOOL=OFF\n');
+  assert.deepEqual(writeNotices(join(project, 'plain'), { project, title: 'x', web: false, build: away }), []);
+  assert.equal(existsSync(join(project, 'plain/licenses/BasisUniversal.txt')), false);
+  assert.doesNotMatch(readFileSync(join(project, 'plain/licenses/NOTICES.txt'), 'utf8'), /Basis/);
   assert.equal(readFileSync(join(project, 'hosted/licenses/GLM.txt'), 'utf8'), 'GLM away');
   assert.match(readFileSync(join(project, 'hosted/licenses/stb_truetype.txt'), 'utf8'), /^This software is available under 2 licenses\nstb terms/);
 });
