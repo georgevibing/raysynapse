@@ -23,6 +23,7 @@
 #pragma once
 #include "layers.hpp"
 #include <engine/device/pipeline.hpp>
+#include <engine/device/transcode.hpp>
 #include <engine/render/terrain.hpp>
 #include <engine/stage/terrain.hpp>
 
@@ -316,6 +317,20 @@ struct Check {
         mismatch.textures[3] = {"small gravel", 64, 64, 1, render::Format::srgb8, std::vector<std::uint8_t>(64 * 64 * 4, 90)};
         refuses("an albedo map with one level", [&] { (void)pipeline->setTerrainLayers(yardMaterial, mismatch, yardGround); },
                 "resize or re-encode");
+        if (!gpu::detail::hasBasisTranscoder()) {
+            auto universal = yardLayers; // UASTC base colours: 16 bytes a 4 x 4 block at every level.
+            for (const auto& layer : universal.layers) {
+                auto& t = universal.textures[std::size_t(layer.material.albedo)];
+                t.format = render::Format::uastcsrgb;
+                std::size_t blocks = 0;
+                for (std::uint32_t l = 0; l < t.levels; ++l)
+                    blocks += std::size_t((std::max(1u, t.width >> l) + 3) / 4) * ((std::max(1u, t.height >> l) + 3) / 4);
+                t.bytes.assign(blocks * 16, 0);
+            }
+            refuses("UASTC layers without the transcoder",
+                    [&] { (void)pipeline->setTerrainLayers(yardMaterial, universal, yardGround); },
+                    "rebuild with ENGINE_BASIS_TRANSCODER=ON");
+        }
         refuses("painting a material without layers", [&] { (void)pipeline->paintTerrainLayers(0, trail, 0, 0, 1, 1); },
                 "call setTerrainLayers first");
         refuses("painting outside the map", [&] {
