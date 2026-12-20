@@ -31,6 +31,7 @@
 #ifdef __EMSCRIPTEN__
 #include <emscripten/emscripten.h>
 #endif
+#include "lobe-skin.hpp"
 #include "lobe-terrain.hpp"
 #include "lobes.hpp"
 
@@ -845,13 +846,19 @@ const std::vector<lobecheck::GroundStep>& groundSteps() {
     static const auto steps = lobecheck::groundSteps();
     return steps;
 }
+// Then the GPU skinning steps (lobe-skin.hpp), with a pipeline and Stages of their own.
+const std::vector<lobecheck::SkinStep>& skinSteps() {
+    static const auto steps = lobecheck::skinSteps();
+    return steps;
+}
 extern "C" EMSCRIPTEN_KEEPALIVE int lobeSteps() {
-    return int(lobecheck::steps.size() + groundSteps().size());
+    return int(lobecheck::steps.size() + groundSteps().size() + skinSteps().size());
 }
 extern "C" EMSCRIPTEN_KEEPALIVE const char* lobeStepName(int step) {
-    const auto i = std::size_t(step);
+    const auto i = std::size_t(step), g = lobecheck::steps.size() + groundSteps().size();
     return i < lobecheck::steps.size() ? lobecheck::steps[i].name
-                                       : groundSteps().at(i - lobecheck::steps.size()).name.c_str();
+           : i < g                     ? groundSteps().at(i - lobecheck::steps.size()).name.c_str()
+                                       : skinSteps().at(i - g).name.c_str();
 }
 lobecheck::Check& lobes() {
     static lobecheck::Check check("/", false);
@@ -862,15 +869,26 @@ lobecheck::GroundCheck& lobeGround() {
     static lobecheck::GroundCheck check("/", false);
     return check;
 }
+lobecheck::SkinCheck& lobeSkin() {
+    static lobecheck::SkinCheck check("/", "/robot.rig", false);
+    return check;
+}
 extern "C" EMSCRIPTEN_KEEPALIVE int drawLobes(int step) try {
-    const auto i = std::size_t(step);
+    const auto i = std::size_t(step), g = lobecheck::steps.size() + groundSteps().size();
     if (i < lobecheck::steps.size()) {
         lobeGround().release(groundPipeline);
+        lobeSkin().release();
         lobes().draw(lobecheck::steps[i].setup);
+    } else if (i < g) {
+        lobes().pipeline.reset();
+        lobes().current.reset();
+        lobeSkin().release();
+        lobeGround().draw(groundSteps().at(i - lobecheck::steps.size()).flags, groundPipeline);
     } else {
         lobes().pipeline.reset();
         lobes().current.reset();
-        lobeGround().draw(groundSteps().at(i - lobecheck::steps.size()).flags, groundPipeline);
+        lobeGround().release(groundPipeline);
+        lobeSkin().draw(skinSteps().at(i - g));
     }
     return 1;
 } catch (const std::exception& e) {
@@ -907,6 +925,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE int drawFog(int shot) try {
 extern "C" EMSCRIPTEN_KEEPALIVE const char* lobeRefusals() {
     static std::string json;
     lobeGround().release(groundPipeline);
+    lobeSkin().release();
     json = lobes().refused();
     return json.c_str();
 }
@@ -949,6 +968,21 @@ int exposureMain(const fs::path& root, const fs::path& out, bool debug) {
     }
     json << "]}\n";
     return json ? 0 : 1;
+}
+
+// Lobes with GPU skinning: the robot on a Stage, in a pipeline of its own (lobe-skin.hpp).
+int lobeSkinMain(const fs::path& root, const fs::path& out, bool debug) {
+    lobecheck::SkinCheck skin(root, root / "robot.rig", debug);
+    for (const auto& step : lobecheck::skinSteps()) {
+        std::cout << step.name << std::flush;
+        skin.draw(step);
+        std::cout << ' ' << skin.pipeline->adapter() << std::endl;
+        skin.pipeline->capture(out / (step.name + ".png"));
+    }
+    skin.release();
+    lobecheck::SkinCheck::paneMask().write(out / "skin-pane.mask.ppm");
+    std::ofstream(out / "skin.json") << skin.describe();
+    return 0;
 }
 
 // Each step's frame, the CPU reference and mask (PPM), the negative controls and refusals.
@@ -999,6 +1033,7 @@ int lobesMain(const fs::path& root, const fs::path& out, bool debug) {
         ground.mask(true, lobecheck::GroundCheck::overheadView()).write(out / "ground-shadows.mask.ppm");
         std::ofstream(out / "ground.json") << ground.describe();
     }
+    lobeSkinMain(root, out, debug);
     std::ofstream(out / "refused.json") << check.refused();
     return 0;
 }

@@ -350,6 +350,172 @@ function ground(read, ref, references) {
   return lines;
 }
 
+// GPU skinning with lobes (lobe-skin.hpp). Bounds frozen before the first run of this check:
+// a. the sheen and anisotropic spheres within the row bounds; the character (mask eroded 2 px,
+//    6 px clear of the pane) within SKIN_SAME code of the frame with lobes off; the character
+//    through the clear pane within GROUND codes of the frame without the pane.
+// b. the lobed parts (Shell glass, Cream sheen) posed on the GPU within GROUND codes of the
+//    same parts posed on the CPU, at three poses and once at 4x with cascades, away from
+//    silhouettes; the lobes must show: the glass part more than 2 codes and the sheen part more
+//    than 0.5 code from the stock parts on average.
+// c. from above, on the sun map, pages and cascades: the glass part's shadow within 0.1 of
+//    none, the sheen part's within 0.1 of the stock part's; the ground posed on the GPU within
+//    GROUND codes of the ground posed on the CPU.
+// d. 30 frames of the clip with history: on the lobed parts, the pixels whose second
+//    difference exceeds 8 codes are at most 10% more than with lobes off.
+// Controls: the pane tinted to 85% must miss the pane bound; the character at another moment
+// must miss SKIN_SAME; the shadow at another moment must miss GROUND.
+const SKIN_SAME = 1, SKIN_MOTION = 1.1, SKIN_JUMP = 8;
+const SKIN_A = ['skin-a', 'skin-a-4x', 'skin-a-cascades', 'skin-a-4x-cascades'];
+const SKIN_SUNS = ['map', 'pages', 'cascades'];
+function partMasks(mask, erode = 0, dilate = 0) {
+  const { width: w, height: h } = mask;
+  const part = new Uint8Array(w * h); // 1 Shell (red), 2 Cream (green), 3 the rest (blue).
+  for (let i = 0; i < w * h; ++i) {
+    const [r, g, b] = [mask.rgb[i * 3], mask.rgb[i * 3 + 1], mask.rgb[i * 3 + 2]];
+    const top = Math.max(r, g, b);
+    if (top > 40) part[i] = r === top ? 1 : g === top ? 2 : 3;
+  }
+  const out = new Uint8Array(w * h);
+  for (let y = 0; y < h; ++y)
+    for (let x = 0; x < w; ++x) {
+      const i = y * w + x;
+      if (dilate) {
+        let any = 0;
+        for (let dy = -dilate; dy <= dilate && !any; ++dy)
+          for (let dx = -dilate; dx <= dilate && !any; ++dx) {
+            const u = Math.min(w - 1, Math.max(0, x + dx)), v = Math.min(h - 1, Math.max(0, y + dy));
+            any = part[v * w + u];
+          }
+        out[i] = any ? 1 : 0;
+        continue;
+      }
+      if (!part[i]) continue;
+      let same = true;
+      for (let dy = -erode; dy <= erode && same; ++dy)
+        for (let dx = -erode; dx <= erode && same; ++dx) {
+          const u = Math.min(w - 1, Math.max(0, x + dx)), v = Math.min(h - 1, Math.max(0, y + dy));
+          same = part[v * w + u] === part[i];
+        }
+      if (same) out[i] = part[i];
+    }
+  return out;
+}
+function worstOn(a, b, where) {
+  let worst = 0, count = 0, sum = 0;
+  for (let i = 0; i < where.length; ++i) {
+    if (!where[i]) continue;
+    ++count;
+    for (let c = 0; c < 3; ++c) {
+      const d = Math.abs(a.rgb[i * 3 + c] - b.rgb[i * 3 + c]);
+      worst = Math.max(worst, d);
+      sum += d;
+    }
+  }
+  return { worst, count, mean: count ? sum / count / 3 : 0 };
+}
+const select = (n, test) => { const out = new Uint8Array(n); for (let i = 0; i < n; ++i) out[i] = test(i) ? 1 : 0; return out; };
+export function skin(read, ref) {
+  const lines = [];
+  const rowMask = ref('row.mask'), rowRef = ref('row'), pane = ref('skin-pane.mask');
+  const n = pane.width * pane.height;
+  for (const name of SKIN_A) {
+    const full = read(name), bare = read(`${name}-bare`), off = read(`${name}-off`);
+    const parts = partMasks(read(`${name}-mask`), 2);
+    const balls = (img) => compare(img, rowRef, rowMask).filter((r) => r.ball === 'sheen' || r.ball === 'anisotropy');
+    const spheres = [...balls(full), ...balls(bare)];
+    assert.equal(spheres.length, 4, `${name}: a sphere is missing from the mask`);
+    for (const r of spheres) {
+      assert(r.mean <= TIGHT && (r.ball !== 'sheen' || r.mean <= SHEEN), `${name}: ${r.ball} is ${r.mean.toFixed(2)} codes from the CPU reference`);
+      assert.equal(r.black, 0, `${name}: ${r.ball} has ${r.black} black pixels`);
+    }
+    const clear = select(n, (i) => parts[i] && !pane.rgb[i * 3 + 2]);
+    const through = select(n, (i) => parts[i] && pane.rgb[i * 3] === 50);
+    const character = worstOn(full, off, clear), characterBare = worstOn(bare, off, clear);
+    const seen = worstOn(full, bare, through), paneAll = worstOn(full, bare, select(n, (i) => pane.rgb[i * 3] === 50));
+    lines.push(`${name}: spheres ${spheres.slice(0, 2).map((r) => `${r.ball} ${r.mean.toFixed(2)}`).join(', ')}; character within ` +
+      `${character.worst} and ${characterBare.worst} codes of lobes off over ${character.count} px; through the pane ` +
+      `${seen.worst} codes over ${seen.count} character px, ${paneAll.worst} over the pane's ${paneAll.count} px`);
+    assert(character.count > 1000, `${name}: the character covers ${character.count} px away from the pane`);
+    assert(character.worst <= SKIN_SAME && characterBare.worst <= SKIN_SAME,
+      `${name}: the character is ${Math.max(character.worst, characterBare.worst)} codes from the frame with lobes off`);
+    assert(seen.count > 200, `${name}: the pane covers ${seen.count} px of the character`);
+    assert(seen.worst <= GROUND && paneAll.worst <= GROUND, `${name}: through the pane ${Math.max(seen.worst, paneAll.worst)} codes`);
+  }
+  const parts = partMasks(read('skin-a-mask'), 2);
+  const tinted = worstOn(read('skin-a-tinted'), read('skin-a-bare'), select(n, (i) => pane.rgb[i * 3] === 50));
+  const moved = worstOn(read('skin-a-moved-off'), read('skin-a-off'), select(n, (i) => parts[i] && !pane.rgb[i * 3 + 2]));
+  lines.push(`skin-a controls: the pane tinted to 85% ${tinted.worst} codes, the character at another moment ${moved.worst} codes`);
+  assert(tinted.worst > GROUND, 'negative control passed: the pane check cannot see a tinted pane');
+  assert(moved.worst > SKIN_SAME, 'negative control passed: the character check cannot see another pose');
+
+  for (const name of ['skin-b0', 'skin-b1', 'skin-b2', 'skin-b1-4x-cascades']) {
+    const gpu = read(name), cpu = read(`${name}-cpu`), mask = partMasks(read(`${name}-mask`), 2);
+    const glass = worstOn(gpu, cpu, select(n, (i) => mask[i] === 1));
+    const sheen = worstOn(gpu, cpu, select(n, (i) => mask[i] === 2));
+    const all = worstOn(gpu, cpu, mask);
+    let shows = '';
+    if (!name.includes('4x')) {
+      const stock = read(`${name}-stock`);
+      const glassShows = worstOn(gpu, stock, select(n, (i) => mask[i] === 1));
+      const sheenShows = worstOn(gpu, stock, select(n, (i) => mask[i] === 2));
+      shows = `; from the stock parts: glass ${glassShows.mean.toFixed(2)}, sheen ${sheenShows.mean.toFixed(2)} codes on average`;
+      assert(glassShows.mean > 2, `${name}: the glass part is ${glassShows.mean.toFixed(2)} codes from stock`);
+      assert(sheenShows.mean > 0.5, `${name}: the sheen part is ${sheenShows.mean.toFixed(2)} codes from stock`);
+    }
+    lines.push(`${name}: posed on the GPU against the CPU: glass ${glass.worst} codes over ${glass.count} px, sheen ` +
+      `${sheen.worst} over ${sheen.count} px, the whole character ${all.worst} over ${all.count} px${shows}`);
+    assert(glass.count > 500 && sheen.count > 100, `${name}: the parts cover ${glass.count} and ${sheen.count} px`);
+    assert(all.worst <= GROUND, `${name}: the GPU and CPU poses differ by ${all.worst} codes`);
+  }
+
+  for (const sun of SKIN_SUNS) {
+    const name = `skin-c-${sun}`;
+    const lobed = read(name), stock = read(`${name}-stock`), noShell = read(`${name}-no-shell`), noCream = read(`${name}-no-cream`);
+    const ground = partMasks(read(`${name}-mask`), 0, 3).map((v) => (v ? 0 : 1));
+    const changed = (a, b) => select(n, (i) => ground[i] &&
+      Math.max(...[0, 1, 2].map((c) => Math.abs(a.rgb[i * 3 + c] - b.rgb[i * 3 + c]))) > SKIN_JUMP);
+    const strength = (img, base, where) => {
+      let a = 0, b = 0, count = 0;
+      for (let i = 0; i < n; ++i) if (where[i]) [a, b, count] = [a + radiance(img, i), b + radiance(base, i), count + 1];
+      return { strength: 1 - a / b, count };
+    };
+    const g = changed(stock, noShell), s = changed(stock, noCream);
+    const glass = strength(lobed, noShell, g), glassFull = strength(stock, noShell, g);
+    const sheen = strength(lobed, noCream, s), sheenFull = strength(stock, noCream, s);
+    const posed = worstOn(lobed, read(`${name}-cpu`), ground), elsewhere = worstOn(read(`${name}-moved`), lobed, ground);
+    lines.push(`${name}: shadow strength of the glass part ${glass.strength.toFixed(3)} (stock ${glassFull.strength.toFixed(3)}, ` +
+      `${glass.count} px), of the sheen part ${sheen.strength.toFixed(3)} (stock ${sheenFull.strength.toFixed(3)}, ${sheen.count} px); ` +
+      `ground posed on the GPU within ${posed.worst} codes of the CPU over ${posed.count} px (control, another moment: ${elsewhere.worst})`);
+    assert(glass.count > 50 && sheen.count > 50, `${name}: the shadow regions cover ${glass.count} and ${sheen.count} px`);
+    assert(glassFull.strength > 0.3 && sheenFull.strength > 0.3, `${name}: the stock parts shadow at ${glassFull.strength.toFixed(3)} and ${sheenFull.strength.toFixed(3)}`);
+    assert(Math.abs(glass.strength) <= 0.1, `${name}: the glass part shadows at ${glass.strength.toFixed(3)}`);
+    assert(Math.abs(sheen.strength - sheenFull.strength) <= 0.1, `${name}: the sheen part shadows at ${sheen.strength.toFixed(3)}, not ${sheenFull.strength.toFixed(3)}`);
+    assert(posed.worst <= GROUND, `${name}: the shadow posed on the GPU is ${posed.worst} codes from the CPU pose`);
+    assert(elsewhere.worst > GROUND, `${name}: negative control passed, the shadow check cannot see another pose`);
+  }
+
+  const jumps = (prefix) => {
+    let count = 0;
+    for (let i = 1; i < 29; ++i) {
+      const [a, b, c] = [read(`${prefix}${i - 1}`), read(`${prefix}${i}`), read(`${prefix}${i + 1}`)];
+      const mask = partMasks(read(`skin-d-mask-${i}`));
+      for (let k = 0; k < n; ++k) {
+        if (mask[k] !== 1 && mask[k] !== 2) continue;
+        let top = 0;
+        for (let ch = 0; ch < 3; ++ch) top = Math.max(top, Math.abs(c.rgb[k * 3 + ch] - 2 * b.rgb[k * 3 + ch] + a.rgb[k * 3 + ch]));
+        if (top > SKIN_JUMP) ++count;
+      }
+    }
+    return count;
+  };
+  const lobedJumps = jumps('skin-d-'), offJumps = jumps('skin-d-off-');
+  lines.push(`skin-d: pixels of the lobed parts with a second difference over ${SKIN_JUMP} codes in 28 frames: lobed ` +
+    `${lobedJumps}, lobes off ${offJumps}`);
+  assert(lobedJumps <= SKIN_MOTION * offJumps, `skin-d: ${lobedJumps} jumping pixels against ${offJumps} with lobes off`);
+  return lines;
+}
+
 export function checkLobes(dir, references = dir) {
   const lines = [];
   const read = (name) => readImage(join(dir, `${name}.png`));
@@ -395,6 +561,7 @@ export function checkLobes(dir, references = dir) {
   lines.push(...shadows(read, ref, references));
   lines.push(...hosted(read));
   lines.push(...ground(read, ref, references));
+  lines.push(...skin(read, ref));
 
   const edges = JSON.parse(readFileSync(join(references, 'slab.json'), 'utf8')).edges;
   const wrong = JSON.parse(readFileSync(join(references, 'slab-negative.json'), 'utf8')).edges;

@@ -686,8 +686,6 @@ void validateQuality(const Quality& quality) {
             {quality.pageFilter != PageFilter::soft, "Quality::pageFilter compact or hard"},
             {quality.materialMaps, "Quality::materialMaps"},
             {quality.computeBend, "Quality::computeBend"},
-            // Not run on hardware yet. CPU skinning (Stage without Quality::skinning) works.
-            {quality.skinning != nullptr, "Quality::skinning"},
         };
         for (const auto& [on, name] : refused)
             if (on)
