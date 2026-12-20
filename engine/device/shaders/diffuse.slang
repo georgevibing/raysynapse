@@ -21,6 +21,8 @@ void putRGB(uint at,float3 v) {
 // world metres. A blocker that contains the origin absorbs the sample.
 uint firstSurface(uint base,uint self,float3 p,float3 d,inout float distance) {
 #ifdef DIFFUSE_QUERY
+    // The emitter offset can leave a segment shorter than the ray's near bound.
+    if(!(distance>.0001)) return miss;
     RayDesc ray={p,.0001,d,distance};
     RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES | RAY_FLAG_FORCE_OPAQUE> q;
     q.TraceRayInline(diffuseScene,0,1,ray);
