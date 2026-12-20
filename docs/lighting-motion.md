@@ -2,9 +2,13 @@
 
 **19 December 2026 · P1.1–P1.4 · Experimental.** A moving emitter can pulse when its light spreads across two pixels. A wire can flicker when history reuse changes abruptly at a depth edge. Try these controls independently on D3D12 raster and WebGPU.
 
+## Moving lights: use the bloom pyramid
+
+For bloom on moving lights, use [`BloomFilter::pyramid`](finish.md#bloom-pyramid). It conserves light, so a moving source keeps its halo. In `kit-check --bloom`, a one-pixel emitter panned in 1/8 pixel steps kept its halo energy within 0.06% (1×) and 0.65% (4×) of the mean, where the local filter varied by 29% at 4×. In a 120-frame scripted run of District, the largest frame-to-frame change in total halo was 4.5% with the pyramid and 226% with the local filter, and round the crowd's small cyan emitters 26% and 173% (peak to peak 78% and 229%), matched on D3D12 and WebGPU. In the starter's first 60 frames the total halo's largest step fell from 13.8% to 3.2% and the emitters' from 14.7% to 9.5%, but the emitters' peak to peak did not fall (52.5% against 48.3%): it follows the robot turning. See the [test log](progress.md#bloom-that-holds-still-on-moving-lights). Sources smaller than a pixel still pulse because the raster misses them: draw them with the [filtered emitter](../engine/render/emitter.hpp). The starter uses the pyramid on Medium and High. The controls below compare the older approach.
+
 ## Try it in a game
 
-Create a [starter](../examples/starter/README.md), move past the robot's silhouette and press **4**. A label confirms the filter setting. Use Medium or High to see bloom. The Low preset sets bloom strength to zero. Press **4** again to restore the normal image. Each switch resets history. For a controlled test, change one flag at a time in [main.cpp](../examples/starter/template/main.cpp). Set the switches on the existing `engine::gpu::Effects` before the view is drawn. Keep exposure, motion and bloom strength fixed across comparisons.
+Create a [starter](../examples/starter/README.md), move past the robot's silhouette and press **4**. A label confirms the filter setting. Use Medium or High to see bloom. The Low preset sets bloom strength to zero. Key 4 switches from the pyramid to the local filter with coverage bloom and guarded history ([raster.hpp](../examples/starter/template/raster.hpp)). Press **4** again to restore the normal image. Each switch resets history. For a controlled test, change one flag at a time in [main.cpp](../examples/starter/template/main.cpp). Set the switches on the existing `engine::gpu::Effects` before the view is drawn. Keep exposure, motion and bloom strength fixed across comparisons.
 
 ```cpp
 effects.finish.bloom = .14f;
@@ -14,7 +18,7 @@ effects.guardHistory = true;
 
 1. Move a small bright source against clear space, then across an opaque wall. Try `coverageBloom` alone. It leaves the scene RGB and bloom radius intact. The difference should be easiest to see on partially covered pixels. Set bloom to zero to disable the whole effect.
 2. With bloom, shutter and defocus off, pan a **photometric raster** view using `render::Sampling::temporal` across thin railings. Toggle `guardHistory` and let history warm after each change. Set `effects.finish.debug = 4` to inspect reuse, then return it to zero. A single-sampled history-free view gains no temporal benefit.
-3. Set both switches to `false` for the original behaviour. Disable them before switching to tracing. Non-photometric raster accepts coverage bloom alone. Unsupported active combinations raise `std::invalid_argument`.
+3. Set both switches to `false` for the original behaviour. Disable them before switching to tracing. `coverageBloom` belongs to the local filter: combining it with `BloomFilter::pyramid` throws. Non-photometric raster accepts coverage bloom alone. Unsupported active combinations raise `std::invalid_argument`.
 
 ## What information survives the draw?
 

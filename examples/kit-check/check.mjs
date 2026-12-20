@@ -7,6 +7,9 @@
 //   node check.mjs --exposure <capture directory from kit-check --exposure>
 //   node check.mjs --exposure --web <player folder> <new directory>
 //   node check.mjs --agree <exposure directory> <exposure directory>
+// The bloom pyramid on a moving point, every resolve program and output route. See bloom.mjs.
+//   node check.mjs --bloom <capture directory from kit-check --bloom>
+//   node check.mjs --bloom --web <player folder> <new directory>
 // --web needs Playwright. Set PLAYWRIGHT_PATH if it is installed elsewhere.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -15,6 +18,7 @@ import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import { PNG } from 'pngjs';
+import { checkBloom } from './bloom.mjs';
 import { reach } from './reach.mjs';
 import * as vertex from './vertex.mjs';
 
@@ -99,12 +103,12 @@ async function capture(player, out) {
   }
 }
 
-async function captureExposure(player, out) {
+async function captureExposure(player, out, kind = 'exposure') {
   mkdirSync(out);
   const { browser, open, close } = await serve(player);
   try {
     const page = await browser.newPage({ viewport: { width: 960, height: 540 }, deviceScaleFactor: 1 });
-    await open(page, '?exposure');
+    await open(page, `?${kind}`);
     console.log('exposure', JSON.stringify(await page.evaluate(() => window.ready)));
     const steps = [];
     const count = await page.evaluate(() => window.exposureSteps());
@@ -121,11 +125,11 @@ async function captureExposure(player, out) {
       } else {
         step = await page.evaluate((s) => window.exposureStep(s), i);
       }
-      if (step.output.refused === undefined)
+      if (step.output.refused === undefined && kind === 'exposure')
         writeFileSync(join(out, `${step.name}.png`), await page.locator('#view').screenshot());
       steps.push(step);
     }
-    writeFileSync(join(out, 'exposure.json'), JSON.stringify({ steps }));
+    writeFileSync(join(out, `${kind}.json`), JSON.stringify({ steps }));
   } finally {
     await close();
   }
@@ -259,6 +263,9 @@ function checkExposure(dir) {
     const halo = Math.sqrt(sum / count);
     results.push(`bloom-auto halo ${halo.toFixed(3)} codes RMS from bloom-manual at the same gain, largest ${worst}`);
     assert(halo <= 1.5, `bloom-auto halo is ${halo.toFixed(3)} codes RMS from bloom-manual`);
+    // Chosen after both values were known, so it tells the extractions apart: 2 codes at the
+    // displayed gain, 8 when bloom is extracted at the pre-exposure. The 1.5 RMS limit stays as frozen.
+    assert(worst <= 4, `bloom-auto halo differs by ${worst} codes from bloom-manual, more than 4: bloom is extracted at the pre-exposure`);
   }
 
   // 5. Each render target meters its own view. A replaced target leaves no reading behind.
@@ -387,8 +394,18 @@ function check(dir) {
   reach(dir);
 }
 
+function bloom(dir) {
+  const { results } = checkBloom(dir);
+  for (const line of results) console.log(line);
+  console.log('bloom: pyramid halo, routes, variants, flat card, dark field and refusals passed');
+}
+
 const args = process.argv.slice(2);
-if (args[0] === '--exposure' && args[1] === '--web' && args.length === 4) {
+if (args[0] === '--bloom' && args[1] === '--web' && args.length === 4) {
+  await captureExposure(args[2], args[3], 'bloom');
+  bloom(args[3]);
+} else if (args[0] === '--bloom' && args.length === 2) bloom(args[1]);
+else if (args[0] === '--exposure' && args[1] === '--web' && args.length === 4) {
   await captureExposure(args[2], args[3]);
   checkExposure(args[3]);
 } else if (args[0] === '--exposure' && args.length === 2) checkExposure(args[1]);
@@ -397,4 +414,4 @@ else if (args[0] === '--web' && args.length === 3) {
   await capture(args[1], args[2]);
   check(args[2]);
 } else if (args.length === 1 && !args[0].startsWith('-')) check(args[0]);
-else throw Error('Usage: node check.mjs <capture directory> | --web <player folder> <new directory> | --exposure [--web <player folder>] <directory> | --agree <directory> <directory>');
+else throw Error('Usage: node check.mjs <capture directory> | --web <player folder> <new directory> | --exposure [--web <player folder>] <directory> | --agree <directory> <directory> | --bloom [--web <player folder>] <directory>');

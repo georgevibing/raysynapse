@@ -5,6 +5,7 @@
 // view's exposure on the GPU and maps it to the canvas or target. Readings come
 // back through mapAsync and never block the page.
 
+#include "bloom.hpp"
 #include "scene-pass.hpp"
 #include "../hud.hpp"
 #include "../output.hpp"
@@ -39,7 +40,7 @@ class OutputPass {
         };
         meterLayout = make({uniform(0, compute), texture(1, compute), writable(2)});
         adaptLayout = make({uniform(0, compute), writable(2), writable(3)});
-        showLayout = make({uniform(0, FRAGMENT), texture(1, FRAGMENT), storage(4, FRAGMENT)});
+        showLayout = make({uniform(0, FRAGMENT), texture(1, FRAGMENT), storage(4, FRAGMENT), sampled(5), sampler(6)});
         const auto pipelineLayout = [&](const BindGroupLayout& one) {
             const PipelineLayoutDescriptor desc{.bindGroupLayoutCount = 1, .bindGroupLayouts = &one};
             return gpu.CreatePipelineLayout(&desc);
@@ -78,6 +79,16 @@ class OutputPass {
             stateGroups[i] = group(stateLayout, {entry});
         }
         inbox = std::make_shared<Inbox>();
+        // Views without the bloom pyramid bind a black texel the display pass never reads.
+        const wgpu::TextureDescriptor black{.label = "No bloom", .usage = wgpu::TextureUsage::TextureBinding,
+                                            .dimension = wgpu::TextureDimension::e2D, .size = {1, 1, 1},
+                                            .format = HDR};
+        noGlow = gpu.CreateTexture(&black).CreateView();
+        edges = BloomPyramid::mirrored(gpu);
+    }
+    // Quality::bloomPyramid: the pyramid's two programs from engine_stage_bloom.
+    void createBloom(const wgpu::ShaderModule& downModule, const wgpu::ShaderModule& upModule) {
+        bloom.create(gpu, downModule, upModule, SLOTS);
     }
     [[nodiscard]] bool ready() const { return bool(meter); }
     [[nodiscard]] const wgpu::BindGroupLayout& viewStateLayout() const { return stateLayout; }
@@ -97,12 +108,16 @@ class OutputPass {
                                            .dimension = wgpu::TextureDimension::e2D,
                                            .size = {width, height, 1},
                                            .format = HDR};
-        if (view.texture)
+        if (view.texture) {
             view.texture.Destroy();
+            if (bloom.ready()) // The pyramid's groups read the image being replaced.
+                bloom.release(slot);
+        }
         view.texture = gpu.CreateTexture(&desc);
         view.view = view.texture.CreateView();
         view.meter = group(meterLayout, {slice(slot), bind(1, view.view), bind(2, bins)});
-        view.show = group(showLayout, {slice(slot), bind(1, view.view), bind(4, states)});
+        view.glow = noGlow;
+        view.show = group(showLayout, {slice(slot), bind(1, view.view), bind(4, states), bind(5, noGlow), bind(6, edges)});
         return view.view;
     }
     void release(unsigned slot) {
@@ -110,6 +125,20 @@ class OutputPass {
         if (view.texture)
             view.texture.Destroy();
         view = {};
+        if (bloom.ready())
+            bloom.release(slot);
+    }
+    // Before encoding a frame with bloom levels: the pyramid's images for the view's
+    // linear image, made on first use. Throws if Quality::bloomPyramid was not reserved.
+    void prepareBloom(const wgpu::Queue& queue, unsigned slot) {
+        if (!bloom.ready())
+            throw std::logic_error("The bloom pyramid was not created");
+        auto& view = views.at(slot);
+        const auto& sum = bloom.prepare(queue, slot, view.view, view.texture.GetWidth(), view.texture.GetHeight());
+        if (sum.Get() != view.glow.Get()) {
+            view.glow = sum;
+            view.show = group(showLayout, {slice(slot), bind(1, view.view), bind(4, states), bind(5, sum), bind(6, edges)});
+        }
     }
 
     // After the resolve pass. Writes the view's constants, meters and adapts when
@@ -138,6 +167,8 @@ class OutputPass {
         }
         if (hdrOutput && !hdr)
             throw std::logic_error("Enable the HDR output before drawing it");
+        if (frame.view.w > 0)
+            bloom.encode(encoder, slot);
         auto color = attachment(output);
         const wgpu::RenderPassDescriptor desc{.label = "Output", .colorAttachmentCount = 1,
                                               .colorAttachments = &color};
@@ -182,7 +213,7 @@ class OutputPass {
   private:
     struct View {
         wgpu::Texture texture;
-        wgpu::TextureView view;
+        wgpu::TextureView view, glow;
         wgpu::BindGroup meter, show;
     };
     struct Inbox {
@@ -207,6 +238,9 @@ class OutputPass {
     wgpu::ShaderModule vertexModule, pixelModule;
     wgpu::Buffer constants, bins, states;
     std::vector<View> views;
+    BloomPyramid bloom;
+    wgpu::TextureView noGlow;
+    wgpu::Sampler edges;
     std::vector<wgpu::BindGroup> adaptGroups, stateGroups;
     std::shared_ptr<Inbox> inbox;
     Pending pending;

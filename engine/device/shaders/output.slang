@@ -29,8 +29,8 @@ struct OutputFrame {
     float4 meter;    // x low, y high, z minimum, w maximum
     float4 tone;     // Finish: filmic, temperature, contrast, saturation
     float4 display;  // x HDR, y headroom, z output scale, w finish active
-    uint4 view;      // x state slot, y width, z height, w unused
-    uint4 frame;     // x this view's frame number
+    uint4 view;      // x state slot, y width, z height, w bloom pyramid levels (0 without)
+    uint4 frame;     // x this view's frame number, y bloom mix as float bits
 };
 [[vk::binding(0,0)]] ConstantBuffer<OutputFrame> output : register(b0);
 
@@ -121,6 +121,24 @@ void adaptExposure(uint index:SV_GroupIndex) {
 #ifdef DISPLAY
 [[vk::binding(1,0)]] Texture2D<float4> scene : register(t0);
 [[vk::binding(4,0)]] StructuredBuffer<float4> states : register(t1);
+// Level 0 of the bloom pyramid (bloom.slang), the sum of every level. Read only when view.w > 0.
+[[vk::binding(5,0)]] Texture2D<float4> bloomSum : register(t2);
+[[vk::binding(6,0)]] SamplerState bloomEdges : register(s0);
+
+// The normalized pyramid blur at a view pixel: a 3x3 tent over level 0, whose texel
+// centres lie at half the view's pixel coordinates, divided by the number of levels.
+float3 bloomGlow(float2 pixel) {
+    uint w,h;
+    bloomSum.GetDimensions(w,h);
+    float2 texel=1./float2(w,h);
+    float2 uv=pixel*.5*texel;
+    float3 sum=bloomSum.SampleLevel(bloomEdges,uv,0).rgb*4.;
+    sum+=(bloomSum.SampleLevel(bloomEdges,uv+float2(-texel.x,0),0).rgb+bloomSum.SampleLevel(bloomEdges,uv+float2(texel.x,0),0).rgb+
+          bloomSum.SampleLevel(bloomEdges,uv+float2(0,-texel.y),0).rgb+bloomSum.SampleLevel(bloomEdges,uv+float2(0,texel.y),0).rgb)*2.;
+    sum+=bloomSum.SampleLevel(bloomEdges,uv-texel,0).rgb+bloomSum.SampleLevel(bloomEdges,uv+texel,0).rgb+
+         bloomSum.SampleLevel(bloomEdges,uv+float2(texel.x,-texel.y),0).rgb+bloomSum.SampleLevel(bloomEdges,uv+float2(-texel.x,texel.y),0).rgb;
+    return sum*(1./(16.*float(output.view.w)));
+}
 
 float4 vsOutput(uint id:SV_VertexID):SV_Position {
     float2 xy=float2((id<<1u)&2u,id&2u);
@@ -147,6 +165,9 @@ float4 psOutput(float4 position:SV_Position):SV_Target0 {
         return float4(lin*output.display.z,1);
 #endif
     }
+    // The pyramid is linear, so mixing it in at the stored pre-exposure and scaling after
+    // is the same as at the displayed gain. Metering read the alpha, before the glow.
+    [branch] if(output.view.w>0u) c.rgb=lerp(c.rgb,bloomGlow(position.xy),asfloat(output.frame.y));
     float gain=output.exposure.y>0. ? states[output.view.x*STATE_STRIDE].y : output.exposure.x;
     float3 exposed=max(0,c.rgb*(gain/output.exposure.x));
     if(!hdr) {

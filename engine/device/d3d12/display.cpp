@@ -143,10 +143,12 @@ Display::Capability Display::probe() noexcept try {
     else
         probed = Capability{true, desc.MaxLuminance, {}};
     return *probed;
-} catch (const std::exception& e) {
-    return {false, 0, std::string("Display check failed: ") + e.what(), true};
 } catch (...) {
-    return {false, 0, "Display check failed", true};
+    // Only an allocation can fail here. Allocate nothing more: an empty reason and
+    // failed set, which the caller words outside this noexcept function.
+    Capability failed;
+    failed.failed = true;
+    return failed;
 }
 
 void Display::present(Context& context, bool vsync) {

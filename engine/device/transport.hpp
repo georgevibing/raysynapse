@@ -22,6 +22,8 @@ static_assert(sizeof(Constants) == 768 && sizeof(Constants) % 256 == 0 &&
               offsetof(Constants, finishBloom) == 528);
 void validateFinish(const Finish& finish);
 bool finishEnabled(const Finish& finish) noexcept;
+// Finish::bloomFilter pyramid with a visible strength: the output pass draws the glow.
+bool pyramidBloom(const Finish& finish) noexcept;
 Constants constants(const render::FramePacket<1>& packet, const Lighting& lighting, const Effects& effects,
                     unsigned resolution, unsigned firstDraw);
 void validateQuality(const Quality& quality);
