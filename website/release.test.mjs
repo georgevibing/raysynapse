@@ -7,7 +7,8 @@ import {repo, version, release, site} from "./layout.mjs";
 import metadata from "../package.json" with {type:"json"};
 import viewer from "./viewer.json" with {type:"json"};
 import {home} from "./home.mjs";
-import {channel, legacySdk, names} from "../packaging/names.mjs";
+import {channel, label, legacySdk, names} from "../packaging/names.mjs";
+import {restamp} from "../packaging/release.mjs";
 
 const read = file => readFileSync(file, "utf8").replaceAll("\r\n","\n");
 test("package, clone instructions and hosted pages point to the public project", () => {
@@ -28,6 +29,13 @@ test("a version belongs to the alpha, beta or stable channel", () => {
   assert.deepEqual([names("0.1.0-beta.2").prerelease, names("0.1.0").prerelease, names("0.1.0").tag], [true, false, "v0.1.0"]);
   const guide = read("docs/releases.md");
   for (const word of ["## Channels", "| Alpha |", "| Beta |", "| Stable |"]) assert.ok(guide.includes(word), word);
+});
+
+test("the next version replaces the current one and nothing else", () => {
+  assert.deepEqual(["0.1.0-alpha.4", "0.2.0-beta.1", "0.2.0"].map(label), ["Alpha 4", "Beta 1", "0.2.0"]);
+  assert.equal(restamp("[![Alpha 4](badge/v0.1.0--alpha.4-preview)](tag/v0.1.0-alpha.4) raysynapse-0.1.0-alpha.4-web.zip 0.1.0-alpha.40 Alpha 41", "0.1.0-alpha.4", "0.1.0-beta.1"),
+    "[![Beta 1](badge/v0.1.0--beta.1-preview)](tag/v0.1.0-beta.1) raysynapse-0.1.0-beta.1-web.zip 0.1.0-alpha.40 Alpha 41");
+  assert.equal(restamp("raysynapse-0.2.0-sdk.tar.gz v0.2.0. 0.2.0-beta.3 0.2.0--beta.3 0.2.01", "0.2.0", "0.2.1"), "raysynapse-0.2.1-sdk.tar.gz v0.2.1. 0.2.0-beta.3 0.2.0--beta.3 0.2.01");
 });
 
 test("the version, release badge, downloads and viewer agree", () => {

@@ -1,4 +1,5 @@
 // Assemble every file a release attaches, from one tested commit. See docs/releases.md.
+//   node packaging/release.mjs version <version>     Write the next version everywhere the current release is named.
 //   node packaging/release.mjs web <viewer build>   Only the web ZIP, to record its SHA-256 in website/viewer.json.
 //   node packaging/release.mjs <viewer build>       All assets and SHA256SUMS.txt in out/release, from a clean checkout.
 // <viewer build> is the folder the WebGPU model viewer was built in. It holds player/ and CMakeCache.txt.
@@ -7,7 +8,7 @@ import {createHash} from "node:crypto";
 import {existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync} from "node:fs";
 import {dirname, join, relative, resolve} from "node:path";
 import {crc32, deflateRawSync} from "node:zlib";
-import {channel, names} from "./names.mjs";
+import {channel, label, names} from "./names.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const git = (...args) => execFileSync("git", args, {cwd: root, maxBuffer: 1024 * 1024 * 1024});
@@ -141,11 +142,45 @@ export function web(build, version, read) {
   return zip(files);
 }
 
+// Every way a file names the current release: the version, its badge spelling and its label.
+export function restamp(text, from, to) {
+  const badge = version => version.replaceAll("-", "--");
+  for (const [old, next] of [[from, to], [badge(from), badge(to)], [label(from), label(to)]])
+    text = text.replace(new RegExp(old.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?!\\d|--?(?:alpha|beta)\\.)", "g"), () => next);
+  return text;
+}
+
+// Files that record earlier releases. A new version never rewrites them.
+const history = /^(?:CHANGELOG\.md|docs\/progress\.md|docs\/roadmap\.md|pnpm-lock\.yaml|website\/release\.test\.mjs|packaging\/names\.mjs|tools\/api-digest[^/]*|versions\/.*)$/;
+
+function setVersion(next) {
+  const text = file => readFileSync(join(root, file), "utf8"), old = JSON.parse(text("package.json")).version;
+  if (!channel(next)) throw new Error(next + " is not an alpha, beta or stable version.");
+  if (next === old) throw new Error("The version is already " + old + ".");
+  const heading = /^## \[Unreleased\]\((.+)\/compare\/v(.+)\.\.\.HEAD\)$/m.exec(text("CHANGELOG.md"));
+  if (heading?.[2] !== old) throw new Error("CHANGELOG.md needs an Unreleased section that compares with v" + old + ".");
+  const badge = old.replaceAll("-", "--");
+  const files = git("grep", "-l", "-I", "-F", "-e", old, "-e", badge, "-e", label(old)).toString().split("\n").filter(file => file && !history.test(file));
+  const changed = files.filter(file => {
+    const before = text(file), after = restamp(before, old, next);
+    if (after !== before) writeFileSync(join(root, file), after);
+    return after !== before;
+  });
+  writeFileSync(join(root, "CHANGELOG.md"), text("CHANGELOG.md").replace(heading[0], () =>
+    `## [Unreleased](${heading[1]}/compare/v${next}...HEAD)\n\n## [${next}](${heading[1]}/releases/tag/v${next}) · ${new Date().toLocaleDateString("sv")}`));
+  execFileSync(process.execPath, [join(root, "tools/tool-revision.mjs"), "--write"], {cwd: root, stdio: "ignore"});
+  console.log(`${old} -> ${next} (${channel(next)})\n${[...changed, "CHANGELOG.md"].sort().join("\n")}\nReview the diff. website/viewer.json still holds the old SHA-256 until step 2.`);
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename)) {
   const args = process.argv.slice(2), only = args[0] === "web";
+  if (args[0] === "version" && args.length === 2) {
+    setVersion(args[1]);
+    process.exit(0);
+  }
   const build = resolve(args[only ? 1 : 0] ?? "");
   if (args.length !== (only ? 2 : 1)) {
-    console.error("Usage: node packaging/release.mjs [web] <viewer build>");
+    console.error("Usage: node packaging/release.mjs version <version> | web <viewer build> | <viewer build>");
     process.exit(2);
   }
   const out = join(root, "out/release");
