@@ -90,6 +90,7 @@ struct Observed {
     std::uint32_t localLights = 0;
     unsigned cascades = 0;
     bool autoExposure = false;
+    bool fog = false;
 
     // Returns a totals pointer for Pipeline::draw / renderTo while capturing, or nullptr in normal play.
     [[nodiscard]] engine::gpu::FrameStats::Totals* statsPtr() noexcept {
@@ -118,6 +119,8 @@ struct Observed {
         pipeline.draw(view, light, effects, policy, nullptr, statsPtr());
         record(view.camera, light, sunCascades, effects.exposure.mode == engine::gpu::ExposureMode::automatic,
                pipeline.lightStats().lights);
+        if (active)
+            fog = effects.fog.enabled();
     }
 };
 

@@ -7,6 +7,9 @@
 //   node check.mjs --exposure <capture directory from kit-check --exposure>
 //   node check.mjs --exposure --web <player folder> <new directory>
 //   node check.mjs --agree <exposure directory> <exposure directory>
+// Volumetric fog against the references kit-check --fog writes beside its shots (fog.mjs).
+//   node check.mjs --fog <capture directory from kit-check --fog>
+//   node check.mjs --fog --web <player folder> <new directory> [--games]
 // The bloom pyramid on a moving point, every resolve program and output route. See bloom.mjs.
 //   node check.mjs --bloom <capture directory from kit-check --bloom>
 //   node check.mjs --bloom --web <player folder> <new directory>
@@ -21,6 +24,7 @@ import { PNG } from 'pngjs';
 import { checkBloom } from './bloom.mjs';
 import { reach } from './reach.mjs';
 import * as vertex from './vertex.mjs';
+import * as fog from './fog.mjs';
 
 const FRAMES = ['whole', 'half', 'gone', 'hidden', 'stock', 'toon', 'text', 'late', 'flood', 'after', 'feed', 'device'];
 const PANEL = [10, 10, 440, 310]; // Opaque HUD panel that holds the multilingual text.
@@ -409,9 +413,13 @@ else if (args[0] === '--exposure' && args[1] === '--web' && args.length === 4) {
   await captureExposure(args[2], args[3]);
   checkExposure(args[3]);
 } else if (args[0] === '--exposure' && args.length === 2) checkExposure(args[1]);
+else if (args[0] === '--fog' && args[1] === '--web' && (args.length === 4 || (args.length === 5 && args[4] === '--games'))) {
+  await fog.capture(serve, args[2], args[3], args[4] === '--games');
+  fog.check(args[3]);
+} else if (args[0] === '--fog' && args.length === 2) fog.check(args[1]);
 else if (args[0] === '--agree' && args.length === 3) agree(args[1], args[2]);
 else if (args[0] === '--web' && args.length === 3) {
   await capture(args[1], args[2]);
   check(args[2]);
 } else if (args.length === 1 && !args[0].startsWith('-')) check(args[0]);
-else throw Error('Usage: node check.mjs <capture directory> | --web <player folder> <new directory> | --exposure [--web <player folder>] <directory> | --agree <directory> <directory> | --bloom [--web <player folder>] <directory>');
+else throw Error('Usage: node check.mjs <capture directory> | --web <player folder> <new directory> | --exposure [--web <player folder>] <directory> | --agree <directory> <directory> | --fog [--web <player folder>] <directory> | --bloom [--web <player folder>] <directory>');
