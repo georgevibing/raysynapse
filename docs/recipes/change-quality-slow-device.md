@@ -1,31 +1,22 @@
 # Change quality for a slow device
 
-Respond to `host::preset` changes in `Game::choose()` by rebuilding the `Pipeline` with lower shadow and bloom cost.
+Create the starter pipeline with `raster::prepared(sky)`. Call the helper below from `Game::choose()` after the host sets `host::preset`. Keep `raster::Controls` as a game member. The starter already does this in `main.cpp`.
 
 ```cpp
-#include "host/world.hpp"
 #include "raster.hpp"
 
-// Override Game::choose() to rebuild the Pipeline whenever host::preset changes (F5-F8 or ?quality=low).
-inline void applyQualityPreset(std::unique_ptr<engine::gpu::Pipeline>& pipeline, host::World& world,
-                               const engine::gpu::Config& config, const engine::materials::Environment& sky) {
-    host::restartRenderer(pipeline, world, config, [&] {
-        engine::gpu::Quality q = raster::quality(sky);
-        if (host::preset == host::Preset::low) {
-            q.shadowResolution = 512;
-            q.shadowPages = 0; // Single shadow map around player instead of cascades.
-        }
-        return q;
-    });
-    raster::shadows(*pipeline); // Re-apply sun cascades when the new preset enables them.
+inline void applyQualityPreset(engine::gpu::Pipeline& pipeline, raster::Controls& controls,
+                               std::string& problem) {
+    controls.choose(pipeline, problem);
 }
 ```
 
 ## What you should see
 
-Switching between Low, Medium, and High (via `F5`–`F8` on Windows or `?quality=low|medium|high` in the browser) cleanly drops shadow resolution, cascades, and bloom on slower devices without losing game state.
+Switch levels with F5–F8 on Windows or the quality box in the browser. Low draws one small sun map and skips bloom. Medium and High fit three and four cascades. The player, pose and camera stay in place.
 
 ## Likely mistakes
 
-- **Creating the new `Pipeline` before destroying the old one**: one window/canvas owns one swap chain at a time; `host::restartRenderer` resets the old `unique_ptr` first.
-- **Forgetting to re-apply `raster::shadows(*pipeline)` and `pipeline->setOutput(...)` after restart**: every new `Pipeline` starts with cascades off and SDR output.
+- **An unprepared profile** leaves the previous tier selected. Inspect `problem` in the HUD. Reserve both profiles at startup before selecting them.
+- **A pause on resize** can still occur when the new pixel cap changes the drawable size. Compare at 1280 × 720 to keep the size fixed.
+- **An unsupported combination** names both settings. Turn off the optional Enter switch before reserving fog, ambient occlusion or screen reflections.

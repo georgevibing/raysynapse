@@ -65,7 +65,7 @@ Surface shaders that cut out or dissolve change the shadow in every cascade. GPU
 
 ## Limits
 
-- A pipeline with `Quality::alternateRaster` cannot have shadow pages, so it cannot have cascades. The constructor names both settings. Choose one raster profile.
+- A pipeline with `Quality::alternateRaster` shares its page pool between profiles. Fit it at setup with `Quality::sunCascades` and `Quality::sunDistance`. Use `pipeline.selectRaster(profile, 3, 40, 512)` to switch between frames and fit three 512² pages within a larger reservation.
 - `sunDistance` needs `directional = true` and does not work with `refineDirectional`. Setting `directionalDivisions` still splits a cascade into finer pages but was not tested with fitted cascades. `Effects::extendSunReceivers` rejects directional pages as before.
 - Only raster pipelines. DXR traces the sun itself.
 - The cascades fit the camera, not the content. A camera with a far plane closer than `sunDistance` uses the far plane.

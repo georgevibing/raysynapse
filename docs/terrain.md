@@ -131,6 +131,8 @@ pipeline.paintTerrainLayers(groundMaterial, terrain, column, row, columns, rows)
 - **Lifetime.** `setTerrainLayers` copies every map and the weights, then waits for the upload on D3D12. Reserve it for setup or a loading screen. A repeat upload took 11.7 ms on D3D12, most of a 60 Hz frame. Use `paintTerrainLayers` to edit weights during play. Calling it again replaces that material's layers. A new `Pipeline` starts without them: call it again after recreating the pipeline. Until it is called the material draws white. At most four materials have layers in one pipeline.
 - **Limits.** Not with ray tracing, `Quality::computeBend`, `Quality::materialMaps`, `Quality::alternateRaster` or `Quality::atmosphere`: a pipeline whose `Quality::shaders` lists `terrain_layers` with any of them is refused at construction. With [ambient occlusion](ambient-occlusion.md) layered ground gets no contact shade; stock-material terrain does; terrain still occludes other objects. `Effects::filterNormals` softens fine layer normals as on the stock surface, but the extra pass that averages sun highlights inside a pixel runs on the stock surface only, as for any [host shader](shaders.md).
 
+On WebGPU the layered camera layout uses three groups, ten sampled textures and four fragment storage buffers. Shadow pages add one texture and one storage buffer. Occlusion adds a storage buffer and reflections add two textures. Occlusion and reflections are mutually exclusive. If the device limit check fails, use a stock material.
+
 ### The cheap fallback: weights as vertex colours
 
 The following host shader is illustrative. The automated test visualises weights with an unlit material. It does not compile this snippet.

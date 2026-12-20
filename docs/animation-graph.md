@@ -147,7 +147,7 @@ Limbs solve first, then looks, in declaration order. The twist already in the po
 1. Set parameters and IK goals from input and simulation.
 2. `animator.update(seconds)`, then read `events()` and `rootMotion()`. Move the character with `stage.move` if you use root motion.
 3. `animator.solve()` and `animator.apply(*stage.player(object))`.
-4. `stage.update(seconds)` skins the driven pose on the CPU or GPU and keeps the previous pose for motion vectors. Set `effects.packedMotion = true` as usual.
+4. `stage.update(seconds)` skins the driven pose on the CPU or GPU and keeps the previous pose for motion vectors. Stage reports this layout to the pipeline. Leave `effects.packedMotion` unset to use it.
 5. Place attachments from `stage.player(object)->joints()`.
 
 A driven player keeps its pose through `advance`, so Stage does not resample a clip over it. As with clip playback, `rotate`, `aim`, `reach`, `layer` and `morph` edits made on the player last until the next `advance`, which `stage.update` calls: put IK in the graph with `solve()` instead. An exact repeat of a held pose skips the skin in a [`SkinCache`](../engine/animation/README.md#skip-a-held-pose). `play`, `seek` or `resumeFrom` hand the player back to clip playback and fade from the driven pose. Without Stage, call `apply(player)` and skin the player yourself, or read `locals()` and `weights()` directly.

@@ -23,7 +23,7 @@ inline engine::stage::UpdateReport updateClipBlend(host::World& world, const hos
 
 ## What you should see
 
-The character smoothly blends from its idle pose into its walk cycle over 0.25 seconds when `moving` becomes `true`, and blends back when stopped. In `draw()`, keep `effects.packedMotion = true` so moving limbs leave no temporal trail.
+The character smoothly blends from its idle pose into its walk cycle over 0.25 seconds when `moving` becomes `true`, and blends back when stopped. Stage reports packed motion to the pipeline. Leave `effects.packedMotion` unset to use previous limb positions.
 
 ## Likely mistakes
 

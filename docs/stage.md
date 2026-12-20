@@ -37,7 +37,7 @@ const stage::Object second = stage.spawn(crate, glm::translate(glm::mat4(1), glm
 stage.update(seconds);                                 // Advances animated copies.
 (void)stage.sync(pipeline);                            // Sends what was loaded, spawned or removed.
 gpu::Effects effects;
-effects.packedMotion = true; // Stage stores previous positions for its animated vertices.
+// Stage reports which vertices carry previous positions. Leave packedMotion unset.
 pipeline.draw(view, light, effects, stage.policy());   // The policy places and colours every copy.
 ```
 
@@ -53,7 +53,7 @@ engine_stage_pipeline(my-game)
 engine_stage_photometric(my-game)
 ```
 
-Create the pipeline with ordinary raster settings. Scene edits need `Tracing::raster`, `Quality::computeBend = false` and `Quality::materialMaps = false`. You can add [GPU skinning](#pose-crowds-on-the-gpu), shadow pages and [surface shaders](shaders.md). Choose either offscreen targets or a [second raster profile](../engine/device/README.md#prepare-a-second-raster-profile) on a given pipeline. Keep `effects.packedMotion` enabled for animated objects. Packed motion uses the vertex alpha channel, so keep authored vertex alpha opaque or use a [different skinning path](playback.md).
+Create the pipeline with ordinary raster settings. Scene edits need `Tracing::raster`, `Quality::computeBend = false` and `Quality::materialMaps = false`. You can add [GPU skinning](#pose-crowds-on-the-gpu), shadow pages and [surface shaders](shaders.md). Choose either offscreen targets or a [second raster profile](../engine/device/README.md#prepare-a-second-raster-profile) on a given pipeline. The pipeline infers `effects.packedMotion` from Stage. Setting it to false explicitly overrides that choice. Packed motion uses the vertex alpha channel, so keep authored vertex alpha opaque or use a [different skinning path](playback.md).
 
 ## Load a model file
 

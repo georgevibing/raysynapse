@@ -189,11 +189,18 @@ struct Pipeline::Impl final : MapScene {
         : MapScene(scene, cfg.canvas, sizeof(detail::Constants), quality.materialMaps, cfg.forceUncompressedTextures),
           skin(scene), scene(scene) {
         if (std::ranges::find(quality.shaders, terrainLayersShader) != quality.shaders.end()) {
+            // Count the entire fragment layout, even where an individual shader does not
+            // use every entry. Groups 0, 1 and 2 have 3, 3 and 4 textures before extensions.
+            const unsigned pages = quality.shadowPages != 0;
+            const unsigned textures = 10 + pages + (quality.screenReflections ? 2 : 0);
+            // Instances, lighting, fog (12) and layer weights, then the page table and AO (13).
+            const unsigned storageBuffers = 4 + pages + unsigned(quality.ambientOcclusion);
             wgpu::Limits limits;
-            if (gpu.GetLimits(&limits) != wgpu::Status::Success || limits.maxSampledTexturesPerShaderStage < 11 ||
-                limits.maxStorageBuffersPerShaderStage < 4 || limits.maxBindGroups < 3)
-                throw std::invalid_argument("Quality::shaders terrain_layers needs 11 sampled textures, 4 storage buffers "
-                                            "and 3 bind groups on WebGPU. Use a stock ground material instead.");
+            if (gpu.GetLimits(&limits) != wgpu::Status::Success || limits.maxSampledTexturesPerShaderStage < textures ||
+                limits.maxStorageBuffersPerShaderStage < storageBuffers || limits.maxBindGroups < 3)
+                throw std::invalid_argument("Quality::shaders terrain_layers needs " + std::to_string(textures) +
+                                            " sampled textures, " + std::to_string(storageBuffers) +
+                                            " storage buffers and 3 bind groups on WebGPU. Use a stock ground material instead.");
         }
         moving = detail::movingShaders(cfg.shaderDirectory, quality);
         if (quality.tracing == Tracing::required)

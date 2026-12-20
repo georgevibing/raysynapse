@@ -23,7 +23,7 @@ The names above live under `engine`. Stage manages models and copies. It works w
 Follow the [working starter loop](../examples/starter/template/main.cpp) for the full setup.
 
 1. Apply input and simulation. Move the character or start a clip, or set the parameters of its [animation graph](animation-graph.md#the-frame-with-stage) and apply its pose. Pass elapsed **seconds** to playback. A teleport should reset motion for that object.
-2. Update the world once. For Stage, check [the result of `stage.update(seconds)`](stage-recovery.md), then call `stage.sync(pipeline)` before drawing. For Stage animation set `effects.packedMotion = true` so the shader reads previous positions correctly. For a pool, call `world.update()`, then refit a stale picker. For raw scene nodes, call `scene.updateWorld()` after changing local transforms.
+2. Update the world once. For Stage, check [the result of `stage.update(seconds)`](stage-recovery.md), then call `stage.sync(pipeline)` before drawing. Stage animation supplies the previous-position layout. Leave `effects.packedMotion` unset to infer it. For a pool, call `world.update()`, then refit a stale picker. For raw scene nodes, call `scene.updateWorld()` after changing local transforms.
 3. Build the [camera](cameras.md) and view for the actual render size. Vertical field of view is in radians. A positive `Perspective::orthoHeight` selects a parallel lens. Use the same camera for picks and projected labels.
 4. Draw each view of the same pose. For a single view pass `stage.policy()` to `draw`. For [several views](display.md), call `renderTo` for each target, then `present` once. Each view needs its own history. Keep pose data unchanged through presentation.
 

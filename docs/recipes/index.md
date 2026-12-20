@@ -1,6 +1,6 @@
 # Starter Recipes
 
-Short, copy-paste tasks for `examples/starter/` (`main.cpp`, `game.json`, `shaders/`). Every recipe is compiled against the starter template on Windows and Emscripten in the test suite.
+Short, copy-paste tasks for `examples/starter/` (`main.cpp`, `game.json`, `shaders/`). Every recipe compiles against the starter template on Windows and Emscripten. With both players available, `node --test --test-name-pattern="all recipes" examples/starter/recipes.test.mjs` runs the same 25 examples on Windows and hardware Chromium WebGPU. Set `RAYSYNAPSE_REQUIRE_GPU=1` to fail on a missing player. The browser test checks the documented false return from native screenshot capture.
 
 ## Scene, movement and animation
 - [place-a-model](place-a-model.md) — Load a model in `game.json`, spawn copies with `Stage::spawn`, and remove them with `Stage::remove`.
@@ -28,7 +28,7 @@ Short, copy-paste tasks for `examples/starter/` (`main.cpp`, `game.json`, `shade
 - [pick-under-pointer](pick-under-pointer.md) — Cast a normalized camera ray and test live `Stage` object bounds.
 - [second-camera-monitor](second-camera-monitor.md) — Render two `RenderTarget` views and composite picture-in-picture.
 - [follow-camera](follow-camera.md) — Orbit and smoothly damp a third-person camera behind the player.
-- [change-quality-slow-device](change-quality-slow-device.md) — Rebuild `Pipeline` cleanly when `host::preset` changes.
+- [change-quality-slow-device](change-quality-slow-device.md) — Select prepared settings when `host::preset` changes.
 - [loading-state](loading-state.md) — Stream packs with `assets::Stream` and wait for WebGPU shader compilation.
 - [report-error-to-player](report-error-to-player.md) — Catch stage/reload errors into `Game::problem` without crashing.
 - [save-screenshot](save-screenshot.md) — Capture PNGs on Windows or via `./dev shot` on both players.

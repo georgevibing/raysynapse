@@ -2,6 +2,12 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Run the same recipes in Chromium
+
+**20 December 2026 · adoption P1.2 · `c06d984` with the recipe fixture.** All 25 examples ran in the generated driver on Windows and hardware Chromium WebGPU on the RTX 4090, with common checks on camera, draws, host HUD, error channel and state. Each ran for ten frames except loading, which ran for 240. The screenshot example returned false on the browser and wrote a PNG on Windows. The Windows controls for unsynchronised textures and replaced HUDs still failed as intended. A second run of the quality recipe selected Low and High in place and asserted both map sizes on each player. Both runs reused existing CMake trees. The driver selector and recipe ID exist only in the test fixture. See the [recipe index](recipes/index.md).
+
+The WebGPU terrain check now counts both the page table and optional ambient occlusion field, plus two extra texture bindings with screen reflections. Check adapters at their actual limits before adding more groups.
+
 ## Apply the indirect work limits to the matrix
 
 **20 December 2026 · adoption P1.2 · `10f9755` with `3ba121e`.** The Stage rerun matched all 138 images on each player byte for byte with motion inferred. The browser counted two deliberate unused-pool warnings in each direct-edit pages run, with none in the other modes. `engine-device-tests` and `engine-raster-options-tests` passed. The latter covers 2,775 pairs with 74 direct exclusions. On the RTX 4090, `kit-check --options` now draws 12 feature pairs and a separate prepared-profile case. Both players refused three pairs before loading any programs. The indirect-light fix adds fog to the earlier occlusion/reflection and indirect/terrain exclusions. The earlier draw established only that the image was populated, not correct fog transport. Retest after each layout change.

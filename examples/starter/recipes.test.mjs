@@ -11,6 +11,8 @@ import { readGame } from './import.mjs';
 import { comparePngFiles } from './compare.mjs';
 import { createProject } from './create.mjs';
 import { runDoctor } from './agent.mjs';
+import { findBrowser, launchArgs, detectSoftwareAdapter } from './browser.mjs';
+import { serveFolder } from './package.mjs';
 import { diffStateKeys } from './schema-validate.mjs';
 import { compileScript } from './script.mjs';
 import { activate, findEmscripten, findSlang, findVisualStudio, which } from '../../tools/toolchain.mjs';
@@ -438,22 +440,8 @@ static void writeLargeZonePack(const std::filesystem::path& path) {
 }
 `;
 
-test('all recipes (25) run on Windows RTX 4090 via ./dev check --json keeping host HUD, problem channel and state snapshot, with negative controls (I4, M9, m-h, m-i)', async (t) => {
-  if (process.platform !== 'win32') {
-    t.skip('Windows hardware recipe check runs on win32');
-    return;
-  }
-  const work = temporary(t, 'recipes-all-hw-');
-  const project = join(work, 'game');
-  createProject(project, { renderer: { repository: 'https://github.com/example/r.git', revision: 'a'.repeat(40) }, local: root });
-  const doc = await runDoctor(project, { root, pinned: false });
-  const winDecision = hardwareSkipDecision(doc, 'windows');
-  if (winDecision.action === 'fail') assert.fail(winDecision.reason);
-  if (winDecision.action === 'skip') {
-    t.skip(winDecision.reason);
-    return;
-  }
-  const allRecipes = loadRecipes();
+// Both players compile this same test-only game, including each verbatim recipe.
+export function writeRecipeGame(project, allRecipes = loadRecipes()) {
   const recipes = new Map(allRecipes.map((r) => [r.id, r]));
   const cppOf = (id) => recipes.get(id).blocks.find((b) => b.lang === 'cpp' || b.lang === 'c++').code;
   const slangOf = (id) => recipes.get(id).blocks.find((b) => b.lang === 'slang').code;
@@ -480,7 +468,7 @@ test('all recipes (25) run on Windows RTX 4090 via ./dev check --json keeping ho
   );
   writeFileSync(cmakePath, cmakeText, 'utf8');
 
-  // Build one starter driver whose active recipe is selected at runtime by RS_RECIPE so all 24
+  // Build one starter driver whose active recipe is selected at runtime so all 25
   // recipes + 2 negative controls run on real GPU hardware through ./dev check --json with one build.
   const driverCpp = `
 #include "host/game.hpp"
@@ -513,8 +501,14 @@ struct OldBrokenScoreHud {
 };
 
 static std::string activeRecipe() {
+#ifdef __EMSCRIPTEN__
+    std::string id;
+    std::ifstream("/recipe.txt") >> id;
+    return id;
+#else
     const char* v = std::getenv("RS_RECIPE");
     return v ? std::string(v) : std::string();
+#endif
 }
 
 class RecipeHarness final : public host::Game {
@@ -535,6 +529,7 @@ class RecipeHarness final : public host::Game {
     CharacterGraph charGraph;
     FollowCamera followCam;
     PlayerControl playerCtrl;
+    raster::Controls tierControls;
     Pickups pickups;
     LevelZone zone;
     LevelLoader loader;
@@ -554,7 +549,7 @@ class RecipeHarness final : public host::Game {
 
     gpu::Quality quality() const {
         if (mode == "sun-shadow-cascades") return makeCascadedQuality(sky, 4);
-        auto q = raster::quality(sky);
+        auto q = mode == "change-quality-slow-device" ? raster::prepared(sky) : raster::quality(sky);
         if (mode == "custom-surface-shader") q.shaders = {"pulse"};
         else q.shaders = {"toon", "dissolve"};
         return q;
@@ -570,6 +565,7 @@ class RecipeHarness final : public host::Game {
           pipeline(std::make_unique<gpu::Pipeline>(world->stage.scene(), cfg, quality())),
           loadFont(loadFonts.add(host::readFile(c / "fonts/NotoSans.ttf"))) {
         raster::shadows(*pipeline);
+        if (mode == "change-quality-slow-device") raster::select(*pipeline);
         if (mode == "sun-shadow-cascades") enableSunCascades(*pipeline, 4, 80.f);
         if (mode == "picture-on-screen") badgeTex = loadBadgeTexture(*world, *pipeline);
         if (mode == "neg-picture-no-sync") {
@@ -595,6 +591,9 @@ class RecipeHarness final : public host::Game {
     gpu::Pipeline& renderer() override { return *pipeline; }
     void inspect(host::StateSnapshot& out) const override { host::fillState(out, *world, observed, moves.stateName()); }
     void state(host::StateWriter& out) const override {
+#ifdef __EMSCRIPTEN__
+        out.text("recipe", mode);
+#endif
         if (mode == "pick-under-pointer") out.flag("hit", pickedHit);
         if (mode == "pickup") pickups.writeState(out);
         if (mode == "loading-state") {
@@ -663,8 +662,14 @@ class RecipeHarness final : public host::Game {
             checkAnimationReport(animation, problem);
         } else if (mode == "change-quality-slow-device" && tick == 2) {
             host::preset = host::Preset::low;
-            applyQualityPreset(pipeline, *world, config, sky);
+            applyQualityPreset(*pipeline, tierControls, problem);
+            if (!problem.empty() || pipeline->rasterProfile().shadowResolution != 512)
+                throw std::runtime_error("Low tier was not selected: " + problem);
+        } else if (mode == "change-quality-slow-device" && tick == 6) {
             host::preset = host::Preset::high;
+            applyQualityPreset(*pipeline, tierControls, problem);
+            if (!problem.empty() || pipeline->rasterProfile().shadowResolution != 2048)
+                throw std::runtime_error("High tier was not selected: " + problem);
         } else if (mode == "compressed-textures" && !didOneShot) {
             didOneShot = true;
             (void)describeTextures(*pipeline);
@@ -757,7 +762,112 @@ std::unique_ptr<host::Game> host::createGame(const gpu::Config& config, const st
 }
 `;
   writeFileSync(join(project, 'main.cpp'), driverCpp, 'utf8');
+  // Give the browser fixture its own selector, without exposing test input in the shipped player.
+  const path = join(project, 'host/web/host.js');
+  const js = readFileSync(path, 'utf8');
+  const start = "if (!runtime._startGame(";
+  assert(js.includes(start));
+  writeFileSync(path, js.replace(start, "runtime.FS.writeFile('/recipe.txt', params.get('recipe') || '');\n  " + start));
+}
 
+export function assertRecipeFrame(state, r, native) {
+  assertRecipeStateIntegrity(state, r.id);
+  if (r.id === 'text-and-counter') {
+    assert(state.hud.lines.some((l) => l.includes('Score: 42')), `text-and-counter missing Score: 42: ${JSON.stringify(state.hud.lines)}`);
+    assert(state.hud.lines.some((l) => /WASD/i.test(l)), `text-and-counter missing help line: ${JSON.stringify(state.hud.lines)}`);
+  } else if (r.id === 'add-and-move-light') {
+    assert.equal(state.lights.localCount, 2, 'M9: lights.localCount must report 2 local lights');
+  } else if (r.id === 'pick-under-pointer') {
+    assert.equal(state.game.hit, true, 'pick-under-pointer must hit the robot in front of the camera');
+  } else if (r.id === 'sun-shadow-cascades') {
+    assert.equal(state.rendering.cascades, 4, 'sun-shadow-cascades must report 4 cascades');
+  } else if (r.id === 'loading-state') {
+    assert.equal(state.game.loadingShown, true, 'loading-state must present its loading screen while the pack decodes');
+    assert(state.game.loadingFrames >= 1, `loading-state must spend >= 1 frame loading, got ${state.game.loadingFrames}`);
+    assert(state.game.levelFrames >= 1, `loading-state must enter gameplay after load, got ${state.game.levelFrames}`);
+    assert(state.objects.some((o) => o.model === 'zone'), `loading-state must spawn loaded "zone" model: ${JSON.stringify(state.objects)}`);
+  } else if (r.id === 'save-screenshot') {
+    assert.equal(state.game.score, 7);
+    assert.equal(state.game.savedPng, native);
+  } else if (r.id === 'pickup') {
+    assert.equal(state.game.score, 0);
+    assert.equal(state.game.remaining, 3);
+    assert.equal(state.game.total, 3);
+    assert.equal(state.game.allCollected, false);
+    assert(state.hud.lines.some((l) => l.includes('Collected 0 / 3')), JSON.stringify(state.hud.lines));
+  }
+}
+
+export async function playWebRecipes(project, allRecipes = loadRecipes()) {
+  const { module, executable } = findBrowser(project, root);
+  const server = await serveFolder(join(project, 'out/web/player'), 'recipes', 0);
+  let browser;
+  try {
+    browser = await module.chromium.launch({
+      args: launchArgs(false), headless: true,
+      ...(process.env.RAYSYNAPSE_CHROMIUM_EXECUTABLE || process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
+        ? { executablePath: executable } : { channel: 'chromium' }),
+    });
+    for (const recipe of allRecipes) {
+      const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
+      const errors = [];
+      page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+      page.on('pageerror', error => errors.push(error.message));
+      const frames = recipe.id === 'loading-state' ? 240 : 10;
+      const query = new URLSearchParams({ quality: 'high', smoke: String(frames), recipe: recipe.id });
+      await page.goto('http://127.0.0.1:' + server.address().port + '/recipes/?' + query);
+      await page.waitForFunction(() => ['failed', 'done'].includes(window.game?.state), null, { timeout: 60000 });
+      const info = await page.evaluate(() => [window.game.state, window.game.error, window.game.adapter, window.game.support]);
+      assert.equal(info[0], 'done', recipe.id + ': ' + (info[1] || errors.join('\n')));
+      assert.equal(detectSoftwareAdapter({ adapter: info[2], support: info[3] }), false, 'Hardware WebGPU is required for ' + recipe.id);
+      const state = await page.evaluate(() => window.game.snapshot());
+      assert.equal(state.game.recipe, recipe.id);
+      assertRecipeFrame(state, recipe, false);
+      assert.deepEqual(errors, [], recipe.id);
+      console.log('WebGPU', JSON.stringify(info[2]), recipe.id, frames, 'frames');
+      await page.close();
+    }
+  } finally {
+    if (browser) await browser.close();
+    server.close();
+  }
+}
+
+test('all recipes (25) run on hardware Chromium with the same HUD, problem and state checks', async (t) => {
+  const project = join(temporary(t, 'recipes-all-web-'), 'game');
+  createProject(project, { renderer: { repository: 'https://github.com/example/r.git', revision: 'a'.repeat(40) }, local: root });
+  const doc = await runDoctor(project, { root, pinned: false });
+  const decision = hardwareSkipDecision(doc, 'web');
+  if (decision.action === 'fail') assert.fail(decision.reason);
+  if (decision.action === 'skip') return t.skip(decision.reason);
+  writeRecipeGame(project);
+  const run = spawnSync(process.execPath, [join(project, 'dev.mjs'), 'check', '--web', '--frames', '10', '--json'],
+    { cwd: project, encoding: 'utf8', windowsHide: true });
+  assert.equal(run.status, 0, run.stdout + '\n' + run.stderr);
+  await playWebRecipes(project);
+});
+
+test('all recipes (25) run on Windows RTX 4090 via ./dev check --json keeping host HUD, problem channel and state snapshot, with negative controls (I4, M9, m-h, m-i)', async (t) => {
+  if (process.platform !== 'win32') {
+    t.skip('Windows hardware recipe check runs on win32');
+    return;
+  }
+  const work = temporary(t, 'recipes-all-hw-');
+  const project = join(work, 'game');
+  createProject(project, { renderer: { repository: 'https://github.com/example/r.git', revision: 'a'.repeat(40) }, local: root });
+  const doc = await runDoctor(project, { root, pinned: false });
+  const winDecision = hardwareSkipDecision(doc, 'windows');
+  if (winDecision.action === 'fail') assert.fail(winDecision.reason);
+  if (winDecision.action === 'skip') {
+    t.skip(winDecision.reason);
+    return;
+  }
+  writeRecipeGame(project);
+  playWindowsRecipes(project);
+});
+
+export function playWindowsRecipes(project, allRecipes = loadRecipes()) {
+  const recipes = new Map(allRecipes.map((r) => [r.id, r]));
   const runMode = (recipeId, expectOk = true, frames = 10) => {
     const r = spawnSync(process.execPath, [join(project, 'dev.mjs'), 'check', '--windows', '--frames', String(frames), '--json'], {
       cwd: project,
@@ -774,35 +884,11 @@ std::unique_ptr<host::Game> host::createGame(const gpu::Config& config, const st
     return { status: r.status, out };
   };
 
-  // Run EVERY SINGLE ONE of the 25 recipes on RTX 4090 hardware!
+  // Check every recipe with the same state assertions used by Chromium.
   const tested = new Set();
   for (const r of allRecipes) {
     const state = runMode(r.id, true, r.id === 'loading-state' ? 240 : 10);
-    assertRecipeStateIntegrity(state, r.id);
-    if (r.id === 'text-and-counter') {
-      assert(state.hud.lines.some((l) => l.includes('Score: 42')), `text-and-counter missing Score: 42: ${JSON.stringify(state.hud.lines)}`);
-      assert(state.hud.lines.some((l) => /WASD/i.test(l)), `text-and-counter missing help line: ${JSON.stringify(state.hud.lines)}`);
-    } else if (r.id === 'add-and-move-light') {
-      assert.equal(state.lights.localCount, 2, 'M9: lights.localCount must report 2 local lights');
-    } else if (r.id === 'pick-under-pointer') {
-      assert.equal(state.game.hit, true, 'pick-under-pointer must hit the robot in front of the camera');
-    } else if (r.id === 'sun-shadow-cascades') {
-      assert.equal(state.rendering.cascades, 4, 'sun-shadow-cascades must report 4 cascades');
-    } else if (r.id === 'loading-state') {
-      assert.equal(state.game.loadingShown, true, 'loading-state must present its loading screen while the pack decodes');
-      assert(state.game.loadingFrames >= 1, `loading-state must spend >= 1 frame loading, got ${state.game.loadingFrames}`);
-      assert(state.game.levelFrames >= 1, `loading-state must enter gameplay after load, got ${state.game.levelFrames}`);
-      assert(state.objects.some((o) => o.model === 'zone'), `loading-state must spawn loaded "zone" model: ${JSON.stringify(state.objects)}`);
-    } else if (r.id === 'save-screenshot') {
-      assert.equal(state.game.score, 7);
-      assert.equal(state.game.savedPng, true);
-    } else if (r.id === 'pickup') {
-      assert.equal(state.game.score, 0);
-      assert.equal(state.game.remaining, 3);
-      assert.equal(state.game.total, 3);
-      assert.equal(state.game.allCollected, false);
-      assert(state.hud.lines.some((l) => l.includes('Collected 0 / 3')), JSON.stringify(state.hud.lines));
-    }
+    assertRecipeFrame(state, r, true);
     tested.add(r.id);
   }
   assert.equal(tested.size, allRecipes.length, 'Every recipe in docs/recipes/ must be exercised on hardware');
@@ -855,7 +941,7 @@ std::unique_ptr<host::Game> host::createGame(const gpu::Config& config, const st
     /host::Overlay must stay active/,
     'Old text-and-counter recipe that wipes host::Overlay MUST fail integrity assertion',
   );
-});
+}
 
 export function writeLoadingMainCpp(projectDir, baseMainText, placement = 'before-sync') {
   let mainText = baseMainText;
