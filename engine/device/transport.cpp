@@ -161,6 +161,9 @@ bool Pipeline::selectMaterialMaps(const MaterialMapVersion& version, bool enable
 }
 
 void Pipeline::setShadowPages(const render::shadows::Options& options) {
+    if (automaticPages)
+        throw std::invalid_argument(
+            "Automatic shadow pages are internal. Use Tracing::raster and reserve Quality::shadowPages for manual selection");
     preparedOptions.call(detail::Option::Pipeline_setShadowPages);
     detail::validatePages(pageCount, pageSize, directionalRefinement, options);
     (void)render::shadows::requirePages(pageCount, options, sources);

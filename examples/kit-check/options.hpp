@@ -126,6 +126,19 @@ struct Check {
         if (pair.name.starts_with("automatic-")) {
             const gpu::Quality automatic{.tracing = gpu::Tracing::automatic, .photometric = true};
             pipeline = std::make_unique<gpu::Pipeline>(shadowScene.scene, config, automatic);
+            // The automatic fallback's internal pool must not accept manual overrides.
+            for (bool sun : {false, true}) {
+                try {
+                    if (sun)
+                        pipeline->setSunCascades(1, 10);
+                    else
+                        pipeline->setShadowPages({});
+                    throw std::runtime_error("Automatic shadows accepted a manual reservation");
+                } catch (const std::invalid_argument& error) {
+                    if (std::string_view(error.what()).find("Quality::shadowPages") == std::string_view::npos)
+                        throw;
+                }
+            }
             const render::lights::Light point{.position = {0, 3.8f, 0}, .intensity = {24, 24, 24}};
             pipeline->setLights(std::span(&point, 1));
             const render::ViewInput view{.camera = roomcheck::camera(), .width = config.width, .height = config.height};
